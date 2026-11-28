@@ -61,7 +61,7 @@
  // Only static geometry and finite/clamped SOC are interpolated.
  function equipment(group,id,holo,soc,uid){
   const art=s("g",{class:"rv7-equipment rv7-monitor-art","aria-hidden":"true"});
-  const fill=holo?"#103a4e":"url(#"+uid+"-metal)",stroke=holo?"#6ce6ff":"#9eb0c3",line=holo?"#58d7f5":"#536c85";
+  const fill=holo?"url(#"+uid+"-glass)":"url(#"+uid+"-metal)",stroke=holo?"#6ce6ff":"#9eb0c3",line=holo?"#58d7f5":"#536c85";
   const shape=(tag,attrs)=>art.appendChild(s(tag,attrs));
   const p=(d,f="none",st=stroke,sw=1)=>shape("path",{d,fill:f,stroke:st,"stroke-width":sw,"stroke-linejoin":"round"});
   const r=(x,y,width,height,rx,f,st="none")=>shape("rect",{x,y,width,height,rx,fill:f,stroke:st});
@@ -72,13 +72,21 @@
    for(let i=0;i<7;i++)p("M"+(-35+i*10)+" -25L"+(-44+i*12.57)+" 16","none",holo?"#50cbe5":"#789ac1",.6);
    for(const y of [-15,-5,5])p("M"+(-35-(y+25)*.22)+" "+y+"H"+(35+(y+25)*.22),"none",line,.7);
    p("M-30-23H10L-5 14H-42Z","#ffffff14","none");
+   p("M-39-29H39L49 20H-49Z","none",holo?"#a4f6ff":"#dbe8f2",1.3);
+   p("M-1-25L-1 16","none",holo?"#8ce4f6":"#aec4d9",1.3);
+   for(const [x,y] of [[-35,-23],[35,-23],[-43,14],[43,14]])shape("circle",{cx:x,cy:y,r:.9,fill:stroke});
+   p("M-29 25H29","none",line,1);
   }else if(id.startsWith("inv")){
    p("M28-39l11 6v64l-11 8z",holo?"#103747":"url(#"+uid+"-side)");
    r(-33,-39,62,77,8,fill,stroke);p("M-29-6h54","none",stroke);
    r(-24,-28,45,23,4,"#162e3c",line);r(-20,-24,37,12,2,"#163b46");
    p("M-17-18h6l3-4 4 7 5-5h12","none","#72e0b5",1.2);
    art.appendChild(s("text",{x:-2,y:10,"font-size":10,"font-weight":800,"text-anchor":"middle",fill:holo?"#86e7ff":"#2e6390"},"Deye"));
+   p("M-28-34Q-31-34-31-28V30","none",holo?"#a6faff":"#fff",1.5);
+   p("M-24-4H22","none",holo?"#46cbdc":"#a7b6c5",.9);
+   for(const x of [-17,-8,1,10,19])shape("circle",{cx:x,cy:1,r:1.1,fill:holo?"#8dd8e6":"#879ca9"});
    for(const y of [17,21,25,29])p("M-22 "+y+"H18","none",line,.7);
+   for(const [x,y] of [[-27,-32],[23,-32],[-27,32],[23,32]])shape("circle",{cx:x,cy:y,r:1.15,fill:line});
    for(const x of [-22,-11,0,11,22])r(x-3,38,6,5,1,line);
   }else if(id==="battery"){
    p("M31-32l10 6v51l-10 8z",holo?"#164437":"url(#"+uid+"-side)");
@@ -86,11 +94,16 @@
    if(Number.isFinite(soc)&&soc>=0&&soc<=100)r(-23,18-38*soc/100,44,38*soc/100,2,"var(--v7-battery)");
    for(const y of [-11,0,11])p("M-23 "+y+"H21","none","#152e37",.8);
    p("M2-15L-8 0H0L-4 13 10-4H2Z","#d3fff1","none");r(-12,-38,24,6,2,stroke);
+   p("M-30-28V25","none",holo?"#a6faff":"#fff",1.3);
+   for(const y of [-18,-6,6,18])shape("circle",{cx:33,cy:y,r:.9,fill:line});
+   r(-7,24,14,3,1,line);
   }else if(id==="load"){
    p("M-36-8L2-30 39-8V30H-36Z",holo?"#103447":"#b7c9d8");
    p("M-42-8L2-37 45-8H36L2-28-33-8Z",holo?"#1a566c":"#577895");
    r(-25,0,17,17,1,holo?"#2a93bd":"#456d92",stroke);r(10,0,17,17,1,holo?"#2a93bd":"#456d92",stroke);
    p("M-17 0v17m-8-8h17m27-9v17m-9-8h17");r(-5,18,12,12,0,line);
+   p("M-37 30H39","none",line,1.8);p("M-35-9L2-33 39-9","none",holo?"#9bf2ff":"#dbe9f1",1.1);
+   p("M-23 3h13M12 3h13","none","#ffffff55",1.3);
   }else{
    p("M0-39L-25 34M0-39L25 34M-8-16H8M-15 4H15M-22 25H22M-8-16L15 4M8-16L-15 4M-15 4L22 25M15 4L-22 25M-30-24H30M-39-3H39M-30-24v7M30-24v7M-39-3v7M39-3v7M-30 34H30","none",holo?"#b4b7ff":"var(--v7-muted)",2);
   }
@@ -167,7 +180,7 @@
   const g=geometry(mobile,style),holo=style==="holo";
   const svg=s("svg",{viewBox:"0 0 "+g.w+" "+g.h,class:"rv7-diagram rv7-monitor "+(mobile?"rv7-mobile":"rv7-desktop")+(holo?" rv7-holo":""),role:"group","aria-label":"Два PV, два Deye, спільні АКБ, будинок і мережа"});
   const uid="rv7-scene-"+(++sceneSerial),defs=s("defs");
-  for(const [name,colors] of [["metal",["#fafcff","#e3e9ef","#a6b7c7"]],["solar",["#3b6d98","#24476b","#132b4b"]],["side",["#9bafc2","#8194aa","#53677c"]]]){
+  for(const [name,colors] of [["metal",["#fafcff","#e3e9ef","#a6b7c7"]],["solar",["#3b6d98","#24476b","#132b4b"]],["side",["#9bafc2","#8194aa","#53677c"]],["glass",["#25586c","#103a4e","#0b2736"]]]){
    const gradient=s("linearGradient",{id:uid+"-"+name,x1:"0%",y1:"0%",x2:"100%",y2:"100%"});
    colors.forEach((color,index)=>gradient.appendChild(s("stop",{offset:index*50+"%","stop-color":color})));defs.appendChild(gradient);
   }
@@ -185,8 +198,10 @@
    svg.appendChild(wire);
    if(!appearance)continue;
    wire.setAttribute("stroke-width",appearance.width+5);
+   svg.appendChild(s("path",{d:path,class:"rv7-stream-halo flow-"+tone,"stroke-width":appearance.width+8,"aria-hidden":"true"}));
    const track=s("path",{d:path,class:"rv7-monitor-track flow-"+tone,"stroke-width":appearance.width,"data-motion":id,"data-direction":direction});
    svg.appendChild(track);
+   svg.appendChild(s("path",{d:path,class:"rv7-stream-core flow-"+tone,"stroke-width":Math.max(1,appearance.width*.35),"aria-hidden":"true"}));
    const dots=s("g",{class:"rv7-monitor-comets flow-"+tone,"aria-hidden":"true","pointer-events":"none"});
    svg.appendChild(dots);
    // Arc length is cached; every repaint reuses the same clock, not invented telemetry.
@@ -223,16 +238,25 @@
   for(const stream of svg.rakursStreams||[]){
    if(!stream.particles){
     const length=stream.track.getTotalLength();if(!length)continue;
-    const count=Math.max(1,Math.ceil(length/105)),particles=[];
+    const count=Math.max(1,Math.ceil(length/112)),particles=[],steps=Math.max(2,Math.ceil(length/2));
+    const samples=Array.from({length:steps+1},(_,i)=>stream.track.getPointAtLength(length*i/steps));
     for(let i=0;i<count;i++){
-     const trail=[];for(let j=0;j<9;j++){const dot=s("circle",{r:2.7-j*.15,opacity:.58*Math.pow(1-j/9,2)});stream.dots.appendChild(dot);trail.push(dot);}
-     const head=s("circle",{r:2.9,class:"rv7-monitor-comet-head"});stream.dots.appendChild(head);particles.push({trail,head});
+     const trail=s("path",{class:"rv7-stream-tail","stroke-width":Math.max(2.5,stream.appearance.width*.7),opacity:.54});
+     const light=s("path",{class:"rv7-stream-light","stroke-width":Math.max(1.4,stream.appearance.width*.3),opacity:.88});
+     const head=s("circle",{r:Math.max(2.6,stream.appearance.width*.45),class:"rv7-monitor-comet-head"});
+     stream.dots.append(trail,light,head);particles.push({trail,light,head});
     }
-    stream.length=length;stream.particles=particles;
+    stream.length=length;stream.samples=samples;stream.steps=steps;stream.particles=particles;
    }
    const length=stream.length,reverse=stream.direction==="reverse",count=stream.particles.length;
-   const place=(dot,pos)=>{if(pos<0||pos>length){dot.setAttribute("visibility","hidden");return;}dot.setAttribute("visibility","visible");const p=stream.track.getPointAtLength(pos);dot.setAttribute("cx",p.x);dot.setAttribute("cy",p.y);};
-   stream.particles.forEach((particle,i)=>{let pos=(phase*stream.appearance.speed+i*length/count)%length;if(reverse)pos=length-pos;particle.trail.forEach((dot,j)=>place(dot,pos+(reverse?1:-1)*j*2.5));place(particle.head,pos);});
+   const at=pos=>{const a=Math.max(0,Math.min(length,pos))*stream.steps/length,i=Math.min(stream.steps-1,Math.floor(a)),f=a-i,p=stream.samples[i],q=stream.samples[i+1];return {x:p.x+(q.x-p.x)*f,y:p.y+(q.y-p.y)*f};};
+   const tail=(pos,distance)=>Array.from({length:9},(_,i)=>at(pos+(reverse?1:-1)*distance*(8-i)/8)).map((p,i)=>(i?"L":"M")+p.x.toFixed(2)+" "+p.y.toFixed(2)).join(" ");
+   stream.particles.forEach((particle,i)=>{
+    let pos=(phase*stream.appearance.speed+i*length/count)%length;if(reverse)pos=length-pos;
+    const p=at(pos);particle.head.setAttribute("cx",p.x);particle.head.setAttribute("cy",p.y);
+    particle.trail.setAttribute("d",tail(pos,Math.min(55,18+stream.appearance.speed*.23)));
+    particle.light.setAttribute("d",tail(pos,Math.min(20,8+stream.appearance.speed*.08)));
+   });
   }
  }
  function engineering(container,snap){
@@ -320,7 +344,7 @@
   const time=h("div","rv7-history-time"),control=h("div","rv7-time-control");
   card.appendChild(chartbox);card.appendChild(legend);
   card.appendChild(time);card.appendChild(control);
-  const historyNote=h("p","rv7-note","Дані MySQL. Натисніть на графік або перемістіть повзунок часу.");
+  const historyNote=h("p","rv7-note","Дані MySQL · виберіть запис натисканням на графік або повзунком часу.");
   card.appendChild(historyNote);
   container.appendChild(card);
   let series=[],revision=0,explicitSelection=hasRange&&endTime!==latest,timer=null,availableTimes=[];
@@ -338,7 +362,31 @@
    play.textContent="▶ Відтворити архів";
    card.classList.remove("is-playing");
   }
-  scope.onDispose=stopPlayback;scope.pausePlayback=stopPlayback;scope.canAutoRefresh=()=>!explicitSelection&&timer===null&&!scope.dialogClose&&!scope.historyBusy;
+  let chartAdapter=null,chartHost=null,zoomReset=null;
+  function disposeChart(){chartAdapter?.dispose();chartAdapter=null;chartHost=null;zoomReset?.remove();zoomReset=null;}
+  function renderInteractive(present,timestamps){
+   if(!root.RakursChart||!root.echarts)return false;
+   try{
+    if(!chartAdapter){
+     chartHost=h("div","rv7-echarts");chartHost.setAttribute("role","img");chartHost.setAttribute("aria-label","Інтерактивний графік потужності та заряду АКБ");
+     chartbox.replaceChildren(chartHost);
+     chartAdapter=root.RakursChart.create(chartHost,stamp=>{
+      if(scope.cancelled||!availableTimes.includes(stamp))return;
+      stopPlayback();explicitSelection=true;chosenTime=stamp;chart();
+     });
+     if(!chartAdapter){disposeChart();return false;}
+     zoomReset=h("button","rv7-range rv7-reset-zoom","Скинути масштаб");zoomReset.type="button";
+     zoomReset.addEventListener("click",()=>chartAdapter?.resetZoom());
+     ranges.appendChild(zoomReset);
+    }
+    chartHost.classList.toggle("has-soc",present.some(l=>l.id==="soc"));
+    chartAdapter.update(present,timestamps,chosenTime);
+    return true;
+   }catch(error){
+    console.warn("RAKURS: ECharts fallback",error);disposeChart();return false;
+   }
+  }
+  scope.onDispose=()=>{stopPlayback();disposeChart();};scope.pausePlayback=stopPlayback;scope.canAutoRefresh=()=>!explicitSelection&&timer===null&&!scope.dialogClose&&!scope.historyBusy;
   play.addEventListener("click",()=>{
    if(timer!==null){stopPlayback();return;}
    if(availableTimes.length<2)return;
@@ -374,7 +422,7 @@
     x1:42,y1:y,x2:440,y2:y,class:"rv7-chart-gridline"}));
    availableTimes=timestamps;
    if(!timestamps.length){
-    stopPlayback();
+    disposeChart();stopPlayback();
     chartbox.replaceChildren(h("div","rv7-chart-status",
      failedHistoryRequests?"Архів тимчасово недоступний — помилка API":
        "За цей період немає архівних вимірювань"));
@@ -472,8 +520,11 @@
    });
    plot.appendChild(hit);
    }
-   addHit(layer,180);chartbox.replaceChildren(fitChart(layer));
-   if(present.some(line=>line.id==="soc")){addHit(strip,104);chartbox.append(h("strong","rv7-strip-label","Заряд АКБ, %"),fitChart(strip));}
+   if(!renderInteractive(present,timestamps)){
+    for(const old of chartbox.querySelectorAll("svg.rv7-chart"))chartSizeObserver?.unobserve(old);
+    addHit(layer,180);chartbox.replaceChildren(fitChart(layer));
+    if(present.some(line=>line.id==="soc")){addHit(strip,104);chartbox.append(h("strong","rv7-strip-label","Заряд АКБ, %"),fitChart(strip));}
+   }
    if(!slider){
     slider=h("input");slider.type="range";slider.min="0";
     slider.setAttribute("aria-label","Час архівного запису");
@@ -490,7 +541,7 @@
   }
   async function fetchSeries(){
    const current=++revision;frameRevision++;scope.historyBusy=true;
-   stopPlayback();
+   stopPlayback();disposeChart();
    chartbox.replaceChildren(h("div","rv7-chart-status","Завантаження архіву…"));
    failedHistoryRequests=0;historyError.textContent="";
    legend.replaceChildren();time.textContent="";control.replaceChildren();
