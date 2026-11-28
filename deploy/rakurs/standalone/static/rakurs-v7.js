@@ -432,6 +432,12 @@
    const present=series.filter(line=>!line.diagnostic&&views.has(line.id)&&line.points.length);
    const timestamps=Array.from(new Set(series.filter(line=>!line.diagnostic).flatMap(line=>
     line.points.map(p=>p.timestamp)))).sort();
+   // A cursor inherited from a different signal can be a real sample omitted
+   // by this chart's decimation. Preserve its exact time, not a synthetic value.
+   if(config.sharedCursor&&explicitSelection&&chosenTime===config.sharedCursor&&timestamps.length){
+    const t=Date.parse(chosenTime),lo=hasRange?startTime:Date.parse(timestamps[0]),hi=hasRange?endTime:Date.parse(timestamps.at(-1));
+    if(t>=lo&&t<=hi&&!timestamps.includes(chosenTime)){timestamps.push(chosenTime);timestamps.sort();}
+   }
    const layer=s("svg",{viewBox:"0 0 480 180",class:"rv7-chart",
     role:"img","aria-label":"Архівний графік"});
    const strip=s("svg",{viewBox:"0 0 480 104",class:"rv7-chart rv7-soc-strip",role:"img","aria-label":"Заряд АКБ, %"});
@@ -510,7 +516,7 @@
     onFrame(selectedStamp,series);
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
-    if(series.some(l=>l.resolution==="extrema")&&typeof config.frameLoader==="function"){
+    if((series.some(l=>l.resolution==="extrema")||selectedStamp===config.sharedCursor)&&typeof config.frameLoader==="function"){
      config.frameLoader(selectedStamp).then(result=>{
       if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
       const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
