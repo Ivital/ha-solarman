@@ -45,7 +45,7 @@ let analysisRange=null, overviewRange=null, archiveFocus=null;
 const productCharts=()=>window.RakursProductCharts;
 function sharedCursor(stamp){productCharts()?.select(stamp);}
 function sharedDay(fallback){const r=analysisRange||overviewRange;const t=productCharts()?.getCursor();return localValue(new Date(t||r?.end||fallback)).slice(0,10);}
-function chooseDay(date){const next=new Date(date+"T12:00:00Z");next.setUTCDate(next.getUTCDate()+1);const start=+parseKyiv(date+"T00:00",false),end=+parseKyiv(next.toISOString().slice(0,10)+"T00:00",false)-1;if(setRange(start,end))sharedCursor(null);}
+function chooseDay(date){if(!/^\d{4}-\d\d-\d\d$/.test(date))return;const next=new Date(date+"T12:00:00Z");next.setUTCDate(next.getUTCDate()+1);const start=+parseKyiv(date+"T00:00",false),end=+parseKyiv(next.toISOString().slice(0,10)+"T00:00",false)-1;if(setRange(start,end))sharedCursor(null);}
 function makeProductChart(options){return productCharts()?.create(options)||null;}
 function setRange(start,end){
   if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end||end-start>31*86400000)return false;
