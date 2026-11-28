@@ -179,7 +179,7 @@
   }
   // Visualization only, normalize explicitly reported power units.
   function flowAppearance(reading,direction){
-    if(!reading?.valid||!Number.isFinite(reading.number)||!["forward","reverse"].includes(direction))return null;
+    if(!reading?.valid||reading.quality==="conflicting"||!Number.isFinite(reading.number)||!["forward","reverse"].includes(direction))return null;
     const unit=String(reading.unit||"").trim();
     const kw=["кВт","kW"].includes(unit)?Math.abs(reading.number):["Вт","W"].includes(unit)?Math.abs(reading.number)/1000:null;
     if(kw===null||kw===0)return null;
