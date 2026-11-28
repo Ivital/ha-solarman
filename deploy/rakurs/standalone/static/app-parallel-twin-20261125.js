@@ -1168,7 +1168,9 @@ function technicalBars(label,entries){
   const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 320 "+(entries.length*29+8));svg.setAttribute("role","img");svg.setAttribute("aria-label",label);
   function node(tag,attrs,txt){const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(txt!==undefined)n.textContent=txt;svg.appendChild(n);}
   entries.forEach((x,i)=>{const yy=i*29+3,ok=valid.includes(x);node("text",{x:0,y:yy+13,fill:"currentColor","font-size":11},x.name);node("rect",{x:65,y:yy,width:155,height:15,rx:4,fill:"currentColor",opacity:.10});if(ok)node("rect",{x:65,y:yy,width:Math.abs(Number(x.r.value_decimal))/max*155,height:15,rx:4,fill:["#4788e6","#2e9b83","#c58b2d"][i%3]});node("text",{x:315,y:yy+13,"text-anchor":"end",fill:"currentColor","font-size":11},ok?number(x.r.value_decimal)+" "+x.r.unit:"—");});
-  box.appendChild(svg);return box;
+  const unit=valid[0]?.r?.unit||"";
+  const modern=productCharts()?.bars({label,unit,entries:entries.map(x=>({name:x.name,value:valid.includes(x)&&x.r.value_decimal!=null?Number(x.r.value_decimal):null})),fallback:()=>svg});
+  box.appendChild(modern||svg);return box;
 }
 async function renderSolarAnalysis(cycle,host){
   const devices=await fetchParallelDevices(cycle);
@@ -1226,7 +1228,7 @@ async function renderSolarAnalysis(cycle,host){
       if(value!==null)btn.style.setProperty("--heat",Math.round(12+65*Math.min(1,Math.max(0,value/peak)))+"%");
       btn.title=key+" · "+(value===null?"—":pretty(value)+" кВт·год")+(incomplete?" · неповне погодинне покриття":"");
       btn.setAttribute("aria-label",btn.title);
-      btn.onclick=()=>{day=key;drawCalendar();if(window.innerWidth<=760)calendarBox.open=false;loadDay();};
+      btn.onclick=()=>{day=key;chooseDay(key);drawCalendar();if(window.innerWidth<=760)calendarBox.open=false;loadDay();};
       cells.appendChild(btn);
     }
   }
@@ -1249,7 +1251,7 @@ async function renderSolarAnalysis(cycle,host){
     const [start,end]=bounds(day);
     const result=await Promise.allSettled(devices.map(d=>api("/history/range?"+new URLSearchParams({device:d.device_key,key:"pv_power",start:new Date(start).toISOString(),end:new Date(end-1).toISOString().replace(/Z$/,"999Z"),resolution:"auto"}))));
     if(!current(cycle)||rev!==dayRevision)return;
-    const lines=devices.map((d,i)=>({label:"PV "+d.slot_no,color:Number(d.slot_no)===1?"#ad7109":"#3779d2",dashed:Number(d.slot_no)===2,points:result[i].value?.points||[],failed:result[i].status==="rejected"}));
+    const lines=devices.map((d,i)=>({label:"PV "+d.slot_no,key:"pv_power",slot:Number(d.slot_no),color:productCharts()?.color("pv_power",Number(d.slot_no),document.body.dataset.theme==="dark")||(Number(d.slot_no)===1?"#ad7109":"#3779d2"),dashed:Number(d.slot_no)===2,points:result[i].value?.points||[],failed:result[i].status==="rejected"}));
     function select(stamp){
       const frame=++frameRevision;clearTimeout(timer);
       trackers.textContent="MPPT · "+time(stamp)+" · завантаження…";
@@ -1332,7 +1334,7 @@ async function renderLoadProfile(host,cycle,devices){
         cell.setAttribute("aria-label",cell.title);
         if(!cell.disabled){
           cell.style.setProperty("--intensity",(16+78*(max?Math.max(0,v)/max:0))+"%");
-          cell.onclick=()=>{day.value=d;refresh(d,h);};
+          cell.onclick=()=>{day.value=d;chooseDay(d);refresh(d,h);};
         }
         grid.appendChild(cell);
       }
@@ -1687,10 +1689,10 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice){
   const options=(preferred[groups[0]]||[]).map(key=>items.find(i=>i.key===key)).filter(i=>i&&known.has(i.key));if(!options.length)return;
   const panel=element("details","product-analytics product-equipment-history");panel.appendChild(element("summary","","Динаміка параметрів"));
   const select=element("select","");select.setAttribute("aria-label","Показник обладнання");for(const i of options){const opt=element("option","",i.label);opt.value=i.key;select.appendChild(opt);}select.value=options[0].key;
-  const period=element("select","");period.setAttribute("aria-label","Період обладнання");for(const [v,label] of [[24,"24 години"],[72,"3 доби"],[168,"7 діб"]]){const opt=element("option","",label);opt.value=String(v);period.appendChild(opt);}period.value="24";
+  const period=element("select","");period.setAttribute("aria-label","Період обладнання");for(const [v,label] of [[24,"24 години"],[72,"3 доби"],[168,"7 діб"]]){const opt=element("option","",label);opt.value=String(v);period.appendChild(opt);}period.value=["24","72","168"].includes(String((analysisRange?.end-analysisRange?.start)/3600000))?String((analysisRange.end-analysisRange.start)/3600000):"24";
   const controls=element("div","product-analytics-controls"),body=element("div","");add(controls,select,period);add(panel,controls,body);main.appendChild(panel);let revision=0;
-  async function refresh(){if(!panel.open)return;const token=++revision;body.replaceChildren(element("p","subtle","Читання історії…"));try{const r=await api("/history?key="+encodeURIComponent(select.value)+"&hours="+period.value+"&anchor=latest&resolution=auto"+(sharedDevice?"&device="+encodeURIComponent(sharedDevice):""));if(current(cycle)&&token===revision)body.replaceChildren(interactiveChart(r.points||[],r.signal?.unit||options.find(x=>x.key===select.value)?.unit||""));}catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Історія недоступна","Повторіть запит."));}}
-  panel.addEventListener("toggle",refresh);select.addEventListener("change",refresh);period.addEventListener("change",refresh);
+  async function refresh(){if(!panel.open)return;const token=++revision;body.replaceChildren(element("p","subtle","Читання історії…"));try{const active=analysisRange||overviewRange;const r=await api((active?"/history/range?key="+encodeURIComponent(select.value)+"&"+rangeQuery(active):"/history?key="+encodeURIComponent(select.value)+"&hours="+period.value+"&anchor=latest")+"&resolution=auto"+(sharedDevice?"&device="+encodeURIComponent(sharedDevice):""));if(current(cycle)&&token===revision)body.replaceChildren(interactiveChart(r.points||[],r.signal?.unit||options.find(x=>x.key===select.value)?.unit||"",{key:select.value,...(active||{})}));}catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Історія недоступна","Повторіть запит."));}}
+  panel.addEventListener("toggle",refresh);select.addEventListener("change",refresh);period.addEventListener("change",()=>{const end=(analysisRange||overviewRange)?.end;if(Number.isFinite(end))setRange(end-Number(period.value)*3600000,end);sharedCursor(null);refresh();});
 }
 async function renderGroup(groups, title, cycle) {
   addStatusMessage();
@@ -1979,6 +1981,8 @@ async function renderHistory(cycle, archived) {
   panelRoot.appendChild(tableArea);
   main.appendChild(panelRoot);
   let requestId = 0;
+  if(!analysisRange&&overviewRange)setRange(overviewRange.start,overviewRange.end);
+  if(analysisRange)panelRoot.insertBefore(rangeEditor(analysisRange,refresh),plot);
   async function refresh() {
     const id = ++requestId;
     plot.replaceChildren(element("p", "subtle", "Завантаження історії…"));
