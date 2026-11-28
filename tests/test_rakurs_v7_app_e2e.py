@@ -525,7 +525,7 @@ def run():
                             assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]
                             hourly.screenshot(path=str(OUT/f"hourly-balance-{width}.png"))
 
-                            page.wait_for_selector(".product-comparison-card .product-timeseries")
+                            page.wait_for_selector(".product-comparison-card .product-echarts[data-engine=echarts]")
                             assert page.locator(".product-comparison-card .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                             page.wait_for_selector(".product-energy-row")
                             assert page.locator(".product-energy-row").count()==12
@@ -603,6 +603,7 @@ def run():
                             panel.locator(".solar-tracker-row").first.wait_for()
                             assert panel.locator(".solar-tracker-row").count()==4
                             assert "322 В" in panel.locator(".solar-trackers").inner_text()
+                            panel.locator(".product-echarts[data-engine=echarts]").first.wait_for()
                             assert panel.locator(".product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                             panel.locator(".product-timeseries").first.focus()
                             page.keyboard.press("Home")
@@ -687,6 +688,25 @@ def run():
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
+                # One cursor and period must follow the operator across workspaces.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();page.goto(base+"/#/trends",wait_until="load")
+                graph=page.locator(".trend-card .product-echarts[data-engine=echarts]").first
+                graph.wait_for();graph.focus();page.keyboard.press("Home")
+                selected=graph.get_attribute("data-stamp")
+                assert selected and page.evaluate("RakursProductCharts.getCursor()")==selected
+                assert len(set(page.locator(".trend-card .product-echarts").evaluate_all("els=>els.map(el=>el.dataset.stamp)")))==1
+                initial_range=page.evaluate("RakursProductCharts.getRange()")
+                page.evaluate("location.hash='#/history'")
+                page.wait_for_selector(".history-workspace .product-echarts[data-engine=echarts]")
+                assert page.evaluate("RakursProductCharts.getCursor()")==selected
+                assert page.evaluate("RakursProductCharts.getRange()")==initial_range
+                assert page.locator(".history-workspace .product-echarts").first.get_attribute("data-stamp")==selected
+                page.evaluate("location.hash='#/system'")
+                page.wait_for_selector(".product-health")
+                page.wait_for_function("RakursProductCharts.diagnostics().instances===0")
+                context.close()
+                print("RAKURS_UNIFIED_PRODUCT_CURSOR_RANGE_AND_CHART_DISPOSAL=PASS")
                 # Real standalone server-rendered templates, both themes on desktop and phone.
                 for width,height in [(390,844),(1440,900)]:
                     context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")
