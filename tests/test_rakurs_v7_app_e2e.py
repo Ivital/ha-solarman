@@ -370,7 +370,10 @@ def run():
                     assert "5,43 кВт" in page.locator(
                         ".rv7 [data-node='pv2'] .rv7-node-value").first.text_content()
                     assert not has_real_ssr(page), "Trusted SSR should be replaced only by verified twin response"
-                    assert page.locator(".rv7-chart-stat").count() == 6
+                    assert page.locator(".rv7-chart-stat").count() == 4
+                    assert page.locator(".rv7-soc-strip .rv7-chart-cursor").count() == 1
+                    assert page.locator(".rv7-chart-card").bounding_box()["y"] >= page.locator(".rv7-diagram-card").bounding_box()["y"] + page.locator(".rv7-diagram-card").bounding_box()["height"]
+                    assert page.locator(".rv7-chart-card").bounding_box()["width"] >= page.locator(".rv7-shell").bounding_box()["width"] - 2
                     assert page.get_by_role("button", name="Останній запис").count() == 1
                     assert page.get_by_label("Кінцева дата архіву").input_value()=="2026-11-25"
                     ranges=[parse_qs(urlsplit(path).query) for verb,path in server.calls if urlsplit(path).path=="/api/v1/history/range"]
@@ -411,6 +414,7 @@ def run():
                     png = OUT / f"integrated_{width}_{theme}.png"
                     page.screenshot(path=str(png), full_page=True, animations="disabled")
                     if width < 600:
+                        page.locator(".rv7-solar-toggle").click()
                         page.locator(".rv7-mobile [data-node='pv2']").click()
                         assert "Deye №2" in page.locator(".rv7-panel").text_content()
                         page.keyboard.press("Escape")
@@ -418,6 +422,7 @@ def run():
                         page.get_by_role("tab", name="Інженерний режим").click()
                         assert page.locator(".rv7-engineer tbody tr").count() == 5
                         page.get_by_role("tab", name="Огляд").click()
+                        page.locator(".rv7-solar-toggle").click()
                         page.locator(".rv7-mobile [data-node='inv1']").click()
                         page.locator(".rv7-panel a[href='#/parallel']").click()
                         page.wait_for_function("location.hash === '#/parallel'")
@@ -441,6 +446,8 @@ def run():
                 grid.scroll_into_view_if_needed()
                 scroll_before=motion_page.evaluate("window.scrollY")
                 grid.tap()
+                assert motion_page.locator('[data-profile="grid"]').get_attribute("aria-pressed")=="true"
+                motion_page.get_by_role("button",name="Деталі · Мережа").tap()
                 sheet=motion_page.locator(".rv7-panel")
                 sheet.wait_for(state="visible")
                 motion_page.wait_for_timeout(250)
@@ -692,6 +699,7 @@ def run():
                     context = browser.new_context(viewport={"width": 390, "height": 844})
                     page = context.new_page()
                     page.goto(base + "/", wait_until="load")
+                    page.locator(".rv7-solar-toggle").click()
                     page.wait_for_selector(".rv7-mobile [data-node='pv2']", timeout=20000)
                     if scenario == "d2-down":
                         assert "—" in page.locator(
