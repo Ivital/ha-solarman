@@ -206,9 +206,17 @@
    svg.appendChild(dots);
    // Arc length is cached; every repaint reuses the same clock, not invented telemetry.
    streams.push({track,dots,appearance,direction,particles:null});
-   const length=track.getTotalLength(),p=track.getPointAtLength(length*.58),q=track.getPointAtLength(Math.min(length,length*.58+1));
-   const angle=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI+(direction==="reverse"?180:0);
-   svg.appendChild(s("path",{d:"M-5 -3.5 L1 0 -5 3.5",transform:"translate("+p.x+" "+p.y+") rotate("+angle+")",class:"rv7-monitor-arrow flow-"+tone,"data-arrow":id,"data-direction":direction,"aria-hidden":"true"}));
+   // Static contrast-outlined chevrons remain visible when motion is paused.
+   // A second chevron on long links makes direction legible at a glance.
+   const length=track.getTotalLength();
+   const arrows=s("g",{"data-arrow":id,"data-direction":direction,class:"rv7-direction-markers flow-"+tone,"aria-hidden":"true"});
+   for(const fraction of (length>=160?[.32,.68]:[.5])){
+    const at=length*fraction,p=track.getPointAtLength(at);
+    const a=track.getPointAtLength(Math.max(0,at-2)),b=track.getPointAtLength(Math.min(length,at+2));
+    const angle=Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI+(direction==="reverse"?180:0);
+    arrows.appendChild(s("path",{d:"M-7 -6 L1 -6 L8 0 L1 6 L-7 6 L0 0 Z",transform:"translate("+p.x+" "+p.y+") rotate("+angle+")",class:"rv7-monitor-arrow","data-position":fraction}));
+   }
+   svg.appendChild(arrows);
   }
   const hub=s("g",{"data-node":"bus",role:"button",tabindex:"0","aria-label":labels.bus});
   hub.appendChild(s("circle",{cx:hx,cy:hy,r:hubRadius,class:"rv7-monitor-hub"}));
