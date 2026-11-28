@@ -13,6 +13,8 @@ body[data-theme="dark"]{background:#0b1625}
 #test-stage{margin:auto;width:100%;max-width:1570px}
 </style>
 <script src="../deploy/rakurs/standalone/static/rakurs-v7-model.js"></script>
+<script src="../deploy/rakurs/standalone/static/vendor/echarts-6.1.0.common.min.js"></script>
+<script src="../deploy/rakurs/standalone/static/rakurs-chart.js"></script>
 <script src="../deploy/rakurs/standalone/static/rakurs-v7.js"></script>
 </head>
 <body data-theme="light">
@@ -22,6 +24,7 @@ body[data-theme="dark"]{background:#0b1625}
 (function(){
  const p=new URLSearchParams(location.search);
  const theme=p.get("theme")==="dark"?"dark":"light";
+ if(p.get("engine")==="svg")window.echarts=undefined;
  document.body.setAttribute("data-theme",theme);
  const t="2026-11-25T00:16:18Z";
  const r=(value,unit="кВт")=>({value_decimal:value,unit,observed_at_utc:t});
