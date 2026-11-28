@@ -50,6 +50,7 @@ function makeProductChart(options){return productCharts()?.create(options)||null
 function setRange(start,end){
   if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end||end-start>31*86400000)return false;
   analysisRange={start,end};productCharts()?.setRange(start,end);
+  const selected=productCharts()?.getCursor();if(selected&&(Date.parse(selected)<start||Date.parse(selected)>end))sharedCursor(null);
   return true;
 }
 function rangeQuery(range){
@@ -1003,12 +1004,12 @@ async function renderComparativeAnalytics(cycle,devices){
     let forecast=[];
     if(metric[0]==="pv_power" && end>=Date.now()-3600000 && start<Date.now()+72*3600000){
       const data=await api("/solar-forecast").catch(()=>null);
-      if(data?.state==="available")forecast=(data.arrays||[]).map(a=>({label:"Прогноз PV "+a.slot,forecast:true,points:(a.hours||[]).filter(h=>Date.parse(h.start_utc)>=start && Date.parse(h.start_utc)<=end).map(h=>({observed_at_utc:h.start_utc,value_decimal:h.kw}))})).filter(l=>l.points.length);
+      if(data?.state==="available")forecast=(data.arrays||[]).map(a=>({label:"Прогноз PV "+a.slot,key:"pv_power",slot:Number(a.slot),forecast:true,points:(a.hours||[]).filter(h=>Date.parse(h.start_utc)>=start && Date.parse(h.start_utc)<=end).map(h=>({observed_at_utc:h.start_utc,value_decimal:h.kw}))})).filter(l=>l.points.length);
     }
     if(!current(cycle)||token!==requestNo)return;
     clear(body);
     const card=element("article","product-comparison-card product-comparison-full");
-    const lines=devices.map((d,i)=>({label:deviceLabel(d,i),points:results[i].status==="fulfilled"?(results[i].value.points||[]):[],failed:results[i].status!=="fulfilled"}));
+    const lines=devices.map((d,i)=>({label:deviceLabel(d,i),key:metric[0],slot:Number(d.slot_no),points:results[i].status==="fulfilled"?(results[i].value.points||[]):[],failed:results[i].status!=="fulfilled"}));
     const units=[...new Set(lines.flatMap(l=>l.points.map(p=>p.unit).filter(Boolean)))];
     if(units.length>1)card.appendChild(createEmpty("Різні одиниці вимірювання","Порівняння потребує однакових одиниць."));
     else {
@@ -1084,9 +1085,9 @@ async function renderComparativeAnalytics(cycle,devices){
 function multiDeviceChart(lines,unit,first,last,onSelect=null){
   if(!productCharts()?.available())return legacyMultiDeviceChart(lines,unit,first,last,onSelect);
   const host=element("div","product-chart-interactive product-overlay-chart"),plot=element("div","product-zoom-plot"),legend=element("div","product-chart-legend"),controls=element("div","product-zoom-controls");
-  const all=lines.flatMap(l=>l.points.filter(p=>p.value_decimal!=null&&p.value_decimal!=="").map(p=>p.observed_at_utc)).filter(s=>Number.isFinite(Date.parse(s))).sort();
+  const measured=lines.some(l=>!l.forecast&&l.points.length),all=lines.filter(l=>!measured||!l.forecast).flatMap(l=>l.points.filter(p=>p.value_decimal!=null&&p.value_decimal!=="").map(p=>p.observed_at_utc)).filter(s=>Number.isFinite(Date.parse(s))).sort();
   if(!all.length)return legacyMultiDeviceChart(lines,unit,first,last,onSelect);
-  let selected=productCharts().getCursor();if(!selected||Date.parse(selected)<first||Date.parse(selected)>last)selected=all.at(-1);
+  let selected=measured?productCharts().getCursor():null;if(!selected||Date.parse(selected)<first||Date.parse(selected)>last)selected=all.at(-1);
   let from=first,to=last;
   const archiveButtons=[];
   for(const l of lines){
@@ -1096,7 +1097,7 @@ function multiDeviceChart(lines,unit,first,last,onSelect=null){
   function pick(stamp){selected=stamp;for(const [l,b] of archiveButtons)b.disabled=!l.points.some(p=>productCharts().canonical(p.observed_at_utc)===productCharts().canonical(stamp)&&p.value_decimal!=null);onSelect?.(stamp);}
   function draw(){
     const visible=lines.map(l=>({...l,points:l.points.filter(p=>Date.parse(p.observed_at_utc)>=from&&Date.parse(p.observed_at_utc)<=to)}));
-    const graph=makeProductChart({lines:visible,unit,start:from,end:to,initialStamp:selected,zoom:true,onSelect:pick,sync:!lines.some(l=>l.forecast),fallback:()=>legacyMultiDeviceChart(visible,unit,from,to,onSelect)});
+    const graph=makeProductChart({lines:visible,unit,start:from,end:to,initialStamp:selected,zoom:true,onSelect:pick,sync:!lines.every(l=>l.forecast),fallback:()=>legacyMultiDeviceChart(visible,unit,from,to,onSelect)});
     plot.replaceChildren(graph||createEmpty("Немає точок","За вибраний період немає числових записів."));
   }
   function zoom(f){const width=Math.min(last-first,Math.max(Math.min(last-first,60000),(to-from)*f)),middle=(to+from)/2;from=Math.max(first,Math.min(last-width,middle-width/2));to=from+width;draw();}
@@ -1251,7 +1252,7 @@ async function renderSolarAnalysis(cycle,host){
     const [start,end]=bounds(day);
     const result=await Promise.allSettled(devices.map(d=>api("/history/range?"+new URLSearchParams({device:d.device_key,key:"pv_power",start:new Date(start).toISOString(),end:new Date(end-1).toISOString().replace(/Z$/,"999Z"),resolution:"auto"}))));
     if(!current(cycle)||rev!==dayRevision)return;
-    const lines=devices.map((d,i)=>({label:"PV "+d.slot_no,key:"pv_power",slot:Number(d.slot_no),color:productCharts()?.color("pv_power",Number(d.slot_no),document.body.dataset.theme==="dark")||(Number(d.slot_no)===1?"#ad7109":"#3779d2"),dashed:Number(d.slot_no)===2,points:result[i].value?.points||[],failed:result[i].status==="rejected"}));
+    const lines=devices.map((d,i)=>({label:"PV "+d.slot_no,key:"pv_power",slot:Number(d.slot_no),color:productCharts()?.available()?undefined:(Number(d.slot_no)===1?"#ad7109":"#3779d2"),dashed:Number(d.slot_no)===2,points:result[i].value?.points||[],failed:result[i].status==="rejected"}));
     function select(stamp){
       const frame=++frameRevision;clearTimeout(timer);
       trackers.textContent="MPPT · "+time(stamp)+" · завантаження…";
@@ -1296,7 +1297,7 @@ function renderSolarForecast(cycle){
         const text=data.state==="not_configured"?"Потрібні координати установки, потужність і орієнтація обох PV-масивів та дозвіл на метеосервіс.":data.state==="configuration_error"?"Перевірте конфігурацію прогнозу на сервері.":"Метеодані тимчасово недоступні.";
         body.appendChild(element("p","subtle",data.state==="not_configured"?"Прогноз очікує на налаштування. "+text:text));loaded=false;return;
       }
-      const lines=data.arrays.map(a=>({label:"Deye №"+a.slot,points:a.hours.map(r=>({observed_at_utc:r.start_utc,value_decimal:r.kw,unit:"кВт"}))}));
+      const lines=data.arrays.map(a=>({label:"Deye №"+a.slot,key:"pv_power",slot:Number(a.slot),forecast:true,points:a.hours.map(r=>({observed_at_utc:r.start_utc,value_decimal:r.kw,unit:"кВт"}))}));
       const times=lines.flatMap(l=>l.points.map(p=>Date.parse(p.observed_at_utc))).filter(Number.isFinite);
       if(!times.length){body.appendChild(createEmpty("Немає прогнозних годин","Повторіть запит."));loaded=false;return;}
       add(body,element("strong","",number(data.estimated_kwh)+" кВт·год · "+data.common_hours+" спільних годин"),
@@ -1923,7 +1924,7 @@ function interactiveChart(points,unit,domain={}){
   const times=valid.map(p=>Date.parse(p.observed_at_utc)),first=domain.start??Math.min(...times),last=domain.end??Math.max(...times);
   let start=first,end=last,pinch=null;
   const status=element("span","subtle");
-  function redraw(){const subset=valid.filter(p=>{const t=Date.parse(p.observed_at_utc);return t>=start&&t<=end;});plot.replaceChildren(svgChart(subset,unit,{...domain,start,end}));status.textContent=time(new Date(start).toISOString())+" — "+time(new Date(end).toISOString());}
+  function redraw(){const subset=(points||[]).filter(p=>{const t=Date.parse(p.observed_at_utc);return Number.isFinite(t)&&t>=start&&t<=end;});plot.replaceChildren(svgChart(subset,unit,{...domain,start,end}));status.textContent=time(new Date(start).toISOString())+" — "+time(new Date(end).toISOString());}
   function windowAt(center,width){const extent=last-first;const w=Math.min(extent,Math.max(Math.min(60000,extent),width));start=Math.max(first,Math.min(last-w,center-w/2));end=start+w;redraw();}
   function zoom(f){windowAt((start+end)/2,(end-start)*f);}
   for(const [label,name,action] of [["−","Зменшити масштаб",()=>zoom(2)],["+","Збільшити масштаб",()=>zoom(.5)],["‹","Попередній проміжок",()=>windowAt((start+end)/2-(end-start)*.5,end-start)],["›","Наступний проміжок",()=>windowAt((start+end)/2+(end-start)*.5,end-start)],["Увесь","Скинути масштаб",()=>{start=first;end=last;redraw();}]]){
@@ -3270,7 +3271,7 @@ async function renderArchive(cycle) {
         if(moved&&Math.abs(point(f)-point(g))>=1){range={start:point(Math.min(f,g)),end:point(Math.max(f,g))};inputs();refresh();}
         else {const target=point(f);select(times.reduce((a,b)=>Math.abs(Date.parse(a)-target)<=Math.abs(Date.parse(b)-target)?a:b));}};
       svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();if(e.key==="Home"||e.key==="End")select(e.key==="Home"?times[0]:times.at(-1));else inspect.querySelectorAll("button")[e.key==="ArrowLeft"?0:1]?.click();}};
-      const modern=makeProductChart({lines:ids.map(i=>({label:series[i].label,key:series[i].key,color:palette[i%palette.length],dashed:i%2===1,points:display[i].points})),unit,start:range.start,end:range.end,zoom:true,initialStamp:selected,onSelect:stamp=>select(stamp),fallback:()=>svg});
+      const modern=makeProductChart({lines:ids.map(i=>({label:series[i].label,key:series[i].key,slot:Number(devices.find(d=>d.device_key===series[i].d)?.slot_no||1),dashed:i%2===1,points:display[i].points})),unit,start:range.start,end:range.end,zoom:true,initialStamp:selected,onSelect:stamp=>select(stamp),fallback:()=>svg});
       if(modern)cursors.push(t=>modern.showStamp(Date.parse(t),null,t));
       plot.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
     }
