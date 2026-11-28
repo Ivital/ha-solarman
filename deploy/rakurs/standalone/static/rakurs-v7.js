@@ -609,26 +609,19 @@
    let displayed=snap;
    const inspector=h("button","rv7-range rv7-node-inspector");inspector.type="button";inspector.hidden=true;
    headActions.prepend(inspector);
-   let expanded=false;
-   const solarToggle=h("button","rv7-solar-toggle");solarToggle.type="button";
+   const solarTotal=h("span","rv7-solar-total");
    const show=(id,trigger)=>{
     if(["grid","battery","load"].includes(id)){
      scope.selectProfile?.(id);inspector.hidden=false;inspector.textContent="Деталі · "+labels[id];
      inspector.onclick=()=>modal(app,displayed,id,inspector,scope);
     }else modal(app,displayed,id,trigger,scope);
    };
-   solarToggle.onclick=()=>{expanded=!expanded;paint();};
-   diagramCard.appendChild(solarToggle);
+   diagramCard.appendChild(solarTotal);
    function paint(){
     const mobile=diagram(displayed,show,true);
     const pv=displayed.sources.map(item=>item.reading);
     const sum=pv.length===2&&pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit)?M.pretty(pv[0].number+pv[1].number)+" кВт":"—";
-    solarToggle.textContent="Сонце · "+sum+(expanded?" ▴":" ▾");
-    solarToggle.setAttribute("aria-expanded",String(expanded));
-    if(!expanded){
-     mobile.setAttribute("viewBox","0 132 360 137");mobile.classList.add("rv7-folded");
-     mobile.querySelectorAll("[data-node^=pv],[data-node^=inv]").forEach(node=>node.setAttribute("display","none"));
-    }
+    solarTotal.textContent="Сонце разом · "+sum;
     wrapped.replaceChildren(diagram(displayed,show,false),mobile);
    }
    paint();

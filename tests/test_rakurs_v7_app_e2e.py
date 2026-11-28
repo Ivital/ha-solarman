@@ -390,6 +390,8 @@ def run():
                     assert not any(word in page.locator(".rv7").inner_text().lower() for word in ["тестові дані", "демонстраційний стан"])
                     if width < 600:
                         assert page.locator("body.rakurs-v7-overview").count() == 1
+                        for label in ["Deye №1", "Deye №2"]:
+                            assert page.get_by_role("button", name=label, exact=True).is_visible()
                         assert not page.locator(".topbar .mobile-heading-row").is_visible()
                         first_screen = page.evaluate("""() => ({
                           navTop: document.querySelector(".mobile-tabs").getBoundingClientRect().top,
@@ -414,7 +416,6 @@ def run():
                     png = OUT / f"integrated_{width}_{theme}.png"
                     page.screenshot(path=str(png), full_page=True, animations="disabled")
                     if width < 600:
-                        page.locator(".rv7-solar-toggle").click()
                         page.locator(".rv7-mobile [data-node='pv2']").click()
                         assert "Deye №2" in page.locator(".rv7-panel").text_content()
                         page.keyboard.press("Escape")
@@ -422,7 +423,6 @@ def run():
                         page.get_by_role("tab", name="Інженерний режим").click()
                         assert page.locator(".rv7-engineer tbody tr").count() == 5
                         page.get_by_role("tab", name="Огляд").click()
-                        page.locator(".rv7-solar-toggle").click()
                         page.locator(".rv7-mobile [data-node='inv1']").click()
                         page.locator(".rv7-panel a[href='#/parallel']").click()
                         page.wait_for_function("location.hash === '#/parallel'")
@@ -699,7 +699,6 @@ def run():
                     context = browser.new_context(viewport={"width": 390, "height": 844})
                     page = context.new_page()
                     page.goto(base + "/", wait_until="load")
-                    page.locator(".rv7-solar-toggle").click()
                     page.wait_for_selector(".rv7-mobile [data-node='pv2']", timeout=20000)
                     if scenario == "d2-down":
                         assert "—" in page.locator(

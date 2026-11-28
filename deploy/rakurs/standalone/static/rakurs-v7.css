@@ -708,10 +708,9 @@ body[data-theme] .solar-analysis .product-chart-legend span[data-series="1"]:bef
 .rv7-chart-card .rv7-chart{width:100%;height:clamp(175px,21vw,270px);max-height:none}
 .rv7-chart-card .rv7-soc-strip{height:100px}
 .rv7-strip-label{display:block;padding-inline:10px;color:var(--v7-muted);font-size:12px}
-.rv7-solar-toggle{display:none}
-.rv7-diagram.rv7-folded{overflow:hidden}
+.rv7-solar-total{display:none}
 @media(max-width:600px){
- .rv7-solar-toggle{display:block;margin:4px auto;padding:7px 16px;border:1px solid var(--v7-line);border-radius:8px;background:var(--v7-card);color:var(--v7-pv);font-weight:700}
+ .rv7-solar-total{display:block;text-align:center;color:var(--v7-pv);font-weight:700}
  .rv7-profiles{padding:6px 8px}
 }
 .rv7-diagram.rv7-desktop{max-width:none}
