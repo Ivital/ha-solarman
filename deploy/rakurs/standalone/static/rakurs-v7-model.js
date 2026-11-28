@@ -177,6 +177,16 @@
     return {direction:incoming?"reverse":"forward",
       label:key==="battery_power"?(incoming?"Розряд":"Заряд"):(incoming?"Імпорт":"Експорт")};
   }
+  // Visual scaling only: preserve raw report, sign and unit in all displayed values.
+  // Fixed reference scale across paths avoids misleading relative changes.
+  function flowAppearance(reading,direction){
+    if(!reading?.valid||!Number.isFinite(reading.number)||!["forward","reverse"].includes(direction))return null;
+    const unit=String(reading.unit||"").trim();
+    const kw=["кВт","kW"].includes(unit)?Math.abs(reading.number):["Вт","W"].includes(unit)?Math.abs(reading.number)/1000:null;
+    if(kw===null||kw===0)return null;
+    const intensity=Math.min(1,Math.log1p(kw)/Math.log1p(40));
+    return {width:1.6+4.2*intensity,duration:2.8-2.05*intensity};
+  }
   // Only combine report counters covering exactly the same interval. PV is
   // independent according to the owner topology; common counters count once.
   // This is arithmetic on stored reports, not verification of electrical metering.
@@ -234,6 +244,6 @@
     if(power.valid&&["кВт","kW"].includes(values?.battery_power?.unit)&&power.number>0&&soc.observed_at_utc&&power.observed_at_utc===soc.observed_at_utc)result.hours=result.energyKwh/power.number;
     return result;
   }
-  return Object.freeze({snapshot,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({snapshot,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
