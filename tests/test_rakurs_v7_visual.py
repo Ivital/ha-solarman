@@ -39,7 +39,7 @@ if __name__ == '__main__':
     def ready(page) -> None:
         page.wait_for_selector(".rv7 [data-node='pv1']", state="attached", timeout=20000)
         page.wait_for_function(
-            "() => !!document.querySelector('.rv7 .rv7-chart-line')",
+            "() => !!document.querySelector('.rv7-echarts[data-engine=echarts]')",
             timeout=20000
         )
         page.evaluate("() => document.fonts.ready")
@@ -56,6 +56,33 @@ if __name__ == '__main__':
             raise AssertionError(f"Horizontal overflow {case}: {metrics}")
         if metrics["right"] > metrics["inner"] + 2:
             raise AssertionError(f"Dashboard outside viewport {case}: {metrics}")
+
+
+    def assert_direction_markers(board) -> None:
+        # Check the rendered chevron orientation against the actual path tangent,
+        # rather than trusting the direction attribute alone.
+        issues = board.evaluate("""svg=>{
+          const issues=[];
+          for(const track of svg.querySelectorAll('[data-motion]')){
+            const id=track.dataset.motion,dir=track.dataset.direction;
+            const group=svg.querySelector('[data-arrow="'+id+'"]');
+            if(!group||group.dataset.direction!==dir){issues.push(id+' missing direction');continue;}
+            const len=track.getTotalLength(),paths=[...group.querySelectorAll('path')];
+            if(paths.length!==(len>=160?2:1))issues.push(id+' count');
+            for(const arrow of paths){
+              const at=len*Number(arrow.dataset.position),a=track.getPointAtLength(Math.max(0,at-2)),b=track.getPointAtLength(Math.min(len,at+2));
+              const m=arrow.transform.baseVal.consolidate().matrix,sign=dir==='reverse'?-1:1;
+              const dot=(m.a*(b.x-a.x)+m.b*(b.y-a.y))*sign;
+              const style=getComputedStyle(arrow),rect=arrow.getBoundingClientRect();
+              if(dot<=0||rect.width<6||rect.height<6||style.fill!=='rgb(255, 255, 255)'||style.stroke!=='rgb(22, 39, 59)'||style.display==='none'||Number(style.opacity)<.99)issues.push(id+' unreadable or reversed');
+            }
+          }
+          for(const group of svg.querySelectorAll('[data-arrow]')){
+            if(!svg.querySelector('[data-motion="'+group.dataset.arrow+'"]'))issues.push(group.dataset.arrow+' fabricated');
+          }
+          return issues;
+        }""")
+        assert not issues, issues
 
 
     def assert_graph_connections(page, mobile: bool) -> None:
@@ -106,6 +133,7 @@ if __name__ == '__main__':
         assert board.locator("[data-flow='pv1'].is-active").count() == 1
         assert board.locator("[data-flow='pv2'].is-active").count() == 1
         assert board.locator("[data-flow='grid'].is-idle").count() == 1
+        assert_direction_markers(board)
 
 
 
@@ -207,6 +235,26 @@ if __name__ == '__main__':
             assert page.get_by_role("button", name="Відтворити архів").get_attribute("aria-pressed") == "false"
             print("V7_BROWSER_EXPLICIT_ARCHIVE_PLAY_PAUSE=PASS")
             print("V7_BROWSER_HISTORY_CURSOR_UPDATES_SVG=PASS")
+            # Verify actual ECharts runtime, two linked grids and an exact point selected by a real click.
+            board=page.locator(".rv7-echarts")
+            assert board.locator("canvas").count()>=1
+            assert board.evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();return echarts.version==="6.1.0"&&o.grid.length===2&&o.axisPointer[0].link[0].xAxisIndex==="all"&&o.dataZoom.length===2&&o.series.some(s=>s.id==="pv1"&&s.connectNulls===false)}""")
+            assert board.evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();const s=o.series.filter(x=>['pv1','pv2','load'].includes(x.id));return s.length===3&&new Set(s.map(x=>x.lineStyle.color)).size===3}""")
+            assert page.locator(".rv7-chart-card .rv7-ranges .rv7-range").evaluate_all("els=>els.every(e=>getComputedStyle(e).whiteSpace==='nowrap')")
+            before=board.get_attribute("data-selected")
+            pos=board.evaluate("""el=>{const c=echarts.getInstanceByDom(el),o=c.getOption(),points=o.series.find(s=>s.id==='pv1').data.filter(p=>p[1]!==null),p=points[Math.floor(points.length/2)],xy=c.convertToPixel({gridIndex:0},p),r=el.getBoundingClientRect();return [r.left+xy[0],r.top+xy[1]]}""")
+            board.scroll_into_view_if_needed()
+            pos=board.evaluate("""el=>{const c=echarts.getInstanceByDom(el),points=c.getOption().series.find(s=>s.id==='pv1').data.filter(p=>p[1]!==null),p=points[Math.floor(points.length/2)],xy=c.convertToPixel({gridIndex:0},p),r=el.getBoundingClientRect();return [r.left+xy[0],r.top+xy[1]]}""")
+            page.mouse.click(*pos)
+            page.wait_for_function("(old)=>document.querySelector('.rv7-echarts').dataset.selected!==old",arg=before)
+            selected=board.get_attribute("data-selected")
+            board.evaluate("el=>echarts.getInstanceByDom(el).dispatchAction({type:'dataZoom',start:20,end:80})")
+            assert board.evaluate("el=>echarts.getInstanceByDom(el).getOption().dataZoom[0].start")>0
+            page.get_by_role("button",name="Скинути масштаб").click()
+            assert board.evaluate("el=>echarts.getInstanceByDom(el).getOption().dataZoom[0].start")==0
+            assert board.get_attribute("data-selected")==selected
+            page.screenshot(path=str(OUT/"echarts_exact_cursor_zoom.png"),full_page=True)
+            print("RAKURS_ECHARTS_REAL_CANVAS_LINKED_CURSOR_ZOOM_CLICK=PASS")
 
             # Dedicated engineering workspace, both physical device reports and registers.
             page.get_by_role("tab", name="Інженерний режим").click()
@@ -251,6 +299,7 @@ if __name__ == '__main__':
             paused=coords()
             ap.wait_for_timeout(250)
             assert paused==coords()
+            assert_direction_markers(ap.locator(".rv7-mobile"))
             ap.get_by_role("button",name="Анімація енергопотоків").click()
             ap.wait_for_timeout(250)
             assert paused!=coords()
@@ -268,7 +317,29 @@ if __name__ == '__main__':
                 else:
                     assert arrow.count()==0
                 assert ap.locator(".rv7-mobile [data-motion=battery]").count()==(1 if direction in {"forward","reverse"} else 0)
+            for theme in ("light","dark"):
+                for scenario,node,direction,label in [
+                    ("archive","battery","forward","Заряд"),("discharge","battery","reverse","Розряд"),
+                    ("grid-import","grid","reverse","Імпорт"),("grid-export","grid","forward","Експорт"),
+                    ("grid-conflict","grid","unknown","Різні звіти"),("grid-missing","grid","none","Немає даних"),
+                    ("archive","grid","none","Очікування"),("load-agreed","load","forward",None)]:
+                    ap.goto(FIXTURE+"?scenario="+scenario+"&theme="+theme,wait_until="load")
+                    ready(ap)
+                    for mode in ("Основний","Голограма"):
+                        ap.get_by_role("button",name=mode,exact=True).click()
+                        board=ap.locator(".rv7-mobile")
+                        assert_direction_markers(board)
+                        arrows=board.locator(f"[data-arrow='{node}']")
+                        if direction in ("forward","reverse"):
+                            assert arrows.count()==1 and arrows.get_attribute("data-direction")==direction
+                        else:
+                            assert arrows.count()==0
+                        if label:
+                            assert label in board.locator(f"[data-node='{node}']").text_content()
+                        if scenario in ("grid-import","grid-export","discharge"):
+                            ap.screenshot(path=str(OUT/f"direction_{scenario}_{theme}_{'holo' if mode=='Голограма' else 'standard'}.png"),full_page=True,animations="disabled")
             animated.close()
+            print("RAKURS_STATIC_DIRECTION_CHEVRONS_LIGHT_DARK_REDUCED_MOTION=PASS")
             print("RAKURS_BATTERY_CHARGE_DISCHARGE_IDLE_CONFLICT=PASS")
             print("RAKURS_REAL_ANIMATION_DIRECTION_PAUSE_REDUCED_MOTION=PASS")
 
@@ -279,6 +350,11 @@ if __name__ == '__main__':
             })""")
             assert "is-playing" not in state["ui"]
             assert_no_horizontal_overflow(page, "mobile_interactions")
+            page.goto(FIXTURE+"?engine=svg",wait_until="load")
+            page.wait_for_selector(".rv7-chart-line",timeout=20000)
+            assert page.locator(".rv7-echarts").count()==0
+            page.screenshot(path=str(OUT/"svg_fallback.png"),full_page=True)
+            print("RAKURS_ECHARTS_OFFLINE_SVG_FALLBACK=PASS")
             mobile.close()
         finally:
             browser.close()

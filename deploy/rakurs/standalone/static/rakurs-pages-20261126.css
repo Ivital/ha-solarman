@@ -47,3 +47,9 @@ body[data-theme=dark] .auth-error{background:#492b35;color:#ffc3c7;border-color:
 body[data-theme] .page-theme-toggle{padding:9px 13px;border:1px solid var(--line);border-radius:10px;
  background:var(--soft);color:var(--ink);font-size:12px;font-weight:700;cursor:pointer}
 body[data-theme] .auth-theme-wrap{position:absolute;right:18px;top:16px}
+
+/* Fill the complete browser canvas, including below short server pages. */
+:root:has(body[data-theme=light]){background:#f3f7fd;color-scheme:light}
+:root:has(body[data-theme=dark]){background:#0b1728;color-scheme:dark}
+body[data-theme]{min-height:100vh;min-height:100dvh}
+body[data-theme] .panel-head{border-color:var(--line)}

@@ -25,6 +25,7 @@ TEMPLATES = ROOT / "deploy/rakurs/standalone/templates"
 OUT = Path(os.environ.get("RAKURS_V7_SCREENSHOTS", "artifacts/rakurs-v7")).resolve()
 OUT.mkdir(parents=True, exist_ok=True)
 TEMPLATE = None  # assigned by run(); importable by other unittest suites
+PAGE_TEMPLATES = {}
 MEASURED = "2026-11-25T00:16:18.000786Z"
 D1 = "integration_deye_1"
 D2 = "integration_deye_2"
@@ -105,6 +106,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             html = TEMPLATE.render(initial_cards=SSR).encode("utf-8")
             self.respond(200, html, "text/html; charset=utf-8")
+            return
+        if path == "/login":
+            html=PAGE_TEMPLATES["login"].render(csrf="isolated-browser-fixture",error=None,next_path="/").encode("utf-8")
+            self.respond(200,html,"text/html; charset=utf-8")
+            return
+        if path in {"/deye","/deye/modbus"}:
+            section="overview" if path=="/deye" else "modbus"
+            fields=[{"label_uk":"Сонячна генерація","signal_key":"pv_power","display_value":"5,1","unit":"кВт","group_name":"PV","field_name":"PV power","register_display":"—"}]
+            html=PAGE_TEMPLATES["deye_server"].render(title="Архів Deye" if section=="overview" else "Modbus P3",section=section,fields=fields,summary=[{"label":"PV","value":"5,1","unit":"кВт"}],timestamp=MEASURED,count=len(fields)).encode("utf-8")
+            self.respond(200,html,"text/html; charset=utf-8")
             return
         if path.startswith("/static/"):
             name = path.removeprefix("/static/")
@@ -279,8 +290,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def wait_rendered(page):
     page.wait_for_selector(".rv7 [data-node='pv1']", state="attached", timeout=20000)
-    page.wait_for_selector(".rv7 .rv7-chart-line", timeout=20000)
-    assert any(" L" in (d or "") for d in page.locator(".rv7 .rv7-chart-line").evaluate_all("(els) => els.map(e => e.getAttribute('d'))")), "Regular sparse history must retain visible line segments"
+    page.wait_for_selector(".rv7-echarts[data-engine=echarts]", timeout=20000)
+    assert page.locator(".rv7-echarts").evaluate("""el=>echarts.getInstanceByDom(el).getOption().series.some(s=>s.type==='line'&&s.data.some((p,i)=>i>0&&p[1]!=null&&s.data[i-1][1]!=null))"""), "Regular sparse history must retain visible line segments"
 
 
 def has_real_ssr(page):
@@ -291,7 +302,9 @@ def run():
     global TEMPLATE
     from jinja2 import Environment, FileSystemLoader
     from playwright.sync_api import sync_playwright
-    TEMPLATE = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=True).get_template("index.html")
+    env=Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=True)
+    TEMPLATE=env.get_template("index.html")
+    PAGE_TEMPLATES.update({name:env.get_template(name+".html") for name in ("login","deye_server")})
     server = TestServer()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -371,7 +384,7 @@ def run():
                         ".rv7 [data-node='pv2'] .rv7-node-value").first.text_content()
                     assert not has_real_ssr(page), "Trusted SSR should be replaced only by verified twin response"
                     assert page.locator(".rv7-chart-stat").count() == 4
-                    assert page.locator(".rv7-soc-strip .rv7-chart-cursor").count() == 1
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();return o.grid.length===2&&o.series.filter(s=>s.id.startsWith("cursor-")&&s.markLine.data.length===1).length===2}""")
                     assert page.locator(".rv7-chart-card").bounding_box()["y"] >= page.locator(".rv7-diagram-card").bounding_box()["y"] + page.locator(".rv7-diagram-card").bounding_box()["height"]
                     assert page.locator(".rv7-chart-card").bounding_box()["width"] >= page.locator(".rv7-shell").bounding_box()["width"] - 2
                     assert page.get_by_role("button", name="Останній запис").count() == 1
@@ -481,7 +494,7 @@ def run():
                     "system": ".kv",
                     "settings": ".settings-panel"
                 }
-                for width,height,theme in [(390,844,"light"),(1440,900,"dark")]:
+                for width,height,theme in [(390,844,"light"),(390,844,"dark"),(1440,900,"light"),(1440,900,"dark")]:
                     server.scenario = "normal"
                     context = browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",timezone_id="America/New_York",reduced_motion="reduce")
                     context.add_init_script(script=f"localStorage.setItem('rakurs_theme','{theme}')")
@@ -668,7 +681,34 @@ def run():
                             assert page.locator("details.parallel-raw-viewer").first.get_attribute("open") is not None
                         page.screenshot(path=str(OUT / f"route_{route}_{width}_{theme}.png"),full_page=True,animations="disabled")
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
-                        print(f"PRODUCT_ROUTE_{route}_{width}=PASS")
+                        print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
+                    context.close()
+                # Real standalone server-rendered templates, both themes on desktop and phone.
+                for width,height in [(390,844),(1440,900)]:
+                    context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")
+                    page=context.new_page();errors=[]
+                    page.on("pageerror",lambda error:errors.append(str(error)))
+                    for route in ["/login","/deye","/deye/modbus"]:
+                        page.goto(base+route,wait_until="load")
+                        page.locator("#page-theme-toggle").wait_for()
+                        for theme in ("light","dark"):
+                            if page.locator("body").get_attribute("data-theme")!=theme:
+                                page.locator("#page-theme-toggle").click()
+                            assert page.locator("body").get_attribute("data-theme")==theme
+                            assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth+2"),(route,width,theme)
+                            canvas=page.evaluate("""()=>({root:getComputedStyle(document.documentElement).backgroundColor,body:getComputedStyle(document.body).minHeight,height:document.body.getBoundingClientRect().height,viewport:innerHeight})""")
+                            assert canvas["root"]==("rgb(243, 247, 253)" if theme=="light" else "rgb(11, 23, 40)"),(route,width,theme,canvas)
+                            assert canvas["height"]>=canvas["viewport"]-1,(route,width,theme,canvas)
+                            if route=="/login":
+                                assert page.locator("form[action='/login'][method='post']").is_visible()
+                            else:
+                                assert page.locator("table tbody tr").count()==1
+                                assert page.locator("nav a[aria-current=page]").get_attribute("href")==route
+                            assert not errors,errors
+                            name=route.strip("/").replace("/","-")
+                            page.screenshot(path=str(OUT/f"server_{name}_{width}_{theme}.png"),full_page=True,animations="disabled")
+                            report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
+                            print(f"SERVER_PAGE_{name}_{width}_{theme}=PASS")
                     context.close()
                 for scenario in ["twin-down", "both-down"]:
                     server.scenario = scenario
