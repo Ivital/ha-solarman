@@ -629,10 +629,10 @@
     const bat=displayed.reports.battery_power,grid=displayed.reports.grid_power,gridReading=grid.reading;
     const batteryMagnitude=bat.reading.valid?M.fmt({...bat.reading,number:Math.abs(bat.reading.number)}):"—";
     const rows=[
-      ["pv","Генерація",sum,"Два сонячні масиви"],
-      ["load","Споживання",M.fmt(displayed.reports.load_power.reading),"Спільне навантаження"],
-      ["battery","Заряд АКБ",M.fmt(displayed.reports.battery_soc.reading),M.sharedFlow(bat,"battery_power").label+" · "+batteryMagnitude],
-      ["grid","Мережа",M.fmt(gridReading.valid?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),M.sharedFlow(grid,"grid_power").label]
+      ["pv","Генерація PV",sum,"Сума синхронних показів"],
+      ["load","Споживання",M.fmt(displayed.reports.load_power.reading),displayed.reports.load_power.conflict?"Розбіжність показів":"Спільне навантаження"],
+      ["battery","Заряд АКБ",M.fmt(displayed.reports.battery_soc.reading),bat.conflict?"Розбіжність показів":M.sharedFlow(bat,"battery_power").label+" · "+batteryMagnitude],
+      ["grid","Мережа",M.fmt(gridReading.valid?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),grid.conflict?"Розбіжність показів":M.sharedFlow(grid,"grid_power").label]
     ];
     kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),h("span","",sub))));
     wrapped.replaceChildren(diagram(displayed,show,false),mobile);
