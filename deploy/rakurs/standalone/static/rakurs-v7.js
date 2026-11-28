@@ -403,7 +403,7 @@
   });
   const metadata=[
    ["pv1","PV 1","pv_power",1,"var(--v7-pv)"],
-   ["pv2","PV 2","pv_power",2,"var(--v7-primary)"],
+   ["pv2","PV 2","pv_power",2,"var(--v7-pv2)"],
    ["load","Будинок","load_power",0,"var(--v7-load)"],
    ["battery","АКБ","battery_power",0,"var(--v7-battery)"],
    ["grid","Мережа","grid_power",0,"var(--v7-grid)"],
