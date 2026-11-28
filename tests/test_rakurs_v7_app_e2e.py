@@ -25,6 +25,7 @@ TEMPLATES = ROOT / "deploy/rakurs/standalone/templates"
 OUT = Path(os.environ.get("RAKURS_V7_SCREENSHOTS", "artifacts/rakurs-v7")).resolve()
 OUT.mkdir(parents=True, exist_ok=True)
 TEMPLATE = None  # assigned by run(); importable by other unittest suites
+PAGE_TEMPLATES = {}
 MEASURED = "2026-11-25T00:16:18.000786Z"
 D1 = "integration_deye_1"
 D2 = "integration_deye_2"
@@ -105,6 +106,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             html = TEMPLATE.render(initial_cards=SSR).encode("utf-8")
             self.respond(200, html, "text/html; charset=utf-8")
+            return
+        if path == "/login":
+            html=PAGE_TEMPLATES["login"].render(csrf="isolated-browser-fixture",error=None,next_path="/").encode("utf-8")
+            self.respond(200,html,"text/html; charset=utf-8")
+            return
+        if path in {"/deye","/deye/modbus"}:
+            section="overview" if path=="/deye" else "modbus"
+            fields=[{"label_uk":"Сонячна генерація","signal_key":"pv_power","display_value":"5,1","unit":"кВт","group_name":"PV","field_name":"PV power","register_display":"—"}]
+            html=PAGE_TEMPLATES["deye_server"].render(title="Архів Deye" if section=="overview" else "Modbus P3",section=section,fields=fields,summary=[{"label":"PV","value":"5,1","unit":"кВт"}],timestamp=MEASURED,count=len(fields)).encode("utf-8")
+            self.respond(200,html,"text/html; charset=utf-8")
             return
         if path.startswith("/static/"):
             name = path.removeprefix("/static/")
@@ -291,7 +302,9 @@ def run():
     global TEMPLATE
     from jinja2 import Environment, FileSystemLoader
     from playwright.sync_api import sync_playwright
-    TEMPLATE = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=True).get_template("index.html")
+    env=Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=True)
+    TEMPLATE=env.get_template("index.html")
+    PAGE_TEMPLATES.update({name:env.get_template(name+".html") for name in ("login","deye_server")})
     server = TestServer()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -668,7 +681,31 @@ def run():
                             assert page.locator("details.parallel-raw-viewer").first.get_attribute("open") is not None
                         page.screenshot(path=str(OUT / f"route_{route}_{width}_{theme}.png"),full_page=True,animations="disabled")
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
-                        print(f"PRODUCT_ROUTE_{route}_{width}=PASS")
+                        print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
+                    context.close()
+                # Real standalone server-rendered templates, both themes on desktop and phone.
+                for width,height in [(390,844),(1440,900)]:
+                    context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")
+                    page=context.new_page();errors=[]
+                    page.on("pageerror",lambda error:errors.append(str(error)))
+                    for route in ["/login","/deye","/deye/modbus"]:
+                        page.goto(base+route,wait_until="load")
+                        page.locator("#page-theme-toggle").wait_for()
+                        for theme in ("light","dark"):
+                            if page.locator("body").get_attribute("data-theme")!=theme:
+                                page.locator("#page-theme-toggle").click()
+                            assert page.locator("body").get_attribute("data-theme")==theme
+                            assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth+2"),(route,width,theme)
+                            if route=="/login":
+                                assert page.locator("form[action='/login'][method='post']").is_visible()
+                            else:
+                                assert page.locator("table tbody tr").count()==1
+                                assert page.locator("nav a[aria-current=page]").get_attribute("href")==route
+                            assert not errors,errors
+                            name=route.strip("/").replace("/","-")
+                            page.screenshot(path=str(OUT/f"server_{name}_{width}_{theme}.png"),full_page=True,animations="disabled")
+                            report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
+                            print(f"SERVER_PAGE_{name}_{width}_{theme}=PASS")
                     context.close()
                 for scenario in ["twin-down", "both-down"]:
                     server.scenario = scenario
