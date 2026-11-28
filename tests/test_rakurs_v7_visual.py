@@ -63,77 +63,49 @@ if __name__ == '__main__':
         board = page.locator(selector)
         assert board.is_visible(), f"{selector} should be visible"
         assert board.locator("[data-node]").count() == 8
-        assert board.locator("[data-flow]").count() == 8
-        assert board.locator(".rv7-equipment").count() == 7
-        assert board.locator(".art-solar").count() == 2
-        assert board.locator(".art-battery-track").count() == 1
-        assert board.locator(".rv7-node-bg").first.evaluate("(el) => getComputedStyle(el).fill") in ("rgba(0, 0, 0, 0)", "transparent"), "Equipment must not revert to the boxed-card composition"
-        # All source/output connections are drawn within the same SVG viewport.
-        result = page.evaluate("""(sel) => {
-          const svg=document.querySelector(sel);
-          const box=svg.viewBox.baseVal;
+        assert board.locator("[data-flow]").count() == 7
+        assert board.locator(".rv7-monitor-art").count() == 7
+        assert board.locator("[data-node='pv1'] .rv7-monitor-art").count() == 1
+        assert board.locator("[data-node='pv2'] .rv7-monitor-art").count() == 1
+        assert board.locator("[data-node='battery'] .rv7-monitor-art").count() == 1
+        assert board.locator(".rv7-node-bg").first.evaluate("(el) => getComputedStyle(el).fill") in ("rgba(0, 0, 0, 0)", "transparent")
+        # Check actual transformed geometry rather than untransformed local getBBox.
+        result = board.evaluate("""svg => {
           const nodes=[...svg.querySelectorAll('[data-node]')];
           const wires=[...svg.querySelectorAll('[data-flow]')];
-          return {boxW:box.width,boxH:box.height,
-            nodeIds:nodes.map(x=>x.getAttribute('data-node')),
-            paths:wires.map(x=>({key:x.getAttribute('data-flow'),d:x.getAttribute('d')}))}
-        }""", selector)
-        assert result["boxW"] > 300 and result["boxH"] <= 330
-        assert set(result["nodeIds"]) == {"pv1", "pv2", "inv1", "inv2", "bus", "load", "battery", "grid"}
-        assert all("M" in path["d"] for path in result["paths"])
-        assert page.locator(selector + " [data-flow='pv1'].rv7-wire-pv1").count() == 1
-        assert page.locator(selector + " [data-flow='pv2'].rv7-wire-pv2").count() == 1
-        assert page.locator(selector + " [data-flow='grid'].is-unknown").count() == 1
-        # Geometry regression: no wire may run under another node card.
-        # The previous desktop PV1 path crossed the entire PV2 card.
-        intersections = page.evaluate("""sel => {
-          const svg = document.querySelector(sel);
-          const nodes = [...svg.querySelectorAll('[data-node]')];
-          const lines = [...svg.querySelectorAll('[data-flow]')];
-          const collisions = [];
-          for (const line of lines) {
-            const owner = line.getAttribute('data-flow');
-            const length = line.getTotalLength();
-            for (const node of nodes) {
-              const id = node.getAttribute('data-node');
-              if (id === owner || id === 'bus' || (owner === 'pv1' && id === 'inv1') || (owner === 'pv2' && id === 'inv2')) continue;
-              const b = node.querySelector('rect').getBBox();
-              for (let n = 1; n < 100; n++) {
-                const p = line.getPointAtLength(length * n / 100);
-                if (p.x > b.x + 1 && p.x < b.x + b.width - 1 &&
-                    p.y > b.y + 1 && p.y < b.y + b.height - 1) {
-                  collisions.push(owner + ' crosses ' + id);
-                  break;
-                }
+          const edges={pv1:['pv1','inv1'],pv2:['pv2','inv2'],inv1:['inv1','bus'],
+                       inv2:['inv2','bus'],load:['bus','load'],battery:['bus','battery'],grid:['bus','grid']};
+          const bounds=svg.getBoundingClientRect(), issues=[];
+          const rect=id=>svg.querySelector('[data-node="'+id+'"] '+(id==='bus'?'.rv7-monitor-hub':'.rv7-monitor-art')).getBoundingClientRect();
+          const screen=p=>p.matrixTransform(svg.getScreenCTM());
+          const distance=(p,r)=>Math.hypot(Math.max(r.left-p.x,0,p.x-r.right),Math.max(r.top-p.y,0,p.y-r.bottom));
+          for(const wire of wires){
+            const id=wire.getAttribute('data-flow'),pair=edges[id],len=wire.getTotalLength();
+            if(!pair||!len){issues.push(id+' invalid');continue;}
+            if(distance(screen(wire.getPointAtLength(0)),rect(pair[0]))>8)issues.push(id+' source gap');
+            if(distance(screen(wire.getPointAtLength(len)),rect(pair[1]))>8)issues.push(id+' destination gap');
+            for(const n of nodes){
+              const other=n.getAttribute('data-node');
+              if(pair.includes(other))continue;
+              const art=rect(other);
+              for(let i=1;i<100;i++){
+                const p=screen(wire.getPointAtLength(len*i/100));
+                if(p.x>art.left+2&&p.x<art.right-2&&p.y>art.top+2&&p.y<art.bottom-2){issues.push(id+' crosses '+other);break;}
               }
             }
           }
-          return collisions;
-        }""", selector)
-        assert not intersections, f"SVG wires hidden under unrelated cards: {intersections}"
-        # The wire must reach actual equipment art, not just the old invisible card edge.
-        gaps = page.evaluate("""sel => {
-          const svg=document.querySelector(sel);
-          const issues=[];
-          const close=(point,art)=>{
-            const r=art.getBoundingClientRect(),p=point.matrixTransform(svg.getScreenCTM());
-            const dx=Math.max(r.left-p.x,0,p.x-r.right),dy=Math.max(r.top-p.y,0,p.y-r.bottom);
-            return Math.hypot(dx,dy)<=5;
-          };
-          for(const [id,target] of [['pv1','inv1'],['pv2','inv2']]){
-            const wire=svg.querySelector('[data-flow="'+id+'"]');
-            const src=svg.querySelector('[data-node="'+id+'"] .rv7-equipment');
-            const dst=svg.querySelector('[data-node="'+target+'"] .rv7-equipment');
-            if(!close(wire.getPointAtLength(0),src)||!close(wire.getPointAtLength(wire.getTotalLength()),dst))issues.push(id);
+          for(const n of nodes){
+            const r=n.getBoundingClientRect();
+            if(r.left<bounds.left-3||r.right>bounds.right+3||r.top<bounds.top-3||r.bottom>bounds.bottom+3)issues.push(n.getAttribute('data-node')+' clipped');
           }
-          for(const id of ['load','battery','grid']){
-            const wire=svg.querySelector('[data-flow="'+id+'"]');
-            const dst=svg.querySelector('[data-node="'+id+'"] .rv7-equipment');
-            if(!close(wire.getPointAtLength(wire.getTotalLength()),dst))issues.push(id);
-          }
-          return issues;
-        }""", selector)
-        assert not gaps, f"Disconnected artwork endpoints: {gaps}"
+          return {nodes:nodes.map(x=>x.getAttribute('data-node')),edges:wires.map(x=>x.getAttribute('data-flow')),issues};
+        }""")
+        assert set(result["nodes"]) == {"pv1", "pv2", "inv1", "inv2", "bus", "load", "battery", "grid"}
+        assert set(result["edges"]) == {"pv1","pv2","inv1","inv2","load","battery","grid"}
+        assert not result["issues"], result["issues"]
+        assert board.locator("[data-flow='pv1'].is-active").count() == 1
+        assert board.locator("[data-flow='pv2'].is-active").count() == 1
+        assert board.locator("[data-flow='grid'].is-idle").count() == 1
 
 
 
@@ -179,8 +151,21 @@ if __name__ == '__main__':
                     report.append({"case": name, "theme": theme, "viewport": [width, height],
                                    "viewport_image": image.name, "full_image": full.name,
                                    "overflow": False, "page_errors": 0})
+                    standard_paths = page.locator((".rv7-mobile" if width <= 600 else ".rv7-desktop") + " [data-flow]").evaluate_all("(els)=>els.map(e=>e.getAttribute('d'))")
+                    page.get_by_role("button",name="Голограма",exact=True).click()
+                    assert_graph_connections(page,width <= 600)
+                    assert_no_horizontal_overflow(page, f"{name}/{theme}/holo")
+                    holo_paths = page.locator((".rv7-mobile" if width <= 600 else ".rv7-desktop") + " [data-flow]").evaluate_all("(els)=>els.map(e=>e.getAttribute('d'))")
+                    assert standard_paths != holo_paths
+                    holo = OUT / f"{name}_{theme}_holo.png"
+                    page.screenshot(path=str(holo),full_page=True,animations="disabled")
+                    verify_looks_nonblank(holo)
+                    report[-1]["holo_image"] = holo.name
+                    page.get_by_role("button",name="Основний",exact=True).click()
+                    assert_graph_connections(page,width <= 600)
+                    assert not errors, errors
                     context.close()
-                    print(f"V7_CHROMIUM_{name.upper()}_{theme.upper()}=PASS")
+                    print(f"V7_CHROMIUM_{name.upper()}_{theme.upper()}_BOTH_LAYOUTS=PASS")
 
             mobile = browser.new_context(
                 viewport={"width": 390, "height": 844},
@@ -255,17 +240,22 @@ if __name__ == '__main__':
             assert flow.count()==1
             assert flow.get_attribute("data-direction")=="forward"
             assert float(ap.locator(".rv7-mobile [data-flow=pv1]").evaluate("(e)=>getComputedStyle(e).opacity")) < 0.5
-            assert flow.evaluate("(e)=>getComputedStyle(e).animationName")=="rv7-energy-travel"
-            initial=flow.evaluate("(e)=>getComputedStyle(e).strokeDashoffset")
+            head=ap.locator(".rv7-mobile .rv7-monitor-comet-head").first
+            head.wait_for(state="attached")
+            coords=lambda: head.evaluate("(e)=>[e.getAttribute('cx'),e.getAttribute('cy')]")
+            initial=coords()
             ap.wait_for_timeout(450)
-            assert initial!=flow.evaluate("(e)=>getComputedStyle(e).strokeDashoffset")
+            assert initial!=coords()
             assert ap.locator(".rv7-mobile [data-motion=grid]").count()==0
             ap.get_by_role("button",name="Анімація енергопотоків").click()
-            assert flow.evaluate("(e)=>getComputedStyle(e).animationPlayState")=="paused"
+            paused=coords()
+            ap.wait_for_timeout(250)
+            assert paused==coords()
             ap.get_by_role("button",name="Анімація енергопотоків").click()
-            assert flow.evaluate("(e)=>getComputedStyle(e).animationPlayState")=="running"
+            ap.wait_for_timeout(250)
+            assert paused!=coords()
             ap.emulate_media(reduced_motion="reduce")
-            assert flow.evaluate("(e)=>getComputedStyle(e).animationName")=="none"
+            assert ap.locator(".rv7-mobile .rv7-monitor-comets").first.evaluate("(e)=>getComputedStyle(e).display")=="none"
             for scenario,direction,label in [("archive","forward","Заряд"),("discharge","reverse","Розряд"),("battery-idle","none","Очікування"),("battery-conflict","unknown","Різні звіти")]:
                 ap.goto(FIXTURE+"?scenario="+scenario,wait_until="load")
                 ready(ap)
@@ -277,7 +267,7 @@ if __name__ == '__main__':
                     assert arrow.count()==1 and arrow.get_attribute("data-direction")==direction
                 else:
                     assert arrow.count()==0
-                assert ap.locator(".rv7-mobile [data-motion=battery]").count()==(0 if direction=="none" else 1)
+                assert ap.locator(".rv7-mobile [data-motion=battery]").count()==(1 if direction in {"forward","reverse"} else 0)
             animated.close()
             print("RAKURS_BATTERY_CHARGE_DISCHARGE_IDLE_CONFLICT=PASS")
             print("RAKURS_REAL_ANIMATION_DIRECTION_PAUSE_REDUCED_MOTION=PASS")

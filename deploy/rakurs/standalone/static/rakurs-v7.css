@@ -714,3 +714,63 @@ body[data-theme] .solar-analysis .product-chart-legend span[data-series="1"]:bef
  .rv7-profiles{padding:6px 8px}
 }
 .rv7-diagram.rv7-desktop{max-width:none}
+
+
+/* Energy Monitor: approved two-layout visual concept, existing data and archive. */
+.rv7-diagram.rv7-monitor{max-width:none;overflow:visible}
+.rv7-scene-picker{display:inline-flex;gap:3px;padding:3px;border:1px solid var(--v7-line);border-radius:10px;background:var(--v7-card-alt)}
+.rv7-scene-picker button{border:0;border-radius:7px;min-height:30px;padding:4px 10px;font-weight:650}
+.rv7-scene-picker button[aria-pressed=true]{background:var(--v7-accent-bg);color:var(--v7-primary)}
+.rv7-monitor .rv7-monitor-art{filter:drop-shadow(0 3px 4px #0002)}
+.rv7-monitor .rv7-node-bg{fill:transparent;stroke:transparent}
+.rv7-monitor [data-node]:hover .rv7-node-bg,.rv7-monitor [data-node]:focus-visible .rv7-node-bg{fill:var(--v7-accent-bg);stroke:var(--v7-line)}
+.rv7-monitor-label{font-size:13px;fill:var(--v7-muted);font-weight:600}
+.rv7-monitor-value{font-size:21px;fill:var(--v7-ink);font-weight:770;letter-spacing:-.035em}
+.rv7-monitor-sub{font-size:11px;fill:var(--v7-muted)}
+.rv7-monitor-wire,.rv7-monitor-track,.rv7-monitor-arrow{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.rv7-monitor-wire{opacity:.20}.rv7-monitor-wire.is-idle{stroke-width:2}
+.rv7-monitor-wire.is-active{opacity:.13}
+.rv7-monitor-track{opacity:.9;filter:drop-shadow(0 0 2px currentColor)}
+.rv7-monitor-arrow{stroke-width:1.8}
+.rv7-monitor-comets{fill:currentColor}
+.rv7-monitor-comet-head{fill:#fff;filter:drop-shadow(0 0 3px currentColor)}
+.rv7-monitor .flow-pv{color:var(--v7-pv)}
+.rv7-monitor .flow-load{color:var(--v7-load)}
+.rv7-monitor .flow-battery{color:var(--v7-battery)}
+.rv7-monitor .flow-grid{color:var(--v7-grid)}
+.rv7-monitor .flow-neutral{color:var(--v7-muted)}
+.rv7-monitor-hub{fill:var(--v7-card-alt);stroke:var(--v7-primary);stroke-width:1.2}
+.rv7-monitor-hub-core{fill:var(--v7-primary)}
+.rv7-holo{background:radial-gradient(ellipse at center,#35aed013,transparent 65%),linear-gradient(#5ab8d010 1px,transparent 1px),linear-gradient(90deg,#5ab8d010 1px,transparent 1px);background-size:auto,24px 24px,24px 24px;border-radius:12px}
+.rv7-holo-ring{stroke:#49b6d6;stroke-opacity:.28}
+.rv7-holo .rv7-monitor-hub{fill:#163b4b;stroke:#6bd9ed}
+.rv7-holo .rv7-monitor-hub-core{fill:#6bd9ed}
+.rv7-holo .rv7-monitor-art{filter:drop-shadow(0 0 5px #59c6ef45)}
+.rv7-shell{grid-template-columns:minmax(0,1fr)}
+.rv7-chart-card .rv7-chart{width:100%;max-height:none}
+@media(max-width:600px){.rv7-scene-picker button{padding:3px 6px;font-size:10px;min-height:28px}.rv7-monitor .rv7-monitor-value{font-size:19px}.rv7-monitor .rv7-monitor-sub{font-size:10px}}
+@media(prefers-reduced-motion:reduce){.rv7-monitor-comets{display:none}.rv7-monitor-track,.rv7-monitor-art{filter:none}}
+
+/* Compact KPI strip: all values come from the same selected snapshot. */
+.rv7-monitor-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 14px 4px}
+.rv7-monitor-kpi{min-width:0;display:grid;gap:4px;padding:12px 13px;border:1px solid var(--v7-line);border-radius:11px;background:var(--v7-card-alt)}
+.rv7-monitor-kpi small,.rv7-monitor-kpi span{color:var(--v7-muted);font-size:11px;overflow-wrap:anywhere}
+.rv7-monitor-kpi small::before{content:"";display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:currentColor}
+.rv7-monitor-kpi strong{font-size:clamp(17px,2vw,26px);line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.03em;overflow-wrap:anywhere}
+.rv7-monitor-kpi.flow-pv strong{color:var(--v7-pv)}
+.rv7-monitor-kpi.flow-load strong{color:var(--v7-load)}
+.rv7-monitor-kpi.flow-battery strong{color:var(--v7-battery)}
+.rv7-monitor-kpi.flow-grid strong{color:var(--v7-grid)}
+.rv7 .rv7-solar-total{display:none}
+.rv7{--v7-load:#246bb5;--v7-load-soft:#e5f1ff}
+body[data-theme=dark] .rv7,.rv7[data-theme=dark]{--v7-load:#70b7ff;--v7-load-soft:#243b56}
+@media(max-width:650px){.rv7-monitor-kpis{grid-template-columns:repeat(2,minmax(0,1fr));margin:6px 8px 2px;gap:6px}.rv7-monitor-kpi{padding:8px 9px}.rv7-monitor-kpi strong{font-size:20px}}
+
+/* Keep the physical energy diagram and chart header visible on the first phone viewport.
+   The mobile diagram already contains the same values, so don't duplicate the desktop KPI cards. */
+@media(max-width:600px){
+ .rv7 .rv7-monitor-kpis{display:none}
+ .rv7-diagram-card .rv7-flow-foot{padding:2px 8px}
+ .rv7-diagram-card .rv7-schema-wrap{padding:0}
+ .rv7-diagram.rv7-mobile.rv7-monitor{margin:0 auto}
+}
