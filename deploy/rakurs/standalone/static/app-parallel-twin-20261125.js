@@ -2157,12 +2157,16 @@ async function renderPairComparison(host,devices,cycle){
   peak.type="button";peak.disabled=true;add(controls,power,peak);
   add(host,element("h2","","Порівняння інверторів · 24 години"),controls,plots,detail);
   plots.textContent="Читання архіву…";
-  const data=await api("/parallel/comparison");
+  const chosen=analysisRange||overviewRange,selected=productCharts()?.getCursor();
+  const end=chosen?.end??(selected?Date.parse(selected):null);
+  const query=Number.isFinite(end)?"?"+new URLSearchParams({start:new Date(Math.max(chosen?.start??end-86400000,end-86400000)).toISOString(),end:new Date(end).toISOString()}):"";
+  const data=await api("/parallel/comparison"+query);
   if(!current(cycle))return;
   const frames=data.frames||[];
   if(!frames.length){plots.textContent="За цей період немає вимірювань.";return;}
   const ts=frames.map(f=>Date.parse(f.t)),fullStart=Date.parse(data.start),fullEnd=Date.parse(data.end);
   let from=fullStart,to=fullEnd,active=frames.length-1,markers=[];
+  const inherited=productCharts()?.getCursor(),exact=inherited?frames.findIndex(f=>productCharts().canonical(f.t)===inherited):-1;if(exact>=0)active=exact;
   function action(label,fn){
     const b=element("button","rv7-range",label);b.type="button";b.onclick=fn;return b;
   }
