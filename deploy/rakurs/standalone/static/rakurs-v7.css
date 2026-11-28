@@ -799,3 +799,8 @@ body[data-theme=dark] .rv7,.rv7[data-theme=dark]{--v7-pv2:#ff9878}
  .rv7-chart-card .rv7-ranges{width:100%;min-width:0;flex-wrap:wrap;justify-content:space-between}
  .rv7-chart-card .rv7-ranges .rv7-range{flex:0 0 auto}
 }
+
+/* Persistent directional chevrons: high-contrast even on luminous tracks. */
+.rv7 .rv7-direction-markers{pointer-events:none;opacity:1}
+.rv7 .rv7-monitor .rv7-monitor-arrow{fill:#fff;stroke:#16273b;stroke-width:1.7;stroke-linejoin:round;paint-order:stroke fill;opacity:1;filter:none;vector-effect:non-scaling-stroke}
+@media(prefers-reduced-motion:reduce){.rv7 .rv7-direction-markers{display:inline;opacity:1}}
