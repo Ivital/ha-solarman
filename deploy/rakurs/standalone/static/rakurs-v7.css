@@ -750,3 +750,18 @@ body[data-theme] .solar-analysis .product-chart-legend span[data-series="1"]:bef
 .rv7-chart-card .rv7-chart{width:100%;max-height:none}
 @media(max-width:600px){.rv7-scene-picker button{padding:3px 6px;font-size:10px;min-height:28px}.rv7-monitor .rv7-monitor-value{font-size:19px}.rv7-monitor .rv7-monitor-sub{font-size:10px}}
 @media(prefers-reduced-motion:reduce){.rv7-monitor-comets{display:none}.rv7-monitor-track,.rv7-monitor-art{filter:none}}
+
+/* Compact KPI strip: all values come from the same selected snapshot. */
+.rv7-monitor-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 14px 4px}
+.rv7-monitor-kpi{min-width:0;display:grid;gap:4px;padding:12px 13px;border:1px solid var(--v7-line);border-radius:11px;background:var(--v7-card-alt)}
+.rv7-monitor-kpi small,.rv7-monitor-kpi span{color:var(--v7-muted);font-size:11px;overflow-wrap:anywhere}
+.rv7-monitor-kpi small::before{content:"";display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:currentColor}
+.rv7-monitor-kpi strong{font-size:clamp(17px,2vw,26px);line-height:1.2;font-variant-numeric:tabular-nums;letter-spacing:-.03em;overflow-wrap:anywhere}
+.rv7-monitor-kpi.flow-pv strong{color:var(--v7-pv)}
+.rv7-monitor-kpi.flow-load strong{color:var(--v7-load)}
+.rv7-monitor-kpi.flow-battery strong{color:var(--v7-battery)}
+.rv7-monitor-kpi.flow-grid strong{color:var(--v7-grid)}
+.rv7 .rv7-solar-total{display:none}
+.rv7{--v7-load:#246bb5;--v7-load-soft:#e5f1ff}
+body[data-theme=dark] .rv7,.rv7[data-theme=dark]{--v7-load:#70b7ff;--v7-load-soft:#243b56}
+@media(max-width:650px){.rv7-monitor-kpis{grid-template-columns:repeat(2,minmax(0,1fr));margin:6px 8px 2px;gap:6px}.rv7-monitor-kpi{padding:8px 9px}.rv7-monitor-kpi strong{font-size:20px}}
