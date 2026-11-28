@@ -279,8 +279,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def wait_rendered(page):
     page.wait_for_selector(".rv7 [data-node='pv1']", state="attached", timeout=20000)
-    page.wait_for_selector(".rv7 .rv7-chart-line", timeout=20000)
-    assert any(" L" in (d or "") for d in page.locator(".rv7 .rv7-chart-line").evaluate_all("(els) => els.map(e => e.getAttribute('d'))")), "Regular sparse history must retain visible line segments"
+    page.wait_for_selector(".rv7-echarts[data-engine=echarts]", timeout=20000)
+    assert page.locator(".rv7-echarts").evaluate("""el=>echarts.getInstanceByDom(el).getOption().series.some(s=>s.type==='line'&&s.data.some((p,i)=>i>0&&p[1]!=null&&s.data[i-1][1]!=null))"""), "Regular sparse history must retain visible line segments"
 
 
 def has_real_ssr(page):
@@ -371,7 +371,7 @@ def run():
                         ".rv7 [data-node='pv2'] .rv7-node-value").first.text_content()
                     assert not has_real_ssr(page), "Trusted SSR should be replaced only by verified twin response"
                     assert page.locator(".rv7-chart-stat").count() == 4
-                    assert page.locator(".rv7-soc-strip .rv7-chart-cursor").count() == 1
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();return o.grid.length===2&&o.series.filter(s=>s.id.startsWith("cursor-")&&s.markLine.data.length===1).length===2}""")
                     assert page.locator(".rv7-chart-card").bounding_box()["y"] >= page.locator(".rv7-diagram-card").bounding_box()["y"] + page.locator(".rv7-diagram-card").bounding_box()["height"]
                     assert page.locator(".rv7-chart-card").bounding_box()["width"] >= page.locator(".rv7-shell").bounding_box()["width"] - 2
                     assert page.get_by_role("button", name="Останній запис").count() == 1
@@ -481,7 +481,7 @@ def run():
                     "system": ".kv",
                     "settings": ".settings-panel"
                 }
-                for width,height,theme in [(390,844,"light"),(1440,900,"dark")]:
+                for width,height,theme in [(390,844,"light"),(390,844,"dark"),(1440,900,"light"),(1440,900,"dark")]:
                     server.scenario = "normal"
                     context = browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",timezone_id="America/New_York",reduced_motion="reduce")
                     context.add_init_script(script=f"localStorage.setItem('rakurs_theme','{theme}')")
