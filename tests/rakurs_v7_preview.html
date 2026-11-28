@@ -42,6 +42,11 @@ body[data-theme="dark"]{background:#0b1625}
  if(scenario==="discharge"){d1.values.battery_power=r(1.38);d2.values.battery_power=r(1.4);}
  if(scenario==="battery-idle"){d1.values.battery_power=r(0);d2.values.battery_power=r(0);}
  if(scenario==="battery-conflict"){d2.values.battery_power=r(1.4);}
+ if(scenario==="grid-import"){d1.values.grid_power=r(2.4);d2.values.grid_power=r(2.4);}
+ if(scenario==="grid-export"){d1.values.grid_power=r(-2.4);d2.values.grid_power=r(-2.4);}
+ if(scenario==="grid-conflict"){d1.values.grid_power=r(2.4);d2.values.grid_power=r(-2.4);}
+ if(scenario==="grid-missing"){delete d1.values.grid_power;delete d2.values.grid_power;}
+ if(scenario==="load-agreed"){d1.values.load_power=r(6.4);d2.values.load_power=r(6.4);}
  if(scenario==="partial"){delete d1.values.battery_soc;delete d2.values.grid_power;}
  const start=Date.parse("2026-11-24T00:00:00Z");
  const loader=async(device,key,hours)=>{
