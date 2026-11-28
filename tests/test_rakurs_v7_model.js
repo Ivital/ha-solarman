@@ -156,3 +156,18 @@ assert(displayFlow(10).width>=displayFlow(1).width);
 assert(displayFlow(10).speed>displayFlow(1).speed);
 assert.deepEqual(displayFlow(40),displayFlow(400));
 console.log("RAKURS_MONITOR_FLOW_APPEARANCE=PASS");
+
+assert.equal(M.flowAppearance({valid:true,quality:"conflicting",number:5,unit:"кВт"},"forward"),null);
+const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
+const browser={RakursV7Model:M,localStorage:{getItem:()=>null}};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/rakurs-v7.js"),"utf8"),{window:browser});
+for(const mobile of [false,true]){
+ const standard=browser.RakursV7.geometry(mobile,"standard"),holo=browser.RakursV7.geometry(mobile,"holo");
+ assert.notEqual(JSON.stringify(standard.nodes),JSON.stringify(holo.nodes));
+ for(const scene of [standard,holo]){
+  assert.equal(Object.keys(scene.nodes).length,7);
+  for(const id of ["pv1","pv2","inv1","inv2","battery","load","grid"])assert(scene.nodes[id]);
+  assert.equal(scene.paths.length,7);
+ }
+}
+console.log("RAKURS_MONITOR_DISTINCT_LAYOUTS=PASS");
