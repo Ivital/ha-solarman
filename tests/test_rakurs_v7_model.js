@@ -144,3 +144,17 @@ console.log("RAKURS_ALARM_EPISODES_DELAY_HYSTERESIS_AND_GAP=PASS");
 assert.equal(M.evaluateEpisodes([row(11,"кВт","2026-11-25T00:00:00Z"),row(null,"кВт","2026-11-25T00:01:00Z"),row(12,"кВт","2026-11-25T00:02:00Z")],{direction:"above",threshold:10,hysteresis:1,delaySeconds:60,maxGapSeconds:180}).length,0);
 
 const estimate=M.batteryEstimate({battery_soc:row(72,"%"),battery_power:row(2,"кВт"),battery_soh:row(98,"%")},"20","20");assert.equal(estimate.energyKwh,10.4);assert.equal(estimate.hours,5.2);assert.equal(estimate.soh,98);assert.equal(M.batteryEstimate({battery_soc:row(72,"%"),battery_power:row(-2,"кВт")},"20","20").hours,null);assert.equal(M.batteryEstimate({battery_soc:row(72,"%")},"","20").energyKwh,null);
+
+
+// Flow appearance must encode magnitude, not invent a measurement or a direction.
+const appearance=(number,unit="кВт",direction="forward")=>M.flowAppearance({valid:true,number,unit},direction);
+assert.equal(appearance(0),null);
+assert.equal(appearance(4,"кВт","unknown"),null);
+assert.equal(appearance(4,"A"),null);
+assert.equal(M.flowAppearance({valid:false,number:4,unit:"кВт"},"forward"),null);
+assert.deepEqual(appearance(1),appearance(1000,"Вт"));
+assert.deepEqual(appearance(-4,"кВт","reverse"),appearance(4));
+assert(appearance(10).width>appearance(1).width);
+assert(appearance(10).duration<appearance(1).duration);
+assert.deepEqual(appearance(40),appearance(400));
+console.log("RAKURS_ADAPTIVE_FLOW_SCALE_AND_DIRECTION=PASS");
