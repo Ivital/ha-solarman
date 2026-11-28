@@ -526,14 +526,14 @@ def run():
                             hourly.screenshot(path=str(OUT/f"hourly-balance-{width}.png"))
 
                             page.wait_for_selector(".product-comparison-card .product-timeseries")
-                            assert page.locator(".product-overlay-line").count()==2
+                            assert page.locator(".product-comparison-card .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                             page.wait_for_selector(".product-energy-row")
                             assert page.locator(".product-energy-row").count()==12
                             assert page.locator(".period-column").count()==2
                             assert "Зменшення лічильника" not in page.locator(".product-energy-row").first.inner_text()
                             page.get_by_label("Показник порівняння").select_option("load_power")
-                            page.wait_for_function("document.querySelectorAll('.product-overlay-line').length===1")
-                            series=page.locator(".trend-card svg").first
+                            page.wait_for_function("(()=>{const e=document.querySelector('.product-comparison-card .product-echarts-canvas');return e&&echarts.getInstanceByDom(e)?.getOption().series.filter(s=>s.id.startsWith('line-')).length===1})()")
+                            series=page.locator(".trend-card .product-timeseries").first
                             series.focus()
                             page.keyboard.press("Home")
                             assert "Навантаження" in page.locator(".period-tooltip").inner_text()
@@ -559,7 +559,7 @@ def run():
                             page.get_by_role("button",name="Найбільший розкид за добу").click()
                             page.wait_for_function("document.querySelector('.battery-module strong')?.textContent==='Модуль 2'")
                             assert "60 мВ" in page.locator(".battery-module").first.inner_text()
-                            assert page.locator(".battery-plots svg").count()==2
+                            assert page.locator(".battery-plots .product-echarts").count()==2
                             assert page.locator(".battery-cell").count()==2
                             page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}.png"))
                             assert page.locator(".bms-summary").count()==1
@@ -603,16 +603,16 @@ def run():
                             panel.locator(".solar-tracker-row").first.wait_for()
                             assert panel.locator(".solar-tracker-row").count()==4
                             assert "322 В" in panel.locator(".solar-trackers").inner_text()
-                            assert panel.locator(".product-overlay-line").count()==2
-                            panel.locator("svg").focus()
+                            assert panel.locator(".product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
+                            panel.locator(".product-timeseries").first.focus()
                             page.keyboard.press("Home")
                             page.wait_for_function("document.querySelector('.solar-frame-time')?.textContent.includes('02:00')")
                             panel.screenshot(path=str(OUT/f"solar-analysis-{width}.png"))
                             assert page.locator(".product-mppt").count()==1
                             assert page.locator(".product-mppt .product-phase-card").count()==2
                             page.locator(".product-forecast summary").click()
-                            page.wait_for_selector(".product-forecast .product-overlay-line")
-                            assert page.locator(".product-forecast .product-overlay-line").count()==2
+                            page.wait_for_selector(".product-forecast .product-echarts[data-engine=echarts]")
+                            assert page.locator(".product-forecast .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                         if route=="events":
                             tl=page.locator(".state-timeline")
                             tl.locator(".state-active").first.click()
@@ -636,7 +636,7 @@ def run():
                             wb.get_by_role("button",name="Додати показник поруч").click()
                             wb.get_by_label("Показник",exact=True).select_option("battery_soc")
                             wb.get_by_role("button",name="Додати показник поруч").click()
-                            page.wait_for_function("document.querySelectorAll('.archive-plots svg').length === 2")
+                            page.wait_for_function("document.querySelectorAll('.archive-plots .product-timeseries').length === 2")
                             wb.get_by_role("button",name="Попередній запис").click()
                             assert len(set(wb.locator(".product-chart-label").all_text_contents()))==1
                             with page.expect_download() as exported:
@@ -649,7 +649,7 @@ def run():
                             chosen=wb.locator(".period-reading").inner_text()
                             assert link.count("s=")==3
                             page.goto(link)
-                            page.wait_for_function("document.querySelectorAll('.archive-plots svg').length === 2")
+                            page.wait_for_function("document.querySelectorAll('.archive-plots .product-timeseries').length === 2")
                             assert wb.locator(".period-reading").inner_text()==chosen
                             wb.screenshot(path=str(OUT/f"archive-multi-{width}.png"))
                         if route in {"history","archive","trends","parallel"}:
@@ -679,6 +679,10 @@ def run():
                             assert not page.locator("details.parallel-raw-viewer").first.get_attribute("open")
                             page.locator("details.parallel-raw-viewer summary").first.click()
                             assert page.locator("details.parallel-raw-viewer").first.get_attribute("open") is not None
+                        if route in {"trends","history","archive","parallel","pv","battery","grid","load"}:
+                            page.wait_for_selector("#content .product-echarts[data-engine=echarts]",timeout=20000)
+                            assert page.locator("#content .product-echarts[data-engine=error]").count()==0
+                            assert page.locator("#content svg.product-timeseries:visible").count()==0
                         page.screenshot(path=str(OUT / f"route_{route}_{width}_{theme}.png"),full_page=True,animations="disabled")
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
