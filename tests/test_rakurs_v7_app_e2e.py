@@ -676,6 +676,9 @@ def run():
                             panel.get_by_label("Показник потужності").select_option("4")
                             assert "5 кВт" in panel.locator(".pair-detail-row").first.inner_text()
                             panel.get_by_role("button",name="Година навколо точки").click()
+                            page.wait_for_function("""()=>{const graphs=[...document.querySelectorAll('.pair-comparison .product-echarts')];return graphs.length===2&&graphs.every(g=>g.dataset.engine==='echarts'&&g.chartInstance()?.getOption().series.some(s=>s.id.startsWith('line-')&&s.data.some(p=>p[1]!=null)))}""")
+                            # Screenshots are taken only after the newly mounted chart paints.
+                            page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                             panel.screenshot(path=str(OUT/f"pair-{width}.png"))
                             assert not page.locator("details.parallel-raw-viewer").first.get_attribute("open")
                             page.locator("details.parallel-raw-viewer summary").first.click()
