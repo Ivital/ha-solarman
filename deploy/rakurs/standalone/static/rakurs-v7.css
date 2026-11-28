@@ -812,3 +812,5 @@ body[data-theme] .product-echarts .product-chart-label{color:var(--ux-title);fon
 body[data-theme] .product-echarts-bars{width:100%;min-width:0;overflow:hidden}
 body[data-theme] .product-echarts-bars .product-echarts-canvas{min-height:100px}
 @media(max-width:760px){body[data-theme] .product-echarts-canvas{height:255px}body[data-theme] .product-echarts .product-chart-label{font-size:11px}}
+
+.rv7-stream-aura{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;filter:blur(1.5px)}
