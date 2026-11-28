@@ -714,3 +714,39 @@ body[data-theme] .solar-analysis .product-chart-legend span[data-series="1"]:bef
  .rv7-profiles{padding:6px 8px}
 }
 .rv7-diagram.rv7-desktop{max-width:none}
+
+
+/* Energy Monitor: approved two-layout visual concept, existing data and archive. */
+.rv7-diagram.rv7-monitor{max-width:none;overflow:visible}
+.rv7-scene-picker{display:inline-flex;gap:3px;padding:3px;border:1px solid var(--v7-line);border-radius:10px;background:var(--v7-card-alt)}
+.rv7-scene-picker button{border:0;border-radius:7px;min-height:30px;padding:4px 10px;font-weight:650}
+.rv7-scene-picker button[aria-pressed=true]{background:var(--v7-accent-bg);color:var(--v7-primary)}
+.rv7-monitor .rv7-monitor-art{filter:drop-shadow(0 3px 4px #0002)}
+.rv7-monitor .rv7-node-bg{fill:transparent;stroke:transparent}
+.rv7-monitor [data-node]:hover .rv7-node-bg,.rv7-monitor [data-node]:focus-visible .rv7-node-bg{fill:var(--v7-accent-bg);stroke:var(--v7-line)}
+.rv7-monitor-label{font-size:13px;fill:var(--v7-muted);font-weight:600}
+.rv7-monitor-value{font-size:21px;fill:var(--v7-ink);font-weight:770;letter-spacing:-.035em}
+.rv7-monitor-sub{font-size:11px;fill:var(--v7-muted)}
+.rv7-monitor-wire,.rv7-monitor-track,.rv7-monitor-arrow{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.rv7-monitor-wire{opacity:.20}.rv7-monitor-wire.is-idle{stroke-width:2}
+.rv7-monitor-wire.is-active{opacity:.13}
+.rv7-monitor-track{opacity:.9;filter:drop-shadow(0 0 2px currentColor)}
+.rv7-monitor-arrow{stroke-width:1.8}
+.rv7-monitor-comets{fill:currentColor}
+.rv7-monitor-comet-head{fill:#fff;filter:drop-shadow(0 0 3px currentColor)}
+.rv7-monitor .flow-pv{color:var(--v7-pv)}
+.rv7-monitor .flow-load{color:var(--v7-load)}
+.rv7-monitor .flow-battery{color:var(--v7-battery)}
+.rv7-monitor .flow-grid{color:var(--v7-grid)}
+.rv7-monitor .flow-neutral{color:var(--v7-muted)}
+.rv7-monitor-hub{fill:var(--v7-card-alt);stroke:var(--v7-primary);stroke-width:1.2}
+.rv7-monitor-hub-core{fill:var(--v7-primary)}
+.rv7-holo{background:radial-gradient(ellipse at center,#35aed013,transparent 65%),linear-gradient(#5ab8d010 1px,transparent 1px),linear-gradient(90deg,#5ab8d010 1px,transparent 1px);background-size:auto,24px 24px,24px 24px;border-radius:12px}
+.rv7-holo-ring{stroke:#49b6d6;stroke-opacity:.28}
+.rv7-holo .rv7-monitor-hub{fill:#163b4b;stroke:#6bd9ed}
+.rv7-holo .rv7-monitor-hub-core{fill:#6bd9ed}
+.rv7-holo .rv7-monitor-art{filter:drop-shadow(0 0 5px #59c6ef45)}
+.rv7-shell{grid-template-columns:minmax(0,1fr)}
+.rv7-chart-card .rv7-chart{width:100%;max-height:none}
+@media(max-width:600px){.rv7-scene-picker button{padding:3px 6px;font-size:10px;min-height:28px}.rv7-monitor .rv7-monitor-value{font-size:19px}.rv7-monitor .rv7-monitor-sub{font-size:10px}}
+@media(prefers-reduced-motion:reduce){.rv7-monitor-comets{display:none}.rv7-monitor-track,.rv7-monitor-art{filter:none}}
