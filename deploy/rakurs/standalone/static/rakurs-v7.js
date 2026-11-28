@@ -42,25 +42,25 @@
  function geometry(mobile,style="standard"){
   if(mobile&&style==="holo")return {w:380,h:484,scale:.77,hub:[190,275],
    nodes:{pv1:[68,52],pv2:[312,52],inv1:[110,182],inv2:[270,182],battery:[64,365],load:[190,365],grid:[316,365]},
-   paths:[["pv1","M68 81C27 125 28 182 83 182"],["pv2","M312 81C353 125 352 182 297 182"],
-    ["inv1","M110 214C110 250 144 260 169 275"],["inv2","M270 214C270 250 236 260 211 275"],
+   paths:[["pv1","M33 52H24Q15 52 15 63V168Q15 182 29 182H85"],["pv2","M347 52H356Q365 52 365 63V168Q365 182 351 182H295"],
+    ["inv1","M139 182C165 182 169 239 174 275"],["inv2","M241 182C215 182 211 239 206 275"],
     ["battery","M175 290C152 312 85 301 64 334"],["load","M190 291V335"],["grid","M205 290C228 312 295 301 316 334"]]};
   if(mobile)return {w:380,h:484,scale:.77,hub:[190,276],
    nodes:{pv1:[100,52],pv2:[280,52],inv1:[100,184],inv2:[280,184],battery:[190,365],load:[64,365],grid:[316,365]},
    paths:[["pv1","M60 52H41Q31 52 31 62V174Q31 184 41 184H73"],["pv2","M320 52H339Q349 52 349 62V174Q349 184 339 184H307"],
-    ["inv1","M100 216V255Q100 276 118 276H174"],["inv2","M280 216V255Q280 276 262 276H206"],
+    ["inv1","M130 184H153Q162 184 162 195V260Q162 276 174 276"],["inv2","M250 184H227Q218 184 218 195V260Q218 276 206 276"],
     ["load","M174 276H80Q64 276 64 292V334"],["battery","M190 292V335"],["grid","M206 276H300Q316 276 316 292V334"]]};
   if(style==="holo")return {w:1120,h:400,scale:1,hub:[560,170],
    nodes:{pv1:[110,73],pv2:[1010,73],inv1:[330,73],inv2:[790,73],battery:[260,287],load:[560,287],grid:[860,287]},
-   paths:[["pv1","M162 73H285"],["pv2","M958 73H835"],["inv1","M375 73C458 73 457 170 523 170"],["inv2","M745 73C662 73 663 170 597 170"],["battery","M530 192C450 230 310 206 260 250"],["load","M560 207V249"],["grid","M590 192C670 230 810 206 860 250"]]};
+   paths:[["pv1","M156 73H297"],["pv2","M964 73H829"],["inv1","M369 73C458 73 457 170 523 170"],["inv2","M757 73C662 73 663 170 597 170"],["battery","M530 192C450 230 310 206 260 250"],["load","M560 207V249"],["grid","M590 192C670 230 810 206 860 250"]]};
   return {w:1120,h:355,scale:1,hub:[576,170],
    nodes:{pv1:[112,76],pv2:[112,244],inv1:[340,76],inv2:[340,244],battery:[824,57],load:[1010,170],grid:[824,251]},
-   paths:[["pv1","M164 76H295"],["pv2","M164 244H295"],["inv1","M385 76H466Q486 76 486 96V150Q486 170 506 170H556"],["inv2","M385 244H466Q486 244 486 224V190Q486 170 506 170H556"],["battery","M588 156H650Q670 156 670 136V77Q670 57 690 57H778"],["load","M596 170H965"],["grid","M588 184H650Q670 184 670 204V231Q670 251 690 251H778"]]};
+   paths:[["pv1","M158 76H307"],["pv2","M158 244H307"],["inv1","M379 76H466Q486 76 486 96V150Q486 170 506 170H556"],["inv2","M379 244H466Q486 244 486 224V190Q486 170 506 170H556"],["battery","M588 156H650Q670 156 670 136V77Q670 57 690 57H790"],["load","M596 170H974"],["grid","M588 184H650Q670 184 670 204V231Q670 251 690 251H790"]]};
  }
  // Equipment artwork adapted from the approved Energy Monitor mockup.
  // Only static geometry and finite/clamped SOC are interpolated.
  function equipment(group,id,holo,soc,uid){
-  const art=s("g",{class:"rv7-monitor-art","aria-hidden":"true"});
+  const art=s("g",{class:"rv7-equipment rv7-monitor-art","aria-hidden":"true"});
   const fill=holo?"#103a4e":"url(#"+uid+"-metal)",stroke=holo?"#6ce6ff":"#9eb0c3",line=holo?"#58d7f5":"#536c85";
   const shape=(tag,attrs)=>art.appendChild(s(tag,attrs));
   const p=(d,f="none",st=stroke,sw=1)=>shape("path",{d,fill:f,stroke:st,"stroke-width":sw,"stroke-linejoin":"round"});
@@ -198,7 +198,7 @@
   const hub=s("g",{"data-node":"bus",role:"button",tabindex:"0","aria-label":labels.bus});
   hub.appendChild(s("circle",{cx:hx,cy:hy,r:hubRadius,class:"rv7-monitor-hub"}));
   hub.appendChild(s("circle",{cx:hx,cy:hy,r:5,class:"rv7-monitor-hub-core"}));
-  hub.appendChild(s("text",{x:hx,y:hy+(holo&&!mobile?23:31),"text-anchor":"middle",class:"rv7-monitor-sub"},"Баланс"));
+  hub.appendChild(s("text",{x:hx,y:hy+(holo&&!mobile?23:-23),"text-anchor":"middle",class:"rv7-monitor-sub"},"Баланс"));
   function activate(group,id){const action=()=>onDetails(id,group);group.addEventListener("click",action);group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();action();}});}
   activate(hub,"bus");svg.appendChild(hub);
   for(const [id,[x,y]] of Object.entries(g.nodes)){
@@ -209,12 +209,12 @@
    const title=inv?"Гібридний інвертор":id==="pv1"?"Сонячний масив 1":id==="pv2"?"Сонячний масив 2":labels[id];
    group.appendChild(s("text",{y:52,"text-anchor":"middle",class:"rv7-monitor-label"},title));
    const magnitude=id==="grid"&&reading?.valid?{...reading,number:Math.abs(reading.number)}:reading;
-   group.appendChild(s("text",{y:75,"text-anchor":"middle",class:"rv7-monitor-value"},inv?labels[id]:M.fmt(magnitude)));
+   group.appendChild(s("text",{y:75,"text-anchor":"middle",class:"rv7-monitor-value rv7-node-value"},inv?labels[id]:M.fmt(magnitude)));
    let sub="";
    if(inv){const temp=M.read(dev?.values,"inverter_temperature",dev);sub=!dev?"Немає даних":dev.telemetry_error?"Помилка API":temp.valid?M.fmt(temp):"";}
    if(id==="battery"){const power=snap.reports.battery_power.reading;sub=M.sharedFlow(snap.reports.battery_power,"battery_power").label+(power.valid?" · "+M.fmt({...power,number:Math.abs(power.number)}):"");}
    if(id==="grid")sub=M.sharedFlow(snap.reports.grid_power,"grid_power").label;
-   if(sub)group.appendChild(s("text",{y:91,"text-anchor":"middle",class:"rv7-monitor-sub"},sub));
+   if(sub)group.appendChild(s("text",{y:91,"text-anchor":"middle",class:"rv7-monitor-sub"+(id==="battery"?" rv7-battery-power":""),...(id==="battery"?{"data-battery-state":M.sharedFlow(snap.reports.battery_power,"battery_power").direction}:{})},sub));
    activate(group,id);svg.appendChild(group);
   }
   return svg;
@@ -640,7 +640,7 @@
    paint();
    diagramCard.appendChild(wrapped);
    let lastFrame=0;
-   const reducedMotion=root.matchMedia("(prefers-reduced-motion: reduce)");
+   const reducedMotion=typeof root.matchMedia==="function"?root.matchMedia("(prefers-reduced-motion: reduce)"):{matches:false};
    const animate=t=>{
     if(scope.cancelled)return;
     const dt=lastFrame?Math.min(.06,(t-lastFrame)/1000):0;lastFrame=t;
