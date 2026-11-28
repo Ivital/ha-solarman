@@ -355,7 +355,8 @@
   const historyNote=h("p","rv7-note","Дані MySQL · виберіть запис натисканням на графік або повзунком часу.");
   card.appendChild(historyNote);
   container.appendChild(card);
-  let series=[],revision=0,explicitSelection=hasRange&&endTime!==latest,timer=null,availableTimes=[];
+  let series=[],revision=0,explicitSelection=!!config.sharedCursor||hasRange&&endTime!==latest,timer=null,availableTimes=[];
+  if(config.sharedCursor)chosenTime=config.sharedCursor;
   let failedHistoryRequests=0,frameRevision=0;
   let slider=null;
   const historyError=h("p","rv7-history-error");
@@ -380,7 +381,7 @@
      chartbox.replaceChildren(chartHost);
      chartAdapter=root.RakursChart.create(chartHost,stamp=>{
       if(scope.cancelled||!availableTimes.includes(stamp))return;
-      stopPlayback();explicitSelection=true;chosenTime=stamp;chart();
+      stopPlayback();explicitSelection=true;chosenTime=stamp;config.onCursor?.(stamp);chart();
      });
      if(!chartAdapter){disposeChart();return false;}
      zoomReset=h("button","rv7-range rv7-reset-zoom","Скинути масштаб");zoomReset.type="button";
@@ -405,7 +406,7 @@
     if(scope.cancelled){stopPlayback();return;}
     const i=availableTimes.indexOf(chosenTime);
     chosenTime=availableTimes[(i+1)%availableTimes.length];
-    explicitSelection=true;
+    explicitSelection=true;config.onCursor?.(chosenTime);
     chart();
    },1200);
   });
@@ -435,7 +436,7 @@
      failedHistoryRequests?"Архів тимчасово недоступний — помилка API":
        "За цей період немає архівних вимірювань"));
     const emptyRestore=h("button","rv7-latest","Останній запис");emptyRestore.type="button";
-    emptyRestore.addEventListener("click",()=>{explicitSelection=false;chosenTime=null;onRestore?.();if(hasRange){endTime=latest;day.value=kyivDay(latest);}fetchSeries();});
+    emptyRestore.addEventListener("click",()=>{explicitSelection=false;chosenTime=null;config.onCursor?.(null);onRestore?.();if(hasRange){endTime=latest;day.value=kyivDay(latest);}fetchSeries();});
     control.replaceChildren(emptyRestore);time.textContent="";
     if(explicitSelection&&hasRange)onFrame?.(new Date(endTime).toISOString(),[]);
     return;
@@ -511,7 +512,7 @@
    }else if(!explicitSelection)onRestore?.();
    function select(index){
     explicitSelection=true;
-    chosenTime=timestamps[Math.max(0,Math.min(timestamps.length-1,index))];
+    chosenTime=timestamps[Math.max(0,Math.min(timestamps.length-1,index))];config.onCursor?.(chosenTime);
     chart();
    }
    function addHit(plot,height){
@@ -536,14 +537,14 @@
    if(!slider){
     slider=h("input");slider.type="range";slider.min="0";
     slider.setAttribute("aria-label","Час архівного запису");
-    slider.addEventListener("input",()=>{explicitSelection=true;stopPlayback();chosenTime=availableTimes[Number(slider.value)];chart();});
+    slider.addEventListener("input",()=>{explicitSelection=true;stopPlayback();chosenTime=availableTimes[Number(slider.value)];config.onCursor?.(chosenTime);chart();});
    }
    slider.max=String(timestamps.length-1);slider.value=String(timestamps.indexOf(chosenTime));
    const row=h("label");
    put(row,h("span","","Час вимірювання"),
     h("span","",timestamps.length+" записів"));
    const restore=h("button","rv7-latest","Останній запис");restore.type="button";
-   restore.addEventListener("click",()=>{stopPlayback();explicitSelection=false;onRestore?.();if(hasRange&&endTime!==latest){endTime=latest;day.value=kyivDay(latest);chosenTime=null;fetchSeries();}else{chosenTime=availableTimes.at(-1);chart();}});
+   restore.addEventListener("click",()=>{stopPlayback();explicitSelection=false;config.onCursor?.(null);onRestore?.();if(hasRange&&endTime!==latest){endTime=latest;day.value=kyivDay(latest);chosenTime=null;fetchSeries();}else{chosenTime=availableTimes.at(-1);chart();}});
    if(!control.contains(slider))control.replaceChildren(row,slider,put(h("div","rv7-playback-actions"),play,restore));
    else control.querySelector("label").replaceChildren(...Array.from(row.childNodes));
   }
@@ -698,13 +699,13 @@
    }
    paint();
    diagramCard.appendChild(wrapped);
-   let lastFrame=0;
+   let lastFrame=0,lastPaint=0;
    const reducedMotion=typeof root.matchMedia==="function"?root.matchMedia("(prefers-reduced-motion: reduce)"):{matches:false};
    const animate=t=>{
     if(scope.cancelled)return;
     const dt=lastFrame?Math.min(.06,(t-lastFrame)/1000):0;lastFrame=t;
     if(motionEnabled&&!document.hidden&&!reducedMotion.matches){
-     flowPhase+=dt;for(const svg of wrapped.children)if(svg.getClientRects().length)drawFlow(svg,flowPhase);
+     flowPhase+=dt;if(t-lastPaint>=30){lastPaint=t;for(const svg of wrapped.children)if(svg.getClientRects().length)drawFlow(svg,flowPhase);}
     }
     scope.flowFrame=root.requestAnimationFrame(animate);
    };
