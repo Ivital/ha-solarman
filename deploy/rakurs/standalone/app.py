@@ -432,6 +432,12 @@ def parallel_comparison():
     if end is None:
         return jsonify(empty)
     start = end - timedelta(hours=24)
+    # Optional bounded archive window from the shared product time selection.
+    # Keep this inspector at <=24h; longer historical ranges use /history/range.
+    if request.args.get("start") or request.args.get("end"):
+        start, end = checked_utc("start"), checked_utc("end")
+        if not 0 < (end-start).total_seconds() <= 86400:
+            abort(400, description="Порівняння інверторів: період до 24 годин")
     samples = rows("SELECT m.observed_at_utc AS t,m.device_id,s.signal_key,m.value_decimal AS v" +
                    filters + "AND m.observed_at_utc BETWEEN %s AND %s ORDER BY m.observed_at_utc",
                    args + (start, end))
