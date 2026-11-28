@@ -39,7 +39,7 @@
  function setRange(start,end){if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end||end-start>31*86400000)return false;range={start,end};return true;}
  function select(stamp,source){cursor=canonical(stamp);for(const e of entries)if(e!==source&&e.host.isConnected&&e.sync)e.show(cursor);}
  function nearest(values,target){let lo=0,hi=values.length-1;if(!values.length)return -1;while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}return lo&&target-values[lo-1]<=values[lo]-target?lo-1:lo;}
- function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function");}
+ function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
  function schedule(){if(scheduled)return;scheduled=true;root.requestAnimationFrame(scan);}
  function scan(){
   scheduled=false;const nextTheme=root.document.body?.dataset.theme||"light",changed=theme!==nextTheme;theme=nextTheme;
@@ -59,6 +59,23 @@
   observer.observe(root.document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["data-theme","open","hidden"]});
   resizer=new ResizeObserver(records=>{for(const r of records){const e=r.target.__rakursProductEntry;if(!e)continue;if(e.chart&&r.target.clientWidth&&r.target.clientHeight)e.chart.resize();else schedule();}});
  }
+ function bars(config){
+  if(!available()||!config.entries?.length)return null;
+  const host=document.createElement("div");host.className="product-echarts-bars";
+  host.setAttribute("role","img");host.setAttribute("aria-label",config.label);
+  const canvas=document.createElement("div");canvas.className="product-echarts-canvas";canvas.style.height=Math.max(110,config.entries.length*27+45)+"px";host.appendChild(canvas);
+  let chart=null,disposed=false;
+  const e={host,canvas,chart:null,sync:false,created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
+  function redraw(){
+   if(!chart)return;const dark=root.document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
+   chart.setOption({animation:false,grid:{left:48,right:62,top:8,bottom:27},xAxis:{type:"value",axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},yAxis:{type:"category",inverse:true,data:config.entries.map(x=>x.name),axisLabel:{color:muted}},tooltip:{trigger:"item",renderMode:"richText",confine:true,formatter:p=>p.name+": "+p.value+" "+config.unit},series:[{type:"bar",barMaxWidth:16,data:config.entries.map((x,i)=>({value:x.value,itemStyle:{color:color("phase",i%2+1,dark),borderRadius:3}})),label:{show:true,position:"right",color:ink,fontSize:10,formatter:p=>p.value==null?"—":String(p.value).replace(".",",")+" "+config.unit}}]},{notMerge:true});
+   host.dataset.engine="echarts";
+  }
+  function mount(){chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;redraw();}
+  function dispose(){if(disposed)return;disposed=true;resizer?.unobserve(canvas);chart?.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
+  function fallback(){dispose();const legacy=config.fallback?.();if(legacy&&host.isConnected)host.replaceWith(legacy);else canvas.textContent="Діаграма недоступна";}
+  watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();return host;
+ }
  function create(config){
   if(!available())return null;
   const host=document.createElement("div");host.className="chart product-timeseries product-echarts";host.tabIndex=0;host.setAttribute("role","group");host.setAttribute("aria-label",config.label||"Інтерактивний графік · стрілки вибирають запис");
@@ -68,7 +85,7 @@
   const prepared=(config.lines||[]).map(l=>({...l,points:l.points||[]}));
   const stamps=[...new Map(prepared.flatMap(l=>l.points.filter(p=>validNumber(p.value_decimal)!==null).map(p=>[canonical(p.observed_at_utc),p.observed_at_utc])).filter(x=>x[0])).entries()].sort((a,b)=>a[0].localeCompare(b[0]));
   if(!stamps.length)return null;
-  const origin=Number.isFinite(config.start)?config.start*1000:micros(stamps[0][0]),end=Number.isFinite(config.end)?config.end*1000:micros(stamps.at(-1)[0]);
+  const origin=Number.isFinite(config.start)?Math.min(config.start*1000,micros(stamps[0][0])):micros(stamps[0][0]),end=Number.isFinite(config.end)?Math.max(config.end*1000,micros(stamps.at(-1)[0])):micros(stamps.at(-1)[0]);
   const max=Math.max(1,end-origin),coords=stamps.map(([s])=>micros(s)-origin);
   let selected=config.initialStamp?canonical(config.initialStamp):cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
   let chart=null,disposed=false,zoom=null;
@@ -76,7 +93,7 @@
   function show(stamp){
    selected=canonical(stamp);
    host.dataset.stamp=selected||"";
-   caption.textContent=timeText(selected);
+   caption.textContent=timeText(selected)+(selected&&(micros(selected)<origin||micros(selected)>end)?" · поза періодом":"");
    if(!chart)return;
    const x=micros(selected)-origin;
    chart.setOption({series:[{id:"shared-cursor",markLine:{data:Number.isFinite(x)&&x>=0&&x<=max?[{xAxis:x}]:[]}}]});
@@ -128,5 +145,5 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,color,available,create,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
+ return Object.freeze({canonical,micros,points,color,available,create,bars,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
 });
