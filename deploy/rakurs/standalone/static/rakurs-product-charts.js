@@ -84,11 +84,12 @@
   const canvas=document.createElement("div");canvas.className="product-echarts-canvas";
   host.append(caption,canvas);
   const prepared=(config.lines||[]).map(l=>({...l,points:l.points||[],byStamp:new Map((l.points||[]).map(p=>[canonical(p.observed_at_utc),p]))}));
-  const stamps=[...new Map(prepared.flatMap(l=>l.points.filter(p=>validNumber(p.value_decimal)!==null).map(p=>[canonical(p.observed_at_utc),p.observed_at_utc])).filter(x=>x[0])).entries()].sort((a,b)=>a[0].localeCompare(b[0]));
+  const measured=prepared.some(l=>!l.forecast&&l.points.some(p=>validNumber(p.value_decimal)!==null));
+  const stamps=[...new Map(prepared.filter(l=>!measured||!l.forecast).flatMap(l=>l.points.filter(p=>validNumber(p.value_decimal)!==null).map(p=>[canonical(p.observed_at_utc),p.observed_at_utc])).filter(x=>x[0])).entries()].sort((a,b)=>a[0].localeCompare(b[0]));
   if(!stamps.length)return null;
   const origin=Number.isFinite(config.start)?Math.min(config.start*1000,micros(stamps[0][0])):micros(stamps[0][0]),end=Number.isFinite(config.end)?Math.max(config.end*1000,micros(stamps.at(-1)[0])):micros(stamps.at(-1)[0]);
   const max=Math.max(1,end-origin),coords=stamps.map(([s])=>micros(s)-origin);
-  let selected=config.initialStamp?canonical(config.initialStamp):cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
+  let selected=config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
   let chart=null,disposed=false,zoom=null,hoverStamp=null;
   const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover};
   function show(stamp){
