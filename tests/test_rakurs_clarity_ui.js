@@ -34,6 +34,7 @@ class Node {
     this.classList = {add() {}};
   }
   appendChild(child) { this.childNodes.push(child); return child; }
+  insertBefore(child, reference) { const i=this.childNodes.indexOf(reference); if(i<0)throw new Error('Reference is not a child'); this.childNodes.splice(i,0,child); return child; }
   append(...children) { this.childNodes.push(...children); }
   replaceChildren(...children) { this.childNodes = children; }
   cloneNode(deep) {
