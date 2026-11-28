@@ -22,7 +22,7 @@ FILES=(
   static/rakurs-pages-20261126.css static/rakurs-page-theme-20261126.js
   static/rakurs-mobile-nav-20261126.js static/rakurs-mobile-nav-20261126.css
   static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css
-  static/rakurs-chart.js static/vendor/echarts-6.1.0.common.min.js
+  static/rakurs-chart.js static/rakurs-product-charts.js static/vendor/echarts-6.1.0.common.min.js
   static/vendor/echarts-6.1.0.LICENSE.txt static/vendor/echarts-6.1.0.NOTICE.txt static/vendor/licenses/LICENSE-d3
   static/rakurs.webmanifest static/rakurs-app-icon.svg static/rakurs-sw.js
 )
@@ -31,7 +31,7 @@ cd "$ROOT"
 for path in "${FILES[@]}"; do
   test -s "$HERE/$path" || { echo "STOP: missing $path" >&2; exit 2; }
 done
-grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261127-product31"' "$HERE/templates/index.html"
+grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product51"' "$HERE/templates/index.html"
 grep -Fq 'href="/static/parallel-twin-20261125.css?v=rakurs-ux4-20261126-1"' "$HERE/templates/index.html"
 grep -Fq '@app.get("/api/v1/parallel")' "$HERE/app.py"
 grep -Fq 'from .parallel_support import' "$HERE/app.py"
@@ -47,7 +47,7 @@ grep -Fq 'rakurs-mobile-nav-20261126.css?v=rakurs-mobile-nav-v2' "$HERE/template
 grep -Fq 'rakurs-mobile-nav-20261126.js?v=rakurs-mobile-nav-v2' "$HERE/templates/index.html"
 ! grep -Fq '/static/rakurs-energy-board-20261126' "$HERE/templates/index.html"
 grep -Fq 'window.RakursV7.render(boardHost' "$HERE/static/app-parallel-twin-20261125.js"
-grep -Fq 'rakurs-v7.js?v=rakurs-energy-monitor-20261129-50-r2' "$HERE/templates/index.html"
+grep -Fq 'rakurs-v7.js?v=rakurs-energy-monitor-20261129-51' "$HERE/templates/index.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/login.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/deye_server.html"
 grep -Fq 'Архів MySQL' "$HERE/templates/index.html"
@@ -58,6 +58,8 @@ grep -Fq 'src="/static/vendor/echarts-6.1.0.common.min.js?v=6.1.0"' "$HERE/templ
 test "$(git hash-object "$HERE/static/vendor/echarts-6.1.0.common.min.js")" = 437885e997c61f2e037651c7294cf1997347f6c4
 if command -v node >/dev/null 2>&1; then
   node --check "$HERE/static/rakurs-chart.js"
+  node --check "$HERE/static/rakurs-product-charts.js"
+  node tests/test_rakurs_product_charts.js
   node --check "$HERE/static/vendor/echarts-6.1.0.common.min.js"
   node tests/test_rakurs_chart.js
   node --check "$HERE/static/app-parallel-twin-20261125.js"
@@ -313,7 +315,7 @@ for path in static/rakurs-logo.png static/app-parallel-twin-20261125.js static/p
             static/rakurs-pages-20261126.css static/rakurs-page-theme-20261126.js \
              static/rakurs-mobile-nav-20261126.js static/rakurs-mobile-nav-20261126.css \
              static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css \
-             static/rakurs-chart.js static/vendor/echarts-6.1.0.common.min.js \
+             static/rakurs-chart.js static/rakurs-product-charts.js static/vendor/echarts-6.1.0.common.min.js \
              static/rakurs.webmanifest static/rakurs-app-icon.svg static/rakurs-sw.js; do
   expected="$(sha256sum "$HERE/$path" | awk '{print $1}')"
   tmp="$(mktemp)"
