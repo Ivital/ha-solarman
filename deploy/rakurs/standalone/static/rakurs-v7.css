@@ -714,3 +714,32 @@ body[data-theme] .solar-analysis .product-chart-legend span[data-series="1"]:bef
  .rv7-profiles{padding:6px 8px}
 }
 .rv7-diagram.rv7-desktop{max-width:none}
+
+
+/* Adaptive flow: phase-aligned luminous tail and crisp head, both read-only. */
+.rv7-diagram .rv7-flow-tail,.rv7-diagram .rv7-flow-animation{
+ fill:none;stroke:currentColor;stroke-linecap:round;pointer-events:none;
+}
+.rv7-diagram .rv7-flow-tail{
+ stroke-width:calc(var(--rv7-flow-width,3) + 2);
+ stroke-dasharray:9 21;opacity:.23;
+}
+.rv7-diagram .rv7-flow-animation{
+ stroke-width:var(--rv7-flow-width,3);
+ stroke-dasharray:2 28;filter:drop-shadow(0 0 1px currentColor);
+}
+.rv7-diagram :is(.rv7-flow-tail,.rv7-flow-animation).flow-forward{
+ animation:rv7-adaptive-travel var(--rv7-flow-period,1.5s) linear infinite;
+}
+.rv7-diagram :is(.rv7-flow-tail,.rv7-flow-animation).flow-reverse{
+ animation:rv7-adaptive-travel var(--rv7-flow-period,1.5s) linear infinite reverse;
+}
+.rv7-diagram .flow-pv{color:var(--v7-pv)}
+.rv7-diagram .flow-load{color:var(--v7-load)}
+.rv7-diagram .flow-battery{color:var(--v7-battery)}
+.rv7-diagram .flow-grid{color:var(--v7-grid)}
+@keyframes rv7-adaptive-travel{from{stroke-dashoffset:0}to{stroke-dashoffset:-30}}
+.rv7-motion-paused .rv7-diagram :is(.rv7-flow-tail,.rv7-flow-animation){animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){
+ .rv7-diagram :is(.rv7-flow-tail,.rv7-flow-animation){animation:none!important;filter:none!important}
+}
