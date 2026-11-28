@@ -696,6 +696,9 @@ def run():
                                 page.locator("#page-theme-toggle").click()
                             assert page.locator("body").get_attribute("data-theme")==theme
                             assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth+2"),(route,width,theme)
+                            canvas=page.evaluate("""()=>({root:getComputedStyle(document.documentElement).backgroundColor,body:getComputedStyle(document.body).minHeight,height:document.body.getBoundingClientRect().height,viewport:innerHeight})""")
+                            assert canvas["root"]==("rgb(243, 247, 253)" if theme=="light" else "rgb(11, 23, 40)"),(route,width,theme,canvas)
+                            assert canvas["height"]>=canvas["viewport"]-1,(route,width,theme,canvas)
                             if route=="/login":
                                 assert page.locator("form[action='/login'][method='post']").is_visible()
                             else:
