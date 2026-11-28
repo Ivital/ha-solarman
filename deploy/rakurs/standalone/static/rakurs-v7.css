@@ -765,3 +765,12 @@ body[data-theme] .solar-analysis .product-chart-legend span[data-series="1"]:bef
 .rv7{--v7-load:#246bb5;--v7-load-soft:#e5f1ff}
 body[data-theme=dark] .rv7,.rv7[data-theme=dark]{--v7-load:#70b7ff;--v7-load-soft:#243b56}
 @media(max-width:650px){.rv7-monitor-kpis{grid-template-columns:repeat(2,minmax(0,1fr));margin:6px 8px 2px;gap:6px}.rv7-monitor-kpi{padding:8px 9px}.rv7-monitor-kpi strong{font-size:20px}}
+
+/* Keep the physical energy diagram and chart header visible on the first phone viewport.
+   The mobile diagram already contains the same values, so don't duplicate the desktop KPI cards. */
+@media(max-width:600px){
+ .rv7 .rv7-monitor-kpis{display:none}
+ .rv7-diagram-card .rv7-flow-foot{padding:2px 8px}
+ .rv7-diagram-card .rv7-schema-wrap{padding:0}
+ .rv7-diagram.rv7-mobile.rv7-monitor{margin:0 auto}
+}
