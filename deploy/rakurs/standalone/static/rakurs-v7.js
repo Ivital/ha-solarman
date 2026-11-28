@@ -12,6 +12,7 @@
   if(!scope||scope.cancelled)return;
   scope.cancelled=true;
   if(scope.flowFrame)root.cancelAnimationFrame(scope.flowFrame);
+  scope.disposeMotion?.();
   if(scope.onDispose)scope.onDispose();
   if(scope.dialogClose)scope.dialogClose();
   activeScopes.delete(scope);
@@ -76,6 +77,8 @@
    p("M-1-25L-1 16","none",holo?"#8ce4f6":"#aec4d9",1.3);
    for(const [x,y] of [[-35,-23],[35,-23],[-43,14],[43,14]])shape("circle",{cx:x,cy:y,r:.9,fill:stroke});
    p("M-29 25H29","none",line,1);
+   for(let col=0;col<7;col++)for(let row=0;row<4;row++){const y=-23+row*10,x=-33+col*10-(row*1.9);p("M"+x+" "+y+"h6","none",holo?"#6fe5ff55":"#dcefff48",.45);}
+   p("M-38-28H38","none","#ffffff80",1.1);
   }else if(id.startsWith("inv")){
    p("M28-39l11 6v64l-11 8z",holo?"#103747":"url(#"+uid+"-side)");
    r(-33,-39,62,77,8,fill,stroke);p("M-29-6h54","none",stroke);
@@ -87,7 +90,9 @@
    for(const x of [-17,-8,1,10,19])shape("circle",{cx:x,cy:1,r:1.1,fill:holo?"#8dd8e6":"#879ca9"});
    for(const y of [17,21,25,29])p("M-22 "+y+"H18","none",line,.7);
    for(const [x,y] of [[-27,-32],[23,-32],[-27,32],[23,32]])shape("circle",{cx:x,cy:y,r:1.15,fill:line});
-   for(const x of [-22,-11,0,11,22])r(x-3,38,6,5,1,line);
+   for(const x of [-22,-11,0,11,22]){r(x-3,38,6,5,1,line);p("M"+(x-2)+" 40h4","none",holo?"#8ce4f6":"#e1edf4",.55);}
+   p("M-25-26H19","none","#ffffff55",.9);p("M28-35V32","none",holo?"#6ce6ff":"#dbe5ef",.7);
+   r(-11,12,20,2,1,holo?"#6ce6ff55":"#bac9d6");
   }else if(id==="battery"){
    p("M31-32l10 6v51l-10 8z",holo?"#164437":"url(#"+uid+"-side)");
    r(-35,-33,67,66,7,fill,stroke);r(-27,-24,52,46,4,"#243e45");r(-23,-20,44,38,2,"#385b5f");
@@ -97,6 +102,7 @@
    p("M-30-28V25","none",holo?"#a6faff":"#fff",1.3);
    for(const y of [-18,-6,6,18])shape("circle",{cx:33,cy:y,r:.9,fill:line});
    r(-7,24,14,3,1,line);
+   p("M-21-18H19","none","#ffffff55",.7);p("M-28 29H25","none",holo?"#76dcca55":"#7e92a4",.9);
   }else if(id==="load"){
    p("M-36-8L2-30 39-8V30H-36Z",holo?"#103447":"#b7c9d8");
    p("M-42-8L2-37 45-8H36L2-28-33-8Z",holo?"#1a566c":"#577895");
@@ -104,6 +110,7 @@
    p("M-17 0v17m-8-8h17m27-9v17m-9-8h17");r(-5,18,12,12,0,line);
    p("M-37 30H39","none",line,1.8);p("M-35-9L2-33 39-9","none",holo?"#9bf2ff":"#dbe9f1",1.1);
    p("M-23 3h13M12 3h13","none","#ffffff55",1.3);
+   p("M-34 23H-10M9 23H37","none",line,.6);p("M2-29V-20","none","#ffffff55",.8);
   }else{
    p("M0-39L-25 34M0-39L25 34M-8-16H8M-15 4H15M-22 25H22M-8-16L15 4M8-16L-15 4M-15 4L22 25M15 4L-22 25M-30-24H30M-39-3H39M-30-24v7M30-24v7M-39-3v7M39-3v7M-30 34H30","none",holo?"#b4b7ff":"var(--v7-muted)",2);
   }
@@ -249,10 +256,11 @@
     const count=Math.max(1,Math.ceil(length/112)),particles=[],steps=Math.max(2,Math.ceil(length/2));
     const samples=Array.from({length:steps+1},(_,i)=>stream.track.getPointAtLength(length*i/steps));
     for(let i=0;i<count;i++){
+     const aura=s("path",{class:"rv7-stream-aura","stroke-width":Math.max(4.5,stream.appearance.width*1.1),opacity:.18});
      const trail=s("path",{class:"rv7-stream-tail","stroke-width":Math.max(2.5,stream.appearance.width*.7),opacity:.54});
      const light=s("path",{class:"rv7-stream-light","stroke-width":Math.max(1.4,stream.appearance.width*.3),opacity:.88});
      const head=s("circle",{r:Math.max(2.6,stream.appearance.width*.45),class:"rv7-monitor-comet-head"});
-     stream.dots.append(trail,light,head);particles.push({trail,light,head});
+     stream.dots.append(aura,trail,light,head);particles.push({aura,trail,light,head});
     }
     stream.length=length;stream.samples=samples;stream.steps=steps;stream.particles=particles;
    }
@@ -262,6 +270,7 @@
    stream.particles.forEach((particle,i)=>{
     let pos=(phase*stream.appearance.speed+i*length/count)%length;if(reverse)pos=length-pos;
     const p=at(pos);particle.head.setAttribute("cx",p.x);particle.head.setAttribute("cy",p.y);
+    particle.aura.setAttribute("d",tail(pos,Math.min(78,27+stream.appearance.speed*.3)));
     particle.trail.setAttribute("d",tail(pos,Math.min(55,18+stream.appearance.speed*.23)));
     particle.light.setAttribute("d",tail(pos,Math.min(20,8+stream.appearance.speed*.08)));
    });
@@ -655,7 +664,7 @@
    const motion=h("button","rv7-motion-toggle",motionEnabled?"Пауза руху":"Увімкнути рух");
    motion.type="button";motion.setAttribute("aria-pressed",String(motionEnabled));
    motion.setAttribute("aria-label","Анімація енергопотоків");
-   motion.addEventListener("click",()=>{motionEnabled=!motionEnabled;savePreferences();app.classList.toggle("rv7-motion-paused",!motionEnabled);motion.setAttribute("aria-pressed",String(motionEnabled));motion.textContent=motionEnabled?"Пауза руху":"Увімкнути рух";});
+   motion.addEventListener("click",()=>{motionEnabled=!motionEnabled;savePreferences();app.classList.toggle("rv7-motion-paused",!motionEnabled);motion.setAttribute("aria-pressed",String(motionEnabled));motion.textContent=motionEnabled?"Пауза руху":"Увімкнути рух";syncMotion();});
    const frameMeta=h("span","rv7-card-meta",snap.data_state==="live"?"Поточний стан":"Збережений стан");frameMeta.setAttribute("aria-hidden","true");
    const stylePicker=h("div","rv7-scene-picker");stylePicker.setAttribute("role","group");stylePicker.setAttribute("aria-label","Стиль енергосхеми");
    const styleButtons=[];
@@ -699,17 +708,24 @@
    }
    paint();
    diagramCard.appendChild(wrapped);
-   let lastFrame=0,lastPaint=0;
+   let lastFrame=0,lastPaint=0,visible=true;
    const reducedMotion=typeof root.matchMedia==="function"?root.matchMedia("(prefers-reduced-motion: reduce)"):{matches:false};
+   const shouldAnimate=()=>!scope.cancelled&&motionEnabled&&!document.hidden&&!reducedMotion.matches&&visible;
    const animate=t=>{
-    if(scope.cancelled)return;
-    const dt=lastFrame?Math.min(.06,(t-lastFrame)/1000):0;lastFrame=t;
-    if(motionEnabled&&!document.hidden&&!reducedMotion.matches){
-     flowPhase+=dt;if(t-lastPaint>=30){lastPaint=t;for(const svg of wrapped.children)if(svg.getClientRects().length)drawFlow(svg,flowPhase);}
-    }
+    scope.flowFrame=0;if(!shouldAnimate()){lastFrame=0;return;}
+    const dt=lastFrame?Math.min(.1,(t-lastFrame)/1000):0;lastFrame=t;flowPhase+=dt;
+    if(t-lastPaint>=30){lastPaint=t;for(const svg of wrapped.children)if(svg.getClientRects().length)drawFlow(svg,flowPhase);}
     scope.flowFrame=root.requestAnimationFrame(animate);
    };
-   if(typeof root.requestAnimationFrame==="function")scope.flowFrame=root.requestAnimationFrame(animate);
+   function syncMotion(){
+    if(!shouldAnimate()){if(scope.flowFrame)root.cancelAnimationFrame(scope.flowFrame);scope.flowFrame=0;lastFrame=0;return;}
+    if(!scope.flowFrame&&typeof root.requestAnimationFrame==="function")scope.flowFrame=root.requestAnimationFrame(animate);
+   }
+   const intersection=typeof root.IntersectionObserver==="function"?new root.IntersectionObserver(items=>{visible=items.some(item=>item.isIntersecting);syncMotion();}):null;
+   intersection?.observe(wrapped);
+   document.addEventListener("visibilitychange",syncMotion);reducedMotion.addEventListener?.("change",syncMotion);
+   scope.disposeMotion=()=>{intersection?.disconnect();document.removeEventListener("visibilitychange",syncMotion);reducedMotion.removeEventListener?.("change",syncMotion);};
+   syncMotion();
    const foot=h("div","rv7-flow-foot");
    foot.appendChild(h("span","rv7-source-label",
     "Спільні для обох інверторів: навантаження, акумулятор і мережа"));
