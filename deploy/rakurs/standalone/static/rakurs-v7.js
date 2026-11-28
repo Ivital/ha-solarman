@@ -183,11 +183,19 @@
    const wire=s("path",{d:path,"data-flow":id,class:"rv7-wire "+(supported?"rv7-wire-"+id:"is-unknown")});
    svg.appendChild(wire);
    if(supported){
-    // Inverter output has no independently verified net-flow value: neutral pulse only.
+    // Do not infer inverter net output, or directional flow from conflicting reports.
     const direction=id==="battery"?M.sharedFlow(snap.reports.battery_power,"battery_power").direction:id==="grid"?M.sharedFlow(snap.reports.grid_power,"grid_power").direction:knownDirection?"forward":"unknown";
-    svg.appendChild(s("path",{d:path,"data-motion":id,"data-direction":direction,
-     "aria-hidden":"true",class:"rv7-flow-animation flow-"+tone+" "+(direction==="forward"?"flow-forward":direction==="reverse"?"flow-reverse":"flow-pulse")}));
-    if(direction==="forward"||direction==="reverse"){
+    const appearance=M.flowAppearance(reading,direction);
+    if(appearance){
+     const directionClass=direction==="forward"?"flow-forward":"flow-reverse";
+     const style="--rv7-flow-width:"+appearance.width.toFixed(3)+";--rv7-flow-period:"+appearance.duration.toFixed(3)+"s";
+     // Two phase-aligned strokes: a soft tail and a crisp moving head.
+     svg.appendChild(s("path",{d:path,style,"aria-hidden":"true",
+      class:"rv7-flow-tail flow-"+tone+" "+directionClass}));
+     svg.appendChild(s("path",{d:path,style,"data-motion":id,"data-direction":direction,
+      "aria-hidden":"true",class:"rv7-flow-animation flow-"+tone+" "+directionClass}));
+    }
+    if(appearance){
      const length=wire.getTotalLength(),p=wire.getPointAtLength(length*.65),q=wire.getPointAtLength(Math.min(length,length*.65+1));
      const angle=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI+(direction==="reverse"?180:0);
      svg.appendChild(s("path",{d:"M-4 -3 L1 0 -4 3",transform:"translate("+p.x+" "+p.y+") rotate("+angle+")",class:"rv7-direction flow-"+tone,"data-arrow":id,"data-direction":direction,"aria-hidden":"true"}));
