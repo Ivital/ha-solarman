@@ -51,3 +51,13 @@ jobs:
           } | admin
       - name: Real privilege and concurrency acceptance
         run: python tests/test_rakurs_security_db_ci.py
+  nginx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Check deployment syntax and real scoped Nginx
+        run: |
+          bash -n deploy/rakurs/standalone/deploy_parallel_ui.sh
+          bash -n deploy/rakurs/standalone/audit_unified_mysql_readonly.sh
+          bash tests/test_rakurs_nginx_ci.sh
