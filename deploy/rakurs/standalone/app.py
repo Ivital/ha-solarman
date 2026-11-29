@@ -688,8 +688,11 @@ def bms_cells():
         "AND m.device_id=%s AND m.observed_at_utc=(SELECT mx.observed_at_utc "
         "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
         "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
-        "WHERE REGEXP_LIKE(s.signal_key,%s,'c') ORDER BY s.signal_key LIMIT 1280",
-        (device_id,device_id,pattern))
+        # The anchored LIKE narrows the indexed signal catalog before the
+        # exact, case-sensitive regex validates module and cell bounds.
+        "WHERE s.signal_key LIKE %s ESCAPE '!' AND REGEXP_LIKE(s.signal_key,%s,'c') "
+        "ORDER BY s.signal_key LIMIT 1280",
+        (device_id,device_id,"bms!_%",pattern))
     return jsonify({"values":{r["signal_key"]:serialize(r) for r in samples},
                     "primary_device_id":device_id})
 
