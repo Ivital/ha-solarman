@@ -2544,342 +2544,52 @@ async function renderParallel(cycle) {
   }
 }
 
-async function renderStateTimeline(host,cycle){
-  const head=element("div","grid-day-head"),period=element("select",""),lanes=element("div","state-lanes"),detail=element("section","state-detail"),editor=element("details","state-editor");
-  period.setAttribute("aria-label","Період історії станів");
-  for(const h of [24,72]){const o=element("option","",h===24?"24 години":"3 доби");o.value=String(h);period.appendChild(o);}
-  add(head,element("h2","","Історія станів"),period);add(host,head,lanes,detail,editor);
-  lanes.textContent="Читання архіву…";
-  const [devices,config]=await Promise.all([fetchParallelDevices(cycle),api("/alerts/timeline-rules")]);
-  if(!current(cycle))return;
-  if(!devices?.length){lanes.textContent="Немає зареєстрованих інверторів.";return;}
-  const shared=k=>/^(load_|battery_|grid_)/.test(k);
-  const names=new Map((state.verified||[]).map(s=>[s.signal_key,s.label_uk]));
-  const specs=[],known=new Set(),latest=devices.flatMap(d=>Object.values(d.values||{})).map(v=>Date.parse(v.observed_at_utc)).filter(Number.isFinite);
-  if(!latest.length){lanes.textContent="Немає часу останнього вимірювання.";return;}
-  const end=Math.max(...latest);
-  function put(key,slot,unit,rule){
-    const device=shared(key)?devices[0]:devices.find(d=>Number(d.slot_no)===Number(slot));
-    if(!device)return;
-    const id=JSON.stringify([key,device.device_key,unit,rule?.direction,rule?.threshold,rule?.hysteresis,rule?.delaySeconds,rule?.maxGapSeconds]);
-    if(known.has(id))return;
-    known.add(id);
-    const label=(shared(key)?"Система":deviceLabel(device))+" · "+(names.get(key)||key);
-    specs.push({key,unit,device:device.device_key,label,rule});
-  }
-  for(const r of config.rules||[])put(r.signal,r.slot,r.unit,{direction:r.direction,threshold:Number(r.threshold),hysteresis:Number(r.hysteresis),delaySeconds:r.delay,maxGapSeconds:r.gap});
-  const suggested=devices.map(d=>["inverter_temperature",d.slot_no,"°C"]).concat([["battery_soc",devices[0].slot_no,"%"]]);
-  for(const [key,slot,unit] of suggested)if(!specs.some(s=>s.key===key&&s.device===devices.find(d=>d.slot_no===slot)?.device_key))put(key,slot,unit,null);
-  editor.appendChild(element("summary","","Додати умову для аналізу архіву"));
-  const form=element("div","settings-fields");
-  const metrics=(state.verified||[]).filter(x=>["battery_soc","inverter_temperature","battery_temperature","pv_power","load_power","battery_power","grid_frequency","grid_l1_voltage","grid_l2_voltage","grid_l3_voltage"].includes(x.signal_key));
-  const metric=settingsField(form,"Показник",metrics.find(x=>x.signal_key==="inverter_temperature")?.signal_key||metrics[0]?.signal_key,"select",metrics.map(x=>[x.signal_key,x.label_uk]));
-  const slot=settingsField(form,"Інвертор",devices[0].slot_no,"select",devices.map(d=>[d.slot_no,deviceLabel(d)]));
-  const dir=settingsField(form,"Умова","above","select",[["above","Не менше"],["below","Не більше"]]),threshold=settingsField(form,"Поріг","","number");
-  const hyst=settingsField(form,"Гістерезис","0","number"),delay=settingsField(form,"Затримка, хв","5","number"),gap=settingsField(form,"Макс. інтервал, хв","30","number");
-  const apply=element("button","rv7-range","Показати на шкалі"),validation=element("span","subtle");
-  apply.type="button";add(editor,form,apply,validation);
-  metric.onchange=()=>{slot.disabled=shared(metric.value);threshold.value="";};metric.onchange();
-  const phases={observed:"Є вимірювання",normal:"Норма",pending:"Очікування",active:"Активний епізод",unknown:"Немає даних"};
-  const legend=element("div","state-key");
-  for(const [k,label] of Object.entries(phases))legend.appendChild(element("span","state-key-"+k,label));
-  head.after(legend);
-  let revision=0;
-  async function refresh(){
-    const token=++revision,start=end-Number(period.value)*3600000;
-    lanes.replaceChildren();detail.replaceChildren();
-    const cache=new Map();
-    async function records(s){
-      const query="/history/range?"+new URLSearchParams({device:s.device,key:s.key,start:new Date(start).toISOString(),end:new Date(end).toISOString().replace(/Z$/,"999Z")});
-      let points=[],before="";
-      for(let n=0;n<20;n++){
-        const page=await api(query+(before?"&before="+encodeURIComponent(before):""));
-        if(!current(cycle)||token!==revision)return [];
-        points=(page.points||[]).concat(points);
-        if(!page.truncated)return points;
-        if(!page.next_before||page.next_before===before)break;
-        before=page.next_before;
-      }
-      throw Error("Архів перевищує ліміт. Оберіть коротший період.");
-    }
-    function inspect(s,points,part,ep){
-      const unit=s.unit,r=s.rule;
-      detail.replaceChildren(element("h3","",s.label));
-      if(part.phase==="unknown"){
-        detail.appendChild(element("p","subtle","Немає підтверджених вимірювань · "+time(new Date(part.a).toISOString())+" — "+time(new Date(part.b).toISOString())));return;
-      }
-      const a=ep?Date.parse(ep.start):part.a,b=ep?Date.parse(ep.end||ep.last):part.last;
-      const valid=points.filter(p=>p.value_decimal!=null&&p.unit===unit);
-      const inPart=valid.filter(p=>Date.parse(p.observed_at_utc)>=a&&Date.parse(p.observed_at_utc)<=(ep?Date.parse(ep.last):b));
-      if(!inPart.length)return;
-      const extreme=inPart.reduce((x,y)=>(r?.direction==="below"?Number(y.value_decimal)<Number(x.value_decimal):Number(y.value_decimal)>Number(x.value_decimal))?y:x);
-      const context=Math.max(1800000,(b-a)/3),left=Math.max(start,a-context),right=Math.min(end,b+context);
-      const guides=r?[Number(r.threshold)]:[];
-      if(r&&r.hysteresis>0)guides.push(r.threshold+(r.direction==="above"?-1:1)*r.hysteresis);
-      const info=element("p","subtle",ep?("Початок "+time(ep.start)+" · "+(ep.state==="recovered"?"Відновлення "+time(ep.end):"Останнє підтвердження "+time(ep.last))+" · "+pretty(ep.durationSeconds/60,1)+" хв підтверджено"):phases[part.phase]);
-      const selected=element("strong",""),archive=element("button","rv7-range","Відкрити в архіві");archive.type="button";
-      const values=new Map(valid.map(p=>[p.observed_at_utc,p]));
-      function choose(t,stamp){selected.textContent=time(stamp)+" · "+pretty(Number(values.get(stamp).value_decimal),3)+" "+unit;archive.onclick=()=>openArchivePoint(s.key,stamp,s.device);}
-      const chart=svgChart(points.filter(p=>{const t=Date.parse(p.observed_at_utc);return t>=left&&t<=right;}).map(p=>p.unit===unit?p:{...p,value_decimal:null}),unit,{start:left,end:right,guides,highlight:[a,b],maxGap:r?r.maxGapSeconds*1000:undefined,onSelect:choose,key:s.key});
-      add(detail,info,chart);
-      if(guides.length)detail.appendChild(element("small","subtle","Поріг "+pretty(guides[0],3)+" "+unit+(guides.length>1?" · Межа відновлення "+pretty(guides[1],3)+" "+unit:"")));
-      add(detail,selected,archive);chart.showStamp?.(Date.parse(extreme.observed_at_utc),s.key,extreme.observed_at_utc);choose(null,extreme.observed_at_utc);
-    }
-    const axis=element("div","state-axis");
-    for(const t of [start,(start+end)/2,end])axis.appendChild(element("small","",time(new Date(t).toISOString()).slice(0,-3)));
-    lanes.appendChild(axis);
-    const defaults=[];
-    await Promise.all(specs.filter(s=>s.rule||!specs.some(other=>other.rule&&other.key===s.key&&other.device===s.device)).map(async s=>{
-      const row=element("div","state-row"),track=element("div","state-track");
-      const subtitle=s.rule?" · "+(s.rule.direction==="above"?"≥ ":"≤ ")+pretty(s.rule.threshold,3)+" "+s.unit:"";
-      add(row,element("strong","",s.label+subtitle),track);lanes.appendChild(row);
-      try{
-        const cacheKey=s.device+"/"+s.key;
-        if(!cache.has(cacheKey))cache.set(cacheKey,records(s));
-        const points=await cache.get(cacheKey);if(!current(cycle)||token!==revision)return;
-        const trace=[];
-        const input=points.map(p=>p.unit===s.unit?p:{...p,value_decimal:null});
-        const durations=input.slice(1).map((p,i)=>Date.parse(p.observed_at_utc)-Date.parse(input[i].observed_at_utc)).filter(n=>n>0).sort((a,b)=>a-b);
-        const maxGap=s.rule?s.rule.maxGapSeconds*1000:Math.max(60000,3*(durations[Math.floor((durations.length-1)/2)]||0));
-        const episodes=s.rule?window.RakursV7Model.evaluateEpisodes(input,s.rule,(stamp,phase)=>trace.push({t:Date.parse(stamp),phase})): [];
-        if(!s.rule)input.forEach(p=>trace.push({t:Date.parse(p.observed_at_utc),phase:p.value_decimal==null?"unknown":"observed"}));
-        const parts=[];
-        function append(phase,a,b,last){
-          if(b<a)return;
-          const prev=parts.at(-1);
-          if(prev&&prev.phase===phase&&prev.b===a){prev.b=b;prev.last=last;}else parts.push({phase,a,b,last});
-        }
-        append("unknown",start,trace.length?trace[0].t:end,start);
-        trace.forEach(({t,phase},i)=>{
-          const next=trace[i+1]?.t??end,separated=!trace[i+1]||next-t>maxGap||trace[i+1].phase==="unknown";
-          append(phase,t,separated?t:next,t);
-          if(separated&&next>t)append("unknown",t,next,t);
-        });
-        for(const p of parts.filter(p=>p.b>p.a||p.phase!=="unknown")){
-          const b=element("button","state-segment state-"+p.phase);b.type="button";b.style.left=((p.a-start)*100/(end-start))+"%";b.style.width=((p.b-p.a)*100/(end-start))+"%";
-          if(p.b===p.a)b.classList.add("state-point");
-          b.title=phases[p.phase]+" · "+time(new Date(p.a).toISOString());b.setAttribute("aria-label",s.label+" · "+b.title);
-          const ep=p.phase==="active"?episodes.find(e=>Date.parse(e.start)<=p.a&&Date.parse(e.last)>=p.a):null;
-          b.onclick=()=>{for(const el of lanes.querySelectorAll('[aria-pressed="true"]'))el.removeAttribute("aria-pressed");b.setAttribute("aria-pressed","true");inspect(s,points,p,ep);};
-          track.appendChild(b);defaults.push({b,phase:p.phase,t:p.a});
-        }
-      }catch(error){track.replaceChildren(element("small","",error.message||"Архів недоступний"));}
-    }));
-    if(current(cycle)&&token===revision)defaults.sort((a,b)=>Number(b.phase==="active")-Number(a.phase==="active")||Number(a.phase==="unknown")-Number(b.phase==="unknown")||b.t-a.t)[0]?.b.click();
-  }
-  apply.onclick=()=>{
-    const m=metrics.find(x=>x.signal_key===metric.value),values=[threshold,hyst,delay,gap].map(i=>i.value.trim()===""?NaN:Number(i.value));
-    if(!m||!values.every(Number.isFinite)||values[1]<0||values[2]<0||values[3]<=0){validation.textContent="Перевірте поріг, гістерезис та інтервали.";return;}
-    put(m.signal_key,Number(slot.value),m.unit,{direction:dir.value,threshold:values[0],hysteresis:values[1],delaySeconds:values[2]*60,maxGapSeconds:values[3]*60});
-    validation.textContent="";editor.open=false;refresh();
-  };
-  period.onchange=refresh;await refresh();
-}
-
-function renderAlertCenter(cycle){
-  const box=element("section","product-analytics product-alert-center");box.appendChild(element("h2","","Оперативна діагностика"));
-  const body=element("div","");box.appendChild(body);main.appendChild(box);
-  const refresh=element("button","more-button","Оновити стан");refresh.type="button";box.appendChild(refresh);
-  let revision=0;
-  async function load(){
-    const token=++revision;refresh.disabled=true;
-    try{
-      const data=await api("/alerts");if(!current(cycle)||token!==revision)return;clear(body);
-      const recent=data.state==="running",labels={running:"Монітор працює",stale:"Монітор не оновлюється",not_installed:"Фоновий монітор не встановлено",unavailable:"Стан монітора недоступний"};
-      add(body,element("strong","",labels[data.state]||"Стан невідомий"),element("p","subtle",data.checked_at_utc?"Перевірено: "+time(data.checked_at_utc):"Немає підтвердженого циклу"));
-      const phase={normal:"Норма",pending:"Очікування затримки",active:"Активний епізод",unknown:"Не підтверджено / немає даних"};
-      for(const r of data.rules||[]){const row=element("div","product-energy-row");add(row,element("span","",r.label),element("strong","",recent?(phase[r.phase]||"Невідомо"):"Стан застарів"));if(r.start)row.appendChild(element("small","subtle","Початок: "+time(r.start)));body.appendChild(row);}
-      const events=element("details","");events.appendChild(element("summary","","Останні переходи стану"));
-      const status={active:"Виникнення",recovered:"Відновлення",unknown:"Перервано — стан невідомий"};
-      for(const item of (data.events||[]).slice().reverse()){const row=element("div","product-energy-row");add(row,element("span","",item.label),element("strong","",status[item.kind]||item.kind),element("small","subtle",time(item.at)+(item.start?" · початок: "+time(item.start):"")));events.appendChild(row);}
-      if(!(data.events||[]).length)events.appendChild(element("p","subtle","Переходів ще немає."));
-      body.appendChild(events);
-    }catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Монітор недоступний","Оновіть стан."));}
-    finally{refresh.disabled=false;}
-  }
-  refresh.addEventListener("click",load);load();
-}
-async function renderEvents(cycle) {
-  section("Журнал подій", "Події обладнання та підтверджені операції імпорту MySQL");
-  const timeline=element("section","product-analytics state-timeline");main.appendChild(timeline);
-  renderStateTimeline(timeline,cycle).catch(()=>{if(current(cycle))timeline.replaceChildren(createEmpty("Історія станів недоступна","Оновіть сторінку, щоб повторити читання."));});
-  renderAlertCenter(cycle);
-  const summary = element("div", "event-summary");
-  const deviceCard = element("div", "event-count-card");
-  const batchCard = element("div", "event-count-card");
-  add(deviceCard, element("strong", "", "…"),
-    element("span", "", "Події обладнання"));
-  add(batchCard, element("strong", "", "…"),
-    element("span", "", "Операції завантаження"));
-  add(summary, deviceCard, batchCard);
-  main.appendChild(summary);
-
-  const eventPanel = panel("Події обладнання",
-    "Фактичні записи журналу пристрою. Звичайні вимірювання не вважаються аваріями.");
-  const deviceBody = element("div", "events-list");
-  eventPanel.appendChild(deviceBody);
-  main.appendChild(eventPanel);
-
-  const batchPanel = panel("Історія завантажень",
-    "Системні записи з rakurs_ingest_batches. Це не аварії Deye.");
-  const batchBody = element("div", "events-list");
-  batchPanel.appendChild(batchBody);
-  main.appendChild(batchPanel);
-
-  const filters=element("div","product-analytics-controls event-filter");
-  const severity=element("select","");severity.setAttribute("aria-label","Важливість подій");
-  const device=element("select","");device.setAttribute("aria-label","Пристрій подій");
-  const period=element("select","");period.setAttribute("aria-label","Період подій");
-  function opt(select,value,label){const o=element("option","",label);o.value=value;select.appendChild(o);}
-  for(const [v,l] of [["","Усі рівні"],["critical","Аварії"],["warning","Попередження"],["info","Інформація"]])opt(severity,v,l);
-  opt(device,"","Усі пристрої");for(const [v,l] of [["","Увесь час"],["24","24 години"],["168","7 діб"],["720","30 діб"]])opt(period,v,l);
-  const previous=element("button","more-button","Назад"),next=element("button","more-button","Далі");previous.type=next.type="button";previous.disabled=true;next.disabled=true;
-  add(filters,severity,device,period,previous,next);eventPanel.appendChild(filters);
-  let offset=0,revision=0;
-  async function loadEvents(){const token=++revision;const query=new URLSearchParams({limit:"50",offset:String(offset)});if(severity.value)query.set("severity",severity.value);if(device.value)query.set("device",device.value);if(period.value)query.set("start",new Date(Date.now()-Number(period.value)*3600000).toISOString());
-  const events=await api("/events?"+query.toString()).then(value=>({status:"fulfilled",value}),()=>({status:"rejected"}));
-  if(!current(cycle)||token!==revision)return;clear(deviceBody);previous.disabled=offset===0;next.disabled=events.status!=="fulfilled"||!events.value.has_more;
-  if (events.status !== "fulfilled") {
-    deviceCard.childNodes[0].textContent = "—";
-    deviceBody.appendChild(createEmpty("Журнал недоступний",
-      "Не вдалося прочитати rakurs_device_events."));
-  } else {
-    const items = events.value.events || [];
-    deviceCard.childNodes[0].textContent = String(offset+items.length)+(events.value.has_more?"+":"");
-    if (!items.length) {
-      deviceBody.appendChild(createEmpty("Подій обладнання поки немає",
-        "Для цього пристрою у MySQL немає зафіксованих повідомлень чи аварій."));
-    }
-    for (const record of items) {
-      const row = element("article", "event-row");
-      const level = String(record.severity || "info").toLowerCase();
-      row.className += " event-" + (/^(error|critical|alarm)$/.test(level) ?
-        "critical" : /^(warning|warn)$/.test(level) ? "warning" : "info");
-      const marker = element("span", "event-mark", "●");
-      const info = element("div", "event-description");
-      add(info, element("strong", "", record.message || record.event_code || "Подія"),
-        element("small", "", (record.event_code || "Без коду") +
-          " · " + displayDeviceKey(record.device_key)));
-      const stamp = element("div", "event-stamp");
-      add(stamp, element("span", "event-severity", level),
-        element("time", "", time(record.observed_at_utc)));
-      add(row, marker, info, stamp);
-      deviceBody.appendChild(row);
-    }
-  }
-  }
-  for(const filter of [severity,device,period])filter.addEventListener("change",()=>{offset=0;loadEvents();});previous.addEventListener("click",()=>{offset=Math.max(0,offset-50);loadEvents();});next.addEventListener("click",()=>{offset+=50;loadEvents();});
-  const responses=await Promise.allSettled([loadEvents(),api("/batches"),api("/parallel")]);
-  if(!current(cycle))return;
-  const batches=responses[1];if(responses[2].status==="fulfilled")for(const [i,d] of normalizedTwinDevices(responses[2].value.devices).entries())opt(device,d.device_key,deviceLabel(d,i));
-  if (batches.status !== "fulfilled") {
-    batchCard.childNodes[0].textContent = "—";
-    batchBody.appendChild(createEmpty("Журнал завантажень недоступний",
-      "Не вдалося прочитати rakurs_ingest_batches."));
-  } else {
-    const items = batches.value.batches || [];
-    batchCard.childNodes[0].textContent = String(items.length);
-    if (!items.length) {
-      batchBody.appendChild(createEmpty("Завантаження не зафіксовані",
-        "У журналі імпорту поки немає записів."));
-    }
-    for (const batch of items) {
-      const row = element("article", "event-row event-batch");
-      const code = String(batch.error_code || "");
-      const imported = batch.status === "generated";
-      const title = code === "DEYE_HISTORY_72H_V1" ?
-        "Додано історію вимірювань за 72 години" :
-        imported ? "Завантажено записи MySQL" :
-        "Операція завантаження: " + (batch.status || "невідомо");
-      const accepted = batch.accepted_count ?? 0;
-      const received = batch.received_count ?? 0;
-      const rejected = batch.rejected_count ?? 0;
-      const marker = element("span", "event-mark", "↓");
-      const info = element("div", "event-description");
-      add(info, element("strong", "", title),
-        element("small", "", "Прийнято: " + accepted +
-          " · Отримано: " + received + " · Відхилено: " + rejected));
-      const stamp = element("div", "event-stamp");
-      add(stamp, element("span", "event-severity", "MySQL"),
-        element("time", "", time(batch.finished_at_utc || batch.started_at_utc)));
-      add(row, marker, info, stamp);
-      batchBody.appendChild(row);
-    }
-  }
-  const note = element("p", "events-note",
-    "Відсутність записів у журналі подій не доводить, що аварій не було: " +
-    "потрібне підключене джерело подій та його опитування.");
-  main.appendChild(note);
-
-}
-
-async function renderTable(path, sectionName, headings, fields, cycle) {
-  addStatusMessage();
-  section(sectionName, "Записи з MySQL rakurs");
-  const root = panel();
-  main.appendChild(root);
-  try {
-    const payload = await api(path);
-    if (!current(cycle)) return;
-    const source = payload.events || payload.devices || payload.batches || [];
-    if (!source.length) { root.appendChild(createEmpty("Записів поки немає", "Наявні записи відображаються без підстановки значень.")); return; }
-    const wrap = element("div", "table-wrap"), table = element("table", "data-table");
-    const thead = element("thead", ""), tr = element("tr", "");
-    headings.forEach(t => tr.appendChild(element("th", "", t)));
-    thead.appendChild(tr);
-    const tbody = element("tbody", "");
-    source.forEach(item => {
-      const row = element("tr", "");
-      fields.forEach(field => {
-        const raw = item[field];
-        const displayed = field === "commissioned_at_utc" && !raw ?
-          "Не зазначено" : field.endsWith("_utc") ? time(raw) :
-          field === "kind" && raw === "inverter" ? "Інвертор" :
-          field === "device_key" ? displayDeviceKey(raw) :
-          (raw ?? "—");
-        row.appendChild(element("td", "", displayed));
-      });
-      tbody.appendChild(row);
-    });
-    add(table, thead, tbody); wrap.appendChild(table); root.appendChild(wrap);
-  } catch (_error) { if (current(cycle)) root.appendChild(createEmpty("База недоступна", "Не вдалося прочитати записи.")); }
-}
-// Load technical pages only when requested. No dynamic URL or executable text.
-let registerRoutesPromise=null;
-function loadRegisterRoutes(){
-  if(registerRoutesPromise)return registerRoutesPromise;
-  registerRoutesPromise=new Promise((resolve,reject)=>{
+// Fixed, same-origin chunks. One in-flight promise per module, retriable on failure.
+const routeModules=new Map();
+const routeModuleSpecs=Object.freeze({
+  registers:{file:"rakurs-register-routes.js",global:"RakursRegisterRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty})},
+  events:{file:"rakurs-event-routes.js",global:"RakursEventRoutes",dependencies:()=>({main,state,api,current,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,openArchivePoint,svgChart,displayDeviceKey,normalizedTwinDevices})},
+  system:{file:"rakurs-system-routes.js",global:"RakursSystemRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,time,createEmpty,displayDeviceKey,deviceLabel,settingsField,message})}
+});
+function loadRouteModule(key){
+  if(routeModules.has(key))return routeModules.get(key);
+  const spec=routeModuleSpecs[key];
+  if(!spec)return Promise.reject(Error("Unknown route module"));
+  const promise=new Promise((resolve,reject)=>{
     const ready=()=>{
       try{
-        if(typeof window.RakursRegisterRoutes?.create!=="function")throw Error("Register module unavailable");
-        resolve(window.RakursRegisterRoutes.create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty}));
+        if(typeof window[spec.global]?.create!=="function")throw Error("Route module unavailable");
+        resolve(window[spec.global].create(spec.dependencies()));
       }catch(error){reject(error);}
     };
-    if(window.RakursRegisterRoutes){ready();return;}
+    if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    script.src="/static/rakurs-register-routes.js?v=rakurs-energy-monitor-20261129-54";
+    script.src="/static/"+spec.file+"?v=rakurs-energy-monitor-20261129-54";
     script.onload=()=>{script.remove();ready();};
-    script.onerror=()=>{script.remove();reject(Error("Register module load failed"));};
+    script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
     document.head.appendChild(script);
-  }).catch(error=>{registerRoutesPromise=null;throw error;});
-  return registerRoutesPromise;
+  }).catch(error=>{routeModules.delete(key);throw error;});
+  routeModules.set(key,promise);return promise;
 }
-async function renderRegisterRoute(cycle,name){
-  const loading=element("p","subtle","Завантаження інженерного розділу…");
+async function renderLazyRoute(cycle,key,name){
+  const loading=element("p","subtle","Завантаження розділу…");
   loading.setAttribute("role","status");main.appendChild(loading);
   try{
-    const routes=await loadRegisterRoutes();
+    const routes=await loadRouteModule(key);
     if(!current(cycle))return;
     clear(main);
     await routes[name](cycle);
   }catch(_error){
     if(!current(cycle))return;
     clear(main);
-    main.appendChild(createEmpty("Інженерний розділ недоступний","Не вдалося завантажити модуль. Повторіть оновлення."));
+    main.appendChild(createEmpty("Розділ недоступний","Не вдалося завантажити або відобразити модуль. Повторіть оновлення."));
   }
 }
-async function renderModbus(cycle){return renderRegisterRoute(cycle,"renderModbus");}
-async function renderRegisterReference(cycle){return renderRegisterRoute(cycle,"renderRegisterReference");}
+async function renderModbus(cycle){return renderLazyRoute(cycle,"registers","renderModbus");}
+async function renderRegisterReference(cycle){return renderLazyRoute(cycle,"registers","renderRegisterReference");}
+async function renderEvents(cycle){return renderLazyRoute(cycle,"events","renderEvents");}
+async function renderSystem(cycle){return renderLazyRoute(cycle,"system","renderSystem");}
+async function renderSettings(cycle){return renderLazyRoute(cycle,"system","renderSettings");}
 
 function settingsField(form, label, value, kind = "text", choices = []) {
   const wrap=element("label","settings-field");
@@ -2905,191 +2615,6 @@ function settingsField(form, label, value, kind = "text", choices = []) {
   return control;
 }
 
-function renderSharedRs485Guide(cfg) {
-  const root=panel("Одна шина RS485 · два Deye · один TRB145",
-    "Modbus Unit ID адресує інвертор. Parallel A/B (CAN), BMS і Meter-485 — окремі інтерфейси.");
-  root.className+=" settings-panel shared-bus-guide";
-  const chain=element("div","shared-bus-chain");
-  for(const label of ["Rakurs · один Modbus master","VPN → Teltonika TRB145",
-                      "Одна шина RS485 A/B","Deye №1 і Deye №2"])
-    chain.appendChild(element("div","shared-bus-node",label));
-  root.appendChild(chain);
-  const buses=cfg.shared_rs485_buses||[];
-  const physical=(cfg.devices||[]).filter(d=>d.member_kind==="physical" &&
-    [1,2].includes(Number(d.slot_no)));
-  root.appendChild(element("h3","","Підключення з конфігурації MySQL"));
-  if(!physical.length) root.appendChild(element("p","parallel-warning",
-    "Реальні інвертори ще не підтверджені. Історичні записи MySQL не підтверджують зв'язок з RS485."));
-  const cards=element("div","shared-bus-inverters");
-  for(const slot of [1,2]){
-    const d=physical.find(item=>Number(item.slot_no)===slot);
-    const card=element("div","shared-bus-inverter");
-    card.appendChild(element("strong","","Deye №"+slot));
-    card.appendChild(element("span","",d?(d.display_name||d.device_key):
-      "Фізичний інвертор не зареєстрований"));
-    card.appendChild(element("span","",
-      "Modbus ID: "+(d?.slave_id??"не вказано")+" · "+(d?.parallel_role||"роль невідома")));
-    card.appendChild(element("small","",d?.member_verified && d?.transport_verified &&
-      d?.verified_connection ? "Конфігурацію каналу підтверджено" :
-      "Фізичний канал ще не підтверджений"));
-    cards.appendChild(card);
-  }
-  root.appendChild(cards);
-  for(const bus of buses){
-    const card=element("div","shared-bus-result");
-    card.appendChild(element("strong","",
-      (bus.gateway_ip||"Шлюз не вказано")+":"+(bus.gateway_port||"—")+
-      " · "+(bus.transports.join(", ")||"Режим не налаштовано")));
-    card.appendChild(element("span","",
-      "Слоти: "+(bus.slots.join(", ")||"—")+
-      " · Modbus ID: "+(bus.slave_ids.join(", ")||"—")));
-    card.appendChild(element("small",bus.ready?"shared-bus-valid":"shared-bus-alert",
-      bus.ready ? "Записи каналу підтверджені; фізичний тест потрібен окремо" :
-      bus.issues.join("; ")));
-    root.appendChild(card);
-  }
-  const rules=element("ul","shared-bus-rules");
-  for(const rule of [
-    "Два кабелі моніторингового Modbus RS485 з'єднуються паралельно на спільній шині A/B; Parallel A/B (CAN), BMS і Meter-485 не використовувати для цього.",
-    "Для спільного TRB145 задайте однакові IP-адресу, TCP-порт і транспорт, але різні Modbus Unit ID. Адреси 01/02 — лише приклад до звірки з LCD Modbus SN.",
-    "Режим Modbus TCP шлюзу: Unit ID у заголовку MBAP, а на TRB145 перевірити «Server ID obtained from TCP». Для прозорого RTU-over-TCP потрібен цілий RTU-кадр із CRC.",
-    "Реальний порт, прошивку, полярність A/B, термінування шини та обидві відповіді FC03 потрібно перевірити перед запуском.",
-    "Колектор Rakurs дозволяє тільки FC03/FC04. Ніяких записів FC06/FC16, перемикань Master/Slave або зміни налаштувань батареї.",
-    "Карта Developer089 охоплює інші SG05LP3 до 12 кВт, тому для SUN-20K-SG05LP3-EU-SM2 її ще треба перевірити. Не подвоювати спільні SOC, CT і мережеві значення."
-  ]) rules.appendChild(element("li","",rule));
-  root.appendChild(rules);
-  const manual=element("a","parallel-open-link","Офіційний посібник Deye 14–20 кВт");
-  manual.href="https://www.deyeinverter.com/deyeinverter/2024/10/08/%E5%82%A8%E8%83%BD%E4%B8%89%E7%9B%B8-sun-14-20k-sg05lp3-eu-sm2.pdf";
-  manual.target="_blank"; manual.rel="noopener noreferrer";
-  root.appendChild(manual);
-  return root;
-}
-
-async function renderSettings(cycle) {
-  section("Керування інверторами та опитуванням",
-    "Налаштування зберігаються в MySQL · лише читання FC03/FC04");
-  let cfg;
-  try { cfg=await api("/config"); }
-  catch(error) {
-    if(current(cycle)) message("Налаштування недоступні",error.message,true);
-    return;
-  }
-  if(!current(cycle)) return;
-  main.appendChild(renderSharedRs485Guide(cfg));
-  if(!cfg.available) {
-    main.appendChild(createEmpty("Модуль ще не встановлено",
-      cfg.reason || "Потрібна контрольована міграція MySQL."));
-    return;
-  }
-  const admin=state.role==="admin" && Boolean(state.csrf);
-  if(!admin) message("Перегляд без редагування",
-    "Змінювати інвертори та параметри опитування може лише адміністратор.",false);
-  const box=panel("Автоматичне опитування",
-    "Вимкнення має дію від наступного циклу агента. Готовність MySQL ≠ доступність інвертора.");
-  box.className+=" settings-panel";
-  const status=element("p","settings-state",
-    cfg.worker_online ? "Агент: відповідає" : "Агент: не запущений");
-  box.appendChild(status);
-  box.appendChild(element("p","subtle",
-    cfg.enabled ? "Увімкнення запитано · "+(cfg.actively_polling?"є робочі цикли":"виконання не підтверджено") :
-    "Опитування вимкнено"));
-  const pollFields=element("div","settings-fields");
-  const enabled=settingsField(pollFields,"Автоматичне опитування",cfg.enabled,"checkbox");
-  const interval=settingsField(pollFields,"Інтервал, секунд (15–3600)",
-    cfg.interval_seconds,"number");
-  box.appendChild(pollFields);
-  if(admin) {
-    const save=element("button","settings-save","Зберегти режим і інтервал");
-    save.type="button";
-    const outcome=element("p","subtle","");
-    save.addEventListener("click",async()=>{
-      save.disabled=true;
-      try {
-        await api("/config/polling",{body:{
-          enabled:enabled.checked,interval_seconds:Number(interval.value)
-        }});
-        outcome.textContent="Налаштування збережено";
-      } catch(error) {outcome.textContent=error.message;}
-      finally {save.disabled=false;}
-    });
-    box.appendChild(save);box.appendChild(outcome);
-  } else {enabled.disabled=true;interval.disabled=true;}
-  main.appendChild(box);
-  section("Реєстр і параметри з'єднання",
-    "IP шлюза, порт, Modbus ID і діапазон регістрів кожного інвертора");
-  const makeCard=(d,adding=false)=>{
-    const root=panel(adding?"Додати інвертор":(d.display_name||d.device_key));
-    root.className+=" settings-panel";
-    if(!adding) root.appendChild(element("p","subtle",
-      "Внутрішній ключ: "+d.device_key+" · "+(d.slot_no?"Deye №"+d.slot_no:"окремий пристрій")));
-    root.appendChild(element("p","settings-state",
-      d.verified_connection ? "З'єднання підтверджено окремою процедурою" :
-      "Канал не підтверджено · опитування заблоковане до введення в експлуатацію"));
-    const fields=element("div","settings-fields");
-    const inputs={};
-    if(adding) {
-      inputs.device_key=settingsField(fields,"Унікальний ключ (латиниця)",
-        "inverter_new","text");
-      inputs.slot_no=settingsField(fields,"Слот паралельної системи","", "select",
-        [["","Не входить у пару"],["1","Deye №1"],["2","Deye №2"]]);
-    }
-    inputs.display_name=settingsField(fields,"Назва",d.display_name||"Новий інвертор");
-    inputs.model=settingsField(fields,"Модель",d.model||"SUN-20K-SG05LP3-EU-SM2");
-    inputs.serial_number=settingsField(fields,"Серійний номер",d.serial_number||"");
-    inputs.transport=settingsField(fields,"Протокол",d.transport||"unconfigured","select",[
-      ["unconfigured","Не налаштовано"],["modbus_tcp","Modbus TCP"],["rtu_tcp","Modbus RTU через TCP-шлюз"]]);
-    inputs.gateway_ip=settingsField(fields,"IPv4 шлюза",d.gateway_ip||"");
-    inputs.gateway_port=settingsField(fields,"TCP порт",d.gateway_port||"", "number");
-    inputs.slave_id=settingsField(fields,"Modbus Unit ID / Modbus SN (1–247)",d.slave_id||"", "number");
-    inputs.function_code=settingsField(fields,"Функція читання",d.function_code||3,"select",
-      [[3,"FC03 Holding Registers"],[4,"FC04 Input Registers"]]);
-    inputs.register_address=settingsField(fields,"Початкова адреса регістрів",
-      d.register_address??0,"number");
-    inputs.register_count=settingsField(fields,"Кількість регістрів за цикл (1–8)",
-      d.register_count||1,"number");
-    inputs.timeout_ms=settingsField(fields,"Таймаут, мс",
-      d.timeout_ms||1500,"number");
-    inputs.enabled=settingsField(fields,"Дозволити опитування цього інвертора",
-      d.enabled||false,"checkbox");
-    root.appendChild(fields);
-    root.appendChild(element("p","subtle",
-      "Спільний TRB145: однакові IP, TCP-порт і транспорт, різні Modbus Unit ID. "+
-      "Зміна параметрів вимагає повторної фізичної перевірки."));
-    if(admin) {
-      const button=element("button","settings-save",
-        adding?"Створити інвертор":"Зберегти інвертор");
-      button.type="button";
-      const outcome=element("p","subtle","");
-      button.addEventListener("click",async()=>{
-        const payload={};
-        for(const [key,item] of Object.entries(inputs)) {
-          if(key==="slot_no") payload.slot_no=item.value===""?null:Number(item.value);
-          else if(key==="enabled") payload[key]=Boolean(item.checked);
-          else if(["gateway_port","slave_id"].includes(key))
-            payload[key]=item.value===""?null:Number(item.value);
-          else if(["function_code","register_address","register_count","timeout_ms"].includes(key))
-            payload[key]=Number(item.value);
-          else payload[key]=item.value;
-        }
-        button.disabled=true;
-        try {
-          await api(adding?"/config/inverters":"/config/inverters/"+d.id,{body:payload});
-          outcome.textContent="Збережено. Нове підключення потребує окремого підтвердження.";
-        } catch(error) {outcome.textContent=error.message;}
-        finally {button.disabled=false;}
-      });
-      root.appendChild(button);root.appendChild(outcome);
-    }else {
-      for(const input of Object.values(inputs)) input.disabled=true;
-    }
-    return root;
-  };
-  for(const device of cfg.devices||[]) main.appendChild(makeCard(device));
-  if(admin) main.appendChild(makeCard({},true));
-  main.appendChild(element("p","subtle",
-    "Налаштування не змінюють інвертор. Фізичне опитування можливе лише після "+
-    "підтвердження порту, Modbus ID, окремого агента та дозволеного шлюза."));
-}
 async function renderArchive(cycle) {
   section("Архів","Вимірювання за вибраний період · час Києва");
   const root=panel("Пошук в архіві","");root.className+=" history-workspace archive-workbench";main.appendChild(root);
@@ -3277,41 +2802,6 @@ async function renderArchive(cycle) {
     }catch(e){if(current(cycle)&&token===revision)status.textContent="Архів недоступний: "+e.message;}
   }
   await refresh();
-}
-async function renderSystem(cycle) {
-  addStatusMessage();
-  section("Конфігурація системи", "Показники та пристрої MySQL");
-  const responses=await Promise.allSettled([api("/config"),api("/status"),api("/parallel/health")]);
-  if(!current(cycle))return;
-  const polling=responses[0].status==="fulfilled"?responses[0].value:null;
-  const status=responses[1].status==="fulfilled"?responses[1].value:null;
-  const health=responses[2].status==="fulfilled"?responses[2].value:null;
-  const diagnostic=element("section","product-analytics product-health");diagnostic.appendChild(element("h2","","Оперативний стан"));
-  const healthGrid=element("div","product-comparison-grid");
-  const collector=status?.collector;
-  for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",collector?.worker_online?"Працює":polling?.worker_online?"Працює":"Не підтверджено",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",collector?.collector_active?"Є успішне читання":polling?.enabled?"Немає підтвердженого читання":"Вимкнено",collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",collector?.telemetry_decoder_ready?"Готове":"Не підтверджено","Не ототожнюється з доступністю RS485"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
-  for(const d of health?.devices||[]){const card=element("article","product-phase-card");add(card,element("small","",deviceLabel(d)),element("strong","",d.last_poll?.status||"Немає читань"),element("p","subtle",d.last_poll?.observed_at_utc?time(d.last_poll.observed_at_utc):"Час відсутній"));healthGrid.appendChild(card);}
-  diagnostic.appendChild(healthGrid);main.appendChild(diagnostic);
-  const pane = panel("Єдина MySQL");
-  const info = element("div", "kv");
-  [
-    ["Сервер", "192.168.5.30"],
-    ["База", "rakurs"],
-    ["Джерело", "MySQL"],
-    ["Пристрої у базі", status ? status.registered_devices : "—"],
-    ["Показники у базі", status ? status.displayed_signals : "—"],
-    ["Автоматичне опитування", polling?.actively_polling ? "Виконується" : polling?.enabled ? "Увімкнено, агент не підтверджений" : "Вимкнено"]
-  ].forEach(pair => {
-    const item = element("div", "");
-    add(item, element("strong", "", pair[1]), element("small", "", pair[0]));
-    info.appendChild(item);
-  });
-  pane.appendChild(info);
-  main.appendChild(pane);
-  const spacer = element("div", "");
-  main.appendChild(spacer);
-  await renderTable("/devices", "Реєстр пристроїв", ["Ключ", "Тип", "Модель", "Зареєстровано"],
-    ["device_key", "kind", "model", "commissioned_at_utc"], cycle);
 }
 async function render() {
   const cycle = ++state.cycle;
