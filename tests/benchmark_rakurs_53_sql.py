@@ -119,11 +119,69 @@ try:
     assert len(year_bounds)==12
     yearly_reading=module.profile_reading(november,year_bounds[10][0],year_bounds[10][1])
     assert yearly_reading["status"]=="partial" and yearly_reading["value"]==Decimal("28.8")
-    report={"year_buckets":len(year_bounds),"annual_counter_parity":True,"modbus_fields":len(new),"modbus_samples":249200,"exact_modbus_parity":True,"modbus_timings":perf,
+    # Full-size BMS catalog: every supported module/cell key, near misses,
+    # missing cells, latest NULL and zero, independent device and exact timestamp.
+    bms_keys=[f"bms_{m}_cell_{c}_voltage" for m in range(1,21) for c in range(1,65)]
+    noise=["bms_0_cell_1_voltage","bms_21_cell_1_voltage","bms_1_cell_65_voltage",
+           "bms_01_cell_1_voltage","bms_1_cell_01_voltage","BMS_1_cell_1_voltage_extra",
+           "bmsX1_cell_1_voltage"]+[f"other_fixture_{i}" for i in range(4000)]
+    bms_ids={k:100000+i for i,k in enumerate(bms_keys+noise)}
+    many("INSERT INTO rakurs_signals VALUES(%s,%s,%s,%s)",[(i,k,k,"V") for k,i in bms_ids.items()])
+    for first in range(0, len(bms_keys)-1, 80):
+        batch=[(d,bms_ids[k],base+timedelta(minutes=n,microseconds=d),
+                None if k==bms_keys[0] and n==47 else 0 if k==bms_keys[1] and n==47 else Decimal("3.2")+Decimal(d)/100,
+                "unknown" if k==bms_keys[0] and n==47 else "good")
+               for d in (1,2) for k in bms_keys[first:min(first+80,len(bms_keys)-1)] for n in range(48)]
+        many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",batch)
+    many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",
+         [(1,bms_ids[k],base,Decimal("99"),"good") for k in noise[:7]])
+    def bms_candidate(device):
+        with patch.object(module,"selected_overview_device_id",return_value=device),patch.object(module,"rows",side_effect=record):
+            with module.app.test_request_context("/api/v1/bms/cells"):
+                return module.bms_cells().get_json()["values"]
+    bms=bms_candidate(1)
+    bms_sql,bms_params=observed[-1]
+    baseline_bms_sql=bms_sql.replace("s.signal_key LIKE %s ESCAPE '!' AND ","")
+    baseline_bms_params=(bms_params[0],bms_params[1],bms_params[3])
+    assert bms=={r["signal_key"]:module.serialize(r) for r in query(baseline_bms_sql,baseline_bms_params)}
+    assert set(bms)==set(bms_keys[:-1])
+    assert bms[bms_keys[0]]["value_decimal"] is None and Decimal(bms[bms_keys[1]]["value_decimal"])==0
+    assert Decimal(bms_candidate(2)[bms_keys[2]]["value_decimal"])==Decimal("3.22")
+    bms_perf={"53":timed(lambda:query(baseline_bms_sql,baseline_bms_params)),
+              "54":timed(lambda:query(bms_sql,bms_params))}
+    bms_plans={"53":query("EXPLAIN FORMAT=JSON "+baseline_bms_sql,baseline_bms_params),
+               "54":query("EXPLAIN FORMAT=JSON "+bms_sql,bms_params)}
+    # Real calendar year at a five-minute cadence for one counter. Keep the
+    # one-day reset/null tests above; this separately exercises the annual scan.
+    full_year=module.profile_bounds(datetime(2025,7,1),"year")
+    first_at,last_at=full_year[0][0],full_year[-1][1]
+    intervals=int((last_at-first_at).total_seconds()/300)
+    for first in range(0,intervals+1,4000):
+        many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",
+             [(1,ids["pv_energy_total"],first_at+timedelta(minutes=5*n),
+               Decimal(100)+Decimal(n)/10,"good") for n in range(first,min(first+4000,intervals+1))])
+    def annual_candidate():
+        with patch.object(module,"rows",side_effect=record):
+            return module.profile_counter_rows(1,("pv_energy_total",),full_year)
+    full_rows=annual_candidate()
+    assert len(full_rows)==12
+    by_bucket={r["bucket"]:r for r in full_rows}
+    for i,(start,end,*_) in enumerate(full_year):
+        result=module.profile_reading(by_bucket[i],start,end)
+        assert result["status"]=="full"
+        assert result["value"]==Decimal(int((end-start).total_seconds()/300))/10
+    annual_sql,annual_params=observed[-1]
+    annual_perf=timed(annual_candidate,n=3)
+    annual_plan=query("EXPLAIN FORMAT=JSON "+annual_sql,annual_params)
+    report={"bms_exact_parity":True,"bms_cells":len(bms),"bms_samples":2*1279*48,
+            "bms_timings":bms_perf,"bms_explain":bms_plans,
+            "annual_full_year_samples":intervals+1,"annual_full_year_parity":True,
+            "annual_full_year_timings":annual_perf,"annual_full_year_explain":annual_plan,
+            "year_buckets":len(year_bounds),"annual_counter_parity":True,"modbus_fields":len(new),"modbus_samples":249200,"exact_modbus_parity":True,"modbus_timings":perf,
             "modbus_plan":"retained_grouped_latest_after_benchmark_regression",
             "calendar_counter_parity":True,"day_buckets":len(bounds),"month_buckets":len(month_bounds),
             "reset_null_partial_covered":True,"explain":plans}
     (OUT/"sql-release53.json").write_text(json.dumps(report,indent=2,default=str))
-    print("RAKURS_53_SQL_COMPARISON="+json.dumps({k:v for k,v in report.items() if k!="explain"}),flush=True)
+    print("RAKURS_53_SQL_COMPARISON="+json.dumps({k:v for k,v in report.items() if k not in {"explain","bms_explain","annual_full_year_explain"}}),flush=True)
 finally:
     db.close()
