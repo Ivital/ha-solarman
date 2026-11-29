@@ -217,6 +217,12 @@
   put(portal,backdrop,sheet);document.body.appendChild(portal);close.focus({preventScroll:true});
  }
  let sceneSerial=0;
+ function reportIssue(reports){
+  if(reports.some(r=>r?.comparison?.status==="unit_mismatch"))return {code:"unit_mismatch",label:"Різні одиниці виміру"};
+  if(reports.some(r=>r?.conflict))return {code:"conflict",label:"Розбіжність синхронних звітів"};
+  if(reports.some(r=>r?.comparison?.status==="unaligned"))return {code:"unaligned",label:"Різні часові мітки"};
+  return null;
+ }
  function diagram(snap,onDetails,mobile,style=sceneMode){
   const g=geometry(mobile,style),holo=style==="holo";
   const svg=s("svg",{viewBox:"0 0 "+g.w+" "+g.h,class:"rv7-diagram rv7-monitor "+(mobile?"rv7-mobile":"rv7-desktop")+(holo?" rv7-holo":""),role:"group","aria-label":"Два PV, два Deye, спільні АКБ, будинок і мережа"});
@@ -279,14 +285,15 @@
    if(id==="battery"){const power=snap.reports.battery_power.reading;sub=M.sharedFlow(snap.reports.battery_power,"battery_power").label+(power.valid?" · "+M.fmt({...power,number:Math.abs(power.number)}):"");}
    if(id==="grid")sub=M.sharedFlow(snap.reports.grid_power,"grid_power").label;
    if(sub)group.appendChild(s("text",{y:91,"text-anchor":"middle",class:"rv7-monitor-sub"+(id==="battery"?" rv7-battery-power":""),...(id==="battery"?{"data-battery-state":M.sharedFlow(snap.reports.battery_power,"battery_power").direction}:{})},sub));
-   const conflicting=id==="battery"?(snap.reports.battery_power.conflict||snap.reports.battery_soc.conflict):id==="load"?snap.reports.load_power.conflict:id==="grid"?snap.reports.grid_power.conflict:false;
-   if(conflicting){
-    group.setAttribute("data-conflict","true");
-    group.setAttribute("aria-label",group.getAttribute("aria-label")+". Звіти двох Deye відрізняються");
+   const issue=reportIssue(id==="battery"?[snap.reports.battery_power,snap.reports.battery_soc]:id==="load"?[snap.reports.load_power]:id==="grid"?[snap.reports.grid_power]:[]);
+   if(issue){
+    group.setAttribute("data-report-issue",issue.code);
+    if(issue.code==="conflict")group.setAttribute("data-conflict","true");
+    group.setAttribute("aria-label",group.getAttribute("aria-label")+". "+issue.label);
     const warning=s("g",{class:"rv7-node-conflict","aria-hidden":"true"});
-    warning.appendChild(s("title",{},"Звіти двох Deye відрізняються"));
+    warning.appendChild(s("title",{},issue.label));
     warning.appendChild(s("circle",{cx:49,cy:-29,r:9}));
-    warning.appendChild(s("text",{x:49,y:-25,"text-anchor":"middle"},"!"));
+    warning.appendChild(s("text",{x:49,y:-25,"text-anchor":"middle"},issue.code==="unaligned"?"≈":"!"));
     group.appendChild(warning);
    }
    activate(group,id);svg.appendChild(group);
@@ -757,7 +764,7 @@
    };
    diagramCard.appendChild(kpis);
    diagramCard.appendChild(solarTotal);
-   let paintedSnapshot=null,paintedScene=null;
+   let paintedSnapshot=null,paintedScene=null,notifyMotion=null;
    function paint(){
     if(paintedSnapshot===displayed&&paintedScene===sceneMode)return;
     paintedSnapshot=displayed;paintedScene=sceneMode;
@@ -769,18 +776,20 @@
     const batteryMagnitude=bat.reading.valid?M.fmt({...bat.reading,number:Math.abs(bat.reading.number)}):"—";
     const rows=[
       ["pv","Генерація PV",sum,"Сума синхронних показів"],
-      ["load","Споживання",M.fmt(displayed.reports.load_power.reading),displayed.reports.load_power.conflict?"Розбіжність показів":"Спільне навантаження"],
-      ["battery","Заряд АКБ",M.fmt(displayed.reports.battery_soc.reading),bat.conflict?"Розбіжність показів":M.sharedFlow(bat,"battery_power").label+" · "+batteryMagnitude],
-      ["grid","Мережа",M.fmt(gridReading.valid?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),grid.conflict?"Розбіжність показів":M.sharedFlow(grid,"grid_power").label]
+      ["load","Споживання",M.fmt(displayed.reports.load_power.reading),reportIssue([displayed.reports.load_power])?.label||"Спільне навантаження"],
+      ["battery","Заряд АКБ",M.fmt(displayed.reports.battery_soc.reading),reportIssue([bat,displayed.reports.battery_soc])?.label||(M.sharedFlow(bat,"battery_power").label+" · "+batteryMagnitude)],
+      ["grid","Мережа",M.fmt(gridReading.valid?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),reportIssue([grid])?.label||M.sharedFlow(grid,"grid_power").label]
     ];
     kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),h("span","",sub));node.dataset.kpi=tone;return node;}));applyKpis();
     wrapped.replaceChildren(diagram(displayed,show,false),mobile);
+    notifyMotion?.();
    }
    paint();
    diagramCard.appendChild(wrapped);
    let lastFrame=0,lastPaint=0,visible=true;
    // Match the SVG visibility breakpoint without forced layout on each frame.
-   const shouldAnimate=()=>!scope.cancelled&&motionEnabled&&!document.hidden&&!reducedMotion.matches&&visible;
+   const hasStreams=()=>Array.from(wrapped.children).some(svg=>svg.rakursStreams?.length>0);
+   const shouldAnimate=()=>!scope.cancelled&&motionEnabled&&!document.hidden&&!reducedMotion.matches&&visible&&hasStreams();
    const animate=t=>{
     scope.flowFrame=0;if(!shouldAnimate()){lastFrame=0;return;}
     const dt=lastFrame?Math.min(.1,(t-lastFrame)/1000):0;lastFrame=t;flowPhase+=dt;
@@ -795,6 +804,7 @@
    intersection?.observe(wrapped);
    document.addEventListener("visibilitychange",syncMotion);reducedMotion.addEventListener?.("change",syncMotion);
    scope.disposeMotion=()=>{intersection?.takeRecords?.();intersection?.disconnect();document.removeEventListener("visibilitychange",syncMotion);reducedMotion.removeEventListener?.("change",syncMotion);};
+   notifyMotion=syncMotion;
    syncMotion();
    const foot=h("div","rv7-flow-foot");
    foot.appendChild(h("span","rv7-source-label",
