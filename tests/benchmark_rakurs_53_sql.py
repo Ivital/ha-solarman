@@ -232,7 +232,7 @@ try:
     old_inventory="SELECT COUNT(DISTINCT signal_id) AS n FROM rakurs_samples"
     old_signals=("SELECT DISTINCT s.signal_key,s.label_uk,s.unit FROM rakurs_signals AS s "
                  "JOIN rakurs_samples AS m ON m.signal_id=s.id ORDER BY s.label_uk LIMIT 500")
-    with patch.object(module,"one",side_effect=lambda sql,params=():record(sql,params)[0] if "FROM rakurs_signals s" in sql else None):
+    with patch.object(module,"one",side_effect=lambda sql,params=():record(sql,params)[0] if "COUNT(DISTINCT signal_id)" in sql else None):
         _,count,_=module.status_inventory()
     count_sql,count_params=observed[-1]
     assert count==query(old_inventory)[0]
@@ -245,8 +245,12 @@ try:
     def full_catalog(sql,params=()):
         return sorted(query(sql.replace(" LIMIT 500",""),params),key=lambda r:r["signal_key"])
     assert full_catalog(old_signals)==full_catalog(signal_sql,signal_params)
-    inventory_perf={"53":timed(lambda:query(old_inventory)),"54":timed(lambda:query(count_sql,count_params))}
-    signals_perf={"53":timed(lambda:query(old_signals)),"54":timed(lambda:query(signal_sql,signal_params))}
+    rejected_inventory="SELECT COUNT(*) AS n FROM rakurs_signals s WHERE EXISTS (SELECT 1 FROM rakurs_samples m WHERE m.signal_id=s.id)"
+    rejected_signals="SELECT s.signal_key,s.label_uk,s.unit FROM rakurs_signals AS s WHERE EXISTS (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id) ORDER BY s.label_uk LIMIT 500"
+    assert count==query(rejected_inventory)[0]
+    assert full_catalog(old_signals)==full_catalog(rejected_signals)
+    inventory_perf={"retained":timed(lambda:query(count_sql,count_params)),"rejected_exists":timed(lambda:query(rejected_inventory))}
+    signals_perf={"retained":timed(lambda:query(signal_sql,signal_params)),"rejected_exists":timed(lambda:query(rejected_signals))}
     inventory_plan=query("EXPLAIN FORMAT=JSON "+count_sql,count_params)
     report={"inventory_exact_parity":True,"signal_catalog_exact_parity":True,
             "inventory_timings":inventory_perf,"signal_catalog_timings":signals_perf,
