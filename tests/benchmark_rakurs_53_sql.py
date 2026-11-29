@@ -93,6 +93,8 @@ try:
         other=module.profile_counter_rows(2,("pv_energy_total",),bounds)
         month_bounds=module.profile_bounds(datetime(2026,11,25),"month")
         monthly=module.profile_counter_rows(1,keys,month_bounds)
+        year_bounds=module.profile_bounds(datetime(2026,11,25),"year")
+        annual=module.profile_counter_rows(1,keys,year_bounds)
         anchor=module.device_archive_end
         with patch.object(module,"one",side_effect=lambda sql,params:query(sql,params)[0]):
             assert anchor(1)==query("SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples WHERE device_id=%s",(1,))[0]["stamp"]
@@ -113,7 +115,11 @@ try:
     assert r["status"]=="partial" and r["value"]==Decimal("1.1")
     daily=next(x for x in monthly if x["bucket"]==24 and x["signal_key"]=="pv_energy_total")
     assert module.profile_reading(daily,month_bounds[24][0],month_bounds[24][1])["value"]==Decimal("28.8")
-    report={"modbus_fields":len(new),"modbus_samples":249200,"exact_modbus_parity":True,"modbus_timings":perf,
+    november=next(x for x in annual if x["bucket"]==10 and x["signal_key"]=="pv_energy_total")
+    assert len(year_bounds)==12
+    yearly_reading=module.profile_reading(november,year_bounds[10][0],year_bounds[10][1])
+    assert yearly_reading["status"]=="partial" and yearly_reading["value"]==Decimal("28.8")
+    report={"year_buckets":len(year_bounds),"annual_counter_parity":True,"modbus_fields":len(new),"modbus_samples":249200,"exact_modbus_parity":True,"modbus_timings":perf,
             "modbus_plan":"retained_grouped_latest_after_benchmark_regression",
             "calendar_counter_parity":True,"day_buckets":len(bounds),"month_buckets":len(month_bounds),
             "reset_null_partial_covered":True,"explain":plans}
