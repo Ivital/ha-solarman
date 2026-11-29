@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Release 53 SQL acceptance on the isolated MySQL 8.4 CI service.
+Uses the actual new queries and compares with independently evaluated records.
+Never connect to the production database."""
+import json
+import statistics
+import sys
+import time
+from datetime import datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+import pymysql
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"deploy/rakurs"))
+from standalone import app as module
+OUT=Path(sys.argv[1]).resolve()
+OUT.mkdir(parents=True,exist_ok=True)
+db=pymysql.connect(host="127.0.0.1",port=3307,user="bench",password="rakurs-isolated-ci-only",
+                   database="rakurs_bench",cursorclass=pymysql.cursors.DictCursor,autocommit=True,
+                   read_timeout=30,write_timeout=30)
+def query(sql,params=()):
+    with db.cursor() as cur:
+        cur.execute(sql,params)
+        return list(cur.fetchall())
+def execute(sql,params=()):
+    with db.cursor() as cur:
+        cur.execute(sql,params)
+def many(sql,params):
+    with db.cursor() as cur:
+        cur.executemany(sql,params)
+def timed(fn,n=7):
+    values=[]
+    for _ in range(n):
+        t=time.perf_counter();fn();values.append((time.perf_counter()-t)*1000)
+    return {"median_ms":statistics.median(values),"min_ms":min(values),"max_ms":max(values),"trials":n}
+try:
+    assert query("SELECT DATABASE() AS db")[0]["db"]=="rakurs_bench"
+    execute("SET SESSION max_execution_time=10000")
+    # Same composite key order as the installed archive. Include a field that
+    # has no values, a valid zero, a NULL latest row, and a second device.
+    execute("CREATE TABLE rakurs_modbus_fields(id BIGINT PRIMARY KEY,field_key VARCHAR(128),group_name VARCHAR(128),field_name VARCHAR(128),unit VARCHAR(20),registers_json TEXT)")
+    execute("CREATE TABLE rakurs_modbus_field_samples(device_id BIGINT,field_id BIGINT,observed_at_utc DATETIME(6),value_decimal DECIMAL(18,6),value_text VARCHAR(128),quality VARCHAR(32),PRIMARY KEY(device_id,field_id,observed_at_utc)) ENGINE=InnoDB")
+    many("INSERT INTO rakurs_modbus_fields VALUES(%s,%s,%s,%s,%s,%s)",[(i,"f"+str(i),"test","field "+str(i),"V","[]") for i in range(1,625)])
+    base=datetime(2026,11,24)
+    for d in (1,2):
+        for first in range(1,624,40):
+            batch=[(d,i,base+timedelta(minutes=n,microseconds=d),
+                    None if i==1 and n==199 else 0 if i==2 and n==199 else d*100+i+n/100,
+                    None,"unknown" if n==199 else "good")
+                   for i in range(first,min(first+40,624)) for n in range(200)]
+            many("INSERT INTO rakurs_modbus_field_samples VALUES(%s,%s,%s,%s,%s,%s)",batch)
+    old_sql=("SELECT f.field_key,f.group_name,f.field_name,f.unit,f.registers_json,m.value_decimal,m.value_text,m.quality,m.observed_at_utc "
+             "FROM rakurs_modbus_fields AS f LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
+             "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) AS recent ON recent.field_id=f.id "
+             "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s AND m.field_id=recent.field_id "
+             "AND m.observed_at_utc=recent.latest_at ORDER BY f.id LIMIT 700")
+    observed=[]
+    def record(sql,params=()):
+        observed.append((sql,params))
+        return query(sql,params)
+    def candidate():
+        with patch.object(module,"parallel_selected_device",return_value={"id":1,"device_key":"fixture_deye_1"}),patch.object(module,"rows",side_effect=record):
+            with module.app.test_request_context("/api/v1/parallel/modbus-fields"):
+                return module.parallel_device_modbus().get_json()["fields"]
+    old=module.serialize(query(old_sql,(1,1)));new=candidate()
+    assert old==new
+    assert new[0]["value_decimal"] is None and Decimal(new[1]["value_decimal"])==0 and new[-1]["observed_at_utc"] is None
+    actual_sql,actual_params=observed[-1]
+    perf={"52":timed(lambda:query(old_sql,(1,1))),"53":timed(lambda:query(actual_sql,actual_params))}
+    plans={"52":query("EXPLAIN FORMAT=JSON "+old_sql,(1,1)),"53":query("EXPLAIN FORMAT=JSON "+actual_sql,actual_params)}
+    # Add exact energy counter boundary rows for Kyiv day/month tests.
+    keys=module.ENERGY_COUNTERS
+    ids={k:100+i for i,k in enumerate(keys)}
+    many("INSERT INTO rakurs_signals VALUES(%s,%s,%s,%s)",[(ids[k],k,k,"kWh") for k in keys])
+    bounds=module.profile_bounds(datetime(2026,11,25),"day")
+    lo=bounds[0][0];hi=bounds[-1][1]
+    rows=[]
+    for d in (1,2):
+        for key in keys:
+            for n in range(289):
+                stamp=lo+timedelta(minutes=n*5)
+                if d==2 and key=="pv_energy_total" and n==0:continue
+                val=Decimal(100)+Decimal(n)/Decimal(10)
+                if key=="grid_export_total" and n==15:val=Decimal(1)
+                if key=="battery_charge_total" and n==27:val=None
+                rows.append((d,ids[key],stamp,val,"good"))
+    many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",rows)
+    with patch.object(module,"rows",side_effect=record):
+        actual=module.profile_counter_rows(1,keys,bounds)
+        other=module.profile_counter_rows(2,("pv_energy_total",),bounds)
+        month_bounds=module.profile_bounds(datetime(2026,11,25),"month")
+        monthly=module.profile_counter_rows(1,keys,month_bounds)
+        anchor=module.device_archive_end
+        with patch.object(module,"one",side_effect=lambda sql,params:query(sql,params)[0]):
+            assert anchor(1)==query("SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples WHERE device_id=%s",(1,))[0]["stamp"]
+    by={(r["bucket"],r["signal_key"]):r for r in actual}
+    assert len(by)==24*len(keys)
+    for i,(start,end,*_) in enumerate(bounds):
+        for key in keys:
+            result=module.profile_reading(by[i,key],start,end)
+            if i==1 and key=="grid_export_total":
+                assert result["status"]=="reset" and result["value"] is None
+            elif i==2 and key=="battery_charge_total":
+                assert result["status"]=="invalid" and result["value"] is None
+            else:
+                assert result["status"]=="full" and result["value"]==Decimal("1.2"),(i,key,result)
+    r=module.profile_reading(other[0],bounds[0][0],bounds[0][1])
+    # Do not depend on SQL output row order for the first bucket.
+    r=module.profile_reading(next(x for x in other if x["bucket"]==0),bounds[0][0],bounds[0][1])
+    assert r["status"]=="partial" and r["value"]==Decimal("1.1")
+    daily=next(x for x in monthly if x["bucket"]==24 and x["signal_key"]=="pv_energy_total")
+    assert module.profile_reading(daily,month_bounds[24][0],month_bounds[24][1])["value"]==Decimal("28.8")
+    report={"modbus_fields":len(new),"modbus_samples":249200,"exact_modbus_parity":True,"modbus_timings":perf,
+            "calendar_counter_parity":True,"day_buckets":len(bounds),"month_buckets":len(month_bounds),
+            "reset_null_partial_covered":True,"explain":plans}
+    (OUT/"sql-release53.json").write_text(json.dumps(report,indent=2,default=str))
+    print("RAKURS_53_SQL_COMPARISON="+json.dumps({k:v for k,v in report.items() if k!="explain"}),flush=True)
+finally:
+    db.close()
