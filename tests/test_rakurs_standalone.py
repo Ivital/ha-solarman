@@ -53,6 +53,29 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.data_calls.append(("rows", sql, params))
         return self.data_rows(sql, params)
 
+    def test_live_mysql_preflight_stages_importable_package(self):
+        # Exercise the exact module allowlist used by the production preflight
+        # without connecting to MySQL or using any service credentials.
+        import shutil
+        import subprocess
+        source=RAKURS/"standalone"
+        script=(source/"audit_unified_mysql_readonly.sh").read_text()
+        match=re.search(r"^for file in (__init__\.py [^\n]+); do$",script,re.M)
+        self.assertIsNotNone(match)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            package=root/"standalone"
+            package.mkdir()
+            for name in match.group(1).split():
+                shutil.copyfile(source/name,package/name)
+            shutil.copyfile(RAKURS/"signal_catalog.json",root/"signal_catalog.json")
+            env={k:v for k,v in os.environ.items() if not k.startswith("RAKURS_")}
+            env.update(PYTHONPATH=str(root),PYTHONDONTWRITEBYTECODE="1")
+            proc=subprocess.run([sys.executable,"-c",
+                "from standalone import app,mfa,solar_forecast,alert_monitor; assert app.app.url_map"],
+                cwd=root,env=env,capture_output=True,text=True,timeout=20)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+
     def test_protected_index_and_assets_exist(self):
         self.assertEqual(self.client.get("/").status_code, 200)
         self.assertIn("RAKURS", self.client.get("/").get_data(as_text=True))
