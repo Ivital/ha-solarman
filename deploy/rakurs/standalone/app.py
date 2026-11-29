@@ -1083,6 +1083,41 @@ def energy_period(anchor, period):
     return start.astimezone(timezone.utc).replace(tzinfo=None)
 
 
+def daily_pv_readings(device_id, start, anchor):
+    """One bounded SQL statement instead of one request per Kyiv calendar day.
+
+    Keep the latest non-NULL actual reading, including zero. The lower and
+    upper limits are exact UTC instants, preserving partial days and DST.
+    """
+    zone = ZoneInfo("Europe/Kyiv")
+    local = start.replace(tzinfo=timezone.utc).astimezone(zone).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    bounds = []
+    while local.astimezone(timezone.utc).replace(tzinfo=None) <= anchor:
+        following = local + timedelta(days=1)
+        lower = max(start, local.astimezone(timezone.utc).replace(tzinfo=None))
+        upper = following.astimezone(timezone.utc).replace(tzinfo=None)
+        bounds.append((local.date().isoformat(), lower, upper))
+        local = following
+    if not bounds:
+        return []
+    # Half-open days with the selected range's inclusive upper boundary.
+    sql_bounds = " UNION ALL ".join(
+        "SELECT %s AS day,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi"
+        for _ in bounds)
+    params = tuple(x for item in bounds for x in item)
+    result = rows(
+        "WITH bounds AS (" + sql_bounds + ") "
+        "SELECT b.day,(SELECT m.value_decimal FROM rakurs_signals s "
+        "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+        "WHERE s.signal_key='pv_energy_today' AND m.value_decimal IS NOT NULL "
+        "AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
+        "AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 1) AS value "
+        "FROM bounds b ORDER BY b.day",
+        params+(device_id,anchor))
+    return [item for item in result if item["value"] is not None]
+
+
 @app.get("/api/v1/energy")
 def energy():
     """Read-only observed counter differences; never sum shared device reports."""
@@ -1137,23 +1172,7 @@ def energy():
                        "last_at": item["last_at"], "decreases": item["decreases"],
                        "coverage_seconds": max(0,(item["last_at"]-item["first_at"]).total_seconds()),
                        "requested_seconds": max(0,(anchor-start).total_seconds())})
-    daily = []
-    if period == "range":
-        zone = ZoneInfo("Europe/Kyiv")
-        local = start.replace(tzinfo=timezone.utc).astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0)
-        while local.astimezone(timezone.utc).replace(tzinfo=None) <= anchor:
-            following = local + timedelta(days=1)
-            lower = max(start, local.astimezone(timezone.utc).replace(tzinfo=None))
-            upper = following.astimezone(timezone.utc).replace(tzinfo=None)
-            reading = one("SELECT m.value_decimal AS value FROM rakurs_samples m "
-                          "JOIN rakurs_signals s ON s.id=m.signal_id "
-                          "WHERE m.device_id=%s AND s.signal_key='pv_energy_today' "
-                          "AND m.value_decimal IS NOT NULL AND m.observed_at_utc >= %s "
-                          "AND m.observed_at_utc < %s AND m.observed_at_utc <= %s "
-                          "ORDER BY m.observed_at_utc DESC LIMIT 1", (device_id, lower, upper, anchor))
-            if reading:
-                daily.append({"day": local.date().isoformat(), "value": reading["value"]})
-            local = following
+    daily = daily_pv_readings(device_id, start, anchor) if period == "range" else []
     return jsonify(serialize({"period": period, "anchor": anchor, "start": start,
                               "daily": daily, "counters": result, "aggregate_verified": False}))
 
