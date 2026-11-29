@@ -200,9 +200,9 @@ async function settle() {
 }
 async function run() {
   assert(html.includes("/static/app-parallel-twin-20261125.js"));
-  assert(html.includes("/static/parallel-twin-20261125.css"));
-  assert(html.includes("/static/events-ui-20261124.css"));
-  assert(html.includes("/static/rakurs-color-20261125.css?v=rakurs-flow-v4-20261126"));
+  assert(html.includes("/static/rakurs-overview.bundle.css"));
+  assert(!html.includes("/static/events-ui-20261124.css"));
+  assert(!html.includes("/static/rakurs-color-20261125.css"));
   assert(html.includes('id="theme-toggle"'));
   assert(html.includes('data-theme="light"'));
   assert(colorCss.includes(".kpi-solar") && colorCss.includes(".kpi-battery"));
@@ -266,11 +266,11 @@ async function run() {
   assert.equal(reference.entries.length,1280);
   assert.equal(reference.compatibility,"NOT_VERIFIED_FOR_SUN20K_SG05LP3_EU_SM2");
   console.log("CLARITY_COLORFUL_THEME_AND_REFERENCE_COUNTS=PASS");
-  assert(html.includes("/static/clarity-ui-20261124.css"));
+  assert(!html.includes("/static/clarity-ui-20261124.css"));
   assert(css.includes(".energy-diagram"));
   assert(css.includes("@media(max-width:760px)"));
   assert(css.includes("prefers-reduced-motion"));
-  assert(html.includes('href="/static/parallel-twin-20261125.css?v=rakurs-ux4-20261126-1"'));
+  assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-54"'));
   assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product54"'));
   assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-54"'));
   assert(html.indexOf('src="/static/rakurs-product-charts.js')<html.indexOf('src="/static/app-parallel-twin-20261125.js'));
