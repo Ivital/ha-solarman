@@ -15,6 +15,7 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
+from time import perf_counter
 
 import pymysql
 from flask import Flask, abort, g, jsonify, render_template, request, redirect, url_for
@@ -76,7 +77,9 @@ def open_db():
 
 def conn():
     if "mysql" not in g:
+        started = perf_counter()
         g.mysql = open_db()
+        g.db_connect_ms = (perf_counter()-started)*1000
     return g.mysql
 
 
@@ -87,16 +90,24 @@ def close_connection(_error):
         db.close()
 
 
+def _read_query(sql, params, single=False):
+    db = conn()
+    started = perf_counter()
+    try:
+        with db.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchone() if single else list(cur.fetchall())
+    finally:
+        g.db_read_ms = g.get("db_read_ms", 0.0) + (perf_counter()-started)*1000
+        g.db_read_count = g.get("db_read_count", 0) + 1
+
+
 def rows(sql: str, params=()):
-    with conn().cursor() as cur:
-        cur.execute(sql, params)
-        return list(cur.fetchall())
+    return _read_query(sql, params)
 
 
 def one(sql: str, params=()):
-    with conn().cursor() as cur:
-        cur.execute(sql, params)
-        return cur.fetchone()
+    return _read_query(sql, params, single=True)
 
 
 def serialize(value):
@@ -113,6 +124,7 @@ def serialize(value):
 
 @app.before_request
 def localhost_only():
+    g.request_started = perf_counter()
     if request.remote_addr not in {"127.0.0.1", "::1"}:
         abort(403)
 
@@ -131,6 +143,15 @@ def secure_headers(response):
     )
     if request.path == "/static/rakurs-sw.js":
         response.headers["Service-Worker-Allowed"] = "/"
+    # Authenticated successful reads expose timings only, never SQL text,
+    # device identifiers, credentials or query arguments.
+    if (request.method == "GET" and request.path.startswith("/api/v1/")
+            and response.status_code == 200 and g.get("rakurs_user")
+            and "request_started" in g):
+        app_ms = (perf_counter()-g.request_started)*1000
+        response.headers["Server-Timing"] = (
+            f'app;dur={app_ms:.2f}, dbconnect;dur={g.get("db_connect_ms",0):.2f}, '
+            f'dbread;dur={g.get("db_read_ms",0):.2f};desc="{g.get("db_read_count",0)} reads"')
     return response
 
 
