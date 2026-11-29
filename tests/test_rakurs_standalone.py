@@ -180,7 +180,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         def lookup(sql, params):
             if "COUNT(*) AS n FROM rakurs_devices" in sql:
                 return {"n": 3}
-            if "COUNT(DISTINCT signal_id)" in sql:
+            if "COUNT(*) AS n FROM rakurs_signals s" in sql:
                 return {"n": 316}
             if "SELECT 1 AS n FROM rakurs_samples LIMIT 1" in sql:
                 return {"n": 1}
@@ -297,7 +297,7 @@ class StandaloneMySqlTests(unittest.TestCase):
                 return {"id": 7}
             if "COUNT(*) AS n FROM rakurs_devices" in sql:
                 return {"n": 3}
-            if "COUNT(DISTINCT signal_id)" in sql:
+            if "COUNT(*) AS n FROM rakurs_signals s" in sql:
                 return {"n": 316}
             if "SELECT 1 AS n FROM rakurs_samples LIMIT 1" in sql:
                 return {"n": 1}
