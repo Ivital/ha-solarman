@@ -197,6 +197,20 @@
     return {direction:incoming?"reverse":"forward",
       label:key==="battery_power"?(incoming?"Розряд":"Заряд"):(incoming?"Імпорт":"Експорт")};
   }
+  // Only animate an inverter branch when the exact generated frame is coherent.
+  // Real output register semantics remain unverified; never infer a live branch.
+  function inverterFlows(snap){
+    const devices=snap?.sources?.map(x=>x.device)||[];
+    if(devices.length!==2||devices.some(d=>!d||d.telemetry_error))return [null,null];
+    const rows=devices.map(d=>Object.fromEntries(["pv_power","output_power","battery_power","grid_power","load_power"].map(k=>[k,read(d.values,k,d)])));
+    const all=rows.flatMap(Object.values),t=all[0].observed_at_utc;
+    if(!t||all.some(r=>!r.valid||r.observed_at_utc!==t||r.reported_quality!=="generated"||!["кВт","kW"].includes(r.unit)))return [null,null];
+    const [a,b]=rows,near=(x,y)=>Math.abs(x-y)<=0.001;
+    if(["battery_power","grid_power","load_power"].some(k=>!near(a[k].number,b[k].number)))return [null,null];
+    const lossless=a.pv_power.number+b.pv_power.number+a.battery_power.number;
+    if(!near(lossless,a.output_power.number+b.output_power.number)||!near(lossless+a.grid_power.number,a.load_power.number))return [null,null];
+    return rows.map(r=>({...r.output_power,quality:"archive"}));
+  }
   // Visualization only, normalize explicitly reported power units.
   function flowAppearance(reading,direction){
     if(!reading?.valid||reading.quality==="conflicting"||!Number.isFinite(reading.number)||!["forward","reverse"].includes(direction))return null;
@@ -282,6 +296,6 @@
       playbackSpeed:[600,1200,2400].includes(p.playbackSpeed)?p.playbackSpeed:1200
     };
   }
-  return Object.freeze({overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

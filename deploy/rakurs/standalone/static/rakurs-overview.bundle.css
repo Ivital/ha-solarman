@@ -1987,3 +1987,6 @@ body[data-theme=dark] .rakurs-energy-section .subtle,body[data-theme=dark] .raku
 .rakurs-energy-previous{justify-self:start}
 .rakurs-energy-table .rakurs-energy-coverage-table{margin:8px 0}
 .rakurs-energy-table>p{margin:6px 0}
+
+/* Coherent archive inverter branches. */
+.rv7-monitor .flow-output{color:var(--v7-load)}

@@ -57,7 +57,7 @@
  function source(snap,id){
   if(id==="pv1")return snap.sources[0].reading;
   if(id==="pv2")return snap.sources[1].reading;
-  if(id==="inv1"||id==="inv2")return null;
+  if(id==="inv1"||id==="inv2")return M.inverterFlows(snap)[Number(id.slice(-1))-1];
   if(id==="load")return snap.reports.load_power.reading;
   if(id==="grid")return snap.reports.grid_power.reading;
   if(id==="battery")return snap.reports.battery_soc.reading;
@@ -192,7 +192,7 @@
   }else if(id.startsWith("inv")){
    const slot=Number(id.slice(-1)),dev=snap.sources[slot-1].device;
    sheet.appendChild(h("p","rv7-panel-meta",dev?"Окремий звіт інвертора · "+M.ukTime(snap.sources[slot-1].reading.observed_at_utc):"Джерело телеметрії відсутнє"));
-   for(const key of metrics){const row=h("div","rv7-panel-item");put(row,h("small","",key),h("strong","",M.fmt(M.read(dev?.values,key,dev))));sheet.appendChild(row);}
+   for(const key of [...metrics,"output_power"]){const row=h("div","rv7-panel-item");put(row,h("small","",key==="output_power"?"Вихідна потужність":key),h("strong","",M.fmt(M.read(dev?.values,key,dev))));sheet.appendChild(row);}
   }else sheet.appendChild(h("p","rv7-panel-meta",
    "Два PV окремо. АКБ, мережа й навантаження — фізично спільні. Неперевірені звіти не сумуються."));
   const link=h("a","rv7-link","Інвертори");link.href="#/parallel";
@@ -239,8 +239,8 @@
   }
   for(const [id,path] of g.paths){
    const inv=id.startsWith("inv"),reading=id==="battery"?snap.reports.battery_power.reading:source(snap,id);
-   const direction=inv?"unknown":id==="battery"?M.sharedFlow(snap.reports.battery_power,"battery_power").direction:id==="grid"?M.sharedFlow(snap.reports.grid_power,"grid_power").direction:reading?.valid&&reading.number>0?"forward":"unknown";
-   const appearance=M.flowAppearance(reading,direction),tone=id.startsWith("pv")?"pv":inv?"neutral":id;
+   const direction=inv?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):id==="battery"?M.sharedFlow(snap.reports.battery_power,"battery_power").direction:id==="grid"?M.sharedFlow(snap.reports.grid_power,"grid_power").direction:reading?.valid&&reading.number>0?"forward":"unknown";
+   const appearance=M.flowAppearance(reading,direction),tone=id.startsWith("pv")?"pv":inv?(appearance?"output":"neutral"):id;
    const wire=s("path",{d:path,"data-flow":id,class:"rv7-monitor-wire flow-"+tone+(appearance?" is-active":" is-idle")});
    svg.appendChild(wire);
    if(!appearance)continue;
@@ -529,11 +529,12 @@
     onFrame(selectedStamp,series);
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
-    if((series.some(l=>l.resolution==="extrema")||selectedStamp===config.sharedCursor)&&typeof config.frameLoader==="function"){
+    if(typeof config.frameLoader==="function"){
      config.frameLoader(selectedStamp).then(result=>{
       if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
       const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
-      onFrame(selectedStamp,exact);
+      const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
+      onFrame(selectedStamp,[...exact,...outputs]);
       present.forEach((line,i)=>{const r=exactPoint(exact.find(x=>x.id===line.id)?.points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт")):"—";});
      }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Точний кадр недоступний. Показано лише точки графіка.";});
     }
