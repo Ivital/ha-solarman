@@ -212,6 +212,20 @@ if __name__ == '__main__':
             page.keyboard.press("Escape")
             assert page.locator(".rv7-panel").count() == 0
             print("V7_BROWSER_NODE_DETAILS_ESCAPE=PASS")
+            battery=page.locator(".rv7-mobile [data-node='battery']")
+            assert battery.get_attribute("data-conflict")=="true"
+            assert battery.locator(".rv7-node-conflict").count()==1
+            battery.click()
+            page.locator(".rv7-node-inspector").click()
+            assert sheet.is_visible()
+            assert "SOC двох Deye (не сума)" in sheet.inner_text()
+            assert "Deye №1: 72 %" in sheet.inner_text()
+            assert "Deye №2: 73,8 %" in sheet.inner_text()
+            assert "Різниця: 1,8 в. п." in sheet.inner_text()
+            page.screenshot(path=str(OUT/"mobile_shared_soc_conflict.png"))
+            page.keyboard.press("Escape")
+            page.locator("[data-profile=load]").click()
+            print("V7_BROWSER_SHARED_SOC_CONFLICT=PASS")
 
             # Inspect historical playback at a chosen timestamp: do not carry newest PV value.
             first_label = page.locator(".rv7-mobile [data-node='pv1'] .rv7-node-value").text_content()
