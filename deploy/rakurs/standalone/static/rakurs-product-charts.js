@@ -88,6 +88,84 @@
   function fallback(){dispose();const legacy=config.fallback?.();if(legacy&&host.isConnected)host.replaceWith(legacy);else canvas.textContent="Діаграма недоступна";}
   watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();return host;
  }
+ // Shared controls for the actual visible chart. No external export service.
+ function chartActions(host,getChart,filename="rakurs-chart"){
+  const row=document.createElement("div");row.className="rakurs-chart-actions";
+  const button=(label,action)=>{const b=document.createElement("button");b.type="button";b.className="rv7-range";b.textContent=label;b.onclick=action;row.appendChild(b);return b;};
+  const status=document.createElement("span");status.setAttribute("role","status");status.className="subtle";
+  const full=button("На весь екран",async()=>{
+   try{if(document.fullscreenElement===host){await document.exitFullscreen();return;}
+    if(!host.requestFullscreen)throw Error("fullscreen unavailable");await host.requestFullscreen();}
+   catch(_error){status.textContent="Повноекранний режим недоступний у цьому браузері.";}
+  });
+  // Fullscreen change is handled by the browser and ResizeObserver.
+  full.setAttribute("aria-label","Повноекранний графік");
+  button("PNG",()=>{
+   try{const chart=getChart();if(!chart)return;const a=document.createElement("a");a.download=filename+".png";
+    a.href=chart.getDataURL({type:"png",pixelRatio:2,backgroundColor:document.body.dataset.theme==="dark"?"#14293e":"#ffffff"});a.click();}
+   catch(_error){status.textContent="Не вдалося експортувати графік.";}
+  });
+  row.appendChild(status);return row;
+ }
+ const energyMetrics=[
+  ["pv","Сонячна генерація","pv",1],
+  ["battery_discharge_total","Розряд АКБ","battery",1],
+  ["grid_import_total","Імпорт","grid",1],
+  ["load_energy_total","Споживання","load",-1],
+  ["battery_charge_total","Заряд АКБ","battery",-1],
+  ["grid_export_total","Експорт","grid",-1]
+ ];
+ function energyReading(bucket,key){
+  const valid=r=>r&&["full","partial"].includes(r.status)&&validNumber(r.value)!==null&&Number(r.value)>=0;
+  if(key!=="pv"){const r=bucket.channels?.[key];return valid(r)?{...r,value:Number(r.value)}:{...r,value:null,status:r?.status||"missing"};}
+  const a=bucket.channels?.pv1,b=bucket.channels?.pv2;
+  if(!valid(a)||!valid(b)||canonical(a.first_at)!==canonical(b.first_at)||canonical(a.last_at)!==canonical(b.last_at)||!canonical(a.first_at)||!canonical(a.last_at))return {value:null,status:"missing"};
+  return {...a,value:Number(a.value)+Number(b.value),status:a.status==="full"&&b.status==="full"?"full":"partial"};
+ }
+ function energySummary(buckets){
+  const covered=(buckets||[]).filter(b=>energyMetrics.every(([k])=>energyReading(b,k).status==="full"&&energyReading(b,k).value!==null));
+  const totals=Object.fromEntries(energyMetrics.map(([k])=>[k,covered.length?covered.reduce((sum,b)=>sum+energyReading(b,k).value,0):null]));
+  return {covered:covered.length,total:(buckets||[]).length,seconds:covered.reduce((s,b)=>s+(Date.parse(b.end)-Date.parse(b.start))/1000,0),totals};
+ }
+ function energyColor(key,dark){
+  if(key==="battery_charge_total")return dark?"#3ea68e":"#176f60";
+  if(key==="grid_export_total")return dark?"#e6a3bc":"#b65079";
+  return color(key==="pv"?"pv_power":key,1,dark);
+ }
+ function energyProfile(config){
+  if(!available()||!config.buckets?.length)return null;
+  const host=document.createElement("div");host.className="product-echarts product-energy-profile";
+  const canvas=document.createElement("div");canvas.className="product-echarts-canvas";host.appendChild(canvas);
+  let chart=null,disposed=false,selected=config.buckets.length-1,legendSelection={};
+  const e={host,canvas,chart:null,sync:false,created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
+  host.appendChild(chartActions(host,()=>chart,"rakurs-energy-"+config.date));
+  function redraw(){
+   if(!chart)return;
+   const dark=document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
+   const labels=config.buckets.map(b=>b.label);
+   const series=energyMetrics.map(([key,name,,sign])=>({
+    name,id:key,type:"bar",stack:sign>0?"in":"out",barMaxWidth:24,
+    itemStyle:{color:energyColor(key,dark)},data:config.buckets.map(b=>{
+     const r=energyReading(b,key);
+     return {value:r.value===null?null:sign*r.value,
+       itemStyle:r.status==="partial"?{opacity:.48,decal:{symbol:"rect",dashArrayX:[1,2],dashArrayY:[3,3],rotation:Math.PI/4}}:undefined};
+    })
+   }));
+   chart.setOption({animation:false,legend:{type:"scroll",top:0,left:0,right:0,selected:legendSelection,textStyle:{color:ink,fontSize:11}},grid:{left:50,right:14,top:49,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";return [b.label,...energyMetrics.map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год"+(r.status==="partial"?" · частково":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none"},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl"}],series},{notMerge:true});
+   host.dataset.engine="echarts";
+  }
+  function mount(){
+   chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;
+   chart.on("legendselectchanged",event=>{legendSelection=event.selected;});
+   chart.getZr().on("click",event=>{if(!chart.containPixel({gridIndex:0},[event.offsetX,event.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[event.offsetX,event.offsetY]);const index=Math.round(p[0]);if(index>=0&&index<config.buckets.length){selected=index;config.onSelect?.(index);}});
+   redraw();
+  }
+  function dispose(){if(disposed)return;disposed=true;resizer?.unobserve(canvas);chart?.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
+  function fallback(){dispose();canvas.textContent="Графік недоступний. Значення доступні в таблиці.";host.dataset.engine="error";}
+  host.tabIndex=0;host.setAttribute("aria-label","Профіль енергії. Стрілки вибирають інтервал.");
+  host.addEventListener("keydown",event=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;event.preventDefault();selected=event.key==="Home"?0:event.key==="End"?config.buckets.length-1:Math.max(0,Math.min(config.buckets.length-1,selected+(event.key==="ArrowLeft"?-1:1)));config.onSelect?.(selected);});
+  watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();return host;
+ }
  function create(config){
   if(!available())return null;
   const host=document.createElement("div");host.className="chart product-timeseries product-echarts";host.tabIndex=0;host.setAttribute("role","group");host.setAttribute("aria-label",config.label||"Інтерактивний графік · стрілки вибирають запис");
@@ -144,7 +222,7 @@
     const stamp=stamps[idx][0];
     return [timeText(stamp),...prepared.map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":String(v).replace(".",",")+" "+config.unit);})].join("\n");
    };
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1?{top:0,left:8,right:8,type:"scroll",data:prepared.map(l=>l.label||config.unit||"Показник"),textStyle:{color:ink,fontSize:11},itemWidth:14,itemHeight:8,selectedMode:false}:undefined,grid:{left:51,right:14,top:prepared.length>1?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,splitNumber:canvas.clientWidth<500?3:6,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,...zoom}]}:{}),series},{notMerge:true});
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1?{top:0,left:8,right:8,type:"scroll",data:prepared.map(l=>l.label||config.unit||"Показник"),textStyle:{color:ink,fontSize:11},itemWidth:14,itemHeight:8,selectedMode:true}:undefined,grid:{left:51,right:14,top:prepared.length>1?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,splitNumber:canvas.clientWidth<500?3:6,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,...zoom}]}:{}),series},{notMerge:true});
    host.dataset.engine="echarts";hoverStamp=null;paintedCursor=selected;
   }
   function mount(){
@@ -165,8 +243,9 @@
   });
   host.resetZoom=()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});if(e.sync)syncZoom(e,{start:0,end:100});};
   host.chartInstance=()=>chart;
+  host.appendChild(chartActions(host,()=>chart,"rakurs-"+(config.key||"history")));
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
+ return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
 });
