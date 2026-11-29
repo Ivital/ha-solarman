@@ -10,7 +10,10 @@ from zoneinfo import ZoneInfo
 
 TZ=ZoneInfo("Europe/Kyiv")
 DEVICES=("deye_inverter_1","deye_inverter_2")
-SOURCE="rakurs_consistent_generated_v2"
+SOURCE="rakurs_consistent_generated_v3"
+# Azimuth clockwise from geographic north, tilt from horizontal.
+ARRAY_AZIMUTH=220.0
+WINTER_TILT_ASSUMED=60.0
 TABLES=(("rakurs_samples","signal_id"),("rakurs_modbus_field_samples","field_id"))
 COUNTERS=("pv_energy","load_energy","grid_import","grid_export","battery_charge","battery_discharge")
 CAP=40000
@@ -43,8 +46,9 @@ def phases(w):
     a=w//3
     return (a,a,w-2*a)
 
-def solar_elevation(t,lat=47.899333,lon=33.357694):
-    """Approximate astronomical solar position; no weather or measured irradiance."""
+def solar_vector(t,lat=47.899333,lon=33.357694):
+    """Approximate east/north/up unit vector, UTC input; no measured weather."""
+    if t.tzinfo is not None:t=t.astimezone(timezone.utc)
     day=t.timetuple().tm_yday
     hour=t.hour+t.minute/60
     g=2*math.pi/365.25*(day-1+(hour-12)/24)
@@ -52,9 +56,28 @@ def solar_elevation(t,lat=47.899333,lon=33.357694):
     decl=0.006918-0.399912*math.cos(g)+0.070257*math.sin(g)-0.006758*math.cos(2*g)+0.000907*math.sin(2*g)-0.002697*math.cos(3*g)+0.00148*math.sin(3*g)
     angle=math.radians((hour*60+eq+4*lon)/4-180)
     phi=math.radians(lat)
-    return math.asin(max(-1,min(1,math.sin(phi)*math.sin(decl)+math.cos(phi)*math.cos(decl)*math.cos(angle))))
+    east=-math.cos(decl)*math.sin(angle)
+    north=math.cos(phi)*math.sin(decl)-math.sin(phi)*math.cos(decl)*math.cos(angle)
+    up=math.sin(phi)*math.sin(decl)+math.cos(phi)*math.cos(decl)*math.cos(angle)
+    return east,north,up
 
-def frames(end):
+def solar_elevation(t):
+    return math.asin(max(-1,min(1,solar_vector(t)[2])))
+
+def plane_irradiance(t,tilt=WINTER_TILT_ASSUMED,azimuth=ARRAY_AZIMUTH):
+    """Dimensionless synthetic plane-of-array proxy, not measured W/m²."""
+    east,north,up=solar_vector(t)
+    if up<=0:return 0.0
+    beta,az=math.radians(tilt),math.radians(azimuth)
+    incidence=max(0,east*math.sin(beta)*math.sin(az)+north*math.sin(beta)*math.cos(az)+up*math.cos(beta))
+    # Atmospheric attenuation, isotropic diffuse and ground reflection.
+    direct=math.exp(-0.18*(1/max(up,0.03)-1))
+    diffuse=0.18*up
+    sky=diffuse*(1+math.cos(beta))/2
+    ground=0.2*(direct*up+diffuse)*(1-math.cos(beta))/2
+    return min(1.2,direct*incidence+sky+ground)
+
+def frames(end,tilt=WINTER_TILT_ASSUMED):
     t=datetime(end.astimezone(TZ).year-1,1,1,tzinfo=TZ).astimezone(timezone.utc)
     totals=[dict.fromkeys(COUNTERS,0) for _ in DEVICES]
     opening=[dict(x) for x in totals]
@@ -66,9 +89,7 @@ def frames(end):
             opening=[dict(x) for x in totals]
             previous_day=local.date()
         h=local.hour+local.minute/60
-        elevation=solar_elevation(t)
-        # Horizontal irradiance proxy. Array tilt/azimuth and nominal kWp are not verified.
-        sun=max(0,math.sin(elevation))**0.85
+        sun=plane_irradiance(t,tilt=tilt)
         cloud=0.76+0.19*math.sin(local.toordinal()*1.73)+0.05*math.cos(h*2+local.toordinal())
         pv=[even(12000*sun*cloud),even(12500*sun*cloud*(0.96+0.04*math.sin(h)))]
         load=even(4800+950*math.cos((h-19)*math.pi/12)+520*math.sin(h*math.pi/6)+280*math.sin(local.toordinal()*2.13))
@@ -77,8 +98,10 @@ def frames(end):
         # Synthetic night reserve policy: replenish to 45–60% on varying days.
         # Charging is supplied by grid and remains in the cumulative balance.
         reserve=18000+2000*(local.toordinal()%4)
-        if 2<=h<5 and stored<reserve:
-            battery=-min(4000,2*(reserve-stored))
+        if 2<=h<5:
+            # Hold the reserve once reached; avoid charge/discharge oscillation.
+            if stored<reserve:battery=-min(4000,2*(reserve-stored))
+            elif battery>0:battery=0
         grid=load-sum(pv)-battery
         out=[pv[0]+battery//2,pv[1]+battery-battery//2]
         assert sum(pv)+battery+grid==load and sum(out)+grid==load
@@ -289,15 +312,24 @@ def main():
     modes.add_argument("--check",action="store_true")
     modes.add_argument("--apply",action="store_true")
     p.add_argument("--allow-legacy-lan",action="store_true")
+    p.add_argument("--tilt-deg",type=float,default=WINTER_TILT_ASSUMED,help="Panel tilt from horizontal; default 60 degrees is an assumption")
     a=p.parse_args()
+    if not math.isfinite(a.tilt_deg) or not 0<=a.tilt_deg<=90:p.error("--tilt-deg must be between 0 and 90")
+    # Geometry regression: southwest favors the afternoon; night stays zero.
+    morning=datetime(2026,12,21,8,tzinfo=timezone.utc)
+    afternoon=datetime(2026,12,21,12,tzinfo=timezone.utc)
+    assert plane_irradiance(afternoon,60,220)>plane_irradiance(morning,60,220)
+    assert plane_irradiance(datetime(2026,12,21,0,tzinfo=timezone.utc))==0
+    assert abs(plane_irradiance(morning,0,220)-plane_irradiance(morning,0,140))<1e-12
+    print("SOLAR_GEOMETRY=PASS AZIMUTH_NORTH_CW=220 TILT_DEG="+str(a.tilt_deg))
     now=datetime.now(timezone.utc)
     end=now.replace(minute=now.minute//30*30,second=0,microsecond=0)
-    items=list(frames(end))
+    items=list(frames(end,a.tilt_deg))
     validate(items)
     print("FIRST_UTC",items[0][0],"LAST_UTC",items[-1][0])
     print("ARCHIVE_FRAMES",len(items),"FULL_FRAMES",sum(x[2] for x in items))
     print("MODEL_BALANCE_AND_MONOTONIC_COUNTERS=PASS")
-    print("ASSUMPTION: synthetic astronomical irradiance proxy; 40 kWh lossless battery; modeled night grid charging to 45–60%; unverified panel specs and unmapped field templates")
+    print("ASSUMPTION: synthetic plane-of-array irradiance proxy; confirmed azimuth 220 degrees; default winter tilt 60 degrees assumed; nominal PV capacity unverified; 40 kWh lossless battery; modeled night grid charging to 45–60%; unmapped field templates")
     if a.check:
         print("MYSQL_WRITES=0")
         return

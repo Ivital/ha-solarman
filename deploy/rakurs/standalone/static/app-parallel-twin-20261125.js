@@ -1416,7 +1416,8 @@ function settingsField(form, label, value, kind = "text", choices = []) {
 async function render() {
   const cycle = ++state.cycle;
   state.route = activeRoute();
-  const minuteForm=document.getElementById("archive-minute-form");if(minuteForm?.querySelector?.("input")){minuteForm.hidden=true;minuteForm.onsubmit=null;}
+  const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input");
+  if(minuteInput){minuteForm.hidden=true;minuteForm.onsubmit=null;minuteInput.oninput=null;minuteInput.setCustomValidity("");const result=minuteForm.querySelector("output");if(result)result.textContent="";}
   if(document.body?.setAttribute)document.body.setAttribute("data-route",state.route);
   buildNav();
   const picker=document.getElementById("device-select");
