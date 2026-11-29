@@ -507,7 +507,7 @@ def run():
                 page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                 for node in ("inv1","inv2"):
                     assert page.locator(f".rv7-desktop [data-motion={node}][data-direction=forward]").count()==1
-                    assert "3 кВт" in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").inner_text()
+                    assert "3 кВт" in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").text_content()
                 assert page.locator(".rv7-desktop [data-motion=battery][data-direction=forward]").count()==1
                 assert page.locator(".rv7-desktop [data-motion=grid]").count()==0
                 page.locator(".rv7-desktop.rv7-monitor").screenshot(path=str(OUT/"coherent_inverter_flows.png"))
