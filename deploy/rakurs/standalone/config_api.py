@@ -7,6 +7,7 @@ Physical polling is gated separately by verified transport and a live worker.
 from __future__ import annotations
 
 import hmac
+import json
 import ipaddress
 import re
 from datetime import datetime, timezone
@@ -122,7 +123,7 @@ def shared_gateway_groups(devices):
 def ensure_unique_gateway_units(cur, config, exclude_device_id=None):
     """Reject conflicting addresses or transport modes on one shared port.
 
-    The caller holds a transaction and the parallel-group row lock.
+    The caller holds the singleton configuration row lock.
     """
     if not (config["gateway_ip"] and config["gateway_port"] and
             config["transport"] != "unconfigured"):
@@ -143,6 +144,18 @@ def ensure_unique_gateway_units(cur, config, exclude_device_id=None):
                              "на цьому шлюзі. Використайте різні адреси.")
 
 
+def lock_configuration(cur):
+    # All web configuration writers serialize on the already writable
+    # singleton row BEFORE reading topology or device settings. Unique slot
+    # constraints remain a second line of defense. Do not lock read-only
+    # topology tables: that requires unnecessary write/lock privileges.
+    cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1 FOR UPDATE")
+    state = cur.fetchone()
+    if not state:
+        raise ValueError("Схема опитування не встановлена")
+    return state
+
+
 def register(app, *, rows, one, conn):
     def administrator():
         if g.rakurs_user.get("role") != "admin":
@@ -156,7 +169,13 @@ def register(app, *, rows, one, conn):
             abort(415, description="Потрібен JSON")
         if request.content_length is not None and request.content_length > 4096:
             abort(413)
-        data = request.get_json(silent=True)
+        raw = request.stream.read(4097)
+        if len(raw) > 4096:
+            abort(413)
+        try:
+            data = json.loads(raw)
+        except (ValueError, UnicodeError, RecursionError):
+            abort(400, description="Некоректний JSON")
         if not isinstance(data, dict):
             abort(400, description="Некоректний JSON")
         return data
@@ -224,10 +243,7 @@ def register(app, *, rows, one, conn):
         try:
             db.begin()
             with db.cursor() as cur:
-                cur.execute(
-                    "SELECT enabled FROM rakurs_poll_settings WHERE id=1 FOR UPDATE")
-                if not cur.fetchone():
-                    raise ValueError("Схема опитування не встановлена")
+                lock_configuration(cur)
                 if enabled:
                     cur.execute(
                         "SELECT COUNT(*) AS n FROM rakurs_device_settings AS c "
@@ -282,10 +298,11 @@ def register(app, *, rows, one, conn):
         try:
             db.begin()
             with db.cursor() as cur:
+                lock_configuration(cur)
                 if slot is not None:
                     cur.execute(
                         "SELECT pg.id FROM rakurs_parallel_groups AS pg "
-                        "WHERE pg.group_key=%s FOR UPDATE",(GROUP,))
+                        "WHERE pg.group_key=%s",(GROUP,))
                     found=cur.fetchone()
                     if not found:
                         raise ValueError("Паралельна група не налаштована")
@@ -293,7 +310,7 @@ def register(app, *, rows, one, conn):
                     cur.execute(
                         "SELECT device_id FROM rakurs_parallel_members "
                         "WHERE group_id=%s AND slot_no=%s "
-                        "AND member_kind='physical' FOR UPDATE",
+                        "AND member_kind='physical'",
                         (group_id,slot))
                     if cur.fetchone():
                         raise ValueError("Цей слот Deye вже зайнятий")
@@ -345,8 +362,9 @@ def register(app, *, rows, one, conn):
         try:
             db.begin()
             with db.cursor() as cur:
+                lock_configuration(cur)
                 cur.execute(
-                    "SELECT id FROM rakurs_devices WHERE id=%s FOR UPDATE",
+                    "SELECT id FROM rakurs_devices WHERE id=%s",
                     (device_id,))
                 if not cur.fetchone():
                     db.rollback()
@@ -360,8 +378,6 @@ def register(app, *, rows, one, conn):
                 if linked and config["model"] != MODEL:
                     raise ValueError("Модель учасника паралельної системи має відповідати профілю Deye")
                 if linked:
-                    cur.execute("SELECT id FROM rakurs_parallel_groups "
-                                "WHERE group_key=%s FOR UPDATE",(GROUP,))
                     ensure_unique_gateway_units(cur, config, device_id)
                 cur.execute(
                     "SELECT transport,gateway_ip,gateway_port,slave_id,"
