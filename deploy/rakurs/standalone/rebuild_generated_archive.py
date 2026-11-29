@@ -2,6 +2,7 @@
 """Transactional rebuild of synthetic Deye archive; never touches real samples."""
 from __future__ import annotations
 import argparse, gzip, hashlib, getpass, math, os, tempfile
+from time import monotonic
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
@@ -193,22 +194,36 @@ def apply(items,allow_legacy):
                 templates[table]={(d,k):(v,s) for d,k,v,s in c.fetchall()}
                 if len(templates[table])!=2*(316 if col=="signal_id" else 624):raise RuntimeError("Missing field templates: "+table)
             print("ORIGINAL_ROWS",before,flush=True)
+            print("BACKUP_START",flush=True)
             backup(db,ids)
+            print("DELETE_START",flush=True)
             for table,_ in TABLES:
                 c.execute(f"DELETE FROM {table} WHERE device_id IN (%s,%s) AND quality IN ('generated','simulated')",ids)
                 if c.rowcount!=before[table]:raise RuntimeError("Concurrent change; rollback")
+                print("DELETED",table,c.rowcount,flush=True)
             now=datetime.now(timezone.utc).replace(tzinfo=None)
             sql1="INSERT INTO rakurs_samples (device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,raw_value,quality,ingest_source) VALUES (%s,%s,%s,%s,%s,NULL,'generated',%s)"
             sql2="INSERT INTO rakurs_modbus_field_samples (device_id,field_id,observed_at_utc,received_at_utc,value_decimal,value_text,raw_registers_json,quality,ingest_source) VALUES (%s,%s,%s,%s,%s,%s,NULL,'generated',%s)"
             buf1,buf2=[],[]
             counts=[0,0]
+            expected_ui=sum(sum(1 for _,key,_ in signals if full or key in v) for _,vs,full in items for v in vs)
+            expected_modbus=sum(2*len(fields) for _,_,full in items if full)
+            expected=expected_ui+expected_modbus
+            started=last_report=monotonic()
+            print("INSERT_START",expected_ui,expected_modbus,flush=True)
             def flush(force=False):
+                nonlocal last_report
                 for i,(buf,sql) in enumerate(((buf1,sql1),(buf2,sql2))):
                     if buf and (force or len(buf)>=2000):
                         c.executemany(sql,buf)
                         if c.rowcount!=len(buf):raise RuntimeError("Insert count mismatch")
                         counts[i]+=len(buf)
                         buf.clear()
+                stamp=monotonic()
+                if force or stamp-last_report>=15:
+                    done=sum(counts);elapsed=max(stamp-started,0.001)
+                    print(f"INSERT_PROGRESS={100*done/expected:.1f}% ROWS={done}/{expected} RATE={done/elapsed:.0f}/s",flush=True)
+                    last_report=stamp
             for t,vs,full in items:
                 for i,d in enumerate(ids):
                     v=vs[i]
@@ -231,12 +246,15 @@ def apply(items,allow_legacy):
                             buf2.append((d,fid,t,now,value,txt,SOURCE))
                 flush()
             flush(True)
+            if counts!=[expected_ui,expected_modbus]:raise RuntimeError("Planned count mismatch")
+            print("VERIFY_START",flush=True)
             for i,(table,col) in enumerate(TABLES):
                 c.execute(f"SELECT COUNT(*) FROM {table} WHERE device_id IN (%s,%s) AND quality='generated' AND ingest_source=%s",ids+(SOURCE,))
                 if c.fetchone()[0]!=counts[i]:raise RuntimeError("Final count mismatch")
                 c.execute(f"SELECT device_id,COUNT(*) FROM {table} WHERE device_id IN (%s,%s) AND observed_at_utc=%s GROUP BY device_id",ids+(items[-1][0],))
                 if dict(c.fetchall())!={d:316 if i==0 else 624 for d in ids}:raise RuntimeError("Latest frame incomplete")
             print("INSERTED_UI",counts[0],"INSERTED_MODBUS",counts[1],flush=True)
+        print("COMMIT_START",flush=True)
         db.commit()
         print("RAKURS_GENERATED_ARCHIVE=COMMITTED")
     except BaseException:

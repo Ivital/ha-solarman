@@ -55,7 +55,8 @@
     if(number===null||!Number.isFinite(number))return "—";
     let formatter=numericFormats.get(decimals);
     if(!formatter){formatter=new Intl.NumberFormat("uk-UA",{maximumFractionDigits:decimals});numericFormats.set(decimals,formatter);}
-    return formatter.format(number);
+    const formatted=formatter.format(number);
+    return formatted==="-0"?"0":formatted;
   }
   function fmt(item){
     return item&&item.valid?pretty(item.number)+(item.unit?" "+item.unit:""):"—";
