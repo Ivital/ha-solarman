@@ -281,7 +281,7 @@
    const magnitude=id==="grid"&&reading?.valid?{...reading,number:Math.abs(reading.number)}:reading;
    group.appendChild(s("text",{y:75,"text-anchor":"middle",class:"rv7-monitor-value rv7-node-value"},inv?labels[id]:M.fmt(magnitude)));
    let sub="";
-   if(inv){const temp=M.read(dev?.values,"inverter_temperature",dev);sub=!dev?"Немає даних":dev.telemetry_error?"Помилка API":temp.valid?M.fmt(temp):"";}
+   if(inv){const temp=M.read(dev?.values,"inverter_temperature",dev);sub=!dev?"Немає даних":dev.telemetry_error?"Помилка API":reading?.valid?[M.fmt(reading),temp.valid?M.fmt(temp):""].filter(Boolean).join(" · "):temp.valid?M.fmt(temp):"";}
    if(id==="battery"){const power=snap.reports.battery_power.reading;sub=M.sharedFlow(snap.reports.battery_power,"battery_power").label+(power.valid?" · "+M.fmt({...power,number:Math.abs(power.number)}):"");}
    if(id==="grid")sub=M.sharedFlow(snap.reports.grid_power,"grid_power").label;
    if(sub)group.appendChild(s("text",{y:91,"text-anchor":"middle",class:"rv7-monitor-sub"+(id==="battery"?" rv7-battery-power":""),...(id==="battery"?{"data-battery-state":M.sharedFlow(snap.reports.battery_power,"battery_power").direction}:{})},sub));
@@ -426,6 +426,17 @@
   let series=[],revision=0,explicitSelection=!!config.sharedCursor||hasRange&&endTime!==latest,timer=null,availableTimes=[];
   if(config.sharedCursor)chosenTime=config.sharedCursor;
   let failedHistoryRequests=0,frameRevision=0,baseTimes=[];
+  // Bounded per-view archive cache; coalesce concurrent requests for one timestamp.
+  const exactFrames=new Map(),pendingFrames=new Map();
+  function loadExactFrame(stamp){
+   if(exactFrames.has(stamp)){const data=exactFrames.get(stamp);exactFrames.delete(stamp);exactFrames.set(stamp,data);return Promise.resolve(data);}
+   if(pendingFrames.has(stamp))return pendingFrames.get(stamp);
+   const request=Promise.resolve().then(()=>config.frameLoader(stamp)).then(data=>{
+    if(!scope.cancelled){exactFrames.set(stamp,data);if(exactFrames.size>48)exactFrames.delete(exactFrames.keys().next().value);}
+    return data;
+   }).finally(()=>pendingFrames.delete(stamp));
+   pendingFrames.set(stamp,request);return request;
+  }
   let slider=null;
   const historyError=h("p","rv7-history-error");
   historyError.setAttribute("role","status");
@@ -530,7 +541,7 @@
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
     if(typeof config.frameLoader==="function"){
-     config.frameLoader(selectedStamp).then(result=>{
+     loadExactFrame(selectedStamp).then(result=>{
       if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
       const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);

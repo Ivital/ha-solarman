@@ -48,6 +48,12 @@ def device_values(slot):
     }
 
 
+def coherent_values(slot):
+    return {"pv_power": reading(4), "output_power": reading(3),
+            "load_power": reading(6), "battery_power": reading(-2),
+            "grid_power": reading(0), "battery_soc": reading(65, "%")}
+
+
 SSR = [
     {"value": "5,1", "unit": "кВт", "label": "PV", "quality": "valid", "icon": "☀"},
     {"value": "6,4", "unit": "кВт", "label": "Навантаження", "quality": "valid", "icon": "⌂"},
@@ -158,7 +164,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.reply({"snapshot_api":1,"aggregation_verified":False,"devices":[
                     {"device_key":d,"slot_no":i,"model":"Deye 20 kW","telemetry_error":False,
-                     "values":{} if scenario=="empty" else device_values(i)}
+                     "values":{} if scenario=="empty" else coherent_values(i) if scenario=="coherent" else device_values(i)}
                     for i,d in enumerate((D1,D2),1)]})
         elif path == "/api/v1/parallel/latest":
             key = args.get("device", [""])[0]
@@ -431,6 +437,8 @@ def run():
                     assert "/api/v1/parallel/latest" not in startup_paths,startup_paths
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();return o.grid.length===2&&o.series.filter(s=>s.id.startsWith("cursor-")&&s.markLine.data.length===1).length===2}""")
                     assert page.locator(".rv7-chart-card").bounding_box()["y"] >= page.locator(".rv7-diagram-card").bounding_box()["y"] + page.locator(".rv7-diagram-card").bounding_box()["height"]
+                    if width>=1200:
+                        assert page.locator(".rv7-desktop.rv7-monitor").bounding_box()["width"]<=1121
                     assert page.locator(".rv7-chart-card").bounding_box()["width"] >= page.locator(".rv7-shell").bounding_box()["width"] - 2
                     assert page.get_by_role("button", name="Останній запис").count() == 1
                     assert page.get_by_label("Кінцева дата архіву").input_value()=="2026-11-25"
@@ -492,6 +500,19 @@ def run():
                     report.append({"width": width, "theme": theme, "result": "PASS"})
                     context.close()
                     print("V7_INTEGRATED_TEMPLATE_%s=PASS" % width)
+
+                # Verify actual rendered branches, not only the pure flow model.
+                server.scenario="coherent"
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
+                for node in ("inv1","inv2"):
+                    assert page.locator(f".rv7-desktop [data-motion={node}][data-direction=forward]").count()==1
+                    assert "3 кВт" in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").text_content()
+                assert page.locator(".rv7-desktop [data-motion=battery][data-direction=forward]").count()==1
+                assert page.locator(".rv7-desktop [data-motion=grid]").count()==0
+                page.locator(".rv7-desktop.rv7-monitor").screenshot(path=str(OUT/"coherent_inverter_flows.png"))
+                context.close();server.scenario="normal"
+                print("RAKURS_COHERENT_ARCHIVE_BRANCH_RENDER=PASS")
 
                 # Regression: animated page ancestors used to capture fixed modal coordinates.
                 server.scenario = "normal"
