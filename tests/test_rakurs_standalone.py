@@ -307,7 +307,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertIn('data-initial-mode="real"', html)
         self.assertIn("Архів MySQL", html)
         self.assertIn("Збережені дані MySQL, не статус з’єднання з Deye", html)
-        self.assertIn("rakurs-history-72h-v1", html)
+        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-54", html)
         status = self.client.get("/api/v1/status").get_json()
         self.assertEqual(status["mode"], "real")
         self.assertEqual(status["registered_devices"], 3)
