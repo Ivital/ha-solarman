@@ -115,7 +115,7 @@ class ParallelApiTests(unittest.TestCase):
             if "FROM rakurs_devices AS d" in sql:
                 return [dict(item, slot_no=item.get("slot_no", i + 1))
                         for i, item in enumerate(self.fake_devices)]
-            if "FROM rakurs_samples AS m" in sql:
+            if "FROM rakurs_samples AS m" in sql or "STRAIGHT_JOIN rakurs_samples AS m" in sql:
                 return [{
                     "signal_key": "pv_power", "label_uk": "Генерація PV",
                     "unit": "кВт", "value_decimal": Decimal("5.1"),
@@ -178,10 +178,10 @@ class ParallelApiTests(unittest.TestCase):
         self.assertIsNone(payload["shared_battery_soc"])
         self.assertIsNone(payload["total_values"])
         query = next((q for q, params in self.db_calls
-                      if "FROM rakurs_samples AS m" in q), "")
-        self.assertIn("m.device_id=%s", query)
+                      if "STRAIGHT_JOIN rakurs_samples AS m" in q), "")
+        self.assertIn("mx.device_id=d.id", query)
         self.assertNotIn("m.quality=", query)
-        self.assertIn("m.device_id=%s", query)
+        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", query)
         self.assertFalse(any("INSERT " in sql or "UPDATE " in sql
                              for sql, params in self.db_calls))
 
