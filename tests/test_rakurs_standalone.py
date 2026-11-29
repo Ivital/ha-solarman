@@ -166,6 +166,58 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(data["all_metric_count"], 316)
         self.assertTrue(data["read_only"])
 
+    def test_bounded_read_cache_no_stale_on_failure_or_mutation(self):
+        from unittest.mock import patch
+        key = ("test_cache",)
+        with module._READ_CACHE_LOCK:
+            module._READ_CACHE.clear()
+        try:
+            with module.app.test_request_context("/"):
+                with patch.object(module,"monotonic",return_value=100):
+                    original = module.cached_read(key,5,lambda: [{"value":Decimal("1.25")}])
+                    original[0]["value"] = None
+                with patch.object(module,"monotonic",return_value=103):
+                    with patch.object(module,"rows",side_effect=AssertionError("cache hit should not read")):
+                        result = module.cached_read(key,5,lambda: module.rows("unused"))
+                    self.assertEqual(result,[{"value":Decimal("1.25")}])
+                    result[0]["value"] = 99
+                    self.assertEqual(module.cached_read(key,5,lambda: [])[0]["value"],Decimal("1.25"))
+                with patch.object(module,"monotonic",return_value=105):
+                    def fail():
+                        raise RuntimeError("database unavailable")
+                    with self.assertRaises(RuntimeError):
+                        module.cached_read(key,5,fail)
+                    self.assertEqual(module.cached_read(key,5,lambda: []),[])
+                with patch.object(module,"monotonic",return_value=106):
+                    self.assertEqual(module.cached_read(key,0,lambda: ["fresh"]),["fresh"])
+                    for i in range(module._READ_CACHE_MAX+3):
+                        module.cached_read(("test",i),5,lambda: [])
+                    self.assertLessEqual(len(module._READ_CACHE),module._READ_CACHE_MAX)
+        finally:
+            with module._READ_CACHE_LOCK:
+                module._READ_CACHE.clear()
+
+    def test_status_inventory_cache_never_caches_collector_health(self):
+        from unittest.mock import patch
+        with module._READ_CACHE_LOCK:
+            module._READ_CACHE.clear()
+        try:
+            with patch.object(module,"read_cache_ttl",return_value=5), patch.object(module,"monotonic",return_value=200):
+                with patch.object(module,"status_inventory",return_value=({"n":2},{"n":3},{"n":1})) as inventory:
+                    with patch.object(module,"collector_health",side_effect=[{"collector_active":True},{"collector_active":False}]) as health:
+                        first=self.client.get("/api/v1/status")
+                        second=self.client.get("/api/v1/status")
+                        self.assertTrue(first.get_json()["collector_active"])
+                        self.assertFalse(second.get_json()["collector_active"])
+                        self.assertIn('readcache;desc="hit"',second.headers["Server-Timing"])
+                        self.assertEqual(second.headers["Cache-Control"],"no-store")
+                        self.assertEqual(inventory.call_count,1)
+                        self.assertEqual(health.call_count,2)
+                        self.assertEqual(module.app.test_client().get("/api/v1/status").status_code,401)
+        finally:
+            with module._READ_CACHE_LOCK:
+                module._READ_CACHE.clear()
+
     def test_empty_status(self):
         self.data_one = lambda sql, _: {"n": 0} if "COUNT(*)" in sql else None
         r = self.client.get("/api/v1/status")
