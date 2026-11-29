@@ -173,7 +173,62 @@ try:
     annual_sql,annual_params=observed[-1]
     annual_perf=timed(annual_candidate,n=3)
     annual_plan=query("EXPLAIN FORMAT=JSON "+annual_sql,annual_params)
-    report={"bms_exact_parity":True,"bms_cells":len(bms),"bms_samples":2*1279*48,
+    # Compare the old daily N+1 reads with one batch. Use autumn DST,
+    # midnight, microsecond boundaries, empty days, NULL and a valid zero.
+    from zoneinfo import ZoneInfo
+    from datetime import timezone
+    zone=ZoneInfo("Europe/Kyiv")
+    def utc_midnight(day):
+        return day.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    existing=query("SELECT id FROM rakurs_signals WHERE signal_key='pv_energy_today'")
+    if existing:
+        solar_id=existing[0]["id"]
+    else:
+        solar_id=900001
+        execute("INSERT INTO rakurs_signals VALUES(%s,%s,%s,%s)",(solar_id,"pv_energy_today","PV today","kWh"))
+    start=utc_midnight(datetime(2025,10,24))+timedelta(hours=2,microseconds=9)
+    end=utc_midnight(datetime(2025,11,24))+timedelta(hours=2,microseconds=9)
+    # Exactly 31 elapsed days (fall DST adds one hour to calendar days).
+    end=min(end,start+timedelta(days=31))
+    solar_rows=[]
+    for i in range(32):
+        day=datetime(2025,10,24)+timedelta(days=i)
+        midnight=utc_midnight(day)
+        if i==4:continue
+        for d in (1,2):
+            for h,v in [(0,Decimal(99)),(2,Decimal(10+d)),(12,Decimal(0) if i==3 else Decimal(i+d)),(13,None)]:
+                solar_rows.append((d,solar_id,midnight+timedelta(hours=h,microseconds=9),v,"good"))
+    many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",solar_rows)
+    def legacy_daily(device):
+        out=[]
+        local=start.replace(tzinfo=timezone.utc).astimezone(zone).replace(hour=0,minute=0,second=0,microsecond=0)
+        while local.astimezone(timezone.utc).replace(tzinfo=None)<=end:
+            following=local+timedelta(days=1)
+            lo=max(start,local.astimezone(timezone.utc).replace(tzinfo=None))
+            hi=following.astimezone(timezone.utc).replace(tzinfo=None)
+            found=query("SELECT m.value_decimal AS value FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+                        "WHERE m.device_id=%s AND s.signal_key='pv_energy_today' AND m.value_decimal IS NOT NULL "
+                        "AND m.observed_at_utc >= %s AND m.observed_at_utc < %s AND m.observed_at_utc <= %s "
+                        "ORDER BY m.observed_at_utc DESC LIMIT 1",(device,lo,hi,end))
+            if found:out.append({"day":local.date().isoformat(),"value":found[0]["value"]})
+            local=following
+        return out
+    def batch_daily(device):
+        with patch.object(module,"rows",side_effect=record):
+            return module.daily_pv_readings(device,start,end)
+    baseline=legacy_daily(1)
+    before_calls=len(observed)
+    assert batch_daily(1)==baseline
+    assert len(observed)==before_calls+1
+    daily_sql,daily_params=observed[-1]
+    assert batch_daily(2)==legacy_daily(2)
+    assert any(r["value"]==0 for r in baseline)
+    assert not any(r["day"]=="2025-10-28" for r in baseline)
+    daily_perf={"53":timed(lambda:legacy_daily(1)),"54":timed(lambda:batch_daily(1))}
+    daily_plan=query("EXPLAIN FORMAT=JSON "+daily_sql,daily_params)
+    report={"daily_pv_exact_parity":True,"daily_pv_batch_sql_calls":1,
+            "daily_pv_timings":daily_perf,"daily_pv_explain":daily_plan,
+            "bms_exact_parity":True,"bms_cells":len(bms),"bms_samples":2*1279*48,
             "bms_timings":bms_perf,"bms_explain":bms_plans,
             "annual_full_year_samples":intervals+1,"annual_full_year_parity":True,
             "annual_full_year_timings":annual_perf,"annual_full_year_explain":annual_plan,
@@ -182,6 +237,6 @@ try:
             "calendar_counter_parity":True,"day_buckets":len(bounds),"month_buckets":len(month_bounds),
             "reset_null_partial_covered":True,"explain":plans}
     (OUT/"sql-release53.json").write_text(json.dumps(report,indent=2,default=str))
-    print("RAKURS_53_SQL_COMPARISON="+json.dumps({k:v for k,v in report.items() if k not in {"explain","bms_explain","annual_full_year_explain"}}),flush=True)
+    print("RAKURS_53_SQL_COMPARISON="+json.dumps({k:v for k,v in report.items() if k not in {"explain","bms_explain","annual_full_year_explain","daily_pv_explain"}}),flush=True)
 finally:
     db.close()
