@@ -50,7 +50,8 @@ class PublicPresentationTests(unittest.TestCase):
         app = (ROOT / "app.py").read_text()
         self.assertIn('"mode": "real"', app)
         self.assertIn('SELECT COUNT(*) AS n FROM rakurs_devices', app)
-        self.assertIn('SELECT COUNT(DISTINCT signal_id) AS n FROM rakurs_samples', app)
+        self.assertIn('SELECT COUNT(*) AS n FROM rakurs_signals s', app)
+        self.assertIn('WHERE EXISTS (SELECT 1 FROM rakurs_samples m WHERE m.signal_id=s.id)', app)
         self.assertIn('WHERE m.device_id=%s', app)
         self.assertIn('def primary_device_id():', app)
 
