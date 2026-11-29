@@ -67,6 +67,8 @@ try:
     assert old==new
     assert new[0]["value_decimal"] is None and Decimal(new[1]["value_decimal"])==0 and new[-1]["observed_at_utc"] is None
     actual_sql,actual_params=observed[-1]
+    # The grouped latest query won the first measured comparison.
+    assert "GROUP BY field_id" in actual_sql
     perf={"52":timed(lambda:query(old_sql,(1,1))),"53":timed(lambda:query(actual_sql,actual_params))}
     plans={"52":query("EXPLAIN FORMAT=JSON "+old_sql,(1,1)),"53":query("EXPLAIN FORMAT=JSON "+actual_sql,actual_params)}
     # Add exact energy counter boundary rows for Kyiv day/month tests.
@@ -112,6 +114,7 @@ try:
     daily=next(x for x in monthly if x["bucket"]==24 and x["signal_key"]=="pv_energy_total")
     assert module.profile_reading(daily,month_bounds[24][0],month_bounds[24][1])["value"]==Decimal("28.8")
     report={"modbus_fields":len(new),"modbus_samples":249200,"exact_modbus_parity":True,"modbus_timings":perf,
+            "modbus_plan":"retained_grouped_latest_after_benchmark_regression",
             "calendar_counter_parity":True,"day_buckets":len(bounds),"month_buckets":len(month_bounds),
             "reset_null_partial_covered":True,"explain":plans}
     (OUT/"sql-release53.json").write_text(json.dumps(report,indent=2,default=str))
