@@ -856,7 +856,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const A=productCharts();if(!A)return;
   const head=element("div","product-analytics-head"),tools=element("div","product-analytics-controls");
   const body=element("div","rakurs-energy-body");
-  const periodSelect=settingsField(tools,"Період профілю енергії","day","select",[["day","Доба"],["month","Місяць"]]);
+  const periodSelect=settingsField(tools,"Період профілю енергії","day","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
   const date=settingsField(tools,"Дата за Києвом",sharedDay(anchor),"date");
   const compare=settingsField(tools,"Порівняти попередній період",false,"checkbox");
   const showTable=element("details","rakurs-energy-table");
@@ -868,13 +868,13 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const statuses={full:"Повне покриття",partial:"Частково",missing:"Немає показів",reset:"Скидання лічильника",invalid:"Некоректні дані"};
   function priorDate(value,mode){
     const d=new Date(value+"T12:00:00Z");
-    if(mode==="month"){d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-1);}else d.setUTCDate(d.getUTCDate()-1);
+    if(mode==="year"){d.setUTCMonth(0,1);d.setUTCFullYear(d.getUTCFullYear()-1);}else if(mode==="month"){d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-1);}else d.setUTCDate(d.getUTCDate()-1);
     return d.toISOString().slice(0,10);
   }
   function paired(current,previous,mode){
-    const byKey=new Map(previous.map(b=>[mode==="month"?b.label:b.local_key,b]));
+    const byKey=new Map(previous.map(b=>[mode!=="day"?b.label:b.local_key,b]));
     return current.flatMap(b=>{
-      const p=byKey.get(mode==="month"?b.label:b.local_key);
+      const p=byKey.get(mode!=="day"?b.label:b.local_key);
       if(!p||Date.parse(b.end)-Date.parse(b.start)!==Date.parse(p.end)-Date.parse(p.start))return [];
       return A.energySummary([b]).covered&&A.energySummary([p]).covered?[[b,p]]:[];
     });
@@ -896,6 +896,10 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       }
       add(panel,bar,legend);
     }
+    const incoming=A.energyMetrics.filter(m=>m[3]===1),outgoing=A.energyMetrics.filter(m=>m[3]===-1);
+    const residual=s.covered?incoming.reduce((v,[k])=>v+s.totals[k],0)-outgoing.reduce((v,[k])=>v+s.totals[k],0):null;
+    const balance=element("div","rakurs-energy-share-head");add(balance,element("span","","Нев’язка енергобалансу"),element("strong","",fmt(residual)));panel.appendChild(balance);
+    panel.appendChild(element("p","subtle","Нев’язка не є прямим виміром втрат. Цей показник обчислено лише для спільних повних інтервалів."));
     panel.appendChild(element("p","subtle","Це баланс виміряних потоків, а не доказ джерела заряджання АКБ. Спільні лічильники беруться з одного звіту Deye."));
     return panel;
   }
@@ -915,7 +919,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const detail=element("div","rakurs-energy-selected");
     const pick=i=>{
       selected=i;const b=buckets[i];if(!b)return;
-      detail.replaceChildren(element("strong","",mode==="month"?data.date.slice(0,7)+"-"+b.label:b.label+" · "+localValue(new Date(b.start)).slice(0,10)));
+      detail.replaceChildren(element("strong","",mode==="year"?data.date.slice(0,4)+"-"+b.label:mode==="month"?data.date.slice(0,7)+"-"+b.label:b.label+" · "+localValue(new Date(b.start)).slice(0,10)));
       for(const [k,n] of A.energyMetrics){
         const r=A.energyReading(b,k),row=element("div","rakurs-energy-value");
         const dot=element("i","");dot.dataset.energyKey=k;
