@@ -110,7 +110,14 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertTrue(poll_is_fresh(poll,now,60))
         self.assertFalse(poll_is_fresh({**poll,"status":"partial"},now,60))
         self.assertFalse(poll_is_fresh({**poll,"observed_at_utc":now-timedelta(hours=1)},now,60))
-        self.data_rows=lambda sql,params:[{"signal_key":"bms_1_cell_1_voltage","unit":"В","value_decimal":Decimal("3.31"),"observed_at_utc":now}] if "REGEXP_LIKE" in sql else []
+        def cell_rows(sql,params):
+            if "REGEXP_LIKE" not in sql:
+                return []
+            self.assertIn("s.signal_key LIKE %s ESCAPE '!'",sql)
+            self.assertEqual(params[:3],(2,2,"bms!_%"))
+            self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
+            return [{"signal_key":"bms_1_cell_1_voltage","unit":"В","value_decimal":Decimal("3.31"),"observed_at_utc":now}]
+        self.data_rows=cell_rows
         with patch.object(module,"selected_overview_device_id",return_value=2):
             result=self.client.get("/api/v1/bms/cells")
         self.assertEqual(result.status_code,200)
