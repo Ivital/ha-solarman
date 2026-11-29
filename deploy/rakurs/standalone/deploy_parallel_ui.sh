@@ -106,11 +106,23 @@ if [[ "$MODE" == "--check" ]]; then
 fi
 
 sudo -v
-echo '=== READ-ONLY NEW-CODE MYSQL ACCEPTANCE ==='
-bash "$HERE/audit_unified_mysql_readonly.sh" --check
+# Only one deploy transaction at a time, even across different checkouts.
+sudo install -d -o root -g root -m 0755 /run/lock/rakurs-release
+sudo touch /run/lock/rakurs-release/deploy.lock
+sudo chmod 0644 /run/lock/rakurs-release/deploy.lock
+exec 9</run/lock/rakurs-release/deploy.lock
+flock -n 9 || { echo 'STOP: another Rakurs deployment is active' >&2; exit 2; }
 [[ "$(git branch --show-current)" == "feature/deye-trb145-monitoring" ]] || {
   echo 'STOP: unexpected git branch' >&2; exit 2
 }
+RELEASE_SHA="$(git rev-parse --verify HEAD)"
+REMOTE_SHA="$(git ls-remote --exit-code origin refs/heads/feature/deye-trb145-monitoring | awk '{print $1}')"
+[[ "$RELEASE_SHA" == "$REMOTE_SHA" ]] || { echo 'STOP: local HEAD differs from GitHub release branch' >&2; exit 2; }
+git diff --quiet "$RELEASE_SHA" -- || { echo 'STOP: modified tracked checkout' >&2; exit 2; }
+git diff --cached --quiet "$RELEASE_SHA" -- || { echo 'STOP: staged checkout modifications' >&2; exit 2; }
+echo "RELEASE_GITHUB_SHA=$RELEASE_SHA"
+echo '=== READ-ONLY NEW-CODE MYSQL ACCEPTANCE ==='
+bash "$HERE/audit_unified_mysql_readonly.sh" --check
 systemctl is-active --quiet rakurs-standalone.service || {
   echo 'STOP: Rakurs service not active' >&2; exit 2
 }
@@ -140,6 +152,23 @@ fi
 BACKUP="$(sudo mktemp -d /var/backups/rakurs-parallel-XXXXXXXX)"
 sudo chmod 0700 "$BACKUP"
 sudo cp -p "$VHOST" "$BACKUP/rakurs-https.conf"
+# Freeze the exact Git objects into a root-owned candidate. The working tree
+# is not a deployment source after this step, even if another git pull runs.
+CANDIDATE="$BACKUP/candidate"
+MANIFEST="$BACKUP/release.sha256"
+sudo install -d -o root -g root -m 0700 "$CANDIDATE"
+printf '%s\n' "$RELEASE_SHA" | sudo tee "$BACKUP/release.git-sha" >/dev/null
+for path in "${FILES[@]}" nginx-standalone-static.conf; do
+  expected="$(git cat-file blob "$RELEASE_SHA:deploy/rakurs/standalone/$path" | sha256sum | awk '{print $1}')"
+  sudo install -d -o root -g root -m 0700 "$CANDIDATE/$(dirname "$path")"
+  git cat-file blob "$RELEASE_SHA:deploy/rakurs/standalone/$path" | sudo tee "$CANDIDATE/$path" >/dev/null
+  sudo chmod 0600 "$CANDIDATE/$path"
+  observed="$(sudo sha256sum "$CANDIDATE/$path" | awk '{print $1}')"
+  [[ "$expected" == "$observed" ]]
+  printf '%s  %s\n' "$expected" "$path"
+done | sudo tee "$MANIFEST" >/dev/null
+sudo bash -c 'cd "$1"; sha256sum --strict -c "$2"' _ "$CANDIDATE" "$MANIFEST"
+echo "RELEASE_CANDIDATE_MANIFEST=PASS SHA=$RELEASE_SHA"
 STATIC_STAGE=""
 STATIC_MOVED=NO
 STATIC_INSTALLED=NO
@@ -152,39 +181,63 @@ for path in "${FILES[@]}" "${RETIRED[@]}"; do
 done
 echo "PARALLEL_UI_BACKUP=$BACKUP"
 rollback() {
-  local rc=$?
-  trap - ERR
+  local rc="${1:-1}" ok=YES
+  trap - ERR INT TERM
+  set +e
   echo 'PARALLEL DEPLOY FAILED: restoring previous files' >&2
+  sudo systemctl stop rakurs-standalone.service || ok=NO
   for path in "${FILES[@]}" "${RETIRED[@]}"; do
     if sudo test -e "$BACKUP/$path" || sudo test -L "$BACKUP/$path"; then
-      sudo rm -f -- "$TARGET/$path" || true
-      sudo cp -Pp "$BACKUP/$path" "$TARGET/$path" || true
+      sudo rm -f -- "$TARGET/$path" || ok=NO
+      sudo cp -Pp "$BACKUP/$path" "$TARGET/$path" || ok=NO
+      if sudo test -L "$BACKUP/$path"; then
+        sudo test -L "$TARGET/$path" &&
+          [[ "$(sudo readlink "$TARGET/$path")" == "$(sudo readlink "$BACKUP/$path")" ]] || ok=NO
+      else
+        sudo test ! -L "$TARGET/$path" &&
+          sudo cmp -s "$BACKUP/$path" "$TARGET/$path" || ok=NO
+      fi
     else
-      sudo rm -f "$TARGET/$path" || true
+      sudo rm -f "$TARGET/$path" || ok=NO
+      sudo test ! -e "$TARGET/$path" && sudo test ! -L "$TARGET/$path" || ok=NO
     fi
   done
   if [[ "$VHOST_CHANGED" == YES ]]; then
-    sudo cp -p "$BACKUP/rakurs-https.conf" "$VHOST" || true
+    sudo cp -p "$BACKUP/rakurs-https.conf" "$VHOST" || ok=NO
+    sudo cmp -s "$BACKUP/rakurs-https.conf" "$VHOST" || ok=NO
   fi
   if [[ "$STATIC_INSTALLED" == YES ]]; then
-    sudo mv -T "$PUBLIC_STATIC" "$BACKUP/static-public-failed" || true
+    sudo mv -T "$PUBLIC_STATIC" "$BACKUP/static-public-failed" || ok=NO
   fi
   if [[ "$STATIC_MOVED" == YES ]]; then
-    sudo mv -T "$BACKUP/static-public" "$PUBLIC_STATIC" || true
+    sudo mv -T "$BACKUP/static-public" "$PUBLIC_STATIC" || ok=NO
+    sudo test -f "$PUBLIC_STATIC/.rakurs-static-managed" || ok=NO
   fi
   if [[ -n "$STATIC_STAGE" ]] && sudo test -d "$STATIC_STAGE"; then
-    sudo mv -T "$STATIC_STAGE" "$BACKUP/static-stage-failed" || true
+    sudo mv -T "$STATIC_STAGE" "$BACKUP/static-stage-failed" || ok=NO
   fi
   if [[ "$VHOST_CHANGED" == YES ]]; then
-    sudo nginx -t && sudo systemctl reload nginx || true
+    sudo nginx -t && sudo systemctl reload nginx || ok=NO
   fi
-  sudo systemctl restart rakurs-standalone.service || true
+  if [[ "$ok" == YES ]]; then
+    sudo systemctl restart rakurs-standalone.service || ok=NO
+    systemctl is-active --quiet rakurs-standalone.service || ok=NO
+  fi
+  if [[ "$ok" == YES ]]; then
+    echo 'RELEASE_ROLLBACK=PASS' >&2
+  else
+    echo 'RELEASE_ROLLBACK=FAIL; manual recovery required' >&2
+  fi
   echo "PARALLEL_UI_BACKUP=$BACKUP" >&2
   exit "$rc"
 }
-trap rollback ERR
+trap 'rollback $?' ERR
+trap 'rollback 130' INT
+trap 'rollback 143' TERM
 
 echo '=== DEPLOY READ-ONLY PARALLEL API AND UI ==='
+# Prevent the running Gunicorn process from observing a mixed Python package.
+sudo systemctl stop rakurs-standalone.service
 sudo install -d -o root -g rakurs -m 0750 "$TARGET/static/vendor" "$TARGET/static/vendor/licenses"
 for path in "${FILES[@]}"; do
   case "$path" in
@@ -192,7 +245,7 @@ for path in "${FILES[@]}"; do
       sudo rm -f -- "$TARGET/$path"
       sudo ln -s app-parallel-twin-20261125.js "$TARGET/$path"
       ;;
-    *) sudo install -o root -g rakurs -m 0640 "$HERE/$path" "$TARGET/$path";;
+    *) sudo install -o root -g rakurs -m 0640 "$CANDIDATE/$path" "$TARGET/$path";;
   esac
 done
 for alias in static/app.js static/app-stable-20261124.js; do
@@ -205,6 +258,11 @@ for path in "${RETIRED[@]}"; do
   sudo test ! -e "$TARGET/$path"
 done
 echo "RETIRED_OVERVIEW_ASSETS=2"
+# Verify every installed release payload, including both compatibility aliases.
+for path in "${FILES[@]}"; do
+  sudo cmp -s "$CANDIDATE/$path" "$TARGET/$path"
+done
+echo "RELEASE_INSTALLED_MANIFEST=PASS SHA=$RELEASE_SHA"
 sudo systemctl restart rakurs-standalone.service
 READY=NO
 for attempt in $(seq 1 30); do
@@ -394,13 +452,18 @@ for path in "${FILES[@]}"; do
   relative="${path#static/}"
   case "$relative" in app.js|app-stable-20261124.js) continue;; esac
   sudo install -d -o root -g root -m 0755 "$STATIC_STAGE/$(dirname "$relative")"
-  sudo install -o root -g root -m 0644 "$HERE/$path" "$STATIC_STAGE/$relative"
+  sudo install -o root -g root -m 0644 "$CANDIDATE/$path" "$STATIC_STAGE/$relative"
 done
 for alias in app.js app-stable-20261124.js; do
   sudo ln "$STATIC_STAGE/app-parallel-twin-20261125.js" "$STATIC_STAGE/$alias"
   sudo test "$STATIC_STAGE/$alias" -ef "$STATIC_STAGE/app-parallel-twin-20261125.js"
 done
 echo PUBLIC_JS_COMPATIBILITY_HARDLINKS=PASS
+for path in "${FILES[@]}"; do
+  [[ "$path" == static/* ]] || continue
+  sudo cmp -s "$CANDIDATE/$path" "$STATIC_STAGE/${path#static/}"
+done
+echo "RELEASE_STATIC_MANIFEST=PASS SHA=$RELEASE_SHA"
 sudo touch "$STATIC_STAGE/.rakurs-static-managed"
 sudo chmod 0600 "$STATIC_STAGE/.rakurs-static-managed"
 if sudo test -d "$PUBLIC_STATIC"; then
@@ -411,7 +474,8 @@ sudo mv -T "$STATIC_STAGE" "$PUBLIC_STATIC"
 STATIC_INSTALLED=YES
 STATIC_STAGE=""
 VHOST_CHANGED=YES
-sudo install -o root -g root -m 0644 "$VHOST_TEMPLATE" "$VHOST"
+sudo install -o root -g root -m 0644 "$CANDIDATE/nginx-standalone-static.conf" "$VHOST"
+sudo cmp -s "$CANDIDATE/nginx-standalone-static.conf" "$VHOST"
 sudo nginx -t
 sudo systemctl reload nginx
 echo NGINX_STATIC_ALLOWLIST=PASS
@@ -426,7 +490,7 @@ for path in static/style.css static/login.css static/deye-server.css static/clar
              static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css static/rakurs-overview.bundle.css \
              static/rakurs-chart.js static/rakurs-product-charts.js static/vendor/echarts-6.1.0.common.min.js \
              static/rakurs.webmanifest static/rakurs-app-icon.svg static/rakurs-sw.js; do
-  expected="$(sha256sum "$HERE/$path" | awk '{print $1}')"
+  expected="$(sudo sha256sum "$CANDIDATE/$path" | awk '{print $1}')"
   tmp="$(mktemp)"
   for route in LOCAL PUBLIC; do
     if [[ "$route" == LOCAL ]]; then
@@ -466,7 +530,9 @@ api_headers="$(curl --noproxy '*' -sS -D - -o /dev/null --connect-timeout 4 --ma
 grep -Eiq '^HTTP/[0-9.]+ 401' <<<"$api_headers"
 grep -Eiq '^Cache-Control:[[:space:]]*no-store' <<<"$api_headers"
 echo NGINX_STATIC_GZIP_CACHE_AND_API_NO_STORE=PASS
-trap - ERR
+trap - ERR INT TERM
+echo "RELEASE_ACCEPTED_SHA=$RELEASE_SHA"
+echo "RELEASE_MANIFEST=$MANIFEST"
 echo 'RAKURS_PARALLEL_UI=PASS'
 echo 'PHYSICAL_TOPOLOGY=UNVERIFIED'
 echo 'MODBUS_COMMANDS=0 MYSQL_WRITES=0'
