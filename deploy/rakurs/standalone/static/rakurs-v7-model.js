@@ -255,6 +255,25 @@
     if(power.valid&&["кВт","kW"].includes(values?.battery_power?.unit)&&power.number>0&&soc.observed_at_utc&&power.observed_at_utc===soc.observed_at_utc)result.hours=result.energyKwh/power.number;
     return result;
   }
-  return Object.freeze({snapshot,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  // Keep layout preference validation independent of the DOM and storage.
+  const OVERVIEW_KPIS=Object.freeze(["pv","load","battery","grid"]);
+  const OVERVIEW_SERIES=Object.freeze(["pv1","pv2","load","battery","grid","soc"]);
+  function overviewPreferences(input){
+    const p=input&&typeof input==="object"?input:{};
+    const unique=(items,allowed)=>[...new Set(items.filter(k=>allowed.includes(k)))];
+    const order=Array.isArray(p.kpiOrder)?unique(p.kpiOrder,OVERVIEW_KPIS):[];
+    return {
+      hours:[24,72,168].includes(p.hours)?p.hours:24,
+      motion:typeof p.motion==="boolean"?p.motion:true,
+      scene:["standard","holo"].includes(p.scene)?p.scene:"standard",
+      overlaySoc:p.overlaySoc===true,chartFirst:p.chartFirst===true,
+      series:Array.isArray(p.series)?unique(p.series,OVERVIEW_SERIES):["pv1","pv2","load","soc"],
+      kpiOrder:[...order,...OVERVIEW_KPIS.filter(k=>!order.includes(k))],
+      hiddenKpis:Array.isArray(p.hiddenKpis)?unique(p.hiddenKpis,OVERVIEW_KPIS):[],
+      chartDensity:["compact","normal","large"].includes(p.chartDensity)?p.chartDensity:"normal",
+      playbackSpeed:[600,1200,2400].includes(p.playbackSpeed)?p.playbackSpeed:1200
+    };
+  }
+  return Object.freeze({overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
