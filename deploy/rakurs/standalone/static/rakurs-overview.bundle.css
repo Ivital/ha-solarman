@@ -813,16 +813,7 @@ body[data-theme] .card.kpi{min-height:164px}
 body[data-theme] .parallel-device{padding:16px}
 @media(max-width:760px){body[data-theme] .trend-empty-summary{padding:19px 13px}}
 
-/* UX v4. Dashboard personalization, discoverable navigation search, manual archival refresh. */
-body[data-theme] .nav-search{width:calc(100% - 15px);max-width:100%;min-height:40px;
- margin:0 7px 12px;padding:10px 11px;background:var(--ux-subtle);
- border:1px solid var(--ux-line);border-radius:11px;
- color:var(--ux-title);font:inherit;font-size:12px;box-sizing:border-box}
-body[data-theme] .nav-search::placeholder{color:var(--ux-muted);opacity:1}
-body[data-theme] .nav-empty{color:var(--ux-muted);font-size:12px;
- padding:6px 10px;line-height:1.5;margin:0}
-body[data-theme] .nav a[hidden],body[data-theme] .nav-group-label[hidden],
-body[data-theme] .nav-empty[hidden]{display:none!important}
+/* UX v4. Dashboard personalization and manual archival refresh. */
 body[data-theme] .refresh-data{display:inline-flex;align-items:center;justify-content:center;
  border:1px solid var(--ux-line);border-radius:11px;min-height:38px;
  background:var(--ux-subtle);color:var(--ux-title);
@@ -870,11 +861,7 @@ body[data-theme] .dashboard-option-footer{margin-top:14px;display:flex;flex-wrap
  gap:9px;justify-content:space-between;color:var(--ux-muted);font-size:11px}
 body[data-theme] .dashboard-config-status{color:var(--ux-accent);font-weight:760}
 body[data-theme] .cards-main{margin-top:0}
-@media(max-width:1050px) and (min-width:761px){
-  body[data-theme] .nav-search{width:45px;margin:0 4px 12px;padding:8px 5px;font-size:10px}
-}
 @media(max-width:760px){
-  body[data-theme] .nav-search{width:175px;min-width:175px;margin:0 6px 0 0;flex:none}
   body[data-theme] .dashboard-option-list{grid-template-columns:1fr}
 }
 @media(max-width:510px){
@@ -1964,8 +1951,7 @@ body[data-theme=dark] .rv7-diagram [data-conflict=true] .rv7-node-bg{stroke:#ffc
 .rv7-chart-card[data-density=large] .rv7-echarts.has-soc{height:clamp(500px,44vw,720px)}
 @media(max-width:600px){.rv7-workspace-nav{gap:3px;margin-bottom:6px}.rv7-workspace-nav .rv7-tabs{gap:8px}.rv7-shortcuts{gap:4px}.rv7-shortcut{font-size:11px;padding:6px 2px}.rv7-layout-settings{margin-inline:8px}.rv7-layout-kpis,.rv7-layout-help{display:none}}
 /* V54-r1: production visual acceptance; no fake zero or hidden partial data. */
-body[data-theme] .nav .nav-empty[hidden],body[data-theme] .mobile-menu-empty[hidden]{display:none!important}
-body[data-theme] .nav .nav-search{min-height:34px;padding-block:6px;margin-bottom:4px}
+body[data-theme] .mobile-menu-empty[hidden]{display:none!important}
 .rv7 .rv7-pill.is-polling-off{color:var(--ux-warn);background:var(--ux-warn-bg);border:1px solid var(--ux-solar-line)}
 .rv7 .rv7-arrange,.rakurs-energy-section .rv7-range,body[data-theme] .rakurs-chart-actions .rakurs-chart-action{border:1px solid var(--v7-line,var(--ux-line));background:var(--v7-card-alt,var(--ux-subtle));color:var(--v7-primary,var(--ux-link));border-radius:8px;padding:6px 10px;min-height:34px}
 .rv7 .rv7-arrange[aria-pressed=true],body[data-theme] .rakurs-chart-actions .rakurs-chart-action:hover{background:var(--v7-accent-bg,var(--ux-raised))}
@@ -1993,11 +1979,6 @@ body[data-theme=dark] .rakurs-energy-section .subtle,body[data-theme=dark] .raku
 
 /* Desktop diagram remains centered and legible without stretching vertically. */
 @media(min-width:901px){.rv7 .rv7-diagram.rv7-desktop.rv7-monitor{max-width:1120px}.rv7 .rv7-monitor-kpi{padding:8px 12px;gap:3px}.rv7 .rv7-monitor-kpis{margin-block:6px 2px}.rv7 .rv7-diagram-card .rv7-schema-wrap{padding-block:0}.rv7 .rv7-diagram-card .rv7-flow-foot{padding-block:3px}}
-
-/* Collapsible search instead of an unexplained empty input. */
-body[data-theme] .nav .nav-search[hidden]{display:none!important}
-body[data-theme] .nav .nav-search-toggle{display:flex;align-items:center;justify-content:center;margin:0 0 4px auto;width:32px;height:32px;min-height:32px;padding:0;border:1px solid var(--ux-line);border-radius:8px;background:var(--ux-subtle);color:var(--ux-ink);font-size:22px;line-height:1;cursor:pointer}
-body[data-theme] .nav .nav-search-toggle:focus-visible{outline:2px solid var(--ux-link);outline-offset:2px}
 
 /* Archive minute control uses otherwise empty desktop toolbar space. */
 body[data-theme] .topbar .archive-minute-form[hidden]{display:none!important}

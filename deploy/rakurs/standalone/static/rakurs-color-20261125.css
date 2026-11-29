@@ -329,16 +329,7 @@ body[data-theme] .card.kpi{min-height:164px}
 body[data-theme] .parallel-device{padding:16px}
 @media(max-width:760px){body[data-theme] .trend-empty-summary{padding:19px 13px}}
 
-/* UX v4. Dashboard personalization, discoverable navigation search, manual archival refresh. */
-body[data-theme] .nav-search{width:calc(100% - 15px);max-width:100%;min-height:40px;
- margin:0 7px 12px;padding:10px 11px;background:var(--ux-subtle);
- border:1px solid var(--ux-line);border-radius:11px;
- color:var(--ux-title);font:inherit;font-size:12px;box-sizing:border-box}
-body[data-theme] .nav-search::placeholder{color:var(--ux-muted);opacity:1}
-body[data-theme] .nav-empty{color:var(--ux-muted);font-size:12px;
- padding:6px 10px;line-height:1.5;margin:0}
-body[data-theme] .nav a[hidden],body[data-theme] .nav-group-label[hidden],
-body[data-theme] .nav-empty[hidden]{display:none!important}
+/* UX v4. Dashboard personalization and manual archival refresh. */
 body[data-theme] .refresh-data{display:inline-flex;align-items:center;justify-content:center;
  border:1px solid var(--ux-line);border-radius:11px;min-height:38px;
  background:var(--ux-subtle);color:var(--ux-title);
@@ -386,11 +377,7 @@ body[data-theme] .dashboard-option-footer{margin-top:14px;display:flex;flex-wrap
  gap:9px;justify-content:space-between;color:var(--ux-muted);font-size:11px}
 body[data-theme] .dashboard-config-status{color:var(--ux-accent);font-weight:760}
 body[data-theme] .cards-main{margin-top:0}
-@media(max-width:1050px) and (min-width:761px){
-  body[data-theme] .nav-search{width:45px;margin:0 4px 12px;padding:8px 5px;font-size:10px}
-}
 @media(max-width:760px){
-  body[data-theme] .nav-search{width:175px;min-width:175px;margin:0 6px 0 0;flex:none}
   body[data-theme] .dashboard-option-list{grid-template-columns:1fr}
 }
 @media(max-width:510px){
