@@ -843,3 +843,17 @@ body[data-theme=dark] .product-echarts:fullscreen,body[data-theme=dark] .rv7-cha
 .rakurs-energy-comparison{display:grid;grid-template-columns:minmax(0,1.4fr) repeat(3,minmax(0,1fr));gap:6px;font-size:12px}
 .product-energy-profile .product-echarts-canvas{height:clamp(280px,30vw,380px)}
 @media(max-width:760px){.rakurs-energy-selected{grid-template-columns:repeat(2,minmax(0,1fr))}.rakurs-energy-value{grid-template-columns:9px minmax(0,1fr)}.rakurs-energy-value strong{grid-column:2}.rakurs-energy-comparison{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.rakurs-energy-section [data-energy-key="pv"]{background:#ae6808}
+.rakurs-energy-section [data-energy-key="battery_discharge_total"]{background:#168269}
+.rakurs-energy-section [data-energy-key="grid_import_total"]{background:#7762b5}
+.rakurs-energy-section [data-energy-key="load_energy_total"]{background:#246bb5}
+.rakurs-energy-section [data-energy-key="battery_charge_total"]{background:#176f60}
+.rakurs-energy-section [data-energy-key="grid_export_total"]{background:#b65079}
+body[data-theme=dark] .rakurs-energy-section [data-energy-key="pv"]{background:#ffca70}
+body[data-theme=dark] .rakurs-energy-section [data-energy-key="battery_discharge_total"]{background:#73d5b0}
+body[data-theme=dark] .rakurs-energy-section [data-energy-key="grid_import_total"]{background:#c2aff5}
+body[data-theme=dark] .rakurs-energy-section [data-energy-key="load_energy_total"]{background:#70b7ff}
+body[data-theme=dark] .rakurs-energy-section [data-energy-key="battery_charge_total"]{background:#3ea68e}
+body[data-theme=dark] .rakurs-energy-section [data-energy-key="grid_export_total"]{background:#e6a3bc}
+.rakurs-energy-comparison-head{font-weight:600;opacity:.85;border-bottom:1px solid rgba(128,150,170,.2);padding-bottom:5px}
