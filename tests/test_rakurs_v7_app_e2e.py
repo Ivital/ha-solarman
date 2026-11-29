@@ -258,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
                 if i==2:values["pv2"].update(status="partial")
                 if scenario=="empty":
                     values={k:{"value":None,"status":"missing"} for k in channels}
-                buckets.append({"start":a,"end":b,"label":lo.strftime("%m" if mode=="year" else "%d" if mode=="month" else "%H:%M"),"local_key":lo.strftime("%H:%M%z"),"channels":values})
+                buckets.append({"start":a,"end":b,"label":lo.strftime("%m" if mode=="year" else "%d" if mode=="month" else "%H:%M"),"local_key":lo.date().isoformat() if mode!="day" else lo.strftime("%H:%M%z"),"channels":values})
             self.reply({"period":mode,"date":day.date().isoformat(),"buckets":buckets,"aggregation_verified":False})
         elif path == "/api/v1/energy/hourly":
             day=datetime.fromisoformat(args["day"][0])
@@ -768,6 +768,11 @@ def run():
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
                     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
                     section.screenshot(path=str(OUT/f"energy_year_{width}.png"))
+                    section.locator(".product-energy-profile").focus()
+                    page.keyboard.press("Home")
+                    section.get_by_role("button",name="Деталізація вибраного місяця").click()
+                    assert page.get_by_label("Період профілю енергії").input_value()=="month"
+                    assert page.get_by_label("Дата за Києвом").input_value().endswith("-01-01")
                     context.close()
                 print("RAKURS_SIGNED_ENERGY_PROFILE_OVERLAY_SOC_EXPORT_LAYOUT=PASS")
                 # One cursor and period must follow the operator across workspaces.
