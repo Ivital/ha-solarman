@@ -857,3 +857,10 @@ body[data-theme=dark] .rakurs-energy-section [data-energy-key="load_energy_total
 body[data-theme=dark] .rakurs-energy-section [data-energy-key="battery_charge_total"]{background:#3ea68e}
 body[data-theme=dark] .rakurs-energy-section [data-energy-key="grid_export_total"]{background:#e6a3bc}
 .rakurs-energy-comparison-head{font-weight:600;opacity:.85;border-bottom:1px solid rgba(128,150,170,.2);padding-bottom:5px}
+
+/* Always-visible responsive energy series controls; one signed stack per bucket. */
+.rakurs-energy-legend{display:flex;flex-wrap:wrap;gap:5px 10px;align-items:center;margin:4px 0 8px}
+.rakurs-energy-legend button{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:4px 7px;border:1px solid var(--v7-line,rgba(128,150,170,.26));border-radius:8px;background:transparent;color:inherit;font-size:11px;text-align:left}
+.rakurs-energy-legend button i{display:block;width:9px;height:9px;border-radius:3px;flex:none}
+.rakurs-energy-legend button[aria-pressed=false]{opacity:.48;text-decoration:line-through}
+@media(max-width:760px){.rakurs-energy-legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.rakurs-energy-legend button{min-width:0}}
