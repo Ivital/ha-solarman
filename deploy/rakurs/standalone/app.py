@@ -830,8 +830,9 @@ def history():
                         **chart_points(device_id,key,start,end)})
     # All signals of the selected device share one archive endpoint; do not
     # move the window independently for every graph.
-    cutoff = ("(SELECT MAX(mx.observed_at_utc) FROM rakurs_samples AS mx "
-              "WHERE mx.device_id=m.device_id)" if anchor == "latest" else "UTC_TIMESTAMP(6)")
+    cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
+    end = device_archive_end(device_id) if anchor == "latest" else None
+    cutoff_args = (end,) if anchor == "latest" else ()
     data = rows(
         "SELECT m.observed_at_utc,m.received_at_utc,m.value_decimal,"
         "m.raw_value,m.quality FROM rakurs_samples AS m "
@@ -839,7 +840,7 @@ def history():
         "WHERE m.device_id=%s AND s.signal_key=%s "
         "AND m.observed_at_utc>=" + cutoff + "-INTERVAL %s HOUR "
         "ORDER BY m.observed_at_utc DESC LIMIT %s",
-        (device_id, key, hours, MAX_HISTORY + 1),
+        (device_id, key) + cutoff_args + (hours, MAX_HISTORY + 1),
     )
     truncated = len(data) > MAX_HISTORY
     points = data[:MAX_HISTORY]
@@ -1496,15 +1497,18 @@ def parallel_device_history():
         return jsonify({"data_source":"mysql","device_key":selected["device_key"],"signal_key":key,
                         "hours":hours,"aggregation_verified":False,
                         **chart_points(selected["id"],key,end-timedelta(hours=hours) if end else None,end)})
+    cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
+    end = device_archive_end(selected["id"]) if anchor == "latest" else None
+    cutoff_args = (end,) if anchor == "latest" else ()
     data = rows(
         "SELECT m.observed_at_utc, m.value_decimal, m.quality, s.unit "
         "FROM rakurs_samples AS m "
         "JOIN rakurs_signals AS s ON s.id=m.signal_id "
         "WHERE m.device_id=%s AND s.signal_key=%s "
         ""
-        "AND m.observed_at_utc >= " + ("(SELECT MAX(mx.observed_at_utc) FROM rakurs_samples mx WHERE mx.device_id=m.device_id)" if anchor=="latest" else "UTC_TIMESTAMP(6)") + " - INTERVAL %s HOUR "
+        "AND m.observed_at_utc >= " + cutoff + " - INTERVAL %s HOUR "
         "ORDER BY m.observed_at_utc DESC LIMIT %s",
-        (selected["id"], key, hours, MAX_HISTORY + 1),
+        (selected["id"], key) + cutoff_args + (hours, MAX_HISTORY + 1),
     )
     truncated = len(data) > MAX_HISTORY
     points = data[:MAX_HISTORY]
