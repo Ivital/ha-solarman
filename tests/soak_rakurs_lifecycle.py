@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Continuous real Chromium lifecycle check, against local API fixtures only."""
+import argparse
+import collections
+import json
+import statistics
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from jinja2 import Environment, FileSystemLoader
+from playwright.sync_api import sync_playwright
+import test_rakurs_v7_app_e2e as fixture
+
+
+def run(args):
+    fixture.TEMPLATE=Environment(loader=FileSystemLoader(str(fixture.TEMPLATES)),autoescape=True).get_template("index.html")
+    server=fixture.TestServer()
+    thread=threading.Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    base=f"http://127.0.0.1:{server.server_port}"
+    out=Path(args.output)
+    out.mkdir(parents=True,exist_ok=True)
+    samples=[]
+    begun=time.monotonic()
+    try:
+        with sync_playwright() as p:
+            browser=p.chromium.launch(headless=True,args=["--no-sandbox","--disable-dev-shm-usage"])
+            try:
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="no-preference")
+                page=context.new_page()
+                errors=[]
+                pending=set()
+                calls=collections.Counter()
+                def requested(req):
+                    if urlsplit(req.url).path.startswith("/api/v1/"):
+                        pending.add(req)
+                        calls[urlsplit(req.url).path]+=1
+                def finished(req):
+                    pending.discard(req)
+                page.on("request",requested)
+                page.on("requestfinished",finished)
+                page.on("requestfailed",finished)
+                page.on("pageerror",lambda exc:errors.append(str(exc)))
+                cdp=context.new_cdp_session(page)
+                cdp.send("Performance.enable")
+                page.goto(base+"/#/system",wait_until="load")
+                page.locator(".product-health").wait_for()
+                page.evaluate("window.__soakHosts=[]")
+                while len(samples)<args.cycles or time.monotonic()-begun<args.seconds:
+                    n=len(samples)
+                    route=("overview","trends","battery")[n%3]
+                    page.evaluate("(route)=>location.hash='#/'+route",route)
+                    if route=="overview":
+                        fixture.wait_rendered(page)
+                        page.locator(".rv7-monitor-comet-head").first.wait_for(state="attached")
+                        page.evaluate("""()=>{const s=document.querySelector('input[aria-label="Час архівного запису"]');if(s){s.value=s.min;s.dispatchEvent(new Event('input',{bubbles:true}));}}""")
+                    elif route=="trends":
+                        page.locator(".trend-card .product-echarts[data-engine=echarts]").first.wait_for()
+                        page.wait_for_function("document.querySelectorAll('.trend-card .product-echarts[data-engine=echarts]').length>=4").dispose()
+                        # Exercise the real ZRender mousemove path before disposal.
+                        chart=page.locator(".trend-card .product-echarts-canvas").first
+                        chart.scroll_into_view_if_needed()
+                        rect=chart.bounding_box()
+                        if rect:
+                            page.mouse.move(rect["x"]+rect["width"]*.5,rect["y"]+rect["height"]*.5)
+                        page.evaluate("()=>{const h=document.querySelector('.trend-card .product-echarts');if(h)window.__soakHosts.push(new WeakRef(h));}")
+                    else:
+                        page.locator(".product-metric-catalog .metric").first.wait_for()
+                        page.locator(".battery-history").wait_for()
+                    if args.dwell:
+                        page.wait_for_timeout(args.dwell*1000)
+                    page.evaluate("location.hash='#/system'")
+                    page.locator(".product-health").wait_for()
+                    page.wait_for_function("""()=>{const c=RakursProductCharts.diagnostics(),v=RakursV7.diagnostics();return c.instances===0&&c.pending===0&&!c.hoverPending&&!c.hoverFrame&&v.scopes===0&&v.flowFrames===0&&v.observedCharts===0;}""",timeout=20000).dispose()
+                    deadline=time.monotonic()+20
+                    while pending and time.monotonic()<deadline:
+                        page.wait_for_timeout(100)
+                    assert not pending, f"Outstanding API requests: {len(pending)}"
+                    page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+                    cdp.send("HeapProfiler.collectGarbage")
+                    cdp.send("HeapProfiler.collectGarbage")
+                    m={v["name"]:v["value"] for v in cdp.send("Performance.getMetrics")["metrics"]}
+                    retained=page.evaluate("()=>{window.__soakHosts=window.__soakHosts.filter(r=>r.deref()!==undefined);return window.__soakHosts.length;}")
+                    sample={"cycle":n+1,"route":route,"elapsed_seconds":round(time.monotonic()-begun,2),
+                            "heap_bytes":m["JSHeapUsedSize"],"nodes":m["Nodes"],"listeners":m["JSEventListeners"],
+                            "documents":m["Documents"],"retained_chart_hosts":retained,"pending_api":len(pending),
+                            "charts":page.evaluate("RakursProductCharts.diagnostics()"),"overview":page.evaluate("RakursV7.diagnostics()")}
+                    samples.append(sample)
+                    with (out/"lifecycle-soak.jsonl").open("a",encoding="utf-8") as log:
+                        log.write(json.dumps(sample)+"\n")
+                    print("RAKURS_LIFECYCLE_SAMPLE="+json.dumps(sample),flush=True)
+                    # Do not accumulate the fixture's request history indefinitely.
+                    with server.lock:
+                        server.calls.clear()
+                    assert not errors,errors
+                assert samples[-1]["retained_chart_hosts"]==0,samples[-1]
+                first=statistics.median(s["heap_bytes"] for s in samples[:min(6,len(samples))])
+                last=statistics.median(s["heap_bytes"] for s in samples[-6:])
+                report={"scope":"local API fixture; Chromium; not a production load test",
+                        "cycles":len(samples),"elapsed_seconds":time.monotonic()-begun,
+                        "first_heap_median":first,"last_heap_median":last,
+                        "peak_nodes":max(s["nodes"] for s in samples),
+                        "peak_retained_hosts":max(s["retained_chart_hosts"] for s in samples),
+                        "api_calls":dict(calls),"samples":samples}
+                (out/"lifecycle-soak.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+                print("RAKURS_LIFECYCLE_SOAK=PASS CYCLES="+str(len(samples))+" ELAPSED_SECONDS="+str(round(report["elapsed_seconds"],2)),flush=True)
+                context.close()
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cycles",type=int,default=30)
+    parser.add_argument("--seconds",type=int,default=0)
+    parser.add_argument("--dwell",type=float,default=0)
+    parser.add_argument("--output",default="artifacts/lifecycle")
+    args=parser.parse_args()
+    if not 6<=args.cycles<=10000 or not 0<=args.seconds<=10800 or not 0<=args.dwell<=120:
+        parser.error("Invalid bounded soak configuration")
+    run(args)
