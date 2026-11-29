@@ -856,12 +856,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const A=productCharts();if(!A)return;
   const head=element("div","product-analytics-head"),tools=element("div","product-analytics-controls");
   const body=element("div","rakurs-energy-body");
-  const periodSelect=element("select","");
-  periodSelect.setAttribute("aria-label","Період профілю енергії");
-  for(const [key,label] of [["day","Доба"],["month","Місяць"]]){
-    const opt=element("option","",label);opt.value=key;periodSelect.appendChild(opt);
-  }
-  const periodLabel=element("label","");add(periodLabel,element("span","","Період"),periodSelect);tools.appendChild(periodLabel);
+  const periodSelect=settingsField(tools,"Період профілю енергії","day","select",[["day","Доба"],["month","Місяць"]]);
   const date=settingsField(tools,"Дата за Києвом",sharedDay(anchor),"date");
   const compare=settingsField(tools,"Порівняти попередній період",false,"checkbox");
   const showTable=element("details","rakurs-energy-table");
@@ -895,8 +890,8 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       const bar=element("div","rakurs-energy-share-bar"),legend=element("div","rakurs-energy-share-legend");
       for(const [k,n] of metrics){
         const v=s.totals[k],pct=total>0?100*v/total:null;
-        if(pct>0){const segment=element("span","");segment.style.flexGrow=String(v);segment.style.backgroundColor=A.energyColor(k,document.body.dataset.theme==="dark");segment.title=n+" · "+fmt(v);bar.appendChild(segment);}
-        const item=element("div","");const mark=element("i","");mark.style.backgroundColor=A.energyColor(k,document.body.dataset.theme==="dark");
+        if(pct>0){const segment=element("span","");segment.style.flexGrow=String(v);segment.dataset.energyKey=k;segment.title=n+" · "+fmt(v);bar.appendChild(segment);}
+        const item=element("div","");const mark=element("i","");mark.dataset.energyKey=k;
         add(item,mark,element("span","",n),element("strong","",(pct===null?"—":pretty(pct,1)+"%")+" · "+fmt(v)));legend.appendChild(item);
       }
       add(panel,bar,legend);
@@ -923,7 +918,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       detail.replaceChildren(element("strong","",mode==="month"?data.date.slice(0,7)+"-"+b.label:b.label+" · "+localValue(new Date(b.start)).slice(0,10)));
       for(const [k,n] of A.energyMetrics){
         const r=A.energyReading(b,k),row=element("div","rakurs-energy-value");
-        const dot=element("i","");dot.style.backgroundColor=A.energyColor(k,document.body.dataset.theme==="dark");
+        const dot=element("i","");dot.dataset.energyKey=k;
         add(row,dot,element("span","",n),element("strong","",fmt(r.value)),element("small","",statuses[r.status]||"—"));detail.appendChild(row);
       }
     };
@@ -931,13 +926,16 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const graph=A.energyProfile({buckets,date:value,onSelect:pick});
     if(graph)add(body,detail,graph);else add(body,detail,element("p","subtle","Графік недоступний. Показники є в таблиці."));
     pick(measured.length?measured.at(-1)[1]:buckets.length-1);
-    body.appendChild(proportions(buckets));
+    const openPower=element("button","rv7-range","Показати потужність за вибраний інтервал");openPower.type="button";
+    openPower.onclick=()=>{const b=buckets[selected];if(!b)return;if(setRange(Date.parse(b.start),Date.parse(b.end)-1)){sharedCursor(null);if(state.route==="overview")render();else location.hash="#/overview";}};
+    body.appendChild(openPower);body.appendChild(proportions(buckets));
     if(compare.checked){
       const section=element("section","rakurs-energy-shares");
       section.appendChild(element("h3","","Порівняння з попереднім періодом"));
       if(result[1]?.status==="fulfilled"){
         const pairs=paired(buckets,result[1].value.buckets||[],mode),now=A.energySummary(pairs.map(p=>p[0])),before=A.energySummary(pairs.map(p=>p[1]));
         section.appendChild(element("p","subtle","Однакові повністю покриті інтервали: "+pairs.length+" · "+priorDate(value,mode)));
+        const titles=element("div","rakurs-energy-comparison rakurs-energy-comparison-head");for(const t of ["Показник","Вибраний","Попередній","Різниця"])titles.appendChild(element("small","",t));section.appendChild(titles);
         for(const [k,n] of A.energyMetrics){const row=element("div","rakurs-energy-comparison");add(row,element("span","",n),element("strong","",fmt(now.totals[k])),element("small","",fmt(before.totals[k])),element("strong","",pairs.length?fmt(now.totals[k]-before.totals[k]):"—"));section.appendChild(row);}
       }else section.appendChild(element("p","subtle","Попередній період недоступний."));
       body.appendChild(section);
