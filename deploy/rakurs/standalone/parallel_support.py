@@ -14,7 +14,7 @@ NOMINAL_W_PER_INVERTER = 20000
 SIGNAL_KEYS = (
     "pv_power", "load_power", "grid_power", "battery_soc",
     "battery_power", "inverter_temperature", "pv_energy_today",
-    "load_energy_today",
+    "load_energy_today", "output_power",
 )
 
 
