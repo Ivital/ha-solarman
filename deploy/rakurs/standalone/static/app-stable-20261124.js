@@ -310,8 +310,9 @@ function reading(values, key) {
     Number(item.value_decimal) : null;
 }
 function pretty(value, decimals = 1) {
-  return value === null || !Number.isFinite(value) ? "—" :
-    value.toLocaleString("uk-UA", {minimumFractionDigits: 0, maximumFractionDigits: decimals});
+  if(value === null || !Number.isFinite(value))return "—";
+  const formatted=value.toLocaleString("uk-UA", {minimumFractionDigits: 0, maximumFractionDigits: decimals});
+  return formatted==="-0"?"0":formatted;
 }
 function metricCard(label, icon, key, values, tone = "neutral", subtitle = "") {
   const data = values[key];
@@ -905,7 +906,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const residual=s.covered?incoming.reduce((v,[k])=>v+s.totals[k],0)-outgoing.reduce((v,[k])=>v+s.totals[k],0):null;
     const balance=element("div","rakurs-energy-share-head");add(balance,element("span","","Нев’язка енергобалансу"),element("strong","",fmt(residual)));panel.appendChild(balance);
     panel.appendChild(element("p","subtle","Нев’язка не є прямим виміром втрат. Цей показник обчислено лише для спільних повних інтервалів."));
-    panel.appendChild(element("p","subtle","Це баланс виміряних потоків, а не доказ джерела заряджання АКБ. Спільні лічильники беруться з одного звіту Deye."));
+    panel.appendChild(element("p","subtle","Це баланс збережених показів, а не доказ джерела заряджання АКБ. Спільні лічильники беруться з одного звіту Deye."));
     return panel;
   }
   async function refresh(){
