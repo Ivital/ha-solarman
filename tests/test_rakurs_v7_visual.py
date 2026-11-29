@@ -365,7 +365,25 @@ if __name__ == '__main__':
                             assert label in board.locator(f"[data-node='{node}']").text_content()
                         if scenario in ("grid-import","grid-export","discharge"):
                             ap.screenshot(path=str(OUT/f"direction_{scenario}_{theme}_{'holo' if mode=='Голограма' else 'standard'}.png"),full_page=True,animations="disabled")
+            ap.goto(FIXTURE+"?scenario=unaligned",wait_until="load")
+            ready(ap)
+            node=ap.locator(".rv7-mobile [data-node=battery]")
+            assert node.get_attribute("data-report-issue")=="unaligned"
+            assert node.get_attribute("data-conflict") is None
+            assert "Різні часові мітки" in node.get_attribute("aria-label")
+            ap.goto(FIXTURE+"?scenario=unit-mismatch",wait_until="load")
+            ready(ap)
+            node=ap.locator(".rv7-mobile [data-node=grid]")
+            assert node.get_attribute("data-report-issue")=="unit_mismatch"
+            assert node.get_attribute("data-conflict") is None
+            assert ap.locator(".rv7-mobile [data-arrow=grid]").count()==0
+            ap.emulate_media(reduced_motion="no-preference")
+            ap.goto(FIXTURE+"?scenario=idle-all",wait_until="load")
+            ready(ap)
+            assert ap.locator(".rv7-mobile [data-motion]").count()==0
+            ap.wait_for_function("RakursV7.diagnostics().flowFrames===0").dispose()
             animated.close()
+            print("RAKURS_REPORT_COMPARABILITY_AND_IDLE_RAF=PASS")
             print("RAKURS_STATIC_DIRECTION_CHEVRONS_LIGHT_DARK_REDUCED_MOTION=PASS")
             print("RAKURS_BATTERY_CHARGE_DISCHARGE_IDLE_CONFLICT=PASS")
             print("RAKURS_REAL_ANIMATION_DIRECTION_PAUSE_REDUCED_MOTION=PASS")
