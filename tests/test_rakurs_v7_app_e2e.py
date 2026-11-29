@@ -393,7 +393,7 @@ def run():
                     pwa.close()
                 print("RAKURS_PWA_NETWORK_ONLY_OFFLINE_NO_TELEMETRY_CACHE=PASS")
                 for width, height, theme in [(360, 780, "light"), (390, 844, "light"),
-                                             (412, 915, "dark"), (768, 1024, "light"),
+                                             (412, 915, "dark"), (430, 932, "light"), (768, 1024, "light"),
                                              (1366, 768, "dark"), (1920, 1080, "light")]:
                     server.scenario = "normal"
                     server.calls = []
@@ -728,6 +728,34 @@ def run():
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
+                # Local-only layout options persist and never remove the physical diagram.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();server.scenario="normal"
+                page.goto(base+"/",wait_until="load");wait_rendered(page)
+                page.locator(".rv7-layout-settings summary").click()
+                page.get_by_label("Висота графіків").select_option("large")
+                page.get_by_label("Швидкість відтворення").select_option("600")
+                page.get_by_label("Показувати картку Генерація PV").uncheck()
+                page.get_by_role("button",name="Перемістити Мережа вище").click()
+                assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery"]
+                assert page.locator(".rv7-chart-card").get_attribute("data-density")=="large"
+                assert page.locator(".rv7 [data-node='pv1']").count()==2
+                page.reload(wait_until="load");wait_rendered(page)
+                assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery"]
+                assert page.locator(".rv7-chart-card").get_attribute("data-density")=="large"
+                page.locator(".rv7-layout-settings summary").click()
+                assert page.get_by_label("Швидкість відтворення").input_value()=="600"
+                page.get_by_role("button",name="Відновити розташування").click()
+                assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_visible()
+                assert page.locator(".rv7-chart-card").get_attribute("data-density")=="normal"
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","battery","grid"]
+                assert page.get_by_label("Швидкість відтворення").input_value()=="1200"
+                assert page.locator(".rv7-shortcuts a[href='#/events']").is_visible()
+                assert page.locator(".rv7-shortcuts a[href='#/system']").is_visible()
+                context.close()
+                print("RAKURS_OVERVIEW_PERSONALIZATION_PERSIST_RESET=PASS")
                 # Profile: real ECharts signed stacks, compatible coverage, month selection,
                 # combined SOC axes, native local export and layout preference.
                 for width,height in [(390,844),(1440,900)]:
