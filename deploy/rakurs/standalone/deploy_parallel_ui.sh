@@ -239,6 +239,16 @@ print("PARALLEL_PUBLIC_SLOT_LABELS=PASS")
 assert profile["registered_inverters"] == len(profile["devices"])
 print("PARALLEL_PROFILE_READ_ONLY=PASS")
 print("MYSQL_DEYE_DEVICE_SLOTS=" + str(profile["registered_inverters"]))
+snapshot = c.get("/api/v1/parallel/snapshot",base_url="https://localhost")
+assert snapshot.status_code == 200
+snap = snapshot.get_json()
+assert snap["snapshot_api"] == 1 and snap["aggregation_verified"] is False
+assert [(d["device_key"],d["slot_no"]) for d in snap["devices"]] == [(d["device_key"],d["slot_no"]) for d in profile["devices"]]
+for device in snap["devices"]:
+    assert device["telemetry_error"] is False
+    assert all(v["device_key"] == device["device_key"] for v in device["values"].values())
+print("BATCH_SNAPSHOT_REGISTERED_SLOTS_AND_PROVENANCE=PASS")
+print("BATCH_SNAPSHOT_SERVER_TIMING="+snapshot.headers.get("Server-Timing","unavailable"))
 rejected = c.get("/api/v1/parallel/latest?device=simulated_deye_sg05lp3",
                  base_url="https://localhost")
 assert rejected.status_code == 404
