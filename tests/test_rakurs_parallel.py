@@ -71,6 +71,25 @@ class ParallelPureTests(unittest.TestCase):
                                            independently_measured=True, now_utc=t))
 
 
+class EnergyProfileTests(unittest.TestCase):
+    def test_kyiv_calendar_dst(self):
+        self.assertEqual(len(module.profile_bounds(datetime(2026,3,29),"day")),23)
+        autumn=module.profile_bounds(datetime(2026,10,25),"day")
+        self.assertEqual(len(autumn),25)
+        self.assertEqual(len(set(b[3] for b in autumn)),25)
+        self.assertEqual(len(module.profile_bounds(datetime(2024,2,10),"month")),29)
+        self.assertEqual(sum((hi-lo).total_seconds() for lo,hi,*_ in module.profile_bounds(datetime(2026,10,5),"month")),745*3600)
+
+    def test_counter_zero_null_reset_and_partial(self):
+        lo,hi,*_=module.profile_bounds(datetime(2026,11,25),"day")[0]
+        base=dict(first_at=lo,last_at=hi,n=2,valid_n=2,unit="kWh",opening=Decimal("10"),closing=Decimal("10"),decreases=0)
+        self.assertEqual(module.profile_reading(base,lo,hi)["value"],0)
+        self.assertEqual(module.profile_reading(base,lo,hi)["status"],"full")
+        self.assertEqual(module.profile_reading(dict(base,decreases=1),lo,hi)["status"],"reset")
+        self.assertEqual(module.profile_reading(dict(base,valid_n=1),lo,hi)["status"],"invalid")
+        self.assertEqual(module.profile_reading(dict(base,first_at=lo+timedelta(seconds=1)),lo,hi)["status"],"partial")
+        self.assertIsNone(module.profile_reading(None,lo,hi)["value"])
+
 class ParallelApiTests(unittest.TestCase):
     def setUp(self):
         module.app.config.update(
@@ -274,8 +293,9 @@ class ParallelApiTests(unittest.TestCase):
         sql = next(q for q, _ in self.db_calls
                    if "FROM rakurs_modbus_fields AS f" in q)
         self.assertIn("m.device_id=%s", sql)
-        self.assertIn("FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id", sql)
-        self.assertIn("m.field_id=recent.field_id", sql)
+        self.assertIn("FROM rakurs_modbus_field_samples mx WHERE mx.device_id=%s AND mx.field_id=f.id", sql)
+        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
+        self.assertIn("m.field_id=f.id", sql)
         self.assertNotIn("f.verified=1", sql)
         self.assertNotIn("m.quality=", sql)
 
@@ -374,6 +394,30 @@ class ParallelApiTests(unittest.TestCase):
         self.assertIn("JOIN rakurs_parallel_members",sql)
         self.assertIn("pm.slot_no IN (1,2)",sql)
         self.assertNotIn("FROM rakurs_samples ORDER BY device_id",sql)
+
+    def test_energy_profile_scoped_sources_and_no_synthetic_shared_counter(self):
+        self.fake_devices=[{"id":21,"device_key":"inverter_1","model":MODEL,"slot_no":1},
+                           {"id":22,"device_key":"inverter_2","model":MODEL,"slot_no":2}]
+        buckets=module.profile_bounds(datetime(2026,11,25),"day")
+        lo,hi,*_=buckets[0]
+        def fixture(device,keys,period):
+            self.assertEqual(len(period),24)
+            self.assertEqual(keys, list(module.ENERGY_COUNTERS) if device==21 else ["pv_energy_total"])
+            return [dict(bucket=0,signal_key=k,unit="kWh",n=2,valid_n=2,first_at=lo,last_at=hi,
+                         opening=Decimal("10"),closing=Decimal("11"),decreases=0) for k in keys]
+        with patch.object(module,"profile_counter_rows",side_effect=fixture) as query:
+            r=self.client.get("/api/v1/energy/profile?date=2026-11-25&period=day")
+        self.assertEqual(r.status_code,200)
+        p=r.get_json()
+        self.assertEqual(query.call_count,2)
+        self.assertFalse(p["aggregation_verified"])
+        self.assertEqual(p["sources"]["load_energy_total"]["device"],"inverter_1")
+        self.assertEqual(p["sources"]["pv2"]["device"],"inverter_2")
+        self.assertEqual(p["buckets"][0]["channels"]["pv2"]["value"],"1")
+        self.assertIsNone(p["buckets"][1]["channels"]["pv2"]["value"])
+        self.assertEqual(self.client.get("/api/v1/energy/profile?date=2026-02-30").status_code,400)
+        self.assertEqual(self.client.get("/api/v1/energy/profile?date=2026-11-25&period=year").status_code,400)
+        self.assertEqual(module.app.test_client().get("/api/v1/energy/profile?date=2026-11-25").status_code,401)
 
     def test_requires_authenticated_access(self):
         module.app.config.update(SECRET_KEY="parallel-testing-key")
