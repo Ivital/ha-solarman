@@ -106,7 +106,7 @@ jobs:
               options=(--ssl-ca=/tls/ca.crt --ssl-cert=/tls/server.crt --ssl-key=/tls/server.key --require_secure_transport=ON)
             else
               port=3310
-              options=(--skip-ssl)
+              options=(--tls-version= --require_secure_transport=OFF)
             fi
             docker run -d --name "rakurs-tls-$mode" -p "127.0.0.1:$port:3306" \
               -e MYSQL_ROOT_PASSWORD=tls-ci-root-only -e MYSQL_DATABASE=tls_fixture \
