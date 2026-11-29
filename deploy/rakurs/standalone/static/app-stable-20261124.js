@@ -633,8 +633,8 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     fetchParallelDevices(cycle).catch(() => null);
   let boardDevices = [], boardDay=null, followEnergyDay=null, requestedMinute=null;
   const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input"),minuteResult=minuteForm?.querySelector?.("output");
-  function notifyArchiveDay(day,stamp){
-    if(minuteInput&&stamp){const actual=localValue(new Date(stamp));if(requestedMinute&&minuteResult){minuteResult.textContent=actual===requestedMinute?"":"Запис: "+actual.replace("T"," ")+" (найближчий попередній)";requestedMinute=null;}if(document.activeElement!==minuteInput)minuteInput.value=actual;}
+  function notifyArchiveDay(day,stamp,available=true){
+    if(minuteInput&&stamp){const actual=localValue(new Date(stamp));if(requestedMinute&&minuteResult){minuteResult.textContent=!available?"За вибраний період немає записів":actual===requestedMinute?"":"Запис: "+actual.replace("T"," ")+" (найближчий попередній)";requestedMinute=null;}if(document.activeElement!==minuteInput)minuteInput.value=actual;}
     if(day===boardDay)return;boardDay=day;followEnergyDay?.(day);
   }
   function showBoard(devices,loading) {

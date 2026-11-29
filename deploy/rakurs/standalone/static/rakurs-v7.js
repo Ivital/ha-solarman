@@ -839,7 +839,7 @@
       }
       return {...d,values:archive};
     });
-    config.onArchiveDay?.(kyivDay(timestamp),timestamp);
+    config.onArchiveDay?.(kyivDay(timestamp),timestamp,series.some(row=>exactPoint(row.points,timestamp)));
     statusDate.textContent=M.ukTime(timestamp);
     statuses.firstChild.className="rv7-pill is-archive";
     displayed=M.snapshot({...config,devices:deviceRows,
