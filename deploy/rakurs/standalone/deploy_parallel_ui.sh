@@ -174,6 +174,8 @@ echo "RELEASE_CANDIDATE_MANIFEST=PASS SHA=$RELEASE_SHA"
 EXCHANGE="$CANDIDATE/release_exchange.py"
 BACKEND_STAGE="$(sudo mktemp -d /opt/rakurs/.standalone-release-XXXXXXXX)"
 sudo cp -a "$TARGET/." "$BACKEND_STAGE/"
+# Never carry stale bytecode into a new release.
+sudo find "$BACKEND_STAGE" -type d -name __pycache__ -prune -exec rm -rf -- {} +
 # Refuse symlinked managed parent directories before writing any payload.
 for path in "${FILES[@]}" "${RETIRED[@]}"; do
   parent="$(dirname "$path")"
@@ -201,6 +203,8 @@ for path in "${FILES[@]}"; do
   sudo cmp -s "$CANDIDATE/$path" "$BACKEND_STAGE/$path"
 done
 echo "RELEASE_BACKEND_STAGE=PASS"
+# The immutable release snapshot must survive normal process termination.
+sudo sync -f "$BACKEND_STAGE"
 echo '=== STAGE ALLOW-LISTED STATIC ASSETS ==='
 STATIC_STAGE="$(sudo mktemp -d /var/www/.rakurs-static-XXXXXXXX)"
 sudo chmod 0755 "$STATIC_STAGE"
@@ -223,6 +227,7 @@ done
 echo "RELEASE_STATIC_MANIFEST=PASS SHA=$RELEASE_SHA"
 sudo touch "$STATIC_STAGE/.rakurs-static-managed"
 sudo chmod 0600 "$STATIC_STAGE/.rakurs-static-managed"
+sudo sync -f "$STATIC_STAGE"
 
 BACKEND_OLD_ID="$(sudo python3 "$EXCHANGE" identity "$TARGET")"
 BACKEND_NEW_ID="$(sudo python3 "$EXCHANGE" identity "$BACKEND_STAGE")"
@@ -231,6 +236,7 @@ STATIC_NEW_ID="$(sudo python3 "$EXCHANGE" identity "$STATIC_STAGE")"
 # Persist identities before swapping; no dependence on a flag updated after
 # rename, so an interrupted command is distinguishable from an unswapped one.
 printf '%s\n' "BACKEND_STAGE=$BACKEND_STAGE" "BACKEND_OLD_ID=$BACKEND_OLD_ID" "BACKEND_NEW_ID=$BACKEND_NEW_ID" "STATIC_STAGE=$STATIC_STAGE" "STATIC_OLD_ID=$STATIC_OLD_ID" "STATIC_NEW_ID=$STATIC_NEW_ID" | sudo tee "$BACKUP/exchange-state.txt" >/dev/null
+sudo sync -f "$BACKUP"
 VHOST_CHANGED=NO
 echo "PARALLEL_UI_BACKUP=$BACKUP"
 restore_exchange() {
