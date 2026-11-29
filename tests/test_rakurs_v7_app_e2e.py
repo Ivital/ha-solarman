@@ -712,7 +712,8 @@ def run():
                 assert selected and page.evaluate("RakursProductCharts.getCursor()")==selected
                 assert len(set(page.locator(".trend-card .product-echarts").evaluate_all("els=>els.map(el=>el.dataset.stamp)")))==1
                 initial_range=page.evaluate("RakursProductCharts.getRange()")
-                assert page.evaluate("""()=>{const graphs=[...document.querySelectorAll('.trend-card .product-echarts')].filter(g=>g.chartInstance());if(graphs.length<2)return false;const a=graphs[0].chartInstance();a.dispatchAction({type:'dataZoom',start:25,end:75});return graphs.every(g=>{const z=g.chartInstance().getOption().dataZoom[0];return z.start===25&&z.end===75;});}"""),"Linked zoom must follow the common range"
+                zooms=page.evaluate("""()=>{const graphs=[...document.querySelectorAll('.trend-card .product-echarts')].filter(g=>g.chartInstance());if(graphs.length<2)return [];graphs[0].chartInstance().dispatchAction({type:'dataZoom',start:25,end:75});return graphs.map(g=>{const o=g.chartInstance().getOption();return {start:o.dataZoom[0].start,end:o.dataZoom[0].end,min:o.xAxis[0].min,max:o.xAxis[0].max};});}""")
+                assert len(zooms)>=2 and all(abs(z["start"]-25)<1e-7 and abs(z["end"]-75)<1e-7 and z["max"]==zooms[0]["max"] for z in zooms),zooms
                 print("RAKURS_LINKED_PRODUCT_ZOOM=PASS")
                 page.evaluate("location.hash='#/history'")
                 page.wait_for_selector(".history-workspace .product-echarts[data-engine=echarts]")
