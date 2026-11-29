@@ -27,6 +27,8 @@ const bucket={start:a,end:b,channels:Object.fromEntries(["pv1","pv2","battery_di
 assert.equal(A.energyReading(bucket,"pv").value,2);
 assert.equal(A.energySummary([bucket]).totals.pv,2);
 assert.equal(A.energySummary([bucket]).covered,1);
+assert.equal(A.energySummary([{...bucket,channels:{}}]).covered,0);
+assert.equal(A.energySummary([{...bucket,channels:Object.fromEntries(Object.keys(bucket.channels).map(k=>[k,channel(0)]))}]).covered,1);
 assert.equal(A.energySummary([{...bucket,channels:{...bucket.channels,pv2:channel(1,"partial",a,c)}}]).covered,0);
 assert.equal(A.energyReading({...bucket,channels:{...bucket.channels,pv2:channel(null)}},"pv").value,null);
 assert.equal(A.energyReading({...bucket,channels:{...bucket.channels,grid_import_total:channel(0)}},"grid_import_total").value,0);

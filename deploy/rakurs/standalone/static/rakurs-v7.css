@@ -892,3 +892,22 @@ body[data-theme=dark] .rv7-diagram [data-conflict=true] .rv7-node-bg{stroke:#ffc
 .rv7-chart-card[data-density=large] .rv7-echarts{height:clamp(420px,38vw,620px)}
 .rv7-chart-card[data-density=large] .rv7-echarts.has-soc{height:clamp(500px,44vw,720px)}
 @media(max-width:600px){.rv7-workspace-nav{gap:3px;margin-bottom:6px}.rv7-workspace-nav .rv7-tabs{gap:8px}.rv7-shortcuts{gap:4px}.rv7-shortcut{font-size:11px;padding:6px 2px}.rv7-layout-settings{margin-inline:8px}.rv7-layout-kpis,.rv7-layout-help{display:none}}
+/* V54-r1: production visual acceptance; no fake zero or hidden partial data. */
+body[data-theme] .nav .nav-empty[hidden],body[data-theme] .mobile-menu-empty[hidden]{display:none!important}
+body[data-theme] .nav .nav-search{min-height:34px;padding-block:6px;margin-bottom:4px}
+.rv7 .rv7-pill.is-polling-off{color:var(--ux-warn);background:var(--ux-warn-bg);border:1px solid var(--ux-solar-line)}
+.rv7 .rv7-arrange,.rakurs-energy-section .rv7-range,body[data-theme] .rakurs-chart-actions .rakurs-chart-action{border:1px solid var(--v7-line,var(--ux-line));background:var(--v7-card-alt,var(--ux-subtle));color:var(--v7-primary,var(--ux-link));border-radius:8px;padding:6px 10px;min-height:34px}
+.rv7 .rv7-arrange[aria-pressed=true],body[data-theme] .rakurs-chart-actions .rakurs-chart-action:hover{background:var(--v7-accent-bg,var(--ux-raised))}
+.rv7 .rv7-shell{gap:10px}
+.rakurs-energy-section{margin-top:10px}
+.rakurs-energy-body{gap:8px}
+.rakurs-energy-body .rakurs-energy-shares{gap:6px}
+.rakurs-energy-body .rakurs-energy-shares>p,.rakurs-energy-empty>p{margin:0}
+.rakurs-energy-empty{display:grid;gap:5px;padding:12px 14px;border:1px solid var(--ux-line);border-radius:10px;background:var(--ux-subtle);color:var(--ux-ink)}
+.rakurs-energy-empty strong{font-size:14px}
+.rakurs-energy-no-coverage{padding-block:8px;border-top:1px solid var(--ux-line)}
+.rakurs-energy-shares h3{margin:4px 0;font-size:16px}
+.rakurs-energy-value small{font-size:11px}
+body[data-theme=dark] .rv7{--v7-muted:#b8c9da}
+body[data-theme=dark] .rakurs-energy-section .subtle,body[data-theme=dark] .rakurs-energy-section .rakurs-energy-value small{color:#b8c9da}
+@media(max-width:600px){.rv7 .rv7-shell{gap:8px}.rakurs-energy-empty{padding:10px}.rv7 .rv7-arrange{min-height:34px}}
