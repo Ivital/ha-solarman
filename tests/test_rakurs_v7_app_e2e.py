@@ -416,7 +416,7 @@ def run():
                     legacy_css={"style.css","clarity-ui-20261124.css","events-ui-20261124.css","parallel-twin-20261125.css","rakurs-color-20261125.css","rakurs-mobile-nav-20261126.css","rakurs-v7.css"}
                     requested_css=page.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname.split('/').pop())")
                     assert not legacy_css.intersection(requested_css),requested_css
-                    assert not {"rakurs-register-routes.js","rakurs-event-routes.js","rakurs-system-routes.js","rakurs-archive-routes.js","rakurs-equipment-routes.js"}.intersection(requested_css),"Lazy modules must not load on overview"
+                    assert not {"rakurs-register-routes.js","rakurs-event-routes.js","rakurs-system-routes.js","rakurs-archive-routes.js","rakurs-equipment-routes.js","rakurs-trend-routes.js","rakurs-parallel-routes.js"}.intersection(requested_css),"Lazy modules must not load on overview"
                     assert not page_errors, page_errors
                     assert "5,1 кВт" in page.locator(
                         ".rv7 [data-node='pv1'] .rv7-node-value").first.text_content()
@@ -550,8 +550,8 @@ def run():
                         page.reload(wait_until="load")
                         page.wait_for_function("(route) => document.body.dataset.route === route", arg=route)
                         page.wait_for_selector("#content " + selector,timeout=20000)
-                        module_requests=page.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>/^\\/static\\/rakurs-(register|event|system|archive|equipment)-routes\\.js$/.test(p))")
-                        expected_module={"modbus":"register","registers":"register","events":"event","system":"system","settings":"system","history":"archive","archive":"archive","pv":"equipment","battery":"equipment","grid":"equipment","load":"equipment","inverter":"equipment"}.get(route)
+                        module_requests=page.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>/^\\/static\\/rakurs-(register|event|system|archive|equipment|trend|parallel)-routes\\.js$/.test(p))")
+                        expected_module={"modbus":"register","registers":"register","events":"event","system":"system","settings":"system","history":"archive","archive":"archive","pv":"equipment","battery":"equipment","grid":"equipment","load":"equipment","inverter":"equipment","trends":"trend","parallel":"parallel"}.get(route)
                         assert module_requests==([f"/static/rakurs-{expected_module}-routes.js"] if expected_module else []),(route,module_requests)
                         assert page.locator("body").get_attribute("data-route") == route
                         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), f"Overflow: {route}/{width}"
