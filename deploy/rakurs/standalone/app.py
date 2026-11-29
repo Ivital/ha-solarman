@@ -249,12 +249,10 @@ def index():
         readings = rows(
             "SELECT s.signal_key,s.unit,m.value_decimal,m.quality "
             "FROM rakurs_signals AS s "
-            "JOIN (SELECT signal_id,MAX(observed_at_utc) AS latest_at "
-            "FROM rakurs_samples WHERE device_id=%s "
-            "GROUP BY signal_id) AS recent ON recent.signal_id=s.id "
-            "JOIN rakurs_samples AS m ON m.device_id=%s "
-            "AND m.signal_id=recent.signal_id "
-            "AND m.observed_at_utc=recent.latest_at "
+            "STRAIGHT_JOIN rakurs_samples AS m ON m.device_id=%s "
+            "AND m.signal_id=s.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
+            "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
+            "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
             "WHERE s.signal_key IN (" + placeholders + ") "
             "ORDER BY s.signal_key LIMIT 32",
             (selected, selected) + keys,
@@ -301,11 +299,10 @@ def deye_snapshot():
         result = rows(
             "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,"
             "m.quality,m.observed_at_utc FROM rakurs_signals AS s "
-            "JOIN (SELECT signal_id,MAX(observed_at_utc) AS latest_at "
-            "FROM rakurs_samples WHERE device_id=%s GROUP BY signal_id) AS recent "
-            "ON recent.signal_id=s.id "
-            "JOIN rakurs_samples AS m ON m.device_id=%s "
-            "AND m.signal_id=recent.signal_id AND m.observed_at_utc=recent.latest_at "
+            "STRAIGHT_JOIN rakurs_samples AS m ON m.device_id=%s "
+            "AND m.signal_id=s.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
+            "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
+            "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
             "ORDER BY s.label_uk LIMIT 500",
             (device_id, device_id),
         )
@@ -332,11 +329,10 @@ def deye_modbus_snapshot():
         "SELECT f.field_key,f.group_name,f.field_name,f.unit,"
         "f.registers_json,m.value_decimal,m.value_text,m.quality "
         "FROM rakurs_modbus_fields AS f "
-        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
-        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
-        "AS recent ON recent.field_id=f.id "
         "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
-        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
+        "AND m.field_id=f.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
+        "FROM rakurs_modbus_field_samples mx WHERE mx.device_id=%s AND mx.field_id=f.id "
+        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
         "ORDER BY f.id LIMIT 700", (params[0], params[0]),
     )
     for item in result:
@@ -695,9 +691,10 @@ def bms_cells():
     pattern=r"^bms_([1-9]|1[0-9]|20)_cell_([1-9]|[1-5][0-9]|6[0-4])_voltage$"
     samples=rows(
         "SELECT s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc "
-        "FROM rakurs_signals s JOIN rakurs_samples m ON m.signal_id=s.id "
-        "AND m.device_id=%s AND m.observed_at_utc=(SELECT MAX(mx.observed_at_utc) "
-        "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id) "
+        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+        "AND m.device_id=%s AND m.observed_at_utc=(SELECT mx.observed_at_utc "
+        "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
+        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
         "WHERE REGEXP_LIKE(s.signal_key,%s,'c') ORDER BY s.signal_key LIMIT 1280",
         (device_id,device_id,pattern))
     return jsonify({"values":{r["signal_key"]:serialize(r) for r in samples},
@@ -717,9 +714,9 @@ def latest():
         result = rows(
             "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,"
             "m.raw_value,m.quality,m.observed_at_utc FROM rakurs_signals s "
-            "JOIN rakurs_samples m ON m.signal_id=s.id AND m.device_id=%s "
-            "AND m.observed_at_utc=(SELECT MAX(mx.observed_at_utc) FROM rakurs_samples mx "
-            "WHERE mx.device_id=%s AND mx.signal_id=s.id) "
+            "STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id AND m.device_id=%s "
+            "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples mx "
+            "WHERE mx.device_id=%s AND mx.signal_id=s.id ORDER BY mx.observed_at_utc DESC LIMIT 1) "
             "WHERE s.signal_key IN (" + placeholders + ")",
             (device_id, device_id) + tuple(keys))
         found = {item["signal_key"]: serialize(item) for item in result}
@@ -859,6 +856,118 @@ def history():
 
 ENERGY_COUNTERS = ("pv_energy_total", "load_energy_total", "grid_import_total",
                    "grid_export_total", "battery_charge_total", "battery_discharge_total")
+
+
+def profile_bounds(day, period):
+    """Return actual Kyiv calendar buckets, including 23/25-hour DST days."""
+    zone = ZoneInfo("Europe/Kyiv")
+    opening = day.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=zone)
+    if period == "month":
+        opening = opening.replace(day=1)
+        following = (opening + timedelta(days=32)).replace(day=1)
+        dates = []
+        while opening < following:
+            nxt = opening + timedelta(days=1)
+            dates.append((opening.astimezone(timezone.utc).replace(tzinfo=None),
+                          nxt.astimezone(timezone.utc).replace(tzinfo=None),
+                          opening.strftime("%d"), opening.date().isoformat()))
+            opening = nxt
+        return dates
+    end = (opening + timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
+    cursor = opening.astimezone(timezone.utc).replace(tzinfo=None)
+    dates = []
+    while cursor < end:
+        local = cursor.replace(tzinfo=timezone.utc).astimezone(zone)
+        dates.append((cursor, cursor+timedelta(hours=1),
+                      local.strftime("%H:%M"), local.strftime("%H:%M%z")))
+        cursor += timedelta(hours=1)
+    return dates
+
+
+def profile_counter_rows(device_id, keys, buckets):
+    if not keys or not buckets:
+        return []
+    # Calendar boundaries are generated server-side; scan only indexed counter
+    # ranges. Window LAG detects resets, including interior decreases. Return
+    # at most one row per bucket/signal, not the full monthly raw archive.
+    bounds = " UNION ALL ".join(
+        "SELECT %s AS bucket, CAST(%s AS DATETIME(6)) AS lo, CAST(%s AS DATETIME(6)) AS hi"
+        for _ in buckets)
+    params = tuple(x for i,(lo,hi,_,_) in enumerate(buckets) for x in (i,lo,hi))
+    marks = ",".join(["%s"]*len(keys))
+    return rows(
+        "WITH bounds AS ("+bounds+"), ordered AS ("
+        "SELECT b.bucket,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
+        "LAG(m.value_decimal) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev "
+        "FROM bounds b CROSS JOIN rakurs_signals s "
+        "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+        "AND m.observed_at_utc BETWEEN b.lo AND b.hi "
+        "WHERE s.signal_key IN ("+marks+")) "
+        "SELECT bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,MIN(t) AS first_at,"
+        "MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
+        "SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases "
+        "FROM ordered GROUP BY bucket,signal_key,unit",
+        params+(device_id,)+tuple(keys))
+
+
+def profile_reading(row, lo, hi):
+    out={"value":None,"status":"missing"}
+    if not row:
+        return out
+    out.update(first_at=row["first_at"],last_at=row["last_at"],
+               samples=int(row["n"]))
+    if (row["unit"] not in {"кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"}
+            or row["valid_n"]!=row["n"] or row["opening"] is None
+            or row["opening"]<0):
+        out["status"]="invalid"
+    elif row["decreases"]:
+        out["status"]="reset"
+    elif row["n"]>=2 and row["last_at"]>row["first_at"]:
+        out.update(value=row["closing"]-row["opening"],
+                   status="full" if row["first_at"]==lo and row["last_at"]==hi else "partial")
+    return out
+
+
+@app.get("/api/v1/energy/profile")
+def energy_profile():
+    period=request.args.get("period","day")
+    if period not in {"day","month"}:
+        abort(400,description="Період: доба або місяць")
+    try:
+        raw=request.args.get("date","")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("date")
+        day=datetime.strptime(raw,"%Y-%m-%d")
+        if not 2000<=day.year<=2100:
+            raise ValueError("year")
+    except ValueError:
+        abort(400,description="Некоректна дата")
+    buckets=profile_bounds(day,period)
+    devices=parallel_registered_devices()
+    channels={"pv1":None,"pv2":None,**{k:None for k in ENERGY_COUNTERS[1:]}}
+    # Shared counters use exactly one registered report, never sum both.
+    # Physical attribution remains unverified.
+    for d in devices:
+        channels["pv"+str(d["slot_no"])]=(d,"pv_energy_total")
+    primary=next((d for d in devices if d["slot_no"]==1),None)
+    if primary:
+        for key in ENERGY_COUNTERS[1:]:
+            channels[key]=(primary,key)
+    found={}
+    for device in devices:
+        keys=[s[1] for s in channels.values() if s and s[0]["id"]==device["id"]]
+        for r in profile_counter_rows(device["id"],keys,buckets):
+            found[(device["id"],r["signal_key"],int(r["bucket"]))]=r
+    output=[]
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        values={}
+        for channel,source in channels.items():
+            row=found.get((source[0]["id"],source[1],i)) if source else None
+            values[channel]=profile_reading(row,lo,hi)
+        output.append({"start":lo,"end":hi,"label":label,"local_key":local_key,"channels":values})
+    return jsonify(serialize({"period":period,"date":day.date().isoformat(),"buckets":output,
+                              "sources":{k:{"device":v[0]["device_key"],"key":v[1]} for k,v in channels.items() if v},
+                              "aggregation_verified":False}))
 
 
 @app.get("/api/v1/energy/hourly")
@@ -1610,11 +1719,10 @@ def parallel_device_modbus():
         "f.registers_json, m.value_decimal, m.value_text, "
         "m.quality, m.observed_at_utc "
         "FROM rakurs_modbus_fields AS f "
-        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
-        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
-        "AS recent ON recent.field_id=f.id "
         "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
-        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
+        "AND m.field_id=f.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
+        "FROM rakurs_modbus_field_samples mx WHERE mx.device_id=%s AND mx.field_id=f.id "
+        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
         "ORDER BY f.id LIMIT 700",
         (selected["id"], selected["id"]),
     )
@@ -1634,11 +1742,10 @@ def modbus_fields():
         "f.unit,f.registers_json,f.derived,f.verified,"
         "m.value_decimal,m.value_text,m.quality,m.observed_at_utc "
         "FROM rakurs_modbus_fields AS f "
-        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
-        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
-        "AS recent ON recent.field_id=f.id "
         "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
-        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
+        "AND m.field_id=f.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
+        "FROM rakurs_modbus_field_samples mx WHERE mx.device_id=%s AND mx.field_id=f.id "
+        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
         "ORDER BY f.id LIMIT 700",
         (device_id, device_id),
     )
