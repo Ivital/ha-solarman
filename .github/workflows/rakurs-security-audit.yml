@@ -117,7 +117,8 @@ jobs:
             ready=0
             for attempt in $(seq 1 90); do
               if ! docker inspect -f '{{.State.Running}}' "rakurs-tls-$mode" | grep -qx true; then docker logs "rakurs-tls-$mode"; exit 1; fi
-              if docker exec "rakurs-tls-$mode" mysql --protocol=TCP -h127.0.0.1 -utls_fixture -ptls-fixture-only tls_fixture -e 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
+              if [[ "$mode" == plain ]]; then client_options=(--ssl-mode=DISABLED --get-server-public-key); else client_options=(--ssl-mode=REQUIRED); fi
+              if docker exec "rakurs-tls-$mode" mysql --protocol=TCP -h127.0.0.1 "${client_options[@]}" -utls_fixture -ptls-fixture-only tls_fixture -e 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
               sleep 2
             done
             if [[ "$ready" != 1 ]]; then docker logs "rakurs-tls-$mode"; exit 1; fi
