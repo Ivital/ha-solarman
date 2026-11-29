@@ -144,11 +144,11 @@ if [[ "$current_vhost" != "$prior_vhost" && "$current_vhost" != "$proxy_vhost" &
   echo "STOP: customized Rakurs vhost; review diff before replacing" >&2
   exit 2
 fi
+sudo test ! -L "$TARGET"
+sudo test -d "$TARGET"
 sudo test ! -L "$PUBLIC_STATIC"
-if sudo test -e "$PUBLIC_STATIC"; then
-  sudo test -d "$PUBLIC_STATIC"
-  sudo test -f "$PUBLIC_STATIC/.rakurs-static-managed"
-fi
+sudo test -d "$PUBLIC_STATIC"
+sudo test -f "$PUBLIC_STATIC/.rakurs-static-managed"
 BACKUP="$(sudo mktemp -d /var/backups/rakurs-parallel-XXXXXXXX)"
 sudo chmod 0700 "$BACKUP"
 sudo cp -p "$VHOST" "$BACKUP/rakurs-https.conf"
@@ -158,7 +158,7 @@ CANDIDATE="$BACKUP/candidate"
 MANIFEST="$BACKUP/release.sha256"
 sudo install -d -o root -g root -m 0700 "$CANDIDATE"
 printf '%s\n' "$RELEASE_SHA" | sudo tee "$BACKUP/release.git-sha" >/dev/null
-for path in "${FILES[@]}" nginx-standalone-static.conf; do
+for path in "${FILES[@]}" nginx-standalone-static.conf release_exchange.py; do
   expected="$(git cat-file blob "$RELEASE_SHA:deploy/rakurs/standalone/$path" | sha256sum | awk '{print $1}')"
   sudo install -d -o root -g root -m 0700 "$CANDIDATE/$(dirname "$path")"
   git cat-file blob "$RELEASE_SHA:deploy/rakurs/standalone/$path" | sudo tee "$CANDIDATE/$path" >/dev/null
@@ -169,54 +169,92 @@ for path in "${FILES[@]}" nginx-standalone-static.conf; do
 done | sudo tee "$MANIFEST" >/dev/null
 sudo bash -c 'cd "$1"; sha256sum --strict -c "$2"' _ "$CANDIDATE" "$MANIFEST"
 echo "RELEASE_CANDIDATE_MANIFEST=PASS SHA=$RELEASE_SHA"
-STATIC_STAGE=""
-STATIC_MOVED=NO
-STATIC_INSTALLED=NO
-VHOST_CHANGED=NO
+# Both staging directories are siblings of their live targets. Preserve
+# unmanaged backend files but replace the complete managed release set.
+EXCHANGE="$CANDIDATE/release_exchange.py"
+BACKEND_STAGE="$(sudo mktemp -d /opt/rakurs/.standalone-release-XXXXXXXX)"
+sudo cp -a "$TARGET/." "$BACKEND_STAGE/"
+# Refuse symlinked managed parent directories before writing any payload.
 for path in "${FILES[@]}" "${RETIRED[@]}"; do
-  if sudo test -e "$TARGET/$path" || sudo test -L "$TARGET/$path"; then
-    sudo install -d -m 0700 "$BACKUP/$(dirname "$path")"
-    sudo cp -Pp "$TARGET/$path" "$BACKUP/$path"
-  fi
+  parent="$(dirname "$path")"
+  while [[ "$parent" != "." ]]; do
+    sudo test ! -L "$BACKEND_STAGE/$parent"
+    parent="$(dirname "$parent")"
+  done
 done
+sudo install -d -o root -g rakurs -m 0750 "$BACKEND_STAGE/static/vendor" "$BACKEND_STAGE/static/vendor/licenses"
+for path in "${FILES[@]}"; do
+  sudo rm -f -- "$BACKEND_STAGE/$path"
+  case "$path" in
+    static/app.js|static/app-stable-20261124.js)
+      sudo ln -s app-parallel-twin-20261125.js "$BACKEND_STAGE/$path";;
+    *) sudo install -o root -g rakurs -m 0640 "$CANDIDATE/$path" "$BACKEND_STAGE/$path";;
+  esac
+done
+for path in "${RETIRED[@]}"; do
+  sudo rm -f -- "$BACKEND_STAGE/$path"
+done
+# Preserve the live directory's access mode and ownership (mktemp is 0700).
+sudo chown --reference="$TARGET" "$BACKEND_STAGE"
+sudo chmod --reference="$TARGET" "$BACKEND_STAGE"
+for path in "${FILES[@]}"; do
+  sudo cmp -s "$CANDIDATE/$path" "$BACKEND_STAGE/$path"
+done
+echo "RELEASE_BACKEND_STAGE=PASS"
+echo '=== STAGE ALLOW-LISTED STATIC ASSETS ==='
+STATIC_STAGE="$(sudo mktemp -d /var/www/.rakurs-static-XXXXXXXX)"
+sudo chmod 0755 "$STATIC_STAGE"
+for path in "${FILES[@]}"; do
+  [[ "$path" == static/* ]] || continue
+  relative="${path#static/}"
+  case "$relative" in app.js|app-stable-20261124.js) continue;; esac
+  sudo install -d -o root -g root -m 0755 "$STATIC_STAGE/$(dirname "$relative")"
+  sudo install -o root -g root -m 0644 "$CANDIDATE/$path" "$STATIC_STAGE/$relative"
+done
+for alias in app.js app-stable-20261124.js; do
+  sudo ln "$STATIC_STAGE/app-parallel-twin-20261125.js" "$STATIC_STAGE/$alias"
+  sudo test "$STATIC_STAGE/$alias" -ef "$STATIC_STAGE/app-parallel-twin-20261125.js"
+done
+echo PUBLIC_JS_COMPATIBILITY_HARDLINKS=PASS
+for path in "${FILES[@]}"; do
+  [[ "$path" == static/* ]] || continue
+  sudo cmp -s "$CANDIDATE/$path" "$STATIC_STAGE/${path#static/}"
+done
+echo "RELEASE_STATIC_MANIFEST=PASS SHA=$RELEASE_SHA"
+sudo touch "$STATIC_STAGE/.rakurs-static-managed"
+sudo chmod 0600 "$STATIC_STAGE/.rakurs-static-managed"
+
+BACKEND_OLD_ID="$(sudo python3 "$EXCHANGE" identity "$TARGET")"
+BACKEND_NEW_ID="$(sudo python3 "$EXCHANGE" identity "$BACKEND_STAGE")"
+STATIC_OLD_ID="$(sudo python3 "$EXCHANGE" identity "$PUBLIC_STATIC")"
+STATIC_NEW_ID="$(sudo python3 "$EXCHANGE" identity "$STATIC_STAGE")"
+# Persist identities before swapping; no dependence on a flag updated after
+# rename, so an interrupted command is distinguishable from an unswapped one.
+printf '%s\n' "BACKEND_STAGE=$BACKEND_STAGE" "BACKEND_OLD_ID=$BACKEND_OLD_ID" "BACKEND_NEW_ID=$BACKEND_NEW_ID" "STATIC_STAGE=$STATIC_STAGE" "STATIC_OLD_ID=$STATIC_OLD_ID" "STATIC_NEW_ID=$STATIC_NEW_ID" | sudo tee "$BACKUP/exchange-state.txt" >/dev/null
+VHOST_CHANGED=NO
 echo "PARALLEL_UI_BACKUP=$BACKUP"
+restore_exchange() {
+  local live="$1" stage="$2" old="$3" new="$4" live_id stage_id
+  live_id="$(sudo python3 "$EXCHANGE" identity "$live")" || return 1
+  stage_id="$(sudo python3 "$EXCHANGE" identity "$stage")" || return 1
+  if [[ "$live_id" == "$old" && "$stage_id" == "$new" ]]; then
+    return 0
+  fi
+  [[ "$live_id" == "$new" && "$stage_id" == "$old" ]] || return 1
+  sudo python3 "$EXCHANGE" exchange "$live" "$stage" "$new" "$old" || return 1
+  [[ "$(sudo python3 "$EXCHANGE" identity "$live")" == "$old" ]]
+}
 rollback() {
   local rc="${1:-1}" ok=YES
   trap - ERR INT TERM
   set +e
-  echo 'PARALLEL DEPLOY FAILED: restoring previous files' >&2
+  echo 'PARALLEL DEPLOY FAILED: restoring previous directories' >&2
   sudo systemctl stop rakurs-standalone.service || ok=NO
-  for path in "${FILES[@]}" "${RETIRED[@]}"; do
-    if sudo test -e "$BACKUP/$path" || sudo test -L "$BACKUP/$path"; then
-      sudo rm -f -- "$TARGET/$path" || ok=NO
-      sudo cp -Pp "$BACKUP/$path" "$TARGET/$path" || ok=NO
-      if sudo test -L "$BACKUP/$path"; then
-        sudo test -L "$TARGET/$path" &&
-          [[ "$(sudo readlink "$TARGET/$path")" == "$(sudo readlink "$BACKUP/$path")" ]] || ok=NO
-      else
-        sudo test ! -L "$TARGET/$path" &&
-          sudo cmp -s "$BACKUP/$path" "$TARGET/$path" || ok=NO
-      fi
-    else
-      sudo rm -f "$TARGET/$path" || ok=NO
-      sudo test ! -e "$TARGET/$path" && sudo test ! -L "$TARGET/$path" || ok=NO
-    fi
-  done
+  restore_exchange "$TARGET" "$BACKEND_STAGE" "$BACKEND_OLD_ID" "$BACKEND_NEW_ID" || ok=NO
+  restore_exchange "$PUBLIC_STATIC" "$STATIC_STAGE" "$STATIC_OLD_ID" "$STATIC_NEW_ID" || ok=NO
   if [[ "$VHOST_CHANGED" == YES ]]; then
     sudo cp -p "$BACKUP/rakurs-https.conf" "$VHOST" || ok=NO
     sudo cmp -s "$BACKUP/rakurs-https.conf" "$VHOST" || ok=NO
-  fi
-  if [[ "$STATIC_INSTALLED" == YES ]]; then
-    sudo mv -T "$PUBLIC_STATIC" "$BACKUP/static-public-failed" || ok=NO
-  fi
-  if [[ "$STATIC_MOVED" == YES ]]; then
-    sudo mv -T "$BACKUP/static-public" "$PUBLIC_STATIC" || ok=NO
-    sudo test -f "$PUBLIC_STATIC/.rakurs-static-managed" || ok=NO
-  fi
-  if [[ -n "$STATIC_STAGE" ]] && sudo test -d "$STATIC_STAGE"; then
-    sudo mv -T "$STATIC_STAGE" "$BACKUP/static-stage-failed" || ok=NO
-  fi
-  if [[ "$VHOST_CHANGED" == YES ]]; then
     sudo nginx -t && sudo systemctl reload nginx || ok=NO
   fi
   if [[ "$ok" == YES ]]; then
@@ -235,34 +273,21 @@ trap 'rollback $?' ERR
 trap 'rollback 130' INT
 trap 'rollback 143' TERM
 
-echo '=== DEPLOY READ-ONLY PARALLEL API AND UI ==='
-# Prevent the running Gunicorn process from observing a mixed Python package.
+echo '=== ATOMIC DIRECTORY EXCHANGES ==='
 sudo systemctl stop rakurs-standalone.service
-sudo install -d -o root -g rakurs -m 0750 "$TARGET/static/vendor" "$TARGET/static/vendor/licenses"
+sudo python3 "$EXCHANGE" exchange "$TARGET" "$BACKEND_STAGE" "$BACKEND_OLD_ID" "$BACKEND_NEW_ID"
+sudo python3 "$EXCHANGE" exchange "$PUBLIC_STATIC" "$STATIC_STAGE" "$STATIC_OLD_ID" "$STATIC_NEW_ID"
 for path in "${FILES[@]}"; do
-  case "$path" in
-    static/app.js|static/app-stable-20261124.js)
-      sudo rm -f -- "$TARGET/$path"
-      sudo ln -s app-parallel-twin-20261125.js "$TARGET/$path"
-      ;;
-    *) sudo install -o root -g rakurs -m 0640 "$CANDIDATE/$path" "$TARGET/$path";;
-  esac
+  sudo cmp -s "$CANDIDATE/$path" "$TARGET/$path"
 done
 for alias in static/app.js static/app-stable-20261124.js; do
   sudo test -L "$TARGET/$alias"
   test "$(sudo readlink "$TARGET/$alias")" = app-parallel-twin-20261125.js
 done
 echo CANONICAL_JS_COMPATIBILITY_LINKS=PASS
-for path in "${RETIRED[@]}"; do
-  sudo rm -f -- "$TARGET/$path"
-  sudo test ! -e "$TARGET/$path"
-done
 echo "RETIRED_OVERVIEW_ASSETS=2"
-# Verify every installed release payload, including both compatibility aliases.
-for path in "${FILES[@]}"; do
-  sudo cmp -s "$CANDIDATE/$path" "$TARGET/$path"
-done
 echo "RELEASE_INSTALLED_MANIFEST=PASS SHA=$RELEASE_SHA"
+echo "RELEASE_ATOMIC_DIRECTORY_EXCHANGES=PASS"
 sudo systemctl restart rakurs-standalone.service
 READY=NO
 for attempt in $(seq 1 30); do
@@ -444,35 +469,6 @@ print("EMPTY_MYSQL_COMPATIBLE=YES")
 print("MYSQL_READ_ONLY=PASS")
 PY
 
-echo '=== PUBLISH ALLOW-LISTED STATIC ASSETS ==='
-STATIC_STAGE="$(sudo mktemp -d /var/www/.rakurs-static-XXXXXXXX)"
-sudo chmod 0755 "$STATIC_STAGE"
-for path in "${FILES[@]}"; do
-  [[ "$path" == static/* ]] || continue
-  relative="${path#static/}"
-  case "$relative" in app.js|app-stable-20261124.js) continue;; esac
-  sudo install -d -o root -g root -m 0755 "$STATIC_STAGE/$(dirname "$relative")"
-  sudo install -o root -g root -m 0644 "$CANDIDATE/$path" "$STATIC_STAGE/$relative"
-done
-for alias in app.js app-stable-20261124.js; do
-  sudo ln "$STATIC_STAGE/app-parallel-twin-20261125.js" "$STATIC_STAGE/$alias"
-  sudo test "$STATIC_STAGE/$alias" -ef "$STATIC_STAGE/app-parallel-twin-20261125.js"
-done
-echo PUBLIC_JS_COMPATIBILITY_HARDLINKS=PASS
-for path in "${FILES[@]}"; do
-  [[ "$path" == static/* ]] || continue
-  sudo cmp -s "$CANDIDATE/$path" "$STATIC_STAGE/${path#static/}"
-done
-echo "RELEASE_STATIC_MANIFEST=PASS SHA=$RELEASE_SHA"
-sudo touch "$STATIC_STAGE/.rakurs-static-managed"
-sudo chmod 0600 "$STATIC_STAGE/.rakurs-static-managed"
-if sudo test -d "$PUBLIC_STATIC"; then
-  sudo mv -T "$PUBLIC_STATIC" "$BACKUP/static-public"
-  STATIC_MOVED=YES
-fi
-sudo mv -T "$STATIC_STAGE" "$PUBLIC_STATIC"
-STATIC_INSTALLED=YES
-STATIC_STAGE=""
 VHOST_CHANGED=YES
 sudo install -o root -g root -m 0644 "$CANDIDATE/nginx-standalone-static.conf" "$VHOST"
 sudo cmp -s "$CANDIDATE/nginx-standalone-static.conf" "$VHOST"
@@ -533,6 +529,8 @@ echo NGINX_STATIC_GZIP_CACHE_AND_API_NO_STORE=PASS
 trap - ERR INT TERM
 echo "RELEASE_ACCEPTED_SHA=$RELEASE_SHA"
 echo "RELEASE_MANIFEST=$MANIFEST"
+echo "RELEASE_PREVIOUS_BACKEND=$BACKEND_STAGE"
+echo "RELEASE_PREVIOUS_STATIC=$STATIC_STAGE"
 echo 'RAKURS_PARALLEL_UI=PASS'
 echo 'PHYSICAL_TOPOLOGY=UNVERIFIED'
 echo 'MODBUS_COMMANDS=0 MYSQL_WRITES=0'
