@@ -110,6 +110,38 @@ def main():
         assert login(real,"198.51.100.7",LOGIN_PASSWORD).status_code==303
         assert login(attacker,"203.0.113.9",LOGIN_PASSWORD).status_code==429
         print("REAL_DB_COOKIE_REVOCATION_AND_IP_SCOPED_LOCKOUT=PASS",flush=True)
+        # CI fixture enrollment is created by the database owner, not web.
+        import base64, os, tempfile
+        from standalone import mfa
+        key=base64.urlsafe_b64encode(b"fixture-only-mfa-key-32-bytes!!!!"[:32])
+        with tempfile.TemporaryDirectory() as folder:
+            file=Path(folder)/"mfa.key"
+            file.write_bytes(key);file.chmod(0o600)
+            with patch.dict(os.environ,{"RAKURS_ADMIN_MFA_REQUIRED":"1","RAKURS_MFA_KEY_FILE":str(file)}):
+                assert real.get("/api/v1/auth").status_code==401
+                def mfa_login(code, ip="198.51.100.8"):
+                    c=m.app.test_client()
+                    with c.session_transaction() as session:session["csrf"]="fixture"
+                    response=c.post("/login",data={"csrf":"fixture","username":"admin","password":LOGIN_PASSWORD,"mfa_code":code},headers={"X-Real-IP":ip})
+                    return c,response.status_code
+                assert mfa_login("")[1]==401
+                code=mfa.totp(b"fixture-only-totp-secret",int(time.time())//30)
+                authenticated,result=mfa_login(code)
+                assert result==303,result
+                assert authenticated.get("/api/v1/auth").get_json()["mfa_verified"] is True
+                assert mfa_login(code)[1]==401
+                recovery="1"*32
+                recovered,result=mfa_login(recovery)
+                assert result==303,result
+                assert recovered.get("/api/v1/auth").get_json()["mfa_verified"] is True
+                assert mfa_login(recovery)[1]==401
+                with connect() as db:
+                    with db.cursor() as cur:
+                        for table,column in [("rakurs_user_mfa","secret_ciphertext"),("rakurs_mfa_recovery","code_hash")]:
+                            try:cur.execute(f"UPDATE {table} SET {column}={column} WHERE 1=0")
+                            except pymysql.MySQLError as e:assert e.args[0] in (1142,1143),e
+                            else:raise AssertionError("web may change MFA enrollment")
+                print("REAL_DB_MFA_TOTP_REPLAY_RECOVERY_AND_REVOKED_LEGACY_SESSION=PASS",flush=True)
     print("SECURITY_DB_ENGINE="+info["version"],flush=True)
 
 if __name__=="__main__":main()
