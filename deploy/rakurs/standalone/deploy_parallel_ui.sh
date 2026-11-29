@@ -18,7 +18,7 @@ PUBLIC_STATIC=/var/www/rakurs-static
 VHOST=/etc/nginx/sites-available/rakurs-https.conf
 VHOST_TEMPLATE="$HERE/nginx-standalone-static.conf"
 FILES=(
-  app.py auth.py config_api.py poll_worker.py parallel_support.py modbus_archive.py modbus_wire.py
+  app.py auth.py mfa.py config_api.py poll_worker.py parallel_support.py modbus_archive.py modbus_wire.py
   mysql_transport.py solar_forecast.py alert_monitor.py templates/index.html templates/login.html templates/deye_server.html
   static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css
   static/rakurs-logo.png static/app.js static/app-stable-20261124.js
@@ -93,7 +93,7 @@ if command -v node >/dev/null 2>&1; then
   node tests/test_rakurs_clarity_ui.js
 fi
 bash -n "$HERE/audit_parallel_host_readonly.sh"
-python3 -m py_compile "$HERE/app.py" "$HERE/auth.py" "$HERE/parallel_support.py" \
+python3 -m py_compile "$HERE/app.py" "$HERE/auth.py" "$HERE/mfa.py" "$HERE/parallel_support.py" \
   "$HERE/modbus_archive.py" "$HERE/modbus_wire.py" "$HERE/mysql_transport.py" \
   "$HERE/config_api.py" "$HERE/poll_worker.py" "$HERE/solar_forecast.py" "$HERE/alert_monitor.py"
 bash -n "$HERE/install_alert_monitor.sh"
