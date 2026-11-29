@@ -33,7 +33,7 @@ MAX_HISTORY = 1000
 LOGGER = logging.getLogger("rakurs.standalone")
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
-app.config.update(JSON_SORT_KEYS=False, DEBUG=False)
+app.config.update(JSON_SORT_KEYS=False, DEBUG=False, MAX_CONTENT_LENGTH=65536)
 
 
 class ConfigurationError(Exception):
@@ -135,6 +135,10 @@ def secure_headers(response):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "no-store"
+    if request.endpoint == "static" and request.path != "/static/rakurs-sw.js" and response.status_code in (200, 304):
+        # Mutable filenames require revalidation even with a version query.
+        # Only the pinned, versioned upstream ECharts file is immutable.
+        response.headers["Cache-Control"] = ("public, max-age=31536000, immutable" if request.path == "/static/vendor/echarts-6.1.0.common.min.js" else "public, max-age=0, must-revalidate")
     response.headers["Content-Security-Policy"] = (
         "default-src 'none'; script-src 'self'; style-src 'self'; "
         "img-src 'self' data:; connect-src 'self'; "
@@ -159,7 +163,9 @@ def secure_headers(response):
 @app.errorhandler(ConfigurationError)
 @app.errorhandler(OSError)
 def database_error(error):
-    LOGGER.warning("MySQL unavailable: %s", type(error).__name__)
+    # Log actionable error number and route, not SQL, credentials or payload.
+    code = error.args[0] if isinstance(error, pymysql.MySQLError) and error.args and isinstance(error.args[0], int) else None
+    LOGGER.warning("Database failure: type=%s mysql_errno=%s endpoint=%s", type(error).__name__, code, request.endpoint)
     return jsonify({"data_source": "mysql", "error": "База Rakurs недоступна"}), 503
 
 
@@ -175,20 +181,6 @@ HOME_METRICS = (
     ("pv_energy_today", "Виробіток за добу", "◉"),
     ("load_energy_today", "Споживання за добу", "▥"),
 )
-
-
-def parallel_aggregate_requires_device_selection() -> bool:
-    """Do not produce a false combined total from independent device samples."""
-    if not hasattr(g, "parallel_aggregate_blocked"):
-        found = one(
-            "SELECT COUNT(DISTINCT pm.device_id) AS n "
-            "FROM rakurs_parallel_members AS pm "
-            "JOIN rakurs_parallel_groups AS pg ON pg.id=pm.group_id "
-            "WHERE pg.group_key=%s",
-            ("deye_sun20k_parallel_shared_battery",),
-        )
-        g.parallel_aggregate_blocked = bool(found and found["n"] >= 2)
-    return g.parallel_aggregate_blocked
 
 
 def primary_device_id():
@@ -1450,22 +1442,7 @@ def annotate_freshness(sample, now_utc):
 @app.get("/api/v1/parallel/latest")
 def parallel_device_latest():
     selected = parallel_selected_device()
-    placeholders = ",".join("%s" for _ in PARALLEL_SIGNAL_KEYS)
-    samples = rows(
-        "SELECT s.signal_key, s.label_uk, s.unit, m.value_decimal, "
-        "m.quality, m.observed_at_utc, d.device_key "
-        "FROM rakurs_samples AS m "
-        "JOIN rakurs_signals AS s ON s.id=m.signal_id "
-        "JOIN rakurs_devices AS d ON d.id=m.device_id "
-        "WHERE m.device_id=%s AND s.signal_key IN (" + placeholders + ") "
-        ""
-        "AND m.observed_at_utc=("
-        "SELECT MAX(mx.observed_at_utc) FROM rakurs_samples AS mx "
-        "WHERE mx.device_id=m.device_id AND mx.signal_id=m.signal_id "
-        ") "
-        "ORDER BY s.signal_key LIMIT 32",
-        (selected["id"],) + PARALLEL_SIGNAL_KEYS,
-    )
+    samples = parallel_latest_batch([selected])
     latest = {}
     for sample in samples:
         latest.setdefault(sample["signal_key"], sample)
