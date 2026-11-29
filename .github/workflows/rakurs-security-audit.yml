@@ -31,7 +31,7 @@ jobs:
           CONTAINER: ${{ job.services.db.id }}
         run: |
           set -euo pipefail
-          admin() { docker exec -i -e MYSQL_PWD=ci-only-root-secret "$CONTAINER" sh -c 'if command -v mariadb >/dev/null; then exec mariadb -uroot; else exec mysql -uroot; fi'; }
+          admin() { docker exec -i -e MYSQL_PWD=ci-only-root-secret "$CONTAINER" sh -c 'if command -v mariadb >/dev/null; then exec mariadb --protocol=TCP -h127.0.0.1 -uroot; else exec mysql --protocol=TCP -h127.0.0.1 -uroot; fi'; }
           ready=0
           for attempt in $(seq 1 60); do
             if printf 'SELECT 1;\n' | admin >/dev/null 2>&1; then ready=1; break; fi
