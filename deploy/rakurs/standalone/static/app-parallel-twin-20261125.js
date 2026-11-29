@@ -869,7 +869,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   add(head,element("h2","","Профіль енергії"),tools);add(host,head,body);
   let revision=0,started=false,selected=null;
   const fmt=v=>v==null?"—":pretty(Number(v),2)+" кВт·год";
-  const statuses={full:"Повне покриття",partial:"Частково",missing:"Немає показів",reset:"Скидання лічильника",invalid:"Некоректні дані"};
+  const statuses={full:"Повне покриття",partial:"Частково",missing:"Немає показів",reset:"Зменшення лічильника",invalid:"Некоректні дані"};
   function priorDate(value,mode){
     const d=new Date(value+"T12:00:00Z");
     if(mode==="year"){d.setUTCMonth(0,1);d.setUTCFullYear(d.getUTCFullYear()-1);}else if(mode==="month"){d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-1);}else d.setUTCDate(d.getUTCDate()-1);
@@ -932,6 +932,9 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       }
     };
     const measured=buckets.map((b,i)=>[b,i]).filter(([b])=>A.energyMetrics.some(([k])=>A.energyReading(b,k).value!==null));
+    const coverage=A.energySummary(buckets);
+    const coverageLine=element("p","rakurs-energy-coverage subtle","Інтервали з придатними даними: "+measured.length+" із "+buckets.length+" · Повне спільне покриття: "+coverage.covered+" із "+buckets.length);
+    body.appendChild(coverageLine);
     const graph=measured.length?A.energyProfile({buckets,date:value,onSelect:pick}):null;
     if(measured.length){
       if(graph)add(body,detail,graph);else add(body,detail,element("p","subtle","Графік недоступний. Показники є в таблиці."));
@@ -939,7 +942,9 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     }else{
       selected=null;
       const empty=element("div","rakurs-energy-empty");empty.setAttribute("role","status");
-      add(empty,element("strong","","За вибраний період немає придатних показів енергетичних лічильників"),element("p","subtle","Оберіть інший період або перегляньте таблицю лічильників. Відсутність даних не означає нульове споживання."));body.appendChild(empty);
+      add(empty,element("strong","","За вибраний період немає придатних показів енергетичних лічильників"),element("p","subtle","Для приросту енергії необхідні щонайменше два придатні покази в інтервалі. Відсутність даних не означає нульове споживання."));
+      const previous=element("button","rv7-range rakurs-energy-previous",mode==="day"?"Попередня доба":mode==="month"?"Попередній місяць":"Попередній рік");previous.type="button";
+      previous.onclick=()=>{date.value=priorDate(value,mode);refresh();};empty.appendChild(previous);body.appendChild(empty);
     }
     const openPower=element("button","rv7-range",mode==="year"?"Деталізація вибраного місяця":"Показати потужність за вибраний інтервал");openPower.type="button";
     openPower.onclick=()=>{const b=buckets[selected];if(!b)return;if(mode==="year"){periodSelect.value="month";date.value=b.local_key;refresh();return;}if(setRange(Date.parse(b.start),Date.parse(b.end)-1)){sharedCursor(null);if(state.route==="overview")render();else location.hash="#/overview";}};
@@ -958,6 +963,12 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       body.appendChild(section);
     }
     showTable.replaceChildren(summary);
+    const coverageTable=element("table","data-table rakurs-energy-coverage-table"),coverageHead=element("tr","");
+    for(const label of ["Лічильник","Повне","Часткове","Недостатньо","Зменшення","Некоректні"])coverageHead.appendChild(element("th","",label));coverageTable.appendChild(coverageHead);
+    const rawKeys=[["pv1","PV 1"],["pv2","PV 2"],...A.energyMetrics.filter(([key])=>key!=="pv").map(([key,label])=>[key,label])];
+    for(const [key,label] of rawKeys){const counts={full:0,partial:0,missing:0,reset:0,invalid:0};for(const b of buckets){const status=b.channels?.[key]?.status;counts[Object.hasOwn(counts,status)?status:"missing"]++;}const row=element("tr","");row.appendChild(element("th","",label));for(const k of ["full","partial","missing","reset","invalid"])row.appendChild(element("td","",String(counts[k])));coverageTable.appendChild(row);}
+    const coverageWrap=element("div","balance-scroll");coverageWrap.appendChild(coverageTable);showTable.appendChild(coverageWrap);
+    showTable.appendChild(element("p","subtle","Повне покриття вимагає показів на обох календарних межах. Часткові прирости не екстраполюються на весь інтервал; зменшення не означає підтверджене скидання."));
     const table=element("table","data-table"),hr=element("tr","");
     for(const name of ["Інтервал",...A.energyMetrics.map(m=>m[1])])hr.appendChild(element("th","",name));
     table.appendChild(hr);
