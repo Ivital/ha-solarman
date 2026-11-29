@@ -740,7 +740,7 @@ def run():
                     page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===30")
                     page.get_by_label("Порівняти попередній період").check()
                     section.get_by_text("Порівняння з попереднім періодом",exact=True).wait_for()
-                    assert section.locator(".rakurs-energy-comparison").count()==6
+                    assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
                     with page.expect_download() as download:
                         section.get_by_role("button",name="PNG",exact=True).click()
                     assert download.value.suggested_filename.endswith(".png")
