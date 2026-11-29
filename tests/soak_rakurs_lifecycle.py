@@ -14,6 +14,11 @@ from playwright.sync_api import sync_playwright
 import test_rakurs_v7_app_e2e as fixture
 
 
+def wait_node(page, selector):
+    page.wait_for_function("(selector)=>!!document.querySelector(selector)",
+                           arg=selector, timeout=20000).dispose()
+
+
 def run(args):
     fixture.TEMPLATE=Environment(loader=FileSystemLoader(str(fixture.TEMPLATES)),autoescape=True).get_template("index.html")
     server=fixture.TestServer()
@@ -46,7 +51,7 @@ def run(args):
                 cdp=context.new_cdp_session(page)
                 cdp.send("Performance.enable")
                 page.goto(base+"/#/system",wait_until="load")
-                page.locator(".product-health").wait_for()
+                wait_node(page,".product-health")
                 page.evaluate("window.__soakHosts=[];window.__soakOverview=[]")
                 while len(samples)<args.cycles or time.monotonic()-begun<args.seconds:
                     n=len(samples)
@@ -54,27 +59,25 @@ def run(args):
                     page.evaluate("(route)=>location.hash='#/'+route",route)
                     if route=="overview":
                         fixture.wait_rendered(page)
-                        page.locator(".rv7-monitor-comet-head").first.wait_for(state="attached")
-                        page.locator('input[aria-label="Час архівного запису"]').wait_for(state="attached")
+                        wait_node(page,".rv7-monitor-comet-head")
+                        wait_node(page,'input[aria-label="Час архівного запису"]')
                         page.evaluate("""()=>{for(const selector of [".v7-host",".rv7",".rv7-echarts"]){const node=document.querySelector(selector);if(node)window.__soakOverview.push({selector,ref:new WeakRef(node)});}}""")
                         page.evaluate("""()=>{const s=document.querySelector('input[aria-label="Час архівного запису"]');if(s){s.value=s.min;s.dispatchEvent(new Event('input',{bubbles:true}));}}""")
                     elif route=="trends":
-                        page.locator(".trend-card .product-echarts[data-engine=echarts]").first.wait_for()
+                        wait_node(page,".trend-card .product-echarts[data-engine=echarts]")
                         page.wait_for_function("document.querySelectorAll('.trend-card .product-echarts[data-engine=echarts]').length>=4").dispose()
                         # Exercise the real ZRender mousemove path before disposal.
-                        chart=page.locator(".trend-card .product-echarts-canvas").first
-                        chart.scroll_into_view_if_needed()
-                        rect=chart.bounding_box()
+                        rect=page.evaluate("""()=>{const el=document.querySelector(".trend-card .product-echarts-canvas");if(!el)return null;el.scrollIntoView({block:"center"});const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}""")
                         if rect:
                             page.mouse.move(rect["x"]+rect["width"]*.5,rect["y"]+rect["height"]*.5)
                         page.evaluate("()=>{const h=document.querySelector('.trend-card .product-echarts');if(h)window.__soakHosts.push(new WeakRef(h));}")
                     else:
-                        page.locator(".product-metric-catalog .metric").first.wait_for()
-                        page.locator(".battery-history").wait_for()
+                        wait_node(page,".product-metric-catalog .metric")
+                        wait_node(page,".battery-history")
                     if args.dwell:
                         page.wait_for_timeout(args.dwell*1000)
                     page.evaluate("location.hash='#/system'")
-                    page.locator(".product-health").wait_for()
+                    wait_node(page,".product-health")
                     page.wait_for_function("""()=>{const c=RakursProductCharts.diagnostics(),v=RakursV7.diagnostics();return c.instances===0&&c.pending===0&&!c.hoverPending&&!c.hoverFrame&&v.scopes===0&&v.flowFrames===0&&v.observedCharts===0;}""",timeout=20000).dispose()
                     deadline=time.monotonic()+20
                     while pending and time.monotonic()<deadline:
