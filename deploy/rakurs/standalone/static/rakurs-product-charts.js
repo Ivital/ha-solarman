@@ -38,7 +38,17 @@
  }
  function setRange(start,end){if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end||end-start>31*86400000)return false;range={start,end};return true;}
  function select(stamp,source){const next=canonical(stamp);if(next===cursor)return;cursor=next;for(const e of entries)if(e!==source&&e.host.isConnected&&e.sync)e.show(cursor);}
- function syncZoom(source,zoom){for(const e of entries)if(e!==source&&e.sync&&e.domain===source.domain&&e.host.isConnected)e.applyZoom?.(zoom);}
+ // Use the requested time window, not the last available sample of each
+ // signal. Different microseconds in the same final millisecond are valid.
+ function chartDomain(stamps,start,end){
+  const first=micros(stamps[0]),last=micros(stamps.at(-1));
+  const origin=Number.isFinite(start)?Math.min(start*1000,first):first;
+  const upper=Number.isFinite(end)?end*1000+(Number.isFinite(start)&&end-start>=31*86400000?0:999):last;
+  return {origin,end:Math.max(upper,last)};
+ }
+ function syncZoom(source,zoom){
+  for(const e of entries)if(e!==source&&e.sync&&e.domain===source.domain&&e.host.isConnected)e.applyZoom?.(zoom);
+ }
  function hover(stamp,source){pendingHover={stamp,source};if(!hoverFrame)hoverFrame=root.requestAnimationFrame(()=>{hoverFrame=0;const h=pendingHover;for(const e of entries)if(e!==h.source&&e.sync&&e.host.isConnected)e.hover?.(h.stamp);});}
  function nearest(values,target){let lo=0,hi=values.length-1;if(!values.length||!Number.isFinite(target))return -1;while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}return lo&&target-values[lo-1]<=values[lo]-target?lo-1:lo;}
  function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
@@ -88,7 +98,7 @@
   const measured=prepared.some(l=>!l.forecast&&l.points.some(p=>validNumber(p.value_decimal)!==null));
   const stamps=[...new Map(prepared.filter(l=>!measured||!l.forecast).flatMap(l=>l.points.filter(p=>validNumber(p.value_decimal)!==null).map(p=>[canonical(p.observed_at_utc),p.observed_at_utc])).filter(x=>x[0])).entries()].sort((a,b)=>a[0].localeCompare(b[0]));
   if(!stamps.length)return null;
-  const origin=Number.isFinite(config.start)?Math.min(config.start*1000,micros(stamps[0][0])):micros(stamps[0][0]),end=Number.isFinite(config.end)?Math.max(config.end*1000,micros(stamps.at(-1)[0])):micros(stamps.at(-1)[0]);
+  const {origin,end}=chartDomain(stamps.map(([s])=>s),config.start,config.end);
   const max=Math.max(1,end-origin),coords=stamps.map(([s])=>micros(s)-origin);
   const preparedData=prepared.map(l=>points(l.points,origin,config.maxGap));
   let selected=config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
@@ -111,7 +121,7 @@
    if(index<0||index>=stamps.length)return;
    const [s,raw]=stamps[index];show(s);if(e.sync)select(s,e);config.onSelect?.(raw,Date.parse(raw));
   }
-  function applyLinkedZoom(next){if(!config.zoom||!chart)return;zoom={...next};chart.dispatchAction({type:"dataZoom",...zoom},{silent:true});}
+  function applyLinkedZoom(next){if(!config.zoom)return;zoom={...next};if(chart)chart.dispatchAction({type:"dataZoom",...zoom},{silent:true});}
   function redraw(){
    if(!chart||disposed)return;
    const dark=root.document.body.dataset.theme==="dark",style=getComputedStyle(host),ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2",bg=dark?"#14293e":"#fff";
@@ -158,5 +168,5 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,color,available,create,bars,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
+ return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
 });
