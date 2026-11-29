@@ -550,6 +550,8 @@ def run():
                         page.reload(wait_until="load")
                         page.wait_for_function("(route) => document.body.dataset.route === route", arg=route)
                         page.wait_for_selector("#content " + selector,timeout=20000)
+                        module_requests=page.evaluate("performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/static/rakurs-register-routes.js').length")
+                        assert module_requests==(1 if route in {"modbus","registers"} else 0),(route,module_requests)
                         assert page.locator("body").get_attribute("data-route") == route
                         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), f"Overflow: {route}/{width}"
                         assert not errors,(route,errors)
