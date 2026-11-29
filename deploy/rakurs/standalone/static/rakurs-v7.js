@@ -744,12 +744,14 @@
    paint();
    diagramCard.appendChild(wrapped);
    let lastFrame=0,lastPaint=0,visible=true;
+   // Match the SVG visibility breakpoint without forced layout on each frame.
+   const mobileLayout=typeof root.matchMedia==="function"?root.matchMedia("(max-width: 600px)"):null;
    const reducedMotion=typeof root.matchMedia==="function"?root.matchMedia("(prefers-reduced-motion: reduce)"):{matches:false};
    const shouldAnimate=()=>!scope.cancelled&&motionEnabled&&!document.hidden&&!reducedMotion.matches&&visible;
    const animate=t=>{
     scope.flowFrame=0;if(!shouldAnimate()){lastFrame=0;return;}
     const dt=lastFrame?Math.min(.1,(t-lastFrame)/1000):0;lastFrame=t;flowPhase+=dt;
-    if(t-lastPaint>=30){lastPaint=t;for(const svg of wrapped.children)if(svg.getClientRects().length)drawFlow(svg,flowPhase);}
+    if(t-lastPaint>=30){lastPaint=t;const svg=mobileLayout?wrapped.children[mobileLayout.matches?1:0]:Array.from(wrapped.children).find(el=>el.getClientRects().length);if(svg)drawFlow(svg,flowPhase);}
     scope.flowFrame=root.requestAnimationFrame(animate);
    };
    function syncMotion(){
