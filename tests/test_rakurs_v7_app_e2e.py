@@ -762,6 +762,9 @@ def run():
                         if route=="parallel":
                             assert page.locator(".parallel-device").count()==2
                             assert page.locator(".pair-shared").count()==4
+                            assert page.locator(".pair-report").count()==4
+                            assert page.locator(".parallel-reading").count()==6
+                            assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2
                             panel=page.locator(".pair-comparison")
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
                             assert "4 °C" in panel.locator(".pair-detail > strong").inner_text()

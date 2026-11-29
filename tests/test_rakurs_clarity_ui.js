@@ -279,9 +279,9 @@ async function run() {
   assert(css.includes(".energy-diagram"));
   assert(css.includes("@media(max-width:760px)"));
   assert(css.includes("prefers-reduced-motion"));
-  assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-54-r9"'));
-  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product54-r9"'));
-  assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-54-r9"'));
+  assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-54-r10"'));
+  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product54-r10"'));
+  assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-54-r10"'));
   assert(html.indexOf('src="/static/rakurs-product-charts.js')<html.indexOf('src="/static/app-parallel-twin-20261125.js'));
   assert(/\.trend-section\.full-trends \.trend-grid\s*\{\s*grid-template-columns:\s*repeat\(2,minmax\(0,1fr\)\)/.test(chartCss),
     "The dedicated charts route must have two compact columns");
@@ -771,12 +771,14 @@ async function run() {
   await app.events.hashchange();
   assert.equal(byClass(app.main,"parallel-device").length,2,
     "Exactly two real-mode stored Deye cards");
-  assert.equal(byClass(app.main,"parallel-reading").length,4,
-    "Two device-specific readings per Deye");
+  assert.equal(byClass(app.main,"parallel-reading").length,6,
+    "Three device-specific readings per Deye");
   assert(app.fetchCalls.some(x=>x.includes("/parallel/latest?device=sim_deye20k_parallel_1")));
   assert(app.fetchCalls.some(x=>x.includes("/parallel/latest?device=sim_deye20k_parallel_2")));
   assert.equal(byClass(app.main,"pair-shared").length,4);
   assert(app.fetchCalls.some(x=>x.includes("/parallel/modbus-fields?device=sim_deye20k_parallel_2")));
+  assert.equal(byClass(app.main,"pair-report").length,4);
+  assert(!app.fetchCalls.some(x=>x.includes("/parallel/raw?")&&x.includes("limit=200")),"Raw rows are deferred");
   const parallelText=descendants(app.main).map(x=>x.textContent||"").join("|");
   assert(parallelText.includes("5,1"));
   assert(parallelText.includes("815"));

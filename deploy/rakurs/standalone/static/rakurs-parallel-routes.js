@@ -53,7 +53,7 @@ async function renderPairComparison(host,devices,cycle){
     for(const [offset,title,unit] of [[0,"Температура інверторів","°C"],[Number(power.value),power.selectedOptions[0].textContent,"кВт"]]){
       const titlebar=element("div","grid-day-head"),legend=element("div","pair-legend");
       for(const d of devices)legend.appendChild(element("span","pair-slot-"+d.slot_no,deviceLabel(d)));
-      add(titlebar,element("h3","",title+" · "+unit),legend);plots.appendChild(titlebar);
+      titlebar.appendChild(element("h3","",title+" · "+unit));plots.appendChild(titlebar);
       const series=indices.flatMap(i=>frames[i].v.slice(offset,offset+2)).filter(v=>v!=null).map(Number);
       if(!series.length){plots.appendChild(element("p","subtle","За вибраний період немає вимірювань."));continue;}
       const low=series.reduce((a,b)=>Math.min(a,b)),high=series.reduce((a,b)=>Math.max(a,b)),pad=Math.max((high-low)*.12,.1);
@@ -81,12 +81,13 @@ async function renderPairComparison(host,devices,cycle){
         const point=svg.createSVGPoint();point.x=e.clientX;point.y=e.clientY;
         const target=from+(point.matrixTransform(matrix.inverse()).x-50)/578*(to-from);
         const idx=indices.reduce((a,b)=>Math.abs(ts[a]-target)<=Math.abs(ts[b]-target)?a:b);
-        if(active!==idx)inspect(idx);
+        if(active!==idx){inspect(idx);if(e.type==="click")sharedCursor(frames[idx].t);}
       }
       svg.onclick=pick;svg.onpointermove=e=>{if(e.pointerType==="mouse")pick(e);};
       svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();const n=indices.indexOf(active);inspect(indices[e.key==="Home"?0:e.key==="End"?indices.length-1:Math.max(0,Math.min(indices.length-1,n+(e.key==="ArrowLeft"?-1:1)))]);}};
       const modern=makeProductChart({lines:devices.map(d=>{const slot=Number(d.slot_no)-1;return {label:deviceLabel(d),slot:slot+1,key:offset===0?"inverter_temperature":offset===4?"pv_power":"output_power",dashed:slot===1,points:indices.map(i=>({observed_at_utc:frames[i].t,value_decimal:frames[i].v[offset+slot]}))};}),unit,start:from,end:to,zoom:true,initialStamp:frames[active].t,onSelect:stamp=>{const idx=frames.findIndex(f=>f.t===stamp);if(idx>=0)inspect(idx);},fallback:()=>svg});
       if(modern)markers.push(i=>modern.showStamp(ts[i],null,frames[i].t));
+      if(!modern)titlebar.appendChild(legend);
       plots.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
     }
     inspect(active);
@@ -118,19 +119,23 @@ async function renderParallel(cycle) {
   }
   const strip=element("section","product-analytics pair-strip");
   const model=window.RakursV7Model;
-  const reports=model?.snapshot({devices}).reports;
+  const snapshot=model?.snapshot({devices}),reports=snapshot?.reports;
+  const provenance=element("p","subtle pair-provenance","Останні збережені звіти · "+(snapshot?.updated_at_utc?time(snapshot.updated_at_utc):"час відсутній"));
+  main.appendChild(provenance);
   for(const [key,label] of [["load_power","Навантаження"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","Заряд АКБ"]]){
     const card=element("div","pair-shared"),report=reports?.[key];
     const flow=report&&["grid_power","battery_power"].includes(key)?model.sharedFlow(report,key).label:"";
-    add(card,element("small","",label),element("strong","",deviceReading(devices[0].values,key)),element("span","subtle",flow));
-    card.title=storedDeviceNote(devices[0].values[key]);strip.appendChild(card);
+    const status=report?.comparison?.status,aligned=status==="aligned"&&!report.conflict;
+    const note=aligned?(report.comparison.delta===0?"Звіти збігаються":"Різниця: "+pretty(report.comparison.delta,3)+" "+report.comparison.unit):report?.conflict?"Розбіжність звітів":status==="unaligned"?"Різний час звітів":status==="unit_mismatch"?"Різні одиниці":"Неповні звіти";
+    add(card,element("small","",label),element("strong","",model?.fmt(report?.reading)||"—"),element("span","subtle",aligned?flow:""),element("span","pair-report "+(aligned?"":"pair-report-warning"),note));
+    card.title=(report?.reading?.observed_at_utc?time(report.reading.observed_at_utc):"Час відсутній")+" · "+note+" · один звіт, без підсумовування";strip.appendChild(card);
   }
   const comparison=element("section","product-analytics pair-comparison");
   add(main,strip,comparison);
   renderPairComparison(comparison,devices,cycle).catch(()=>{if(current(cycle))comparison.appendChild(createEmpty("Історія порівняння недоступна","Спробуйте оновити сторінку."));});
   const grid = element("div", "parallel-devices");
   main.appendChild(grid);
-  for (const [i, device] of devices.entries()) {
+  await Promise.all(devices.map(async (device,i) => {
     const query = "?device=" + encodeURIComponent(device.device_key);
     const card = element("article", "parallel-device");
     const heading = element("div", "parallel-device-head");
@@ -140,7 +145,7 @@ async function renderParallel(cycle) {
     card.appendChild(element("p", "parallel-device-model",
       device.model || "SUN-20K-SG05LP3-EU-SM2"));
     const metrics = element("div", "parallel-metric-list");
-    const fieldsToShow = [["pv_power","Генерація PV"],["inverter_temperature","Температура"]];
+    const fieldsToShow = [["pv_power","Генерація PV"],["output_power","AC-потужність"],["inverter_temperature","Температура"]];
     const stamps=new Set(fieldsToShow.map(([key])=>device.values[key]?.observed_at_utc));
     const sharedTime=stamps.size===1 && device.values.pv_power?.observed_at_utc;
     if(sharedTime)card.appendChild(element("p","subtle",storedDeviceNote(device.values.pv_power)));
@@ -155,20 +160,18 @@ async function renderParallel(cycle) {
     grid.appendChild(card);
     const result = await Promise.allSettled([
       api("/parallel/modbus-fields" + query),
-      api("/parallel/raw" + query + "&limit=200"),
+      api("/parallel/raw" + query + "&limit=1"),
       api("/parallel/events" + query),
     ]);
     if (!current(cycle)) return;
     const [fields, raw, events] = result;
     const fieldList = fields.status === "fulfilled" ?
       (fields.value.fields || []) : [];
-    const rawRows = raw.status === "fulfilled" ?
-      (raw.value.raw_registers || []) : [];
     const info = element("div", "parallel-demo-counters");
     for (const [label, count] of [
       ["Поля Modbus", fields.status === "fulfilled" ? fieldList.length : "—"],
       ["Сирі регістри", raw.status === "fulfilled" ? raw.value.total : "—"],
-      ["Події", events.status === "fulfilled" ? (events.value.events || []).length : "—"]
+      ["Останні події (до 50)", events.status === "fulfilled" ? (events.value.events || []).length : "—"]
     ]) {
       const item = element("div", "parallel-demo-counter");
       add(item, element("strong", "", String(count || 0)),
@@ -185,17 +188,14 @@ async function renderParallel(cycle) {
     rawPanel.appendChild(rawMore);
     card.appendChild(rawPanel);
     let rawOffset = 0;
-    let rowsCache = rawRows;
     const totalRaw = raw.status === "fulfilled" ? Number(raw.value.total || 0) : 0;
     const pollUid = raw.status === "fulfilled" ? (raw.value.poll?.poll_uid || "") : "";
     async function loadRaw() {
       rawMore.disabled = true;
       try {
-        const data = rawOffset === 0 && rowsCache ? rowsCache :
-          (await api("/parallel/raw" + query +
+        const data = (await api("/parallel/raw" + query +
             "&limit=200&offset=" + rawOffset +
             (pollUid ? "&poll_uid=" + encodeURIComponent(pollUid) : ""))).raw_registers || [];
-        rowsCache = null;
         if (!current(cycle)) return;
         for (const entry of data) {
           const row = element("div", "parallel-raw-row");
@@ -216,15 +216,20 @@ async function renderParallel(cycle) {
       }
     }
     rawMore.addEventListener("click", loadRaw);
-    if (!totalRaw) {
+    if(raw.status!=="fulfilled"){
+      rawMore.hidden=true;rawArea.appendChild(createEmpty("Регістри недоступні","Помилка API. Оновіть сторінку."));
+    }else if (!totalRaw) {
       rawMore.hidden = true;
       rawArea.appendChild(createEmpty("Регістри відсутні",
         "Поки немає збережених регістрів для цього інвертора."));
+    }else{
+      const poll=raw.value.poll;
+      rawPanel.insertBefore?.(element("p","subtle","Остання збережена сесія · "+(poll?.observed_at_utc?time(poll.observed_at_utc):"час невідомий")+" · "+(poll?.quality||"якість невідома")),rawArea);
     }
 
     const fieldPanel = element("details", "parallel-raw-viewer parallel-field-viewer");
     fieldPanel.appendChild(element("summary", "",
-      "Параметри Modbus — " + fieldList.length));
+      "Параметри Modbus — " + (fields.status==="fulfilled"?fieldList.length:"недоступні")));
     const fieldArea = element("div", "parallel-raw-table");
     fieldPanel.appendChild(fieldArea);
     const fieldMore = element("button", "more-button", "Показати параметри");
@@ -248,12 +253,14 @@ async function renderParallel(cycle) {
       fieldMore.hidden = fieldOffset >= fieldList.length;
     }
     fieldMore.addEventListener("click", loadFields);
-    if (!fieldList.length) {
+    if(fields.status!=="fulfilled"){
+      fieldMore.hidden=true;fieldArea.appendChild(createEmpty("Параметри недоступні","Помилка API. Оновіть сторінку."));
+    }else if (!fieldList.length) {
       fieldMore.hidden = true;
       fieldArea.appendChild(createEmpty("Поля Modbus відсутні",
         "Для цього інвертора немає записів каталогу."));
     }
-  }
+  }));
 }
     return Object.freeze({renderParallel});
   }

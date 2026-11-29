@@ -926,3 +926,13 @@ body[data-theme=dark] .rakurs-energy-section .subtle,body[data-theme=dark] .raku
 body[data-theme] .topbar .archive-minute-form[hidden]{display:none!important}
 @media(min-width:1050px){body[data-theme].rakurs-v7-overview .topbar .archive-minute-form{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 1 auto;font-size:11px;color:var(--ux-ink)}body[data-theme].rakurs-v7-overview .topbar .top-actions{width:auto;flex:1 1 auto}body[data-theme] .archive-minute-form :is(input,button){min-height:34px;border:1px solid var(--ux-line);border-radius:8px;padding:4px 8px;background:var(--ux-subtle);color:var(--ux-ink);font:inherit}body[data-theme] .archive-minute-form output{max-width:200px;color:var(--ux-link)}}
 @media(max-width:1049px){body[data-theme] .archive-minute-form{display:none!important}}
+
+/* Parallel comparison acceptance: compact controls, explicit report quality. */
+body[data-theme] .pair-comparison .grid-day-controls{justify-content:flex-start;gap:8px;margin-bottom:12px}
+body[data-theme] .pair-comparison .rv7-range{border:1px solid var(--ux-line);background:var(--ux-subtle);color:var(--ux-link);border-radius:8px;padding:7px 10px;min-height:34px;cursor:pointer}
+body[data-theme] .pair-comparison .rv7-range:disabled{opacity:.5;cursor:default}
+body[data-theme] .pair-provenance{margin:0 0 6px;font-size:12px}
+body[data-theme] .pair-report{display:block;font-size:11px;color:var(--ux-muted)}
+body[data-theme] .pair-report-warning{color:var(--ux-warn)}
+body[data-theme] .pair-comparison .product-echarts-canvas{height:clamp(250px,22vw,330px)}
+body[data-theme] .pair-detail-row{border-bottom:1px solid var(--ux-line)}
