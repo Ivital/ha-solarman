@@ -1,0 +1,200 @@
+"use strict";
+/* Route-local engineering views. Dependencies are injected by the dashboard; no boot side effects. */
+(function(root){
+  function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty}){
+async function renderModbus(cycle) {
+  addStatusMessage();
+  section("Довідник Modbus · Deye №"+state.selectedSlotNo,
+    "Технічні параметри · лише читання · значення MySQL");
+  const root = panel("Регістр і значення",
+    "Пошук за назвою, групою або адресою регістра");
+  root.className += " modbus-workspace";
+  main.appendChild(root);
+  try {
+    const response = await api("/modbus-fields");
+    if (!current(cycle)) return;
+    const fields = response.fields || [];
+    root.appendChild(element("div", "modbus-stats",
+      fields.length + " параметрів · " +
+      (response.register_count || 0) + " адрес регістрів"));
+    const toolbar = element("div", "modbus-toolbar");
+    const search = element("input", "search-field");
+    search.type = "search";
+    search.placeholder = "Пошук за назвою, ключем, регістром…";
+    search.setAttribute("aria-label", "Пошук Modbus");
+    const group = element("select", "");
+    group.setAttribute("aria-label", "Фільтр групи Modbus");
+    const all = element("option", "", "Усі групи");
+    all.value = "";
+    group.appendChild(all);
+    root.appendChild(element("p","subtle","Значення адреси у полі регістра належить архівному запису. Налаштований Unit ID каналу наведено в «Керуванні»."));
+    const groups = [...new Set(fields.map(f => f.group_name || "Інше"))].sort((a,b)=>a.localeCompare(b,"uk",{numeric:true}));
+    for (const name of groups) {
+      const option = element("option", "", name);
+      option.value = name;
+      group.appendChild(option);
+    }
+    toolbar.appendChild(search);
+    toolbar.appendChild(group);
+    root.appendChild(toolbar);
+    const indicator = element("p", "subtle");
+    root.appendChild(indicator);
+    const wrapper = element("div", "table-wrap");
+    const table = element("table", "data-table modbus-table");
+    const thead = element("thead", ""), tr = element("tr", "");
+    ["Група", "Параметр", "Регістр", "Значення", "Од.", "Дата й час"].forEach(t =>
+      tr.appendChild(element("th", "", t)));
+    thead.appendChild(tr);
+    const tbody = element("tbody", "");
+    add(table, thead, tbody);
+    wrapper.appendChild(table);
+    root.appendChild(wrapper);
+    const more = element("button", "more-button", "Показати ще 100");
+    more.type = "button";
+    root.appendChild(more);
+    const prepared = fields.map(f => {
+      let addresses = f.registers_json || "[]";
+      try {
+        addresses = JSON.parse(addresses).map(n =>
+          "0x" + Number(n).toString(16).toUpperCase().padStart(4, "0")).join(", ");
+      } catch (_error) {
+        addresses = String(addresses);
+      }
+      return {
+        field: f, addresses,
+        search: ((f.field_name || "") + " " + (f.field_key || "") + " " +
+          (f.group_name || "") + " " + addresses).toLocaleLowerCase("uk")
+      };
+    });
+    let matches = prepared, displayed = 0;
+    function drawRows(start, end) {
+      for (const item of matches.slice(start, end)) {
+        const f = item.field;
+        const row = element("tr", "");
+        const value = f.value_text !== null && f.value_text !== undefined ?
+          String(f.value_text) : f.value_decimal === null ?
+          "—" : pretty(Number(f.value_decimal), 3);
+        [f.group_name || "—", f.field_name || f.field_key,
+         item.addresses || "Розрахунковий", value, f.unit || "—",
+         f.observed_at_utc ? time(f.observed_at_utc) : "—"].forEach(x =>
+          row.appendChild(element("td", "", x)));
+        tbody.appendChild(row);
+      }
+      displayed = end;
+      indicator.textContent = "Показано " + displayed + " із " + matches.length;
+      more.hidden = displayed >= matches.length;
+    }
+    function filter() {
+      const q = search.value.trim().toLocaleLowerCase("uk");
+      const selected = group.value;
+      matches = prepared.filter(item => (!selected ||
+        (item.field.group_name || "Інше") === selected) &&
+        item.search.includes(q));
+      displayed = 0;
+      clear(tbody);
+      drawRows(0, Math.min(100, matches.length));
+    }
+    search.addEventListener("input", filter);
+    group.addEventListener("change", filter);
+    more.addEventListener("click", () =>
+      drawRows(displayed, Math.min(displayed + 100, matches.length)));
+    filter();
+  } catch (_error) {
+    root.appendChild(createEmpty("Modbus недоступний",
+      "Не вдалося отримати довідник регістрів MySQL."));
+  }
+}
+async function renderRegisterReference(cycle) {
+  section("Регістри Deye · звірка V105.3",
+    "Офлайн-довідник: документація та профіль, не живе опитування");
+  const root = element("section", "panel register-workspace");
+  main.appendChild(root);
+  const intro = element("div", "register-lead");
+  add(intro, element("h2", "", "Що означають адреси регістрів?"),
+    element("p", "", "Порівнюємо оригінальний документ MODBUS RTU V105.3 (10.07.2024) та наявний профіль deye_p3. Збіг номера адреси не підтверджує однакову функцію для SUN-20K-SG05LP3-EU-SM2."),
+    element("p", "", "У цьому розділі немає Modbus-запитів, команд запису або автоматичного застосування масштабів. Реальні показники шукайте в розділі «Modbus»."));
+  root.appendChild(intro);
+  try {
+    const response = await fetch("/static/register-reference-v1053.json", {
+      credentials:"same-origin",cache:"no-store"});
+    if (!response.ok) throw new Error("No register reference");
+    const data = await response.json();
+    if (!current(cycle)) return;
+    const totals = element("div", "register-stats");
+    for (const [count,label] of [
+      [data.counts.document_addresses,"Адреси в документі"],
+      [data.counts.profile_addresses,"Адреси профілю"],
+      [data.counts.shared_addresses,"Є в обох"],
+      [data.counts.union_addresses,"Усього до звірки"]
+    ]) {
+      const tile = element("div", "register-stat");
+      add(tile,element("strong", "", count), element("span", "", label));
+      totals.appendChild(tile);
+    }
+    root.appendChild(totals);
+    const toolbar = element("div", "register-toolbar");
+    const search=element("input","search-field");
+    search.type="search";search.placeholder="Адреса, 0xHEX, назва поля, розділ…";
+    search.setAttribute("aria-label","Пошук у звірці регістрів");
+    const origin=element("select","");
+    origin.setAttribute("aria-label","Джерело адреси");
+    for (const [val,label] of [
+      ["","Усі адреси"],["both","У двох джерелах"],
+      ["document_only","Лише V105.3"],["profile_only","Лише профіль"]
+    ]) {const option=element("option","",label);option.value=val;origin.appendChild(option);}
+    const zone=element("select","");
+    zone.setAttribute("aria-label","Група регістрів");
+    for (const [val,label] of [
+      ["","Усі групи"],["identity","Ідентифікація"],
+      ["settings","Налаштування"],["telemetry","Телеметрія"],
+      ["custom","Спеціальні"],["battery","Батарейний пакет"],
+      ["language","Мовні"],["profile","Інші адреси профілю"]
+    ]) {const option=element("option","",label);option.value=val;zone.appendChild(option);}
+    add(toolbar,search,origin,zone);root.appendChild(toolbar);
+    const indicator=element("p","register-note");root.appendChild(indicator);
+    const wrap=element("div","table-wrap"),table=element("table","data-table");
+    const head=element("thead",""),tr=element("tr","");
+    for(const label of ["Адреса","Джерело","Розділ V105.3","Назви полів профілю","Од. з профілю"])tr.appendChild(element("th","",label));
+    head.appendChild(tr);
+    const body=element("tbody","");add(table,head,body);wrap.appendChild(table);root.appendChild(wrap);
+    const more=element("button","more-button","Показати ще 100");more.type="button";root.appendChild(more);
+    const badges={both:"Два джерела",document_only:"Лише V105.3",profile_only:"Лише deye_p3"};
+    let matched=[],displayed=0;
+    function draw(start,end){
+      for(const entry of matched.slice(start,end)){
+        const row=element("tr","register-row");
+        add(row,element("td","",entry.address+" ("+entry.hex+")"));
+        const cell=element("td",""),badge=element("span","register-badge "+entry.origin,badges[entry.origin]||"—");
+        cell.appendChild(badge);row.appendChild(cell);
+        add(row,element("td","",entry.zone),
+          element("td","",entry.names.length?entry.names.join("; "):"Немає у профілі — див. джерело V105.3"),
+          element("td","",entry.units.length?entry.units.join(", "):"—"));
+        body.appendChild(row);
+      }
+      displayed=end;indicator.textContent="Показано "+displayed+" із "+matched.length+
+        " адрес · у документі 777 рядків, включно з повторними адресами";
+      more.hidden=displayed>=matched.length;
+    }
+    function filter(){
+      const query=search.value.trim().toLocaleLowerCase("uk");
+      matched=data.entries.filter(entry=>
+        (!origin.value||origin.value===entry.origin)&&(!zone.value||zone.value===entry.kind)&&
+        (!query||[entry.address,entry.hex,entry.zone,...entry.names,...entry.units].join(" ").toLocaleLowerCase("uk").includes(query)));
+      displayed=0;clear(body);draw(0,Math.min(100,matched.length));
+    }
+    search.addEventListener("input",filter);
+    origin.addEventListener("change",filter);
+    zone.addEventListener("change",filter);
+    more.addEventListener("click",()=>draw(displayed,Math.min(displayed+100,matched.length)));
+    filter();
+    root.appendChild(element("p","register-note",
+      "Довідник адрес не доводить сумісність конкретної прошивки. Особливо обережно: 60–499 — налаштування; 10000+ — окремий опис батарейних пакетів; 20000+ — мовні ресурси. Жодних записів FC05/06/10/15/16 застосунок не виконує."));
+  } catch(_error){
+    if(current(cycle))root.appendChild(createEmpty("Довідник поки недоступний",
+      "Немає локального файла звірки. Показники MySQL залишаються доступними в інших розділах."));
+  }
+}
+    return Object.freeze({renderModbus,renderRegisterReference});
+  }
+  root.RakursRegisterRoutes=Object.freeze({create});
+})(window);
