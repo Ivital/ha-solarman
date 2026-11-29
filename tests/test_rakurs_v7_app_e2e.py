@@ -416,6 +416,7 @@ def run():
                     legacy_css={"style.css","clarity-ui-20261124.css","events-ui-20261124.css","parallel-twin-20261125.css","rakurs-color-20261125.css","rakurs-mobile-nav-20261126.css","rakurs-v7.css"}
                     requested_css=page.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname.split('/').pop())")
                     assert not legacy_css.intersection(requested_css),requested_css
+                    assert "rakurs-register-routes.js" not in requested_css,"Engineering module must not load on overview"
                     assert not page_errors, page_errors
                     assert "5,1 кВт" in page.locator(
                         ".rv7 [data-node='pv1'] .rv7-node-value").first.text_content()
