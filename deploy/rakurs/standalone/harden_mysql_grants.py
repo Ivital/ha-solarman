@@ -23,11 +23,11 @@ def main() -> int:
     args = p.parse_args()
     statements = [
         f"REVOKE UPDATE ON rakurs.rakurs_users FROM {ACCOUNT}",
-        f"GRANT UPDATE (last_login_at_utc) ON rakurs.rakurs_users TO {ACCOUNT}",
+        f"GRANT UPDATE (last_login_at_utc,session_version) ON rakurs.rakurs_users TO {ACCOUNT}",
     ]
     if not args.apply:
         print("TARGET=rakurs_web@192.168.5.31")
-        print("READ_ONLY_PLAN=REVOKE_TABLE_UPDATE_THEN_GRANT_SINGLE_COLUMN_UPDATE")
+        print("READ_ONLY_PLAN=REVOKE_TABLE_UPDATE_THEN_GRANT_TWO_COLUMN_UPDATE")
         print("MYSQL_WRITES=0")
         return 0
     if not sys.stdin.isatty() or os.environ.get(
