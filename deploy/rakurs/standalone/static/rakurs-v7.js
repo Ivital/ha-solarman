@@ -515,7 +515,7 @@
      failedHistoryRequests?"Архів тимчасово недоступний — помилка API":
        "За цей період немає архівних вимірювань"));
     const emptyRestore=h("button","rv7-latest","Останній запис");emptyRestore.type="button";
-    emptyRestore.addEventListener("click",()=>{explicitSelection=false;chosenTime=null;config.onCursor?.(null);onRestore?.();if(hasRange){endTime=latest;day.value=kyivDay(latest);}fetchSeries();});
+    emptyRestore.addEventListener("click",()=>{explicitSelection=false;chosenTime=null;config.onCursor?.(null);onRestore?.();if(hasRange){endTime=latest;startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(latest);}fetchSeries();});
     control.replaceChildren(emptyRestore);time.textContent="";
     if(explicitSelection&&hasRange)onFrame?.(new Date(endTime).toISOString(),[]);
     return;
@@ -633,7 +633,7 @@
    put(row,h("span","","Час вимірювання"),
     h("span","",timestamps.length+" записів"));
    const restore=h("button","rv7-latest","Останній запис");restore.type="button";
-   restore.addEventListener("click",()=>{stopPlayback();explicitSelection=false;config.onCursor?.(null);onRestore?.();if(hasRange&&endTime!==latest){endTime=latest;day.value=kyivDay(latest);chosenTime=null;fetchSeries();}else{chosenTime=availableTimes.at(-1);chart();}});
+   restore.addEventListener("click",()=>{stopPlayback();explicitSelection=false;config.onCursor?.(null);onRestore?.();if(hasRange&&endTime!==latest){endTime=latest;startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(latest);chosenTime=null;fetchSeries();}else{chosenTime=availableTimes.at(-1);chart();}});
    if(!control.contains(slider))control.replaceChildren(row,slider,put(h("div","rv7-playback-actions"),play,restore));
    else control.querySelector("label").replaceChildren(...Array.from(row.childNodes));
   }
@@ -838,6 +838,7 @@
       }
       return {...d,values:archive};
     });
+    config.onArchiveDay?.(kyivDay(timestamp));
     statusDate.textContent=M.ukTime(timestamp);
     statuses.firstChild.className="rv7-pill is-archive";
     displayed=M.snapshot({...config,devices:deviceRows,
@@ -847,7 +848,7 @@
     diagramCard.querySelector(".rv7-card-meta").textContent=
       "Архів · "+M.ukTime(timestamp);
    },()=>{
-    displayed=snap;statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";
+    displayed=snap;if(snap.updated_at_utc)config.onArchiveDay?.(kyivDay(snap.updated_at_utc));statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";
     statuses.firstChild.className="rv7-pill is-"+snap.data_state;
     statuses.firstChild.textContent=snap.data_state==="live"?"● Онлайн":snap.data_state==="archive"?"◷ Архів":"○ Немає даних";paint();
     diagramCard.querySelector(".rv7-card-meta").textContent=

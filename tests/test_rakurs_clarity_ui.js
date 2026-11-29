@@ -279,9 +279,9 @@ async function run() {
   assert(css.includes(".energy-diagram"));
   assert(css.includes("@media(max-width:760px)"));
   assert(css.includes("prefers-reduced-motion"));
-  assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-54-r5"'));
-  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product54-r5"'));
-  assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-54-r5"'));
+  assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-54-r6"'));
+  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product54-r6"'));
+  assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-54-r6"'));
   assert(html.indexOf('src="/static/rakurs-product-charts.js')<html.indexOf('src="/static/app-parallel-twin-20261125.js'));
   assert(/\.trend-section\.full-trends \.trend-grid\s*\{\s*grid-template-columns:\s*repeat\(2,minmax\(0,1fr\)\)/.test(chartCss),
     "The dedicated charts route must have two compact columns");
@@ -622,6 +622,8 @@ async function run() {
   const navSearch=byClass(app.nav,"nav-search")[0];
   assert(navSearch);
   assert.equal(navSearch.placeholder,"");
+  assert.equal(navSearch.hidden,true);
+  const navToggle=byClass(app.nav,"nav-search-toggle")[0];navToggle.listeners.click();assert.equal(navSearch.hidden,false);
   assert.equal(byClass(app.nav,"nav-empty")[0].hidden,true);
   navSearch.value="Modbus";
   navSearch.listeners.input();
@@ -631,6 +633,7 @@ async function run() {
   navSearch.listeners.input();
   assert.equal(byClass(app.nav,"nav-empty")[0].hidden,false);
   navSearch.listeners.keydown({key:"Escape"});
+  assert.equal(navSearch.hidden,true);
   assert.equal(app.nav.childNodes.filter(x=>x.tagName==="a"&&!x.hidden).length,15);
   console.log("CLARITY_SIDEBAR_SEARCH_AND_EMPTY=PASS");
   const reloadButton=app.elements["refresh-data"];
