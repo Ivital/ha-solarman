@@ -18,6 +18,16 @@ CONFIG = Path("/etc/rakurs/solar_forecast.json")
 _CACHE = {}
 _LOCK = threading.Lock()
 TTL = 1800
+# Instantaneous weather at end_utc; precipitation/snow/GTI cover the preceding hour.
+WEATHER_FIELDS = {
+    "temperature_2m": ("°C", -90, 65),
+    "cloud_cover": ("%", 0, 100),
+    "precipitation": ("mm", 0, 500),
+    "snowfall": ("cm", 0, 500),
+    "wind_speed_10m": ("km/h", 0, 400),
+    "wind_gusts_10m": ("km/h", 0, 500),
+    "global_tilted_irradiance": ("W/m²", 0, 2000),
+}
 
 def bounded(value, lo, hi):
     if isinstance(value,bool) or not isinstance(value,(int,float)) or not isfinite(value) or not lo <= value <= hi:
@@ -65,7 +75,7 @@ def retrieve(config,array):
     host="customer-api.open-meteo.com" if config["provider"]=="open_meteo_customer" else "api.open-meteo.com"
     params={"latitude":config["latitude"],"longitude":config["longitude"],
             "tilt":array["tilt"],"azimuth":array["azimuth"],
-            "hourly":"global_tilted_irradiance","timeformat":"unixtime","timezone":"UTC","forecast_hours":74}
+            "hourly":",".join(WEATHER_FIELDS),"temperature_unit":"celsius","wind_speed_unit":"kmh","precipitation_unit":"mm","timeformat":"unixtime","timezone":"UTC","forecast_hours":74}
     if config["api_key"]:
         params["apikey"]=config["api_key"]
     # Fixed hosts, no proxy/redirect to unexpected locations. No user-supplied URL.
@@ -101,6 +111,49 @@ def model_array(payload,array,now):
         raise ValueError("Duplicate forecast timestamps")
     return sorted(result,key=lambda r:r["start_utc"])
 
+def model_weather(payload, now):
+    """Separate modeled weather. Missing values stay null, not zero."""
+    h = payload.get("hourly", {})
+    stamps = h.get("time", [])
+    units = payload.get("hourly_units", {})
+    if not isinstance(stamps, list) or len(stamps) > 80:
+        return []
+    first = (int(now)//3600+1)*3600
+    if any(type(t) is not int or t % 3600 for t in stamps) or len(set(stamps)) != len(stamps):
+        return []
+    result = []
+    for i, stamp in enumerate(stamps):
+        if not first <= stamp-3600 < first+48*3600:
+            continue
+        item = {"start_utc": datetime.fromtimestamp(stamp-3600,timezone.utc).isoformat().replace("+00:00","Z"),
+                "end_utc": datetime.fromtimestamp(stamp,timezone.utc).isoformat().replace("+00:00","Z")}
+        for key, (unit, low, high) in WEATHER_FIELDS.items():
+            series = h.get(key)
+            val = series[i] if units.get(key)==unit and isinstance(series,list) and len(series)==len(stamps) else None
+            try:
+                item[key] = bounded(val,low,high)
+            except (ValueError, TypeError):
+                item[key] = None
+        result.append(item)
+    return sorted(result,key=lambda r:r["start_utc"])
+
+def weather_summary(hours):
+    # Totals only with complete coverage of all 48 future hours.
+    def values(key):
+        return [h[key] for h in hours if h.get(key) is not None]
+    def stat(key, operation, complete=False):
+        v = values(key)
+        return round(operation(v),2) if v and (not complete or len(v)==48) else None
+    return {"hours":len(hours),
+            "temperature_min_c":stat("temperature_2m",min),
+            "temperature_max_c":stat("temperature_2m",max),
+            "cloud_mean_pct":stat("cloud_cover",lambda v:sum(v)/len(v)),
+            "gust_max_kmh":stat("wind_gusts_10m",max),
+            "precipitation_mm":stat("precipitation",sum,True),
+            "snowfall_cm":stat("snowfall",sum,True),
+            "gti_slot1_kwh_m2":stat("global_tilted_irradiance",lambda v:sum(v)/1000,True),
+            "coverage":{key:len(values(key)) for key in WEATHER_FIELDS}}
+
 def forecast():
     try:
         config=load_config()
@@ -118,8 +171,10 @@ def forecast():
             with ThreadPoolExecutor(max_workers=2) as executor:
                 payloads=list(executor.map(lambda a:retrieve(config,a),config["arrays"]))
             arrays=[{"slot":a["slot"],"hours":model_array(p,a,now)} for a,p in zip(config["arrays"],payloads)]
+            weather=model_weather(payloads[0],now)
             common=set.intersection(*[{r["start_utc"] for r in a["hours"]} for a in arrays])
             result={"state":"available" if common else "unavailable","arrays":arrays,"common_hours":len(common),
+                    "weather":{"hours":weather,"summary":weather_summary(weather),"kind":"forecast","gti_slot":1},
                     "estimated_kwh":round(sum(r["kw"] for a in arrays for r in a["hours"] if r["start_utc"] in common),2) if common else None,
                     "updated_at_utc":datetime.fromtimestamp(now,timezone.utc).isoformat().replace("+00:00","Z"),
                     "provider":"Open-Meteo","method":"GTI × installed DC kWp × configured performance ratio; per-inverter AC cap"}

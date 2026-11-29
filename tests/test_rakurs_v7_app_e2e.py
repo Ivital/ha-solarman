@@ -240,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
         elif path == "/api/v1/solar-forecast":
-            self.reply({"state":"available","arrays":[{"slot":i,"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","kw":float(hour-7)*i} for hour in range(8,11)]} for i in (1,2)],"common_hours":3,"estimated_kwh":18,"updated_at_utc":MEASURED})
+            self.reply({"state":"available","arrays":[{"slot":i,"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","kw":float(hour-7)*i} for hour in range(8,11)]} for i in (1,2)],"common_hours":3,"estimated_kwh":18,"updated_at_utc":MEASURED,"weather":{"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","end_utc":f"2026-11-27T{hour+1:02d}:00:00Z","temperature_2m":2,"cloud_cover":40,"global_tilted_irradiance":150} for hour in range(8,11)],"summary":{"temperature_min_c":2,"temperature_max_c":2,"cloud_mean_pct":40,"coverage":{"temperature_2m":3,"cloud_cover":3}}}})
         elif path == "/api/v1/energy/profile":
             mode=args.get("period",["day"])[0]
             day=datetime.fromisoformat(args.get("date",["2026-11-25"])[0]+"T00:00:00+02:00")
@@ -706,7 +706,9 @@ def run():
                             assert page.locator(".product-mppt .product-phase-card").count()==2
                             page.locator(".product-forecast summary").click()
                             page.wait_for_selector(".product-forecast .product-echarts[data-engine=echarts]")
-                            assert page.locator(".product-forecast .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
+                            assert page.locator(".weather-stat").count()==7
+                            assert page.locator(".weather-hourly tbody tr").count()==3
+                            assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                         if route=="events":
                             tl=page.locator(".state-timeline")
                             tl.locator(".state-active").first.click()
@@ -762,6 +764,9 @@ def run():
                         if route=="parallel":
                             assert page.locator(".parallel-device").count()==2
                             assert page.locator(".pair-shared").count()==4
+                            assert page.locator(".pair-report").count()==4
+                            assert page.locator(".parallel-reading").count()==6
+                            assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2
                             panel=page.locator(".pair-comparison")
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
                             assert "4 °C" in panel.locator(".pair-detail > strong").inner_text()
