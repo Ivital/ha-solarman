@@ -145,9 +145,9 @@ STATIC_MOVED=NO
 STATIC_INSTALLED=NO
 VHOST_CHANGED=NO
 for path in "${FILES[@]}" "${RETIRED[@]}"; do
-  if sudo test -e "$TARGET/$path"; then
+  if sudo test -e "$TARGET/$path" || sudo test -L "$TARGET/$path"; then
     sudo install -d -m 0700 "$BACKUP/$(dirname "$path")"
-    sudo cp -p "$TARGET/$path" "$BACKUP/$path"
+    sudo cp -Pp "$TARGET/$path" "$BACKUP/$path"
   fi
 done
 echo "PARALLEL_UI_BACKUP=$BACKUP"
@@ -156,9 +156,9 @@ rollback() {
   trap - ERR
   echo 'PARALLEL DEPLOY FAILED: restoring previous files' >&2
   for path in "${FILES[@]}" "${RETIRED[@]}"; do
-    if sudo test -e "$BACKUP/$path"; then
+    if sudo test -e "$BACKUP/$path" || sudo test -L "$BACKUP/$path"; then
       sudo rm -f -- "$TARGET/$path" || true
-      sudo cp -p "$BACKUP/$path" "$TARGET/$path" || true
+      sudo cp -Pp "$BACKUP/$path" "$TARGET/$path" || true
     else
       sudo rm -f "$TARGET/$path" || true
     fi
@@ -392,9 +392,15 @@ sudo chmod 0755 "$STATIC_STAGE"
 for path in "${FILES[@]}"; do
   [[ "$path" == static/* ]] || continue
   relative="${path#static/}"
+  case "$relative" in app.js|app-stable-20261124.js) continue;; esac
   sudo install -d -o root -g root -m 0755 "$STATIC_STAGE/$(dirname "$relative")"
   sudo install -o root -g root -m 0644 "$HERE/$path" "$STATIC_STAGE/$relative"
 done
+for alias in app.js app-stable-20261124.js; do
+  sudo ln "$STATIC_STAGE/app-parallel-twin-20261125.js" "$STATIC_STAGE/$alias"
+  sudo test "$STATIC_STAGE/$alias" -ef "$STATIC_STAGE/app-parallel-twin-20261125.js"
+done
+echo PUBLIC_JS_COMPATIBILITY_HARDLINKS=PASS
 sudo touch "$STATIC_STAGE/.rakurs-static-managed"
 sudo chmod 0600 "$STATIC_STAGE/.rakurs-static-managed"
 if sudo test -d "$PUBLIC_STATIC"; then
