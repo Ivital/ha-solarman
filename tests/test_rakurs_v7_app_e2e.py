@@ -819,9 +819,14 @@ def run():
                     assert section.locator(".rakurs-energy-share-bar").count()==0
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==0
                     assert section.locator(".rakurs-energy-table summary").is_visible()
+                    assert "0 із" in section.locator(".rakurs-energy-coverage").inner_text()
+                    section.locator(".rakurs-energy-table summary").click()
+                    assert section.locator(".rakurs-energy-coverage-table tr").count()==8
+                    section.locator(".rakurs-energy-table summary").click()
                     section.screenshot(path=str(OUT/f"energy_empty_{width}.png"))
                     server.scenario="normal"
-                    page.get_by_label("Дата за Києвом").fill("2026-11-25")
+                    section.get_by_role("button",name="Попередній місяць",exact=True).click()
+                    assert page.get_by_label("Дата за Києвом").input_value()=="2026-10-01"
                     section.locator(".product-energy-profile[data-engine=echarts]").wait_for()
                     assert section.locator(".rakurs-energy-empty").count()==0
                     context.close()

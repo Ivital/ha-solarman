@@ -1982,3 +1982,8 @@ body[data-theme] .nav .nav-search{min-height:34px;padding-block:6px;margin-botto
 body[data-theme=dark] .rv7{--v7-muted:#b8c9da}
 body[data-theme=dark] .rakurs-energy-section .subtle,body[data-theme=dark] .rakurs-energy-section .rakurs-energy-value small{color:#b8c9da}
 @media(max-width:600px){.rv7 .rv7-shell{gap:8px}.rakurs-energy-empty{padding:10px}.rv7 .rv7-arrange{min-height:34px}}
+/* V54-r2: explicit coverage and calendar navigation in empty energy profile. */
+.rakurs-energy-coverage{margin:0;font-size:12px;font-variant-numeric:tabular-nums}
+.rakurs-energy-previous{justify-self:start}
+.rakurs-energy-table .rakurs-energy-coverage-table{margin:8px 0}
+.rakurs-energy-table>p{margin:6px 0}
