@@ -186,6 +186,8 @@ class ParallelApiTests(unittest.TestCase):
         self.assertEqual(r.status_code,200)
         p=r.get_json()
         self.assertEqual(p["snapshot_api"],1)
+        self.assertIn("Server-Timing",r.headers)
+        self.assertIn("dbread;dur=",r.headers["Server-Timing"])
         self.assertFalse(p["aggregation_verified"])
         self.assertEqual([d["slot_no"] for d in p["devices"]],[1,2])
         self.assertEqual(p["devices"][0]["values"]["pv_power"]["value_decimal"],"5.1")
@@ -193,6 +195,11 @@ class ParallelApiTests(unittest.TestCase):
         self.assertTrue(p["devices"][0]["values"]["pv_power"]["observed_at_utc"].endswith(".000785Z"))
         self.assertTrue(p["devices"][1]["values"]["pv_power"]["observed_at_utc"].endswith(".000786Z"))
         self.assertEqual(len(self.db_calls),1)
+
+    def test_batch_snapshot_requires_authentication(self):
+        response=module.app.test_client().get("/api/v1/parallel/snapshot")
+        self.assertEqual(response.status_code,401)
+        self.assertNotIn("Server-Timing",response.headers)
 
     def test_batch_snapshot_empty_registration_does_not_query_samples(self):
         r=self.client.get("/api/v1/parallel/snapshot")
