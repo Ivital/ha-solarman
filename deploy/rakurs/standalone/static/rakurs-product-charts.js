@@ -89,14 +89,16 @@
   if(!stamps.length)return null;
   const origin=Number.isFinite(config.start)?Math.min(config.start*1000,micros(stamps[0][0])):micros(stamps[0][0]),end=Number.isFinite(config.end)?Math.max(config.end*1000,micros(stamps.at(-1)[0])):micros(stamps.at(-1)[0]);
   const max=Math.max(1,end-origin),coords=stamps.map(([s])=>micros(s)-origin);
+  const preparedData=prepared.map(l=>points(l.points,origin,config.maxGap));
   let selected=config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
-  let chart=null,disposed=false,zoom=null,hoverStamp=null;
+  let chart=null,disposed=false,zoom=null,hoverStamp=null,paintedCursor=undefined;
   const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover};
   function show(stamp){
    selected=canonical(stamp);
    host.dataset.stamp=selected||"";
    caption.textContent=timeText(selected)+(selected&&(micros(selected)<origin||micros(selected)>end)?" · поза періодом":"");
-   if(!chart)return;
+   if(!chart||paintedCursor===selected)return;
+   paintedCursor=selected;
    const x=micros(selected)-origin;
    chart.setOption({series:[{id:"shared-cursor",markLine:{data:Number.isFinite(x)&&x>=0&&x<=max?[{xAxis:x}]:[]}}]});
   }
@@ -114,7 +116,7 @@
    const fmt=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(max>86400000000?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit"});
    const series=[];
    prepared.forEach((l,i)=>{
-    const c=l.color||color(l.key||config.key,l.slot||1,dark),p=points(l.points,origin,config.maxGap);
+    const c=l.color||color(l.key||config.key,l.slot||1,dark),p=preparedData[i];
     series.push({id:"line-"+i,name:l.label||config.unit||"Показник",type:"line",data:p.data,connectNulls:false,showSymbol:false,smooth:false,animation:false,lineStyle:{color:c,width:2.4,type:l.dashed||l.forecast?"dashed":"solid"},itemStyle:{color:c},emphasis:{disabled:true},...(config.area?{areaStyle:{color:new root.echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:c+"30"},{offset:1,color:c+"04"}])}}:{})});
     if(p.single.length)series.push({id:"single-"+i,type:"scatter",data:p.single,symbolSize:5,itemStyle:{color:c},silent:true,tooltip:{show:false}});
    });
@@ -131,7 +133,7 @@
     return [timeText(stamp),...prepared.map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":String(v).replace(".",",")+" "+config.unit);})].join("\n");
    };
    chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},grid:{left:51,right:14,top:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,splitNumber:canvas.clientWidth<500?3:6,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,...zoom}]}:{}),series},{notMerge:true});
-   host.dataset.engine="echarts";hoverStamp=null;
+   host.dataset.engine="echarts";hoverStamp=null;paintedCursor=selected;
   }
   function mount(){
    chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;
