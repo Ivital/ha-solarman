@@ -44,7 +44,7 @@
  function create(host,onPick,options={}){
   if(!root.echarts||root.echarts.version!=="6.1.0"||!host?.isConnected)return null;
   const chart=root.echarts.init(host,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});
-  let state=null,disposed=false,rangeKey="",zoom=null,refresh=null,lastLayout=null,overlay=!!options.overlay;
+  let state=null,disposed=false,rangeKey="",zoom=null,refresh=null,lastLayout=null,overlay=!!options.overlay,layoutInput=null;
   const pointCache=new WeakMap();
   const resize=()=>{if(!disposed&&host.clientWidth>0&&host.clientHeight>0){chart.resize();}};
   const observer=typeof ResizeObserver==="function"?new ResizeObserver(resize):null;observer?.observe(host);
@@ -61,6 +61,17 @@
   });
   function update(present,timestamps,selected){
    if(disposed||!timestamps.length)return;
+   const sameInput=layoutInput&&layoutInput.overlay===overlay&&layoutInput.timestamps===timestamps&&layoutInput.width===(host.clientWidth||400)&&layoutInput.present.length===present.length&&present.every((l,i)=>l===layoutInput.present[i]);
+   if(sameInput&&state&&lastLayout){
+    const idx=timestamps.indexOf(selected),x=idx<0?null:state.coords[idx];
+    const series=present.map(l=>{const v=displayNumber(pointCache.get(l.points)?.byStamp.get(selected),l.id);return {id:l.id+"-selected",data:v!==null&&x!==null?[[x,v]]:[]};});
+    for(let i=0;i<(state.hasSoc?2:1);i++)series.push({id:"cursor-"+i,markLine:{data:x===null?[]:[{xAxis:x}]}});
+    chart.setOption({series},{notMerge:false,lazyUpdate:false});
+    host.dataset.selected=selected||"";
+    refresh=()=>{layoutInput=null;update(present,timestamps,selected);};
+    return;
+   }
+   layoutInput={overlay,timestamps,width:host.clientWidth||400,present};
    const origin=micros(timestamps[0]),coords=timestamps.map(t=>micros(t)-origin);
    if(!Number.isFinite(origin)||coords.some(x=>!Number.isFinite(x)))throw Error("Unsupported archive timestamps");
    const last=Math.max(1,coords.at(-1)),key=timestamps[0]+"|"+timestamps.at(-1);
@@ -108,9 +119,9 @@
    }
    lastLayout=layout;
    host.dataset.engine="echarts";host.dataset.selected=selected||"";host.dataset.powerSeries=String(lines.filter(l=>l.yAxisIndex===0).length);host.dataset.socLayout=combined?"overlay":"separate";
-   refresh=()=>update(present,timestamps,selected);
+   refresh=()=>{layoutInput=null;update(present,timestamps,selected);};
   }
-  return {update,setOverlay(next){overlay=!!next;lastLayout=null;refresh?.();},instance:()=>chart,resetZoom(){zoom=null;chart.dispatchAction({type:"dataZoom",start:0,end:100});},dispose(){disposed=true;observer?.disconnect();themeObserver?.disconnect();chart.dispose();refresh=null;}};
+  return {update,setOverlay(next){overlay=!!next;lastLayout=null;layoutInput=null;refresh?.();},instance:()=>chart,resetZoom(){zoom=null;chart.dispatchAction({type:"dataZoom",start:0,end:100});},dispose(){disposed=true;observer?.disconnect();themeObserver?.disconnect();chart.dispose();refresh=null;}};
  }
  return Object.freeze({micros,nearest,displayNumber,lineData,create});
 });
