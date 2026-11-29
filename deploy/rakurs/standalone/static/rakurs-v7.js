@@ -559,7 +559,7 @@
    plot.appendChild(hit);
    }
    {
-    for(const old of chartbox.querySelectorAll("svg.rv7-chart"))chartSizeObserver?.unobserve(old);
+    for(const old of chartbox.querySelectorAll("svg.rv7-chart")){chartSizeObserver?.unobserve(old);observedCharts.delete(old);}
     addHit(layer,180);chartbox.replaceChildren(fitChart(layer));
     if(present.some(line=>line.id==="soc")){addHit(strip,104);chartbox.append(h("strong","rv7-strip-label","Заряд АКБ, %"),fitChart(strip));}
    }
@@ -642,6 +642,8 @@
     });
     ranges.appendChild(button);
    }
+   ranges.appendChild(socMode);
+   if(zoomReset)ranges.appendChild(zoomReset);
   }
   drawRanges();fetchSeries();
  }
@@ -711,7 +713,10 @@
    };
    diagramCard.appendChild(kpis);
    diagramCard.appendChild(solarTotal);
+   let paintedSnapshot=null,paintedScene=null;
    function paint(){
+    if(paintedSnapshot===displayed&&paintedScene===sceneMode)return;
+    paintedSnapshot=displayed;paintedScene=sceneMode;
     const mobile=diagram(displayed,show,true);
     const pv=displayed.sources.map(item=>item.reading);
     const sum=pv.length===2&&pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit)?M.fmt({...pv[0],number:pv[0].number+pv[1].number}):"—";
@@ -810,6 +815,8 @@
   return Object.freeze({snapshot:snap,root:app,dispose:()=>disposeScope(scope)});
  }
  // The chart keeps its compact height. Scale labels around their own axis anchors.
+ const observedCharts=new Set();
+ function releaseDetachedCharts(){for(const svg of observedCharts)if(!svg.isConnected){chartSizeObserver?.unobserve(svg);observedCharts.delete(svg);}}
  const chartSizeObserver=typeof ResizeObserver==="function"?new ResizeObserver(entries=>{
   for(const {target,contentRect:{width,height}} of entries){
    const box=target.viewBox.baseVal;
@@ -819,7 +826,7 @@
  function fitChart(svg){
   if(chartSizeObserver){
    svg.setAttribute("preserveAspectRatio","none");
-   chartSizeObserver.observe(svg);
+   observedCharts.add(svg);chartSizeObserver.observe(svg);
   }
   return svg;
  }
@@ -829,6 +836,7 @@
  root.RakursV7=Object.freeze({render,enabled,geometry,diagram,fitChart,
    canAutoRefresh:()=>mode==="overview"&&Array.from(activeScopes).some(s=>s.canAutoRefresh?.()),
    updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return;chosenTime=null;render(host,{...scope.config,devices,status:status===undefined?scope.config.status:status});},
-   disposeAll:()=>{for(const scope of Array.from(activeScopes))disposeScope(scope);},
+   disposeAll:()=>{for(const scope of Array.from(activeScopes))disposeScope(scope);for(const svg of observedCharts)chartSizeObserver?.unobserve(svg);observedCharts.clear();},
+   releaseDetachedCharts,
   reset:()=>{mode="overview";hours=24;chosenTime=null;motionEnabled=true;sceneMode="standard";flowPhase=0;}});
 })(window);
