@@ -447,12 +447,6 @@
     const t=Date.parse(chosenTime),lo=hasRange?startTime:Date.parse(timestamps[0]),hi=hasRange?endTime:Date.parse(timestamps.at(-1));
     if(t>=lo&&t<=hi&&!timestamps.includes(chosenTime)){timestamps.push(chosenTime);timestamps.sort();}
    }
-   const layer=s("svg",{viewBox:"0 0 480 180",class:"rv7-chart",
-    role:"img","aria-label":"Архівний графік"});
-   const strip=s("svg",{viewBox:"0 0 480 104",class:"rv7-chart rv7-soc-strip",role:"img","aria-label":"Заряд АКБ, %"});
-   for(const y of [12,47,82])strip.appendChild(s("line",{x1:42,x2:440,y1:y,y2:y,class:"rv7-chart-gridline"}));
-   for(const y of [12,81.5,151])layer.appendChild(s("line",{
-    x1:42,y1:y,x2:440,y2:y,class:"rv7-chart-gridline"}));
    availableTimes=timestamps;
    if(!timestamps.length){
     disposeChart();stopPlayback();
@@ -465,6 +459,48 @@
     if(explicitSelection&&hasRange)onFrame?.(new Date(endTime).toISOString(),[]);
     return;
    }
+   if(!chosenTime||!timestamps.includes(chosenTime))chosenTime=timestamps.at(-1);
+   const active=present.map(line=>{
+    const v=M.historicalValue(line.points,chosenTime,0);
+    const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
+    const label=h("small","",line.label);label.style.color=line.color;
+    put(stat,label,h("strong","",v?M.pretty(v.number)+" "+(v.unit||(line.id==="soc"?"%":"кВт")):"—"));
+    if(config.openArchivePoint && v){
+      const link=h("button","rv7-range","Відкрити в архіві");
+      link.type="button";link.setAttribute("aria-label","Відкрити в архіві · "+line.label);
+      link.onclick=()=>config.openArchivePoint(line.key,chosenTime,line.device?.device_key);
+      stat.appendChild(link);
+    }
+    return stat;
+   });
+   time.replaceChildren(h("div","rv7-chart-date",M.ukTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
+   const frameToken=++frameRevision,selectedStamp=chosenTime;
+   if((explicitSelection||(hasRange&&chosenTime!==snap.updated_at_utc))&&typeof onFrame==="function"){
+    onFrame(selectedStamp,series);
+    // Decimation only reduces plotted points. A real archive frame is fetched
+    // independently so omitted samples are not misrepresented as absent.
+    if((series.some(l=>l.resolution==="extrema")||selectedStamp===config.sharedCursor)&&typeof config.frameLoader==="function"){
+     config.frameLoader(selectedStamp).then(result=>{
+      if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
+      const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
+      onFrame(selectedStamp,exact);
+      present.forEach((line,i)=>{const r=M.historicalValue(exact.find(x=>x.id===line.id)?.points||[],selectedStamp,0),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт")):"—";});
+     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Точний кадр недоступний. Показано лише точки графіка.";});
+    }
+   }else if(!explicitSelection)onRestore?.();
+   function select(index){
+    explicitSelection=true;
+    chosenTime=timestamps[Math.max(0,Math.min(timestamps.length-1,index))];config.onCursor?.(chosenTime);
+    chart();
+   }
+   if(!renderInteractive(present,timestamps)){
+    // Build the legacy SVG only on demand; ECharts does not need its geometry.
+   const layer=s("svg",{viewBox:"0 0 480 180",class:"rv7-chart",
+    role:"img","aria-label":"Архівний графік"});
+   const strip=s("svg",{viewBox:"0 0 480 104",class:"rv7-chart rv7-soc-strip",role:"img","aria-label":"Заряд АКБ, %"});
+   for(const y of [12,47,82])strip.appendChild(s("line",{x1:42,x2:440,y1:y,y2:y,class:"rv7-chart-gridline"}));
+   for(const y of [12,81.5,151])layer.appendChild(s("line",{
+    x1:42,y1:y,x2:440,y2:y,class:"rv7-chart-gridline"}));
    if(!present.length)layer.appendChild(s("text",{x:241,y:85,"text-anchor":"middle",class:"rv7-axis"},"Оберіть показники в легенді"));
    const nums=present.filter(line=>line.id!=="soc").flatMap(line=>line.points.map(p=>p.number));
    const lo=Math.min(0,...nums),hi=Math.max(0,...nums),delta=Math.max(1,hi-lo);
@@ -500,45 +536,11 @@
      if(isolatedBefore&&isolatedAfter)plot.appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(p.number):y(p.number),r:3,fill:line.color}));
     }
    }
-   if(!chosenTime||!timestamps.includes(chosenTime))chosenTime=timestamps.at(-1);
    const cursor=x(chosenTime);
    layer.appendChild(s("line",{x1:cursor,y1:9,x2:cursor,y2:154,
     class:"rv7-chart-cursor"}));
    strip.appendChild(s("line",{x1:cursor,x2:cursor,y1:9,y2:84,class:"rv7-chart-cursor"}));
    for(const line of present){const p=M.historicalValue(line.points,chosenTime,0);if(p)(line.id==="soc"?strip:layer).appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(p.number):y(p.number),r:3.5,fill:line.color,class:"rv7-chart-selection"}));}
-   const active=present.map(line=>{
-    const v=M.historicalValue(line.points,chosenTime,0);
-    const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
-    const label=h("small","",line.label);label.style.color=line.color;
-    put(stat,label,h("strong","",v?M.pretty(v.number)+" "+(v.unit||(line.id==="soc"?"%":"кВт")):"—"));
-    if(config.openArchivePoint && v){
-      const link=h("button","rv7-range","Відкрити в архіві");
-      link.type="button";link.setAttribute("aria-label","Відкрити в архіві · "+line.label);
-      link.onclick=()=>config.openArchivePoint(line.key,chosenTime,line.device?.device_key);
-      stat.appendChild(link);
-    }
-    return stat;
-   });
-   time.replaceChildren(h("div","rv7-chart-date",M.ukTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
-   const frameToken=++frameRevision,selectedStamp=chosenTime;
-   if((explicitSelection||(hasRange&&chosenTime!==snap.updated_at_utc))&&typeof onFrame==="function"){
-    onFrame(selectedStamp,series);
-    // Decimation only reduces plotted points. A real archive frame is fetched
-    // independently so omitted samples are not misrepresented as absent.
-    if((series.some(l=>l.resolution==="extrema")||selectedStamp===config.sharedCursor)&&typeof config.frameLoader==="function"){
-     config.frameLoader(selectedStamp).then(result=>{
-      if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
-      const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
-      onFrame(selectedStamp,exact);
-      present.forEach((line,i)=>{const r=M.historicalValue(exact.find(x=>x.id===line.id)?.points||[],selectedStamp,0),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт")):"—";});
-     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Точний кадр недоступний. Показано лише точки графіка.";});
-    }
-   }else if(!explicitSelection)onRestore?.();
-   function select(index){
-    explicitSelection=true;
-    chosenTime=timestamps[Math.max(0,Math.min(timestamps.length-1,index))];config.onCursor?.(chosenTime);
-    chart();
-   }
    function addHit(plot,height){
    const hit=s("rect",{x:0,y:0,width:480,height,class:"rv7-chart-hit"});
    hit.addEventListener("click",e=>{
@@ -553,10 +555,11 @@
    });
    plot.appendChild(hit);
    }
-   if(!renderInteractive(present,timestamps)){
+   {
     for(const old of chartbox.querySelectorAll("svg.rv7-chart"))chartSizeObserver?.unobserve(old);
     addHit(layer,180);chartbox.replaceChildren(fitChart(layer));
     if(present.some(line=>line.id==="soc")){addHit(strip,104);chartbox.append(h("strong","rv7-strip-label","Заряд АКБ, %"),fitChart(strip));}
+   }
    }
    if(!slider){
     slider=h("input");slider.type="range";slider.min="0";
