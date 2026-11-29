@@ -136,7 +136,7 @@ def main():
                             result=run_one(browser,server,root,width,height,theme)
                             raw.append(dict(release=label,width=width,theme=theme,trial=i,**result))
                             print("BROWSER_TRIAL "+json.dumps(raw[-1]),flush=True)
-                if HEAD_LABEL=="53":
+                if HEAD_LABEL in {"53","54"}:
                     for label,root in ((BASE_LABEL,BASE),(HEAD_LABEL,HEAD)):
                         soak_results.append(soak(browser,server,root,label))
                         print("RAKURS_SOAK="+json.dumps(soak_results[-1]),flush=True)
