@@ -819,3 +819,27 @@ body[data-theme] .product-echarts-bars .product-echarts-canvas{min-height:100px}
 .rv7-stream-aura,.rv7-stream-tail,.rv7-stream-light{stroke-linecap:round;stroke-linejoin:round}
 .rv7-monitor .rv7-monitor-comet-head{stroke:#fff;stroke-width:.6}
 .rv7-direction-markers{isolation:isolate}
+
+/* 53: local chart controls and signed calendar profile */
+.rakurs-chart-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;padding:5px 0}
+.rakurs-chart-actions .subtle{max-width:100%;font-size:11px}
+.product-echarts:fullscreen,.rv7-chart-box:fullscreen{background:#fff;color:#182e46;padding:14px;overflow:auto}
+body[data-theme=dark] .product-echarts:fullscreen,body[data-theme=dark] .rv7-chart-box:fullscreen{background:#14293e;color:#e8f2fd}
+.product-echarts:fullscreen .product-echarts-canvas,.rv7-chart-box:fullscreen .rv7-echarts{height:calc(100dvh - 110px)!important;width:100%!important}
+.rakurs-energy-section{margin-top:12px;min-width:0}
+.rakurs-energy-body{display:grid;gap:12px;min-width:0}
+.rakurs-energy-selected{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 12px}
+.rakurs-energy-selected>strong{grid-column:1/-1;font-variant-numeric:tabular-nums}
+.rakurs-energy-value{display:grid;grid-template-columns:9px minmax(0,1fr) auto;gap:4px;align-items:center;font-size:12px}
+.rakurs-energy-value i,.rakurs-energy-share-legend i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.rakurs-energy-value small{grid-column:2/-1;font-size:10px;color:var(--ux-muted)}
+.rakurs-energy-shares{display:grid;gap:8px;min-width:0}
+.rakurs-energy-share-head{display:flex;justify-content:space-between;gap:8px}
+.rakurs-energy-share-bar{display:flex;gap:3px;min-height:12px;overflow:hidden;border-radius:6px;background:var(--v7-line,rgba(128,150,170,.15))}
+.rakurs-energy-share-bar>span{min-width:0;flex-basis:0;border-radius:4px}
+.rakurs-energy-share-legend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.rakurs-energy-share-legend>div{display:grid;grid-template-columns:9px minmax(0,1fr);gap:4px;align-items:center;font-size:12px}
+.rakurs-energy-share-legend strong{grid-column:1/-1;font-size:12px;font-variant-numeric:tabular-nums}
+.rakurs-energy-comparison{display:grid;grid-template-columns:minmax(0,1.4fr) repeat(3,minmax(0,1fr));gap:6px;font-size:12px}
+.product-energy-profile .product-echarts-canvas{height:clamp(280px,30vw,380px)}
+@media(max-width:760px){.rakurs-energy-selected{grid-template-columns:repeat(2,minmax(0,1fr))}.rakurs-energy-value{grid-template-columns:9px minmax(0,1fr)}.rakurs-energy-value strong{grid-column:2}.rakurs-energy-comparison{grid-template-columns:repeat(2,minmax(0,1fr))}}
