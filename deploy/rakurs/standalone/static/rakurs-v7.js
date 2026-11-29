@@ -4,9 +4,11 @@
 (function(root){
  const M=root.RakursV7Model,NS="http://www.w3.org/2000/svg";
  let mode="overview",hours=24,chosenTime=null,motionEnabled=true,sceneMode="standard",flowPhase=0,overlaySoc=false,chartFirst=false;
+ const defaultKpis=["pv","load","battery","grid"];
+ let kpiOrder=[...defaultKpis],hiddenKpis=new Set(),chartDensity="normal",playbackSpeed=1200;
  const defaultViews=["pv1","pv2","load","battery","grid","soc"],views=new Set(["pv1","pv2","load","soc"]);
- try{const prefs=JSON.parse(root.localStorage.getItem("rakurs.overview.preferences")||"null");if(prefs){if([24,72,168].includes(prefs.hours))hours=prefs.hours;if(typeof prefs.motion==="boolean")motionEnabled=prefs.motion;if(["standard","holo"].includes(prefs.scene))sceneMode=prefs.scene;if(typeof prefs.overlaySoc==="boolean")overlaySoc=prefs.overlaySoc;if(typeof prefs.chartFirst==="boolean")chartFirst=prefs.chartFirst;if(Array.isArray(prefs.series)){views.clear();for(const id of prefs.series)if(defaultViews.includes(id))views.add(id);}}}catch(_error){}
- function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,series:[...views]}));}catch(_error){}}
+ try{const prefs=JSON.parse(root.localStorage.getItem("rakurs.overview.preferences")||"null");if(prefs){if([24,72,168].includes(prefs.hours))hours=prefs.hours;if(typeof prefs.motion==="boolean")motionEnabled=prefs.motion;if(["standard","holo"].includes(prefs.scene))sceneMode=prefs.scene;if(typeof prefs.overlaySoc==="boolean")overlaySoc=prefs.overlaySoc;if(typeof prefs.chartFirst==="boolean")chartFirst=prefs.chartFirst;if(Array.isArray(prefs.kpiOrder)){const order=[...new Set(prefs.kpiOrder.filter(k=>defaultKpis.includes(k)))];kpiOrder=[...order,...defaultKpis.filter(k=>!order.includes(k))];}if(Array.isArray(prefs.hiddenKpis))hiddenKpis=new Set(prefs.hiddenKpis.filter(k=>defaultKpis.includes(k)));if(["compact","normal","large"].includes(prefs.chartDensity))chartDensity=prefs.chartDensity;if([600,1200,2400].includes(prefs.playbackSpeed))playbackSpeed=prefs.playbackSpeed;if(Array.isArray(prefs.series)){views.clear();for(const id of prefs.series)if(defaultViews.includes(id))views.add(id);}}}catch(_error){}
+ function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed}));}catch(_error){}}
  const handlers=new WeakMap(),activeScopes=new Set();
  // The archive loader and exact-frame loader both normalize before passing
  // these immutable-by-convention arrays to the view. Build once per array.
@@ -456,7 +458,7 @@
     chosenTime=availableTimes[(i+1)%availableTimes.length];
     explicitSelection=true;config.onCursor?.(chosenTime);
     chart();
-   },1200);
+   },playbackSpeed);
   });
   const metadata=[
    ["pv1","PV 1","pv_power",1,"var(--v7-pv)"],
@@ -703,7 +705,9 @@
    button.addEventListener("click",()=>{mode=value;render(host,config);});
    tabs.appendChild(button);
   }
-  app.appendChild(tabs);
+  const workspaceNav=h("div","rv7-workspace-nav"),shortcuts=h("nav","rv7-shortcuts");shortcuts.setAttribute("aria-label","Швидкий доступ");
+  for(const [route,label] of [["events","Події"],["system","Стан"]]){const link=h("a","rv7-shortcut",label);link.href="#/"+route;shortcuts.appendChild(link);}
+  put(workspaceNav,tabs,shortcuts);app.appendChild(workspaceNav);
   const layout=h("div","rv7-layout");app.appendChild(layout);
   if(mode==="engineer")engineering(layout,snap);
   else{
@@ -732,6 +736,7 @@
    headActions.prepend(inspector);
    const solarTotal=h("span","rv7-solar-total");
    const kpis=h("div","rv7-monitor-kpis");
+   function applyKpis(){for(const key of kpiOrder){const node=Array.from(kpis.children).find(el=>el.dataset.kpi===key);if(node){node.hidden=hiddenKpis.has(key);kpis.appendChild(node);}}}
    const show=(id,trigger)=>{
     if(["grid","battery","load"].includes(id)){
      scope.selectProfile?.(id);inspector.hidden=false;inspector.textContent="Деталі · "+labels[id];
@@ -756,7 +761,7 @@
       ["battery","Заряд АКБ",M.fmt(displayed.reports.battery_soc.reading),bat.conflict?"Розбіжність показів":M.sharedFlow(bat,"battery_power").label+" · "+batteryMagnitude],
       ["grid","Мережа",M.fmt(gridReading.valid?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),grid.conflict?"Розбіжність показів":M.sharedFlow(grid,"grid_power").label]
     ];
-    kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),h("span","",sub))));
+    kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),h("span","",sub));node.dataset.kpi=tone;return node;}));applyKpis();
     wrapped.replaceChildren(diagram(displayed,show,false),mobile);
    }
    paint();
@@ -819,6 +824,36 @@
    const arrange=h("button","rv7-range",chartFirst?"Спочатку схема":"Спочатку графіки");arrange.type="button";arrange.setAttribute("aria-label","Порядок блоків огляду");
    function applyOrder(){const chart=shell.querySelector(".rv7-chart-card");if(!chart)return;if(chartFirst)shell.prepend(chart);else shell.appendChild(chart);arrange.textContent=chartFirst?"Спочатку схема":"Спочатку графіки";}
    arrange.onclick=()=>{chartFirst=!chartFirst;savePreferences();applyOrder();};statuses.appendChild(arrange);applyOrder();
+   const chartCard=shell.querySelector(".rv7-chart-card");
+   const options=h("details","rv7-layout-settings");
+   options.appendChild(h("summary","","Налаштування огляду"));
+   const panel=h("div","rv7-layout-options");
+   const sizeLabel=h("label","","Висота графіків"),size=h("select","rv7-layout-select");
+   for(const [key,label] of [["compact","Компактна"],["normal","Стандартна"],["large","Збільшена"]]){const o=h("option","",label);o.value=key;size.appendChild(o);}size.value=chartDensity;sizeLabel.appendChild(size);
+   const speedLabel=h("label","","Швидкість відтворення"),speed=h("select","rv7-layout-select");
+   for(const [ms,label] of [[2400,"0,5×"],[1200,"1×"],[600,"2×"]]){const o=h("option","",label);o.value=String(ms);speed.appendChild(o);}speed.value=String(playbackSpeed);speedLabel.appendChild(speed);
+   function applyDensity(){chartCard.dataset.density=chartDensity;}
+   size.onchange=()=>{chartDensity=size.value;savePreferences();applyDensity();};
+   speed.onchange=()=>{scope.pausePlayback?.();playbackSpeed=Number(speed.value);savePreferences();};
+   put(panel,sizeLabel,speedLabel,h("p","rv7-layout-help","Картки показників на широкому екрані. Схема обладнання завжди залишається доступною."));
+   const settingsRows=h("div","rv7-layout-kpis"),names={pv:"Генерація PV",load:"Споживання",battery:"Заряд АКБ",grid:"Мережа"};
+   function drawSettings(focusKey,focusDirection){
+    settingsRows.replaceChildren();
+    kpiOrder.forEach((key,i)=>{
+     const row=h("div","rv7-layout-kpi-row"),label=h("label"),check=h("input");check.type="checkbox";check.checked=!hiddenKpis.has(key);check.setAttribute("aria-label","Показувати картку "+names[key]);
+     check.onchange=()=>{if(check.checked)hiddenKpis.delete(key);else hiddenKpis.add(key);savePreferences();applyKpis();};
+     put(label,check,h("span","",names[key]));row.appendChild(label);
+     for(const [delta,glyph,word] of [[-1,"↑","вище"],[1,"↓","нижче"]]){
+      const button=h("button","rv7-range",glyph);button.type="button";button.setAttribute("aria-label","Перемістити "+names[key]+" "+word);button.disabled=i+delta<0||i+delta>=kpiOrder.length;
+      button.onclick=()=>{[kpiOrder[i],kpiOrder[i+delta]]=[kpiOrder[i+delta],kpiOrder[i]];savePreferences();applyKpis();drawSettings(key,delta);};
+      row.appendChild(button);if(key===focusKey&&delta===focusDirection&&!button.disabled)queueMicrotask(()=>button.focus());
+     }
+     settingsRows.appendChild(row);
+    });
+   }
+   const reset=h("button","rv7-range","Відновити розташування");reset.type="button";
+   reset.onclick=()=>{kpiOrder=[...defaultKpis];hiddenKpis.clear();chartDensity="normal";playbackSpeed=1200;chartFirst=false;scope.pausePlayback?.();size.value="normal";speed.value="1200";savePreferences();applyKpis();applyDensity();applyOrder();drawSettings();};
+   put(panel,settingsRows,reset);options.appendChild(panel);chartCard.appendChild(options);applyDensity();drawSettings();
    layout.appendChild(shell);
    // Shared report discrepancies are engineering details, not overview notifications.
    const operationalWarnings=snap.warnings.filter(reason=>!reason.startsWith("Покази вузла «"));
