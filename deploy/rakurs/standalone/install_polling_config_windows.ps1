@@ -78,6 +78,7 @@ GRANT INSERT (device_key,kind,model,serial_number,created_at_utc)
 GRANT UPDATE (model,serial_number) ON rakurs.rakurs_devices
  TO 'rakurs_web'@'192.168.5.31';
 GRANT INSERT ON rakurs.rakurs_parallel_members TO 'rakurs_web'@'192.168.5.31';
+GRANT UPDATE (last_login_at_utc,session_version) ON rakurs.rakurs_users TO 'rakurs_web'@'192.168.5.31';
 '@
 Write-Host '=== GRANT ONLY ADMIN CONFIGURATION TABLE RIGHTS ==='
 & $MySql @Base "--execute=$Grants"
