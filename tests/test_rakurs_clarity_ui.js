@@ -34,6 +34,7 @@ class Node {
     this.classList = {add() {}};
   }
   appendChild(child) { this.childNodes.push(child); return child; }
+  insertBefore(child, reference) { const i=this.childNodes.indexOf(reference); if(i<0)throw new Error('Reference is not a child'); this.childNodes.splice(i,0,child); return child; }
   append(...children) { this.childNodes.push(...children); }
   replaceChildren(...children) { this.childNodes = children; }
   cloneNode(deep) {
@@ -270,7 +271,9 @@ async function run() {
   assert(css.includes("@media(max-width:760px)"));
   assert(css.includes("prefers-reduced-motion"));
   assert(html.includes('href="/static/parallel-twin-20261125.css?v=rakurs-ux4-20261126-1"'));
-  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261127-product31"'));
+  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product51"'));
+  assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-51"'));
+  assert(html.indexOf('src="/static/rakurs-product-charts.js')<html.indexOf('src="/static/app-parallel-twin-20261125.js'));
   assert(/\.trend-section\.full-trends \.trend-grid\s*\{\s*grid-template-columns:\s*repeat\(2,minmax\(0,1fr\)\)/.test(chartCss),
     "The dedicated charts route must have two compact columns");
   assert(/@media\(max-width:760px\)/.test(chartCss),

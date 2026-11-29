@@ -1,0 +1,158 @@
+"use strict";
+/* Shared product charts. The selected cursor is a real UTC sample, not a rounded millisecond. */
+(function(root,factory){
+ const api=factory(root);
+ if(typeof module==="object"&&module.exports)module.exports=api;
+ else root.RakursProductCharts=api;
+})(typeof window!=="undefined"?window:globalThis,function(root){
+ const entries=new Set();
+ let cursor=null,range=null,scheduled=false,observer=null,resizer=null,theme=null,hoverFrame=0,pendingHover=null;
+ const validNumber=v=>v===null||v===undefined||v===""?null:Number.isFinite(Number(v))?Number(v):null;
+ function canonical(stamp){
+  const t=Date.parse(stamp);if(!Number.isFinite(t))return null;
+  const f=String(stamp).match(/\.(\d{1,6})(?:Z|[+-]\d\d:\d\d)$/i)?.[1]||"";
+  return new Date(t).toISOString().slice(0,19)+"."+f.padEnd(6,"0")+"Z";
+ }
+ function micros(stamp){const s=canonical(stamp);return s?Date.parse(s)*1000+Number(s.slice(23,26)):NaN;}
+ function points(raw,origin,limit){
+  const input=(raw||[]).map(p=>({stamp:p.observed_at_utc,x:micros(p.observed_at_utc)-origin,y:validNumber(p.value_decimal),breakBefore:!!p.breakBefore})).filter(p=>Number.isFinite(p.x)).sort((a,b)=>a.x-b.x);
+  const gaps=input.slice(1).map((p,i)=>p.x-input[i].x).filter(n=>n>0).sort((a,b)=>a-b);
+  const gap=Number.isFinite(limit)?limit*1000:Math.max(1200000000,3*(gaps[Math.floor((gaps.length-1)/2)]||0));
+  const data=[],single=[];
+  input.forEach((p,i)=>{
+   const a=input[i-1],b=input[i+1],before=!a||a.y===null||p.breakBefore||p.x-a.x>gap,after=!b||b.y===null||b.breakBefore||b.x-p.x>gap;
+   if(a&&(p.breakBefore||p.x-a.x>gap))data.push([(p.x+a.x)/2,null]);
+   data.push([p.x,p.y]);if(p.y!==null&&before&&after)single.push([p.x,p.y]);
+  });
+  return {input,data,single};
+ }
+ const dateFmt=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+ const timeText=s=>s?dateFmt.format(new Date(s))+(canonical(s)?.slice(20,26)!=="000000"?"."+canonical(s).slice(20,26):""):"—";
+ function color(key,slot=1,dark=false){
+  const k=String(key||"");
+  if(/^pv/.test(k)||k==="solar")return slot===2?(dark?"#ff9878":"#c44d25"):(dark?"#ffca70":"#ae6808");
+  if(/^(battery|bms)/.test(k))return dark?"#73d5b0":"#168269";
+  if(/^grid/.test(k))return dark?"#c2aff5":"#7762b5";
+  if(/^load/.test(k))return dark?"#70b7ff":"#246bb5";
+  return slot===2?(dark?"#ff9878":"#c44d25"):(dark?"#70b7ff":"#246bb5");
+ }
+ function setRange(start,end){if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end||end-start>31*86400000)return false;range={start,end};return true;}
+ function select(stamp,source){const next=canonical(stamp);if(next===cursor)return;cursor=next;for(const e of entries)if(e!==source&&e.host.isConnected&&e.sync)e.show(cursor);}
+ function hover(stamp,source){pendingHover={stamp,source};if(!hoverFrame)hoverFrame=root.requestAnimationFrame(()=>{hoverFrame=0;const h=pendingHover;for(const e of entries)if(e!==h.source&&e.sync&&e.host.isConnected)e.hover?.(h.stamp);});}
+ function nearest(values,target){let lo=0,hi=values.length-1;if(!values.length||!Number.isFinite(target))return -1;while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}return lo&&target-values[lo-1]<=values[lo]-target?lo-1:lo;}
+ function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
+ function schedule(){if(scheduled)return;scheduled=true;root.requestAnimationFrame(scan);}
+ function scan(){
+  scheduled=false;const nextTheme=root.document.body?.dataset.theme||"light",changed=theme!==nextTheme;theme=nextTheme;
+  for(const e of entries){
+   if(!e.host.isConnected){if(e.seen||performance.now()-e.created>5000)e.dispose();continue;}
+   e.seen=true;
+   if(!e.canvas.clientWidth||!e.canvas.clientHeight)continue;
+   try{if(!e.chart)e.mount();else if(changed)e.redraw();}
+   catch(error){console.warn("RAKURS product chart fallback",error);e.fallback();}
+  }
+ }
+ function watch(){
+  if(observer)return;
+  observer=new MutationObserver(records=>{
+   if(records.some(r=>r.type==="attributes"||r.type==="childList"&&[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&!n.closest?.(".product-echarts-canvas"))))schedule();
+  });
+  observer.observe(root.document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["data-theme","open","hidden"]});
+  resizer=new ResizeObserver(records=>{for(const r of records){const e=r.target.__rakursProductEntry;if(!e)continue;if(e.chart&&r.target.clientWidth&&r.target.clientHeight)e.chart.resize();else schedule();}});
+ }
+ function bars(config){
+  if(!available()||!config.entries?.length)return null;
+  const host=document.createElement("div");host.className="product-echarts-bars";
+  host.setAttribute("role","img");host.setAttribute("aria-label",config.label);
+  const canvas=document.createElement("div");canvas.className="product-echarts-canvas";canvas.style.height=Math.max(110,config.entries.length*27+45)+"px";host.appendChild(canvas);
+  let chart=null,disposed=false;
+  const e={host,canvas,chart:null,sync:false,created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
+  function redraw(){
+   if(!chart)return;const dark=root.document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
+   chart.setOption({animation:false,grid:{left:48,right:62,top:8,bottom:27},xAxis:{type:"value",axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},yAxis:{type:"category",inverse:true,data:config.entries.map(x=>x.name),axisLabel:{color:muted}},tooltip:{trigger:"item",renderMode:"richText",confine:true,formatter:p=>p.name+": "+p.value+" "+config.unit},series:[{type:"bar",barMaxWidth:16,data:config.entries.map((x,i)=>({value:x.value,itemStyle:{color:color("phase",i%2+1,dark),borderRadius:3}})),label:{show:true,position:"right",color:ink,fontSize:10,formatter:p=>p.value==null?"—":String(p.value).replace(".",",")+" "+config.unit}}]},{notMerge:true});
+   host.dataset.engine="echarts";
+  }
+  function mount(){chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;redraw();}
+  function dispose(){if(disposed)return;disposed=true;resizer?.unobserve(canvas);chart?.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
+  function fallback(){dispose();const legacy=config.fallback?.();if(legacy&&host.isConnected)host.replaceWith(legacy);else canvas.textContent="Діаграма недоступна";}
+  watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();return host;
+ }
+ function create(config){
+  if(!available())return null;
+  const host=document.createElement("div");host.className="chart product-timeseries product-echarts";host.tabIndex=0;host.setAttribute("role","group");host.setAttribute("aria-label",config.label||"Інтерактивний графік · стрілки вибирають запис");
+  const caption=document.createElement("div");caption.className="product-chart-label";
+  const canvas=document.createElement("div");canvas.className="product-echarts-canvas";
+  host.append(caption,canvas);
+  const prepared=(config.lines||[]).map(l=>({...l,points:l.points||[],byStamp:new Map((l.points||[]).map(p=>[canonical(p.observed_at_utc),p]))}));
+  const measured=prepared.some(l=>!l.forecast&&l.points.some(p=>validNumber(p.value_decimal)!==null));
+  const stamps=[...new Map(prepared.filter(l=>!measured||!l.forecast).flatMap(l=>l.points.filter(p=>validNumber(p.value_decimal)!==null).map(p=>[canonical(p.observed_at_utc),p.observed_at_utc])).filter(x=>x[0])).entries()].sort((a,b)=>a[0].localeCompare(b[0]));
+  if(!stamps.length)return null;
+  const origin=Number.isFinite(config.start)?Math.min(config.start*1000,micros(stamps[0][0])):micros(stamps[0][0]),end=Number.isFinite(config.end)?Math.max(config.end*1000,micros(stamps.at(-1)[0])):micros(stamps.at(-1)[0]);
+  const max=Math.max(1,end-origin),coords=stamps.map(([s])=>micros(s)-origin);
+  let selected=config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
+  let chart=null,disposed=false,zoom=null,hoverStamp=null;
+  const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover};
+  function show(stamp){
+   selected=canonical(stamp);
+   host.dataset.stamp=selected||"";
+   caption.textContent=timeText(selected)+(selected&&(micros(selected)<origin||micros(selected)>end)?" · поза періодом":"");
+   if(!chart)return;
+   const x=micros(selected)-origin;
+   chart.setOption({series:[{id:"shared-cursor",markLine:{data:Number.isFinite(x)&&x>=0&&x<=max?[{xAxis:x}]:[]}}]});
+  }
+  function showHover(stamp){
+   if(!chart)return;const x=micros(stamp)-origin;if(stamp===hoverStamp)return;hoverStamp=stamp;
+   chart.setOption({series:[{id:"shared-hover",markLine:{data:Number.isFinite(x)&&x>=0&&x<=max?[{xAxis:x}]:[]}}]});
+  }
+  function pick(index){
+   if(index<0||index>=stamps.length)return;
+   const [s,raw]=stamps[index];show(s);if(e.sync)select(s,e);config.onSelect?.(raw,Date.parse(raw));
+  }
+  function redraw(){
+   if(!chart||disposed)return;
+   const dark=root.document.body.dataset.theme==="dark",style=getComputedStyle(host),ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2",bg=dark?"#14293e":"#fff";
+   const fmt=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(max>86400000000?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit"});
+   const series=[];
+   prepared.forEach((l,i)=>{
+    const c=l.color||color(l.key||config.key,l.slot||1,dark),p=points(l.points,origin,config.maxGap);
+    series.push({id:"line-"+i,name:l.label||config.unit||"Показник",type:"line",data:p.data,connectNulls:false,showSymbol:false,smooth:false,animation:false,lineStyle:{color:c,width:2.4,type:l.dashed||l.forecast?"dashed":"solid"},itemStyle:{color:c},emphasis:{disabled:true},...(config.area?{areaStyle:{color:new root.echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:c+"30"},{offset:1,color:c+"04"}])}}:{})});
+    if(p.single.length)series.push({id:"single-"+i,type:"scatter",data:p.single,symbolSize:5,itemStyle:{color:c},silent:true,tooltip:{show:false}});
+   });
+   const x=micros(selected)-origin;
+   series.push({id:"shared-cursor",type:"line",data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:dark?"#dce9ff":"#35516a",width:1.5,type:"dashed"},data:Number.isFinite(x)&&x>=0&&x<=max?[{xAxis:x}]:[]}});
+   series.push({id:"shared-hover",type:"line",data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:muted,width:1,type:"dotted"},data:[]}});
+   if(config.guides?.length)series.push({id:"guides",type:"line",data:[],silent:true,markLine:{symbol:"none",label:{show:false},lineStyle:{color:"#b57219",type:"dashed"},data:config.guides.map(y=>({yAxis:y}))}});
+   const areas=(config.band||[]).filter(b=>Number.isFinite(Number(b.low))&&Number.isFinite(Number(b.high))).map(b=>[{coord:[micros(b.start)-origin,Number(b.low)]},{coord:[micros(b.end)-origin,Number(b.high)]}]);
+   if(config.highlight)areas.push([{xAxis:config.highlight[0]*1000-origin},{xAxis:config.highlight[1]*1000-origin}]);
+   if(areas.length)series.push({id:"bands",type:"line",data:[],silent:true,markArea:{silent:true,itemStyle:{color:"#8794a340"},data:areas}});
+   const tooltip=params=>{
+    const idx=nearest(coords,Number(params?.[0]?.axisValue));if(idx<0)return "";
+    const stamp=stamps[idx][0];
+    return [timeText(stamp),...prepared.map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":String(v).replace(".",",")+" "+config.unit);})].join("\n");
+   };
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},grid:{left:51,right:14,top:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,splitNumber:canvas.clientWidth<500?3:6,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,...zoom}]}:{}),series},{notMerge:true});
+   host.dataset.engine="echarts";hoverStamp=null;
+  }
+  function mount(){
+   chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;
+   chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z)zoom={start:z.start,end:z.end};});
+   chart.getZr().on("click",ev=>{if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);pick(nearest(coords,p[0]));});
+   chart.getZr().on("mousemove",ev=>{if(!e.sync||!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=nearest(coords,p[0]);if(idx>=0)hover(stamps[idx][0],e);});
+   chart.getZr().on("globalout",()=>{if(e.sync)hover(null,e);});
+   redraw();show(selected);
+  }
+  function dispose(){if(disposed)return;disposed=true;resizer?.unobserve(canvas);if(chart)chart.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
+  function fallback(){dispose();const legacy=config.fallback?.();if(legacy&&host.isConnected)host.replaceWith(legacy);else{canvas.textContent="Графік тимчасово недоступний";host.dataset.engine="error";}}
+  host.showStamp=(ms,active,exact)=>show(exact||new Date(ms).toISOString());
+  host.addEventListener("keydown",ev=>{
+   if(!["Home","End","ArrowLeft","ArrowRight"].includes(ev.key))return;
+   ev.preventDefault();const index=nearest(coords,micros(selected)-origin);
+   pick(ev.key==="Home"?0:ev.key==="End"?coords.length-1:Math.max(0,Math.min(coords.length-1,index+(ev.key==="ArrowLeft"?-1:1))));
+  });
+  host.resetZoom=()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});};
+  host.chartInstance=()=>chart;
+  show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
+  return host;
+ }
+ return Object.freeze({canonical,micros,points,color,available,create,bars,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
+});

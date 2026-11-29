@@ -525,15 +525,15 @@ def run():
                             assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]
                             hourly.screenshot(path=str(OUT/f"hourly-balance-{width}.png"))
 
-                            page.wait_for_selector(".product-comparison-card .product-timeseries")
-                            assert page.locator(".product-overlay-line").count()==2
+                            page.wait_for_selector(".product-comparison-card .product-echarts[data-engine=echarts]")
+                            assert page.locator(".product-comparison-card .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                             page.wait_for_selector(".product-energy-row")
                             assert page.locator(".product-energy-row").count()==12
                             assert page.locator(".period-column").count()==2
                             assert "Зменшення лічильника" not in page.locator(".product-energy-row").first.inner_text()
                             page.get_by_label("Показник порівняння").select_option("load_power")
-                            page.wait_for_function("document.querySelectorAll('.product-overlay-line').length===1")
-                            series=page.locator(".trend-card svg").first
+                            page.wait_for_function("(()=>{const e=document.querySelector('.product-comparison-card .product-echarts-canvas');return e&&echarts.getInstanceByDom(e)?.getOption().series.filter(s=>s.id.startsWith('line-')).length===1})()")
+                            series=page.locator(".trend-card .product-timeseries").first
                             series.focus()
                             page.keyboard.press("Home")
                             assert "Навантаження" in page.locator(".period-tooltip").inner_text()
@@ -559,7 +559,7 @@ def run():
                             page.get_by_role("button",name="Найбільший розкид за добу").click()
                             page.wait_for_function("document.querySelector('.battery-module strong')?.textContent==='Модуль 2'")
                             assert "60 мВ" in page.locator(".battery-module").first.inner_text()
-                            assert page.locator(".battery-plots svg").count()==2
+                            assert page.locator(".battery-plots .product-echarts").count()==2
                             assert page.locator(".battery-cell").count()==2
                             page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}.png"))
                             assert page.locator(".bms-summary").count()==1
@@ -603,16 +603,17 @@ def run():
                             panel.locator(".solar-tracker-row").first.wait_for()
                             assert panel.locator(".solar-tracker-row").count()==4
                             assert "322 В" in panel.locator(".solar-trackers").inner_text()
-                            assert panel.locator(".product-overlay-line").count()==2
-                            panel.locator("svg").focus()
+                            panel.locator(".product-echarts[data-engine=echarts]").first.wait_for()
+                            assert panel.locator(".product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
+                            panel.locator(".product-timeseries").first.focus()
                             page.keyboard.press("Home")
                             page.wait_for_function("document.querySelector('.solar-frame-time')?.textContent.includes('02:00')")
                             panel.screenshot(path=str(OUT/f"solar-analysis-{width}.png"))
                             assert page.locator(".product-mppt").count()==1
                             assert page.locator(".product-mppt .product-phase-card").count()==2
                             page.locator(".product-forecast summary").click()
-                            page.wait_for_selector(".product-forecast .product-overlay-line")
-                            assert page.locator(".product-forecast .product-overlay-line").count()==2
+                            page.wait_for_selector(".product-forecast .product-echarts[data-engine=echarts]")
+                            assert page.locator(".product-forecast .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                         if route=="events":
                             tl=page.locator(".state-timeline")
                             tl.locator(".state-active").first.click()
@@ -636,7 +637,7 @@ def run():
                             wb.get_by_role("button",name="Додати показник поруч").click()
                             wb.get_by_label("Показник",exact=True).select_option("battery_soc")
                             wb.get_by_role("button",name="Додати показник поруч").click()
-                            page.wait_for_function("document.querySelectorAll('.archive-plots svg').length === 2")
+                            page.wait_for_function("document.querySelectorAll('.archive-plots .product-timeseries').length === 2")
                             wb.get_by_role("button",name="Попередній запис").click()
                             assert len(set(wb.locator(".product-chart-label").all_text_contents()))==1
                             with page.expect_download() as exported:
@@ -649,7 +650,7 @@ def run():
                             chosen=wb.locator(".period-reading").inner_text()
                             assert link.count("s=")==3
                             page.goto(link)
-                            page.wait_for_function("document.querySelectorAll('.archive-plots svg').length === 2")
+                            page.wait_for_function("document.querySelectorAll('.archive-plots .product-timeseries').length === 2")
                             assert wb.locator(".period-reading").inner_text()==chosen
                             wb.screenshot(path=str(OUT/f"archive-multi-{width}.png"))
                         if route in {"history","archive","trends","parallel"}:
@@ -675,14 +676,40 @@ def run():
                             panel.get_by_label("Показник потужності").select_option("4")
                             assert "5 кВт" in panel.locator(".pair-detail-row").first.inner_text()
                             panel.get_by_role("button",name="Година навколо точки").click()
+                            page.wait_for_function("""()=>{const graphs=[...document.querySelectorAll('.pair-comparison .product-echarts')];return graphs.length===2&&graphs.every(g=>g.dataset.engine==='echarts'&&g.chartInstance()?.getOption().series.some(s=>s.id.startsWith('line-')&&s.data.some(p=>p[1]!=null)))}""")
+                            # Screenshots are taken only after the newly mounted chart paints.
+                            page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                             panel.screenshot(path=str(OUT/f"pair-{width}.png"))
                             assert not page.locator("details.parallel-raw-viewer").first.get_attribute("open")
                             page.locator("details.parallel-raw-viewer summary").first.click()
                             assert page.locator("details.parallel-raw-viewer").first.get_attribute("open") is not None
+                        if route in {"trends","history","archive","parallel","pv","battery","grid","load"}:
+                            page.wait_for_selector("#content .product-echarts[data-engine=echarts]",timeout=20000)
+                            assert page.locator("#content .product-echarts[data-engine=error]").count()==0
+                            assert page.locator("#content svg.product-timeseries:visible").count()==0
                         page.screenshot(path=str(OUT / f"route_{route}_{width}_{theme}.png"),full_page=True,animations="disabled")
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
+                # One cursor and period must follow the operator across workspaces.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();page.goto(base+"/#/trends",wait_until="load")
+                graph=page.locator(".trend-card .product-echarts[data-engine=echarts]").first
+                graph.wait_for();graph.focus();page.keyboard.press("Home")
+                selected=graph.get_attribute("data-stamp")
+                assert selected and page.evaluate("RakursProductCharts.getCursor()")==selected
+                assert len(set(page.locator(".trend-card .product-echarts").evaluate_all("els=>els.map(el=>el.dataset.stamp)")))==1
+                initial_range=page.evaluate("RakursProductCharts.getRange()")
+                page.evaluate("location.hash='#/history'")
+                page.wait_for_selector(".history-workspace .product-echarts[data-engine=echarts]")
+                assert page.evaluate("RakursProductCharts.getCursor()")==selected
+                assert page.evaluate("RakursProductCharts.getRange()")==initial_range
+                assert page.locator(".history-workspace .product-echarts").first.get_attribute("data-stamp")==selected
+                page.evaluate("location.hash='#/system'")
+                page.wait_for_selector(".product-health")
+                page.wait_for_function("RakursProductCharts.diagnostics().instances===0")
+                context.close()
+                print("RAKURS_UNIFIED_PRODUCT_CURSOR_RANGE_AND_CHART_DISPOSAL=PASS")
                 # Real standalone server-rendered templates, both themes on desktop and phone.
                 for width,height in [(390,844),(1440,900)]:
                     context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")

@@ -804,3 +804,13 @@ body[data-theme=dark] .rv7,.rv7[data-theme=dark]{--v7-pv2:#ff9878}
 .rv7 .rv7-direction-markers{pointer-events:none;opacity:1}
 .rv7 .rv7-monitor .rv7-monitor-arrow{fill:#fff;stroke:#16273b;stroke-width:1.7;stroke-linejoin:round;paint-order:stroke fill;opacity:1;filter:none;vector-effect:non-scaling-stroke}
 @media(prefers-reduced-motion:reduce){.rv7 .rv7-direction-markers{display:inline;opacity:1}}
+
+/* Shared ECharts product workspace, including lazy-mounted technical charts. */
+body[data-theme] .product-timeseries.product-echarts{width:100%;max-height:none;min-width:0;overflow:hidden;cursor:default}
+body[data-theme] .product-echarts-canvas{width:100%;height:clamp(255px,24vw,360px);min-width:0;overflow:hidden}
+body[data-theme] .product-echarts .product-chart-label{color:var(--ux-title);font-size:12px;padding:4px 8px;text-align:right;font-variant-numeric:tabular-nums;min-height:22px}
+body[data-theme] .product-echarts-bars{width:100%;min-width:0;overflow:hidden}
+body[data-theme] .product-echarts-bars .product-echarts-canvas{min-height:100px}
+@media(max-width:760px){body[data-theme] .product-echarts-canvas{height:255px}body[data-theme] .product-echarts .product-chart-label{font-size:11px}}
+
+.rv7-stream-aura{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;filter:blur(1.5px)}
