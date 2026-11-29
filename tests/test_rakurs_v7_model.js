@@ -174,3 +174,15 @@ for(const mobile of [false,true]){
  }
 }
 console.log("RAKURS_MONITOR_DISTINCT_LAYOUTS=PASS");
+
+// Differences require two comparable exact-frame reports; no time interpolation.
+const conflictSnap=M.snapshot(cfg);
+assert.equal(conflictSnap.reports.battery_soc.comparison.status,"aligned");
+assert(Math.abs(conflictSnap.reports.battery_soc.comparison.delta-1.8)<1e-9);
+assert.equal(conflictSnap.reports.battery_soc.reading.confidence,"unverified");
+assert.equal(conflictSnap.reports.battery_soc.reading.measured_at_utc,conflictSnap.reports.battery_soc.reading.observed_at_utc);
+const shifted={...d2,values:{...d2.values,battery_soc:row(73.8,"%","2026-11-25T00:16:18.000001Z")}};
+assert.deepEqual(M.snapshot({...cfg,devices:[d1,shifted]}).reports.battery_soc.comparison,{status:"unaligned",delta:null,unit:"%"});
+assert.equal(M.snapshot({...cfg,devices:[d1]}).reports.battery_soc.comparison.status,"missing");
+assert.equal(M.snapshot({...cfg,devices:[d1,{...d2,values:{...d2.values,battery_soc:row(73.8,"V")}}]}).reports.battery_soc.comparison.status,"unit_mismatch");
+console.log("RAKURS_SHARED_REPORT_COMPARISON_EXACT_FRAME=PASS");
