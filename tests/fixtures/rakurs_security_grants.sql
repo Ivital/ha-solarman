@@ -8,3 +8,6 @@ GRANT SELECT,UPDATE ON rakurs_security.rakurs_poll_settings TO 'rakurs_ci_web'@'
 GRANT INSERT (device_key,kind,model,serial_number,created_at_utc) ON rakurs_security.rakurs_devices TO 'rakurs_ci_web'@'%';
 GRANT UPDATE (model,serial_number) ON rakurs_security.rakurs_devices TO 'rakurs_ci_web'@'%';
 GRANT INSERT ON rakurs_security.rakurs_parallel_members TO 'rakurs_ci_web'@'%';
+
+GRANT UPDATE (last_used_step) ON rakurs_security.rakurs_user_mfa TO 'rakurs_ci_web'@'%';
+GRANT UPDATE (consumed_at_utc) ON rakurs_security.rakurs_mfa_recovery TO 'rakurs_ci_web'@'%';
