@@ -250,6 +250,19 @@ for device in snap["devices"]:
     assert all(v["device_key"] == device["device_key"] for v in device["values"].values())
 print("BATCH_SNAPSHOT_REGISTERED_SLOTS_AND_PROVENANCE=PASS")
 print("BATCH_SNAPSHOT_SERVER_TIMING="+snapshot.headers.get("Server-Timing","unavailable"))
+from zoneinfo import ZoneInfo
+from datetime import timezone
+from datetime import datetime as _datetime
+_profile_stamps=[v["observed_at_utc"] for d in snap["devices"] for v in d["values"].values() if v.get("observed_at_utc")]
+if _profile_stamps:
+    _profile_date=max(_datetime.fromisoformat(t.replace("Z","+00:00")) for t in _profile_stamps).astimezone(ZoneInfo("Europe/Kyiv")).date().isoformat()
+    _profile=c.get("/api/v1/energy/profile?period=day&date="+_profile_date,base_url="https://localhost")
+    assert _profile.status_code==200,_profile.get_data(as_text=True)
+    _p=_profile.get_json()
+    assert _p["aggregation_verified"] is False and len(_p["buckets"]) in (23,24,25)
+    assert all(set(b["channels"])=={"pv1","pv2","load_energy_total","grid_import_total","grid_export_total","battery_charge_total","battery_discharge_total"} for b in _p["buckets"])
+    print("ENERGY_PROFILE_PROVENANCE_AND_CALENDAR=PASS")
+    print("ENERGY_PROFILE_SERVER_TIMING="+_profile.headers.get("Server-Timing","unavailable"))
 rejected = c.get("/api/v1/parallel/latest?device=simulated_deye_sg05lp3",
                  base_url="https://localhost")
 assert rejected.status_code == 404
