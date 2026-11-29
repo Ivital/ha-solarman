@@ -226,7 +226,31 @@ try:
     assert not any(r["day"]=="2025-10-28" for r in baseline)
     daily_perf={"53":timed(lambda:legacy_daily(1)),"54":timed(lambda:batch_daily(1))}
     daily_plan=query("EXPLAIN FORMAT=JSON "+daily_sql,daily_params)
-    report={"daily_pv_exact_parity":True,"daily_pv_batch_sql_calls":1,
+    # Inventory queries must match the production schema, including the
+    # secondary signal/time index and the foreign-key relationship.
+    execute("ALTER TABLE rakurs_samples ADD INDEX idx_bench_signal_time(signal_id,observed_at_utc)")
+    old_inventory="SELECT COUNT(DISTINCT signal_id) AS n FROM rakurs_samples"
+    old_signals=("SELECT DISTINCT s.signal_key,s.label_uk,s.unit FROM rakurs_signals AS s "
+                 "JOIN rakurs_samples AS m ON m.signal_id=s.id ORDER BY s.label_uk LIMIT 500")
+    with patch.object(module,"one",side_effect=lambda sql,params=():record(sql,params)[0] if "FROM rakurs_signals s" in sql else None):
+        _,count,_=module.status_inventory()
+    count_sql,count_params=observed[-1]
+    assert count==query(old_inventory)[0]
+    # Compare the full ordered catalog without LIMIT so equal-label ties
+    # cannot accidentally invalidate the parity assertion.
+    with patch.object(module,"rows",side_effect=record):
+        with module.app.test_request_context("/api/v1/signals"):
+            module.signals()
+    signal_sql,signal_params=observed[-1]
+    def full_catalog(sql,params=()):
+        return sorted(query(sql.replace(" LIMIT 500",""),params),key=lambda r:r["signal_key"])
+    assert full_catalog(old_signals)==full_catalog(signal_sql,signal_params)
+    inventory_perf={"53":timed(lambda:query(old_inventory)),"54":timed(lambda:query(count_sql,count_params))}
+    signals_perf={"53":timed(lambda:query(old_signals)),"54":timed(lambda:query(signal_sql,signal_params))}
+    inventory_plan=query("EXPLAIN FORMAT=JSON "+count_sql,count_params)
+    report={"inventory_exact_parity":True,"signal_catalog_exact_parity":True,
+            "inventory_timings":inventory_perf,"signal_catalog_timings":signals_perf,
+            "inventory_explain":inventory_plan,"daily_pv_exact_parity":True,"daily_pv_batch_sql_calls":1,
             "daily_pv_timings":daily_perf,"daily_pv_explain":daily_plan,
             "bms_exact_parity":True,"bms_cells":len(bms),"bms_samples":2*1279*48,
             "bms_timings":bms_perf,"bms_explain":bms_plans,
@@ -237,6 +261,6 @@ try:
             "calendar_counter_parity":True,"day_buckets":len(bounds),"month_buckets":len(month_bounds),
             "reset_null_partial_covered":True,"explain":plans}
     (OUT/"sql-release53.json").write_text(json.dumps(report,indent=2,default=str))
-    print("RAKURS_53_SQL_COMPARISON="+json.dumps({k:v for k,v in report.items() if k not in {"explain","bms_explain","annual_full_year_explain","daily_pv_explain"}}),flush=True)
+    print("RAKURS_53_SQL_COMPARISON="+json.dumps({k:v for k,v in report.items() if k not in {"explain","bms_explain","annual_full_year_explain","daily_pv_explain","inventory_explain"}}),flush=True)
 finally:
     db.close()
