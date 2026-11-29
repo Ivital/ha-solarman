@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import json
 import os
 import re
 import secrets
@@ -16,13 +17,14 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from flask import abort, g, jsonify, redirect, render_template, request, session, url_for
+from flask import abort, current_app, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 from . import mfa
 
 LOG = logging.getLogger("rakurs.auth")
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
 SESSION_SECONDS = 8 * 60 * 60
+ADMIN_SESSION_SECONDS = 4 * 60 * 60
 LOCKOUT_ATTEMPTS = 5
 LOCKOUT_SECONDS = 15 * 60
 DUMMY_HASH = generate_password_hash(secrets.token_urlsafe(24), method="scrypt:32768:8:1")
@@ -89,6 +91,43 @@ def _client_addr():
     return request.remote_addr or "unknown"
 
 
+def session_seconds(role):
+    # Absolute lifetime, not refreshed by automatic monitoring requests.
+    name, default = (("RAKURS_ADMIN_SESSION_SECONDS", ADMIN_SESSION_SECONDS)
+                     if role == "admin" else ("RAKURS_VIEWER_SESSION_SECONDS", SESSION_SECONDS))
+    try:
+        return max(300, min(SESSION_SECONDS, int(os.environ.get(name, str(default)))))
+    except ValueError:
+        return default
+
+
+def audit_event(event, outcome, *, user=None, reason=None, status=None, target=None):
+    """Bounded JSON log for journald, without raw inputs, tokens or secrets."""
+    account = user if user is not None else g.get("rakurs_user")
+    record = {"event": event, "outcome": outcome,
+              "at_utc": datetime.now(timezone.utc).isoformat()}
+    if account:
+        record["user_id"] = int(account["id"])
+        if account.get("role") in {"admin", "viewer"}:
+            record["role"] = account["role"]
+    if reason is not None:
+        record["reason"] = reason
+    if status is not None:
+        record["http_status"] = int(status)
+    if target is not None:
+        record["device_id"] = int(target)
+    # Pseudonymize the trusted peer using the server-side session key.
+    key = current_app.secret_key
+    if key:
+        if isinstance(key, str):
+            key = key.encode("utf-8")
+        record["source"] = hmac.new(key, ("audit-ip:"+_client_addr()).encode("utf-8"),
+                                    hashlib.sha256).hexdigest()[:24]
+    # WARNING ensures visibility in the default gunicorn/systemd log setup.
+    LOG.warning("RAKURS_SECURITY_AUDIT %s", json.dumps(record, ensure_ascii=True,
+                                                      separators=(",", ":")))
+
+
 def init_auth(app, one, conn):
     secret = load_key()
     app.config.update(
@@ -98,6 +137,7 @@ def init_auth(app, one, conn):
         SESSION_COOKIE_SECURE=True,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_REFRESH_EACH_REQUEST=False,
         PERMANENT_SESSION_LIFETIME=timedelta(seconds=SESSION_SECONDS),
         PREFERRED_URL_SCHEME="https",
     )
@@ -120,6 +160,7 @@ def init_auth(app, one, conn):
             time.time() - authenticated_at > SESSION_SECONDS
             or authenticated_at > time.time() + 60
         ):
+            audit_event("session_rejected", "denied", reason="expired_or_invalid_time")
             session.clear()
             return _error_response()
         user = one(
@@ -128,13 +169,33 @@ def init_auth(app, one, conn):
         )
         if (user is None or not user["is_active"]
                 or user["session_version"] != expected_version):
+            audit_event("session_rejected", "denied", user=user, reason="revoked_or_inactive")
+            session.clear()
+            return _error_response()
+        if time.time() - authenticated_at > session_seconds(user["role"]):
+            audit_event("session_rejected", "denied", user=user, reason="role_lifetime")
             session.clear()
             return _error_response()
         if mfa.required() and user["role"] == "admin" and session.get("mfa") is not True:
+            audit_event("session_rejected", "denied", user=user, reason="mfa_required")
             session.clear()
             return _error_response()
         g.rakurs_user = user
         return None
+
+    @app.after_request
+    def audit_admin_response(response):
+        # Audit all attempts on the fixed mutating routes, including rejected
+        # requests. Do not log bodies, query strings, paths or headers.
+        actions = {"config_polling": "polling_change",
+                   "config_create_device": "device_create",
+                   "config_update_device": "device_update"}
+        action = actions.get(request.endpoint)
+        if action and request.method == "POST":
+            status = response.status_code
+            audit_event(action, "success" if 200 <= status < 300 else "denied" if status < 500 else "error",
+                        status=status, target=(request.view_args or {}).get("device_id"))
+        return response
 
     def blocked(keys):
         now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -189,6 +250,7 @@ def init_auth(app, one, conn):
         # another IP must not lock a victim's account globally.
         keys = (_attempt_key("login-source-v2", username.lower()+"\x00"+_client_addr()),)
         if blocked(keys):
+            audit_event("login", "denied", reason="rate_limited", status=429)
             return render_template(
                 "login.html", csrf=_csrf(), next_path=next_path,
                 error="Тимчасове блокування після невдалих спроб. Спробуйте через 15 хвилин."
@@ -205,7 +267,7 @@ def init_auth(app, one, conn):
         valid = check_password_hash(candidate_hash, password)
         if not user or not user["is_active"] or not valid:
             record_failure(keys)
-            LOG.warning("Invalid Rakurs login attempt")
+            audit_event("login", "denied", user=user, reason="credentials", status=401)
             return render_template(
                 "login.html", csrf=_csrf(), next_path=next_path, error="Неправильний логін або пароль."
             ), 401
@@ -218,18 +280,11 @@ def init_auth(app, one, conn):
             if user["role"] == "admin":
                 if not mfa.verify(user["id"], code, one, conn):
                     record_failure(keys)
+                    audit_event("login", "denied", user=user, reason="mfa", status=401)
                     return render_template("login.html", csrf=_csrf(), next_path=next_path,
                         error="Неправильні облікові дані або одноразовий код."), 401
                 mfa_verified = True
 
-        # Successful authentication rotates the signed browser session.
-        session.clear()
-        session.permanent = True
-        session["uid"] = user["id"]
-        session["ver"] = user["session_version"]
-        session["at"] = int(time.time())
-        session["mfa"] = mfa_verified
-        session["csrf"] = secrets.token_urlsafe(32)
         with conn().cursor() as cursor:
             cursor.execute(
                 "UPDATE rakurs_users SET last_login_at_utc=UTC_TIMESTAMP(6) WHERE id=%s",
@@ -240,6 +295,15 @@ def init_auth(app, one, conn):
                 "SET failure_count=0, locked_until_utc=NULL "
                 "WHERE attempt_key=%s", keys
             )
+        # Successful authentication rotates the signed browser session.
+        session.clear()
+        session.permanent = True
+        session["uid"] = user["id"]
+        session["ver"] = user["session_version"]
+        session["at"] = int(time.time())
+        session["mfa"] = mfa_verified
+        session["csrf"] = secrets.token_urlsafe(32)
+        audit_event("login", "success", user=user, reason="mfa" if mfa_verified else "password", status=303)
         return redirect(next_path or "/", code=303)
 
     @app.post("/logout")
@@ -257,6 +321,7 @@ def init_auth(app, one, conn):
             )
         # If the database update fails, return the error, not a false
         # successful logout; the user can retry after recovery.
+        audit_event("session_revoke_all", "success", status=303)
         session.clear()
         return redirect("/login", code=303)
 
@@ -269,6 +334,9 @@ def init_auth(app, one, conn):
             "role": user["role"],
             "mfa_required": mfa.required() and user["role"] == "admin",
             "mfa_verified": session.get("mfa") is True,
+            "session_expires_at_utc": datetime.fromtimestamp(
+                session["at"] + session_seconds(user["role"]), timezone.utc).isoformat(),
+            "logout_revokes_all_sessions": True,
             "csrf": _csrf(),
         })
 
