@@ -192,8 +192,16 @@ function prepare(mode = "seeded") {
     encodeURIComponent,console:{warn(){}}
   };
   vm.runInNewContext(energyBoardJs,{window:sandbox.window},{filename:"rakurs-energy-board-20261126.js"});
+  const requestedModules=[];
+  doc.head={appendChild(script){
+    requestedModules.push(script.src);
+    assert.equal(script.src,"/static/rakurs-register-routes.js?v=rakurs-energy-monitor-20261129-54");
+    script.remove=()=>{};
+    vm.runInNewContext(fs.readFileSync(path.join(root,"static/rakurs-register-routes.js"),"utf8"),sandbox,{filename:"rakurs-register-routes.js"});
+    script.onload();
+  }};
   vm.runInNewContext(js,sandbox,{filename:"app-parallel-twin-20261125.js"});
-  return {main,nav,events,loc,fetchCalls,ssr,elements,body,storage};
+  return {main,nav,events,loc,fetchCalls,ssr,elements,body,storage,requestedModules};
 }
 async function settle() {
   await new Promise(resolve => setTimeout(resolve,60));
@@ -726,6 +734,7 @@ async function run() {
   app.loc.hash="#/registers";
   await app.events.hashchange();
   assert.equal(byClass(app.main,"register-workspace").length,1);
+  assert.equal(app.requestedModules.length,1,"Engineering module loaded only once");
   assert.equal(byClass(app.main,"register-row").length,100);
   const regSearch=byClass(app.main,"search-field")[0];
   regSearch.value="0x0001";regSearch.listeners.input();
