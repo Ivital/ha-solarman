@@ -735,7 +735,13 @@ def run():
                     assert page.locator(".rv7-shell").evaluate("(el)=>el.firstElementChild.classList.contains('rv7-chart-card')")
                     section=page.locator(".rakurs-energy-section");section.scroll_into_view_if_needed()
                     section.locator(".product-energy-profile[data-engine=echarts]").wait_for()
-                    assert section.locator(".product-echarts-canvas").evaluate("(el)=>{const s=echarts.getInstanceByDom(el).getOption().series;return s.length===6&&s.filter(x=>x.stack==='out').every(x=>x.data.some(v=>v.value<0))&&s.find(x=>x.id==='grid_export_total').data[1].value===null;}")
+                    assert section.locator(".product-echarts-canvas").evaluate("(el)=>{const s=echarts.getInstanceByDom(el).getOption().series;return s.length===6&&s.every(x=>x.stack==='energy'&&x.stackStrategy==='samesign')&&s.filter(x=>['load_energy_total','battery_charge_total','grid_export_total'].includes(x.id)).every(x=>x.data.some(v=>v.value<0))&&s.find(x=>x.id==='grid_export_total').data[1].value===null;}")
+                    assert section.locator(".rakurs-energy-legend button").count()==6
+                    toggle=section.locator(".rakurs-energy-legend button[data-energy-series=pv]")
+                    toggle.click()
+                    assert toggle.get_attribute("aria-pressed")=="false"
+                    assert section.locator(".product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().legend[0].selected['Сонячна генерація']===false")
+                    toggle.click()
                     page.get_by_label("Період профілю енергії").select_option("month")
                     page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===30")
                     page.get_by_label("Порівняти попередній період").check()
