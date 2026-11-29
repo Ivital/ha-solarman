@@ -47,7 +47,7 @@ def run(args):
                 cdp.send("Performance.enable")
                 page.goto(base+"/#/system",wait_until="load")
                 page.locator(".product-health").wait_for()
-                page.evaluate("window.__soakHosts=[]")
+                page.evaluate("window.__soakHosts=[];window.__soakOverview=[]")
                 while len(samples)<args.cycles or time.monotonic()-begun<args.seconds:
                     n=len(samples)
                     route=("overview","trends","battery")[n%3]
@@ -55,6 +55,8 @@ def run(args):
                     if route=="overview":
                         fixture.wait_rendered(page)
                         page.locator(".rv7-monitor-comet-head").first.wait_for(state="attached")
+                        page.locator('input[aria-label="Час архівного запису"]').wait_for(state="attached")
+                        page.evaluate("""()=>{for(const selector of [".v7-host",".rv7",".rv7-echarts"]){const node=document.querySelector(selector);if(node)window.__soakOverview.push({selector,ref:new WeakRef(node)});}}""")
                         page.evaluate("""()=>{const s=document.querySelector('input[aria-label="Час архівного запису"]');if(s){s.value=s.min;s.dispatchEvent(new Event('input',{bubbles:true}));}}""")
                     elif route=="trends":
                         page.locator(".trend-card .product-echarts[data-engine=echarts]").first.wait_for()
@@ -80,10 +82,14 @@ def run(args):
                     assert not pending, f"Outstanding API requests: {len(pending)}"
                     page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                     cdp.send("HeapProfiler.collectGarbage")
+                    # Allow queued native observer/animation callbacks and weak references to settle.
+                    page.wait_for_timeout(100)
                     cdp.send("HeapProfiler.collectGarbage")
                     m={v["name"]:v["value"] for v in cdp.send("Performance.getMetrics")["metrics"]}
                     retained=page.evaluate("()=>{window.__soakHosts=window.__soakHosts.filter(r=>r.deref()!==undefined);return window.__soakHosts.length;}")
-                    sample={"cycle":n+1,"route":route,"elapsed_seconds":round(time.monotonic()-begun,2),
+                    overview_retained=page.evaluate("""()=>{window.__soakOverview=window.__soakOverview.filter(x=>x.ref.deref()!==undefined);return Object.fromEntries([".v7-host",".rv7",".rv7-echarts"].map(k=>[k,window.__soakOverview.filter(x=>x.selector===k).length]));}""")
+                    live_nodes=page.evaluate("document.getElementsByTagName('*').length")
+                    sample={"retained_overview":overview_retained,"connected_elements":live_nodes,"cycle":n+1,"route":route,"elapsed_seconds":round(time.monotonic()-begun,2),
                             "heap_bytes":m["JSHeapUsedSize"],"nodes":m["Nodes"],"listeners":m["JSEventListeners"],
                             "documents":m["Documents"],"retained_chart_hosts":retained,"pending_api":len(pending),
                             "charts":page.evaluate("RakursProductCharts.diagnostics()"),"overview":page.evaluate("RakursV7.diagnostics()")}
@@ -95,7 +101,6 @@ def run(args):
                     with server.lock:
                         server.calls.clear()
                     assert not errors,errors
-                assert samples[-1]["retained_chart_hosts"]==0,samples[-1]
                 first=statistics.median(s["heap_bytes"] for s in samples[:min(6,len(samples))])
                 last=statistics.median(s["heap_bytes"] for s in samples[-6:])
                 report={"scope":"local API fixture; Chromium; not a production load test",
@@ -104,7 +109,22 @@ def run(args):
                         "peak_nodes":max(s["nodes"] for s in samples),
                         "peak_retained_hosts":max(s["retained_chart_hosts"] for s in samples),
                         "api_calls":dict(calls),"samples":samples}
+                # Compare the same route after warmup, not first-load allocation.
+                overview=[s for s in samples if s["route"]=="overview"]
+                early=overview[1:4] if len(overview)>=5 else overview[:1]
+                late=overview[-3:] if len(overview)>=5 else overview[-1:]
+                growth={k:statistics.median(s[k] for s in late)-statistics.median(s[k] for s in early) for k in ("nodes","listeners","heap_bytes")}
+                report["overview_growth_after_warmup"]=growth
+                report["gate"]={"max_node_growth":500,"max_listener_growth":32,"max_heap_growth_bytes":2000000}
+                failures=[]
+                if samples[-1]["retained_chart_hosts"]:failures.append("retained chart hosts")
+                if any(samples[-1]["retained_overview"].values()):failures.append("retained overview hosts")
+                if growth["nodes"]>500:failures.append("DOM growth")
+                if growth["listeners"]>32:failures.append("listener growth")
+                if growth["heap_bytes"]>2000000:failures.append("heap growth")
+                report["failures"]=failures
                 (out/"lifecycle-soak.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+                assert not failures, f"Lifecycle regression: {failures}; growth={growth}; last={samples[-1]}"
                 print("RAKURS_LIFECYCLE_SOAK=PASS CYCLES="+str(len(samples))+" ELAPSED_SECONDS="+str(round(report["elapsed_seconds"],2)),flush=True)
                 context.close()
             finally:
