@@ -631,8 +631,12 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   main.appendChild(boardHost);
   const twinPromise = preparedDevices !== null ? Promise.resolve(preparedDevices) :
     fetchParallelDevices(cycle).catch(() => null);
-  let boardDevices = [], boardDay=null, followEnergyDay=null;
-  function notifyArchiveDay(day){if(day===boardDay)return;boardDay=day;followEnergyDay?.(day);}
+  let boardDevices = [], boardDay=null, followEnergyDay=null, requestedMinute=null;
+  const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input"),minuteResult=minuteForm?.querySelector?.("output");
+  function notifyArchiveDay(day,stamp){
+    if(minuteInput&&stamp){const actual=localValue(new Date(stamp));if(requestedMinute&&minuteResult){minuteResult.textContent=actual===requestedMinute?"":"Запис: "+actual.replace("T"," ")+" (найближчий попередній)";requestedMinute=null;}if(document.activeElement!==minuteInput)minuteInput.value=actual;}
+    if(day===boardDay)return;boardDay=day;followEnergyDay?.(day);
+  }
   function showBoard(devices,loading) {
     if (!current(cycle)) return;
     if (v7) {
@@ -685,6 +689,10 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     const anchor=analysisRange?.end||overviewRange?.end||(stamp.length?Math.max(...stamp):Date.now());
     const host=element("section","product-analytics rakurs-energy-section");
     main.appendChild(host);followEnergyDay=renderEnergyProfile(host,cycle,anchor,true);if(boardDay)followEnergyDay?.(boardDay);
+    if(minuteInput&&stamp.length){minuteForm.hidden=false;minuteInput.max=localValue(new Date(Math.max(...stamp)));if(!minuteInput.value)minuteInput.value=localValue(new Date(anchor));
+      minuteForm.onsubmit=event=>{event.preventDefault();const value=minuteInput.value,at=+parseKyiv(value,true);if(!Number.isFinite(at)||!window.RakursV7.seekMinute(at)){minuteInput.setCustomValidity("Виберіть доступну архівну хвилину");minuteInput.reportValidity();return;}requestedMinute=value;minuteInput.setCustomValidity("");if(minuteResult)minuteResult.textContent="Читання архіву…";};
+      minuteInput.oninput=()=>minuteInput.setCustomValidity("");
+    }
     return;
   }
   main.appendChild(overviewInsights(values));
@@ -1408,6 +1416,7 @@ function settingsField(form, label, value, kind = "text", choices = []) {
 async function render() {
   const cycle = ++state.cycle;
   state.route = activeRoute();
+  const minuteForm=document.getElementById("archive-minute-form");if(minuteForm?.querySelector?.("input")){minuteForm.hidden=true;minuteForm.onsubmit=null;}
   if(document.body?.setAttribute)document.body.setAttribute("data-route",state.route);
   buildNav();
   const picker=document.getElementById("device-select");

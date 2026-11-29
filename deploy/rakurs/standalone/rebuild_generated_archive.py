@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 TZ=ZoneInfo("Europe/Kyiv")
 DEVICES=("deye_inverter_1","deye_inverter_2")
-SOURCE="rakurs_consistent_generated_v1"
+SOURCE="rakurs_consistent_generated_v2"
 TABLES=(("rakurs_samples","signal_id"),("rakurs_modbus_field_samples","field_id"))
 COUNTERS=("pv_energy","load_energy","grid_import","grid_export","battery_charge","battery_discharge")
 CAP=40000
@@ -43,6 +43,17 @@ def phases(w):
     a=w//3
     return (a,a,w-2*a)
 
+def solar_elevation(t,lat=47.899333,lon=33.357694):
+    """Approximate astronomical solar position; no weather or measured irradiance."""
+    day=t.timetuple().tm_yday
+    hour=t.hour+t.minute/60
+    g=2*math.pi/365.25*(day-1+(hour-12)/24)
+    eq=229.18*(0.000075+0.001868*math.cos(g)-0.032077*math.sin(g)-0.014615*math.cos(2*g)-0.040849*math.sin(2*g))
+    decl=0.006918-0.399912*math.cos(g)+0.070257*math.sin(g)-0.006758*math.cos(2*g)+0.000907*math.sin(2*g)-0.002697*math.cos(3*g)+0.00148*math.sin(3*g)
+    angle=math.radians((hour*60+eq+4*lon)/4-180)
+    phi=math.radians(lat)
+    return math.asin(max(-1,min(1,math.sin(phi)*math.sin(decl)+math.cos(phi)*math.cos(decl)*math.cos(angle))))
+
 def frames(end):
     t=datetime(end.astimezone(TZ).year-1,1,1,tzinfo=TZ).astimezone(timezone.utc)
     totals=[dict.fromkeys(COUNTERS,0) for _ in DEVICES]
@@ -55,14 +66,19 @@ def frames(end):
             opening=[dict(x) for x in totals]
             previous_day=local.date()
         h=local.hour+local.minute/60
-        season=0.66+0.34*math.cos(2*math.pi*(local.timetuple().tm_yday-172)/365.25)
-        daylight=5.5+2.3*season
-        sun=max(0,math.cos(math.pi*(h-12)/(2*daylight))) if abs(h-12)<daylight else 0
+        elevation=solar_elevation(t)
+        # Horizontal irradiance proxy. Array tilt/azimuth and nominal kWp are not verified.
+        sun=max(0,math.sin(elevation))**0.85
         cloud=0.76+0.19*math.sin(local.toordinal()*1.73)+0.05*math.cos(h*2+local.toordinal())
-        pv=[even(9500*season*sun*cloud),even(9900*season*sun*cloud*(0.96+0.04*math.sin(h)))]
+        pv=[even(12000*sun*cloud),even(12500*sun*cloud*(0.96+0.04*math.sin(h)))]
         load=even(4800+950*math.cos((h-19)*math.pi/12)+520*math.sin(h*math.pi/6)+280*math.sin(local.toordinal()*2.13))
         surplus=sum(pv)-load
         battery=-min(surplus,6000,2*(38000-stored)) if surplus>=0 else min(-surplus,6000,2*(stored-8000))
+        # Synthetic night reserve policy: replenish to 45–60% on varying days.
+        # Charging is supplied by grid and remains in the cumulative balance.
+        reserve=18000+2000*(local.toordinal()%4)
+        if 2<=h<5 and stored<reserve:
+            battery=-min(4000,2*(reserve-stored))
         grid=load-sum(pv)-battery
         out=[pv[0]+battery//2,pv[1]+battery-battery//2]
         assert sum(pv)+battery+grid==load and sum(out)+grid==load
@@ -133,6 +149,8 @@ def validate(items):
                 for k in COUNTERS:assert v[k+"_total"]>=previous[i][k+"_total"]
         previous=vs
     assert items and items[-1][2]
+    assert all(v["pv_power"]==0 for t,vs,_ in items if solar_elevation(t)<0 for v in vs)
+    assert max(v["battery_soc"] for _,vs,_ in items for v in vs)>=45
 
 def backup(db,ids):
     from pymysql.cursors import SSCursor
@@ -279,7 +297,7 @@ def main():
     print("FIRST_UTC",items[0][0],"LAST_UTC",items[-1][0])
     print("ARCHIVE_FRAMES",len(items),"FULL_FRAMES",sum(x[2] for x in items))
     print("MODEL_BALANCE_AND_MONOTONIC_COUNTERS=PASS")
-    print("ASSUMPTION: synthetic lossless 40 kWh battery; unmapped fields reuse existing synthetic templates")
+    print("ASSUMPTION: synthetic astronomical irradiance proxy; 40 kWh lossless battery; modeled night grid charging to 45–60%; unverified panel specs and unmapped field templates")
     if a.check:
         print("MYSQL_WRITES=0")
         return

@@ -1998,3 +1998,8 @@ body[data-theme=dark] .rakurs-energy-section .subtle,body[data-theme=dark] .raku
 body[data-theme] .nav .nav-search[hidden]{display:none!important}
 body[data-theme] .nav .nav-search-toggle{display:flex;align-items:center;justify-content:center;margin:0 0 4px auto;width:32px;height:32px;min-height:32px;padding:0;border:1px solid var(--ux-line);border-radius:8px;background:var(--ux-subtle);color:var(--ux-ink);font-size:22px;line-height:1;cursor:pointer}
 body[data-theme] .nav .nav-search-toggle:focus-visible{outline:2px solid var(--ux-link);outline-offset:2px}
+
+/* Archive minute control uses otherwise empty desktop toolbar space. */
+body[data-theme] .topbar .archive-minute-form[hidden]{display:none!important}
+@media(min-width:1050px){body[data-theme].rakurs-v7-overview .topbar .archive-minute-form{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 1 auto;font-size:11px;color:var(--ux-ink)}body[data-theme].rakurs-v7-overview .topbar .top-actions{width:auto;flex:1 1 auto}body[data-theme] .archive-minute-form :is(input,button){min-height:34px;border:1px solid var(--ux-line);border-radius:8px;padding:4px 8px;background:var(--ux-subtle);color:var(--ux-ink);font:inherit}body[data-theme] .archive-minute-form output{max-width:200px;color:var(--ux-link)}}
+@media(max-width:1049px){body[data-theme] .archive-minute-form{display:none!important}}

@@ -690,6 +690,7 @@
    }
    chart();
   }
+  scope.seekMinute=at=>{if(!hasRange||!Number.isFinite(at)||at>latest+59999)return false;stopPlayback();endTime=Math.min(at,latest);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);config.onCursor?.(null);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=true;fetchSeries();return true;};
   function drawRanges(){
    ranges.replaceChildren();
    for(const [value,label] of [[24,"24 год"],[72,"3 дні"],[168,"7 днів"]]){
@@ -838,7 +839,7 @@
       }
       return {...d,values:archive};
     });
-    config.onArchiveDay?.(kyivDay(timestamp));
+    config.onArchiveDay?.(kyivDay(timestamp),timestamp);
     statusDate.textContent=M.ukTime(timestamp);
     statuses.firstChild.className="rv7-pill is-archive";
     displayed=M.snapshot({...config,devices:deviceRows,
@@ -848,7 +849,7 @@
     diagramCard.querySelector(".rv7-card-meta").textContent=
       "Архів · "+M.ukTime(timestamp);
    },()=>{
-    displayed=snap;if(snap.updated_at_utc)config.onArchiveDay?.(kyivDay(snap.updated_at_utc));statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";
+    displayed=snap;if(snap.updated_at_utc)config.onArchiveDay?.(kyivDay(snap.updated_at_utc),snap.updated_at_utc);statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";
     statuses.firstChild.className="rv7-pill is-"+snap.data_state;
     statuses.firstChild.textContent=snap.data_state==="live"?"● Онлайн":snap.data_state==="archive"?"◷ Архів":"○ Немає даних";paint();
     diagramCard.querySelector(".rv7-card-meta").textContent=
@@ -931,6 +932,7 @@
   return true;
  }
  root.RakursV7=Object.freeze({render,enabled,geometry,diagram,fitChart,
+   seekMinute:at=>Array.from(activeScopes).some(s=>s.seekMinute?.(at)),
    canAutoRefresh:()=>mode==="overview"&&Array.from(activeScopes).some(s=>s.canAutoRefresh?.()),
    updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return;chosenTime=null;render(host,{...scope.config,devices,status:status===undefined?scope.config.status:status});},
    disposeAll:()=>{for(const scope of Array.from(activeScopes))disposeScope(scope);for(const svg of observedCharts)chartSizeObserver?.unobserve(svg);observedCharts.clear();},
