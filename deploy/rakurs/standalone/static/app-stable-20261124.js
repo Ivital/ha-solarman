@@ -1090,11 +1090,14 @@ async function renderTrends(cycle) {
   const latest=stamps.length?Math.max(...stamps):Date.now();
   if(!analysisRange)setRange(overviewRange?.start??(latest-24*3600000),overviewRange?.end??latest);
   main.appendChild(rangeEditor(analysisRange,render));
-  const energyProfile=element("section","product-analytics rakurs-energy-section");main.appendChild(energyProfile);renderEnergyProfile(energyProfile,cycle,analysisRange.end,true);
   const balance=element("section","product-analytics hourly-balance");main.appendChild(balance);
   renderHourlyBalance(balance,cycle,analysisRange);
   const comparison=renderComparativeAnalytics(cycle,devices);
   await Promise.allSettled([comparison,renderTrendDeck(cycle,72,false,devices[0]?.device_key)]);
+  if(!current(cycle))return;
+  // Core time-series render before deferred energy analysis.
+  const energyProfile=element("section","product-analytics rakurs-energy-section");
+  main.appendChild(energyProfile);renderEnergyProfile(energyProfile,cycle,analysisRange.end,true);
 }
 
 // Independent report comparison and observed energy counters, on existing Graphs route.
@@ -3551,6 +3554,7 @@ async function render() {
   // A route change must release V7 archive timers and dialog listeners.
   if (window.RakursV7?.disposeAll) window.RakursV7.disposeAll();
   energyProfileObserver?.disconnect();energyProfileObserver=null;
+  productCharts()?.disposeAll?.();
   clear(main);
   switch (state.route) {
     case "overview":
