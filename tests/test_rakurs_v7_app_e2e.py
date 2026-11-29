@@ -507,7 +507,8 @@ def run():
                 page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                 for node in ("inv1","inv2"):
                     assert page.locator(f".rv7-desktop [data-motion={node}][data-direction=forward]").count()==1
-                    assert "3 кВт" in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").text_content()
+                    assert "AC: 3 кВт" in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").text_content()
+                    assert page.locator(f".rv7-desktop [data-flow={node}]").get_attribute("data-flow-kw")=="4"
                 assert page.locator(".rv7-desktop [data-motion=battery][data-direction=forward]").count()==1
                 assert page.locator(".rv7-desktop [data-motion=grid]").count()==0
                 page.locator(".rv7-desktop.rv7-monitor").screenshot(path=str(OUT/"coherent_inverter_flows.png"))
@@ -531,6 +532,7 @@ def run():
                 minute.fill("2026-11-24T12:00");page.locator("#archive-minute-form button").click()
                 page.wait_for_function("document.querySelector('.rv7-status-date').textContent.includes('24.11.2026, 12:00')")
                 assert section.locator("input[type=date]").input_value()=="2026-11-24"
+                page.wait_for_function("document.querySelector('.rakurs-energy-selected strong')?.textContent.startsWith('12:00')")
                 minute.fill("2026-11-24T12:15");page.locator("#archive-minute-form button").click()
                 page.wait_for_function("document.querySelector('#archive-minute-result').textContent.includes('найближчий попередній')")
                 assert "12:00" in page.locator("#archive-minute-result").text_content()

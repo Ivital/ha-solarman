@@ -631,11 +631,11 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   main.appendChild(boardHost);
   const twinPromise = preparedDevices !== null ? Promise.resolve(preparedDevices) :
     fetchParallelDevices(cycle).catch(() => null);
-  let boardDevices = [], boardDay=null, followEnergyDay=null, requestedMinute=null;
+  let boardDevices = [], boardDay=null, boardStamp=null, followEnergyDay=null, requestedMinute=null;
   const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input"),minuteResult=minuteForm?.querySelector?.("output");
   function notifyArchiveDay(day,stamp,available=true){
     if(minuteInput&&stamp){const actual=localValue(new Date(stamp));if(requestedMinute&&minuteResult){minuteResult.textContent=!available?"За вибраний період немає записів":actual===requestedMinute?"":"Запис: "+actual.replace("T"," ")+" (найближчий попередній)";requestedMinute=null;}if(document.activeElement!==minuteInput)minuteInput.value=actual;}
-    if(day===boardDay)return;boardDay=day;followEnergyDay?.(day);
+    if(day===boardDay&&stamp===boardStamp)return;boardDay=day;boardStamp=stamp;followEnergyDay?.(day,stamp);
   }
   function showBoard(devices,loading) {
     if (!current(cycle)) return;
@@ -688,7 +688,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     const stamp=boardDevices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
     const anchor=analysisRange?.end||overviewRange?.end||(stamp.length?Math.max(...stamp):Date.now());
     const host=element("section","product-analytics rakurs-energy-section");
-    main.appendChild(host);followEnergyDay=renderEnergyProfile(host,cycle,anchor,true);if(boardDay)followEnergyDay?.(boardDay);
+    main.appendChild(host);followEnergyDay=renderEnergyProfile(host,cycle,anchor,true);if(boardDay)followEnergyDay?.(boardDay,boardStamp);
     if(minuteInput&&stamp.length){minuteForm.hidden=false;minuteInput.max=localValue(new Date(Math.max(...stamp)));if(!minuteInput.value)minuteInput.value=localValue(new Date(anchor));
       minuteForm.onsubmit=event=>{event.preventDefault();const value=minuteInput.value,at=+parseKyiv(value,true);if(!Number.isFinite(at)||!window.RakursV7.seekMinute(at)){minuteInput.setCustomValidity("Виберіть доступну архівну хвилину");minuteInput.reportValidity();return;}requestedMinute=value;minuteInput.setCustomValidity("");if(minuteResult)minuteResult.textContent="Читання архіву…";};
       minuteInput.oninput=()=>minuteInput.setCustomValidity("");
@@ -882,7 +882,8 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const summary=element("summary","","Таблиця лічильників");
   showTable.appendChild(summary);
   add(head,element("h2","","Профіль енергії"),tools);add(host,head,body);
-  let revision=0,started=false,selected=null;
+  let revision=0,started=false,selected=null,focusStamp=null,focusGraph=null;
+  const intervalAt=buckets=>{const t=Date.parse(focusStamp);return Number.isFinite(t)?buckets.findIndex(b=>Date.parse(b.start)<=t&&t<Date.parse(b.end)):-1;};
   const fmt=v=>v==null?"—":pretty(Number(v),2)+" кВт·год";
   const statuses={full:"Повне покриття",partial:"Частково",missing:"Немає показів",reset:"Зменшення лічильника",invalid:"Некоректні дані"};
   function priorDate(value,mode){
@@ -925,7 +926,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   }
   async function refresh(){
     if(!current(cycle)||!host.isConnected)return;
-    started=true;const token=++revision,mode=periodSelect.value||"day",value=date.value;
+    started=true;focusGraph=null;const token=++revision,mode=periodSelect.value||"day",value=date.value;
     if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return;
     body.replaceChildren(element("p","subtle","Читання енергетичних лічильників…"));
     const query=d=>"/energy/profile?"+new URLSearchParams({period:mode,date:d});
@@ -950,10 +951,12 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const coverage=A.energySummary(buckets);
     const coverageLine=element("p","rakurs-energy-coverage subtle","Інтервали з придатними даними: "+measured.length+" із "+buckets.length+" · Повне спільне покриття: "+coverage.covered+" із "+buckets.length);
     body.appendChild(coverageLine);
-    const graph=measured.length?A.energyProfile({buckets,date:value,onSelect:pick}):null;
+    const initial=intervalAt(buckets),index=initial>=0?initial:measured.at(-1)?.[1];
+    const graph=measured.length?A.energyProfile({buckets,date:value,initialIndex:index,onSelect:pick}):null;
     if(measured.length){
       if(graph)add(body,detail,graph);else add(body,detail,element("p","subtle","Графік недоступний. Показники є в таблиці."));
-      pick(measured.at(-1)[1]);
+      pick(index);
+      focusGraph=()=>{const i=intervalAt(buckets);if(i>=0&&i!==selected){if(graph?.selectEnergyInterval)graph.selectEnergyInterval(i);else pick(i);}};
     }else{
       selected=null;
       const empty=element("div","rakurs-energy-empty");empty.setAttribute("role","status");
@@ -1000,7 +1003,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     energyProfileObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!started){energyProfileObserver?.disconnect();energyProfileObserver=null;refresh();}},{rootMargin:"80px"});
     energyProfileObserver.observe(host);
   }else refresh();
-  return day=>{if(!current(cycle)||!host.isConnected||!/^\d{4}-\d{2}-\d{2}$/.test(day)||date.value===day)return;date.value=day;if(started)refresh();};
+  return (day,stamp)=>{if(!current(cycle)||!host.isConnected||!/^\d{4}-\d{2}-\d{2}$/.test(day))return;focusStamp=stamp;if(date.value!==day){date.value=day;if(started)refresh();}else focusGraph?.();};
 }
 function multiDeviceChart(lines,unit,first,last,onSelect=null){
   if(!productCharts()?.available())return legacyMultiDeviceChart(lines,unit,first,last,onSelect);

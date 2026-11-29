@@ -238,10 +238,15 @@
    for(const radius of (mobile?[26,39]:[49,61,84]))svg.appendChild(s("circle",{cx:hx,cy:hy,r:radius,class:"rv7-holo-ring",fill:"none","stroke-dasharray":radius===61?"2 8":"none","aria-hidden":"true"}));
   }
   for(const [id,path] of g.paths){
-   const inv=id.startsWith("inv"),reading=id==="battery"?snap.reports.battery_power.reading:source(snap,id);
+   const inv=id.startsWith("inv"),output=inv?source(snap,id):null;
+   // Logical energy balance, not AC/DC wiring: only coherent generated frames
+   // can carry the PV contribution through an inverter branch. Net AC output
+   // remains a separate reported metric, never counted twice with battery.
+   const reading=inv?(output?.valid?source(snap,"pv"+id.slice(-1)):null):id==="battery"?snap.reports.battery_power.reading:source(snap,id);
    const direction=inv?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):id==="battery"?M.sharedFlow(snap.reports.battery_power,"battery_power").direction:id==="grid"?M.sharedFlow(snap.reports.grid_power,"grid_power").direction:reading?.valid&&reading.number>0?"forward":"unknown";
    const appearance=M.flowAppearance(reading,direction),tone=id.startsWith("pv")?"pv":inv?(appearance?"output":"neutral"):id;
-   const wire=s("path",{d:path,"data-flow":id,class:"rv7-monitor-wire flow-"+tone+(appearance?" is-active":" is-idle")});
+   const wire=s("path",{d:path,"data-flow":id,...(reading?.valid?{"data-flow-kw":reading.number}:{}),class:"rv7-monitor-wire flow-"+tone+(appearance?" is-active":" is-idle")});
+   if(inv&&reading?.valid)wire.appendChild(s("title",{},"Внесок PV у баланс: "+M.fmt(reading)+"; не AC-вихід"));
    svg.appendChild(wire);
    if(!appearance)continue;
    wire.setAttribute("stroke-width",appearance.width+5);
@@ -281,7 +286,7 @@
    const magnitude=id==="grid"&&reading?.valid?{...reading,number:Math.abs(reading.number)}:reading;
    group.appendChild(s("text",{y:75,"text-anchor":"middle",class:"rv7-monitor-value rv7-node-value"},inv?labels[id]:M.fmt(magnitude)));
    let sub="";
-   if(inv){const temp=M.read(dev?.values,"inverter_temperature",dev);sub=!dev?"Немає даних":dev.telemetry_error?"Помилка API":reading?.valid?[M.fmt(reading),temp.valid?M.fmt(temp):""].filter(Boolean).join(" · "):temp.valid?M.fmt(temp):"";}
+   if(inv){const temp=M.read(dev?.values,"inverter_temperature",dev);sub=!dev?"Немає даних":dev.telemetry_error?"Помилка API":reading?.valid?["AC: "+M.fmt(reading),temp.valid?M.fmt(temp):""].filter(Boolean).join(" · "):temp.valid?M.fmt(temp):"";}
    if(id==="battery"){const power=snap.reports.battery_power.reading;sub=M.sharedFlow(snap.reports.battery_power,"battery_power").label+(power.valid?" · "+M.fmt({...power,number:Math.abs(power.number)}):"");}
    if(id==="grid")sub=M.sharedFlow(snap.reports.grid_power,"grid_power").label;
    if(sub)group.appendChild(s("text",{y:91,"text-anchor":"middle",class:"rv7-monitor-sub"+(id==="battery"?" rv7-battery-power":""),...(id==="battery"?{"data-battery-state":M.sharedFlow(snap.reports.battery_power,"battery_power").direction}:{})},sub));
@@ -525,7 +530,7 @@
     const v=exactPoint(line.points,chosenTime);
     const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
     const label=h("small","",line.label);label.style.color=line.color;
-    put(stat,label,h("strong","",v?M.pretty(v.number)+" "+(v.unit||(line.id==="soc"?"%":"кВт")):"—"));
+    put(stat,label,h("strong","",v?M.pretty(v.number)+" "+(v.unit||(line.id==="soc"?"%":"кВт"))+(line.id==="battery"?(v.number<0?" · Заряд":v.number>0?" · Розряд":" · Очікування"):""):"—"));
     if(config.openArchivePoint && v){
       const link=h("button","rv7-range","Відкрити в архіві");
       link.type="button";link.setAttribute("aria-label","Відкрити в архіві · "+line.label);
@@ -546,7 +551,7 @@
       const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
       onFrame(selectedStamp,[...exact,...outputs]);
-      present.forEach((line,i)=>{const r=exactPoint(exact.find(x=>x.id===line.id)?.points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт")):"—";});
+      present.forEach((line,i)=>{const r=exactPoint(exact.find(x=>x.id===line.id)?.points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт"))+(line.id==="battery"?(r.number<0?" · Заряд":r.number>0?" · Розряд":" · Очікування"):""):"—";});
      }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Точний кадр недоступний. Показано лише точки графіка.";});
     }
    }else if(!explicitSelection)onRestore?.();
@@ -821,7 +826,7 @@
    syncMotion();
    const foot=h("div","rv7-flow-foot");
    foot.appendChild(h("span","rv7-source-label",
-    "Спільні для обох інверторів: навантаження, акумулятор і мережа"));
+    "Умовна схема балансу: гілки Deye — внесок PV; AC — окремий показник виходу. АКБ, будинок і мережа спільні."));
    // The engineering tab and equipment inspectors already provide details.
    diagramCard.appendChild(foot);
    leftColumn.appendChild(diagramCard);
