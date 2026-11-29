@@ -238,21 +238,27 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/energy/profile":
             mode=args.get("period",["day"])[0]
             day=datetime.fromisoformat(args.get("date",["2026-11-25"])[0]+"T00:00:00+02:00")
-            count=30 if mode=="month" else 24
+            count=12 if mode=="year" else 30 if mode=="month" else 24
+            if mode=="year":
+                day=day.replace(month=1,day=1)
             if mode=="month":
                 day=day.replace(day=1)
             step=timedelta(days=1) if mode=="month" else timedelta(hours=1)
             channels=["pv1","pv2","battery_discharge_total","grid_import_total","load_energy_total","battery_charge_total","grid_export_total"]
             buckets=[]
             for i in range(count):
-                lo=day+i*step;hi=lo+step
+                if mode=="year":
+                    lo=day.replace(month=i+1)
+                    hi=lo.replace(month=i+2) if i<11 else lo.replace(year=lo.year+1,month=1)
+                else:
+                    lo=day+i*step;hi=lo+step
                 a,b=[x.astimezone(timezone.utc).isoformat().replace("+00:00","Z") for x in (lo,hi)]
                 values={k:{"value":str(i+j+1),"status":"full","first_at":a,"last_at":b} for j,k in enumerate(channels)}
                 if i==1:values["grid_export_total"].update(value=None,status="reset")
                 if i==2:values["pv2"].update(status="partial")
                 if scenario=="empty":
                     values={k:{"value":None,"status":"missing"} for k in channels}
-                buckets.append({"start":a,"end":b,"label":lo.strftime("%d" if mode=="month" else "%H:%M"),"local_key":lo.strftime("%H:%M%z"),"channels":values})
+                buckets.append({"start":a,"end":b,"label":lo.strftime("%m" if mode=="year" else "%d" if mode=="month" else "%H:%M"),"local_key":lo.strftime("%H:%M%z"),"channels":values})
             self.reply({"period":mode,"date":day.date().isoformat(),"buckets":buckets,"aggregation_verified":False})
         elif path == "/api/v1/energy/hourly":
             day=datetime.fromisoformat(args["day"][0])
@@ -755,6 +761,13 @@ def run():
                     assert section.locator(".rakurs-energy-value").count()==6
                     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
                     section.screenshot(path=str(OUT/f"energy_profile_{width}.png"))
+                    page.get_by_label("Період профілю енергії").select_option("year")
+                    page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===12")
+                    section.get_by_text("Нев’язка енергобалансу",exact=True).wait_for()
+                    section.get_by_text("Порівняння з попереднім періодом",exact=True).wait_for()
+                    assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
+                    section.screenshot(path=str(OUT/f"energy_year_{width}.png"))
                     context.close()
                 print("RAKURS_SIGNED_ENERGY_PROFILE_OVERLAY_SOC_EXPORT_LAYOUT=PASS")
                 # One cursor and period must follow the operator across workspaces.
