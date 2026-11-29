@@ -21,7 +21,7 @@ assert(A.setRange(100,200));assert.deepEqual(A.getRange(),{start:100,end:200});
 assert.equal(A.setRange(200,100),false);assert.deepEqual(A.getRange(),{start:100,end:200});
 assert.equal(A.setRange(0,32*86400000),false);
 A.select(b);assert.equal(A.getCursor(),b);A.select(null);assert.equal(A.getCursor(),null);
-assert.deepEqual(A.diagnostics(),{instances:0,pending:0});
+assert.deepEqual(A.diagnostics(),{instances:0,pending:0,hoverPending:false,hoverFrame:false});
 const channel=(value,status="full",first=a,last=b)=>({value,status,first_at:first,last_at:last});
 const bucket={start:a,end:b,channels:Object.fromEntries(["pv1","pv2","battery_discharge_total","grid_import_total","load_energy_total","battery_charge_total","grid_export_total"].map(k=>[k,channel(1)]))};
 assert.equal(A.energyReading(bucket,"pv").value,2);
