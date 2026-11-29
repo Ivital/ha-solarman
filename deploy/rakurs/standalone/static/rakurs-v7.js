@@ -3,11 +3,12 @@
    No telemetry is fabricated; V7 is the canonical overview. */
 (function(root){
  const M=root.RakursV7Model,NS="http://www.w3.org/2000/svg";
- let mode="overview",hours=24,chosenTime=null,motionEnabled=true,sceneMode="standard",flowPhase=0,overlaySoc=false,chartFirst=false;
- const defaultKpis=["pv","load","battery","grid"];
- let kpiOrder=[...defaultKpis],hiddenKpis=new Set(),chartDensity="normal",playbackSpeed=1200;
- const defaultViews=["pv1","pv2","load","battery","grid","soc"],views=new Set(["pv1","pv2","load","soc"]);
- try{const prefs=JSON.parse(root.localStorage.getItem("rakurs.overview.preferences")||"null");if(prefs){if([24,72,168].includes(prefs.hours))hours=prefs.hours;if(typeof prefs.motion==="boolean")motionEnabled=prefs.motion;if(["standard","holo"].includes(prefs.scene))sceneMode=prefs.scene;if(typeof prefs.overlaySoc==="boolean")overlaySoc=prefs.overlaySoc;if(typeof prefs.chartFirst==="boolean")chartFirst=prefs.chartFirst;if(Array.isArray(prefs.kpiOrder)){const order=[...new Set(prefs.kpiOrder.filter(k=>defaultKpis.includes(k)))];kpiOrder=[...order,...defaultKpis.filter(k=>!order.includes(k))];}if(Array.isArray(prefs.hiddenKpis))hiddenKpis=new Set(prefs.hiddenKpis.filter(k=>defaultKpis.includes(k)));if(["compact","normal","large"].includes(prefs.chartDensity))chartDensity=prefs.chartDensity;if([600,1200,2400].includes(prefs.playbackSpeed))playbackSpeed=prefs.playbackSpeed;if(Array.isArray(prefs.series)){views.clear();for(const id of prefs.series)if(defaultViews.includes(id))views.add(id);}}}catch(_error){}
+ let stored=null;
+ try{stored=JSON.parse(root.localStorage.getItem("rakurs.overview.preferences")||"null");}catch(_error){}
+ const prefs=M.overviewPreferences(stored),defaultKpis=M.OVERVIEW_KPIS,defaultViews=M.OVERVIEW_SERIES;
+ let mode="overview",hours=prefs.hours,chosenTime=null,motionEnabled=prefs.motion,sceneMode=prefs.scene,flowPhase=0,overlaySoc=prefs.overlaySoc,chartFirst=prefs.chartFirst;
+ let kpiOrder=prefs.kpiOrder,hiddenKpis=new Set(prefs.hiddenKpis),chartDensity=prefs.chartDensity,playbackSpeed=prefs.playbackSpeed;
+ const views=new Set(prefs.series);
  function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed}));}catch(_error){}}
  const handlers=new WeakMap(),activeScopes=new Set();
  // The archive loader and exact-frame loader both normalize before passing
