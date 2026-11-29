@@ -322,8 +322,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def wait_rendered(page):
-    page.wait_for_selector(".rv7 [data-node='pv1']", state="attached", timeout=20000)
-    page.wait_for_selector(".rv7-echarts[data-engine=echarts]", timeout=20000)
+    # Locator waits do not create persistent remote ElementHandles. Such
+    # handles would themselves retain detached overview trees during a soak.
+    page.locator(".rv7 [data-node='pv1']").first.wait_for(state="attached", timeout=20000)
+    page.locator(".rv7-echarts[data-engine=echarts]").wait_for(timeout=20000)
     assert page.locator(".rv7-echarts").evaluate("""el=>echarts.getInstanceByDom(el).getOption().series.some(s=>s.type==='line'&&s.data.some((p,i)=>i>0&&p[1]!=null&&s.data[i-1][1]!=null))"""), "Regular sparse history must retain visible line segments"
 
 
