@@ -180,7 +180,7 @@
   const max=Math.max(1,end-origin),coords=stamps.map(([s])=>micros(s)-origin);
   const preparedData=prepared.map(l=>points(l.points,origin,config.maxGap));
   let selected=config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
-  let chart=null,disposed=false,zoom=null,hoverStamp=null,paintedCursor=undefined;
+  let chart=null,disposed=false,zoom=null,hoverStamp=null,paintedCursor=undefined,legendSelection={};
   const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover,domain:origin+"|"+end,applyZoom:applyLinkedZoom};
   function show(stamp){
    selected=canonical(stamp);
@@ -222,11 +222,12 @@
     const stamp=stamps[idx][0];
     return [timeText(stamp),...prepared.map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":String(v).replace(".",",")+" "+config.unit);})].join("\n");
    };
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1?{top:0,left:8,right:8,type:"scroll",data:prepared.map(l=>l.label||config.unit||"Показник"),textStyle:{color:ink,fontSize:11},itemWidth:14,itemHeight:8,selectedMode:true}:undefined,grid:{left:51,right:14,top:prepared.length>1?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,splitNumber:canvas.clientWidth<500?3:6,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,...zoom}]}:{}),series},{notMerge:true});
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1?{top:0,left:8,right:8,type:"scroll",data:prepared.map(l=>l.label||config.unit||"Показник"),textStyle:{color:ink,fontSize:11},itemWidth:14,itemHeight:8,selectedMode:true,selected:legendSelection}:undefined,grid:{left:51,right:14,top:prepared.length>1?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,splitNumber:canvas.clientWidth<500?3:6,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,...zoom}]}:{}),series},{notMerge:true});
    host.dataset.engine="echarts";hoverStamp=null;paintedCursor=selected;
   }
   function mount(){
    chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;
+   chart.on("legendselectchanged",e=>{legendSelection=e.selected;});
    chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z){zoom={start:z.start,end:z.end};if(e.sync)syncZoom(e,zoom);}});
    chart.getZr().on("click",ev=>{if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);pick(nearest(coords,p[0]));});
    chart.getZr().on("mousemove",ev=>{if(!e.sync||!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=nearest(coords,p[0]);if(idx>=0)hover(stamps[idx][0],e);});
