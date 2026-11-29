@@ -11,6 +11,10 @@
  const views=new Set(prefs.series);
  function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed}));}catch(_error){}}
  const handlers=new WeakMap(),activeScopes=new Set();
+ // Reuse document-lifetime media queries. Creating a new native MediaQueryList
+ // for every render is unnecessary and can extend detached view lifetimes.
+ const mobileLayout=typeof root.matchMedia==="function"?root.matchMedia("(max-width: 600px)"):null;
+ const reducedMotion=typeof root.matchMedia==="function"?root.matchMedia("(prefers-reduced-motion: reduce)"):{matches:false};
  // The archive loader and exact-frame loader both normalize before passing
  // these immutable-by-convention arrays to the view. Build once per array.
  const exactPointIndexes=new WeakMap();
@@ -24,10 +28,17 @@
   if(!scope||scope.cancelled)return;
   scope.cancelled=true;
   if(scope.flowFrame)root.cancelAnimationFrame(scope.flowFrame);
+  scope.flowFrame=0;
   scope.disposeMotion?.();
   if(scope.onDispose)scope.onDispose();
   if(scope.dialogClose)scope.dialogClose();
+  if(handlers.get(scope.host)===scope)handlers.delete(scope.host);
   activeScopes.delete(scope);
+  // Sever route-owned callbacks after cleanup, including the closure graph
+  // reached by a native observer or an archive request finishing later.
+  scope.disposeMotion=null;scope.onDispose=null;scope.dialogClose=null;
+  scope.pausePlayback=null;scope.canAutoRefresh=null;scope.selectProfile=null;
+  scope.config=null;scope.host=null;
  }
  const classes={pv1:"pv",pv2:"pv",inv1:"bus",inv2:"bus",bus:"bus",load:"load",battery:"battery",grid:"grid"};
  const labels={pv1:"PV · Deye №1",pv2:"PV · Deye №2",bus:"Спільні енергетичні вузли",inv1:"Deye №1",inv2:"Deye №2",
@@ -769,8 +780,6 @@
    diagramCard.appendChild(wrapped);
    let lastFrame=0,lastPaint=0,visible=true;
    // Match the SVG visibility breakpoint without forced layout on each frame.
-   const mobileLayout=typeof root.matchMedia==="function"?root.matchMedia("(max-width: 600px)"):null;
-   const reducedMotion=typeof root.matchMedia==="function"?root.matchMedia("(prefers-reduced-motion: reduce)"):{matches:false};
    const shouldAnimate=()=>!scope.cancelled&&motionEnabled&&!document.hidden&&!reducedMotion.matches&&visible;
    const animate=t=>{
     scope.flowFrame=0;if(!shouldAnimate()){lastFrame=0;return;}
@@ -785,7 +794,7 @@
    const intersection=typeof root.IntersectionObserver==="function"?new root.IntersectionObserver(items=>{visible=items.some(item=>item.isIntersecting);syncMotion();}):null;
    intersection?.observe(wrapped);
    document.addEventListener("visibilitychange",syncMotion);reducedMotion.addEventListener?.("change",syncMotion);
-   scope.disposeMotion=()=>{intersection?.disconnect();document.removeEventListener("visibilitychange",syncMotion);reducedMotion.removeEventListener?.("change",syncMotion);};
+   scope.disposeMotion=()=>{intersection?.takeRecords?.();intersection?.disconnect();document.removeEventListener("visibilitychange",syncMotion);reducedMotion.removeEventListener?.("change",syncMotion);};
    syncMotion();
    const foot=h("div","rv7-flow-foot");
    foot.appendChild(h("span","rv7-source-label",
