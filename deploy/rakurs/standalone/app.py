@@ -860,15 +860,21 @@ def profile_bounds(day, period):
     """Return actual Kyiv calendar buckets, including 23/25-hour DST days."""
     zone = ZoneInfo("Europe/Kyiv")
     opening = day.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=zone)
-    if period == "month":
+    if period in {"month", "year"}:
         opening = opening.replace(day=1)
-        following = (opening + timedelta(days=32)).replace(day=1)
+        if period == "year":
+            opening = opening.replace(month=1)
+            following = opening.replace(year=opening.year+1)
+        else:
+            following = (opening + timedelta(days=32)).replace(day=1)
         dates = []
         while opening < following:
-            nxt = opening + timedelta(days=1)
+            nxt = ((opening + timedelta(days=32)).replace(day=1)
+                   if period == "year" else opening + timedelta(days=1))
             dates.append((opening.astimezone(timezone.utc).replace(tzinfo=None),
                           nxt.astimezone(timezone.utc).replace(tzinfo=None),
-                          opening.strftime("%d"), opening.date().isoformat()))
+                          opening.strftime("%m" if period == "year" else "%d"),
+                          opening.date().isoformat()))
             opening = nxt
         return dates
     end = (opening + timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
@@ -929,8 +935,8 @@ def profile_reading(row, lo, hi):
 @app.get("/api/v1/energy/profile")
 def energy_profile():
     period=request.args.get("period","day")
-    if period not in {"day","month"}:
-        abort(400,description="Період: доба або місяць")
+    if period not in {"day","month","year"}:
+        abort(400,description="Період: доба, місяць або рік")
     try:
         raw=request.args.get("date","")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
