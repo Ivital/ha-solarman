@@ -560,22 +560,33 @@ async function renderGroup(groups, title, cycle) {
   }
   const known = verifiedKeys();
   const keys = items.filter(i => known.has(i.key)).map(i => i.key);
-  // Cell values are retrieved separately, without the generic 500-signal list limit.
+  // Limit simultaneous reads to three requests, preserving successful
+  // chunks even if a different request fails. Never start another wave
+  // after the operator leaves this route.
   const values = {};
-  for (let i = 0; i < keys.length; i += 24) {
-    try {
-      const chunk = keys.slice(i, i + 24);
-      Object.assign(values, (await api("/latest?keys=" + chunk.join(",")+(sharedDevice?"&device="+encodeURIComponent(sharedDevice):""))).values || {});
-    } catch (_error) {
-      if (current(cycle)) message("Частина показників недоступна",
-        "Останні значення з MySQL не вдалося отримати повністю.", true);
-      break;
-    }
+  const suffix=sharedDevice?"&device="+encodeURIComponent(sharedDevice):"";
+  const requests=[];
+  for(let i=0;i<keys.length;i+=24)requests.push({kind:"latest",path:"/latest?keys="+keys.slice(i,i+24).join(",")+suffix});
+  if(groups[0]==="battery")requests.unshift({kind:"cells",path:"/bms/cells"+(sharedDevice?"?device="+encodeURIComponent(sharedDevice):"")});
+  let latestFailed=false,cellsFailed=false,cellValues=null;
+  for(let i=0;i<requests.length;i+=3){
+    if(!current(cycle))return;
+    const wave=requests.slice(i,i+3);
+    const results=await Promise.allSettled(wave.map(r=>api(r.path)));
+    if(!current(cycle))return;
+    results.forEach((result,j)=>{
+      const cells=wave[j].kind==="cells";
+      if(result.status==="fulfilled"){
+        if(cells)cellValues=result.value.values||{};
+        else Object.assign(values,result.value.values||{});
+      }else if(cells)cellsFailed=true;
+      else latestFailed=true;
+    });
   }
-  if(groups[0]==="battery"){
-    try{Object.assign(values,(await api("/bms/cells"+(sharedDevice?"?device="+encodeURIComponent(sharedDevice):""))).values||{});}
-    catch(_error){if(current(cycle))message("Комірки АКБ","Покоміркові записи недоступні.",true);}
-  }
+  // The dedicated BMS response retains precedence over generic cell readings.
+  if(cellValues)Object.assign(values,cellValues);
+  if(latestFailed)message("Частина показників недоступна","Останні значення з MySQL не вдалося отримати повністю.",true);
+  if(cellsFailed)message("Комірки АКБ","Покоміркові записи недоступні.",true);
   if (!current(cycle)) return;
   const controls = element("div", "catalog-controls");
   const search = element("input", "search-field");
