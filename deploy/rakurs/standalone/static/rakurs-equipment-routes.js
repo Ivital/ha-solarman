@@ -143,6 +143,40 @@ function renderSolarForecast(cycle){
         element("p","subtle","Оцінка потенціалу, не фактична генерація. Не враховує обмеження BMS, затінення, мережу та сніг поза заданим коефіцієнтом."),
         multiDeviceChart(lines,"кВт",Math.min(...times),Math.max(...times)),
         element("p","subtle","Метеодані: Open-Meteo · "+time(data.updated_at_utc)));
+      const weather=data.weather,summary=weather?.summary;
+      if(weather?.hours?.length&&summary){
+        const panel=element("section","weather-analysis");
+        add(panel,element("h3","","Аналіз погоди · наступні 48 годин"),
+          element("p","subtle","Модельний прогноз, не вимірювання метеостанції. Температура, хмарність і вітер — на кінець години; опади та GTI — за попередню годину."));
+        const stats=element("div","weather-stats"),coverage=summary.coverage||{};
+        const shown=(n,unit)=>n==null?"—":pretty(Number(n),2)+" "+unit;
+        for(const [label,value,unit,key] of [
+          ["Мін. температура",summary.temperature_min_c,"°C","temperature_2m"],
+          ["Макс. температура",summary.temperature_max_c,"°C","temperature_2m"],
+          ["Середня хмарність",summary.cloud_mean_pct,"%","cloud_cover"],
+          ["Макс. пориви",summary.gust_max_kmh,"км/год","wind_gusts_10m"],
+          ["Опади",summary.precipitation_mm,"мм","precipitation"],
+          ["Сніг",summary.snowfall_cm,"см","snowfall"],
+          ["Опромінення PV 1",summary.gti_slot1_kwh_m2,"кВт·год/м²","global_tilted_irradiance"]]){
+          const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",shown(value,unit)),element("small","subtle",(coverage[key]??0)+" / 48 год"));stats.appendChild(tile);
+        }
+        panel.appendChild(stats);
+        for(const [key,label,unit] of [["cloud_cover","Хмарність","%"],["temperature_2m","Температура повітря","°C"],["global_tilted_irradiance","Опромінення площини PV 1","Вт/м²"]]){
+          const points=weather.hours.filter(h=>h[key]!=null).map(h=>({observed_at_utc:h.end_utc,value_decimal:h[key]}));
+          if(points.length){panel.appendChild(element("h4","",label));panel.appendChild(multiDeviceChart([{label,key,slot:1,forecast:true,points}],unit,Date.parse(weather.hours[0].start_utc),Date.parse(weather.hours.at(-1).end_utc)));}
+        }
+        const details=element("details","weather-hourly"),table=element("table",""),head=element("tr","");
+        details.appendChild(element("summary","","Погодинні метеодані"));
+        const columns=[["temperature_2m","°C"],["cloud_cover","Хмари, %"],["precipitation","Опади, мм"],["snowfall","Сніг, см"],["wind_speed_10m","Вітер, км/год"],["wind_gusts_10m","Пориви, км/год"],["global_tilted_irradiance","GTI PV 1, Вт/м²"]];
+        head.appendChild(element("th","","Кінець години · Київ"));
+        for(const [,label] of columns)head.appendChild(element("th","",label));
+        const thead=element("thead","");thead.appendChild(head);table.appendChild(thead);
+        const tbody=element("tbody","");
+        for(const h of weather.hours){const row=element("tr","");row.appendChild(element("td","",time(h.end_utc)));for(const [key] of columns)row.appendChild(element("td","",h[key]==null?"—":pretty(Number(h[key]),2)));tbody.appendChild(row);}
+        table.appendChild(tbody);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);details.appendChild(scroll);panel.appendChild(details);
+        panel.appendChild(element("p","subtle","Сніг та опади можуть знизити виробіток; модель не визначає фактичне покриття панелей снігом. Архів MySQL не змінюється."));
+        body.appendChild(panel);
+      }
       const credit=element("a","","Джерело Open-Meteo");credit.href="https://open-meteo.com/";credit.target="_blank";credit.rel="noopener noreferrer";body.appendChild(credit);
     }catch(_error){if(current(cycle)&&revision===token)body.replaceChildren(createEmpty("Прогноз недоступний","Перевірте підключення метеосервісу."));loaded=false;}
   }
