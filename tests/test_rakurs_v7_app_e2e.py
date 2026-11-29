@@ -519,9 +519,9 @@ def run():
                 server.scenario="normal"
                 context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
                 page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
-                assert page.locator(".nav-search").is_hidden()
-                page.locator(".nav-search-toggle").click();assert page.locator(".nav-search").is_visible()
-                page.locator(".nav-search").press("Escape");assert page.locator(".nav-search").is_hidden()
+                assert page.locator(".nav-search,.nav-search-toggle,.nav-empty").count()==0
+                assert page.locator(".nav a").count()==15
+                assert page.locator(".nav > :first-child").text_content()=="МОНІТОРИНГ"
                 section=page.locator(".rakurs-energy-section");section.scroll_into_view_if_needed()
                 section.locator(".rakurs-energy-coverage").wait_for()
                 slider=page.locator(".rv7-time-control input[type=range]");slider.fill("0")

@@ -19,7 +19,7 @@ const views = [
   ["settings", "Керування", "⚙"]
 ];
 const state = { catalog: null, status: null, verified: [], route: "overview", cycle: 0,
-  selectedDeviceKey: null, selectedSlotNo: 1, role: "viewer", csrf: null, navQuery: "" };
+  selectedDeviceKey: null, selectedSlotNo: 1, role: "viewer", csrf: null };
   // The controls are explicitly Kyiv wall time, regardless of client timezone.
   const kyivFormatter=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
   const localValue=date=>{
@@ -220,27 +220,13 @@ function activeRoute() {
 }
 function buildNav() {
   clear(navigation);
-  const search=element("input","nav-search");
-  search.type="search";
-  search.placeholder="";
-  search.setAttribute("aria-label","Пошук розділу Rakurs");
-  search.value=state.navQuery;
-  const searchToggle=element("button","nav-search-toggle","⌕");
-  searchToggle.type="button";searchToggle.setAttribute("aria-label","Пошук розділу");searchToggle.title="Пошук розділу";
-  function expandSearch(open){search.hidden=!open;searchToggle.setAttribute("aria-expanded",String(open));}
-  expandSearch(Boolean(state.navQuery));
-  searchToggle.addEventListener("click",()=>{const open=search.hidden;expandSearch(open);if(open)search.focus?.();else{state.navQuery="";search.value="";filter();}});
-  add(navigation,searchToggle,search);
   const sections = [
     ["МОНІТОРИНГ", ["overview", "parallel", "pv", "battery", "grid", "load", "inverter"]],
     ["АНАЛІТИКА", ["trends", "history", "archive", "events"]],
     ["НАЛАШТУВАННЯ", ["modbus", "registers", "settings", "system"]]
   ];
-  const groups=[];
   for (const [label, names] of sections) {
-    const header=element("div","nav-group-label",label);
-    navigation.appendChild(header);
-    const links=[];
+    navigation.appendChild(element("div","nav-group-label",label));
     for (const name of names) {
       const view=views.find(item=>item[0]===name);
       const item=element("a",state.route===name?"active":"");
@@ -249,34 +235,8 @@ function buildNav() {
       item.title=view[1];
       add(item,element("span","symbol",view[2]),element("span","",view[1]));
       navigation.appendChild(item);
-      links.push({item,name,label:view[1]});
     }
-    groups.push({header,links});
   }
-  const nothing=element("p","nav-empty","Нічого не знайдено. Спробуйте інший запит.");
-  navigation.appendChild(nothing);
-  function filter(){
-    const query=state.navQuery.trim().toLocaleLowerCase("uk");
-    let visible=0;
-    for(const group of groups){
-      let found=0;
-      for(const link of group.links){
-        const match=!query||(link.label+" "+link.name).toLocaleLowerCase("uk").includes(query);
-        link.item.hidden=!match;
-        if(match){found++;visible++;}
-      }
-      group.header.hidden=found===0;
-    }
-    nothing.hidden=!query||visible>0;
-  }
-  search.addEventListener("input",()=>{state.navQuery=search.value;filter();});
-  search.addEventListener("keydown",event=>{
-    if(event.key==="Escape"){
-      state.navQuery="";search.value="";filter();expandSearch(false);
-      searchToggle.focus?.();
-    }
-  });
-  filter();
 }
 function updateConnection(connected) {
   const node = document.getElementById("connection");
