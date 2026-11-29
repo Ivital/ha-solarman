@@ -183,6 +183,15 @@ assert.equal(conflictSnap.reports.battery_soc.reading.confidence,"unverified");
 assert.equal(conflictSnap.reports.battery_soc.reading.measured_at_utc,conflictSnap.reports.battery_soc.reading.observed_at_utc);
 const shifted={...d2,values:{...d2.values,battery_soc:row(73.8,"%","2026-11-25T00:16:18.000001Z")}};
 assert.deepEqual(M.snapshot({...cfg,devices:[d1,shifted]}).reports.battery_soc.comparison,{status:"unaligned",delta:null,unit:"%"});
+assert.equal(M.snapshot({...cfg,devices:[d1,shifted]}).reports.battery_soc.conflict,false,"Different microseconds cannot establish a numerical discrepancy");
+const shiftedVerified={...good[1],values:{...verified,battery_soc:{...verified.battery_soc,observed_at_utc:"2026-11-25T00:16:18.000001Z"}}};
+assert.equal(M.snapshot({...cfg,devices:[good[0],shiftedVerified],now:Date.parse(when)+30000,status:liveStatus}).data_state,"archive","Unaligned common reports must not certify a live system frame");
+const badUnit={...d2,values:{...d2.values,grid_power:row(0,"V")}};
+const incompatible=M.snapshot({...cfg,devices:[d1,badUnit]}).reports.grid_power;
+assert.equal(incompatible.conflict,false);
+assert.equal(incompatible.comparison.status,"unit_mismatch");
+assert.equal(M.sharedFlow(incompatible,"grid_power").direction,"unknown");
+
 assert.equal(M.snapshot({...cfg,devices:[d1]}).reports.battery_soc.comparison.status,"missing");
 assert.equal(M.snapshot({...cfg,devices:[d1,{...d2,values:{...d2.values,battery_soc:row(73.8,"V")}}]}).reports.battery_soc.comparison.status,"unit_mismatch");
 console.log("RAKURS_SHARED_REPORT_COMPARISON_EXACT_FRAME=PASS");
