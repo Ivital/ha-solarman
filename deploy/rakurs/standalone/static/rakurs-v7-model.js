@@ -31,7 +31,8 @@
     return Object.freeze({
       key,number,unit,reported_quality,
       valid:number!==null,
-      observed_at_utc:measured_at_utc,
+      observed_at_utc:measured_at_utc,measured_at_utc,
+      confidence:number===null?"missing":item?.register_verified===true&&measured_at_utc?"register_verified":"unverified",
       device_key:device?.device_key||null,
       slot_no:device?.slot_no||null,
       register_address:registerAddress,
@@ -80,6 +81,13 @@
     const delta=Math.abs(a.number-b.number),scale=Math.max(Math.abs(a.number),Math.abs(b.number),1);
     return delta>Math.max(.15,.02*scale);
   }
+  function reportDifference(reports){
+    const a=(reports||[]).find(r=>Number(r.slot_no)===1),b=(reports||[]).find(r=>Number(r.slot_no)===2);
+    if(!a?.valid||!b?.valid)return {status:"missing",delta:null,unit:null};
+    if(a.unit!==b.unit)return {status:"unit_mismatch",delta:null,unit:null};
+    if(!a.observed_at_utc||a.observed_at_utc!==b.observed_at_utc)return {status:"unaligned",delta:null,unit:a.unit};
+    return {status:"aligned",delta:Math.abs(a.number-b.number),unit:a.unit};
+  }
   function snapshot(config={}){
     const now=Number.isFinite(config.now)?config.now:Date.now();
     const devices=(Array.isArray(config.devices)?config.devices:[])
@@ -100,7 +108,7 @@
       reports[key]={
         key,reading:primary,
         reports:byDevice,conflict:byDevice.length>=2&&differing(byDevice[0],byDevice[1]),
-        physical_node:"one",verified_system_total:false
+        comparison:reportDifference(byDevice),physical_node:"one",verified_system_total:false
       };
     }
     const validReadings=[
