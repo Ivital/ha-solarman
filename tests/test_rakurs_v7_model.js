@@ -174,3 +174,40 @@ for(const mobile of [false,true]){
  }
 }
 console.log("RAKURS_MONITOR_DISTINCT_LAYOUTS=PASS");
+
+// Differences require two comparable exact-frame reports; no time interpolation.
+const conflictSnap=M.snapshot(cfg);
+assert.equal(conflictSnap.reports.battery_soc.comparison.status,"aligned");
+assert(Math.abs(conflictSnap.reports.battery_soc.comparison.delta-1.8)<1e-9);
+assert.equal(conflictSnap.reports.battery_soc.reading.confidence,"unverified");
+assert.equal(conflictSnap.reports.battery_soc.reading.measured_at_utc,conflictSnap.reports.battery_soc.reading.observed_at_utc);
+const shifted={...d2,values:{...d2.values,battery_soc:row(73.8,"%","2026-11-25T00:16:18.000001Z")}};
+assert.deepEqual(M.snapshot({...cfg,devices:[d1,shifted]}).reports.battery_soc.comparison,{status:"unaligned",delta:null,unit:"%"});
+assert.equal(M.snapshot({...cfg,devices:[d1,shifted]}).reports.battery_soc.conflict,false,"Different microseconds cannot establish a numerical discrepancy");
+const shiftedVerified={...good[1],values:{...verified,battery_soc:{...verified.battery_soc,observed_at_utc:"2026-11-25T00:16:18.000001Z"}}};
+assert.equal(M.snapshot({...cfg,devices:[good[0],shiftedVerified],now:Date.parse(when)+30000,status:liveStatus}).data_state,"archive","Unaligned common reports must not certify a live system frame");
+const badUnit={...d2,values:{...d2.values,grid_power:row(0,"V")}};
+const incompatible=M.snapshot({...cfg,devices:[d1,badUnit]}).reports.grid_power;
+assert.equal(incompatible.conflict,false);
+assert.equal(incompatible.comparison.status,"unit_mismatch");
+assert.equal(M.sharedFlow(incompatible,"grid_power").direction,"unknown");
+
+assert.equal(M.snapshot({...cfg,devices:[d1]}).reports.battery_soc.comparison.status,"missing");
+assert.equal(M.snapshot({...cfg,devices:[d1,{...d2,values:{...d2.values,battery_soc:row(73.8,"V")}}]}).reports.battery_soc.comparison.status,"unit_mismatch");
+console.log("RAKURS_SHARED_REPORT_COMPARISON_EXACT_FRAME=PASS");
+
+const defaultPrefs=M.overviewPreferences(null);
+assert.deepEqual(defaultPrefs.kpiOrder,["pv","load","battery","grid"]);
+assert.deepEqual(defaultPrefs.series,["pv1","pv2","load","soc"]);
+assert.equal(defaultPrefs.playbackSpeed,1200);
+const malformedPrefs=M.overviewPreferences({kpiOrder:["grid","grid","bogus","pv"],hiddenKpis:["pv","pv","unknown"],series:["bad","soc","soc"],hours:-1,motion:"false",chartDensity:"invalid",playbackSpeed:0,scene:"invalid"});
+assert.deepEqual(malformedPrefs.kpiOrder,["grid","pv","load","battery"]);
+assert.deepEqual(malformedPrefs.hiddenKpis,["pv"]);
+assert.deepEqual(malformedPrefs.series,["soc"]);
+assert.equal(malformedPrefs.hours,24);
+assert.equal(malformedPrefs.motion,true);
+assert.equal(malformedPrefs.chartDensity,"normal");
+assert.equal(malformedPrefs.playbackSpeed,1200);
+assert.equal(malformedPrefs.scene,"standard");
+assert.deepEqual(M.overviewPreferences(JSON.parse(JSON.stringify(malformedPrefs))),malformedPrefs);
+console.log("RAKURS_OVERVIEW_PREFERENCES_VALIDATION=PASS");

@@ -28,6 +28,8 @@
       <label for="password">Пароль</label>
       <input id="password" name="password" type="password" required maxlength="512"
              autocomplete="current-password">
+      <label for="mfa_code">Одноразовий код або код відновлення (якщо MFA увімкнено)</label>
+      <input id="mfa_code" name="mfa_code" type="password" maxlength="64" autocomplete="one-time-code">
       <button class="auth-submit" type="submit">Увійти</button>
     </form>
     <p class="auth-foot">MySQL rakurs · Власна система без Home Assistant</p>

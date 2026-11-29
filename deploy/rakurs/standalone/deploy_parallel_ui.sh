@@ -18,15 +18,15 @@ PUBLIC_STATIC=/var/www/rakurs-static
 VHOST=/etc/nginx/sites-available/rakurs-https.conf
 VHOST_TEMPLATE="$HERE/nginx-standalone-static.conf"
 FILES=(
-  app.py auth.py config_api.py poll_worker.py parallel_support.py modbus_archive.py modbus_wire.py
+  app.py auth.py mfa.py config_api.py poll_worker.py parallel_support.py modbus_archive.py modbus_wire.py
   mysql_transport.py solar_forecast.py alert_monitor.py templates/index.html templates/login.html templates/deye_server.html
   static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css
   static/rakurs-logo.png static/app.js static/app-stable-20261124.js
   static/app-parallel-twin-20261125.js static/parallel-twin-20261125.css
-  static/rakurs-color-20261125.css static/register-reference-v1053.json
+  static/rakurs-color-20261125.css static/register-reference-v1053.json static/rakurs-register-routes.js static/rakurs-event-routes.js static/rakurs-system-routes.js static/rakurs-archive-routes.js static/rakurs-equipment-routes.js static/rakurs-trend-routes.js static/rakurs-parallel-routes.js
   static/rakurs-pages-20261126.css static/rakurs-page-theme-20261126.js
   static/rakurs-mobile-nav-20261126.js static/rakurs-mobile-nav-20261126.css
-  static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css
+  static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css static/rakurs-overview.bundle.css
   static/rakurs-chart.js static/rakurs-product-charts.js static/vendor/echarts-6.1.0.common.min.js
   static/vendor/echarts-6.1.0.LICENSE.txt static/vendor/echarts-6.1.0.NOTICE.txt static/vendor/licenses/LICENSE-d3
   static/rakurs.webmanifest static/rakurs-app-icon.svg static/rakurs-sw.js
@@ -38,28 +38,27 @@ test -s "$HERE/grant_session_revocation.sql"
 for path in "${FILES[@]}"; do
   test -s "$HERE/$path" || { echo "STOP: missing $path" >&2; exit 2; }
 done
-grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product53-r4"' "$HERE/templates/index.html"
+grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product54"' "$HERE/templates/index.html"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app-stable-20261124.js"
-grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-53-r4"' "$HERE/templates/index.html"
-grep -Fq 'href="/static/parallel-twin-20261125.css?v=rakurs-ux4-20261126-1"' "$HERE/templates/index.html"
+grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-54"' "$HERE/templates/index.html"
+grep -Fq 'href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-54"' "$HERE/templates/index.html"
+python3 "$HERE/build_overview_css.py" --check
 grep -Fq '@app.get("/api/v1/parallel")' "$HERE/app.py"
 grep -Fq '@app.get("/api/v1/parallel/snapshot")' "$HERE/app.py"
 grep -Fq '@app.get("/api/v1/energy/profile")' "$HERE/app.py"
 grep -Fq 'from .parallel_support import' "$HERE/app.py"
 grep -Fq 'case "parallel": await renderParallel(cycle)' "$HERE/static/app-parallel-twin-20261125.js"
 grep -Fq 'restoreServerReadings();' "$HERE/static/app-parallel-twin-20261125.js"
-grep -Fq 'href="/static/rakurs-color-20261125.css?v=rakurs-flow-v4-20261126"' "$HERE/templates/index.html"
 grep -Fq 'case "registers": await renderRegisterReference(cycle)' "$HERE/static/app-parallel-twin-20261125.js"
 grep -Fq 'function dashboardConfigurator(deck,values)' "$HERE/static/app-parallel-twin-20261125.js"
 grep -Fq 'id="refresh-data"' "$HERE/templates/index.html"
 grep -Fq 'id="mobile-tabs"' "$HERE/templates/index.html"
 grep -Fq 'id="mobile-pages"' "$HERE/templates/index.html"
-grep -Fq 'rakurs-mobile-nav-20261126.css?v=rakurs-mobile-nav-v2' "$HERE/templates/index.html"
 grep -Fq 'rakurs-mobile-nav-20261126.js?v=rakurs-mobile-nav-v2' "$HERE/templates/index.html"
 ! grep -Fq '/static/rakurs-energy-board-20261126' "$HERE/templates/index.html"
 grep -Fq 'window.RakursV7.render(boardHost' "$HERE/static/app-parallel-twin-20261125.js"
-grep -Fq 'rakurs-v7.js?v=rakurs-energy-monitor-20261129-53-r4' "$HERE/templates/index.html"
+grep -Fq 'rakurs-v7.js?v=rakurs-energy-monitor-20261129-54' "$HERE/templates/index.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/login.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/deye_server.html"
 grep -Fq 'Архів MySQL' "$HERE/templates/index.html"
@@ -74,6 +73,13 @@ if command -v node >/dev/null 2>&1; then
   node tests/test_rakurs_product_charts.js
   node --check "$HERE/static/vendor/echarts-6.1.0.common.min.js"
   node tests/test_rakurs_chart.js
+  node --check "$HERE/static/rakurs-register-routes.js"
+  node --check "$HERE/static/rakurs-event-routes.js"
+  node --check "$HERE/static/rakurs-system-routes.js"
+  node --check "$HERE/static/rakurs-archive-routes.js"
+  node --check "$HERE/static/rakurs-equipment-routes.js"
+  node --check "$HERE/static/rakurs-trend-routes.js"
+  node --check "$HERE/static/rakurs-parallel-routes.js"
   node --check "$HERE/static/app-parallel-twin-20261125.js"
   node --check "$HERE/static/app.js"
   node --check "$HERE/static/app-stable-20261124.js"
@@ -87,7 +93,7 @@ if command -v node >/dev/null 2>&1; then
   node tests/test_rakurs_clarity_ui.js
 fi
 bash -n "$HERE/audit_parallel_host_readonly.sh"
-python3 -m py_compile "$HERE/app.py" "$HERE/auth.py" "$HERE/parallel_support.py" \
+python3 -m py_compile "$HERE/app.py" "$HERE/auth.py" "$HERE/mfa.py" "$HERE/parallel_support.py" \
   "$HERE/modbus_archive.py" "$HERE/modbus_wire.py" "$HERE/mysql_transport.py" \
   "$HERE/config_api.py" "$HERE/poll_worker.py" "$HERE/solar_forecast.py" "$HERE/alert_monitor.py"
 bash -n "$HERE/install_alert_monitor.sh"
@@ -100,11 +106,23 @@ if [[ "$MODE" == "--check" ]]; then
 fi
 
 sudo -v
-echo '=== READ-ONLY NEW-CODE MYSQL ACCEPTANCE ==='
-bash "$HERE/audit_unified_mysql_readonly.sh" --check
+# Only one deploy transaction at a time, even across different checkouts.
+sudo install -d -o root -g root -m 0755 /run/lock/rakurs-release
+sudo touch /run/lock/rakurs-release/deploy.lock
+sudo chmod 0644 /run/lock/rakurs-release/deploy.lock
+exec 9</run/lock/rakurs-release/deploy.lock
+flock -n 9 || { echo 'STOP: another Rakurs deployment is active' >&2; exit 2; }
 [[ "$(git branch --show-current)" == "feature/deye-trb145-monitoring" ]] || {
   echo 'STOP: unexpected git branch' >&2; exit 2
 }
+RELEASE_SHA="$(git rev-parse --verify HEAD)"
+REMOTE_SHA="$(git ls-remote --exit-code origin refs/heads/feature/deye-trb145-monitoring | awk '{print $1}')"
+[[ "$RELEASE_SHA" == "$REMOTE_SHA" ]] || { echo 'STOP: local HEAD differs from GitHub release branch' >&2; exit 2; }
+git diff --quiet "$RELEASE_SHA" -- || { echo 'STOP: modified tracked checkout' >&2; exit 2; }
+git diff --cached --quiet "$RELEASE_SHA" -- || { echo 'STOP: staged checkout modifications' >&2; exit 2; }
+echo "RELEASE_GITHUB_SHA=$RELEASE_SHA"
+echo '=== READ-ONLY NEW-CODE MYSQL ACCEPTANCE ==='
+bash "$HERE/audit_unified_mysql_readonly.sh" --check
 systemctl is-active --quiet rakurs-standalone.service || {
   echo 'STOP: Rakurs service not active' >&2; exit 2
 }
@@ -126,79 +144,156 @@ if [[ "$current_vhost" != "$prior_vhost" && "$current_vhost" != "$proxy_vhost" &
   echo "STOP: customized Rakurs vhost; review diff before replacing" >&2
   exit 2
 fi
+sudo test ! -L "$TARGET"
+sudo test -d "$TARGET"
 sudo test ! -L "$PUBLIC_STATIC"
-if sudo test -e "$PUBLIC_STATIC"; then
-  sudo test -d "$PUBLIC_STATIC"
-  sudo test -f "$PUBLIC_STATIC/.rakurs-static-managed"
-fi
+sudo test -d "$PUBLIC_STATIC"
+sudo test -f "$PUBLIC_STATIC/.rakurs-static-managed"
 BACKUP="$(sudo mktemp -d /var/backups/rakurs-parallel-XXXXXXXX)"
 sudo chmod 0700 "$BACKUP"
 sudo cp -p "$VHOST" "$BACKUP/rakurs-https.conf"
-STATIC_STAGE=""
-STATIC_MOVED=NO
-STATIC_INSTALLED=NO
-VHOST_CHANGED=NO
+# Freeze the exact Git objects into a root-owned candidate. The working tree
+# is not a deployment source after this step, even if another git pull runs.
+CANDIDATE="$BACKUP/candidate"
+MANIFEST="$BACKUP/release.sha256"
+sudo install -d -o root -g root -m 0700 "$CANDIDATE"
+printf '%s\n' "$RELEASE_SHA" | sudo tee "$BACKUP/release.git-sha" >/dev/null
+for path in "${FILES[@]}" nginx-standalone-static.conf release_exchange.py; do
+  expected="$(git cat-file blob "$RELEASE_SHA:deploy/rakurs/standalone/$path" | sha256sum | awk '{print $1}')"
+  sudo install -d -o root -g root -m 0700 "$CANDIDATE/$(dirname "$path")"
+  git cat-file blob "$RELEASE_SHA:deploy/rakurs/standalone/$path" | sudo tee "$CANDIDATE/$path" >/dev/null
+  sudo chmod 0600 "$CANDIDATE/$path"
+  observed="$(sudo sha256sum "$CANDIDATE/$path" | awk '{print $1}')"
+  [[ "$expected" == "$observed" ]]
+  printf '%s  %s\n' "$expected" "$path"
+done | sudo tee "$MANIFEST" >/dev/null
+sudo bash -c 'cd "$1"; sha256sum --strict -c "$2"' _ "$CANDIDATE" "$MANIFEST"
+echo "RELEASE_CANDIDATE_MANIFEST=PASS SHA=$RELEASE_SHA"
+# Both staging directories are siblings of their live targets. Preserve
+# unmanaged backend files but replace the complete managed release set.
+EXCHANGE="$CANDIDATE/release_exchange.py"
+BACKEND_STAGE="$(sudo mktemp -d /opt/rakurs/.standalone-release-XXXXXXXX)"
+sudo cp -a "$TARGET/." "$BACKEND_STAGE/"
+# Never carry stale bytecode into a new release.
+sudo find "$BACKEND_STAGE" -type d -name __pycache__ -prune -exec rm -rf -- {} +
+# Refuse symlinked managed parent directories before writing any payload.
 for path in "${FILES[@]}" "${RETIRED[@]}"; do
-  if sudo test -e "$TARGET/$path"; then
-    sudo install -d -m 0700 "$BACKUP/$(dirname "$path")"
-    sudo cp -p "$TARGET/$path" "$BACKUP/$path"
-  fi
-done
-echo "PARALLEL_UI_BACKUP=$BACKUP"
-rollback() {
-  local rc=$?
-  trap - ERR
-  echo 'PARALLEL DEPLOY FAILED: restoring previous files' >&2
-  for path in "${FILES[@]}" "${RETIRED[@]}"; do
-    if sudo test -e "$BACKUP/$path"; then
-      sudo rm -f -- "$TARGET/$path" || true
-      sudo cp -p "$BACKUP/$path" "$TARGET/$path" || true
-    else
-      sudo rm -f "$TARGET/$path" || true
-    fi
+  parent="$(dirname "$path")"
+  while [[ "$parent" != "." ]]; do
+    sudo test ! -L "$BACKEND_STAGE/$parent"
+    parent="$(dirname "$parent")"
   done
+done
+sudo install -d -o root -g rakurs -m 0750 "$BACKEND_STAGE/static/vendor" "$BACKEND_STAGE/static/vendor/licenses"
+for path in "${FILES[@]}"; do
+  sudo rm -f -- "$BACKEND_STAGE/$path"
+  case "$path" in
+    static/app.js|static/app-stable-20261124.js)
+      sudo ln -s app-parallel-twin-20261125.js "$BACKEND_STAGE/$path";;
+    *) sudo install -o root -g rakurs -m 0640 "$CANDIDATE/$path" "$BACKEND_STAGE/$path";;
+  esac
+done
+for path in "${RETIRED[@]}"; do
+  sudo rm -f -- "$BACKEND_STAGE/$path"
+done
+# Preserve the live directory's access mode and ownership (mktemp is 0700).
+sudo chown --reference="$TARGET" "$BACKEND_STAGE"
+sudo chmod --reference="$TARGET" "$BACKEND_STAGE"
+for path in "${FILES[@]}"; do
+  sudo cmp -s "$CANDIDATE/$path" "$BACKEND_STAGE/$path"
+done
+echo "RELEASE_BACKEND_STAGE=PASS"
+# The immutable release snapshot must survive normal process termination.
+sudo sync -f "$BACKEND_STAGE"
+echo '=== STAGE ALLOW-LISTED STATIC ASSETS ==='
+STATIC_STAGE="$(sudo mktemp -d /var/www/.rakurs-static-XXXXXXXX)"
+sudo chmod 0755 "$STATIC_STAGE"
+for path in "${FILES[@]}"; do
+  [[ "$path" == static/* ]] || continue
+  relative="${path#static/}"
+  case "$relative" in app.js|app-stable-20261124.js) continue;; esac
+  sudo install -d -o root -g root -m 0755 "$STATIC_STAGE/$(dirname "$relative")"
+  sudo install -o root -g root -m 0644 "$CANDIDATE/$path" "$STATIC_STAGE/$relative"
+done
+for alias in app.js app-stable-20261124.js; do
+  sudo ln "$STATIC_STAGE/app-parallel-twin-20261125.js" "$STATIC_STAGE/$alias"
+  sudo test "$STATIC_STAGE/$alias" -ef "$STATIC_STAGE/app-parallel-twin-20261125.js"
+done
+echo PUBLIC_JS_COMPATIBILITY_HARDLINKS=PASS
+for path in "${FILES[@]}"; do
+  [[ "$path" == static/* ]] || continue
+  sudo cmp -s "$CANDIDATE/$path" "$STATIC_STAGE/${path#static/}"
+done
+echo "RELEASE_STATIC_MANIFEST=PASS SHA=$RELEASE_SHA"
+sudo touch "$STATIC_STAGE/.rakurs-static-managed"
+sudo chmod 0600 "$STATIC_STAGE/.rakurs-static-managed"
+sudo sync -f "$STATIC_STAGE"
+
+BACKEND_OLD_ID="$(sudo python3 "$EXCHANGE" identity "$TARGET")"
+BACKEND_NEW_ID="$(sudo python3 "$EXCHANGE" identity "$BACKEND_STAGE")"
+STATIC_OLD_ID="$(sudo python3 "$EXCHANGE" identity "$PUBLIC_STATIC")"
+STATIC_NEW_ID="$(sudo python3 "$EXCHANGE" identity "$STATIC_STAGE")"
+# Persist identities before swapping; no dependence on a flag updated after
+# rename, so an interrupted command is distinguishable from an unswapped one.
+printf '%s\n' "BACKEND_STAGE=$BACKEND_STAGE" "BACKEND_OLD_ID=$BACKEND_OLD_ID" "BACKEND_NEW_ID=$BACKEND_NEW_ID" "STATIC_STAGE=$STATIC_STAGE" "STATIC_OLD_ID=$STATIC_OLD_ID" "STATIC_NEW_ID=$STATIC_NEW_ID" | sudo tee "$BACKUP/exchange-state.txt" >/dev/null
+sudo sync -f "$BACKUP"
+VHOST_CHANGED=NO
+echo "PARALLEL_UI_BACKUP=$BACKUP"
+restore_exchange() {
+  local live="$1" stage="$2" old="$3" new="$4" live_id stage_id
+  live_id="$(sudo python3 "$EXCHANGE" identity "$live")" || return 1
+  stage_id="$(sudo python3 "$EXCHANGE" identity "$stage")" || return 1
+  if [[ "$live_id" == "$old" && "$stage_id" == "$new" ]]; then
+    return 0
+  fi
+  [[ "$live_id" == "$new" && "$stage_id" == "$old" ]] || return 1
+  sudo python3 "$EXCHANGE" exchange "$live" "$stage" "$new" "$old" || return 1
+  [[ "$(sudo python3 "$EXCHANGE" identity "$live")" == "$old" ]]
+}
+rollback() {
+  local rc="${1:-1}" ok=YES
+  trap - ERR INT TERM
+  set +e
+  echo 'PARALLEL DEPLOY FAILED: restoring previous directories' >&2
+  sudo systemctl stop rakurs-standalone.service || ok=NO
+  restore_exchange "$TARGET" "$BACKEND_STAGE" "$BACKEND_OLD_ID" "$BACKEND_NEW_ID" || ok=NO
+  restore_exchange "$PUBLIC_STATIC" "$STATIC_STAGE" "$STATIC_OLD_ID" "$STATIC_NEW_ID" || ok=NO
   if [[ "$VHOST_CHANGED" == YES ]]; then
-    sudo cp -p "$BACKUP/rakurs-https.conf" "$VHOST" || true
+    sudo cp -p "$BACKUP/rakurs-https.conf" "$VHOST" || ok=NO
+    sudo cmp -s "$BACKUP/rakurs-https.conf" "$VHOST" || ok=NO
+    sudo nginx -t && sudo systemctl reload nginx || ok=NO
   fi
-  if [[ "$STATIC_INSTALLED" == YES ]]; then
-    sudo mv -T "$PUBLIC_STATIC" "$BACKUP/static-public-failed" || true
+  if [[ "$ok" == YES ]]; then
+    sudo systemctl restart rakurs-standalone.service || ok=NO
+    systemctl is-active --quiet rakurs-standalone.service || ok=NO
   fi
-  if [[ "$STATIC_MOVED" == YES ]]; then
-    sudo mv -T "$BACKUP/static-public" "$PUBLIC_STATIC" || true
+  if [[ "$ok" == YES ]]; then
+    echo 'RELEASE_ROLLBACK=PASS' >&2
+  else
+    echo 'RELEASE_ROLLBACK=FAIL; manual recovery required' >&2
   fi
-  if [[ -n "$STATIC_STAGE" ]] && sudo test -d "$STATIC_STAGE"; then
-    sudo mv -T "$STATIC_STAGE" "$BACKUP/static-stage-failed" || true
-  fi
-  if [[ "$VHOST_CHANGED" == YES ]]; then
-    sudo nginx -t && sudo systemctl reload nginx || true
-  fi
-  sudo systemctl restart rakurs-standalone.service || true
   echo "PARALLEL_UI_BACKUP=$BACKUP" >&2
   exit "$rc"
 }
-trap rollback ERR
+trap 'rollback $?' ERR
+trap 'rollback 130' INT
+trap 'rollback 143' TERM
 
-echo '=== DEPLOY READ-ONLY PARALLEL API AND UI ==='
-sudo install -d -o root -g rakurs -m 0750 "$TARGET/static/vendor" "$TARGET/static/vendor/licenses"
+echo '=== ATOMIC DIRECTORY EXCHANGES ==='
+sudo systemctl stop rakurs-standalone.service
+sudo python3 "$EXCHANGE" exchange "$TARGET" "$BACKEND_STAGE" "$BACKEND_OLD_ID" "$BACKEND_NEW_ID"
+sudo python3 "$EXCHANGE" exchange "$PUBLIC_STATIC" "$STATIC_STAGE" "$STATIC_OLD_ID" "$STATIC_NEW_ID"
 for path in "${FILES[@]}"; do
-  case "$path" in
-    static/app.js|static/app-stable-20261124.js)
-      sudo rm -f -- "$TARGET/$path"
-      sudo ln -s app-parallel-twin-20261125.js "$TARGET/$path"
-      ;;
-    *) sudo install -o root -g rakurs -m 0640 "$HERE/$path" "$TARGET/$path";;
-  esac
+  sudo cmp -s "$CANDIDATE/$path" "$TARGET/$path"
 done
 for alias in static/app.js static/app-stable-20261124.js; do
   sudo test -L "$TARGET/$alias"
   test "$(sudo readlink "$TARGET/$alias")" = app-parallel-twin-20261125.js
 done
 echo CANONICAL_JS_COMPATIBILITY_LINKS=PASS
-for path in "${RETIRED[@]}"; do
-  sudo rm -f -- "$TARGET/$path"
-  sudo test ! -e "$TARGET/$path"
-done
 echo "RETIRED_OVERVIEW_ASSETS=2"
+echo "RELEASE_INSTALLED_MANIFEST=PASS SHA=$RELEASE_SHA"
+echo "RELEASE_ATOMIC_DIRECTORY_EXCHANGES=PASS"
 sudo systemctl restart rakurs-standalone.service
 READY=NO
 for attempt in $(seq 1 30); do
@@ -250,7 +345,7 @@ home = c.get("/", base_url="https://localhost")
 assert home.status_code == 200
 html = home.get_data(as_text=True)
 for fragment in ("/static/app-parallel-twin-20261125.js",
-                 "/static/parallel-twin-20261125.css",
+                 "/static/rakurs-overview.bundle.css",
                  'Показники Deye з бази даних'): 
     assert fragment in html, "Missing HTML/DB content: " + fragment
 assert "/static/rakurs-energy-board-20261126" not in html
@@ -380,26 +475,9 @@ print("EMPTY_MYSQL_COMPATIBLE=YES")
 print("MYSQL_READ_ONLY=PASS")
 PY
 
-echo '=== PUBLISH ALLOW-LISTED STATIC ASSETS ==='
-STATIC_STAGE="$(sudo mktemp -d /var/www/.rakurs-static-XXXXXXXX)"
-sudo chmod 0755 "$STATIC_STAGE"
-for path in "${FILES[@]}"; do
-  [[ "$path" == static/* ]] || continue
-  relative="${path#static/}"
-  sudo install -d -o root -g root -m 0755 "$STATIC_STAGE/$(dirname "$relative")"
-  sudo install -o root -g root -m 0644 "$HERE/$path" "$STATIC_STAGE/$relative"
-done
-sudo touch "$STATIC_STAGE/.rakurs-static-managed"
-sudo chmod 0600 "$STATIC_STAGE/.rakurs-static-managed"
-if sudo test -d "$PUBLIC_STATIC"; then
-  sudo mv -T "$PUBLIC_STATIC" "$BACKUP/static-public"
-  STATIC_MOVED=YES
-fi
-sudo mv -T "$STATIC_STAGE" "$PUBLIC_STATIC"
-STATIC_INSTALLED=YES
-STATIC_STAGE=""
 VHOST_CHANGED=YES
-sudo install -o root -g root -m 0644 "$VHOST_TEMPLATE" "$VHOST"
+sudo install -o root -g root -m 0644 "$CANDIDATE/nginx-standalone-static.conf" "$VHOST"
+sudo cmp -s "$CANDIDATE/nginx-standalone-static.conf" "$VHOST"
 sudo nginx -t
 sudo systemctl reload nginx
 echo NGINX_STATIC_ALLOWLIST=PASS
@@ -408,13 +486,13 @@ echo '=== VERIFY NEW ASSETS LOCALLY AND THROUGH PUBLIC HTTPS ==='
 for path in static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css \
             static/rakurs-logo.png static/app-parallel-twin-20261125.js static/parallel-twin-20261125.css \
             static/app.js static/app-stable-20261124.js \
-            static/rakurs-color-20261125.css static/register-reference-v1053.json \
+            static/rakurs-color-20261125.css static/register-reference-v1053.json static/rakurs-register-routes.js static/rakurs-event-routes.js static/rakurs-system-routes.js static/rakurs-archive-routes.js static/rakurs-equipment-routes.js static/rakurs-trend-routes.js static/rakurs-parallel-routes.js \
             static/rakurs-pages-20261126.css static/rakurs-page-theme-20261126.js \
              static/rakurs-mobile-nav-20261126.js static/rakurs-mobile-nav-20261126.css \
-             static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css \
+             static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css static/rakurs-overview.bundle.css \
              static/rakurs-chart.js static/rakurs-product-charts.js static/vendor/echarts-6.1.0.common.min.js \
              static/rakurs.webmanifest static/rakurs-app-icon.svg static/rakurs-sw.js; do
-  expected="$(sha256sum "$HERE/$path" | awk '{print $1}')"
+  expected="$(sudo sha256sum "$CANDIDATE/$path" | awk '{print $1}')"
   tmp="$(mktemp)"
   for route in LOCAL PUBLIC; do
     if [[ "$route" == LOCAL ]]; then
@@ -454,7 +532,11 @@ api_headers="$(curl --noproxy '*' -sS -D - -o /dev/null --connect-timeout 4 --ma
 grep -Eiq '^HTTP/[0-9.]+ 401' <<<"$api_headers"
 grep -Eiq '^Cache-Control:[[:space:]]*no-store' <<<"$api_headers"
 echo NGINX_STATIC_GZIP_CACHE_AND_API_NO_STORE=PASS
-trap - ERR
+trap - ERR INT TERM
+echo "RELEASE_ACCEPTED_SHA=$RELEASE_SHA"
+echo "RELEASE_MANIFEST=$MANIFEST"
+echo "RELEASE_PREVIOUS_BACKEND=$BACKEND_STAGE"
+echo "RELEASE_PREVIOUS_STATIC=$STATIC_STAGE"
 echo 'RAKURS_PARALLEL_UI=PASS'
 echo 'PHYSICAL_TOPOLOGY=UNVERIFIED'
 echo 'MODBUS_COMMANDS=0 MYSQL_WRITES=0'

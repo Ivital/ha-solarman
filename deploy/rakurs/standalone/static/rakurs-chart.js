@@ -63,7 +63,8 @@
    if(disposed||!timestamps.length)return;
    const sameInput=layoutInput&&layoutInput.overlay===overlay&&layoutInput.timestamps===timestamps&&layoutInput.width===(host.clientWidth||400)&&layoutInput.present.length===present.length&&present.every((l,i)=>l===layoutInput.present[i]);
    if(sameInput&&state&&lastLayout){
-    const idx=timestamps.indexOf(selected),x=idx<0?null:state.coords[idx];
+    if(host.dataset.selected===(selected||""))return;
+    const idx=state.indexByStamp.get(selected),x=idx===undefined?null:state.coords[idx];
     const series=present.map(l=>{const v=displayNumber(pointCache.get(l.points)?.byStamp.get(selected),l.id);return {id:l.id+"-selected",data:v!==null&&x!==null?[[x,v]]:[]};});
     for(let i=0;i<(state.hasSoc?2:1);i++)series.push({id:"cursor-"+i,markLine:{data:x===null?[]:[{xAxis:x}]}});
     chart.setOption({series},{notMerge:false,lazyUpdate:false});
@@ -78,7 +79,7 @@
    if(key!==rangeKey){zoom=null;rangeKey=key;}
    const selectedIndex=timestamps.indexOf(selected),selectedX=selectedIndex>=0?coords[selectedIndex]:null;
    const hasSoc=present.some(l=>l.id==="soc"),hasPower=present.some(l=>l.id!=="soc");
-   state={timestamps,coords,hasSoc:hasSoc&&!overlay};
+   state={timestamps,coords,indexByStamp:new Map(timestamps.map((t,i)=>[t,i])),hasSoc:hasSoc&&!overlay};
    const css=getComputedStyle(host),color=name=>css.getPropertyValue(name).trim();
    const resolve=value=>value.startsWith("var(")?color(value.slice(4,-1)):value;
    const ink=color("--v7-ink"),muted=color("--v7-muted"),border=color("--v7-line"),bg=color("--v7-card"),accent=color("--v7-primary");

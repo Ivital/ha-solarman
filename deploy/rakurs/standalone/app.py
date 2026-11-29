@@ -15,12 +15,15 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, monotonic
+from threading import Lock
+from collections import OrderedDict
+from copy import deepcopy
 
 import pymysql
 from flask import Flask, abort, g, jsonify, render_template, request, redirect, url_for
 from .parallel_support import MODEL as PARALLEL_MODEL, SIGNAL_KEYS as PARALLEL_SIGNAL_KEYS, describe_topology
-from .mysql_transport import mysql_tls_options, mysql_transport_state
+from .mysql_transport import mysql_connect, mysql_transport_state
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_FILE = ROOT / "signal_catalog.json"
@@ -64,15 +67,13 @@ def open_db():
     if not user or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", user):
         raise ConfigurationError("Dedicated read-only database user required")
     try:
-        transport_options = mysql_tls_options()
+        return mysql_connect(
+            host=HOST, port=PORT, database=SCHEMA, user=user, password=_password(),
+            cursorclass=pymysql.cursors.DictCursor, charset="utf8mb4",
+            autocommit=True, connect_timeout=4, read_timeout=6, write_timeout=4,
+        )
     except RuntimeError as exc:
-        raise ConfigurationError('MySQL trust anchor invalid') from exc
-    return pymysql.connect(
-        host=HOST, port=PORT, database=SCHEMA, user=user, password=_password(),
-        cursorclass=pymysql.cursors.DictCursor, charset="utf8mb4",
-        autocommit=True, connect_timeout=4, read_timeout=6, write_timeout=4,
-        **transport_options,
-    )
+        raise ConfigurationError('MySQL trust anchor or transport policy invalid') from exc
 
 
 def conn():
@@ -108,6 +109,49 @@ def rows(sql: str, params=()):
 
 def one(sql: str, params=()):
     return _read_query(sql, params, single=True)
+
+
+# Bounded process-local cache: only explicitly allowed data payloads, not
+# authentication, configuration, health decisions, or HTTP responses.
+_READ_CACHE = OrderedDict()
+_READ_CACHE_LOCK = Lock()
+_READ_CACHE_MAX = 32
+
+
+def read_cache_ttl(name, default):
+    if app.testing:
+        return 0
+    try:
+        return max(0, min(15, int(os.environ.get(name, str(default)))))
+    except ValueError:
+        return 0
+
+
+def cached_read(key, ttl, loader):
+    if not ttl:
+        g.read_cache_state = "bypass"
+        return loader()
+    started = monotonic()
+    with _READ_CACHE_LOCK:
+        entry = _READ_CACHE.get(key)
+        if entry is not None and started < entry[0]:
+            _READ_CACHE.move_to_end(key)
+            g.read_cache_state = "hit"
+            return deepcopy(entry[1])
+        _READ_CACHE.pop(key, None)
+    g.read_cache_state = "miss"
+    # Never hold the cache lock across a database operation. Errors are
+    # propagated; expired values are not returned as a fallback.
+    result = loader()
+    with _READ_CACHE_LOCK:
+        # An overlapping slower read must not replace a newer result.
+        existing = _READ_CACHE.get(key)
+        if existing is None or existing[0] <= started + ttl:
+            _READ_CACHE[key] = (started + ttl, deepcopy(result))
+            _READ_CACHE.move_to_end(key)
+        while len(_READ_CACHE) > _READ_CACHE_MAX:
+            _READ_CACHE.popitem(last=False)
+    return result
 
 
 def serialize(value):
@@ -156,6 +200,8 @@ def secure_headers(response):
         response.headers["Server-Timing"] = (
             f'app;dur={app_ms:.2f}, dbconnect;dur={g.get("db_connect_ms",0):.2f}, '
             f'dbread;dur={g.get("db_read_ms",0):.2f};desc="{g.get("db_read_count",0)} reads"')
+        if g.get("read_cache_state"):
+            response.headers["Server-Timing"] += f', readcache;desc="{g.read_cache_state}"'
     return response
 
 
@@ -390,14 +436,22 @@ def collector_health():
 
 
 
-@app.get("/api/v1/status")
-def status():
+def status_inventory():
     devices = one("SELECT COUNT(*) AS n FROM rakurs_devices")
     signals = one(
         "SELECT COUNT(DISTINCT signal_id) AS n FROM rakurs_samples"
     )
     sample = one("SELECT 1 AS n FROM rakurs_samples LIMIT 1")
+    return (devices, signals, sample)
+
+
+@app.get("/api/v1/status")
+def status():
+    devices, signals, sample = cached_read(
+        ("status_inventory",), read_cache_ttl("RAKURS_STATUS_CACHE_SECONDS", 5),
+        status_inventory)
     total_signals = signals["n"] if signals else 0
+    # Always check live collector health, even on an inventory cache hit.
     collector = collector_health()
     return jsonify({
         "data_source": "mysql", "mode": "real", "database": SCHEMA,
@@ -688,8 +742,11 @@ def bms_cells():
         "AND m.device_id=%s AND m.observed_at_utc=(SELECT mx.observed_at_utc "
         "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
         "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
-        "WHERE REGEXP_LIKE(s.signal_key,%s,'c') ORDER BY s.signal_key LIMIT 1280",
-        (device_id,device_id,pattern))
+        # The anchored LIKE narrows the indexed signal catalog before the
+        # exact, case-sensitive regex validates module and cell bounds.
+        "WHERE s.signal_key LIKE %s ESCAPE '!' AND REGEXP_LIKE(s.signal_key,%s,'c') "
+        "ORDER BY s.signal_key LIMIT 1280",
+        (device_id,device_id,"bms!_%",pattern))
     return jsonify({"values":{r["signal_key"]:serialize(r) for r in samples},
                     "primary_device_id":device_id})
 
@@ -860,15 +917,21 @@ def profile_bounds(day, period):
     """Return actual Kyiv calendar buckets, including 23/25-hour DST days."""
     zone = ZoneInfo("Europe/Kyiv")
     opening = day.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=zone)
-    if period == "month":
+    if period in {"month", "year"}:
         opening = opening.replace(day=1)
-        following = (opening + timedelta(days=32)).replace(day=1)
+        if period == "year":
+            opening = opening.replace(month=1)
+            following = opening.replace(year=opening.year+1)
+        else:
+            following = (opening + timedelta(days=32)).replace(day=1)
         dates = []
         while opening < following:
-            nxt = opening + timedelta(days=1)
+            nxt = ((opening + timedelta(days=32)).replace(day=1)
+                   if period == "year" else opening + timedelta(days=1))
             dates.append((opening.astimezone(timezone.utc).replace(tzinfo=None),
                           nxt.astimezone(timezone.utc).replace(tzinfo=None),
-                          opening.strftime("%d"), opening.date().isoformat()))
+                          opening.strftime("%m" if period == "year" else "%d"),
+                          opening.date().isoformat()))
             opening = nxt
         return dates
     end = (opening + timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
@@ -929,8 +992,8 @@ def profile_reading(row, lo, hi):
 @app.get("/api/v1/energy/profile")
 def energy_profile():
     period=request.args.get("period","day")
-    if period not in {"day","month"}:
-        abort(400,description="Період: доба або місяць")
+    if period not in {"day","month","year"}:
+        abort(400,description="Період: доба, місяць або рік")
     try:
         raw=request.args.get("date","")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
@@ -1074,6 +1137,41 @@ def energy_period(anchor, period):
     return start.astimezone(timezone.utc).replace(tzinfo=None)
 
 
+def daily_pv_readings(device_id, start, anchor):
+    """One bounded SQL statement instead of one request per Kyiv calendar day.
+
+    Keep the latest non-NULL actual reading, including zero. The lower and
+    upper limits are exact UTC instants, preserving partial days and DST.
+    """
+    zone = ZoneInfo("Europe/Kyiv")
+    local = start.replace(tzinfo=timezone.utc).astimezone(zone).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    bounds = []
+    while local.astimezone(timezone.utc).replace(tzinfo=None) <= anchor:
+        following = local + timedelta(days=1)
+        lower = max(start, local.astimezone(timezone.utc).replace(tzinfo=None))
+        upper = following.astimezone(timezone.utc).replace(tzinfo=None)
+        bounds.append((local.date().isoformat(), lower, upper))
+        local = following
+    if not bounds:
+        return []
+    # Half-open days with the selected range's inclusive upper boundary.
+    sql_bounds = " UNION ALL ".join(
+        "SELECT %s AS day,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi"
+        for _ in bounds)
+    params = tuple(x for item in bounds for x in item)
+    result = rows(
+        "WITH bounds AS (" + sql_bounds + ") "
+        "SELECT b.day,(SELECT m.value_decimal FROM rakurs_signals s "
+        "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+        "WHERE s.signal_key='pv_energy_today' AND m.value_decimal IS NOT NULL "
+        "AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
+        "AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 1) AS value "
+        "FROM bounds b ORDER BY b.day",
+        params+(device_id,anchor))
+    return [item for item in result if item["value"] is not None]
+
+
 @app.get("/api/v1/energy")
 def energy():
     """Read-only observed counter differences; never sum shared device reports."""
@@ -1128,23 +1226,7 @@ def energy():
                        "last_at": item["last_at"], "decreases": item["decreases"],
                        "coverage_seconds": max(0,(item["last_at"]-item["first_at"]).total_seconds()),
                        "requested_seconds": max(0,(anchor-start).total_seconds())})
-    daily = []
-    if period == "range":
-        zone = ZoneInfo("Europe/Kyiv")
-        local = start.replace(tzinfo=timezone.utc).astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0)
-        while local.astimezone(timezone.utc).replace(tzinfo=None) <= anchor:
-            following = local + timedelta(days=1)
-            lower = max(start, local.astimezone(timezone.utc).replace(tzinfo=None))
-            upper = following.astimezone(timezone.utc).replace(tzinfo=None)
-            reading = one("SELECT m.value_decimal AS value FROM rakurs_samples m "
-                          "JOIN rakurs_signals s ON s.id=m.signal_id "
-                          "WHERE m.device_id=%s AND s.signal_key='pv_energy_today' "
-                          "AND m.value_decimal IS NOT NULL AND m.observed_at_utc >= %s "
-                          "AND m.observed_at_utc < %s AND m.observed_at_utc <= %s "
-                          "ORDER BY m.observed_at_utc DESC LIMIT 1", (device_id, lower, upper, anchor))
-            if reading:
-                daily.append({"day": local.date().isoformat(), "value": reading["value"]})
-            local = following
+    daily = daily_pv_readings(device_id, start, anchor) if period == "range" else []
     return jsonify(serialize({"period": period, "anchor": anchor, "start": start,
                               "daily": daily, "counters": result, "aggregate_verified": False}))
 
@@ -1413,7 +1495,11 @@ def parallel_snapshot():
     devices = parallel_registered_devices()
     output = describe_topology(devices)["devices"]
     by_key = {d["device_key"]:dict(d, values={}, telemetry_error=False) for d in output}
-    samples = parallel_latest_batch(devices)
+    # Registry membership is resolved fresh. Snapshot caching is opt-in;
+    # cache unannotated rows and recalculate freshness on every response.
+    snapshot_key = ("parallel_snapshot", tuple((d["id"], d["device_key"]) for d in devices))
+    samples = cached_read(snapshot_key, read_cache_ttl("RAKURS_SNAPSHOT_CACHE_SECONDS", 0),
+                          lambda: parallel_latest_batch(devices))
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     for sample in samples:
         device = by_key.get(sample["device_key"])

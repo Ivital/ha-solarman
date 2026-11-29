@@ -192,17 +192,26 @@ function prepare(mode = "seeded") {
     encodeURIComponent,console:{warn(){}}
   };
   vm.runInNewContext(energyBoardJs,{window:sandbox.window},{filename:"rakurs-energy-board-20261126.js"});
+  const requestedModules=[];
+  doc.head={appendChild(script){
+    requestedModules.push(script.src);
+    const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system|archive|equipment|trend|parallel)-routes\.js)\?v=rakurs-energy-monitor-20261129-54$/);
+    assert(match,"Unexpected route module URL: "+script.src);
+    script.remove=()=>{};
+    vm.runInNewContext(fs.readFileSync(path.join(root,"static",match[1]),"utf8"),sandbox,{filename:match[1]});
+    script.onload();
+  }};
   vm.runInNewContext(js,sandbox,{filename:"app-parallel-twin-20261125.js"});
-  return {main,nav,events,loc,fetchCalls,ssr,elements,body,storage};
+  return {main,nav,events,loc,fetchCalls,ssr,elements,body,storage,requestedModules};
 }
 async function settle() {
   await new Promise(resolve => setTimeout(resolve,60));
 }
 async function run() {
   assert(html.includes("/static/app-parallel-twin-20261125.js"));
-  assert(html.includes("/static/parallel-twin-20261125.css"));
-  assert(html.includes("/static/events-ui-20261124.css"));
-  assert(html.includes("/static/rakurs-color-20261125.css?v=rakurs-flow-v4-20261126"));
+  assert(html.includes("/static/rakurs-overview.bundle.css"));
+  assert(!html.includes("/static/events-ui-20261124.css"));
+  assert(!html.includes("/static/rakurs-color-20261125.css"));
   assert(html.includes('id="theme-toggle"'));
   assert(html.includes('data-theme="light"'));
   assert(colorCss.includes(".kpi-solar") && colorCss.includes(".kpi-battery"));
@@ -266,13 +275,13 @@ async function run() {
   assert.equal(reference.entries.length,1280);
   assert.equal(reference.compatibility,"NOT_VERIFIED_FOR_SUN20K_SG05LP3_EU_SM2");
   console.log("CLARITY_COLORFUL_THEME_AND_REFERENCE_COUNTS=PASS");
-  assert(html.includes("/static/clarity-ui-20261124.css"));
+  assert(!html.includes("/static/clarity-ui-20261124.css"));
   assert(css.includes(".energy-diagram"));
   assert(css.includes("@media(max-width:760px)"));
   assert(css.includes("prefers-reduced-motion"));
-  assert(html.includes('href="/static/parallel-twin-20261125.css?v=rakurs-ux4-20261126-1"'));
-  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product53-r4"'));
-  assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-53-r4"'));
+  assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-54"'));
+  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product54"'));
+  assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-54"'));
   assert(html.indexOf('src="/static/rakurs-product-charts.js')<html.indexOf('src="/static/app-parallel-twin-20261125.js'));
   assert(/\.trend-section\.full-trends \.trend-grid\s*\{\s*grid-template-columns:\s*repeat\(2,minmax\(0,1fr\)\)/.test(chartCss),
     "The dedicated charts route must have two compact columns");
@@ -726,6 +735,7 @@ async function run() {
   app.loc.hash="#/registers";
   await app.events.hashchange();
   assert.equal(byClass(app.main,"register-workspace").length,1);
+  assert.equal(app.requestedModules.filter(u=>u.includes("rakurs-register-routes.js")).length,1,"Engineering module loaded only once");
   assert.equal(byClass(app.main,"register-row").length,100);
   const regSearch=byClass(app.main,"search-field")[0];
   regSearch.value="0x0001";regSearch.listeners.input();

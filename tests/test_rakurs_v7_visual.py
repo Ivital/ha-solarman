@@ -212,6 +212,20 @@ if __name__ == '__main__':
             page.keyboard.press("Escape")
             assert page.locator(".rv7-panel").count() == 0
             print("V7_BROWSER_NODE_DETAILS_ESCAPE=PASS")
+            battery=page.locator(".rv7-mobile [data-node='battery']")
+            assert battery.get_attribute("data-conflict")=="true"
+            assert battery.locator(".rv7-node-conflict").count()==1
+            battery.click()
+            page.locator(".rv7-node-inspector").click()
+            assert sheet.is_visible()
+            assert "SOC двох Deye (не сума)" in sheet.inner_text()
+            assert "Deye №1: 72 %" in sheet.inner_text()
+            assert "Deye №2: 73,8 %" in sheet.inner_text()
+            assert "Різниця: 1,8 в. п." in sheet.inner_text()
+            page.screenshot(path=str(OUT/"mobile_shared_soc_conflict.png"))
+            page.keyboard.press("Escape")
+            page.locator("[data-profile=load]").click()
+            print("V7_BROWSER_SHARED_SOC_CONFLICT=PASS")
 
             # Inspect historical playback at a chosen timestamp: do not carry newest PV value.
             first_label = page.locator(".rv7-mobile [data-node='pv1'] .rv7-node-value").text_content()
@@ -351,7 +365,25 @@ if __name__ == '__main__':
                             assert label in board.locator(f"[data-node='{node}']").text_content()
                         if scenario in ("grid-import","grid-export","discharge"):
                             ap.screenshot(path=str(OUT/f"direction_{scenario}_{theme}_{'holo' if mode=='Голограма' else 'standard'}.png"),full_page=True,animations="disabled")
+            ap.goto(FIXTURE+"?scenario=unaligned",wait_until="load")
+            ready(ap)
+            node=ap.locator(".rv7-mobile [data-node=battery]")
+            assert node.get_attribute("data-report-issue")=="unaligned"
+            assert node.get_attribute("data-conflict") is None
+            assert "Різні часові мітки" in node.get_attribute("aria-label")
+            ap.goto(FIXTURE+"?scenario=unit-mismatch",wait_until="load")
+            ready(ap)
+            node=ap.locator(".rv7-mobile [data-node=grid]")
+            assert node.get_attribute("data-report-issue")=="unit_mismatch"
+            assert node.get_attribute("data-conflict") is None
+            assert ap.locator(".rv7-mobile [data-arrow=grid]").count()==0
+            ap.emulate_media(reduced_motion="no-preference")
+            ap.goto(FIXTURE+"?scenario=idle-all",wait_until="load")
+            ready(ap)
+            assert ap.locator(".rv7-mobile [data-motion]").count()==0
+            ap.wait_for_function("RakursV7.diagnostics().flowFrames===0").dispose()
             animated.close()
+            print("RAKURS_REPORT_COMPARABILITY_AND_IDLE_RAF=PASS")
             print("RAKURS_STATIC_DIRECTION_CHEVRONS_LIGHT_DARK_REDUCED_MOTION=PASS")
             print("RAKURS_BATTERY_CHARGE_DISCHARGE_IDLE_CONFLICT=PASS")
             print("RAKURS_REAL_ANIMATION_DIRECTION_PAUSE_REDUCED_MOTION=PASS")

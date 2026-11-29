@@ -238,21 +238,27 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/energy/profile":
             mode=args.get("period",["day"])[0]
             day=datetime.fromisoformat(args.get("date",["2026-11-25"])[0]+"T00:00:00+02:00")
-            count=30 if mode=="month" else 24
+            count=12 if mode=="year" else 30 if mode=="month" else 24
+            if mode=="year":
+                day=day.replace(month=1,day=1)
             if mode=="month":
                 day=day.replace(day=1)
             step=timedelta(days=1) if mode=="month" else timedelta(hours=1)
             channels=["pv1","pv2","battery_discharge_total","grid_import_total","load_energy_total","battery_charge_total","grid_export_total"]
             buckets=[]
             for i in range(count):
-                lo=day+i*step;hi=lo+step
+                if mode=="year":
+                    lo=day.replace(month=i+1)
+                    hi=lo.replace(month=i+2) if i<11 else lo.replace(year=lo.year+1,month=1)
+                else:
+                    lo=day+i*step;hi=lo+step
                 a,b=[x.astimezone(timezone.utc).isoformat().replace("+00:00","Z") for x in (lo,hi)]
                 values={k:{"value":str(i+j+1),"status":"full","first_at":a,"last_at":b} for j,k in enumerate(channels)}
                 if i==1:values["grid_export_total"].update(value=None,status="reset")
                 if i==2:values["pv2"].update(status="partial")
                 if scenario=="empty":
                     values={k:{"value":None,"status":"missing"} for k in channels}
-                buckets.append({"start":a,"end":b,"label":lo.strftime("%d" if mode=="month" else "%H:%M"),"local_key":lo.strftime("%H:%M%z"),"channels":values})
+                buckets.append({"start":a,"end":b,"label":lo.strftime("%m" if mode=="year" else "%d" if mode=="month" else "%H:%M"),"local_key":lo.date().isoformat() if mode!="day" else lo.strftime("%H:%M%z"),"channels":values})
             self.reply({"period":mode,"date":day.date().isoformat(),"buckets":buckets,"aggregation_verified":False})
         elif path == "/api/v1/energy/hourly":
             day=datetime.fromisoformat(args["day"][0])
@@ -316,9 +322,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def wait_rendered(page):
-    page.wait_for_selector(".rv7 [data-node='pv1']", state="attached", timeout=20000)
-    page.wait_for_selector(".rv7-echarts[data-engine=echarts]", timeout=20000)
-    assert page.locator(".rv7-echarts").evaluate("""el=>echarts.getInstanceByDom(el).getOption().series.some(s=>s.type==='line'&&s.data.some((p,i)=>i>0&&p[1]!=null&&s.data[i-1][1]!=null))"""), "Regular sparse history must retain visible line segments"
+    # Poll a primitive and dispose the returned JSHandle. Even Locator.wait_for
+    # can retain a detached element on some Playwright/Chromium combinations.
+    page.wait_for_function("""()=>!!document.querySelector(".rv7 [data-node='pv1']")&&!!document.querySelector(".rv7-echarts[data-engine=echarts]")""",timeout=20000).dispose()
+    assert page.evaluate("""()=>echarts.getInstanceByDom(document.querySelector(".rv7-echarts")).getOption().series.some(s=>s.type==='line'&&s.data.some((p,i)=>i>0&&p[1]!=null&&s.data[i-1][1]!=null))"""), "Regular sparse history must retain visible line segments"
 
 
 def has_real_ssr(page):
@@ -387,7 +394,7 @@ def run():
                     pwa.close()
                 print("RAKURS_PWA_NETWORK_ONLY_OFFLINE_NO_TELEMETRY_CACHE=PASS")
                 for width, height, theme in [(360, 780, "light"), (390, 844, "light"),
-                                             (412, 915, "dark"), (768, 1024, "light"),
+                                             (412, 915, "dark"), (430, 932, "light"), (768, 1024, "light"),
                                              (1366, 768, "dark"), (1920, 1080, "light")]:
                     server.scenario = "normal"
                     server.calls = []
@@ -404,6 +411,13 @@ def run():
                     page.goto(base + "/", wait_until="load")
                     wait_rendered(page)
                     assert page.locator("body").get_attribute("data-theme") == theme
+                    css_paths=page.locator('link[rel="stylesheet"]').evaluate_all("els=>els.map(e=>new URL(e.href).pathname)")
+                    assert css_paths==["/static/rakurs-overview.bundle.css"],css_paths
+                    assert page.evaluate("Array.from(document.styleSheets).filter(s=>s.href&&new URL(s.href).pathname==='/static/rakurs-overview.bundle.css').length")==1
+                    legacy_css={"style.css","clarity-ui-20261124.css","events-ui-20261124.css","parallel-twin-20261125.css","rakurs-color-20261125.css","rakurs-mobile-nav-20261126.css","rakurs-v7.css"}
+                    requested_css=page.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname.split('/').pop())")
+                    assert not legacy_css.intersection(requested_css),requested_css
+                    assert not {"rakurs-register-routes.js","rakurs-event-routes.js","rakurs-system-routes.js","rakurs-archive-routes.js","rakurs-equipment-routes.js","rakurs-trend-routes.js","rakurs-parallel-routes.js"}.intersection(requested_css),"Lazy modules must not load on overview"
                     assert not page_errors, page_errors
                     assert "5,1 кВт" in page.locator(
                         ".rv7 [data-node='pv1'] .rv7-node-value").first.text_content()
@@ -537,6 +551,9 @@ def run():
                         page.reload(wait_until="load")
                         page.wait_for_function("(route) => document.body.dataset.route === route", arg=route)
                         page.wait_for_selector("#content " + selector,timeout=20000)
+                        module_requests=page.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>/^\\/static\\/rakurs-(register|event|system|archive|equipment|trend|parallel)-routes\\.js$/.test(p))")
+                        expected_module={"modbus":"register","registers":"register","events":"event","system":"system","settings":"system","history":"archive","archive":"archive","pv":"equipment","battery":"equipment","grid":"equipment","load":"equipment","inverter":"equipment","trends":"trend","parallel":"parallel"}.get(route)
+                        assert module_requests==([f"/static/rakurs-{expected_module}-routes.js"] if expected_module else []),(route,module_requests)
                         assert page.locator("body").get_attribute("data-route") == route
                         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), f"Overflow: {route}/{width}"
                         assert not errors,(route,errors)
@@ -722,6 +739,34 @@ def run():
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
+                # Local-only layout options persist and never remove the physical diagram.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();server.scenario="normal"
+                page.goto(base+"/",wait_until="load");wait_rendered(page)
+                page.locator(".rv7-layout-settings summary").click()
+                page.get_by_label("Висота графіків").select_option("large")
+                page.get_by_label("Швидкість відтворення").select_option("600")
+                page.get_by_label("Показувати картку Генерація PV").uncheck()
+                page.get_by_role("button",name="Перемістити Мережа вище").click()
+                assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery"]
+                assert page.locator(".rv7-chart-card").get_attribute("data-density")=="large"
+                assert page.locator(".rv7 [data-node='pv1']").count()==2
+                page.reload(wait_until="load");wait_rendered(page)
+                assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery"]
+                assert page.locator(".rv7-chart-card").get_attribute("data-density")=="large"
+                page.locator(".rv7-layout-settings summary").click()
+                assert page.get_by_label("Швидкість відтворення").input_value()=="600"
+                page.get_by_role("button",name="Відновити розташування").click()
+                assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_visible()
+                assert page.locator(".rv7-chart-card").get_attribute("data-density")=="normal"
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","battery","grid"]
+                assert page.get_by_label("Швидкість відтворення").input_value()=="1200"
+                assert page.locator(".rv7-shortcuts a[href='#/events']").is_visible()
+                assert page.locator(".rv7-shortcuts a[href='#/system']").is_visible()
+                context.close()
+                print("RAKURS_OVERVIEW_PERSONALIZATION_PERSIST_RESET=PASS")
                 # Profile: real ECharts signed stacks, compatible coverage, month selection,
                 # combined SOC axes, native local export and layout preference.
                 for width,height in [(390,844),(1440,900)]:
@@ -755,6 +800,18 @@ def run():
                     assert section.locator(".rakurs-energy-value").count()==6
                     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
                     section.screenshot(path=str(OUT/f"energy_profile_{width}.png"))
+                    page.get_by_label("Період профілю енергії").select_option("year")
+                    page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===12")
+                    section.get_by_text("Нев’язка енергобалансу",exact=True).wait_for()
+                    section.get_by_text("Порівняння з попереднім періодом",exact=True).wait_for()
+                    assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
+                    section.screenshot(path=str(OUT/f"energy_year_{width}.png"))
+                    section.locator(".product-energy-profile").focus()
+                    page.keyboard.press("Home")
+                    section.get_by_role("button",name="Деталізація вибраного місяця").click()
+                    assert page.get_by_label("Період профілю енергії").input_value()=="month"
+                    assert page.get_by_label("Дата за Києвом").input_value().endswith("-01-01")
                     context.close()
                 print("RAKURS_SIGNED_ENERGY_PROFILE_OVERLAY_SOC_EXPORT_LAYOUT=PASS")
                 # One cursor and period must follow the operator across workspaces.

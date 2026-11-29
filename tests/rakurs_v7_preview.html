@@ -48,6 +48,10 @@ body[data-theme="dark"]{background:#0b1625}
  if(scenario==="grid-missing"){delete d1.values.grid_power;delete d2.values.grid_power;}
  if(scenario==="load-agreed"){d1.values.load_power=r(6.4);d2.values.load_power=r(6.4);}
  if(scenario==="partial"){delete d1.values.battery_soc;delete d2.values.grid_power;}
+ if(scenario==="unaligned"){d2.values.battery_soc={...d2.values.battery_soc,observed_at_utc:new Date(Date.parse(t)+1000).toISOString()};}
+ if(scenario==="unit-mismatch"){d2.values.grid_power=r(1,"V");}
+ if(scenario==="idle-all"){for(const d of [d1,d2])for(const key of ["pv_power","grid_power","load_power","battery_power"])d.values[key]=r(0);}
+
  const start=Date.parse("2026-11-24T00:00:00Z");
  const loader=async(device,key,hours)=>{
   if(scenario==="empty")return {points:[]};

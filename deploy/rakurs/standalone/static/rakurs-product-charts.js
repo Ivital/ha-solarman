@@ -49,7 +49,8 @@
  function syncZoom(source,zoom){
   for(const e of entries)if(e!==source&&e.sync&&e.domain===source.domain&&e.host.isConnected)e.applyZoom?.(zoom);
  }
- function hover(stamp,source){pendingHover={stamp,source};if(!hoverFrame)hoverFrame=root.requestAnimationFrame(()=>{hoverFrame=0;const h=pendingHover;for(const e of entries)if(e!==h.source&&e.sync&&e.host.isConnected)e.hover?.(h.stamp);});}
+ function cancelHover(source){if(pendingHover?.source!==source)return;pendingHover=null;if(hoverFrame)root.cancelAnimationFrame(hoverFrame);hoverFrame=0;}
+ function hover(stamp,source){pendingHover={stamp,source};if(!hoverFrame)hoverFrame=root.requestAnimationFrame(()=>{hoverFrame=0;const h=pendingHover;pendingHover=null;if(!h||!entries.has(h.source)||!h.source.host.isConnected)return;for(const e of entries)if(e!==h.source&&e.sync&&e.host.isConnected)e.hover?.(h.stamp);});}
  function nearest(values,target){let lo=0,hi=values.length-1;if(!values.length||!Number.isFinite(target))return -1;while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}return lo&&target-values[lo-1]<=values[lo]-target?lo-1:lo;}
  function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
  function schedule(){if(scheduled)return;scheduled=true;root.requestAnimationFrame(scan);}
@@ -90,7 +91,7 @@
    host.dataset.engine="echarts";
   }
   function mount(){chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;redraw();}
-  function dispose(){if(disposed)return;disposed=true;resizer?.unobserve(canvas);chart?.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
+  function dispose(){if(disposed)return;disposed=true;cancelHover(e);resizer?.unobserve(canvas);chart?.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
   function fallback(){dispose();const legacy=config.fallback?.();if(legacy&&host.isConnected)host.replaceWith(legacy);else canvas.textContent="Діаграма недоступна";}
   watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();return host;
  }
@@ -176,7 +177,7 @@
    chart.getZr().on("click",event=>{if(!chart.containPixel({gridIndex:0},[event.offsetX,event.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[event.offsetX,event.offsetY]);const index=Math.round(p[0]);if(index>=0&&index<config.buckets.length){selected=index;config.onSelect?.(index);}});
    redraw();
   }
-  function dispose(){if(disposed)return;disposed=true;resizer?.unobserve(canvas);chart?.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
+  function dispose(){if(disposed)return;disposed=true;cancelHover(e);resizer?.unobserve(canvas);chart?.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
   function fallback(){dispose();canvas.textContent="Графік недоступний. Значення доступні в таблиці.";host.dataset.engine="error";}
   host.tabIndex=0;host.setAttribute("aria-label","Профіль енергії. Стрілки вибирають інтервал.");
   host.addEventListener("keydown",event=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;event.preventDefault();selected=event.key==="Home"?0:event.key==="End"?config.buckets.length-1:Math.max(0,Math.min(config.buckets.length-1,selected+(event.key==="ArrowLeft"?-1:1)));config.onSelect?.(selected);});
@@ -250,7 +251,7 @@
    chart.getZr().on("globalout",()=>{if(e.sync)hover(null,e);});
    redraw();show(selected);
   }
-  function dispose(){if(disposed)return;disposed=true;resizer?.unobserve(canvas);if(chart)chart.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
+  function dispose(){if(disposed)return;disposed=true;cancelHover(e);resizer?.unobserve(canvas);if(chart)chart.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
   function fallback(){dispose();const legacy=config.fallback?.();if(legacy&&host.isConnected)host.replaceWith(legacy);else{canvas.textContent="Графік тимчасово недоступний";host.dataset.engine="error";}}
   host.showStamp=(ms,active,exact)=>show(exact||new Date(ms).toISOString());
   host.addEventListener("keydown",ev=>{
@@ -264,5 +265,5 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
+ return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });

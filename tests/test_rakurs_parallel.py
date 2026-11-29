@@ -80,6 +80,15 @@ class EnergyProfileTests(unittest.TestCase):
         self.assertEqual(len(module.profile_bounds(datetime(2024,2,10),"month")),29)
         self.assertEqual(sum((hi-lo).total_seconds() for lo,hi,*_ in module.profile_bounds(datetime(2026,10,5),"month")),745*3600)
 
+    def test_year_calendar_bounds(self):
+        for year,days in [(2024,366),(2026,365)]:
+            buckets=module.profile_bounds(datetime(year,11,25),"year")
+            self.assertEqual(len(buckets),12)
+            self.assertEqual([b[2] for b in buckets],[f"{i:02}" for i in range(1,13)])
+            self.assertEqual(buckets[0][3],f"{year}-01-01")
+            self.assertEqual(sum((hi-lo).total_seconds() for lo,hi,*_ in buckets),days*86400)
+            self.assertTrue(all(a[1]==b[0] for a,b in zip(buckets,buckets[1:])))
+
     def test_counter_zero_null_reset_and_partial(self):
         lo,hi,*_=module.profile_bounds(datetime(2026,11,25),"day")[0]
         base=dict(first_at=lo,last_at=hi,n=2,valid_n=2,unit="kWh",opening=Decimal("10"),closing=Decimal("10"),decreases=0)
@@ -415,7 +424,12 @@ class ParallelApiTests(unittest.TestCase):
         self.assertEqual(p["buckets"][0]["channels"]["pv2"]["value"],"1")
         self.assertIsNone(p["buckets"][1]["channels"]["pv2"]["value"])
         self.assertEqual(self.client.get("/api/v1/energy/profile?date=2026-02-30").status_code,400)
-        self.assertEqual(self.client.get("/api/v1/energy/profile?date=2026-11-25&period=year").status_code,400)
+        with patch.object(module,"profile_counter_rows",return_value=[]) as annual_query:
+            annual=self.client.get("/api/v1/energy/profile?date=2026-11-25&period=year")
+        self.assertEqual(annual.status_code,200)
+        self.assertEqual(len(annual.get_json()["buckets"]),12)
+        self.assertEqual(annual_query.call_count,2)
+        self.assertEqual(self.client.get("/api/v1/energy/profile?date=2026-11-25&period=week").status_code,400)
         self.assertEqual(module.app.test_client().get("/api/v1/energy/profile?date=2026-11-25").status_code,401)
 
     def test_requires_authenticated_access(self):

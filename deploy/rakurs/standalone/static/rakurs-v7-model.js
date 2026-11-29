@@ -31,7 +31,8 @@
     return Object.freeze({
       key,number,unit,reported_quality,
       valid:number!==null,
-      observed_at_utc:measured_at_utc,
+      observed_at_utc:measured_at_utc,measured_at_utc,
+      confidence:number===null?"missing":item?.register_verified===true&&measured_at_utc?"register_verified":"unverified",
       device_key:device?.device_key||null,
       slot_no:device?.slot_no||null,
       register_address:registerAddress,
@@ -75,10 +76,18 @@
   }
   function differing(a,b){
     if(!a?.valid||!b?.valid)return false;
-    if(a.unit!==b.unit)return true;
-    // This is a difference between independent device reports, not evidence of fault.
+    if(a.unit!==b.unit||!a.observed_at_utc||a.observed_at_utc!==b.observed_at_utc)return false;
+    // Compare numerical values only for the same exact frame and unit.
+    // A difference between independent reports is not evidence of fault.
     const delta=Math.abs(a.number-b.number),scale=Math.max(Math.abs(a.number),Math.abs(b.number),1);
     return delta>Math.max(.15,.02*scale);
+  }
+  function reportDifference(reports){
+    const a=(reports||[]).find(r=>Number(r.slot_no)===1),b=(reports||[]).find(r=>Number(r.slot_no)===2);
+    if(!a?.valid||!b?.valid)return {status:"missing",delta:null,unit:null};
+    if(a.unit!==b.unit)return {status:"unit_mismatch",delta:null,unit:null};
+    if(!a.observed_at_utc||a.observed_at_utc!==b.observed_at_utc)return {status:"unaligned",delta:null,unit:a.unit};
+    return {status:"aligned",delta:Math.abs(a.number-b.number),unit:a.unit};
   }
   function snapshot(config={}){
     const now=Number.isFinite(config.now)?config.now:Date.now();
@@ -97,10 +106,11 @@
     for(const key of SHARED_KEYS){
       const byDevice=devices.map(device=>read(device.values,key,device));
       const primary=byDevice[0]||read(config.fallbackValues||{},key,null);
+      const comparison=reportDifference(byDevice);
       reports[key]={
         key,reading:primary,
-        reports:byDevice,conflict:byDevice.length>=2&&differing(byDevice[0],byDevice[1]),
-        physical_node:"one",verified_system_total:false
+        reports:byDevice,conflict:comparison.status==="aligned"&&differing(byDevice.find(r=>Number(r.slot_no)===1),byDevice.find(r=>Number(r.slot_no)===2)),
+        comparison,physical_node:"one",verified_system_total:false
       };
     }
     const validReadings=[
@@ -118,7 +128,7 @@
     const isLive=Boolean(config.status?.collector_active===true&&
       config.status?.physical_topology_verified===true&&
       config.status?.register_semantics_verified===true&&reportedFresh&&
-      !SHARED_KEYS.some(key=>reports[key].conflict));
+      SHARED_KEYS.every(key=>reports[key].comparison.status==="aligned"&&!reports[key].conflict));
     const ctx={isLive,now};
     for(const pv of sources)pv.reading={...pv.reading,quality:quality(pv.reading,ctx)};
     for(const key of SHARED_KEYS){
@@ -132,8 +142,12 @@
     if(devices.length<2)warnings.push("Не всі інвертори зареєстровані в архіві");
     for(const device of devices)if(device.telemetry_error===true)
       warnings.push("Не вдалося прочитати покази Deye №"+device.slot_no+" з API");
-    for(const key of SHARED_KEYS)if(reports[key].conflict)
-      warnings.push("Покази вузла «"+LABELS[key]+"» від двох Deye відрізняються");
+    for(const key of SHARED_KEYS){
+      const r=reports[key];
+      if(r.conflict)warnings.push("Покази вузла «"+LABELS[key]+"» від двох Deye відрізняються");
+      else if(r.comparison.status==="unit_mismatch")warnings.push("Різні одиниці виміру вузла «"+LABELS[key]+"»");
+      else if(r.comparison.status==="unaligned")warnings.push("Різні часові мітки вузла «"+LABELS[key]+"»");
+    }
     const alignedPv=sources.every(x=>x.reading.valid&&x.reading.unit===sources[0].reading.unit&&
       x.reading.observed_at_utc&&sources[0].reading.observed_at_utc&&
       Math.abs(Date.parse(x.reading.observed_at_utc)-Date.parse(sources[0].reading.observed_at_utc))<=60000);
@@ -172,11 +186,12 @@
   function sharedFlow(report,key){
     const reading=report?.reading;
     if(!reading?.valid)return {direction:"none",label:"Немає даних"};
+    const incompatible=(report.reports||[]).some(item=>item.valid&&item.unit!==reading.unit);
+    if(incompatible)return {direction:"unknown",label:"Різні одиниці"};
     if(reading.number===0)return {direction:"none",label:"Очікування"};
     const opposing=(report.reports||[]).some(item=>item.valid&&item.number!==0&&
       item.unit===reading.unit&&Math.sign(item.number)!==Math.sign(reading.number));
-    const incompatible=(report.reports||[]).some(item=>item.valid&&item.unit!==reading.unit);
-    if(opposing||incompatible)return {direction:"unknown",label:"Різні звіти"};
+    if(opposing)return {direction:"unknown",label:"Різні звіти"};
     const incoming=reading.number>0;
     return {direction:incoming?"reverse":"forward",
       label:key==="battery_power"?(incoming?"Розряд":"Заряд"):(incoming?"Імпорт":"Експорт")};
@@ -247,6 +262,25 @@
     if(power.valid&&["кВт","kW"].includes(values?.battery_power?.unit)&&power.number>0&&soc.observed_at_utc&&power.observed_at_utc===soc.observed_at_utc)result.hours=result.energyKwh/power.number;
     return result;
   }
-  return Object.freeze({snapshot,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  // Keep layout preference validation independent of the DOM and storage.
+  const OVERVIEW_KPIS=Object.freeze(["pv","load","battery","grid"]);
+  const OVERVIEW_SERIES=Object.freeze(["pv1","pv2","load","battery","grid","soc"]);
+  function overviewPreferences(input){
+    const p=input&&typeof input==="object"?input:{};
+    const unique=(items,allowed)=>[...new Set(items.filter(k=>allowed.includes(k)))];
+    const order=Array.isArray(p.kpiOrder)?unique(p.kpiOrder,OVERVIEW_KPIS):[];
+    return {
+      hours:[24,72,168].includes(p.hours)?p.hours:24,
+      motion:typeof p.motion==="boolean"?p.motion:true,
+      scene:["standard","holo"].includes(p.scene)?p.scene:"standard",
+      overlaySoc:p.overlaySoc===true,chartFirst:p.chartFirst===true,
+      series:Array.isArray(p.series)?unique(p.series,OVERVIEW_SERIES):["pv1","pv2","load","soc"],
+      kpiOrder:[...order,...OVERVIEW_KPIS.filter(k=>!order.includes(k))],
+      hiddenKpis:Array.isArray(p.hiddenKpis)?unique(p.hiddenKpis,OVERVIEW_KPIS):[],
+      chartDensity:["compact","normal","large"].includes(p.chartDensity)?p.chartDensity:"normal",
+      playbackSpeed:[600,1200,2400].includes(p.playbackSpeed)?p.playbackSpeed:1200
+    };
+  }
+  return Object.freeze({overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

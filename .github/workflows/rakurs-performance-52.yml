@@ -1,8 +1,13 @@
-name: Rakurs 52 vs 53 Performance
+name: Rakurs 53 vs 54 Performance
 on:
   pull_request:
     branches: [feature/deye-trb145-monitoring]
   workflow_dispatch:
+    inputs:
+      long_soak:
+        description: Run the separate two-hour lifecycle soak
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -20,9 +25,11 @@ jobs:
         run: |
           python -m pip install playwright jinja2
           python -m playwright install --with-deps chromium
-          git worktree add --detach /tmp/rakurs-baseline-52 c5af8b820f419280062185becfc2816eb10d3aba
-      - name: Paired benchmark with deployed release 52-r1
-        run: python tests/benchmark_rakurs_browser.py /tmp/rakurs-baseline-52 . artifacts/performance 52 53
+          git worktree add --detach /tmp/rakurs-baseline-53 0d1ab5ed7b6f0f0fe457a49c3033e9d314748677
+      - name: Paired benchmark with deployed release 53
+        run: python tests/benchmark_rakurs_browser.py /tmp/rakurs-baseline-53 . artifacts/performance 53 54
+      - name: Multi-route lifecycle regression soak
+        run: python tests/soak_rakurs_lifecycle.py --cycles 30 --output artifacts/performance/lifecycle
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -61,3 +68,24 @@ jobs:
         with:
           name: rakurs-sql-performance
           path: artifacts/performance/
+
+  long-soak:
+    if: github.event_name == 'workflow_dispatch' && inputs.long_soak
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install Chromium
+        run: |
+          python -m pip install playwright jinja2
+          python -m playwright install --with-deps chromium
+      - name: Continuous two-hour lifecycle soak
+        run: python tests/soak_rakurs_lifecycle.py --cycles 30 --seconds 7200 --dwell 10 --output artifacts/lifecycle
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rakurs-long-lifecycle-soak
+          path: artifacts/lifecycle/

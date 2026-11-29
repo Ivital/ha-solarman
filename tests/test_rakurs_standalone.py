@@ -53,6 +53,29 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.data_calls.append(("rows", sql, params))
         return self.data_rows(sql, params)
 
+    def test_live_mysql_preflight_stages_importable_package(self):
+        # Exercise the exact module allowlist used by the production preflight
+        # without connecting to MySQL or using any service credentials.
+        import shutil
+        import subprocess
+        source=RAKURS/"standalone"
+        script=(source/"audit_unified_mysql_readonly.sh").read_text()
+        match=re.search(r"^for file in (__init__\.py [^\n]+); do$",script,re.M)
+        self.assertIsNotNone(match)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            package=root/"standalone"
+            package.mkdir()
+            for name in match.group(1).split():
+                shutil.copyfile(source/name,package/name)
+            shutil.copyfile(RAKURS/"signal_catalog.json",root/"signal_catalog.json")
+            env={k:v for k,v in os.environ.items() if not k.startswith("RAKURS_")}
+            env.update(PYTHONPATH=str(root),PYTHONDONTWRITEBYTECODE="1")
+            proc=subprocess.run([sys.executable,"-c",
+                "from standalone import app,mfa,solar_forecast,alert_monitor; assert app.app.url_map"],
+                cwd=root,env=env,capture_output=True,text=True,timeout=20)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+
     def test_protected_index_and_assets_exist(self):
         self.assertEqual(self.client.get("/").status_code, 200)
         self.assertIn("RAKURS", self.client.get("/").get_data(as_text=True))
@@ -110,7 +133,14 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertTrue(poll_is_fresh(poll,now,60))
         self.assertFalse(poll_is_fresh({**poll,"status":"partial"},now,60))
         self.assertFalse(poll_is_fresh({**poll,"observed_at_utc":now-timedelta(hours=1)},now,60))
-        self.data_rows=lambda sql,params:[{"signal_key":"bms_1_cell_1_voltage","unit":"В","value_decimal":Decimal("3.31"),"observed_at_utc":now}] if "REGEXP_LIKE" in sql else []
+        def cell_rows(sql,params):
+            if "REGEXP_LIKE" not in sql:
+                return []
+            self.assertIn("s.signal_key LIKE %s ESCAPE '!'",sql)
+            self.assertEqual(params[:3],(2,2,"bms!_%"))
+            self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
+            return [{"signal_key":"bms_1_cell_1_voltage","unit":"В","value_decimal":Decimal("3.31"),"observed_at_utc":now}]
+        self.data_rows=cell_rows
         with patch.object(module,"selected_overview_device_id",return_value=2):
             result=self.client.get("/api/v1/bms/cells")
         self.assertEqual(result.status_code,200)
@@ -158,6 +188,58 @@ class StandaloneMySqlTests(unittest.TestCase):
         data = r.get_json()
         self.assertEqual(data["all_metric_count"], 316)
         self.assertTrue(data["read_only"])
+
+    def test_bounded_read_cache_no_stale_on_failure_or_mutation(self):
+        from unittest.mock import patch
+        key = ("test_cache",)
+        with module._READ_CACHE_LOCK:
+            module._READ_CACHE.clear()
+        try:
+            with module.app.test_request_context("/"):
+                with patch.object(module,"monotonic",return_value=100):
+                    original = module.cached_read(key,5,lambda: [{"value":Decimal("1.25")}])
+                    original[0]["value"] = None
+                with patch.object(module,"monotonic",return_value=103):
+                    with patch.object(module,"rows",side_effect=AssertionError("cache hit should not read")):
+                        result = module.cached_read(key,5,lambda: module.rows("unused"))
+                    self.assertEqual(result,[{"value":Decimal("1.25")}])
+                    result[0]["value"] = 99
+                    self.assertEqual(module.cached_read(key,5,lambda: [])[0]["value"],Decimal("1.25"))
+                with patch.object(module,"monotonic",return_value=105):
+                    def fail():
+                        raise RuntimeError("database unavailable")
+                    with self.assertRaises(RuntimeError):
+                        module.cached_read(key,5,fail)
+                    self.assertEqual(module.cached_read(key,5,lambda: []),[])
+                with patch.object(module,"monotonic",return_value=106):
+                    self.assertEqual(module.cached_read(key,0,lambda: ["fresh"]),["fresh"])
+                    for i in range(module._READ_CACHE_MAX+3):
+                        module.cached_read(("test",i),5,lambda: [])
+                    self.assertLessEqual(len(module._READ_CACHE),module._READ_CACHE_MAX)
+        finally:
+            with module._READ_CACHE_LOCK:
+                module._READ_CACHE.clear()
+
+    def test_status_inventory_cache_never_caches_collector_health(self):
+        from unittest.mock import patch
+        with module._READ_CACHE_LOCK:
+            module._READ_CACHE.clear()
+        try:
+            with patch.object(module,"read_cache_ttl",return_value=5), patch.object(module,"monotonic",return_value=200):
+                with patch.object(module,"status_inventory",return_value=({"n":2},{"n":3},{"n":1})) as inventory:
+                    with patch.object(module,"collector_health",side_effect=[{"collector_active":True},{"collector_active":False}]) as health:
+                        first=self.client.get("/api/v1/status")
+                        second=self.client.get("/api/v1/status")
+                        self.assertTrue(first.get_json()["collector_active"])
+                        self.assertFalse(second.get_json()["collector_active"])
+                        self.assertIn('readcache;desc="hit"',second.headers["Server-Timing"])
+                        self.assertEqual(second.headers["Cache-Control"],"no-store")
+                        self.assertEqual(inventory.call_count,1)
+                        self.assertEqual(health.call_count,2)
+                        self.assertEqual(module.app.test_client().get("/api/v1/status").status_code,401)
+        finally:
+            with module._READ_CACHE_LOCK:
+                module._READ_CACHE.clear()
 
     def test_empty_status(self):
         self.data_one = lambda sql, _: {"n": 0} if "COUNT(*)" in sql else None
@@ -307,7 +389,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertIn('data-initial-mode="real"', html)
         self.assertIn("Архів MySQL", html)
         self.assertIn("Збережені дані MySQL, не статус з’єднання з Deye", html)
-        self.assertIn("rakurs-history-72h-v1", html)
+        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-54", html)
         status = self.client.get("/api/v1/status").get_json()
         self.assertEqual(status["mode"], "real")
         self.assertEqual(status["registered_devices"], 3)
@@ -448,9 +530,9 @@ class AuthenticationTests(unittest.TestCase):
         js = (RAKURS / "standalone/static/app.js").read_text()
         script = (RAKURS / "standalone/repair_dashboard_assets.sh").read_text()
         self.assertIn('/static/app-parallel-twin-20261125.js', html)
-        self.assertIn('/static/parallel-twin-20261125.css', html)
-        self.assertIn('/static/events-ui-20261124.css', html)
-        self.assertIn('/static/clarity-ui-20261124.css', html)
+        self.assertIn('/static/rakurs-overview.bundle.css', html)
+        self.assertNotIn('/static/events-ui-20261124.css', html)
+        self.assertNotIn('/static/clarity-ui-20261124.css', html)
         self.assertIn('function energyFlow(values)', (RAKURS / "standalone/static/app-events-20261124.js").read_text())
         self.assertIn('async function renderEvents(cycle)', (RAKURS / "standalone/static/app-events-20261124.js").read_text())
         modern = (RAKURS / "standalone/static/app-clarity-20261124.js").read_text()
@@ -552,6 +634,53 @@ class AuthenticationTests(unittest.TestCase):
             **AUTH_ACCOUNT, "session_version": 2
         } if "WHERE id=%s" in sql else None
         self.assertEqual(self.client.get("/api/v1/status").status_code, 401)
+
+    def test_role_session_deadline_and_audit(self):
+        from standalone import auth
+        from datetime import timezone
+        import json
+        import os
+        issued=int(time.time())-5*3600
+        with patch.dict(os.environ,{"RAKURS_ADMIN_SESSION_SECONDS":"14400",
+                                    "RAKURS_VIEWER_SESSION_SECONDS":"28800"}):
+            for role,expected in (("admin",401),("viewer",200)):
+                self.data_one=lambda sql,p: {**AUTH_ACCOUNT,"role":role} if "WHERE id=%s" in sql else None
+                with self.client.session_transaction() as sess:
+                    sess.update(uid=123,ver=1,at=issued,csrf="not-for-logs")
+                if role=="admin":
+                    with self.assertLogs("rakurs.auth",level="WARNING") as logs:
+                        result=self.client.get("/api/v1/auth",headers={"X-Real-IP":"192.0.2.81"})
+                    record=json.loads(logs.output[-1].split("RAKURS_SECURITY_AUDIT ",1)[1])
+                    self.assertEqual(record["event"],"session_rejected")
+                    self.assertEqual(record["reason"],"role_lifetime")
+                    self.assertEqual(record["user_id"],123)
+                    self.assertNotIn("192.0.2.81",logs.output[-1])
+                    self.assertNotIn("not-for-logs",logs.output[-1])
+                else:
+                    result=self.client.get("/api/v1/auth")
+                    expires=datetime.fromisoformat(result.get_json()["session_expires_at_utc"])
+                    self.assertEqual(int(expires.timestamp()),issued+28800)
+                    self.assertTrue(result.get_json()["logout_revokes_all_sessions"])
+                self.assertEqual(result.status_code,expected)
+        self.assertFalse(module.app.config["SESSION_REFRESH_EACH_REQUEST"])
+        with patch.dict(os.environ,{"RAKURS_ADMIN_SESSION_SECONDS":"999999"}):
+            self.assertEqual(auth.session_seconds("admin"),28800)
+
+    def test_admin_audit_does_not_record_request_secrets(self):
+        import json
+        with self.client.session_transaction() as sess:
+            sess.update(uid=123,ver=1,at=int(time.time()),csrf="fixture-csrf")
+        self.data_one=lambda sql,p: AUTH_ACCOUNT if "WHERE id=%s" in sql else None
+        with self.assertLogs("rakurs.auth",level="WARNING") as logs:
+            result=self.client.post("/api/v1/config/inverters/987?secret=private-query",
+                json={"password":"private-password"},headers={"X-CSRF-Token":"bad-token","X-Real-IP":"192.0.2.81"})
+        self.assertGreaterEqual(result.status_code,400)
+        record=json.loads(logs.output[-1].split("RAKURS_SECURITY_AUDIT ",1)[1])
+        self.assertEqual(record["event"],"device_update")
+        self.assertEqual(record["device_id"],987)
+        self.assertEqual(record["outcome"],"denied")
+        for secret in ("private-query","private-password","bad-token","192.0.2.81"):
+            self.assertNotIn(secret,logs.output[-1])
 
     def test_no_secret_file_means_app_unavailable(self):
         before = module.app.config["AUTH_READY"]

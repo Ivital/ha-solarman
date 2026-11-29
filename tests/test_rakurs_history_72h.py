@@ -93,7 +93,9 @@ class SimulatedHistoryTests(unittest.TestCase):
         self.assertIn('["pv_power", "Сонячна генерація", "кВт", "solar"]', js)
         self.assertIn('["load_power", "Навантаження", "кВт", "load"]', js)
         self.assertIn('["battery_soc", "Заряд акумулятора", "%", "battery"]', js)
-        self.assertIn('if (sig.signal_key === "pv_power") option.selected = true', js)
+        archive_js = (STANDALONE / "static" / "rakurs-archive-routes.js").read_text()
+        self.assertIn('if (sig.signal_key === "pv_power") option.selected = true', archive_js)
+        self.assertIn('archive:{file:"rakurs-archive-routes.js"', js)
         self.assertIn("Promise.allSettled(series.map", js)
 
 
