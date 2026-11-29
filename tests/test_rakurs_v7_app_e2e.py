@@ -256,7 +256,7 @@ class Handler(BaseHTTPRequestHandler):
                 values={k:{"value":str(i+j+1),"status":"full","first_at":a,"last_at":b} for j,k in enumerate(channels)}
                 if i==1:values["grid_export_total"].update(value=None,status="reset")
                 if i==2:values["pv2"].update(status="partial")
-                if scenario=="empty":
+                if scenario in ("empty","energy-empty"):
                     values={k:{"value":None,"status":"missing"} for k in channels}
                 buckets.append({"start":a,"end":b,"label":lo.strftime("%m" if mode=="year" else "%d" if mode=="month" else "%H:%M"),"local_key":lo.date().isoformat() if mode!="day" else lo.strftime("%H:%M%z"),"channels":values})
             self.reply({"period":mode,"date":day.date().isoformat(),"buckets":buckets,"aggregation_verified":False})
@@ -812,6 +812,18 @@ def run():
                     section.get_by_role("button",name="Деталізація вибраного місяця").click()
                     assert page.get_by_label("Період профілю енергії").input_value()=="month"
                     assert page.get_by_label("Дата за Києвом").input_value().endswith("-01-01")
+                    server.scenario="energy-empty"
+                    page.get_by_label("Дата за Києвом").fill("2026-11-26")
+                    section.locator(".rakurs-energy-empty").wait_for()
+                    assert section.locator(".product-energy-profile").count()==0
+                    assert section.locator(".rakurs-energy-share-bar").count()==0
+                    assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==0
+                    assert section.locator(".rakurs-energy-table summary").is_visible()
+                    section.screenshot(path=str(OUT/f"energy_empty_{width}.png"))
+                    server.scenario="normal"
+                    page.get_by_label("Дата за Києвом").fill("2026-11-25")
+                    section.locator(".product-energy-profile[data-engine=echarts]").wait_for()
+                    assert section.locator(".rakurs-energy-empty").count()==0
                     context.close()
                 print("RAKURS_SIGNED_ENERGY_PROFILE_OVERLAY_SOC_EXPORT_LAYOUT=PASS")
                 # One cursor and period must follow the operator across workspaces.

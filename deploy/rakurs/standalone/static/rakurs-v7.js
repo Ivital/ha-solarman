@@ -714,7 +714,7 @@
     snap.data_state==="live"?"● Онлайн":"○ Немає даних"));
   const statusDate=h("span","rv7-pill rv7-status-date",snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"");
   if(snap.updated_at_utc)statuses.appendChild(statusDate);
-  if(config.status?.collector?.enabled===false)statuses.appendChild(h("span","rv7-pill is-archive","Опитування вимкнено"));
+  if(config.status?.collector?.enabled===false)statuses.appendChild(h("span","rv7-pill is-polling-off","Опитування вимкнено"));
   put(top,heading,statuses);app.appendChild(top);
   const tabs=h("div","rv7-tabs");tabs.setAttribute("role","tablist");
   for(const [value,label] of [["overview","Огляд"],["engineer","Інженерний режим"]]){
@@ -841,8 +841,8 @@
     diagramCard.querySelector(".rv7-card-meta").textContent=
       snap.data_state==="live"?"Поточний стан":"Збережений стан";
    });
-   const arrange=h("button","rv7-range",chartFirst?"Спочатку схема":"Спочатку графіки");arrange.type="button";arrange.setAttribute("aria-label","Порядок блоків огляду");
-   function applyOrder(){const chart=shell.querySelector(".rv7-chart-card");if(!chart)return;if(chartFirst)shell.prepend(chart);else shell.appendChild(chart);arrange.textContent=chartFirst?"Спочатку схема":"Спочатку графіки";}
+   const arrange=h("button","rv7-range rv7-arrange",chartFirst?"Спочатку схема":"Спочатку графіки");arrange.type="button";arrange.setAttribute("aria-label","Порядок блоків огляду");
+   function applyOrder(){const chart=shell.querySelector(".rv7-chart-card");if(!chart)return;if(chartFirst)shell.prepend(chart);else shell.appendChild(chart);arrange.textContent=chartFirst?"Спочатку схема":"Спочатку графіки";arrange.setAttribute("aria-pressed",String(chartFirst));}
    arrange.onclick=()=>{chartFirst=!chartFirst;savePreferences();applyOrder();};statuses.appendChild(arrange);applyOrder();
    const chartCard=shell.querySelector(".rv7-chart-card");
    const options=h("details","rv7-layout-settings");

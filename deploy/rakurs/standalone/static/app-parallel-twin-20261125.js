@@ -222,7 +222,7 @@ function buildNav() {
   clear(navigation);
   const search=element("input","nav-search");
   search.type="search";
-  search.placeholder="⌕ Знайти розділ…";
+  search.placeholder="";
   search.setAttribute("aria-label","Пошук розділу Rakurs");
   search.value=state.navQuery;
   navigation.appendChild(search);
@@ -262,7 +262,7 @@ function buildNav() {
       }
       group.header.hidden=found===0;
     }
-    nothing.hidden=visible>0;
+    nothing.hidden=!query||visible>0;
   }
   search.addEventListener("input",()=>{state.navQuery=search.value;filter();});
   search.addEventListener("keydown",event=>{
@@ -887,6 +887,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const s=A.energySummary(buckets),panel=element("section","rakurs-energy-shares");
     panel.appendChild(element("h3","","Надходження та використання енергії"));
     panel.appendChild(element("p","subtle",s.covered?"Спільне повне покриття: "+s.covered+" із "+s.total+" інтервалів":"Для відсоткового розподілу недостатньо синхронних повних показів."));
+    if(!s.covered){panel.classList.add("rakurs-energy-no-coverage");return panel;}
     for(const [title,sign] of [["Надходження",1],["Використання",-1]]){
       const metrics=A.energyMetrics.filter(m=>m[3]===sign);
       const total=s.covered?metrics.reduce((v,[k])=>v+s.totals[k],0):null;
@@ -931,20 +932,28 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       }
     };
     const measured=buckets.map((b,i)=>[b,i]).filter(([b])=>A.energyMetrics.some(([k])=>A.energyReading(b,k).value!==null));
-    const graph=A.energyProfile({buckets,date:value,onSelect:pick});
-    if(graph)add(body,detail,graph);else add(body,detail,element("p","subtle","Графік недоступний. Показники є в таблиці."));
-    pick(measured.length?measured.at(-1)[1]:buckets.length-1);
+    const graph=measured.length?A.energyProfile({buckets,date:value,onSelect:pick}):null;
+    if(measured.length){
+      if(graph)add(body,detail,graph);else add(body,detail,element("p","subtle","Графік недоступний. Показники є в таблиці."));
+      pick(measured.at(-1)[1]);
+    }else{
+      selected=null;
+      const empty=element("div","rakurs-energy-empty");empty.setAttribute("role","status");
+      add(empty,element("strong","","За вибраний період немає придатних показів енергетичних лічильників"),element("p","subtle","Оберіть інший період або перегляньте таблицю лічильників. Відсутність даних не означає нульове споживання."));body.appendChild(empty);
+    }
     const openPower=element("button","rv7-range",mode==="year"?"Деталізація вибраного місяця":"Показати потужність за вибраний інтервал");openPower.type="button";
     openPower.onclick=()=>{const b=buckets[selected];if(!b)return;if(mode==="year"){periodSelect.value="month";date.value=b.local_key;refresh();return;}if(setRange(Date.parse(b.start),Date.parse(b.end)-1)){sharedCursor(null);if(state.route==="overview")render();else location.hash="#/overview";}};
-    body.appendChild(openPower);body.appendChild(proportions(buckets));
+    if(measured.length)body.appendChild(openPower);body.appendChild(proportions(buckets));
     if(compare.checked){
       const section=element("section","rakurs-energy-shares");
       section.appendChild(element("h3","","Порівняння з попереднім періодом"));
       if(result[1]?.status==="fulfilled"){
         const pairs=paired(buckets,result[1].value.buckets||[],mode),now=A.energySummary(pairs.map(p=>p[0])),before=A.energySummary(pairs.map(p=>p[1]));
         section.appendChild(element("p","subtle","Однакові повністю покриті інтервали: "+pairs.length+" · "+priorDate(value,mode)));
+        if(pairs.length){
         const titles=element("div","rakurs-energy-comparison rakurs-energy-comparison-head");for(const t of ["Показник","Вибраний","Попередній","Різниця"])titles.appendChild(element("small","",t));section.appendChild(titles);
         for(const [k,n] of A.energyMetrics){const row=element("div","rakurs-energy-comparison");add(row,element("span","",n),element("strong","",fmt(now.totals[k])),element("small","",fmt(before.totals[k])),element("strong","",pairs.length?fmt(now.totals[k]-before.totals[k]):"—"));section.appendChild(row);}
+        }
       }else section.appendChild(element("p","subtle","Попередній період недоступний."));
       body.appendChild(section);
     }

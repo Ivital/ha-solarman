@@ -98,7 +98,7 @@
  // Shared controls for the actual visible chart. No external export service.
  function chartActions(host,getChart,filename="rakurs-chart"){
   const row=document.createElement("div");row.className="rakurs-chart-actions";
-  const button=(label,action)=>{const b=document.createElement("button");b.type="button";b.className="rv7-range";b.textContent=label;b.onclick=action;row.appendChild(b);return b;};
+  const button=(label,action)=>{const b=document.createElement("button");b.type="button";b.className="rv7-range rakurs-chart-action";b.textContent=label;b.onclick=action;row.appendChild(b);return b;};
   const status=document.createElement("span");status.setAttribute("role","status");status.className="subtle";
   const full=button("На весь екран",async()=>{
    try{if(document.fullscreenElement===host){await document.exitFullscreen();return;}
@@ -140,7 +140,7 @@
   return color(key==="pv"?"pv_power":key,1,dark);
  }
  function energyProfile(config){
-  if(!available()||!config.buckets?.length)return null;
+  if(!available()||!config.buckets?.some(b=>energyMetrics.some(([key])=>energyReading(b,key).value!==null)))return null;
   const host=document.createElement("div");host.className="product-echarts product-energy-profile";
   const canvas=document.createElement("div");canvas.className="product-echarts-canvas";host.appendChild(canvas);
   let chart=null,disposed=false,selected=config.buckets.length-1,legendSelection={},zoom=null;

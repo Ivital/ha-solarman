@@ -135,7 +135,7 @@
         }
         group.hidden = shown===0;
       }
-      noResults.hidden = matches>0;
+      noResults.hidden = !query || matches>0;
     }
     function toggle(open,restoreFocus=true) {
       const currentlyOpen = !panel.hidden;
