@@ -133,6 +133,9 @@ const energy1=makeEnergy([4,10,2,1,1,2]),energy2=makeEnergy([4,10,2,1,1,2]);
 const balance=M.pairEnergy([energy1,energy2]);assert(balance.complete);assert.equal(balance.values.pv_energy_total.number,8);assert.equal(balance.values.load_energy_total.number,10);assert.equal(balance.residual,0);
 const wrong=makeEnergy([4,11,2,1,1,2]);assert.equal(M.pairEnergy([energy1,wrong]).complete,false);assert.equal(M.pairEnergy([energy1,null]).complete,false);
 wrong.counters[0].first_at="2026-11-25T00:00:00.000001Z";assert(!M.pairEnergy([energy1,wrong]).values.pv_energy_total);
+for(const n of [0,-1.2345,12.3456,1234567.89])for(const digits of [0,1,2,3])assert.equal(M.pretty(n,digits),n.toLocaleString("uk-UA",{maximumFractionDigits:digits}));
+const stamp="2026-11-25T00:16:18.000786Z";
+assert.equal(M.ukTime(stamp),new Date(stamp).toLocaleString("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}));
 console.log("RAKURS_EXACT_MICROSECOND_AND_SHARED_COUNTER_BALANCE=PASS");
 
 const episodePoints=[0,1,2,3,4,5,10,11,12].map((minute,i)=>row([4,11,12,9,8,7,12,13,14][i],"кВт",new Date(Date.UTC(2026,10,25,0,minute)).toISOString()));
