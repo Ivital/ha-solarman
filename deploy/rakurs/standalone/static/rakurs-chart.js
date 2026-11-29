@@ -90,7 +90,9 @@
    const left=small?47:62,right=small?13:24;
    const combined=overlay&&hasSoc;
    const grids=hasSoc&&!combined?[{left,right,top:23,height:"48%"},{left,right,top:"63%",bottom:64}]:[{left,right:combined?(small?45:54):right,top:23,bottom:64}];
-   const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,splitNumber:small?3:6,axisLine:{lineStyle:{color:border}},axisTick:{show:false},axisLabel:{show,color:muted,formatter:label,hideOverlap:true,fontSize:small?10:12},splitLine:{show:true,lineStyle:{color:border,opacity:.48}},axisPointer:{show:true,snap:false,label:{show:false}}});
+   const tickSteps=[1,5,10,15,30,60,120,180,360,720,1440,2880,4320,10080].map(m=>m*60*1000000);
+   const step=tickSteps.find(n=>n>=last/(small?3:6))||tickSteps.at(-1);
+   const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:border}},axisTick:{show:false},axisLabel:{show,color:muted,formatter:label,hideOverlap:true,fontSize:small?10:12},splitLine:{show:true,lineStyle:{color:border,opacity:.48}},axisPointer:{show:true,snap:false,label:{show:false}}});
    const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:muted,fontSize:11},axisLabel:{color:muted,fontSize:11,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:border,type:"dashed",opacity:.65}}});
    const lines=[],markers=[],isolated=[];
    for(const l of present){

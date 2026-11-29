@@ -514,6 +514,28 @@ def run():
                 context.close();server.scenario="normal"
                 print("RAKURS_COHERENT_ARCHIVE_BRANCH_RENDER=PASS")
 
+                # A historical day selection updates energy profile, not just the power chart.
+                server.scenario="normal"
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
+                assert page.locator(".nav-search").is_hidden()
+                page.locator(".nav-search-toggle").click();assert page.locator(".nav-search").is_visible()
+                page.locator(".nav-search").press("Escape");assert page.locator(".nav-search").is_hidden()
+                section=page.locator(".rakurs-energy-section");section.scroll_into_view_if_needed()
+                section.locator(".rakurs-energy-coverage").wait_for()
+                slider=page.locator(".rv7-time-control input[type=range]");slider.fill("0")
+                page.wait_for_function("""()=>{const label=document.querySelector('.rv7-status-date')?.textContent||'';const d=label.match(/(\\d{2})\\.(\\d{2})\\.(\\d{4})/);return d&&document.querySelector('.rakurs-energy-section input[type=date]')?.value===d[3]+'-'+d[2]+'-'+d[1];}""")
+                page.get_by_role("button",name="Останній запис",exact=True).click()
+                page.wait_for_function("document.querySelector('.rakurs-energy-section input[type=date]')?.value==='2026-11-25'")
+                minute=page.get_by_label("Архівна дата й час за Києвом");assert minute.is_visible()
+                minute.fill("2026-11-24T12:00");page.locator("#archive-minute-form button").click()
+                page.wait_for_function("document.querySelector('.rv7-status-date').textContent.includes('24.11.2026, 12:00')")
+                assert section.locator("input[type=date]").input_value()=="2026-11-24"
+                minute.fill("2026-11-24T12:15");page.locator("#archive-minute-form button").click()
+                page.wait_for_function("document.querySelector('#archive-minute-result').textContent.includes('найближчий попередній')")
+                assert "12:00" in page.locator("#archive-minute-result").text_content()
+                context.close();print("RAKURS_ARCHIVE_DAY_ENERGY_PROFILE_SYNC=PASS")
+
                 # Regression: animated page ancestors used to capture fixed modal coordinates.
                 server.scenario = "normal"
                 motion_context=browser.new_context(viewport={"width":360,"height":680},locale="uk-UA",reduced_motion="no-preference",is_mobile=True,has_touch=True)

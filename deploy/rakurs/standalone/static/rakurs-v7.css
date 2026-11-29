@@ -922,3 +922,13 @@ body[data-theme=dark] .rakurs-energy-section .subtle,body[data-theme=dark] .raku
 
 /* Desktop diagram remains centered and legible without stretching vertically. */
 @media(min-width:901px){.rv7 .rv7-diagram.rv7-desktop.rv7-monitor{max-width:1120px}.rv7 .rv7-monitor-kpi{padding:8px 12px;gap:3px}.rv7 .rv7-monitor-kpis{margin-block:6px 2px}.rv7 .rv7-diagram-card .rv7-schema-wrap{padding-block:0}.rv7 .rv7-diagram-card .rv7-flow-foot{padding-block:3px}}
+
+/* Collapsible search instead of an unexplained empty input. */
+body[data-theme] .nav .nav-search[hidden]{display:none!important}
+body[data-theme] .nav .nav-search-toggle{display:flex;align-items:center;justify-content:center;margin:0 0 4px auto;width:32px;height:32px;min-height:32px;padding:0;border:1px solid var(--ux-line);border-radius:8px;background:var(--ux-subtle);color:var(--ux-ink);font-size:22px;line-height:1;cursor:pointer}
+body[data-theme] .nav .nav-search-toggle:focus-visible{outline:2px solid var(--ux-link);outline-offset:2px}
+
+/* Archive minute control uses otherwise empty desktop toolbar space. */
+body[data-theme] .topbar .archive-minute-form[hidden]{display:none!important}
+@media(min-width:1050px){body[data-theme].rakurs-v7-overview .topbar .archive-minute-form{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 1 auto;font-size:11px;color:var(--ux-ink)}body[data-theme].rakurs-v7-overview .topbar .top-actions{width:auto;flex:1 1 auto}body[data-theme] .archive-minute-form :is(input,button){min-height:34px;border:1px solid var(--ux-line);border-radius:8px;padding:4px 8px;background:var(--ux-subtle);color:var(--ux-ink);font:inherit}body[data-theme] .archive-minute-form output{max-width:200px;color:var(--ux-link)}}
+@media(max-width:1049px){body[data-theme] .archive-minute-form{display:none!important}}

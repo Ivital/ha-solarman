@@ -225,7 +225,12 @@ function buildNav() {
   search.placeholder="";
   search.setAttribute("aria-label","Пошук розділу Rakurs");
   search.value=state.navQuery;
-  navigation.appendChild(search);
+  const searchToggle=element("button","nav-search-toggle","⌕");
+  searchToggle.type="button";searchToggle.setAttribute("aria-label","Пошук розділу");searchToggle.title="Пошук розділу";
+  function expandSearch(open){search.hidden=!open;searchToggle.setAttribute("aria-expanded",String(open));}
+  expandSearch(Boolean(state.navQuery));
+  searchToggle.addEventListener("click",()=>{const open=search.hidden;expandSearch(open);if(open)search.focus?.();else{state.navQuery="";search.value="";filter();}});
+  add(navigation,searchToggle,search);
   const sections = [
     ["МОНІТОРИНГ", ["overview", "parallel", "pv", "battery", "grid", "load", "inverter"]],
     ["АНАЛІТИКА", ["trends", "history", "archive", "events"]],
@@ -267,8 +272,8 @@ function buildNav() {
   search.addEventListener("input",()=>{state.navQuery=search.value;filter();});
   search.addEventListener("keydown",event=>{
     if(event.key==="Escape"){
-      state.navQuery="";search.value="";filter();
-      if(typeof search.blur==="function")search.blur();
+      state.navQuery="";search.value="";filter();expandSearch(false);
+      searchToggle.focus?.();
     }
   });
   filter();
@@ -626,7 +631,12 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   main.appendChild(boardHost);
   const twinPromise = preparedDevices !== null ? Promise.resolve(preparedDevices) :
     fetchParallelDevices(cycle).catch(() => null);
-  let boardDevices = [];
+  let boardDevices = [], boardDay=null, followEnergyDay=null, requestedMinute=null;
+  const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input"),minuteResult=minuteForm?.querySelector?.("output");
+  function notifyArchiveDay(day,stamp,available=true){
+    if(minuteInput&&stamp){const actual=localValue(new Date(stamp));if(requestedMinute&&minuteResult){minuteResult.textContent=!available?"За вибраний період немає записів":actual===requestedMinute?"":"Запис: "+actual.replace("T"," ")+" (найближчий попередній)";requestedMinute=null;}if(document.activeElement!==minuteInput)minuteInput.value=actual;}
+    if(day===boardDay)return;boardDay=day;followEnergyDay?.(day);
+  }
   function showBoard(devices,loading) {
     if (!current(cycle)) return;
     if (v7) {
@@ -637,7 +647,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         historyLoader:(device,key,frame)=>api("/parallel/history?device="+
           encodeURIComponent(device)+"&key="+encodeURIComponent(key)+
           "&hours="+encodeURIComponent(frame)+"&anchor=latest&resolution=auto"),
-        range:analysisRange,setRange,rangeEditor,openArchivePoint,sharedCursor:productCharts()?.getCursor(),onCursor:sharedCursor,
+        range:analysisRange,setRange,rangeEditor,openArchivePoint,sharedCursor:productCharts()?.getCursor(),onCursor:sharedCursor,onArchiveDay:notifyArchiveDay,
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
         frameLoader:at=>api("/parallel/frame?at="+encodeURIComponent(at)),
         historyRangeLoader:(device,key,start,end)=>api("/history/range?device="+encodeURIComponent(device)+
@@ -678,7 +688,11 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     const stamp=boardDevices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
     const anchor=analysisRange?.end||overviewRange?.end||(stamp.length?Math.max(...stamp):Date.now());
     const host=element("section","product-analytics rakurs-energy-section");
-    main.appendChild(host);renderEnergyProfile(host,cycle,anchor,true);
+    main.appendChild(host);followEnergyDay=renderEnergyProfile(host,cycle,anchor,true);if(boardDay)followEnergyDay?.(boardDay);
+    if(minuteInput&&stamp.length){minuteForm.hidden=false;minuteInput.max=localValue(new Date(Math.max(...stamp)));if(!minuteInput.value)minuteInput.value=localValue(new Date(anchor));
+      minuteForm.onsubmit=event=>{event.preventDefault();const value=minuteInput.value,at=+parseKyiv(value,true);if(!Number.isFinite(at)||!window.RakursV7.seekMinute(at)){minuteInput.setCustomValidity("Виберіть доступну архівну хвилину");minuteInput.reportValidity();return;}requestedMinute=value;minuteInput.setCustomValidity("");if(minuteResult)minuteResult.textContent="Читання архіву…";};
+      minuteInput.oninput=()=>minuteInput.setCustomValidity("");
+    }
     return;
   }
   main.appendChild(overviewInsights(values));
@@ -986,6 +1000,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     energyProfileObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!started){energyProfileObserver?.disconnect();energyProfileObserver=null;refresh();}},{rootMargin:"80px"});
     energyProfileObserver.observe(host);
   }else refresh();
+  return day=>{if(!current(cycle)||!host.isConnected||!/^\d{4}-\d{2}-\d{2}$/.test(day)||date.value===day)return;date.value=day;if(started)refresh();};
 }
 function multiDeviceChart(lines,unit,first,last,onSelect=null){
   if(!productCharts()?.available())return legacyMultiDeviceChart(lines,unit,first,last,onSelect);
@@ -1401,6 +1416,8 @@ function settingsField(form, label, value, kind = "text", choices = []) {
 async function render() {
   const cycle = ++state.cycle;
   state.route = activeRoute();
+  const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input");
+  if(minuteInput){minuteForm.hidden=true;minuteForm.onsubmit=null;minuteInput.oninput=null;minuteInput.setCustomValidity("");const result=minuteForm.querySelector("output");if(result)result.textContent="";}
   if(document.body?.setAttribute)document.body.setAttribute("data-route",state.route);
   buildNav();
   const picker=document.getElementById("device-select");
