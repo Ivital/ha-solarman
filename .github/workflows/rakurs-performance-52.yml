@@ -1,4 +1,4 @@
-name: Rakurs 52 vs 53 Performance
+name: Rakurs 53 vs 54 Performance
 on:
   pull_request:
     branches: [feature/deye-trb145-monitoring]
@@ -20,9 +20,9 @@ jobs:
         run: |
           python -m pip install playwright jinja2
           python -m playwright install --with-deps chromium
-          git worktree add --detach /tmp/rakurs-baseline-52 c5af8b820f419280062185becfc2816eb10d3aba
-      - name: Paired benchmark with deployed release 52-r1
-        run: python tests/benchmark_rakurs_browser.py /tmp/rakurs-baseline-52 . artifacts/performance 52 53
+          git worktree add --detach /tmp/rakurs-baseline-53 0d1ab5ed7b6f0f0fe457a49c3033e9d314748677
+      - name: Paired benchmark with deployed release 53
+        run: python tests/benchmark_rakurs_browser.py /tmp/rakurs-baseline-53 . artifacts/performance 53 54
       - uses: actions/upload-artifact@v4
         if: always()
         with:
