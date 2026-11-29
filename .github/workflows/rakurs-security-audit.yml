@@ -41,6 +41,7 @@ jobs:
           {
             cat tests/fixtures/rakurs_security_schema.sql
             cat deploy/rakurs/standalone/auth_schema.sql
+            cat deploy/rakurs/standalone/mfa_schema.sql
             cat deploy/rakurs/standalone/polling_config_schema.sql
             python - <<'PY'
           from werkzeug.security import generate_password_hash
