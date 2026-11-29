@@ -15,6 +15,7 @@ trap cleanup EXIT
 mkdir -p "$WORK/static/vendor" "$WORK/tls"
 chmod 0755 "$WORK" "$WORK/static" "$WORK/static/vendor"
 install -m 0644 "$HERE/static/app-parallel-twin-20261125.js" "$WORK/static/app-parallel-twin-20261125.js"
+install -m 0644 "$HERE/static/rakurs-overview.bundle.css" "$WORK/static/rakurs-overview.bundle.css"
 install -m 0644 "$HERE/static/vendor/echarts-6.1.0.common.min.js" "$WORK/static/vendor/echarts-6.1.0.common.min.js"
 install -m 0644 "$HERE/static/rakurs-sw.js" "$WORK/static/rakurs-sw.js"
 openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=rakurs.zakryttya.org.ua' \
@@ -48,7 +49,7 @@ for n in $(seq 1 20); do
 done
 if [[ "$ready" != 1 ]]; then docker logs "$NAME" >&2; exit 1; fi
 docker exec "$NAME" nginx -t
-for file in app-parallel-twin-20261125.js vendor/echarts-6.1.0.common.min.js; do
+for file in app-parallel-twin-20261125.js rakurs-overview.bundle.css vendor/echarts-6.1.0.common.min.js; do
   c -f --compressed -D "$WORK/headers" -o "$WORK/body" "$url/static/$file"
   cmp "$HERE/static/$file" "$WORK/body"
   grep -Eiq '^Content-Encoding:[[:space:]]*gzip' "$WORK/headers"
