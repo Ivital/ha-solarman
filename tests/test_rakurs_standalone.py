@@ -612,6 +612,53 @@ class AuthenticationTests(unittest.TestCase):
         } if "WHERE id=%s" in sql else None
         self.assertEqual(self.client.get("/api/v1/status").status_code, 401)
 
+    def test_role_session_deadline_and_audit(self):
+        from standalone import auth
+        from datetime import timezone
+        import json
+        import os
+        issued=int(time.time())-5*3600
+        with patch.dict(os.environ,{"RAKURS_ADMIN_SESSION_SECONDS":"14400",
+                                    "RAKURS_VIEWER_SESSION_SECONDS":"28800"}):
+            for role,expected in (("admin",401),("viewer",200)):
+                self.data_one=lambda sql,p: {**AUTH_ACCOUNT,"role":role} if "WHERE id=%s" in sql else None
+                with self.client.session_transaction() as sess:
+                    sess.update(uid=123,ver=1,at=issued,csrf="not-for-logs")
+                if role=="admin":
+                    with self.assertLogs("rakurs.auth",level="WARNING") as logs:
+                        result=self.client.get("/api/v1/auth",headers={"X-Real-IP":"192.0.2.81"})
+                    record=json.loads(logs.output[-1].split("RAKURS_SECURITY_AUDIT ",1)[1])
+                    self.assertEqual(record["event"],"session_rejected")
+                    self.assertEqual(record["reason"],"role_lifetime")
+                    self.assertEqual(record["user_id"],123)
+                    self.assertNotIn("192.0.2.81",logs.output[-1])
+                    self.assertNotIn("not-for-logs",logs.output[-1])
+                else:
+                    result=self.client.get("/api/v1/auth")
+                    expires=datetime.fromisoformat(result.get_json()["session_expires_at_utc"])
+                    self.assertEqual(int(expires.timestamp()),issued+28800)
+                    self.assertTrue(result.get_json()["logout_revokes_all_sessions"])
+                self.assertEqual(result.status_code,expected)
+        self.assertFalse(module.app.config["SESSION_REFRESH_EACH_REQUEST"])
+        with patch.dict(os.environ,{"RAKURS_ADMIN_SESSION_SECONDS":"999999"}):
+            self.assertEqual(auth.session_seconds("admin"),28800)
+
+    def test_admin_audit_does_not_record_request_secrets(self):
+        import json
+        with self.client.session_transaction() as sess:
+            sess.update(uid=123,ver=1,at=int(time.time()),csrf="fixture-csrf")
+        self.data_one=lambda sql,p: AUTH_ACCOUNT if "WHERE id=%s" in sql else None
+        with self.assertLogs("rakurs.auth",level="WARNING") as logs:
+            result=self.client.post("/api/v1/config/inverters/987?secret=private-query",
+                json={"password":"private-password"},headers={"X-CSRF-Token":"bad-token","X-Real-IP":"192.0.2.81"})
+        self.assertGreaterEqual(result.status_code,400)
+        record=json.loads(logs.output[-1].split("RAKURS_SECURITY_AUDIT ",1)[1])
+        self.assertEqual(record["event"],"device_update")
+        self.assertEqual(record["device_id"],987)
+        self.assertEqual(record["outcome"],"denied")
+        for secret in ("private-query","private-password","bad-token","192.0.2.81"):
+            self.assertNotIn(secret,logs.output[-1])
+
     def test_no_secret_file_means_app_unavailable(self):
         before = module.app.config["AUTH_READY"]
         try:
