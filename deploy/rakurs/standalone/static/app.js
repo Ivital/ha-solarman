@@ -206,6 +206,11 @@ function createLogout(auth) {
   button.type = "submit";
   button.className = "logout-button";
   button.textContent = "Вийти (" + auth.username + ")";
+  button.title = auth.logout_revokes_all_sessions ? "Вихід відкликає всі сесії цього облікового запису" : "Вийти з системи";
+  if(auth.session_expires_at_utc){
+    const expires=new Date(auth.session_expires_at_utc);
+    if(Number.isFinite(expires.getTime()))button.title+=" · Сесія до "+time(auth.session_expires_at_utc);
+  }
   form.append(csrf, button);
   actions.appendChild(form);
 }
