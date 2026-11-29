@@ -322,11 +322,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def wait_rendered(page):
-    # Locator waits do not create persistent remote ElementHandles. Such
-    # handles would themselves retain detached overview trees during a soak.
-    page.locator(".rv7 [data-node='pv1']").first.wait_for(state="attached", timeout=20000)
-    page.locator(".rv7-echarts[data-engine=echarts]").wait_for(timeout=20000)
-    assert page.locator(".rv7-echarts").evaluate("""el=>echarts.getInstanceByDom(el).getOption().series.some(s=>s.type==='line'&&s.data.some((p,i)=>i>0&&p[1]!=null&&s.data[i-1][1]!=null))"""), "Regular sparse history must retain visible line segments"
+    # Poll a primitive and dispose the returned JSHandle. Even Locator.wait_for
+    # can retain a detached element on some Playwright/Chromium combinations.
+    page.wait_for_function("""()=>!!document.querySelector(".rv7 [data-node='pv1']")&&!!document.querySelector(".rv7-echarts[data-engine=echarts]")""",timeout=20000).dispose()
+    assert page.evaluate("""()=>echarts.getInstanceByDom(document.querySelector(".rv7-echarts")).getOption().series.some(s=>s.type==='line'&&s.data.some((p,i)=>i>0&&p[1]!=null&&s.data[i-1][1]!=null))"""), "Regular sparse history must retain visible line segments"
 
 
 def has_real_ssr(page):
