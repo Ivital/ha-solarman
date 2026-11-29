@@ -101,10 +101,13 @@ def soak(browser,server,root,label):
         page.evaluate("location.hash='#/system'")
         page.wait_for_selector(".product-health")
         page.wait_for_function("RakursProductCharts.diagnostics().instances===0")
+        page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
         cdp.send("HeapProfiler.collectGarbage")
         m=metrics(cdp)
         samples.append({"cycle":n+1,"heap":m.get("JSHeapUsedSize"),"nodes":m.get("Nodes"),
-                        "charts":page.evaluate("RakursProductCharts.diagnostics().instances")})
+                        "charts":page.evaluate("RakursProductCharts.diagnostics().instances"),
+                        "pending":page.evaluate("RakursProductCharts.diagnostics().pending"),
+                        "documents":m.get("Documents"),"listeners":m.get("JSEventListeners")})
     assert not errors,errors
     assert all(s["charts"]==0 for s in samples)
     context.close()
