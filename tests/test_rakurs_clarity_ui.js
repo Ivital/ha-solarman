@@ -195,9 +195,10 @@ function prepare(mode = "seeded") {
   const requestedModules=[];
   doc.head={appendChild(script){
     requestedModules.push(script.src);
-    assert.equal(script.src,"/static/rakurs-register-routes.js?v=rakurs-energy-monitor-20261129-54");
+    const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system)-routes\.js)\?v=rakurs-energy-monitor-20261129-54$/);
+    assert(match,"Unexpected route module URL: "+script.src);
     script.remove=()=>{};
-    vm.runInNewContext(fs.readFileSync(path.join(root,"static/rakurs-register-routes.js"),"utf8"),sandbox,{filename:"rakurs-register-routes.js"});
+    vm.runInNewContext(fs.readFileSync(path.join(root,"static",match[1]),"utf8"),sandbox,{filename:match[1]});
     script.onload();
   }};
   vm.runInNewContext(js,sandbox,{filename:"app-parallel-twin-20261125.js"});
@@ -734,7 +735,7 @@ async function run() {
   app.loc.hash="#/registers";
   await app.events.hashchange();
   assert.equal(byClass(app.main,"register-workspace").length,1);
-  assert.equal(app.requestedModules.length,1,"Engineering module loaded only once");
+  assert.equal(app.requestedModules.filter(u=>u.includes("rakurs-register-routes.js")).length,1,"Engineering module loaded only once");
   assert.equal(byClass(app.main,"register-row").length,100);
   const regSearch=byClass(app.main,"search-field")[0];
   regSearch.value="0x0001";regSearch.listeners.input();
