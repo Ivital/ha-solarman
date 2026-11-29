@@ -63,7 +63,7 @@ def main() -> int:
             cur.execute(f"SHOW GRANTS FOR {ACCOUNT}")
             after = [str(value) for row in cur.fetchall() for value in row.values()]
         if any("UPDATE ON" in grant and "rakurs_users" in grant
-               and "last_login_at_utc" not in grant for grant in after):
+               and "last_login_at_utc" not in grant and "session_version" not in grant for grant in after):
             raise RuntimeError("STOP: broad user table UPDATE still present")
         print("RAKURS_WEB_COLUMN_PRIVILEGES=PASS")
     finally:
