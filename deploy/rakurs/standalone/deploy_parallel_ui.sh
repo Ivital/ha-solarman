@@ -23,7 +23,7 @@ FILES=(
   static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css
   static/rakurs-logo.png static/app.js static/app-stable-20261124.js
   static/app-parallel-twin-20261125.js static/parallel-twin-20261125.css
-  static/rakurs-color-20261125.css static/register-reference-v1053.json static/rakurs-register-routes.js static/rakurs-event-routes.js static/rakurs-system-routes.js static/rakurs-archive-routes.js
+  static/rakurs-color-20261125.css static/register-reference-v1053.json static/rakurs-register-routes.js static/rakurs-event-routes.js static/rakurs-system-routes.js static/rakurs-archive-routes.js static/rakurs-equipment-routes.js
   static/rakurs-pages-20261126.css static/rakurs-page-theme-20261126.js
   static/rakurs-mobile-nav-20261126.js static/rakurs-mobile-nav-20261126.css
   static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css static/rakurs-overview.bundle.css
@@ -77,6 +77,7 @@ if command -v node >/dev/null 2>&1; then
   node --check "$HERE/static/rakurs-event-routes.js"
   node --check "$HERE/static/rakurs-system-routes.js"
   node --check "$HERE/static/rakurs-archive-routes.js"
+  node --check "$HERE/static/rakurs-equipment-routes.js"
   node --check "$HERE/static/app-parallel-twin-20261125.js"
   node --check "$HERE/static/app.js"
   node --check "$HERE/static/app-stable-20261124.js"
@@ -411,7 +412,7 @@ echo '=== VERIFY NEW ASSETS LOCALLY AND THROUGH PUBLIC HTTPS ==='
 for path in static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css \
             static/rakurs-logo.png static/app-parallel-twin-20261125.js static/parallel-twin-20261125.css \
             static/app.js static/app-stable-20261124.js \
-            static/rakurs-color-20261125.css static/register-reference-v1053.json static/rakurs-register-routes.js static/rakurs-event-routes.js static/rakurs-system-routes.js static/rakurs-archive-routes.js \
+            static/rakurs-color-20261125.css static/register-reference-v1053.json static/rakurs-register-routes.js static/rakurs-event-routes.js static/rakurs-system-routes.js static/rakurs-archive-routes.js static/rakurs-equipment-routes.js \
             static/rakurs-pages-20261126.css static/rakurs-page-theme-20261126.js \
              static/rakurs-mobile-nav-20261126.js static/rakurs-mobile-nav-20261126.css \
              static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css static/rakurs-overview.bundle.css \
