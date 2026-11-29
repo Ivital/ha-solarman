@@ -75,16 +75,20 @@ jobs:
       - name: Generate disposable CA and IP-SAN server certificate
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/rakurs-tls"
-          cd "$RUNNER_TEMP/rakurs-tls"
+          mkdir -p /tmp/rakurs-tls
+          cd /tmp/rakurs-tls
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=RAKURS-CI-CA -keyout ca.key -out ca.crt
           openssl req -newkey rsa:2048 -nodes -subj /CN=rakurs-fixture -keyout server.key -out server.csr
           printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > extensions
           openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile extensions -out server.crt
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=UNTRUSTED-CI-CA -keyout wrong.key -out wrong.crt
           chmod 755 .
-          chmod 644 ca.crt wrong.crt server.crt server.key
-          chmod 600 ca.key wrong.key
+          chmod 644 ca.crt wrong.crt server.crt
+          chmod 600 ca.key wrong.key server.key
+          mkdir -m 755 server
+          cp ca.crt server.crt server.key server/
+          sudo chown -R 999:999 server
+          sudo chmod 600 server/server.key
       - name: Start isolated TLS and plaintext test databases
         run: |
           set -euo pipefail
@@ -99,18 +103,19 @@ jobs:
             docker run -d --name "rakurs-tls-$mode" -p "127.0.0.1:$port:3306" \
               -e MYSQL_ROOT_PASSWORD=tls-ci-root-only -e MYSQL_DATABASE=tls_fixture \
               -e MYSQL_USER=tls_fixture -e MYSQL_PASSWORD=tls-fixture-only \
-              -v "$RUNNER_TEMP/rakurs-tls:/tls:ro" mysql:8.4 "${options[@]}"
+              -v /tmp/rakurs-tls/server:/tls:ro mysql:8.4 "${options[@]}"
           done
           for mode in secure plain; do
             ready=0
             for attempt in $(seq 1 90); do
-              if docker exec "rakurs-tls-$mode" mysql --protocol=TCP -h127.0.0.1 -uroot -ptls-ci-root-only -e 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
+              if ! docker inspect -f '{{.State.Running}}' "rakurs-tls-$mode" | grep -qx true; then docker logs "rakurs-tls-$mode"; exit 1; fi
+              if docker exec "rakurs-tls-$mode" mysql --protocol=TCP -h127.0.0.1 -utls_fixture -ptls-fixture-only tls_fixture -e 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
               sleep 2
             done
-            test "$ready" = 1
+            if [[ "$ready" != 1 ]]; then docker logs "rakurs-tls-$mode"; exit 1; fi
           done
       - name: Verified handshake and negative cases
-        run: python tests/test_rakurs_mysql_tls_ci.py "$RUNNER_TEMP/rakurs-tls/ca.crt" "$RUNNER_TEMP/rakurs-tls/wrong.crt"
+        run: python tests/test_rakurs_mysql_tls_ci.py /tmp/rakurs-tls/ca.crt /tmp/rakurs-tls/wrong.crt
       - name: Cleanup
         if: always()
         run: docker rm -f rakurs-tls-secure rakurs-tls-plain || true
