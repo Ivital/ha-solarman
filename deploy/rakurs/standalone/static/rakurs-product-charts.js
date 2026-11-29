@@ -54,6 +54,7 @@
  function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
  function schedule(){if(scheduled)return;scheduled=true;root.requestAnimationFrame(scan);}
  function scan(){
+  root.RakursV7?.releaseDetachedCharts?.();
   scheduled=false;const nextTheme=root.document.body?.dataset.theme||"light",changed=theme!==nextTheme;theme=nextTheme;
   for(const e of entries){
    if(!e.host.isConnected){if(e.seen||performance.now()-e.created>5000)e.dispose();continue;}
@@ -62,6 +63,11 @@
    try{if(!e.chart)e.mount();else if(changed)e.redraw();}
    catch(error){console.warn("RAKURS product chart fallback",error);e.fallback();}
   }
+ }
+ function disposeAll(){
+  if(hoverFrame)root.cancelAnimationFrame(hoverFrame);hoverFrame=0;pendingHover=null;
+  for(const e of [...entries])e.dispose();
+  observer?.disconnect();resizer?.disconnect();observer=null;resizer=null;
  }
  function watch(){
   if(observer)return;
@@ -248,5 +254,5 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
+ return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
 });
