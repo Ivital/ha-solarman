@@ -12,6 +12,13 @@ class PublicPresentationTests(unittest.TestCase):
         "static/app-parallel-twin-20261125.js",
         "static/app.js",
         "static/app-stable-20261124.js",
+        "static/rakurs-register-routes.js",
+        "static/rakurs-event-routes.js",
+        "static/rakurs-system-routes.js",
+        "static/rakurs-archive-routes.js",
+        "static/rakurs-equipment-routes.js",
+        "static/rakurs-trend-routes.js",
+        "static/rakurs-parallel-routes.js",
     )
 
     def test_no_test_or_simulation_presentation_in_active_site(self):
@@ -32,8 +39,10 @@ class PublicPresentationTests(unittest.TestCase):
         self.assertIn('mode.textContent = empty ? "Очікування показників" : "Архів MySQL";', active)
         self.assertIn('mode-archive', active)
         self.assertIn('api("/parallel/latest?device="', active)
-        self.assertIn('api("/parallel/raw"', active)
-        self.assertNotIn('api("/parallel/simulation', active)
+        parallel = (ROOT / "static/rakurs-parallel-routes.js").read_text()
+        self.assertIn('api("/parallel/raw"', parallel)
+        for relative in self.VISIBLE_FILES:
+            self.assertNotIn('api("/parallel/simulation', (ROOT / relative).read_text())
         for relative in ("static/app.js", "static/app-stable-20261124.js"):
             self.assertEqual((ROOT / relative).read_text(), active)
 
