@@ -23,7 +23,7 @@ from copy import deepcopy
 import pymysql
 from flask import Flask, abort, g, jsonify, render_template, request, redirect, url_for
 from .parallel_support import MODEL as PARALLEL_MODEL, SIGNAL_KEYS as PARALLEL_SIGNAL_KEYS, describe_topology
-from .mysql_transport import mysql_tls_options, mysql_transport_state
+from .mysql_transport import mysql_connect, mysql_transport_state
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_FILE = ROOT / "signal_catalog.json"
@@ -67,15 +67,13 @@ def open_db():
     if not user or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", user):
         raise ConfigurationError("Dedicated read-only database user required")
     try:
-        transport_options = mysql_tls_options()
+        return mysql_connect(
+            host=HOST, port=PORT, database=SCHEMA, user=user, password=_password(),
+            cursorclass=pymysql.cursors.DictCursor, charset="utf8mb4",
+            autocommit=True, connect_timeout=4, read_timeout=6, write_timeout=4,
+        )
     except RuntimeError as exc:
-        raise ConfigurationError('MySQL trust anchor invalid') from exc
-    return pymysql.connect(
-        host=HOST, port=PORT, database=SCHEMA, user=user, password=_password(),
-        cursorclass=pymysql.cursors.DictCursor, charset="utf8mb4",
-        autocommit=True, connect_timeout=4, read_timeout=6, write_timeout=4,
-        **transport_options,
-    )
+        raise ConfigurationError('MySQL trust anchor or transport policy invalid') from exc
 
 
 def conn():
