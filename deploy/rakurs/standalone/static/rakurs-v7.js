@@ -78,7 +78,7 @@
    for(const [x,y] of [[-35,-23],[35,-23],[-43,14],[43,14]])shape("circle",{cx:x,cy:y,r:.9,fill:stroke});
    p("M-29 25H29","none",line,1);
    for(let col=0;col<7;col++)for(let row=0;row<4;row++){const y=-23+row*10,x=-33+col*10-(row*1.9);p("M"+x+" "+y+"h6","none",holo?"#6fe5ff55":"#dcefff48",.45);}
-   p("M-38-28H38","none","#ffffff80",1.1);
+   p("M-38-28H38","none","#ffffff80",1.1);p("M-45 17H44","none","#d2e7ff66",.9);
   }else if(id.startsWith("inv")){
    p("M28-39l11 6v64l-11 8z",holo?"#103747":"url(#"+uid+"-side)");
    r(-33,-39,62,77,8,fill,stroke);p("M-29-6h54","none",stroke);
@@ -93,7 +93,7 @@
    for(const x of [-22,-11,0,11,22]){r(x-3,38,6,5,1,line);p("M"+(x-2)+" 40h4","none",holo?"#8ce4f6":"#e1edf4",.55);}
    p("M-25-26H19","none","#ffffff55",.9);
    r(-23,-23,36,1.5,.6,"#8bdbc755");for(const x of [-21,-15,-9])r(x,-8,3,1,.4,"#7aa6a9");p("M28-35V32","none",holo?"#6ce6ff":"#dbe5ef",.7);
-   r(-11,12,20,2,1,holo?"#6ce6ff55":"#bac9d6");
+   r(-11,12,20,2,1,holo?"#6ce6ff55":"#bac9d6");p("M35-24V24M33-18h3M33-10h3M33-2h3M33 6h3M33 14h3","none",line,.65);
   }else if(id==="battery"){
    p("M31-32l10 6v51l-10 8z",holo?"#164437":"url(#"+uid+"-side)");
    r(-35,-33,67,66,7,fill,stroke);r(-27,-24,52,46,4,"#243e45");r(-23,-20,44,38,2,"#385b5f");
@@ -104,7 +104,7 @@
    for(const y of [-18,-6,6,18])shape("circle",{cx:33,cy:y,r:.9,fill:line});
    r(-7,24,14,3,1,line);
    p("M-21-18H19","none","#ffffff55",.7);
-   p("M-34-25H-30M-34-20H-30M-34 20H-30M-34 25H-30","none",line,.8);p("M-28 29H25","none",holo?"#76dcca55":"#7e92a4",.9);
+   p("M-34-25H-30M-34-20H-30M-34 20H-30M-34 25H-30","none",line,.8);r(9,24,13,3,1,"#738a95");p("M-28 29H25","none",holo?"#76dcca55":"#7e92a4",.9);
   }else if(id==="load"){
    p("M-36-8L2-30 39-8V30H-36Z",holo?"#103447":"#b7c9d8");
    p("M-42-8L2-37 45-8H36L2-28-33-8Z",holo?"#1a566c":"#577895");
