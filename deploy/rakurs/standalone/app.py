@@ -329,10 +329,11 @@ def deye_modbus_snapshot():
         "SELECT f.field_key,f.group_name,f.field_name,f.unit,"
         "f.registers_json,m.value_decimal,m.value_text,m.quality "
         "FROM rakurs_modbus_fields AS f "
+        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
+        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
+        "AS recent ON recent.field_id=f.id "
         "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
-        "AND m.field_id=f.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
-        "FROM rakurs_modbus_field_samples mx WHERE mx.device_id=%s AND mx.field_id=f.id "
-        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
         "ORDER BY f.id LIMIT 700", (params[0], params[0]),
     )
     for item in result:
@@ -1723,10 +1724,11 @@ def parallel_device_modbus():
         "f.registers_json, m.value_decimal, m.value_text, "
         "m.quality, m.observed_at_utc "
         "FROM rakurs_modbus_fields AS f "
+        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
+        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
+        "AS recent ON recent.field_id=f.id "
         "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
-        "AND m.field_id=f.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
-        "FROM rakurs_modbus_field_samples mx WHERE mx.device_id=%s AND mx.field_id=f.id "
-        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
         "ORDER BY f.id LIMIT 700",
         (selected["id"], selected["id"]),
     )
@@ -1746,10 +1748,11 @@ def modbus_fields():
         "f.unit,f.registers_json,f.derived,f.verified,"
         "m.value_decimal,m.value_text,m.quality,m.observed_at_utc "
         "FROM rakurs_modbus_fields AS f "
+        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
+        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
+        "AS recent ON recent.field_id=f.id "
         "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
-        "AND m.field_id=f.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
-        "FROM rakurs_modbus_field_samples mx WHERE mx.device_id=%s AND mx.field_id=f.id "
-        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
         "ORDER BY f.id LIMIT 700",
         (device_id, device_id),
     )
