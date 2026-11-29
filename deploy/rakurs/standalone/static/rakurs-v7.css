@@ -919,3 +919,6 @@ body[data-theme=dark] .rakurs-energy-section .subtle,body[data-theme=dark] .raku
 
 /* Coherent archive inverter branches. */
 .rv7-monitor .flow-output{color:var(--v7-load)}
+
+/* Desktop diagram remains centered and legible without stretching vertically. */
+@media(min-width:901px){.rv7 .rv7-diagram.rv7-desktop.rv7-monitor{max-width:1120px}.rv7 .rv7-monitor-kpi{padding:8px 12px;gap:3px}.rv7 .rv7-monitor-kpis{margin-block:6px 2px}.rv7 .rv7-diagram-card .rv7-schema-wrap{padding-block:0}.rv7 .rv7-diagram-card .rv7-flow-foot{padding-block:3px}}
