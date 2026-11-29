@@ -930,8 +930,8 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const graph=A.energyProfile({buckets,date:value,onSelect:pick});
     if(graph)add(body,detail,graph);else add(body,detail,element("p","subtle","Графік недоступний. Показники є в таблиці."));
     pick(measured.length?measured.at(-1)[1]:buckets.length-1);
-    const openPower=element("button","rv7-range","Показати потужність за вибраний інтервал");openPower.type="button";
-    openPower.onclick=()=>{const b=buckets[selected];if(!b)return;if(setRange(Date.parse(b.start),Date.parse(b.end)-1)){sharedCursor(null);if(state.route==="overview")render();else location.hash="#/overview";}};
+    const openPower=element("button","rv7-range",mode==="year"?"Деталізація вибраного місяця":"Показати потужність за вибраний інтервал");openPower.type="button";
+    openPower.onclick=()=>{const b=buckets[selected];if(!b)return;if(mode==="year"){periodSelect.value="month";date.value=b.local_key;refresh();return;}if(setRange(Date.parse(b.start),Date.parse(b.end)-1)){sharedCursor(null);if(state.route==="overview")render();else location.hash="#/overview";}};
     body.appendChild(openPower);body.appendChild(proportions(buckets));
     if(compare.checked){
       const section=element("section","rakurs-energy-shares");
