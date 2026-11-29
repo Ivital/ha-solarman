@@ -186,3 +186,19 @@ assert.deepEqual(M.snapshot({...cfg,devices:[d1,shifted]}).reports.battery_soc.c
 assert.equal(M.snapshot({...cfg,devices:[d1]}).reports.battery_soc.comparison.status,"missing");
 assert.equal(M.snapshot({...cfg,devices:[d1,{...d2,values:{...d2.values,battery_soc:row(73.8,"V")}}]}).reports.battery_soc.comparison.status,"unit_mismatch");
 console.log("RAKURS_SHARED_REPORT_COMPARISON_EXACT_FRAME=PASS");
+
+const defaultPrefs=M.overviewPreferences(null);
+assert.deepEqual(defaultPrefs.kpiOrder,["pv","load","battery","grid"]);
+assert.deepEqual(defaultPrefs.series,["pv1","pv2","load","soc"]);
+assert.equal(defaultPrefs.playbackSpeed,1200);
+const malformedPrefs=M.overviewPreferences({kpiOrder:["grid","grid","bogus","pv"],hiddenKpis:["pv","pv","unknown"],series:["bad","soc","soc"],hours:-1,motion:"false",chartDensity:"invalid",playbackSpeed:0,scene:"invalid"});
+assert.deepEqual(malformedPrefs.kpiOrder,["grid","pv","load","battery"]);
+assert.deepEqual(malformedPrefs.hiddenKpis,["pv"]);
+assert.deepEqual(malformedPrefs.series,["soc"]);
+assert.equal(malformedPrefs.hours,24);
+assert.equal(malformedPrefs.motion,true);
+assert.equal(malformedPrefs.chartDensity,"normal");
+assert.equal(malformedPrefs.playbackSpeed,1200);
+assert.equal(malformedPrefs.scene,"standard");
+assert.deepEqual(M.overviewPreferences(JSON.parse(JSON.stringify(malformedPrefs))),malformedPrefs);
+console.log("RAKURS_OVERVIEW_PREFERENCES_VALIDATION=PASS");
