@@ -26,7 +26,7 @@ FILES=(
   static/rakurs-color-20261125.css static/register-reference-v1053.json
   static/rakurs-pages-20261126.css static/rakurs-page-theme-20261126.js
   static/rakurs-mobile-nav-20261126.js static/rakurs-mobile-nav-20261126.css
-  static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css
+  static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css static/rakurs-overview.bundle.css
   static/rakurs-chart.js static/rakurs-product-charts.js static/vendor/echarts-6.1.0.common.min.js
   static/vendor/echarts-6.1.0.LICENSE.txt static/vendor/echarts-6.1.0.NOTICE.txt static/vendor/licenses/LICENSE-d3
   static/rakurs.webmanifest static/rakurs-app-icon.svg static/rakurs-sw.js
@@ -42,20 +42,19 @@ grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-p
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app-stable-20261124.js"
 grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-54"' "$HERE/templates/index.html"
-grep -Fq 'href="/static/parallel-twin-20261125.css?v=rakurs-ux4-20261126-1"' "$HERE/templates/index.html"
+grep -Fq 'href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-54"' "$HERE/templates/index.html"
+python3 "$HERE/build_overview_css.py" --check
 grep -Fq '@app.get("/api/v1/parallel")' "$HERE/app.py"
 grep -Fq '@app.get("/api/v1/parallel/snapshot")' "$HERE/app.py"
 grep -Fq '@app.get("/api/v1/energy/profile")' "$HERE/app.py"
 grep -Fq 'from .parallel_support import' "$HERE/app.py"
 grep -Fq 'case "parallel": await renderParallel(cycle)' "$HERE/static/app-parallel-twin-20261125.js"
 grep -Fq 'restoreServerReadings();' "$HERE/static/app-parallel-twin-20261125.js"
-grep -Fq 'href="/static/rakurs-color-20261125.css?v=rakurs-flow-v4-20261126"' "$HERE/templates/index.html"
 grep -Fq 'case "registers": await renderRegisterReference(cycle)' "$HERE/static/app-parallel-twin-20261125.js"
 grep -Fq 'function dashboardConfigurator(deck,values)' "$HERE/static/app-parallel-twin-20261125.js"
 grep -Fq 'id="refresh-data"' "$HERE/templates/index.html"
 grep -Fq 'id="mobile-tabs"' "$HERE/templates/index.html"
 grep -Fq 'id="mobile-pages"' "$HERE/templates/index.html"
-grep -Fq 'rakurs-mobile-nav-20261126.css?v=rakurs-mobile-nav-v2' "$HERE/templates/index.html"
 grep -Fq 'rakurs-mobile-nav-20261126.js?v=rakurs-mobile-nav-v2' "$HERE/templates/index.html"
 ! grep -Fq '/static/rakurs-energy-board-20261126' "$HERE/templates/index.html"
 grep -Fq 'window.RakursV7.render(boardHost' "$HERE/static/app-parallel-twin-20261125.js"
@@ -250,7 +249,7 @@ home = c.get("/", base_url="https://localhost")
 assert home.status_code == 200
 html = home.get_data(as_text=True)
 for fragment in ("/static/app-parallel-twin-20261125.js",
-                 "/static/parallel-twin-20261125.css",
+                 "/static/rakurs-overview.bundle.css",
                  'Показники Deye з бази даних'): 
     assert fragment in html, "Missing HTML/DB content: " + fragment
 assert "/static/rakurs-energy-board-20261126" not in html
@@ -411,7 +410,7 @@ for path in static/style.css static/login.css static/deye-server.css static/clar
             static/rakurs-color-20261125.css static/register-reference-v1053.json \
             static/rakurs-pages-20261126.css static/rakurs-page-theme-20261126.js \
              static/rakurs-mobile-nav-20261126.js static/rakurs-mobile-nav-20261126.css \
-             static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css \
+             static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css static/rakurs-overview.bundle.css \
              static/rakurs-chart.js static/rakurs-product-charts.js static/vendor/echarts-6.1.0.common.min.js \
              static/rakurs.webmanifest static/rakurs-app-icon.svg static/rakurs-sw.js; do
   expected="$(sha256sum "$HERE/$path" | awk '{print $1}')"
