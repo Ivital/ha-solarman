@@ -94,20 +94,23 @@ def soak(browser,server,root,label):
     cdp.send("Performance.enable")
     page.goto(f"http://127.0.0.1:{server.server_port}/#/trends",wait_until="load")
     samples=[]
+    page.evaluate("window.__soakWeak=[]")
     for n in range(20):
         page.evaluate("location.hash='#/trends'")
-        page.wait_for_selector(".trend-card .product-echarts[data-engine=echarts]")
-        page.wait_for_function("document.querySelectorAll('.trend-card .product-echarts[data-engine=echarts]').length>=4")
-        page.evaluate("location.hash='#/system'")
-        page.wait_for_selector(".product-health")
-        page.wait_for_function("RakursProductCharts.diagnostics().instances===0")
+        # Locator.wait_for avoids retaining a remote ElementHandle for a detached route.
+        page.locator(".trend-card .product-echarts[data-engine=echarts]").first.wait_for()
+        page.wait_for_function("document.querySelectorAll('.trend-card .product-echarts[data-engine=echarts]').length>=4").dispose()
+        page.evaluate("()=>{window.__soakWeak.push(new WeakRef(document.querySelector('.trend-card .product-echarts')));location.hash='#/system';}")
+        page.locator(".product-health").wait_for()
+        page.wait_for_function("RakursProductCharts.diagnostics().instances===0&&RakursProductCharts.diagnostics().pending===0").dispose()
         page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
         cdp.send("HeapProfiler.collectGarbage")
         m=metrics(cdp)
         samples.append({"cycle":n+1,"heap":m.get("JSHeapUsedSize"),"nodes":m.get("Nodes"),
                         "charts":page.evaluate("RakursProductCharts.diagnostics().instances"),
                         "pending":page.evaluate("RakursProductCharts.diagnostics().pending"),
-                        "documents":m.get("Documents"),"listeners":m.get("JSEventListeners")})
+                        "documents":m.get("Documents"),"listeners":m.get("JSEventListeners"),
+                        "retained_chart_hosts":page.evaluate("window.__soakWeak.filter(x=>x.deref()!==undefined).length")})
     assert not errors,errors
     assert all(s["charts"]==0 for s in samples)
     context.close()
