@@ -8,6 +8,15 @@
  try{const prefs=JSON.parse(root.localStorage.getItem("rakurs.overview.preferences")||"null");if(prefs){if([24,72,168].includes(prefs.hours))hours=prefs.hours;if(typeof prefs.motion==="boolean")motionEnabled=prefs.motion;if(["standard","holo"].includes(prefs.scene))sceneMode=prefs.scene;if(typeof prefs.overlaySoc==="boolean")overlaySoc=prefs.overlaySoc;if(typeof prefs.chartFirst==="boolean")chartFirst=prefs.chartFirst;if(Array.isArray(prefs.series)){views.clear();for(const id of prefs.series)if(defaultViews.includes(id))views.add(id);}}}catch(_error){}
  function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,series:[...views]}));}catch(_error){}}
  const handlers=new WeakMap(),activeScopes=new Set();
+ // The archive loader and exact-frame loader both normalize before passing
+ // these immutable-by-convention arrays to the view. Build once per array.
+ const exactPointIndexes=new WeakMap();
+ function exactPoint(points,stamp){
+  if(!points?.length)return null;
+  let index=exactPointIndexes.get(points);
+  if(!index){index=new Map();for(const p of points)if(!index.has(p.timestamp))index.set(p.timestamp,p);exactPointIndexes.set(points,index);}
+  return index.get(stamp)||null;
+ }
  function disposeScope(scope){
   if(!scope||scope.cancelled)return;
   scope.cancelled=true;
@@ -377,7 +386,7 @@
   container.appendChild(card);
   let series=[],revision=0,explicitSelection=!!config.sharedCursor||hasRange&&endTime!==latest,timer=null,availableTimes=[];
   if(config.sharedCursor)chosenTime=config.sharedCursor;
-  let failedHistoryRequests=0,frameRevision=0;
+  let failedHistoryRequests=0,frameRevision=0,baseTimes=[];
   let slider=null;
   const historyError=h("p","rv7-history-error");
   historyError.setAttribute("role","status");
@@ -442,13 +451,12 @@
   function chart(){
    for(const [id,,keys] of profiles)profileBar.querySelector('[data-profile="'+id+'"]').setAttribute("aria-pressed",String(keys.length===views.size&&keys.every(k=>views.has(k))));
    const present=series.filter(line=>!line.diagnostic&&views.has(line.id)&&line.points.length);
-   const timestamps=Array.from(new Set(series.filter(line=>!line.diagnostic).flatMap(line=>
-    line.points.map(p=>p.timestamp)))).sort();
+   let timestamps=baseTimes;
    // A cursor inherited from a different signal can be a real sample omitted
    // by this chart's decimation. Preserve its exact time, not a synthetic value.
    if(config.sharedCursor&&explicitSelection&&chosenTime===config.sharedCursor&&timestamps.length){
     const t=Date.parse(chosenTime),lo=hasRange?startTime:Date.parse(timestamps[0]),hi=hasRange?endTime:Date.parse(timestamps.at(-1));
-    if(t>=lo&&t<=hi&&!timestamps.includes(chosenTime)){timestamps.push(chosenTime);timestamps.sort();}
+    if(t>=lo&&t<=hi&&!timestamps.includes(chosenTime)){timestamps=[...timestamps,chosenTime].sort();}
    }
    availableTimes=timestamps;
    if(!timestamps.length){
@@ -464,7 +472,7 @@
    }
    if(!chosenTime||!timestamps.includes(chosenTime))chosenTime=timestamps.at(-1);
    const active=present.map(line=>{
-    const v=M.historicalValue(line.points,chosenTime,0);
+    const v=exactPoint(line.points,chosenTime);
     const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
     const label=h("small","",line.label);label.style.color=line.color;
     put(stat,label,h("strong","",v?M.pretty(v.number)+" "+(v.unit||(line.id==="soc"?"%":"кВт")):"—"));
@@ -487,7 +495,7 @@
       if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
       const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
       onFrame(selectedStamp,exact);
-      present.forEach((line,i)=>{const r=M.historicalValue(exact.find(x=>x.id===line.id)?.points||[],selectedStamp,0),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт")):"—";});
+      present.forEach((line,i)=>{const r=exactPoint(exact.find(x=>x.id===line.id)?.points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт")):"—";});
      }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Точний кадр недоступний. Показано лише точки графіка.";});
     }
    }else if(!explicitSelection)onRestore?.();
@@ -543,7 +551,7 @@
    layer.appendChild(s("line",{x1:cursor,y1:9,x2:cursor,y2:154,
     class:"rv7-chart-cursor"}));
    strip.appendChild(s("line",{x1:cursor,x2:cursor,y1:9,y2:84,class:"rv7-chart-cursor"}));
-   for(const line of present){const p=M.historicalValue(line.points,chosenTime,0);if(p)(line.id==="soc"?strip:layer).appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(p.number):y(p.number),r:3.5,fill:line.color,class:"rv7-chart-selection"}));}
+   for(const line of present){const p=exactPoint(line.points,chosenTime);if(p)(line.id==="soc"?strip:layer).appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(p.number):y(p.number),r:3.5,fill:line.color,class:"rv7-chart-selection"}));}
    function addHit(plot,height){
    const hit=s("rect",{x:0,y:0,width:480,height,class:"rv7-chart-hit"});
    hit.addEventListener("click",e=>{
@@ -615,6 +623,7 @@
    if(got.some(item=>item.status==="fulfilled"&&item.value.resolution==="extrema"))historyError.textContent+=(historyError.textContent?" · ":"")+"Огляд піків за весь період. Для точних записів відкрийте архів.";
    series=planned.map((item,i)=>({...item,
     points:got[i].status==="fulfilled"?got[i].value.points:[],resolution:got[i].status==="fulfilled"?got[i].value.resolution:null}));
+   baseTimes=Array.from(new Set(series.filter(line=>!line.diagnostic).flatMap(line=>line.points.map(p=>p.timestamp)))).sort();
    for(const line of series.filter(item=>!item.diagnostic)){
     const button=h("button","rv7-series-button");button.type="button";button.dataset.series=line.id;button.style.setProperty("--series-color",line.color);
     button.setAttribute("aria-pressed",String(views.has(line.id)));
@@ -765,7 +774,7 @@
     const deviceRows=(snap.devices||[]).map(d=>{
       const archive={};
       for(const row of series.filter(s=>s.device?.device_key===d.device_key)){
-        const p=M.historicalValue(row.points,timestamp,0);
+        const p=exactPoint(row.points,timestamp);
         if(p)archive[row.key]={value_decimal:p.number,
           unit:p.unit||M.read(d.values,row.key,d).unit,
           observed_at_utc:p.timestamp,quality:p.quality,sign_verified:false,register_verified:false};
