@@ -294,6 +294,13 @@ if __name__ == '__main__':
             initial=coords()
             ap.wait_for_timeout(450)
             assert initial!=coords()
+            # Moving light follows static geometry instead of allocating new polylines.
+            trail=ap.locator(".rv7-mobile .rv7-stream-tail").first
+            before=trail.get_attribute("d")
+            offset=trail.get_attribute("stroke-dashoffset")
+            ap.wait_for_timeout(180)
+            assert trail.get_attribute("d")==before
+            assert trail.get_attribute("stroke-dashoffset")!=offset
             assert ap.locator(".rv7-mobile [data-motion=grid]").count()==0
             ap.get_by_role("button",name="Анімація енергопотоків").click()
             paused=coords()
