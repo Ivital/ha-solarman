@@ -864,3 +864,7 @@ body[data-theme=dark] .rakurs-energy-section [data-energy-key="grid_export_total
 .rakurs-energy-legend button i{display:block;width:9px;height:9px;border-radius:3px;flex:none}
 .rakurs-energy-legend button[aria-pressed=false]{opacity:.48;text-decoration:line-through}
 @media(max-width:760px){.rakurs-energy-legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.rakurs-energy-legend button{min-width:0}}
+
+/* Accessible warning marker: a device report disagreement is not a verified fault. */
+.rv7-node-conflict{pointer-events:none}.rv7-node-conflict circle{fill:#ffd16b;stroke:#855200;stroke-width:1.5}.rv7-node-conflict text{fill:#482800;font-size:13px;font-weight:900}.rv7-diagram [data-conflict=true] .rv7-node-bg{stroke:#b87813;stroke-width:1.25;stroke-dasharray:4 3}
+body[data-theme=dark] .rv7-diagram [data-conflict=true] .rv7-node-bg{stroke:#ffc45a}
