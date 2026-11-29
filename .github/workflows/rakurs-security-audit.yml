@@ -47,6 +47,13 @@ jobs:
           from werkzeug.security import generate_password_hash
           password_hash=generate_password_hash("fixture-administrator-not-production",method="scrypt:32768:8:1")
           print("INSERT INTO rakurs_users(username,password_hash,role,created_at_utc) VALUES ('admin','"+password_hash+"','admin',UTC_TIMESTAMP(6));")
+          import base64, hashlib
+          from cryptography.fernet import Fernet
+          key=base64.urlsafe_b64encode(b"fixture-only-mfa-key-32-bytes!!!!"[:32])
+          encrypted=Fernet(key).encrypt(b"fixture-only-totp-secret").hex()
+          recovery=hashlib.sha256(("1"*32).encode()).hexdigest()
+          print("INSERT INTO rakurs_user_mfa(user_id,secret_ciphertext) SELECT id,UNHEX('"+encrypted+"') FROM rakurs_users WHERE username='admin';")
+          print("INSERT INTO rakurs_mfa_recovery(user_id,code_hash) SELECT id,'"+recovery+"' FROM rakurs_users WHERE username='admin';")
           PY
             cat tests/fixtures/rakurs_security_grants.sql
           } | admin
