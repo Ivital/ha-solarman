@@ -410,6 +410,12 @@ def run():
                     page.goto(base + "/", wait_until="load")
                     wait_rendered(page)
                     assert page.locator("body").get_attribute("data-theme") == theme
+                    css_paths=page.locator('link[rel="stylesheet"]').evaluate_all("els=>els.map(e=>new URL(e.href).pathname)")
+                    assert css_paths==["/static/rakurs-overview.bundle.css"],css_paths
+                    assert page.evaluate("Array.from(document.styleSheets).filter(s=>s.href&&new URL(s.href).pathname==='/static/rakurs-overview.bundle.css').length")==1
+                    legacy_css={"style.css","clarity-ui-20261124.css","events-ui-20261124.css","parallel-twin-20261125.css","rakurs-color-20261125.css","rakurs-mobile-nav-20261126.css","rakurs-v7.css"}
+                    requested_css=page.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname.split('/').pop())")
+                    assert not legacy_css.intersection(requested_css),requested_css
                     assert not page_errors, page_errors
                     assert "5,1 кВт" in page.locator(
                         ".rv7 [data-node='pv1'] .rv7-node-value").first.text_content()
