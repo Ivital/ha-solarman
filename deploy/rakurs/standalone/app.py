@@ -441,8 +441,7 @@ def collector_health():
 def status_inventory():
     devices = one("SELECT COUNT(*) AS n FROM rakurs_devices")
     signals = one(
-        "SELECT COUNT(*) AS n FROM rakurs_signals s "
-        "WHERE EXISTS (SELECT 1 FROM rakurs_samples m WHERE m.signal_id=s.id)"
+        "SELECT COUNT(DISTINCT signal_id) AS n FROM rakurs_samples"
     )
     sample = one("SELECT 1 AS n FROM rakurs_samples LIMIT 1")
     return (devices, signals, sample)
@@ -473,9 +472,9 @@ def status():
 @app.get("/api/v1/signals")
 def signals():
     result = rows(
-        "SELECT s.signal_key,s.label_uk,s.unit "
+        "SELECT DISTINCT s.signal_key,s.label_uk,s.unit "
         "FROM rakurs_signals AS s "
-        "WHERE EXISTS (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id) "
+        "JOIN rakurs_samples AS m ON m.signal_id=s.id "
         "ORDER BY s.label_uk LIMIT 500"
     )
     return jsonify({"data_source": "mysql", "signals": serialize(result)})
