@@ -166,6 +166,47 @@ class ParallelApiTests(unittest.TestCase):
         self.assertFalse(any("INSERT " in sql or "UPDATE " in sql
                              for sql, params in self.db_calls))
 
+    def test_batch_snapshot_preserves_exact_per_device_values_and_nulls(self):
+        self.fake_devices = [{"id":21,"device_key":"inverter_1","model":MODEL},
+                             {"id":22,"device_key":"inverter_2","model":MODEL}]
+        first=datetime(2026,11,25,0,16,18,785)
+        second=datetime(2026,11,25,0,16,18,786)
+        original=module.rows.side_effect
+        def query(sql,params=()):
+            if "STRAIGHT_JOIN rakurs_samples AS m" in sql:
+                self.assertEqual(params[:2],(21,22))
+                self.assertEqual(params[2:],module.PARALLEL_SIGNAL_KEYS)
+                self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
+                return [{"device_key":"inverter_1","signal_key":"pv_power","value_decimal":Decimal("5.1"),"unit":"кВт","observed_at_utc":first,"quality":"good"},
+                        {"device_key":"inverter_2","signal_key":"pv_power","value_decimal":None,"unit":"кВт","observed_at_utc":second,"quality":"unknown"},
+                        {"device_key":"unregistered","signal_key":"pv_power","value_decimal":99}]
+            return original(sql,params)
+        with patch.object(module,"rows",side_effect=query):
+            r=self.client.get("/api/v1/parallel/snapshot")
+        self.assertEqual(r.status_code,200)
+        p=r.get_json()
+        self.assertEqual(p["snapshot_api"],1)
+        self.assertIn("Server-Timing",r.headers)
+        self.assertIn("dbread;dur=",r.headers["Server-Timing"])
+        self.assertFalse(p["aggregation_verified"])
+        self.assertEqual([d["slot_no"] for d in p["devices"]],[1,2])
+        self.assertEqual(p["devices"][0]["values"]["pv_power"]["value_decimal"],"5.1")
+        self.assertIsNone(p["devices"][1]["values"]["pv_power"]["value_decimal"])
+        self.assertTrue(p["devices"][0]["values"]["pv_power"]["observed_at_utc"].endswith(".000785Z"))
+        self.assertTrue(p["devices"][1]["values"]["pv_power"]["observed_at_utc"].endswith(".000786Z"))
+        self.assertEqual(len(self.db_calls),1)
+
+    def test_batch_snapshot_requires_authentication(self):
+        response=module.app.test_client().get("/api/v1/parallel/snapshot")
+        self.assertEqual(response.status_code,401)
+        self.assertNotIn("Server-Timing",response.headers)
+
+    def test_batch_snapshot_empty_registration_does_not_query_samples(self):
+        r=self.client.get("/api/v1/parallel/snapshot")
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(r.get_json()["devices"],[])
+        self.assertEqual(len(self.db_calls),1)
+
     def test_rejects_unregistered_devices_and_unsafe_keys(self):
         self.assertEqual(self.client.get(
             "/api/v1/parallel/latest?device=simulated_deye_sg05lp3").status_code, 404)

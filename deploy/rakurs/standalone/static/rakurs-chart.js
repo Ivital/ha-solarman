@@ -44,7 +44,8 @@
  function create(host,onPick){
   if(!root.echarts||root.echarts.version!=="6.1.0"||!host?.isConnected)return null;
   const chart=root.echarts.init(host,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});
-  let state=null,disposed=false,rangeKey="",zoom=null,refresh=null;
+  let state=null,disposed=false,rangeKey="",zoom=null,refresh=null,lastLayout=null;
+  const pointCache=new WeakMap();
   const resize=()=>{if(!disposed&&host.clientWidth>0&&host.clientHeight>0){chart.resize();}};
   const observer=typeof ResizeObserver==="function"?new ResizeObserver(resize):null;observer?.observe(host);
   const themeObserver=typeof MutationObserver==="function"?new MutationObserver(()=>{if(refresh)refresh();}):null;
@@ -80,11 +81,13 @@
    const yAxis=(index,soc)=>({type:"value",gridIndex:index,...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:muted,fontSize:11},axisLabel:{color:muted,fontSize:11,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:border,type:"dashed",opacity:.65}}});
    const lines=[],markers=[],isolated=[];
    for(const l of present){
-    const i=l.id==="soc"?1:0,clr=resolve(l.color),{data,isolated:single}=lineData(l.points,origin,l.id);
+    const i=l.id==="soc"?1:0,clr=resolve(l.color);
+    let prepared=pointCache.get(l.points);if(!prepared||prepared.origin!==origin||prepared.id!==l.id){prepared={origin,id:l.id,...lineData(l.points,origin,l.id),byStamp:new Map(l.points.map(p=>[p.timestamp,p]))};pointCache.set(l.points,prepared);}
+    const {data,isolated:single}=prepared;
     lines.push({id:l.id,name:l.label,type:"line",xAxisIndex:i,yAxisIndex:i,data,connectNulls:false,showSymbol:false,smooth:false,animation:false,lineStyle:{color:clr,width:l.id==="soc"?2:2.4,type:l.id==="soc"?"dashed":"solid"},itemStyle:{color:clr},emphasis:{disabled:true},...(l.id==="pv1"||l.id==="pv2"?{areaStyle:{color:new root.echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:clr+"25"},{offset:1,color:clr+"00"}])}}:{})});
     if(single.length)isolated.push({id:l.id+"-isolated",type:"scatter",xAxisIndex:i,yAxisIndex:i,data:single,symbolSize:5,itemStyle:{color:clr},silent:true,tooltip:{show:false}});
-    const point=l.points.find(p=>p.timestamp===selected),v=displayNumber(point,l.id);
-    if(v!==null&&selectedX!==null)markers.push({id:l.id+"-selected",type:"scatter",xAxisIndex:i,yAxisIndex:i,data:[[selectedX,v]],symbolSize:8,itemStyle:{color:clr,borderColor:bg,borderWidth:2},silent:true,tooltip:{show:false},z:8});
+    const point=prepared.byStamp.get(selected),v=displayNumber(point,l.id);
+    markers.push({id:l.id+"-selected",type:"scatter",xAxisIndex:i,yAxisIndex:i,data:v!==null&&selectedX!==null?[[selectedX,v]]:[],symbolSize:8,itemStyle:{color:clr,borderColor:bg,borderWidth:2},silent:true,tooltip:{show:false},z:8});
    }
    // Cursor is tied to the exact selected archive record on both grids.
    const cursorSeries=grids.map((_,i)=>({id:"cursor-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:accent,width:1.5,type:"dashed"},data:selectedX===null?[]:[{xAxis:selectedX}]}}));
@@ -93,10 +96,16 @@
     const raw=Array.isArray(params)?params[0]?.axisValue:params?.axisValue;
     const idx=nearest(coords,Number(raw));if(idx<0)return "";
     const stamp=timestamps[idx];
-    return [timeText(stamp),...present.map(l=>l.label+"  "+fmt(displayNumber(l.points.find(p=>p.timestamp===stamp),l.id),l.id))].join("\n");
+    return [timeText(stamp),...present.map(l=>l.label+"  "+fmt(displayNumber(pointCache.get(l.points)?.byStamp.get(stamp),l.id),l.id))].join("\n");
    };
    const axes=grids.map((_,i)=>axis(i,i===grids.length-1));
+   const layout={key,timestamps:[...timestamps],theme:[ink,muted,border,bg,accent].join("|"),small,lines:present.map(l=>({id:l.id,color:l.color,points:l.points}))};
+   const cursorOnly=lastLayout&&layout.key===lastLayout.key&&layout.timestamps.length===lastLayout.timestamps.length&&layout.timestamps.every((t,i)=>t===lastLayout.timestamps[i])&&layout.theme===lastLayout.theme&&layout.small===lastLayout.small&&layout.lines.length===lastLayout.lines.length&&layout.lines.every((l,i)=>l.id===lastLayout.lines[i].id&&l.color===lastLayout.lines[i].color&&l.points===lastLayout.lines[i].points);
+   if(cursorOnly){chart.setOption({series:[...markers,...cursorSeries]},{notMerge:false,lazyUpdate:false});}
+   else{
    chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"Inter, system-ui, sans-serif",color:ink},grid:grids,xAxis:axes,yAxis:grids.map((_,i)=>yAxis(i,i===1)),axisPointer:{link:[{xAxisIndex:"all"}],lineStyle:{color:muted,width:1,type:"dashed"}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,axisPointer:{type:"line",snap:false},formatter:tooltip,backgroundColor:bg,borderColor:border,textStyle:{color:ink,fontSize:12},padding:10},dataZoom:[{type:"inside",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",zoomOnMouseWheel:"ctrl",moveOnMouseMove:true,preventDefaultMouseMove:false,...(zoom||{start:0,end:100})},{type:"slider",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",height:19,bottom:13,showDetail:false,brushSelect:false,backgroundColor:bg,borderColor:border,fillerColor:accent+"20",handleStyle:{color:accent},textStyle:{color:muted},...(zoom||{start:0,end:100})}],series:[...lines,...isolated,...markers,...cursorSeries],graphic:!hasPower?[{type:"text",left:"center",top:"18%",style:{text:"Оберіть показники потужності",fill:muted,fontSize:12}}]:[]},{notMerge:true,lazyUpdate:false});
+   }
+   lastLayout=layout;
    host.dataset.engine="echarts";host.dataset.selected=selected||"";host.dataset.powerSeries=String(lines.filter(l=>l.xAxisIndex===0).length);
    refresh=()=>update(present,timestamps,selected);
   }

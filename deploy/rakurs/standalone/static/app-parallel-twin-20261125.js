@@ -159,12 +159,22 @@ function message(title, detail, warning) {
   add(box, element("div", "banner-icon", warning ? "!" : "◎"), content);
   main.appendChild(box);
 }
+const inFlightReads=new Map();
+let snapshotSupported=false,bootPair=null;
 async function api(path, options = {}) {
   const scoped = /^\/(latest|history(?:\/range)?|modbus-fields|energy|bms\/cells)(\?|$)/.test(path);
   const suffix = scoped && state.selectedDeviceKey && !/[?&]device=/.test(path) ?
     (path.includes("?") ? "&" : "?") +
     "device=" + encodeURIComponent(state.selectedDeviceKey) : "";
   const url = base + path + suffix;
+  // Deduplicate concurrent identical reads only, never cache telemetry or POST.
+  const key=options.body?null:state.cycle+"|"+url;
+  if(key&&inFlightReads.has(key))return inFlightReads.get(key);
+  const pending=performRequest(url,options);
+  if(key)inFlightReads.set(key,pending);
+  try{return await pending;}finally{if(key&&inFlightReads.get(key)===pending)inFlightReads.delete(key);}
+}
+async function performRequest(url, options) {
   const controller=typeof AbortController==="function"?new AbortController():null;
   const timer=controller&&typeof window.setTimeout==="function"?window.setTimeout(()=>controller.abort(),15000):null;
   try {
@@ -2081,7 +2091,20 @@ function storedDeviceNote(reading) {
     "Останній запис: " + time(reading.observed_at_utc) : "Записів немає";
 }
 async function fetchParallelDevices(cycle) {
-  const profile = await api("/parallel");
+  // A snapshot is a single fresh read, not a client-side telemetry cache.
+  if(snapshotSupported){
+    try{
+      const snap=await api("/parallel/snapshot");
+      if(!current(cycle))return null;
+      if(snap.snapshot_api!==1||!Array.isArray(snap.devices))throw Error("Invalid snapshot");
+      return normalizedTwinDevices(snap.devices).map(d=>({...d,values:d.values||{},telemetry_error:!!d.telemetry_error}));
+    }catch(error){
+      if(!current(cycle))return null;
+      // Preserve per-device isolation if the batch endpoint fails.
+    }
+  }
+  const profile=bootPair||await api("/parallel");
+  bootPair=null;
   if (!current(cycle)) return null;
   const devices = normalizedTwinDevices(profile.devices);
   const responses = await Promise.allSettled(devices.map(d =>
@@ -3493,8 +3516,11 @@ async function boot() {
     state.role=auth.role || "viewer";state.csrf=auth.csrf || null;
     createLogout(auth);
   }
-  const pair=normalizedTwinDevices(
-    results[4].status === "fulfilled" ? results[4].value.devices : []);
+  const profile=results[4].status==="fulfilled"?results[4].value:null;
+  snapshotSupported=profile?.snapshot_api===1;
+  // Only the first render can reuse the registration metadata already read by boot.
+  bootPair=profile;
+  const pair=normalizedTwinDevices(profile?.devices||[]);
   try {
     const stored=typeof localStorage !== "undefined" ?
       localStorage.getItem("rakurs.selectedDeye") : null;
@@ -3538,6 +3564,7 @@ async function boot() {
     });
   }
   await render();
+  bootPair=null;
   if(typeof window.setInterval==="function")window.setInterval(refreshOverviewInPlace,30000);
 }
 window.addEventListener("hashchange", () => { window.scrollTo?.(0,0); return render(); });

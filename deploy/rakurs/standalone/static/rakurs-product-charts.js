@@ -38,6 +38,17 @@
  }
  function setRange(start,end){if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end||end-start>31*86400000)return false;range={start,end};return true;}
  function select(stamp,source){const next=canonical(stamp);if(next===cursor)return;cursor=next;for(const e of entries)if(e!==source&&e.host.isConnected&&e.sync)e.show(cursor);}
+ // Use the requested time window, not the last available sample of each
+ // signal. Different microseconds in the same final millisecond are valid.
+ function chartDomain(stamps,start,end){
+  const first=micros(stamps[0]),last=micros(stamps.at(-1));
+  const origin=Number.isFinite(start)?Math.min(start*1000,first):first;
+  const upper=Number.isFinite(end)?end*1000+(Number.isFinite(start)&&end-start>=31*86400000?0:999):last;
+  return {origin,end:Math.max(upper,last)};
+ }
+ function syncZoom(source,zoom){
+  for(const e of entries)if(e!==source&&e.sync&&e.domain===source.domain&&e.host.isConnected)e.applyZoom?.(zoom);
+ }
  function hover(stamp,source){pendingHover={stamp,source};if(!hoverFrame)hoverFrame=root.requestAnimationFrame(()=>{hoverFrame=0;const h=pendingHover;for(const e of entries)if(e!==h.source&&e.sync&&e.host.isConnected)e.hover?.(h.stamp);});}
  function nearest(values,target){let lo=0,hi=values.length-1;if(!values.length||!Number.isFinite(target))return -1;while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}return lo&&target-values[lo-1]<=values[lo]-target?lo-1:lo;}
  function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
@@ -87,16 +98,18 @@
   const measured=prepared.some(l=>!l.forecast&&l.points.some(p=>validNumber(p.value_decimal)!==null));
   const stamps=[...new Map(prepared.filter(l=>!measured||!l.forecast).flatMap(l=>l.points.filter(p=>validNumber(p.value_decimal)!==null).map(p=>[canonical(p.observed_at_utc),p.observed_at_utc])).filter(x=>x[0])).entries()].sort((a,b)=>a[0].localeCompare(b[0]));
   if(!stamps.length)return null;
-  const origin=Number.isFinite(config.start)?Math.min(config.start*1000,micros(stamps[0][0])):micros(stamps[0][0]),end=Number.isFinite(config.end)?Math.max(config.end*1000,micros(stamps.at(-1)[0])):micros(stamps.at(-1)[0]);
+  const {origin,end}=chartDomain(stamps.map(([s])=>s),config.start,config.end);
   const max=Math.max(1,end-origin),coords=stamps.map(([s])=>micros(s)-origin);
+  const preparedData=prepared.map(l=>points(l.points,origin,config.maxGap));
   let selected=config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
-  let chart=null,disposed=false,zoom=null,hoverStamp=null;
-  const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover};
+  let chart=null,disposed=false,zoom=null,hoverStamp=null,paintedCursor=undefined;
+  const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover,domain:origin+"|"+end,applyZoom:applyLinkedZoom};
   function show(stamp){
    selected=canonical(stamp);
    host.dataset.stamp=selected||"";
    caption.textContent=timeText(selected)+(selected&&(micros(selected)<origin||micros(selected)>end)?" · поза періодом":"");
-   if(!chart)return;
+   if(!chart||paintedCursor===selected)return;
+   paintedCursor=selected;
    const x=micros(selected)-origin;
    chart.setOption({series:[{id:"shared-cursor",markLine:{data:Number.isFinite(x)&&x>=0&&x<=max?[{xAxis:x}]:[]}}]});
   }
@@ -108,13 +121,14 @@
    if(index<0||index>=stamps.length)return;
    const [s,raw]=stamps[index];show(s);if(e.sync)select(s,e);config.onSelect?.(raw,Date.parse(raw));
   }
+  function applyLinkedZoom(next){if(!config.zoom)return;zoom={...next};if(chart)chart.dispatchAction({type:"dataZoom",...zoom},{silent:true});}
   function redraw(){
    if(!chart||disposed)return;
    const dark=root.document.body.dataset.theme==="dark",style=getComputedStyle(host),ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2",bg=dark?"#14293e":"#fff";
    const fmt=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(max>86400000000?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit"});
    const series=[];
    prepared.forEach((l,i)=>{
-    const c=l.color||color(l.key||config.key,l.slot||1,dark),p=points(l.points,origin,config.maxGap);
+    const c=l.color||color(l.key||config.key,l.slot||1,dark),p=preparedData[i];
     series.push({id:"line-"+i,name:l.label||config.unit||"Показник",type:"line",data:p.data,connectNulls:false,showSymbol:false,smooth:false,animation:false,lineStyle:{color:c,width:2.4,type:l.dashed||l.forecast?"dashed":"solid"},itemStyle:{color:c},emphasis:{disabled:true},...(config.area?{areaStyle:{color:new root.echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:c+"30"},{offset:1,color:c+"04"}])}}:{})});
     if(p.single.length)series.push({id:"single-"+i,type:"scatter",data:p.single,symbolSize:5,itemStyle:{color:c},silent:true,tooltip:{show:false}});
    });
@@ -130,12 +144,12 @@
     const stamp=stamps[idx][0];
     return [timeText(stamp),...prepared.map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":String(v).replace(".",",")+" "+config.unit);})].join("\n");
    };
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},grid:{left:51,right:14,top:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,splitNumber:canvas.clientWidth<500?3:6,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,...zoom}]}:{}),series},{notMerge:true});
-   host.dataset.engine="echarts";hoverStamp=null;
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1?{top:0,left:8,right:8,type:"scroll",data:prepared.map(l=>l.label||config.unit||"Показник"),textStyle:{color:ink,fontSize:11},itemWidth:14,itemHeight:8,selectedMode:false}:undefined,grid:{left:51,right:14,top:prepared.length>1?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,splitNumber:canvas.clientWidth<500?3:6,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,...zoom}]}:{}),series},{notMerge:true});
+   host.dataset.engine="echarts";hoverStamp=null;paintedCursor=selected;
   }
   function mount(){
    chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;
-   chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z)zoom={start:z.start,end:z.end};});
+   chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z){zoom={start:z.start,end:z.end};if(e.sync)syncZoom(e,zoom);}});
    chart.getZr().on("click",ev=>{if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);pick(nearest(coords,p[0]));});
    chart.getZr().on("mousemove",ev=>{if(!e.sync||!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=nearest(coords,p[0]);if(idx>=0)hover(stamps[idx][0],e);});
    chart.getZr().on("globalout",()=>{if(e.sync)hover(null,e);});
@@ -149,10 +163,10 @@
    ev.preventDefault();const index=nearest(coords,micros(selected)-origin);
    pick(ev.key==="Home"?0:ev.key==="End"?coords.length-1:Math.max(0,Math.min(coords.length-1,index+(ev.key==="ArrowLeft"?-1:1))));
   });
-  host.resetZoom=()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});};
+  host.resetZoom=()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});if(e.sync)syncZoom(e,{start:0,end:100});};
   host.chartInstance=()=>chart;
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,color,available,create,bars,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
+ return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length})});
 });

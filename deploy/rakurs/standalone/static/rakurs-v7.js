@@ -91,7 +91,8 @@
    for(const y of [17,21,25,29])p("M-22 "+y+"H18","none",line,.7);
    for(const [x,y] of [[-27,-32],[23,-32],[-27,32],[23,32]])shape("circle",{cx:x,cy:y,r:1.15,fill:line});
    for(const x of [-22,-11,0,11,22]){r(x-3,38,6,5,1,line);p("M"+(x-2)+" 40h4","none",holo?"#8ce4f6":"#e1edf4",.55);}
-   p("M-25-26H19","none","#ffffff55",.9);p("M28-35V32","none",holo?"#6ce6ff":"#dbe5ef",.7);
+   p("M-25-26H19","none","#ffffff55",.9);
+   r(-23,-23,36,1.5,.6,"#8bdbc755");for(const x of [-21,-15,-9])r(x,-8,3,1,.4,"#7aa6a9");p("M28-35V32","none",holo?"#6ce6ff":"#dbe5ef",.7);
    r(-11,12,20,2,1,holo?"#6ce6ff55":"#bac9d6");
   }else if(id==="battery"){
    p("M31-32l10 6v51l-10 8z",holo?"#164437":"url(#"+uid+"-side)");
@@ -102,7 +103,8 @@
    p("M-30-28V25","none",holo?"#a6faff":"#fff",1.3);
    for(const y of [-18,-6,6,18])shape("circle",{cx:33,cy:y,r:.9,fill:line});
    r(-7,24,14,3,1,line);
-   p("M-21-18H19","none","#ffffff55",.7);p("M-28 29H25","none",holo?"#76dcca55":"#7e92a4",.9);
+   p("M-21-18H19","none","#ffffff55",.7);
+   p("M-34-25H-30M-34-20H-30M-34 20H-30M-34 25H-30","none",line,.8);p("M-28 29H25","none",holo?"#76dcca55":"#7e92a4",.9);
   }else if(id==="load"){
    p("M-36-8L2-30 39-8V30H-36Z",holo?"#103447":"#b7c9d8");
    p("M-42-8L2-37 45-8H36L2-28-33-8Z",holo?"#1a566c":"#577895");
@@ -110,7 +112,8 @@
    p("M-17 0v17m-8-8h17m27-9v17m-9-8h17");r(-5,18,12,12,0,line);
    p("M-37 30H39","none",line,1.8);p("M-35-9L2-33 39-9","none",holo?"#9bf2ff":"#dbe9f1",1.1);
    p("M-23 3h13M12 3h13","none","#ffffff55",1.3);
-   p("M-34 23H-10M9 23H37","none",line,.6);p("M2-29V-20","none","#ffffff55",.8);
+   p("M-34 23H-10M9 23H37","none",line,.6);
+   p("M-35-7H-18M20-7H37","none","#e3f1ff55",.7);p("M2-29V-20","none","#ffffff55",.8);
   }else{
    p("M0-39L-25 34M0-39L25 34M-8-16H8M-15 4H15M-22 25H22M-8-16L15 4M8-16L-15 4M-15 4L22 25M15 4L-22 25M-30-24H30M-39-3H39M-30-24v7M30-24v7M-39-3v7M39-3v7M-30 34H30","none",holo?"#b4b7ff":"var(--v7-muted)",2);
   }
@@ -212,7 +215,7 @@
    const dots=s("g",{class:"rv7-monitor-comets flow-"+tone,"aria-hidden":"true","pointer-events":"none"});
    svg.appendChild(dots);
    // Arc length is cached; every repaint reuses the same clock, not invented telemetry.
-   streams.push({track,dots,appearance,direction,particles:null});
+   streams.push({track,dots,appearance,direction,particles:null,path});
    // Static contrast-outlined chevrons remain visible when motion is paused.
    // A second chevron on long links makes direction legible at a glance.
    const length=track.getTotalLength();
@@ -256,9 +259,9 @@
     const count=Math.max(1,Math.ceil(length/112)),particles=[],steps=Math.max(2,Math.ceil(length/2));
     const samples=Array.from({length:steps+1},(_,i)=>stream.track.getPointAtLength(length*i/steps));
     for(let i=0;i<count;i++){
-     const aura=s("path",{class:"rv7-stream-aura","stroke-width":Math.max(4.5,stream.appearance.width*1.1),opacity:.18});
-     const trail=s("path",{class:"rv7-stream-tail","stroke-width":Math.max(2.5,stream.appearance.width*.7),opacity:.54});
-     const light=s("path",{class:"rv7-stream-light","stroke-width":Math.max(1.4,stream.appearance.width*.3),opacity:.88});
+     const aura=s("path",{d:stream.path,class:"rv7-stream-aura","stroke-width":Math.max(4.5,stream.appearance.width*1.1),opacity:.18});
+     const trail=s("path",{d:stream.path,class:"rv7-stream-tail","stroke-width":Math.max(2.5,stream.appearance.width*.7),opacity:.54});
+     const light=s("path",{d:stream.path,class:"rv7-stream-light","stroke-width":Math.max(1.4,stream.appearance.width*.3),opacity:.88});
      const head=s("circle",{r:Math.max(2.6,stream.appearance.width*.45),class:"rv7-monitor-comet-head"});
      stream.dots.append(aura,trail,light,head);particles.push({aura,trail,light,head});
     }
@@ -266,13 +269,19 @@
    }
    const length=stream.length,reverse=stream.direction==="reverse",count=stream.particles.length;
    const at=pos=>{const a=Math.max(0,Math.min(length,pos))*stream.steps/length,i=Math.min(stream.steps-1,Math.floor(a)),f=a-i,p=stream.samples[i],q=stream.samples[i+1];return {x:p.x+(q.x-p.x)*f,y:p.y+(q.y-p.y)*f};};
-   const tail=(pos,distance)=>Array.from({length:9},(_,i)=>at(pos+(reverse?1:-1)*distance*(8-i)/8)).map((p,i)=>(i?"L":"M")+p.x.toFixed(2)+" "+p.y.toFixed(2)).join(" ");
+   // SVG computes the curve itself: static geometry, bounded dash windows.
+   // No new path strings or sampled polyline arrays per animation frame.
+   const tail=(node,pos,distance)=>{
+    const start=reverse?pos:Math.max(0,pos-distance),end=reverse?Math.min(length,pos+distance):pos;
+    node.setAttribute("stroke-dasharray",Math.max(.01,end-start).toFixed(2)+" "+(length*2).toFixed(2));
+    node.setAttribute("stroke-dashoffset",(-start).toFixed(2));
+   };
    stream.particles.forEach((particle,i)=>{
     let pos=(phase*stream.appearance.speed+i*length/count)%length;if(reverse)pos=length-pos;
     const p=at(pos);particle.head.setAttribute("cx",p.x);particle.head.setAttribute("cy",p.y);
-    particle.aura.setAttribute("d",tail(pos,Math.min(78,27+stream.appearance.speed*.3)));
-    particle.trail.setAttribute("d",tail(pos,Math.min(55,18+stream.appearance.speed*.23)));
-    particle.light.setAttribute("d",tail(pos,Math.min(20,8+stream.appearance.speed*.08)));
+    tail(particle.aura,pos,Math.min(78,27+stream.appearance.speed*.3));
+    tail(particle.trail,pos,Math.min(55,18+stream.appearance.speed*.23));
+    tail(particle.light,pos,Math.min(20,8+stream.appearance.speed*.08));
    });
   }
  }
@@ -438,12 +447,6 @@
     const t=Date.parse(chosenTime),lo=hasRange?startTime:Date.parse(timestamps[0]),hi=hasRange?endTime:Date.parse(timestamps.at(-1));
     if(t>=lo&&t<=hi&&!timestamps.includes(chosenTime)){timestamps.push(chosenTime);timestamps.sort();}
    }
-   const layer=s("svg",{viewBox:"0 0 480 180",class:"rv7-chart",
-    role:"img","aria-label":"Архівний графік"});
-   const strip=s("svg",{viewBox:"0 0 480 104",class:"rv7-chart rv7-soc-strip",role:"img","aria-label":"Заряд АКБ, %"});
-   for(const y of [12,47,82])strip.appendChild(s("line",{x1:42,x2:440,y1:y,y2:y,class:"rv7-chart-gridline"}));
-   for(const y of [12,81.5,151])layer.appendChild(s("line",{
-    x1:42,y1:y,x2:440,y2:y,class:"rv7-chart-gridline"}));
    availableTimes=timestamps;
    if(!timestamps.length){
     disposeChart();stopPlayback();
@@ -456,6 +459,48 @@
     if(explicitSelection&&hasRange)onFrame?.(new Date(endTime).toISOString(),[]);
     return;
    }
+   if(!chosenTime||!timestamps.includes(chosenTime))chosenTime=timestamps.at(-1);
+   const active=present.map(line=>{
+    const v=M.historicalValue(line.points,chosenTime,0);
+    const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
+    const label=h("small","",line.label);label.style.color=line.color;
+    put(stat,label,h("strong","",v?M.pretty(v.number)+" "+(v.unit||(line.id==="soc"?"%":"кВт")):"—"));
+    if(config.openArchivePoint && v){
+      const link=h("button","rv7-range","Відкрити в архіві");
+      link.type="button";link.setAttribute("aria-label","Відкрити в архіві · "+line.label);
+      link.onclick=()=>config.openArchivePoint(line.key,chosenTime,line.device?.device_key);
+      stat.appendChild(link);
+    }
+    return stat;
+   });
+   time.replaceChildren(h("div","rv7-chart-date",M.ukTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
+   const frameToken=++frameRevision,selectedStamp=chosenTime;
+   if((explicitSelection||(hasRange&&chosenTime!==snap.updated_at_utc))&&typeof onFrame==="function"){
+    onFrame(selectedStamp,series);
+    // Decimation only reduces plotted points. A real archive frame is fetched
+    // independently so omitted samples are not misrepresented as absent.
+    if((series.some(l=>l.resolution==="extrema")||selectedStamp===config.sharedCursor)&&typeof config.frameLoader==="function"){
+     config.frameLoader(selectedStamp).then(result=>{
+      if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
+      const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
+      onFrame(selectedStamp,exact);
+      present.forEach((line,i)=>{const r=M.historicalValue(exact.find(x=>x.id===line.id)?.points||[],selectedStamp,0),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт")):"—";});
+     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Точний кадр недоступний. Показано лише точки графіка.";});
+    }
+   }else if(!explicitSelection)onRestore?.();
+   function select(index){
+    explicitSelection=true;
+    chosenTime=timestamps[Math.max(0,Math.min(timestamps.length-1,index))];config.onCursor?.(chosenTime);
+    chart();
+   }
+   if(!renderInteractive(present,timestamps)){
+    // Build the legacy SVG only on demand; ECharts does not need its geometry.
+   const layer=s("svg",{viewBox:"0 0 480 180",class:"rv7-chart",
+    role:"img","aria-label":"Архівний графік"});
+   const strip=s("svg",{viewBox:"0 0 480 104",class:"rv7-chart rv7-soc-strip",role:"img","aria-label":"Заряд АКБ, %"});
+   for(const y of [12,47,82])strip.appendChild(s("line",{x1:42,x2:440,y1:y,y2:y,class:"rv7-chart-gridline"}));
+   for(const y of [12,81.5,151])layer.appendChild(s("line",{
+    x1:42,y1:y,x2:440,y2:y,class:"rv7-chart-gridline"}));
    if(!present.length)layer.appendChild(s("text",{x:241,y:85,"text-anchor":"middle",class:"rv7-axis"},"Оберіть показники в легенді"));
    const nums=present.filter(line=>line.id!=="soc").flatMap(line=>line.points.map(p=>p.number));
    const lo=Math.min(0,...nums),hi=Math.max(0,...nums),delta=Math.max(1,hi-lo);
@@ -491,45 +536,11 @@
      if(isolatedBefore&&isolatedAfter)plot.appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(p.number):y(p.number),r:3,fill:line.color}));
     }
    }
-   if(!chosenTime||!timestamps.includes(chosenTime))chosenTime=timestamps.at(-1);
    const cursor=x(chosenTime);
    layer.appendChild(s("line",{x1:cursor,y1:9,x2:cursor,y2:154,
     class:"rv7-chart-cursor"}));
    strip.appendChild(s("line",{x1:cursor,x2:cursor,y1:9,y2:84,class:"rv7-chart-cursor"}));
    for(const line of present){const p=M.historicalValue(line.points,chosenTime,0);if(p)(line.id==="soc"?strip:layer).appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(p.number):y(p.number),r:3.5,fill:line.color,class:"rv7-chart-selection"}));}
-   const active=present.map(line=>{
-    const v=M.historicalValue(line.points,chosenTime,0);
-    const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
-    const label=h("small","",line.label);label.style.color=line.color;
-    put(stat,label,h("strong","",v?M.pretty(v.number)+" "+(v.unit||(line.id==="soc"?"%":"кВт")):"—"));
-    if(config.openArchivePoint && v){
-      const link=h("button","rv7-range","Відкрити в архіві");
-      link.type="button";link.setAttribute("aria-label","Відкрити в архіві · "+line.label);
-      link.onclick=()=>config.openArchivePoint(line.key,chosenTime,line.device?.device_key);
-      stat.appendChild(link);
-    }
-    return stat;
-   });
-   time.replaceChildren(h("div","rv7-chart-date",M.ukTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
-   const frameToken=++frameRevision,selectedStamp=chosenTime;
-   if((explicitSelection||(hasRange&&chosenTime!==snap.updated_at_utc))&&typeof onFrame==="function"){
-    onFrame(selectedStamp,series);
-    // Decimation only reduces plotted points. A real archive frame is fetched
-    // independently so omitted samples are not misrepresented as absent.
-    if((series.some(l=>l.resolution==="extrema")||selectedStamp===config.sharedCursor)&&typeof config.frameLoader==="function"){
-     config.frameLoader(selectedStamp).then(result=>{
-      if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
-      const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
-      onFrame(selectedStamp,exact);
-      present.forEach((line,i)=>{const r=M.historicalValue(exact.find(x=>x.id===line.id)?.points||[],selectedStamp,0),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт")):"—";});
-     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Точний кадр недоступний. Показано лише точки графіка.";});
-    }
-   }else if(!explicitSelection)onRestore?.();
-   function select(index){
-    explicitSelection=true;
-    chosenTime=timestamps[Math.max(0,Math.min(timestamps.length-1,index))];config.onCursor?.(chosenTime);
-    chart();
-   }
    function addHit(plot,height){
    const hit=s("rect",{x:0,y:0,width:480,height,class:"rv7-chart-hit"});
    hit.addEventListener("click",e=>{
@@ -544,10 +555,11 @@
    });
    plot.appendChild(hit);
    }
-   if(!renderInteractive(present,timestamps)){
+   {
     for(const old of chartbox.querySelectorAll("svg.rv7-chart"))chartSizeObserver?.unobserve(old);
     addHit(layer,180);chartbox.replaceChildren(fitChart(layer));
     if(present.some(line=>line.id==="soc")){addHit(strip,104);chartbox.append(h("strong","rv7-strip-label","Заряд АКБ, %"),fitChart(strip));}
+   }
    }
    if(!slider){
     slider=h("input");slider.type="range";slider.min="0";

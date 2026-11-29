@@ -31,12 +31,13 @@ cd "$ROOT"
 for path in "${FILES[@]}"; do
   test -s "$HERE/$path" || { echo "STOP: missing $path" >&2; exit 2; }
 done
-grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product51"' "$HERE/templates/index.html"
+grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product52"' "$HERE/templates/index.html"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app-stable-20261124.js"
-grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-51"' "$HERE/templates/index.html"
+grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-52-r1"' "$HERE/templates/index.html"
 grep -Fq 'href="/static/parallel-twin-20261125.css?v=rakurs-ux4-20261126-1"' "$HERE/templates/index.html"
 grep -Fq '@app.get("/api/v1/parallel")' "$HERE/app.py"
+grep -Fq '@app.get("/api/v1/parallel/snapshot")' "$HERE/app.py"
 grep -Fq 'from .parallel_support import' "$HERE/app.py"
 grep -Fq 'case "parallel": await renderParallel(cycle)' "$HERE/static/app-parallel-twin-20261125.js"
 grep -Fq 'restoreServerReadings();' "$HERE/static/app-parallel-twin-20261125.js"
@@ -50,7 +51,7 @@ grep -Fq 'rakurs-mobile-nav-20261126.css?v=rakurs-mobile-nav-v2' "$HERE/template
 grep -Fq 'rakurs-mobile-nav-20261126.js?v=rakurs-mobile-nav-v2' "$HERE/templates/index.html"
 ! grep -Fq '/static/rakurs-energy-board-20261126' "$HERE/templates/index.html"
 grep -Fq 'window.RakursV7.render(boardHost' "$HERE/static/app-parallel-twin-20261125.js"
-grep -Fq 'rakurs-v7.js?v=rakurs-energy-monitor-20261129-51' "$HERE/templates/index.html"
+grep -Fq 'rakurs-v7.js?v=rakurs-energy-monitor-20261129-52-r1' "$HERE/templates/index.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/login.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/deye_server.html"
 grep -Fq 'Архів MySQL' "$HERE/templates/index.html"
@@ -238,6 +239,16 @@ print("PARALLEL_PUBLIC_SLOT_LABELS=PASS")
 assert profile["registered_inverters"] == len(profile["devices"])
 print("PARALLEL_PROFILE_READ_ONLY=PASS")
 print("MYSQL_DEYE_DEVICE_SLOTS=" + str(profile["registered_inverters"]))
+snapshot = c.get("/api/v1/parallel/snapshot",base_url="https://localhost")
+assert snapshot.status_code == 200
+snap = snapshot.get_json()
+assert snap["snapshot_api"] == 1 and snap["aggregation_verified"] is False
+assert [(d["device_key"],d["slot_no"]) for d in snap["devices"]] == [(d["device_key"],d["slot_no"]) for d in profile["devices"]]
+for device in snap["devices"]:
+    assert device["telemetry_error"] is False
+    assert all(v["device_key"] == device["device_key"] for v in device["values"].values())
+print("BATCH_SNAPSHOT_REGISTERED_SLOTS_AND_PROVENANCE=PASS")
+print("BATCH_SNAPSHOT_SERVER_TIMING="+snapshot.headers.get("Server-Timing","unavailable"))
 rejected = c.get("/api/v1/parallel/latest?device=simulated_deye_sg05lp3",
                  base_url="https://localhost")
 assert rejected.status_code == 404

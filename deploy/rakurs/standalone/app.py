@@ -15,6 +15,7 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
+from time import perf_counter
 
 import pymysql
 from flask import Flask, abort, g, jsonify, render_template, request, redirect, url_for
@@ -76,7 +77,9 @@ def open_db():
 
 def conn():
     if "mysql" not in g:
+        started = perf_counter()
         g.mysql = open_db()
+        g.db_connect_ms = (perf_counter()-started)*1000
     return g.mysql
 
 
@@ -87,16 +90,24 @@ def close_connection(_error):
         db.close()
 
 
+def _read_query(sql, params, single=False):
+    db = conn()
+    started = perf_counter()
+    try:
+        with db.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchone() if single else list(cur.fetchall())
+    finally:
+        g.db_read_ms = g.get("db_read_ms", 0.0) + (perf_counter()-started)*1000
+        g.db_read_count = g.get("db_read_count", 0) + 1
+
+
 def rows(sql: str, params=()):
-    with conn().cursor() as cur:
-        cur.execute(sql, params)
-        return list(cur.fetchall())
+    return _read_query(sql, params)
 
 
 def one(sql: str, params=()):
-    with conn().cursor() as cur:
-        cur.execute(sql, params)
-        return cur.fetchone()
+    return _read_query(sql, params, single=True)
 
 
 def serialize(value):
@@ -113,6 +124,7 @@ def serialize(value):
 
 @app.before_request
 def localhost_only():
+    g.request_started = perf_counter()
     if request.remote_addr not in {"127.0.0.1", "::1"}:
         abort(403)
 
@@ -131,6 +143,15 @@ def secure_headers(response):
     )
     if request.path == "/static/rakurs-sw.js":
         response.headers["Service-Worker-Allowed"] = "/"
+    # Authenticated successful reads expose timings only, never SQL text,
+    # device identifiers, credentials or query arguments.
+    if (request.method == "GET" and request.path.startswith("/api/v1/")
+            and response.status_code == 200 and g.get("rakurs_user")
+            and "request_started" in g):
+        app_ms = (perf_counter()-g.request_started)*1000
+        response.headers["Server-Timing"] = (
+            f'app;dur={app_ms:.2f}, dbconnect;dur={g.get("db_connect_ms",0):.2f}, '
+            f'dbread;dur={g.get("db_read_ms",0):.2f};desc="{g.get("db_read_count",0)} reads"')
     return response
 
 
@@ -1213,6 +1234,7 @@ def parallel_topology():
     return jsonify({
         "data_source": "mysql",
         "profile": "deye_sun20k_sg05lp3_eu_sm2_parallel2_shared_battery",
+        "snapshot_api": 1,
         **describe_topology(devices),
     })
 
@@ -1255,6 +1277,62 @@ def parallel_archive_frame():
                               "aggregate_verified":False}))
 
 
+def parallel_latest_batch(devices):
+    """Drive the latest-record lookup from registered device/signal pairs.
+    The composite (device_id, signal_id, observed_at_utc) key supports
+    a backward index lookup for each pair, then an exact-row join.
+    No filters on quality or value: a latest NULL is still a real record.
+    """
+    if not devices:
+        return []
+    ids = tuple(d["id"] for d in devices)
+    return rows(
+        "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.quality,"
+        "m.observed_at_utc,d.device_key "
+        "FROM rakurs_signals AS s "
+        "STRAIGHT_JOIN rakurs_devices AS d ON d.id IN ("+
+        ",".join(["%s"]*len(ids))+") "
+        "STRAIGHT_JOIN rakurs_samples AS m ON m.device_id=d.id AND m.signal_id=s.id "
+        "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples AS mx "
+        "WHERE mx.device_id=d.id AND mx.signal_id=s.id "
+        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+        "WHERE s.signal_key IN ("+",".join(["%s"]*len(PARALLEL_SIGNAL_KEYS))+") "
+        "ORDER BY d.id,s.signal_key",
+        ids+PARALLEL_SIGNAL_KEYS)
+
+
+@app.get("/api/v1/parallel/snapshot")
+def parallel_snapshot():
+    devices = parallel_registered_devices()
+    output = describe_topology(devices)["devices"]
+    by_key = {d["device_key"]:dict(d, values={}, telemetry_error=False) for d in output}
+    samples = parallel_latest_batch(devices)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    for sample in samples:
+        device = by_key.get(sample["device_key"])
+        if device is None:
+            continue
+        annotate_freshness(sample, now)
+        device["values"].setdefault(sample["signal_key"], sample)
+    return jsonify(serialize({"data_source":"mysql","snapshot_api":1,
+                              "devices":list(by_key.values()),
+                              "aggregation_verified":False}))
+
+
+def annotate_freshness(sample, now_utc):
+    stamp = sample.get("observed_at_utc")
+    if isinstance(stamp, datetime):
+        if stamp.tzinfo is not None:
+            stamp = stamp.astimezone(timezone.utc).replace(tzinfo=None)
+        age = (now_utc - stamp).total_seconds()
+        sample["age_seconds"] = max(0, int(age))
+        sample["freshness_state"] = ("invalid_time" if age < -60 else
+            "online" if age <= 120 else "warning" if age <= 600 else "offline")
+    else:
+        sample["age_seconds"] = None
+        sample["freshness_state"] = "unknown"
+
+
 @app.get("/api/v1/parallel/latest")
 def parallel_device_latest():
     selected = parallel_selected_device()
@@ -1279,20 +1357,7 @@ def parallel_device_latest():
         latest.setdefault(sample["signal_key"], sample)
     now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
     for sample in latest.values():
-        stamp = sample.get("observed_at_utc")
-        if isinstance(stamp, datetime):
-            if stamp.tzinfo is not None:
-                stamp = stamp.astimezone(timezone.utc).replace(tzinfo=None)
-            age = (now_utc - stamp).total_seconds()
-            sample["age_seconds"] = max(0, int(age))
-            sample["freshness_state"] = (
-                "invalid_time" if age < -60 else
-                "online" if age <= 120 else
-                "warning" if age <= 600 else "offline"
-            )
-        else:
-            sample["age_seconds"] = None
-            sample["freshness_state"] = "unknown"
+        annotate_freshness(sample, now_utc)
     return jsonify({
         "data_source": "mysql", 
         "device_key": selected["device_key"],
