@@ -150,7 +150,8 @@
     ...(id==="battery"?[["Потужність АКБ",M.fmt(snap.reports.battery_power.reading)],["Напрямок",M.sharedFlow(snap.reports.battery_power,"battery_power").label]]:id==="grid"?[["Напрямок",M.sharedFlow(snap.reports.grid_power,"grid_power").label]]:[]),
     ["Джерело",reading?.slot_no?"Deye №"+reading.slot_no:"Не підтверджено"],
     ["Дата запису",M.ukTime(reading?.observed_at_utc)],
-    ["Достовірність",reading?.quality||"missing"],
+    ["Якість",{missing:"Немає даних",archive:"Архів",live:"Поточні дані",conflicting:"Розбіжність звітів",unverified:"Не підтверджено"}[reading?.quality]||"Не підтверджено"],
+    ["Область даних",reading?.scope==="device_report"?"Звіт окремого Deye":"Не прив’язано до пристрою"],
     ["Адреса регістра",reading?.register_address??"Не визначено"],
     ["Підтвердження регістра",reading?.register_verified?"Так":"Немає"]
    ];
@@ -161,11 +162,18 @@
     put(el,h("small","",name),h("strong","",value));sheet.appendChild(el);
    }
    if(key){
-    const group=h("div","rv7-panel-item");
-    group.appendChild(h("small","","Покази двох Deye (не сума)"));
-    for(const row of snap.reports[key].reports)
-     group.appendChild(h("div","", "Deye №"+row.slot_no+": "+M.fmt(row)));
-    sheet.appendChild(group);
+    for(const reportKey of (id==="battery"?["battery_soc","battery_power"]:[key])){
+     const report=snap.reports[reportKey],group=h("div","rv7-panel-item");
+     group.appendChild(h("small","",reportKey==="battery_soc"?"SOC двох Deye (не сума)":reportKey==="battery_power"?"Потужність АКБ за звітами двох Deye":"Покази двох Deye (не сума)"));
+     for(const slot of [1,2]){
+      const row=report.reports.find(r=>Number(r.slot_no)===slot);
+      group.appendChild(h("div","","Deye №"+slot+": "+M.fmt(row)+" · "+M.ukTime(row?.observed_at_utc)));
+     }
+     const c=report.comparison;
+     const delta=c?.status==="aligned"?M.pretty(c.delta)+" "+(reportKey==="battery_soc"&&c.unit==="%"?"в. п.":c.unit):c?.status==="unaligned"?"Різні часові мітки":c?.status==="unit_mismatch"?"Різні одиниці":"Недостатньо даних";
+     group.appendChild(h("strong","","Різниця: "+delta));
+     sheet.appendChild(group);
+    }
    }
   }else if(id.startsWith("inv")){
    const slot=Number(id.slice(-1)),dev=snap.sources[slot-1].device;
@@ -257,6 +265,16 @@
    if(id==="battery"){const power=snap.reports.battery_power.reading;sub=M.sharedFlow(snap.reports.battery_power,"battery_power").label+(power.valid?" · "+M.fmt({...power,number:Math.abs(power.number)}):"");}
    if(id==="grid")sub=M.sharedFlow(snap.reports.grid_power,"grid_power").label;
    if(sub)group.appendChild(s("text",{y:91,"text-anchor":"middle",class:"rv7-monitor-sub"+(id==="battery"?" rv7-battery-power":""),...(id==="battery"?{"data-battery-state":M.sharedFlow(snap.reports.battery_power,"battery_power").direction}:{})},sub));
+   const conflicting=id==="battery"?(snap.reports.battery_power.conflict||snap.reports.battery_soc.conflict):id==="load"?snap.reports.load_power.conflict:id==="grid"?snap.reports.grid_power.conflict:false;
+   if(conflicting){
+    group.setAttribute("data-conflict","true");
+    group.setAttribute("aria-label",group.getAttribute("aria-label")+". Звіти двох Deye відрізняються");
+    const warning=s("g",{class:"rv7-node-conflict","aria-hidden":"true"});
+    warning.appendChild(s("title",{},"Звіти двох Deye відрізняються"));
+    warning.appendChild(s("circle",{cx:49,cy:-29,r:9}));
+    warning.appendChild(s("text",{x:49,y:-25,"text-anchor":"middle"},"!"));
+    group.appendChild(warning);
+   }
    activate(group,id);svg.appendChild(group);
   }
   return svg;
