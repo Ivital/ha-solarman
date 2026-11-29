@@ -57,7 +57,8 @@ class SecurityUpgradeTests(unittest.TestCase):
 
     def test_web_sql_account_cannot_update_all_user_columns(self):
         code = (BASE / "provision_mysql_web_user.py").read_text()
-        self.assertIn("GRANT UPDATE (last_login_at_utc)", code)
+        self.assertIn("GRANT UPDATE (last_login_at_utc,session_version)", code)
+        self.assertIn("GRANT UPDATE (session_version)", (BASE / "grant_session_revocation.sql").read_text())
         self.assertNotIn("GRANT UPDATE ON rakurs.rakurs_users", code)
         migrate = (BASE / "harden_mysql_grants.py").read_text()
         self.assertIn("REVOKE UPDATE ON rakurs.rakurs_users", migrate)
@@ -159,7 +160,9 @@ class LiveArchiveApiTests(unittest.TestCase):
     def test_homepage_query_is_bounded_and_parallel_is_device_scoped(self):
         # Both SQL latest paths must remain bounded regardless of archive size.
         code = (BASE / "app.py").read_text()
-        self.assertIn("SELECT MAX(mx.observed_at_utc) FROM rakurs_samples AS mx", code)
+        self.assertNotIn("SELECT MAX(mx.observed_at_utc) FROM rakurs_samples AS mx", code)
+        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", code)
+        self.assertIn("samples = parallel_latest_batch([selected])", code)
         self.assertNotIn("mx.id", code)
         self.assertNotIn("m.id", code)
         self.assertIn("ORDER BY s.signal_key LIMIT 32", code)
