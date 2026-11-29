@@ -15,7 +15,10 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, monotonic
+from threading import Lock
+from collections import OrderedDict
+from copy import deepcopy
 
 import pymysql
 from flask import Flask, abort, g, jsonify, render_template, request, redirect, url_for
@@ -110,6 +113,49 @@ def one(sql: str, params=()):
     return _read_query(sql, params, single=True)
 
 
+# Bounded process-local cache: only explicitly allowed data payloads, not
+# authentication, configuration, health decisions, or HTTP responses.
+_READ_CACHE = OrderedDict()
+_READ_CACHE_LOCK = Lock()
+_READ_CACHE_MAX = 32
+
+
+def read_cache_ttl(name, default):
+    if app.testing:
+        return 0
+    try:
+        return max(0, min(15, int(os.environ.get(name, str(default)))))
+    except ValueError:
+        return 0
+
+
+def cached_read(key, ttl, loader):
+    if not ttl:
+        g.read_cache_state = "bypass"
+        return loader()
+    started = monotonic()
+    with _READ_CACHE_LOCK:
+        entry = _READ_CACHE.get(key)
+        if entry is not None and started < entry[0]:
+            _READ_CACHE.move_to_end(key)
+            g.read_cache_state = "hit"
+            return deepcopy(entry[1])
+        _READ_CACHE.pop(key, None)
+    g.read_cache_state = "miss"
+    # Never hold the cache lock across a database operation. Errors are
+    # propagated; expired values are not returned as a fallback.
+    result = loader()
+    with _READ_CACHE_LOCK:
+        # An overlapping slower read must not replace a newer result.
+        existing = _READ_CACHE.get(key)
+        if existing is None or existing[0] <= started + ttl:
+            _READ_CACHE[key] = (started + ttl, deepcopy(result))
+            _READ_CACHE.move_to_end(key)
+        while len(_READ_CACHE) > _READ_CACHE_MAX:
+            _READ_CACHE.popitem(last=False)
+    return result
+
+
 def serialize(value):
     if isinstance(value, dict):
         return {k: serialize(v) for k, v in value.items()}
@@ -156,6 +202,8 @@ def secure_headers(response):
         response.headers["Server-Timing"] = (
             f'app;dur={app_ms:.2f}, dbconnect;dur={g.get("db_connect_ms",0):.2f}, '
             f'dbread;dur={g.get("db_read_ms",0):.2f};desc="{g.get("db_read_count",0)} reads"')
+        if g.get("read_cache_state"):
+            response.headers["Server-Timing"] += f', readcache;desc="{g.read_cache_state}"'
     return response
 
 
@@ -390,14 +438,23 @@ def collector_health():
 
 
 
-@app.get("/api/v1/status")
-def status():
+def status_inventory():
     devices = one("SELECT COUNT(*) AS n FROM rakurs_devices")
     signals = one(
-        "SELECT COUNT(DISTINCT signal_id) AS n FROM rakurs_samples"
+        "SELECT COUNT(*) AS n FROM rakurs_signals s "
+        "WHERE EXISTS (SELECT 1 FROM rakurs_samples m WHERE m.signal_id=s.id)"
     )
     sample = one("SELECT 1 AS n FROM rakurs_samples LIMIT 1")
+    return (devices, signals, sample)
+
+
+@app.get("/api/v1/status")
+def status():
+    devices, signals, sample = cached_read(
+        ("status_inventory",), read_cache_ttl("RAKURS_STATUS_CACHE_SECONDS", 5),
+        status_inventory)
     total_signals = signals["n"] if signals else 0
+    # Always check live collector health, even on an inventory cache hit.
     collector = collector_health()
     return jsonify({
         "data_source": "mysql", "mode": "real", "database": SCHEMA,
@@ -416,9 +473,9 @@ def status():
 @app.get("/api/v1/signals")
 def signals():
     result = rows(
-        "SELECT DISTINCT s.signal_key,s.label_uk,s.unit "
+        "SELECT s.signal_key,s.label_uk,s.unit "
         "FROM rakurs_signals AS s "
-        "JOIN rakurs_samples AS m ON m.signal_id=s.id "
+        "WHERE EXISTS (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id) "
         "ORDER BY s.label_uk LIMIT 500"
     )
     return jsonify({"data_source": "mysql", "signals": serialize(result)})
@@ -1441,7 +1498,11 @@ def parallel_snapshot():
     devices = parallel_registered_devices()
     output = describe_topology(devices)["devices"]
     by_key = {d["device_key"]:dict(d, values={}, telemetry_error=False) for d in output}
-    samples = parallel_latest_batch(devices)
+    # Registry membership is resolved fresh. Snapshot caching is opt-in;
+    # cache unannotated rows and recalculate freshness on every response.
+    snapshot_key = ("parallel_snapshot", tuple((d["id"], d["device_key"]) for d in devices))
+    samples = cached_read(snapshot_key, read_cache_ttl("RAKURS_SNAPSHOT_CACHE_SECONDS", 0),
+                          lambda: parallel_latest_batch(devices))
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     for sample in samples:
         device = by_key.get(sample["device_key"])
