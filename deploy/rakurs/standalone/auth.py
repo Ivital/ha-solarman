@@ -18,6 +18,7 @@ from pathlib import Path
 
 from flask import abort, g, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
+from . import mfa
 
 LOG = logging.getLogger("rakurs.auth")
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
@@ -129,6 +130,9 @@ def init_auth(app, one, conn):
                 or user["session_version"] != expected_version):
             session.clear()
             return _error_response()
+        if mfa.required() and user["role"] == "admin" and session.get("mfa") is not True:
+            session.clear()
+            return _error_response()
         g.rakurs_user = user
         return None
 
@@ -166,6 +170,7 @@ def init_auth(app, one, conn):
             next_path = request.args.get("next", "")
             next_path = next_path if next_path in ("/deye", "/deye/modbus") else ""
             if session.get("uid"):
+                # The protected destination always revalidates the account and MFA.
                 return redirect(next_path or "/", code=303)
             return render_template("login.html", csrf=_csrf(), error=None,
                                    next_path=next_path)
@@ -176,7 +181,8 @@ def init_auth(app, one, conn):
             abort(400)
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        if len(username) > 64 or len(password) > 512:
+        code = request.form.get("mfa_code", "").strip()
+        if len(username) > 64 or len(password) > 512 or len(code) > 64:
             abort(400)
 
         # Scope account lockout to the trusted TCP peer. An attacker on
@@ -191,7 +197,7 @@ def init_auth(app, one, conn):
         user = None
         if USERNAME_PATTERN.fullmatch(username):
             user = one(
-                "SELECT id, username, password_hash, is_active, session_version "
+                "SELECT id, username, password_hash, is_active, session_version, role "
                 "FROM rakurs_users WHERE username=%s LIMIT 1",
                 (username,)
             )
@@ -204,12 +210,25 @@ def init_auth(app, one, conn):
                 "login.html", csrf=_csrf(), next_path=next_path, error="Неправильний логін або пароль."
             ), 401
 
+        mfa_verified = False
+        if mfa.required():
+            # A missing role or missing enrollment cannot bypass the policy.
+            if user.get("role") not in {"admin", "viewer"}:
+                abort(503)
+            if user["role"] == "admin":
+                if not mfa.verify(user["id"], code, one, conn):
+                    record_failure(keys)
+                    return render_template("login.html", csrf=_csrf(), next_path=next_path,
+                        error="Неправильні облікові дані або одноразовий код."), 401
+                mfa_verified = True
+
         # Successful authentication rotates the signed browser session.
         session.clear()
         session.permanent = True
         session["uid"] = user["id"]
         session["ver"] = user["session_version"]
         session["at"] = int(time.time())
+        session["mfa"] = mfa_verified
         session["csrf"] = secrets.token_urlsafe(32)
         with conn().cursor() as cursor:
             cursor.execute(
@@ -248,6 +267,8 @@ def init_auth(app, one, conn):
             "authenticated": True,
             "username": user["username"],
             "role": user["role"],
+            "mfa_required": mfa.required() and user["role"] == "admin",
+            "mfa_verified": session.get("mfa") is True,
             "csrf": _csrf(),
         })
 
