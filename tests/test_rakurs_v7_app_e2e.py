@@ -149,9 +149,17 @@ class Handler(BaseHTTPRequestHandler):
             if scenario == "twin-down":
                 self.reply({"error": "API offline"}, 503)
             else:
-                self.reply({"devices": [
+                self.reply({"snapshot_api":1,"devices": [
                     {"device_key": D1, "slot_no": 1, "model": "Deye 20 kW"},
                     {"device_key": D2, "slot_no": 2, "model": "Deye 20 kW"}]})
+        elif path == "/api/v1/parallel/snapshot":
+            if scenario in {"twin-down","both-down","d2-down"}:
+                self.reply({"error":"API offline"},503)
+            else:
+                self.reply({"snapshot_api":1,"aggregation_verified":False,"devices":[
+                    {"device_key":d,"slot_no":i,"model":"Deye 20 kW","telemetry_error":False,
+                     "values":{} if scenario=="empty" else device_values(i)}
+                    for i,d in enumerate((D1,D2),1)]})
         elif path == "/api/v1/parallel/latest":
             key = args.get("device", [""])[0]
             if key not in {D1, D2}:
@@ -384,6 +392,10 @@ def run():
                         ".rv7 [data-node='pv2'] .rv7-node-value").first.text_content()
                     assert not has_real_ssr(page), "Trusted SSR should be replaced only by verified twin response"
                     assert page.locator(".rv7-chart-stat").count() == 4
+                    startup_paths=[urlsplit(path).path for verb,path in server.calls]
+                    assert startup_paths.count("/api/v1/parallel/snapshot")==1,startup_paths
+                    assert startup_paths.count("/api/v1/parallel")==1,startup_paths
+                    assert "/api/v1/parallel/latest" not in startup_paths,startup_paths
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();return o.grid.length===2&&o.series.filter(s=>s.id.startsWith("cursor-")&&s.markLine.data.length===1).length===2}""")
                     assert page.locator(".rv7-chart-card").bounding_box()["y"] >= page.locator(".rv7-diagram-card").bounding_box()["y"] + page.locator(".rv7-diagram-card").bounding_box()["height"]
                     assert page.locator(".rv7-chart-card").bounding_box()["width"] >= page.locator(".rv7-shell").bounding_box()["width"] - 2
@@ -700,6 +712,8 @@ def run():
                 assert selected and page.evaluate("RakursProductCharts.getCursor()")==selected
                 assert len(set(page.locator(".trend-card .product-echarts").evaluate_all("els=>els.map(el=>el.dataset.stamp)")))==1
                 initial_range=page.evaluate("RakursProductCharts.getRange()")
+                assert page.evaluate("""()=>{const graphs=[...document.querySelectorAll('.trend-card .product-echarts')].filter(g=>g.chartInstance());if(graphs.length<2)return false;const a=graphs[0].chartInstance();a.dispatchAction({type:'dataZoom',start:25,end:75});return graphs.every(g=>{const z=g.chartInstance().getOption().dataZoom[0];return z.start===25&&z.end===75;});}"""),"Linked zoom must follow the common range"
+                print("RAKURS_LINKED_PRODUCT_ZOOM=PASS")
                 page.evaluate("location.hash='#/history'")
                 page.wait_for_selector(".history-workspace .product-echarts[data-engine=echarts]")
                 assert page.evaluate("RakursProductCharts.getCursor()")==selected
