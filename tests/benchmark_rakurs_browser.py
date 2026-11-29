@@ -97,11 +97,11 @@ def soak(browser,server,root,label):
     page.evaluate("window.__soakWeak=[]")
     for n in range(20):
         page.evaluate("location.hash='#/trends'")
-        # Locator.wait_for avoids retaining a remote ElementHandle for a detached route.
-        page.locator(".trend-card .product-echarts[data-engine=echarts]").first.wait_for()
+        # Poll primitives and dispose handles to avoid harness-induced retention.
+        page.wait_for_function("""()=>!!document.querySelector(".trend-card .product-echarts[data-engine=echarts]")""").dispose()
         page.wait_for_function("document.querySelectorAll('.trend-card .product-echarts[data-engine=echarts]').length>=4").dispose()
         page.evaluate("()=>{window.__soakWeak.push(new WeakRef(document.querySelector('.trend-card .product-echarts')));location.hash='#/system';}")
-        page.locator(".product-health").wait_for()
+        page.wait_for_function("""()=>!!document.querySelector(".product-health")""").dispose()
         page.wait_for_function("RakursProductCharts.diagnostics().instances===0&&RakursProductCharts.diagnostics().pending===0").dispose()
         page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
         cdp.send("HeapProfiler.collectGarbage")
