@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install read-only two-inverter UI/API. Physical wiring stays untouched.
-# No MySQL DDL/DML, Modbus/serial activity, gateway changes, Nginx edits or HA.
+# No MySQL DDL/DML, Modbus/serial activity, gateway changes or HA.
+# Publishes an allow-listed static mirror and updates only the known Rakurs vhost.
 set -Eeuo pipefail
 umask 077
 
@@ -13,9 +14,13 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$HERE/../../.." && pwd)"
 TARGET=/opt/rakurs/standalone
 DOMAIN=rakurs.zakryttya.org.ua
+PUBLIC_STATIC=/var/www/rakurs-static
+VHOST=/etc/nginx/sites-available/rakurs-https.conf
+VHOST_TEMPLATE="$HERE/nginx-standalone-static.conf"
 FILES=(
   app.py auth.py config_api.py poll_worker.py parallel_support.py modbus_archive.py modbus_wire.py
   mysql_transport.py solar_forecast.py alert_monitor.py templates/index.html templates/login.html templates/deye_server.html
+  static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css
   static/rakurs-logo.png static/app.js static/app-stable-20261124.js
   static/app-parallel-twin-20261125.js static/parallel-twin-20261125.css
   static/rakurs-color-20261125.css static/register-reference-v1053.json
@@ -28,16 +33,19 @@ FILES=(
 )
 RETIRED=(static/rakurs-energy-board-20261126.js static/rakurs-energy-board-20261126.css)
 cd "$ROOT"
+test -s "$VHOST_TEMPLATE"
+test -s "$HERE/grant_session_revocation.sql"
 for path in "${FILES[@]}"; do
   test -s "$HERE/$path" || { echo "STOP: missing $path" >&2; exit 2; }
 done
-grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product52"' "$HERE/templates/index.html"
+grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product53-r4"' "$HERE/templates/index.html"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app-stable-20261124.js"
-grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-52-r1"' "$HERE/templates/index.html"
+grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-53-r4"' "$HERE/templates/index.html"
 grep -Fq 'href="/static/parallel-twin-20261125.css?v=rakurs-ux4-20261126-1"' "$HERE/templates/index.html"
 grep -Fq '@app.get("/api/v1/parallel")' "$HERE/app.py"
 grep -Fq '@app.get("/api/v1/parallel/snapshot")' "$HERE/app.py"
+grep -Fq '@app.get("/api/v1/energy/profile")' "$HERE/app.py"
 grep -Fq 'from .parallel_support import' "$HERE/app.py"
 grep -Fq 'case "parallel": await renderParallel(cycle)' "$HERE/static/app-parallel-twin-20261125.js"
 grep -Fq 'restoreServerReadings();' "$HERE/static/app-parallel-twin-20261125.js"
@@ -51,7 +59,7 @@ grep -Fq 'rakurs-mobile-nav-20261126.css?v=rakurs-mobile-nav-v2' "$HERE/template
 grep -Fq 'rakurs-mobile-nav-20261126.js?v=rakurs-mobile-nav-v2' "$HERE/templates/index.html"
 ! grep -Fq '/static/rakurs-energy-board-20261126' "$HERE/templates/index.html"
 grep -Fq 'window.RakursV7.render(boardHost' "$HERE/static/app-parallel-twin-20261125.js"
-grep -Fq 'rakurs-v7.js?v=rakurs-energy-monitor-20261129-52-r1' "$HERE/templates/index.html"
+grep -Fq 'rakurs-v7.js?v=rakurs-energy-monitor-20261129-53-r4' "$HERE/templates/index.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/login.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/deye_server.html"
 grep -Fq 'Архів MySQL' "$HERE/templates/index.html"
@@ -79,7 +87,7 @@ if command -v node >/dev/null 2>&1; then
   node tests/test_rakurs_clarity_ui.js
 fi
 bash -n "$HERE/audit_parallel_host_readonly.sh"
-python3 -m py_compile "$HERE/app.py" "$HERE/parallel_support.py" \
+python3 -m py_compile "$HERE/app.py" "$HERE/auth.py" "$HERE/parallel_support.py" \
   "$HERE/modbus_archive.py" "$HERE/modbus_wire.py" "$HERE/mysql_transport.py" \
   "$HERE/config_api.py" "$HERE/poll_worker.py" "$HERE/solar_forecast.py" "$HERE/alert_monitor.py"
 bash -n "$HERE/install_alert_monitor.sh"
@@ -106,8 +114,30 @@ for path in app.py templates/index.html; do
   }
 done
 
+# Never overwrite an independently customized vhost. Recognize the
+# deployed 52-r1 template, the fresh-install proxy template or this release.
+sudo test -f "$VHOST"
+sudo test ! -L "$VHOST"
+current_vhost="$(sudo sha256sum "$VHOST" | awk '{print $1}')"
+prior_vhost="$(git show c5af8b820f419280062185becfc2816eb10d3aba:deploy/rakurs/standalone/nginx-standalone.conf | sha256sum | awk '{print $1}')"
+proxy_vhost="$(sha256sum "$HERE/nginx-standalone.conf" | awk '{print $1}')"
+new_vhost="$(sha256sum "$VHOST_TEMPLATE" | awk '{print $1}')"
+if [[ "$current_vhost" != "$prior_vhost" && "$current_vhost" != "$proxy_vhost" && "$current_vhost" != "$new_vhost" ]]; then
+  echo "STOP: customized Rakurs vhost; review diff before replacing" >&2
+  exit 2
+fi
+sudo test ! -L "$PUBLIC_STATIC"
+if sudo test -e "$PUBLIC_STATIC"; then
+  sudo test -d "$PUBLIC_STATIC"
+  sudo test -f "$PUBLIC_STATIC/.rakurs-static-managed"
+fi
 BACKUP="$(sudo mktemp -d /var/backups/rakurs-parallel-XXXXXXXX)"
 sudo chmod 0700 "$BACKUP"
+sudo cp -p "$VHOST" "$BACKUP/rakurs-https.conf"
+STATIC_STAGE=""
+STATIC_MOVED=NO
+STATIC_INSTALLED=NO
+VHOST_CHANGED=NO
 for path in "${FILES[@]}" "${RETIRED[@]}"; do
   if sudo test -e "$TARGET/$path"; then
     sudo install -d -m 0700 "$BACKUP/$(dirname "$path")"
@@ -127,6 +157,21 @@ rollback() {
       sudo rm -f "$TARGET/$path" || true
     fi
   done
+  if [[ "$VHOST_CHANGED" == YES ]]; then
+    sudo cp -p "$BACKUP/rakurs-https.conf" "$VHOST" || true
+  fi
+  if [[ "$STATIC_INSTALLED" == YES ]]; then
+    sudo mv -T "$PUBLIC_STATIC" "$BACKUP/static-public-failed" || true
+  fi
+  if [[ "$STATIC_MOVED" == YES ]]; then
+    sudo mv -T "$BACKUP/static-public" "$PUBLIC_STATIC" || true
+  fi
+  if [[ -n "$STATIC_STAGE" ]] && sudo test -d "$STATIC_STAGE"; then
+    sudo mv -T "$STATIC_STAGE" "$BACKUP/static-stage-failed" || true
+  fi
+  if [[ "$VHOST_CHANGED" == YES ]]; then
+    sudo nginx -t && sudo systemctl reload nginx || true
+  fi
   sudo systemctl restart rakurs-standalone.service || true
   echo "PARALLEL_UI_BACKUP=$BACKUP" >&2
   exit "$rc"
@@ -249,6 +294,19 @@ for device in snap["devices"]:
     assert all(v["device_key"] == device["device_key"] for v in device["values"].values())
 print("BATCH_SNAPSHOT_REGISTERED_SLOTS_AND_PROVENANCE=PASS")
 print("BATCH_SNAPSHOT_SERVER_TIMING="+snapshot.headers.get("Server-Timing","unavailable"))
+from zoneinfo import ZoneInfo
+from datetime import timezone
+from datetime import datetime as _datetime
+_profile_stamps=[v["observed_at_utc"] for d in snap["devices"] for v in d["values"].values() if v.get("observed_at_utc")]
+if _profile_stamps:
+    _profile_date=max(_datetime.fromisoformat(t.replace("Z","+00:00")) for t in _profile_stamps).astimezone(ZoneInfo("Europe/Kyiv")).date().isoformat()
+    _profile=c.get("/api/v1/energy/profile?period=day&date="+_profile_date,base_url="https://localhost")
+    assert _profile.status_code==200,_profile.get_data(as_text=True)
+    _p=_profile.get_json()
+    assert _p["aggregation_verified"] is False and len(_p["buckets"]) in (23,24,25)
+    assert all(set(b["channels"])=={"pv1","pv2","load_energy_total","grid_import_total","grid_export_total","battery_charge_total","battery_discharge_total"} for b in _p["buckets"])
+    print("ENERGY_PROFILE_PROVENANCE_AND_CALENDAR=PASS")
+    print("ENERGY_PROFILE_SERVER_TIMING="+_profile.headers.get("Server-Timing","unavailable"))
 rejected = c.get("/api/v1/parallel/latest?device=simulated_deye_sg05lp3",
                  base_url="https://localhost")
 assert rejected.status_code == 404
@@ -322,8 +380,33 @@ print("EMPTY_MYSQL_COMPATIBLE=YES")
 print("MYSQL_READ_ONLY=PASS")
 PY
 
+echo '=== PUBLISH ALLOW-LISTED STATIC ASSETS ==='
+STATIC_STAGE="$(sudo mktemp -d /var/www/.rakurs-static-XXXXXXXX)"
+sudo chmod 0755 "$STATIC_STAGE"
+for path in "${FILES[@]}"; do
+  [[ "$path" == static/* ]] || continue
+  relative="${path#static/}"
+  sudo install -d -o root -g root -m 0755 "$STATIC_STAGE/$(dirname "$relative")"
+  sudo install -o root -g root -m 0644 "$HERE/$path" "$STATIC_STAGE/$relative"
+done
+sudo touch "$STATIC_STAGE/.rakurs-static-managed"
+sudo chmod 0600 "$STATIC_STAGE/.rakurs-static-managed"
+if sudo test -d "$PUBLIC_STATIC"; then
+  sudo mv -T "$PUBLIC_STATIC" "$BACKUP/static-public"
+  STATIC_MOVED=YES
+fi
+sudo mv -T "$STATIC_STAGE" "$PUBLIC_STATIC"
+STATIC_INSTALLED=YES
+STATIC_STAGE=""
+VHOST_CHANGED=YES
+sudo install -o root -g root -m 0644 "$VHOST_TEMPLATE" "$VHOST"
+sudo nginx -t
+sudo systemctl reload nginx
+echo NGINX_STATIC_ALLOWLIST=PASS
+
 echo '=== VERIFY NEW ASSETS LOCALLY AND THROUGH PUBLIC HTTPS ==='
-for path in static/rakurs-logo.png static/app-parallel-twin-20261125.js static/parallel-twin-20261125.css \
+for path in static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css \
+            static/rakurs-logo.png static/app-parallel-twin-20261125.js static/parallel-twin-20261125.css \
             static/app.js static/app-stable-20261124.js \
             static/rakurs-color-20261125.css static/register-reference-v1053.json \
             static/rakurs-pages-20261126.css static/rakurs-page-theme-20261126.js \
@@ -356,6 +439,21 @@ sudo nginx -t
 headers="$(curl --noproxy '*' -fsSI --connect-timeout 4 --max-time 15 "https://$DOMAIN/static/rakurs-sw.js")"
 grep -Eiq '^Service-Worker-Allowed:[[:space:]]*/[[:space:]]*$' <<<"$headers"
 echo PWA_PUBLIC_SCOPE_HEADER=PASS
+grep -Eiq '^Cache-Control:[[:space:]]*no-store' <<<"$headers"
+for path in static/app-parallel-twin-20261125.js static/vendor/echarts-6.1.0.common.min.js; do
+  asset_headers="$(curl --noproxy '*' -fsS --connect-timeout 4 --max-time 15 -H 'Accept-Encoding: gzip' -D - -o /dev/null "https://$DOMAIN/$path")"
+  grep -Eiq '^ETag:' <<<"$asset_headers"
+  grep -Eiq '^Content-Encoding:[[:space:]]*gzip' <<<"$asset_headers"
+  if [[ "$path" == static/vendor/* ]]; then
+    grep -Eiq '^Cache-Control:.*immutable' <<<"$asset_headers"
+  else
+    grep -Eiq '^Cache-Control:.*must-revalidate' <<<"$asset_headers"
+  fi
+done
+api_headers="$(curl --noproxy '*' -sS -D - -o /dev/null --connect-timeout 4 --max-time 15 "https://$DOMAIN/api/v1/auth")"
+grep -Eiq '^HTTP/[0-9.]+ 401' <<<"$api_headers"
+grep -Eiq '^Cache-Control:[[:space:]]*no-store' <<<"$api_headers"
+echo NGINX_STATIC_GZIP_CACHE_AND_API_NO_STORE=PASS
 trap - ERR
 echo 'RAKURS_PARALLEL_UI=PASS'
 echo 'PHYSICAL_TOPOLOGY=UNVERIFIED'

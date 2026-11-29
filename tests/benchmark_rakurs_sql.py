@@ -66,9 +66,13 @@ def actual_rows(sql,params=()):
 def old():
     values={}
     for d in devices:
-        with patch.object(module,"parallel_selected_device",return_value=d):
-            with module.app.test_request_context("/api/v1/parallel/latest"):
-                values[d["device_key"]]=module.parallel_device_latest().get_json()["values"]
+        sql=("SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.quality,m.observed_at_utc,d.device_key "
+             "FROM rakurs_samples AS m JOIN rakurs_signals AS s ON s.id=m.signal_id "
+             "JOIN rakurs_devices AS d ON d.id=m.device_id WHERE m.device_id=%s AND s.signal_key IN ("+
+             ",".join(["%s"]*len(keys))+") AND m.observed_at_utc=(SELECT MAX(mx.observed_at_utc) "
+             "FROM rakurs_samples AS mx WHERE mx.device_id=m.device_id AND mx.signal_id=m.signal_id) "
+             "ORDER BY s.signal_key LIMIT 32")
+        values[d["device_key"]]=module.serialize({r["signal_key"]:r for r in actual_rows(sql,(d["id"],)+keys)})
     return values
 
 def new():

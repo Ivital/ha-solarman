@@ -49,19 +49,23 @@
     const age=now-Date.parse(ts);
     return age>=-60000&&age<=120000;
   }
+  const numericFormats=new Map();
   function pretty(number,decimals=2){
     if(number===null||!Number.isFinite(number))return "—";
-    return number.toLocaleString("uk-UA",{maximumFractionDigits:decimals});
+    let formatter=numericFormats.get(decimals);
+    if(!formatter){formatter=new Intl.NumberFormat("uk-UA",{maximumFractionDigits:decimals});numericFormats.set(decimals,formatter);}
+    return formatter.format(number);
   }
   function fmt(item){
     return item&&item.valid?pretty(item.number)+(item.unit?" "+item.unit:""):"—";
   }
+  const kyivTimeFormat=new Intl.DateTimeFormat("uk-UA",{
+    timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",
+    year:"numeric",hour:"2-digit",minute:"2-digit"
+  });
   function ukTime(value){
     if(!date(value))return "Час відсутній";
-    return new Date(value).toLocaleString("uk-UA",{
-      timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",
-      year:"numeric",hour:"2-digit",minute:"2-digit"
-    });
+    return kyivTimeFormat.format(new Date(value));
   }
   function quality(item,ctx){
     if(!item?.valid)return "missing";

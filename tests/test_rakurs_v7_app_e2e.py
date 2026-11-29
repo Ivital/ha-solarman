@@ -235,6 +235,25 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
         elif path == "/api/v1/solar-forecast":
             self.reply({"state":"available","arrays":[{"slot":i,"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","kw":float(hour-7)*i} for hour in range(8,11)]} for i in (1,2)],"common_hours":3,"estimated_kwh":18,"updated_at_utc":MEASURED})
+        elif path == "/api/v1/energy/profile":
+            mode=args.get("period",["day"])[0]
+            day=datetime.fromisoformat(args.get("date",["2026-11-25"])[0]+"T00:00:00+02:00")
+            count=30 if mode=="month" else 24
+            if mode=="month":
+                day=day.replace(day=1)
+            step=timedelta(days=1) if mode=="month" else timedelta(hours=1)
+            channels=["pv1","pv2","battery_discharge_total","grid_import_total","load_energy_total","battery_charge_total","grid_export_total"]
+            buckets=[]
+            for i in range(count):
+                lo=day+i*step;hi=lo+step
+                a,b=[x.astimezone(timezone.utc).isoformat().replace("+00:00","Z") for x in (lo,hi)]
+                values={k:{"value":str(i+j+1),"status":"full","first_at":a,"last_at":b} for j,k in enumerate(channels)}
+                if i==1:values["grid_export_total"].update(value=None,status="reset")
+                if i==2:values["pv2"].update(status="partial")
+                if scenario=="empty":
+                    values={k:{"value":None,"status":"missing"} for k in channels}
+                buckets.append({"start":a,"end":b,"label":lo.strftime("%d" if mode=="month" else "%H:%M"),"local_key":lo.strftime("%H:%M%z"),"channels":values})
+            self.reply({"period":mode,"date":day.date().isoformat(),"buckets":buckets,"aggregation_verified":False})
         elif path == "/api/v1/energy/hourly":
             day=datetime.fromisoformat(args["day"][0])
             keys=["pv1","pv2","grid_import_total","battery_discharge_total","load_energy_total","battery_charge_total","grid_export_total"]
@@ -703,6 +722,41 @@ def run():
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
+                # Profile: real ECharts signed stacks, compatible coverage, month selection,
+                # combined SOC axes, native local export and layout preference.
+                for width,height in [(390,844),(1440,900)]:
+                    context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce",accept_downloads=True)
+                    page=context.new_page();server.scenario="normal"
+                    page.goto(base+"/",wait_until="load");wait_rendered(page)
+                    page.get_by_role("button",name="Суміщений графік потужності та SOC").click()
+                    page.wait_for_selector(".rv7-echarts[data-soc-layout=overlay]")
+                    assert page.locator(".rv7-echarts").evaluate("(el)=>{const o=echarts.getInstanceByDom(el).getOption();return o.grid.length===1&&o.yAxis.length===2&&o.yAxis[1].max===100&&o.yAxis[1].position==='right';}")
+                    page.get_by_role("button",name="Порядок блоків огляду").click()
+                    assert page.locator(".rv7-shell").evaluate("(el)=>el.firstElementChild.classList.contains('rv7-chart-card')")
+                    section=page.locator(".rakurs-energy-section");section.scroll_into_view_if_needed()
+                    section.locator(".product-energy-profile[data-engine=echarts]").wait_for()
+                    assert section.locator(".product-echarts-canvas").evaluate("(el)=>{const s=echarts.getInstanceByDom(el).getOption().series;return s.length===6&&s.every(x=>x.stack==='energy'&&x.stackStrategy==='samesign')&&s.filter(x=>['load_energy_total','battery_charge_total','grid_export_total'].includes(x.id)).every(x=>x.data.some(v=>v.value<0))&&s.find(x=>x.id==='grid_export_total').data[1].value===null;}")
+                    assert section.locator(".rakurs-energy-legend button").count()==6
+                    toggle=section.locator(".rakurs-energy-legend button[data-energy-series=pv]")
+                    toggle.click()
+                    assert toggle.get_attribute("aria-pressed")=="false"
+                    assert section.locator(".product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().legend[0].selected['Сонячна генерація']===false")
+                    toggle.click()
+                    page.get_by_label("Період профілю енергії").select_option("month")
+                    page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===30")
+                    page.get_by_label("Порівняти попередній період").check()
+                    section.get_by_text("Порівняння з попереднім періодом",exact=True).wait_for()
+                    assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
+                    with page.expect_download() as download:
+                        section.get_by_role("button",name="PNG",exact=True).click()
+                    assert download.value.suggested_filename.endswith(".png")
+                    section.locator(".product-energy-profile").focus()
+                    page.keyboard.press("Home")
+                    assert section.locator(".rakurs-energy-value").count()==6
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
+                    section.screenshot(path=str(OUT/f"energy_profile_{width}.png"))
+                    context.close()
+                print("RAKURS_SIGNED_ENERGY_PROFILE_OVERLAY_SOC_EXPORT_LAYOUT=PASS")
                 # One cursor and period must follow the operator across workspaces.
                 context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
                 page=context.new_page();page.goto(base+"/#/trends",wait_until="load")

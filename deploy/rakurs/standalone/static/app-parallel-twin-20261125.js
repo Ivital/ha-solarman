@@ -41,7 +41,7 @@ const state = { catalog: null, status: null, verified: [], route: "overview", cy
   };
 
 // One interval follows the operator across the three history workspaces.
-let analysisRange=null, overviewRange=null, archiveFocus=null;
+let analysisRange=null, overviewRange=null, archiveFocus=null,energyProfileObserver=null;
 const productCharts=()=>window.RakursProductCharts;
 function sharedCursor(stamp){productCharts()?.select(stamp);}
 function sharedDay(fallback){const r=analysisRange||overviewRange;const t=productCharts()?.getCursor();return localValue(new Date(t||r?.end||fallback)).slice(0,10);}
@@ -668,7 +668,13 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   if(!current(cycle))return;
   boardDevices=resolvedDevices||[];
   showBoard(boardDevices,false);
-  if (v7) return;
+  if (v7) {
+    const stamp=boardDevices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
+    const anchor=analysisRange?.end||overviewRange?.end||(stamp.length?Math.max(...stamp):Date.now());
+    const host=element("section","product-analytics rakurs-energy-section");
+    main.appendChild(host);renderEnergyProfile(host,cycle,anchor,true);
+    return;
+  }
   main.appendChild(overviewInsights(values));
   section("Ключові показники · Deye №" + state.selectedSlotNo,
     "Збережені вимірювання обраного інвертора · не сума двох пристроїв");
@@ -846,6 +852,112 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
   await refresh();
 }
 let hourlyCompare=false;
+function renderEnergyProfile(host,cycle,anchor,lazy=false){
+  const A=productCharts();if(!A)return;
+  const head=element("div","product-analytics-head"),tools=element("div","product-analytics-controls");
+  const body=element("div","rakurs-energy-body");
+  const periodSelect=settingsField(tools,"Період профілю енергії","day","select",[["day","Доба"],["month","Місяць"]]);
+  const date=settingsField(tools,"Дата за Києвом",sharedDay(anchor),"date");
+  const compare=settingsField(tools,"Порівняти попередній період",false,"checkbox");
+  const showTable=element("details","rakurs-energy-table");
+  const summary=element("summary","","Таблиця лічильників");
+  showTable.appendChild(summary);
+  add(head,element("h2","","Профіль енергії"),tools);add(host,head,body);
+  let revision=0,started=false,selected=null;
+  const fmt=v=>v==null?"—":pretty(Number(v),2)+" кВт·год";
+  const statuses={full:"Повне покриття",partial:"Частково",missing:"Немає показів",reset:"Скидання лічильника",invalid:"Некоректні дані"};
+  function priorDate(value,mode){
+    const d=new Date(value+"T12:00:00Z");
+    if(mode==="month"){d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-1);}else d.setUTCDate(d.getUTCDate()-1);
+    return d.toISOString().slice(0,10);
+  }
+  function paired(current,previous,mode){
+    const byKey=new Map(previous.map(b=>[mode==="month"?b.label:b.local_key,b]));
+    return current.flatMap(b=>{
+      const p=byKey.get(mode==="month"?b.label:b.local_key);
+      if(!p||Date.parse(b.end)-Date.parse(b.start)!==Date.parse(p.end)-Date.parse(p.start))return [];
+      return A.energySummary([b]).covered&&A.energySummary([p]).covered?[[b,p]]:[];
+    });
+  }
+  function proportions(buckets){
+    const s=A.energySummary(buckets),panel=element("section","rakurs-energy-shares");
+    panel.appendChild(element("h3","","Надходження та використання енергії"));
+    panel.appendChild(element("p","subtle",s.covered?"Спільне повне покриття: "+s.covered+" із "+s.total+" інтервалів":"Для відсоткового розподілу недостатньо синхронних повних показів."));
+    for(const [title,sign] of [["Надходження",1],["Використання",-1]]){
+      const metrics=A.energyMetrics.filter(m=>m[3]===sign);
+      const total=s.covered?metrics.reduce((v,[k])=>v+s.totals[k],0):null;
+      const header=element("div","rakurs-energy-share-head");add(header,element("span","",title),element("strong","",fmt(total)));panel.appendChild(header);
+      const bar=element("div","rakurs-energy-share-bar"),legend=element("div","rakurs-energy-share-legend");
+      for(const [k,n] of metrics){
+        const v=s.totals[k],pct=total>0?100*v/total:null;
+        if(pct>0){const segment=element("span","");segment.style.flexGrow=String(v);segment.dataset.energyKey=k;segment.title=n+" · "+fmt(v);bar.appendChild(segment);}
+        const item=element("div","");const mark=element("i","");mark.dataset.energyKey=k;
+        add(item,mark,element("span","",n),element("strong","",(pct===null?"—":pretty(pct,1)+"%")+" · "+fmt(v)));legend.appendChild(item);
+      }
+      add(panel,bar,legend);
+    }
+    panel.appendChild(element("p","subtle","Це баланс виміряних потоків, а не доказ джерела заряджання АКБ. Спільні лічильники беруться з одного звіту Deye."));
+    return panel;
+  }
+  async function refresh(){
+    if(!current(cycle)||!host.isConnected)return;
+    started=true;const token=++revision,mode=periodSelect.value||"day",value=date.value;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return;
+    body.replaceChildren(element("p","subtle","Читання енергетичних лічильників…"));
+    const query=d=>"/energy/profile?"+new URLSearchParams({period:mode,date:d});
+    const requests=[api(query(value))];if(compare.checked)requests.push(api(query(priorDate(value,mode))));
+    const result=await Promise.allSettled(requests);
+    if(!current(cycle)||token!==revision||!host.isConnected)return;
+    if(result[0].status!=="fulfilled"){body.replaceChildren(createEmpty("Профіль недоступний","Не вдалося прочитати накопичувальні лічильники."));return;}
+    const data=result[0].value,buckets=data.buckets||[];
+    if(!buckets.length){body.replaceChildren(createEmpty("Немає інтервалів","Виберіть іншу дату."));return;}
+    body.replaceChildren();
+    const detail=element("div","rakurs-energy-selected");
+    const pick=i=>{
+      selected=i;const b=buckets[i];if(!b)return;
+      detail.replaceChildren(element("strong","",mode==="month"?data.date.slice(0,7)+"-"+b.label:b.label+" · "+localValue(new Date(b.start)).slice(0,10)));
+      for(const [k,n] of A.energyMetrics){
+        const r=A.energyReading(b,k),row=element("div","rakurs-energy-value");
+        const dot=element("i","");dot.dataset.energyKey=k;
+        add(row,dot,element("span","",n),element("strong","",fmt(r.value)),element("small","",statuses[r.status]||"—"));detail.appendChild(row);
+      }
+    };
+    const measured=buckets.map((b,i)=>[b,i]).filter(([b])=>A.energyMetrics.some(([k])=>A.energyReading(b,k).value!==null));
+    const graph=A.energyProfile({buckets,date:value,onSelect:pick});
+    if(graph)add(body,detail,graph);else add(body,detail,element("p","subtle","Графік недоступний. Показники є в таблиці."));
+    pick(measured.length?measured.at(-1)[1]:buckets.length-1);
+    const openPower=element("button","rv7-range","Показати потужність за вибраний інтервал");openPower.type="button";
+    openPower.onclick=()=>{const b=buckets[selected];if(!b)return;if(setRange(Date.parse(b.start),Date.parse(b.end)-1)){sharedCursor(null);if(state.route==="overview")render();else location.hash="#/overview";}};
+    body.appendChild(openPower);body.appendChild(proportions(buckets));
+    if(compare.checked){
+      const section=element("section","rakurs-energy-shares");
+      section.appendChild(element("h3","","Порівняння з попереднім періодом"));
+      if(result[1]?.status==="fulfilled"){
+        const pairs=paired(buckets,result[1].value.buckets||[],mode),now=A.energySummary(pairs.map(p=>p[0])),before=A.energySummary(pairs.map(p=>p[1]));
+        section.appendChild(element("p","subtle","Однакові повністю покриті інтервали: "+pairs.length+" · "+priorDate(value,mode)));
+        const titles=element("div","rakurs-energy-comparison rakurs-energy-comparison-head");for(const t of ["Показник","Вибраний","Попередній","Різниця"])titles.appendChild(element("small","",t));section.appendChild(titles);
+        for(const [k,n] of A.energyMetrics){const row=element("div","rakurs-energy-comparison");add(row,element("span","",n),element("strong","",fmt(now.totals[k])),element("small","",fmt(before.totals[k])),element("strong","",pairs.length?fmt(now.totals[k]-before.totals[k]):"—"));section.appendChild(row);}
+      }else section.appendChild(element("p","subtle","Попередній період недоступний."));
+      body.appendChild(section);
+    }
+    showTable.replaceChildren(summary);
+    const table=element("table","data-table"),hr=element("tr","");
+    for(const name of ["Інтервал",...A.energyMetrics.map(m=>m[1])])hr.appendChild(element("th","",name));
+    table.appendChild(hr);
+    for(const b of buckets){
+      const tr=element("tr","");tr.appendChild(element("th","",b.label));
+      for(const [k] of A.energyMetrics){const r=A.energyReading(b,k);const td=element("td","",fmt(r.value));td.title=statuses[r.status]||"—";if(r.status!=="full")td.className="subtle";tr.appendChild(td);}table.appendChild(tr);
+    }
+    const wrap=element("div","balance-scroll");wrap.appendChild(table);showTable.appendChild(wrap);body.appendChild(showTable);
+  }
+  for(const control of [periodSelect,date,compare])control.addEventListener("change",()=>{if(energyProfileObserver){energyProfileObserver.disconnect();energyProfileObserver=null;}refresh();});
+  if(lazy&&typeof IntersectionObserver==="function"){
+    body.appendChild(element("p","subtle","Профіль енергії завантажується при перегляді."));
+    energyProfileObserver?.disconnect();
+    energyProfileObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!started){energyProfileObserver?.disconnect();energyProfileObserver=null;refresh();}},{rootMargin:"80px"});
+    energyProfileObserver.observe(host);
+  }else refresh();
+}
 function renderHourlyBalance(host,cycle,range){
   const metrics=[["pv","Генерація PV","#e5ad26"],["grid_import_total","Імпорт","#4382d2"],["battery_discharge_total","Розряд АКБ","#198b80"],["load_energy_total","Навантаження","#67778f"],["battery_charge_total","Заряд АКБ","#44b7ac"],["grid_export_total","Експорт","#9c78bc"]];
   const labels=Object.fromEntries(metrics.map(([k,label])=>[k,label]));
@@ -982,6 +1094,10 @@ async function renderTrends(cycle) {
   renderHourlyBalance(balance,cycle,analysisRange);
   const comparison=renderComparativeAnalytics(cycle,devices);
   await Promise.allSettled([comparison,renderTrendDeck(cycle,72,false,devices[0]?.device_key)]);
+  if(!current(cycle))return;
+  // Core time-series render before deferred energy analysis.
+  const energyProfile=element("section","product-analytics rakurs-energy-section");
+  main.appendChild(energyProfile);renderEnergyProfile(energyProfile,cycle,analysisRange.end,true);
 }
 
 // Independent report comparison and observed energy counters, on existing Graphs route.
@@ -3437,6 +3553,8 @@ async function render() {
   state.twinFallbackCycle = null;
   // A route change must release V7 archive timers and dialog listeners.
   if (window.RakursV7?.disposeAll) window.RakursV7.disposeAll();
+  energyProfileObserver?.disconnect();energyProfileObserver=null;
+  productCharts()?.disposeAll?.();
   clear(main);
   switch (state.route) {
     case "overview":

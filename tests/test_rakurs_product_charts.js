@@ -22,4 +22,14 @@ assert.equal(A.setRange(200,100),false);assert.deepEqual(A.getRange(),{start:100
 assert.equal(A.setRange(0,32*86400000),false);
 A.select(b);assert.equal(A.getCursor(),b);A.select(null);assert.equal(A.getCursor(),null);
 assert.deepEqual(A.diagnostics(),{instances:0,pending:0});
+const channel=(value,status="full",first=a,last=b)=>({value,status,first_at:first,last_at:last});
+const bucket={start:a,end:b,channels:Object.fromEntries(["pv1","pv2","battery_discharge_total","grid_import_total","load_energy_total","battery_charge_total","grid_export_total"].map(k=>[k,channel(1)]))};
+assert.equal(A.energyReading(bucket,"pv").value,2);
+assert.equal(A.energySummary([bucket]).totals.pv,2);
+assert.equal(A.energySummary([bucket]).covered,1);
+assert.equal(A.energySummary([{...bucket,channels:{...bucket.channels,pv2:channel(1,"partial",a,c)}}]).covered,0);
+assert.equal(A.energyReading({...bucket,channels:{...bucket.channels,pv2:channel(null)}},"pv").value,null);
+assert.equal(A.energyReading({...bucket,channels:{...bucket.channels,grid_import_total:channel(0)}},"grid_import_total").value,0);
+assert.equal(A.energySummary([{...bucket,channels:{...bucket.channels,grid_import_total:channel(0,"partial")}}]).totals.pv,null);
+console.log("RAKURS_ENERGY_PROFILE_MATCHED_COVERAGE_AND_ZERO=PASS");
 console.log("RAKURS_PRODUCT_CHART_EXACT_MICROSECONDS_GAPS_PALETTE_RANGE=PASS");

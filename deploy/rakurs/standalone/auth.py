@@ -179,8 +179,9 @@ def init_auth(app, one, conn):
         if len(username) > 64 or len(password) > 512:
             abort(400)
 
-        keys = (_attempt_key("login", username.lower()),
-                _attempt_key("source", _client_addr()))
+        # Scope account lockout to the trusted TCP peer. An attacker on
+        # another IP must not lock a victim's account globally.
+        keys = (_attempt_key("login-source-v2", username.lower()+"\x00"+_client_addr()),)
         if blocked(keys):
             return render_template(
                 "login.html", csrf=_csrf(), next_path=next_path,
@@ -218,7 +219,7 @@ def init_auth(app, one, conn):
             cursor.execute(
                 "UPDATE rakurs_login_attempts "
                 "SET failure_count=0, locked_until_utc=NULL "
-                "WHERE attempt_key IN (%s,%s)", keys
+                "WHERE attempt_key=%s", keys
             )
         return redirect(next_path or "/", code=303)
 
@@ -226,6 +227,17 @@ def init_auth(app, one, conn):
     def logout():
         if not _csrf_valid():
             abort(400)
+        # Revoke every cookie issued for this account version, including a
+        # copied cookie. The conditional update avoids revoking a newer
+        # version issued after another concurrent logout.
+        with conn().cursor() as cursor:
+            cursor.execute(
+                "UPDATE rakurs_users SET session_version=session_version+1 "
+                "WHERE id=%s AND session_version=%s",
+                (g.rakurs_user["id"], g.rakurs_user["session_version"]),
+            )
+        # If the database update fails, return the error, not a false
+        # successful logout; the user can retry after recovery.
         session.clear()
         return redirect("/login", code=303)
 

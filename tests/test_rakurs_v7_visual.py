@@ -254,6 +254,12 @@ if __name__ == '__main__':
             assert board.evaluate("el=>echarts.getInstanceByDom(el).getOption().dataZoom[0].start")==0
             assert board.get_attribute("data-selected")==selected
             page.screenshot(path=str(OUT/"echarts_exact_cursor_zoom.png"),full_page=True)
+            # Check the fast path updates only marker/cursor series and preserves
+            # underlying measured series and current zoom.
+            board.evaluate("""el=>{const c=echarts.getInstanceByDom(el),original=c.setOption.bind(c);window.__cursorPatches=[];c.setOption=(option,opts)=>{window.__cursorPatches.push({full:!!opts?.notMerge,ids:(option.series||[]).map(s=>s.id)});return original(option,opts)};}""")
+            page.locator('input[aria-label="Час архівного запису"]').evaluate("""s=>{s.value=String(Number(s.value)===0?Number(s.max):0);s.dispatchEvent(new Event('input',{bubbles:true}));}""")
+            assert page.evaluate("""()=>window.__cursorPatches.some(p=>!p.full&&p.ids.length>0&&p.ids.every(id=>id.endsWith('-selected')||id.startsWith('cursor-')))""")
+            print("RAKURS_CURSOR_FAST_PATH=PASS")
             print("RAKURS_ECHARTS_REAL_CANVAS_LINKED_CURSOR_ZOOM_CLICK=PASS")
 
             # Dedicated engineering workspace, both physical device reports and registers.

@@ -3,11 +3,20 @@
    No telemetry is fabricated; V7 is the canonical overview. */
 (function(root){
  const M=root.RakursV7Model,NS="http://www.w3.org/2000/svg";
- let mode="overview",hours=24,chosenTime=null,motionEnabled=true,sceneMode="standard",flowPhase=0;
+ let mode="overview",hours=24,chosenTime=null,motionEnabled=true,sceneMode="standard",flowPhase=0,overlaySoc=false,chartFirst=false;
  const defaultViews=["pv1","pv2","load","battery","grid","soc"],views=new Set(["pv1","pv2","load","soc"]);
- try{const prefs=JSON.parse(root.localStorage.getItem("rakurs.overview.preferences")||"null");if(prefs){if([24,72,168].includes(prefs.hours))hours=prefs.hours;if(typeof prefs.motion==="boolean")motionEnabled=prefs.motion;if(["standard","holo"].includes(prefs.scene))sceneMode=prefs.scene;if(Array.isArray(prefs.series)){views.clear();for(const id of prefs.series)if(defaultViews.includes(id))views.add(id);}}}catch(_error){}
- function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,series:[...views]}));}catch(_error){}}
+ try{const prefs=JSON.parse(root.localStorage.getItem("rakurs.overview.preferences")||"null");if(prefs){if([24,72,168].includes(prefs.hours))hours=prefs.hours;if(typeof prefs.motion==="boolean")motionEnabled=prefs.motion;if(["standard","holo"].includes(prefs.scene))sceneMode=prefs.scene;if(typeof prefs.overlaySoc==="boolean")overlaySoc=prefs.overlaySoc;if(typeof prefs.chartFirst==="boolean")chartFirst=prefs.chartFirst;if(Array.isArray(prefs.series)){views.clear();for(const id of prefs.series)if(defaultViews.includes(id))views.add(id);}}}catch(_error){}
+ function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,series:[...views]}));}catch(_error){}}
  const handlers=new WeakMap(),activeScopes=new Set();
+ // The archive loader and exact-frame loader both normalize before passing
+ // these immutable-by-convention arrays to the view. Build once per array.
+ const exactPointIndexes=new WeakMap();
+ function exactPoint(points,stamp){
+  if(!points?.length)return null;
+  let index=exactPointIndexes.get(points);
+  if(!index){index=new Map();for(const p of points)if(!index.has(p.timestamp))index.set(p.timestamp,p);exactPointIndexes.set(points,index);}
+  return index.get(stamp)||null;
+ }
  function disposeScope(scope){
   if(!scope||scope.cancelled)return;
   scope.cancelled=true;
@@ -78,7 +87,7 @@
    for(const [x,y] of [[-35,-23],[35,-23],[-43,14],[43,14]])shape("circle",{cx:x,cy:y,r:.9,fill:stroke});
    p("M-29 25H29","none",line,1);
    for(let col=0;col<7;col++)for(let row=0;row<4;row++){const y=-23+row*10,x=-33+col*10-(row*1.9);p("M"+x+" "+y+"h6","none",holo?"#6fe5ff55":"#dcefff48",.45);}
-   p("M-38-28H38","none","#ffffff80",1.1);
+   p("M-38-28H38","none","#ffffff80",1.1);p("M-45 17H44","none","#d2e7ff66",.9);
   }else if(id.startsWith("inv")){
    p("M28-39l11 6v64l-11 8z",holo?"#103747":"url(#"+uid+"-side)");
    r(-33,-39,62,77,8,fill,stroke);p("M-29-6h54","none",stroke);
@@ -93,7 +102,7 @@
    for(const x of [-22,-11,0,11,22]){r(x-3,38,6,5,1,line);p("M"+(x-2)+" 40h4","none",holo?"#8ce4f6":"#e1edf4",.55);}
    p("M-25-26H19","none","#ffffff55",.9);
    r(-23,-23,36,1.5,.6,"#8bdbc755");for(const x of [-21,-15,-9])r(x,-8,3,1,.4,"#7aa6a9");p("M28-35V32","none",holo?"#6ce6ff":"#dbe5ef",.7);
-   r(-11,12,20,2,1,holo?"#6ce6ff55":"#bac9d6");
+   r(-11,12,20,2,1,holo?"#6ce6ff55":"#bac9d6");p("M35-24V24M33-18h3M33-10h3M33-2h3M33 6h3M33 14h3","none",line,.65);
   }else if(id==="battery"){
    p("M31-32l10 6v51l-10 8z",holo?"#164437":"url(#"+uid+"-side)");
    r(-35,-33,67,66,7,fill,stroke);r(-27,-24,52,46,4,"#243e45");r(-23,-20,44,38,2,"#385b5f");
@@ -104,7 +113,7 @@
    for(const y of [-18,-6,6,18])shape("circle",{cx:33,cy:y,r:.9,fill:line});
    r(-7,24,14,3,1,line);
    p("M-21-18H19","none","#ffffff55",.7);
-   p("M-34-25H-30M-34-20H-30M-34 20H-30M-34 25H-30","none",line,.8);p("M-28 29H25","none",holo?"#76dcca55":"#7e92a4",.9);
+   p("M-34-25H-30M-34-20H-30M-34 20H-30M-34 25H-30","none",line,.8);r(9,24,13,3,1,"#738a95");p("M-28 29H25","none",holo?"#76dcca55":"#7e92a4",.9);
   }else if(id==="load"){
    p("M-36-8L2-30 39-8V30H-36Z",holo?"#103447":"#b7c9d8");
    p("M-42-8L2-37 45-8H36L2-28-33-8Z",holo?"#1a566c":"#577895");
@@ -367,6 +376,8 @@
   }
   card.insertBefore(profileBar,heading.nextSibling);
   const chartbox=h("div","rv7-chart-box"),legend=h("div","rv7-series");
+  const socMode=h("button","rv7-range",overlaySoc?"SOC окремо":"SOC разом");socMode.type="button";socMode.setAttribute("aria-pressed",String(overlaySoc));socMode.setAttribute("aria-label","Суміщений графік потужності та SOC");
+  socMode.onclick=()=>{overlaySoc=!overlaySoc;savePreferences();socMode.textContent=overlaySoc?"SOC окремо":"SOC разом";socMode.setAttribute("aria-pressed",String(overlaySoc));chartAdapter?.setOverlay(overlaySoc);chart();};ranges.appendChild(socMode);
   const time=h("div","rv7-history-time"),control=h("div","rv7-time-control");
   card.appendChild(chartbox);card.appendChild(legend);
   card.appendChild(time);card.appendChild(control);
@@ -375,7 +386,7 @@
   container.appendChild(card);
   let series=[],revision=0,explicitSelection=!!config.sharedCursor||hasRange&&endTime!==latest,timer=null,availableTimes=[];
   if(config.sharedCursor)chosenTime=config.sharedCursor;
-  let failedHistoryRequests=0,frameRevision=0;
+  let failedHistoryRequests=0,frameRevision=0,baseTimes=[];
   let slider=null;
   const historyError=h("p","rv7-history-error");
   historyError.setAttribute("role","status");
@@ -389,8 +400,8 @@
    play.textContent="▶ Відтворити архів";
    card.classList.remove("is-playing");
   }
-  let chartAdapter=null,chartHost=null,zoomReset=null;
-  function disposeChart(){chartAdapter?.dispose();chartAdapter=null;chartHost=null;zoomReset?.remove();zoomReset=null;}
+  let chartAdapter=null,chartHost=null,zoomReset=null,chartTools=null;
+  function disposeChart(){chartAdapter?.dispose();chartAdapter=null;chartHost=null;zoomReset?.remove();zoomReset=null;chartTools?.remove();chartTools=null;}
   function renderInteractive(present,timestamps){
    if(!root.RakursChart||!root.echarts)return false;
    try{
@@ -400,13 +411,14 @@
      chartAdapter=root.RakursChart.create(chartHost,stamp=>{
       if(scope.cancelled||!availableTimes.includes(stamp))return;
       stopPlayback();explicitSelection=true;chosenTime=stamp;config.onCursor?.(stamp);chart();
-     });
+     },{overlay:overlaySoc});
      if(!chartAdapter){disposeChart();return false;}
      zoomReset=h("button","rv7-range rv7-reset-zoom","Скинути масштаб");zoomReset.type="button";
      zoomReset.addEventListener("click",()=>chartAdapter?.resetZoom());
      ranges.appendChild(zoomReset);
+     if(root.RakursProductCharts?.chartActions){chartTools=root.RakursProductCharts.chartActions(chartbox,()=>chartAdapter?.instance(),"rakurs-power");chartbox.appendChild(chartTools);}
     }
-    chartHost.classList.toggle("has-soc",present.some(l=>l.id==="soc"));
+    chartHost.classList.toggle("has-soc",present.some(l=>l.id==="soc")&&!overlaySoc);
     chartAdapter.update(present,timestamps,chosenTime);
     return true;
    }catch(error){
@@ -439,13 +451,12 @@
   function chart(){
    for(const [id,,keys] of profiles)profileBar.querySelector('[data-profile="'+id+'"]').setAttribute("aria-pressed",String(keys.length===views.size&&keys.every(k=>views.has(k))));
    const present=series.filter(line=>!line.diagnostic&&views.has(line.id)&&line.points.length);
-   const timestamps=Array.from(new Set(series.filter(line=>!line.diagnostic).flatMap(line=>
-    line.points.map(p=>p.timestamp)))).sort();
+   let timestamps=baseTimes;
    // A cursor inherited from a different signal can be a real sample omitted
    // by this chart's decimation. Preserve its exact time, not a synthetic value.
    if(config.sharedCursor&&explicitSelection&&chosenTime===config.sharedCursor&&timestamps.length){
     const t=Date.parse(chosenTime),lo=hasRange?startTime:Date.parse(timestamps[0]),hi=hasRange?endTime:Date.parse(timestamps.at(-1));
-    if(t>=lo&&t<=hi&&!timestamps.includes(chosenTime)){timestamps.push(chosenTime);timestamps.sort();}
+    if(t>=lo&&t<=hi&&!timestamps.includes(chosenTime)){timestamps=[...timestamps,chosenTime].sort();}
    }
    availableTimes=timestamps;
    if(!timestamps.length){
@@ -461,7 +472,7 @@
    }
    if(!chosenTime||!timestamps.includes(chosenTime))chosenTime=timestamps.at(-1);
    const active=present.map(line=>{
-    const v=M.historicalValue(line.points,chosenTime,0);
+    const v=exactPoint(line.points,chosenTime);
     const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
     const label=h("small","",line.label);label.style.color=line.color;
     put(stat,label,h("strong","",v?M.pretty(v.number)+" "+(v.unit||(line.id==="soc"?"%":"кВт")):"—"));
@@ -484,7 +495,7 @@
       if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
       const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
       onFrame(selectedStamp,exact);
-      present.forEach((line,i)=>{const r=M.historicalValue(exact.find(x=>x.id===line.id)?.points||[],selectedStamp,0),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт")):"—";});
+      present.forEach((line,i)=>{const r=exactPoint(exact.find(x=>x.id===line.id)?.points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт")):"—";});
      }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Точний кадр недоступний. Показано лише точки графіка.";});
     }
    }else if(!explicitSelection)onRestore?.();
@@ -540,7 +551,7 @@
    layer.appendChild(s("line",{x1:cursor,y1:9,x2:cursor,y2:154,
     class:"rv7-chart-cursor"}));
    strip.appendChild(s("line",{x1:cursor,x2:cursor,y1:9,y2:84,class:"rv7-chart-cursor"}));
-   for(const line of present){const p=M.historicalValue(line.points,chosenTime,0);if(p)(line.id==="soc"?strip:layer).appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(p.number):y(p.number),r:3.5,fill:line.color,class:"rv7-chart-selection"}));}
+   for(const line of present){const p=exactPoint(line.points,chosenTime);if(p)(line.id==="soc"?strip:layer).appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(p.number):y(p.number),r:3.5,fill:line.color,class:"rv7-chart-selection"}));}
    function addHit(plot,height){
    const hit=s("rect",{x:0,y:0,width:480,height,class:"rv7-chart-hit"});
    hit.addEventListener("click",e=>{
@@ -556,7 +567,7 @@
    plot.appendChild(hit);
    }
    {
-    for(const old of chartbox.querySelectorAll("svg.rv7-chart"))chartSizeObserver?.unobserve(old);
+    for(const old of chartbox.querySelectorAll("svg.rv7-chart")){chartSizeObserver?.unobserve(old);observedCharts.delete(old);}
     addHit(layer,180);chartbox.replaceChildren(fitChart(layer));
     if(present.some(line=>line.id==="soc")){addHit(strip,104);chartbox.append(h("strong","rv7-strip-label","Заряд АКБ, %"),fitChart(strip));}
    }
@@ -612,6 +623,7 @@
    if(got.some(item=>item.status==="fulfilled"&&item.value.resolution==="extrema"))historyError.textContent+=(historyError.textContent?" · ":"")+"Огляд піків за весь період. Для точних записів відкрийте архів.";
    series=planned.map((item,i)=>({...item,
     points:got[i].status==="fulfilled"?got[i].value.points:[],resolution:got[i].status==="fulfilled"?got[i].value.resolution:null}));
+   baseTimes=Array.from(new Set(series.filter(line=>!line.diagnostic).flatMap(line=>line.points.map(p=>p.timestamp)))).sort();
    for(const line of series.filter(item=>!item.diagnostic)){
     const button=h("button","rv7-series-button");button.type="button";button.dataset.series=line.id;button.style.setProperty("--series-color",line.color);
     button.setAttribute("aria-pressed",String(views.has(line.id)));
@@ -639,6 +651,8 @@
     });
     ranges.appendChild(button);
    }
+   ranges.appendChild(socMode);
+   if(zoomReset)ranges.appendChild(zoomReset);
   }
   drawRanges();fetchSeries();
  }
@@ -708,7 +722,10 @@
    };
    diagramCard.appendChild(kpis);
    diagramCard.appendChild(solarTotal);
+   let paintedSnapshot=null,paintedScene=null;
    function paint(){
+    if(paintedSnapshot===displayed&&paintedScene===sceneMode)return;
+    paintedSnapshot=displayed;paintedScene=sceneMode;
     const mobile=diagram(displayed,show,true);
     const pv=displayed.sources.map(item=>item.reading);
     const sum=pv.length===2&&pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit)?M.fmt({...pv[0],number:pv[0].number+pv[1].number}):"—";
@@ -757,7 +774,7 @@
     const deviceRows=(snap.devices||[]).map(d=>{
       const archive={};
       for(const row of series.filter(s=>s.device?.device_key===d.device_key)){
-        const p=M.historicalValue(row.points,timestamp,0);
+        const p=exactPoint(row.points,timestamp);
         if(p)archive[row.key]={value_decimal:p.number,
           unit:p.unit||M.read(d.values,row.key,d).unit,
           observed_at_utc:p.timestamp,quality:p.quality,sign_verified:false,register_verified:false};
@@ -779,6 +796,9 @@
     diagramCard.querySelector(".rv7-card-meta").textContent=
       snap.data_state==="live"?"Поточний стан":"Збережений стан";
    });
+   const arrange=h("button","rv7-range",chartFirst?"Спочатку схема":"Спочатку графіки");arrange.type="button";arrange.setAttribute("aria-label","Порядок блоків огляду");
+   function applyOrder(){const chart=shell.querySelector(".rv7-chart-card");if(!chart)return;if(chartFirst)shell.prepend(chart);else shell.appendChild(chart);arrange.textContent=chartFirst?"Спочатку схема":"Спочатку графіки";}
+   arrange.onclick=()=>{chartFirst=!chartFirst;savePreferences();applyOrder();};statuses.appendChild(arrange);applyOrder();
    layout.appendChild(shell);
    // Shared report discrepancies are engineering details, not overview notifications.
    const operationalWarnings=snap.warnings.filter(reason=>!reason.startsWith("Покази вузла «"));
@@ -804,6 +824,8 @@
   return Object.freeze({snapshot:snap,root:app,dispose:()=>disposeScope(scope)});
  }
  // The chart keeps its compact height. Scale labels around their own axis anchors.
+ const observedCharts=new Set();
+ function releaseDetachedCharts(){for(const svg of observedCharts)if(!svg.isConnected){chartSizeObserver?.unobserve(svg);observedCharts.delete(svg);}}
  const chartSizeObserver=typeof ResizeObserver==="function"?new ResizeObserver(entries=>{
   for(const {target,contentRect:{width,height}} of entries){
    const box=target.viewBox.baseVal;
@@ -813,7 +835,7 @@
  function fitChart(svg){
   if(chartSizeObserver){
    svg.setAttribute("preserveAspectRatio","none");
-   chartSizeObserver.observe(svg);
+   observedCharts.add(svg);chartSizeObserver.observe(svg);
   }
   return svg;
  }
@@ -823,6 +845,7 @@
  root.RakursV7=Object.freeze({render,enabled,geometry,diagram,fitChart,
    canAutoRefresh:()=>mode==="overview"&&Array.from(activeScopes).some(s=>s.canAutoRefresh?.()),
    updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return;chosenTime=null;render(host,{...scope.config,devices,status:status===undefined?scope.config.status:status});},
-   disposeAll:()=>{for(const scope of Array.from(activeScopes))disposeScope(scope);},
+   disposeAll:()=>{for(const scope of Array.from(activeScopes))disposeScope(scope);for(const svg of observedCharts)chartSizeObserver?.unobserve(svg);observedCharts.clear();},
+   releaseDetachedCharts,
   reset:()=>{mode="overview";hours=24;chosenTime=null;motionEnabled=true;sceneMode="standard";flowPhase=0;}});
 })(window);
