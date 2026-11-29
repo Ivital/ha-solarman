@@ -814,3 +814,8 @@ body[data-theme] .product-echarts-bars .product-echarts-canvas{min-height:100px}
 @media(max-width:760px){body[data-theme] .product-echarts-canvas{height:255px}body[data-theme] .product-echarts .product-chart-label{font-size:11px}}
 
 .rv7-stream-aura{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;filter:blur(1.5px)}
+
+/* Version 52: the curve is static; dash windows animate without rebuilding geometry. */
+.rv7-stream-aura,.rv7-stream-tail,.rv7-stream-light{stroke-linecap:round;stroke-linejoin:round}
+.rv7-monitor .rv7-monitor-comet-head{stroke:#fff;stroke-width:.6}
+.rv7-direction-markers{isolation:isolate}
