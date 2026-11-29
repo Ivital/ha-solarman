@@ -92,6 +92,19 @@ with m.open_db() as db:
             raise AssertionError("STOP: apply grant_session_revocation.sql as database owner before deployment")
         if allowed-{"last_login_at_utc","session_version"}:
             raise AssertionError("STOP: unexpected additional rakurs_users column privileges")
+        grantee="'"+username+"'@'"+host+"'"
+        for scope,where in (("USER_PRIVILEGES",""),("SCHEMA_PRIVILEGES","AND TABLE_SCHEMA=DATABASE()")):
+            cur.execute("SELECT PRIVILEGE_TYPE FROM information_schema."+scope+
+                        " WHERE GRANTEE=%s AND PRIVILEGE_TYPE IN ('INSERT','UPDATE','DELETE','ALTER','DROP','CREATE') "+where,(grantee,))
+            if cur.fetchall():
+                raise AssertionError("STOP: broad SQL write privileges on web account")
+        cur.execute("SELECT TABLE_NAME,PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES "
+                    "WHERE GRANTEE=%s AND TABLE_SCHEMA=DATABASE() "
+                    "AND TABLE_NAME IN ('rakurs_users','rakurs_parallel_groups','rakurs_parallel_members','rakurs_samples','rakurs_modbus_field_samples') "
+                    "AND PRIVILEGE_TYPE IN ('INSERT','UPDATE','DELETE','ALTER','DROP')", (grantee,))
+        for r in cur.fetchall():
+            if (r["TABLE_NAME"],r["PRIVILEGE_TYPE"])!=("rakurs_parallel_members","INSERT"):
+                raise AssertionError("STOP: excessive topology/telemetry/user table grant")
         print("SESSION_REVOCATION_COLUMN_GRANT=PASS")
         cur.execute("SELECT id,session_version FROM rakurs_users "
                     "WHERE is_active=1 ORDER BY id LIMIT 1")
