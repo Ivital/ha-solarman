@@ -520,8 +520,23 @@ class AuthenticationTests(unittest.TestCase):
         self.data_one = lambda sql, p: AUTH_ACCOUNT if "WHERE id=%s" in sql else None
         self.assertEqual(self.client.get("/logout").status_code, 405)
         self.assertEqual(self.client.post("/logout", data={"csrf": "invalid"}).status_code, 400)
-        self.assertEqual(self.client.post("/logout", data={"csrf": "token"}).status_code, 303)
+        stolen = self.client.get_cookie(module.app.config["SESSION_COOKIE_NAME"]).value
+        account = dict(AUTH_ACCOUNT)
+        self.data_one = lambda sql, p: account if "WHERE id=%s" in sql else None
+        db = MagicMock()
+        def execute(sql, params):
+            self.assertIn("SET session_version=session_version+1", sql)
+            self.assertEqual(params, (123, 1))
+            account["session_version"] += 1
+            return 1
+        db.cursor.return_value.__enter__.return_value.execute.side_effect = execute
+        with patch.object(module, "conn", return_value=db):
+            self.assertEqual(self.client.post("/logout", data={"csrf": "token"}).status_code, 303)
         self.assertEqual(self.client.get("/api/v1/auth").status_code, 401)
+        replay = module.app.test_client()
+        replay.set_cookie(module.app.config["SESSION_COOKIE_NAME"], stolen)
+        self.assertEqual(replay.get("/api/v1/auth").status_code, 401)
+        self.assertEqual(account["session_version"], 2)
 
     def test_session_expiry_and_revocation(self):
         with self.client.session_transaction() as sess:
@@ -600,6 +615,48 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(result.status_code, 401)
         self.assertIn("Неправильний логін або пароль", result.get_data(as_text=True))
         self.assertEqual(self.client.get("/api/v1/auth").status_code, 401)
+
+    def test_ip_scoped_login_lockout(self):
+        from werkzeug.security import generate_password_hash
+        from datetime import timedelta, timezone
+        account = {**AUTH_ACCOUNT, "password_hash":generate_password_hash("fixture-only-password",method="scrypt:32768:8:1")}
+        attempts = {}
+        def lookup(sql, params):
+            if "FROM rakurs_login_attempts" in sql:
+                return attempts.get(params[0])
+            if "FROM rakurs_users WHERE username=%s" in sql:
+                return account
+            if "FROM rakurs_users WHERE id=%s" in sql:
+                return account
+        self.data_one = lookup
+        db = MagicMock()
+        def execute(sql, params):
+            if sql.startswith("INSERT INTO rakurs_login_attempts"):
+                n=attempts.get(params[0],{}).get("failure_count",0)+1
+                attempts[params[0]]={"failure_count":n,"locked_until_utc":datetime.now(timezone.utc).replace(tzinfo=None)+timedelta(minutes=15) if n>=5 else None}
+            elif sql.startswith("UPDATE rakurs_login_attempts"):
+                self.assertEqual(len(params),1)
+                attempts.pop(params[0],None)
+        db.cursor.return_value.__enter__.return_value.execute.side_effect=execute
+        def attempt(client, ip, password):
+            with client.session_transaction() as s:s["csrf"]="fixture"
+            return client.post("/login",data={"csrf":"fixture","username":"admin","password":password},headers={"X-Real-IP":ip})
+        with patch.object(module,"conn",return_value=db):
+            for _ in range(5):self.assertEqual(attempt(self.client,"203.0.113.9","wrong").status_code,401)
+            self.assertEqual(attempt(self.client,"203.0.113.9","fixture-only-password").status_code,429)
+            real=module.app.test_client()
+            self.assertEqual(attempt(real,"198.51.100.7","fixture-only-password").status_code,303)
+            self.assertEqual(attempt(self.client,"203.0.113.9","fixture-only-password").status_code,429)
+
+    def test_static_cache_policy_and_request_size(self):
+        asset=self.client.get("/static/app.js?v=arbitrary")
+        self.assertEqual(asset.headers["Cache-Control"],"public, max-age=0, must-revalidate")
+        conditional=self.client.get("/static/app.js?v=arbitrary",headers={"If-None-Match":asset.headers["ETag"]})
+        self.assertEqual(conditional.status_code,304)
+        self.assertIn("immutable",self.client.get("/static/vendor/echarts-6.1.0.common.min.js?v=6.1.0").headers["Cache-Control"])
+        self.assertEqual(self.client.get("/static/rakurs-sw.js").headers["Cache-Control"],"no-store")
+        self.assertEqual(self.client.get("/api/v1/auth").headers["Cache-Control"],"no-store")
+        self.assertEqual(self.client.post("/login",data=b"x"*65537,content_type="application/x-www-form-urlencoded").status_code,413)
 
     def test_auth_scripts_do_not_embed_credentials(self):
         check_script = (RAKURS / "standalone/apply_auth_schema.sh").read_text()
