@@ -51,3 +51,26 @@ with tempfile.TemporaryDirectory() as directory:
         except ValueError:pass
         else:raise AssertionError("destructive replacement")
 print("RAKURS_CAMS_VALIDATION_SEPARATE_ARCHIVE_EXACT_FALLBACK=PASS")
+
+# V57 geometry and bounded scenario parameters.
+params=m.scenario_parameters({})
+assert all(a["kwp"] is None for a in params["arrays"])
+for args in [{"tilt1":"nan"},{"azimuth2":"361"},{"kwp1":"-1"},{"albedo":"1.01"},{"pr2":"0"}]:
+    try:m.scenario_parameters(args)
+    except ValueError:pass
+    else:raise AssertionError("bad scenario accepted")
+row={"ghi_wh_m2":600,"bhi_wh_m2":400,"dhi_wh_m2":200,"bni_wh_m2":800}
+vectors=[(0,-.866025403784,.5)]*12
+flat=m.poa(row,vectors,{"tilt":0,"azimuth":180,"kwp":None,"pr":.8},.2)
+assert flat["poa_wh_m2"]==600 and flat["scenario_kwh"] is None
+south=m.poa(row,vectors,{"tilt":60,"azimuth":180,"kwp":10,"pr":.8},.2)
+north=m.poa(row,vectors,{"tilt":60,"azimuth":0,"kwp":10,"pr":.8},.2)
+assert abs(south["beam_wh_m2"]-800)<.001 and north["beam_wh_m2"]==0
+assert south["poa_wh_m2"]>north["poa_wh_m2"]
+assert abs(south["scenario_kwh"]-south["poa_wh_m2"]*.008)<1e-8
+assert m.poa(row,[(0,0,-1)],{"tilt":60,"azimuth":220,"kwp":None,"pr":.8},.2) is None
+assert m.poa_summary([flat],2)["poa_wh_m2"] is None
+assert m.poa_summary([flat],2)["available_values"]["poa_wh_m2"]==600
+v=m.sun_vector(m.stamp("2025-06-21T12:00:00"),47.899333,33.357694)
+assert abs(sum(x*x for x in v)-1)<1e-9 and v[2]>0
+print("RAKURS_POA_SCENARIO_GEOMETRY_COVERAGE=PASS")
