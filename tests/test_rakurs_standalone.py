@@ -146,6 +146,17 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(result.status_code,200)
         self.assertEqual(result.get_json()["values"]["bms_1_cell_1_voltage"]["value_decimal"],"3.31")
 
+    def test_poa_scenario_local_only(self):
+        with patch("standalone.solar_resource.scenario_report",return_value={"state":"not_imported","buckets":[]}) as report:
+            response=self.client.get("/api/v1/weather/poa?date=2025-01-01&period=month&tilt1=45")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json()["state"],"not_imported")
+            self.assertEqual(report.call_args.args[2]["arrays"][0]["tilt"],45)
+            self.assertIsNone(report.call_args.args[2]["arrays"][0]["kwp"])
+            for query in ("tilt1=nan","kwp1=-1","albedo=3","azimuth2=361"):
+                self.assertEqual(self.client.get("/api/v1/weather/poa?date=2025-01-01&"+query).status_code,400)
+            self.assertEqual(report.call_count,1)
+
     def test_solar_resource_local_only(self):
         with patch("standalone.solar_resource.report",return_value={"state":"not_imported","buckets":[]}) as report:
             response=self.client.get("/api/v1/weather/solar?date=2025-01-01&period=month")
@@ -407,7 +418,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertIn('data-initial-mode="real"', html)
         self.assertIn("Архів MySQL", html)
         self.assertIn("Збережені дані MySQL, не статус з’єднання з Deye", html)
-        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-56", html)
+        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-57", html)
         status = self.client.get("/api/v1/status").get_json()
         self.assertEqual(status["mode"], "real")
         self.assertEqual(status["registered_devices"], 3)

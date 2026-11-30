@@ -171,6 +171,111 @@ def report(day,period,path=DB,nasa_path=nasa.DB):
             "summary":aggregate(lo,hi,n,c),
             "buckets":[{"start":nasa.iso(a),"end":nasa.iso(b),"label":label,**aggregate(a,b,n,c)} for a,b,label in intervals]}
 
+def scenario_parameters(args):
+    """No installed capacity is presumed. All inputs are scenario-only."""
+    def num(key,default,low,high):
+        raw=args.get(key,default)
+        if isinstance(raw,bool):
+            raise ValueError("Invalid scenario parameter")
+        value=float(raw)
+        if not math.isfinite(value) or not low<=value<=high:
+            raise ValueError("Invalid scenario parameter: "+key)
+        return value
+    arrays=[]
+    for slot in (1,2):
+        suffix=str(slot)
+        cap=args.get("kwp"+suffix,"")
+        arrays.append({"slot":slot,"tilt":num("tilt"+suffix,60,0,90),
+                       "azimuth":num("azimuth"+suffix,220,0,360)%360,
+                       "kwp":None if cap in ("",None) else num("kwp"+suffix,0,0.01,1000),
+                       "pr":num("pr"+suffix,.8,.1,1)})
+    return {"arrays":arrays,"albedo":num("albedo",.2,0,1)}
+
+def sun_vector(stamp,latitude,longitude):
+    """NOAA fractional-year approximation, geometric ENU unit vector."""
+    t=datetime.fromtimestamp(stamp,nasa.UTC)
+    day=t.timetuple().tm_yday
+    hour=t.hour+t.minute/60+t.second/3600
+    days=366 if t.replace(month=12,day=31).timetuple().tm_yday==366 else 365
+    g=2*math.pi/days*(day-1+(hour-12)/24)
+    eq=229.18*(.000075+.001868*math.cos(g)-.032077*math.sin(g)-.014615*math.cos(2*g)-.040849*math.sin(2*g))
+    decl=.006918-.399912*math.cos(g)+.070257*math.sin(g)-.006758*math.cos(2*g)+.000907*math.sin(2*g)-.002697*math.cos(3*g)+.00148*math.sin(3*g)
+    h=math.radians((hour*60+eq+4*longitude)/4-180)
+    lat=math.radians(latitude)
+    return (-math.cos(decl)*math.sin(h),
+            math.cos(lat)*math.sin(decl)-math.sin(lat)*math.cos(decl)*math.cos(h),
+            math.sin(lat)*math.sin(decl)+math.cos(lat)*math.cos(decl)*math.cos(h))
+
+def projection(vectors,tilt,azimuth):
+    b,z=map(math.radians,(tilt,azimuth))
+    normal=(math.sin(b)*math.sin(z),math.sin(b)*math.cos(z),math.cos(b))
+    # Hourly DNI energy distributed uniformly over geometric sun-up samples.
+    daylight=[v for v in vectors if v[2]>0]
+    if not daylight:return None
+    return sum(max(0,min(1,sum(a*b for a,b in zip(v,normal)))) for v in daylight)/len(daylight)
+
+def poa(row,vectors,array,albedo):
+    b=math.radians(array["tilt"])
+    if array["tilt"]==0:
+        # Preserve measured horizontal components exactly at zero tilt.
+        beam=row["bhi_wh_m2"]
+    else:
+        factor=projection(vectors,array["tilt"],array["azimuth"])
+        if factor is None and row["bni_wh_m2"]>0:
+            # Geometry and source disagree around horizon; do not fabricate.
+            return None
+        beam=row["bni_wh_m2"]*(factor or 0)
+    diffuse=row["dhi_wh_m2"]*(1+math.cos(b))/2
+    reflected=row["ghi_wh_m2"]*albedo*(1-math.cos(b))/2
+    total=beam+diffuse+reflected
+    if array["tilt"]==0:
+        total=row["ghi_wh_m2"]
+    energy=None if array["kwp"] is None else total/1000*array["kwp"]*array["pr"]
+    return {"poa_wh_m2":total,"beam_wh_m2":beam,"diffuse_wh_m2":diffuse,
+            "reflected_wh_m2":reflected,"specific_kwh_kwp":total/1000*array["pr"],
+            "scenario_kwh":energy}
+
+POA_FIELDS=("poa_wh_m2","beam_wh_m2","diffuse_wh_m2","reflected_wh_m2","specific_kwh_kwp","scenario_kwh")
+
+def poa_summary(rows,expected):
+    sums={}
+    for key in POA_FIELDS:
+        values=[r[key] for r in rows if r[key] is not None]
+        sums[key]=round(sum(values),6) if values else None
+    return {"hours":len(rows),"expected_hours":expected,"available_values":sums,
+            **{k:v if len(rows)==expected else None for k,v in sums.items()}}
+
+def scenario_report(day,period,params,path=DB):
+    intervals=nasa.bounds(day,period)
+    lo,hi=intervals[0][0],intervals[-1][1]
+    try:con=nasa.connect_read(path)
+    except FileNotFoundError:return {"state":"not_imported","buckets":[]}
+    try:
+        con.row_factory=sqlite3.Row
+        meta=dict(con.execute("SELECT key,value FROM metadata"))
+        latitude,longitude=map(float,json.loads(meta["site"]))
+        records=[dict(r) for r in con.execute("SELECT * FROM solar WHERE stamp>=? AND stamp<? AND reliability>0 ORDER BY stamp",(lo,hi))]
+    finally:con.close()
+    model={1:{},2:{}}
+    for row in records:
+        t=row["stamp"]
+        vectors=[sun_vector(t+offset,latitude,longitude) for offset in range(150,3600,300)]
+        for array in params["arrays"]:
+            result=poa(row,vectors,array,params["albedo"])
+            if result is not None:model[array["slot"]][t]=result
+    def bucket(a,b):
+        expected=(b-a)//3600
+        common=set(model[1])&set(model[2])
+        arrays=[{"slot":slot,**poa_summary([r for t,r in model[slot].items() if a<=t<b],expected)} for slot in (1,2)]
+        both=[t for t in common if a<=t<b]
+        values=[model[slot][t]["scenario_kwh"] for t in both for slot in (1,2)]
+        total=round(sum(values),6) if values and all(v is not None for v in values) else None
+        return {"arrays":arrays,"common_hours":len(both),"expected_hours":expected,
+                "available_total_kwh":total,"total_kwh":total if len(both)==expected else None}
+    return {"state":"available" if records else "no_data","source":"CAMS Radiation Service v4.6",
+            "model":"hourly_dni_uniform_daylight_isotropic_v1","scenario":params,
+            "summary":bucket(lo,hi),"buckets":[{"start":nasa.iso(a),"end":nasa.iso(b),"label":label,**bucket(a,b)} for a,b,label in intervals]}
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("csv",type=Path)

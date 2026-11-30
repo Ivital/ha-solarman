@@ -316,6 +316,57 @@ function renderCamsAnalysis(cycle){
   }
   box.addEventListener("toggle",refresh);period.onchange=refresh;date.onchange=refresh;sync.onclick=()=>{date.value=sharedDay(Date.now());refresh();};
 }
+function renderPoaScenario(cycle){
+  const box=element("details","product-analytics product-poa-history"),tools=element("div","product-analytics-controls"),body=element("div","");
+  box.appendChild(element("summary","","Опромінення площини панелей · сценарний розрахунок"));
+  const period=settingsField(tools,"Період","month","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
+  const date=settingsField(tools,"Дата",sharedDay(Date.now()),"date");date.min="2025-01-01";
+  const controls={};
+  for(const [key,label,value,min,max,step] of [["tilt1","Deye 1 · нахил, °","60",0,90,1],["azimuth1","Deye 1 · азимут, °","220",0,360,1],["kwp1","Deye 1 · DC кВтп","",.01,1000,.01],["pr1","Deye 1 · PR","0.8",.1,1,.01],["tilt2","Deye 2 · нахил, °","60",0,90,1],["azimuth2","Deye 2 · азимут, °","220",0,360,1],["kwp2","Deye 2 · DC кВтп","",.01,1000,.01],["pr2","Deye 2 · PR","0.8",.1,1,.01],["albedo","Альбедо","0.2",0,1,.01]]){
+    const field=settingsField(tools,label,value,"number");field.min=String(min);field.max=String(max);field.step=String(step);controls[key]=field;
+  }
+  const button=element("button","rv7-range","Розрахувати");button.type="button";tools.appendChild(button);
+  add(box,element("p","subtle","Сценарій, не налаштування станції. Нахил 60°, PR 0,8 та альбедо 0,2 — редаговані припущення. Азимут від півночі за годинниковою стрілкою. Потужності залишено порожніми до підтвердження. Модель не враховує затінення, сніг, температурні втрати окремо або обмеження інвертора."),tools,body);main.appendChild(box);
+  let rev=0;
+  const fmt=(x,f=1)=>x==null?"—":pretty(Number(x)*f,2);
+  async function refresh(){
+    const token=++rev;
+    if(!box.open||!current(cycle))return;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date.value)||Object.entries(controls).some(([k,v])=>(!k.startsWith("kwp")&&v.value.trim()==="")||v.validity?.valid===false)){
+      body.replaceChildren(createEmpty("Перевірте параметри","Вкажіть допустимі кути, PR та альбедо."));return;
+    }
+    const query=new URLSearchParams({period:period.value,date:date.value});
+    for(const [key,control] of Object.entries(controls))query.set(key,control.value);
+    body.replaceChildren(element("p","subtle","Розрахунок за погодинним CAMS…"));
+    try{
+      const data=await api("/weather/poa?"+query);
+      if(!current(cycle)||token!==rev||!box.open)return;
+      clear(body);
+      if(data.state!=="available"){body.appendChild(createEmpty("Немає розрахунку","Потрібні дані CAMS за вибраний період."));return;}
+      const s=data.summary,stats=element("div","weather-stats");
+      function tile(label,value,note){const item=element("div","weather-stat");add(item,element("small","",label),element("strong","",value),element("small","subtle",note));stats.appendChild(item);}
+      for(const a of s.arrays){
+        const v=a.available_values,p=data.scenario.arrays.find(x=>x.slot===a.slot),coverage=a.hours+" / "+a.expected_hours+" год"+(a.hours===a.expected_hours?"":" · частково");
+        tile("Deye "+a.slot+" · POA",fmt(v.poa_wh_m2,.001)+" кВт·год/м²",coverage+" · "+p.tilt+"° / "+p.azimuth+"°");
+        tile("Deye "+a.slot+" · питомий виробіток",fmt(v.specific_kwh_kwp)+" кВт·год/кВтп",coverage+" · сценарій");
+        tile("Deye "+a.slot+" · виробіток",v.scenario_kwh==null?"—":fmt(v.scenario_kwh)+" кВт·год",p.kwp==null?"Потрібна DC потужність":coverage+" · без обмеження AC");
+      }
+      tile("Два Deye · сценарний виробіток",s.available_total_kwh==null?"—":fmt(s.available_total_kwh)+" кВт·год",s.common_hours+" / "+s.expected_hours+" спільних год");
+      body.appendChild(stats);
+      const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
+      for(const [key,label,unit,factor] of [["poa_wh_m2","Опромінення площин","кВт·год/м²",.001],["specific_kwh_kwp","Питомий виробіток","кВт·год/кВтп",1],["scenario_kwh","Сценарний виробіток","кВт·год",1]]){
+        const lines=[1,2].map(slot=>({label:"Deye "+slot,key:"pv_power",slot,points:b.map(x=>{const v=x.arrays.find(a=>a.slot===slot)[key];return {observed_at_utc:x.start,value_decimal:v==null?null:v*factor};})}));
+        if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(body,element("h3","",label),multiDeviceChart(lines,unit,first,last));
+      }
+      for(const slot of [1,2]){
+        const lines=[["beam_wh_m2","Пряме"],["diffuse_wh_m2","Розсіяне"],["reflected_wh_m2","Відбите"]].map(([key,label],i)=>({label,key:"pv_power",slot:i+1,points:b.map(x=>{const v=x.arrays.find(a=>a.slot===slot)[key];return {observed_at_utc:x.start,value_decimal:v==null?null:v/1000};})}));
+        if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(body,element("h3","","Deye "+slot+" · компоненти POA"),multiDeviceChart(lines,"кВт·год/м²",first,last));
+      }
+      body.appendChild(element("p","subtle","CAMS Radiation Service v4.6 · геометрія NOAA, ізотропна модель неба, погодинна енергія DNI розподілена рівномірно протягом сонячної частини години. Неповні інтервали на графіках залишено порожніми."));
+    }catch(_error){if(current(cycle)&&token===rev)body.replaceChildren(createEmpty("Розрахунок недоступний","Перевірте параметри або повторіть запит."));}
+  }
+  box.addEventListener("toggle",refresh);button.onclick=refresh;
+}
 async function renderLoadProfile(host,cycle,devices){
   const device=devices?.[0];
   if(!device){host.textContent="Немає зареєстрованого інвертора.";return;}
@@ -781,7 +832,7 @@ async function renderGroup(groups, title, cycle) {
     main.appendChild(overview);
   }
   renderTechnicalSummary(groups,values);
-  if(groups[0]==="pv"){renderSolarForecast(cycle);renderWeatherHistory(cycle);renderCamsAnalysis(cycle);}
+  if(groups[0]==="pv"){renderSolarForecast(cycle);renderWeatherHistory(cycle);renderCamsAnalysis(cycle);renderPoaScenario(cycle);}
   renderEquipmentHistory(groups,items,known,cycle,sharedDevice);
   main.appendChild(controls);
   const list = element("div", "metric-list product-metric-catalog");
