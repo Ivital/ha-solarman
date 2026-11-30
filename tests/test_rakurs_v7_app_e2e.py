@@ -239,6 +239,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+        elif path == "/api/v1/weather/poa":
+            values={"poa_wh_m2":100,"beam_wh_m2":60,"diffuse_wh_m2":30,"reflected_wh_m2":10,"specific_kwh_kwp":0.08,"scenario_kwh":None}
+            summary={"arrays":[{"slot":i,"hours":1,"expected_hours":1,"available_values":values,**values} for i in (1,2)],"common_hours":1,"expected_hours":1,"available_total_kwh":None,"total_kwh":None}
+            self.reply({"state":"available","scenario":{"arrays":[{"slot":i,"tilt":60,"azimuth":220,"kwp":None} for i in (1,2)]},"summary":summary,"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z",**summary}]})
         elif path == "/api/v1/weather/solar":
             sample={"hours":1,"expected_hours":1,"available_values":{"ghi_wh_m2":100,"clear_wh_m2":200},"ghi_wh_m2":100,"clear_wh_m2":200}
             summary={"nasa":sample,"cams":{**sample,"reliability_mean":0.95,"reliability_below_one":1,"components":{"bhi_wh_m2":70,"dhi_wh_m2":30,"bni_wh_m2":200}},"selected":{**sample,"source_hours":{"nasa":1,"cams":0}},"overlap":{"hours":1,"cams_minus_nasa_pct":0}}
@@ -729,6 +733,11 @@ def run():
                             page.wait_for_selector(".product-cams-history .weather-stat")
                             assert "Доповнений ряд" in page.locator(".product-cams-history").inner_text()
                             assert page.locator(".product-cams-history .weather-hourly tbody tr").count()==1
+                            page.locator(".product-poa-history > summary").click()
+                            page.wait_for_selector(".product-poa-history .weather-stat")
+                            assert page.locator(".product-poa-history .weather-stat").count()==7
+                            assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
+                            assert page.locator(".product-poa-history input[type=number]").count()==9
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                         if route=="events":
                             tl=page.locator(".state-timeline")
