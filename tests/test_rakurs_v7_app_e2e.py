@@ -251,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"state":"available","scenario":{"arrays":[{"slot":i,"tilt":60,"azimuth":220,"kwp":None} for i in (1,2)]},"summary":summary,"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z",**summary}]})
         elif path == "/api/v1/weather/status":
             fields=[{"field":"ghi_wh_m2","available":12,"missing":12,"coverage_pct":50,"latest_utc":"2025-01-01T11:00:00Z","hours_behind_target":12}]
-            self.reply({"nasa":{"state":"partial","rows":24,"expected_hours":24,"missing_hours":0,"last_utc":"2025-01-01T23:00:00Z","target_utc":"2025-01-01T23:00:00Z","fields":fields,"days":[{"date":"2025-01-01","rows":24,"fields":{"ghi_wh_m2":12}}]},"cams":{"state":"complete"},"met":{"state":"available","future_hours":48}})
+            self.reply({"nasa":{"state":"partial","rows":24,"expected_hours":24,"missing_hours":0,"last_utc":"2025-01-01T23:00:00Z","target_utc":"2025-01-01T23:00:00Z","fields":fields,"days":[{"date":"2025-01-01","rows":24,"fields":{"ghi_wh_m2":12}}]},"cams":{"state":"complete"},"met":{"state":"available","future_hours":48},"jobs":{"nasa_daily":{"state":"partial"},"cams_daily":{"state":"failed"},"nasa_weekly":{"state":"not_recorded"}}})
         elif path == "/api/v1/weather/solar":
             sample={"hours":1,"expected_hours":1,"available_values":{"ghi_wh_m2":100,"clear_wh_m2":200},"ghi_wh_m2":100,"clear_wh_m2":200}
             summary={"nasa":sample,"cams":{**sample,"reliability_mean":0.95,"reliability_below_one":1,"components":{"bhi_wh_m2":70,"dhi_wh_m2":30,"bni_wh_m2":200}},"selected":{**sample,"source_hours":{"nasa":1,"cams":0}},"overlap":{"hours":1,"cams_minus_nasa_pct":0}}
@@ -742,6 +742,8 @@ def run():
                             status.locator("summary").first.click()
                             status.locator("tbody tr").first.wait_for()
                             assert "Часткове покриття" in status.inner_text()
+                            assert "Частковий імпорт" in status.inner_text()
+                            assert "Помилка" in status.inner_text()
                             assert "GHI" in status.inner_text()
                             status.locator("details summary").click()
                             assert "2025-01-01" in status.inner_text()

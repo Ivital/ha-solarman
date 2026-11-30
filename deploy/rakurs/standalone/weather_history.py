@@ -273,10 +273,10 @@ def main():
     if os.geteuid()!=0 or not args.approve_location_sharing:
         parser.error("Root and explicit NASA location-sharing approval required")
     from .solar_forecast import load_config
-    config=load_config()
-    if not config:
-        raise SystemExit("Configure the site coordinates first")
     if args.probe:
+        config=load_config()
+        if not config:
+            raise SystemExit("Configure the site coordinates first")
         rows=fetch(config,args.start,args.start)
         summary=summarize([dict(zip(COLS,r[1:])) for r in rows],24)
         print("NASA_PROBE_ROWS="+str(len(rows)))
@@ -285,10 +285,17 @@ def main():
             raise SystemExit("NASA probe lacks complete GHI coverage")
         print("NASA_PROBE=PASS SQLITE_WRITES=0 MYSQL_WRITES=0 MODBUS_COMMANDS=0")
         return
-    with open(str(DB)+".lock","a") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        partial=import_archive(config,args.start,args.end)
-    print("NASA_ARCHIVE_IMPORT="+("PARTIAL" if partial else "COMPLETE")+" MYSQL_WRITES=0 MODBUS_COMMANDS=0")
+    from .weather_run import track
+    kind={35:"nasa_daily",180:"nasa_weekly"}.get(args.rolling_days)
+    with track(kind) as outcome:
+        config=load_config()
+        if not config:
+            raise SystemExit("Configure the site coordinates first")
+        with open(str(DB)+".lock","a") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            partial=import_archive(config,args.start,args.end)
+        outcome["state"]="partial" if partial else "complete"
+        print("NASA_ARCHIVE_IMPORT="+("PARTIAL" if partial else "COMPLETE")+" MYSQL_WRITES=0 MODBUS_COMMANDS=0")
 
 if __name__=="__main__":
     main()

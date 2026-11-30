@@ -225,6 +225,15 @@ function renderWeatherStatus(cycle,host){
         add(tile,element("small","",name),element("strong","",states[s.state]||"Недоступно"),element("small","subtle",key==="met"?(s.future_hours||0)+" год прогнозу · "+date(s.updated_at_utc):date(s.last_utc)+" · "+(s.rows??"—")+" год"));stats.appendChild(tile);
       }
       add(body,stats,element("p","subtle","Час Europe/Kyiv. Статус зчитується з локальних архівів і кешу без зовнішнього запиту. Цільова дата NASA: UTC −8 діб; CAMS: UTC −1 доба. Це налаштування імпортерів, не гарантія публікації."));
+      const jobs=data.jobs||{},runStates={running:"Виконується",complete:"Завершено",partial:"Частковий імпорт",failed:"Помилка",interrupted:"Ймовірно перервано",not_recorded:"Ще не зареєстровано",unavailable:"Недоступно"};
+      const runs=element("div","weather-stats");
+      for(const [key,label] of [["nasa_daily","NASA · 35 діб"],["nasa_weekly","NASA · 180 діб"],["cams_daily","CAMS · щоденне"]]){
+        const r=jobs[key]||{},tile=element("div","weather-stat");
+        const state=runStates[r.state]||"Немає квитанції";
+        add(tile,element("small","",label),element("strong","",state+(r.overdue?" · прострочено":"")),element("small","subtle",date(r.finished_at_utc||r.started_at_utc)));
+        runs.appendChild(tile);
+      }
+      add(body,element("h3","","Останні запуски імпорту"),runs,element("p","subtle","Квитанції створюються новою версією імпортерів. Відсутність квитанції не доводить відсутність таймера. Помилка або тривалий незавершений запуск потребують перевірки адміністратором."));
       for(const [key,name] of [["nasa","NASA POWER"],["cams","CAMS ADS"]]){
         const s=data[key];if(!s?.fields?.length)continue;
         add(body,element("h3","",name+" · "+s.rows+" / "+s.expected_hours+" год у наявному інтервалі"),element("p","subtle","Ціль: "+date(s.target_utc)+" · відсутні часові мітки: "+s.missing_hours));

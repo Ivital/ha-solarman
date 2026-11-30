@@ -105,21 +105,10 @@ def main():
     if args.apply and not args.approve_location_sharing:
         parser.error("Explicit approval of recurring ADS requests required")
     logging.disable(logging.CRITICAL)
+    from .weather_run import track
     try:
-        config=load_config()
-        if not config:
-            raise ValueError("Site configuration missing")
-        token=credentials()
-        today=datetime.now(nasa.UTC).date()
-        if args.check:
-            import cdsapi
-            start,end,_=archive_plan(config,today)
-            print("CAMS_REFRESH_RANGE",start,end)
-            print("CAMS_ADS_PREFLIGHT=PASS (no network)")
-            return
-        counts=refresh(config,token,today)
-        print("CAMS_MERGE="+json.dumps(counts,sort_keys=True))
-        print("CAMS_REFRESH=PASS MYSQL_WRITES=0 MODBUS_COMMANDS=0")
+        with track("cams_daily" if args.apply else None):
+            _execute(args)
     except Exception as exc:
         # Do not log exception text, request payload, signed URL or token.
         status=getattr(getattr(exc,"response",None),"status_code",None)
@@ -127,6 +116,23 @@ def main():
         if isinstance(status,int):
             print("HTTP_STATUS="+str(status))
         raise SystemExit(1) from None
+
+def _execute(args):
+    config=load_config()
+    if not config:
+        raise ValueError("Site configuration missing")
+    token=credentials()
+    today=datetime.now(nasa.UTC).date()
+    if args.check:
+        import cdsapi
+        start,end,_=archive_plan(config,today)
+        print("CAMS_REFRESH_RANGE",start,end)
+        print("CAMS_ADS_PREFLIGHT=PASS (no network)")
+        return
+    counts=refresh(config,token,today)
+    print("CAMS_MERGE="+json.dumps(counts,sort_keys=True))
+    print("CAMS_REFRESH=PASS MYSQL_WRITES=0 MODBUS_COMMANDS=0")
+
 
 if __name__=="__main__":
     main()

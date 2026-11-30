@@ -7,6 +7,7 @@ import sqlite3
 from . import weather_history as nasa
 from . import solar_resource as cams
 from . import solar_forecast as met
+from . import weather_run
 
 def archive_status(path,table,columns,target_day):
     result={"state":"unavailable","fields":[],"days":[]}
@@ -83,4 +84,5 @@ def report(now=None,nasa_path=None,cams_path=None,met_path=None):
     return {"checked_at_utc":nasa.iso(now.timestamp()),
             "nasa":archive_status(nasa_path or nasa.DB,"weather",nasa.COLS,today-timedelta(days=8)),
             "cams":archive_status(cams_path or cams.DB,"solar",cams.COLS,today-timedelta(days=1)),
-            "met":forecast_cache_status(now.timestamp(),met_path)}
+            "met":forecast_cache_status(now.timestamp(),met_path),
+            "jobs":{kind:weather_run.read_receipt(kind,now) for kind in weather_run.KINDS}}
