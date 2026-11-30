@@ -944,3 +944,14 @@ body[data-theme] .pair-detail-row{border-bottom:1px solid var(--ux-line)}
 .weather-stat strong{font-size:18px;font-variant-numeric:tabular-nums}
 .weather-table-scroll{overflow:auto;max-width:100%;max-height:400px}.weather-hourly table{min-width:760px}
 .weather-analysis .product-echarts-canvas{height:clamp(220px,20vw,300px)}
+
+/* Future-weather strip, independent of archive controls. */
+.overview-weather-host:has(.overview-weather[hidden]){display:none}
+.overview-weather[hidden]{display:none!important}
+body[data-theme] .overview-weather{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:9px 12px;margin:0 0 10px;background:var(--ux-subtle);border:1px solid var(--ux-line);border-radius:12px;color:var(--ux-ink)}
+.overview-weather-heading,.overview-weather-metric{display:grid;gap:3px;min-width:0}
+.overview-weather-heading small,.overview-weather-metric small,.overview-weather-source{font-size:11px;color:var(--ux-muted)}
+.overview-weather-metrics{display:flex;flex:1;flex-wrap:wrap;gap:6px 20px}
+.overview-weather-metric strong{font-size:14px;font-variant-numeric:tabular-nums}
+.overview-weather-link{font-size:12px;font-weight:650;color:var(--ux-link)}
+@media(max-width:600px){.overview-weather-heading{flex-basis:100%}.overview-weather-metrics{flex-basis:100%;gap:5px 12px}.overview-weather-metric strong{font-size:13px}.overview-weather-source{flex:1}}

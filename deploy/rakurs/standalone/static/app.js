@@ -570,6 +570,47 @@ function dashboardConfigurator(deck,values){
   return wrapper;
 }
 
+// Future weather is independent of the selected archive frame and Deye picker.
+// Start asynchronously; no external request is made directly by the browser.
+function renderOverviewWeather(cycle,host){
+  const panel=element("section","overview-weather");
+  panel.hidden=true;
+  panel.setAttribute("aria-label","Прогноз погоди для електростанції");
+  host.appendChild(panel);
+  api("/solar-forecast").then(data=>{
+    if(!current(cycle))return;
+    if(data.state==="not_configured")return;
+    const heading=element("div","overview-weather-heading");
+    add(heading,element("strong","","Погода · 48 годин"),
+      element("small","subtle",["available","weather_only"].includes(data.state)&&data.updated_at_utc?"Отримано "+time(data.updated_at_utc):"Прогноз тимчасово недоступний"));
+    const link=element("a","overview-weather-link","Детальніше →");link.href="#/pv";
+    panel.replaceChildren(heading);
+    const s=data.weather?.summary;
+    if(["available","weather_only"].includes(data.state)&&s){
+      const metrics=element("div","overview-weather-metrics");
+      const fmt=(x,unit)=>x!==null&&x!==undefined&&Number.isFinite(Number(x))?pretty(Number(x),1)+" "+unit:"—";
+      const tile=(label,value,coverage)=>{
+        const item=element("div","overview-weather-metric");
+        add(item,element("small","",label),element("strong","",value));
+        item.title="Покриття прогнозу: "+(coverage??0)+" / 48 год";
+        return item;
+      };
+      const count=s.coverage||{};
+      const temp=s.temperature_min_c==null||s.temperature_max_c==null?"—":pretty(Number(s.temperature_min_c),1)+"…"+pretty(Number(s.temperature_max_c),1)+" °C";
+      add(metrics,tile("Температура",temp,count.temperature_2m),
+        tile("Хмарність",fmt(s.cloud_mean_pct,"%"),count.cloud_cover),
+        tile("Опади",fmt(s.precipitation_mm,"мм"),count.precipitation));
+      panel.appendChild(metrics);
+      const meta=element("small","overview-weather-source","Прогноз · "+(data.provider==="MET Norway"?"MET Norway · CC BY 4.0":"Open-Meteo"));
+      panel.appendChild(meta);
+    }else panel.appendChild(element("span","subtle","Метеодані недоступні"));
+    panel.appendChild(link);panel.hidden=false;
+  }).catch(()=>{
+    if(!current(cycle))return;
+    const link=element("a","overview-weather-link","Погода тимчасово недоступна · Детальніше →");link.href="#/pv";
+    panel.replaceChildren(link);panel.hidden=false;
+  });
+}
 async function renderOverview(cycle, primedValues = null, preparedDevices = null) {
   addStatusMessage();
   const v7 = Boolean(window.RakursV7 && window.RakursV7.enabled());
@@ -645,6 +686,9 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   boardDevices=resolvedDevices||[];
   showBoard(boardDevices,false);
   if (v7) {
+    const weatherHost=element("div","overview-weather-host");
+    main.appendChild(weatherHost);
+    renderOverviewWeather(cycle,weatherHost);
     const stamp=boardDevices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
     const anchor=analysisRange?.end||overviewRange?.end||(stamp.length?Math.max(...stamp):Date.now());
     const host=element("section","product-analytics rakurs-energy-section");
