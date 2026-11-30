@@ -101,6 +101,8 @@ python3 -m py_compile "$HERE/app.py" "$HERE/auth.py" "$HERE/mfa.py" "$HERE/paral
   "$HERE/config_api.py" "$HERE/poll_worker.py" "$HERE/solar_forecast.py" "$HERE/weather_history.py" "$HERE/solar_resource.py" "$HERE/alert_monitor.py"
 python3 tests/test_rakurs_weather_analysis.py
 python3 tests/test_rakurs_weather_history.py
+bash -n "$HERE/install_nasa_timers.sh"
+bash "$HERE/install_nasa_timers.sh" --check
 python3 tests/test_rakurs_solar_resource.py
 python3 "$HERE/rebuild_generated_archive.py" --check
 bash -n "$HERE/install_alert_monitor.sh"
