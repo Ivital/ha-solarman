@@ -169,6 +169,14 @@ def weather_summary(hours):
             "coverage":{key:len(values(key)) for key in WEATHER_FIELDS}}
 
 MET_CACHE = Path("/var/lib/rakurs/met-weather-cache.json")
+# Locationforecast rules revised 2026-11-05: minimum 3h outside Nordic region.
+# Apply this conservative minimum universally, including failed requests.
+MET_MIN_INTERVAL = 3 * 3600
+
+def met_next_request(headers, now):
+    minimum = now + MET_MIN_INTERVAL
+    try:return max(minimum,parsedate_to_datetime(headers["Expires"]).timestamp())
+    except (TypeError,ValueError,KeyError,OverflowError):return minimum
 
 def model_met(payload, now):
     """Map exact one-hour intervals; do not split 6-hour totals or invent GTI."""
@@ -210,9 +218,6 @@ def met_forecast(config, now):
     lat=trunc(config["latitude"]*10000)/10000
     lon=trunc(config["longitude"]*10000)/10000
     identity=[lat,lon,config["contact"]]
-    def expires(headers,now):
-        try:return max(now+1800,parsedate_to_datetime(headers["Expires"]).timestamp())
-        except (TypeError,ValueError,KeyError,OverflowError):return now+1800
     def store(value):
         with tempfile.NamedTemporaryFile(mode="w",dir=MET_CACHE.parent,delete=False,encoding="utf-8") as stream:
             name=stream.name
@@ -228,9 +233,11 @@ def met_forecast(config, now):
             if cached.get("identity")!=identity:cached={}
         except (OSError,ValueError,TypeError):cached={}
         now=time.time()
-        if now>=cached.get("next",0):
+        if now>=max(cached.get("next",0),cached.get("attempted_at",cached.get("at",0))+MET_MIN_INTERVAL):
             headers={"User-Agent":"RAKURS/1 "+config["contact"],"Accept-Encoding":"gzip"}
             if cached.get("modified"):headers["If-Modified-Since"]=cached["modified"]
+            cached.update(identity=identity,attempted_at=now,next=now+MET_MIN_INTERVAL,error=True)
+            store(cached) # Persist the throttle before the request, even on process death.
             req=Request("https://api.met.no/weatherapi/locationforecast/2.0/complete?"+urlencode({"lat":f"{lat:.4f}","lon":f"{lon:.4f}"}),headers=headers)
             try:
                 with build_opener(NoRedirect(),ProxyHandler({})).open(req,timeout=5) as response:
@@ -241,19 +248,19 @@ def met_forecast(config, now):
                     if len(raw)>2_000_000:raise ValueError("MET payload too large")
                     payload=json.loads(raw)
                     model_met(payload,now)
-                    cached={"identity":identity,"payload":payload,"at":now,"next":expires(response.headers,now),"modified":response.headers.get("Last-Modified"),"error":False}
+                    cached={"identity":identity,"payload":payload,"at":now,"attempted_at":now,"next":met_next_request(response.headers,now),"modified":response.headers.get("Last-Modified"),"error":False}
             except HTTPError as exc:
                 if exc.code==304 and cached.get("payload"):
-                    cached.update(next=expires(exc.headers,now),error=False)
+                    cached.update(next=met_next_request(exc.headers,now),error=False)
                 else:
-                    retry=3600
+                    retry=MET_MIN_INTERVAL
                     try:retry=max(retry,int(exc.headers.get("Retry-After","0")))
                     except ValueError:
                         try:retry=max(retry,parsedate_to_datetime(exc.headers["Retry-After"]).timestamp()-now)
                         except (TypeError,ValueError,KeyError,OverflowError):pass
-                    cached.update(identity=identity,next=now+retry,error=True)
+                    cached.update(identity=identity,next=max(now+retry,met_next_request(exc.headers,now)),error=True)
             except (OSError,ValueError,TypeError,KeyError):
-                cached.update(identity=identity,next=now+3600,error=True)
+                cached.update(identity=identity,next=now+MET_MIN_INTERVAL,error=True)
             store(cached)
         # Never silently present expired weather after a failed refresh.
         if cached.get("error") or not cached.get("payload"):
