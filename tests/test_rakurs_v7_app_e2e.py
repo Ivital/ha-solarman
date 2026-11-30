@@ -809,6 +809,8 @@ def run():
                             page.keyboard.press("Home")
                             assert label.text_content()!=before,route
                         if route in {"pv","battery","grid","load","inverter"}:
+                            if route=="pv":
+                                page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
                             search=page.locator(".catalog-controls input")
                             search.fill("неможливий_ключ")
                             assert page.locator(".product-metric-catalog .metric:visible").count() == 0
