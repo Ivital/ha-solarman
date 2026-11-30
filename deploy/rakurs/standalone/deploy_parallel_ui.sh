@@ -19,7 +19,7 @@ VHOST=/etc/nginx/sites-available/rakurs-https.conf
 VHOST_TEMPLATE="$HERE/nginx-standalone-static.conf"
 FILES=(
   app.py auth.py mfa.py config_api.py poll_worker.py parallel_support.py modbus_archive.py modbus_wire.py
-  mysql_transport.py solar_forecast.py weather_history.py solar_resource.py cams_refresh.py alert_monitor.py templates/index.html templates/login.html templates/deye_server.html
+  mysql_transport.py solar_forecast.py weather_history.py solar_resource.py cams_refresh.py weather_status.py alert_monitor.py templates/index.html templates/login.html templates/deye_server.html
   static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css
   static/rakurs-logo.png static/app.js static/app-stable-20261124.js
   static/app-parallel-twin-20261125.js static/parallel-twin-20261125.css
@@ -41,7 +41,7 @@ grep -Fxq "CacheDirectoryMode=0750" "$HERE/weather-cache.conf"
 for path in "${FILES[@]}"; do
   test -s "$HERE/$path" || { echo "STOP: missing $path" >&2; exit 2; }
 done
-grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product59"' "$HERE/templates/index.html"
+grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product61"' "$HERE/templates/index.html"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app-stable-20261124.js"
 grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-57"' "$HERE/templates/index.html"
@@ -104,7 +104,7 @@ python3 tests/test_rakurs_weather_history.py
 bash -n "$HERE/install_nasa_timers.sh"
 bash "$HERE/install_nasa_timers.sh" --check
 python3 tests/test_rakurs_solar_resource.py
-python3 -m py_compile "$HERE/cams_refresh.py"
+python3 -m py_compile "$HERE/cams_refresh.py" "$HERE/weather_status.py"
 bash -n "$HERE/install_cams_timer.sh"
 bash "$HERE/install_cams_timer.sh" --check
 python3 "$HERE/rebuild_generated_archive.py" --check

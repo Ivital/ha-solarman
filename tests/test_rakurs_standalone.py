@@ -188,6 +188,14 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(report.call_count,1)
             self.assertEqual(self.client.get("/api/v1/weather/solar?date=2025-02-30&period=day").status_code,400)
 
+    def test_weather_status_local_only(self):
+        with patch("standalone.weather_status.report",return_value={"nasa":{"state":"partial"}}) as report, patch("standalone.solar_forecast.forecast") as remote:
+            response=self.client.get("/api/v1/weather/status")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json()["nasa"]["state"],"partial")
+            report.assert_called_once()
+            remote.assert_not_called()
+
     def test_weather_history_local_only_and_bad_date(self):
         with patch("standalone.weather_history.report",return_value={"state":"not_imported","buckets":[]}) as report, patch("standalone.weather_history.fetch") as remote:
             response=self.client.get("/api/v1/weather/history?date=2025-01-01&period=month")

@@ -1268,6 +1268,12 @@ def solar_calendar():
     return jsonify(serialize({"days":days, "kwp":{str(a["slot"]):a["kwp"] for a in (cfg or {}).get("arrays", [])}}))
 
 
+@app.get("/api/v1/weather/status")
+def weather_source_status():
+    from .weather_status import report
+    return jsonify(report())
+
+
 @app.get("/api/v1/weather/history")
 def weather_history():
     import sqlite3

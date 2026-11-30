@@ -205,6 +205,44 @@ function renderSolarForecast(cycle,host=main){
   }
   box.addEventListener("toggle",refresh);retry.onclick=()=>{loaded=false;refresh();};
 }
+function renderWeatherStatus(cycle,host){
+  const box=element("details","product-analytics weather-source-status"),body=element("div","");
+  add(box,element("summary","","Стан джерел · повнота та актуальність"),body);host.appendChild(box);
+  const labels={temperature_c:"Температура",humidity_pct:"Вологість",wind_ms:"Вітер",precipitation_mm:"Опади",ghi_wh_m2:"GHI",clear_wh_m2:"Clear-sky GHI",toa_wh_m2:"TOA",bhi_wh_m2:"BHI",dhi_wh_m2:"DHI",bni_wh_m2:"BNI",clear_bhi_wh_m2:"Clear-sky BHI",clear_dhi_wh_m2:"Clear-sky DHI",clear_bni_wh_m2:"Clear-sky BNI",reliability:"Надійність"};
+  let rev=0;
+  const date=v=>v?new Date(v).toLocaleString("uk-UA",{timeZone:"Europe/Kyiv"}):"—";
+  async function refresh(){
+    const token=++rev;if(!box.open||!current(cycle))return;
+    body.replaceChildren(element("p","subtle","Перевірка локальних архівів…"));
+    try{
+      const data=await api("/weather/status");
+      if(!current(cycle)||token!==rev||!box.open)return;
+      clear(body);
+      const states={complete:"Повний архів",partial:"Часткове покриття",available:"Доступний",expired:"Кеш застарів",error:"Помилка оновлення",not_imported:"Не імпортовано",no_data:"Немає даних",not_configured:"Не налаштовано",unavailable:"Недоступно"};
+      const stats=element("div","weather-stats");
+      for(const [key,name] of [["nasa","NASA POWER"],["cams","CAMS ADS"],["met","MET Norway"]]){
+        const s=data[key]||{},tile=element("div","weather-stat");
+        add(tile,element("small","",name),element("strong","",states[s.state]||"Недоступно"),element("small","subtle",key==="met"?(s.future_hours||0)+" год прогнозу · "+date(s.updated_at_utc):date(s.last_utc)+" · "+(s.rows??"—")+" год"));stats.appendChild(tile);
+      }
+      add(body,stats,element("p","subtle","Час Europe/Kyiv. Статус зчитується з локальних архівів і кешу без зовнішнього запиту. Цільова дата NASA: UTC −8 діб; CAMS: UTC −1 доба. Це налаштування імпортерів, не гарантія публікації."));
+      for(const [key,name] of [["nasa","NASA POWER"],["cams","CAMS ADS"]]){
+        const s=data[key];if(!s?.fields?.length)continue;
+        add(body,element("h3","",name+" · "+s.rows+" / "+s.expected_hours+" год у наявному інтервалі"),element("p","subtle","Ціль: "+date(s.target_utc)+" · відсутні часові мітки: "+s.missing_hours));
+        if(s.reliability)add(body,element("p","subtle","Придатні години (reliability > 0): "+s.reliability.usable_hours+" · нижче 1: "+s.reliability.below_one_hours));
+        const table=element("table",""),head=element("thead",""),row=element("tr",""),rows=element("tbody","");
+        for(const v of ["Параметр","Повнота","Пропуски","Останній запис","Відставання, год"])row.appendChild(element("th","",v));head.appendChild(row);
+        for(const f of s.fields){const tr=element("tr","");for(const v of [labels[f.field]||f.field,pretty(f.coverage_pct,2)+"%",String(f.missing),date(f.latest_utc),String(f.hours_behind_target??"—")])tr.appendChild(element("td","",v));rows.appendChild(tr);}
+        add(table,head,rows);const wrap=element("div","weather-table-scroll");wrap.appendChild(table);body.appendChild(wrap);
+        const detail=element("details","");detail.appendChild(element("summary","","Пропуски за останні 90 діб UTC"));
+        const incomplete=s.days.filter(d=>d.rows!==24||Object.values(d.fields).some(v=>v!==24));
+        if(!incomplete.length)detail.appendChild(element("p","subtle","Усі години наявні."));
+        else for(const d of incomplete)detail.appendChild(element("p","subtle",d.date+" · "+Object.entries(d.fields).filter(([,v])=>v!==24).map(([k,v])=>(labels[k]||k)+": "+v+"/24").join(" · ")));
+        body.appendChild(detail);
+      }
+    }catch(_){if(current(cycle)&&token===rev)body.replaceChildren(createEmpty("Діагностика недоступна","Повторіть відкриття розділу."));}
+  }
+  box.addEventListener("toggle",()=>{if(box.open)refresh();else rev++;});
+}
 function renderWeatherHistory(cycle,host=main){
   const box=element("details","product-analytics product-weather-history");
   const tools=element("div","product-analytics-controls"),body=element("div","");
@@ -945,7 +983,7 @@ async function renderGroup(groups, title, cycle) {
     const host=element("section","product-analytics solar-analysis"),track=element("section","product-analytics product-mppt");
     panes.overview.appendChild(host);technical.appendChild(track);
     renderSolarAnalysis(cycle,host,track).catch(()=>{if(current(cycle))host.textContent="Сонячна аналітика недоступна.";});
-    renderSolarForecast(cycle,panes.weather);renderWeatherHistory(cycle,panes.weather);
+    renderWeatherStatus(cycle,panes.weather);renderSolarForecast(cycle,panes.weather);renderWeatherHistory(cycle,panes.weather);
     renderCamsAnalysis(cycle,panes.resource);renderPoaScenario(cycle,panes.optimize);
   }
   let sharedDevice=null;

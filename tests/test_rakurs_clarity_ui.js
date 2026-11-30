@@ -280,7 +280,7 @@ async function run() {
   assert(css.includes("@media(max-width:760px)"));
   assert(css.includes("prefers-reduced-motion"));
   assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261130-59"'));
-  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product59"'));
+  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product61"'));
   assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-57"'));
   assert(html.indexOf('src="/static/rakurs-product-charts.js')<html.indexOf('src="/static/app-parallel-twin-20261125.js'));
   assert(/\.trend-section\.full-trends \.trend-grid\s*\{\s*grid-template-columns:\s*repeat\(2,minmax\(0,1fr\)\)/.test(chartCss),
@@ -745,7 +745,7 @@ async function run() {
   byClass(app.main,"solar-tab")[4].listeners.click();
   assert.equal(byClass(app.main,"solar-pane-technical")[0].hidden,false);
   assert.equal(byClass(app.main,"solar-pane-overview")[0].hidden,true);
-  assert.equal(app.requestedModules.filter(u=>u.endsWith("rakurs-equipment-routes.js?v=rakurs-energy-monitor-20261129-54-r20")).length,1,"V59 equipment module loaded exactly once with its new cache key");
+  assert.equal(app.requestedModules.filter(u=>u.endsWith("rakurs-equipment-routes.js?v=rakurs-energy-monitor-20261129-54-r21")).length,1,"V61 equipment module loaded exactly once with its new cache key");
   console.log("CLARITY_SIGNAL_FILTER=PASS");
 
   app.loc.hash="#/history";
