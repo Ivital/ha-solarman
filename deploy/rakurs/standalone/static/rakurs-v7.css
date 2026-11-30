@@ -955,3 +955,5 @@ body[data-theme] .overview-weather{display:flex;flex-wrap:wrap;align-items:cente
 .overview-weather-metric strong{font-size:14px;font-variant-numeric:tabular-nums}
 .overview-weather-link{font-size:12px;font-weight:650;color:var(--ux-link)}
 @media(max-width:600px){.overview-weather-heading{flex-basis:100%}.overview-weather-metrics{flex-basis:100%;gap:5px 12px}.overview-weather-metric strong{font-size:13px}.overview-weather-source{flex:1}}
+
+.product-weather-history>summary{cursor:pointer;font-weight:650}.product-weather-history .product-analytics-controls{margin:10px 0}.product-weather-history .weather-comparison{margin-top:12px}.product-weather-history .product-echarts-canvas{height:clamp(220px,20vw,300px)}

@@ -1,0 +1,200 @@
+"""NASA POWER historic weather: offline web reads; explicit administrator import.
+Hourly source timestamps are preserved; no inferred plane-of-array irradiance or PV.
+"""
+import argparse
+import calendar
+from datetime import date, datetime, timedelta, timezone
+import fcntl
+import grp
+import json
+import math
+import os
+from pathlib import Path
+import sqlite3
+import stat
+import tempfile
+import time
+from urllib.parse import urlencode
+from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
+from zoneinfo import ZoneInfo
+
+ZONE = ZoneInfo("Europe/Kyiv")
+UTC = timezone.utc
+FIRST = date(2025, 1, 1)
+DB = Path("/etc/rakurs/weather-history.sqlite3")
+# Native hourly energy per area, not tilted-plane irradiance.
+FIELDS = {
+    "T2M": ("temperature_c", ("C", "°C"), -90, 65),
+    "RH2M": ("humidity_pct", ("%",), 0, 100),
+    "WS10M": ("wind_ms", ("m/s",), 0, 120),
+    "PRECTOTCORR": ("precipitation_mm", ("mm/hour", "mm/h"), 0, 500),
+    "ALLSKY_SFC_SW_DWN": ("ghi_wh_m2", ("Wh/m^2", "Wh/m²"), 0, 2000),
+    "CLRSKY_SFC_SW_DWN": ("clear_wh_m2", ("Wh/m^2", "Wh/m²"), 0, 2000),
+}
+COLS = tuple(x[0] for x in FIELDS.values())
+
+def iso(stamp):
+    return datetime.fromtimestamp(stamp, UTC).isoformat().replace("+00:00", "Z")
+
+def midnight(d):
+    return int(datetime(d.year, d.month, d.day, tzinfo=ZONE).timestamp())
+
+def bounds(day, period):
+    if period == "day":
+        lo, hi = midnight(day), midnight(day + timedelta(days=1))
+        return [(t, t+3600, datetime.fromtimestamp(t, ZONE).strftime("%H:%M %z")) for t in range(lo, hi, 3600)]
+    if period == "month":
+        dates = [date(day.year, day.month, i) for i in range(1, calendar.monthrange(day.year,day.month)[1]+1)]
+        return [(midnight(d), midnight(d+timedelta(days=1)), d.isoformat()) for d in dates]
+    if period == "year":
+        dates = [date(day.year, m, 1) for m in range(1,13)] + [date(day.year+1,1,1)]
+        return [(midnight(a),midnight(b),a.strftime("%Y-%m")) for a,b in zip(dates,dates[1:])]
+    raise ValueError("Unknown period")
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+
+def normalize(payload, start, end):
+    header=payload["header"]
+    if header.get("time_standard") != "UTC":
+        raise ValueError("NASA POWER response is not UTC")
+    fill=header.get("fill_value",-999)
+    params=payload["properties"]["parameter"]
+    units=payload["parameters"]
+    for key, (_, allowed, _, _) in FIELDS.items():
+        if units.get(key,{}).get("units") not in allowed:
+            raise ValueError("Unexpected NASA unit: "+key)
+        if not isinstance(params.get(key),dict):
+            raise ValueError("Missing NASA parameter: "+key)
+    rows=[]
+    t=datetime.combine(start, datetime.min.time(), UTC)
+    stop=datetime.combine(end+timedelta(days=1), datetime.min.time(), UTC)
+    while t<stop:
+        label=t.strftime("%Y%m%d%H")
+        values=[]
+        for key,(_,_,low,high) in FIELDS.items():
+            val=params[key].get(label)
+            if isinstance(val,bool) or not isinstance(val,(int,float)) or not math.isfinite(val) or val==fill or not low<=val<=high:
+                val=None
+            values.append(val)
+        if any(v is not None for v in values):
+            rows.append((int(t.timestamp()), *values))
+        t+=timedelta(hours=1)
+    return rows
+
+def fetch(config,start,end):
+    q={"parameters":",".join(FIELDS),"community":"RE","longitude":config["longitude"],"latitude":config["latitude"],"start":start.strftime("%Y%m%d"),"end":end.strftime("%Y%m%d"),"format":"JSON","time-standard":"UTC"}
+    req=Request("https://power.larc.nasa.gov/api/temporal/hourly/point?"+urlencode(q),headers={"User-Agent":"RAKURS weather history/1"})
+    with build_opener(NoRedirect(), ProxyHandler({})).open(req,timeout=45) as response:
+        raw=response.read(2_000_001)
+    if len(raw)>2_000_000:
+        raise ValueError("NASA response exceeds bounded payload")
+    return normalize(json.loads(raw),start,end)
+
+def connect_read(path=DB):
+    st=path.stat()
+    if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o027 or st.st_uid!=0:
+        raise ValueError("Weather archive must be root-owned, read-only to service")
+    return sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)
+
+def summarize(rows, expected):
+    result={"expected_hours":expected,"coverage":{}}
+    for col in COLS:
+        vals=[row[col] for row in rows if row[col] is not None]
+        result["coverage"][col]=len(vals)
+        if len(vals)!=expected or not vals:
+            result[col]=None
+        elif col.endswith("_wh_m2") or col=="precipitation_mm":
+            result[col]=round(sum(vals),4)
+        else:
+            result[col]=round(sum(vals)/len(vals),4)
+    return result
+
+def report(day, period, path=DB):
+    intervals=bounds(day,period)
+    try:
+        connection=connect_read(path)
+    except FileNotFoundError:
+        return {"state":"not_imported","source":"NASA POWER","buckets":[]}
+    with connection:
+        connection.row_factory=sqlite3.Row
+        metadata=dict(connection.execute("SELECT key,value FROM metadata"))
+        extent=connection.execute("SELECT min(stamp),max(stamp) FROM weather").fetchone()
+        rows=connection.execute("SELECT * FROM weather WHERE stamp>=? AND stamp<? ORDER BY stamp",(intervals[0][0],intervals[-1][1])).fetchall()
+    connection.close()
+    by_stamp={row["stamp"]:row for row in rows}
+    buckets=[]
+    for lo,hi,label in intervals:
+        selected=[by_stamp[t] for t in range(lo,hi,3600) if t in by_stamp]
+        buckets.append({"start":iso(lo),"end":iso(hi),"label":label,**summarize(selected,(hi-lo)//3600)})
+    return {"state":"available" if rows else "no_data","source":"NASA POWER",
+            "kind":"gridded_reanalysis_satellite","time_standard":"UTC","calendar":"Europe/Kyiv",
+            "imported_at_utc":metadata.get("imported_at_utc"),"first_utc":iso(extent[0]) if extent[0] is not None else None,
+            "last_utc":iso(extent[1]) if extent[1] is not None else None,
+            "period":period,"date":day.isoformat(),"summary":summarize(rows,(intervals[-1][1]-intervals[0][0])//3600),"buckets":buckets}
+
+def import_archive(config,first,last):
+    # UTC day chunks, including the prior UTC day needed for Kyiv January 1.
+    gid=grp.getgrnam("rakurs").gr_gid
+    with tempfile.NamedTemporaryFile(dir=DB.parent,prefix=".weather-stage-",delete=False) as stage:
+        tmp=Path(stage.name)
+    try:
+        with sqlite3.connect(tmp) as con:
+            if DB.exists():
+                with connect_read() as old:
+                    old.backup(con)
+                old.close()
+                stored=dict(con.execute("SELECT key,value FROM metadata"))
+                if stored.get("site")!=json.dumps([config["latitude"],config["longitude"]]):
+                    raise ValueError("Archive coordinates changed; refusing to mix sites")
+            con.execute("CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+            con.execute("CREATE TABLE IF NOT EXISTS weather(stamp INTEGER PRIMARY KEY,"+",".join(c+" REAL" for c in COLS)+")")
+            start=first-timedelta(days=1)
+            while start<=last:
+                end=min(last,start+timedelta(days=30))
+                rows=fetch(config,start,end)
+                if not rows or not any(r[-2] is not None for r in rows):
+                    raise ValueError("NASA POWER chunk lacks solar data: "+str(start))
+                con.executemany("INSERT OR REPLACE INTO weather VALUES("+",".join("?" for _ in range(1+len(COLS)))+")",rows)
+                print("NASA_CHUNK",start,end,"ROWS",len(rows),flush=True)
+                start=end+timedelta(days=1)
+                if start<=last:time.sleep(2)
+            con.executemany("INSERT OR REPLACE INTO metadata VALUES(?,?)",[("site",json.dumps([config["latitude"],config["longitude"]])),("imported_at_utc",datetime.now(UTC).isoformat())])
+            assert con.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+            n=con.execute("SELECT count(*) FROM weather").fetchone()[0]
+        con.close()
+        os.chown(tmp,0,gid)
+        os.chmod(tmp,0o640)
+        with tmp.open("rb") as stream:os.fsync(stream.fileno())
+        os.replace(tmp,DB)
+        print("NASA_ARCHIVE_ROWS="+str(n))
+    finally:
+        tmp.unlink(missing_ok=True)
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--apply",action="store_true")
+    parser.add_argument("--approve-location-sharing",action="store_true")
+    parser.add_argument("--start",type=date.fromisoformat,default=FIRST)
+    parser.add_argument("--end",type=date.fromisoformat,default=datetime.now(UTC).date()-timedelta(days=8))
+    args=parser.parse_args()
+    if not FIRST<=args.start<=args.end<=datetime.now(UTC).date()-timedelta(days=8) or (args.end-args.start).days>1096:
+        parser.error("Invalid date range; latest allowed date is eight days ago")
+    print("NASA_RANGE",args.start,args.end)
+    if not args.apply:
+        print("NASA_ARCHIVE_CHECK=PASS (no network)")
+        return
+    if os.geteuid()!=0 or not args.approve_location_sharing:
+        parser.error("Root and explicit NASA location-sharing approval required")
+    from .solar_forecast import load_config
+    config=load_config()
+    if not config:
+        raise SystemExit("Configure the site coordinates first")
+    with open(str(DB)+".lock","a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        import_archive(config,args.start,args.end)
+    print("NASA_ARCHIVE_IMPORT=COMPLETE MYSQL_WRITES=0 MODBUS_COMMANDS=0")
+
+if __name__=="__main__":
+    main()

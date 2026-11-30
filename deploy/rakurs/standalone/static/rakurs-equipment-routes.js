@@ -184,6 +184,77 @@ function renderSolarForecast(cycle){
   }
   box.addEventListener("toggle",refresh);
 }
+function renderWeatherHistory(cycle){
+  const box=element("details","product-analytics product-weather-history");
+  const tools=element("div","product-analytics-controls"),body=element("div","");
+  box.appendChild(element("summary","","Історична погода та сонячне опромінення · NASA POWER"));
+  const period=settingsField(tools,"Період погодного архіву","month","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
+  const date=settingsField(tools,"Дата погодного архіву",sharedDay(Date.now()),"date");date.min="2025-01-01";
+  const button=element("button","rv7-range","Показати");button.type="button";
+  const sync=element("button","rv7-range","Дата енергетичного архіву");sync.type="button";
+  add(tools,button,sync);add(box,tools,body);main.appendChild(box);
+  let revision=0;
+  async function refresh(){
+    if(!box.open||!current(cycle)||!/^\d{4}-\d{2}-\d{2}$/.test(date.value))return;
+    const token=++revision,mode=period.value||"month",day=date.value;
+    body.replaceChildren(element("p","subtle","Читання локального архіву…"));
+    try{
+      const query=new URLSearchParams({period:mode,date:day});
+      const data=await api("/weather/history?"+query);
+      if(!current(cycle)||token!==revision)return;
+      clear(body);
+      if(data.state!=="available"){
+        body.appendChild(createEmpty(data.state==="not_imported"?"Архів ще не завантажено":"Метеодані відсутні",data.state==="not_imported"?"Потрібен імпорт NASA POWER адміністратором.":"Виберіть інший період; сонячні дані публікуються із затримкою."));
+        return;
+      }
+      add(body,element("p","subtle","NASA POWER · супутникові та модельні дані; опромінення горизонтальної поверхні, не площини панелей. Календар Europe/Kyiv."),
+        element("small","subtle","Завантажено: "+time(data.imported_at_utc)));
+      const fields=[["ghi_wh_m2","Опромінення","кВт·год/м²",.001],["clear_wh_m2","Безхмарне опромінення","кВт·год/м²",.001],["temperature_c","Температура","°C",1],["humidity_pct","Вологість","%",1],["wind_ms","Вітер","м/с",1],["precipitation_mm","Опади","мм",1]];
+      const fmt=(val,f)=>val==null?"—":pretty(Number(val)*f,2);
+      const stats=element("div","weather-stats");
+      for(const [key,label,unit,factor] of fields){
+        const item=element("div","weather-stat"),s=data.summary;
+        add(item,element("small","",label),element("strong","",fmt(s[key],factor)+(s[key]==null?"":" "+unit)),element("small","subtle",(s.coverage?.[key]??0)+" / "+s.expected_hours+" год"));stats.appendChild(item);
+      }
+      body.appendChild(stats);
+      const buckets=data.buckets||[],first=Date.parse(buckets[0]?.start),last=Date.parse(buckets.at(-1)?.end);
+      const charts=[["Сонячне опромінення",["ghi_wh_m2","clear_wh_m2"]],["Температура",["temperature_c"]],["Вологість",["humidity_pct"]],["Вітер",["wind_ms"]],["Опади",["precipitation_mm"]]];
+      for(const [label,keys] of charts){
+        const lines=keys.map(key=>{const [,name,,factor]=fields.find(f=>f[0]===key);return {label:name,key,slot:1,forecast:false,points:buckets.map(b=>({observed_at_utc:b.start,value_decimal:b[key]==null?null:Number(b[key])*factor}))};});
+        if(lines.some(l=>l.points.some(p=>p.value_decimal!=null))){
+          const unit=fields.find(f=>f[0]===keys[0])[2];
+          body.appendChild(element("h3","",label));body.appendChild(multiDeviceChart(lines,unit,first,last));
+        }
+      }
+      const details=element("details","weather-hourly"),table=element("table",""),head=element("tr","");
+      details.appendChild(element("summary","","Таблиця погодного архіву"));
+      head.appendChild(element("th","","Інтервал · Київ"));
+      for(const [,label,unit] of fields)head.appendChild(element("th","",label+", "+unit));
+      const thead=element("thead","");thead.appendChild(head);table.appendChild(thead);
+      const tbody=element("tbody","");
+      for(const b of buckets){const row=element("tr","");row.appendChild(element("td","",b.label));for(const [key,,,factor] of fields){const cell=element("td","",fmt(b[key],factor));cell.title=(b.coverage?.[key]??0)+" / "+b.expected_hours+" год";row.appendChild(cell);}tbody.appendChild(row);}
+      table.appendChild(tbody);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);details.appendChild(scroll);body.appendChild(details);
+      const credit=element("a","","Дані NASA POWER");credit.href="https://power.larc.nasa.gov/";credit.target="_blank";credit.rel="noopener noreferrer";body.appendChild(credit);
+      // Counter comparison is strictly interval-aligned; no PV efficiency inferred.
+      try{
+        const energy=await api("/energy/profile?"+query);
+        if(!current(cycle)||token!==revision)return;
+        const map=new Map((energy.buckets||[]).map(b=>[Date.parse(b.start)+"|"+Date.parse(b.end),b]));
+        const pairs=buckets.flatMap(b=>{const e=map.get(Date.parse(b.start)+"|"+Date.parse(b.end)),r=e&&productCharts()?.energyReading(e,"pv");return b.ghi_wh_m2!=null&&r?.status==="full"&&r.value!=null?[{b,pv:r.value}]:[];});
+        const compare=element("section","weather-comparison");compare.appendChild(element("h3","","Опромінення та збережена генерація"));
+        compare.appendChild(element("p","subtle","Спільні повні інтервали: "+pairs.length+" / "+buckets.length+". Збережена генерація може бути розрахунковою. Це не оцінка фактичного ККД."));
+        if(pairs.length){
+          const paired=element("div","weather-stats");
+          for(const [label,value] of [["Опромінення",pretty(pairs.reduce((s,p)=>s+p.b.ghi_wh_m2,0)/1000,2)+" кВт·год/м²"],["Генерація двох Deye",pretty(pairs.reduce((s,p)=>s+p.pv,0),2)+" кВт·год"]]){const item=element("div","weather-stat");add(item,element("small","",label),element("strong","",value));paired.appendChild(item);}
+          compare.appendChild(paired);
+          compare.appendChild(multiDeviceChart([{label:"PV обидва Deye",key:"pv_power",slot:1,points:pairs.map(p=>({observed_at_utc:p.b.start,value_decimal:p.pv}))}],"кВт·год",first,last));
+        }
+        body.appendChild(compare);
+      }catch(_error){if(current(cycle)&&token===revision)body.appendChild(element("p","subtle","Порівняння з лічильниками недоступне."));}
+    }catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Архів недоступний","Повторіть читання."));}
+  }
+  box.addEventListener("toggle",refresh);button.onclick=refresh;period.onchange=refresh;date.onchange=refresh;sync.onclick=()=>{date.value=sharedDay(Date.now());refresh();};
+}
 async function renderLoadProfile(host,cycle,devices){
   const device=devices?.[0];
   if(!device){host.textContent="Немає зареєстрованого інвертора.";return;}
@@ -649,7 +720,7 @@ async function renderGroup(groups, title, cycle) {
     main.appendChild(overview);
   }
   renderTechnicalSummary(groups,values);
-  if(groups[0]==="pv")renderSolarForecast(cycle);
+  if(groups[0]==="pv"){renderSolarForecast(cycle);renderWeatherHistory(cycle);}
   renderEquipmentHistory(groups,items,known,cycle,sharedDevice);
   main.appendChild(controls);
   const list = element("div", "metric-list product-metric-catalog");
