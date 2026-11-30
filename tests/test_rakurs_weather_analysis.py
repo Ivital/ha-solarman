@@ -47,3 +47,33 @@ assert m.met_next_request({},0)==10800
 assert m.met_next_request({"Expires":"Thu, 01 Jan 1970 01:00:00 GMT"},0)==10800
 assert m.met_next_request({"Expires":"Thu, 01 Jan 1970 04:00:00 GMT"},0)==14400
 print("RAKURS_MET_MINIMUM_THREE_HOUR_CACHE=PASS")
+
+# V59: safe diagnostic categories without provider URL, credentials or coordinates.
+from unittest.mock import patch
+from urllib.error import HTTPError
+import tempfile
+import json
+with tempfile.TemporaryDirectory() as tmp:
+    cache=Path(tmp)/"met.json"
+    config=m.validate(cfg)
+    stamp=1800000000
+    with patch.object(m,"MET_CACHE",cache),patch.object(m.time,"time",return_value=stamp),patch.object(m,"build_opener") as opener:
+        opener.return_value.open.side_effect=HTTPError("https://secret.invalid/path",429,"secret",{"Retry-After":"14400"},None)
+        failed=m.met_forecast(config,stamp)
+        assert failed["reason_code"]=="provider_throttle" and "retry_at_utc" in failed
+        assert "secret" not in json.dumps(failed)
+        assert m.met_forecast(config,stamp)==failed
+        assert opener.return_value.open.call_count==1
+    with patch.object(m,"load_config",return_value=config),patch.object(m,"met_forecast",side_effect=PermissionError("secret path")):
+        assert m.forecast()=={"state":"unavailable","arrays":[],"reason_code":"local_cache_io"}
+print("RAKURS_V59_FORECAST_SAFE_DIAGNOSTICS_AND_THROTTLE=PASS")
+
+# V59: only a dedicated cache directory may be writable in the web service.
+assert m.MET_CACHE == Path("/var/cache/rakurs-weather/met-weather-cache.json")
+root=Path(__file__).resolve().parents[1]/"deploy/rakurs/standalone"
+unit=(root/"rakurs-standalone.service").read_text()
+dropin=(root/"weather-cache.conf").read_text()
+assert "ProtectSystem=strict" in unit and "CacheDirectory=rakurs-weather" in unit
+assert dropin=="[Service]\nCacheDirectory=rakurs-weather\nCacheDirectoryMode=0750\n"
+assert "ReadWritePaths=/var/lib/rakurs" not in unit+dropin
+print("RAKURS_V59_MET_DEDICATED_CACHE_SANDBOX=PASS")

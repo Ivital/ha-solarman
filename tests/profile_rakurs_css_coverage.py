@@ -15,7 +15,7 @@ import test_rakurs_v7_app_e2e as fixture
 
 BUNDLE = "/static/rakurs-overview.bundle.css"
 ROUTES = {
-    "pv": ".product-metric-catalog .metric",
+    "pv": ".solar-tabs .solar-tab",
     "battery": ".product-metric-catalog .metric",
     "grid": ".product-metric-catalog .metric",
     "load": ".product-metric-catalog .metric",
@@ -73,6 +73,28 @@ def run():
                             page.wait_for_function("(route)=>document.body.dataset.route===route", arg=route)
                             page.wait_for_selector("#content " + selector, timeout=20000)
                             routes.append(route)
+                            if route == "pv":
+                                tabs = page.locator(".solar-tabs")
+                                for label, pane, detail in (
+                                    ("Погода", "weather", ".product-weather-history"),
+                                    ("Сонячний ресурс", "resource", ".product-cams-history"),
+                                    ("Оптимізація", "optimize", ".product-poa-history"),
+                                    ("MPPT і параметри", "technical", None),
+                                ):
+                                    tabs.get_by_role("button", name=label, exact=True).click()
+                                    active = page.locator(".solar-pane-" + pane)
+                                    active.wait_for(state="visible")
+                                    assert page.locator(".solar-pane:visible").count() == 1
+                                    if detail:
+                                        section = active.locator(detail)
+                                        if section.get_attribute("open") is None:
+                                            section.locator("summary").first.click()
+                                        section.locator(".product-analytics-controls").first.wait_for(state="visible")
+                                    else:
+                                        active.locator(".product-metric-catalog .metric").first.wait_for(state="visible")
+                                    page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+                                    routes.append("pv:" + pane)
+                                tabs.get_by_role("button", name="Огляд", exact=True).click()
                         result = cdp.send("CSS.stopRuleUsageTracking")
                         assert sheets, "Bundle not observed by Chromium CSS domain"
                         case_observed, case_used = set(), set()

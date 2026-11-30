@@ -35,14 +35,17 @@ RETIRED=(static/rakurs-energy-board-20261126.js static/rakurs-energy-board-20261
 cd "$ROOT"
 test -s "$VHOST_TEMPLATE"
 test -s "$HERE/grant_session_revocation.sql"
+test -s "$HERE/weather-cache.conf"
+grep -Fxq "CacheDirectory=rakurs-weather" "$HERE/weather-cache.conf"
+grep -Fxq "CacheDirectoryMode=0750" "$HERE/weather-cache.conf"
 for path in "${FILES[@]}"; do
   test -s "$HERE/$path" || { echo "STOP: missing $path" >&2; exit 2; }
 done
-grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product58"' "$HERE/templates/index.html"
+grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product59"' "$HERE/templates/index.html"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app-stable-20261124.js"
 grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-57"' "$HERE/templates/index.html"
-grep -Fq 'href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-57"' "$HERE/templates/index.html"
+grep -Fq 'href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261130-59"' "$HERE/templates/index.html"
 python3 "$HERE/build_overview_css.py" --check
 grep -Fq '@app.get("/api/v1/parallel")' "$HERE/app.py"
 grep -Fq '@app.get("/api/v1/parallel/snapshot")' "$HERE/app.py"
@@ -98,6 +101,8 @@ python3 -m py_compile "$HERE/app.py" "$HERE/auth.py" "$HERE/mfa.py" "$HERE/paral
   "$HERE/config_api.py" "$HERE/poll_worker.py" "$HERE/solar_forecast.py" "$HERE/weather_history.py" "$HERE/solar_resource.py" "$HERE/alert_monitor.py"
 python3 tests/test_rakurs_weather_analysis.py
 python3 tests/test_rakurs_weather_history.py
+bash -n "$HERE/install_nasa_timers.sh"
+bash "$HERE/install_nasa_timers.sh" --check
 python3 tests/test_rakurs_solar_resource.py
 python3 "$HERE/rebuild_generated_archive.py" --check
 bash -n "$HERE/install_alert_monitor.sh"
@@ -156,13 +161,19 @@ sudo test -f "$PUBLIC_STATIC/.rakurs-static-managed"
 BACKUP="$(sudo mktemp -d /var/backups/rakurs-parallel-XXXXXXXX)"
 sudo chmod 0700 "$BACKUP"
 sudo cp -p "$VHOST" "$BACKUP/rakurs-https.conf"
+WEATHER_DROPIN=/etc/systemd/system/rakurs-standalone.service.d/59-weather-cache.conf
+WEATHER_DROPIN_CHANGED=NO
+if sudo test -e "$WEATHER_DROPIN" || sudo test -L "$WEATHER_DROPIN"; then
+  sudo test -f "$WEATHER_DROPIN" && sudo test ! -L "$WEATHER_DROPIN"
+  sudo cmp -s "$HERE/weather-cache.conf" "$WEATHER_DROPIN" || { echo "STOP: customized weather cache drop-in" >&2; exit 2; }
+fi
 # Freeze the exact Git objects into a root-owned candidate. The working tree
 # is not a deployment source after this step, even if another git pull runs.
 CANDIDATE="$BACKUP/candidate"
 MANIFEST="$BACKUP/release.sha256"
 sudo install -d -o root -g root -m 0700 "$CANDIDATE"
 printf '%s\n' "$RELEASE_SHA" | sudo tee "$BACKUP/release.git-sha" >/dev/null
-for path in "${FILES[@]}" nginx-standalone-static.conf release_exchange.py; do
+for path in "${FILES[@]}" nginx-standalone-static.conf release_exchange.py weather-cache.conf; do
   expected="$(git cat-file blob "$RELEASE_SHA:deploy/rakurs/standalone/$path" | sha256sum | awk '{print $1}')"
   sudo install -d -o root -g root -m 0700 "$CANDIDATE/$(dirname "$path")"
   git cat-file blob "$RELEASE_SHA:deploy/rakurs/standalone/$path" | sudo tee "$CANDIDATE/$path" >/dev/null
@@ -262,6 +273,10 @@ rollback() {
   sudo systemctl stop rakurs-standalone.service || ok=NO
   restore_exchange "$TARGET" "$BACKEND_STAGE" "$BACKEND_OLD_ID" "$BACKEND_NEW_ID" || ok=NO
   restore_exchange "$PUBLIC_STATIC" "$STATIC_STAGE" "$STATIC_OLD_ID" "$STATIC_NEW_ID" || ok=NO
+  if [[ "$WEATHER_DROPIN_CHANGED" == YES ]]; then
+    sudo rm -f -- "$WEATHER_DROPIN" || ok=NO
+    sudo systemctl daemon-reload || ok=NO
+  fi
   if [[ "$VHOST_CHANGED" == YES ]]; then
     sudo cp -p "$BACKUP/rakurs-https.conf" "$VHOST" || ok=NO
     sudo cmp -s "$BACKUP/rakurs-https.conf" "$VHOST" || ok=NO
@@ -285,6 +300,47 @@ trap 'rollback 143' TERM
 
 echo '=== ATOMIC DIRECTORY EXCHANGES ==='
 sudo systemctl stop rakurs-standalone.service
+echo '=== WEATHER CACHE SANDBOX ==='
+# The old cache contains the provider throttle timestamp. Never discard it or
+# replace a newer cache on repeat deployment. Copy as the service user, not root.
+sudo test ! -L /var/cache/rakurs-weather
+sudo install -d -o rakurs -g rakurs -m 0750 /var/cache/rakurs-weather
+sudo -u rakurs /usr/bin/python3 - <<'PY'
+import os, stat, json, tempfile
+from pathlib import Path
+old=Path("/var/lib/rakurs/met-weather-cache.json")
+new=Path("/var/cache/rakurs-weather/met-weather-cache.json")
+if new.is_symlink():
+    raise SystemExit("STOP: symlinked weather cache")
+if not new.exists() and old.exists():
+    fd=os.open(old,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,"rb") as stream:
+        meta=os.fstat(stream.fileno())
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid!=os.getuid() or meta.st_mode & 0o077 or meta.st_size>2_000_000:
+            raise SystemExit("STOP: unexpected legacy cache permissions")
+        raw=stream.read(2_000_001)
+    if not isinstance(json.loads(raw),dict) or len(raw)>2_000_000:
+        raise SystemExit("STOP: invalid legacy cache")
+    with tempfile.NamedTemporaryFile(dir=new.parent,delete=False) as stream:
+        temp=Path(stream.name)
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    try:
+        os.link(temp,new)
+    finally:
+        temp.unlink()
+    print("MET_CACHE_MIGRATED=YES")
+else:
+    print("MET_CACHE_MIGRATED=NO (existing or no legacy cache)")
+PY
+if ! sudo test -e "$WEATHER_DROPIN"; then
+  sudo test ! -L "$(dirname "$WEATHER_DROPIN")"
+  sudo install -d -o root -g root -m 0755 "$(dirname "$WEATHER_DROPIN")"
+  WEATHER_DROPIN_CHANGED=YES
+  sudo install -o root -g root -m 0644 "$CANDIDATE/weather-cache.conf" "$WEATHER_DROPIN"
+fi
+sudo systemctl daemon-reload
 sudo python3 "$EXCHANGE" exchange "$TARGET" "$BACKEND_STAGE" "$BACKEND_OLD_ID" "$BACKEND_NEW_ID"
 sudo python3 "$EXCHANGE" exchange "$PUBLIC_STATIC" "$STATIC_STAGE" "$STATIC_OLD_ID" "$STATIC_NEW_ID"
 for path in "${FILES[@]}"; do
@@ -319,6 +375,17 @@ done
   false
 }
 echo "GUNICORN_READY=PASS ATTEMPT=$attempt"
+PID="$(systemctl show rakurs-standalone.service -p MainPID --value)"
+[[ "$PID" =~ ^[1-9][0-9]*$ ]]
+# Test the actual Gunicorn mount namespace, not merely the host permissions.
+sudo nsenter -t "$PID" -m -- runuser -u rakurs -- /usr/bin/python3 - <<'PY'
+import os,tempfile
+for path in ("/opt/rakurs","/var/lib/rakurs","/etc/rakurs"):
+    assert os.statvfs(path).f_flag & os.ST_RDONLY, path+" must remain read-only"
+with tempfile.NamedTemporaryFile(dir="/var/cache/rakurs-weather") as f:
+    f.write(b"cache sandbox probe");f.flush()
+print("MET_CACHE_SANDBOX=PASS")
+PY
 
 echo '=== READ-ONLY AUTHENTICATED MYSQL CHECK ==='
 sudo -u rakurs env \

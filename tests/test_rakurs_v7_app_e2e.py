@@ -239,6 +239,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+        elif path == "/api/v1/weather/poa/compare":
+            arrays=[{"slot":i,"delta_pct":10,"values":[{"year":2025,"specific_kwh_kwp":100},{"year":2026,"specific_kwh_kwp":110}]} for i in (1,2)]
+            self.reply({"state":"available","years":[2025,2026],"summary":{"hours":100,"expected_hours":8760,"arrays":arrays},"monthly":[{"month":i,"hours":10,"expected_hours":720,"arrays":arrays} for i in range(1,13)]})
         elif path == "/api/v1/weather/poa/optimize":
             candidates=[{"tilt":t,"poa_wh_m2":100-abs(t-35),"specific_kwh_kwp":(100-abs(t-35))*.0008,"scenario_kwh":None} for t in range(0,91,5)]
             self.reply({"state":"available","hours":8758,"expected_hours":8760,"complete":False,"arrays":[{"slot":i,"candidates":candidates,"baseline":candidates[12],"best_tilts":[35],"best_available":candidates[7],"gain_pct":33.3333} for i in (1,2)]})
@@ -588,7 +591,7 @@ def run():
 
                 # Every existing internal route, both representative viewports and themes.
                 route_targets = {
-                    "pv": ".product-metric-catalog .metric",
+                    "pv": ".solar-tabs .solar-tab",
                     "battery": ".product-metric-catalog .metric",
                     "grid": ".product-metric-catalog .metric",
                     "load": ".product-metric-catalog .metric",
@@ -712,9 +715,12 @@ def run():
                                 panel.locator("summary").click()
                             chosen=panel.get_by_role("button",name="2026-11-24 · 18 кВт·год · неповне погодинне покриття")
                             chosen.click()
-                            panel.locator(".solar-tracker-row").first.wait_for()
-                            assert panel.locator(".solar-tracker-row").count()==4
-                            assert "322 В" in panel.locator(".solar-trackers").inner_text()
+                            page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
+                            page.locator(".solar-tracker-row").first.wait_for()
+                            page.wait_for_selector(".solar-pane-technical .product-metric-catalog .metric")
+                            assert page.locator(".solar-tracker-row").count()==4
+                            assert "322 В" in page.locator(".solar-trackers").inner_text()
+                            page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                             panel.locator(".product-echarts[data-engine=echarts]").first.wait_for()
                             assert panel.locator(".product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                             panel.locator(".product-timeseries").first.focus()
@@ -723,6 +729,9 @@ def run():
                             panel.screenshot(path=str(OUT/f"solar-analysis-{width}.png"))
                             assert page.locator(".product-mppt").count()==1
                             assert page.locator(".product-mppt .product-phase-card").count()==2
+                            assert page.locator(".solar-pane:visible").count()==1
+                            assert panel.locator(".product-chart-legend").count()==0
+                            page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             page.locator(".product-forecast summary").click()
                             page.wait_for_selector(".product-forecast .product-echarts[data-engine=echarts]")
                             assert page.locator(".weather-stat").count()==7
@@ -732,11 +741,14 @@ def run():
                             assert page.locator(".product-weather-history .weather-stat").count()>=6
                             assert "NASA POWER" in page.locator(".product-weather-history").inner_text()
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
+                            page.locator(".solar-tabs").get_by_role("button",name="Сонячний ресурс",exact=True).click()
                             page.locator(".product-cams-history > summary").click()
                             page.wait_for_selector(".product-cams-history .weather-stat")
                             assert "Доповнений ряд" in page.locator(".product-cams-history").inner_text()
                             assert page.locator(".product-cams-history .weather-hourly tbody tr").count()==1
+                            page.locator(".solar-tabs").get_by_role("button",name="Оптимізація",exact=True).click()
                             page.locator(".product-poa-history > summary").click()
+                            page.locator(".solar-scenario-charts > summary").click()
                             page.wait_for_selector(".product-poa-history .weather-stat")
                             assert page.locator(".product-poa-history .weather-stat").count()==7
                             assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
@@ -745,11 +757,22 @@ def run():
                             poa.get_by_role("button",name="Порівняти 19 кутів").click()
                             poa.locator("tbody tr").first.wait_for()
                             assert poa.locator("tbody tr").count()==38
+                            assert poa.locator(".solar-tilt-chart svg").count()==1
                             assert poa.get_by_text("найкращий серед перевірених: 35°",exact=False).count()==2
                             assert "8758 / 8760 спільних годин" in poa.inner_text()
                             assert poa.locator("tbody tr").filter(has_text="35° ★").count()==2
                             poa.screenshot(path=str(OUT/f"poa-optimizer-{width}.png"))
+                            assert poa.get_by_role("button",name="Експорт JSON").count()==1
+                            comparison=page.locator(".solar-year-comparison")
+                            comparison.locator("summary").click()
+                            comparison.get_by_role("button",name="Порівняти роки").click()
+                            comparison.locator("tbody tr").first.wait_for()
+                            assert comparison.locator("tbody tr").count()==12
+                            assert "100 / 8760 спільних годин" in comparison.inner_text()
+                            assert comparison.get_by_role("button",name="Експорт JSON").count()==1
+                            comparison.screenshot(path=str(OUT/f"solar-year-comparison-{width}.png"))
 
+                            page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                         if route=="events":
                             tl=page.locator(".state-timeline")
@@ -798,11 +821,15 @@ def run():
                             page.keyboard.press("Home")
                             assert label.text_content()!=before,route
                         if route in {"pv","battery","grid","load","inverter"}:
+                            if route=="pv":
+                                page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
                             search=page.locator(".catalog-controls input")
                             search.fill("неможливий_ключ")
                             assert page.locator(".product-metric-catalog .metric:visible").count() == 0
                             search.fill("")
                             assert page.locator(".product-metric-catalog .metric:visible").count() > 0
+                            if route=="pv":
+                                page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                         if route=="parallel":
                             assert page.locator(".parallel-device").count()==2
                             assert page.locator(".pair-shared").count()==4

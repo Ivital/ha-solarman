@@ -243,15 +243,27 @@ def import_archive(config,first,last,path=None):
     print("NASA_PARTIAL_CHUNKS="+str(partial))
     return partial
 
+def rolling_start(last, days):
+    """Bound automatic repair to the approved historical window."""
+    if not isinstance(days,int) or isinstance(days,bool) or not 1<=days<=366 or last<FIRST:
+        raise ValueError("Invalid NASA rolling window")
+    return max(FIRST,last-timedelta(days=days-1))
+
 def main():
     parser=argparse.ArgumentParser()
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--apply",action="store_true")
     mode.add_argument("--probe",action="store_true",help="One UTC day, validate response without writing archive")
     parser.add_argument("--approve-location-sharing",action="store_true")
-    parser.add_argument("--start",type=date.fromisoformat,default=FIRST)
+    window=parser.add_mutually_exclusive_group()
+    window.add_argument("--start",type=date.fromisoformat)
+    window.add_argument("--rolling-days",type=int,help="Bounded rolling historical repair window, excluding publication lag")
     parser.add_argument("--end",type=date.fromisoformat,default=datetime.now(UTC).date()-timedelta(days=8))
     args=parser.parse_args()
+    try:
+        args.start=rolling_start(args.end,args.rolling_days) if args.rolling_days is not None else (args.start or FIRST)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not FIRST<=args.start<=args.end<=datetime.now(UTC).date()-timedelta(days=8) or (args.end-args.start).days>1096:
         parser.error("Invalid date range; latest allowed date is eight days ago")
     print("NASA_RANGE",args.start,args.end)

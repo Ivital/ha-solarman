@@ -114,6 +114,70 @@ def publish(rows,metadata,path=DB):
         finally:os.close(fd)
     finally:tmp.unlink(missing_ok=True)
 
+def merge_archive(rows, metadata, path=DB):
+    """Import a validated contiguous segment without downgrading existing hours.
+
+    The caller holds the same exclusive archive lock as replacement imports.
+    Higher reliability wins as an entire vector; no component mixing.
+    """
+    incoming={r[0]:r for r in rows}
+    if not rows or len(incoming)!=len(rows):
+        raise ValueError("Invalid CAMS segment")
+    if not path.exists():
+        publish(rows,metadata,path)
+        return {"added":len(rows),"improved":0,"preserved":0}
+    old=nasa.connect_read(path)
+    try:
+        previous=dict(old.execute("SELECT key,value FROM metadata"))
+        if previous.get("site")!=metadata["site"] or previous.get("source")!=metadata["source"]:
+            raise ValueError("CAMS merge site or source mismatch")
+        if not math.isclose(float(previous["altitude_m"]),float(metadata["altitude_m"]),rel_tol=0,abs_tol=.01):
+            raise ValueError("CAMS merge altitude mismatch")
+        existing={r[0]:r for r in old.execute("SELECT stamp,"+",".join(COLS)+" FROM solar")}
+    finally:
+        old.close()
+    added=improved=preserved=0
+    for stamp,row in incoming.items():
+        if stamp not in existing:
+            existing[stamp]=row
+            added+=1
+        elif row[-1]>existing[stamp][-1]:
+            existing[stamp]=row
+            improved+=1
+        else:
+            preserved+=1
+    ordered=sorted(existing)
+    if any(b-a!=3600 for a,b in zip(ordered,ordered[1:])):
+        raise ValueError("CAMS segment would leave an archive gap")
+    if added or improved:
+        merged=dict(metadata)
+        # The input hash is the last accepted segment, not the combined CSV.
+        merged["last_segment_sha256"]=merged.pop("sha256")
+        merged["archive_update_mode"]="incremental"
+        merged["archive_rows"]=str(len(ordered))
+        merged["archive_first_utc"]=nasa.iso(ordered[0])
+        merged["archive_end_utc"]=nasa.iso(ordered[-1]+3600)
+        merged["archive_rows_sha256"]=hashlib.sha256(json.dumps([existing[k] for k in ordered],separators=(",",":"),allow_nan=False).encode()).hexdigest()
+        publish([existing[k] for k in ordered],merged,path)
+    return {"added":added,"improved":improved,"preserved":preserved}
+
+def refresh_window(today,last_stamp=None,overlap_days=7,max_days=31):
+    """One bounded UTC request ending no later than yesterday."""
+    if not 1<=overlap_days<=max_days<=31:
+        raise ValueError("Invalid CAMS request window")
+    earliest=nasa.FIRST-timedelta(days=1)
+    latest=today-timedelta(days=1)
+    if latest<earliest:
+        raise ValueError("No published date window")
+    if last_stamp is None:
+        start=earliest
+    else:
+        day=datetime.fromtimestamp(last_stamp,nasa.UTC).date()
+        if day>latest:
+            raise ValueError("Archive extends beyond refresh boundary")
+        start=max(earliest,day-timedelta(days=overlap_days-1))
+    return start,min(latest,start+timedelta(days=max_days-1))
+
 def solar_summary(rows, expected):
     values={}
     for col in ("ghi_wh_m2","clear_wh_m2"):
@@ -213,6 +277,27 @@ def projection(vectors,tilt,azimuth):
     daylight=[v for v in vectors if v[2]>0]
     if not daylight:return None
     return sum(max(0,min(1,sum(a*b for a,b in zip(v,normal)))) for v in daylight)/len(daylight)
+
+def prepared_geometry(tilt,azimuth):
+    """Invariant trigonometry for a candidate plane."""
+    b,z=map(math.radians,(tilt,azimuth))
+    return (tilt,math.sin(b)*math.sin(z),math.sin(b)*math.cos(z),math.cos(b))
+
+
+def prepared_poa(row,daylight,geometry,albedo):
+    """Same scalar POA model as poa(), with geometry and daylight precomputed."""
+    tilt,nx,ny,nz=geometry
+    if tilt==0:
+        return row["ghi_wh_m2"]
+    dni=row["bni_wh_m2"]
+    if dni and not daylight:
+        return None
+    # No direct radiation means no projection work is needed.
+    beam=dni*(sum(max(0,min(1,x*nx+y*ny+z*nz)) for x,y,z in daylight)/len(daylight)) if dni else 0.
+    diffuse=row["dhi_wh_m2"]*(1+nz)/2
+    reflected=row["ghi_wh_m2"]*albedo*(1-nz)/2
+    return beam+diffuse+reflected
+
 
 def poa(row,vectors,array,albedo):
     b=math.radians(array["tilt"])
@@ -328,6 +413,48 @@ def optimization_yield(poa_wh_m2,array,params,temperature=None):
         specific=min(specific,array["ac_kw"]/array["kwp"])
     return specific
 
+def cyclic_tilt_schedule(months,max_changes):
+    """Maximize energy on a recurring Jan-Dec schedule; count Dec-Jan change."""
+    if len(months)!=12 or max_changes not in (0,2,4,12):
+        raise ValueError("Invalid annual tilt schedule")
+    tilts=OPTIMIZER_TILTS
+    if any(set(m)!=set(tilts) or any(not math.isfinite(v) or v<0 for v in m.values()) for m in months):
+        raise ValueError("Invalid monthly yield grid")
+    # Fixed plane is just the best annual sum. Preserve deterministic ties.
+    if max_changes==0:
+        totals={t:sum(m[t] for m in months) for t in tilts}
+        first=tilts[0]
+        for t in tilts:
+            if totals[t]>totals[first]+1e-9:
+                first=t
+        return {"specific_kwh_kwp":round(totals[first],6),"changes":0,"tilts":[first]*12,"change_months":[]}
+    best=None
+    for first in tilts:
+        states={(first,0):(months[0][first],(first,))}
+        for month in months[1:]:
+            nxt={}
+            for (last,changes),(score,schedule) in states.items():
+                for tilt in tilts:
+                    count=changes+(last!=tilt)
+                    if count>max_changes:
+                        continue
+                    key=(tilt,count)
+                    value=score+month[tilt]
+                    old=nxt.get(key)
+                    if old is None or value>old[0]+1e-9:
+                        nxt[key]=(value,schedule+(tilt,))
+            states=nxt
+        for (last,changes),(score,schedule) in states.items():
+            count=changes+(last!=first)
+            if count>max_changes:
+                continue
+            if best is None or score>best[0]+1e-9 or (abs(score-best[0])<=1e-9 and (count,schedule)<(best[1],best[2])):
+                best=(score,count,schedule)
+    score,count,schedule=best
+    return {"specific_kwh_kwp":round(score,6),"changes":count,"tilts":list(schedule),
+            "change_months":[i+1 for i in range(12) if schedule[i]!=schedule[i-1]]}
+
+
 def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
     lo,hi=optimization_bounds(day,period)
     expected=(hi-lo)//3600
@@ -351,27 +478,37 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
                 temps=dict(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",(lo,hi)))
             finally:con.close()
     sums={a["slot"]:{t:[0.,0.] for t in sorted(set(OPTIMIZER_TILTS)|{a["tilt"]})} for a in params["arrays"]}
+    # Identical array geometries share hourly POA, even with different PR/DC/AC.
+    planes={(a["slot"],tilt):(tilt,a["azimuth"]) for a in params["arrays"] for tilt in sums[a["slot"]]}
+    geometries={key:prepared_geometry(*key) for key in set(planes.values())}
     hours=0
+    monthly=({i:{"hours":0,"values":{a["slot"]:{t:0. for t in OPTIMIZER_TILTS} for a in params["arrays"]}} for i in range(1,13)} if period=="year" else None)
     for row in records:
         t=row["stamp"]
         temp=temps.get(t)
         if params["thermal"] and (temp is None or not math.isfinite(temp)):
             continue
-        vectors=[sun_vector(t+offset,latitude,longitude) for offset in range(150,3600,300)]
-        # The horizontal case must not receive extra hours when tilted geometry is invalid.
-        if row["bni_wh_m2"]>0 and not any(v[2]>0 for v in vectors):
+        # No DNI: all candidates can be evaluated without solar-vector calculations.
+        daylight=[v for offset in range(150,3600,300) if (v:=sun_vector(t+offset,latitude,longitude))[2]>0] if row["bni_wh_m2"]>0 else []
+        # Horizontal and tilted candidates must still share identical coverage.
+        if row["bni_wh_m2"]>0 and not daylight:
             continue
+        projections={key:prepared_poa(row,daylight,geometry,params["albedo"]) for key,geometry in geometries.items()}
         values=[]
         for a in params["arrays"]:
             for tilt in sums[a["slot"]]:
-                result=poa(row,vectors,{**a,"tilt":tilt},params["albedo"])
-                if result is None:
+                p=projections[planes[a["slot"],tilt]]
+                if p is None:
                     raise ValueError("Unexpected candidate coverage mismatch")
-                p=result["poa_wh_m2"]
                 values.append((a["slot"],tilt,p,optimization_yield(p,a,params,temp)))
+        month=monthly[datetime.fromtimestamp(t,nasa.ZONE).month] if monthly is not None else None
         for slot,tilt,p,s in values:
             sums[slot][tilt][0]+=p
             sums[slot][tilt][1]+=s
+            if month is not None and tilt in OPTIMIZER_TILTS:
+                month["values"][slot][tilt]+=s
+        if month is not None:
+            month["hours"]+=1
         hours+=1
     arrays=[]
     for a in params["arrays"]:
@@ -388,12 +525,121 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
                        "baseline":candidate(a["tilt"]),"best_tilts":winners,
                        "best_available":candidate(winners[0]) if winners else None,
                        "gain_pct":round(100*(best-baseline)/baseline,4) if winners and baseline>0 else None})
-    return {"state":"available" if hours else "no_data","source":"CAMS Radiation Service v4.6",
+    result={"state":"available" if hours else "no_data","source":"CAMS Radiation Service v4.6",
             "temperature_source":"NASA POWER" if params["thermal"] else None,
             "model":"hourly_dni_uniform_daylight_isotropic_v1",
             "period":period,"start":nasa.iso(lo),"end":nasa.iso(hi),
             "hours":hours,"expected_hours":expected,"complete":hours==expected,
             "scenario":params,"arrays":arrays}
+    if monthly is not None:
+        intervals=nasa.bounds(day,"year")
+        result["monthly"]=[{"month":i,"hours":m["hours"],"expected_hours":(intervals[i-1][1]-intervals[i-1][0])//3600,
+                            "arrays":[{"slot":slot,"candidates":[{"tilt":t,"specific_kwh_kwp":round(v,6) if m["hours"] else None} for t,v in data.items()]} for slot,data in m["values"].items()]} for i,m in monthly.items()]
+        result["strategies"]=[]
+        # Never optimize a recurring annual schedule from entirely missing months.
+        if all(m["hours"] for m in monthly.values()):
+            for a in arrays:
+                slot=a["slot"]
+                grids=[m["values"][slot] for m in monthly.values()]
+                baseline=a["baseline"]["specific_kwh_kwp"]
+                strategies=[]
+                if any(v>0 for m in grids for v in m.values()):
+                    for limit in (0,2,4,12):
+                        plan=cyclic_tilt_schedule(grids,limit)
+                        plan["max_changes"]=limit
+                        plan["gain_pct"]=round(100*(plan["specific_kwh_kwp"]-baseline)/baseline,4) if baseline and baseline>0 else None
+                        strategies.append(plan)
+                result["strategies"].append({"slot":slot,"plans":strategies})
+    return result
+
+
+def matched_year_report(year_a,year_b,params,path=DB,nasa_path=nasa.DB):
+    """Compare fixed array scenarios on identical UTC month/day/hour keys.
+
+    February 29 is excluded from both years. Coverage is paired, never
+    extrapolated. Geometry is evaluated at each year's actual timestamp.
+    """
+    if not (2025<=year_a<=2100 and 2025<=year_b<=2100 and year_a!=year_b):
+        raise ValueError("Invalid comparison years")
+    years=(year_a,year_b)
+    def bounds(year):
+        return (int(datetime(year,1,1,tzinfo=nasa.UTC).timestamp()),
+                int(datetime(year+1,1,1,tzinfo=nasa.UTC).timestamp()))
+    def key(stamp):
+        d=datetime.fromtimestamp(stamp,nasa.UTC)
+        return None if (d.month,d.day)==(2,29) else (d.month,d.day,d.hour)
+    try:con=nasa.connect_read(path)
+    except FileNotFoundError:return {"state":"not_imported","years":list(years)}
+    try:
+        con.row_factory=sqlite3.Row
+        meta=dict(con.execute("SELECT key,value FROM metadata"))
+        lat,lon=map(float,json.loads(meta["site"]))
+        records=[{key(r["stamp"]):dict(r) for r in con.execute(
+            "SELECT * FROM solar WHERE stamp>=? AND stamp<? AND reliability>0 ORDER BY stamp",bounds(y))
+            if key(r["stamp"]) is not None} for y in years]
+    finally:con.close()
+    temps={}
+    if params["thermal"]:
+        try:con=nasa.connect_read(nasa_path)
+        except FileNotFoundError:con=None
+        if con is not None:
+            try:
+                nm=dict(con.execute("SELECT key,value FROM metadata"))
+                if nm.get("site")!=meta.get("site"):
+                    raise ValueError("CAMS and NASA site mismatch")
+                for y in years:
+                    temps.update(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",bounds(y)))
+            finally:con.close()
+    def bucket():
+        return {"hours":0,"ghi":[0.,0.],"arrays":{a["slot"]:[[0.,0.],[0.,0.]] for a in params["arrays"]}}
+    total=bucket()
+    months={i:bucket() for i in range(1,13)}
+    for k in sorted(records[0].keys() & records[1].keys()):
+        values=[]
+        for source in records:
+            row=source[k]
+            stamp=row["stamp"]
+            temp=temps.get(stamp)
+            if params["thermal"] and (temp is None or not math.isfinite(temp)):
+                break
+            vectors=[sun_vector(stamp+offset,lat,lon) for offset in range(150,3600,300)]
+            if row["bni_wh_m2"]>0 and not any(v[2]>0 for v in vectors):
+                break
+            out={}
+            for a in params["arrays"]:
+                p=poa(row,vectors,a,params["albedo"])
+                if p is None:
+                    break
+                w=p["poa_wh_m2"]
+                out[a["slot"]]=(w,optimization_yield(w,a,params,temp))
+            if len(out)!=len(params["arrays"]):
+                break
+            values.append((row["ghi_wh_m2"],out))
+        if len(values)!=2:
+            continue
+        for b in (total,months[k[0]]):
+            b["hours"]+=1
+            for i,(ghi,out) in enumerate(values):
+                b["ghi"][i]+=ghi
+                for slot,(w,s) in out.items():
+                    b["arrays"][slot][i][0]+=w
+                    b["arrays"][slot][i][1]+=s
+    def summary(b,expected):
+        def val(v):return round(v,6) if b["hours"] else None
+        def change(a,z):return round(100*(z-a)/a,4) if b["hours"] and a>0 else None
+        arrays=[]
+        for a in params["arrays"]:
+            pair=b["arrays"][a["slot"]]
+            arrays.append({"slot":a["slot"],"values":[{"year":year,"poa_wh_m2":val(p[0]),"specific_kwh_kwp":val(p[1]),
+                    "scenario_kwh":val(p[1]*a["kwp"]) if a["kwp"] is not None else None} for year,p in zip(years,pair)],
+                    "delta_pct":change(pair[0][1],pair[1][1])})
+        return {"hours":b["hours"],"expected_hours":expected,"ghi_wh_m2":[val(v) for v in b["ghi"]],"arrays":arrays}
+    expected_months=[31,28,31,30,31,30,31,31,30,31,30,31]
+    return {"state":"available" if total["hours"] else "no_data","years":list(years),
+            "source":"CAMS Radiation Service v4.6","temperature_source":"NASA POWER" if params["thermal"] else None,
+            "alignment":"utc_month_day_hour_excluding_feb29","scenario":params,
+            "summary":summary(total,8760),
+            "monthly":[{"month":i,**summary(months[i],expected_months[i-1]*24)} for i in range(1,13)]}
 
 
 def main():
@@ -401,6 +647,7 @@ def main():
     parser.add_argument("csv",type=Path)
     parser.add_argument("--sha256",required=True)
     parser.add_argument("--apply",action="store_true")
+    parser.add_argument("--merge",action="store_true",help="Non-destructive segment import; retain equal/higher reliability")
     args=parser.parse_args()
     if os.geteuid()!=0:
         parser.error("Run as root")
@@ -419,7 +666,10 @@ def main():
     if args.apply:
         with open(str(DB)+".lock","a") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            publish(rows,meta)
+            if args.merge:
+                print("CAMS_MERGE="+json.dumps(merge_archive(rows,meta),sort_keys=True))
+            else:
+                publish(rows,meta)
         print("CAMS_IMPORT=COMPLETE NASA_WRITES=0 MYSQL_WRITES=0 MODBUS_COMMANDS=0")
 
 if __name__=="__main__":

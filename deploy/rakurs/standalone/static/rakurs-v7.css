@@ -957,3 +957,20 @@ body[data-theme] .overview-weather{display:flex;flex-wrap:wrap;align-items:cente
 @media(max-width:600px){.overview-weather-heading{flex-basis:100%}.overview-weather-metrics{flex-basis:100%;gap:5px 12px}.overview-weather-metric strong{font-size:13px}.overview-weather-source{flex:1}}
 
 .product-weather-history>summary{cursor:pointer;font-weight:650}.product-weather-history .product-analytics-controls{margin:10px 0}.product-weather-history .weather-comparison{margin-top:12px}.product-weather-history .product-echarts-canvas{height:clamp(220px,20vw,300px)}
+
+/* V59: bounded solar workspace; native buttons remain keyboard accessible. */
+body[data-theme] .solar-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;padding:8px;border:1px solid var(--ux-line);border-radius:14px;background:var(--ux-paper)}
+body[data-theme] .solar-tab{flex:1 1 9rem;min-height:42px;padding:8px 12px;border:1px solid var(--ux-line);border-radius:9px;background:transparent;color:var(--ux-ink);font-weight:650;cursor:pointer}
+body[data-theme] .solar-tab[aria-pressed=true]{background:#2464a0;color:#fff;border-color:#2464a0}
+body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offset:2px}
+.solar-workspace,.solar-pane{min-width:0}
+.solar-pane[hidden]{display:none!important}
+.solar-pane>.product-analytics{margin-bottom:12px}
+.solar-pane .solar-trackers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.solar-pane .solar-frame-time{grid-column:1/-1}
+.product-chart-coverage{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--ux-muted);margin:4px 0}
+.solar-tilt-chart svg{display:block;width:100%;max-height:310px}
+.solar-scenario-charts{margin-top:16px;padding-top:12px;border-top:1px solid var(--ux-line)}
+.solar-scenario-charts>summary{cursor:pointer;font-weight:650}
+.solar-pane .weather-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr))}
+@media(max-width:760px){body[data-theme] .solar-tabs{gap:5px;padding:6px}.solar-tab{flex-basis:calc(50% - 8px)!important;font-size:13px}.solar-pane .solar-trackers{grid-template-columns:minmax(0,1fr)}}

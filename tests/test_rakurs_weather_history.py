@@ -109,3 +109,24 @@ assert m.summarize([sample(0,0)],1)["matched_solar"]["ratio_pct"] is None
 assert m.summarize([],24)["available_values"]["temperature_c"] is None
 assert m.summarize([sample(250,200)],1)["matched_solar"]["ratio_pct"]==125
 print("RAKURS_NASA_PARTIAL_PERIOD_AND_MATCHED_SOLAR=PASS")
+
+# V59: bounded rolling windows and opt-in timer contracts.
+assert m.rolling_start(date(2026,11,22),35)==date(2026,10,19)
+assert m.rolling_start(date(2026,11,22),180)==date(2026,5,27)
+assert m.rolling_start(date(2025,1,2),35)==m.FIRST
+for invalid in (0,367,True):
+    try:m.rolling_start(date(2026,11,22),invalid)
+    except ValueError:pass
+    else:raise AssertionError("Invalid automatic repair window")
+root=Path(__file__).resolve().parents[1]/"deploy/rakurs/standalone"
+service=(root/"rakurs-nasa-refresh@.service").read_text()
+assert "/usr/bin/python3 -I -B" in service
+assert "ProtectSystem=strict" in service and "ReadWritePaths=/etc/rakurs" in service
+assert "--apply --approve-location-sharing --rolling-days %i" in service
+for name,days in (("daily",35),("weekly",180)):
+    timer=(root/f"rakurs-nasa-{name}.timer").read_text()
+    assert f"Unit=rakurs-nasa-refresh@{days}.service" in timer and "Persistent=true" in timer
+import subprocess
+p=subprocess.run(["bash",str(root/"install_nasa_timers.sh"),"--check"],capture_output=True,text=True,check=True)
+assert "NASA_TIMER_PREFLIGHT=PASS" in p.stdout
+print("RAKURS_V59_NASA_ROLLING_WINDOWS_AND_OPT_IN_TIMERS=PASS")

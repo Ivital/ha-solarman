@@ -1350,6 +1350,27 @@ def solar_poa_optimize():
         return jsonify({"state":"unavailable","arrays":[]})
 
 
+@app.get("/api/v1/weather/poa/compare")
+def solar_poa_compare():
+    import sqlite3
+    from .solar_resource import optimization_parameters,matched_year_report
+    try:
+        first=request.args.get("year","")
+        second=request.args.get("compare_year","")
+        if not re.fullmatch(r"[0-9]{4}",first) or not re.fullmatch(r"[0-9]{4}",second):
+            raise ValueError("Invalid comparison years")
+        years=int(first),int(second)
+        if not all(2025<=y<=2100 for y in years) or years[0]==years[1]:
+            raise ValueError("Invalid comparison years")
+        params=optimization_parameters(request.args)
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри міжрічного порівняння")
+    try:
+        return jsonify(matched_year_report(*years,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","years":list(years)})
+
+
 @app.get("/api/v1/solar-forecast")
 def solar_forecast():
     from .solar_forecast import forecast

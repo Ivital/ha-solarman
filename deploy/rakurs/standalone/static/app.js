@@ -1018,7 +1018,8 @@ function multiDeviceChart(lines,unit,first,last,onSelect=null){
   let from=first,to=last;
   const archiveButtons=[];
   for(const l of lines){
-    const item=element("span","");add(item,element("strong","",l.label),element("small","",l.failed?"Недоступно":l.points.length+" точок"));legend.appendChild(item);
+    const count=l.points.filter(p=>p.value_decimal!=null&&p.value_decimal!==""&&Number.isFinite(Number(p.value_decimal))).length;
+    if(l.failed||count!==l.points.length||!count){const item=element("span","");item.textContent=l.label+" · "+(l.failed?"недоступно":count+" / "+l.points.length+" значень");legend.appendChild(item);}
     if(l.archive){const b=element("button","","Архів · "+l.label);b.type="button";b.onclick=()=>{const p=l.points.find(p=>productCharts().canonical(p.observed_at_utc)===productCharts().canonical(selected));if(p)openArchivePoint(l.archive.key,p.observed_at_utc,l.archive.device);};archiveButtons.push([l,b]);controls.appendChild(b);}
   }
   function pick(stamp){selected=stamp;for(const [l,b] of archiveButtons)b.disabled=!l.points.some(p=>productCharts().canonical(p.observed_at_utc)===productCharts().canonical(stamp)&&p.value_decimal!=null);onSelect?.(stamp);}
@@ -1031,7 +1032,7 @@ function multiDeviceChart(lines,unit,first,last,onSelect=null){
   for(const [label,name,action] of [["+","Збільшити масштаб порівняння",()=>zoom(.5)],["−","Зменшити масштаб порівняння",()=>zoom(2)],["Увесь","Скинути масштаб порівняння",()=>{from=first;to=last;draw();}]]){
     const b=element("button","",label);b.type="button";b.setAttribute("aria-label",name);b.onclick=action;controls.appendChild(b);
   }
-  add(host,legend,plot,controls);draw();pick(selected);return host;
+  if(legend.childNodes.length){legend.className="product-chart-coverage";host.appendChild(legend);}add(host,plot,controls);draw();pick(selected);return host;
 }
 function legacyMultiDeviceChart(lines,unit,first,last,onSelect=null){
   const host=element("div","product-chart-interactive product-overlay-chart"),plot=element("div","product-zoom-plot");
@@ -1364,7 +1365,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    script.src="/static/"+spec.file+"?v=rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r19":key==="parallel"?"-r11":"");
+    script.src="/static/"+spec.file+"?v=rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r20":key==="parallel"?"-r11":"");
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
     document.head.appendChild(script);

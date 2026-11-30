@@ -101,3 +101,109 @@ with tempfile.TemporaryDirectory() as directory:
         r=m.optimization_report(date(2025,1,1),"month",m.optimization_parameters({"thermal":"1"}),p,Path(directory)/"absent.sqlite3")
         assert r["state"]=="no_data" and r["hours"]==0
 print("RAKURS_V58_MATCHED_TILT_OPTIMIZATION_AND_THERMAL_CLIPPING=PASS")
+
+
+# V59: exact cyclic monthly schedules and boundaries, deterministic on ties.
+grids=[]
+for i in range(12):
+    target=60 if i in (0,1,10,11) else 15
+    grids.append({t:100. if t==target else 0. for t in m.OPTIMIZER_TILTS})
+fixed=m.cyclic_tilt_schedule(grids,0)
+twice=m.cyclic_tilt_schedule(grids,2)
+four=m.cyclic_tilt_schedule(grids,4)
+assert fixed["specific_kwh_kwp"]==800 and fixed["changes"]==0
+assert twice["specific_kwh_kwp"]==1200 and twice["changes"]==2
+assert twice["change_months"]==[3,11]
+assert four["specific_kwh_kwp"]==1200 and four["changes"]==2
+flat=[{t:1. for t in m.OPTIMIZER_TILTS} for _ in range(12)]
+assert m.cyclic_tilt_schedule(flat,4)["tilts"]==[0]*12
+with tempfile.TemporaryDirectory() as directory:
+    p=Path(directory)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(rows,meta,p)
+        with patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+            annual=m.optimization_report(date(2025,1,1),"year",opt,p)
+        assert len(annual["monthly"])==12
+        assert sum(x["hours"] for x in annual["monthly"])==annual["hours"]==2
+        assert annual["monthly"][1]["arrays"][0]["candidates"][0]["specific_kwh_kwp"] is None
+        assert annual["strategies"]==[]
+print("RAKURS_V59_CYCLIC_MONTHLY_TILT_STRATEGIES_AND_MISSING_MONTH_GUARD=PASS")
+
+# V59: segment repair preserves complete vectors, metadata and archive coverage.
+with tempfile.TemporaryDirectory() as directory:
+    path=Path(directory)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(rows,meta,path)
+        newer=(rows[1][0],*rows[1][1:-1],.9)
+        nextrow=(rows[1][0]+3600,*rows[1][1:])
+        assert m.merge_archive([newer,nextrow],meta,path)=={"added":1,"improved":1,"preserved":0}
+        before=path.read_bytes()
+        assert m.merge_archive(rows,meta,path)=={"added":0,"improved":0,"preserved":2}
+        assert path.read_bytes()==before
+        for segment,metadata in (([nextrow],dict(meta,altitude_m="1000")),([(nextrow[0]+7200,*nextrow[1:])],meta),([nextrow],dict(meta,site="[0,0]"))):
+            try:m.merge_archive(segment,metadata,path)
+            except ValueError:pass
+            else:raise AssertionError("invalid merge accepted")
+            assert path.read_bytes()==before
+        con=sqlite3.connect(path)
+        assert con.execute("SELECT count(*),max(reliability) FROM solar").fetchone()==(3,1.)
+        assert con.execute("SELECT reliability FROM solar WHERE stamp=?",(newer[0],)).fetchone()==(.9,)
+        md=dict(con.execute("SELECT key,value FROM metadata"))
+        assert md["last_segment_sha256"]==meta["sha256"] and "sha256" not in md
+        assert md["archive_rows"]=="3"
+        con.close()
+assert m.refresh_window(date(2026,11,30),n.utc_day_start(date(2026,11,28)))==(date(2026,11,22),date(2026,11,29))
+assert m.refresh_window(date(2026,11,30))==(date(2024,12,31),date(2025,1,30))
+print("RAKURS_V59_CAMS_NON_DESTRUCTIVE_SEGMENT_MERGE=PASS")
+
+# V59 comparison uses identical UTC calendar keys, including real zero,
+# excluding the leap day and any missing/unreliable paired observations.
+with tempfile.TemporaryDirectory() as directory:
+    p=Path(directory)/"cams.sqlite3"
+    r0,r1=rows
+    def shifted(row,year):
+        stamp=m.stamp(f"{year}-01-01T{int((row[0]-r0[0])/3600):02}:00:00")
+        return (stamp,*row[1:])
+    with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish([r0,r1,shifted(r0,2026),shifted(r1,2026), (m.stamp("2026-01-01T02:00:00"),*r1[1:])],meta,p)
+        with patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+            cmp=m.matched_year_report(2025,2026,opt,p)
+        assert cmp["summary"]["hours"]==2 and cmp["summary"]["expected_hours"]==8760
+        assert cmp["summary"]["ghi_wh_m2"]==[100.,100.]
+        assert all(a["delta_pct"]==0 and a["values"][0]["scenario_kwh"] is None for a in cmp["summary"]["arrays"])
+        assert cmp["monthly"][0]["hours"]==2 and cmp["monthly"][1]["arrays"][0]["values"][0]["specific_kwh_kwp"] is None
+        assert m.matched_year_report(2025,2027,opt,p)["state"]=="no_data"
+        assert m.matched_year_report(2025,2026,clipped,p,Path(directory)/"absent")["state"]=="no_data"
+print("RAKURS_V59_MATCHED_UTC_YEAR_COMPARISON=PASS")
+
+# V59 optimized geometry must match the original scalar POA, including
+# horizontal, zero DNI, diffuse-only, night and horizon-disagreement cases.
+import math
+import random
+rng=random.Random(59)
+for _ in range(100):
+    vectors=[m.sun_vector(m.stamp("2025-06-21T00:00:00")+rng.randrange(86400),47.899333,33.357694) for i in range(12)]
+    daylight=[v for v in vectors if v[2]>0]
+    sample={"ghi_wh_m2":rng.random()*900,"bhi_wh_m2":rng.random()*500,
+            "dhi_wh_m2":rng.random()*300,"bni_wh_m2":rng.choice([0.,rng.random()*900])}
+    for tilt in (0,5,30,60,90,37.5):
+        for azimuth in (0,90,180,220,360):
+            a={"tilt":tilt,"azimuth":azimuth,"kwp":None,"pr":.8}
+            ref=m.poa(sample,vectors,a,.2)
+            fast=m.prepared_poa(sample,daylight,m.prepared_geometry(tilt,azimuth),.2)
+            if ref is None:
+                assert fast is None
+            else:
+                assert math.isclose(fast,ref["poa_wh_m2"],rel_tol=1e-13,abs_tol=1e-10)
+assert m.prepared_poa(row,[],m.prepared_geometry(60,220),.2) is None
+assert m.prepared_poa(dict(row,bni_wh_m2=0),[],m.prepared_geometry(60,220),.2) is not None
+with tempfile.TemporaryDirectory() as directory:
+    p=Path(directory)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(rows,meta,p)
+        with patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)) as solar,patch.object(m,"prepared_poa",wraps=m.prepared_poa) as compute:
+            report=m.optimization_report(date(2025,1,1),"month",opt,p)
+            assert solar.call_count==12 # zero-DNI first hour does not need vectors
+            assert compute.call_count==38 # 19 identical planes, two hours, not 76
+            assert report["arrays"][0]["candidates"]==report["arrays"][1]["candidates"]
+print("RAKURS_V59_PREPARED_POA_EQUIVALENCE_AND_SHARED_GEOMETRY=PASS")
