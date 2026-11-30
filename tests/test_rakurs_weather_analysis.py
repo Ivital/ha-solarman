@@ -67,3 +67,13 @@ with tempfile.TemporaryDirectory() as tmp:
     with patch.object(m,"load_config",return_value=config),patch.object(m,"met_forecast",side_effect=PermissionError("secret path")):
         assert m.forecast()=={"state":"unavailable","arrays":[],"reason_code":"local_cache_io"}
 print("RAKURS_V59_FORECAST_SAFE_DIAGNOSTICS_AND_THROTTLE=PASS")
+
+# V59: only a dedicated cache directory may be writable in the web service.
+assert m.MET_CACHE == Path("/var/cache/rakurs-weather/met-weather-cache.json")
+root=Path(__file__).resolve().parents[1]/"deploy/rakurs/standalone"
+unit=(root/"rakurs-standalone.service").read_text()
+dropin=(root/"weather-cache.conf").read_text()
+assert "ProtectSystem=strict" in unit and "CacheDirectory=rakurs-weather" in unit
+assert dropin=="[Service]\nCacheDirectory=rakurs-weather\nCacheDirectoryMode=0750\n"
+assert "ReadWritePaths=/var/lib/rakurs" not in unit+dropin
+print("RAKURS_V59_MET_DEDICATED_CACHE_SANDBOX=PASS")

@@ -168,7 +168,7 @@ def weather_summary(hours):
             "gti_slot1_kwh_m2":stat("global_tilted_irradiance",lambda v:sum(v)/1000,True),
             "coverage":{key:len(values(key)) for key in WEATHER_FIELDS}}
 
-MET_CACHE = Path("/var/lib/rakurs/met-weather-cache.json")
+MET_CACHE = Path("/var/cache/rakurs-weather/met-weather-cache.json")
 # Locationforecast rules revised 2026-11-05: minimum 3h outside Nordic region.
 # Apply this conservative minimum universally, including failed requests.
 MET_MIN_INTERVAL = 3 * 3600

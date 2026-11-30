@@ -816,6 +816,8 @@ def run():
                             assert page.locator(".product-metric-catalog .metric:visible").count() == 0
                             search.fill("")
                             assert page.locator(".product-metric-catalog .metric:visible").count() > 0
+                            if route=="pv":
+                                page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                         if route=="parallel":
                             assert page.locator(".parallel-device").count()==2
                             assert page.locator(".pair-shared").count()==4
