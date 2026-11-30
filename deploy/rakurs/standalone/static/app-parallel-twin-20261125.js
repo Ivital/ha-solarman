@@ -628,8 +628,6 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   }
   if (!current(cycle)) return;
 
-  const weatherHost=v7?element("div","overview-weather-host"):null;
-  if(weatherHost)main.appendChild(weatherHost);
   const boardHost = element("div",v7?"v7-host":"energy-board-host");
   main.appendChild(boardHost);
   const twinPromise = preparedDevices !== null ? Promise.resolve(preparedDevices) :
@@ -688,6 +686,8 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   boardDevices=resolvedDevices||[];
   showBoard(boardDevices,false);
   if (v7) {
+    const weatherHost=element("div","overview-weather-host");
+    main.appendChild(weatherHost);
     renderOverviewWeather(cycle,weatherHost);
     const stamp=boardDevices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
     const anchor=analysisRange?.end||overviewRange?.end||(stamp.length?Math.max(...stamp):Date.now());

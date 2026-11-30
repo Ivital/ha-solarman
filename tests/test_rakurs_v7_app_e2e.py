@@ -434,6 +434,7 @@ def run():
                     page.wait_for_selector(".overview-weather:not([hidden])")
                     assert "Погода · 48 годин" in page.locator(".overview-weather").inner_text()
                     assert page.locator(".overview-weather-metric").count()==3
+                    assert page.locator(".overview-weather").evaluate("(el)=>Boolean(document.querySelector(\".v7-host\").compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)")
                     assert page.locator(".overview-weather-link").get_attribute("href")=="#/pv"
                     assert "40 %" in page.locator(".overview-weather").inner_text()
                     startup_paths=[urlsplit(path).path for verb,path in server.calls]
