@@ -437,6 +437,45 @@ function solarExportButton(data,name){
     document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   };return button;
 }
+function renderMultiyearOptimization(cycle,host,controls,thermal,ac){
+  const box=element("details","product-analytics solar-multiyear"),form=element("div","product-analytics-controls"),out=element("div","");
+  const currentYear=Math.max(2026,Math.min(2100,Number(sharedDay(Date.now()).slice(0,4))||2026));
+  const years=settingsField(form,"Роки (через кому)","2025,"+currentYear,"text");
+  const run=element("button","rv7-range","Оптимізувати за роками");run.type="button";form.appendChild(run);
+  add(box,element("summary","","Багаторічна оптимізація · 2–3 роки"),element("p","subtle","Середні питомі значення за однаковими годинами UTC кожного року, без 29 лютого. Річні рекомендації доступні лише за покриття щонайменше 95% кожного місяця; відсутні години не відновлюються розрахунково. Це історичний сценарій, не прогноз."),form,out);host.appendChild(box);
+  let revision=0;
+  const invalidate=()=>{revision++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));};
+  for(const f of [years,thermal,...Object.values(controls),...Object.values(ac)])f.addEventListener("change",invalidate);
+  box.addEventListener("toggle",()=>{if(!box.open){revision++;run.disabled=false;}});
+  run.onclick=async()=>{
+    if(!box.open||!current(cycle))return;
+    const selected=years.value.split(",").map(v=>v.trim());
+    if(selected.length<2||selected.length>3||selected.some(v=>!/^\d{4}$/.test(v)||Number(v)<2025||Number(v)>currentYear)||new Set(selected).size!==selected.length||Object.entries(controls).some(([k,v])=>(!k.startsWith("kwp")&&!v.value.trim())||v.validity?.valid===false)||Object.values(ac).some(v=>v.validity?.valid===false)){
+      out.replaceChildren(createEmpty("Некоректні параметри","Введіть 2–3 різні роки та перевірте сценарій."));return;
+    }
+    const token=++revision,query=new URLSearchParams({years:selected.sort().join(","),thermal:thermal.value});
+    for(const [k,v] of Object.entries({...controls,...ac}))query.set(k,v.value);
+    run.disabled=true;out.replaceChildren(element("p","subtle","Розрахунок спільних годин кількох років…"));
+    const fmt=v=>v==null?"—":pretty(v,2);
+    try{
+      const data=await api("/weather/poa/multiyear?"+query);
+      if(!current(cycle)||token!==revision||!box.open)return;
+      clear(out);
+      if(data.state!=="available"){out.appendChild(createEmpty("Немає спільних годин","Перевірте архіви вибраних років."));return;}
+      add(out,element("h3","",data.years.join(" / ")+" · "+data.hours+" / "+data.expected_hours+" спільних годин"),element("p","subtle",data.annual_eligible?"Річні стратегії за наявними спільними годинами; повнота не екстраполюється.":"Недостатнє покриття для річної стратегії. Доступні лише місячні результати з достатнім покриттям."),solarExportButton(data,"multiyear-optimization"));
+      const table=element("table",""),head=element("thead",""),row=element("tr",""),body=element("tbody","");
+      for(const label of ["Місяць","Години",...data.arrays.map(a=>"Deye "+a.slot+" · оптимум")])row.appendChild(element("th","",label));
+      head.appendChild(row);
+      for(const m of data.monthly){const tr=element("tr","");for(const v of [String(m.month),m.hours+" / "+m.expected_hours,...data.arrays.map(a=>{const t=a.monthly[m.month-1].best_tilts;return t.length?t.join("°, ")+"°":"—";})])tr.appendChild(element("td","",v));body.appendChild(tr);}
+      add(table,head,body);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);out.appendChild(scroll);
+      if(data.annual_eligible)for(const a of data.arrays){
+        add(out,element("h3","","Deye "+a.slot+" · "+a.best_tilts.join("°, ")+"°"),element("p","subtle","Базовий нахил "+a.baseline.tilt+"° · "+fmt(a.baseline.specific_kwh_kwp)+" кВт·год/кВтₚ"));
+        for(const p of a.plans){const line=element("div","weather-stat");add(line,element("strong","",p.changes+" змін · "+fmt(p.specific_kwh_kwp)+" кВт·год/кВтₚ"),element("small","",p.tilts.map(v=>v+"°").join(" / ")),element("small","subtle",p.year_values.map(v=>v.year+": "+fmt(v.specific_kwh_kwp)).join(" · ")+" · приріст "+fmt(p.gain_pct)+"%"));out.appendChild(line);}
+      }
+    }catch(_){if(current(cycle)&&token===revision&&box.open)out.replaceChildren(createEmpty("Розрахунок недоступний","Перевірте параметри та повторіть запит."));}
+    finally{if(token===revision)run.disabled=false;}
+  };
+}
 function renderYearComparison(cycle,host,controls,thermal,ac){
   const box=element("details","product-analytics solar-year-comparison"),form=element("div","product-analytics-controls"),out=element("div","");
   box.appendChild(element("summary","","Міжрічне порівняння · однакові години UTC"));
@@ -583,6 +622,7 @@ function renderPoaScenario(cycle,host=main){
   });
   box.addEventListener("toggle",()=>{if(!box.open){optRev++;optimize.disabled=false;}});
   renderYearComparison(cycle,host,controls,thermal,ac);
+  renderMultiyearOptimization(cycle,box,controls,thermal,ac);
 }
 async function renderLoadProfile(host,cycle,devices){
   const device=devices?.[0];

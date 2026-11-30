@@ -240,3 +240,22 @@ with tempfile.TemporaryDirectory() as directory:
         else:raise AssertionError("network failure not raised")
         assert p.read_bytes()==before
 print("RAKURS_CAMS_ADS_REQUEST_AND_FAILURE_PRESERVES_ARCHIVE=PASS")
+
+# V61 common-hour multiyear optimization: no annual claim from absent months.
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    sample=[*rows,(m.stamp("2026-01-01T00:00:00"),*rows[0][1:]),(m.stamp("2026-01-01T01:00:00"),*rows[1][1:])]
+    with patch.object(n,"connect_read",side_effect=lambda p:(p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"),patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+        m.publish(sample,meta,p)
+        result=m.multiyear_optimization([2025,2026],opt,p)
+        assert result["hours"]==2 and result["state"]=="available"
+        assert not result["annual_eligible"] and not result["complete"]
+        assert all(not a["plans"] and not a["best_tilts"] for a in result["arrays"])
+        assert result["monthly"][0]["hours"]==2 and result["monthly"][11]["hours"]==0
+        assert m.multiyear_optimization([2025,2026,2027],opt,p)["state"]=="no_data"
+        assert m.multiyear_optimization([2025,2026],clipped,p,Path(folder)/"absent")["state"]=="no_data"
+        for bad in ([2025],[2025,2025],[2026,2025],[2025,2026,2027,2028]):
+            try:m.multiyear_optimization(bad,opt,p)
+            except ValueError:pass
+            else:raise AssertionError("invalid years")
+print("RAKURS_V61_MULTIYEAR_MATCHED_COVERAGE=PASS")
