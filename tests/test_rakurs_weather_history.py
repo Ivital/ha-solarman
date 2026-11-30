@@ -95,3 +95,17 @@ with tempfile.TemporaryDirectory() as directory:
             remote.assert_not_called()
         assert m.report(date(2025,2,1),"day",path)["summary"]["ghi_wh_m2"]==2400
 print("RAKURS_NASA_RESUME_PARTIAL_ATOMIC_NON_NULL=PASS")
+
+# Partial calendar values are explicit, never extrapolated. Solar comparison
+# uses only the intersection, including genuine zero nighttime observations.
+def sample(ghi,clear,temp=1):
+    return {"ghi_wh_m2":ghi,"clear_wh_m2":clear,"temperature_c":temp,
+            "humidity_pct":50,"wind_ms":2,"precipitation_mm":0}
+s=m.summarize([sample(100,200),sample(100,None),sample(None,500),sample(0,0)],5)
+assert s["ghi_wh_m2"] is None and s["available_values"]["ghi_wh_m2"]==200
+assert s["available_values"]["clear_wh_m2"]==700
+assert s["matched_solar"]=={"hours":2,"ghi_wh_m2":100,"clear_wh_m2":200,"ratio_pct":50}
+assert m.summarize([sample(0,0)],1)["matched_solar"]["ratio_pct"] is None
+assert m.summarize([],24)["available_values"]["temperature_c"] is None
+assert m.summarize([sample(250,200)],1)["matched_solar"]["ratio_pct"]==125
+print("RAKURS_NASA_PARTIAL_PERIOD_AND_MATCHED_SOLAR=PASS")

@@ -99,16 +99,23 @@ def connect_read(path=DB):
     return sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)
 
 def summarize(rows, expected):
-    result={"expected_hours":expected,"coverage":{}}
+    result={"expected_hours":expected,"coverage":{},"available_values":{}}
     for col in COLS:
         vals=[row[col] for row in rows if row[col] is not None]
         result["coverage"][col]=len(vals)
-        if len(vals)!=expected or not vals:
-            result[col]=None
-        elif col.endswith("_wh_m2") or col=="precipitation_mm":
-            result[col]=round(sum(vals),4)
-        else:
-            result[col]=round(sum(vals)/len(vals),4)
+        value=None
+        if vals:
+            value=round(sum(vals) if col.endswith("_wh_m2") or col=="precipitation_mm" else sum(vals)/len(vals),4)
+        result["available_values"][col]=value
+        result[col]=value if len(vals)==expected and vals else None
+    paired=[row for row in rows if row["ghi_wh_m2"] is not None and row["clear_wh_m2"] is not None]
+    actual=sum(row["ghi_wh_m2"] for row in paired) if paired else None
+    clear=sum(row["clear_wh_m2"] for row in paired) if paired else None
+    result["matched_solar"]={
+        "hours":len(paired),"ghi_wh_m2":round(actual,4) if actual is not None else None,
+        "clear_wh_m2":round(clear,4) if clear is not None else None,
+        "ratio_pct":round(100*actual/clear,4) if clear is not None and clear>0 else None,
+    }
     return result
 
 def report(day, period, path=DB):
@@ -121,6 +128,8 @@ def report(day, period, path=DB):
         connection.row_factory=sqlite3.Row
         metadata=dict(connection.execute("SELECT key,value FROM metadata"))
         extent=connection.execute("SELECT min(stamp),max(stamp) FROM weather").fetchone()
+        extents=connection.execute("SELECT "+",".join("min(CASE WHEN "+c+" IS NOT NULL THEN stamp END),max(CASE WHEN "+c+" IS NOT NULL THEN stamp END)" for c in COLS)+" FROM weather").fetchone()
+        field_extent={c:{"first_utc":iso(extents[i*2]) if extents[i*2] is not None else None,"last_utc":iso(extents[i*2+1]) if extents[i*2+1] is not None else None} for i,c in enumerate(COLS)}
         rows=connection.execute("SELECT * FROM weather WHERE stamp>=? AND stamp<? ORDER BY stamp",(intervals[0][0],intervals[-1][1])).fetchall()
     connection.close()
     by_stamp={row["stamp"]:row for row in rows}
@@ -132,7 +141,7 @@ def report(day, period, path=DB):
             "kind":"gridded_reanalysis_satellite","time_standard":"UTC","calendar":"Europe/Kyiv",
             "imported_at_utc":metadata.get("imported_at_utc"),"first_utc":iso(extent[0]) if extent[0] is not None else None,
             "last_utc":iso(extent[1]) if extent[1] is not None else None,
-            "period":period,"date":day.isoformat(),"summary":summarize(rows,(intervals[-1][1]-intervals[0][0])//3600),"buckets":buckets}
+            "field_extent":field_extent,"period":period,"date":day.isoformat(),"summary":summarize(rows,(intervals[-1][1]-intervals[0][0])//3600),"buckets":buckets}
 
 def site_identity(config):
     return json.dumps([config["latitude"],config["longitude"]])
