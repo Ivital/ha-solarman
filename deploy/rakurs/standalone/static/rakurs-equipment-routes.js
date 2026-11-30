@@ -270,6 +270,52 @@ function renderWeatherHistory(cycle){
   }
   box.addEventListener("toggle",refresh);button.onclick=refresh;period.onchange=refresh;date.onchange=refresh;sync.onclick=()=>{date.value=sharedDay(Date.now());refresh();};
 }
+function renderCamsAnalysis(cycle){
+  const box=element("details","product-analytics product-cams-history");
+  const tools=element("div","product-analytics-controls"),body=element("div","");
+  box.appendChild(element("summary","","Сонячний ресурс · CAMS та NASA POWER"));
+  const period=settingsField(tools,"Період сонячного ресурсу","month","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
+  const date=settingsField(tools,"Дата сонячного ресурсу",sharedDay(Date.now()),"date");date.min="2025-01-01";
+  const sync=element("button","rv7-range","Дата енергетичного архіву");sync.type="button";
+  tools.appendChild(sync);add(box,tools,body);main.appendChild(box);
+  let rev=0;
+  const fmt=(v,f=.001)=>v==null?"—":pretty(Number(v)*f,2);
+  async function refresh(){
+    const token=++rev;
+    if(!box.open||!current(cycle)||!/^\d{4}-\d{2}-\d{2}$/.test(date.value))return;
+    body.replaceChildren(element("p","subtle","Читання сонячного архіву…"));
+    try{
+      const data=await api("/weather/solar?"+new URLSearchParams({period:period.value,date:date.value}));
+      if(!current(cycle)||token!==rev||!box.open)return;
+      clear(body);
+      if(data.state!=="available"){body.appendChild(createEmpty("Сонячний архів",data.state==="not_imported"?"Потрібен імпорт CAMS CSV адміністратором.":"Немає доступних даних за цей період."));return;}
+      const s=data.summary,stats=element("div","weather-stats");
+      function tile(label,value,coverage){const node=element("div","weather-stat");add(node,element("small","",label),element("strong","",value),element("small","subtle",coverage));stats.appendChild(node);}
+      for(const [key,label] of [["nasa","NASA POWER"],["cams","CAMS"],["selected","Доповнений ряд"]]){
+        const x=s[key];tile(label+" · GHI",fmt(x.available_values.ghi_wh_m2)+" кВт·год/м²",x.hours+" / "+x.expected_hours+" год"+(x.hours!==x.expected_hours?" · частково":""));
+      }
+      tile("Середня надійність CAMS",fmt(s.cams.reliability_mean,100)+" %",s.cams.reliability_below_one+" год із коефіцієнтом < 1");
+      tile("CAMS − NASA",fmt(s.overlap.cams_minus_nasa_pct,1)+(s.overlap.cams_minus_nasa_pct==null?"":" %"),s.overlap.hours+" спільних годин");
+      add(body,element("p","subtle","Доповнений ряд: NASA "+s.selected.source_hours.nasa+" год, CAMS "+s.selected.source_hours.cams+" год. Пріоритет NASA; GHI і безхмарне GHI завжди з одного джерела. Це модельне горизонтальне опромінення."),stats);
+      const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
+      for(const [key,title,series] of [["ghi","Порівняння горизонтального опромінення",[["nasa","NASA"],["cams","CAMS"],["selected","Доповнений ряд"]]],["clear","Безхмарне опромінення",[["nasa","NASA"],["cams","CAMS"]]]]){
+        const lines=series.map(([source,label],i)=>({label,key:"pv_power",slot:i+1,points:b.map(x=>({observed_at_utc:x.start,value_decimal:x[source][key+"_wh_m2"]==null?null:x[source][key+"_wh_m2"]/1000}))}));
+        if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(body,element("h3","",title),multiDeviceChart(lines,"кВт·год/м²",first,last));
+      }
+      const componentLines=[["bhi_wh_m2","Пряме горизонтальне"],["dhi_wh_m2","Розсіяне"],["bni_wh_m2","Пряме нормальне"]].map(([k,label],i)=>({label,key:"pv_power",slot:i+1,points:b.map(x=>({observed_at_utc:x.start,value_decimal:x.cams.hours===x.cams.expected_hours&&x.cams.components[k]!=null?x.cams.components[k]/1000:null}))}));
+      if(componentLines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(body,element("h3","","Компоненти CAMS"),multiDeviceChart(componentLines,"кВт·год/м²",first,last));
+      const table=element("table",""),head=element("tr",""),thead=element("thead",""),tbody=element("tbody",""),details=element("details","weather-hourly"),scroll=element("div","weather-table-scroll");
+      details.appendChild(element("summary","","Таблиця джерел · кВт·год/м²"));
+      for(const name of ["Інтервал","NASA GHI","CAMS GHI","Доповнений GHI","NASA год","CAMS год","Надійність CAMS"])head.appendChild(element("th","",name));
+      thead.appendChild(head);table.appendChild(thead);
+      for(const x of b){const row=element("tr","");for(const value of [x.label,...["nasa","cams","selected"].map(k=>fmt(x[k].available_values.ghi_wh_m2)+(x[k].hours>0&&x[k].hours<x[k].expected_hours?" *":"")),String(x.selected.source_hours.nasa),String(x.selected.source_hours.cams),fmt(x.cams.reliability_mean,100)+(x.cams.reliability_mean==null?"":" %")])row.appendChild(element("td","",value));tbody.appendChild(row);}
+      table.appendChild(tbody);scroll.appendChild(table);add(details,scroll,element("p","subtle","* Лише наявні години. Графіки використовують повні інтервали."));body.appendChild(details);
+      const credit=element("a","","Copernicus CAMS · Radiation Service v4.6");credit.href="https://ads.atmosphere.copernicus.eu/datasets/cams-solar-radiation-timeseries";credit.target="_blank";credit.rel="noopener noreferrer";body.appendChild(credit);
+      body.appendChild(element("p","subtle","Період CAMS (UTC): "+data.first_utc+" — "+data.end_utc+" · розрахунки та агрегування RAKURS."));
+    }catch(_error){if(current(cycle)&&token===rev)body.replaceChildren(createEmpty("Сонячний архів недоступний","Повторіть читання."));}
+  }
+  box.addEventListener("toggle",refresh);period.onchange=refresh;date.onchange=refresh;sync.onclick=()=>{date.value=sharedDay(Date.now());refresh();};
+}
 async function renderLoadProfile(host,cycle,devices){
   const device=devices?.[0];
   if(!device){host.textContent="Немає зареєстрованого інвертора.";return;}
@@ -735,7 +781,7 @@ async function renderGroup(groups, title, cycle) {
     main.appendChild(overview);
   }
   renderTechnicalSummary(groups,values);
-  if(groups[0]==="pv"){renderSolarForecast(cycle);renderWeatherHistory(cycle);}
+  if(groups[0]==="pv"){renderSolarForecast(cycle);renderWeatherHistory(cycle);renderCamsAnalysis(cycle);}
   renderEquipmentHistory(groups,items,known,cycle,sharedDevice);
   main.appendChild(controls);
   const list = element("div", "metric-list product-metric-catalog");

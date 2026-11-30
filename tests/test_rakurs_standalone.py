@@ -72,7 +72,7 @@ class StandaloneMySqlTests(unittest.TestCase):
             env={k:v for k,v in os.environ.items() if not k.startswith("RAKURS_")}
             env.update(PYTHONPATH=str(root),PYTHONDONTWRITEBYTECODE="1")
             proc=subprocess.run([sys.executable,"-c",
-                "from standalone import app,mfa,solar_forecast,weather_history,alert_monitor; assert app.app.url_map"],
+                "from standalone import app,mfa,solar_forecast,weather_history,solar_resource,alert_monitor; assert app.app.url_map"],
                 cwd=root,env=env,capture_output=True,text=True,timeout=20)
             self.assertEqual(proc.returncode,0,proc.stderr)
 
@@ -145,6 +145,14 @@ class StandaloneMySqlTests(unittest.TestCase):
             result=self.client.get("/api/v1/bms/cells")
         self.assertEqual(result.status_code,200)
         self.assertEqual(result.get_json()["values"]["bms_1_cell_1_voltage"]["value_decimal"],"3.31")
+
+    def test_solar_resource_local_only(self):
+        with patch("standalone.solar_resource.report",return_value={"state":"not_imported","buckets":[]}) as report:
+            response=self.client.get("/api/v1/weather/solar?date=2025-01-01&period=month")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json()["state"],"not_imported")
+            self.assertEqual(report.call_count,1)
+            self.assertEqual(self.client.get("/api/v1/weather/solar?date=2025-02-30&period=day").status_code,400)
 
     def test_weather_history_local_only_and_bad_date(self):
         with patch("standalone.weather_history.report",return_value={"state":"not_imported","buckets":[]}) as report, patch("standalone.weather_history.fetch") as remote:
@@ -399,7 +407,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertIn('data-initial-mode="real"', html)
         self.assertIn("Архів MySQL", html)
         self.assertIn("Збережені дані MySQL, не статус з’єднання з Deye", html)
-        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-55", html)
+        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-56", html)
         status = self.client.get("/api/v1/status").get_json()
         self.assertEqual(status["mode"], "real")
         self.assertEqual(status["registered_devices"], 3)

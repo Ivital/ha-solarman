@@ -175,7 +175,7 @@ for(const fragment of [
   'id="mobile-pages-close"','id="mobile-pages-search"',
   'role="dialog" aria-modal="true"','aria-controls="mobile-pages"',
   '/static/rakurs-mobile-nav-20261126.js?v=rakurs-mobile-nav-v2-r1',
-  '/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-55-r2',
+  '/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-56',
   'id="mobile-route-back"'
 ])assert(html.includes(fragment),"Missing HTML mobile navigation element: "+fragment);
 for(const route of ["overview","parallel","pv","history"])
