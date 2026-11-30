@@ -13,6 +13,13 @@ import os
 import stat
 import threading
 import time
+import fcntl
+import gzip
+import io
+import tempfile
+from email.utils import parsedate_to_datetime
+from urllib.error import HTTPError
+from math import trunc
 
 CONFIG = Path("/etc/rakurs/solar_forecast.json")
 _CACHE = {}
@@ -38,8 +45,15 @@ def validate(config):
     if not isinstance(config,dict) or config.get("enabled") is not True:
         return None
     provider=config.get("provider")
-    if provider not in ("open_meteo_noncommercial","open_meteo_customer") or config.get("external_location_sharing_approved") is not True:
+    if provider not in ("open_meteo_noncommercial","open_meteo_customer","met_norway") or config.get("external_location_sharing_approved") is not True:
         raise ValueError("Provider and location sharing require explicit approval")
+    if provider=="met_norway":
+        if config.get("terms_accepted") is not True:
+            raise ValueError("MET Norway terms require administrator acceptance")
+        contact=config.get("contact")
+        if not isinstance(contact,str) or not contact.startswith("https://") or not 12<=len(contact)<=200 or any(ord(c)<33 or ord(c)>126 for c in contact):
+            raise ValueError("MET Norway requires a valid contact website")
+        return {"provider":provider,"contact":contact,"latitude":bounded(config.get("latitude"),-90,90),"longitude":bounded(config.get("longitude"),-180,180),"arrays":[]}
     key=config.get("api_key")
     if provider=="open_meteo_customer" and (not isinstance(key,str) or not 1<=len(key)<=256):
         raise ValueError("Missing customer API key")
@@ -154,6 +168,101 @@ def weather_summary(hours):
             "gti_slot1_kwh_m2":stat("global_tilted_irradiance",lambda v:sum(v)/1000,True),
             "coverage":{key:len(values(key)) for key in WEATHER_FIELDS}}
 
+MET_CACHE = Path("/var/lib/rakurs/met-weather-cache.json")
+
+def model_met(payload, now):
+    """Map exact one-hour intervals; do not split 6-hour totals or invent GTI."""
+    series=payload["properties"]["timeseries"]
+    units=payload["properties"]["meta"]["units"]
+    if not isinstance(series,list) or len(series)>300:
+        raise ValueError("Invalid MET forecast")
+    first=(int(now)//3600+1)*3600
+    data={}
+    for row in series:
+        t=datetime.fromisoformat(row["time"].replace("Z","+00:00"))
+        if t.tzinfo is None or t.microsecond or t.minute or t.second:
+            continue
+        stamp=int(t.timestamp())
+        if stamp in data:raise ValueError("Duplicate MET timestamp")
+        data[stamp]=row["data"]
+    def val(obj,key,expected,low,high,factor=1):
+        if units.get(key)!=expected:return None
+        try:return bounded(obj.get(key),low/factor,high/factor)*factor
+        except (ValueError,TypeError):return None
+    hours=[]
+    for start in range(first,first+48*3600,3600):
+        end=start+3600
+        instant=data.get(end,{}).get("instant",{}).get("details",{})
+        rain=data.get(start,{}).get("next_1_hours",{}).get("details",{})
+        if not instant and not rain:continue
+        hours.append({"start_utc":datetime.fromtimestamp(start,timezone.utc).isoformat().replace("+00:00","Z"),
+                      "end_utc":datetime.fromtimestamp(end,timezone.utc).isoformat().replace("+00:00","Z"),
+                      "temperature_2m":val(instant,"air_temperature","celsius",-90,65),
+                      "cloud_cover":val(instant,"cloud_area_fraction","%",0,100),
+                      "precipitation":val(rain,"precipitation_amount","mm",0,500),
+                      "wind_speed_10m":val(instant,"wind_speed","m/s",0,400,3.6),
+                      "wind_gusts_10m":val(instant,"wind_speed_of_gust","m/s",0,500,3.6),
+                      "snowfall":None,"global_tilted_irradiance":None})
+    return hours
+
+def met_forecast(config, now):
+    """One shared disk cache for Gunicorn workers; honor Expires and 304."""
+    lat=trunc(config["latitude"]*10000)/10000
+    lon=trunc(config["longitude"]*10000)/10000
+    identity=[lat,lon,config["contact"]]
+    def expires(headers,now):
+        try:return max(now+1800,parsedate_to_datetime(headers["Expires"]).timestamp())
+        except (TypeError,ValueError,KeyError,OverflowError):return now+1800
+    def store(value):
+        with tempfile.NamedTemporaryFile(mode="w",dir=MET_CACHE.parent,delete=False,encoding="utf-8") as stream:
+            name=stream.name
+            json.dump(value,stream,separators=(",",":"))
+        try:os.replace(name,MET_CACHE)
+        finally:
+            if os.path.exists(name):os.unlink(name)
+    with open(str(MET_CACHE)+".lock","a",encoding="utf-8") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        try:
+            with MET_CACHE.open(encoding="utf-8") as stream:
+                cached=json.loads(stream.read(2_000_001))
+            if cached.get("identity")!=identity:cached={}
+        except (OSError,ValueError,TypeError):cached={}
+        now=time.time()
+        if now>=cached.get("next",0):
+            headers={"User-Agent":"RAKURS/1 "+config["contact"],"Accept-Encoding":"gzip"}
+            if cached.get("modified"):headers["If-Modified-Since"]=cached["modified"]
+            req=Request("https://api.met.no/weatherapi/locationforecast/2.0/complete?"+urlencode({"lat":f"{lat:.4f}","lon":f"{lon:.4f}"}),headers=headers)
+            try:
+                with build_opener(NoRedirect(),ProxyHandler({})).open(req,timeout=5) as response:
+                    raw=response.read(1_000_001)
+                    if len(raw)>1_000_000:raise ValueError("MET payload too large")
+                    if response.headers.get("Content-Encoding")=="gzip":
+                        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:raw=stream.read(2_000_001)
+                    if len(raw)>2_000_000:raise ValueError("MET payload too large")
+                    payload=json.loads(raw)
+                    model_met(payload,now)
+                    cached={"identity":identity,"payload":payload,"at":now,"next":expires(response.headers,now),"modified":response.headers.get("Last-Modified"),"error":False}
+            except HTTPError as exc:
+                if exc.code==304 and cached.get("payload"):
+                    cached.update(next=expires(exc.headers,now),error=False)
+                else:
+                    retry=3600
+                    try:retry=max(retry,int(exc.headers.get("Retry-After","0")))
+                    except ValueError:
+                        try:retry=max(retry,parsedate_to_datetime(exc.headers["Retry-After"]).timestamp()-now)
+                        except (TypeError,ValueError,KeyError,OverflowError):pass
+                    cached.update(identity=identity,next=now+retry,error=True)
+            except (OSError,ValueError,TypeError,KeyError):
+                cached.update(identity=identity,next=now+3600,error=True)
+            store(cached)
+        # Never silently present expired weather after a failed refresh.
+        if cached.get("error") or not cached.get("payload"):
+            return {"state":"unavailable","arrays":[]}
+        hours=model_met(cached["payload"],now)
+        return {"state":"weather_only" if hours else "unavailable","arrays":[],"provider":"MET Norway",
+                "updated_at_utc":datetime.fromtimestamp(cached["at"],timezone.utc).isoformat().replace("+00:00","Z"),
+                "weather":{"hours":hours,"summary":weather_summary(hours),"kind":"forecast"}}
+
 def forecast():
     try:
         config=load_config()
@@ -161,6 +270,9 @@ def forecast():
         return {"state":"configuration_error","arrays":[]}
     if config is None:
         return {"state":"not_configured","arrays":[]}
+    if config["provider"]=="met_norway":
+        try:return met_forecast(config,time.time())
+        except (OSError,ValueError,TypeError,KeyError):return {"state":"unavailable","arrays":[]}
     # Do not expose installation coordinates, configuration contents or key.
     identity=json.dumps(config,sort_keys=True)
     now=time.time()

@@ -123,7 +123,7 @@ async function renderSolarAnalysis(cycle,host){
 
 function renderSolarForecast(cycle){
   const box=element("details","product-analytics product-forecast");
-  box.appendChild(element("summary","","Прогноз сонячної генерації · 48 годин"));
+  box.appendChild(element("summary","","Погода та прогноз генерації · 48 годин"));
   const body=element("div","");box.appendChild(body);main.appendChild(box);
   let loaded=false,token=0;
   async function refresh(){
@@ -132,17 +132,17 @@ function renderSolarForecast(cycle){
     try{
       const data=await api("/solar-forecast");
       if(!current(cycle)||revision!==token)return;clear(body);
-      if(data.state!=="available"){
-        const text=data.state==="not_configured"?"Потрібні координати установки, потужність і орієнтація обох PV-масивів та дозвіл на метеосервіс.":data.state==="configuration_error"?"Перевірте конфігурацію прогнозу на сервері.":"Метеодані тимчасово недоступні.";
+      if(data.state!=="available"&&data.state!=="weather_only"){
+        const text=data.state==="not_configured"?"Потрібна серверна конфігурація метеосервісу. Для прогнозу виробітку додатково потрібні параметри PV.":data.state==="configuration_error"?"Перевірте конфігурацію прогнозу на сервері.":"Метеодані тимчасово недоступні.";
         body.appendChild(element("p","subtle",data.state==="not_configured"?"Прогноз очікує на налаштування. "+text:text));loaded=false;return;
       }
       const lines=data.arrays.map(a=>({label:"Deye №"+a.slot,key:"pv_power",slot:Number(a.slot),forecast:true,points:a.hours.map(r=>({observed_at_utc:r.start_utc,value_decimal:r.kw,unit:"кВт"}))}));
       const times=lines.flatMap(l=>l.points.map(p=>Date.parse(p.observed_at_utc))).filter(Number.isFinite);
-      if(!times.length){body.appendChild(createEmpty("Немає прогнозних годин","Повторіть запит."));loaded=false;return;}
-      add(body,element("strong","",number(data.estimated_kwh)+" кВт·год · "+data.common_hours+" спільних годин"),
+      if(times.length)add(body,element("strong","",number(data.estimated_kwh)+" кВт·год · "+data.common_hours+" спільних годин"),
         element("p","subtle","Оцінка потенціалу, не фактична генерація. Не враховує обмеження BMS, затінення, мережу та сніг поза заданим коефіцієнтом."),
         multiDeviceChart(lines,"кВт",Math.min(...times),Math.max(...times)),
         element("p","subtle","Метеодані: Open-Meteo · "+time(data.updated_at_utc)));
+      else if(data.state==="weather_only")body.appendChild(element("p","subtle","Доступний прогноз погоди. Виробіток PV не оцінюється без даних опромінення та параметрів масивів."));
       const weather=data.weather,summary=weather?.summary;
       if(weather?.hours?.length&&summary){
         const panel=element("section","weather-analysis");
@@ -177,7 +177,9 @@ function renderSolarForecast(cycle){
         panel.appendChild(element("p","subtle","Сніг та опади можуть знизити виробіток; модель не визначає фактичне покриття панелей снігом. Архів MySQL не змінюється."));
         body.appendChild(panel);
       }
-      const credit=element("a","","Джерело Open-Meteo");credit.href="https://open-meteo.com/";credit.target="_blank";credit.rel="noopener noreferrer";body.appendChild(credit);
+      const met=data.provider==="MET Norway";
+      const credit=element("a","",met?"Метеодані: MET Norway · "+time(data.updated_at_utc):"Джерело Open-Meteo");credit.href=met?"https://api.met.no/":"https://open-meteo.com/";credit.target="_blank";credit.rel="noopener noreferrer";body.appendChild(credit);
+      if(met){const license=element("a",""," · CC BY 4.0");license.href="https://creativecommons.org/licenses/by/4.0/";license.target="_blank";license.rel="noopener noreferrer";body.appendChild(license);body.appendChild(element("p","subtle","RAKURS: перерахунок одиниць та агрегування прогнозних даних; не продукт MET Norway."));}
     }catch(_error){if(current(cycle)&&revision===token)body.replaceChildren(createEmpty("Прогноз недоступний","Перевірте підключення метеосервісу."));loaded=false;}
   }
   box.addEventListener("toggle",refresh);

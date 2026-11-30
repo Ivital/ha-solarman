@@ -23,3 +23,20 @@ assert summary["precipitation_mm"] is None and summary["coverage"]["precipitatio
 assert summary["cloud_mean_pct"] is None
 assert m.weather_summary([])["temperature_min_c"] is None
 print("RAKURS_WEATHER_FORECAST_COVERAGE_AND_UNITS=PASS")
+
+# MET Norway weather-only path never requires DC capacity or a guessed irradiance.
+cfg={"enabled":True,"provider":"met_norway","external_location_sharing_approved":True,
+     "terms_accepted":True,"contact":"https://example.org/contact","latitude":47.9,"longitude":33.3}
+assert m.validate(cfg)["arrays"]==[]
+try:m.validate(dict(cfg,terms_accepted=False))
+except ValueError:pass
+else:raise AssertionError("MET terms acceptance required")
+payload={"properties":{"meta":{"units":{"air_temperature":"celsius","cloud_area_fraction":"%","wind_speed":"m/s","precipitation_amount":"mm"}},"timeseries":[
+    {"time":"1970-01-01T01:00:00Z","data":{"next_1_hours":{"details":{"precipitation_amount":2}}}},
+    {"time":"1970-01-01T02:00:00Z","data":{"instant":{"details":{"air_temperature":-1,"cloud_area_fraction":80,"wind_speed":5}},"next_6_hours":{"details":{"precipitation_amount":12}}}}
+]}}
+rows=m.model_met(payload,0)
+assert len(rows)==1 and rows[0]["precipitation"]==2 and rows[0]["wind_speed_10m"]==18
+assert rows[0]["global_tilted_irradiance"] is None and rows[0]["snowfall"] is None
+assert m.weather_summary(rows)["precipitation_mm"] is None
+print("RAKURS_MET_WEATHER_ONLY_NO_FABRICATED_IRRADIANCE=PASS")
