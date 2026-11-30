@@ -150,8 +150,12 @@ function renderSolarForecast(cycle,host=main){
       const data=await api("/solar-forecast");
       if(!current(cycle)||revision!==token)return;clear(body);
       if(data.state!=="available"&&data.state!=="weather_only"){
+        const reasons={refresh_interrupted:"Попереднє оновлення перервано.",provider_throttle:"Метеосервіс обмежив частоту запитів.",provider_denied:"Метеосервіс відхилив запит.",provider_http_error:"Помилка відповіді метеосервісу.",provider_connection:"Не вдалося встановити з’єднання з метеосервісом.",provider_payload:"Некоректна відповідь метеосервісу.",cached_failure:"Попередній запит завершився помилкою.",no_future_hours:"У кеші немає майбутніх годин.",local_cache_io:"Сервер не може прочитати або записати кеш прогнозу.",invalid_cache_or_payload:"Кеш або відповідь метеосервісу некоректні."};
         const text=data.state==="not_configured"?"Потрібна серверна конфігурація метеосервісу. Для прогнозу виробітку додатково потрібні параметри PV.":data.state==="configuration_error"?"Перевірте конфігурацію прогнозу на сервері.":"Метеодані тимчасово недоступні.";
-        body.appendChild(element("p","subtle",data.state==="not_configured"?"Прогноз очікує на налаштування. "+text:text));loaded=false;return;
+        body.appendChild(element("p","subtle",data.state==="not_configured"?"Прогноз очікує на налаштування. "+text:text));
+        if(reasons[data.reason_code])body.appendChild(element("p","subtle",reasons[data.reason_code]));
+        if(data.retry_at_utc)body.appendChild(element("p","subtle","Наступний дозволений запит: "+time(data.retry_at_utc)));
+        loaded=false;return;
       }
       const lines=data.arrays.map(a=>({label:"Deye №"+a.slot,key:"pv_power",slot:Number(a.slot),forecast:true,points:a.hours.map(r=>({observed_at_utc:r.start_utc,value_decimal:r.kw,unit:"кВт"}))}));
       const times=lines.flatMap(l=>l.points.map(p=>Date.parse(p.observed_at_utc))).filter(Number.isFinite);

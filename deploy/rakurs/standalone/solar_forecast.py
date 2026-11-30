@@ -213,6 +213,12 @@ def model_met(payload, now):
                       "snowfall":None,"global_tilted_irradiance":None})
     return hours
 
+def forecast_unavailable(reason, retry_at=None):
+    result={"state":"unavailable","arrays":[],"reason_code":reason}
+    if isinstance(retry_at,(int,float)) and isfinite(retry_at) and 0<retry_at<4102444800:
+        result["retry_at_utc"]=datetime.fromtimestamp(retry_at,timezone.utc).isoformat().replace("+00:00","Z")
+    return result
+
 def met_forecast(config, now):
     """One shared disk cache for Gunicorn workers; honor Expires and 304."""
     lat=trunc(config["latitude"]*10000)/10000
@@ -236,7 +242,7 @@ def met_forecast(config, now):
         if now>=max(cached.get("next",0),cached.get("attempted_at",cached.get("at",0))+MET_MIN_INTERVAL):
             headers={"User-Agent":"RAKURS/1 "+config["contact"],"Accept-Encoding":"gzip"}
             if cached.get("modified"):headers["If-Modified-Since"]=cached["modified"]
-            cached.update(identity=identity,attempted_at=now,next=now+MET_MIN_INTERVAL,error=True)
+            cached.update(identity=identity,attempted_at=now,next=now+MET_MIN_INTERVAL,error=True,reason_code="refresh_interrupted")
             store(cached) # Persist the throttle before the request, even on process death.
             req=Request("https://api.met.no/weatherapi/locationforecast/2.0/complete?"+urlencode({"lat":f"{lat:.4f}","lon":f"{lon:.4f}"}),headers=headers)
             try:
@@ -251,22 +257,28 @@ def met_forecast(config, now):
                     cached={"identity":identity,"payload":payload,"at":now,"attempted_at":now,"next":met_next_request(response.headers,now),"modified":response.headers.get("Last-Modified"),"error":False}
             except HTTPError as exc:
                 if exc.code==304 and cached.get("payload"):
-                    cached.update(next=met_next_request(exc.headers,now),error=False)
+                    cached.update(next=met_next_request(exc.headers,now),error=False,reason_code=None)
                 else:
                     retry=MET_MIN_INTERVAL
                     try:retry=max(retry,int(exc.headers.get("Retry-After","0")))
                     except ValueError:
                         try:retry=max(retry,parsedate_to_datetime(exc.headers["Retry-After"]).timestamp()-now)
                         except (TypeError,ValueError,KeyError,OverflowError):pass
-                    cached.update(identity=identity,next=max(now+retry,met_next_request(exc.headers,now)),error=True)
-            except (OSError,ValueError,TypeError,KeyError):
-                cached.update(identity=identity,next=now+MET_MIN_INTERVAL,error=True)
+                    cached.update(identity=identity,next=max(now+retry,met_next_request(exc.headers,now)),error=True,reason_code="provider_throttle" if exc.code==429 else "provider_denied" if exc.code in (401,403) else "provider_http_error")
+            except OSError:
+                cached.update(identity=identity,next=now+MET_MIN_INTERVAL,error=True,reason_code="provider_connection")
+            except (ValueError,TypeError,KeyError):
+                cached.update(identity=identity,next=now+MET_MIN_INTERVAL,error=True,reason_code="provider_payload")
             store(cached)
         # Never silently present expired weather after a failed refresh.
         if cached.get("error") or not cached.get("payload"):
-            return {"state":"unavailable","arrays":[]}
+            reason=cached.get("reason_code")
+            if reason not in {"refresh_interrupted","provider_throttle","provider_denied","provider_http_error","provider_connection","provider_payload"}:
+                reason="cached_failure"
+            return forecast_unavailable(reason,max(cached.get("next",0),cached.get("attempted_at",cached.get("at",0))+MET_MIN_INTERVAL))
         hours=model_met(cached["payload"],now)
-        return {"state":"weather_only" if hours else "unavailable","arrays":[],"provider":"MET Norway",
+        if not hours:return forecast_unavailable("no_future_hours",max(cached.get("next",0),cached.get("attempted_at",cached.get("at",0))+MET_MIN_INTERVAL))
+        return {"state":"weather_only","arrays":[],"provider":"MET Norway",
                 "updated_at_utc":datetime.fromtimestamp(cached["at"],timezone.utc).isoformat().replace("+00:00","Z"),
                 "weather":{"hours":hours,"summary":weather_summary(hours),"kind":"forecast"}}
 
@@ -279,7 +291,8 @@ def forecast():
         return {"state":"not_configured","arrays":[]}
     if config["provider"]=="met_norway":
         try:return met_forecast(config,time.time())
-        except (OSError,ValueError,TypeError,KeyError):return {"state":"unavailable","arrays":[]}
+        except OSError:return forecast_unavailable("local_cache_io")
+        except (ValueError,TypeError,KeyError):return forecast_unavailable("invalid_cache_or_payload")
     # Do not expose installation coordinates, configuration contents or key.
     identity=json.dumps(config,sort_keys=True)
     now=time.time()
