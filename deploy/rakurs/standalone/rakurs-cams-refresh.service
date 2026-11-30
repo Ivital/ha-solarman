@@ -1,0 +1,28 @@
+[Unit]
+Description=RAKURS CAMS ADS hourly archive refresh
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/rakurs
+ExecStart=/opt/rakurs-cams-ads/bin/python -I -B -c "import sys; sys.path.insert(0, '/opt/rakurs'); from standalone.cams_refresh import main; main()" --apply --approve-location-sharing
+TimeoutStartSec=900
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/etc/rakurs
+InaccessiblePaths=-/etc/rakurs/mysql_password -/etc/rakurs/session_secret
+MemoryMax=256M
+TasksMax=24

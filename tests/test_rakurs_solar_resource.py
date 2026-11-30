@@ -207,3 +207,36 @@ with tempfile.TemporaryDirectory() as directory:
             assert compute.call_count==38 # 19 identical planes, two hours, not 76
             assert report["arrays"][0]["candidates"]==report["arrays"][1]["candidates"]
 print("RAKURS_V59_PREPARED_POA_EQUIVALENCE_AND_SHARED_GEOMETRY=PASS")
+
+# V60 CAMS: network-free exact request and complete extent guard.
+from standalone import cams_refresh as refresh
+from datetime import timedelta
+start=date(2025,1,1)
+assert refresh.request_for(cfg,start,start,74.)=={
+    "sky_type":"observed_cloud","location":{"longitude":cfg["longitude"],"latitude":cfg["latitude"]},
+    "altitude":["74.0"],"date":["2025-01-01/2025-01-01"],"time_step":"1hour",
+    "time_reference":"universal_time","format":"csv"}
+try:refresh.validate_segment(raw,cfg,start,start,74.)
+except ValueError:pass
+else:raise AssertionError("two-hour CSV cannot satisfy a full-day request")
+with tempfile.TemporaryDirectory() as directory:
+    p=Path(directory)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(rows,meta,p)
+        before=p.read_bytes()
+        from unittest.mock import Mock
+        client=Mock()
+        client.retrieve.side_effect=lambda dataset,request,target:Path(target).write_bytes(raw)
+        factory=Mock(return_value=client)
+        try:refresh.refresh(cfg,"test-token",date(2025,1,2),p,factory)
+        except ValueError:pass
+        else:raise AssertionError("invalid ADS interval accepted")
+        assert p.read_bytes()==before
+        assert factory.call_count==client.retrieve.call_count==1
+        assert client.retrieve.call_args.args[0]==refresh.DATASET
+        client.retrieve.side_effect=OSError("simulated network failure")
+        try:refresh.refresh(cfg,"test-token",date(2025,1,2),p,factory)
+        except OSError:pass
+        else:raise AssertionError("network failure not raised")
+        assert p.read_bytes()==before
+print("RAKURS_CAMS_ADS_REQUEST_AND_FAILURE_PRESERVES_ARCHIVE=PASS")
