@@ -74,3 +74,26 @@ assert m.poa_summary([flat],2)["available_values"]["poa_wh_m2"]==600
 v=m.sun_vector(m.stamp("2025-06-21T12:00:00"),47.899333,33.357694)
 assert abs(sum(x*x for x in v)-1)<1e-9 and v[2]>0
 print("RAKURS_POA_SCENARIO_GEOMETRY_COVERAGE=PASS")
+
+# V58: thermal coverage and clipping are separate from the original POA.
+p=m.scenario_parameters({"thermal":"1","kwp1":"10","ac1":"3","optimize":"1"})
+a=p["arrays"][0]
+r=m.adjusted_energy({"specific_kwh_kwp":.8,"poa_wh_m2":1000},a,25,True)
+assert r["adjusted_kwh"]==3 and r["clipped_kwh"]>0
+assert m.adjusted_energy({"specific_kwh_kwp":.8,"poa_wh_m2":1000},a,None,True)["adjusted_kwh"] is None
+assert m.adjusted_energy({"specific_kwh_kwp":.8,"poa_wh_m2":1000},a,None,False)["clipped_kwh"]==5
+for bad in [{"thermal":"2"},{"ac1":"10"},{"kwp1":"10","ac1":"21"},{"gamma1":"1"}]:
+    try:m.scenario_parameters(bad)
+    except ValueError:pass
+    else:raise AssertionError("bad V58 parameters")
+r0={**flat,**m.adjusted_energy(flat,a,None,True)}
+r1={**flat,**m.adjusted_energy(flat,a,20,True)}
+s=m.poa_summary([r0,r1],2)
+assert s["poa_wh_m2"]==1200 and s["adjusted_kwh"] is None and s["coverage"]["adjusted_kwh"]==1
+row["stamp"]=m.stamp("2025-06-21T12:00:00")
+c=m.tilt_curve([(row,vectors)],2025,180,.2)
+assert c["angles"]==list(range(0,91,5)) and c["annual"]["hours"]==1
+assert c["annual"]["best_tilt"] is None and c["annual"]["best_available_tilt"] is not None
+assert c["months"][0]["best_available_tilt"] is None and c["months"][5]["hours"]==1
+assert c["annual"]["curve_kwh_m2"][0]==.6
+print("RAKURS_V58_TILT_THERMAL_CLIPPING_COVERAGE=PASS")

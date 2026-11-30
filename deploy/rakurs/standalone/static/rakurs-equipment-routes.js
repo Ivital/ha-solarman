@@ -322,21 +322,27 @@ function renderPoaScenario(cycle){
   const period=settingsField(tools,"Період","month","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
   const date=settingsField(tools,"Дата",sharedDay(Date.now()),"date");date.min="2025-01-01";
   const controls={};
-  for(const [key,label,value,min,max,step] of [["tilt1","Deye 1 · нахил, °","60",0,90,1],["azimuth1","Deye 1 · азимут, °","220",0,360,1],["kwp1","Deye 1 · DC кВтп","",.01,1000,.01],["pr1","Deye 1 · PR","0.8",.1,1,.01],["tilt2","Deye 2 · нахил, °","60",0,90,1],["azimuth2","Deye 2 · азимут, °","220",0,360,1],["kwp2","Deye 2 · DC кВтп","",.01,1000,.01],["pr2","Deye 2 · PR","0.8",.1,1,.01],["albedo","Альбедо","0.2",0,1,.01]]){
+  for(const [key,label,value,min,max,step] of [["tilt1","Deye 1 · нахил, °","60",0,90,1],["azimuth1","Deye 1 · азимут, °","220",0,360,1],["kwp1","Deye 1 · DC кВтп","",.01,1000,.01],["pr1","Deye 1 · PR","0.8",.1,1,.01],["tilt2","Deye 2 · нахил, °","60",0,90,1],["azimuth2","Deye 2 · азимут, °","220",0,360,1],["kwp2","Deye 2 · DC кВтп","",.01,1000,.01],["pr2","Deye 2 · PR","0.8",.1,1,.01],["albedo","Альбедо","0.2",0,1,.01],["noct1","Deye 1 · NOCT, °C","45",20,80,1],["gamma1","Deye 1 · γ, %/°C","-0.35",-1,0,.01],["ac1","Deye 1 · ліміт AC, кВт","",.01,20,.01],["noct2","Deye 2 · NOCT, °C","45",20,80,1],["gamma2","Deye 2 · γ, %/°C","-0.35",-1,0,.01],["ac2","Deye 2 · ліміт AC, кВт","",.01,20,.01]]){
     const field=settingsField(tools,label,value,"number");field.min=String(min);field.max=String(max);field.step=String(step);controls[key]=field;
   }
+  const thermal=settingsField(tools,"Температурна корекція NASA",false,"checkbox");
+  const optimize=settingsField(tools,"Оптимізація нахилу (період «Рік»)",false,"checkbox");
   const button=element("button","rv7-range","Розрахувати");button.type="button";tools.appendChild(button);
-  add(box,element("p","subtle","Сценарій, не налаштування станції. Нахил 60°, PR 0,8 та альбедо 0,2 — редаговані припущення. Азимут від півночі за годинниковою стрілкою. Потужності залишено порожніми до підтвердження. Модель не враховує затінення, сніг, температурні втрати окремо або обмеження інвертора."),tools,body);main.appendChild(box);
+  add(box,element("p","subtle","Сценарій, не налаштування станції. Нахил 60°, PR 0,8 та альбедо 0,2 — редаговані припущення. Азимут від півночі за годинниковою стрілкою. Потужності залишено порожніми до підтвердження. NOCT 45°C і γ −0,35 %/°C — сценарні припущення. У режимі температурної корекції PR означає лише інші втрати. Ліміт AC потребує заданої DC потужності. Модель не враховує затінення, сніг та внутрішньогодинні піки."),tools,body);main.appendChild(box);
   let rev=0;
   const fmt=(x,f=1)=>x==null?"—":pretty(Number(x)*f,2);
   async function refresh(){
     const token=++rev;
     if(!box.open||!current(cycle))return;
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(date.value)||Object.entries(controls).some(([k,v])=>(!k.startsWith("kwp")&&v.value.trim()==="")||v.validity?.valid===false)){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date.value)||Object.entries(controls).some(([k,v])=>(!/^(kwp|ac)/.test(k)&&v.value.trim()==="")||v.validity?.valid===false)){
       body.replaceChildren(createEmpty("Перевірте параметри","Вкажіть допустимі кути, PR та альбедо."));return;
     }
     const query=new URLSearchParams({period:period.value,date:date.value});
+    if((optimize.checked&&period.value!=="year")||[1,2].some(slot=>controls["ac"+slot].value&&!controls["kwp"+slot].value)){
+      body.replaceChildren(createEmpty("Перевірте параметри","Для оптимізації виберіть рік; ліміт AC потребує DC потужності."));return;
+    }
     for(const [key,control] of Object.entries(controls))query.set(key,control.value);
+    query.set("thermal",thermal.checked?"1":"0");query.set("optimize",optimize.checked?"1":"0");
     body.replaceChildren(element("p","subtle","Розрахунок за погодинним CAMS…"));
     try{
       const data=await api("/weather/poa?"+query);
@@ -352,9 +358,31 @@ function renderPoaScenario(cycle){
         tile("Deye "+a.slot+" · виробіток",v.scenario_kwh==null?"—":fmt(v.scenario_kwh)+" кВт·год",p.kwp==null?"Потрібна DC потужність":coverage+" · без обмеження AC");
       }
       tile("Два Deye · сценарний виробіток",s.available_total_kwh==null?"—":fmt(s.available_total_kwh)+" кВт·год",s.common_hours+" / "+s.expected_hours+" спільних год");
+      if(data.scenario.thermal||data.scenario.arrays.some(x=>x.ac_kw!=null)){
+        for(const a of s.arrays){
+          const v=a.available_values,c=a.coverage||{};
+          tile("Deye "+a.slot+" · скоригований питомий виробіток",v.adjusted_specific_kwh_kwp==null?"—":fmt(v.adjusted_specific_kwh_kwp)+" кВт·год/кВтп",(c.adjusted_specific_kwh_kwp??0)+" / "+a.expected_hours+" год");
+          tile("Deye "+a.slot+" · скоригована енергія",v.adjusted_kwh==null?"—":fmt(v.adjusted_kwh)+" кВт·год",(c.adjusted_kwh??0)+" / "+a.expected_hours+" год");
+          if(v.clipped_kwh!=null)tile("Deye "+a.slot+" · обмеження AC",fmt(v.clipped_kwh)+" кВт·год",(c.clipped_kwh??0)+" / "+a.expected_hours+" год");
+        }
+        tile("Сумарна скоригована енергія",s.available_adjusted_total_kwh==null?"—":fmt(s.available_adjusted_total_kwh)+" кВт·год",(s.adjusted_common_hours??0)+" / "+s.expected_hours+" спільних год");
+      }
       body.appendChild(stats);
+      if(data.optimization?.length){
+        const table=element("table",""),head=element("tr",""),thead=element("thead",""),tbody=element("tbody",""),scroll=element("div","weather-table-scroll");
+        for(const name of ["Масив / період","Найкращий кут*","POA, кВт·год/м²","До 60°","Години"])head.appendChild(element("th","",name));
+        thead.appendChild(head);table.appendChild(thead);
+        for(const c of data.optimization){
+          for(const v of [c.annual,...c.seasons,...c.months]){
+            const row=element("tr","");
+            for(const value of ["Deye "+c.slot+" · "+v.label,v.best_available_tilt==null?"—":v.best_available_tilt+"°"+(v.best_tilt==null?" *":""),fmt(v.best_available_kwh_m2),v.gain_vs_60_pct==null?"—":fmt(v.gain_vs_60_pct)+" %",v.hours+" / "+v.expected_hours])row.appendChild(element("td","",value));
+            tbody.appendChild(row);
+          }
+        }
+        table.appendChild(tbody);scroll.appendChild(table);add(body,element("h3","","Оптимізація нахилу · крок 5°"),element("p","subtle","Максимум POA за однаковими доступними годинами, не оптимум фактичної генерації. * Неповний період; DJF — січень, лютий і грудень вибраного року."),scroll);
+      }
       const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
-      for(const [key,label,unit,factor] of [["poa_wh_m2","Опромінення площин","кВт·год/м²",.001],["specific_kwh_kwp","Питомий виробіток","кВт·год/кВтп",1],["scenario_kwh","Сценарний виробіток","кВт·год",1]]){
+      for(const [key,label,unit,factor] of [["poa_wh_m2","Опромінення площин","кВт·год/м²",.001],["specific_kwh_kwp","Питомий виробіток","кВт·год/кВтп",1],["scenario_kwh","Сценарний виробіток","кВт·год",1],...(data.scenario.thermal||data.scenario.arrays.some(x=>x.ac_kw!=null)?[["adjusted_kwh","Скоригований виробіток","кВт·год",1],["adjusted_specific_kwh_kwp","Скоригований питомий виробіток","кВт·год/кВтп",1]]:[])]){
         const lines=[1,2].map(slot=>({label:"Deye "+slot,key:"pv_power",slot,points:b.map(x=>{const v=x.arrays.find(a=>a.slot===slot)[key];return {observed_at_utc:x.start,value_decimal:v==null?null:v*factor};})}));
         if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(body,element("h3","",label),multiDeviceChart(lines,unit,first,last));
       }

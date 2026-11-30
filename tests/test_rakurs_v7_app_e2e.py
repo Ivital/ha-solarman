@@ -737,7 +737,8 @@ def run():
                             page.wait_for_selector(".product-poa-history .weather-stat")
                             assert page.locator(".product-poa-history .weather-stat").count()==7
                             assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
-                            assert page.locator(".product-poa-history input[type=number]").count()==9
+                            assert page.locator(".product-poa-history input[type=number]").count()==15
+                            assert page.locator(".product-poa-history input[type=checkbox]").count()==2
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                         if route=="events":
                             tl=page.locator(".state-timeline")
