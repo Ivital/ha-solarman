@@ -278,6 +278,27 @@ def projection(vectors,tilt,azimuth):
     if not daylight:return None
     return sum(max(0,min(1,sum(a*b for a,b in zip(v,normal)))) for v in daylight)/len(daylight)
 
+def prepared_geometry(tilt,azimuth):
+    """Invariant trigonometry for a candidate plane."""
+    b,z=map(math.radians,(tilt,azimuth))
+    return (tilt,math.sin(b)*math.sin(z),math.sin(b)*math.cos(z),math.cos(b))
+
+
+def prepared_poa(row,daylight,geometry,albedo):
+    """Same scalar POA model as poa(), with geometry and daylight precomputed."""
+    tilt,nx,ny,nz=geometry
+    if tilt==0:
+        return row["ghi_wh_m2"]
+    dni=row["bni_wh_m2"]
+    if dni and not daylight:
+        return None
+    # No direct radiation means no projection work is needed.
+    beam=dni*(sum(max(0,min(1,x*nx+y*ny+z*nz)) for x,y,z in daylight)/len(daylight)) if dni else 0.
+    diffuse=row["dhi_wh_m2"]*(1+nz)/2
+    reflected=row["ghi_wh_m2"]*albedo*(1-nz)/2
+    return beam+diffuse+reflected
+
+
 def poa(row,vectors,array,albedo):
     b=math.radians(array["tilt"])
     if array["tilt"]==0:
@@ -399,6 +420,14 @@ def cyclic_tilt_schedule(months,max_changes):
     tilts=OPTIMIZER_TILTS
     if any(set(m)!=set(tilts) or any(not math.isfinite(v) or v<0 for v in m.values()) for m in months):
         raise ValueError("Invalid monthly yield grid")
+    # Fixed plane is just the best annual sum. Preserve deterministic ties.
+    if max_changes==0:
+        totals={t:sum(m[t] for m in months) for t in tilts}
+        first=tilts[0]
+        for t in tilts:
+            if totals[t]>totals[first]+1e-9:
+                first=t
+        return {"specific_kwh_kwp":round(totals[first],6),"changes":0,"tilts":[first]*12,"change_months":[]}
     best=None
     for first in tilts:
         states={(first,0):(months[0][first],(first,))}
@@ -449,6 +478,9 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
                 temps=dict(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",(lo,hi)))
             finally:con.close()
     sums={a["slot"]:{t:[0.,0.] for t in sorted(set(OPTIMIZER_TILTS)|{a["tilt"]})} for a in params["arrays"]}
+    # Identical array geometries share hourly POA, even with different PR/DC/AC.
+    planes={(a["slot"],tilt):(tilt,a["azimuth"]) for a in params["arrays"] for tilt in sums[a["slot"]]}
+    geometries={key:prepared_geometry(*key) for key in set(planes.values())}
     hours=0
     monthly=({i:{"hours":0,"values":{a["slot"]:{t:0. for t in OPTIMIZER_TILTS} for a in params["arrays"]}} for i in range(1,13)} if period=="year" else None)
     for row in records:
@@ -456,17 +488,18 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
         temp=temps.get(t)
         if params["thermal"] and (temp is None or not math.isfinite(temp)):
             continue
-        vectors=[sun_vector(t+offset,latitude,longitude) for offset in range(150,3600,300)]
-        # The horizontal case must not receive extra hours when tilted geometry is invalid.
-        if row["bni_wh_m2"]>0 and not any(v[2]>0 for v in vectors):
+        # No DNI: all candidates can be evaluated without solar-vector calculations.
+        daylight=[v for offset in range(150,3600,300) if (v:=sun_vector(t+offset,latitude,longitude))[2]>0] if row["bni_wh_m2"]>0 else []
+        # Horizontal and tilted candidates must still share identical coverage.
+        if row["bni_wh_m2"]>0 and not daylight:
             continue
+        projections={key:prepared_poa(row,daylight,geometry,params["albedo"]) for key,geometry in geometries.items()}
         values=[]
         for a in params["arrays"]:
             for tilt in sums[a["slot"]]:
-                result=poa(row,vectors,{**a,"tilt":tilt},params["albedo"])
-                if result is None:
+                p=projections[planes[a["slot"],tilt]]
+                if p is None:
                     raise ValueError("Unexpected candidate coverage mismatch")
-                p=result["poa_wh_m2"]
                 values.append((a["slot"],tilt,p,optimization_yield(p,a,params,temp)))
         month=monthly[datetime.fromtimestamp(t,nasa.ZONE).month] if monthly is not None else None
         for slot,tilt,p,s in values:

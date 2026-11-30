@@ -175,3 +175,35 @@ with tempfile.TemporaryDirectory() as directory:
         assert m.matched_year_report(2025,2027,opt,p)["state"]=="no_data"
         assert m.matched_year_report(2025,2026,clipped,p,Path(directory)/"absent")["state"]=="no_data"
 print("RAKURS_V59_MATCHED_UTC_YEAR_COMPARISON=PASS")
+
+# V59 optimized geometry must match the original scalar POA, including
+# horizontal, zero DNI, diffuse-only, night and horizon-disagreement cases.
+import math
+import random
+rng=random.Random(59)
+for _ in range(100):
+    vectors=[m.sun_vector(m.stamp("2025-06-21T00:00:00")+rng.randrange(86400),47.899333,33.357694) for i in range(12)]
+    daylight=[v for v in vectors if v[2]>0]
+    sample={"ghi_wh_m2":rng.random()*900,"bhi_wh_m2":rng.random()*500,
+            "dhi_wh_m2":rng.random()*300,"bni_wh_m2":rng.choice([0.,rng.random()*900])}
+    for tilt in (0,5,30,60,90,37.5):
+        for azimuth in (0,90,180,220,360):
+            a={"tilt":tilt,"azimuth":azimuth,"kwp":None,"pr":.8}
+            ref=m.poa(sample,vectors,a,.2)
+            fast=m.prepared_poa(sample,daylight,m.prepared_geometry(tilt,azimuth),.2)
+            if ref is None:
+                assert fast is None
+            else:
+                assert math.isclose(fast,ref["poa_wh_m2"],rel_tol=1e-13,abs_tol=1e-10)
+assert m.prepared_poa(row,[],m.prepared_geometry(60,220),.2) is None
+assert m.prepared_poa(dict(row,bni_wh_m2=0),[],m.prepared_geometry(60,220),.2) is not None
+with tempfile.TemporaryDirectory() as directory:
+    p=Path(directory)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(rows,meta,p)
+        with patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)) as solar,patch.object(m,"prepared_poa",wraps=m.prepared_poa) as compute:
+            report=m.optimization_report(date(2025,1,1),"month",opt,p)
+            assert solar.call_count==12 # zero-DNI first hour does not need vectors
+            assert compute.call_count==38 # 19 identical planes, two hours, not 76
+            assert report["arrays"][0]["candidates"]==report["arrays"][1]["candidates"]
+print("RAKURS_V59_PREPARED_POA_EQUIVALENCE_AND_SHARED_GEOMETRY=PASS")
