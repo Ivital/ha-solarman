@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily CAMS ADS archive refresh
+
+[Timer]
+OnCalendar=*-*-* 05:40:00 Europe/Kyiv
+RandomizedDelaySec=25min
+Persistent=true
+Unit=rakurs-cams-refresh.service
+
+[Install]
+WantedBy=timers.target
