@@ -588,7 +588,7 @@ def run():
 
                 # Every existing internal route, both representative viewports and themes.
                 route_targets = {
-                    "pv": ".product-metric-catalog .metric",
+                    "pv": ".solar-tabs .solar-tab",
                     "battery": ".product-metric-catalog .metric",
                     "grid": ".product-metric-catalog .metric",
                     "load": ".product-metric-catalog .metric",
@@ -714,6 +714,7 @@ def run():
                             chosen.click()
                             page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
                             page.locator(".solar-tracker-row").first.wait_for()
+                            page.wait_for_selector(".solar-pane-technical .product-metric-catalog .metric")
                             assert page.locator(".solar-tracker-row").count()==4
                             assert "322 В" in page.locator(".solar-trackers").inner_text()
                             page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
