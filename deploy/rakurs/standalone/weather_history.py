@@ -174,7 +174,9 @@ def import_archive(config,first,last):
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--apply",action="store_true")
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply",action="store_true")
+    mode.add_argument("--probe",action="store_true",help="One UTC day, validate response without writing archive")
     parser.add_argument("--approve-location-sharing",action="store_true")
     parser.add_argument("--start",type=date.fromisoformat,default=FIRST)
     parser.add_argument("--end",type=date.fromisoformat,default=datetime.now(UTC).date()-timedelta(days=8))
@@ -182,7 +184,7 @@ def main():
     if not FIRST<=args.start<=args.end<=datetime.now(UTC).date()-timedelta(days=8) or (args.end-args.start).days>1096:
         parser.error("Invalid date range; latest allowed date is eight days ago")
     print("NASA_RANGE",args.start,args.end)
-    if not args.apply:
+    if not args.apply and not args.probe:
         print("NASA_ARCHIVE_CHECK=PASS (no network)")
         return
     if os.geteuid()!=0 or not args.approve_location_sharing:
@@ -191,6 +193,15 @@ def main():
     config=load_config()
     if not config:
         raise SystemExit("Configure the site coordinates first")
+    if args.probe:
+        rows=fetch(config,args.start,args.start)
+        summary=summarize([dict(zip(COLS,r[1:])) for r in rows],24)
+        print("NASA_PROBE_ROWS="+str(len(rows)))
+        print(json.dumps(summary,ensure_ascii=False))
+        if len(rows)!=24 or summary["ghi_wh_m2"] is None:
+            raise SystemExit("NASA probe lacks complete GHI coverage")
+        print("NASA_PROBE=PASS SQLITE_WRITES=0 MYSQL_WRITES=0 MODBUS_COMMANDS=0")
+        return
     with open(str(DB)+".lock","a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         import_archive(config,args.start,args.end)

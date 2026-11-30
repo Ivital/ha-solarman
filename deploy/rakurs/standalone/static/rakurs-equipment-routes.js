@@ -209,7 +209,7 @@ function renderWeatherHistory(cycle){
       }
       add(body,element("p","subtle","NASA POWER · супутникові та модельні дані; опромінення горизонтальної поверхні, не площини панелей. Календар Europe/Kyiv."),
         element("small","subtle","Завантажено: "+time(data.imported_at_utc)));
-      const fields=[["ghi_wh_m2","Опромінення","кВт·год/м²",.001],["clear_wh_m2","Безхмарне опромінення","кВт·год/м²",.001],["temperature_c","Температура","°C",1],["humidity_pct","Вологість","%",1],["wind_ms","Вітер","м/с",1],["precipitation_mm","Опади","мм",1]];
+      const fields=[["ghi_wh_m2","Опромінення","кВт·год/м²",.001],["clear_wh_m2","Безхмарне опромінення","кВт·год/м²",.001],["temperature_c","Середня температура","°C",1],["humidity_pct","Середня вологість","%",1],["wind_ms","Середня швидкість вітру","м/с",1],["precipitation_mm","Опади","мм",1]];
       const fmt=(val,f)=>val==null?"—":pretty(Number(val)*f,2);
       const stats=element("div","weather-stats");
       for(const [key,label,unit,factor] of fields){
