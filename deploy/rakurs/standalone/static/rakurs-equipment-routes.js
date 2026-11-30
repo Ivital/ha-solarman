@@ -349,6 +349,34 @@ function tiltYieldChart(arrays){
   }
   add(wrap,element("h3","","Виробіток залежно від нахилу"),svg,element("p","subtle","Deye №1 — суцільна охриста; Deye №2 — штрихова синя. Точні значення в таблицях нижче."));return wrap;
 }
+function annualTiltStrategies(data){
+  const box=element("section","solar-strategies"),months=["Січ","Лют","Бер","Кві","Тра","Чер","Лип","Сер","Вер","Жов","Лис","Гру"];
+  add(box,element("h3","","Річні стратегії регулювання"),element("p","subtle","Перемикання на межі місяців; зміна між груднем та січнем також врахована. Це історична оптимізація, а не прогноз. "+(data.complete?"Повне покриття.":"Неповне покриття; лише доступні години.")));
+  if(!data.strategies?.length)box.appendChild(element("p","subtle","Для річних стратегій потрібні дані всіх 12 місяців."));
+  for(const slot of [1,2]){
+    box.appendChild(element("h4","","Deye №"+slot));
+    const plans=data.strategies?.find(a=>a.slot===slot)?.plans||[];
+    if(plans.length){
+      const table=element("table",""),head=element("thead",""),row=element("tr",""),body=element("tbody","");
+      for(const name of ["Стратегія","кВт·год/кВтₚ","Приріст до бази","Зміни",...months])row.appendChild(element("th","",name));head.appendChild(row);
+      for(const plan of plans){const r=element("tr","");for(const v of [plan.max_changes===0?"Фіксована":plan.max_changes===12?"Щомісячна":"До "+plan.max_changes+" змін",pretty(plan.specific_kwh_kwp,2),plan.gain_pct==null?"—":pretty(plan.gain_pct,2)+"%",String(plan.changes),...plan.tilts.map(t=>t+"°")])r.appendChild(element("td","",v));body.appendChild(r);}
+      add(table,head,body);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);box.appendChild(scroll);
+    }
+    const details=element("details","solar-tilt-heatmap"),table=element("table",""),head=element("thead",""),body=element("tbody",""),row=element("tr","");
+    details.appendChild(element("summary","","Теплова карта · місяць × нахил"));
+    for(const name of ["Кут",...months])row.appendChild(element("th","",name));head.appendChild(row);
+    const all=data.monthly.flatMap(m=>m.arrays.find(a=>a.slot===slot).candidates.map(c=>c.specific_kwh_kwp)).filter(v=>v!=null);
+    const max=Math.max(1,...all);
+    for(let t=0;t<=90;t+=5){
+      const r=element("tr","");r.appendChild(element("th","",t+"°"));
+      for(const m of data.monthly){const value=m.arrays.find(a=>a.slot===slot).candidates.find(c=>c.tilt===t).specific_kwh_kwp;
+        const cell=element("td","",value==null?"—":pretty(value,1));
+        if(value!=null)cell.style.backgroundColor="rgba(217,155,50,"+(0.08+0.58*value/max)+")";
+        cell.title=months[m.month-1]+" · "+t+"° · "+m.hours+"/"+m.expected_hours+" год";r.appendChild(cell);
+      }body.appendChild(r);
+    }add(table,head,body);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);add(details,scroll,element("p","subtle","Питомий виробіток, кВт·год/кВтₚ. Одна шкала в межах кожного інвертора; — немає даних."));box.appendChild(details);
+  }return box;
+}
 function renderPoaScenario(cycle,host=main){
   const box=element("details","product-analytics product-poa-history"),tools=element("div","product-analytics-controls"),body=element("div","");
   box.appendChild(element("summary","","Опромінення площини панелей · сценарний розрахунок"));
@@ -431,6 +459,7 @@ function renderPoaScenario(cycle,host=main){
       clear(optBody);
       add(optBody,element("p","subtle",data.hours+" / "+data.expected_hours+" спільних годин · "+(data.complete?"повний період":"неповний період, лише наявні години")));
       optBody.appendChild(tiltYieldChart(data.arrays));
+      if(data.monthly?.length===12)optBody.appendChild(annualTiltStrategies(data));
       for(const a of data.arrays){
         add(optBody,element("h3","","Deye "+a.slot+" · "+(a.best_tilts.length?"найкращий серед перевірених: "+a.best_tilts.join("°, ")+"°":"немає позитивного виробітку")),element("p","subtle","Базовий нахил "+a.baseline.tilt+"° · зміна питомого виробітку: "+(a.gain_pct==null?"—":fmt(a.gain_pct)+"%")));
         const wrap=element("div",""),table=element("table","");wrap.style.overflowX="auto";

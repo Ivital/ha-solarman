@@ -101,3 +101,30 @@ with tempfile.TemporaryDirectory() as directory:
         r=m.optimization_report(date(2025,1,1),"month",m.optimization_parameters({"thermal":"1"}),p,Path(directory)/"absent.sqlite3")
         assert r["state"]=="no_data" and r["hours"]==0
 print("RAKURS_V58_MATCHED_TILT_OPTIMIZATION_AND_THERMAL_CLIPPING=PASS")
+
+
+# V59: exact cyclic monthly schedules and boundaries, deterministic on ties.
+grids=[]
+for i in range(12):
+    target=60 if i in (0,1,10,11) else 15
+    grids.append({t:100. if t==target else 0. for t in m.OPTIMIZER_TILTS})
+fixed=m.cyclic_tilt_schedule(grids,0)
+twice=m.cyclic_tilt_schedule(grids,2)
+four=m.cyclic_tilt_schedule(grids,4)
+assert fixed["specific_kwh_kwp"]==800 and fixed["changes"]==0
+assert twice["specific_kwh_kwp"]==1200 and twice["changes"]==2
+assert twice["change_months"]==[3,11]
+assert four["specific_kwh_kwp"]==1200 and four["changes"]==2
+flat=[{t:1. for t in m.OPTIMIZER_TILTS} for _ in range(12)]
+assert m.cyclic_tilt_schedule(flat,4)["tilts"]==[0]*12
+with tempfile.TemporaryDirectory() as directory:
+    p=Path(directory)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(rows,meta,p)
+        with patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+            annual=m.optimization_report(date(2025,1,1),"year",opt,p)
+        assert len(annual["monthly"])==12
+        assert sum(x["hours"] for x in annual["monthly"])==annual["hours"]==2
+        assert annual["monthly"][1]["arrays"][0]["candidates"][0]["specific_kwh_kwp"] is None
+        assert annual["strategies"]==[]
+print("RAKURS_V59_CYCLIC_MONTHLY_TILT_STRATEGIES_AND_MISSING_MONTH_GUARD=PASS")

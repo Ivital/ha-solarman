@@ -328,6 +328,40 @@ def optimization_yield(poa_wh_m2,array,params,temperature=None):
         specific=min(specific,array["ac_kw"]/array["kwp"])
     return specific
 
+def cyclic_tilt_schedule(months,max_changes):
+    """Maximize energy on a recurring Jan-Dec schedule; count Dec-Jan change."""
+    if len(months)!=12 or max_changes not in (0,2,4,12):
+        raise ValueError("Invalid annual tilt schedule")
+    tilts=OPTIMIZER_TILTS
+    if any(set(m)!=set(tilts) or any(not math.isfinite(v) or v<0 for v in m.values()) for m in months):
+        raise ValueError("Invalid monthly yield grid")
+    best=None
+    for first in tilts:
+        states={(first,0):(months[0][first],(first,))}
+        for month in months[1:]:
+            nxt={}
+            for (last,changes),(score,schedule) in states.items():
+                for tilt in tilts:
+                    count=changes+(last!=tilt)
+                    if count>max_changes:
+                        continue
+                    key=(tilt,count)
+                    value=score+month[tilt]
+                    old=nxt.get(key)
+                    if old is None or value>old[0]+1e-9:
+                        nxt[key]=(value,schedule+(tilt,))
+            states=nxt
+        for (last,changes),(score,schedule) in states.items():
+            count=changes+(last!=first)
+            if count>max_changes:
+                continue
+            if best is None or score>best[0]+1e-9 or (abs(score-best[0])<=1e-9 and (count,schedule)<(best[1],best[2])):
+                best=(score,count,schedule)
+    score,count,schedule=best
+    return {"specific_kwh_kwp":round(score,6),"changes":count,"tilts":list(schedule),
+            "change_months":[i+1 for i in range(12) if schedule[i]!=schedule[i-1]]}
+
+
 def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
     lo,hi=optimization_bounds(day,period)
     expected=(hi-lo)//3600
@@ -352,6 +386,7 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
             finally:con.close()
     sums={a["slot"]:{t:[0.,0.] for t in sorted(set(OPTIMIZER_TILTS)|{a["tilt"]})} for a in params["arrays"]}
     hours=0
+    monthly=({i:{"hours":0,"values":{a["slot"]:{t:0. for t in OPTIMIZER_TILTS} for a in params["arrays"]}} for i in range(1,13)} if period=="year" else None)
     for row in records:
         t=row["stamp"]
         temp=temps.get(t)
@@ -369,9 +404,14 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
                     raise ValueError("Unexpected candidate coverage mismatch")
                 p=result["poa_wh_m2"]
                 values.append((a["slot"],tilt,p,optimization_yield(p,a,params,temp)))
+        month=monthly[datetime.fromtimestamp(t,nasa.ZONE).month] if monthly is not None else None
         for slot,tilt,p,s in values:
             sums[slot][tilt][0]+=p
             sums[slot][tilt][1]+=s
+            if month is not None and tilt in OPTIMIZER_TILTS:
+                month["values"][slot][tilt]+=s
+        if month is not None:
+            month["hours"]+=1
         hours+=1
     arrays=[]
     for a in params["arrays"]:
@@ -388,12 +428,32 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
                        "baseline":candidate(a["tilt"]),"best_tilts":winners,
                        "best_available":candidate(winners[0]) if winners else None,
                        "gain_pct":round(100*(best-baseline)/baseline,4) if winners and baseline>0 else None})
-    return {"state":"available" if hours else "no_data","source":"CAMS Radiation Service v4.6",
+    result={"state":"available" if hours else "no_data","source":"CAMS Radiation Service v4.6",
             "temperature_source":"NASA POWER" if params["thermal"] else None,
             "model":"hourly_dni_uniform_daylight_isotropic_v1",
             "period":period,"start":nasa.iso(lo),"end":nasa.iso(hi),
             "hours":hours,"expected_hours":expected,"complete":hours==expected,
             "scenario":params,"arrays":arrays}
+    if monthly is not None:
+        intervals=nasa.bounds(day,"year")
+        result["monthly"]=[{"month":i,"hours":m["hours"],"expected_hours":(intervals[i-1][1]-intervals[i-1][0])//3600,
+                            "arrays":[{"slot":slot,"candidates":[{"tilt":t,"specific_kwh_kwp":round(v,6) if m["hours"] else None} for t,v in data.items()]} for slot,data in m["values"].items()]} for i,m in monthly.items()]
+        result["strategies"]=[]
+        # Never optimize a recurring annual schedule from entirely missing months.
+        if all(m["hours"] for m in monthly.values()):
+            for a in arrays:
+                slot=a["slot"]
+                grids=[m["values"][slot] for m in monthly.values()]
+                baseline=a["baseline"]["specific_kwh_kwp"]
+                strategies=[]
+                if any(v>0 for m in grids for v in m.values()):
+                    for limit in (0,2,4,12):
+                        plan=cyclic_tilt_schedule(grids,limit)
+                        plan["max_changes"]=limit
+                        plan["gain_pct"]=round(100*(plan["specific_kwh_kwp"]-baseline)/baseline,4) if baseline and baseline>0 else None
+                        strategies.append(plan)
+                result["strategies"].append({"slot":slot,"plans":strategies})
+    return result
 
 
 def main():
