@@ -381,6 +381,55 @@ function annualTiltStrategies(data){
     }add(table,head,body);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);add(details,scroll,element("p","subtle","Питомий виробіток, кВт·год/кВтₚ. Одна шкала в межах кожного інвертора; — немає даних."));box.appendChild(details);
   }return box;
 }
+function solarExportButton(data,name){
+  const button=element("button","rv7-range","Експорт JSON");button.type="button";
+  button.onclick=()=>{
+    const payload={schema:"rakurs-solar-report-v1",kind:name,exported_at_utc:new Date().toISOString(),report:data};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)+"\n"],{type:"application/json;charset=utf-8"}));
+    const a=element("a","","");a.href=url;a.download="rakurs-"+name+"-"+new Date().toISOString().slice(0,10)+".json";
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };return button;
+}
+function renderYearComparison(cycle,host,controls,thermal,ac){
+  const box=element("details","product-analytics solar-year-comparison"),form=element("div","product-analytics-controls"),out=element("div","");
+  box.appendChild(element("summary","","Міжрічне порівняння · однакові години UTC"));
+  const yearNow=Number(sharedDay(Date.now()).slice(0,4)),last=Math.max(2026,Math.min(2100,yearNow||2026)),options=Array.from({length:last-2024},(_,i)=>[String(2025+i),String(2025+i)]);
+  const first=settingsField(form,"Базовий рік","2025","select",options);
+  const second=settingsField(form,"Рік порівняння",String(last),"select",options);
+  const run=element("button","rv7-range","Порівняти роки");run.type="button";form.appendChild(run);
+  add(box,element("p","subtle","Зіставлення за однаковими місяцем, днем та годиною UTC; 29 лютого виключено. Налаштування панелей, температури та AC беруться зі сценарію вище. Відсутні години не оцінюються."),form,out);host.appendChild(box);
+  let revision=0;
+  const invalidate=()=>{revision++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть порівняння."));};
+  for(const field of [first,second,thermal,...Object.values(controls),...Object.values(ac)])field.addEventListener("change",invalidate);
+  box.addEventListener("toggle",()=>{if(!box.open){revision++;run.disabled=false;}});
+  run.onclick=async()=>{
+    if(!current(cycle)||!box.open)return;
+    const token=++revision;
+    if(first.value===second.value||Object.entries(controls).some(([k,v])=>(!k.startsWith("kwp")&&!v.value.trim())||v.validity?.valid===false)||Object.values(ac).some(v=>v.validity?.valid===false)){
+      out.replaceChildren(createEmpty("Некоректні параметри","Виберіть різні роки та перевірте параметри панелей."));return;
+    }
+    const query=new URLSearchParams({year:first.value,compare_year:second.value,thermal:thermal.value});
+    for(const [k,v] of Object.entries({...controls,...ac}))query.set(k,v.value);
+    run.disabled=true;out.replaceChildren(element("p","subtle","Зіставлення погодинних даних…"));
+    try{
+      const data=await api("/weather/poa/compare?"+query);
+      if(!current(cycle)||token!==revision||!box.open)return;
+      clear(out);
+      if(data.state!=="available"){out.appendChild(createEmpty("Немає спільних годин","Перевірте архів CAMS та температурні дані."));return;}
+      const s=data.summary,fmt=v=>v==null?"—":pretty(v,2);
+      add(out,element("h3","","Покриття: "+s.hours+" / "+s.expected_hours+" спільних годин"),solarExportButton(data,"year-comparison"));
+      const stats=element("div","weather-stats");
+      for(const a of s.arrays){const tile=element("div","weather-stat");add(tile,element("small","","Deye №"+a.slot+" · "+data.years.join(" / ")),element("strong","",a.values.map(v=>fmt(v.specific_kwh_kwp)).join(" / ")+" кВт·год/кВтₚ"),element("small","subtle","Зміна: "+(a.delta_pct==null?"—":fmt(a.delta_pct)+"%")));stats.appendChild(tile);}
+      out.appendChild(stats);
+      const table=element("table",""),head=element("thead",""),body=element("tbody",""),row=element("tr","");
+      for(const title of ["Місяць","Спільні години",...s.arrays.flatMap(a=>data.years.map(y=>"Deye "+a.slot+" · "+y))])row.appendChild(element("th","",title));
+      head.appendChild(row);const labels=["Січ","Лют","Бер","Кві","Тра","Чер","Лип","Сер","Вер","Жов","Лис","Гру"];
+      for(const m of data.monthly){const r=element("tr","");for(const v of [labels[m.month-1],m.hours+" / "+m.expected_hours,...m.arrays.flatMap(a=>a.values.map(v=>fmt(v.specific_kwh_kwp)))])r.appendChild(element("td","",v));body.appendChild(r);}
+      add(table,head,body);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);add(out,element("p","subtle","Питомий сценарний виробіток, кВт·год/кВтₚ. Порівняння не є виміряною генерацією."),scroll);
+    }catch(_error){if(current(cycle)&&token===revision&&box.open)out.replaceChildren(createEmpty("Порівняння недоступне","Перевірте параметри або повторіть запит."));}
+    finally{if(token===revision)run.disabled=false;}
+  };
+}
 function renderPoaScenario(cycle,host=main){
   const box=element("details","product-analytics product-poa-history"),tools=element("div","product-analytics-controls"),body=element("div","");
   box.appendChild(element("summary","","Опромінення площини панелей · сценарний розрахунок"));
@@ -462,6 +511,7 @@ function renderPoaScenario(cycle,host=main){
       if(data.state!=="available"){optBody.replaceChildren(createEmpty("Немає зіставних годин","Перевірте покриття CAMS та NASA (для температурного режиму)."));return;}
       clear(optBody);
       add(optBody,element("p","subtle",data.hours+" / "+data.expected_hours+" спільних годин · "+(data.complete?"повний період":"неповний період, лише наявні години")));
+      optBody.appendChild(solarExportButton(data,"tilt-optimization"));
       optBody.appendChild(tiltYieldChart(data.arrays));
       if(data.monthly?.length===12)optBody.appendChild(annualTiltStrategies(data));
       for(const a of data.arrays){
@@ -485,6 +535,7 @@ function renderPoaScenario(cycle,host=main){
     optRev++;optimize.disabled=false;optBody.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));
   });
   box.addEventListener("toggle",()=>{if(!box.open){optRev++;optimize.disabled=false;}});
+  renderYearComparison(cycle,host,controls,thermal,ac);
 }
 async function renderLoadProfile(host,cycle,devices){
   const device=devices?.[0];

@@ -155,3 +155,23 @@ with tempfile.TemporaryDirectory() as directory:
 assert m.refresh_window(date(2026,11,30),n.utc_day_start(date(2026,11,28)))==(date(2026,11,22),date(2026,11,29))
 assert m.refresh_window(date(2026,11,30))==(date(2024,12,31),date(2025,1,30))
 print("RAKURS_V59_CAMS_NON_DESTRUCTIVE_SEGMENT_MERGE=PASS")
+
+# V59 comparison uses identical UTC calendar keys, including real zero,
+# excluding the leap day and any missing/unreliable paired observations.
+with tempfile.TemporaryDirectory() as directory:
+    p=Path(directory)/"cams.sqlite3"
+    r0,r1=rows
+    def shifted(row,year):
+        stamp=m.stamp(f"{year}-01-01T{int((row[0]-r0[0])/3600):02}:00:00")
+        return (stamp,*row[1:])
+    with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish([r0,r1,shifted(r0,2026),shifted(r1,2026), (m.stamp("2026-01-01T02:00:00"),*r1[1:])],meta,p)
+        with patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+            cmp=m.matched_year_report(2025,2026,opt,p)
+        assert cmp["summary"]["hours"]==2 and cmp["summary"]["expected_hours"]==8760
+        assert cmp["summary"]["ghi_wh_m2"]==[100.,100.]
+        assert all(a["delta_pct"]==0 and a["values"][0]["scenario_kwh"] is None for a in cmp["summary"]["arrays"])
+        assert cmp["monthly"][0]["hours"]==2 and cmp["monthly"][1]["arrays"][0]["values"][0]["specific_kwh_kwp"] is None
+        assert m.matched_year_report(2025,2027,opt,p)["state"]=="no_data"
+        assert m.matched_year_report(2025,2026,clipped,p,Path(directory)/"absent")["state"]=="no_data"
+print("RAKURS_V59_MATCHED_UTC_YEAR_COMPARISON=PASS")

@@ -520,6 +520,95 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
     return result
 
 
+def matched_year_report(year_a,year_b,params,path=DB,nasa_path=nasa.DB):
+    """Compare fixed array scenarios on identical UTC month/day/hour keys.
+
+    February 29 is excluded from both years. Coverage is paired, never
+    extrapolated. Geometry is evaluated at each year's actual timestamp.
+    """
+    if not (2025<=year_a<=2100 and 2025<=year_b<=2100 and year_a!=year_b):
+        raise ValueError("Invalid comparison years")
+    years=(year_a,year_b)
+    def bounds(year):
+        return (int(datetime(year,1,1,tzinfo=nasa.UTC).timestamp()),
+                int(datetime(year+1,1,1,tzinfo=nasa.UTC).timestamp()))
+    def key(stamp):
+        d=datetime.fromtimestamp(stamp,nasa.UTC)
+        return None if (d.month,d.day)==(2,29) else (d.month,d.day,d.hour)
+    try:con=nasa.connect_read(path)
+    except FileNotFoundError:return {"state":"not_imported","years":list(years)}
+    try:
+        con.row_factory=sqlite3.Row
+        meta=dict(con.execute("SELECT key,value FROM metadata"))
+        lat,lon=map(float,json.loads(meta["site"]))
+        records=[{key(r["stamp"]):dict(r) for r in con.execute(
+            "SELECT * FROM solar WHERE stamp>=? AND stamp<? AND reliability>0 ORDER BY stamp",bounds(y))
+            if key(r["stamp"]) is not None} for y in years]
+    finally:con.close()
+    temps={}
+    if params["thermal"]:
+        try:con=nasa.connect_read(nasa_path)
+        except FileNotFoundError:con=None
+        if con is not None:
+            try:
+                nm=dict(con.execute("SELECT key,value FROM metadata"))
+                if nm.get("site")!=meta.get("site"):
+                    raise ValueError("CAMS and NASA site mismatch")
+                for y in years:
+                    temps.update(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",bounds(y)))
+            finally:con.close()
+    def bucket():
+        return {"hours":0,"ghi":[0.,0.],"arrays":{a["slot"]:[[0.,0.],[0.,0.]] for a in params["arrays"]}}
+    total=bucket()
+    months={i:bucket() for i in range(1,13)}
+    for k in sorted(records[0].keys() & records[1].keys()):
+        values=[]
+        for source in records:
+            row=source[k]
+            stamp=row["stamp"]
+            temp=temps.get(stamp)
+            if params["thermal"] and (temp is None or not math.isfinite(temp)):
+                break
+            vectors=[sun_vector(stamp+offset,lat,lon) for offset in range(150,3600,300)]
+            if row["bni_wh_m2"]>0 and not any(v[2]>0 for v in vectors):
+                break
+            out={}
+            for a in params["arrays"]:
+                p=poa(row,vectors,a,params["albedo"])
+                if p is None:
+                    break
+                w=p["poa_wh_m2"]
+                out[a["slot"]]=(w,optimization_yield(w,a,params,temp))
+            if len(out)!=len(params["arrays"]):
+                break
+            values.append((row["ghi_wh_m2"],out))
+        if len(values)!=2:
+            continue
+        for b in (total,months[k[0]]):
+            b["hours"]+=1
+            for i,(ghi,out) in enumerate(values):
+                b["ghi"][i]+=ghi
+                for slot,(w,s) in out.items():
+                    b["arrays"][slot][i][0]+=w
+                    b["arrays"][slot][i][1]+=s
+    def summary(b,expected):
+        def val(v):return round(v,6) if b["hours"] else None
+        def change(a,z):return round(100*(z-a)/a,4) if b["hours"] and a>0 else None
+        arrays=[]
+        for a in params["arrays"]:
+            pair=b["arrays"][a["slot"]]
+            arrays.append({"slot":a["slot"],"values":[{"year":year,"poa_wh_m2":val(p[0]),"specific_kwh_kwp":val(p[1]),
+                    "scenario_kwh":val(p[1]*a["kwp"]) if a["kwp"] is not None else None} for year,p in zip(years,pair)],
+                    "delta_pct":change(pair[0][1],pair[1][1])})
+        return {"hours":b["hours"],"expected_hours":expected,"ghi_wh_m2":[val(v) for v in b["ghi"]],"arrays":arrays}
+    expected_months=[31,28,31,30,31,30,31,31,30,31,30,31]
+    return {"state":"available" if total["hours"] else "no_data","years":list(years),
+            "source":"CAMS Radiation Service v4.6","temperature_source":"NASA POWER" if params["thermal"] else None,
+            "alignment":"utc_month_day_hour_excluding_feb29","scenario":params,
+            "summary":summary(total,8760),
+            "monthly":[{"month":i,**summary(months[i],expected_months[i-1]*24)} for i in range(1,13)]}
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("csv",type=Path)

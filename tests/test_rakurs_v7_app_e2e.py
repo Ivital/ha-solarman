@@ -239,6 +239,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+        elif path == "/api/v1/weather/poa/compare":
+            arrays=[{"slot":i,"delta_pct":10,"values":[{"year":2025,"specific_kwh_kwp":100},{"year":2026,"specific_kwh_kwp":110}]} for i in (1,2)]
+            self.reply({"state":"available","years":[2025,2026],"summary":{"hours":100,"expected_hours":8760,"arrays":arrays},"monthly":[{"month":i,"hours":10,"expected_hours":720,"arrays":arrays} for i in range(1,13)]})
         elif path == "/api/v1/weather/poa/optimize":
             candidates=[{"tilt":t,"poa_wh_m2":100-abs(t-35),"specific_kwh_kwp":(100-abs(t-35))*.0008,"scenario_kwh":None} for t in range(0,91,5)]
             self.reply({"state":"available","hours":8758,"expected_hours":8760,"complete":False,"arrays":[{"slot":i,"candidates":candidates,"baseline":candidates[12],"best_tilts":[35],"best_available":candidates[7],"gain_pct":33.3333} for i in (1,2)]})
@@ -759,6 +762,15 @@ def run():
                             assert "8758 / 8760 спільних годин" in poa.inner_text()
                             assert poa.locator("tbody tr").filter(has_text="35° ★").count()==2
                             poa.screenshot(path=str(OUT/f"poa-optimizer-{width}.png"))
+                            assert poa.get_by_role("button",name="Експорт JSON").count()==1
+                            comparison=page.locator(".solar-year-comparison")
+                            comparison.locator("summary").click()
+                            comparison.get_by_role("button",name="Порівняти роки").click()
+                            comparison.locator("tbody tr").first.wait_for()
+                            assert comparison.locator("tbody tr").count()==12
+                            assert "100 / 8760 спільних годин" in comparison.inner_text()
+                            assert comparison.get_by_role("button",name="Експорт JSON").count()==1
+                            comparison.screenshot(path=str(OUT/f"solar-year-comparison-{width}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
