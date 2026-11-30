@@ -49,3 +49,49 @@ with tempfile.TemporaryDirectory() as directory:
         assert month["summary"]["ghi_wh_m2"] is None and month["buckets"][0]["ghi_wh_m2"]==2400
         assert month["buckets"][1]["ghi_wh_m2"] is None
 print("RAKURS_NASA_SQLITE_PERIOD_AGGREGATION=PASS")
+
+# Regression: a valid first chunk survives transport failure; missing solar
+# does not discard weather; retry skips complete chunks and preserves GHI.
+from datetime import timedelta
+from types import SimpleNamespace
+import os
+with tempfile.TemporaryDirectory() as directory:
+    path=Path(directory)/"weather.sqlite3"
+    cfg={"latitude":1.0,"longitude":2.0}
+    first=date(2025,1,1)
+    last=date(2025,2,2)
+    def fake_fetch(config,start,end):
+        lo=m.utc_day_start(start)
+        hi=m.utc_day_start(end+timedelta(days=1))
+        return [(stamp,1,50,2,0,100,200) for stamp in range(lo,hi,3600)]
+    def ro(p):return sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True)
+    with patch.object(m,"connect_read",side_effect=ro), patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())), patch.object(m.os,"chown"), patch.object(m.time,"sleep"):
+        with patch.object(m,"fetch",side_effect=[fake_fetch(cfg,first-timedelta(days=1),date(2025,1,30)),OSError("transport interrupted")]):
+            try:m.import_archive(cfg,first,last,path)
+            except OSError:pass
+            else:raise AssertionError("transport error expected")
+        assert path.exists()
+        con=ro(path)
+        assert con.execute("SELECT count(*) FROM weather").fetchone()[0]==744
+        con.close()
+        def missing_solar(config,start,end):
+            return [(*r[:-2],None,None) for r in fake_fetch(config,start,end)]
+        with patch.object(m,"fetch",side_effect=missing_solar) as remote:
+            assert m.import_archive(cfg,first,last,path)==1
+            assert remote.call_count==1
+        con=ro(path)
+        assert con.execute("SELECT count(*),count(ghi_wh_m2),count(temperature_c) FROM weather").fetchone()==(816,744,816)
+        con.close()
+        # Null in later payload never erases an already published numeric value.
+        m.publish_chunk(cfg,[(m.utc_day_start(first),None,60,None,None,None,None)],path,os.getgid())
+        con=ro(path)
+        assert con.execute("SELECT temperature_c,humidity_pct,ghi_wh_m2 FROM weather WHERE stamp=?",(m.utc_day_start(first),)).fetchone()==(1,60,100)
+        con.close()
+        with patch.object(m,"fetch",side_effect=fake_fetch) as remote:
+            assert m.import_archive(cfg,first,last,path)==0
+            assert remote.call_count==1
+        with patch.object(m,"fetch") as remote:
+            assert m.import_archive(cfg,first,last,path)==0
+            remote.assert_not_called()
+        assert m.report(date(2025,2,1),"day",path)["summary"]["ghi_wh_m2"]==2400
+print("RAKURS_NASA_RESUME_PARTIAL_ATOMIC_NON_NULL=PASS")

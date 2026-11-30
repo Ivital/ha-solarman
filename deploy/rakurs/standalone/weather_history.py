@@ -134,43 +134,105 @@ def report(day, period, path=DB):
             "last_utc":iso(extent[1]) if extent[1] is not None else None,
             "period":period,"date":day.isoformat(),"summary":summarize(rows,(intervals[-1][1]-intervals[0][0])//3600),"buckets":buckets}
 
-def import_archive(config,first,last):
-    # UTC day chunks, including the prior UTC day needed for Kyiv January 1.
-    gid=grp.getgrnam("rakurs").gr_gid
-    with tempfile.NamedTemporaryFile(dir=DB.parent,prefix=".weather-stage-",delete=False) as stage:
+def site_identity(config):
+    return json.dumps([config["latitude"],config["longitude"]])
+
+def verify_site(con, config):
+    stored=con.execute("SELECT value FROM metadata WHERE key='site'").fetchone()
+    if stored is None or stored[0]!=site_identity(config):
+        raise ValueError("Archive coordinates changed; refusing to mix sites")
+
+def utc_day_start(day):
+    return int(datetime.combine(day, datetime.min.time(), UTC).timestamp())
+
+def chunk_coverage(con, start, end):
+    lo,hi=utc_day_start(start),utc_day_start(end+timedelta(days=1))
+    counts=con.execute("SELECT count(*),"+",".join("count("+c+")" for c in COLS)+
+                       " FROM weather WHERE stamp>=? AND stamp<?",(lo,hi)).fetchone()
+    return (hi-lo)//3600, dict(zip(("rows",*COLS),counts))
+
+def publish_chunk(config, rows, path, gid):
+    """Each valid chunk is a complete atomic archive update; preserve old non-null values."""
+    with tempfile.NamedTemporaryFile(dir=path.parent,prefix=".weather-stage-",delete=False) as stage:
         tmp=Path(stage.name)
     try:
-        with sqlite3.connect(tmp) as con:
-            if DB.exists():
-                with connect_read() as old:
+        con=sqlite3.connect(tmp)
+        try:
+            if path.exists():
+                old=connect_read(path)
+                try:
+                    verify_site(old,config)
                     old.backup(con)
-                old.close()
-                stored=dict(con.execute("SELECT key,value FROM metadata"))
-                if stored.get("site")!=json.dumps([config["latitude"],config["longitude"]]):
-                    raise ValueError("Archive coordinates changed; refusing to mix sites")
-            con.execute("CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
-            con.execute("CREATE TABLE IF NOT EXISTS weather(stamp INTEGER PRIMARY KEY,"+",".join(c+" REAL" for c in COLS)+")")
-            start=first-timedelta(days=1)
-            while start<=last:
-                end=min(last,start+timedelta(days=30))
-                rows=fetch(config,start,end)
-                if not rows or not any(r[-2] is not None for r in rows):
-                    raise ValueError("NASA POWER chunk lacks solar data: "+str(start))
-                con.executemany("INSERT OR REPLACE INTO weather VALUES("+",".join("?" for _ in range(1+len(COLS)))+")",rows)
-                print("NASA_CHUNK",start,end,"ROWS",len(rows),flush=True)
-                start=end+timedelta(days=1)
-                if start<=last:time.sleep(2)
-            con.executemany("INSERT OR REPLACE INTO metadata VALUES(?,?)",[("site",json.dumps([config["latitude"],config["longitude"]])),("imported_at_utc",datetime.now(UTC).isoformat())])
-            assert con.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
-            n=con.execute("SELECT count(*) FROM weather").fetchone()[0]
-        con.close()
+                finally:
+                    old.close()
+            with con:
+                con.execute("CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+                con.execute("CREATE TABLE IF NOT EXISTS weather(stamp INTEGER PRIMARY KEY,"+",".join(c+" REAL" for c in COLS)+")")
+                updates=",".join(c+"=COALESCE(excluded."+c+",weather."+c+")" for c in COLS)
+                con.executemany("INSERT INTO weather VALUES("+",".join("?" for _ in range(1+len(COLS)))+") ON CONFLICT(stamp) DO UPDATE SET "+updates,rows)
+                con.executemany("INSERT OR REPLACE INTO metadata VALUES(?,?)",[("site",site_identity(config)),("imported_at_utc",datetime.now(UTC).isoformat())])
+            if con.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
+                raise ValueError("Weather archive integrity check failed")
+        finally:
+            con.close()
         os.chown(tmp,0,gid)
         os.chmod(tmp,0o640)
         with tmp.open("rb") as stream:os.fsync(stream.fileno())
-        os.replace(tmp,DB)
-        print("NASA_ARCHIVE_ROWS="+str(n))
+        os.replace(tmp,path)
+        directory=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(directory)
+        finally:os.close(directory)
     finally:
         tmp.unlink(missing_ok=True)
+
+def import_archive(config,first,last,path=None):
+    path=DB if path is None else path
+    gid=grp.getgrnam("rakurs").gr_gid
+    start=first-timedelta(days=1)
+    partial=0
+    last_request=None
+    while start<=last:
+        end=min(last,start+timedelta(days=30))
+        if path.exists():
+            con=connect_read(path)
+            try:
+                verify_site(con,config)
+                expected,coverage=chunk_coverage(con,start,end)
+            finally:con.close()
+            if all(n==expected for n in coverage.values()):
+                print("NASA_CHUNK_SKIPPED",start,end,"ROWS",expected,flush=True)
+                start=end+timedelta(days=1)
+                continue
+        if last_request is not None:
+            time.sleep(max(0,2-(time.monotonic()-last_request)))
+        last_request=time.monotonic()
+        rows=fetch(config,start,end)
+        if rows:
+            publish_chunk(config,rows,path,gid)
+        if path.exists():
+            con=connect_read(path)
+            try:expected,coverage=chunk_coverage(con,start,end)
+            finally:con.close()
+        else:
+            expected=(end-start).days*24+24
+            coverage=dict.fromkeys(("rows",*COLS),0)
+        complete=all(n==expected for n in coverage.values())
+        partial+=not complete
+        print("NASA_CHUNK",start,end,"EXPECTED",expected,"COVERAGE",json.dumps(coverage),"STATE",("FULL" if complete else "PARTIAL"),flush=True)
+        start=end+timedelta(days=1)
+    if not path.exists():
+        raise ValueError("NASA POWER returned no usable archive data")
+    con=connect_read(path)
+    try:
+        verify_site(con,config)
+        n=con.execute("SELECT count(*) FROM weather").fetchone()[0]
+        print("NASA_ARCHIVE_ROWS="+str(n))
+        expected,coverage=chunk_coverage(con,first-timedelta(days=1),last)
+        print("NASA_ARCHIVE_EXPECTED_UTC_HOURS="+str(expected))
+        print("NASA_ARCHIVE_COVERAGE="+json.dumps(coverage))
+    finally:con.close()
+    print("NASA_PARTIAL_CHUNKS="+str(partial))
+    return partial
 
 def main():
     parser=argparse.ArgumentParser()
@@ -204,8 +266,8 @@ def main():
         return
     with open(str(DB)+".lock","a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        import_archive(config,args.start,args.end)
-    print("NASA_ARCHIVE_IMPORT=COMPLETE MYSQL_WRITES=0 MODBUS_COMMANDS=0")
+        partial=import_archive(config,args.start,args.end)
+    print("NASA_ARCHIVE_IMPORT="+("PARTIAL" if partial else "COMPLETE")+" MYSQL_WRITES=0 MODBUS_COMMANDS=0")
 
 if __name__=="__main__":
     main()
