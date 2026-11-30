@@ -157,6 +157,18 @@ class StandaloneMySqlTests(unittest.TestCase):
                 self.assertEqual(self.client.get("/api/v1/weather/poa?date=2025-01-01&"+query).status_code,400)
             self.assertEqual(report.call_count,1)
 
+    def test_poa_optimizer_local_only(self):
+        with patch("standalone.solar_resource.optimization_report",return_value={"state":"not_imported","arrays":[]}) as report:
+            url="/api/v1/weather/poa/optimize?date=2025-01-01"
+            result=self.client.get(url+"&period=season&thermal=1&kwp1=10&ac1=5")
+            self.assertEqual(result.status_code,200)
+            self.assertEqual(result.get_json()["state"],"not_imported")
+            self.assertEqual(report.call_args.args[1],"season")
+            self.assertEqual(report.call_args.args[2]["arrays"][0]["ac_kw"],5)
+            for suffix in ("period=day","thermal=bad","ac1=5","noct=nan","gamma=1"):
+                self.assertEqual(self.client.get(url+"&"+suffix).status_code,400)
+            self.assertEqual(report.call_count,1)
+
     def test_solar_resource_local_only(self):
         with patch("standalone.solar_resource.report",return_value={"state":"not_imported","buckets":[]}) as report:
             response=self.client.get("/api/v1/weather/solar?date=2025-01-01&period=month")

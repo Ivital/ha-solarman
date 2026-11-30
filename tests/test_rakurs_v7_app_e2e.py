@@ -239,6 +239,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+        elif path == "/api/v1/weather/poa/optimize":
+            candidates=[{"tilt":t,"poa_wh_m2":100-abs(t-35),"specific_kwh_kwp":(100-abs(t-35))*.0008,"scenario_kwh":None} for t in range(0,91,5)]
+            self.reply({"state":"available","hours":8758,"expected_hours":8760,"complete":False,"arrays":[{"slot":i,"candidates":candidates,"baseline":candidates[12],"best_tilts":[35],"best_available":candidates[7],"gain_pct":33.3333} for i in (1,2)]})
         elif path == "/api/v1/weather/poa":
             values={"poa_wh_m2":100,"beam_wh_m2":60,"diffuse_wh_m2":30,"reflected_wh_m2":10,"specific_kwh_kwp":0.08,"scenario_kwh":None}
             summary={"arrays":[{"slot":i,"hours":1,"expected_hours":1,"available_values":values,**values} for i in (1,2)],"common_hours":1,"expected_hours":1,"available_total_kwh":None,"total_kwh":None}
@@ -737,7 +740,16 @@ def run():
                             page.wait_for_selector(".product-poa-history .weather-stat")
                             assert page.locator(".product-poa-history .weather-stat").count()==7
                             assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
-                            assert page.locator(".product-poa-history input[type=number]").count()==9
+                            poa=page.locator(".product-poa-history")
+                            assert poa.locator("input[type=number]").count()==11
+                            poa.get_by_role("button",name="Порівняти 19 кутів").click()
+                            poa.locator("tbody tr").first.wait_for()
+                            assert poa.locator("tbody tr").count()==38
+                            assert poa.get_by_text("найкращий серед перевірених: 35°",exact=False).count()==2
+                            assert "8758 / 8760 спільних годин" in poa.inner_text()
+                            assert poa.locator("tbody tr").filter(has_text="35° ★").count()==2
+                            poa.screenshot(path=str(OUT/f"poa-optimizer-{width}.png"))
+
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                         if route=="events":
                             tl=page.locator(".state-timeline")
