@@ -40,3 +40,10 @@ assert len(rows)==1 and rows[0]["precipitation"]==2 and rows[0]["wind_speed_10m"
 assert rows[0]["global_tilted_irradiance"] is None and rows[0]["snowfall"] is None
 assert m.weather_summary(rows)["precipitation_mm"] is None
 print("RAKURS_MET_WEATHER_ONLY_NO_FABRICATED_IRRADIANCE=PASS")
+
+# Locationforecast global caching rules effective 2026-11-05.
+assert m.MET_MIN_INTERVAL==10800
+assert m.met_next_request({},0)==10800
+assert m.met_next_request({"Expires":"Thu, 01 Jan 1970 01:00:00 GMT"},0)==10800
+assert m.met_next_request({"Expires":"Thu, 01 Jan 1970 04:00:00 GMT"},0)==14400
+print("RAKURS_MET_MINIMUM_THREE_HOUR_CACHE=PASS")
