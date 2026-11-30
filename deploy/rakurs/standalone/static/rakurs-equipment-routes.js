@@ -214,9 +214,24 @@ function renderWeatherHistory(cycle){
       const stats=element("div","weather-stats");
       for(const [key,label,unit,factor] of fields){
         const item=element("div","weather-stat"),s=data.summary;
-        add(item,element("small","",label),element("strong","",fmt(s[key],factor)+(s[key]==null?"":" "+unit)),element("small","subtle",(s.coverage?.[key]??0)+" / "+s.expected_hours+" год"));stats.appendChild(item);
+        const value=s[key],partial=value==null?s.available_values?.[key]:null,shown=value??partial;
+        add(item,element("small","",label),element("strong","",fmt(shown,factor)+(shown==null?"":" "+unit)),
+          element("small","subtle",(s.coverage?.[key]??0)+" / "+s.expected_hours+" год"+(partial!=null?" · лише наявні години":value==null?" · немає повного підсумку":" · повний період")));
+        if(data.field_extent?.[key]?.last_utc)item.appendChild(element("small","subtle","Остання година в архіві: "+time(data.field_extent[key].last_utc)));
+        stats.appendChild(item);
       }
       body.appendChild(stats);
+      const matched=data.summary?.matched_solar;
+      if(matched?.hours>0){
+        const comparison=element("section","weather-comparison");
+        comparison.appendChild(element("h3","","Сонячний ресурс · спільні години"));
+        const tiles=element("div","weather-stats");
+        for(const [label,value] of [["Горизонтальне опромінення",fmt(matched.ghi_wh_m2,.001)+" кВт·год/м²"],["Безхмарне опромінення",fmt(matched.clear_wh_m2,.001)+" кВт·год/м²"],["Частка від безхмарного рівня",matched.ratio_pct==null?"—":fmt(matched.ratio_pct,1)+" %"]]){
+          const item=element("div","weather-stat");add(item,element("small","",label),element("strong","",value));tiles.appendChild(item);
+        }
+        add(comparison,tiles,element("p","subtle",matched.hours+" / "+data.summary.expected_hours+" спільних годин. Це співвідношення горизонтального опромінення, не втрати PV і не частка хмарності."));
+        body.appendChild(comparison);
+      }
       const buckets=data.buckets||[],first=Date.parse(buckets[0]?.start),last=Date.parse(buckets.at(-1)?.end);
       const charts=[["Сонячне опромінення",["ghi_wh_m2","clear_wh_m2"]],["Температура",["temperature_c"]],["Вологість",["humidity_pct"]],["Вітер",["wind_ms"]],["Опади",["precipitation_mm"]]];
       for(const [label,keys] of charts){
@@ -232,8 +247,8 @@ function renderWeatherHistory(cycle){
       for(const [,label,unit] of fields)head.appendChild(element("th","",label+", "+unit));
       const thead=element("thead","");thead.appendChild(head);table.appendChild(thead);
       const tbody=element("tbody","");
-      for(const b of buckets){const row=element("tr","");row.appendChild(element("td","",b.label));for(const [key,,,factor] of fields){const cell=element("td","",fmt(b[key],factor));cell.title=(b.coverage?.[key]??0)+" / "+b.expected_hours+" год";row.appendChild(cell);}tbody.appendChild(row);}
-      table.appendChild(tbody);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);details.appendChild(scroll);body.appendChild(details);
+      for(const b of buckets){const row=element("tr","");row.appendChild(element("td","",b.label));for(const [key,,,factor] of fields){const partial=b[key]==null&&b.available_values?.[key]!=null,cell=element("td","",fmt(b[key]??b.available_values?.[key],factor)+(partial?" *":""));cell.title=(b.coverage?.[key]??0)+" / "+b.expected_hours+" год"+(partial?" · лише наявні години":"");row.appendChild(cell);}tbody.appendChild(row);}
+      table.appendChild(tbody);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);details.appendChild(scroll);details.appendChild(element("p","subtle","* Підсумок тільки за наявними годинами. Графіки залишають пропуски для неповних інтервалів."));body.appendChild(details);
       const credit=element("a","","Дані NASA POWER");credit.href="https://power.larc.nasa.gov/";credit.target="_blank";credit.rel="noopener noreferrer";body.appendChild(credit);
       // Counter comparison is strictly interval-aligned; no PV efficiency inferred.
       try{
