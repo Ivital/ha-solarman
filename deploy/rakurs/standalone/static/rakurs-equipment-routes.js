@@ -366,6 +366,55 @@ function renderPoaScenario(cycle){
     }catch(_error){if(current(cycle)&&token===rev)body.replaceChildren(createEmpty("Розрахунок недоступний","Перевірте параметри або повторіть запит."));}
   }
   box.addEventListener("toggle",refresh);button.onclick=refresh;
+
+  const optTools=element("div","product-analytics-controls"),optBody=element("div","");
+  const optPeriod=settingsField(optTools,"Оптимізація","season","select",[["month","Місяць"],["season","Сезон"],["year","Рік"]]);
+  const thermal=settingsField(optTools,"Температурна модель","0","select",[["0","Без окремої корекції"],["1","NASA · NOCT 45 °C"]]);
+  const ac={};
+  for(const slot of [1,2]){
+    const field=settingsField(optTools,"Deye "+slot+" · AC ліміт, кВт","","number");
+    field.min=".01";field.max="1000";field.step=".01";ac["ac"+slot]=field;
+  }
+  const optimize=element("button","rv7-range","Порівняти 19 кутів");optimize.type="button";optTools.appendChild(optimize);
+  add(box,element("h3","","Оптимізація нахилу · 0–90°"),element("p","subtle","Однакові години CAMS для всіх кутів. Зима — грудень–лютий. За температурної корекції PR означає решту втрат; NOCT 45 °C, коефіцієнт −0,35%/°C — сценарні припущення. AC ліміт необов’язковий і потребує DC потужності."),optTools,optBody);
+  let optRev=0;
+  optimize.onclick=async()=>{
+    const token=++optRev;
+    if(!current(cycle)||!box.open)return;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date.value)||Object.entries(controls).some(([k,v])=>(!k.startsWith("kwp")&&!v.value.trim())||v.validity?.valid===false)||Object.values(ac).some(v=>v.validity?.valid===false)){
+      optBody.replaceChildren(createEmpty("Некоректні параметри","Перевірте дату, кути, PR та потужності."));return;
+    }
+    const query=new URLSearchParams({date:date.value,period:optPeriod.value,thermal:thermal.value});
+    for(const [k,v] of Object.entries({...controls,...ac}))query.set(k,v.value);
+    optBody.replaceChildren(element("p","subtle","Порівняння погодинної генерації…"));
+    optimize.disabled=true;
+    try{
+      const data=await api("/weather/poa/optimize?"+query);
+      if(!current(cycle)||token!==optRev||!box.open)return;
+      if(data.state!=="available"){optBody.replaceChildren(createEmpty("Немає зіставних годин","Перевірте покриття CAMS та NASA (для температурного режиму)."));return;}
+      clear(optBody);
+      add(optBody,element("p","subtle",data.hours+" / "+data.expected_hours+" спільних годин · "+(data.complete?"повний період":"неповний період, лише наявні години")));
+      for(const a of data.arrays){
+        add(optBody,element("h3","","Deye "+a.slot+" · "+(a.best_tilts.length?"найкращий серед перевірених: "+a.best_tilts.join("°, ")+"°":"немає позитивного виробітку")),element("p","subtle","Базовий нахил "+a.baseline.tilt+"° · зміна питомого виробітку: "+(a.gain_pct==null?"—":fmt(a.gain_pct)+"%")));
+        const wrap=element("div",""),table=element("table","");wrap.style.overflowX="auto";
+        const head=element("thead",""),tr=element("tr","");
+        for(const label of ["Нахил","POA, кВт·год/м²","кВт·год/кВтп","кВт·год"])tr.appendChild(element("th","",label));
+        head.appendChild(tr);table.appendChild(head);
+        const rows=element("tbody","");
+        for(const c of a.candidates){
+          const r=element("tr","");
+          for(const val of [c.tilt+"°"+(a.best_tilts.includes(c.tilt)?" ★":""),fmt(c.poa_wh_m2,.001),fmt(c.specific_kwh_kwp),fmt(c.scenario_kwh)])r.appendChild(element("td","",val));
+          rows.appendChild(r);
+        }
+        table.appendChild(rows);wrap.appendChild(table);optBody.appendChild(wrap);
+      }
+    }catch(_error){if(current(cycle)&&token===optRev&&box.open)optBody.replaceChildren(createEmpty("Оптимізація недоступна","Перевірте, зокрема, DC потужність при заданому AC ліміті."));}
+    finally{if(token===optRev)optimize.disabled=false;}
+  };
+  for(const field of [date,optPeriod,thermal,...Object.values(controls),...Object.values(ac)])field.addEventListener("change",()=>{
+    optRev++;optimize.disabled=false;optBody.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));
+  });
+  box.addEventListener("toggle",()=>{if(!box.open){optRev++;optimize.disabled=false;}});
 }
 async function renderLoadProfile(host,cycle,devices){
   const device=devices?.[0];

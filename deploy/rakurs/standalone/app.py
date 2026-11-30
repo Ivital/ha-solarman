@@ -1329,6 +1329,27 @@ def solar_poa():
         return jsonify({"state":"unavailable","buckets":[]})
 
 
+@app.get("/api/v1/weather/poa/optimize")
+def solar_poa_optimize():
+    import sqlite3
+    from .solar_resource import optimization_parameters,optimization_report
+    period=request.args.get("period","month")
+    raw=request.args.get("date","")
+    try:
+        if period not in {"month","season","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("Invalid period or date")
+        day=datetime.strptime(raw,"%Y-%m-%d").date()
+        if not 2025<=day.year<=2100:
+            raise ValueError("Invalid year")
+        params=optimization_parameters(request.args)
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри оптимізації нахилу")
+    try:
+        return jsonify(optimization_report(day,period,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","arrays":[]})
+
+
 @app.get("/api/v1/solar-forecast")
 def solar_forecast():
     from .solar_forecast import forecast
