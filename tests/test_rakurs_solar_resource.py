@@ -74,3 +74,30 @@ assert m.poa_summary([flat],2)["available_values"]["poa_wh_m2"]==600
 v=m.sun_vector(m.stamp("2025-06-21T12:00:00"),47.899333,33.357694)
 assert abs(sum(x*x for x in v)-1)<1e-9 and v[2]>0
 print("RAKURS_POA_SCENARIO_GEOMETRY_COVERAGE=PASS")
+
+
+# V58: exact shared coverage, no fictitious installed capacity, optional clipping.
+opt=m.optimization_parameters({})
+assert len(m.OPTIMIZER_TILTS)==19
+assert m.optimization_bounds(date(2025,1,1),"season")==m.optimization_bounds(date(2024,12,1),"season")
+for bad in ({"ac1":"20"},{"thermal":"yes"},{"noct":"nan"},{"gamma":"1"}):
+    try:m.optimization_parameters(bad)
+    except ValueError:pass
+    else:raise AssertionError("invalid optimizer parameters")
+clipped=m.optimization_parameters({"kwp1":"10","ac1":"5","thermal":"1"})
+assert m.optimization_yield(1000,clipped["arrays"][0],clipped,25)==.5
+assert m.optimization_yield(1000,opt["arrays"][0],opt)==.8
+with tempfile.TemporaryDirectory() as directory:
+    p=Path(directory)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(rows,meta,p)
+        with patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+            r=m.optimization_report(date(2025,1,1),"month",opt,p)
+        assert r["hours"]==2 and not r["complete"]
+        assert all(len(a["candidates"])==19 and a["best_tilts"] and all(c["scenario_kwh"] is None for c in a["candidates"]) for a in r["arrays"])
+        with patch.object(m,"sun_vector",return_value=(0,0,-1)):
+            r=m.optimization_report(date(2025,1,1),"month",opt,p)
+        assert r["hours"]==1 and all(not a["best_tilts"] for a in r["arrays"])
+        r=m.optimization_report(date(2025,1,1),"month",m.optimization_parameters({"thermal":"1"}),p,Path(directory)/"absent.sqlite3")
+        assert r["state"]=="no_data" and r["hours"]==0
+print("RAKURS_V58_MATCHED_TILT_OPTIMIZATION_AND_THERMAL_CLIPPING=PASS")

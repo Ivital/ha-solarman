@@ -195,7 +195,7 @@ function prepare(mode = "seeded") {
   const requestedModules=[];
   doc.head={appendChild(script){
     requestedModules.push(script.src);
-    const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system|archive|equipment|trend|parallel)-routes\.js)\?v=rakurs-energy-monitor-20261129-54(?:-r1[125678])?$/);
+    const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system|archive|equipment|trend|parallel)-routes\.js)\?v=rakurs-energy-monitor-20261129-54(?:-r1[1256789])?$/);
     assert(match,"Unexpected route module URL: "+script.src);
     script.remove=()=>{};
     vm.runInNewContext(fs.readFileSync(path.join(root,"static",match[1]),"utf8"),sandbox,{filename:match[1]});
@@ -280,7 +280,7 @@ async function run() {
   assert(css.includes("@media(max-width:760px)"));
   assert(css.includes("prefers-reduced-motion"));
   assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-57"'));
-  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product57"'));
+  assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product58"'));
   assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-57"'));
   assert(html.indexOf('src="/static/rakurs-product-charts.js')<html.indexOf('src="/static/app-parallel-twin-20261125.js'));
   assert(/\.trend-section\.full-trends \.trend-grid\s*\{\s*grid-template-columns:\s*repeat\(2,minmax\(0,1fr\)\)/.test(chartCss),
@@ -740,6 +740,7 @@ async function run() {
   app.loc.hash="#/pv";
   await app.events.hashchange();
   assert.equal(byClass(app.main,"metric").length,1);
+  assert.equal(app.requestedModules.filter(u=>u.endsWith("rakurs-equipment-routes.js?v=rakurs-energy-monitor-20261129-54-r19")).length,1,"V58 equipment module loaded exactly once with its new cache key");
   console.log("CLARITY_SIGNAL_FILTER=PASS");
 
   app.loc.hash="#/history";

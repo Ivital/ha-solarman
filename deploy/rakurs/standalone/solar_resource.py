@@ -276,6 +276,126 @@ def scenario_report(day,period,params,path=DB):
             "model":"hourly_dni_uniform_daylight_isotropic_v1","scenario":params,
             "summary":bucket(lo,hi),"buckets":[{"start":nasa.iso(a),"end":nasa.iso(b),"label":label,**bucket(a,b)} for a,b,label in intervals]}
 
+
+# V58: compare all candidate angles on exactly the same source hours.
+OPTIMIZER_TILTS=tuple(range(0,91,5))
+
+def optimization_parameters(args):
+    params=scenario_parameters(args)
+    def number(key,default,low,high):
+        v=float(args.get(key,default))
+        if not math.isfinite(v) or not low<=v<=high:
+            raise ValueError("Invalid optimization parameter: "+key)
+        return v
+    thermal=args.get("thermal","0")
+    if thermal not in ("0","1"):
+        raise ValueError("Invalid thermal mode")
+    params["thermal"]=thermal=="1"
+    params["noct_c"]=number("noct",45,25,75)
+    params["gamma_per_c"]=number("gamma",-.0035,-.02,0)
+    for a in params["arrays"]:
+        raw=args.get("ac"+str(a["slot"]),"")
+        a["ac_kw"]=None if raw in ("",None) else number("ac"+str(a["slot"]),0,.01,1000)
+        if a["ac_kw"] is not None and a["kwp"] is None:
+            raise ValueError("AC limit requires explicit DC capacity")
+    return params
+
+def optimization_bounds(day,period):
+    if period in ("month","year"):
+        intervals=nasa.bounds(day,period)
+        return intervals[0][0],intervals[-1][1]
+    if period!="season":
+        raise ValueError("Invalid optimization period")
+    y,m=day.year,day.month
+    if m in (12,1,2):
+        y=y if m==12 else y-1
+        a,b=datetime(y,12,1).date(),datetime(y+1,3,1).date()
+    else:
+        first=3 if m<=5 else 6 if m<=8 else 9
+        a,b=datetime(y,first,1).date(),datetime(y,first+3,1).date()
+    return nasa.midnight(a),nasa.midnight(b)
+
+def optimization_yield(poa_wh_m2,array,params,temperature=None):
+    # PR is residual (non-temperature) loss when explicit thermal mode is used.
+    factor=1.0
+    if params["thermal"]:
+        if temperature is None:
+            raise ValueError("Temperature required")
+        cell=temperature+(params["noct_c"]-20)*poa_wh_m2/800
+        factor=max(0,1+params["gamma_per_c"]*(cell-25))
+    specific=poa_wh_m2/1000*array["pr"]*factor
+    if array["ac_kw"] is not None:
+        specific=min(specific,array["ac_kw"]/array["kwp"])
+    return specific
+
+def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
+    lo,hi=optimization_bounds(day,period)
+    expected=(hi-lo)//3600
+    try:con=nasa.connect_read(path)
+    except FileNotFoundError:return {"state":"not_imported","arrays":[]}
+    try:
+        con.row_factory=sqlite3.Row
+        meta=dict(con.execute("SELECT key,value FROM metadata"))
+        latitude,longitude=map(float,json.loads(meta["site"]))
+        records=[dict(r) for r in con.execute("SELECT * FROM solar WHERE stamp>=? AND stamp<? AND reliability>0 ORDER BY stamp",(lo,hi))]
+    finally:con.close()
+    temps={}
+    if params["thermal"]:
+        try:con=nasa.connect_read(nasa_path)
+        except FileNotFoundError:con=None
+        if con is not None:
+            try:
+                nm=dict(con.execute("SELECT key,value FROM metadata"))
+                if nm.get("site")!=meta.get("site"):
+                    raise ValueError("CAMS and NASA site mismatch")
+                temps=dict(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",(lo,hi)))
+            finally:con.close()
+    sums={a["slot"]:{t:[0.,0.] for t in sorted(set(OPTIMIZER_TILTS)|{a["tilt"]})} for a in params["arrays"]}
+    hours=0
+    for row in records:
+        t=row["stamp"]
+        temp=temps.get(t)
+        if params["thermal"] and (temp is None or not math.isfinite(temp)):
+            continue
+        vectors=[sun_vector(t+offset,latitude,longitude) for offset in range(150,3600,300)]
+        # The horizontal case must not receive extra hours when tilted geometry is invalid.
+        if row["bni_wh_m2"]>0 and not any(v[2]>0 for v in vectors):
+            continue
+        values=[]
+        for a in params["arrays"]:
+            for tilt in sums[a["slot"]]:
+                result=poa(row,vectors,{**a,"tilt":tilt},params["albedo"])
+                if result is None:
+                    raise ValueError("Unexpected candidate coverage mismatch")
+                p=result["poa_wh_m2"]
+                values.append((a["slot"],tilt,p,optimization_yield(p,a,params,temp)))
+        for slot,tilt,p,s in values:
+            sums[slot][tilt][0]+=p
+            sums[slot][tilt][1]+=s
+        hours+=1
+    arrays=[]
+    for a in params["arrays"]:
+        data=sums[a["slot"]]
+        def candidate(t):
+            p,s=data[t]
+            return {"tilt":t,"poa_wh_m2":round(p,6) if hours else None,
+                    "specific_kwh_kwp":round(s,6) if hours else None,
+                    "scenario_kwh":round(s*a["kwp"],6) if hours and a["kwp"] is not None else None}
+        best=max((data[t][1] for t in OPTIMIZER_TILTS),default=0)
+        winners=[t for t in OPTIMIZER_TILTS if math.isclose(data[t][1],best,rel_tol=1e-10,abs_tol=1e-8)] if hours and best>0 else []
+        baseline=data[a["tilt"]][1]
+        arrays.append({"slot":a["slot"],"candidates":[candidate(t) for t in OPTIMIZER_TILTS],
+                       "baseline":candidate(a["tilt"]),"best_tilts":winners,
+                       "best_available":candidate(winners[0]) if winners else None,
+                       "gain_pct":round(100*(best-baseline)/baseline,4) if winners and baseline>0 else None})
+    return {"state":"available" if hours else "no_data","source":"CAMS Radiation Service v4.6",
+            "temperature_source":"NASA POWER" if params["thermal"] else None,
+            "model":"hourly_dni_uniform_daylight_isotropic_v1",
+            "period":period,"start":nasa.iso(lo),"end":nasa.iso(hi),
+            "hours":hours,"expected_hours":expected,"complete":hours==expected,
+            "scenario":params,"arrays":arrays}
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("csv",type=Path)
