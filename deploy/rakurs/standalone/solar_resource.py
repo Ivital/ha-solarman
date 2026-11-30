@@ -114,6 +114,70 @@ def publish(rows,metadata,path=DB):
         finally:os.close(fd)
     finally:tmp.unlink(missing_ok=True)
 
+def merge_archive(rows, metadata, path=DB):
+    """Import a validated contiguous segment without downgrading existing hours.
+
+    The caller holds the same exclusive archive lock as replacement imports.
+    Higher reliability wins as an entire vector; no component mixing.
+    """
+    incoming={r[0]:r for r in rows}
+    if not rows or len(incoming)!=len(rows):
+        raise ValueError("Invalid CAMS segment")
+    if not path.exists():
+        publish(rows,metadata,path)
+        return {"added":len(rows),"improved":0,"preserved":0}
+    old=nasa.connect_read(path)
+    try:
+        previous=dict(old.execute("SELECT key,value FROM metadata"))
+        if previous.get("site")!=metadata["site"] or previous.get("source")!=metadata["source"]:
+            raise ValueError("CAMS merge site or source mismatch")
+        if not math.isclose(float(previous["altitude_m"]),float(metadata["altitude_m"]),rel_tol=0,abs_tol=.01):
+            raise ValueError("CAMS merge altitude mismatch")
+        existing={r[0]:r for r in old.execute("SELECT stamp,"+",".join(COLS)+" FROM solar")}
+    finally:
+        old.close()
+    added=improved=preserved=0
+    for stamp,row in incoming.items():
+        if stamp not in existing:
+            existing[stamp]=row
+            added+=1
+        elif row[-1]>existing[stamp][-1]:
+            existing[stamp]=row
+            improved+=1
+        else:
+            preserved+=1
+    ordered=sorted(existing)
+    if any(b-a!=3600 for a,b in zip(ordered,ordered[1:])):
+        raise ValueError("CAMS segment would leave an archive gap")
+    if added or improved:
+        merged=dict(metadata)
+        # The input hash is the last accepted segment, not the combined CSV.
+        merged["last_segment_sha256"]=merged.pop("sha256")
+        merged["archive_update_mode"]="incremental"
+        merged["archive_rows"]=str(len(ordered))
+        merged["archive_first_utc"]=nasa.iso(ordered[0])
+        merged["archive_end_utc"]=nasa.iso(ordered[-1]+3600)
+        merged["archive_rows_sha256"]=hashlib.sha256(json.dumps([existing[k] for k in ordered],separators=(",",":"),allow_nan=False).encode()).hexdigest()
+        publish([existing[k] for k in ordered],merged,path)
+    return {"added":added,"improved":improved,"preserved":preserved}
+
+def refresh_window(today,last_stamp=None,overlap_days=7,max_days=31):
+    """One bounded UTC request ending no later than yesterday."""
+    if not 1<=overlap_days<=max_days<=31:
+        raise ValueError("Invalid CAMS request window")
+    earliest=nasa.FIRST-timedelta(days=1)
+    latest=today-timedelta(days=1)
+    if latest<earliest:
+        raise ValueError("No published date window")
+    if last_stamp is None:
+        start=earliest
+    else:
+        day=datetime.fromtimestamp(last_stamp,nasa.UTC).date()
+        if day>latest:
+            raise ValueError("Archive extends beyond refresh boundary")
+        start=max(earliest,day-timedelta(days=overlap_days-1))
+    return start,min(latest,start+timedelta(days=max_days-1))
+
 def solar_summary(rows, expected):
     values={}
     for col in ("ghi_wh_m2","clear_wh_m2"):
@@ -461,6 +525,7 @@ def main():
     parser.add_argument("csv",type=Path)
     parser.add_argument("--sha256",required=True)
     parser.add_argument("--apply",action="store_true")
+    parser.add_argument("--merge",action="store_true",help="Non-destructive segment import; retain equal/higher reliability")
     args=parser.parse_args()
     if os.geteuid()!=0:
         parser.error("Run as root")
@@ -479,7 +544,10 @@ def main():
     if args.apply:
         with open(str(DB)+".lock","a") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            publish(rows,meta)
+            if args.merge:
+                print("CAMS_MERGE="+json.dumps(merge_archive(rows,meta),sort_keys=True))
+            else:
+                publish(rows,meta)
         print("CAMS_IMPORT=COMPLETE NASA_WRITES=0 MYSQL_WRITES=0 MODBUS_COMMANDS=0")
 
 if __name__=="__main__":

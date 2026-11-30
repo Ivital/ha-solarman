@@ -128,3 +128,30 @@ with tempfile.TemporaryDirectory() as directory:
         assert annual["monthly"][1]["arrays"][0]["candidates"][0]["specific_kwh_kwp"] is None
         assert annual["strategies"]==[]
 print("RAKURS_V59_CYCLIC_MONTHLY_TILT_STRATEGIES_AND_MISSING_MONTH_GUARD=PASS")
+
+# V59: segment repair preserves complete vectors, metadata and archive coverage.
+with tempfile.TemporaryDirectory() as directory:
+    path=Path(directory)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(rows,meta,path)
+        newer=(rows[1][0],*rows[1][1:-1],.9)
+        nextrow=(rows[1][0]+3600,*rows[1][1:])
+        assert m.merge_archive([newer,nextrow],meta,path)=={"added":1,"improved":1,"preserved":0}
+        before=path.read_bytes()
+        assert m.merge_archive(rows,meta,path)=={"added":0,"improved":0,"preserved":2}
+        assert path.read_bytes()==before
+        for segment,metadata in (([nextrow],dict(meta,altitude_m="1000")),([(nextrow[0]+7200,*nextrow[1:])],meta),([nextrow],dict(meta,site="[0,0]"))):
+            try:m.merge_archive(segment,metadata,path)
+            except ValueError:pass
+            else:raise AssertionError("invalid merge accepted")
+            assert path.read_bytes()==before
+        con=sqlite3.connect(path)
+        assert con.execute("SELECT count(*),max(reliability) FROM solar").fetchone()==(3,1.)
+        assert con.execute("SELECT reliability FROM solar WHERE stamp=?",(newer[0],)).fetchone()==(.9,)
+        md=dict(con.execute("SELECT key,value FROM metadata"))
+        assert md["last_segment_sha256"]==meta["sha256"] and "sha256" not in md
+        assert md["archive_rows"]=="3"
+        con.close()
+assert m.refresh_window(date(2026,11,30),n.utc_day_start(date(2026,11,28)))==(date(2026,11,22),date(2026,11,29))
+assert m.refresh_window(date(2026,11,30))==(date(2024,12,31),date(2025,1,30))
+print("RAKURS_V59_CAMS_NON_DESTRUCTIVE_SEGMENT_MERGE=PASS")
