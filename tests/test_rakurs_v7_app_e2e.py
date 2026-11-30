@@ -431,6 +431,11 @@ def run():
                         ".rv7 [data-node='pv2'] .rv7-node-value").first.text_content()
                     assert not has_real_ssr(page), "Trusted SSR should be replaced only by verified twin response"
                     assert page.locator(".rv7-chart-stat").count() == 4
+                    page.wait_for_selector(".overview-weather:not([hidden])")
+                    assert "Погода · 48 годин" in page.locator(".overview-weather").inner_text()
+                    assert page.locator(".overview-weather-metric").count()==3
+                    assert page.locator(".overview-weather-link").get_attribute("href")=="#/pv"
+                    assert "40 %" in page.locator(".overview-weather").inner_text()
                     startup_paths=[urlsplit(path).path for verb,path in server.calls]
                     assert startup_paths.count("/api/v1/parallel/snapshot")==1,startup_paths
                     assert startup_paths.count("/api/v1/parallel")==1,startup_paths
