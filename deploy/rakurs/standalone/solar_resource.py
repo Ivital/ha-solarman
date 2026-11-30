@@ -181,15 +181,27 @@ def scenario_parameters(args):
         if not math.isfinite(value) or not low<=value<=high:
             raise ValueError("Invalid scenario parameter: "+key)
         return value
+    def flag(key):
+        value=args.get(key,"0")
+        if value not in ("0","1"):
+            raise ValueError("Invalid scenario flag: "+key)
+        return value=="1"
     arrays=[]
     for slot in (1,2):
         suffix=str(slot)
         cap=args.get("kwp"+suffix,"")
+        ac=args.get("ac"+suffix,"")
+        if ac not in ("",None) and cap in ("",None):
+            raise ValueError("AC limit requires DC capacity")
         arrays.append({"slot":slot,"tilt":num("tilt"+suffix,60,0,90),
                        "azimuth":num("azimuth"+suffix,220,0,360)%360,
                        "kwp":None if cap in ("",None) else num("kwp"+suffix,0,0.01,1000),
-                       "pr":num("pr"+suffix,.8,.1,1)})
-    return {"arrays":arrays,"albedo":num("albedo",.2,0,1)}
+                       "pr":num("pr"+suffix,.8,.1,1),
+                       "noct":num("noct"+suffix,45,20,80),
+                       "gamma_pct":num("gamma"+suffix,-.35,-1,0),
+                       "ac_kw":None if ac in ("",None) else num("ac"+suffix,0,.01,20)})
+    return {"arrays":arrays,"albedo":num("albedo",.2,0,1),
+            "thermal":flag("thermal"),"optimize":flag("optimize")}
 
 def sun_vector(stamp,latitude,longitude):
     """NOAA fractional-year approximation, geometric ENU unit vector."""
@@ -235,17 +247,79 @@ def poa(row,vectors,array,albedo):
             "reflected_wh_m2":reflected,"specific_kwh_kwp":total/1000*array["pr"],
             "scenario_kwh":energy}
 
-POA_FIELDS=("poa_wh_m2","beam_wh_m2","diffuse_wh_m2","reflected_wh_m2","specific_kwh_kwp","scenario_kwh")
+def adjusted_energy(result,array,ambient,thermal):
+    """Approximate hourly mean NOCT model, then nonthermal PR and optional AC cap.
+    No subhourly clipping or measured production is inferred.
+    """
+    base=result["specific_kwh_kwp"]
+    if thermal:
+        if ambient is None:
+            return {"adjusted_specific_kwh_kwp":None,"adjusted_kwh":None,"clipped_kwh":None}
+        cell=ambient+(array["noct"]-20)*result["poa_wh_m2"]/800
+        base*=max(0,1+array["gamma_pct"]/100*(cell-25))
+    cap=array.get("kwp")
+    energy=base*cap if cap is not None else None
+    limit=array.get("ac_kw")
+    clipped=None
+    if energy is not None and limit is not None:
+        clipped=max(0,energy-limit)
+        energy=min(energy,limit)
+        base=energy/cap
+    return {"adjusted_specific_kwh_kwp":base,"adjusted_kwh":energy,"clipped_kwh":clipped}
+
+POA_FIELDS=("poa_wh_m2","beam_wh_m2","diffuse_wh_m2","reflected_wh_m2","specific_kwh_kwp","scenario_kwh",
+            "adjusted_specific_kwh_kwp","adjusted_kwh","clipped_kwh")
 
 def poa_summary(rows,expected):
-    sums={}
+    sums,coverage={},{}
     for key in POA_FIELDS:
-        values=[r[key] for r in rows if r[key] is not None]
+        values=[r[key] for r in rows if r.get(key) is not None]
+        coverage[key]=len(values)
         sums[key]=round(sum(values),6) if values else None
-    return {"hours":len(rows),"expected_hours":expected,"available_values":sums,
-            **{k:v if len(rows)==expected else None for k,v in sums.items()}}
+    return {"hours":len(rows),"expected_hours":expected,"available_values":sums,"coverage":coverage,
+            **{k:v if coverage[k]==expected else None for k,v in sums.items()}}
 
-def scenario_report(day,period,params,path=DB):
+def tilt_curve(records,year,azimuth,albedo):
+    """0–90° in 5° steps, identical eligible hours for every tilt."""
+    angles=list(range(0,91,5))
+    trig=[(math.sin(math.radians(t)),math.cos(math.radians(t))) for t in angles]
+    z=math.radians(azimuth)
+    totals={m:[0.0]*len(angles) for m in range(1,13)}
+    counts=dict.fromkeys(totals,0)
+    for row,vectors in records:
+        daylight=[v for v in vectors if v[2]>0]
+        if not daylight and row["bni_wh_m2"]>0:
+            continue
+        m=datetime.fromtimestamp(row["stamp"],nasa.ZONE).month
+        counts[m]+=1
+        horizontal=[(v[0]*math.sin(z)+v[1]*math.cos(z),v[2]) for v in daylight]
+        for i,(s,c) in enumerate(trig):
+            if i==0:
+                energy=row["ghi_wh_m2"]
+            else:
+                factor=sum(max(0,min(1,x*s+y*c)) for x,y in horizontal)/len(horizontal) if horizontal else 0
+                energy=row["bni_wh_m2"]*factor+row["dhi_wh_m2"]*(1+c)/2+row["ghi_wh_m2"]*albedo*(1-c)/2
+            totals[m][i]+=energy
+    monthly=nasa.bounds(datetime(year,1,1).date(),"year")
+    expected={i+1:(b-a)//3600 for i,(a,b,_) in enumerate(monthly)}
+    def summarize(label,months):
+        count=sum(counts[m] for m in months)
+        required=sum(expected[m] for m in months)
+        values=[round(sum(totals[m][i] for m in months)/1000,6) if count else None for i in range(len(angles))]
+        # Do not present a partial month/season as a full-period optimum.
+        best=max(range(len(angles)),key=lambda i:values[i]) if count else None
+        return {"label":label,"hours":count,"expected_hours":required,"curve_kwh_m2":values,
+                "best_available_tilt":angles[best] if best is not None else None,
+                "best_tilt":angles[best] if best is not None and count==required else None,
+                "best_available_kwh_m2":values[best] if best is not None else None,
+                "gain_vs_60_pct":round(100*(values[best]/values[12]-1),4) if best is not None and values[12]>0 else None}
+    return {"angles":angles,"year":year,"azimuth":azimuth,
+            "annual":summarize(str(year),range(1,13)),
+            "months":[summarize(f"{year}-{m:02d}",[m]) for m in range(1,13)],
+            "seasons":[summarize(label,months) for label,months in
+                       [("DJF",[1,2,12]),("MAM",[3,4,5]),("JJA",[6,7,8]),("SON",[9,10,11])]]}
+
+def scenario_report(day,period,params,path=DB,nasa_path=nasa.DB):
     intervals=nasa.bounds(day,period)
     lo,hi=intervals[0][0],intervals[-1][1]
     try:con=nasa.connect_read(path)
@@ -256,13 +330,29 @@ def scenario_report(day,period,params,path=DB):
         latitude,longitude=map(float,json.loads(meta["site"]))
         records=[dict(r) for r in con.execute("SELECT * FROM solar WHERE stamp>=? AND stamp<? AND reliability>0 ORDER BY stamp",(lo,hi))]
     finally:con.close()
+    thermal=params.get("thermal",False)
+    optimize=params.get("optimize",False) and period=="year"
+    temperatures={}
+    if thermal:
+        try:weather=nasa.connect_read(nasa_path)
+        except FileNotFoundError:weather=None
+        if weather is not None:
+            try:
+                if dict(weather.execute("SELECT key,value FROM metadata")).get("site")!=meta.get("site"):
+                    raise ValueError("CAMS and NASA site mismatch")
+                temperatures=dict(weather.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<?",(lo,hi)))
+            finally:weather.close()
     model={1:{},2:{}}
+    geometry=[]
     for row in records:
         t=row["stamp"]
         vectors=[sun_vector(t+offset,latitude,longitude) for offset in range(150,3600,300)]
+        if optimize:geometry.append((row,vectors))
         for array in params["arrays"]:
             result=poa(row,vectors,array,params["albedo"])
-            if result is not None:model[array["slot"]][t]=result
+            if result is not None:
+                result.update(adjusted_energy(result,array,temperatures.get(t),thermal))
+                model[array["slot"]][t]=result
     def bucket(a,b):
         expected=(b-a)//3600
         common=set(model[1])&set(model[2])
@@ -270,11 +360,22 @@ def scenario_report(day,period,params,path=DB):
         both=[t for t in common if a<=t<b]
         values=[model[slot][t]["scenario_kwh"] for t in both for slot in (1,2)]
         total=round(sum(values),6) if values and all(v is not None for v in values) else None
+        adjusted=[t for t in both if all(model[slot][t]["adjusted_kwh"] is not None for slot in (1,2))]
+        adjusted_total=round(sum(model[slot][t]["adjusted_kwh"] for t in adjusted for slot in (1,2)),6) if adjusted else None
         return {"arrays":arrays,"common_hours":len(both),"expected_hours":expected,
-                "available_total_kwh":total,"total_kwh":total if len(both)==expected else None}
-    return {"state":"available" if records else "no_data","source":"CAMS Radiation Service v4.6",
+                "available_total_kwh":total,"total_kwh":total if len(both)==expected else None,
+                "adjusted_common_hours":len(adjusted),"available_adjusted_total_kwh":adjusted_total,
+                "adjusted_total_kwh":adjusted_total if len(adjusted)==expected else None}
+    result={"state":"available" if records else "no_data","source":"CAMS Radiation Service v4.6",
             "model":"hourly_dni_uniform_daylight_isotropic_v1","scenario":params,
             "summary":bucket(lo,hi),"buckets":[{"start":nasa.iso(a),"end":nasa.iso(b),"label":label,**bucket(a,b)} for a,b,label in intervals]}
+    if optimize:
+        curves={}
+        for array in params["arrays"]:
+            az=array["azimuth"]
+            if az not in curves:curves[az]=tilt_curve(geometry,day.year,az,params["albedo"])
+        result["optimization"]=[{"slot":a["slot"],**curves[a["azimuth"]]} for a in params["arrays"]]
+    return result
 
 def main():
     parser=argparse.ArgumentParser()
