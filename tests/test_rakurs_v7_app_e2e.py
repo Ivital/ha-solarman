@@ -712,9 +712,11 @@ def run():
                                 panel.locator("summary").click()
                             chosen=panel.get_by_role("button",name="2026-11-24 · 18 кВт·год · неповне погодинне покриття")
                             chosen.click()
-                            panel.locator(".solar-tracker-row").first.wait_for()
-                            assert panel.locator(".solar-tracker-row").count()==4
-                            assert "322 В" in panel.locator(".solar-trackers").inner_text()
+                            page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
+                            page.locator(".solar-tracker-row").first.wait_for()
+                            assert page.locator(".solar-tracker-row").count()==4
+                            assert "322 В" in page.locator(".solar-trackers").inner_text()
+                            page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                             panel.locator(".product-echarts[data-engine=echarts]").first.wait_for()
                             assert panel.locator(".product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                             panel.locator(".product-timeseries").first.focus()
@@ -723,6 +725,9 @@ def run():
                             panel.screenshot(path=str(OUT/f"solar-analysis-{width}.png"))
                             assert page.locator(".product-mppt").count()==1
                             assert page.locator(".product-mppt .product-phase-card").count()==2
+                            assert page.locator(".solar-pane:visible").count()==1
+                            assert panel.locator(".product-chart-legend").count()==0
+                            page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             page.locator(".product-forecast summary").click()
                             page.wait_for_selector(".product-forecast .product-echarts[data-engine=echarts]")
                             assert page.locator(".weather-stat").count()==7
@@ -732,11 +737,14 @@ def run():
                             assert page.locator(".product-weather-history .weather-stat").count()>=6
                             assert "NASA POWER" in page.locator(".product-weather-history").inner_text()
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
+                            page.locator(".solar-tabs").get_by_role("button",name="Сонячний ресурс",exact=True).click()
                             page.locator(".product-cams-history > summary").click()
                             page.wait_for_selector(".product-cams-history .weather-stat")
                             assert "Доповнений ряд" in page.locator(".product-cams-history").inner_text()
                             assert page.locator(".product-cams-history .weather-hourly tbody tr").count()==1
+                            page.locator(".solar-tabs").get_by_role("button",name="Оптимізація",exact=True).click()
                             page.locator(".product-poa-history > summary").click()
+                            page.locator(".solar-scenario-charts > summary").click()
                             page.wait_for_selector(".product-poa-history .weather-stat")
                             assert page.locator(".product-poa-history .weather-stat").count()==7
                             assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
@@ -745,11 +753,13 @@ def run():
                             poa.get_by_role("button",name="Порівняти 19 кутів").click()
                             poa.locator("tbody tr").first.wait_for()
                             assert poa.locator("tbody tr").count()==38
+                            assert poa.locator(".solar-tilt-chart svg").count()==1
                             assert poa.get_by_text("найкращий серед перевірених: 35°",exact=False).count()==2
                             assert "8758 / 8760 спільних годин" in poa.inner_text()
                             assert poa.locator("tbody tr").filter(has_text="35° ★").count()==2
                             poa.screenshot(path=str(OUT/f"poa-optimizer-{width}.png"))
 
+                            page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                         if route=="events":
                             tl=page.locator(".state-timeline")

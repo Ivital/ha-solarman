@@ -38,11 +38,11 @@ test -s "$HERE/grant_session_revocation.sql"
 for path in "${FILES[@]}"; do
   test -s "$HERE/$path" || { echo "STOP: missing $path" >&2; exit 2; }
 done
-grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product58"' "$HERE/templates/index.html"
+grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product59"' "$HERE/templates/index.html"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app-stable-20261124.js"
 grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-57"' "$HERE/templates/index.html"
-grep -Fq 'href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261129-57"' "$HERE/templates/index.html"
+grep -Fq 'href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261130-59"' "$HERE/templates/index.html"
 python3 "$HERE/build_overview_css.py" --check
 grep -Fq '@app.get("/api/v1/parallel")' "$HERE/app.py"
 grep -Fq '@app.get("/api/v1/parallel/snapshot")' "$HERE/app.py"
