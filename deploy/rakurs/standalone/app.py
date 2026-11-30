@@ -1288,6 +1288,26 @@ def weather_history():
         return jsonify({"state":"unavailable","source":"NASA POWER","buckets":[]})
 
 
+@app.get("/api/v1/weather/solar")
+def solar_resource():
+    import sqlite3
+    from .solar_resource import report
+    period=request.args.get("period","day")
+    raw=request.args.get("date","")
+    try:
+        if period not in {"day","month","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("Invalid period or date")
+        day=datetime.strptime(raw,"%Y-%m-%d").date()
+        if not 2025<=day.year<=2100:
+            raise ValueError("Invalid year")
+    except ValueError:
+        abort(400,description="Некоректна дата сонячного архіву")
+    try:
+        return jsonify(report(day,period))
+    except (OSError,ValueError,sqlite3.Error):
+        return jsonify({"state":"unavailable","buckets":[]})
+
+
 @app.get("/api/v1/solar-forecast")
 def solar_forecast():
     from .solar_forecast import forecast
