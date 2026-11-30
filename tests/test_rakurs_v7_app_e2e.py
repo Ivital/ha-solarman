@@ -239,6 +239,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+        elif path == "/api/v1/weather/poa/multiyear":
+            months=[{"month":i,"hours":720 if i==4 else 0,"expected_hours":720} for i in range(1,13)]
+            arrays=[{"slot":slot,"monthly":[{"best_tilts":[15] if i==4 else []} for i in range(1,13)],"plans":[]} for slot in (1,2)]
+            self.reply({"state":"available","years":[2025,2026],"hours":720,"expected_hours":8760,"annual_eligible":False,"monthly":months,"arrays":arrays})
         elif path == "/api/v1/weather/poa/compare":
             arrays=[{"slot":i,"delta_pct":10,"values":[{"year":2025,"specific_kwh_kwp":100},{"year":2026,"specific_kwh_kwp":110}]} for i in (1,2)]
             self.reply({"state":"available","years":[2025,2026],"summary":{"hours":100,"expected_hours":8760,"arrays":arrays},"monthly":[{"month":i,"hours":10,"expected_hours":720,"arrays":arrays} for i in range(1,13)]})
@@ -785,6 +789,14 @@ def run():
                             assert "100 / 8760 спільних годин" in comparison.inner_text()
                             assert comparison.get_by_role("button",name="Експорт JSON").count()==1
                             comparison.screenshot(path=str(OUT/f"solar-year-comparison-{width}.png"))
+                            multi=page.locator(".solar-multiyear")
+                            multi.locator("summary").click()
+                            multi.get_by_role("button",name="Оптимізувати за роками").click()
+                            multi.locator("tbody tr").first.wait_for()
+                            assert multi.locator("tbody tr").count()==12
+                            assert "Недостатнє покриття" in multi.inner_text()
+                            assert "15°" in multi.inner_text()
+                            multi.screenshot(path=str(OUT/f"solar-multiyear-{width}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2

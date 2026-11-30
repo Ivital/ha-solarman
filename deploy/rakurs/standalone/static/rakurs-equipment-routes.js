@@ -622,7 +622,7 @@ function renderPoaScenario(cycle,host=main){
   });
   box.addEventListener("toggle",()=>{if(!box.open){optRev++;optimize.disabled=false;}});
   renderYearComparison(cycle,host,controls,thermal,ac);
-  renderMultiyearOptimization(cycle,box,controls,thermal,ac);
+  renderMultiyearOptimization(cycle,host,controls,thermal,ac);
 }
 async function renderLoadProfile(host,cycle,devices){
   const device=devices?.[0];

@@ -180,6 +180,15 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(self.client.get(url+"&ac1=5").status_code,400)
             self.assertEqual(report.call_count,1)
 
+    def test_multiyear_optimizer_year_validation(self):
+        with patch("standalone.solar_resource.multiyear_optimization",return_value={"state":"available","arrays":[]}) as report:
+            r=self.client.get("/api/v1/weather/poa/multiyear?years=2025,2026")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(report.call_args.args[0],[2025,2026])
+            for bad in ("2025","2025,2025","2026,2025","2024,2025","2025,2026,2027,2028","2025,x"):
+                self.assertEqual(self.client.get("/api/v1/weather/poa/multiyear?years="+bad).status_code,400)
+            report.assert_called_once()
+
     def test_solar_resource_local_only(self):
         with patch("standalone.solar_resource.report",return_value={"state":"not_imported","buckets":[]}) as report:
             response=self.client.get("/api/v1/weather/solar?date=2025-01-01&period=month")

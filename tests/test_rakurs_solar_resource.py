@@ -259,3 +259,23 @@ with tempfile.TemporaryDirectory() as folder:
             except ValueError:pass
             else:raise AssertionError("invalid years")
 print("RAKURS_V61_MULTIYEAR_MATCHED_COVERAGE=PASS")
+
+# Two complete synthetic UTC years with constant diffuse energy: horizontal
+# must win, plans must equal the mean of independently scored years.
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    sample=[]
+    for year,ghi in ((2025,100.),(2026,200.)):
+        start=m.stamp(f"{year}-01-01T00:00:00")
+        sample.extend((start+i*3600,0.,ghi,0.,ghi,0.,ghi,0.,ghi,0.,1.) for i in range(8760))
+    with patch.object(n,"connect_read",side_effect=lambda p:(p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(sample,meta,p)
+        r=m.multiyear_optimization([2025,2026],opt,p)
+        assert r["hours"]==8760 and r["annual_eligible"] and r["complete"]
+        for a in r["arrays"]:
+            assert a["best_tilts"]==[0]
+            assert [p["max_changes"] for p in a["plans"]]==[0,2,4,12]
+            for plan in a["plans"]:
+                assert plan["changes"]==0 and plan["tilts"]==[0]*12
+                assert math.isclose(plan["specific_kwh_kwp"],sum(x["specific_kwh_kwp"] for x in plan["year_values"])/2,abs_tol=1e-6)
+print("RAKURS_V61_MULTIYEAR_COMPLETE_AND_EQUAL_YEAR_WEIGHTS=PASS")
