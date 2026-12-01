@@ -57,6 +57,9 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None):
         try:
             if heartbeat is not None:
                 heartbeat()
+            if monotonic() + int(config["timeout_ms"]) / 1000 > deadline:
+                state = "deadline"
+                break
             payload = poll_probe(config)
             item = normalize(payload)
             if (item["device_key"] != fresh["device_key"]
