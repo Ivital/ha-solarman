@@ -697,8 +697,13 @@ def run():
                             page.wait_for_selector(".product-energy-row")
                             assert any("/energy?" in path and "period=month" in path for _,path in server.calls)
                             chart=page.locator(".trend-card .product-chart-interactive").first
-                            chart.get_by_role("button",name="Збільшити масштаб").click()
-                            chart.get_by_role("button",name="Скинути масштаб").click()
+                            full_window=chart.locator(":scope > .subtle").inner_text()
+                            reset_window=chart.get_by_role("button",name="Відновити весь часовий проміжок",exact=True)
+                            assert reset_window.count()==1
+                            assert chart.get_by_role("button",name="Скинути масштаб",exact=True).count()<=1
+                            chart.get_by_role("button",name="Збільшити масштаб",exact=True).click()
+                            reset_window.click()
+                            assert chart.locator(":scope > .subtle").inner_text()==full_window
                         if route in {"grid","load","inverter"}:
                             assert page.locator(".product-phase-grid .product-phase-card").count()==3
                         if route=="battery":
