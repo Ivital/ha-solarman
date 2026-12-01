@@ -1321,10 +1321,12 @@ function renderTechnicalSummary(groups,values){
       const vals=voltages.map(r=>Number(r.value_decimal)),avg=vals.reduce((s,v)=>s+v,0)/3;
       if(avg>0)box.appendChild(element("p","subtle","Максимальне відхилення фазної напруги від середньої: "+number(100*Math.max(...vals.map(v=>Math.abs(v-avg)))/avg)+"%"));
     }
+    const phaseCharts=element("div","product-phase-charts");
     for(const [suffix,label] of [["voltage","Напруга, В"],["power","Потужність, кВт"]]){
       const entries=[1,2,3].map(n=>({name:"L"+n,r:read(prefix+"_l"+n+"_"+suffix)}));
-      if(entries.some(x=>x.r))box.appendChild(technicalBars(label,entries));
+      if(entries.some(x=>x.r))phaseCharts.appendChild(technicalBars(label,entries));
     }
+    if(phaseCharts.childElementCount)box.appendChild(phaseCharts);
     main.appendChild(box);return;
   }
   const box=element("section","product-analytics bms-summary");
