@@ -172,7 +172,7 @@ async function renderSettings(cycle) {
     inputs.serial_number=settingsField(fields,"Серійний номер",d.serial_number||"");
     inputs.transport=settingsField(fields,"Протокол",d.transport||"unconfigured","select",[
       ["unconfigured","Не налаштовано"],["modbus_tcp","Modbus TCP"],["rtu_tcp","Modbus RTU через TCP-шлюз"]]);
-    inputs.gateway_ip=settingsField(fields,"IPv4 шлюза",d.gateway_ip||"");
+    inputs.gateway_ip=settingsField(fields,"IPv4 шлюзу (локальна або публічна)",d.gateway_ip||"");
     inputs.gateway_port=settingsField(fields,"TCP порт",d.gateway_port||"", "number");
     inputs.slave_id=settingsField(fields,"Modbus Unit ID / Modbus SN (1–247)",d.slave_id||"", "number");
     inputs.function_code=settingsField(fields,"Функція читання",d.function_code||3,"select",
