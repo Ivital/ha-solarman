@@ -1042,4 +1042,4 @@ body[data-theme] .settings-inverter-body{padding-top:8px;border-top:1px solid va
 body[data-theme] .settings-instructions{margin-top:10px}
 body[data-theme] .settings-instructions>summary{cursor:pointer;color:var(--ux-link);font-weight:650;min-height:34px}
 body[data-route=overview] .rakurs-energy-records{max-height:28rem;overflow:auto}
-body[data-route=overview] .rakurs-energy-records th{position:sticky;top:0;background:var(--ux-surface);z-index:1}
+body[data-route=overview] .rakurs-energy-records tr:first-child th{position:sticky;top:0;background:var(--ux-surface);z-index:1}
