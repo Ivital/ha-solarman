@@ -989,8 +989,7 @@ def profile_reading(row, lo, hi):
     return out
 
 
-@app.get("/api/v1/energy/profile")
-def energy_profile():
+def energy_profile_request():
     period=request.args.get("period","day")
     if period not in {"day","month","year"}:
         abort(400,description="Період: доба, місяць або рік")
@@ -1003,6 +1002,10 @@ def energy_profile():
             raise ValueError("year")
     except ValueError:
         abort(400,description="Некоректна дата")
+    return day,period
+
+
+def build_energy_profile(day,period,compare_shared=False):
     buckets=profile_bounds(day,period)
     devices=parallel_registered_devices()
     channels={"pv1":None,"pv2":None,**{k:None for k in ENERGY_COUNTERS[1:]}}
@@ -1015,8 +1018,11 @@ def energy_profile():
         for key in ENERGY_COUNTERS[1:]:
             channels[key]=(primary,key)
     found={}
+    secondary=next((d for d in devices if d["slot_no"]==2),None)
     for device in devices:
         keys=[s[1] for s in channels.values() if s and s[0]["id"]==device["id"]]
+        if compare_shared and secondary and device["id"]==secondary["id"]:
+            keys=list(dict.fromkeys(keys+list(ENERGY_COUNTERS[1:])))
         for r in profile_counter_rows(device["id"],keys,buckets):
             found[(device["id"],r["signal_key"],int(r["bucket"]))]=r
     output=[]
@@ -1025,10 +1031,107 @@ def energy_profile():
         for channel,source in channels.items():
             row=found.get((source[0]["id"],source[1],i)) if source else None
             values[channel]=profile_reading(row,lo,hi)
-        output.append({"start":lo,"end":hi,"label":label,"local_key":local_key,"channels":values})
-    return jsonify(serialize({"period":period,"date":day.date().isoformat(),"buckets":output,
-                              "sources":{k:{"device":v[0]["device_key"],"key":v[1]} for k,v in channels.items() if v},
-                              "aggregation_verified":False}))
+        bucket={"start":lo,"end":hi,"label":label,"local_key":local_key,"channels":values}
+        if compare_shared:
+            bucket["secondary_shared"]={key:profile_reading(found.get((secondary["id"],key,i)) if secondary else None,lo,hi) for key in ENERGY_COUNTERS[1:]}
+        output.append(bucket)
+    return {"period":period,"date":day.date().isoformat(),"buckets":output,
+            "sources":{k:{"device":v[0]["device_key"],"key":v[1]} for k,v in channels.items() if v},
+            "aggregation_verified":False}
+
+
+
+@app.get("/api/v1/energy/profile")
+def energy_profile():
+    return jsonify(serialize(build_energy_profile(*energy_profile_request())))
+
+
+BALANCE_CHANNELS=("pv1","pv2",*ENERGY_COUNTERS[1:])
+
+def counter_window(reading):
+    if reading.get("status") not in {"full","partial"}:
+        return None
+    first,last=reading.get("first_at"),reading.get("last_at")
+    value=reading.get("value")
+    if not isinstance(first,datetime) or not isinstance(last,datetime) or first>=last or value is None:
+        return None
+    try:
+        value=Decimal(str(value))
+        if not value.is_finite() or value<0:return None
+    except (ValueError,ArithmeticError):
+        return None
+    return first,last,value
+
+
+def balance_report(profile):
+    """Algebra of stored counter deltas, not a physical efficiency/loss claim."""
+    totals={k:Decimal(0) for k in BALANCE_CHANNELS}
+    output=[]
+    expected_seconds=matched_seconds=0
+    matched_buckets=full_buckets=0
+    counts={"missing_or_invalid":0,"unaligned":0}
+    shared_stats={k:{"aligned":0,"different":0,"unavailable":0,"unaligned":0} for k in ENERGY_COUNTERS[1:]}
+    for b in profile["buckets"]:
+        lo,hi=b["start"],b["end"]
+        expected_seconds+=(hi-lo).total_seconds()
+        channels=b["channels"]
+        windows={k:counter_window(channels.get(k,{})) for k in BALANCE_CHANNELS}
+        comparison={}
+        for k in ENERGY_COUNTERS[1:]:
+            a,c=windows[k],counter_window(b.get("secondary_shared",{}).get(k,{}))
+            if a is None or c is None:
+                result={"state":"unavailable","delta":None}
+            elif a[:2]!=c[:2]:
+                result={"state":"unaligned","delta":None}
+            else:
+                d=c[2]-a[2]
+                result={"state":"different" if d else "aligned","delta":d,"first_at":a[0],"last_at":a[1]}
+            shared_stats[k][result["state"]]+=1
+            comparison[k]=result
+        row={"start":lo,"end":hi,"label":b["label"],"local_key":b["local_key"],
+             "channels":channels,"shared_comparison":comparison,"balance":None}
+        if any(v is None for v in windows.values()):
+            row["state"]="missing_or_invalid"
+        elif len({v[:2] for v in windows.values()})!=1:
+            row["state"]="unaligned"
+        else:
+            first,last=windows["pv1"][:2]
+            if not lo<=first<last<=hi:
+                row["state"]="unaligned"
+            else:
+                v={k:w[2] for k,w in windows.items()}
+                incoming=v["pv1"]+v["pv2"]+v["grid_import_total"]+v["battery_discharge_total"]
+                outgoing=v["load_energy_total"]+v["grid_export_total"]+v["battery_charge_total"]
+                seconds=(last-first).total_seconds()
+                full=first==lo and last==hi
+                row.update(state="full" if full else "partial",balance={"first_at":first,"last_at":last,"seconds":seconds,
+                           "incoming_kwh":incoming,"outgoing_kwh":outgoing,"residual_kwh":incoming-outgoing})
+                matched_buckets+=1
+                full_buckets+=int(full)
+                matched_seconds+=seconds
+                for k in totals:totals[k]+=v[k]
+        if row["state"] in counts:counts[row["state"]]+=1
+        output.append(row)
+    summary={"expected_seconds":expected_seconds,"matched_seconds":matched_seconds,
+             "expected_buckets":len(output),"matched_buckets":matched_buckets,"full_buckets":full_buckets,
+             "excluded":counts,"coverage_pct":round(100*matched_seconds/expected_seconds,4) if expected_seconds else 0,
+             "channels":totals if matched_buckets else None,
+             "incoming_kwh":None,"outgoing_kwh":None,"residual_kwh":None}
+    if matched_buckets:
+        incoming=totals["pv1"]+totals["pv2"]+totals["grid_import_total"]+totals["battery_discharge_total"]
+        outgoing=totals["load_energy_total"]+totals["grid_export_total"]+totals["battery_charge_total"]
+        summary.update(incoming_kwh=incoming,outgoing_kwh=outgoing,residual_kwh=incoming-outgoing)
+    return {"period":profile["period"],"date":profile["date"],"sources":profile["sources"],
+            "state":"available" if matched_buckets else "no_matched_intervals",
+            "aggregation_verified":False,"physical_loss_verified":False,
+            "method":"exact_shared_counter_windows_primary_slot_1",
+            "summary":summary,"shared_comparison":shared_stats,"buckets":output}
+
+
+@app.get("/api/v1/energy/balance")
+def energy_balance():
+    day,period=energy_profile_request()
+    return jsonify(serialize(balance_report(build_energy_profile(day,period,compare_shared=True))))
 
 
 @app.get("/api/v1/energy/hourly")

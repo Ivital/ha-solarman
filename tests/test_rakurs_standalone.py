@@ -157,6 +157,43 @@ class StandaloneMySqlTests(unittest.TestCase):
                 self.assertEqual(self.client.get("/api/v1/weather/poa?date=2025-01-01&"+query).status_code,400)
             self.assertEqual(report.call_count,1)
 
+    def test_aligned_energy_balance_and_shared_disagreement(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1)
+        def reading(v,first=lo,last=hi,status="full"):
+            return {"value":Decimal(str(v)),"first_at":first,"last_at":last,"status":status}
+        values=dict(zip(module.BALANCE_CHANNELS,[3,4,5,2,1,3,2]))
+        channels={k:reading(v) for k,v in values.items()}
+        secondary={k:reading(values[k]) for k in module.ENERGY_COUNTERS[1:]}
+        secondary["load_energy_total"]=reading(6)
+        b={"start":lo,"end":hi,"label":"02:00","local_key":"02:00+0200","channels":channels,"secondary_shared":secondary}
+        base={"period":"day","date":"2026-01-01","sources":{},"buckets":[b]}
+        result=module.balance_report(base)
+        self.assertEqual(result["summary"]["incoming_kwh"],11)
+        self.assertEqual(result["summary"]["outgoing_kwh"],9)
+        self.assertEqual(result["summary"]["residual_kwh"],2)
+        self.assertEqual(result["shared_comparison"]["load_energy_total"]["different"],1)
+        self.assertEqual(result["buckets"][0]["shared_comparison"]["load_energy_total"]["delta"],1)
+        self.assertFalse(result["physical_loss_verified"])
+        channels["pv2"]=reading(4,lo+timedelta(minutes=10),hi,"partial")
+        self.assertEqual(module.balance_report(base)["state"],"no_matched_intervals")
+        for k,v in values.items():channels[k]=reading(v,lo+timedelta(minutes=10),hi,"partial")
+        result=module.balance_report(base)
+        self.assertEqual(result["summary"]["matched_seconds"],3000)
+        self.assertEqual(result["summary"]["full_buckets"],0)
+        self.assertEqual(result["summary"]["residual_kwh"],2)
+        channels["pv1"]=reading(3,status="reset")
+        self.assertIsNone(module.balance_report(base)["summary"]["residual_kwh"])
+
+    def test_energy_balance_api_read_only(self):
+        with patch.object(module,"build_energy_profile",return_value={"period":"day","date":"2026-01-01","sources":{},"buckets":[]}) as build:
+            r=self.client.get("/api/v1/energy/balance?period=day&date=2026-01-01")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["state"],"no_matched_intervals")
+            self.assertTrue(build.call_args.kwargs["compare_shared"])
+            self.assertEqual(self.client.get("/api/v1/energy/balance?period=invalid&date=2026-01-01").status_code,400)
+            build.assert_called_once()
+
     def test_poa_optimizer_local_only(self):
         with patch("standalone.solar_resource.optimization_report",return_value={"state":"not_imported","arrays":[]}) as report:
             url="/api/v1/weather/poa/optimize?date=2025-01-01"
