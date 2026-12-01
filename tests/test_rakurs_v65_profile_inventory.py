@@ -72,6 +72,45 @@ class V65ProfileInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode(base,[True,1])
 
+    def test_formatted_reference_ascii_versions_and_clock(self):
+        from audit_profile_inventory import decode_formatted_reference
+        fields={f["key"]:f for f in self.report["fields"]}
+        def decode(item,words):
+            return decode_formatted_reference({"definition":item},words)
+        self.assertEqual(decode({"rule":5,"registers":[3,4]},[0x4142,0x4300])["value"],"ABC")
+        self.assertEqual(decode({"rule":5,"registers":[3,4],"reverse_bytes":None},
+                                [0x4241,0x0043])["value"],"ABC")
+        self.assertEqual(decode({"rule":5,"registers":[3]},[0xffff])["state"],"invalid_ascii")
+        self.assertEqual(decode({"rule":7,"registers":[2,3],"delimiter":"","hex":None},
+                                [0x12ab,0x3456])["value"],"12AB-3456")
+        self.assertEqual(decode({"rule":7,"registers":[2],"remove":"0."},
+                                [0x0123])["value"],"1.2.3")
+        self.assertEqual(decode({"rule":9,"registers":[148]},[2359])["value"],"23:59")
+        self.assertEqual(decode({"rule":9,"registers":[148]},[1260])["state"],"invalid_time")
+        date=decode({"rule":8,"registers":[62,63,64]},[0x1a0c,0x0115,0x3200])
+        self.assertEqual(date["value"],"26/12/01 21:50:00")
+        self.assertFalse(date["timezone_confirmed"])
+        self.assertFalse(date["century_confirmed"])
+        self.assertFalse(date["live_ingest_allowed"])
+        self.assertEqual(decode_formatted_reference(fields["p3_0011"],[0x0203])["value"],2)
+        self.assertEqual(decode_formatted_reference(fields["p3_0012"],[0x0203])["value"],3)
+
+    def test_enum_and_bit_reference_never_invent_states(self):
+        from audit_profile_inventory import decode_formatted_reference
+        fields={f["key"]:f for f in self.report["fields"]}
+        state=fields["p3_0146"]
+        self.assertEqual(decode_formatted_reference(state,[2])["value"],"Normal")
+        self.assertEqual(decode_formatted_reference(state,[5])["state"],"unknown_enum")
+        self.assertEqual(decode_formatted_reference(state,[65535])["state"],"raw_out_of_range")
+        self.assertEqual(decode_formatted_reference(fields["p3_0149"],[4])["value"],1)
+        self.assertEqual(decode_formatted_reference(fields["p3_0149"],[0])["value"],0)
+        enum={"definition":{"rule":1,"registers":[1],"lookup":[
+              {"key":[1,2],"value":"active"},{"key":"default","value":"fallback"}]}}
+        self.assertEqual(decode_formatted_reference(enum,[2])["value"],"active")
+        self.assertEqual(decode_formatted_reference(enum,[3])["state"],"unknown_enum")
+        with self.assertRaises(ValueError):
+            decode_formatted_reference(enum,[True])
+
     def test_classification_preserves_model_and_expression_limits(self):
         self.assertEqual(classify({"rule":1,"registers":[12],"scale":[.1,1]}, {})[0],
                          "model_dependent")
