@@ -228,6 +228,8 @@ class Handler(BaseHTTPRequestHandler):
                     for i,(hour,v) in enumerate([("01",230),("02",209),("03",230),("08",228)])]
             self.reply({"start":date+"T00:00:00Z","end":(datetime.fromisoformat(date)+timedelta(days=1)).isoformat()+"Z",
                         "frames":frames,"plot":[0,1,2,3],"gaps":[[2,3]],"peak":1})
+        elif path == "/api/v1/battery/night-plan":
+            self.reply({"state":"feasible_scenario","parameters":{"pv_mode":"zero"},"summary":{"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":4,"pv_kwh":0,"excess_pv_kwh":0,"end_soc":20},"hours":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","history_samples":7,"scenario_load_kwh":4,"pv_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0}]})
         elif path == "/api/v1/battery/analytics":
             stat={"samples":3,"valid_samples":3,"mean":60,"min":50,"max":70}
             self.reply({"state":"available","capacity_kwh":None,"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]})
@@ -706,6 +708,14 @@ def run():
                             assert "Потрібна корисна ємність" in battery_analytics.inner_text()
                             assert "1 / 24" in battery_analytics.inner_text()
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}.png"))
+                            night=page.locator(".battery-night-plan")
+                            night.locator("summary").first.click()
+                            for i,value in enumerate(["10","20","20","2","3"]):
+                                night.locator("input[type=number]").nth(i).fill(value)
+                            night.get_by_role("button",name="Розрахувати план заряджання").click()
+                            night.get_by_text("Сценарій енергетично можливий",exact=True).wait_for()
+                            assert "Не команда керування" in night.inner_text()
+                            night.screenshot(path=str(OUT/f"battery-night-plan-{width}.png"))
                             assert page.locator(".bms-summary").count()==1
                             assert page.locator(".product-bms-gauge").count()==2
                             page.locator(".product-bms-records > summary").click()

@@ -276,6 +276,43 @@ class StandaloneMySqlTests(unittest.TestCase):
         counters[(0,"battery_charge_total")]["decreases"]=1
         self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["throughput_kwh"])
 
+    def test_night_plan_backward_reserve_and_solar_order(self):
+        p={"capacity_kwh":10.,"initial_soc":20.,"reserve_soc":20.,"charge_efficiency":1.,"discharge_efficiency":1.,
+           "grid_charge_kw":2.,"charge_hours":2.,"load_factor":1.}
+        hours=[{"load_kwh":4.,"pv_kwh":0.},{"load_kwh":1.,"pv_kwh":6.},{"load_kwh":3.,"pv_kwh":0.}]
+        r=module.night_plan(hours,p)
+        self.assertEqual(r["state"],"feasible_scenario")
+        self.assertEqual(r["summary"]["minimum_start_soc"],60)
+        self.assertEqual(r["summary"]["grid_charge_required_kwh"],4)
+        self.assertEqual(r["summary"]["grid_support_kwh"],0)
+        self.assertEqual(r["summary"]["end_soc"],40)
+        limited=module.night_plan(hours,{**p,"charge_hours":1.})
+        self.assertEqual(limited["state"],"grid_support_required")
+        self.assertEqual(limited["summary"]["grid_support_kwh"],2)
+        # Later PV cannot rescue an earlier deficit exceeding capacity.
+        insufficient=module.night_plan([{"load_kwh":9.,"pv_kwh":0.},{"load_kwh":0.,"pv_kwh":20.}],p)
+        self.assertFalse(insufficient["summary"]["capacity_feasible"])
+        self.assertEqual(insufficient["state"],"grid_support_required")
+        self.assertEqual(module.night_plan([{"load_kwh":None,"pv_kwh":0.}],p)["state"],"insufficient_data")
+        self.assertEqual(module.night_plan([{"load_kwh":0.,"pv_kwh":None}],p)["state"],"insufficient_data")
+        losses=module.night_plan([{"load_kwh":3.2,"pv_kwh":0.}],{**p,"charge_efficiency":.8,"discharge_efficiency":.8,"charge_hours":3.})
+        self.assertAlmostEqual(losses["summary"]["grid_charge_required_kwh"],5.)
+
+    def test_night_plan_api_no_implicit_forecast(self):
+        from datetime import timedelta
+        day=datetime(2026,1,1)
+        url="/api/v1/battery/night-plan?date=2026-01-01&capacity_kwh=10&initial_soc=20&reserve_soc=20&grid_charge_kw=2&charge_hours=3&start_hour=23"
+        with patch.object(module,"parallel_registered_devices",return_value=[]),patch.object(module,"night_history_profile",return_value=[{"start":day,"end":day+timedelta(hours=1),"load_kwh":2.,"history_samples":3}]),patch("standalone.pv_forecast.peek_forecast") as peek:
+            r=self.client.get(url)
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["state"],"feasible_scenario")
+            peek.assert_not_called()
+            self.assertEqual(self.client.get(url+"&pv_mode=invalid").status_code,400)
+            peek.return_value={"state":"not_configured"}
+            r=self.client.get(url+"&pv_mode=cached")
+            self.assertEqual(r.get_json()["state"],"insufficient_data")
+            peek.assert_called_once()
+
     def test_battery_analytics_api_primary_only(self):
         with patch.object(module,"parallel_registered_devices",return_value=[{"id":2,"slot_no":2,"device_key":"secondary"}]),patch.object(module,"profile_counter_rows") as counters,patch.object(module,"battery_sample_rows") as samples:
             r=self.client.get("/api/v1/battery/analytics?period=day&date=2026-01-01")

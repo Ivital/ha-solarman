@@ -1331,6 +1331,150 @@ def battery_analytics():
             **battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None)}))
 
 
+
+# Advisory-only planning. No settings changes, live control or implicit forecast.
+NIGHT_HISTORY_DAYS=7
+NIGHT_MIN_HISTORY=3
+
+def night_history_profile(day,buckets,primary,today):
+    from statistics import median
+    # Completed local calendar days only; no look-ahead on historical scenarios.
+    cutoff=min(day.date(),today)
+    history=[]
+    for n in range(NIGHT_HISTORY_DAYS,0,-1):
+        d=datetime.combine(cutoff-timedelta(days=n),datetime.min.time())
+        history.extend(profile_bounds(d,"day"))
+    records={int(r["bucket"]):r for r in profile_counter_rows(primary["id"],["load_energy_total"],history)} if primary else {}
+    zone=ZoneInfo("Europe/Kyiv")
+    def key(stamp):
+        local=stamp.replace(tzinfo=timezone.utc).astimezone(zone)
+        return local.hour,local.fold
+    groups={}
+    for i,(lo,hi,_,_) in enumerate(history):
+        r=profile_reading(records.get(i),lo,hi)
+        w=counter_window(r)
+        if r["status"]=="full" and w is not None and w[:2]==(lo,hi):
+            groups.setdefault(key(lo),[]).append(w[2])
+    out=[]
+    for lo,hi,label,local_key in buckets:
+        values=groups.get(key(lo),[])
+        out.append({"start":lo,"end":hi,"label":label,"local_key":local_key,
+                    "history_samples":len(values),"load_kwh":float(median(values)) if len(values)>=NIGHT_MIN_HISTORY else None})
+    return out
+
+
+def night_plan(hours,params):
+    """Backward minimum-energy envelope, followed by a forward SOC scenario.
+
+    AC load and PV are compared on each one-hour interval. Efficiencies convert
+    between AC energy and usable stored energy. No intrahour or BMS guarantee.
+    """
+    capacity=params["capacity_kwh"]
+    reserve=capacity*params["reserve_soc"]/100
+    initial=capacity*params["initial_soc"]/100
+    ec,ed=params["charge_efficiency"],params["discharge_efficiency"]
+    base={"parameters":params,"physical_limits_verified":False,"control_commands":False,
+          "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY}
+    if not hours or any(h["load_kwh"] is None or h["pv_kwh"] is None for h in hours):
+        return {**base,"state":"insufficient_data","hours":hours,"summary":None}
+    required=reserve
+    maximum_required=reserve
+    envelopes=[]
+    for h in reversed(hours):
+        demand=h["load_kwh"]*params["load_factor"]-h["pv_kwh"]
+        required=max(reserve,required+demand/ed) if demand>=0 else max(reserve,required+demand*ec)
+        maximum_required=max(maximum_required,required)
+        envelopes.append(required)
+    feasible_capacity=maximum_required<=capacity+1e-9
+    target=min(capacity,max(initial,required))
+    grid_required=max(0.,target-initial)/ec
+    grid_available=params["grid_charge_kw"]*params["charge_hours"]
+    grid_charge=min(grid_required,grid_available)
+    energy=min(capacity,initial+grid_charge*ec)
+    start_energy=energy
+    trajectory=[]
+    unserved=spill=0.
+    for h,needed in zip(hours,reversed(envelopes)):
+        load=h["load_kwh"]*params["load_factor"]
+        net=h["pv_kwh"]-load
+        if net>=0:
+            added=min(net*ec,capacity-energy)
+            excess=max(0.,net-added/ec)
+            energy+=added
+            shortfall=0.
+        else:
+            used=min(max(0.,energy-reserve),-net/ed)
+            energy-=used
+            shortfall=max(0.,-net-used*ed)
+            excess=0.
+        unserved+=shortfall;spill+=excess
+        trajectory.append({**h,"scenario_load_kwh":load,"required_start_soc":100*needed/capacity,
+                           "end_soc":100*energy/capacity,"grid_support_kwh":shortfall,"excess_pv_kwh":excess})
+    feasible_window=grid_required<=grid_available+1e-9
+    feasible=feasible_capacity and feasible_window and initial+grid_charge*ec>=reserve-1e-9 and unserved<=1e-8
+    return {**base,"state":"feasible_scenario" if feasible else "grid_support_required",
+            "summary":{"minimum_start_soc":100*required/capacity,"maximum_required_soc":100*maximum_required/capacity,
+                       "target_soc":100*target/capacity,"achievable_start_soc":100*start_energy/capacity,
+                       "grid_charge_required_kwh":grid_required,"grid_charge_possible_kwh":grid_charge,
+                       "grid_charge_budget_kwh":grid_available,"capacity_feasible":feasible_capacity,
+                       "window_feasible":feasible_window,"load_kwh":sum(h["load_kwh"]*params["load_factor"] for h in hours),
+                       "pv_kwh":sum(h["pv_kwh"] for h in hours),"grid_support_kwh":unserved,
+                       "excess_pv_kwh":spill,"end_soc":100*energy/capacity},"hours":trajectory}
+
+
+@app.get("/api/v1/battery/night-plan")
+def battery_night_plan():
+    import math
+    from .pv_forecast import peek_forecast
+    day,period=energy_profile_request()
+    def number(key,lo,hi,default=None):
+        v=float(request.args.get(key,default))
+        if not math.isfinite(v) or not lo<=v<=hi:raise ValueError(key)
+        return v
+    try:
+        if period!="day":raise ValueError("period")
+        params={"capacity_kwh":number("capacity_kwh",.01,10000),
+                "initial_soc":number("initial_soc",0,100),"reserve_soc":number("reserve_soc",0,100),
+                "charge_efficiency":number("charge_efficiency",.5,1,.95),
+                "discharge_efficiency":number("discharge_efficiency",.5,1,.95),
+                "grid_charge_kw":number("grid_charge_kw",0,1000),"charge_hours":number("charge_hours",0,24),
+                "load_factor":number("load_factor",1,3,1.2),"start_hour":number("start_hour",0,23,6)}
+        if params["start_hour"]%1:raise ValueError("start_hour")
+        mode=request.args.get("pv_mode","zero")
+        if mode not in ("zero","manual","cached"):raise ValueError("pv_mode")
+        params["pv_mode"]=mode
+        zone=ZoneInfo("Europe/Kyiv")
+        buckets=[b for b in profile_bounds(day,"day") if b[0].replace(tzinfo=timezone.utc).astimezone(zone).hour>=params["start_hour"]]
+        if mode=="manual":
+            params["manual_pv_kwh"]=number("manual_pv_kwh",0,10000)
+            params["pv_first_hour"]=number("pv_first_hour",0,23,8)
+            params["pv_last_hour"]=number("pv_last_hour",1,24,16)
+            if params["pv_first_hour"]%1 or params["pv_last_hour"]%1 or params["pv_first_hour"]>=params["pv_last_hour"]:
+                raise ValueError("manual PV window")
+            solar_hours=[b[0] for b in buckets if params["pv_first_hour"]<=b[0].replace(tzinfo=timezone.utc).astimezone(zone).hour<params["pv_last_hour"]]
+            if not solar_hours:raise ValueError("manual PV window outside horizon")
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри нічного заряджання")
+    now=datetime.now(timezone.utc)
+    primary=next((d for d in parallel_registered_devices() if d["slot_no"]==1),None)
+    hours=night_history_profile(day,buckets,primary,now.astimezone(zone).date())
+    updated=None
+    if mode=="cached":
+        forecast=peek_forecast(now.timestamp())
+        updated=forecast.get("updated_at_utc")
+        by_slot={a["slot"]:{h["start_utc"]:h.get("kw") for h in a["hours"]} for a in forecast.get("arrays",[])}
+        for h in hours:
+            stamp=h["start"].replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
+            values=[by_slot.get(s,{}).get(stamp) for s in (1,2)]
+            h["pv_kwh"]=sum(values) if all(v is not None and math.isfinite(v) and v>=0 for v in values) else None
+    elif mode=="manual":
+        for h in hours:h["pv_kwh"]=params["manual_pv_kwh"]/len(solar_hours) if h["start"] in solar_hours else 0.
+    else:
+        for h in hours:h["pv_kwh"]=0.
+    return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
+            "source":primary["device_key"] if primary else None,**night_plan(hours,params)}))
+
+
 @app.get("/api/v1/energy/hourly")
 def hourly_balance():
     try:

@@ -121,3 +121,20 @@ with patch.object(pv,"load_config",return_value=None),patch.object(pv.weather,"r
     assert pv.forecast()["state"]=="not_configured"
     remote.assert_not_called()
 print("RAKURS_V61_INDEPENDENT_PV_FORECAST_COVERAGE_AND_THROTTLE=PASS")
+
+# V62: planning uses a recent, identity-matched forecast without network or writes.
+with tempfile.TemporaryDirectory() as folder:
+    path=Path(folder)/"pv.json"
+    fetch=Mock(return_value=p)
+    with patch.object(pv.time,"time",return_value=now):
+        pv.cached_forecast(config,now,path,fetch)
+    saved=path.read_bytes()
+    with patch.object(pv,"load_config",return_value=config),patch.object(pv.weather,"retrieve") as remote:
+        assert pv.peek_forecast(now,path)["state"]=="available"
+        assert pv.peek_forecast(now+21601,path)["state"]=="stale_or_unavailable"
+        assert pv.peek_forecast(now-1,path)["state"]=="stale_or_unavailable"
+        remote.assert_not_called()
+    assert path.read_bytes()==saved
+    with patch.object(pv,"load_config",return_value={**config,"arrays":[dict(config["arrays"][0],tilt=45),config["arrays"][1]]}):
+        assert pv.peek_forecast(now,path)["state"]=="stale_or_unavailable"
+print("RAKURS_V62_PV_CACHE_READ_ONLY=PASS")
