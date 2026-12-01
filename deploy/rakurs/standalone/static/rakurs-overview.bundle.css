@@ -1306,6 +1306,7 @@ body[data-theme] :is(.catalog-controls,.modbus-toolbar,.register-toolbar,.histor
 body[data-theme] :is(.catalog-controls,.modbus-toolbar,.register-toolbar) input{min-width:0}
 body[data-theme] :is(.history-workspace,.modbus-workspace,.register-workspace,.settings-panel){padding:16px;background:var(--ux-surface);border:1px solid var(--ux-line);box-shadow:none}
 body[data-theme] .trend-section.full-trends .trend-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+body[data-theme] .trend-section.full-trends .trend-grid>:last-child:nth-child(odd){grid-column:1/-1}
 body[data-theme] .trend-card{padding:14px;background:var(--ux-surface);border:1px solid var(--ux-line)}
 body[data-theme] .trend-card-caption{margin:0 0 8px}
 body[data-theme] .trend-latest{font-weight:760;font-size:26px;letter-spacing:-.04em}
@@ -1594,7 +1595,9 @@ body[data-theme] .product-chart-legend span{display:flex;align-items:center;gap:
 body[data-theme] .product-chart-legend span:before{content:"";width:12px;height:4px;border-radius:2px;background:#2e9b83}
 body[data-theme] .product-chart-legend span[data-series="1"]:before{background:#4788e6}
 body[data-theme] .product-chart-legend small{color:var(--ux-muted)}
-body[data-theme] .product-technical-bars{padding:8px 0;max-width:540px}
+body[data-theme] .product-technical-bars{padding:8px 0;min-width:0;width:100%;max-width:none}
+body[data-theme] .product-phase-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;align-items:start}
+body[data-theme] .product-phase-charts .product-technical-bars:only-child{grid-column:1/-1}
 body[data-theme] .product-technical-bars h3{font-size:13px;margin:4px 0}
 body[data-theme] .product-technical-bars svg{width:100%;height:auto;display:block}
 body[data-theme] .product-equipment-history summary{cursor:pointer;font-weight:650}
@@ -2056,8 +2059,8 @@ body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offs
 .energy-heat-legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;margin:.6rem 0;font-size:.82rem}
 .energy-heat-legend>span{display:inline-flex;align-items:center;gap:.35rem}
 .energy-heat-swatch{display:inline-block;width:1.1rem;height:1.1rem;border:1px solid #8491a066;border-radius:3px}
-.energy-heat-scroll{max-height:36rem;overflow:auto}
-.energy-heat-table{min-width:810px;border-spacing:3px;border-collapse:separate;table-layout:fixed;font-size:.76rem}
+.energy-heat-scroll{max-height:none;overflow:auto}
+.energy-heat-table{width:100%;min-width:810px;border-spacing:3px;border-collapse:separate;table-layout:fixed;font-size:.76rem}
 .energy-heat-table th,.energy-heat-table td{padding:1px!important;text-align:center;border:0!important}
 .energy-heat-table th:first-child{width:3.8rem}
 .energy-heat-table thead th{position:sticky;top:0;z-index:1;background:var(--panel,inherit)}
