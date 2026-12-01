@@ -134,7 +134,13 @@ sudo /usr/bin/python3 -m venv "$runtime/.venv"
 sudo "$runtime/.venv/bin/python" -m pip --isolated install --no-index \
     --only-binary=:all: --find-links "$wheelhouse" \
     -r "$runtime/standalone/requirements.txt"
-sudo chmod -R go-w "$runtime"
+# umask 077 also affects root-created venv directories and wheel files.
+# This runtime contains code only, never credentials. Restore read/traverse
+# access for the unprivileged poller while denying group/other writes.
+sudo chmod -R a+rX,go-w "$runtime"
+sudo -u rakurs-poller test -x "$runtime/.venv/bin/python"
+sudo -u rakurs-poller test ! -w "$runtime"
+sudo -u rakurs-poller test ! -w "$runtime/.venv"
 sudo mkdir -m 0750 "$config"
 created_config=1
 sudo chown root:rakurs-poller "$config"
