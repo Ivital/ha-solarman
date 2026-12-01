@@ -269,3 +269,70 @@ def assemble_candidate_cycle(polls, *, fields=None, maximum_span_seconds=60):
             "duration_seconds": (end - start).total_seconds(),
             "captures": [original for _, _, original in records],
             "candidate_values": decoded["fields"]}
+
+
+def split_power_reference_fields():
+    """V105.3 pp. 42–50: signed 32-bit powers with distant high words.
+
+    Reference only. These cannot be read atomically by the current 8-word
+    probe, and are deliberately NOT in candidate_fields(). The offline
+    decoder still requires both words in one verified response.
+    """
+    fields = []
+    for name, low, high in (
+        ("grid_internal", 604, 700),
+        ("grid_external", 616, 705),
+        ("output", 633, 691),
+        ("load", 650, 656),
+    ):
+        for index, phase in enumerate(("l1", "l2", "l3", "total")):
+            fields.append(Field(f"{name}_{phase}_power", "W",
+                                (high + index, low + index), signed=True))
+    return tuple(fields)
+
+
+def lv_reference_fields():
+    """V105.3 pp. 41, 47: explicit L (low voltage) scales only.
+
+    The document's battery-output-power note is ambiguous (H twice);
+    omit it. Do not treat the L variant as firmware-verified.
+    """
+    return (
+        Field("battery1_voltage", "V", (587,), Decimal(".01")),
+        Field("battery2_voltage", "V", (593,), Decimal(".01")),
+        *(Field(f"pv{i}_power", "W", (671 + i,)) for i in range(1, 5)),
+    )
+
+
+def battery_pack_reference_fields():
+    """V105.3 pp. 54–57 battery Pack protocol, not inverter FC map.
+
+    Separate reference profile. Exclude unclear signed current,
+    temperature encoding, serial packing, reserve registers and
+    model-dependent Pack count. Never append these to an inverter plan.
+    """
+    percent = dict(minimum=Decimal(0), maximum=Decimal(100))
+    return (
+        Field("pack_count", "count", (10002,)),
+        Field("pack_voltage", "V", (10003,), Decimal(".1")),
+        Field("pack_soc", "%", (10005,), **percent),
+        Field("pack_soh", "%", (10006,), **percent),
+        Field("pack_remaining_capacity", "Ah", (10007,)),
+        Field("pack_charge_voltage", "V", (10009,), Decimal(".1")),
+        Field("pack_discharge_voltage", "V", (10010,), Decimal(".1")),
+        Field("pack_charge_end_voltage", "V", (10011,)),
+        Field("pack_discharge_end_voltage", "V", (10012,)),
+        Field("pack_charge_limit_current", "A", (10013,)),
+        Field("pack_discharge_limit_current", "A", (10014,)),
+        Field("pack_offgrid_charge_limit_current", "A", (10015,)),
+        Field("pack_offgrid_discharge_limit_current", "A", (10016,)),
+        Field("module1_voltage", "V", (10040,), Decimal(".01")),
+        Field("module1_soc", "%", (10047,), Decimal(".1"), **percent),
+        Field("module1_soh", "%", (10048,), Decimal(".1"), **percent),
+        Field("module1_remaining_capacity", "Ah", (10049,), Decimal(".1")),
+        Field("module1_total_capacity", "Ah", (10050,), Decimal(".1")),
+        Field("module1_charge_voltage", "V", (10051,), Decimal(".01")),
+        Field("module1_max_cell_voltage", "V", (10054,), Decimal(".01")),
+        Field("module1_min_cell_voltage", "V", (10055,), Decimal(".01")),
+        Field("module1_cycle_count", "count", (10056,)),
+    )
