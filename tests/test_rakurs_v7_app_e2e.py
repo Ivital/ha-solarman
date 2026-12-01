@@ -715,12 +715,15 @@ def run():
                             assert page.locator(".battery-plots .product-echarts").count()==2
                             assert page.locator(".battery-cell").count()==2
                             page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}.png"))
+                            assert page.locator(".battery-pane:visible").count()==1
+                            page.locator(".battery-tabs").get_by_role("button",name="Енергетика",exact=True).click()
                             battery_analytics=page.locator(".battery-energy-analytics")
                             battery_analytics.locator("summary").first.click()
                             battery_analytics.get_by_text("Еквівалентні повні цикли",exact=True).wait_for()
                             assert "Потрібна корисна ємність" in battery_analytics.inner_text()
                             assert "1 / 24" in battery_analytics.inner_text()
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}.png"))
+                            page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
                             night.locator("summary").first.click()
                             for i,value in enumerate(["10","20","20","2","3"]):
@@ -729,6 +732,7 @@ def run():
                             night.get_by_text("Сценарій енергетично можливий",exact=True).wait_for()
                             assert "Не команда керування" in night.inner_text()
                             night.screenshot(path=str(OUT/f"battery-night-plan-{width}.png"))
+                            page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
                             assert page.locator(".bms-summary").count()==1
                             assert page.locator(".product-bms-gauge").count()==2
                             page.locator(".product-bms-records > summary").click()
@@ -736,6 +740,7 @@ def run():
                             module.locator("summary").click()
                             assert "40 мВ" in module.locator(".product-bms-delta").text_content()
                             assert module.locator(".product-technical-bars").count()==1
+                            page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             page.locator(".product-battery-estimate summary").click()
                             inputs=page.locator(".product-battery-estimate input")
                             inputs.nth(0).fill("20");inputs.nth(1).fill("20")
@@ -822,6 +827,7 @@ def run():
                             assert "NASA POWER" in page.locator(".product-weather-history").inner_text()
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
                             page.locator(".solar-tabs").get_by_role("button",name="Сонячний ресурс",exact=True).click()
+                            assert page.locator(".product-cams-history input[type=date]").input_value().startswith("2026-11-")
                             page.locator(".product-cams-history > summary").click()
                             page.wait_for_selector(".product-cams-history .weather-stat")
                             assert "Доповнений ряд" in page.locator(".product-cams-history").inner_text()
@@ -955,6 +961,8 @@ def run():
                         if route in {"pv","battery","grid","load","inverter"}:
                             if route=="pv":
                                 page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
+                            if route=="battery":
+                                page.locator(".battery-tabs").get_by_role("button",name="Усі параметри",exact=True).click()
                             search=page.locator(".catalog-controls input")
                             search.fill("неможливий_ключ")
                             assert page.locator(".product-metric-catalog .metric:visible").count() == 0
@@ -962,6 +970,9 @@ def run():
                             assert page.locator(".product-metric-catalog .metric:visible").count() > 0
                             if route=="pv":
                                 page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
+                            if route=="battery":
+                                page.locator(".battery-tabs").get_by_role("button",name="Огляд і комірки",exact=True).click()
+                                assert page.locator(".battery-pane:visible").count()==1
                         if route=="parallel":
                             assert page.locator(".parallel-device").count()==2
                             assert page.locator(".pair-shared").count()==4
