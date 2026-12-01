@@ -41,7 +41,9 @@ def login(c,ip,password):
         headers={"X-Real-IP":ip})
 def payload(key,slot,slave):
     return dict(device_key=key,slot_no=slot,display_name=key,model=MODEL,transport="rtu_tcp",
-        gateway_ip="192.0.2.55",gateway_port=502,slave_id=slave,enabled=False)
+        # Public IPv4 is a storage-only fixture: this suite never opens a
+        # gateway socket or enables collection.
+        gateway_ip="8.8.8.8",gateway_port=502,slave_id=slave,enabled=False)
 def post(c,path,data):
     return c.post(path,json=data,headers={"X-CSRF-Token":"fixture"})
 def race(jobs):
@@ -83,8 +85,10 @@ def main():
         assert sorted(v[0] for v in r)==[200,409],r
         with connect() as db:
             with db.cursor() as cur:
-                cur.execute("SELECT slave_id FROM rakurs_device_settings ORDER BY device_id")
-                assert len({row["slave_id"] for row in cur.fetchall()})==2
+                cur.execute("SELECT slave_id,gateway_ip,enabled FROM rakurs_device_settings ORDER BY device_id")
+                saved=cur.fetchall()
+                assert len({row["slave_id"] for row in saved})==2
+                assert all(row["gateway_ip"]=="8.8.8.8" and not row["enabled"] for row in saved)
                 cur.execute("SELECT COUNT(*) AS n FROM rakurs_samples")
                 assert cur.fetchone()["n"]==0
         print("REAL_DB_LEAST_PRIVILEGE_CONFIG_AND_CONCURRENT_UNIT_ID=PASS",flush=True)
