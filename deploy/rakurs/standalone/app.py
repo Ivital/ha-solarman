@@ -2730,6 +2730,81 @@ def parallel_live_health():
     })
 
 
+def archived_candidate_review(device, cycle_id):
+    """Reconstruct an exact V64 cycle from MySQL and verify saved fingerprints."""
+    from .register_decoder import candidate_cycle_review, plan_candidate_reads
+    from .modbus_archive import normalize, payload_fingerprint
+    if not re.fullmatch(r"v64g_[0-9a-f]{32}", cycle_id):
+        raise ValueError("Invalid capture cycle")
+    if not device.get("member_verified") or not device.get("transport_verified"):
+        raise ValueError("Unverified device membership")
+    plan=plan_candidate_reads()["requests"]
+    uids=tuple(f"{cycle_id}_{i:02d}" for i in range(1,len(plan)+1))
+    captures=rows(
+        "SELECT p.id AS poll_id,p.poll_uid,p.observed_at_utc,p.transport,"
+        "p.slave_id,p.quality,p.ingest_source,p.request_count,"
+        "f.id AS frame_id,f.sequence_no,f.captured_at_utc,f.function_code,"
+        "f.start_address,f.requested_count,f.status,f.exception_code,f.error_code,"
+        "HEX(f.request_bytes) AS request_hex,HEX(f.response_bytes) AS response_hex,"
+        "h.payload_sha256 "
+        "FROM rakurs_modbus_poll_runs p JOIN rakurs_modbus_frames f "
+        "ON f.poll_id=p.id AND f.device_id=p.device_id "
+        "JOIN rakurs_modbus_poll_fingerprints h ON h.poll_id=p.id "
+        "WHERE p.device_id=%s AND p.poll_uid IN ("+
+        ",".join(["%s"]*len(uids))+") ORDER BY p.poll_uid,f.sequence_no LIMIT %s",
+        (device["id"],*uids,len(plan)+1))
+    if not captures:
+        return None
+    if len(captures)>len(plan) or len({r["poll_uid"] for r in captures})!=len(captures):
+        raise ValueError("Unexpected capture frame count")
+    ids=tuple(r["frame_id"] for r in captures)
+    raw=rows(
+        "SELECT frame_id,poll_id,register_address,raw_uint16,function_code "
+        "FROM rakurs_modbus_register_samples WHERE device_id=%s AND frame_id IN ("+
+        ",".join(["%s"]*len(ids))+") ORDER BY frame_id,register_address LIMIT %s",
+        (device["id"],*ids,8*len(ids)+1))
+    if len(raw)>8*len(ids):
+        raise ValueError("Unexpected raw register count")
+    by_frame={frame_id:[] for frame_id in ids}
+    for row in raw:
+        by_frame[row["frame_id"]].append(row)
+    polls=[]
+    for r in captures:
+        if (r["request_count"]!=1 or r["slave_id"]!=device.get("modbus_address")
+                or r["transport"] not in ("gateway","modbus-tcp")):
+            raise ValueError("Unexpected capture identity")
+        words=by_frame[r["frame_id"]]
+        if any(w["poll_id"]!=r["poll_id"] or w["function_code"]!=r["function_code"]
+               or w["register_address"]!=r["start_address"]+i
+               for i,w in enumerate(words)):
+            raise ValueError("Raw archive register mismatch")
+        frame={k:r[k] for k in ("sequence_no","function_code","start_address",
+               "requested_count","status","exception_code","error_code","request_hex","response_hex")}
+        frame.update(captured_at_utc=serialize(r["captured_at_utc"]),
+                     words=[w["raw_uint16"] for w in words],bits=[])
+        payload={k:r[k] for k in ("poll_uid","transport","slave_id","quality","ingest_source")}
+        payload.update(device_key=device["device_key"],
+                       observed_at_utc=serialize(r["observed_at_utc"]),
+                       wire_format="rtu" if r["transport"]=="gateway" else None,
+                       frames=[frame])
+        if payload_fingerprint(normalize(payload))!=r["payload_sha256"]:
+            raise ValueError("Archived capture fingerprint mismatch")
+        polls.append(payload)
+    return candidate_cycle_review(polls)
+
+
+@app.get("/api/v1/parallel/candidate-review")
+def parallel_candidate_review():
+    selected=parallel_selected_device()
+    cycle_id=request.args.get("cycle_id","")
+    try:
+        result=archived_candidate_review(selected,cycle_id)
+    except ValueError:
+        abort(400,description="Некоректний або непідтверджений цикл Modbus")
+    return jsonify(serialize(result or {"capture_state":"not_found",
+                    "profile_verified":False,"live_ingest_allowed":False,"database_writes":0}))
+
+
 @app.get("/api/v1/parallel/polls")
 def parallel_live_polls():
     selected = parallel_selected_device()
