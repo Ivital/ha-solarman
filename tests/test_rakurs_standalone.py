@@ -53,6 +53,56 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.data_calls.append(("rows", sql, params))
         return self.data_rows(sql, params)
 
+    def test_v64_candidate_decoder_numeric_formats(self):
+        from standalone.register_decoder import Field,candidate_fields
+        field=Field("test","kWh",(11,10),Decimal(".1"))
+        self.assertEqual(field.decode([1,2]),(Decimal("6553.8"),"candidate"))
+        signed=Field("test","A",(10,),Decimal(".01"),signed=True)
+        self.assertEqual(signed.decode([65535]),(Decimal("-.01"),"candidate"))
+        signed32=Field("test","W",(11,10),signed=True)
+        self.assertEqual(signed32.decode([65535,65534]),(Decimal(-2),"candidate"))
+        wide=Field("test","Wh",(3,2,1,0))
+        self.assertEqual(wide.decode([1,0,0,2]),(Decimal(281474976710658),"candidate"))
+        check=Field("test","%",(10,),invalid_words=((65535,),),minimum=Decimal(0),maximum=Decimal(100))
+        self.assertEqual(check.decode([65535]),(None,"sentinel"))
+        self.assertEqual(check.decode([101]),(None,"out_of_range"))
+        self.assertEqual(check.decode([0]),(Decimal(0),"candidate"))
+        self.assertEqual(len(candidate_fields()),21)
+        with self.assertRaises(ValueError):Field("bad","V",(1,1))
+        with self.assertRaises(ValueError):check.decode([True])
+
+    def test_v64_candidate_decoder_wire_conflicts_and_incomplete_frames(self):
+        import struct
+        from standalone.register_decoder import Field,decode_candidate
+        from standalone.modbus_archive import PayloadError
+        def frame(seq,start,words,fc=3):
+            request=struct.pack(">HHHBBHH",seq,0,6,1,fc,start,len(words))
+            pdu=bytes([fc,len(words)*2])+struct.pack(">"+"H"*len(words),*words)
+            response=struct.pack(">HHHB",seq,0,1+len(pdu),1)+pdu
+            return {"sequence_no":seq,"function_code":fc,"start_address":start,
+                    "requested_count":len(words),"words":words,"status":"ok",
+                    "request_hex":request.hex(),"response_hex":response.hex()}
+        def payload(frames):
+            return {"device_key":"deye_inverter_1","poll_uid":"offline_test_123",
+                    "quality":"good","ingest_source":"decoder_fixture",
+                    "transport":"modbus-tcp","slave_id":1,
+                    "observed_at_utc":"2026-12-01T10:00:00Z","frames":frames}
+        field=Field("counter","kWh",(11,10),Decimal(".1"))
+        p=payload([frame(1,10,[2,1])])
+        decoded=decode_candidate(p,[field])
+        self.assertFalse(decoded["profile_verified"])
+        self.assertFalse(decoded["live_ingest_allowed"])
+        self.assertEqual(decoded["fields"][0]["value_decimal"],Decimal("6553.8"))
+        self.assertEqual(decoded["fields"][0]["raw_words"],[1,2])
+        self.assertEqual(decode_candidate(payload([frame(1,10,[2]),frame(2,11,[1])]),[field])["fields"][0]["state"],"incomplete_frame")
+        self.assertEqual(decode_candidate(payload([frame(1,10,[2,1]),frame(2,10,[3])]),[field])["fields"][0]["state"],"conflicting")
+        self.assertEqual(decode_candidate(payload([frame(1,10,[2,1],4)]),[field])["fields"][0]["state"],"missing")
+        p["frames"][0]["words"]=[3,1]
+        with self.assertRaises(PayloadError):decode_candidate(p,[field])
+        p=payload([frame(1,10,[2,1])])
+        p["signals"]=[{"signal_key":"counter","value_decimal":1}]
+        with self.assertRaises(PayloadError):decode_candidate(p,[field])
+
     def test_live_mysql_preflight_stages_importable_package(self):
         # Exercise the exact module allowlist used by the production preflight
         # without connecting to MySQL or using any service credentials.
