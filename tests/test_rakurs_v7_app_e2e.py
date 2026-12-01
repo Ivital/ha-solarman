@@ -239,6 +239,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+        elif path == "/api/v1/weather/poa/multiyear":
+            months=[{"month":i,"hours":720 if i==4 else 0,"expected_hours":720} for i in range(1,13)]
+            arrays=[{"slot":slot,"monthly":[{"best_tilts":[15] if i==4 else []} for i in range(1,13)],"plans":[]} for slot in (1,2)]
+            self.reply({"state":"available","years":[2025,2026],"hours":720,"expected_hours":8760,"annual_eligible":False,"monthly":months,"arrays":arrays})
         elif path == "/api/v1/weather/poa/compare":
             arrays=[{"slot":i,"delta_pct":10,"values":[{"year":2025,"specific_kwh_kwp":100},{"year":2026,"specific_kwh_kwp":110}]} for i in (1,2)]
             self.reply({"state":"available","years":[2025,2026],"summary":{"hours":100,"expected_hours":8760,"arrays":arrays},"monthly":[{"month":i,"hours":10,"expected_hours":720,"arrays":arrays} for i in range(1,13)]})
@@ -249,12 +253,20 @@ class Handler(BaseHTTPRequestHandler):
             values={"poa_wh_m2":100,"beam_wh_m2":60,"diffuse_wh_m2":30,"reflected_wh_m2":10,"specific_kwh_kwp":0.08,"scenario_kwh":None}
             summary={"arrays":[{"slot":i,"hours":1,"expected_hours":1,"available_values":values,**values} for i in (1,2)],"common_hours":1,"expected_hours":1,"available_total_kwh":None,"total_kwh":None}
             self.reply({"state":"available","scenario":{"arrays":[{"slot":i,"tilt":60,"azimuth":220,"kwp":None} for i in (1,2)]},"summary":summary,"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z",**summary}]})
+        elif path == "/api/v1/weather/status":
+            fields=[{"field":"ghi_wh_m2","available":12,"missing":12,"coverage_pct":50,"latest_utc":"2025-01-01T11:00:00Z","hours_behind_target":12}]
+            self.reply({"nasa":{"state":"partial","rows":24,"expected_hours":24,"missing_hours":0,"last_utc":"2025-01-01T23:00:00Z","target_utc":"2025-01-01T23:00:00Z","fields":fields,"days":[{"date":"2025-01-01","rows":24,"fields":{"ghi_wh_m2":12}}]},"cams":{"state":"complete"},"met":{"state":"available","future_hours":48},"jobs":{"nasa_daily":{"state":"partial"},"cams_daily":{"state":"failed"},"nasa_weekly":{"state":"not_recorded"}}})
         elif path == "/api/v1/weather/solar":
             sample={"hours":1,"expected_hours":1,"available_values":{"ghi_wh_m2":100,"clear_wh_m2":200},"ghi_wh_m2":100,"clear_wh_m2":200}
             summary={"nasa":sample,"cams":{**sample,"reliability_mean":0.95,"reliability_below_one":1,"components":{"bhi_wh_m2":70,"dhi_wh_m2":30,"bni_wh_m2":200}},"selected":{**sample,"source_hours":{"nasa":1,"cams":0}},"overlap":{"hours":1,"cams_minus_nasa_pct":0}}
             self.reply({"state":"available","first_utc":"2025-01-01T00:00:00Z","end_utc":MEASURED,"summary":summary,"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00",**summary}]})
         elif path == "/api/v1/weather/history":
             self.reply({"state":"available","imported_at_utc":MEASURED,"summary":{"expected_hours":24,"ghi_wh_m2":1200,"clear_wh_m2":2000,"coverage":{"ghi_wh_m2":24,"clear_wh_m2":24}},"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}},{"start":"2026-11-24T23:00:00Z","end":"2026-11-25T00:00:00Z","label":"01:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}}]})
+        elif path == "/api/v1/weather/pv-profile":
+            self.reply({"state":"configured","profile":{"arrays":[{"slot":1,"confirmed":["azimuth"]},{"slot":2,"confirmed":["azimuth"]}]},"parameters":{"tilt1":60,"tilt2":60,"azimuth1":220,"azimuth2":220,"kwp1":None,"kwp2":None,"pr1":.8,"pr2":.8,"albedo":.2,"noct":45,"gamma":-.0035,"ac1":None,"ac2":None}})
+        elif path == "/api/v1/weather/pv-forecast":
+            hours=[{"start_utc":"2025-01-01T01:00:00Z","end_utc":"2025-01-01T02:00:00Z","gti_w_m2":0,"specific_kwh_kwp":0,"kw":None},{"start_utc":"2025-01-01T02:00:00Z","end_utc":"2025-01-01T03:00:00Z","gti_w_m2":500,"specific_kwh_kwp":.4,"kw":None}]
+            self.reply({"state":"available","provider":"Open-Meteo","common_hours":2,"complete":False,"updated_at_utc":"2025-01-01T00:00:00Z","arrays":[{"slot":slot,"tilt":60,"azimuth":220,"specific_kwh_kwp":.4,"coverage_hours":2,"estimated_kwh":None,"hours":hours} for slot in (1,2)],"estimated_kwh":None})
         elif path == "/api/v1/solar-forecast":
             self.reply({"state":"available","arrays":[{"slot":i,"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","kw":float(hour-7)*i} for hour in range(8,11)]} for i in (1,2)],"common_hours":3,"estimated_kwh":18,"updated_at_utc":MEASURED,"weather":{"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","end_utc":f"2026-11-27T{hour+1:02d}:00:00Z","temperature_2m":2,"cloud_cover":40,"global_tilted_irradiance":150} for hour in range(8,11)],"summary":{"temperature_min_c":2,"temperature_max_c":2,"cloud_mean_pct":40,"coverage":{"temperature_2m":3,"cloud_cover":3}}}})
         elif path == "/api/v1/energy/profile":
@@ -734,7 +746,25 @@ def run():
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             page.locator(".product-forecast summary").click()
                             page.wait_for_selector(".product-forecast .product-echarts[data-engine=echarts]")
-                            assert page.locator(".weather-stat").count()==7
+                            assert page.locator(".product-forecast .weather-stat").count()==7
+                            pv=page.locator(".solar-independent-forecast")
+                            pv.locator("summary").click()
+                            pv.locator(".weather-stat").first.wait_for()
+                            assert "DC потужність не задана" in pv.inner_text()
+                            assert "часткове покриття" in pv.inner_text()
+                            pv.screenshot(path=str(OUT/f"solar-independent-forecast-{width}.png"))
+                            pv.locator("summary").click()
+                            status=page.locator(".weather-source-status")
+                            status.locator("summary").first.click()
+                            status.locator("tbody tr").first.wait_for()
+                            assert "Часткове покриття" in status.inner_text()
+                            assert "Частковий імпорт" in status.inner_text()
+                            assert "Помилка" in status.inner_text()
+                            assert "GHI" in status.inner_text()
+                            status.locator("details summary").click()
+                            assert "2025-01-01" in status.inner_text()
+                            status.screenshot(path=str(OUT/f"weather-status-{width}.png"))
+                            status.locator("summary").first.click()
                             assert page.locator(".weather-hourly tbody tr").count()==3
                             page.locator(".product-weather-history summary").click()
                             page.wait_for_selector(".product-weather-history .weather-stat")
@@ -753,7 +783,7 @@ def run():
                             assert page.locator(".product-poa-history .weather-stat").count()==7
                             assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
                             poa=page.locator(".product-poa-history")
-                            assert poa.locator("input[type=number]").count()==11
+                            assert poa.locator("input[type=number]").count()==13
                             poa.get_by_role("button",name="Порівняти 19 кутів").click()
                             poa.locator("tbody tr").first.wait_for()
                             assert poa.locator("tbody tr").count()==38
@@ -762,7 +792,9 @@ def run():
                             assert "8758 / 8760 спільних годин" in poa.inner_text()
                             assert poa.locator("tbody tr").filter(has_text="35° ★").count()==2
                             poa.screenshot(path=str(OUT/f"poa-optimizer-{width}.png"))
-                            assert poa.get_by_role("button",name="Експорт JSON").count()==1
+                            assert poa.get_by_role("button",name="Експорт JSON").count()==2
+                            assert poa.get_by_role("button",name="Експорт Excel").count()==2
+                            assert poa.get_by_role("button",name="Друк / PDF").count()==2
                             comparison=page.locator(".solar-year-comparison")
                             comparison.locator("summary").click()
                             comparison.get_by_role("button",name="Порівняти роки").click()
@@ -771,6 +803,48 @@ def run():
                             assert "100 / 8760 спільних годин" in comparison.inner_text()
                             assert comparison.get_by_role("button",name="Експорт JSON").count()==1
                             comparison.screenshot(path=str(OUT/f"solar-year-comparison-{width}.png"))
+                            if width>=1366:
+                                import zipfile
+                                from xml.etree import ElementTree as ET
+                                with page.expect_download() as dl:
+                                    comparison.get_by_role("button",name="Експорт Excel").click()
+                                downloaded=dl.value
+                                assert downloaded.suggested_filename.endswith(".xlsx")
+                                target=OUT/f"solar-year-comparison-{width}.xlsx"
+                                downloaded.save_as(str(target))
+                                ns={"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+                                with zipfile.ZipFile(target) as z:
+                                    assert z.testzip() is None
+                                    for filename in z.namelist():
+                                        if filename.endswith((".xml",".rels")):ET.fromstring(z.read(filename))
+                                    book=ET.fromstring(z.read("xl/workbook.xml"))
+                                    assert len(book.findall(".//s:sheet",ns))>=3
+                                    sheets=[ET.fromstring(z.read(n)) for n in z.namelist() if n.startswith("xl/worksheets/sheet")]
+                                    assert book.find(".//s:sheet",ns).get("name")=="Паспорт"
+                                    assert any(c.find("s:v",ns) is not None and c.get("t") is None for s in sheets for c in s.findall(".//s:c",ns))
+                                    assert all(not s.findall(".//s:f",ns) for s in sheets)
+                                    assert any("Години" in (t.text or "") for s in sheets for t in s.findall(".//s:t",ns))
+                                page.evaluate("window.__rakursOriginalPrint=window.print;window.print=()=>{}")
+                                comparison.get_by_role("button",name="Друк / PDF").click()
+                                print_report=page.locator("body > .solar-print-report")
+                                assert print_report.count()==1
+                                assert "Міжрічне порівняння" in print_report.text_content()
+                                page.emulate_media(media="print")
+                                assert print_report.is_visible() and not page.locator(".layout").is_visible()
+                                pdf=page.pdf(path=str(OUT/f"solar-year-comparison-{width}.pdf"),prefer_css_page_size=True,print_background=True)
+                                assert pdf.startswith(b"%PDF-") and len(pdf)>5000
+                                page.evaluate("window.dispatchEvent(new Event('afterprint'));window.print=window.__rakursOriginalPrint")
+                                page.emulate_media(media="screen")
+                                assert print_report.count()==0 and page.locator(".layout").is_visible()
+                                print("RAKURS_V61_NATIVE_XLSX_AND_PRINT_PDF=PASS")
+                            multi=page.locator(".solar-multiyear")
+                            multi.locator("summary").click()
+                            multi.get_by_role("button",name="Оптимізувати за роками").click()
+                            multi.locator("tbody tr").first.wait_for()
+                            assert multi.locator("tbody tr").count()==12
+                            assert "Недостатнє покриття" in multi.inner_text()
+                            assert "15°" in multi.inner_text()
+                            multi.screenshot(path=str(OUT/f"solar-multiyear-{width}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2

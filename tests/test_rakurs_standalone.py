@@ -180,6 +180,24 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(self.client.get(url+"&ac1=5").status_code,400)
             self.assertEqual(report.call_count,1)
 
+    def test_pv_profile_read_only(self):
+        from standalone import pv_profile
+        with patch("standalone.pv_profile.load",return_value=None):
+            r=self.client.get("/api/v1/weather/pv-profile")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["state"],"scenario_defaults")
+            self.assertIsNone(r.get_json()["parameters"]["kwp1"])
+        self.assertNotEqual(self.client.post("/api/v1/weather/pv-profile",json={}).status_code,200)
+
+    def test_multiyear_optimizer_year_validation(self):
+        with patch("standalone.solar_resource.multiyear_optimization",return_value={"state":"available","arrays":[]}) as report:
+            r=self.client.get("/api/v1/weather/poa/multiyear?years=2025,2026")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(report.call_args.args[0],[2025,2026])
+            for bad in ("2025","2025,2025","2026,2025","2024,2025","2025,2026,2027,2028","2025,x"):
+                self.assertEqual(self.client.get("/api/v1/weather/poa/multiyear?years="+bad).status_code,400)
+            report.assert_called_once()
+
     def test_solar_resource_local_only(self):
         with patch("standalone.solar_resource.report",return_value={"state":"not_imported","buckets":[]}) as report:
             response=self.client.get("/api/v1/weather/solar?date=2025-01-01&period=month")
@@ -187,6 +205,14 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(response.get_json()["state"],"not_imported")
             self.assertEqual(report.call_count,1)
             self.assertEqual(self.client.get("/api/v1/weather/solar?date=2025-02-30&period=day").status_code,400)
+
+    def test_weather_status_local_only(self):
+        with patch("standalone.weather_status.report",return_value={"nasa":{"state":"partial"}}) as report, patch("standalone.solar_forecast.forecast") as remote:
+            response=self.client.get("/api/v1/weather/status")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json()["nasa"]["state"],"partial")
+            report.assert_called_once()
+            remote.assert_not_called()
 
     def test_weather_history_local_only_and_bad_date(self):
         with patch("standalone.weather_history.report",return_value={"state":"not_imported","buckets":[]}) as report, patch("standalone.weather_history.fetch") as remote:
@@ -196,6 +222,13 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(report.call_count,1)
             for suffix in ["date=2025-02-30&period=day","date=2024-01-01&period=day","date=2025-01-01&period=week"]:
                 self.assertEqual(self.client.get("/api/v1/weather/history?"+suffix).status_code,400)
+            remote.assert_not_called()
+
+    def test_independent_pv_forecast_disabled_no_network(self):
+        with patch("standalone.pv_forecast.load_config",return_value=None),patch("standalone.pv_forecast.weather.retrieve") as remote:
+            response=self.client.get("/api/v1/weather/pv-forecast")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json()["state"],"not_configured")
             remote.assert_not_called()
 
     def test_forecast_disabled_no_network(self):
@@ -441,7 +474,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertIn('data-initial-mode="real"', html)
         self.assertIn("Архів MySQL", html)
         self.assertIn("Збережені дані MySQL, не статус з’єднання з Deye", html)
-        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261130-59", html)
+        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261201-61", html)
         status = self.client.get("/api/v1/status").get_json()
         self.assertEqual(status["mode"], "real")
         self.assertEqual(status["registered_devices"], 3)

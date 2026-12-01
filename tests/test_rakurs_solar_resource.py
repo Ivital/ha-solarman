@@ -240,3 +240,71 @@ with tempfile.TemporaryDirectory() as directory:
         else:raise AssertionError("network failure not raised")
         assert p.read_bytes()==before
 print("RAKURS_CAMS_ADS_REQUEST_AND_FAILURE_PRESERVES_ARCHIVE=PASS")
+
+# V61 common-hour multiyear optimization: no annual claim from absent months.
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    sample=[*rows,(m.stamp("2026-01-01T00:00:00"),*rows[0][1:]),(m.stamp("2026-01-01T01:00:00"),*rows[1][1:])]
+    with patch.object(n,"connect_read",side_effect=lambda p:(p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"),patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+        m.publish(sample,meta,p)
+        result=m.multiyear_optimization([2025,2026],opt,p)
+        assert result["hours"]==2 and result["state"]=="available"
+        assert not result["annual_eligible"] and not result["complete"]
+        assert all(not a["plans"] and not a["best_tilts"] for a in result["arrays"])
+        assert result["monthly"][0]["hours"]==2 and result["monthly"][11]["hours"]==0
+        assert m.multiyear_optimization([2025,2026,2027],opt,p)["state"]=="no_data"
+        assert m.multiyear_optimization([2025,2026],clipped,p,Path(folder)/"absent")["state"]=="no_data"
+        for bad in ([2025],[2025,2025],[2026,2025],[2025,2026,2027,2028]):
+            try:m.multiyear_optimization(bad,opt,p)
+            except ValueError:pass
+            else:raise AssertionError("invalid years")
+print("RAKURS_V61_MULTIYEAR_MATCHED_COVERAGE=PASS")
+
+# Two complete synthetic UTC years with constant diffuse energy: horizontal
+# must win, plans must equal the mean of independently scored years.
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    sample=[]
+    for year,ghi in ((2025,100.),(2026,200.)):
+        start=m.stamp(f"{year}-01-01T00:00:00")
+        sample.extend((start+i*3600,0.,ghi,0.,ghi,0.,ghi,0.,ghi,0.,1.) for i in range(8760))
+    with patch.object(n,"connect_read",side_effect=lambda p:(p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(sample,meta,p)
+        r=m.multiyear_optimization([2025,2026],opt,p)
+        assert r["hours"]==8760 and r["annual_eligible"] and r["complete"]
+        for a in r["arrays"]:
+            assert a["best_tilts"]==[0]
+            assert [p["max_changes"] for p in a["plans"]]==[0,2,4,12]
+            for plan in a["plans"]:
+                assert plan["changes"]==0 and plan["tilts"]==[0]*12
+                assert math.isclose(plan["specific_kwh_kwp"],sum(x["specific_kwh_kwp"] for x in plan["year_values"])/2,abs_tol=1e-6)
+print("RAKURS_V61_MULTIYEAR_COMPLETE_AND_EQUAL_YEAR_WEIGHTS=PASS")
+
+# V61 root-provisioned profile: no silent capacity, explicit overrides.
+from standalone import pv_profile as profile
+from standalone import pv_forecast as pvforecast
+import json
+p=profile.default_profile()
+assert all(a["kwp"] is None and a["ac_limit_kw"] is None for a in p["arrays"])
+p["arrays"][0].update(kwp=12.,ac_limit_kw=10.,confirmed=["kwp","ac_limit_kw","azimuth"])
+p["arrays"][1].update(tilt=35.,confirmed=["tilt"])
+p["noct_c"]=48.
+valid=profile.validate(p)
+assert valid["arrays"][0]["kwp"]==12. and valid["arrays"][1]["kwp"] is None
+with patch.object(profile,"load",return_value=valid):
+    args=profile.arguments({"tilt1":"30","kwp1":""})
+    assert args["tilt1"]=="30" and args["tilt2"]==35 and args["ac1"] is None
+    assert m.optimization_parameters(args)["noct_c"]==48.
+    assert profile.public_profile()["state"]=="configured"
+with patch.object(profile,"load",return_value=None):
+    assert profile.public_profile()["state"]=="scenario_defaults"
+    assert profile.arguments({"tilt1":"50"})=={"tilt1":"50"}
+bad=json.loads(json.dumps(p));bad["arrays"][0]["confirmed"]=[]
+try:profile.validate(bad)
+except ValueError:pass
+else:raise AssertionError("unconfirmed capacity accepted")
+bad=json.loads(json.dumps(p));bad["arrays"][1]["api_key"]="never store"
+try:profile.validate(bad)
+except ValueError:pass
+else:raise AssertionError("unknown key accepted")
+print("RAKURS_V61_PV_PROFILE_PROVENANCE_AND_EXPLICIT_OVERRIDES=PASS")

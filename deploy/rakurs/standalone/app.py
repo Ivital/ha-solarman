@@ -1268,6 +1268,12 @@ def solar_calendar():
     return jsonify(serialize({"days":days, "kwp":{str(a["slot"]):a["kwp"] for a in (cfg or {}).get("arrays", [])}}))
 
 
+@app.get("/api/v1/weather/status")
+def weather_source_status():
+    from .weather_status import report
+    return jsonify(report())
+
+
 @app.get("/api/v1/weather/history")
 def weather_history():
     import sqlite3
@@ -1308,6 +1314,12 @@ def solar_resource():
         return jsonify({"state":"unavailable","buckets":[]})
 
 
+@app.get("/api/v1/weather/pv-profile")
+def pv_engineering_profile():
+    from .pv_profile import public_profile
+    return jsonify(public_profile())
+
+
 @app.get("/api/v1/weather/poa")
 def solar_poa():
     import sqlite3
@@ -1320,7 +1332,8 @@ def solar_poa():
         day=datetime.strptime(raw,"%Y-%m-%d").date()
         if not 2025<=day.year<=2100:
             raise ValueError("Invalid year")
-        params=scenario_parameters(request.args)
+        from .pv_profile import arguments
+        params=scenario_parameters(arguments(request.args))
     except (ValueError,TypeError,OverflowError):
         abort(400,description="Некоректні параметри сонячного сценарію")
     try:
@@ -1341,11 +1354,33 @@ def solar_poa_optimize():
         day=datetime.strptime(raw,"%Y-%m-%d").date()
         if not 2025<=day.year<=2100:
             raise ValueError("Invalid year")
-        params=optimization_parameters(request.args)
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
     except (ValueError,TypeError,OverflowError):
         abort(400,description="Некоректні параметри оптимізації нахилу")
     try:
         return jsonify(optimization_report(day,period,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","arrays":[]})
+
+
+@app.get("/api/v1/weather/poa/multiyear")
+def solar_poa_multiyear():
+    import sqlite3
+    from .solar_resource import optimization_parameters,multiyear_optimization
+    try:
+        raw=request.args.get("years","")
+        if not re.fullmatch(r"[0-9]{4}(?:,[0-9]{4}){1,2}",raw):
+            raise ValueError("Invalid years")
+        years=list(map(int,raw.split(",")))
+        if years!=sorted(set(years)) or not all(2025<=y<=2100 for y in years):
+            raise ValueError("Invalid years")
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри багаторічної оптимізації")
+    try:
+        return jsonify(multiyear_optimization(years,params))
     except (OSError,ValueError,sqlite3.Error,KeyError):
         return jsonify({"state":"unavailable","arrays":[]})
 
@@ -1362,13 +1397,20 @@ def solar_poa_compare():
         years=int(first),int(second)
         if not all(2025<=y<=2100 for y in years) or years[0]==years[1]:
             raise ValueError("Invalid comparison years")
-        params=optimization_parameters(request.args)
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
     except (ValueError,TypeError,OverflowError):
         abort(400,description="Некоректні параметри міжрічного порівняння")
     try:
         return jsonify(matched_year_report(*years,params))
     except (OSError,ValueError,sqlite3.Error,KeyError):
         return jsonify({"state":"unavailable","years":list(years)})
+
+
+@app.get("/api/v1/weather/pv-forecast")
+def independent_pv_forecast():
+    from .pv_forecast import forecast
+    return jsonify(forecast())
 
 
 @app.get("/api/v1/solar-forecast")

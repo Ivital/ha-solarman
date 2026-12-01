@@ -553,6 +553,94 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
     return result
 
 
+def multiyear_optimization(years,params,path=DB,nasa_path=nasa.DB):
+    """Common UTC calendar hours, equal year weights, no missing-hour imputation."""
+    years=list(years)
+    if not 2<=len(years)<=3 or years!=sorted(set(years)) or not all(2025<=y<=2100 for y in years):
+        raise ValueError("Select two or three distinct ordered years")
+    expected=[744,672,744,720,744,720,744,744,720,744,720,744]
+    def bounds(y):
+        return (int(datetime(y,1,1,tzinfo=nasa.UTC).timestamp()),
+                int(datetime(y+1,1,1,tzinfo=nasa.UTC).timestamp()))
+    def key(stamp):
+        d=datetime.fromtimestamp(stamp,nasa.UTC)
+        return None if (d.month,d.day)==(2,29) else (d.month,d.day,d.hour)
+    base={"years":years,"alignment":"utc_month_day_hour_excluding_feb29",
+          "source":"CAMS Radiation Service v4.6","temperature_source":"NASA POWER" if params["thermal"] else None,
+          "scenario":params,"minimum_month_coverage_pct":95,"expected_hours":8760}
+    try:con=nasa.connect_read(path)
+    except FileNotFoundError:return {**base,"state":"not_imported","arrays":[]}
+    try:
+        con.row_factory=sqlite3.Row
+        meta=dict(con.execute("SELECT key,value FROM metadata"))
+        lat,lon=map(float,json.loads(meta["site"]))
+        records=[{key(r["stamp"]):dict(r) for r in con.execute(
+            "SELECT * FROM solar WHERE stamp>=? AND stamp<? AND reliability>0 ORDER BY stamp",bounds(y))
+            if key(r["stamp"]) is not None} for y in years]
+    finally:con.close()
+    temps={}
+    if params["thermal"]:
+        try:con=nasa.connect_read(nasa_path)
+        except FileNotFoundError:con=None
+        if con is not None:
+            try:
+                nm=dict(con.execute("SELECT key,value FROM metadata"))
+                if nm.get("site")!=meta.get("site"):raise ValueError("CAMS and NASA site mismatch")
+                for y in years:
+                    temps.update(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",bounds(y)))
+            finally:con.close()
+    tilts={a["slot"]:sorted(set(OPTIMIZER_TILTS)|{a["tilt"]}) for a in params["arrays"]}
+    planes={(a["slot"],t):(t,a["azimuth"]) for a in params["arrays"] for t in tilts[a["slot"]]}
+    geometries={k:prepared_geometry(*k) for k in set(planes.values())}
+    grids=[{a["slot"]:[{t:0. for t in tilts[a["slot"]]} for _ in range(12)] for a in params["arrays"]} for y in years]
+    counts=[0]*12
+    for k in sorted(set.intersection(*(set(r) for r in records))):
+        evaluated=[]
+        for source in records:
+            row=source[k];stamp=row["stamp"];temp=temps.get(stamp)
+            if params["thermal"] and (temp is None or not math.isfinite(temp)):break
+            daylight=[v for offset in range(150,3600,300) if (v:=sun_vector(stamp+offset,lat,lon))[2]>0] if row["bni_wh_m2"]>0 else []
+            if row["bni_wh_m2"]>0 and not daylight:break
+            projections={plane:prepared_poa(row,daylight,g,params["albedo"]) for plane,g in geometries.items()}
+            evaluated.append({a["slot"]:{t:optimization_yield(projections[planes[a["slot"],t]],a,params,temp) for t in tilts[a["slot"]]} for a in params["arrays"]})
+        if len(evaluated)!=len(years):continue
+        month=k[0]-1
+        counts[month]+=1
+        for i,values in enumerate(evaluated):
+            for slot,values_by_tilt in values.items():
+                for tilt,value in values_by_tilt.items():
+                    grids[i][slot][month][tilt]+=value
+    eligible=all(c*100>=95*e for c,e in zip(counts,expected))
+    arrays=[]
+    for a in params["arrays"]:
+        slot=a["slot"]
+        average=[{t:sum(g[slot][month][t] for g in grids)/len(years) for t in tilts[slot]} for month in range(12)]
+        def avg_total(t):return sum(month[t] for month in average)
+        baseline=avg_total(a["tilt"])
+        candidates=[{"tilt":t,"specific_kwh_kwp":round(avg_total(t),6) if sum(counts) else None} for t in OPTIMIZER_TILTS]
+        best=max(OPTIMIZER_TILTS,key=avg_total)
+        monthly=[]
+        for i,values in enumerate(average):
+            usable=counts[i]*100>=95*expected[i] and max(values[t] for t in OPTIMIZER_TILTS)>0
+            monthly.append({"month":i+1,"hours":counts[i],"expected_hours":expected[i],
+                            "best_tilts":[t for t in OPTIMIZER_TILTS if usable and math.isclose(values[t],max(values[v] for v in OPTIMIZER_TILTS),rel_tol=1e-10,abs_tol=1e-8)],
+                            "candidates":[{"tilt":t,"specific_kwh_kwp":round(values[t],6) if counts[i] else None} for t in OPTIMIZER_TILTS]})
+        plans=[]
+        if eligible and avg_total(best)>0:
+            for limit in (0,2,4,12):
+                plan=cyclic_tilt_schedule([{t:v[t] for t in OPTIMIZER_TILTS} for v in average],limit)
+                plan["max_changes"]=limit
+                plan["gain_pct"]=round(100*(plan["specific_kwh_kwp"]-baseline)/baseline,4) if baseline>0 else None
+                plan["year_values"]=[{"year":y,"specific_kwh_kwp":round(sum(g[slot][i][t] for i,t in enumerate(plan["tilts"])),6)} for y,g in zip(years,grids)]
+                plans.append(plan)
+        arrays.append({"slot":slot,"baseline":{"tilt":a["tilt"],"specific_kwh_kwp":round(baseline,6) if sum(counts) else None},
+                       "best_tilts":[t for t in OPTIMIZER_TILTS if eligible and avg_total(best)>0 and math.isclose(avg_total(t),avg_total(best),rel_tol=1e-10,abs_tol=1e-8)],
+                       "candidates":candidates,"monthly":monthly,"plans":plans})
+    return {**base,"state":"available" if sum(counts) else "no_data","hours":sum(counts),
+            "annual_eligible":eligible,"complete":counts==expected,
+            "monthly":[{"month":i+1,"hours":c,"expected_hours":e} for i,(c,e) in enumerate(zip(counts,expected))],"arrays":arrays}
+
+
 def matched_year_report(year_a,year_b,params,path=DB,nasa_path=nasa.DB):
     """Compare fixed array scenarios on identical UTC month/day/hour keys.
 

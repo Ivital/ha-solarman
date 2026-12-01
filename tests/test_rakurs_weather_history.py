@@ -130,3 +130,57 @@ import subprocess
 p=subprocess.run(["bash",str(root/"install_nasa_timers.sh"),"--check"],capture_output=True,text=True,check=True)
 assert "NASA_TIMER_PREFLIGHT=PASS" in p.stdout
 print("RAKURS_V59_NASA_ROLLING_WINDOWS_AND_OPT_IN_TIMERS=PASS")
+
+# V61 local source diagnostics, independent of the network.
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
+from standalone import weather_status as status
+from datetime import datetime
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"weather.sqlite3"
+    con=sqlite3.connect(p)
+    con.execute("CREATE TABLE weather(stamp INTEGER PRIMARY KEY,"+",".join(c+" REAL" for c in m.COLS)+")")
+    lo=m.utc_day_start(date(2025,1,1))
+    con.executemany("INSERT INTO weather VALUES("+",".join("?" for _ in range(7))+")",[(lo,1,50,2,0,100,200),(lo+7200,1,50,2,0,None,None)])
+    con.commit();con.close()
+    with patch.object(m,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(status.nasa,"connect_read",side_effect=lambda p:(p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(status.met,"load_config",return_value=None),patch.object(status.met,"forecast",side_effect=AssertionError("network not allowed")):
+        r=status.report(datetime(2025,1,9,tzinfo=m.UTC),p,Path(folder)/"absent")
+        assert r["nasa"]["state"]=="partial" and r["nasa"]["missing_hours"]==1
+        fields={f["field"]:f for f in r["nasa"]["fields"]}
+        assert fields["ghi_wh_m2"]["missing"]==2 and fields["temperature_c"]["available"]==2
+        assert r["nasa"]["days"][-1]["fields"]["ghi_wh_m2"]==1
+        assert r["cams"]["state"]=="not_imported" and r["met"]["state"]=="not_configured"
+print("RAKURS_WEATHER_SOURCE_LOCAL_COVERAGE=PASS")
+
+# Import receipts: partial is not failure, expired running state is detectable,
+# no provider credentials or exception strings are serialized.
+import json
+from standalone import weather_run as wr
+from datetime import timezone,timedelta
+from types import SimpleNamespace
+with tempfile.TemporaryDirectory() as folder:
+    directory=Path(folder)
+    with patch.object(wr.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=0)),patch.object(wr.os,"fchown"):
+        with wr.track("nasa_daily",directory) as outcome:
+            assert json.loads(wr.path_for("nasa_daily",directory).read_text())["state"]=="running"
+            outcome["state"]="partial"
+        assert json.loads(wr.path_for("nasa_daily",directory).read_text())["state"]=="partial"
+        try:
+            with wr.track("cams_daily",directory):
+                raise RuntimeError("secret must not appear")
+        except RuntimeError:pass
+        assert "secret" not in wr.path_for("cams_daily",directory).read_text()
+        assert json.loads(wr.path_for("cams_daily",directory).read_text())["state"]=="failed"
+        assert not wr.path_for("nasa_weekly",directory).exists()
+        now=datetime.now(timezone.utc)
+        wr.write_receipt("nasa_weekly",{"state":"running","started_at_utc":(now-timedelta(minutes=21)).isoformat()},directory)
+        original_fstat=wr.os.fstat
+        def root_stat(fd):
+            st=original_fstat(fd)
+            return SimpleNamespace(st_uid=0,st_mode=st.st_mode,st_size=st.st_size)
+        with patch.object(wr.os,"fstat",side_effect=root_stat):
+            assert wr.read_receipt("nasa_daily",now,directory)["state"]=="partial"
+            assert wr.read_receipt("cams_daily",now,directory)["state"]=="failed"
+            assert wr.read_receipt("nasa_weekly",now,directory)["state"]=="interrupted"
+            assert wr.read_receipt("nasa_daily",now+timedelta(days=2),directory)["overdue"]
+print("RAKURS_WEATHER_RUN_RECEIPTS=PASS")
