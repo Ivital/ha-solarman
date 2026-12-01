@@ -1,6 +1,6 @@
 """Explicit opt-in raw candidate capture for a commissioned Deye unit.
 
-Development component, not called by the scheduled worker. Only the existing
+Called only by the explicit --raw-groups worker mode. Only the existing
 FC03/04 probe and raw archive are used. Candidate decoding stays offline.
 """
 from time import monotonic
@@ -17,7 +17,7 @@ def _identity(device):
             int(device["timeout_ms"]))
 
 
-def capture_candidate_groups(db, device, *, maximum_seconds=60):
+def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None):
     """One explicitly approved read-only cycle; archive each valid raw reply.
 
     Revalidate switch, identity and allowlist before every group. Do not
@@ -55,6 +55,8 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60):
                       register_address=group["start_address"],
                       register_count=group["register_count"])
         try:
+            if heartbeat is not None:
+                heartbeat()
             payload = poll_probe(config)
             item = normalize(payload)
             if (item["device_key"] != fresh["device_key"]
