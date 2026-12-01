@@ -1314,6 +1314,12 @@ def solar_resource():
         return jsonify({"state":"unavailable","buckets":[]})
 
 
+@app.get("/api/v1/weather/pv-profile")
+def pv_engineering_profile():
+    from .pv_profile import public_profile
+    return jsonify(public_profile())
+
+
 @app.get("/api/v1/weather/poa")
 def solar_poa():
     import sqlite3
@@ -1326,7 +1332,8 @@ def solar_poa():
         day=datetime.strptime(raw,"%Y-%m-%d").date()
         if not 2025<=day.year<=2100:
             raise ValueError("Invalid year")
-        params=scenario_parameters(request.args)
+        from .pv_profile import arguments
+        params=scenario_parameters(arguments(request.args))
     except (ValueError,TypeError,OverflowError):
         abort(400,description="Некоректні параметри сонячного сценарію")
     try:
@@ -1347,7 +1354,8 @@ def solar_poa_optimize():
         day=datetime.strptime(raw,"%Y-%m-%d").date()
         if not 2025<=day.year<=2100:
             raise ValueError("Invalid year")
-        params=optimization_parameters(request.args)
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
     except (ValueError,TypeError,OverflowError):
         abort(400,description="Некоректні параметри оптимізації нахилу")
     try:
@@ -1367,7 +1375,8 @@ def solar_poa_multiyear():
         years=list(map(int,raw.split(",")))
         if years!=sorted(set(years)) or not all(2025<=y<=2100 for y in years):
             raise ValueError("Invalid years")
-        params=optimization_parameters(request.args)
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
     except (ValueError,TypeError,OverflowError):
         abort(400,description="Некоректні параметри багаторічної оптимізації")
     try:
@@ -1388,7 +1397,8 @@ def solar_poa_compare():
         years=int(first),int(second)
         if not all(2025<=y<=2100 for y in years) or years[0]==years[1]:
             raise ValueError("Invalid comparison years")
-        params=optimization_parameters(request.args)
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
     except (ValueError,TypeError,OverflowError):
         abort(400,description="Некоректні параметри міжрічного порівняння")
     try:

@@ -279,3 +279,32 @@ with tempfile.TemporaryDirectory() as folder:
                 assert plan["changes"]==0 and plan["tilts"]==[0]*12
                 assert math.isclose(plan["specific_kwh_kwp"],sum(x["specific_kwh_kwp"] for x in plan["year_values"])/2,abs_tol=1e-6)
 print("RAKURS_V61_MULTIYEAR_COMPLETE_AND_EQUAL_YEAR_WEIGHTS=PASS")
+
+# V61 root-provisioned profile: no silent capacity, explicit overrides.
+from standalone import pv_profile as profile
+from standalone import pv_forecast as pvforecast
+import json
+p=profile.default_profile()
+assert all(a["kwp"] is None and a["ac_limit_kw"] is None for a in p["arrays"])
+p["arrays"][0].update(kwp=12.,ac_limit_kw=10.,confirmed=["kwp","ac_limit_kw","azimuth"])
+p["arrays"][1].update(tilt=35.,confirmed=["tilt"])
+p["noct_c"]=48.
+valid=profile.validate(p)
+assert valid["arrays"][0]["kwp"]==12. and valid["arrays"][1]["kwp"] is None
+with patch.object(profile,"load",return_value=valid):
+    args=profile.arguments({"tilt1":"30","kwp1":""})
+    assert args["tilt1"]=="30" and args["tilt2"]==35 and args["ac1"] is None
+    assert m.optimization_parameters(args)["noct_c"]==48.
+    assert profile.public_profile()["state"]=="configured"
+with patch.object(profile,"load",return_value=None):
+    assert profile.public_profile()["state"]=="scenario_defaults"
+    assert profile.arguments({"tilt1":"50"})=={"tilt1":"50"}
+bad=json.loads(json.dumps(p));bad["arrays"][0]["confirmed"]=[]
+try:profile.validate(bad)
+except ValueError:pass
+else:raise AssertionError("unconfirmed capacity accepted")
+bad=json.loads(json.dumps(p));bad["arrays"][1]["api_key"]="never store"
+try:profile.validate(bad)
+except ValueError:pass
+else:raise AssertionError("unknown key accepted")
+print("RAKURS_V61_PV_PROFILE_PROVENANCE_AND_EXPLICIT_OVERRIDES=PASS")

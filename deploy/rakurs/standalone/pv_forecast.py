@@ -11,6 +11,7 @@ import time
 from urllib.error import HTTPError
 
 from . import solar_forecast as weather
+from . import pv_profile
 
 CONFIG=Path("/etc/rakurs/pv-forecast.json")
 CACHE=Path("/var/cache/rakurs-weather/pv-forecast.json")
@@ -50,6 +51,10 @@ def load_config(path=None):
                 raise ValueError("Unsafe PV configuration")
             value=json.load(stream)
     except FileNotFoundError:return None
+    if isinstance(value,dict) and value.get("enabled") is True:
+        profile=pv_profile.load()
+        if profile is not None:
+            value={**value,"arrays":[{k:v for k,v in a.items() if k!="confirmed"} for a in profile["arrays"]]}
     return validate(value,weather.load_config())
 
 def iso(t):

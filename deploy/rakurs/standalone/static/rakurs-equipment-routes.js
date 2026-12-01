@@ -554,17 +554,20 @@ function renderYearComparison(cycle,host,controls,thermal,ac){
     finally{if(token===revision)run.disabled=false;}
   };
 }
-function renderPoaScenario(cycle,host=main){
+function renderPoaScenario(cycle,host=main,profile=null){
   const box=element("details","product-analytics product-poa-history"),tools=element("div","product-analytics-controls"),body=element("div","");
   box.appendChild(element("summary","","Опромінення площини панелей · сценарний розрахунок"));
   const period=settingsField(tools,"Період","month","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
   const date=settingsField(tools,"Дата",sharedDay(Date.now()),"date");date.min="2025-01-01";
   const controls={};
   for(const [key,label,value,min,max,step] of [["tilt1","Deye 1 · нахил, °","60",0,90,1],["azimuth1","Deye 1 · азимут, °","220",0,360,1],["kwp1","Deye 1 · DC кВтп","",.01,1000,.01],["pr1","Deye 1 · PR","0.8",.1,1,.01],["tilt2","Deye 2 · нахил, °","60",0,90,1],["azimuth2","Deye 2 · азимут, °","220",0,360,1],["kwp2","Deye 2 · DC кВтп","",.01,1000,.01],["pr2","Deye 2 · PR","0.8",.1,1,.01],["albedo","Альбедо","0.2",0,1,.01]]){
-    const field=settingsField(tools,label,value,"number");field.min=String(min);field.max=String(max);field.step=String(step);controls[key]=field;
+    const preset=profile?.parameters?.[key];const field=settingsField(tools,label,profile?.parameters&&key in profile.parameters?String(preset??""):value,"number");field.min=String(min);field.max=String(max);field.step=String(step);controls[key]=field;
   }
   const button=element("button","rv7-range","Розрахувати");button.type="button";tools.appendChild(button);
-  add(box,element("p","subtle","Сценарій, не налаштування станції. Нахил 60°, PR 0,8 та альбедо 0,2 — редаговані припущення. Азимут від півночі за годинниковою стрілкою. Потужності залишено порожніми до підтвердження. Модель не враховує затінення, сніг, температурні втрати окремо або обмеження інвертора."),tools);host.appendChild(box);
+  add(box,element("p","subtle","Редаговані параметри інженерного сценарію. Азимут від півночі за годинниковою стрілкою. Непідтверджені потужності не підставляються. Модель не враховує затінення, сніг, температурні втрати окремо або обмеження інвертора."),tools);host.appendChild(box);
+  const profileNote=element("p","subtle",profile?.state==="configured"?"Завантажено збережений інженерний профіль. Зміни полів діють лише в поточному сценарії.":profile?.state==="configuration_error"?"Помилка профілю: використано лише явні сценарні значення.":"Профіль не збережено: використовуються сценарні припущення.");
+  box.appendChild(profileNote);
+  if(profile?.state==="configured")for(const a of profile.profile.arrays)box.appendChild(element("p","subtle","Deye №"+a.slot+" · підтверджено: "+(a.confirmed.map(k=>({tilt:"нахил",azimuth:"азимут",kwp:"DC потужність",ac_limit_kw:"AC ліміт"}[k]||k)).join(", ")||"жодного фізичного параметра")+"; PR — модельний коефіцієнт."));
   let rev=0;
   const fmt=(x,f=1)=>x==null?"—":pretty(Number(x)*f,2);
   async function refresh(){
@@ -607,14 +610,17 @@ function renderPoaScenario(cycle,host=main){
 
   const optTools=element("div","product-analytics-controls"),optBody=element("div","");
   const optPeriod=settingsField(optTools,"Оптимізація","season","select",[["month","Місяць"],["season","Сезон"],["year","Рік"]]);
-  const thermal=settingsField(optTools,"Температурна модель","0","select",[["0","Без окремої корекції"],["1","NASA · NOCT 45 °C"]]);
+  const thermal=settingsField(optTools,"Температурна модель","0","select",[["0","Без окремої корекції"],["1","NASA · температурна корекція"]]);
   const ac={};
+  for(const [key,label,value,min,max,step] of [["noct","NOCT, °C",45,25,75,.5],["gamma","Температурний коефіцієнт, 1/°C",-.0035,-.02,0,.0001]]){
+    const field=settingsField(optTools,label,String(profile?.parameters?.[key]??value),"number");field.min=String(min);field.max=String(max);field.step=String(step);ac[key]=field;
+  }
   for(const slot of [1,2]){
-    const field=settingsField(optTools,"Deye "+slot+" · AC ліміт, кВт","","number");
+    const field=settingsField(optTools,"Deye "+slot+" · AC ліміт, кВт",String(profile?.parameters?.["ac"+slot]??""),"number");
     field.min=".01";field.max="1000";field.step=".01";ac["ac"+slot]=field;
   }
   const optimize=element("button","rv7-range","Порівняти 19 кутів");optimize.type="button";optTools.appendChild(optimize);
-  add(box,element("h3","","Оптимізація нахилу · 0–90°"),element("p","subtle","Однакові години CAMS для всіх кутів. Зима — грудень–лютий. За температурної корекції PR означає решту втрат; NOCT 45 °C, коефіцієнт −0,35%/°C — сценарні припущення. AC ліміт необов’язковий і потребує DC потужності."),optTools,optBody);
+  add(box,element("h3","","Оптимізація нахилу · 0–90°"),element("p","subtle","Однакові години CAMS для всіх кутів. Зима — грудень–лютий. За температурної корекції PR означає решту втрат; NOCT і температурний коефіцієнт — сценарні параметри. AC ліміт необов’язковий і потребує DC потужності."),optTools,optBody);
   const scenarioCharts=element("details","solar-scenario-charts");add(scenarioCharts,element("summary","","Графіки опромінення та сценарного виробітку"),body);box.appendChild(scenarioCharts);
   scenarioCharts.addEventListener("toggle",()=>{if(scenarioCharts.open)refresh();});
   button.onclick=()=>{if(!scenarioCharts.open)scenarioCharts.open=true;else refresh();};
@@ -1071,7 +1077,10 @@ async function renderGroup(groups, title, cycle) {
     panes.overview.appendChild(host);technical.appendChild(track);
     renderSolarAnalysis(cycle,host,track).catch(()=>{if(current(cycle))host.textContent="Сонячна аналітика недоступна.";});
     renderWeatherStatus(cycle,panes.weather);renderSolarForecast(cycle,panes.weather);renderIndependentPvForecast(cycle,panes.weather);renderWeatherHistory(cycle,panes.weather);
-    renderCamsAnalysis(cycle,panes.resource);renderPoaScenario(cycle,panes.optimize);
+    renderCamsAnalysis(cycle,panes.resource);
+    const profile=await api("/weather/pv-profile").catch(()=>null);
+    if(!current(cycle))return;
+    renderPoaScenario(cycle,panes.optimize,profile);
   }
   let sharedDevice=null;
   if(["battery","grid","load"].includes(groups[0])){

@@ -44,3 +44,11 @@ are serialized in the public response or stored in the forecast payload cache.
 Use attribution to Open-Meteo and CC BY 4.0.
 
 Documentation: https://open-meteo.com/en/docs and https://open-meteo.com/en/pricing
+
+## Shared engineering profile
+
+If /etc/rakurs/pv-profile.json exists, its validated array parameters take
+precedence over legacy arrays in pv-forecast.json. Provider approval and key
+remain separate. See PV_PROFILE.md. Missing profile preserves backwards
+compatibility. Invalid profile fails closed. The forecast's GTI model retains
+provider albedo, independent of the historical scenario albedo.
