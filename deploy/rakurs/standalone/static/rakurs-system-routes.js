@@ -225,6 +225,104 @@ async function renderSettings(cycle) {
     "підтвердження порту, Modbus ID, окремого агента та дозволеного шлюза."));
 }
 
+function renderCaptureReview(health,cycle) {
+  const root=panel("Інженерне приймання Modbus",
+    "Перевірка збережених групових кадрів · 41 параметр профілю V64 · лише читання");
+  root.className+=" settings-panel capture-review";
+  root.appendChild(element("p","subtle","Повний довідковий профіль P3 (624 поля) аналізується окремо офлайн. Жодне значення тут не є підтвердженою живою телеметрією."));
+  const devices=(health?.devices||[]).filter(d=>d.member_verified&&d.transport_verified);
+  if(!devices.length){
+    root.appendChild(createEmpty("Фізичне приймання ще не виконано",
+      health?"Немає підтверджених фізичних джерел. Після підключення і групового читання тут будуть доступні докази.":"API стану Modbus недоступний."));
+    return root;
+  }
+  const controls=element("div","settings-fields");
+  const select=settingsField(controls,"Інвертор для приймання",devices[0].device_key,"select",
+    devices.map(d=>[d.device_key,deviceLabel(d)]));
+  const currentDevice=()=>devices.find(d=>d.device_key===select.value);
+  const uid=settingsField(controls,"Ідентифікатор циклу Modbus",
+    currentDevice()?.raw_capture?.cycle_id||"","text");
+  uid.maxLength=37;
+  const read=element("button","settings-save","Перевірити архівний цикл");
+  read.type="button";
+  const outcome=element("div","capture-review-result");
+  outcome.setAttribute("aria-live","polite");
+  let generation=0;
+  function reset(){
+    generation++;
+    read.disabled=false;
+    outcome.replaceChildren();
+  }
+  select.addEventListener("change",()=>{
+    uid.value=currentDevice()?.raw_capture?.cycle_id||"";
+    reset();
+  });
+  uid.addEventListener("input",reset);
+  add(root,controls,read,outcome);
+  read.addEventListener("click",async()=>{
+    const device=currentDevice(),id=uid.value.trim();
+    if(!device||!/^v64g_[0-9a-f]{32}$/.test(id)){
+      outcome.replaceChildren(element("p","parallel-warning","Вкажіть точний ідентифікатор збереженого циклу v64g_."));
+      return;
+    }
+    const token=++generation;
+    read.disabled=true;
+    outcome.replaceChildren(element("p","subtle","Перевіряємо збережені кадри та SHA-256…"));
+    try{
+      const data=await api("/parallel/candidate-review?"+new URLSearchParams({device:device.device_key,cycle_id:id}));
+      if(!current(cycle)||token!==generation)return;
+      if(data.capture_state==="not_found"){
+        outcome.replaceChildren(createEmpty("Цикл не знайдено","Для цього інвертора немає відповідного архівного циклу."));
+        return;
+      }
+      if(data.device_key!==device.device_key||data.cycle_id!==id||
+         data.profile_verified!==false||data.live_ingest_allowed!==false||
+         data.database_writes!==0||!Array.isArray(data.fields)||data.fields.length!==41)
+        throw new Error("Невідповідний пакет доказів");
+      const labels={candidate:"Кандидат",missing:"Немає даних",conflicting:"Суперечність",incomplete_frame:"Неповний кадр",sentinel:"Службове значення",out_of_range:"Поза діапазоном"};
+      outcome.replaceChildren();
+      outcome.appendChild(element("p","settings-state","Групи: "+data.received_groups+" / "+data.expected_groups+
+        " · Кандидати: "+data.candidate_count+" / "+data.fields.length));
+      outcome.appendChild(element("p","parallel-warning","Сумісність профілю з фізичним інвертором не підтверджена. Записів у MySQL: 0."));
+      const filterBar=element("div","settings-fields");
+      const filter=settingsField(filterBar,"Статус параметрів","all","select",[
+        ["all","Усі параметри"],["candidate","Кандидати"],["other","Потребують перевірки"]]);
+      outcome.appendChild(filterBar);
+      const wrap=element("div","table-wrap"), table=element("table","data-table");
+      const head=element("thead",""),tr=element("tr","");
+      for(const label of ["Параметр","Регістри","Значення","Статус","Доказ"])tr.appendChild(element("th","",label));
+      head.appendChild(tr);
+      const body=element("tbody","");
+      function fill(){
+        body.replaceChildren();
+        for(const row of data.fields){
+          if(filter.value==="candidate"&&row.state!=="candidate"||filter.value==="other"&&row.state==="candidate")continue;
+          const line=element("tr","");
+          const evidence=element("details","capture-review-evidence");
+          evidence.appendChild(element("summary","",row.source_payload_sha256?"SHA-256":"Немає кадру"));
+          for(const [label,value] of [["Слова",row.raw_words?.join(", ")],["Масштаб",row.scale],
+            ["Зміщення",row.offset],["Час",row.captured_at_utc?time(row.captured_at_utc):null],
+            ["UID",row.source_poll_uid],["SHA-256",row.source_payload_sha256]])
+            evidence.appendChild(element("p","subtle",label+": "+(value??"—")));
+          add(line,element("td","",row.field_key),
+            element("td","",(row.addresses||[]).join(", ")),
+            element("td","",row.state==="candidate"&&row.value_decimal!=null?String(row.value_decimal)+" "+(row.unit||""):"—"),
+            element("td","",labels[row.state]||"Невідомий статус"));
+          const td=element("td","");td.appendChild(evidence);line.appendChild(td);body.appendChild(line);
+        }
+      }
+      filter.addEventListener("change",fill);
+      fill();add(table,head,body);wrap.appendChild(table);outcome.appendChild(wrap);
+    }catch(error){
+      if(current(cycle)&&token===generation)
+        outcome.replaceChildren(createEmpty("Перевірка не виконана","Цикл відхилено або API недоступний. Значення не підставляються."));
+    }finally{
+      if(current(cycle)&&token===generation)read.disabled=false;
+    }
+  });
+  return root;
+}
+
 async function renderSystem(cycle) {
   addStatusMessage();
   section("Конфігурація системи", "Показники та пристрої MySQL");
@@ -248,6 +346,7 @@ async function renderSystem(cycle) {
     healthGrid.appendChild(card);
   }
   diagnostic.appendChild(healthGrid);main.appendChild(diagnostic);
+  main.appendChild(renderCaptureReview(health,cycle));
   const pane = panel("Єдина MySQL");
   const info = element("div", "kv");
   [
