@@ -80,18 +80,42 @@ if getent passwd rakurs-poller >/dev/null || getent group rakurs-poller >/dev/nu
     exit 1
 fi
 tmp="$(mktemp)"
-trap 'rm -f "$tmp"' EXIT
+created_user=0
+created_unit=0
+complete=0
+cleanup() {
+    rc=$?
+    trap - EXIT
+    rm -f "$tmp"
+    if [[ "$complete" == 0 ]]; then
+        # Only remove objects created by this invocation; never touch
+        # an existing account, credential, database, or commissioning state.
+        if [[ "$created_unit" == 1 ]]; then
+            sudo rm -f "$unit" || true
+            sudo systemctl daemon-reload || true
+        fi
+        if [[ "$created_user" == 1 ]]; then
+            sudo userdel rakurs-poller || true
+        fi
+        echo "POLLER_PREPARATION_FAILED=YES" >&2
+    fi
+    exit "$rc"
+}
+trap cleanup EXIT
 git -C "$root" show "$head:$relative/rakurs-poller.service" > "$tmp"
 sudo useradd --system --user-group --no-create-home --home-dir /nonexistent \
     --shell /usr/sbin/nologin rakurs-poller
+created_user=1
 # Validate actual file access as the new identity before installing a unit.
 sudo -u rakurs-poller env PYTHONPATH=/opt/rakurs \
     /var/lib/rakurs/.venv/bin/python -m standalone.poll_worker
 sudo install -o root -g root -m 0644 "$tmp" "$unit"
+created_unit=1
 sudo systemctl daemon-reload
 [[ "$(systemctl show rakurs-poller.service -p ActiveState --value)" == inactive ]]
 [[ "$(systemctl show rakurs-poller.service -p UnitFileState --value)" == disabled ]]
 sudo test ! -e "$marker"
+complete=1
 echo "POLLER_PREPARED=YES"
 echo "SERVICE_ENABLED=NO SERVICE_STARTED=NO COMMISSIONED=NO"
 echo "MODBUS_COMMANDS=0 MYSQL_WRITES=0"
