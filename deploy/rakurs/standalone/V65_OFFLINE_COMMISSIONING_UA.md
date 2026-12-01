@@ -42,10 +42,10 @@ bash deploy/rakurs/standalone/prepare_poller.sh --check
 
 Після CI, merge, штатного деплою відповідної ревізії та перевірки SHA:
 ```sh
-bash deploy/rakurs/standalone/prepare_poller.sh --prepare --git-ref <REVIEWED_FULL_SHA>
+bash deploy/rakurs/standalone/prepare_poller.sh --prepare --git-ref <REVIEWED_FULL_SHA> --wheelhouse <TRUSTED_WHEEL_DIRECTORY>
 ```
 
-Команда створює лише системного користувача без оболонки та unit.
+Команда створює системного користувача без оболонки, окремий root-owned runtime `/opt/rakurs-poller`, ізольований Python venv, каталог `/etc/rakurs-poller` та вимкнений unit. Перед підготовкою оператор має завантажити сумісні довірені wheel-пакети для `requirements.txt`; інсталятор використовує тільки локальний wheelhouse (`--no-index`, без source builds). Підготовлений runtime не оновлюється автоматично вебдеплоєм; повторна звірка SHA та окреме приймання оновлення агента обов'язкові.
 Перевіряє ідентичність розгорнутих модулів, офлайн-імпорт під окремим
 користувачем та неактивність unit. Не вмикає і не запускає агент.
 Не створює пароль, CA, allowlist або commissioning marker. Якщо вже
@@ -53,9 +53,9 @@ bash deploy/rakurs/standalone/prepare_poller.sh --prepare --git-ref <REVIEWED_FU
 помилці намагається прибрати тільки власні новостворені об'єкти.
 
 Наступні окремі етапи:
-- підтверджений CA MySQL та сертифікат сервера з SAN для його фактичної адреси;
+- підтверджений CA MySQL у `/etc/rakurs-poller/mysql-ca.pem` та сертифікат сервера з SAN для його фактичної адреси;
 - мінімальні права окремого MySQL-акаунта, без зміни прав вебакаунта;
-- файл пароля з власником rakurs-poller та режимом 0600;
+- `/etc/rakurs-poller/mysql_password` з власником rakurs-poller та режимом 0600;
 - доступ до необхідних каталогів без розширення прав на чужі секрети;
 - фізичне приймання, окрема реєстрація фізичних джерел і перевірена адреса кожного;
 - точний allowlist, операторський допуск і запуск лише після приймання.
