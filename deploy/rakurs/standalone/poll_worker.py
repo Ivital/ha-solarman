@@ -1,8 +1,8 @@
 """Fail-closed scheduled Modbus read collector for two commissioned Deye units.
 
 Disabled by default. No FC05/06/15/16 and no inverter configuration writes.
-Only one bounded FC03/04 probe per verified device per interval; preserves
-complete wire bytes and raw words using the existing archive pipeline.
+Default: one bounded FC03/04 probe per verified device per interval.
+Explicit raw-groups mode preserves independently verified raw replies.
 Decode to dashboard signals is intentionally blocked until verified mapping.
 """
 from __future__ import annotations
@@ -239,7 +239,13 @@ def runtime(db,state,*,device=None,error=None,attempt=False,success=False):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run",action="store_true")
+    parser.add_argument("--raw-groups",action="store_true",
+                        help="Opt-in candidate raw group capture; no decoded telemetry")
     args=parser.parse_args()
+    if args.raw_groups and not args.run:
+        parser.error("--raw-groups requires --run")
+    if args.raw_groups and os.getenv("RAKURS_RAW_GROUP_CAPTURE_APPROVED")!="YES":
+        raise PermissionError("Explicit raw group capture approval required")
     if not args.run:
         print("POLLER_PREFLIGHT=PASS")
         print("READ_FUNCTIONS=FC03,FC04")
@@ -249,6 +255,10 @@ def main():
         raise RuntimeError("Physical channel commissioning required")
     if not os.getenv("RAKURS_ALLOWED_GATEWAY_IPS"):
         raise RuntimeError("Explicit gateway allowlist is empty")
+    capture_groups=None
+    if args.raw_groups:
+        from .candidate_capture import capture_candidate_groups
+        capture_groups=capture_candidate_groups
     db=connect()
     last_run=0.0
     try:
@@ -288,9 +298,18 @@ def main():
                             continue
                         runtime(db,"probing",device=fresh["id"],attempt=True)
                         try:
-                            payload=poll_probe(fresh)
-                            result=persist(db,payload)
-                            if result["status"]=="saved" and payload["quality"]=="good":
+                            if capture_groups is not None:
+                                result=capture_groups(db,fresh,heartbeat=lambda: runtime(
+                                    db,"probing",device=fresh["id"],attempt=True))
+                                if result["state"]=="disabled":
+                                    interrupted=True
+                                    break
+                                ok=result["state"]=="complete"
+                            else:
+                                payload=poll_probe(fresh)
+                                result=persist(db,payload)
+                                ok=result["status"]=="saved" and payload["quality"]=="good"
+                            if ok:
                                 completed+=1
                                 runtime(db,"probing",device=device["id"],success=True)
                             else:
