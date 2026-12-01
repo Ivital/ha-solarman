@@ -1476,6 +1476,161 @@ def battery_night_plan():
 
 
 
+
+# V62 screening thresholds, not manufacturer limits or fault diagnoses.
+ANOMALY_RULES={
+    "balance_residual":{"absolute":Decimal("0.5"),"relative":Decimal("0.10"),"unit":"kWh"},
+    "shared_counter_difference":{"absolute":Decimal("0.1"),"relative":Decimal("0.05"),"unit":"kWh"},
+    "mppt_power_residual":{"absolute":Decimal("0.2"),"relative":Decimal("0.10"),"unit":"kW"},
+    "pv_sum_residual":{"absolute":Decimal("0.3"),"relative":Decimal("0.10"),"unit":"kW"},
+    "pv_pair_difference":{"absolute":Decimal("1"),"relative":Decimal("0.50"),"unit":"kW"},
+    "soc_pair_difference":{"absolute":Decimal("5"),"relative":Decimal("0"),"unit":"percentage_points"},
+    "load_above_history":{"absolute":Decimal("1"),"relative":Decimal("1"),"unit":"kWh"},
+}
+ANOMALY_SAMPLE_KEYS=(*INVERTER_ANALYTICS_KEYS,"battery_soc")
+
+def anomaly_sample_rows(devices,start,end):
+    if not devices:return []
+    ids=tuple(d["id"] for d in devices)
+    keys=ANOMALY_SAMPLE_KEYS
+    return rows("SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
+                "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+                "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
+                "AND s.signal_key IN ("+",".join(["%s"]*len(keys))+") "
+                "AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
+                "ORDER BY m.observed_at_utc LIMIT %s",
+                ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+
+
+def anomaly_report(profile,devices,samples,history):
+    """Group observations per rule/channel/hour. Missing tests never imply normality."""
+    from bisect import bisect_right
+    buckets=profile["buckets"]
+    starts=[b["start"] for b in buckets]
+    slots={int(d["slot_no"]):d for d in devices}
+    by_id={d["id"]:int(d["slot_no"]) for d in devices}
+    events={}
+    evaluated={}
+    def tested(rule):
+        evaluated[rule]=evaluated.get(rule,0)+1
+    def record(rule,category,index,slot,key,stamp,value=None,threshold=None,reference=None):
+        if not 0<=index<len(buckets):return
+        identity=(index,rule,slot,key)
+        event=events.get(identity)
+        if event is None:
+            b=buckets[index]
+            events[identity]={"rule":rule,"category":category,"slot":slot,"signal_key":key,
+                "device_key":slots.get(slot,{}).get("device_key"),"start":b["start"],"end":b["end"],
+                "local_key":b["local_key"],"first_at":stamp,"last_at":stamp,"peak_at":stamp,
+                "count":1,"value":value,"threshold":threshold,"reference":reference}
+        else:
+            event["count"]+=1
+            event["first_at"]=min(event["first_at"],stamp)
+            event["last_at"]=max(event["last_at"],stamp)
+            if value is not None and (event["value"] is None or abs(value)>abs(event["value"])):
+                event.update(value=value,threshold=threshold,reference=reference,peak_at=stamp)
+    def check(rule,category,index,slot,key,stamp,value,reference):
+        tested(rule)
+        p=ANOMALY_RULES[rule]
+        threshold=max(p["absolute"],p["relative"]*abs(reference))
+        if abs(value)>threshold:
+            record(rule,category,index,slot,key,stamp,value,threshold,reference)
+    balance=balance_report(profile)
+    baseline={h["start"]:h for h in history}
+    for i,(b,computed) in enumerate(zip(buckets,balance["buckets"])):
+        for slot,channels in ((1,b["channels"]),(2,b.get("secondary_shared",{}))):
+            for key,r in channels.items():
+                if slot==1 and key=="pv2":actual_slot=2
+                elif slot==1 and key=="pv1":actual_slot=1
+                else:actual_slot=slot
+                signal="pv_energy_total" if key in ("pv1","pv2") else key
+                if r.get("status") not in ("missing",None):
+                    tested("counter_quality")
+                if r.get("status") in ("reset","invalid") and r.get("last_at") is not None:
+                    record("counter_"+r["status"],"data_quality",i,actual_slot,signal,r["last_at"])
+        bal=computed["balance"]
+        if bal and computed["state"]=="full":
+            check("balance_residual","consistency",i,None,None,bal["last_at"],bal["residual_kwh"],
+                  max(bal["incoming_kwh"],bal["outgoing_kwh"]))
+        for key,r in computed["shared_comparison"].items():
+            if r["state"] in ("aligned","different"):
+                a=b["channels"][key]
+                c=b["secondary_shared"][key]
+                check("shared_counter_difference","consistency",i,2,key,r["last_at"],r["delta"],
+                      max(a["value"],c["value"]))
+        load=b["channels"].get("load_energy_total",{})
+        reference=baseline.get(b["start"],{}).get("load_kwh")
+        if load.get("status")=="full" and counter_window(load) is not None and reference is not None:
+            tested("load_above_history")
+            ref=Decimal(str(reference))
+            delta=Decimal(str(load["value"]))-ref
+            threshold=max(ANOMALY_RULES["load_above_history"]["absolute"],ref)
+            if delta>threshold:
+                record("load_above_history","observation",i,1,"load_energy_total",load["last_at"],delta,threshold,ref)
+    frames={}
+    invalid=0
+    sample_state="sample_limit" if samples is None else "available" if samples else "no_data"
+    for row in samples or []:
+        stamp=row["t"]
+        i=bisect_right(starts,stamp)-1
+        slot=by_id.get(row["device_id"])
+        key=row["signal_key"]
+        if slot is None or key not in ANOMALY_SAMPLE_KEYS or not 0<=i<len(buckets) or stamp>=buckets[i]["end"]:
+            continue
+        if key=="battery_soc":
+            try:
+                v=Decimal(str(row["v"]))
+                if row["unit"]!="%" or not v.is_finite() or not 0<=v<=100:v=None
+            except (ValueError,ArithmeticError):v=None
+        else:
+            v=inverter_sample_value(key,row["unit"],row["v"])
+        tested("sample_quality")
+        if v is None:
+            invalid+=1
+            record("sample_invalid","data_quality",i,slot,key,stamp)
+        else:
+            frames.setdefault(stamp,{})[(slot,key)]=v
+    for stamp,f in sorted(frames.items()):
+        i=bisect_right(starts,stamp)-1
+        for slot in slots:
+            for n in (1,2):
+                prefix=f"pv{n}_"
+                p,u,a=(f.get((slot,prefix+k)) for k in ("power","voltage","current"))
+                if None not in (p,u,a) and max(p,u*a/1000)>=Decimal("0.1"):
+                    calculated=u*a/1000
+                    check("mppt_power_residual","consistency",i,slot,prefix+"power",stamp,p-calculated,max(p,calculated))
+            pv,p1,p2=(f.get((slot,k)) for k in ("pv_power","pv1_power","pv2_power"))
+            if None not in (pv,p1,p2) and max(pv,p1+p2)>=Decimal("0.1"):
+                check("pv_sum_residual","consistency",i,slot,"pv_power",stamp,pv-p1-p2,max(pv,p1+p2))
+        a,b=(f.get((slot,"pv_power")) for slot in (1,2))
+        if None not in (a,b) and max(a,b)>=Decimal("1"):
+            check("pv_pair_difference","observation",i,1,"pv_power",stamp,a-b,max(a,b))
+        a,b=(f.get((slot,"battery_soc")) for slot in (1,2))
+        if None not in (a,b):
+            check("soc_pair_difference","consistency",i,2,"battery_soc",stamp,b-a,max(a,b))
+    ordered=sorted(events.values(),key=lambda e:(e["start"],e["category"],e["rule"],e["slot"] or 0,e["signal_key"] or ""))
+    return {"state":"available" if evaluated else "no_data","date":profile["date"],
+            "events":ordered,"evaluated":evaluated,"sample_state":sample_state,"valid_frame_count":len(frames),
+            "invalid_samples":invalid,"thresholds":ANOMALY_RULES,"physical_fault_verified":False,
+            "expected_hours":len(buckets),"full_balance_hours":balance["summary"]["full_buckets"],
+            "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY}
+
+
+@app.get("/api/v1/parallel/anomalies")
+def parallel_anomalies():
+    day,period=energy_profile_request()
+    if period!="day":abort(400,description="Діагностика аномалій: оберіть добу")
+    buckets=profile_bounds(day,"day")
+    devices=parallel_registered_devices()
+    profile=build_energy_profile(day,"day",compare_shared=True)
+    samples=anomaly_sample_rows(devices,buckets[0][0],buckets[-1][1])
+    if len(samples)>INVERTER_ANALYTICS_LIMIT:samples=None
+    primary=next((d for d in devices if d["slot_no"]==1),None)
+    today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    history=night_history_profile(day,buckets,primary,today)
+    return jsonify(serialize(anomaly_report(profile,devices,samples,history)))
+
+
 # Month heatmap: one metric per request, bounded SQL batches, real Kyiv hours.
 HEATMAP_METRICS={"pv":((1,"pv_energy_total"),(2,"pv_energy_total")),
                  "pv1":((1,"pv_energy_total"),),"pv2":((2,"pv_energy_total"),),

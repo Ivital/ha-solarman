@@ -276,6 +276,53 @@ class StandaloneMySqlTests(unittest.TestCase):
         counters[(0,"battery_charge_total")]["decreases"]=1
         self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["throughput_kwh"])
 
+    def test_anomaly_screening_grouped_exact_frames(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1);hi=lo+timedelta(hours=1)
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        def reading(v):
+            return {"status":"full","first_at":lo,"last_at":hi,"value":Decimal(str(v))}
+        channels={k:reading(v) for k,v in zip(module.BALANCE_CHANNELS,[5,1,8,0,0,0,0])}
+        secondary={k:reading(0) for k in module.ENERGY_COUNTERS[1:]}
+        secondary["load_energy_total"]=reading(7)
+        profile={"period":"day","date":"2026-01-01","sources":{},"buckets":[{"start":lo,"end":hi,"label":"02:00","local_key":"02:00+0200","channels":channels,"secondary_shared":secondary}]}
+        samples=[]
+        def put(slot,key,value,unit="kW",at=lo):
+            samples.append({"device_id":slot,"signal_key":key,"v":value,"unit":unit,"t":at})
+        for stamp,p in [(lo,5),(lo+timedelta(minutes=1),6)]:
+            put(1,"pv1_power",p,at=stamp);put(1,"pv1_voltage",300,"V",stamp);put(1,"pv1_current",10,"A",stamp)
+        put(1,"pv_power",5);put(2,"pv_power",0)
+        put(1,"battery_soc",60,"%");put(2,"battery_soc",40,"%")
+        put(2,"battery_soc",120,"%",lo+timedelta(minutes=1))
+        put(1,"pv2_power",7,at=lo+timedelta(minutes=2))
+        put(1,"pv2_voltage",300,"V",lo+timedelta(minutes=3))
+        put(1,"pv2_current",10,"A",lo+timedelta(minutes=3))
+        r=module.anomaly_report(profile,devices,samples,[{"start":lo,"load_kwh":2}])
+        events={e["rule"]:e for e in r["events"]}
+        self.assertEqual(events["mppt_power_residual"]["count"],2)
+        self.assertEqual(events["mppt_power_residual"]["value"],3)
+        self.assertEqual(events["mppt_power_residual"]["peak_at"],lo+timedelta(minutes=1))
+        self.assertEqual(events["soc_pair_difference"]["value"],-20)
+        self.assertEqual(events["sample_invalid"]["count"],1)
+        self.assertIn("balance_residual",events)
+        self.assertIn("shared_counter_difference",events)
+        self.assertIn("load_above_history",events)
+        self.assertNotIn("pv_sum_residual",events)
+        self.assertEqual(r["evaluated"]["mppt_power_residual"],2)
+        self.assertFalse(r["physical_fault_verified"])
+        r=module.anomaly_report(profile,devices,None,[])
+        self.assertEqual(r["sample_state"],"sample_limit")
+        self.assertNotIn("mppt_power_residual",r["evaluated"])
+
+    def test_anomaly_api_validation_and_read_only_limit(self):
+        empty={"period":"day","date":"2026-01-01","sources":{},"buckets":[]}
+        with patch.object(module,"parallel_registered_devices",return_value=[]),patch.object(module,"build_energy_profile",return_value=empty),patch.object(module,"anomaly_sample_rows",return_value=[{},{}]),patch.object(module,"INVERTER_ANALYTICS_LIMIT",1),patch.object(module,"night_history_profile",return_value=[]):
+            r=self.client.get("/api/v1/parallel/anomalies?date=2026-01-01")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["sample_state"],"sample_limit")
+            self.assertEqual(r.get_json()["state"],"no_data")
+            self.assertEqual(self.client.get("/api/v1/parallel/anomalies?date=2026-01-01&period=year").status_code,400)
+
     def test_energy_heatmap_zero_partial_reset_and_dst(self):
         from datetime import datetime,timedelta
         day=datetime(2026,10,25)

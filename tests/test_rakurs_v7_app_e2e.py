@@ -272,6 +272,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"state":"available","first_utc":"2025-01-01T00:00:00Z","end_utc":MEASURED,"summary":summary,"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00",**summary}]})
         elif path == "/api/v1/weather/history":
             self.reply({"state":"available","imported_at_utc":MEASURED,"summary":{"expected_hours":24,"ghi_wh_m2":1200,"clear_wh_m2":2000,"coverage":{"ghi_wh_m2":24,"clear_wh_m2":24}},"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}},{"start":"2026-11-24T23:00:00Z","end":"2026-11-25T00:00:00Z","label":"01:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}}]})
+        elif path == "/api/v1/parallel/anomalies":
+            self.reply({"state":"available","full_balance_hours":1,"expected_hours":24,"valid_frame_count":2,"sample_state":"available","history_days":7,"thresholds":{"mppt_power_residual":{"absolute":.2,"relative":.1,"unit":"kW"}},"evaluated":{"mppt_power_residual":2},"events":[{"category":"consistency","rule":"mppt_power_residual","slot":1,"signal_key":"pv1_power","device_key":D1,"local_key":"02:00+0200","peak_at":MEASURED,"count":2,"value":3,"threshold":.6}]})
         elif path == "/api/v1/parallel/inverter-analytics":
             stat={"count":2,"mean":3,"min":2,"max":4,"max_at":MEASURED}
             self.reply({"state":"available","frame_count":2,"active_power_floor_kw":.1,"inverters":[{"slot":slot,"device_key":D1 if slot==1 else D2,"pv":stat,"ac_output":stat,"temperature":stat,"simultaneous_pv_ac_samples":2,"pv_minus_mppt_sum_kw":stat,"trackers":[{"mppt":n,"power":stat,"voltage":stat,"current":stat,"aligned_triplets":2,"active_triplets":1,"active_absolute_residual_kw":stat} for n in (1,2)]} for slot in (1,2)],"comparisons":{k:{"slot1":stat,"slot2":stat,"absolute_difference":stat} for k in ("pv_power","output_power","inverter_temperature","pv1_power","pv2_power")}})
@@ -967,6 +969,13 @@ def run():
                             assert inv.locator("table").nth(1).locator("tbody tr").count()==4
                             assert "не дають ККД" in inv.inner_text()
                             inv.screenshot(path=str(OUT/f"inverter-analytics-{width}.png"))
+                            anomalies=page.locator(".parallel-anomalies")
+                            anomalies.locator("summary").first.click()
+                            anomalies.get_by_text("MPPT: P − UI",exact=True).wait_for()
+                            anomalies.get_by_label("Категорія аномалій").select_option("observation")
+                            assert "відхилень не виявлено серед виконаних перевірок" in anomalies.inner_text()
+                            anomalies.get_by_label("Категорія аномалій").select_option("all")
+                            anomalies.screenshot(path=str(OUT/f"anomalies-{width}.png"))
                             assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2
                             panel=page.locator(".pair-comparison")
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
