@@ -784,6 +784,8 @@ def run():
                             heatmap.locator(".energy-heat-cell.zero").wait_for()
                             assert heatmap.locator(".energy-heat-cell.partial").count()==1
                             assert heatmap.locator(".energy-heat-cell.missing").count()==1
+                            if width>=1200:
+                                assert heatmap.locator(".energy-heat-table").evaluate("(el)=>el.getBoundingClientRect().width>=el.parentElement.clientWidth-3")
                             heatmap.locator(".energy-heat-cell.zero").click()
                             assert "0 кВт·год" in heatmap.locator(".energy-heat-detail").inner_text()
                             heatmap.screenshot(path=str(OUT/f"energy-heatmap-{width}.png"))
@@ -1126,6 +1128,9 @@ def run():
                 page.wait_for_selector(".history-workspace .product-echarts[data-engine=echarts]")
                 assert page.evaluate("RakursProductCharts.getCursor()")==selected
                 assert page.evaluate("RakursProductCharts.getRange()")==initial_range
+                duration=(initial_range["end"]-initial_range["start"])/3600000
+                preset=next((str(h) for h in (1,6,12,24,72,168) if abs(h-duration)<1/3600),"custom")
+                assert page.get_by_label("Період історії").input_value()==preset
                 assert page.locator(".history-workspace .product-echarts").first.get_attribute("data-stamp")==selected
                 page.evaluate("location.hash='#/system'")
                 page.wait_for_selector(".product-health")
