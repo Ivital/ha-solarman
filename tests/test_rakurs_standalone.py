@@ -82,7 +82,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         plan=plan_candidate_reads(fields)
         self.assertFalse(plan["profile_verified"])
         self.assertFalse(plan["live_ingest_allowed"])
-        self.assertEqual(len(plan["requests"]),7)
+        self.assertEqual(len(plan["requests"]),11)
         for field in fields:
             self.assertTrue(any(
                 r["function_code"]==field.function_code and
@@ -103,6 +103,21 @@ class StandaloneMySqlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan_candidate_reads(overlap,maximum_words=1)
 
+    def test_v64_v1053_documented_energy_and_signed_ct_fields(self):
+        from standalone.register_decoder import candidate_fields
+        fields={f.key:f for f in candidate_fields()}
+        for name,low in (("battery_charge",516),("battery_discharge",518),
+                         ("grid_import",522),("grid_export",524),("load_energy",527)):
+            f=fields[name+"_total"]
+            self.assertEqual(f.addresses,(low+1,low))
+            self.assertEqual(f.decode([1,2]),(Decimal("6553.8"),"candidate"))
+            self.assertFalse(f.signed)
+        self.assertFalse(any(534 in f.addresses or 535 in f.addresses for f in fields.values()))
+        self.assertEqual(fields["battery1_current"].decode([65535]),(Decimal("-.01"),"candidate"))
+        self.assertEqual(fields["grid_l2_voltage"].addresses,(599,))
+        self.assertEqual(fields["external_ct3_current"].addresses,(615,))
+        self.assertEqual(fields["internal_ct1_current"].decode([65534]),(Decimal("-.02"),"candidate"))
+
     def test_v64_candidate_decoder_numeric_formats(self):
         from standalone.register_decoder import Field,candidate_fields
         field=Field("test","kWh",(11,10),Decimal(".1"))
@@ -117,7 +132,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(check.decode([65535]),(None,"sentinel"))
         self.assertEqual(check.decode([101]),(None,"out_of_range"))
         self.assertEqual(check.decode([0]),(Decimal(0),"candidate"))
-        self.assertEqual(len(candidate_fields()),21)
+        self.assertEqual(len(candidate_fields()),41)
         with self.assertRaises(ValueError):Field("bad","V",(1,1))
         with self.assertRaises(ValueError):check.decode([True])
 
