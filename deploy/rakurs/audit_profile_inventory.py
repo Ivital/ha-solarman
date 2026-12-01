@@ -117,6 +117,73 @@ def inventory(profile_path=PROFILE, catalog_path=CATALOG, reference_path=REFEREN
             "profile_verified":False,"live_ingest_allowed":False}
 
 
+def decode_scalar_reference(entry, words, *, variant=None):
+    """Offline numeric reference conversion; never publish as telemetry.
+
+    Words must be from one frame in upstream register order (LSW first).
+    No fallback defaults, model inference, pack discovery or control writes.
+    """
+    from decimal import Decimal, localcontext
+    item=entry["definition"]
+    rule=item.get("rule")
+    state=entry["classification"]
+    if state not in ("scalar_reference","model_dependent","restricted_numeric"):
+        return {"state":"unsupported_reference","value":None,"live_ingest_allowed":False}
+    if rule not in NUMERIC or TRANSFORMS.intersection(item) or "sensors" in item:
+        return {"state":"unsupported_reference","value":None,"live_ingest_allowed":False}
+    if variant is not None and (type(variant) is not int or variant<0):
+        raise ValueError("Explicit nonnegative model variant index required")
+    def select(value):
+        if isinstance(value,list):
+            if variant is None or variant>=len(value):
+                raise LookupError("Model variant required")
+            return value[variant]
+        return value
+    def result(state,value=None):
+        return {"state":state,"value":value,"profile_verified":False,
+                "live_ingest_allowed":False}
+    try:
+        registers=item.get("registers",[])
+        if registers and all(isinstance(x,list) for x in registers):
+            registers=select(registers)
+        scale=Decimal(str(select(item.get("scale",1))))
+        offset=Decimal(str(select(item.get("offset",0))))
+        bounds={}
+        for name in ("range","validation"):
+            spec=item.get(name) or {}
+            if not isinstance(spec,dict) or any(k in spec for k in ("dev","invalidate_all")):
+                return result("unsupported_reference")
+            bounds[name]=tuple(Decimal(str(select(spec[k]))) if spec.get(k) is not None
+                               else None for k in ("min","max"))
+    except LookupError:
+        return result("variant_required")
+    except (ValueError,TypeError,ArithmeticError):
+        return result("unsupported_reference")
+    if (len(registers) not in (1,2,4) or len(set(registers))!=len(registers)
+            or not scale.is_finite() or not offset.is_finite() or scale==0
+            or any(b is not None and not b.is_finite() for pair in bounds.values() for b in pair)):
+        return result("unsupported_reference")
+    if (len(words)!=len(registers) or any(type(w) is not int or not 0<=w<=65535 for w in words)):
+        raise ValueError("Exact uint16 words required")
+    raw=sum(w << (16*i) for i,w in enumerate(words))
+    bits=16*len(words)
+    if rule in (2,4) and raw & (1 << (bits-1)):
+        raw -= 1 << bits
+    def within(value,pair):
+        lo,hi=pair
+        return (lo is None or lo<=value) and (hi is None or value<=hi)
+    if not within(raw,bounds["range"]):
+        return result("raw_out_of_range")
+    with localcontext() as ctx:
+        ctx.prec=80
+        value=(Decimal(raw)-offset)*scale
+    if not within(value,bounds["validation"]):
+        return result("physical_out_of_range")
+    return {**result("candidate",str(value)),"registers_source_order":registers,
+            "raw_words":list(words),"model_variant":variant,
+            "scale":str(scale),"offset_subtracted":str(offset)}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json",action="store_true",help="Emit complete audit JSON to stdout")
