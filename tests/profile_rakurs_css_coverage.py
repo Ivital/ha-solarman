@@ -16,7 +16,7 @@ import test_rakurs_v7_app_e2e as fixture
 BUNDLE = "/static/rakurs-overview.bundle.css"
 ROUTES = {
     "pv": ".solar-tabs .solar-tab",
-    "battery": ".product-metric-catalog .metric",
+    "battery": ".battery-history .battery-plots .product-timeseries",
     "grid": ".product-metric-catalog .metric",
     "load": ".product-metric-catalog .metric",
     "inverter": ".product-metric-catalog .metric",
@@ -95,6 +95,26 @@ def run():
                                     page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                                     routes.append("pv:" + pane)
                                 tabs.get_by_role("button", name="Огляд", exact=True).click()
+                            if route == "battery":
+                                tabs = page.locator(".battery-tabs")
+                                for label, pane, target in (
+                                    ("Енергетика", "energy", ".battery-energy-analytics"),
+                                    ("BMS", "bms", ".bms-summary"),
+                                    ("Планування заряду", "planning", ".battery-night-plan"),
+                                    ("Усі параметри", "technical", ".product-metric-catalog .metric"),
+                                ):
+                                    tabs.get_by_role("button", name=label, exact=True).click()
+                                    active = page.locator(".battery-pane-" + pane)
+                                    active.locator(target).first.wait_for(state="visible")
+                                    assert page.locator(".battery-pane:visible").count() == 1
+                                    if pane in {"energy","planning"}:
+                                        section=active.locator(target)
+                                        if section.get_attribute("open") is None:
+                                            section.locator("summary").first.click()
+                                        section.locator(".product-analytics-controls").first.wait_for(state="visible")
+                                    page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+                                    routes.append("battery:" + pane)
+                                tabs.get_by_role("button", name="Огляд і комірки", exact=True).click()
                         result = cdp.send("CSS.stopRuleUsageTracking")
                         assert sheets, "Bundle not observed by Chromium CSS domain"
                         case_observed, case_used = set(), set()
