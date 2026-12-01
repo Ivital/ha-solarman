@@ -295,13 +295,12 @@ async function renderParallel(cycle) {
     card.title=(report?.reading?.observed_at_utc?time(report.reading.observed_at_utc):"Час відсутній")+" · "+note+" · один звіт, без підсумовування";strip.appendChild(card);
   }
   const comparison=element("section","product-analytics pair-comparison");
-  add(main,strip,comparison);
+  const grid = element("div", "parallel-devices");
+  add(main,strip,grid,comparison);
   renderEnergyBalance(cycle,main,devices);
   renderInverterAnalytics(cycle,main,devices);
   renderAnomalies(cycle,main,devices);
   renderPairComparison(comparison,devices,cycle).catch(()=>{if(current(cycle))comparison.appendChild(createEmpty("Історія порівняння недоступна","Спробуйте оновити сторінку."));});
-  const grid = element("div", "parallel-devices");
-  main.appendChild(grid);
   await Promise.all(devices.map(async (device,i) => {
     const query = "?device=" + encodeURIComponent(device.device_key);
     const card = element("article", "parallel-device");
