@@ -184,6 +184,130 @@ def decode_scalar_reference(entry, words, *, variant=None):
             "scale":str(scale),"offset_subtracted":str(offset)}
 
 
+def decode_formatted_reference(entry, words):
+    """Decode literal P3 text, version, clock and simple unsigned bit/enum forms.
+
+    Offline reference only; no implicit enum defaults, no write controls,
+    no cross-frame assembly, no selection of unspecified model variants.
+    """
+    from datetime import datetime, time
+    item=entry["definition"]
+    rule=item.get("rule")
+    registers=item.get("registers",[])
+    def result(state,value=None,**extra):
+        return {"state":state,"value":value,"profile_verified":False,
+                "live_ingest_allowed":False,**extra}
+    if (not registers or any(type(r) is not int for r in registers)
+            or "sensors" in item or len(set(registers))!=len(registers)):
+        return result("unsupported_reference")
+    if len(words)!=len(registers) or any(type(w) is not int or not 0<=w<=65535 for w in words):
+        raise ValueError("Exact uint16 words required")
+    def done(value,**extra):
+        return result("candidate",value,raw_words=list(words),
+                      registers_source_order=registers,**extra)
+    if rule==5:
+        data=b"".join(w.to_bytes(2,"little" if "reverse_bytes" in item else "big")
+                      for w in words)
+        # Keep original words; strip only trailing NUL padding.
+        try:
+            value=data.rstrip(b"\x00").decode("ascii")
+        except UnicodeDecodeError:
+            return result("invalid_ascii")
+        if any(not 32<=ord(c)<=126 for c in value):
+            return result("invalid_ascii")
+        return done(value)
+    if rule==7:
+        delimiter=item.get("delimiter",".")
+        if isinstance(delimiter,str):
+            digit,register=delimiter,"-"
+        elif isinstance(delimiter,dict):
+            digit,register=delimiter.get("digit","."),delimiter.get("register","-")
+        else:
+            return result("unsupported_reference")
+        if not isinstance(digit,str) or not isinstance(register,str):
+            return result("unsupported_reference")
+        parts=[]
+        for word in words:
+            nibbles=[(word>>shift)&15 for shift in (12,8,4,0)]
+            parts.append(digit.join(format(n,"X") if "hex" in item else str(n)
+                                    for n in nibbles))
+        value=register.join(parts)
+        if item.get("remove") is not None:
+            value=value.replace(item["remove"],"")
+        return done(value)
+    if rule==9 and len(words)==1 and not {"hex","dec","offset"}.intersection(item):
+        h,m=divmod(words[0],100)
+        try:
+            return done(time(h,m).strftime("%H:%M"))
+        except ValueError:
+            return result("invalid_time")
+    if rule==8 and len(words)==3:
+        y,month=divmod(words[0],256)
+        day,hour=divmod(words[1],256)
+        minute,second=divmod(words[2],256)
+        # P3 uses a two-digit year. Preserve it; do not infer the century
+        # or assign a timezone to the inverter clock.
+        if not 0<=y<=99:
+            return result("invalid_datetime")
+        try:
+            datetime(2000+y,month,day,hour,minute,second)
+        except ValueError:
+            return result("invalid_datetime")
+        return done(f"{y:02d}/{month:02d}/{day:02d} {hour:02d}:{minute:02d}:{second:02d}",
+                    century_confirmed=False,timezone_confirmed=False)
+    if rule not in (1,3) or len(words)>4 or not {"lookup","mask","bit"}.intersection(item):
+        return result("unsupported_reference")
+    if {"bitmask","magnitude","inverted","uint","name_lookup","enabled_lookup","value",
+        "scale","offset"}.intersection(item):
+        return result("unsupported_reference")
+    raw=sum(w << (16*i) for i,w in enumerate(words))
+    def bounded(value,spec):
+        if not isinstance(spec,dict) or {"dev","invalidate_all"}.intersection(spec):
+            return None
+        for name in ("min","max"):
+            b=spec.get(name)
+            if b is not None and type(b) is not int:
+                return None
+            if b is not None and (value<b if name=="min" else value>b):
+                return False
+        return True
+    valid=bounded(raw,item.get("range") or {})
+    if valid is None:return result("unsupported_reference")
+    if not valid:return result("raw_out_of_range")
+    value=raw
+    if "mask" in item:
+        mask=item["mask"]
+        if type(mask) is not int or not 0<=mask<1<<(16*len(words)):
+            return result("unsupported_reference")
+        value &= mask
+    if "bit" in item:
+        bit=item["bit"]
+        if type(bit) is not int or not 0<=bit<16*len(words):
+            return result("unsupported_reference")
+        value=(value>>bit)&1
+    if "divide" in item:
+        divisor=item["divide"]
+        if type(divisor) is not int or divisor<=0 or "lookup" in item:
+            return result("unsupported_reference")
+        value//=divisor
+    valid=bounded(value,item.get("validation") or {})
+    if valid is None:return result("unsupported_reference")
+    if not valid:return result("physical_out_of_range")
+    if "lookup" in item:
+        matches=[]
+        for option in item["lookup"]:
+            if not isinstance(option,dict) or {"mode","bit"}.intersection(option):
+                return result("unsupported_reference")
+            keys=option.get("key")
+            keys=keys if isinstance(keys,list) else [keys]
+            if any(type(k) is int and k==value for k in keys):
+                matches.append(option.get("value"))
+        if len(matches)!=1:
+            return result("unknown_enum" if not matches else "ambiguous_enum",raw_code=value)
+        return done(matches[0],raw_code=value)
+    return done(value)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json",action="store_true",help="Emit complete audit JSON to stdout")
