@@ -535,6 +535,113 @@ def parallel_comparison():
                               "frames":[{"t":s,"v":aligned[s]} for s in sorted(selected)]}))
 
 
+
+# Sample statistics deliberately not integrated over time. Only exact timestamps
+# enter comparisons; no inferred DC/AC efficiency or string-fault diagnosis.
+INVERTER_ANALYTICS_KEYS=("pv_power","output_power","inverter_temperature",
+    *(f"pv{n}_{field}" for n in (1,2) for field in ("power","voltage","current")))
+INVERTER_ANALYTICS_LIMIT=100000
+
+def inverter_sample_value(key,unit,value):
+    units={"power":{"кВт","kW"},"voltage":{"В","V"},"current":{"А","A"},
+           "temperature":{"°C","°С"}}
+    if unit not in units[key.rsplit("_",1)[-1]] or value is None:
+        return None
+    try:v=Decimal(str(value))
+    except (ValueError,ArithmeticError):return None
+    if not v.is_finite() or (key.startswith("pv") and v<0):
+        return None
+    return v
+
+
+def inverter_sample_statistics(points):
+    if not points:
+        return {"count":0,"mean":None,"min":None,"max":None,"max_at":None}
+    peak=max(points,key=lambda p:p[1])
+    return {"count":len(points),"mean":sum(v for _,v in points)/len(points),
+            "min":min(v for _,v in points),"max":peak[1],"max_at":peak[0]}
+
+
+def inverter_analytics_report(samples,devices,start,end):
+    slots={d["id"]:int(d["slot_no"]) for d in devices}
+    frames={}
+    for row in samples:
+        stamp=row["t"]
+        slot=slots.get(row["device_id"])
+        key=row["signal_key"]
+        if slot is None or key not in INVERTER_ANALYTICS_KEYS or not start<=stamp<=end:
+            continue
+        value=inverter_sample_value(key,row["unit"],row["v"])
+        if value is not None:
+            frames.setdefault(stamp,{})[(slot,key)]=value
+    comparisons={}
+    for key in INVERTER_ANALYTICS_KEYS:
+        pairs=[(t,f[(1,key)],f[(2,key)]) for t,f in sorted(frames.items()) if (1,key) in f and (2,key) in f]
+        comparisons[key]={"slot1":inverter_sample_statistics([(t,a) for t,a,b in pairs]),
+                          "slot2":inverter_sample_statistics([(t,b) for t,a,b in pairs]),
+                          "absolute_difference":inverter_sample_statistics([(t,abs(a-b)) for t,a,b in pairs])}
+    inverters=[]
+    for d in sorted(devices,key=lambda d:d["slot_no"]):
+        slot=int(d["slot_no"])
+        def points(key):
+            return [(t,f[(slot,key)]) for t,f in sorted(frames.items()) if (slot,key) in f]
+        trackers=[]
+        for n in (1,2):
+            prefix=f"pv{n}_"
+            triplets=[(t,f[(slot,prefix+"power")],f[(slot,prefix+"voltage")],f[(slot,prefix+"current")])
+                      for t,f in sorted(frames.items()) if all((slot,prefix+k) in f for k in ("power","voltage","current"))]
+            residual=[(t,p-v*i/1000) for t,p,v,i in triplets]
+            active=[(t,p-v*i/1000) for t,p,v,i in triplets if p>=Decimal("0.1") and v>0 and i>0]
+            trackers.append({"mppt":n,"power":inverter_sample_statistics(points(prefix+"power")),
+                "voltage":inverter_sample_statistics(points(prefix+"voltage")),"current":inverter_sample_statistics(points(prefix+"current")),
+                "aligned_triplets":len(triplets),"active_triplets":len(active),
+                "zero_power_samples":sum(v==0 for _,v in points(prefix+"power")),
+                "power_minus_vi_kw":inverter_sample_statistics(residual),
+                "active_absolute_residual_kw":inverter_sample_statistics([(t,abs(v)) for t,v in active])})
+        pv_parts=[(t,f[(slot,"pv_power")]-f[(slot,"pv1_power")]-f[(slot,"pv2_power")]) for t,f in sorted(frames.items())
+                  if all((slot,k) in f for k in ("pv_power","pv1_power","pv2_power"))]
+        simultaneous=[(t,f[(slot,"pv_power")],f[(slot,"output_power")]) for t,f in sorted(frames.items())
+                      if (slot,"pv_power") in f and (slot,"output_power") in f]
+        inverters.append({"slot":slot,"device_key":d["device_key"],"trackers":trackers,
+                          "pv":inverter_sample_statistics(points("pv_power")),
+                          "ac_output":inverter_sample_statistics(points("output_power")),
+                          "temperature":inverter_sample_statistics(points("inverter_temperature")),
+                          "pv_minus_mppt_sum_kw":inverter_sample_statistics(pv_parts),
+                          "simultaneous_pv_ac_samples":len(simultaneous)})
+    return {"state":"available" if frames else "no_data","start":start,"end":end,
+            "frame_count":len(frames),"inverters":inverters,"comparisons":comparisons,
+            "active_power_floor_kw":Decimal("0.1"),"method":"exact_timestamp_unweighted_sample_statistics",
+            "efficiency_verified":False,"physical_topology_verified":False}
+
+
+@app.get("/api/v1/parallel/inverter-analytics")
+def inverter_analytics():
+    day=request.args.get("date","")
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",day):
+            raise ValueError("date")
+        selected=datetime.strptime(day,"%Y-%m-%d")
+        if not 2000<=selected.year<=2100:raise ValueError("year")
+    except ValueError:
+        abort(400,description="Некоректна дата")
+    buckets=profile_bounds(selected,"day")
+    start,end=buckets[0][0],buckets[-1][1]
+    devices=parallel_registered_devices()
+    if not devices:return jsonify(serialize(inverter_analytics_report([],[],start,end)))
+    ids=tuple(d["id"] for d in devices)
+    keys=INVERTER_ANALYTICS_KEYS
+    samples=rows("SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
+                 "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+                 "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
+                 "AND s.signal_key IN ("+",".join(["%s"]*len(keys))+") "
+                 "AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
+                 "ORDER BY m.observed_at_utc LIMIT %s",
+                 ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+    if len(samples)>INVERTER_ANALYTICS_LIMIT:
+        return jsonify({"state":"sample_limit","limit":INVERTER_ANALYTICS_LIMIT,"inverters":[],"comparisons":{}})
+    return jsonify(serialize(inverter_analytics_report(samples,devices,start,end)))
+
+
 LOAD_KEYS = ("load_power", "load_l1_power", "load_l2_power", "load_l3_power")
 
 

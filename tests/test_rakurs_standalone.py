@@ -185,6 +185,39 @@ class StandaloneMySqlTests(unittest.TestCase):
         channels["pv1"]=reading(3,status="reset")
         self.assertIsNone(module.balance_report(base)["summary"]["residual_kwh"])
 
+    def test_inverter_analytics_exact_frames_and_units(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1); later=lo+timedelta(minutes=1)
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        samples=[]
+        def put(slot,key,value,unit="kW",at=lo):
+            samples.append({"device_id":slot,"signal_key":key,"v":value,"unit":unit,"t":at})
+        put(1,"pv_power",5);put(2,"pv_power",7)
+        put(1,"pv_power",100,at=later)
+        put(1,"pv1_power",3);put(1,"pv1_voltage",300,"V");put(1,"pv1_current",10,"A")
+        put(1,"pv2_power",2);put(1,"pv2_voltage",200,"V");put(1,"pv2_current",9,"A")
+        put(2,"pv1_power",4);put(2,"pv1_voltage",400,"V");put(2,"pv1_current",10,"A",later)
+        put(1,"pv1_current",999,"mA",later)
+        put(2,"pv2_power",0);put(2,"pv2_voltage",0,"V");put(2,"pv2_current",0,"A")
+        put(1,"output_power",-1)
+        report=module.inverter_analytics_report(samples,devices,lo,hi)
+        self.assertEqual(report["comparisons"]["pv_power"]["slot1"]["mean"],5)
+        self.assertEqual(report["comparisons"]["pv_power"]["absolute_difference"]["max"],2)
+        self.assertEqual(report["inverters"][0]["pv"]["max"],100)
+        self.assertEqual(report["inverters"][0]["pv_minus_mppt_sum_kw"]["mean"],0)
+        self.assertEqual(report["inverters"][0]["trackers"][0]["active_absolute_residual_kw"]["max"],0)
+        self.assertEqual(report["inverters"][0]["trackers"][1]["active_absolute_residual_kw"]["max"],Decimal("0.2"))
+        self.assertEqual(report["inverters"][1]["trackers"][0]["aligned_triplets"],0)
+        self.assertEqual(report["inverters"][1]["trackers"][1]["active_triplets"],0)
+        self.assertEqual(report["inverters"][0]["ac_output"]["min"],-1)
+        self.assertFalse(report["efficiency_verified"])
+
+    def test_inverter_analytics_date_and_sample_limit(self):
+        with patch.object(module,"parallel_registered_devices",return_value=[{"id":1,"slot_no":1,"device_key":"a"}]),patch.object(module,"INVERTER_ANALYTICS_LIMIT",1):
+            self.data_rows=lambda sql,params: [{},{}]
+            self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=2026-01-01").get_json()["state"],"sample_limit")
+            self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=bad").status_code,400)
+
     def test_energy_balance_api_read_only(self):
         with patch.object(module,"build_energy_profile",return_value={"period":"day","date":"2026-01-01","sources":{},"buckets":[]}) as build:
             r=self.client.get("/api/v1/energy/balance?period=day&date=2026-01-01")
