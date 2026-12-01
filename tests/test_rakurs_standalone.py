@@ -168,6 +168,36 @@ class StandaloneMySqlTests(unittest.TestCase):
         p["signals"]=[{"signal_key":"counter","value_decimal":1}]
         with self.assertRaises(PayloadError):decode_candidate(p,[field])
 
+        from standalone.register_decoder import assemble_candidate_cycle
+        fields=[Field("counter","kWh",(11,10),Decimal(".1")),
+                Field("soc","%",(20,),minimum=Decimal(0),maximum=Decimal(100))]
+        first=payload([frame(1,10,[2,1])])
+        second=payload([frame(1,20,[65])])
+        second["poll_uid"]="offline_test_456"
+        second["observed_at_utc"]="2026-12-01T10:00:02Z"
+        result=assemble_candidate_cycle([first,second],fields=fields)
+        self.assertEqual(result["state"],"complete_capture")
+        self.assertEqual(result["duration_seconds"],2)
+        self.assertFalse(result["profile_verified"])
+        self.assertFalse(result["live_ingest_allowed"])
+        self.assertEqual(result["captures"],[first,second])
+        self.assertEqual([r["value_decimal"] for r in result["candidate_values"]],
+                         [Decimal("6553.8"),Decimal(65)])
+        partial=assemble_candidate_cycle([first],fields=fields)
+        self.assertEqual(partial["state"],"partial_capture")
+        self.assertEqual(partial["missing_groups"],[(3,20,1)])
+        self.assertIsNone(partial["candidate_values"][1]["value_decimal"])
+        with self.assertRaises(ValueError):
+            assemble_candidate_cycle([first,first],fields=fields)
+        with self.assertRaises(ValueError):
+            assemble_candidate_cycle([first,second],fields=fields,maximum_span_seconds=1)
+        with self.assertRaises(ValueError):
+            assemble_candidate_cycle([first,dict(second,device_key="deye_inverter_2")],fields=fields)
+        second["frames"][0]["words"]=[66]
+        with self.assertRaises(PayloadError):
+            assemble_candidate_cycle([first,second],fields=fields)
+
+
     def test_live_mysql_preflight_stages_importable_package(self):
         # Exercise the exact module allowlist used by the production preflight
         # without connecting to MySQL or using any service credentials.
