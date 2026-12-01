@@ -19,8 +19,8 @@ import sys
 HOST="192.168.5.30"
 CLIENT="192.168.5.31"
 SCHEMA="rakurs"
-SECRET=Path("/etc/rakurs/poller_mysql_password")
-CA=Path("/etc/rakurs/mysql-ca.pem")
+SECRET=Path("/etc/rakurs-poller/mysql_password")
+CA=Path("/etc/rakurs-poller/mysql-ca.pem")
 READ_TABLES=("rakurs_poll_settings","rakurs_device_settings","rakurs_devices",
              "rakurs_parallel_members","rakurs_parallel_groups",
              "rakurs_modbus_poll_runs","rakurs_modbus_poll_fingerprints",
@@ -106,7 +106,8 @@ def main():
     service=pwd.getpwnam("rakurs-poller")
     if not re.fullmatch(r"[A-Za-z0-9_]{1,32}",args.admin_user):
         raise ValueError("Invalid DBA account name")
-    for path in (SECRET,Path("/etc/rakurs/poller-commissioned")):
+    for path in (SECRET,Path("/etc/rakurs-poller/commissioned"),
+                 Path("/etc/rakurs/poller-commissioned"),Path("/etc/rakurs/poller_mysql_password")):
         if path.exists() or path.is_symlink():
             raise RuntimeError("Existing credential or commissioning marker; stop")
     parent=SECRET.parent.lstat()
