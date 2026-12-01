@@ -90,7 +90,7 @@ def inventory(profile_path=PROFILE, catalog_path=CATALOG, reference_path=REFEREN
         key=row["key"]
         if (key in seen or row["group"] != group["group"]
                 or str(row["rule"]) != str(item["rule"])
-                or row["name"] != (item["name"] or "(unnamed "+item.get("platform","sensor")+")")):
+                or row["name"] != (item["name"] or "(unnamed switch)")):
             raise ValueError("Profile identity mismatch: "+key)
         seen.add(key)
         sets=register_sets(item)
