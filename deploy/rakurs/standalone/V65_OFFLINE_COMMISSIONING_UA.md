@@ -61,3 +61,22 @@ bash deploy/rakurs/standalone/prepare_poller.sh --prepare --git-ref <REVIEWED_FU
 - точний allowlist, операторський допуск і запуск лише після приймання.
 
 Не змінювати архівні записи і не переводити їх у фізичні джерела.
+
+### Підготовка TLS (після встановлення вимкненого unit)
+
+Довірений CA отримати від адміністратора MySQL незалежним каналом.
+Звірити SHA-256 відбиток CA через незалежно підтверджене джерело;
+не використовувати довільний сертифікат, автоматично отриманий з мережі.
+Серверний сертифікат має містити IP SAN 192.168.5.30. Не замінювати
+чинний CA вебсервісу та не вимикати перевірку ідентичності.
+
+Після перевірки CA та ізольованого відновлення БД:
+```sh
+sudo env PYTHONPATH=/opt/rakurs-poller \
+  /opt/rakurs-poller/.venv/bin/python -m standalone.provision_mysql_ingest
+# Лише після окремого дозволу DBA:
+sudo env PYTHONPATH=/opt/rakurs-poller RAKURS_ISOLATED_RESTORE_VERIFIED=YES \
+  /opt/rakurs-poller/.venv/bin/python -m standalone.provision_mysql_ingest --apply
+```
+Перша команда друкує SQL-план, друга вимагає інтерактивного підтвердження.
+Служба залишається inactive/disabled; фізичний допуск не створюється.
