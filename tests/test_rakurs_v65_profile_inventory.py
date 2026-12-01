@@ -158,6 +158,53 @@ class V65ProfileInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_composite_reference(load,p,phase_count=3)
 
+    def test_unified_profile_review_all_fields_and_provenance(self):
+        import struct
+        from audit_profile_inventory import decode_profile_capture
+        def frame(address,words,seq,stamp="2026-12-01T10:00:00Z"):
+            request=struct.pack(">HHHBBHH",seq,0,6,1,3,address,len(words))
+            pdu=bytes([3,len(words)*2])+struct.pack(">"+"H"*len(words),*words)
+            reply=struct.pack(">HHHB",seq,0,len(pdu)+1,1)+pdu
+            return dict(sequence_no=seq,function_code=3,start_address=address,
+                        requested_count=len(words),status="ok",words=words,
+                        request_hex=request.hex(),response_hex=reply.hex(),
+                        captured_at_utc=stamp)
+        p=dict(device_key="deye_inverter_1",poll_uid="unified_test_1",
+               quality="good",transport="modbus-tcp",slave_id=1,
+               ingest_source="decoder_fixture",observed_at_utc="2026-12-01T10:00:00Z",
+               frames=[frame(0,[5,1],1),frame(22,[0x0203],2),
+                       frame(672,[100,200,300,400],3)])
+        result=decode_profile_capture(p,report=self.report,variant=0,
+                                      mppt_count=4,pack_count=0,phase_count=3)
+        self.assertEqual(len(result["fields"]),624)
+        self.assertEqual(sum(result["state_counts"].values()),624)
+        self.assertEqual(result["state_counts"]["derived_dependency_required"],5)
+        self.assertEqual(result["candidate_count"],result["state_counts"]["candidate"])
+        self.assertEqual(len(result["payload_sha256"]),64)
+        self.assertEqual(result["profile_sha256"],self.report["profile_sha256"])
+        self.assertFalse(result["live_ingest_allowed"])
+        self.assertEqual(result["database_writes"],0)
+        fields={f["field_key"]:f for f in result["fields"]}
+        self.assertEqual(fields["p3_0001"]["value"],"LV 3-Phase Hybrid Inverter")
+        self.assertEqual(fields["p3_0001"]["sequence_no"],1)
+        self.assertEqual(fields["p3_0011"]["value"],2)
+        self.assertEqual(fields["p3_0012"]["value"],3)
+        self.assertTrue(all(f["state"]=="not_applicable"
+                            for f in result["fields"] if f["group"].startswith("Battery ")))
+        pv=next(f for f in result["fields"] if f["name"]=="PV Power"
+                and f["classification"]=="composite")
+        self.assertEqual(pv["value"],"1000")
+        self.assertTrue(all(f["value"] is None for f in result["fields"]
+                            if f["state"]!="candidate"))
+        p["frames"].append(frame(0,[6],4))
+        r=decode_profile_capture(p,report=self.report,pack_count=0)
+        self.assertEqual(r["fields"][0]["state"],"conflicting_registers")
+        p["frames"].append(frame(500,[2],5,"2026-12-01T10:01:01Z"))
+        with self.assertRaisesRegex(ValueError,"time span"):
+            decode_profile_capture(p,report=self.report)
+        with self.assertRaises(ValueError):
+            decode_profile_capture(p,report=self.report,pack_count=-1)
+
     def test_classification_preserves_model_and_expression_limits(self):
         self.assertEqual(classify({"rule":1,"registers":[12],"scale":[.1,1]}, {})[0],
                          "model_dependent")
