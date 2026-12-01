@@ -1274,14 +1274,14 @@ def battery_sample_rows(device_id,buckets):
     args=tuple(x for i,(lo,hi,_,_) in enumerate(buckets) for x in (i,lo,hi))
     return rows("WITH bounds AS ("+bounds+"), samples AS ("
         "SELECT b.bucket,s.signal_key,CASE "
-        "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit='%' AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
+        "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
         "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
         "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal END AS v "
         "FROM bounds b CROSS JOIN rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
         "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
         "WHERE s.signal_key IN (%s,%s,%s,%s)) "
         "SELECT bucket,signal_key,COUNT(*) AS n,COUNT(v) AS valid_n,SUM(v) AS total,MIN(v) AS minimum,MAX(v) AS maximum "
-        "FROM samples GROUP BY bucket,signal_key",args+(device_id,)+BATTERY_STATS)
+        "FROM samples GROUP BY bucket,signal_key",args+("%",device_id)+BATTERY_STATS)
 
 
 def battery_statistics(items):

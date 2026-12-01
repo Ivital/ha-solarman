@@ -438,6 +438,25 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(r.get_json()["state"],"insufficient_data")
             peek.assert_called_once()
 
+    def test_battery_sample_sql_pymysql_binding(self):
+        # Use the actual driver interpolation without opening a connection.
+        # A literal percent in parameterized SQL previously caused HTTP 500.
+        from pymysql.connections import Connection
+        connection=Connection(defer_connect=True,charset="utf8mb4")
+        connection.server_status=0
+        cursor=connection.cursor()
+        for period in ("day","month","year"):
+            buckets=module.profile_bounds(datetime(2026,11,30),period)
+            with patch.object(module,"rows",return_value=[]) as read:
+                self.assertEqual(module.battery_sample_rows(7,buckets),[])
+                sql,args=read.call_args.args
+                rendered=cursor.mogrify(sql,args)
+                self.assertIn("s.unit='%' AND",rendered)
+                self.assertIn("m.device_id=7",rendered)
+                self.assertIn("m.observed_at_utc<b.hi",rendered)
+                self.assertNotIn("%s",rendered)
+                self.assertEqual(args[-6:],("%",7,*module.BATTERY_STATS))
+
     def test_battery_analytics_api_primary_only(self):
         with patch.object(module,"parallel_registered_devices",return_value=[{"id":2,"slot_no":2,"device_key":"secondary"}]),patch.object(module,"profile_counter_rows") as counters,patch.object(module,"battery_sample_rows") as samples:
             r=self.client.get("/api/v1/battery/analytics?period=day&date=2026-01-01")
