@@ -228,6 +228,9 @@ class Handler(BaseHTTPRequestHandler):
                     for i,(hour,v) in enumerate([("01",230),("02",209),("03",230),("08",228)])]
             self.reply({"start":date+"T00:00:00Z","end":(datetime.fromisoformat(date)+timedelta(days=1)).isoformat()+"Z",
                         "frames":frames,"plot":[0,1,2,3],"gaps":[[2,3]],"peak":1})
+        elif path == "/api/v1/battery/analytics":
+            stat={"samples":3,"valid_samples":3,"mean":60,"min":50,"max":70}
+            self.reply({"state":"available","capacity_kwh":None,"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]})
         elif path == "/api/v1/bms/history":
             if "at" in args:
                 self.reply({"modules":{"1":{"cell_1_voltage":3310,"cell_2_voltage":3350},"2":{"min_cell_voltage":3300,"max_cell_voltage":3360}}})
@@ -697,6 +700,12 @@ def run():
                             assert page.locator(".battery-plots .product-echarts").count()==2
                             assert page.locator(".battery-cell").count()==2
                             page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}.png"))
+                            battery_analytics=page.locator(".battery-energy-analytics")
+                            battery_analytics.locator("summary").first.click()
+                            battery_analytics.get_by_text("Еквівалентні повні цикли",exact=True).wait_for()
+                            assert "Потрібна корисна ємність" in battery_analytics.inner_text()
+                            assert "1 / 24" in battery_analytics.inner_text()
+                            battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}.png"))
                             assert page.locator(".bms-summary").count()==1
                             assert page.locator(".product-bms-gauge").count()==2
                             page.locator(".product-bms-records > summary").click()

@@ -252,6 +252,39 @@ class StandaloneMySqlTests(unittest.TestCase):
             model.assert_called_once()
             self.assertEqual(self.client.get("/api/v1/weather/pv-comparison?date=bad").status_code,400)
 
+    def test_battery_analytics_matched_energy_and_sample_statistics(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1); end=hi+timedelta(hours=1)
+        buckets=[(lo,hi,"02:00","02:00+0200"),(hi,end,"03:00","03:00+0200")]
+        def row(value,a=lo,b=hi):
+            return {"unit":"kWh","n":2,"valid_n":2,"opening":Decimal(10),"closing":Decimal(10+value),"first_at":a,"last_at":b,"decreases":0}
+        counters={(0,"battery_charge_total"):row(4),(0,"battery_discharge_total"):row(2),
+                  (1,"battery_charge_total"):row(1,hi,end),(1,"battery_discharge_total"):row(0,hi+timedelta(minutes=1),end)}
+        samples={(0,"battery_soc"):{"n":3,"valid_n":2,"total":Decimal(100),"minimum":Decimal(40),"maximum":Decimal(60)},
+                 (1,"battery_soc"):{"n":1,"valid_n":1,"total":Decimal(80),"minimum":Decimal(80),"maximum":Decimal(80)}}
+        r=module.battery_analytics_report(buckets,counters,samples,Decimal(10),"primary")
+        s=r["summary"]
+        self.assertEqual(s["charge_kwh"],4)
+        self.assertEqual(s["discharge_kwh"],2)
+        self.assertEqual(s["throughput_kwh"],6)
+        self.assertEqual(s["equivalent_full_cycles"],Decimal(".3"))
+        self.assertEqual(s["coverage_pct"],50)
+        self.assertEqual(s["statistics"]["battery_soc"]["mean"],60)
+        self.assertEqual(s["statistics"]["battery_soc"]["invalid_samples"],1)
+        self.assertEqual(r["buckets"][1]["state"],"unaligned")
+        self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["equivalent_full_cycles"])
+        counters[(0,"battery_charge_total")]["decreases"]=1
+        self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["throughput_kwh"])
+
+    def test_battery_analytics_api_primary_only(self):
+        with patch.object(module,"parallel_registered_devices",return_value=[{"id":2,"slot_no":2,"device_key":"secondary"}]),patch.object(module,"profile_counter_rows") as counters,patch.object(module,"battery_sample_rows") as samples:
+            r=self.client.get("/api/v1/battery/analytics?period=day&date=2026-01-01")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["state"],"no_data")
+            counters.assert_not_called();samples.assert_not_called()
+            for cap in ("NaN","0","-1","Infinity","abc"):
+                self.assertEqual(self.client.get("/api/v1/battery/analytics?date=2026-01-01&capacity_kwh="+cap).status_code,400)
+
     def test_energy_balance_api_read_only(self):
         with patch.object(module,"build_energy_profile",return_value={"period":"day","date":"2026-01-01","sources":{},"buckets":[]}) as build:
             r=self.client.get("/api/v1/energy/balance?period=day&date=2026-01-01")

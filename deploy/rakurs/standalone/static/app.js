@@ -1365,7 +1365,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    script.src="/static/"+spec.file+"?v=rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r22":key==="parallel"?"-r13":"");
+    script.src="/static/"+spec.file+"?v=rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r23":key==="parallel"?"-r13":"");
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
     document.head.appendChild(script);

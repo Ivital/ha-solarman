@@ -1241,6 +1241,96 @@ def energy_balance():
     return jsonify(serialize(balance_report(build_energy_profile(day,period,compare_shared=True))))
 
 
+
+BATTERY_COUNTERS=("battery_charge_total","battery_discharge_total")
+BATTERY_STATS=("battery_soc","battery_soh","battery_temperature","battery_power")
+
+def battery_sample_rows(device_id,buckets):
+    # Half-open buckets: a sample at midnight contributes to only one period.
+    bounds=" UNION ALL ".join("SELECT %s AS bucket,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi" for _ in buckets)
+    args=tuple(x for i,(lo,hi,_,_) in enumerate(buckets) for x in (i,lo,hi))
+    return rows("WITH bounds AS ("+bounds+"), samples AS ("
+        "SELECT b.bucket,s.signal_key,CASE "
+        "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit='%' AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
+        "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal END AS v "
+        "FROM bounds b CROSS JOIN rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
+        "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
+        "WHERE s.signal_key IN (%s,%s,%s,%s)) "
+        "SELECT bucket,signal_key,COUNT(*) AS n,COUNT(v) AS valid_n,SUM(v) AS total,MIN(v) AS minimum,MAX(v) AS maximum "
+        "FROM samples GROUP BY bucket,signal_key",args+(device_id,)+BATTERY_STATS)
+
+
+def battery_statistics(items):
+    n=sum(int(r["n"]) for r in items)
+    valid=[r for r in items if r["valid_n"]]
+    count=sum(int(r["valid_n"]) for r in valid)
+    return {"samples":n,"valid_samples":count,"invalid_samples":n-count,
+            "mean":sum(r["total"] for r in valid)/count if count else None,
+            "min":min(r["minimum"] for r in valid) if count else None,
+            "max":max(r["maximum"] for r in valid) if count else None}
+
+
+def battery_analytics_report(buckets,counters,measurements,capacity=None,source=None):
+    expected_seconds=matched_seconds=0.
+    matched=full=0
+    charge=discharge=Decimal(0)
+    output=[]
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        expected_seconds+=(hi-lo).total_seconds()
+        reads={k:profile_reading(counters.get((i,k)),lo,hi) for k in BATTERY_COUNTERS}
+        a,b=(counter_window(reads[k]) for k in BATTERY_COUNTERS)
+        state="missing_or_invalid"
+        energy=None
+        if a is not None and b is not None:
+            if a[:2]!=b[:2] or not lo<=a[0]<a[1]<=hi:
+                state="unaligned"
+            else:
+                seconds=(a[1]-a[0]).total_seconds()
+                state="full" if a[:2]==(lo,hi) else "partial"
+                matched+=1;full+=int(state=="full");matched_seconds+=seconds
+                charge+=a[2];discharge+=b[2]
+                energy={"first_at":a[0],"last_at":a[1],"seconds":seconds,"charge_kwh":a[2],
+                        "discharge_kwh":b[2],"throughput_kwh":a[2]+b[2],"net_charge_kwh":a[2]-b[2]}
+        output.append({"start":lo,"end":hi,"label":label,"local_key":local_key,
+                       "state":state,"counters":reads,"energy":energy,
+                       "statistics":{k:battery_statistics([measurements[(i,k)]] if (i,k) in measurements else []) for k in BATTERY_STATS}})
+    stats={k:battery_statistics([r for (i,key),r in measurements.items() if key==k]) for k in BATTERY_STATS}
+    throughput=charge+discharge
+    summary={"matched_intervals":matched,"full_intervals":full,"expected_intervals":len(buckets),
+             "matched_seconds":matched_seconds,"expected_seconds":expected_seconds,
+             "coverage_pct":round(100*matched_seconds/expected_seconds,4) if expected_seconds else 0,
+             "charge_kwh":charge if matched else None,"discharge_kwh":discharge if matched else None,
+             "throughput_kwh":throughput if matched else None,"net_charge_kwh":charge-discharge if matched else None,
+             "equivalent_full_cycles":throughput/(2*capacity) if matched and capacity is not None else None,
+             "statistics":stats}
+    return {"state":"available" if matched or any(v["valid_samples"] for v in stats.values()) else "no_data",
+            "source":source,"source_slot":1,"capacity_kwh":capacity,"summary":summary,"buckets":output,
+            "physical_efficiency_verified":False,"physical_capacity_verified":False,
+            "method":"matched_counter_windows_and_unweighted_sample_statistics"}
+
+
+@app.get("/api/v1/battery/analytics")
+def battery_analytics():
+    day,period=energy_profile_request()
+    raw=request.args.get("capacity_kwh","")
+    try:
+        capacity=Decimal(raw) if raw else None
+        if capacity is not None and (not capacity.is_finite() or not Decimal("0.01")<=capacity<=Decimal(10000)):
+            raise ValueError("capacity")
+    except (ValueError,ArithmeticError):
+        abort(400,description="Некоректна ємність АКБ")
+    buckets=profile_bounds(day,period)
+    primary=next((d for d in parallel_registered_devices() if d["slot_no"]==1),None)
+    counters={}
+    samples={}
+    if primary:
+        counters={(int(r["bucket"]),r["signal_key"]):r for r in profile_counter_rows(primary["id"],BATTERY_COUNTERS,buckets)}
+        samples={(int(r["bucket"]),r["signal_key"]):r for r in battery_sample_rows(primary["id"],buckets)}
+    return jsonify(serialize({"period":period,"date":day.date().isoformat(),
+            **battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None)}))
+
+
 @app.get("/api/v1/energy/hourly")
 def hourly_balance():
     try:
