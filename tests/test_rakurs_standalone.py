@@ -161,7 +161,7 @@ class StandaloneMySqlTests(unittest.TestCase):
             addr=config["register_address"]
             count=config["register_count"]
             req=struct.pack(">HHHBBHH",1,0,6,1,fc,addr,count)
-            pdu=bytes([fc,count*2])+b"\\x00\\x01"*count
+            pdu=bytes([fc,count*2])+struct.pack(">H",1)*count
             reply=struct.pack(">HHHB",1,0,len(pdu)+1,1)+pdu
             return dict(device_key=config["device_key"],poll_uid=f"group_{addr:05d}",
                         slave_id=1,transport="modbus-tcp",ingest_source="rakurs_poll_worker",
