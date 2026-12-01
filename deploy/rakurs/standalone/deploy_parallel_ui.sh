@@ -18,7 +18,7 @@ PUBLIC_STATIC=/var/www/rakurs-static
 VHOST=/etc/nginx/sites-available/rakurs-https.conf
 VHOST_TEMPLATE="$HERE/nginx-standalone-static.conf"
 FILES=(
-  app.py auth.py mfa.py config_api.py poll_worker.py parallel_support.py modbus_archive.py modbus_wire.py
+  app.py auth.py mfa.py config_api.py poll_worker.py register_decoder.py candidate_capture.py parallel_support.py modbus_archive.py modbus_wire.py
   mysql_transport.py solar_forecast.py weather_history.py solar_resource.py cams_refresh.py weather_status.py weather_run.py pv_forecast.py pv_profile.py alert_monitor.py templates/index.html templates/login.html templates/deye_server.html
   static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css
   static/rakurs-logo.png static/app.js static/app-stable-20261124.js
@@ -98,7 +98,7 @@ fi
 bash -n "$HERE/audit_parallel_host_readonly.sh"
 python3 -m py_compile "$HERE/app.py" "$HERE/auth.py" "$HERE/mfa.py" "$HERE/parallel_support.py" \
   "$HERE/modbus_archive.py" "$HERE/modbus_wire.py" "$HERE/mysql_transport.py" \
-  "$HERE/config_api.py" "$HERE/poll_worker.py" "$HERE/solar_forecast.py" "$HERE/weather_history.py" "$HERE/solar_resource.py" "$HERE/alert_monitor.py"
+  "$HERE/config_api.py" "$HERE/poll_worker.py" "$HERE/register_decoder.py" "$HERE/candidate_capture.py" "$HERE/solar_forecast.py" "$HERE/weather_history.py" "$HERE/solar_resource.py" "$HERE/alert_monitor.py"
 python3 tests/test_rakurs_weather_analysis.py
 python3 tests/test_rakurs_weather_history.py
 bash -n "$HERE/install_nasa_timers.sh"
