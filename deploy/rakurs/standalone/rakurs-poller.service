@@ -10,6 +10,9 @@ User=rakurs-poller
 Group=rakurs-poller
 WorkingDirectory=/opt/rakurs-poller
 Environment=PYTHONPATH=/opt/rakurs-poller
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=RAKURS_MYSQL_REQUIRE_TLS=1
 Environment=RAKURS_POLL_COMMISSIONED=YES
 Environment=RAKURS_INGEST_DB_USER=rakurs_ingest
 Environment=RAKURS_INGEST_PASSWORD_FILE=/etc/rakurs-poller/mysql_password
