@@ -53,7 +53,10 @@ def check_version(version):
 
 
 def connect(user,password):
-    from mysql_transport import mysql_tls_options, VerifiedTLSConnection
+    if __package__:
+        from .mysql_transport import mysql_tls_options, VerifiedTLSConnection
+    else:
+        from mysql_transport import mysql_tls_options, VerifiedTLSConnection
     import pymysql
     return VerifiedTLSConnection(host=HOST,port=3306,database=SCHEMA,user=user,
         password=password,autocommit=True,connect_timeout=7,read_timeout=10,
@@ -113,9 +116,10 @@ def main():
     parent=SECRET.parent.lstat()
     if not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=0 or parent.st_mode&0o022:
         raise RuntimeError("Unsafe credential directory")
-    if subprocess.check_output(["systemctl","show","rakurs-poller.service",
-            "-p","ActiveState","--value"],text=True).strip()!="inactive":
-        raise RuntimeError("Poller must be inactive")
+    for prop,expected in (("LoadState","loaded"),("ActiveState","inactive"),("UnitFileState","disabled")):
+        if subprocess.check_output(["systemctl","show","rakurs-poller.service",
+                "-p",prop,"--value"],text=True).strip()!=expected:
+            raise RuntimeError("Prepared poller must remain loaded, inactive and disabled")
     ca=CA.lstat()
     if not stat.S_ISREG(ca.st_mode) or ca.st_uid!=0 or ca.st_mode&0o022:
         raise RuntimeError("Trusted CA must be root-owned and not writable by others")
