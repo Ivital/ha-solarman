@@ -151,7 +151,7 @@ def decode_scalar_reference(entry, words, *, variant=None):
         bounds={}
         for name in ("range","validation"):
             spec=item.get(name) or {}
-            if not isinstance(spec,dict) or any(k in spec for k in ("dev","invalidate_all")):
+            if not isinstance(spec,dict) or not set(spec)<= {"min","max","default"}:
                 return result("unsupported_reference")
             bounds[name]=tuple(Decimal(str(select(spec[k]))) if spec.get(k) is not None
                                else None for k in ("min","max"))
@@ -447,18 +447,133 @@ def decode_composite_reference(entry, payload, *, variant=None, mppt_count=None,
                   phase_count=phase_count,io_mode=io_mode)
 
 
+def decode_profile_capture(payload, *, variant=None, mppt_count=None,
+                           pack_count=None, phase_count=None, io_mode=None,
+                           maximum_span_seconds=60, report=None):
+    """Return one auditable status for every catalog field from one capture.
+
+    Does not generate polls or write data. Caller-supplied model context is
+    explicitly unverified. A successful candidate is not a commissioned
+    measurement. Multiword values are never stitched across frames.
+    """
+    from standalone.modbus_archive import normalize, payload_fingerprint
+    if type(maximum_span_seconds) is not int or not 1<=maximum_span_seconds<=60:
+        raise ValueError("Invalid capture time window")
+    if variant is not None and (type(variant) is not int or variant<0):
+        raise ValueError("Invalid model variant")
+    for count,lo,hi in ((mppt_count,1,12),(pack_count,0,20),(phase_count,1,3)):
+        if count is not None and (type(count) is not int or not lo<=count<=hi):
+            raise ValueError("Invalid equipment count")
+    if io_mode is not None and io_mode not in ("Generator","SmartLoad","Microinverter"):
+        raise ValueError("Unknown explicit IO mode")
+    report=inventory() if report is None else report
+    if report["field_count"]!=624 or len(report["fields"])!=624:
+        raise ValueError("Expected full 624-field inventory")
+    capture=normalize(payload)
+    if capture["quality"]=="simulated":
+        raise ValueError("Wire-validated capture required")
+    frames=[f for f in capture["frames"] if f["status"]=="ok" and f["function_code"]==3]
+    stamps=[f["captured"] for f in frames]
+    if stamps and (max(stamps)-min(stamps)).total_seconds()>maximum_span_seconds:
+        raise ValueError("Capture time span exceeds review limit")
+    fingerprint=payload_fingerprint(capture)
+    by_address={}
+    for frame in frames:
+        for offset,word in enumerate(frame["words"]):
+            by_address.setdefault(frame["start_address"]+offset,[]).append((word,frame))
+    context=dict(variant=variant,mppt_count=mppt_count,pack_count=pack_count,
+                 phase_count=phase_count,io_mode=io_mode)
+    def evaluate(entry):
+        item=entry["definition"]
+        group=entry["group_constraints"]
+        if item.get("rule")==0:
+            return {"state":"derived_dependency_required","value":None}
+        for required,available in ((group.get("pack"),pack_count),
+                                   (item.get("mppt"),mppt_count),(item.get("l"),phase_count)):
+            if required is not None:
+                if available is None:return {"state":"context_required","value":None}
+                if available<required:return {"state":"not_applicable","value":None}
+        condition=item.get("enabled_lookup")
+        if condition is not None:
+            if not isinstance(condition,dict) or set(condition)!={"io_mode_select"}:
+                return {"state":"unsupported_reference","value":None}
+            if io_mode is None:return {"state":"context_required","value":None}
+            if io_mode not in condition["io_mode_select"]:
+                return {"state":"not_applicable","value":None}
+        if entry["classification"]=="composite":
+            return decode_composite_reference(entry,payload,maximum_span_seconds=maximum_span_seconds,
+                                              **context)
+        registers=item.get("registers",[])
+        if registers and all(isinstance(r,list) for r in registers):
+            if variant is None or variant>=len(registers):
+                return {"state":"variant_required","value":None}
+            registers=registers[variant]
+        if not registers:
+            return {"state":"not_applicable","value":None}
+        if any(type(r) is not int for r in registers) or len(set(registers))!=len(registers):
+            return {"state":"unsupported_reference","value":None}
+        observations=[by_address.get(r,[]) for r in registers]
+        if any(len({word for word,_ in obs})>1 for obs in observations):
+            return {"state":"conflicting_registers","value":None}
+        if not all(observations):
+            return {"state":"incomplete_frame" if any(observations) else "missing_registers","value":None}
+        match=next((f for _,f in observations[0]
+                    if all(f["start_address"]<=r<f["start_address"]+len(f["words"])
+                           for r in registers)),None)
+        if match is None:
+            return {"state":"incomplete_frame","value":None}
+        words=[match["words"][r-match["start_address"]] for r in registers]
+        if entry["classification"] in ("scalar_reference","model_dependent","restricted_numeric"):
+            value=decode_scalar_reference(entry,words,variant=variant)
+        elif entry["classification"] in ("formatted","transformed"):
+            value=decode_formatted_reference(entry,words)
+        else:
+            value={"state":"unsupported_reference","value":None}
+        return dict(value,sequence_no=match["sequence_no"],
+                    captured_at_utc=match["captured"].isoformat()+"Z",
+                    registers_source_order=registers,raw_words=words)
+    results=[]
+    for entry in report["fields"]:
+        value=evaluate(entry)
+        results.append({**value,"field_key":entry["key"],"name":entry["name"],
+                        "group":entry["group"],"classification":entry["classification"],
+                        "review_reasons":entry["review_reasons"],
+                        "unit":entry["definition"].get("uom"),
+                        "profile_verified":False,"live_ingest_allowed":False})
+    if len({r["field_key"] for r in results})!=624:
+        raise ValueError("Duplicate profile field keys")
+    return {"device_key":capture["device_key"],"slave_id":capture["slave_id"],
+            "poll_uid":capture["poll_uid"],"payload_sha256":fingerprint,
+            "profile_sha256":report["profile_sha256"],"context":context,
+            "field_count":624,"candidate_count":sum(r["state"]=="candidate" for r in results),
+            "state_counts":dict(Counter(r["state"] for r in results)),
+            "fields":results,"profile_verified":False,"live_ingest_allowed":False,
+            "database_writes":0}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json",action="store_true",help="Emit complete audit JSON to stdout")
+    parser.add_argument("--capture",type=Path,help="Review an existing raw Modbus JSON capture")
+    parser.add_argument("--variant",type=int)
+    parser.add_argument("--mppt-count",type=int)
+    parser.add_argument("--pack-count",type=int)
+    parser.add_argument("--phase-count",type=int)
+    parser.add_argument("--io-mode",choices=("Generator","SmartLoad","Microinverter"))
     args=parser.parse_args()
     result=inventory()
+    if args.capture:
+        payload=json.loads(args.capture.read_text(encoding="utf-8"))
+        result=decode_profile_capture(payload,report=result,variant=args.variant,
+            mppt_count=args.mppt_count,pack_count=args.pack_count,
+            phase_count=args.phase_count,io_mode=args.io_mode)
     if args.json:
         print(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False))
     else:
         for key,value in result.items():
             if key!="fields":
                 print(key.upper()+"="+json.dumps(value,ensure_ascii=False,sort_keys=True))
-        print("V65_PROFILE_INVENTORY=PASS")
+        print("V65_PROFILE_CAPTURE_REVIEW=PASS" if args.capture else "V65_PROFILE_INVENTORY=PASS")
         print("MODBUS_COMMANDS=0 MYSQL_WRITES=0")
 
 
