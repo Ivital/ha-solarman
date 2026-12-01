@@ -336,3 +336,67 @@ def battery_pack_reference_fields():
         Field("module1_min_cell_voltage", "V", (10055,), Decimal(".01")),
         Field("module1_cycle_count", "count", (10056,)),
     )
+
+
+def candidate_cycle_review(polls):
+    """Create a reproducible evidence package for one archived V64 cycle.
+
+    This is deliberately not an authorization or a database write plan.
+    Every candidate value links to its individual raw capture and exact
+    decoder definition. A partial cycle cannot pass the review gate.
+    """
+    import re
+    from .modbus_archive import payload_fingerprint
+    fields = candidate_fields()
+    plan = plan_candidate_reads(fields)["requests"]
+    entries = []
+    cycle_id = None
+    for payload in polls:
+        item = normalize(payload)
+        match = re.fullmatch(r"(v64g_[0-9a-f]{32})_([0-9]{2})", item["poll_uid"])
+        if (not match or item["source"] != "rakurs_poll_worker"
+                or item["transport"] not in ("modbus-tcp", "gateway")
+                or item["quality"] not in ("good", "partial")
+                or len(item["frames"]) != 1):
+            raise ValueError("Expected archived V64 worker capture")
+        if cycle_id is not None and cycle_id != match[1]:
+            raise ValueError("Mixed capture cycles")
+        cycle_id = match[1]
+        ordinal = int(match[2])
+        if not 1 <= ordinal <= len(plan):
+            raise ValueError("Invalid cycle ordinal")
+        group = plan[ordinal - 1]
+        frame = item["frames"][0]
+        if (frame["function_code"], frame["start_address"], frame["requested_count"]) != (
+                group["function_code"], group["start_address"], group["register_count"]):
+            raise ValueError("Unexpected ordinal register group")
+        entries.append((ordinal, payload, item, payload_fingerprint(item)))
+    if not entries:
+        raise ValueError("Empty capture review")
+    entries.sort(key=lambda row: row[0])
+    cycle = assemble_candidate_cycle([row[1] for row in entries], fields=fields)
+    definitions = {field.key: field for field in fields}
+    values = []
+    for row in cycle["candidate_values"]:
+        field = definitions[row["field_key"]]
+        evidence = dict(row, scale=str(field.scale), offset=str(field.offset),
+                        signed=field.signed, source_poll_uid=None,
+                        source_payload_sha256=None, source_frame_sequence=None,
+                        source_cycle_ordinal=None)
+        seq = row["sequence_no"]
+        if seq is not None:
+            ordinal, _, item, fingerprint = entries[seq - 1]
+            evidence.update(source_poll_uid=item["poll_uid"],
+                            source_payload_sha256=fingerprint,
+                            source_frame_sequence=item["frames"][0]["sequence_no"],
+                            source_cycle_ordinal=ordinal)
+        values.append(evidence)
+    return {"cycle_id": cycle_id, "device_key": entries[0][2]["device_key"],
+            "slave_id": entries[0][2]["slave_id"], "profile": "v64_candidate",
+            "capture_state": cycle["state"], "expected_groups": len(plan),
+            "received_groups": cycle["received_groups"],
+            "duration_seconds": cycle["duration_seconds"],
+            "missing_groups": cycle["missing_groups"],
+            "candidate_count": sum(v["state"] == "candidate" for v in values),
+            "fields": values, "profile_verified": False,
+            "live_ingest_allowed": False, "database_writes": 0}
