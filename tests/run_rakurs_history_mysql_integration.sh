@@ -160,6 +160,21 @@ SELECT id,kind FROM rakurs_devices ORDER BY id LIMIT 1 FOR SHARE;
 SELECT modbus_address FROM rakurs_parallel_members LIMIT 1 FOR SHARE;
 SELECT payload_sha256 FROM rakurs_modbus_poll_fingerprints LIMIT 1 FOR SHARE;
 UPDATE rakurs_poll_runtime SET worker_heartbeat_utc=UTC_TIMESTAMP(6) WHERE id=1;
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,created_at_utc)
+VALUES (2,'ci_ingest_permission_fixture',UTC_TIMESTAMP(6),'gateway',1,'complete','good','ci_fixture',UTC_TIMESTAMP(6));
+SET @poll=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_frames
+(poll_id,device_id,sequence_no,captured_at_utc,function_code,start_address,requested_count,status)
+VALUES (@poll,2,1,UTC_TIMESTAMP(6),3,0,1,'ok');
+SET @frame=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_register_samples
+(poll_id,frame_id,device_id,observed_at_utc,function_code,register_address,raw_uint16,quality,ingest_source)
+VALUES (@poll,@frame,2,UTC_TIMESTAMP(6),3,0,5,'good','ci_fixture');
+INSERT INTO rakurs_modbus_poll_fingerprints(poll_id,payload_sha256,created_at_utc)
+VALUES (@poll,REPEAT('a',64),UTC_TIMESTAMP(6));
+INSERT INTO rakurs_device_events(device_id,observed_at_utc,severity,event_code,message,source)
+VALUES (2,UTC_TIMESTAMP(6),'warning','CI_GRANT_TEST','Rollback-only privilege fixture','ci_fixture');
 ROLLBACK;
 SQL
 # The actual collector must not have rights to change metadata, polling
