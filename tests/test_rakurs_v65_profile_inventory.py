@@ -111,6 +111,53 @@ class V65ProfileInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_formatted_reference(enum,[True])
 
+    def test_composite_reference_wire_evidence_and_model_context(self):
+        import struct
+        from audit_profile_inventory import decode_composite_reference
+        fields={f["name"]:f for f in self.report["fields"] if f["classification"]=="composite"}
+        self.assertEqual(len(fields),29)
+        def frame(address,words,seq,stamp="2026-12-01T10:00:00Z"):
+            request=struct.pack(">HHHBBHH",seq,0,6,1,3,address,len(words))
+            pdu=bytes([3,2*len(words)])+struct.pack(">"+"H"*len(words),*words)
+            reply=struct.pack(">HHHB",seq,0,len(pdu)+1,1)+pdu
+            return dict(sequence_no=seq,function_code=3,start_address=address,
+                        requested_count=len(words),status="ok",words=words,
+                        request_hex=request.hex(),response_hex=reply.hex(),
+                        captured_at_utc=stamp)
+        def payload(*frames):
+            return dict(device_key="deye_inverter_1",poll_uid="reference_test_1",
+                        quality="good",transport="modbus-tcp",slave_id=1,
+                        ingest_source="decoder_fixture",
+                        observed_at_utc="2026-12-01T10:00:00Z",frames=list(frames))
+        pv=fields["PV Power"]
+        p=payload(frame(672,[100,200,300,400],1))
+        self.assertEqual(decode_composite_reference(pv,p,variant=0)["state"],"context_required")
+        self.assertEqual(decode_composite_reference(pv,p,mppt_count=4)["state"],"variant_required")
+        r=decode_composite_reference(pv,p,variant=0,mppt_count=4)
+        self.assertEqual(r["value"],"1000")
+        self.assertEqual(r["skipped_terms"],[4,5,6,7])
+        self.assertFalse(r["live_ingest_allowed"])
+        self.assertEqual(len(r["payload_sha256"]),64)
+        self.assertEqual(decode_composite_reference(pv,p,variant=1,mppt_count=4)["value"],"10000")
+        self.assertEqual(decode_composite_reference(pv,p,variant=0,mppt_count=5)["state"],"incomplete_term")
+        self.assertEqual(decode_composite_reference(pv,payload(frame(672,[100,200,300,400],1),
+                         frame(672,[999],2)),variant=0,mppt_count=4)["state"],"conflicting_registers")
+        pack=fields["Battery 1 Imbalance"]
+        p=payload(frame(0x2746,[3400,3350],1))
+        self.assertEqual(decode_composite_reference(pack,p)["state"],"context_required")
+        self.assertEqual(decode_composite_reference(pack,p,pack_count=1)["value"],"0.050")
+        current=fields["Battery Current"]
+        p=payload(frame(591,[65526],1),frame(594,[30],2))
+        self.assertEqual(decode_composite_reference(current,p)["value"],"0.20")
+        p=payload(frame(591,[65526],1),frame(594,[30],2,"2026-12-01T10:01:01Z"))
+        self.assertEqual(decode_composite_reference(current,p)["state"],"capture_span_exceeded")
+        load=fields["Load L1 Power"]
+        p=payload(frame(633,[1],1),frame(691,[0],2),frame(616,[2],3),frame(705,[0],4))
+        self.assertEqual(decode_composite_reference(load,p,phase_count=3)["state"],"incomplete_term")
+        p["frames"][0]["words"]=[2]
+        with self.assertRaises(ValueError):
+            decode_composite_reference(load,p,phase_count=3)
+
     def test_classification_preserves_model_and_expression_limits(self):
         self.assertEqual(classify({"rule":1,"registers":[12],"scale":[.1,1]}, {})[0],
                          "model_dependent")
