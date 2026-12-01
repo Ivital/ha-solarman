@@ -926,6 +926,7 @@ def run():
                             page.wait_for_function("document.querySelector(\".event-count-card strong\").textContent !== \"…\"")
                         if route=="system":
                             assert page.locator(".product-health").count()==1
+                            assert "Фізичне приймання ще не виконано" in page.locator(".capture-review").inner_text()
                         if route=="archive":
                             assert page.locator("input[type=datetime-local]").last.input_value()=="2026-11-25T02:16"
                             wb=page.locator(".archive-workbench")
@@ -1156,9 +1157,45 @@ def run():
                 preset=next((str(h) for h in (1,6,12,24,72,168) if abs(h-duration)<1/3600),"custom")
                 assert page.get_by_label("Період історії").input_value()==preset
                 assert page.locator(".history-workspace .product-echarts").first.get_attribute("data-stamp")==selected
+                review_id="v64g_"+"a"*32
+                def health_fixture(route):
+                    route.fulfill(json={"devices":[
+                        {"device_key":D1,"slot_no":1,"member_verified":True,
+                         "transport_verified":True,"raw_capture":{"state":"cycle_partial","cycle_id":review_id}},
+                        {"device_key":D2,"slot_no":2,"member_verified":True,
+                         "transport_verified":True,"raw_capture":{"state":"not_observed","cycle_id":None}}]})
+                def review_fixture(route):
+                    args=parse_qs(urlsplit(route.request.url).query)
+                    assert args["device"]==[D1] and args["cycle_id"]==[review_id]
+                    route.fulfill(json={"device_key":D1,"cycle_id":review_id,
+                        "capture_state":"partial","profile_verified":False,
+                        "live_ingest_allowed":False,"database_writes":0,
+                        "received_groups":1,"expected_groups":11,"candidate_count":1,
+                        "fields":[{"field_key":"battery_soc","addresses":[588],"state":"candidate",
+                            "value_decimal":"0","unit":"%","raw_words":[0],"scale":"1","offset":"0",
+                            "source_poll_uid":review_id+"_01","source_payload_sha256":"b"*64}]+
+                            [{"field_key":f"missing_{i}","addresses":[i],"state":"missing",
+                              "value_decimal":None} for i in range(40)]})
+                page.route("**/api/v1/parallel/health",health_fixture)
+                page.route("**/api/v1/parallel/candidate-review?*",review_fixture)
                 page.evaluate("location.hash='#/system'")
                 page.wait_for_selector(".product-health")
                 page.wait_for_function("RakursProductCharts.diagnostics().instances===0")
+                review=page.locator(".capture-review")
+                review.get_by_role("button",name="Перевірити архівний цикл").click()
+                review.locator("tbody tr").first.wait_for()
+                assert review.locator("tbody tr").count()==41
+                assert "0 %" in review.locator("tbody tr").first.inner_text()
+                review.get_by_label("Статус параметрів").select_option("candidate")
+                assert review.locator("tbody tr").count()==1
+                review.get_by_text("SHA-256",exact=True).click()
+                assert "b"*64 in review.locator("tbody").inner_text()
+                review.get_by_label("Інвертор для приймання").select_option(D2)
+                assert review.locator("tbody tr").count()==0
+                assert review.get_by_label("Ідентифікатор циклу Modbus").input_value()==""
+                review.get_by_role("button",name="Перевірити архівний цикл").click()
+                assert "Вкажіть точний ідентифікатор" in review.inner_text()
+                print("RAKURS_V65_CAPTURE_REVIEW_EVIDENCE_AND_DEVICE_ISOLATION=PASS")
                 context.close()
                 print("RAKURS_UNIFIED_PRODUCT_CURSOR_RANGE_AND_CHART_DISPOSAL=PASS")
                 # Real standalone server-rendered templates, both themes on desktop and phone.
