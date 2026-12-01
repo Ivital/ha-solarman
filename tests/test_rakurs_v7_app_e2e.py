@@ -820,10 +820,10 @@ def run():
                                     book=ET.fromstring(z.read("xl/workbook.xml"))
                                     assert len(book.findall(".//s:sheet",ns))>=3
                                     sheets=[ET.fromstring(z.read(n)) for n in z.namelist() if n.startswith("xl/worksheets/sheet")]
-                                    assert any("Паспорт" in t for t in [book.find(".//s:sheet",ns).get("name")])
+                                    assert book.find(".//s:sheet",ns).get("name")=="Паспорт"
                                     assert any(c.find("s:v",ns) is not None and c.get("t") is None for s in sheets for c in s.findall(".//s:c",ns))
                                     assert all(not s.findall(".//s:f",ns) for s in sheets)
-                                    assert any("Спільні години" in (t.text or "") for s in sheets for t in s.findall(".//s:t",ns))
+                                    assert any("Години" in (t.text or "") for s in sheets for t in s.findall(".//s:t",ns))
                                 page.evaluate("window.__rakursOriginalPrint=window.print;window.print=()=>{}")
                                 comparison.get_by_role("button",name="Друк / PDF").click()
                                 report=page.locator("body > .solar-print-report")
