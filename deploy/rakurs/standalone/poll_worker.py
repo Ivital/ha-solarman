@@ -1,8 +1,8 @@
 """Fail-closed scheduled Modbus read collector for two commissioned Deye units.
 
 Disabled by default. No FC05/06/15/16 and no inverter configuration writes.
-Only one bounded FC03/04 probe per verified device per interval; preserves
-complete wire bytes and raw words using the existing archive pipeline.
+Default: one bounded FC03/04 probe per verified device per interval.
+Explicit raw-groups mode preserves independently verified raw replies.
 Decode to dashboard signals is intentionally blocked until verified mapping.
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ import socket
 import stat
 import struct
 import time
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,10 +25,12 @@ import pymysql
 from .config_api import validate_ip
 from .modbus_archive import persist
 from .modbus_wire import crc16, verify_read
-from .mysql_transport import mysql_tls_options
+from .mysql_transport import mysql_tls_options, VerifiedTLSConnection
 
 DB_HOST="192.168.5.30"
 SCHEMA="rakurs"
+LOG=logging.getLogger(__name__)
+TRANSIENT_DB_CODES=frozenset({2002,2003,2006,2013,2055})
 
 
 def secret():
@@ -49,17 +52,26 @@ def connect():
     if not re.fullmatch(r"[A-Za-z0-9_]{1,32}",user):
         raise RuntimeError("Dedicated ingest MySQL user required")
     tls=mysql_tls_options(require_verified=True)
-    return pymysql.connect(
+    return VerifiedTLSConnection(
         host=DB_HOST,port=3306,database=SCHEMA,user=user,password=secret(),
         autocommit=True,charset="utf8mb4",cursorclass=pymysql.cursors.DictCursor,
         connect_timeout=5,read_timeout=10,write_timeout=5,**tls)
 
 
-def recv_exact(sock,size):
+def remaining_timeout(deadline):
+    remaining=deadline-time.monotonic()
+    if remaining<=0:
+        raise socket.timeout("Modbus request deadline exceeded")
+    return remaining
+
+
+def recv_exact(sock,size,deadline=None):
     if size<1 or size>260:
         raise RuntimeError("Invalid response length")
     data=b""
     while len(data)<size:
+        if deadline is not None:
+            sock.settimeout(remaining_timeout(deadline))
         packet=sock.recv(size-len(data))
         if not packet:
             raise ConnectionError("Unexpected end of Modbus reply")
@@ -98,33 +110,36 @@ def poll_probe(config):
     addr=int(config["register_address"])
     count=int(config["register_count"])
     timeout=int(config["timeout_ms"])/1000
+    if not .2<=timeout<=5:
+        raise ValueError("Invalid Modbus timeout")
     request=make_read(transport,slave,fc,addr,count,
                       tx=secrets.randbelow(65535)+1)
     captured=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
     raw_reply=None
     status="ok"
     exception_code=None
+    deadline=time.monotonic()+timeout
     try:
-        with socket.create_connection((host,port),timeout=timeout) as sock:
-            sock.settimeout(timeout)
+        with socket.create_connection((host,port),timeout=remaining_timeout(deadline)) as sock:
+            sock.settimeout(remaining_timeout(deadline))
             sock.sendall(request)
             if transport=="modbus_tcp":
-                header=recv_exact(sock,7)
+                header=recv_exact(sock,7,deadline)
                 size=int.from_bytes(header[4:6],"big")
                 if size<3 or size>19:
                     raise ValueError("Unexpected MBAP response length")
-                raw_reply=header+recv_exact(sock,size-1)
+                raw_reply=header+recv_exact(sock,size-1,deadline)
                 pdu=raw_reply[7:]
             else:
-                prefix=recv_exact(sock,3)
+                prefix=recv_exact(sock,3,deadline)
                 if prefix[1]==(fc|0x80):
-                    raw_reply=prefix+recv_exact(sock,2)
+                    raw_reply=prefix+recv_exact(sock,2,deadline)
                     pdu=raw_reply[1:-2]
                 else:
                     byte_count=prefix[2]
                     if byte_count != count*2:
                         raise ValueError("RTU byte count mismatch")
-                    raw_reply=prefix+recv_exact(sock,byte_count+2)
+                    raw_reply=prefix+recv_exact(sock,byte_count+2,deadline)
                     pdu=raw_reply[1:-2]
             if pdu[0]==(fc|0x80):
                 status="exception"
@@ -239,7 +254,13 @@ def runtime(db,state,*,device=None,error=None,attempt=False,success=False):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run",action="store_true")
+    parser.add_argument("--raw-groups",action="store_true",
+                        help="Opt-in candidate raw group capture; no decoded telemetry")
     args=parser.parse_args()
+    if args.raw_groups and not args.run:
+        parser.error("--raw-groups requires --run")
+    if args.raw_groups and os.getenv("RAKURS_RAW_GROUP_CAPTURE_APPROVED")!="YES":
+        raise PermissionError("Explicit raw group capture approval required")
     if not args.run:
         print("POLLER_PREFLIGHT=PASS")
         print("READ_FUNCTIONS=FC03,FC04")
@@ -249,69 +270,111 @@ def main():
         raise RuntimeError("Physical channel commissioning required")
     if not os.getenv("RAKURS_ALLOWED_GATEWAY_IPS"):
         raise RuntimeError("Explicit gateway allowlist is empty")
-    db=connect()
+    capture_groups=None
+    if args.raw_groups:
+        from .candidate_capture import capture_candidate_groups
+        capture_groups=capture_candidate_groups
+    return run_with_reconnect(capture_groups)
+
+
+def run_with_reconnect(capture_groups):
+    """Reconnect only on classified transient SQL transport failures.
+
+    Never ping/reconnect inside a transaction or replay a possibly committed
+    payload. Resume from fresh config after backoff; authentication and TLS
+    failures, schema errors and integrity errors remain fatal.
+    """
+    delay=2
+    while True:
+        db=None
+        try:
+            db=connect()
+            run_connected(db,capture_groups)
+            return
+        except pymysql.err.OperationalError as exc:
+            if not exc.args or exc.args[0] not in TRANSIENT_DB_CODES:
+                raise
+            LOG.warning("Collector DB transport interrupted (code=%s); retry in %ss",
+                        exc.args[0],delay)
+        finally:
+            if db is not None:
+                try:
+                    db.close()
+                except (pymysql.MySQLError,OSError):
+                    pass
+        time.sleep(delay)
+        delay=min(delay*2,60)
+
+
+def run_connected(db,capture_groups):
     last_run=0.0
-    try:
-        while True:
-            with db.cursor() as cur:
-                cur.execute("SELECT enabled,interval_seconds "
-                            "FROM rakurs_poll_settings WHERE id=1")
-                cfg=cur.fetchone()
-            if not cfg:
-                raise RuntimeError("Polling configuration schema unavailable")
-            if not bool(cfg["enabled"]):
-                runtime(db,"disabled")
-                last_run=0.0
-            else:
-                devices=ready_devices(db)
-                if not devices:
-                    runtime(db,"blocked",error="NO_VERIFIED_GATEWAY")
-                elif time.monotonic()-last_run >= int(cfg["interval_seconds"]):
-                    last_run=time.monotonic()
-                    failures=0
-                    completed=0
-                    interrupted=False
-                    for device in devices:
-                        # Re-read enabled switch before EVERY hardware request.
-                        with db.cursor() as cur:
-                            cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
-                            switch=cur.fetchone()
-                        if not switch or not switch["enabled"]:
-                            interrupted=True
-                            break
-                        # Device-level disable/config changes must also be
-                        # enforced immediately before the network request.
-                        fresh=next((d for d in ready_devices(db)
-                                    if d["id"]==device["id"]),None)
-                        if fresh is None:
-                            failures+=1
-                            continue
-                        runtime(db,"probing",device=fresh["id"],attempt=True)
-                        try:
+    while True:
+        with db.cursor() as cur:
+            cur.execute("SELECT enabled,interval_seconds "
+                        "FROM rakurs_poll_settings WHERE id=1")
+            cfg=cur.fetchone()
+        if not cfg:
+            raise RuntimeError("Polling configuration schema unavailable")
+        if not bool(cfg["enabled"]):
+            runtime(db,"disabled")
+            last_run=0.0
+        else:
+            devices=ready_devices(db)
+            if not devices:
+                runtime(db,"blocked",error="NO_VERIFIED_GATEWAY")
+            elif time.monotonic()-last_run >= int(cfg["interval_seconds"]):
+                last_run=time.monotonic()
+                failures=0
+                completed=0
+                interrupted=False
+                for device in devices:
+                    # Re-read enabled switch before EVERY hardware request.
+                    with db.cursor() as cur:
+                        cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
+                        switch=cur.fetchone()
+                    if not switch or not switch["enabled"]:
+                        interrupted=True
+                        break
+                    # Device-level disable/config changes must also be
+                    # enforced immediately before the network request.
+                    fresh=next((d for d in ready_devices(db)
+                                if d["id"]==device["id"]),None)
+                    if fresh is None:
+                        failures+=1
+                        continue
+                    runtime(db,"probing",device=fresh["id"],attempt=True)
+                    try:
+                        if capture_groups is not None:
+                            result=capture_groups(db,fresh,heartbeat=lambda: runtime(
+                                db,"probing",device=fresh["id"],attempt=True))
+                            if result["state"]=="disabled":
+                                interrupted=True
+                                break
+                            ok=result["state"]=="complete"
+                        else:
                             payload=poll_probe(fresh)
                             result=persist(db,payload)
-                            if result["status"]=="saved" and payload["quality"]=="good":
-                                completed+=1
-                                runtime(db,"probing",device=device["id"],success=True)
-                            else:
-                                failures+=1
-                                runtime(db,"error",device=device["id"],error="READ_UNSUCCESSFUL")
-                        except (OSError,ValueError,RuntimeError,PermissionError) as error:
+                            ok=result["status"]=="saved" and payload["quality"]=="good"
+                        if ok:
+                            completed+=1
+                            runtime(db,"probing",device=device["id"],success=True)
+                        else:
                             failures+=1
-                            runtime(db,"error",device=device["id"],
-                                    error=type(error).__name__[:96])
-                    if interrupted:
-                        runtime(db,"disabled")
-                    elif failures or completed!=len(devices):
-                        runtime(db,"error",error="INCOMPLETE_POLL_CYCLE")
-                    else:
-                        runtime(db,"active")
+                            runtime(db,"error",device=device["id"],error="READ_UNSUCCESSFUL")
+                    except (OSError,ValueError,RuntimeError,PermissionError) as error:
+                        failures+=1
+                        runtime(db,"error",device=device["id"],
+                                error=type(error).__name__[:96])
+                if interrupted:
+                    runtime(db,"disabled")
+                elif failures or completed!=len(devices):
+                    runtime(db,"error",error="INCOMPLETE_POLL_CYCLE")
                 else:
-                    # Heartbeat must not overwrite a failed cycle.
-                    runtime(db,None)
-            time.sleep(2)
-    finally:
-        db.close()
+                    runtime(db,"active")
+            else:
+                # Heartbeat must not overwrite a failed cycle.
+                runtime(db,None)
+        time.sleep(2)
 
 
 if __name__=="__main__":

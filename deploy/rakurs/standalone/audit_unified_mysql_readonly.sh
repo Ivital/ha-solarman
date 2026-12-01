@@ -9,7 +9,7 @@ WORK="$(mktemp -d /tmp/rakurs-new-code-check-XXXXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 chmod 0755 "$WORK"
 install -d -m 0755 "$WORK/standalone" "$WORK/standalone/templates" "$WORK/standalone/static"
-for file in __init__.py app.py auth.py mfa.py config_api.py poll_worker.py parallel_support.py modbus_archive.py modbus_wire.py mysql_transport.py solar_forecast.py weather_history.py solar_resource.py alert_monitor.py; do
+for file in __init__.py app.py auth.py mfa.py config_api.py poll_worker.py register_decoder.py candidate_capture.py parallel_support.py modbus_archive.py modbus_wire.py mysql_transport.py solar_forecast.py weather_history.py solar_resource.py alert_monitor.py; do
   install -m 0644 "$HERE/$file" "$WORK/standalone/$file"
 done
 install -m 0644 "$ROOT/signal_catalog.json" "$WORK/signal_catalog.json"

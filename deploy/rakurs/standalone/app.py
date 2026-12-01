@@ -2614,6 +2614,73 @@ def parallel_page_options(max_limit):
     return offset, limit
 
 
+def raw_capture_health(device, last):
+    """Evidence of archived wire reads, never a live telemetry assertion.
+
+    Inspect only the latest poll for the slot, then exact versioned group
+    UIDs from that same cycle. Do not combine independent cycles.
+    """
+    result = {"state":"not_observed","cycle_id":None,
+              "expected_groups":None,"archived_groups":0,"successful_groups":0,
+              "missing_groups":[], "telemetry_verified":False}
+    if (not last or last.get("ingest_source")!="rakurs_poll_worker"
+            or last.get("transport") not in ("modbus-tcp","gateway")
+            or last.get("slave_id") is None
+            or not device.get("member_verified") or not device.get("transport_verified")
+            or device.get("modbus_address")!=last.get("slave_id")):
+        return result
+    import re
+    from .register_decoder import plan_candidate_reads
+    uid=last.get("poll_uid") or ""
+    match=re.fullmatch(r"(v64g_[0-9a-f]{32})_([0-9]{2})",uid)
+    if not match:
+        good=(last.get("status")=="complete" and last.get("quality")=="good"
+              and last.get("request_count")==last.get("response_count")==1
+              and last.get("exception_count")==0)
+        result.update(state="probe_success" if good else "probe_unsuccessful",
+                      archived_groups=1,successful_groups=int(good))
+        return result
+    plan=plan_candidate_reads()["requests"]
+    expected={f"{match[1]}_{i:02d}":g for i,g in enumerate(plan,1)}
+    if uid not in expected:
+        result["state"]="invalid_cycle"
+        return result
+    captures=rows(
+        "SELECT p.poll_uid,p.status AS poll_status,p.quality,p.transport,p.slave_id,"
+        "p.request_count,p.response_count,p.exception_count,"
+        "f.function_code,f.start_address,f.requested_count,f.status AS frame_status "
+        "FROM rakurs_modbus_poll_runs p JOIN rakurs_modbus_frames f ON "
+        "f.poll_id=p.id AND f.device_id=p.device_id "
+        "WHERE p.device_id=%s AND p.ingest_source=%s AND p.poll_uid IN ("+
+        ",".join(["%s"]*len(expected))+") LIMIT %s",
+        (device["id"],"rakurs_poll_worker",*expected,len(expected)+1))
+    found=set()
+    successful=set()
+    invalid=False
+    for row in captures:
+        key=row.get("poll_uid")
+        group=expected.get(key)
+        if (group is None or key in found
+                or row.get("transport")!=last["transport"]
+                or row.get("slave_id")!=last["slave_id"]
+                or row.get("request_count")!=1
+                or any(row.get(k)!=group[k] for k in ("function_code","start_address"))
+                or row.get("requested_count")!=group["register_count"]):
+            invalid=True
+            continue
+        found.add(key)
+        if (row.get("poll_status")=="complete" and row.get("quality")=="good"
+                and row.get("frame_status")=="ok" and row.get("response_count")==1
+                and row.get("exception_count")==0):
+            successful.add(key)
+    state=("invalid_cycle" if invalid else
+           "cycle_complete" if len(successful)==len(expected) else "cycle_partial")
+    result.update(state=state,cycle_id=match[1],expected_groups=len(expected),
+                  archived_groups=len(found),successful_groups=len(successful),
+                  missing_groups=[i for i,key in enumerate(expected,1) if key not in found])
+    return result
+
+
 @app.get("/api/v1/parallel/health")
 def parallel_live_health():
     """Observation-only health: no connection/collector activity is inferred.
@@ -2627,7 +2694,7 @@ def parallel_live_health():
     for device in devices:
         last = one(
             "SELECT observed_at_utc,finished_at_utc,status,quality,"
-            "response_count,exception_count,transport,slave_id "
+            "response_count,exception_count,transport,slave_id,poll_uid,ingest_source,request_count "
             "FROM rakurs_modbus_poll_runs "
             "WHERE device_id=%s "
             "ORDER BY observed_at_utc DESC,id DESC LIMIT 1",
@@ -2651,6 +2718,7 @@ def parallel_live_health():
             "age_seconds": max(0, int(age)) if age is not None else None,
             "freshness_state": freshness,
             "last_poll": serialize(last),
+            "raw_capture": raw_capture_health(device,last),
             "collector_process_confirmed": False,
         })
     return jsonify({
@@ -2660,6 +2728,81 @@ def parallel_live_health():
         "warning": "Recent polls do not confirm collector process health; "
                    "no physical Master/Slave or BMS source is inferred.",
     })
+
+
+def archived_candidate_review(device, cycle_id):
+    """Reconstruct an exact V64 cycle from MySQL and verify saved fingerprints."""
+    from .register_decoder import candidate_cycle_review, plan_candidate_reads
+    from .modbus_archive import normalize, payload_fingerprint
+    if not re.fullmatch(r"v64g_[0-9a-f]{32}", cycle_id):
+        raise ValueError("Invalid capture cycle")
+    if not device.get("member_verified") or not device.get("transport_verified"):
+        raise ValueError("Unverified device membership")
+    plan=plan_candidate_reads()["requests"]
+    uids=tuple(f"{cycle_id}_{i:02d}" for i in range(1,len(plan)+1))
+    captures=rows(
+        "SELECT p.id AS poll_id,p.poll_uid,p.observed_at_utc,p.transport,"
+        "p.slave_id,p.quality,p.ingest_source,p.request_count,"
+        "f.id AS frame_id,f.sequence_no,f.captured_at_utc,f.function_code,"
+        "f.start_address,f.requested_count,f.status,f.exception_code,f.error_code,"
+        "HEX(f.request_bytes) AS request_hex,HEX(f.response_bytes) AS response_hex,"
+        "h.payload_sha256 "
+        "FROM rakurs_modbus_poll_runs p JOIN rakurs_modbus_frames f "
+        "ON f.poll_id=p.id AND f.device_id=p.device_id "
+        "JOIN rakurs_modbus_poll_fingerprints h ON h.poll_id=p.id "
+        "WHERE p.device_id=%s AND p.poll_uid IN ("+
+        ",".join(["%s"]*len(uids))+") ORDER BY p.poll_uid,f.sequence_no LIMIT %s",
+        (device["id"],*uids,len(plan)+1))
+    if not captures:
+        return None
+    if len(captures)>len(plan) or len({r["poll_uid"] for r in captures})!=len(captures):
+        raise ValueError("Unexpected capture frame count")
+    ids=tuple(r["frame_id"] for r in captures)
+    raw=rows(
+        "SELECT frame_id,poll_id,register_address,raw_uint16,function_code "
+        "FROM rakurs_modbus_register_samples WHERE device_id=%s AND frame_id IN ("+
+        ",".join(["%s"]*len(ids))+") ORDER BY frame_id,register_address LIMIT %s",
+        (device["id"],*ids,8*len(ids)+1))
+    if len(raw)>8*len(ids):
+        raise ValueError("Unexpected raw register count")
+    by_frame={frame_id:[] for frame_id in ids}
+    for row in raw:
+        by_frame[row["frame_id"]].append(row)
+    polls=[]
+    for r in captures:
+        if (r["request_count"]!=1 or r["slave_id"]!=device.get("modbus_address")
+                or r["transport"] not in ("gateway","modbus-tcp")):
+            raise ValueError("Unexpected capture identity")
+        words=by_frame[r["frame_id"]]
+        if any(w["poll_id"]!=r["poll_id"] or w["function_code"]!=r["function_code"]
+               or w["register_address"]!=r["start_address"]+i
+               for i,w in enumerate(words)):
+            raise ValueError("Raw archive register mismatch")
+        frame={k:r[k] for k in ("sequence_no","function_code","start_address",
+               "requested_count","status","exception_code","error_code","request_hex","response_hex")}
+        frame.update(captured_at_utc=serialize(r["captured_at_utc"]),
+                     words=[w["raw_uint16"] for w in words],bits=[])
+        payload={k:r[k] for k in ("poll_uid","transport","slave_id","quality","ingest_source")}
+        payload.update(device_key=device["device_key"],
+                       observed_at_utc=serialize(r["observed_at_utc"]),
+                       wire_format="rtu" if r["transport"]=="gateway" else None,
+                       frames=[frame])
+        if payload_fingerprint(normalize(payload))!=r["payload_sha256"]:
+            raise ValueError("Archived capture fingerprint mismatch")
+        polls.append(payload)
+    return candidate_cycle_review(polls)
+
+
+@app.get("/api/v1/parallel/candidate-review")
+def parallel_candidate_review():
+    selected=parallel_selected_device()
+    cycle_id=request.args.get("cycle_id","")
+    try:
+        result=archived_candidate_review(selected,cycle_id)
+    except ValueError:
+        abort(400,description="Некоректний або непідтверджений цикл Modbus")
+    return jsonify(serialize(result or {"capture_state":"not_found",
+                    "profile_verified":False,"live_ingest_allowed":False,"database_writes":0}))
 
 
 @app.get("/api/v1/parallel/polls")

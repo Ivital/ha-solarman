@@ -53,6 +53,440 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.data_calls.append(("rows", sql, params))
         return self.data_rows(sql, params)
 
+    def test_gateway_ipv4_public_and_private_validation(self):
+        from standalone.config_api import validate_ip,valid_device
+        for ip in ("192.168.5.20","10.12.34.56","172.16.0.10","100.64.0.12","8.8.8.8"):
+            self.assertEqual(validate_ip(ip),ip)
+        self.assertEqual(validate_ip(" 8.8.8.8 "),"8.8.8.8")
+        for ip in ("127.0.0.1","169.254.169.254","224.0.0.1","255.255.255.255",
+                   "0.0.0.0","192.0.2.1","198.51.100.1","203.0.113.1","::1",
+                   "example.com","8.8.8.8:502", True, 134744072):
+            with self.subTest(ip=ip),self.assertRaises(ValueError):
+                validate_ip(ip)
+        config=valid_device({"display_name":"Deye","transport":"modbus_tcp",
+                            "gateway_ip":"8.8.8.8","gateway_port":502,"slave_id":1})
+        self.assertEqual(config["gateway_ip"],"8.8.8.8")
+        self.assertFalse(config["enabled"])
+
+    def test_public_gateway_not_allowlisted_never_connects(self):
+        from standalone import poll_worker
+        with patch.dict(os.environ,{"RAKURS_ALLOWED_GATEWAY_IPS":"192.168.5.20"}), \
+                patch.object(poll_worker.socket,"create_connection") as connect:
+            with self.assertRaises(PermissionError):
+                poll_worker.poll_probe({"gateway_ip":"8.8.8.8"})
+            connect.assert_not_called()
+
+    def test_v64_read_plan_preserves_word_boundaries_and_functions(self):
+        from standalone.register_decoder import Field,candidate_fields,plan_candidate_reads
+        fields=candidate_fields()
+        plan=plan_candidate_reads(fields)
+        self.assertFalse(plan["profile_verified"])
+        self.assertFalse(plan["live_ingest_allowed"])
+        self.assertEqual(len(plan["requests"]),11)
+        for field in fields:
+            self.assertTrue(any(
+                r["function_code"]==field.function_code and
+                field.key in r["field_keys"] and
+                all(r["start_address"]<=a<r["start_address"]+r["register_count"]
+                    for a in field.addresses) for r in plan["requests"]))
+        for r in plan["requests"]:
+            self.assertLessEqual(r["register_count"],8)
+            known={a for f in fields if f.function_code==r["function_code"] for a in f.addresses}
+            self.assertTrue(set(range(r["start_address"],r["start_address"]+r["register_count"]))<=known)
+        overlap=[Field("a","V",(1,2)),Field("b","V",(2,3)),
+                 Field("c","V",(9,),function_code=4)]
+        requests=plan_candidate_reads(overlap,maximum_words=2)["requests"]
+        self.assertEqual([(r["function_code"],r["start_address"],r["register_count"])
+                          for r in requests],[(3,1,2),(3,2,2),(4,9,1)])
+        with self.assertRaises(ValueError):
+            plan_candidate_reads([Field("gap","V",(1,3))])
+        with self.assertRaises(ValueError):
+            plan_candidate_reads(overlap,maximum_words=1)
+
+    def test_v64_v1053_documented_energy_and_signed_ct_fields(self):
+        from standalone.register_decoder import candidate_fields
+        fields={f.key:f for f in candidate_fields()}
+        for name,low in (("battery_charge",516),("battery_discharge",518),
+                         ("grid_import",522),("grid_export",524),("load_energy",527)):
+            f=fields[name+"_total"]
+            self.assertEqual(f.addresses,(low+1,low))
+            self.assertEqual(f.decode([1,2]),(Decimal("6553.8"),"candidate"))
+            self.assertFalse(f.signed)
+        self.assertFalse(any(534 in f.addresses or 535 in f.addresses for f in fields.values()))
+        self.assertEqual(fields["battery1_current"].decode([65535]),(Decimal("-.01"),"candidate"))
+        self.assertEqual(fields["grid_l2_voltage"].addresses,(599,))
+        self.assertEqual(fields["external_ct3_current"].addresses,(615,))
+        self.assertEqual(fields["internal_ct1_current"].decode([65534]),(Decimal("-.02"),"candidate"))
+
+    def test_v64_reference_profiles_are_separate_and_explicit(self):
+        from standalone.register_decoder import (
+            candidate_fields, plan_candidate_reads, split_power_reference_fields,
+            lv_reference_fields, battery_pack_reference_fields)
+        base={f.key for f in candidate_fields()}
+        powers={f.key:f for f in split_power_reference_fields()}
+        self.assertEqual(len(powers),16)
+        self.assertEqual(powers["grid_internal_l1_power"].addresses,(700,604))
+        self.assertEqual(powers["grid_external_total_power"].addresses,(708,619))
+        self.assertEqual(powers["output_total_power"].addresses,(694,636))
+        self.assertEqual(powers["load_total_power"].addresses,(659,653))
+        self.assertEqual(powers["output_total_power"].decode([65535,65534]),
+                         (Decimal(-2),"candidate"))
+        with self.assertRaises(ValueError):
+            plan_candidate_reads(tuple(powers.values()))
+        lv={f.key:f for f in lv_reference_fields()}
+        self.assertEqual(len(lv),6)
+        self.assertEqual(lv["battery1_voltage"].decode([5123]),(Decimal("51.23"),"candidate"))
+        self.assertEqual(lv["pv4_power"].addresses,(675,))
+        pack={f.key:f for f in battery_pack_reference_fields()}
+        self.assertEqual(len(pack),22)
+        self.assertEqual(pack["module1_soc"].decode([875]),(Decimal("87.5"),"candidate"))
+        self.assertEqual(pack["module1_soc"].decode([1001]),(None,"out_of_range"))
+        self.assertEqual(pack["module1_max_cell_voltage"].decode([335]),(Decimal("3.35"),"candidate"))
+        self.assertTrue(all(a>=10000 for f in pack.values() for a in f.addresses))
+        self.assertFalse(base.intersection(powers.keys() | lv.keys() | pack.keys()))
+        self.assertTrue(all(r["start_address"]<10000 for r in plan_candidate_reads()["requests"]))
+
+    def test_v64_socket_deadline_does_not_reset_per_fragment(self):
+        from unittest.mock import MagicMock,patch
+        from standalone import poll_worker as w
+        sock=MagicMock()
+        sock.recv.side_effect=[b"a",b"b",b"c"]
+        with patch.object(w.time,"monotonic",side_effect=[10,10.8,11.1]):
+            with self.assertRaises(w.socket.timeout):
+                w.recv_exact(sock,3,deadline=11)
+        self.assertEqual(sock.recv.call_count,2)
+        self.assertEqual(sock.settimeout.call_count,2)
+        self.assertAlmostEqual(sock.settimeout.call_args_list[0].args[0],1)
+        self.assertAlmostEqual(sock.settimeout.call_args_list[1].args[0],.2)
+        sock.reset_mock()
+        sock.recv.side_effect=[b"ab",b"c"]
+        with patch.object(w.time,"monotonic",side_effect=[10,10.1]):
+            self.assertEqual(w.recv_exact(sock,3,deadline=11),b"abc")
+
+    def test_v64_reconnect_only_transient_mysql_errors_without_payload_replay(self):
+        from unittest.mock import MagicMock,patch,call
+        from standalone import poll_worker as w
+        first=MagicMock()
+        second=MagicMock()
+        with patch.object(w,"connect",side_effect=[
+                w.pymysql.err.OperationalError(2003,"unreachable"),first,second]) as connect, \
+             patch.object(w,"run_connected",side_effect=[
+                w.pymysql.err.OperationalError(2013,"connection lost"),KeyboardInterrupt]) as run, \
+             patch.object(w.time,"sleep") as sleep:
+            with self.assertRaises(KeyboardInterrupt):
+                w.run_with_reconnect(None)
+            self.assertEqual(connect.call_count,3)
+            self.assertEqual(run.call_args_list,[call(first,None),call(second,None)])
+            self.assertEqual(sleep.call_args_list,[call(2),call(4)])
+            first.close.assert_called_once()
+            second.close.assert_called_once()
+        for code in (1045,1054,1142,2026):
+            with self.subTest(code=code),patch.object(w,"connect",side_effect=
+                    w.pymysql.err.OperationalError(code,"fixture")) as connect, \
+                 patch.object(w.time,"sleep") as sleep:
+                with self.assertRaises(w.pymysql.err.OperationalError):
+                    w.run_with_reconnect(None)
+                connect.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_v64_worker_opt_in_group_mode_and_strict_mysql_tls(self):
+        from unittest.mock import MagicMock, patch
+        from standalone import poll_worker as w, candidate_capture as c
+        device=dict(id=1,device_key="deye_inverter_1")
+        db=MagicMock()
+        db.cursor.return_value.__enter__.return_value.fetchone.return_value={
+            "enabled":1,"interval_seconds":15}
+        approved={"RAKURS_POLL_COMMISSIONED":"YES",
+                  "RAKURS_RAW_GROUP_CAPTURE_APPROVED":"YES",
+                  "RAKURS_ALLOWED_GATEWAY_IPS":"192.168.5.21"}
+        with patch.dict(w.os.environ,approved), \
+             patch("sys.argv",["poll_worker","--run","--raw-groups"]), \
+             patch.object(w,"connect",return_value=db), \
+             patch.object(w,"ready_devices",return_value=[device]), \
+             patch.object(w,"runtime") as runtime, \
+             patch.object(w,"poll_probe") as single, \
+             patch.object(c,"capture_candidate_groups",return_value={"state":"complete"}) as group, \
+             patch.object(w.time,"monotonic",return_value=100), \
+             patch.object(w.time,"sleep",side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                w.main()
+            group.assert_called_once()
+            self.assertEqual(group.call_args.args,(db,device))
+            single.assert_not_called()
+            runtime.assert_any_call(db,"active")
+            db.close.assert_called_once()
+        with patch.dict(w.os.environ,dict(approved,RAKURS_RAW_GROUP_CAPTURE_APPROVED="NO")), \
+             patch("sys.argv",["poll_worker","--run","--raw-groups"]), \
+             patch.object(w,"connect") as connection:
+            with self.assertRaises(PermissionError):
+                w.main()
+            connection.assert_not_called()
+        with patch.dict(w.os.environ,{"RAKURS_INGEST_DB_USER":"test_ingest"}), \
+             patch.object(w,"mysql_tls_options",return_value={"ssl_ca":"fixture-ca","ssl_verify_cert":True,"ssl_verify_identity":True}) as policy, \
+             patch.object(w,"secret",return_value="fixture"), \
+             patch.object(w,"VerifiedTLSConnection") as strict, \
+             patch.object(w.pymysql,"connect") as fallback:
+            self.assertIs(w.connect(),strict.return_value)
+            policy.assert_called_once_with(require_verified=True)
+            self.assertTrue(strict.call_args.kwargs["ssl_verify_identity"])
+            fallback.assert_not_called()
+
+    def test_v64_raw_capture_health_does_not_mix_cycles_or_claim_telemetry(self):
+        from unittest.mock import patch
+        from standalone import app as m
+        from standalone.register_decoder import plan_candidate_reads
+        device=dict(id=1,member_verified=1,transport_verified=1,modbus_address=1)
+        prefix="v64g_"+"a"*32
+        plan=plan_candidate_reads()["requests"]
+        last=dict(poll_uid=prefix+"_01",ingest_source="rakurs_poll_worker",
+                  transport="modbus-tcp",slave_id=1,status="complete",
+                  quality="good",request_count=1,response_count=1,exception_count=0)
+        captures=[dict(poll_uid=f"{prefix}_{i:02d}",poll_status="complete",
+                    quality="good",transport="modbus-tcp",slave_id=1,
+                    request_count=1,response_count=1,exception_count=0,
+                    function_code=g["function_code"],start_address=g["start_address"],
+                    requested_count=g["register_count"],frame_status="ok")
+                    for i,g in enumerate(plan,1)]
+        with patch.object(m,"rows",return_value=captures) as query:
+            result=m.raw_capture_health(device,last)
+            self.assertEqual(result["state"],"cycle_complete")
+            self.assertEqual(result["successful_groups"],len(plan))
+            self.assertFalse(result["telemetry_verified"])
+            self.assertIn(prefix+"_01",query.call_args.args[1])
+            query.return_value=captures[:-1]
+            result=m.raw_capture_health(device,last)
+            self.assertEqual(result["state"],"cycle_partial")
+            self.assertEqual(result["missing_groups"],[len(plan)])
+            query.return_value=[dict(captures[0],slave_id=2)]
+            self.assertEqual(m.raw_capture_health(device,last)["state"],"invalid_cycle")
+            query.reset_mock()
+            self.assertEqual(m.raw_capture_health(device,dict(last,ingest_source="generated"))["state"],"not_observed")
+            self.assertEqual(m.raw_capture_health(dict(device,member_verified=0),last)["state"],"not_observed")
+            self.assertEqual(m.raw_capture_health(device,dict(last,poll_uid="poll_12345678"))["state"],"probe_success")
+            query.assert_not_called()
+
+    def test_v64_archive_review_reconstructs_verified_fingerprint(self):
+        import struct
+        from datetime import datetime
+        from unittest.mock import patch
+        from standalone import app as m
+        from standalone.register_decoder import plan_candidate_reads
+        from standalone.modbus_archive import normalize,payload_fingerprint
+        cycle="v64g_"+"d"*32
+        group=plan_candidate_reads()["requests"][0]
+        fc,start,count=group["function_code"],group["start_address"],group["register_count"]
+        req=struct.pack(">HHHBBHH",1,0,6,1,fc,start,count)
+        pdu=bytes([fc,count*2])+struct.pack(">H",1)*count
+        reply=struct.pack(">HHHB",1,0,len(pdu)+1,1)+pdu
+        stamp=datetime(2026,12,1,10)
+        frame=dict(sequence_no=1,function_code=fc,start_address=start,requested_count=count,
+                   status="ok",request_hex=req.hex(),response_hex=reply.hex(),
+                   words=[1]*count,captured_at_utc=m.serialize(stamp))
+        payload=dict(device_key="deye_inverter_1",poll_uid=cycle+"_01",
+                     transport="modbus-tcp",slave_id=1,quality="good",
+                     ingest_source="rakurs_poll_worker",observed_at_utc=m.serialize(stamp),
+                     frames=[frame])
+        dbframe=dict(frame,poll_id=42,frame_id=99,poll_uid=payload["poll_uid"],
+                     transport=payload["transport"],slave_id=1,quality="good",
+                     ingest_source=payload["ingest_source"],request_count=1,
+                     observed_at_utc=stamp,captured_at_utc=stamp,
+                     exception_code=None,error_code=None,
+                     payload_sha256=payload_fingerprint(normalize(payload)))
+        raw=[dict(frame_id=99,poll_id=42,function_code=fc,register_address=start+i,
+                  raw_uint16=1) for i in range(count)]
+        device=dict(id=7,device_key=payload["device_key"],member_verified=1,
+                    transport_verified=1,modbus_address=1)
+        with patch.object(m,"rows",side_effect=[[dbframe],raw]) as query:
+            review=m.archived_candidate_review(device,cycle)
+            self.assertEqual(review["capture_state"],"partial_capture")
+            self.assertGreater(review["candidate_count"],0)
+            self.assertFalse(review["live_ingest_allowed"])
+            self.assertEqual(query.call_count,2)
+        with patch.object(m,"rows",side_effect=[[dict(dbframe,payload_sha256="0"*64)],raw]):
+            with self.assertRaisesRegex(ValueError,"fingerprint mismatch"):
+                m.archived_candidate_review(device,cycle)
+        with patch.object(m,"rows",return_value=[]) as query:
+            with self.assertRaises(ValueError):
+                m.archived_candidate_review(device,"invalid")
+            query.assert_not_called()
+            self.assertIsNone(m.archived_candidate_review(device,cycle))
+
+    def test_v64_candidate_review_preserves_wire_evidence_and_cycle_identity(self):
+        import struct
+        from standalone.register_decoder import candidate_cycle_review, plan_candidate_reads
+        from standalone.modbus_archive import normalize,payload_fingerprint
+        prefix="v64g_"+"b"*32
+        plan=plan_candidate_reads()["requests"]
+        polls=[]
+        for i,g in enumerate(plan,1):
+            fc,start,count=g["function_code"],g["start_address"],g["register_count"]
+            request=struct.pack(">HHHBBHH",i,0,6,1,fc,start,count)
+            pdu=bytes([fc,count*2])+struct.pack(">H",1)*count
+            reply=struct.pack(">HHHB",i,0,len(pdu)+1,1)+pdu
+            polls.append(dict(device_key="deye_inverter_1",poll_uid=f"{prefix}_{i:02d}",
+                         quality="good",transport="modbus-tcp",ingest_source="rakurs_poll_worker",
+                         slave_id=1,observed_at_utc="2026-12-01T10:00:00Z",
+                         frames=[dict(sequence_no=1,function_code=fc,start_address=start,
+                                      requested_count=count,status="ok",words=[1]*count,
+                                      request_hex=request.hex(),response_hex=reply.hex())]))
+        review=candidate_cycle_review(reversed(polls))
+        self.assertEqual(review["capture_state"],"complete_capture")
+        self.assertEqual(review["candidate_count"],41)
+        self.assertFalse(review["live_ingest_allowed"])
+        self.assertEqual(review["database_writes"],0)
+        for field in review["fields"]:
+            poll=polls[field["source_cycle_ordinal"]-1]
+            self.assertEqual(field["source_poll_uid"],poll["poll_uid"])
+            self.assertEqual(field["source_payload_sha256"],payload_fingerprint(normalize(poll)))
+            self.assertEqual(field["source_frame_sequence"],1)
+        partial=candidate_cycle_review(polls[:-1])
+        self.assertEqual(partial["capture_state"],"partial_capture")
+        self.assertLess(partial["candidate_count"],41)
+        with self.assertRaises(ValueError):
+            candidate_cycle_review([polls[0],dict(polls[1],poll_uid="v64g_"+"c"*32+"_02")])
+        with self.assertRaises(ValueError):
+            candidate_cycle_review([dict(polls[0],poll_uid=prefix+"_02")])
+        with self.assertRaises(ValueError):
+            candidate_cycle_review([dict(polls[0],ingest_source="generated")])
+
+    def test_v64_gated_raw_group_capture(self):
+        import struct
+        from unittest.mock import MagicMock,patch
+        from standalone import candidate_capture as c
+        from standalone.register_decoder import plan_candidate_reads
+        device=dict(id=1,device_key="deye_inverter_1",gateway_ip="192.168.5.21",
+                    gateway_port=502,transport="modbus_tcp",slave_id=1,timeout_ms=1500)
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value={"enabled":1}
+        def probe(config):
+            fc=config["function_code"]
+            addr=config["register_address"]
+            count=config["register_count"]
+            req=struct.pack(">HHHBBHH",1,0,6,1,fc,addr,count)
+            pdu=bytes([fc,count*2])+struct.pack(">H",1)*count
+            reply=struct.pack(">HHHB",1,0,len(pdu)+1,1)+pdu
+            return dict(device_key=config["device_key"],poll_uid=f"group_{addr:05d}",
+                        slave_id=1,transport="modbus-tcp",ingest_source="rakurs_poll_worker",
+                        observed_at_utc="2026-12-01T10:00:00Z",quality="good",
+                        frames=[dict(function_code=fc,start_address=addr,requested_count=count,
+                                     words=[1]*count,status="ok",request_hex=req.hex(),
+                                     response_hex=reply.hex())])
+        groups=plan_candidate_reads()["requests"]
+        with patch.dict(c.os.environ,{"RAKURS_POLL_COMMISSIONED":"YES",
+                                       "RAKURS_RAW_GROUP_CAPTURE_APPROVED":"YES"}), \
+             patch.object(c,"ready_devices",return_value=[device]) as ready, \
+             patch.object(c,"poll_probe",side_effect=probe) as read, \
+             patch.object(c,"persist",return_value={"status":"saved","poll_id":1}) as save:
+            r=c.capture_candidate_groups(db,device)
+            self.assertEqual(r["state"],"complete")
+            self.assertEqual(r["archived_groups"],len(groups))
+            self.assertRegex(r["cycle_id"],r"^v64g_[0-9a-f]{32}$")
+            self.assertEqual([x.args[1]["poll_uid"] for x in save.call_args_list],
+                             [f'{r["cycle_id"]}_{i:02d}' for i in range(1,len(groups)+1)])
+            self.assertEqual(ready.call_count,len(groups))
+            self.assertEqual(read.call_count,len(groups))
+            self.assertFalse(r["live_ingest_allowed"])
+            for args in save.call_args_list:
+                self.assertFalse(args.args[1].get("fields"))
+                self.assertFalse(args.args[1].get("signals"))
+            read.reset_mock()
+            save.reset_mock()
+            cur.fetchone.side_effect=[{"enabled":1},{"enabled":0}]
+            r=c.capture_candidate_groups(db,device)
+            self.assertEqual(r["state"],"disabled")
+            self.assertEqual(read.call_count,1)
+            self.assertEqual(save.call_count,1)
+            cur.fetchone.side_effect=None
+            read.reset_mock()
+            ready.return_value=[dict(device,slave_id=2)]
+            self.assertEqual(c.capture_candidate_groups(db,device)["state"],"configuration_changed")
+            read.assert_not_called()
+            with patch.dict(c.os.environ,{"RAKURS_RAW_GROUP_CAPTURE_APPROVED":"NO"}):
+                with self.assertRaises(PermissionError):
+                    c.capture_candidate_groups(db,device)
+                read.assert_not_called()
+
+    def test_v64_candidate_decoder_numeric_formats(self):
+        from standalone.register_decoder import Field,candidate_fields
+        field=Field("test","kWh",(11,10),Decimal(".1"))
+        self.assertEqual(field.decode([1,2]),(Decimal("6553.8"),"candidate"))
+        signed=Field("test","A",(10,),Decimal(".01"),signed=True)
+        self.assertEqual(signed.decode([65535]),(Decimal("-.01"),"candidate"))
+        signed32=Field("test","W",(11,10),signed=True)
+        self.assertEqual(signed32.decode([65535,65534]),(Decimal(-2),"candidate"))
+        wide=Field("test","Wh",(3,2,1,0))
+        self.assertEqual(wide.decode([1,0,0,2]),(Decimal(281474976710658),"candidate"))
+        check=Field("test","%",(10,),invalid_words=((65535,),),minimum=Decimal(0),maximum=Decimal(100))
+        self.assertEqual(check.decode([65535]),(None,"sentinel"))
+        self.assertEqual(check.decode([101]),(None,"out_of_range"))
+        self.assertEqual(check.decode([0]),(Decimal(0),"candidate"))
+        self.assertEqual(len(candidate_fields()),41)
+        with self.assertRaises(ValueError):Field("bad","V",(1,1))
+        with self.assertRaises(ValueError):check.decode([True])
+
+    def test_v64_candidate_decoder_wire_conflicts_and_incomplete_frames(self):
+        import struct
+        from standalone.register_decoder import Field,decode_candidate
+        from standalone.modbus_archive import PayloadError
+        def frame(seq,start,words,fc=3):
+            request=struct.pack(">HHHBBHH",seq,0,6,1,fc,start,len(words))
+            pdu=bytes([fc,len(words)*2])+struct.pack(">"+"H"*len(words),*words)
+            response=struct.pack(">HHHB",seq,0,1+len(pdu),1)+pdu
+            return {"sequence_no":seq,"function_code":fc,"start_address":start,
+                    "requested_count":len(words),"words":words,"status":"ok",
+                    "request_hex":request.hex(),"response_hex":response.hex()}
+        def payload(frames):
+            return {"device_key":"deye_inverter_1","poll_uid":"offline_test_123",
+                    "quality":"good","ingest_source":"decoder_fixture",
+                    "transport":"modbus-tcp","slave_id":1,
+                    "observed_at_utc":"2026-12-01T10:00:00Z","frames":frames}
+        field=Field("counter","kWh",(11,10),Decimal(".1"))
+        p=payload([frame(1,10,[2,1])])
+        decoded=decode_candidate(p,[field])
+        self.assertFalse(decoded["profile_verified"])
+        self.assertFalse(decoded["live_ingest_allowed"])
+        self.assertEqual(decoded["fields"][0]["value_decimal"],Decimal("6553.8"))
+        self.assertEqual(decoded["fields"][0]["raw_words"],[1,2])
+        self.assertEqual(decode_candidate(payload([frame(1,10,[2]),frame(2,11,[1])]),[field])["fields"][0]["state"],"incomplete_frame")
+        self.assertEqual(decode_candidate(payload([frame(1,10,[2,1]),frame(2,10,[3])]),[field])["fields"][0]["state"],"conflicting")
+        self.assertEqual(decode_candidate(payload([frame(1,10,[2,1],4)]),[field])["fields"][0]["state"],"missing")
+        p["frames"][0]["words"]=[3,1]
+        with self.assertRaises(PayloadError):decode_candidate(p,[field])
+        p=payload([frame(1,10,[2,1])])
+        p["signals"]=[{"signal_key":"counter","value_decimal":1}]
+        with self.assertRaises(PayloadError):decode_candidate(p,[field])
+
+        from standalone.register_decoder import assemble_candidate_cycle
+        fields=[Field("counter","kWh",(11,10),Decimal(".1")),
+                Field("soc","%",(20,),minimum=Decimal(0),maximum=Decimal(100))]
+        first=payload([frame(1,10,[2,1])])
+        second=payload([frame(1,20,[65])])
+        second["poll_uid"]="offline_test_456"
+        second["observed_at_utc"]="2026-12-01T10:00:02Z"
+        result=assemble_candidate_cycle([first,second],fields=fields)
+        self.assertEqual(result["state"],"complete_capture")
+        self.assertEqual(result["duration_seconds"],2)
+        self.assertFalse(result["profile_verified"])
+        self.assertFalse(result["live_ingest_allowed"])
+        self.assertEqual(result["captures"],[first,second])
+        self.assertEqual([r["value_decimal"] for r in result["candidate_values"]],
+                         [Decimal("6553.8"),Decimal(65)])
+        partial=assemble_candidate_cycle([first],fields=fields)
+        self.assertEqual(partial["state"],"partial_capture")
+        self.assertEqual(partial["missing_groups"],[(3,20,1)])
+        self.assertIsNone(partial["candidate_values"][1]["value_decimal"])
+        with self.assertRaises(ValueError):
+            assemble_candidate_cycle([first,first],fields=fields)
+        with self.assertRaises(ValueError):
+            assemble_candidate_cycle([first,second],fields=fields,maximum_span_seconds=1)
+        with self.assertRaises(ValueError):
+            assemble_candidate_cycle([first,dict(second,device_key="deye_inverter_2")],fields=fields)
+        second["frames"][0]["words"]=[66]
+        with self.assertRaises(PayloadError):
+            assemble_candidate_cycle([first,second],fields=fields)
+
+
     def test_live_mysql_preflight_stages_importable_package(self):
         # Exercise the exact module allowlist used by the production preflight
         # without connecting to MySQL or using any service credentials.
