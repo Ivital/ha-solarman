@@ -1306,6 +1306,7 @@ body[data-theme] :is(.catalog-controls,.modbus-toolbar,.register-toolbar,.histor
 body[data-theme] :is(.catalog-controls,.modbus-toolbar,.register-toolbar) input{min-width:0}
 body[data-theme] :is(.history-workspace,.modbus-workspace,.register-workspace,.settings-panel){padding:16px;background:var(--ux-surface);border:1px solid var(--ux-line);box-shadow:none}
 body[data-theme] .trend-section.full-trends .trend-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+body[data-theme] .trend-section.full-trends .trend-grid>:last-child:nth-child(odd){grid-column:1/-1}
 body[data-theme] .trend-card{padding:14px;background:var(--ux-surface);border:1px solid var(--ux-line)}
 body[data-theme] .trend-card-caption{margin:0 0 8px}
 body[data-theme] .trend-latest{font-weight:760;font-size:26px;letter-spacing:-.04em}
@@ -1594,7 +1595,9 @@ body[data-theme] .product-chart-legend span{display:flex;align-items:center;gap:
 body[data-theme] .product-chart-legend span:before{content:"";width:12px;height:4px;border-radius:2px;background:#2e9b83}
 body[data-theme] .product-chart-legend span[data-series="1"]:before{background:#4788e6}
 body[data-theme] .product-chart-legend small{color:var(--ux-muted)}
-body[data-theme] .product-technical-bars{padding:8px 0;max-width:540px}
+body[data-theme] .product-technical-bars{padding:8px 0;min-width:0;width:100%;max-width:none}
+body[data-theme] .product-phase-charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;align-items:start}
+body[data-theme] .product-phase-charts .product-technical-bars:only-child{grid-column:1/-1}
 body[data-theme] .product-technical-bars h3{font-size:13px;margin:4px 0}
 body[data-theme] .product-technical-bars svg{width:100%;height:auto;display:block}
 body[data-theme] .product-equipment-history summary{cursor:pointer;font-weight:650}
@@ -2056,8 +2059,8 @@ body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offs
 .energy-heat-legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;margin:.6rem 0;font-size:.82rem}
 .energy-heat-legend>span{display:inline-flex;align-items:center;gap:.35rem}
 .energy-heat-swatch{display:inline-block;width:1.1rem;height:1.1rem;border:1px solid #8491a066;border-radius:3px}
-.energy-heat-scroll{max-height:36rem;overflow:auto}
-.energy-heat-table{min-width:810px;border-spacing:3px;border-collapse:separate;table-layout:fixed;font-size:.76rem}
+.energy-heat-scroll{max-height:none;overflow:auto}
+.energy-heat-table{width:100%;min-width:810px;border-spacing:3px;border-collapse:separate;table-layout:fixed;font-size:.76rem}
 .energy-heat-table th,.energy-heat-table td{padding:1px!important;text-align:center;border:0!important}
 .energy-heat-table th:first-child{width:3.8rem}
 .energy-heat-table thead th{position:sticky;top:0;z-index:1;background:var(--panel,inherit)}
@@ -2086,3 +2089,15 @@ body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offs
 .rv7-frame-balance[data-review=true] .rv7-frame-value:last-child{border-color:#d99b32}
 .rv7-frame-balance[data-review=true] .rv7-frame-note{color:inherit;font-weight:650}
 @media(max-width:600px){.rv7-frame-balance{padding:5px 8px}.rv7-frame-summary{gap:3px 7px}.rv7-frame-note{flex-basis:50%}.rv7-frame-value{padding:4px;display:block}.rv7-frame-value small,.rv7-frame-value strong{display:block}.rv7-frame-value strong{font-size:12px}}
+
+/* V63: compact operator workspace, without deleting configuration fields. */
+body[data-theme] .settings-inverter-card>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;min-height:44px}
+body[data-theme] .settings-inverter-card>summary::-webkit-details-marker{display:none}
+body[data-theme] .settings-inverter-card>summary:before{content:"›";font-size:22px;color:var(--ux-link)}
+body[data-theme] .settings-inverter-card[open]>summary:before{transform:rotate(90deg)}
+body[data-theme] .settings-inverter-card>summary strong{flex:1}
+body[data-theme] .settings-inverter-body{padding-top:8px;border-top:1px solid var(--ux-line)}
+body[data-theme] .settings-instructions{margin-top:10px}
+body[data-theme] .settings-instructions>summary{cursor:pointer;color:var(--ux-link);font-weight:650;min-height:34px}
+body[data-route=overview] .rakurs-energy-records{max-height:28rem;overflow:auto}
+body[data-route=overview] .rakurs-energy-records tr:first-child th{position:sticky;top:0;background:var(--ux-surface);z-index:1}

@@ -37,6 +37,7 @@ async function renderHistory(cycle, archived) {
     if (hours === 72) option.selected = true;
     range.appendChild(option);
   }
+  const custom=element("option","","Вибраний проміжок");custom.value="custom";range.appendChild(custom);
   timeField.appendChild(range);
   controls.appendChild(signalField);
   controls.appendChild(timeField);
@@ -48,8 +49,18 @@ async function renderHistory(cycle, archived) {
   main.appendChild(panelRoot);
   let requestId = 0;
   if(!ranges.analysis&&ranges.overview)setRange(ranges.overview.start,ranges.overview.end);
-  if(ranges.analysis)panelRoot.insertBefore(rangeEditor(ranges.analysis,refresh),plot);
+  let editor=null;
+  function syncHistoryRange(){
+    const active=ranges.analysis;
+    if(!active)return;
+    const hours=(active.end-active.start)/3600000;
+    const preset=[1,6,12,24,72,168].find(h=>Math.abs(h-hours)<1/3600);
+    range.value=preset==null?"custom":String(preset);
+    if(!editor){editor=rangeEditor(active,refresh);panelRoot.insertBefore(editor,plot);}
+    else editor.syncRange?.(active.start,active.end);
+  }
   async function refresh() {
+    syncHistoryRange();
     const id = ++requestId;
     plot.replaceChildren(element("p", "subtle", "Завантаження історії…"));
     clear(tableArea);
@@ -108,7 +119,7 @@ async function renderHistory(cycle, archived) {
     }
   }
   picker.addEventListener("change", refresh);
-  range.addEventListener("change",()=>{const end=(ranges.analysis||ranges.overview)?.end; if(Number.isFinite(end))setRange(end-Number(range.value)*3600000,end);sharedCursor(null);refresh();});
+  range.addEventListener("change",()=>{if(range.value==="custom")return;const end=(ranges.analysis||ranges.overview)?.end; if(Number.isFinite(end))setRange(end-Number(range.value)*3600000,end);sharedCursor(null);refresh();});
   await refresh();
 }
 
@@ -212,7 +223,13 @@ async function renderArchive(cycle) {
   add(actions,zoom,reset,share,download);add(root,chooser,actions,chips,status,plot,inspect);
   const palette=["#347bc6","#bb7619","#168d79","#9268bf","#bb5865","#537c86"];
   let display=[],times=[],cursors=[];
-  const exactFmt=v=>v==null?"—":String(v).replace(/(\.\d*?[1-9])0+$|\.0+$/,"$1").replace(".",",");
+  const exactFmt=v=>{
+    if(v==null||v==="")return "—";
+    const raw=String(v);
+    // Decimal zero may be serialized as 0E-9; preserve other exact digits.
+    if(/^[+-]?0+(?:\.0*)?(?:[eE][+-]?\d+)?$/.test(raw))return "0";
+    return raw.replace(/(\.\d*?[1-9])0+$|\.0+$/,"$1").replace(".",",");
+  };
   async function select(stamp){
     const t=stampKey(stamp);if(!t)return;
     selected=t;const token=++detailRevision;sharedCursor(t);

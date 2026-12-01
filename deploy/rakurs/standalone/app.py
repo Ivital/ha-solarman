@@ -472,8 +472,8 @@ def signals():
     result = rows(
         "SELECT DISTINCT s.signal_key,s.label_uk,s.unit "
         "FROM rakurs_signals AS s "
-        "JOIN rakurs_samples AS m ON m.signal_id=s.id "
-        "ORDER BY s.label_uk LIMIT 500"
+        "WHERE EXISTS (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id) "
+        "ORDER BY s.label_uk,s.signal_key,s.unit LIMIT 500"
     )
     return jsonify({"data_source": "mysql", "signals": serialize(result)})
 
@@ -1089,14 +1089,16 @@ def profile_counter_rows(device_id, keys, buckets):
     return rows(
         "WITH bounds AS ("+bounds+"), ordered AS ("
         "SELECT b.bucket,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
-        "LAG(m.value_decimal) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev "
+        "LAG(m.value_decimal) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev,"
+        "LAG(m.observed_at_utc) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev_at "
         "FROM bounds b CROSS JOIN rakurs_signals s "
         "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
         "AND m.observed_at_utc BETWEEN b.lo AND b.hi "
         "WHERE s.signal_key IN ("+marks+")) "
         "SELECT bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,MIN(t) AS first_at,"
         "MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
-        "SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases "
+        "SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases,"
+        "MAX(TIMESTAMPDIFF(MICROSECOND,prev_at,t)) AS max_gap_us "
         "FROM ordered GROUP BY bucket,signal_key,unit",
         params+(device_id,)+tuple(keys))
 
@@ -1106,7 +1108,8 @@ def profile_reading(row, lo, hi):
     if not row:
         return out
     out.update(first_at=row["first_at"],last_at=row["last_at"],
-               samples=int(row["n"]))
+               samples=int(row["n"]),
+               max_gap_seconds=float(row["max_gap_us"])/1_000_000 if row.get("max_gap_us") is not None else None)
     if (row["unit"] not in {"кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"}
             or row["valid_n"]!=row["n"] or row["opening"] is None
             or row["opening"]<0):
@@ -1201,6 +1204,9 @@ def balance_report(profile):
     matched_buckets=full_buckets=0
     counts={"missing_or_invalid":0,"unaligned":0}
     shared_stats={k:{"aligned":0,"different":0,"unavailable":0,"unaligned":0} for k in ENERGY_COUNTERS[1:]}
+    # Counter boundary coverage is not sampling continuity. Report only
+    # observed within-window gaps; never invent a required sampling cadence.
+    sampling={k:{"windows_with_gap":0,"max_gap_seconds":None} for k in BALANCE_CHANNELS}
     for b in profile["buckets"]:
         lo,hi=b["start"],b["end"]
         expected_seconds+=(hi-lo).total_seconds()
@@ -1239,7 +1245,13 @@ def balance_report(profile):
                 matched_buckets+=1
                 full_buckets+=int(full)
                 matched_seconds+=seconds
-                for k in totals:totals[k]+=v[k]
+                for k in totals:
+                    totals[k]+=v[k]
+                    gap=channels[k].get("max_gap_seconds")
+                    if gap is not None:
+                        q=sampling[k]
+                        q["windows_with_gap"]+=1
+                        q["max_gap_seconds"]=gap if q["max_gap_seconds"] is None else max(q["max_gap_seconds"],gap)
         if row["state"] in counts:counts[row["state"]]+=1
         output.append(row)
     summary={"expected_seconds":expected_seconds,"matched_seconds":matched_seconds,
@@ -1255,7 +1267,7 @@ def balance_report(profile):
             "state":"available" if matched_buckets else "no_matched_intervals",
             "aggregation_verified":False,"physical_loss_verified":False,
             "method":"exact_shared_counter_windows_primary_slot_1",
-            "summary":summary,"shared_comparison":shared_stats,"buckets":output}
+            "summary":summary,"sampling":{"method":"maximum_observed_gap_within_matched_windows","continuity_verified":False,"channels":sampling},"shared_comparison":shared_stats,"buckets":output}
 
 
 @app.get("/api/v1/energy/balance")
@@ -1666,6 +1678,44 @@ HEATMAP_METRICS={"pv":((1,"pv_energy_total"),(2,"pv_energy_total")),
                  "export":((1,"grid_export_total"),),"charge":((1,"battery_charge_total"),),
                  "discharge":((1,"battery_discharge_total"),)}
 
+def heatmap_counter_rows(device_id,key,buckets):
+    """One indexed month range, with boundary samples assigned to both hours.
+
+    All supplied buckets must be contiguous one-hour UTC windows. Kyiv DST
+    changes only their local labels, not their duration. Preserve the same
+    closed-window reset, null and sample-gap semantics as profile_counter_rows.
+    """
+    if not buckets:return []
+    lo=buckets[0][0]; hi=buckets[-1][1]
+    if len(buckets)>745 or any(
+            start!=lo+timedelta(hours=i) or end!=start+timedelta(hours=1)
+            for i,(start,end,_,_) in enumerate(buckets)):
+        raise ValueError("Expected contiguous hourly UTC windows within one month")
+    # Read only one counter per device. Exact UTC hour boundary rows belong
+    # to the preceding and following hour, except the outermost boundaries.
+    return rows(
+        "WITH raw AS (SELECT s.id AS sid,s.signal_key,s.unit,"
+        "m.observed_at_utc AS t,m.value_decimal AS v,"
+        "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
+        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
+        "ON m.device_id=%s AND m.signal_id=s.id "
+        "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key=%s), "
+        "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,"
+        "sid,signal_key,unit,t,v FROM raw CROSS JOIN "
+        "(SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
+        "WHERE (c.previous_hour=0 AND us<%s) OR "
+        "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)), "
+        "ordered AS (SELECT bucket,signal_key,unit,t,v,"
+        "LAG(v) OVER (PARTITION BY bucket,sid ORDER BY t) AS prev,"
+        "LAG(t) OVER (PARTITION BY bucket,sid ORDER BY t) AS prev_at FROM assigned) "
+        "SELECT bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,"
+        "MIN(t) AS first_at,MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
+        "SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases,"
+        "MAX(TIMESTAMPDIFF(MICROSECOND,prev_at,t)) AS max_gap_us "
+        "FROM ordered GROUP BY bucket,signal_key,unit",
+        (lo,device_id,lo,hi,key,len(buckets)*3600000000))
+
+
 def energy_heatmap_report(buckets,metric,devices,found):
     zone=ZoneInfo("Europe/Kyiv")
     slots={int(d["slot_no"]):d for d in devices}
@@ -1721,13 +1771,13 @@ def energy_heatmap():
     devices=parallel_registered_devices()
     slots={int(d["slot_no"]):d for d in devices}
     found={}
-    # <=168 hour-bound rows per statement, independent of month length/DST.
+    # One bounded indexed range per selected counter, rather than up to
+    # five separate 168-bound statements per counter.
     for slot,key in HEATMAP_METRICS[metric]:
         device=slots.get(slot)
         if not device:continue
-        for offset in range(0,len(buckets),168):
-            for r in profile_counter_rows(device["id"],[key],buckets[offset:offset+168]):
-                found[(slot,key,offset+int(r["bucket"]))]=r
+        for r in heatmap_counter_rows(device["id"],key,buckets):
+            found[(slot,key,int(r["bucket"]))]=r
     return jsonify(serialize({"month":month,**energy_heatmap_report(buckets,metric,devices,found)}))
 
 

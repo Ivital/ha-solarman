@@ -86,11 +86,13 @@ function renderSharedRs485Guide(cfg) {
     "Колектор Rakurs дозволяє тільки FC03/FC04. Ніяких записів FC06/FC16, перемикань Master/Slave або зміни налаштувань батареї.",
     "Карта Developer089 охоплює інші SG05LP3 до 12 кВт, тому для SUN-20K-SG05LP3-EU-SM2 її ще треба перевірити. Не подвоювати спільні SOC, CT і мережеві значення."
   ]) rules.appendChild(element("li","",rule));
-  root.appendChild(rules);
+  const instructions=element("details","settings-instructions");
+  instructions.appendChild(element("summary","","Інструкція підключення та перевірки RS485"));
+  instructions.appendChild(rules);
   const manual=element("a","parallel-open-link","Офіційний посібник Deye 14–20 кВт");
   manual.href="https://www.deyeinverter.com/deyeinverter/2024/10/08/%E5%82%A8%E8%83%BD%E4%B8%89%E7%9B%B8-sun-14-20k-sg05lp3-eu-sm2.pdf";
   manual.target="_blank"; manual.rel="noopener noreferrer";
-  root.appendChild(manual);
+  instructions.appendChild(manual);root.appendChild(instructions);
   return root;
 }
 
@@ -147,11 +149,14 @@ async function renderSettings(cycle) {
   section("Реєстр і параметри з'єднання",
     "IP шлюза, порт, Modbus ID і діапазон регістрів кожного інвертора");
   const makeCard=(d,adding=false)=>{
-    const root=panel(adding?"Додати інвертор":(d.display_name||d.device_key));
-    root.className+=" settings-panel";
-    if(!adding) root.appendChild(element("p","subtle",
+    const root=element("details","settings-panel settings-inverter-card panel");
+    const summary=element("summary","settings-inverter-heading");
+    add(summary,element("strong","",adding?"Додати інвертор":(d.display_name||d.device_key)),element("span","subtle",adding?"Нова конфігурація":d.verified_connection?"Канал підтверджено":"Канал не підтверджено"));
+    root.appendChild(summary);
+    const body=element("div","settings-inverter-body");root.appendChild(body);
+    if(!adding) body.appendChild(element("p","subtle",
       "Внутрішній ключ: "+d.device_key+" · "+(d.slot_no?"Deye №"+d.slot_no:"окремий пристрій")));
-    root.appendChild(element("p","settings-state",
+    body.appendChild(element("p","settings-state",
       d.verified_connection ? "З'єднання підтверджено окремою процедурою" :
       "Канал не підтверджено · опитування заблоковане до введення в експлуатацію"));
     const fields=element("div","settings-fields");
@@ -180,8 +185,8 @@ async function renderSettings(cycle) {
       d.timeout_ms||1500,"number");
     inputs.enabled=settingsField(fields,"Дозволити опитування цього інвертора",
       d.enabled||false,"checkbox");
-    root.appendChild(fields);
-    root.appendChild(element("p","subtle",
+    body.appendChild(fields);
+    body.appendChild(element("p","subtle",
       "Спільний TRB145: однакові IP, TCP-порт і транспорт, різні Modbus Unit ID. "+
       "Зміна параметрів вимагає повторної фізичної перевірки."));
     if(admin) {
@@ -207,7 +212,7 @@ async function renderSettings(cycle) {
         } catch(error) {outcome.textContent=error.message;}
         finally {button.disabled=false;}
       });
-      root.appendChild(button);root.appendChild(outcome);
+      body.appendChild(button);body.appendChild(outcome);
     }else {
       for(const input of Object.values(inputs)) input.disabled=true;
     }
@@ -232,7 +237,7 @@ async function renderSystem(cycle) {
   const healthGrid=element("div","product-comparison-grid");
   const collector=status?.collector;
   for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",collector?.worker_online?"Працює":polling?.worker_online?"Працює":"Не підтверджено",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",collector?.collector_active?"Є успішне читання":polling?.enabled?"Немає підтвердженого читання":"Вимкнено",collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",collector?.telemetry_decoder_ready?"Готове":"Не підтверджено","Не ототожнюється з доступністю RS485"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
-  for(const d of health?.devices||[]){const card=element("article","product-phase-card");add(card,element("small","",deviceLabel(d)),element("strong","",d.last_poll?.status||"Немає читань"),element("p","subtle",d.last_poll?.observed_at_utc?time(d.last_poll.observed_at_utc):"Час відсутній"));healthGrid.appendChild(card);}
+  for(const d of health?.devices||[]){const card=element("article","product-phase-card");add(card,element("small","",deviceLabel(d)),element("strong","",d.last_poll?.status==="generated"?"Розрахунковий запис":d.last_poll?.status||"Немає читань"),element("p","subtle",d.last_poll?.observed_at_utc?(d.last_poll.status==="generated"?"Час архівного запису: ":"")+time(d.last_poll.observed_at_utc):"Час відсутній"));healthGrid.appendChild(card);}
   diagnostic.appendChild(healthGrid);main.appendChild(diagnostic);
   const pane = panel("Єдина MySQL");
   const info = element("div", "kv");

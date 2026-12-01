@@ -157,6 +157,37 @@ class StandaloneMySqlTests(unittest.TestCase):
                 self.assertEqual(self.client.get("/api/v1/weather/poa?date=2025-01-01&"+query).status_code,400)
             self.assertEqual(report.call_count,1)
 
+    def test_counter_boundary_coverage_is_not_sampling_continuity(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1)
+        raw={"unit":"kWh","n":2,"valid_n":2,"first_at":lo,"last_at":hi,
+             "opening":Decimal(10),"closing":Decimal(11),"decreases":0,"max_gap_us":3600000000}
+        reading=module.profile_reading(raw,lo,hi)
+        self.assertEqual(reading["status"],"full")
+        self.assertEqual(reading["max_gap_seconds"],3600)
+        channels={k:dict(reading) for k in module.BALANCE_CHANNELS}
+        channels["pv2"]["max_gap_seconds"]=1800
+        profile={"period":"day","date":"2026-01-01","sources":{},"buckets":[
+            {"start":lo,"end":hi,"label":"02:00","local_key":"02:00+0200","channels":channels}]}
+        result=module.balance_report(profile)
+        self.assertEqual(result["summary"]["coverage_pct"],100)
+        self.assertFalse(result["sampling"]["continuity_verified"])
+        self.assertEqual(result["sampling"]["channels"]["pv1"]["max_gap_seconds"],3600)
+        self.assertEqual(result["sampling"]["channels"]["pv2"]["max_gap_seconds"],1800)
+        self.assertEqual(result["sampling"]["channels"]["pv1"]["windows_with_gap"],1)
+        channels["pv2"]["status"]="reset"
+        self.assertIsNone(module.balance_report(profile)["sampling"]["channels"]["pv1"]["max_gap_seconds"])
+
+    def test_signals_catalog_exists_semijoin(self):
+        with patch.object(module,"rows",return_value=[{"signal_key":"pv_power","label_uk":"PV","unit":"kW"}]) as read:
+            r=self.client.get("/api/v1/signals")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["signals"][0]["signal_key"],"pv_power")
+            sql=read.call_args.args[0]
+            self.assertIn("WHERE EXISTS (SELECT 1 FROM rakurs_samples",sql)
+            self.assertIn("LIMIT 500",sql)
+            self.assertNotIn("JOIN rakurs_samples",sql)
+
     def test_aligned_energy_balance_and_shared_disagreement(self):
         from datetime import timedelta
         lo=datetime(2026,1,1); hi=lo+timedelta(hours=1)
@@ -377,13 +408,43 @@ class StandaloneMySqlTests(unittest.TestCase):
 
     def test_energy_heatmap_api_bounded_and_primary_only(self):
         devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
-        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"profile_counter_rows",return_value=[]) as read:
+        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"heatmap_counter_rows",return_value=[]) as read:
             r=self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=load")
             self.assertEqual(r.status_code,200)
             self.assertEqual(r.get_json()["summary"]["expected_hours"],743)
-            self.assertEqual(read.call_count,5)
-            self.assertTrue(all(c.args[0]==1 and c.args[1]==["load_energy_total"] and len(c.args[2])<=168 for c in read.call_args_list))
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[:2],(1,"load_energy_total"))
+            self.assertEqual(len(read.call_args.args[2]),743)
+            read.reset_mock()
+            r=self.client.get("/api/v1/energy/heatmap?month=2026-10&metric=pv")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["summary"]["expected_hours"],745)
+            self.assertEqual([c.args[:2] for c in read.call_args_list],[(1,"pv_energy_total"),(2,"pv_energy_total")])
             self.assertEqual(self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=bad").status_code,400)
+
+    def test_heatmap_counter_range_sql_boundaries(self):
+        from datetime import timedelta
+        from pymysql.connections import Connection
+        conn=Connection(defer_connect=True,charset="utf8mb4")
+        conn.server_status=0
+        cursor=conn.cursor()
+        buckets=module.profile_bounds(datetime(2026,10,25),"day")
+        with patch.object(module,"rows",return_value=[]) as read:
+            module.heatmap_counter_rows(7,"pv_energy_total",buckets)
+            sql,args=read.call_args.args
+            rendered=cursor.mogrify(sql,args)
+            self.assertIn("m.device_id=7",rendered)
+            self.assertIn("m.observed_at_utc BETWEEN",rendered)
+            self.assertIn("us<90000000000",rendered)
+            self.assertIn("us>0 AND MOD(us,3600000000)=0",rendered)
+            self.assertIn("LAG(v) OVER",rendered)
+            self.assertIn("LAG(t) OVER",rendered)
+            self.assertNotIn("%s",rendered)
+            self.assertEqual(args,(buckets[0][0],7,buckets[0][0],buckets[-1][1],"pv_energy_total",25*3600000000))
+            with self.assertRaises(ValueError):
+                module.heatmap_counter_rows(7,"pv_energy_total",buckets[:1]+buckets[2:])
+            self.assertEqual(module.heatmap_counter_rows(7,"pv_energy_total",[]),[])
+            read.assert_called_once()
 
     def test_night_history_bounded_dst_batches(self):
         from datetime import date,timedelta

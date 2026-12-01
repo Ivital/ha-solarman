@@ -970,7 +970,9 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     }
     const openPower=element("button","rv7-range",mode==="year"?"Деталізація вибраного місяця":"Показати потужність за вибраний інтервал");openPower.type="button";
     openPower.onclick=()=>{const b=buckets[selected];if(!b)return;if(mode==="year"){periodSelect.value="month";date.value=b.local_key;refresh();return;}if(setRange(Date.parse(b.start),Date.parse(b.end)-1)){sharedCursor(null);if(state.route==="overview")render();else location.hash="#/overview";}};
-    if(measured.length)body.appendChild(openPower);body.appendChild(proportions(buckets));
+    if(measured.length)body.appendChild(openPower);
+    const shares=proportions(buckets);
+    if(state.route==="overview")body.insertBefore(shares,body.children[1]||null);else body.appendChild(shares);
     if(compare.checked){
       const section=element("section","rakurs-energy-shares");
       section.appendChild(element("h3","","Порівняння з попереднім періодом"));
@@ -998,7 +1000,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       const tr=element("tr","");tr.appendChild(element("th","",b.label));
       for(const [k] of A.energyMetrics){const r=A.energyReading(b,k);const td=element("td","",fmt(r.value));td.title=statuses[r.status]||"—";if(r.status!=="full")td.className="subtle";tr.appendChild(td);}table.appendChild(tr);
     }
-    const wrap=element("div","balance-scroll");wrap.appendChild(table);showTable.appendChild(wrap);body.appendChild(showTable);
+    const wrap=element("div","balance-scroll rakurs-energy-records");wrap.appendChild(table);showTable.appendChild(wrap);body.appendChild(showTable);
   }
   for(const control of [periodSelect,date,compare])control.addEventListener("change",()=>{if(energyProfileObserver){energyProfileObserver.disconnect();energyProfileObserver=null;}refresh();});
   if(lazy&&typeof IntersectionObserver==="function"){

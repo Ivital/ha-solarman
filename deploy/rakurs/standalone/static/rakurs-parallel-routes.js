@@ -126,6 +126,15 @@ async function renderEnergyBalance(cycle,host,devices){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(value)+(value==null?"":" кВт·год")),element("small","subtle",note));stats.appendChild(tile);
       }
       add(out,stats,element("p","subtle",s.matched_buckets+" / "+s.expected_buckets+" інтервалів · "+s.full_buckets+" повних · "+pretty(s.coverage_pct,2)+"% тривалості узгоджених вікон. Підсумки лише за ними."));
+      const sampling=data.sampling?.channels;
+      if(sampling){
+        const gaps=Object.entries(sampling).filter(([,r])=>r.max_gap_seconds!=null);
+        if(gaps.length){
+          const longest=Math.max(...gaps.map(([,r])=>Number(r.max_gap_seconds)));
+          const names=gaps.filter(([,r])=>Number(r.max_gap_seconds)===longest).map(([k])=>labels[k]||k);
+          add(out,element("p","subtle","Найбільший проміжок між записами у врахованих інтервалах: "+pretty(longest/60,1)+" хв · "+names.join(", ")+". Покриття меж лічильників не підтверджує безперервність телеметрії."));
+        }
+      }
       if(s.channels){const channels=element("div","weather-stats");for(const [key,label] of Object.entries(labels)){const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(s.channels[key])+" кВт·год"));channels.appendChild(tile);}out.appendChild(channels);}
       out.appendChild(element("h3","","Узгодження спільних лічильників"));
       const scroll=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),rows=element("tbody","");
@@ -267,6 +276,16 @@ async function renderParallel(cycle) {
   const snapshot=model?.snapshot({devices}),reports=snapshot?.reports;
   const provenance=element("p","subtle pair-provenance","Останні збережені звіти · "+(snapshot?.updated_at_utc?time(snapshot.updated_at_utc):"час відсутній"));
   main.appendChild(provenance);
+  const freshness=element("div","weather-stats");
+  for(const d of devices){
+    const stamps=Object.values(d.values||{}).map(v=>Date.parse(v?.observed_at_utc)).filter(Number.isFinite);
+    const last=stamps.length?Math.max(...stamps):null,age=last===null?null:(Date.now()-last)/1000;
+    const status=d.telemetry_error?"Помилка читання":age===null?"Немає записів":age< -60?"Некоректний час":age<=120?"Свіжі записи":age<=600?"Затримка":"Архівні записи";
+    const tile=element("div","weather-stat");
+    add(tile,element("small","","Deye №"+d.slot_no+" · "+status),element("strong","",last===null?"—":time(new Date(last).toISOString())),element("small","subtle",age!==null&&age>=0?"Давність: "+pretty(age/3600,2)+" год":"Останній збережений час"));
+    freshness.appendChild(tile);
+  }
+  main.appendChild(freshness);
   for(const [key,label] of [["load_power","Навантаження"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","Заряд АКБ"]]){
     const card=element("div","pair-shared"),report=reports?.[key];
     const flow=report&&["grid_power","battery_power"].includes(key)?model.sharedFlow(report,key).label:"";
@@ -276,13 +295,12 @@ async function renderParallel(cycle) {
     card.title=(report?.reading?.observed_at_utc?time(report.reading.observed_at_utc):"Час відсутній")+" · "+note+" · один звіт, без підсумовування";strip.appendChild(card);
   }
   const comparison=element("section","product-analytics pair-comparison");
-  add(main,strip,comparison);
+  const grid = element("div", "parallel-devices");
+  add(main,strip,grid,comparison);
   renderEnergyBalance(cycle,main,devices);
   renderInverterAnalytics(cycle,main,devices);
   renderAnomalies(cycle,main,devices);
   renderPairComparison(comparison,devices,cycle).catch(()=>{if(current(cycle))comparison.appendChild(createEmpty("Історія порівняння недоступна","Спробуйте оновити сторінку."));});
-  const grid = element("div", "parallel-devices");
-  main.appendChild(grid);
   await Promise.all(devices.map(async (device,i) => {
     const query = "?device=" + encodeURIComponent(device.device_key);
     const card = element("article", "parallel-device");
