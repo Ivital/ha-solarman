@@ -265,6 +265,52 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(m.raw_capture_health(device,dict(last,poll_uid="poll_12345678"))["state"],"probe_success")
             query.assert_not_called()
 
+    def test_v64_archive_review_reconstructs_verified_fingerprint(self):
+        import struct
+        from datetime import datetime
+        from unittest.mock import patch
+        from standalone import app as m
+        from standalone.register_decoder import plan_candidate_reads
+        from standalone.modbus_archive import normalize,payload_fingerprint
+        cycle="v64g_"+"d"*32
+        group=plan_candidate_reads()["requests"][0]
+        fc,start,count=group["function_code"],group["start_address"],group["register_count"]
+        req=struct.pack(">HHHBBHH",1,0,6,1,fc,start,count)
+        pdu=bytes([fc,count*2])+struct.pack(">H",1)*count
+        reply=struct.pack(">HHHB",1,0,len(pdu)+1,1)+pdu
+        stamp=datetime(2026,12,1,10)
+        frame=dict(sequence_no=1,function_code=fc,start_address=start,requested_count=count,
+                   status="ok",request_hex=req.hex(),response_hex=reply.hex(),
+                   words=[1]*count,captured_at_utc=m.serialize(stamp))
+        payload=dict(device_key="deye_inverter_1",poll_uid=cycle+"_01",
+                     transport="modbus-tcp",slave_id=1,quality="good",
+                     ingest_source="rakurs_poll_worker",observed_at_utc=m.serialize(stamp),
+                     frames=[frame])
+        dbframe=dict(frame,poll_id=42,frame_id=99,poll_uid=payload["poll_uid"],
+                     transport=payload["transport"],slave_id=1,quality="good",
+                     ingest_source=payload["ingest_source"],request_count=1,
+                     observed_at_utc=stamp,captured_at_utc=stamp,
+                     exception_code=None,error_code=None,
+                     payload_sha256=payload_fingerprint(normalize(payload)))
+        raw=[dict(frame_id=99,poll_id=42,function_code=fc,register_address=start+i,
+                  raw_uint16=1) for i in range(count)]
+        device=dict(id=7,device_key=payload["device_key"],member_verified=1,
+                    transport_verified=1,modbus_address=1)
+        with patch.object(m,"rows",side_effect=[[dbframe],raw]) as query:
+            review=m.archived_candidate_review(device,cycle)
+            self.assertEqual(review["capture_state"],"partial_capture")
+            self.assertGreater(review["candidate_count"],0)
+            self.assertFalse(review["live_ingest_allowed"])
+            self.assertEqual(query.call_count,2)
+        with patch.object(m,"rows",side_effect=[[dict(dbframe,payload_sha256="0"*64)],raw]):
+            with self.assertRaisesRegex(ValueError,"fingerprint mismatch"):
+                m.archived_candidate_review(device,cycle)
+        with patch.object(m,"rows",return_value=[]) as query:
+            with self.assertRaises(ValueError):
+                m.archived_candidate_review(device,"invalid")
+            query.assert_not_called()
+            self.assertIsNone(m.archived_candidate_review(device,cycle))
+
     def test_v64_candidate_review_preserves_wire_evidence_and_cycle_identity(self):
         import struct
         from standalone.register_decoder import candidate_cycle_review, plan_candidate_reads
