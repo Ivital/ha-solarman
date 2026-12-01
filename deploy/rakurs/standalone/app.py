@@ -472,8 +472,8 @@ def signals():
     result = rows(
         "SELECT DISTINCT s.signal_key,s.label_uk,s.unit "
         "FROM rakurs_signals AS s "
-        "JOIN rakurs_samples AS m ON m.signal_id=s.id "
-        "ORDER BY s.label_uk LIMIT 500"
+        "WHERE EXISTS (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id) "
+        "ORDER BY s.label_uk,s.signal_key,s.unit LIMIT 500"
     )
     return jsonify({"data_source": "mysql", "signals": serialize(result)})
 
@@ -1089,14 +1089,16 @@ def profile_counter_rows(device_id, keys, buckets):
     return rows(
         "WITH bounds AS ("+bounds+"), ordered AS ("
         "SELECT b.bucket,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
-        "LAG(m.value_decimal) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev "
+        "LAG(m.value_decimal) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev,"
+        "LAG(m.observed_at_utc) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev_at "
         "FROM bounds b CROSS JOIN rakurs_signals s "
         "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
         "AND m.observed_at_utc BETWEEN b.lo AND b.hi "
         "WHERE s.signal_key IN ("+marks+")) "
         "SELECT bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,MIN(t) AS first_at,"
         "MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
-        "SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases "
+        "SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases,"
+        "MAX(TIMESTAMPDIFF(MICROSECOND,prev_at,t)) AS max_gap_us "
         "FROM ordered GROUP BY bucket,signal_key,unit",
         params+(device_id,)+tuple(keys))
 
@@ -1106,7 +1108,8 @@ def profile_reading(row, lo, hi):
     if not row:
         return out
     out.update(first_at=row["first_at"],last_at=row["last_at"],
-               samples=int(row["n"]))
+               samples=int(row["n"]),
+               max_gap_seconds=float(row["max_gap_us"])/1_000_000 if row.get("max_gap_us") is not None else None)
     if (row["unit"] not in {"кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"}
             or row["valid_n"]!=row["n"] or row["opening"] is None
             or row["opening"]<0):
@@ -1201,6 +1204,9 @@ def balance_report(profile):
     matched_buckets=full_buckets=0
     counts={"missing_or_invalid":0,"unaligned":0}
     shared_stats={k:{"aligned":0,"different":0,"unavailable":0,"unaligned":0} for k in ENERGY_COUNTERS[1:]}
+    # Counter boundary coverage is not sampling continuity. Report only
+    # observed within-window gaps; never invent a required sampling cadence.
+    sampling={k:{"windows_with_gap":0,"max_gap_seconds":None} for k in BALANCE_CHANNELS}
     for b in profile["buckets"]:
         lo,hi=b["start"],b["end"]
         expected_seconds+=(hi-lo).total_seconds()
@@ -1239,7 +1245,13 @@ def balance_report(profile):
                 matched_buckets+=1
                 full_buckets+=int(full)
                 matched_seconds+=seconds
-                for k in totals:totals[k]+=v[k]
+                for k in totals:
+                    totals[k]+=v[k]
+                    gap=channels[k].get("max_gap_seconds")
+                    if gap is not None:
+                        q=sampling[k]
+                        q["windows_with_gap"]+=1
+                        q["max_gap_seconds"]=gap if q["max_gap_seconds"] is None else max(q["max_gap_seconds"],gap)
         if row["state"] in counts:counts[row["state"]]+=1
         output.append(row)
     summary={"expected_seconds":expected_seconds,"matched_seconds":matched_seconds,
@@ -1255,7 +1267,7 @@ def balance_report(profile):
             "state":"available" if matched_buckets else "no_matched_intervals",
             "aggregation_verified":False,"physical_loss_verified":False,
             "method":"exact_shared_counter_windows_primary_slot_1",
-            "summary":summary,"shared_comparison":shared_stats,"buckets":output}
+            "summary":summary,"sampling":{"method":"maximum_observed_gap_within_matched_windows","continuity_verified":False,"channels":sampling},"shared_comparison":shared_stats,"buckets":output}
 
 
 @app.get("/api/v1/energy/balance")
