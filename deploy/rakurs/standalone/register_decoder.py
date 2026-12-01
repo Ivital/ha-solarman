@@ -138,3 +138,43 @@ def decode_candidate(payload, fields=None):
             "slave_id": item["slave_id"], "profile": "deye_p3_candidate_subset",
             "profile_verified": False, "live_ingest_allowed": False,
             "fields": result}
+
+
+def plan_candidate_reads(fields=None, *, maximum_words=8):
+    """Offline FC03/04 plan, never requests gaps outside declared fields.
+
+    A multiword field must fit entirely in one planned request. Overlap
+    between requests is allowed when necessary to keep every field intact.
+    This is a candidate plan, not an authorized hardware operation.
+    """
+    if type(maximum_words) is not int or not 1 <= maximum_words <= 125:
+        raise ValueError("Invalid read limit")
+    fields = candidate_fields() if fields is None else tuple(fields)
+    if not all(isinstance(f, Field) for f in fields):
+        raise ValueError("Explicit field definitions required")
+    if len({f.key for f in fields}) != len(fields):
+        raise ValueError("Duplicate field keys")
+    result = []
+    for fc in (3, 4):
+        relevant = [f for f in fields if f.function_code == fc]
+        known = {a for f in relevant for a in f.addresses}
+        ranges = sorted((min(f.addresses), max(f.addresses), f.key)
+                        for f in relevant)
+        groups = []
+        for start, end, key in ranges:
+            if end - start + 1 > maximum_words:
+                raise ValueError("Field exceeds request limit: " + key)
+            if any(a not in known for a in range(start, end + 1)):
+                raise ValueError("Field spans undeclared registers: " + key)
+            if (groups and start <= groups[-1][1] + 1
+                    and max(end, groups[-1][1]) - groups[-1][0] + 1 <= maximum_words):
+                lo, hi, keys = groups[-1]
+                groups[-1] = (lo, max(end, hi), keys + [key])
+            else:
+                groups.append((start, end, [key]))
+        for start, end, keys in groups:
+            result.append({"function_code": fc, "start_address": start,
+                           "register_count": end - start + 1,
+                           "field_keys": keys})
+    return {"profile_verified": False, "live_ingest_allowed": False,
+            "requests": result}
