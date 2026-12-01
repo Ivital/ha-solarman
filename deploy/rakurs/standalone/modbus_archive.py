@@ -222,7 +222,8 @@ def persist(db, payload, *, manage_transaction=True):
     try:
         with db.cursor() as cur:
             cur.execute(
-                "SELECT id, kind FROM rakurs_devices WHERE device_key=%s FOR UPDATE",
+                "SELECT id, kind FROM rakurs_devices WHERE device_key=%s " +
+                ("FOR UPDATE" if item["quality"] == "simulated" else "FOR SHARE"),
                 (item["device_key"],),
             )
             device = cur.fetchone()
@@ -241,7 +242,7 @@ def persist(db, payload, *, manage_transaction=True):
                 cur.execute(
                     "SELECT modbus_address FROM rakurs_parallel_members "
                     "WHERE device_id=%s AND member_kind='physical' "
-                    "AND member_verified=1 AND transport_verified=1 LIMIT 1",
+                    "AND member_verified=1 AND transport_verified=1 LIMIT 1 FOR SHARE",
                     (device_id,),
                 )
                 member = cur.fetchone()
@@ -265,7 +266,7 @@ def persist(db, payload, *, manage_transaction=True):
                 if fingerprint is not None:
                     cur.execute(
                         "SELECT payload_sha256 FROM rakurs_modbus_poll_fingerprints "
-                        "WHERE poll_id=%s FOR UPDATE", (prev_id,),
+                        "WHERE poll_id=%s FOR SHARE", (prev_id,),
                     )
                     saved = cur.fetchone()
                     stored_hash = (saved["payload_sha256"] if isinstance(saved, dict)
