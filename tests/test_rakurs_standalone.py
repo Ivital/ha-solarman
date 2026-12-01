@@ -146,6 +146,49 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertFalse(base.intersection(powers.keys() | lv.keys() | pack.keys()))
         self.assertTrue(all(r["start_address"]<10000 for r in plan_candidate_reads()["requests"]))
 
+    def test_v64_socket_deadline_does_not_reset_per_fragment(self):
+        from unittest.mock import MagicMock,patch
+        from standalone import poll_worker as w
+        sock=MagicMock()
+        sock.recv.side_effect=[b"a",b"b",b"c"]
+        with patch.object(w.time,"monotonic",side_effect=[10,10.8,11.1]):
+            with self.assertRaises(w.socket.timeout):
+                w.recv_exact(sock,3,deadline=11)
+        self.assertEqual(sock.recv.call_count,2)
+        self.assertEqual(sock.settimeout.call_count,2)
+        self.assertAlmostEqual(sock.settimeout.call_args_list[0].args[0],1)
+        self.assertAlmostEqual(sock.settimeout.call_args_list[1].args[0],.2)
+        sock.reset_mock()
+        sock.recv.side_effect=[b"ab",b"c"]
+        with patch.object(w.time,"monotonic",side_effect=[10,10.1]):
+            self.assertEqual(w.recv_exact(sock,3,deadline=11),b"abc")
+
+    def test_v64_reconnect_only_transient_mysql_errors_without_payload_replay(self):
+        from unittest.mock import MagicMock,patch,call
+        from standalone import poll_worker as w
+        first=MagicMock()
+        second=MagicMock()
+        with patch.object(w,"connect",side_effect=[
+                w.pymysql.err.OperationalError(2003,"unreachable"),first,second]) as connect, \
+             patch.object(w,"run_connected",side_effect=[
+                w.pymysql.err.OperationalError(2013,"connection lost"),KeyboardInterrupt]) as run, \
+             patch.object(w.time,"sleep") as sleep:
+            with self.assertRaises(KeyboardInterrupt):
+                w.run_with_reconnect(None)
+            self.assertEqual(connect.call_count,3)
+            self.assertEqual(run.call_args_list,[call(first,None),call(second,None)])
+            self.assertEqual(sleep.call_args_list,[call(2),call(4)])
+            first.close.assert_called_once()
+            second.close.assert_called_once()
+        for code in (1045,1054,1142,2026):
+            with self.subTest(code=code),patch.object(w,"connect",side_effect=
+                    w.pymysql.err.OperationalError(code,"fixture")) as connect, \
+                 patch.object(w.time,"sleep") as sleep:
+                with self.assertRaises(w.pymysql.err.OperationalError):
+                    w.run_with_reconnect(None)
+                connect.assert_called_once()
+                sleep.assert_not_called()
+
     def test_v64_worker_opt_in_group_mode_and_strict_mysql_tls(self):
         from unittest.mock import MagicMock, patch
         from standalone import poll_worker as w, candidate_capture as c
