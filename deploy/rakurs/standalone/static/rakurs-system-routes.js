@@ -237,7 +237,16 @@ async function renderSystem(cycle) {
   const healthGrid=element("div","product-comparison-grid");
   const collector=status?.collector;
   for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",collector?.worker_online?"Працює":polling?.worker_online?"Працює":"Не підтверджено",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",collector?.collector_active?"Є успішне читання":polling?.enabled?"Немає підтвердженого читання":"Вимкнено",collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",collector?.telemetry_decoder_ready?"Готове":"Не підтверджено","Не ототожнюється з доступністю RS485"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
-  for(const d of health?.devices||[]){const card=element("article","product-phase-card");add(card,element("small","",deviceLabel(d)),element("strong","",d.last_poll?.status==="generated"?"Розрахунковий запис":d.last_poll?.status||"Немає читань"),element("p","subtle",d.last_poll?.observed_at_utc?(d.last_poll.status==="generated"?"Час архівного запису: ":"")+time(d.last_poll.observed_at_utc):"Час відсутній"));healthGrid.appendChild(card);}
+  for(const d of health?.devices||[]){
+    const card=element("article","product-phase-card");
+    const raw=d.raw_capture;
+    const labels={not_observed:"Немає підтвердженого читання",probe_success:"Пробне читання успішне",probe_unsuccessful:"Пробне читання неуспішне",cycle_complete:"Груповий цикл завершено",cycle_partial:"Груповий цикл неповний",invalid_cycle:"Некоректний цикл"};
+    const title=raw&&raw.state!=="not_observed"?labels[raw.state]||"Стан невідомий":d.last_poll?.status==="generated"?"Розрахунковий запис":labels.not_observed;
+    add(card,element("small","",deviceLabel(d)),element("strong","",title),element("p","subtle",d.last_poll?.observed_at_utc?"Час архівного запису: "+time(d.last_poll.observed_at_utc):"Час відсутній"));
+    if(raw?.expected_groups!=null)card.appendChild(element("p","subtle","Успішні групи: "+raw.successful_groups+" / "+raw.expected_groups));
+    if(raw&&raw.state!=="not_observed")card.appendChild(element("p","subtle","Вихідні Modbus-кадри · декодування не підтверджено"));
+    healthGrid.appendChild(card);
+  }
   diagnostic.appendChild(healthGrid);main.appendChild(diagnostic);
   const pane = panel("Єдина MySQL");
   const info = element("div", "kv");
