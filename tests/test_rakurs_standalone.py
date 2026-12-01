@@ -53,6 +53,29 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.data_calls.append(("rows", sql, params))
         return self.data_rows(sql, params)
 
+    def test_gateway_ipv4_public_and_private_validation(self):
+        from standalone.config_api import validate_ip,valid_device
+        for ip in ("192.168.5.20","10.12.34.56","172.16.0.10","100.64.0.12","8.8.8.8"):
+            self.assertEqual(validate_ip(ip),ip)
+        self.assertEqual(validate_ip(" 8.8.8.8 "),"8.8.8.8")
+        for ip in ("127.0.0.1","169.254.169.254","224.0.0.1","255.255.255.255",
+                   "0.0.0.0","192.0.2.1","198.51.100.1","203.0.113.1","::1",
+                   "example.com","8.8.8.8:502", True, 134744072):
+            with self.subTest(ip=ip),self.assertRaises(ValueError):
+                validate_ip(ip)
+        config=valid_device({"display_name":"Deye","transport":"modbus_tcp",
+                            "gateway_ip":"8.8.8.8","gateway_port":502,"slave_id":1})
+        self.assertEqual(config["gateway_ip"],"8.8.8.8")
+        self.assertFalse(config["enabled"])
+
+    def test_public_gateway_not_allowlisted_never_connects(self):
+        from standalone import poll_worker
+        with patch.dict(os.environ,{"RAKURS_ALLOWED_GATEWAY_IPS":"192.168.5.20"}), \
+                patch.object(poll_worker.socket,"create_connection") as connect:
+            with self.assertRaises(PermissionError):
+                poll_worker.poll_probe({"gateway_ip":"8.8.8.8"})
+            connect.assert_not_called()
+
     def test_v64_candidate_decoder_numeric_formats(self):
         from standalone.register_decoder import Field,candidate_fields
         field=Field("test","kWh",(11,10),Decimal(".1"))
