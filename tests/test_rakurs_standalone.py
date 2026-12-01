@@ -215,6 +215,13 @@ class StandaloneMySqlTests(unittest.TestCase):
                 self.assertEqual(self.client.get("/api/v1/weather/history?"+suffix).status_code,400)
             remote.assert_not_called()
 
+    def test_independent_pv_forecast_disabled_no_network(self):
+        with patch("standalone.pv_forecast.load_config",return_value=None),patch("standalone.pv_forecast.weather.retrieve") as remote:
+            response=self.client.get("/api/v1/weather/pv-forecast")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json()["state"],"not_configured")
+            remote.assert_not_called()
+
     def test_forecast_disabled_no_network(self):
         from unittest.mock import patch
         with patch("standalone.solar_forecast.load_config",return_value=None), patch("standalone.solar_forecast.retrieve") as remote:

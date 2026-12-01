@@ -262,6 +262,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"state":"available","first_utc":"2025-01-01T00:00:00Z","end_utc":MEASURED,"summary":summary,"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00",**summary}]})
         elif path == "/api/v1/weather/history":
             self.reply({"state":"available","imported_at_utc":MEASURED,"summary":{"expected_hours":24,"ghi_wh_m2":1200,"clear_wh_m2":2000,"coverage":{"ghi_wh_m2":24,"clear_wh_m2":24}},"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}},{"start":"2026-11-24T23:00:00Z","end":"2026-11-25T00:00:00Z","label":"01:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}}]})
+        elif path == "/api/v1/weather/pv-forecast":
+            hours=[{"start_utc":"2025-01-01T01:00:00Z","end_utc":"2025-01-01T02:00:00Z","gti_w_m2":0,"specific_kwh_kwp":0,"kw":None},{"start_utc":"2025-01-01T02:00:00Z","end_utc":"2025-01-01T03:00:00Z","gti_w_m2":500,"specific_kwh_kwp":.4,"kw":None}]
+            self.reply({"state":"available","provider":"Open-Meteo","common_hours":2,"complete":False,"updated_at_utc":"2025-01-01T00:00:00Z","arrays":[{"slot":slot,"tilt":60,"azimuth":220,"specific_kwh_kwp":.4,"coverage_hours":2,"estimated_kwh":None,"hours":hours} for slot in (1,2)],"estimated_kwh":None})
         elif path == "/api/v1/solar-forecast":
             self.reply({"state":"available","arrays":[{"slot":i,"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","kw":float(hour-7)*i} for hour in range(8,11)]} for i in (1,2)],"common_hours":3,"estimated_kwh":18,"updated_at_utc":MEASURED,"weather":{"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","end_utc":f"2026-11-27T{hour+1:02d}:00:00Z","temperature_2m":2,"cloud_cover":40,"global_tilted_irradiance":150} for hour in range(8,11)],"summary":{"temperature_min_c":2,"temperature_max_c":2,"cloud_mean_pct":40,"coverage":{"temperature_2m":3,"cloud_cover":3}}}})
         elif path == "/api/v1/energy/profile":
@@ -742,6 +745,13 @@ def run():
                             page.locator(".product-forecast summary").click()
                             page.wait_for_selector(".product-forecast .product-echarts[data-engine=echarts]")
                             assert page.locator(".product-forecast .weather-stat").count()==7
+                            pv=page.locator(".solar-independent-forecast")
+                            pv.locator("summary").click()
+                            pv.locator(".weather-stat").first.wait_for()
+                            assert "DC потужність не задана" in pv.inner_text()
+                            assert "часткове покриття" in pv.inner_text()
+                            pv.screenshot(path=str(OUT/f"solar-independent-forecast-{width}.png"))
+                            pv.locator("summary").click()
                             status=page.locator(".weather-source-status")
                             status.locator("summary").first.click()
                             status.locator("tbody tr").first.wait_for()

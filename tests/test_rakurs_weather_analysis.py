@@ -77,3 +77,47 @@ assert "ProtectSystem=strict" in unit and "CacheDirectory=rakurs-weather" in uni
 assert dropin=="[Service]\nCacheDirectory=rakurs-weather\nCacheDirectoryMode=0750\n"
 assert "ReadWritePaths=/var/lib/rakurs" not in unit+dropin
 print("RAKURS_V59_MET_DEDICATED_CACHE_SANDBOX=PASS")
+
+# V61 independent PV forecast: no fabricated capacity, exact hourly alignment,
+# south-zero conversion, null coverage, common-hour totals and shared throttle.
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
+from standalone import pv_forecast as pv
+from unittest.mock import Mock
+site={"latitude":47.9,"longitude":33.3}
+base={"enabled":True,"provider":"open_meteo_noncommercial","terms_accepted":True,
+      "external_location_sharing_approved":True,"noncommercial_use_confirmed":True,
+      "arrays":[{"slot":1,"tilt":60,"azimuth":220,"performance_ratio":.8},
+                {"slot":2,"tilt":30,"azimuth":90,"performance_ratio":.8,"kwp":10,"ac_limit_kw":2}]}
+config=pv.validate(base,site)
+try:pv.validate(dict(base,noncommercial_use_confirmed=False),site)
+except ValueError:pass
+else:raise AssertionError("unapproved free API")
+def sample(now):
+    first=(int(now)//3600+1)*3600
+    return {"hourly":{"time":[first+3600,first+7200,first+10800],"global_tilted_irradiance":[500,0,None]},
+            "hourly_units":{"global_tilted_irradiance":"W/m²"}}
+now=1800000000
+p=sample(now)
+r=pv.model([p,p],config,now)
+assert r["common_hours"]==2 and not r["complete"] and r["estimated_kwh"] is None
+assert r["arrays"][0]["hours"][0]["kw"] is None and r["arrays"][0]["specific_kwh_kwp"]==.4
+assert r["arrays"][1]["hours"][0]["kw"]==2 and r["arrays"][1]["hours"][1]["kw"]==0
+assert r["arrays"][1]["hours"][2]["kw"] is None
+assert len(r["arrays"][0]["hours"])==48
+with tempfile.TemporaryDirectory() as folder:
+    path=Path(folder)/"pv.json"
+    fetch=Mock(return_value=p)
+    with patch.object(pv.time,"time",return_value=now):
+        r=pv.cached_forecast(config,now,path,fetch)
+        assert fetch.call_count==2
+        assert [x.args[1]["azimuth"] for x in fetch.call_args_list]==[40,-90]
+        assert pv.cached_forecast(config,now,path,fetch)==r and fetch.call_count==2
+        changed={**config,"arrays":[dict(config["arrays"][0],tilt=40),config["arrays"][1]]}
+        assert pv.cached_forecast(changed,now,path,fetch)["reason_code"]=="configuration_changed"
+        assert fetch.call_count==2
+    assert "latitude" not in path.read_text() and "api_key" not in path.read_text()
+with patch.object(pv,"load_config",return_value=None),patch.object(pv.weather,"retrieve") as remote:
+    assert pv.forecast()["state"]=="not_configured"
+    remote.assert_not_called()
+print("RAKURS_V61_INDEPENDENT_PV_FORECAST_COVERAGE_AND_THROTTLE=PASS")

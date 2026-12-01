@@ -138,6 +138,44 @@ async function renderSolarAnalysis(cycle,host,trackerHost){
   await Promise.all([loadMonth(),loadDay()]);
 }
 
+function renderIndependentPvForecast(cycle,host){
+  const box=element("details","product-analytics solar-independent-forecast"),out=element("div",""),run=element("button","rv7-range","Оновити прогноз PV");
+  run.type="button";add(box,element("summary","","Прогноз сонячного виробітку · 48 годин"),run,out);host.appendChild(box);
+  let revision=0;
+  async function refresh(){
+    if(!box.open||!current(cycle))return;
+    const token=++revision;run.disabled=true;out.replaceChildren(element("p","subtle","Отримання прогнозу опромінення…"));
+    const fmt=v=>v==null?"—":pretty(v,3);
+    try{
+      const data=await api("/weather/pv-forecast");
+      if(!current(cycle)||token!==revision||!box.open)return;
+      clear(out);
+      if(data.state!=="available"){
+        const note=data.state==="not_configured"?"Потрібно окремо дозволити джерело прогнозу опромінення та вказати геометрію масивів. MET Norway залишається джерелом погодних даних.":data.state==="configuration_error"?"Перевірте серверну конфігурацію PV.":"Немає зіставних майбутніх годин прогнозу опромінення.";
+        out.appendChild(createEmpty("Прогноз PV недоступний",note));
+        if(data.retry_at_utc)out.appendChild(element("p","subtle","Наступний запит: "+time(data.retry_at_utc)));
+        return;
+      }
+      add(out,element("p","subtle",data.common_hours+" / 48 спільних годин · "+(data.complete?"повне покриття":"часткове покриття, лише доступні години")+" · "+time(data.updated_at_utc)),
+        element("p","subtle","Модельний прогноз Open-Meteo GTI, не вимірювання. Питомий виробіток до AC обмеження; PR задано в конфігурації. Затінення, сніг, BMS та мережеві обмеження окремо не враховано."));
+      const stats=element("div","weather-stats");
+      for(const a of data.arrays){
+        const tile=element("div","weather-stat");
+        add(tile,element("small","","Deye №"+a.slot+" · "+a.tilt+"° / "+a.azimuth+"°"),element("strong","",fmt(a.specific_kwh_kwp)+" кВт·год/кВтₚ"),element("small","subtle",a.coverage_hours+" / 48 год · "+(a.estimated_kwh==null?"DC потужність не задана":fmt(a.estimated_kwh)+" кВт·год")));stats.appendChild(tile);
+      }
+      if(data.estimated_kwh!=null){const tile=element("div","weather-stat");add(tile,element("small","","Разом за спільні години"),element("strong","",fmt(data.estimated_kwh)+" кВт·год"));stats.appendChild(tile);}
+      out.appendChild(stats);
+      for(const [key,label,unit] of [["gti_w_m2","Прогноз опромінення","Вт/м²"],["specific_kwh_kwp","Питомий виробіток за годину","кВт·год/кВтₚ"],["kw","Середня потужність за годину","кВт"]]){
+        const lines=data.arrays.map(a=>({label:"Deye №"+a.slot,key:"pv_power",slot:a.slot,forecast:true,points:a.hours.map(h=>({observed_at_utc:h.start_utc,value_decimal:h[key]}))}));
+        if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(out,element("h3","",label),multiDeviceChart(lines,unit,Date.parse(data.arrays[0].hours[0].start_utc),Date.parse(data.arrays[0].hours.at(-1).end_utc)));
+      }
+      const credit=element("a","","Open-Meteo · джерело прогнозу");credit.href="https://open-meteo.com/";credit.target="_blank";credit.rel="noopener noreferrer";
+      add(out,credit,element("p","subtle","CC BY 4.0 · RAKURS: перерахунок прогнозу опромінення у сценарний виробіток."),solarExportButton(data,"pv-forecast"));
+    }catch(_){if(current(cycle)&&token===revision&&box.open)out.replaceChildren(createEmpty("Прогноз PV недоступний","Повторіть запит."));}
+    finally{if(token===revision)run.disabled=false;}
+  }
+  box.addEventListener("toggle",()=>{if(box.open)refresh();else{revision++;run.disabled=false;}});run.onclick=refresh;
+}
 function renderSolarForecast(cycle,host=main){
   const box=element("details","product-analytics product-forecast");
   box.appendChild(element("summary","","Погода та прогноз генерації · 48 годин"));
@@ -1032,7 +1070,7 @@ async function renderGroup(groups, title, cycle) {
     const host=element("section","product-analytics solar-analysis"),track=element("section","product-analytics product-mppt");
     panes.overview.appendChild(host);technical.appendChild(track);
     renderSolarAnalysis(cycle,host,track).catch(()=>{if(current(cycle))host.textContent="Сонячна аналітика недоступна.";});
-    renderWeatherStatus(cycle,panes.weather);renderSolarForecast(cycle,panes.weather);renderWeatherHistory(cycle,panes.weather);
+    renderWeatherStatus(cycle,panes.weather);renderSolarForecast(cycle,panes.weather);renderIndependentPvForecast(cycle,panes.weather);renderWeatherHistory(cycle,panes.weather);
     renderCamsAnalysis(cycle,panes.resource);renderPoaScenario(cycle,panes.optimize);
   }
   let sharedDevice=null;

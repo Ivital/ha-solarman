@@ -19,7 +19,7 @@ VHOST=/etc/nginx/sites-available/rakurs-https.conf
 VHOST_TEMPLATE="$HERE/nginx-standalone-static.conf"
 FILES=(
   app.py auth.py mfa.py config_api.py poll_worker.py parallel_support.py modbus_archive.py modbus_wire.py
-  mysql_transport.py solar_forecast.py weather_history.py solar_resource.py cams_refresh.py weather_status.py weather_run.py alert_monitor.py templates/index.html templates/login.html templates/deye_server.html
+  mysql_transport.py solar_forecast.py weather_history.py solar_resource.py cams_refresh.py weather_status.py weather_run.py pv_forecast.py alert_monitor.py templates/index.html templates/login.html templates/deye_server.html
   static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css
   static/rakurs-logo.png static/app.js static/app-stable-20261124.js
   static/app-parallel-twin-20261125.js static/parallel-twin-20261125.css
@@ -104,7 +104,7 @@ python3 tests/test_rakurs_weather_history.py
 bash -n "$HERE/install_nasa_timers.sh"
 bash "$HERE/install_nasa_timers.sh" --check
 python3 tests/test_rakurs_solar_resource.py
-python3 -m py_compile "$HERE/cams_refresh.py" "$HERE/weather_status.py" "$HERE/weather_run.py"
+python3 -m py_compile "$HERE/cams_refresh.py" "$HERE/weather_status.py" "$HERE/weather_run.py" "$HERE/pv_forecast.py"
 bash -n "$HERE/install_cams_timer.sh"
 bash "$HERE/install_cams_timer.sh" --check
 python3 "$HERE/rebuild_generated_archive.py" --check

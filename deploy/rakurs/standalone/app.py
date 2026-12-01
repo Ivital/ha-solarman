@@ -1397,6 +1397,12 @@ def solar_poa_compare():
         return jsonify({"state":"unavailable","years":list(years)})
 
 
+@app.get("/api/v1/weather/pv-forecast")
+def independent_pv_forecast():
+    from .pv_forecast import forecast
+    return jsonify(forecast())
+
+
 @app.get("/api/v1/solar-forecast")
 def solar_forecast():
     from .solar_forecast import forecast
