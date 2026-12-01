@@ -308,6 +308,145 @@ def decode_formatted_reference(entry, words):
     return done(value)
 
 
+def decode_composite_reference(entry, payload, *, variant=None, mppt_count=None,
+                               pack_count=None, phase_count=None, io_mode=None,
+                               maximum_span_seconds=60):
+    """Evaluate P3 expressions against a single wire-validated capture.
+
+    All words of a term must occur in one successful FC03 frame. Multiple
+    terms may come from separate frames of the same device/poll, within a
+    bounded interval. No cross-poll or cross-inverter assembly.
+    """
+    from decimal import Decimal, localcontext
+    from standalone.modbus_archive import normalize, payload_fingerprint
+    item=entry["definition"]
+    def result(state,value=None,**extra):
+        return {"state":state,"value":value,"profile_verified":False,
+                "live_ingest_allowed":False,**extra}
+    if entry["classification"]!="composite" or item.get("rule") not in NUMERIC:
+        return result("unsupported_reference")
+    if type(maximum_span_seconds) is not int or not 1<=maximum_span_seconds<=60:
+        raise ValueError("Invalid capture time window")
+    if variant is not None and (type(variant) is not int or variant<0):
+        raise ValueError("Explicit nonnegative model variant required")
+    for count,limit in ((mppt_count,12),(pack_count,20),(phase_count,3)):
+        if count is not None and (type(count) is not int or not 1<=count<=limit):
+            raise ValueError("Invalid explicit equipment count")
+    group=entry.get("group_constraints",{})
+    for required,available in ((group.get("pack"),pack_count),
+                               (item.get("mppt"),mppt_count),(item.get("l"),phase_count)):
+        if required is not None:
+            if available is None:return result("context_required")
+            if available<required:return result("not_applicable")
+    capture=normalize(payload)
+    if capture["quality"]=="simulated":
+        raise ValueError("Wire-validated capture required")
+    frames=[f for f in capture["frames"] if f["status"]=="ok" and f["function_code"]==3]
+    if {"lookup","mask","bit","bitmask","divide","magnitude","inverted",
+        "name_lookup","enabled_lookup","value"}.intersection(item):
+        return result("unsupported_reference")
+    def select(value):
+        if isinstance(value,list):
+            if variant is None or variant>=len(value):
+                raise LookupError("Explicit model variant required")
+            return value[variant]
+        return value
+    def bound(value,spec):
+        if not isinstance(spec,dict) or not set(spec)<= {"min","max","default","invalidate_all"}:
+            raise ValueError("Unsupported dynamic validation")
+        for k in ("min","max"):
+            if spec.get(k) is not None:
+                limit=Decimal(str(select(spec[k])))
+                if not limit.is_finite():raise ValueError("Invalid bound")
+                if value<limit if k=="min" else value>limit:
+                    return False
+        return True
+    evidence=[]
+    timestamps=[]
+    skipped=[]
+    try:
+        with localcontext() as ctx:
+            ctx.prec=80
+            total=Decimal(0)
+            for index,term in enumerate(item["sensors"]):
+                if not set(term)<= {"registers","enabled_lookup","operator","signed","mppt","scale"}:
+                    return result("unsupported_reference")
+                required=term.get("mppt")
+                if required is not None:
+                    if mppt_count is None:return result("context_required")
+                    if required>mppt_count:
+                        skipped.append(index)
+                        continue
+                registers=term["registers"]
+                if registers and all(isinstance(x,list) for x in registers):
+                    registers=select(registers)
+                if not registers:
+                    skipped.append(index)
+                    continue
+                condition=term.get("enabled_lookup")
+                if condition is not None:
+                    if set(condition)!={"io_mode_select"}:
+                        return result("unsupported_reference")
+                    if io_mode is None:return result("context_required")
+                    if io_mode not in condition["io_mode_select"]:
+                        skipped.append(index)
+                        continue
+                if (len(registers) not in (1,2,4) or len(set(registers))!=len(registers)
+                        or any(type(r) is not int for r in registers)):
+                    return result("unsupported_reference")
+                matches=[]
+                observations={r:set() for r in registers}
+                for frame in frames:
+                    start=frame["start_address"]
+                    words=frame["words"]
+                    for address in registers:
+                        if start<=address<start+len(words):
+                            observations[address].add(words[address-start])
+                    if all(start<=r<start+len(words) for r in registers):
+                        matches.append((tuple(words[r-start] for r in registers),frame))
+                if any(len(v)>1 for v in observations.values()):
+                    return result("conflicting_registers",term=index)
+                if not matches:
+                    return result("incomplete_term",term=index,registers=registers)
+                words,frame=matches[0]
+                raw=sum(w << (16*i) for i,w in enumerate(words))
+                bits=16*len(words)
+                if "signed" in term and raw & (1<<(bits-1)):
+                    raw-=1<<bits
+                # Upstream bulk_inherit applies parent scale to each term
+                # unless that term explicitly defines its own scale.
+                scale=Decimal(str(select(term.get("scale",item.get("scale",1)))))
+                if not scale.is_finite() or scale==0:return result("unsupported_reference")
+                value=Decimal(raw)*scale
+                operator=term.get("operator","add")
+                if operator=="add":total+=value
+                elif operator=="subtract":total-=value
+                else:return result("unsupported_reference")
+                timestamps.append(frame["captured"])
+                evidence.append({"term":index,"registers":registers,"raw_words":list(words),
+                    "sequence_no":frame["sequence_no"],"operator":operator,
+                    "scale":str(scale),"signed":"signed" in term,"value":str(value)})
+            if not evidence:return result("no_applicable_terms")
+            if (max(timestamps)-min(timestamps)).total_seconds()>maximum_span_seconds:
+                return result("capture_span_exceeded")
+            # Unlike upstream uint=enforce, do not disguise a negative
+            # result as zero; retain the discrepancy for engineering review.
+            if "uint" in item and total<0:
+                return result("negative_unsigned_result",raw_result=str(total))
+            if not bound(total,item.get("validation") or {}):
+                return result("physical_out_of_range")
+    except LookupError:
+        return result("variant_required")
+    except (ArithmeticError,ValueError,TypeError,KeyError):
+        return result("unsupported_reference")
+    return result("candidate",str(total),device_key=capture["device_key"],
+                  poll_uid=capture["poll_uid"],payload_sha256=payload_fingerprint(capture),
+                  slave_id=capture["slave_id"],terms=evidence,skipped_terms=skipped,
+                  capture_span_seconds=(max(timestamps)-min(timestamps)).total_seconds(),
+                  variant=variant,mppt_count=mppt_count,pack_count=pack_count,
+                  phase_count=phase_count,io_mode=io_mode)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json",action="store_true",help="Emit complete audit JSON to stdout")
