@@ -146,6 +146,61 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertFalse(base.intersection(powers.keys() | lv.keys() | pack.keys()))
         self.assertTrue(all(r["start_address"]<10000 for r in plan_candidate_reads()["requests"]))
 
+    def test_v64_gated_raw_group_capture(self):
+        import struct
+        from unittest.mock import MagicMock,patch
+        from standalone import candidate_capture as c
+        from standalone.register_decoder import plan_candidate_reads
+        device=dict(id=1,device_key="deye_inverter_1",gateway_ip="192.168.5.21",
+                    gateway_port=502,transport="modbus_tcp",slave_id=1,timeout_ms=1500)
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value={"enabled":1}
+        def probe(config):
+            fc=config["function_code"]
+            addr=config["register_address"]
+            count=config["register_count"]
+            req=struct.pack(">HHHBBHH",1,0,6,1,fc,addr,count)
+            pdu=bytes([fc,count*2])+b"\\x00\\x01"*count
+            reply=struct.pack(">HHHB",1,0,len(pdu)+1,1)+pdu
+            return dict(device_key=config["device_key"],poll_uid=f"group_{addr:05d}",
+                        slave_id=1,transport="modbus-tcp",ingest_source="rakurs_poll_worker",
+                        observed_at_utc="2026-12-01T10:00:00Z",quality="good",
+                        frames=[dict(function_code=fc,start_address=addr,requested_count=count,
+                                     words=[1]*count,status="ok",request_hex=req.hex(),
+                                     response_hex=reply.hex())])
+        groups=plan_candidate_reads()["requests"]
+        with patch.dict(c.os.environ,{"RAKURS_POLL_COMMISSIONED":"YES",
+                                       "RAKURS_RAW_GROUP_CAPTURE_APPROVED":"YES"}), \
+             patch.object(c,"ready_devices",return_value=[device]) as ready, \
+             patch.object(c,"poll_probe",side_effect=probe) as read, \
+             patch.object(c,"persist",return_value={"status":"saved","poll_id":1}) as save:
+            r=c.capture_candidate_groups(db,device)
+            self.assertEqual(r["state"],"complete")
+            self.assertEqual(r["archived_groups"],len(groups))
+            self.assertEqual(ready.call_count,len(groups))
+            self.assertEqual(read.call_count,len(groups))
+            self.assertFalse(r["live_ingest_allowed"])
+            for args in save.call_args_list:
+                self.assertFalse(args.args[1].get("fields"))
+                self.assertFalse(args.args[1].get("signals"))
+            read.reset_mock()
+            save.reset_mock()
+            cur.fetchone.side_effect=[{"enabled":1},{"enabled":0}]
+            r=c.capture_candidate_groups(db,device)
+            self.assertEqual(r["state"],"disabled")
+            self.assertEqual(read.call_count,1)
+            self.assertEqual(save.call_count,1)
+            cur.fetchone.side_effect=None
+            read.reset_mock()
+            ready.return_value=[dict(device,slave_id=2)]
+            self.assertEqual(c.capture_candidate_groups(db,device)["state"],"configuration_changed")
+            read.assert_not_called()
+            with patch.dict(c.os.environ,{"RAKURS_RAW_GROUP_CAPTURE_APPROVED":"NO"}):
+                with self.assertRaises(PermissionError):
+                    c.capture_candidate_groups(db,device)
+                read.assert_not_called()
+
     def test_v64_candidate_decoder_numeric_formats(self):
         from standalone.register_decoder import Field,candidate_fields
         field=Field("test","kWh",(11,10),Decimal(".1"))
