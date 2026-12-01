@@ -212,6 +212,33 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(report["inverters"][0]["ac_output"]["min"],-1)
         self.assertFalse(report["efficiency_verified"])
 
+    def test_inverter_analytics_conflicts_and_half_open_day(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1)
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        def sample(slot,value,stamp=lo,unit="kW"):
+            return {"device_id":slot,"signal_key":"pv_power","v":value,"unit":unit,"t":stamp}
+        samples=[sample(1,5),sample(1,5),sample(1,6),sample(1,5),sample(2,7),
+                 sample(2,999,hi),sample(2,999,lo-timedelta(seconds=1)),
+                 sample(2,-1,lo+timedelta(minutes=1))]
+        for sequence in (samples,list(reversed(samples))):
+            report=module.inverter_analytics_report(sequence,devices,lo,hi)
+            self.assertEqual(report["conflicting_samples"],1)
+            self.assertEqual(report["invalid_samples"],1)
+            self.assertEqual(report["frame_count"],1)
+            self.assertEqual(report["inverters"][0]["pv"]["count"],0)
+            self.assertEqual(report["inverters"][1]["pv"]["count"],1)
+            self.assertEqual(report["inverters"][1]["pv"]["max"],7)
+            self.assertEqual(report["comparisons"]["pv_power"]["slot1"]["count"],0)
+        profile={"period":"day","date":"2026-01-01","sources":{},
+                 "buckets":[{"start":lo,"end":hi,"label":"02:00","local_key":"02:00+0200","channels":{}}]}
+        for sequence in (samples,list(reversed(samples))):
+            report=module.anomaly_report(profile,devices,sequence,[])
+            self.assertEqual(report["conflicting_samples"],1)
+            self.assertEqual(report["invalid_samples"],1)
+            self.assertNotIn("pv_pair_difference",report["evaluated"])
+            self.assertEqual([e["count"] for e in report["events"] if e["rule"]=="sample_conflict"],[1])
+
     def test_inverter_analytics_date_and_sample_limit(self):
         with patch.object(module,"parallel_registered_devices",return_value=[{"id":1,"slot_no":1,"device_key":"a"}]),patch.object(module,"INVERTER_ANALYTICS_LIMIT",1):
             self.data_rows=lambda sql,params: [{},{}]
