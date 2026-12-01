@@ -203,3 +203,69 @@ def plan_candidate_reads(fields=None, *, maximum_words=8):
                            "field_keys": keys})
     return {"profile_verified": False, "live_ingest_allowed": False,
             "requests": result}
+
+
+def assemble_candidate_cycle(polls, *, fields=None, maximum_span_seconds=60):
+    """Validate and assemble independently captured read groups, offline only.
+
+    Preserve original raw payloads. Never merge different devices, slaves,
+    transports or sources. A missing group is not a zero or a successful read.
+    """
+    from copy import deepcopy
+    if type(maximum_span_seconds) is not int or not 1 <= maximum_span_seconds <= 300:
+        raise ValueError("Invalid candidate cycle time window")
+    fields = candidate_fields() if fields is None else tuple(fields)
+    plan = plan_candidate_reads(fields)["requests"]
+    expected = {(r["function_code"], r["start_address"], r["register_count"])
+                for r in plan}
+    polls = list(polls)
+    if not polls or len(polls) > len(plan):
+        raise ValueError("Invalid candidate cycle group count")
+    records = []
+    identity = None
+    received = set()
+    uids = set()
+    for payload in polls:
+        item = normalize(payload)
+        if item["quality"] == "simulated" or len(item["frames"]) != 1:
+            raise ValueError("Expected one wire-verified capture per group")
+        frame = item["frames"][0]
+        key = (frame["function_code"], frame["start_address"], frame["requested_count"])
+        if key not in expected or key in received or item["poll_uid"] in uids:
+            raise ValueError("Unexpected or repeated capture group")
+        current = (item["device_key"], item["slave_id"], item["transport"],
+                   payload.get("wire_format"), item["source"])
+        if identity is not None and current != identity:
+            raise ValueError("Mixed capture identity")
+        identity = current
+        received.add(key)
+        uids.add(item["poll_uid"])
+        records.append((item, frame, deepcopy(payload)))
+    times = [t for item, frame, _ in records for t in (item["observed"], frame["captured"])]
+    start, end = min(times), max(times)
+    if (end - start).total_seconds() > maximum_span_seconds:
+        raise ValueError("Candidate cycle exceeds time window")
+    # A derived payload is used only for re-verification and decoding.
+    # Original captures, their poll UIDs and their wire bytes remain separate.
+    first = records[0][2]
+    combined = {k: first.get(k) for k in (
+        "device_key", "poll_uid", "transport", "wire_format", "slave_id", "ingest_source")}
+    combined["observed_at_utc"] = start.isoformat() + "Z"
+    complete = received == expected and all(
+        frame["status"] == "ok" and item["quality"] == "good"
+        for item, frame, _ in records)
+    combined["quality"] = "good" if complete else "partial"
+    combined["frames"] = []
+    for sequence, (_, frame, original) in enumerate(records, 1):
+        raw = original["frames"][0]
+        raw_frame = dict(raw, sequence_no=sequence,
+                         captured_at_utc=frame["captured"].isoformat() + "Z")
+        combined["frames"].append(raw_frame)
+    decoded = decode_candidate(combined, fields)
+    return {"state": "complete_capture" if complete else "partial_capture",
+            "profile_verified": False, "live_ingest_allowed": False,
+            "expected_groups": len(expected), "received_groups": len(received),
+            "missing_groups": sorted(expected - received),
+            "duration_seconds": (end - start).total_seconds(),
+            "captures": [original for _, _, original in records],
+            "candidate_values": decoded["fields"]}
