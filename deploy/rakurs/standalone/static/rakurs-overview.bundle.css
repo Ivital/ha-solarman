@@ -2089,3 +2089,15 @@ body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offs
 .rv7-frame-balance[data-review=true] .rv7-frame-value:last-child{border-color:#d99b32}
 .rv7-frame-balance[data-review=true] .rv7-frame-note{color:inherit;font-weight:650}
 @media(max-width:600px){.rv7-frame-balance{padding:5px 8px}.rv7-frame-summary{gap:3px 7px}.rv7-frame-note{flex-basis:50%}.rv7-frame-value{padding:4px;display:block}.rv7-frame-value small,.rv7-frame-value strong{display:block}.rv7-frame-value strong{font-size:12px}}
+
+/* V63: compact operator workspace, without deleting configuration fields. */
+body[data-theme] .settings-inverter-card>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;min-height:44px}
+body[data-theme] .settings-inverter-card>summary::-webkit-details-marker{display:none}
+body[data-theme] .settings-inverter-card>summary:before{content:"›";font-size:22px;color:var(--ux-link)}
+body[data-theme] .settings-inverter-card[open]>summary:before{transform:rotate(90deg)}
+body[data-theme] .settings-inverter-card>summary strong{flex:1}
+body[data-theme] .settings-inverter-body{padding-top:8px;border-top:1px solid var(--ux-line)}
+body[data-theme] .settings-instructions{margin-top:10px}
+body[data-theme] .settings-instructions>summary{cursor:pointer;color:var(--ux-link);font-weight:650;min-height:34px}
+body[data-route=overview] .rakurs-energy-records{max-height:28rem;overflow:auto}
+body[data-route=overview] .rakurs-energy-records th{position:sticky;top:0;background:var(--ux-surface);z-index:1}
