@@ -146,6 +146,48 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertFalse(base.intersection(powers.keys() | lv.keys() | pack.keys()))
         self.assertTrue(all(r["start_address"]<10000 for r in plan_candidate_reads()["requests"]))
 
+    def test_v64_worker_opt_in_group_mode_and_strict_mysql_tls(self):
+        from unittest.mock import MagicMock, patch
+        from standalone import poll_worker as w, candidate_capture as c
+        device=dict(id=1,device_key="deye_inverter_1")
+        db=MagicMock()
+        db.cursor.return_value.__enter__.return_value.fetchone.return_value={
+            "enabled":1,"interval_seconds":15}
+        approved={"RAKURS_POLL_COMMISSIONED":"YES",
+                  "RAKURS_RAW_GROUP_CAPTURE_APPROVED":"YES",
+                  "RAKURS_ALLOWED_GATEWAY_IPS":"192.168.5.21"}
+        with patch.dict(w.os.environ,approved), \
+             patch("sys.argv",["poll_worker","--run","--raw-groups"]), \
+             patch.object(w,"connect",return_value=db), \
+             patch.object(w,"ready_devices",return_value=[device]), \
+             patch.object(w,"runtime") as runtime, \
+             patch.object(w,"poll_probe") as single, \
+             patch.object(c,"capture_candidate_groups",return_value={"state":"complete"}) as group, \
+             patch.object(w.time,"monotonic",return_value=100), \
+             patch.object(w.time,"sleep",side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                w.main()
+            group.assert_called_once()
+            self.assertEqual(group.call_args.args,(db,device))
+            single.assert_not_called()
+            runtime.assert_any_call(db,"active")
+            db.close.assert_called_once()
+        with patch.dict(w.os.environ,dict(approved,RAKURS_RAW_GROUP_CAPTURE_APPROVED="NO")), \
+             patch("sys.argv",["poll_worker","--run","--raw-groups"]), \
+             patch.object(w,"connect") as connection:
+            with self.assertRaises(PermissionError):
+                w.main()
+            connection.assert_not_called()
+        with patch.dict(w.os.environ,{"RAKURS_INGEST_DB_USER":"test_ingest"}), \
+             patch.object(w,"mysql_tls_options",return_value={"ssl_ca":"fixture-ca","ssl_verify_cert":True,"ssl_verify_identity":True}) as policy, \
+             patch.object(w,"secret",return_value="fixture"), \
+             patch.object(w,"VerifiedTLSConnection") as strict, \
+             patch.object(w.pymysql,"connect") as fallback:
+            self.assertIs(w.connect(),strict.return_value)
+            policy.assert_called_once_with(require_verified=True)
+            self.assertTrue(strict.call_args.kwargs["ssl_verify_identity"])
+            fallback.assert_not_called()
+
     def test_v64_gated_raw_group_capture(self):
         import struct
         from unittest.mock import MagicMock,patch
