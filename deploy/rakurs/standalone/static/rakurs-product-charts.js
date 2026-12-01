@@ -6,7 +6,7 @@
  else root.RakursProductCharts=api;
 })(typeof window!=="undefined"?window:globalThis,function(root){
  const entries=new Set();
- let cursor=null,range=null,scheduled=false,observer=null,resizer=null,theme=null,hoverFrame=0,pendingHover=null;
+ let cursor=null,range=null,scheduled=0,observer=null,resizer=null,theme=null,hoverFrame=0,pendingHover=null;
  const validNumber=v=>v===null||v===undefined||v===""?null:Number.isFinite(Number(v))?Number(v):null;
  function canonical(stamp){
   const t=Date.parse(stamp);if(!Number.isFinite(t))return null;
@@ -53,10 +53,10 @@
  function hover(stamp,source){pendingHover={stamp,source};if(!hoverFrame)hoverFrame=root.requestAnimationFrame(()=>{hoverFrame=0;const h=pendingHover;pendingHover=null;if(!h||!entries.has(h.source)||!h.source.host.isConnected)return;for(const e of entries)if(e!==h.source&&e.sync&&e.host.isConnected)e.hover?.(h.stamp);});}
  function nearest(values,target){let lo=0,hi=values.length-1;if(!values.length||!Number.isFinite(target))return -1;while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}return lo&&target-values[lo-1]<=values[lo]-target?lo-1:lo;}
  function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
- function schedule(){if(scheduled)return;scheduled=true;root.requestAnimationFrame(scan);}
+ function schedule(){if(scheduled)return;scheduled=root.requestAnimationFrame(scan);}
  function scan(){
   root.RakursV7?.releaseDetachedCharts?.();
-  scheduled=false;const nextTheme=root.document.body?.dataset.theme||"light",changed=theme!==nextTheme;theme=nextTheme;
+  scheduled=0;const nextTheme=root.document.body?.dataset.theme||"light",changed=theme!==nextTheme;theme=nextTheme;
   for(const e of entries){
    if(!e.host.isConnected){if(e.seen||performance.now()-e.created>5000)e.dispose();continue;}
    e.seen=true;
@@ -66,6 +66,7 @@
   }
  }
  function disposeAll(){
+  if(scheduled)root.cancelAnimationFrame(scheduled);scheduled=0;
   if(hoverFrame)root.cancelAnimationFrame(hoverFrame);hoverFrame=0;pendingHover=null;
   for(const e of [...entries])e.dispose();
   observer?.disconnect();resizer?.disconnect();observer=null;resizer=null;
@@ -96,7 +97,7 @@
   watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();return host;
  }
  // Shared controls for the actual visible chart. No external export service.
- function chartActions(host,getChart,filename="rakurs-chart"){
+ function chartActions(host,getChart,filename="rakurs-chart",resetZoom=null){
   const row=document.createElement("div");row.className="rakurs-chart-actions";
   const button=(label,action)=>{const b=document.createElement("button");b.type="button";b.className="rv7-range rakurs-chart-action";b.textContent=label;b.onclick=action;row.appendChild(b);return b;};
   const status=document.createElement("span");status.setAttribute("role","status");status.className="subtle";
@@ -107,8 +108,9 @@
   });
   // Fullscreen change is handled by the browser and ResizeObserver.
   full.setAttribute("aria-label","Повноекранний графік");
+  if(resetZoom)button("Скинути масштаб",()=>{if(getChart())resetZoom();});
   button("PNG",()=>{
-   try{const chart=getChart();if(!chart)return;const a=document.createElement("a");a.download=filename+".png";
+   try{const chart=getChart();if(!chart){status.textContent="Графік ще не готовий до експорту.";return;}const a=document.createElement("a");a.download=filename+".png";
     a.href=chart.getDataURL({type:"png",pixelRatio:2,backgroundColor:document.body.dataset.theme==="dark"?"#14293e":"#ffffff"});a.click();}
    catch(_error){status.textContent="Не вдалося експортувати графік.";}
   });
@@ -155,7 +157,7 @@
   }
   host.prepend(legend);
   const e={host,canvas,chart:null,sync:false,created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
-  host.appendChild(chartActions(host,()=>chart,"rakurs-energy-"+config.date));
+  host.appendChild(chartActions(host,()=>chart,"rakurs-energy-"+config.date,()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});}));
   function redraw(){
    if(!chart)return;
    const dark=document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
@@ -183,7 +185,7 @@
   function dispose(){if(disposed)return;disposed=true;cancelHover(e);resizer?.unobserve(canvas);chart?.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
   function fallback(){dispose();canvas.textContent="Графік недоступний. Значення доступні в таблиці.";host.dataset.engine="error";}
   host.tabIndex=0;host.setAttribute("aria-label","Профіль енергії. Стрілки вибирають інтервал.");
-  host.addEventListener("keydown",event=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;event.preventDefault();choose(event.key==="Home"?0:event.key==="End"?config.buckets.length-1:Math.max(0,Math.min(config.buckets.length-1,selected+(event.key==="ArrowLeft"?-1:1))));});
+  host.addEventListener("keydown",event=>{if(event.target!==host||!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;event.preventDefault();choose(event.key==="Home"?0:event.key==="End"?config.buckets.length-1:Math.max(0,Math.min(config.buckets.length-1,selected+(event.key==="ArrowLeft"?-1:1))));});
   watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();return host;
  }
  function create(config){
@@ -260,13 +262,13 @@
   function fallback(){dispose();const legacy=config.fallback?.();if(legacy&&host.isConnected)host.replaceWith(legacy);else{canvas.textContent="Графік тимчасово недоступний";host.dataset.engine="error";}}
   host.showStamp=(ms,active,exact)=>show(exact||new Date(ms).toISOString());
   host.addEventListener("keydown",ev=>{
-   if(!["Home","End","ArrowLeft","ArrowRight"].includes(ev.key))return;
+   if(ev.target!==host||!["Home","End","ArrowLeft","ArrowRight"].includes(ev.key))return;
    ev.preventDefault();const index=nearest(coords,micros(selected)-origin);
    pick(ev.key==="Home"?0:ev.key==="End"?coords.length-1:Math.max(0,Math.min(coords.length-1,index+(ev.key==="ArrowLeft"?-1:1))));
   });
   host.resetZoom=()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});if(e.sync)syncZoom(e,{start:0,end:100});};
   host.chartInstance=()=>chart;
-  host.appendChild(chartActions(host,()=>chart,"rakurs-"+(config.key||"history")));
+  host.appendChild(chartActions(host,()=>chart,"rakurs-"+(config.key||"history"),config.zoom?host.resetZoom:null));
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }

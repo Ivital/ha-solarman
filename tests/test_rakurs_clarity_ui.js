@@ -281,7 +281,7 @@ async function run() {
   assert(css.includes("prefers-reduced-motion"));
   assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261201-62-r2"'));
   assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product62"'));
-  assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-57"'));
+  assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261201-62"'));
   assert(html.indexOf('src="/static/rakurs-product-charts.js')<html.indexOf('src="/static/app-parallel-twin-20261125.js'));
   assert(/\.trend-section\.full-trends \.trend-grid\s*\{\s*grid-template-columns:\s*repeat\(2,minmax\(0,1fr\)\)/.test(chartCss),
     "The dedicated charts route must have two compact columns");

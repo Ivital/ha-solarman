@@ -1051,6 +1051,14 @@ def run():
                     assert toggle.get_attribute("aria-pressed")=="false"
                     assert section.locator(".product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().legend[0].selected['Сонячна генерація']===false")
                     toggle.click()
+                    energy_chart=section.locator(".product-energy-profile")
+                    before_interval=energy_chart.get_attribute("data-energy-interval")
+                    toggle.focus()
+                    page.keyboard.press("Home")
+                    assert energy_chart.get_attribute("data-energy-interval")==before_interval
+                    section.locator(".product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).dispatchAction({type:'dataZoom',start:25,end:75})")
+                    section.get_by_role("button",name="Скинути масштаб",exact=True).click()
+                    assert section.locator(".product-echarts-canvas").evaluate("(el)=>{const z=echarts.getInstanceByDom(el).getOption().dataZoom[0];return z.start===0&&z.end===100}")
                     page.get_by_label("Період профілю енергії").select_option("month")
                     page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===30")
                     page.get_by_label("Порівняти попередній період").check()
@@ -1106,6 +1114,8 @@ def run():
                 initial_range=page.evaluate("RakursProductCharts.getRange()")
                 zooms=page.evaluate("""()=>{const graphs=[...document.querySelectorAll('.trend-card .product-echarts')].filter(g=>g.chartInstance());if(graphs.length<2)return [];graphs[0].chartInstance().dispatchAction({type:'dataZoom',start:25,end:75});return graphs.map(g=>{const o=g.chartInstance().getOption();return {start:o.dataZoom[0].start,end:o.dataZoom[0].end,min:o.xAxis[0].min,max:o.xAxis[0].max};});}""")
                 assert len(zooms)>=2 and all(abs(z["start"]-25)<1e-7 and abs(z["end"]-75)<1e-7 and z["max"]==zooms[0]["max"] for z in zooms),zooms
+                graph.get_by_role("button",name="Скинути масштаб",exact=True).click()
+                assert graph.evaluate("(el)=>{const z=el.chartInstance().getOption().dataZoom[0];return z.start===0&&z.end===100}")
                 print("RAKURS_LINKED_PRODUCT_ZOOM=PASS")
                 page.evaluate("location.hash='#/history'")
                 page.wait_for_selector(".history-workspace .product-echarts[data-engine=echarts]")

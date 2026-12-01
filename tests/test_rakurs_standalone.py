@@ -358,6 +358,22 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertTrue(all(c.args[0]==1 and c.args[1]==["load_energy_total"] and len(c.args[2])<=168 for c in read.call_args_list))
             self.assertEqual(self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=bad").status_code,400)
 
+    def test_night_history_bounded_dst_batches(self):
+        from datetime import date,timedelta
+        selected=datetime(2026,10,26)
+        buckets=module.profile_bounds(selected,"day")
+        def query(device,keys,chunk):
+            self.assertEqual(device,1)
+            self.assertEqual(keys,["load_energy_total"])
+            self.assertLessEqual(len(chunk),168)
+            return [{"bucket":i,"unit":"kWh","n":2,"valid_n":2,"opening":Decimal(10),
+                     "closing":Decimal(12),"first_at":b[0],"last_at":b[1],"decreases":0}
+                    for i,b in enumerate(chunk)]
+        with patch.object(module,"profile_counter_rows",side_effect=query) as read:
+            history=module.night_history_profile(selected,buckets,{"id":1},date(2026,10,26))
+        self.assertEqual([len(c.args[2]) for c in read.call_args_list],[168,1])
+        self.assertTrue(all(h["history_samples"]==7 and h["load_kwh"]==2 for h in history))
+
     def test_night_plan_backward_reserve_and_solar_order(self):
         p={"capacity_kwh":10.,"initial_soc":20.,"reserve_soc":20.,"charge_efficiency":1.,"discharge_efficiency":1.,
            "grid_charge_kw":2.,"charge_hours":2.,"load_factor":1.}

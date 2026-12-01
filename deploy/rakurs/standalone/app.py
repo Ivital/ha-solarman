@@ -574,9 +574,10 @@ def inverter_analytics_report(samples,devices,start,end):
         value=inverter_sample_value(key,row["unit"],row["v"])
         if value is not None:
             frames.setdefault(stamp,{})[(slot,key)]=value
+    ordered_frames=sorted(frames.items())
     comparisons={}
     for key in INVERTER_ANALYTICS_KEYS:
-        pairs=[(t,f[(1,key)],f[(2,key)]) for t,f in sorted(frames.items()) if (1,key) in f and (2,key) in f]
+        pairs=[(t,f[(1,key)],f[(2,key)]) for t,f in ordered_frames if (1,key) in f and (2,key) in f]
         comparisons[key]={"slot1":inverter_sample_statistics([(t,a) for t,a,b in pairs]),
                           "slot2":inverter_sample_statistics([(t,b) for t,a,b in pairs]),
                           "absolute_difference":inverter_sample_statistics([(t,abs(a-b)) for t,a,b in pairs])}
@@ -584,12 +585,12 @@ def inverter_analytics_report(samples,devices,start,end):
     for d in sorted(devices,key=lambda d:d["slot_no"]):
         slot=int(d["slot_no"])
         def points(key):
-            return [(t,f[(slot,key)]) for t,f in sorted(frames.items()) if (slot,key) in f]
+            return [(t,f[(slot,key)]) for t,f in ordered_frames if (slot,key) in f]
         trackers=[]
         for n in (1,2):
             prefix=f"pv{n}_"
             triplets=[(t,f[(slot,prefix+"power")],f[(slot,prefix+"voltage")],f[(slot,prefix+"current")])
-                      for t,f in sorted(frames.items()) if all((slot,prefix+k) in f for k in ("power","voltage","current"))]
+                      for t,f in ordered_frames if all((slot,prefix+k) in f for k in ("power","voltage","current"))]
             residual=[(t,p-v*i/1000) for t,p,v,i in triplets]
             active=[(t,p-v*i/1000) for t,p,v,i in triplets if p>=Decimal("0.1") and v>0 and i>0]
             trackers.append({"mppt":n,"power":inverter_sample_statistics(points(prefix+"power")),
@@ -598,9 +599,9 @@ def inverter_analytics_report(samples,devices,start,end):
                 "zero_power_samples":sum(v==0 for _,v in points(prefix+"power")),
                 "power_minus_vi_kw":inverter_sample_statistics(residual),
                 "active_absolute_residual_kw":inverter_sample_statistics([(t,abs(v)) for t,v in active])})
-        pv_parts=[(t,f[(slot,"pv_power")]-f[(slot,"pv1_power")]-f[(slot,"pv2_power")]) for t,f in sorted(frames.items())
+        pv_parts=[(t,f[(slot,"pv_power")]-f[(slot,"pv1_power")]-f[(slot,"pv2_power")]) for t,f in ordered_frames
                   if all((slot,k) in f for k in ("pv_power","pv1_power","pv2_power"))]
-        simultaneous=[(t,f[(slot,"pv_power")],f[(slot,"output_power")]) for t,f in sorted(frames.items())
+        simultaneous=[(t,f[(slot,"pv_power")],f[(slot,"output_power")]) for t,f in ordered_frames
                       if (slot,"pv_power") in f and (slot,"output_power") in f]
         inverters.append({"slot":slot,"device_key":d["device_key"],"trackers":trackers,
                           "pv":inverter_sample_statistics(points("pv_power")),
@@ -1344,7 +1345,11 @@ def night_history_profile(day,buckets,primary,today):
     for n in range(NIGHT_HISTORY_DAYS,0,-1):
         d=datetime.combine(cutoff-timedelta(days=n),datetime.min.time())
         history.extend(profile_bounds(d,"day"))
-    records={int(r["bucket"]):r for r in profile_counter_rows(primary["id"],["load_energy_total"],history)} if primary else {}
+    records={}
+    if primary:
+        for offset in range(0,len(history),168):
+            for r in profile_counter_rows(primary["id"],["load_energy_total"],history[offset:offset+168]):
+                records[offset+int(r["bucket"])]=r
     zone=ZoneInfo("Europe/Kyiv")
     def key(stamp):
         local=stamp.replace(tzinfo=timezone.utc).astimezone(zone)

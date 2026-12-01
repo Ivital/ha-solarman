@@ -305,12 +305,24 @@
   }
   return svg;
  }
+ // Geometry is identical across successive archive frames. Bound the cache to
+ // the fixed scene variants; it contains coordinates, never DOM references.
+ const streamGeometry=new Map();
+ function geometrySamples(path,track){
+  let value=streamGeometry.get(path);
+  if(value)return value;
+  const length=track.getTotalLength();
+  if(!length)return null;
+  const steps=Math.max(2,Math.ceil(length/2));
+  value={length,steps,samples:Array.from({length:steps+1},(_,i)=>track.getPointAtLength(length*i/steps))};
+  if(streamGeometry.size>=64)streamGeometry.delete(streamGeometry.keys().next().value);
+  streamGeometry.set(path,value);return value;
+ }
  function drawFlow(svg,phase){
   for(const stream of svg.rakursStreams||[]){
    if(!stream.particles){
-    const length=stream.track.getTotalLength();if(!length)continue;
-    const count=Math.max(1,Math.ceil(length/112)),particles=[],steps=Math.max(2,Math.ceil(length/2));
-    const samples=Array.from({length:steps+1},(_,i)=>stream.track.getPointAtLength(length*i/steps));
+    const geometry=geometrySamples(stream.path,stream.track);if(!geometry)continue;
+    const {length,steps,samples}=geometry,count=Math.max(1,Math.ceil(length/112)),particles=[];
     for(let i=0;i<count;i++){
      const aura=s("path",{d:stream.path,class:"rv7-stream-aura","stroke-width":Math.max(4.5,stream.appearance.width*1.1),opacity:.18});
      const trail=s("path",{d:stream.path,class:"rv7-stream-tail","stroke-width":Math.max(2.5,stream.appearance.width*.7),opacity:.54});
@@ -827,12 +839,13 @@
    diagramCard.appendChild(wrapped);
    let lastFrame=0,lastPaint=0,visible=true;
    // Match the SVG visibility breakpoint without forced layout on each frame.
-   const hasStreams=()=>Array.from(wrapped.children).some(svg=>svg.rakursStreams?.length>0);
+   const activeSvg=()=>mobileLayout?wrapped.children[mobileLayout.matches?1:0]:Array.from(wrapped.children).find(el=>el.getClientRects().length);
+   const hasStreams=()=>!!activeSvg()?.rakursStreams?.length;
    const shouldAnimate=()=>!scope.cancelled&&motionEnabled&&!document.hidden&&!reducedMotion.matches&&visible&&hasStreams();
    const animate=t=>{
     scope.flowFrame=0;if(!shouldAnimate()){lastFrame=0;return;}
     const dt=lastFrame?Math.min(.1,(t-lastFrame)/1000):0;lastFrame=t;flowPhase+=dt;
-    if(t-lastPaint>=30){lastPaint=t;const svg=mobileLayout?wrapped.children[mobileLayout.matches?1:0]:Array.from(wrapped.children).find(el=>el.getClientRects().length);if(svg)drawFlow(svg,flowPhase);}
+    if(t-lastPaint>=30){lastPaint=t;const svg=activeSvg();if(svg)drawFlow(svg,flowPhase);}
     scope.flowFrame=root.requestAnimationFrame(animate);
    };
    function syncMotion(){
@@ -841,8 +854,8 @@
    }
    const intersection=typeof root.IntersectionObserver==="function"?new root.IntersectionObserver(items=>{visible=items.some(item=>item.isIntersecting);syncMotion();}):null;
    intersection?.observe(wrapped);
-   document.addEventListener("visibilitychange",syncMotion);reducedMotion.addEventListener?.("change",syncMotion);
-   scope.disposeMotion=()=>{intersection?.takeRecords?.();intersection?.disconnect();document.removeEventListener("visibilitychange",syncMotion);reducedMotion.removeEventListener?.("change",syncMotion);};
+   document.addEventListener("visibilitychange",syncMotion);reducedMotion.addEventListener?.("change",syncMotion);mobileLayout?.addEventListener?.("change",syncMotion);
+   scope.disposeMotion=()=>{intersection?.takeRecords?.();intersection?.disconnect();document.removeEventListener("visibilitychange",syncMotion);reducedMotion.removeEventListener?.("change",syncMotion);mobileLayout?.removeEventListener?.("change",syncMotion);};
    notifyMotion=syncMotion;
    syncMotion();
    const foot=h("div","rv7-flow-foot");
