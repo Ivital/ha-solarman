@@ -974,3 +974,22 @@ body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offs
 .solar-scenario-charts>summary{cursor:pointer;font-weight:650}
 .solar-pane .weather-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr))}
 @media(max-width:760px){body[data-theme] .solar-tabs{gap:5px;padding:6px}.solar-tab{flex-basis:calc(50% - 8px)!important;font-size:13px}.solar-pane .solar-trackers{grid-template-columns:minmax(0,1fr)}}
+
+/* V61: portable engineering reports. Screen UI is never part of report output. */
+.solar-export-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}
+.solar-export-actions>span:empty{display:none}
+.solar-print-report{display:none}
+@media print{
+  @page{size:A4 landscape;margin:12mm}
+  html:has(body[data-solar-print=true]),body[data-solar-print=true]{background:#fff!important;color:#172536!important;display:block!important;width:auto!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;margin:0!important;padding:0!important}
+  body[data-solar-print=true]>:not(.solar-print-report){display:none!important}
+  body[data-solar-print=true]>.solar-print-report{display:block!important;position:static!important;max-width:none!important;width:auto!important;overflow:visible!important;background:#fff!important;color:#172536!important;font:10pt/1.35 system-ui,sans-serif;color-scheme:light}
+  .solar-print-report .solar-print-brand{font-weight:700;font-size:11pt;letter-spacing:.07em;color:#245889;margin:0 0 4mm}
+  .solar-print-report h1{font-size:18pt;margin:0 0 6mm}
+  .solar-print-report h2{font-size:12pt;margin:5mm 0 2mm;break-after:avoid}
+  .solar-print-report table{width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 4mm;font-size:9pt;break-inside:auto}
+  .solar-print-report thead{display:table-header-group}
+  .solar-print-report th,.solar-print-report td{border:1px solid #c7d1dd;padding:2mm 2.4mm;vertical-align:top;text-align:left;white-space:normal;overflow-wrap:anywhere;color:#172536;background:#fff}
+  .solar-print-report th{font-weight:700;background:#eaf0f6;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  .solar-print-report tr{break-inside:avoid}
+}

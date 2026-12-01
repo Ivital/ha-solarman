@@ -466,14 +466,124 @@ function annualTiltStrategies(data){
     }add(table,head,body);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);add(details,scroll,element("p","subtle","Питомий виробіток, кВт·год/кВтₚ. Одна шкала в межах кожного інвертора; — немає даних."));box.appendChild(details);
   }return box;
 }
+// Local export of the exact response already displayed, without API calls.
+const solarReportNames={"pv-forecast":"Прогноз сонячного виробітку","multiyear-optimization":"Багаторічна оптимізація нахилу","year-comparison":"Міжрічне порівняння","tilt-optimization":"Оптимізація нахилу","poa-scenario":"Опромінення площини панелей"};
+const solarReportLabels={state:"Стан",source:"Джерело",provider:"Постачальник",model:"Модель",method:"Метод",period:"Період",date:"Дата",start:"Початок UTC",end:"Кінець UTC",start_utc:"Початок UTC",end_utc:"Кінець UTC",updated_at_utc:"Оновлено UTC",hours:"Години",expected_hours:"Очікувані години",common_hours:"Спільні години",coverage_hours:"Години покриття",complete:"Повне покриття",annual_eligible:"Достатнє річне покриття",minimum_month_coverage_pct:"Мін. покриття місяця, %",slot:"Deye №",tilt:"Нахил, °",azimuth:"Азимут, °",kwp:"DC, кВтₚ",ac_kw:"AC, кВт",ac_limit_kw:"AC-ліміт, кВт",pr:"PR",performance_ratio:"PR",thermal:"Температурна корекція",noct_c:"NOCT, °C",gamma_per_c:"Температурний коефіцієнт, 1/°C",albedo:"Альбедо",month:"Місяць",year:"Рік",years:"Роки",label:"Інтервал",specific_kwh_kwp:"кВт·год/кВтₚ",scenario_kwh:"Сценарій, кВт·год",estimated_kwh:"Оцінка, кВт·год",poa_wh_m2:"POA, Вт·год/м²",ghi_wh_m2:"GHI, Вт·год/м²",gti_w_m2:"GTI, Вт/м²",kw:"Потужність, кВт",gain_pct:"Приріст, %",delta_pct:"Зміна, %",changes:"Кількість змін",max_changes:"Ліміт змін",tilts:"Нахили, °",change_months:"Місяці зміни",best_tilts:"Найкращі нахили, °",beam_wh_m2:"Пряме, Вт·год/м²",diffuse_wh_m2:"Розсіяне, Вт·год/м²",reflected_wh_m2:"Відбите, Вт·год/м²"};
+const solarSectionLabels={scenario:"Параметри сценарію",summary:"Підсумок",arrays:"Масиви",baseline:"Базовий нахил",best_available:"Найкращий доступний",candidates:"Варіанти нахилу",monthly:"Місячні результати",strategies:"Стратегії",plans:"Плани",year_values:"Результати за роками",values:"Значення",buckets:"Інтервали",hours:"Погодинні результати",available_values:"Наявні значення"};
+function solarLabel(key){return key.split(".").map(k=>solarReportLabels[k]||solarSectionLabels[k]||k).join(" · ");}
+function solarReportTables(data,name,stamp){
+  const groups=new Map(),metadata=[];
+  const scalar=v=>v===null||typeof v!=="object";
+  function rowFields(obj,prefix="",out={}){
+    for(const [k,v] of Object.entries(obj)){
+      const key=prefix?prefix+"."+k:k;
+      if(scalar(v))out[key]=v;
+      else if(Array.isArray(v)){if(v.every(scalar))out[key]=JSON.stringify(v);}
+      else rowFields(v,key,out);
+    }
+    return out;
+  }
+  function walk(obj,path="",context=""){
+    for(const [key,value] of Object.entries(obj)){
+      const p=path?path+"."+key:key;
+      if(Array.isArray(value)&&value.some(v=>!scalar(v))){
+        if(!groups.has(p))groups.set(p,[]);
+        value.forEach((item,i)=>{
+          if(item===null||typeof item!=="object"||Array.isArray(item))return;
+          const id=["slot","year","month","tilt","start_utc","start","max_changes"].filter(k=>item[k]!=null&&scalar(item[k])).map(k=>solarLabel(k)+"="+item[k]).join("; ");
+          const next=[context,id||("#"+(i+1))].filter(Boolean).join(" / ");
+          groups.get(p).push({"@context":next,...rowFields(item)});
+          walk(item,p,next);
+        });
+      }else if(value!==null&&typeof value==="object"&&!Array.isArray(value))walk(value,p,context);
+    }
+  }
+  metadata.push(["Звіт",solarReportNames[name]||name],["Сформовано UTC",stamp],["Схема","rakurs-solar-report-v1"],["Примітка","Сценарна оцінка / прогноз, не виміряний виробіток. Пропуски не замінено нулями."]);
+  for(const [k,v] of Object.entries(rowFields(data)))metadata.push([solarLabel(k),v]);
+  walk(data);
+  const tables=[{name:"Паспорт",title:"Паспорт звіту",headers:["Параметр","Значення"],rows:metadata}];
+  let i=0;
+  for(const [path,items] of groups){
+    const keys=[...new Set(items.flatMap(Object.keys))];
+    const title=path.split(".").map(k=>solarSectionLabels[k]||solarReportLabels[k]||k).join(" / ");
+    tables.push({name:(++i)+" "+(solarSectionLabels[path.split(".").at(-1)]||"Дані").slice(0,25),title,headers:keys.map(k=>k==="@context"?"Контекст":solarLabel(k)),rows:items.map(row=>keys.map(k=>row[k]??null))});
+  }
+  return tables;
+}
+function solarXml(value){
+  return String(value).replace(/_x[0-9a-fA-F]{4}_/g,s=>"_x005F_"+s.slice(1)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&apos;"}[c]));
+}
+function solarXlsx(tables){
+  const ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main",rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships",pkg="http://schemas.openxmlformats.org/package/2006/relationships";
+  const decl='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const files={};
+  function col(i){let s="";for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;}
+  const cell=(v,r,c,header)=>{const a=' r="'+col(c)+r+'"'+(header?' s="1"':'');if(v==null)return '<c'+a+'/>';if(typeof v==="number"&&Number.isFinite(v))return '<c'+a+'><v>'+v+'</v></c>';if(typeof v==="boolean")return '<c'+a+' t="b"><v>'+(v?1:0)+'</v></c>';return '<c'+a+' t="inlineStr"><is><t xml:space="preserve">'+solarXml(v)+'</t></is></c>';};
+  files["[Content_Types].xml"]=decl+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+tables.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("")+'</Types>';
+  files["_rels/.rels"]=decl+'<Relationships xmlns="'+pkg+'"><Relationship Id="rId1" Type="'+rel+'/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+  files["xl/workbook.xml"]=decl+'<workbook xmlns="'+ns+'" xmlns:r="'+rel+'"><sheets>'+tables.map((t,i)=>'<sheet name="'+solarXml(t.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join("")+'</sheets></workbook>';
+  files["xl/_rels/workbook.xml.rels"]=decl+'<Relationships xmlns="'+pkg+'">'+tables.map((_,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+rel+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+'<Relationship Id="rId'+(tables.length+1)+'" Type="'+rel+'/styles" Target="styles.xml"/></Relationships>';
+  files["xl/styles.xml"]=decl+'<styleSheet xmlns="'+ns+'"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF245889"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  tables.forEach((t,i)=>{
+    const rows=[t.headers,...t.rows],last=col(t.headers.length-1)+(rows.length);
+    const widths=t.headers.map((h,c)=>Math.min(65,Math.max(13,h.length+3,...t.rows.slice(0,100).map(r=>String(r[c]??"").length+2))));
+    files["xl/worksheets/sheet"+(i+1)+".xml"]=decl+'<worksheet xmlns="'+ns+'"><dimension ref="A1:'+last+'"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>'+widths.map((w,c)=>'<col min="'+(c+1)+'" max="'+(c+1)+'" width="'+w+'" customWidth="1"/>').join("")+'</cols><sheetData>'+rows.map((r,j)=>'<row r="'+(j+1)+'">'+r.map((v,c)=>cell(v,j+1,c,j===0)).join("")+'</row>').join("")+'</sheetData><autoFilter ref="A1:'+last+'"/></worksheet>';
+  });
+  // ZIP store: standard CRC-32, UTF-8 entries, no external JS or network.
+  const enc=new TextEncoder(),local=[],central=[];let offset=0,centralSize=0;
+  const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n>>>1)^((n&1)?0xedb88320:0);return n>>>0;});
+  for(const [name,xml] of Object.entries(files)){
+    const n=enc.encode(name),d=enc.encode(xml);let crc=0xffffffff;for(const b of d)crc=(crc>>>8)^crcTable[(crc^b)&255];crc=(crc^0xffffffff)>>>0;
+    const l=new Uint8Array(30+n.length),v=new DataView(l.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint16(12,33,true);v.setUint32(14,crc,true);v.setUint32(18,d.length,true);v.setUint32(22,d.length,true);v.setUint16(26,n.length,true);l.set(n,30);
+    const c=new Uint8Array(46+n.length),w=new DataView(c.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint16(14,33,true);w.setUint32(16,crc,true);w.setUint32(20,d.length,true);w.setUint32(24,d.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);c.set(n,46);
+    local.push(l,d);central.push(c);offset+=l.length+d.length;centralSize+=c.length;
+  }
+  const e=new Uint8Array(22),v=new DataView(e.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,central.length,true);v.setUint16(10,central.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);
+  return new Blob([...local,...central,e],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function solarPrintReport(tables,title){
+  document.querySelector(".solar-print-report")?.remove();
+  const report=element("article","solar-print-report");
+  add(report,element("p","solar-print-brand","RAKURS · ЕНЕРГОМОНІТОРИНГ"),element("h1","",title));
+  for(const t of tables){
+    // Keep wide tables legible on A4 landscape; retain the context in every part.
+    const parts=[];for(let i=1;i<t.headers.length;i+=6)parts.push([0,...Array.from({length:Math.min(6,t.headers.length-i)},(_,j)=>i+j)]);
+    if(!parts.length)parts.push([0]);
+    parts.forEach((cols,i)=>{
+      report.appendChild(element("h2","",t.title+(parts.length>1?" · "+(i+1)+"/"+parts.length:"")));
+      const table=element("table",""),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
+      for(const c of cols)tr.appendChild(element("th","",t.headers[c]));head.appendChild(tr);
+      for(const r of t.rows){const row=element("tr","");for(const c of cols)row.appendChild(element("td","",r[c]==null?"—":typeof r[c]==="boolean"?(r[c]?"Так":"Ні"):String(r[c])));body.appendChild(row);}
+      add(table,head,body);report.appendChild(table);
+    });
+  }
+  document.body.appendChild(report);document.body.setAttribute("data-solar-print","true");
+  const cleanup=()=>{report.remove();if(!document.querySelector(".solar-print-report"))document.body.removeAttribute("data-solar-print");};
+  window.addEventListener("afterprint",cleanup,{once:true});
+  try{window.print();}catch(error){cleanup();throw error;}
+}
 function solarExportButton(data,name){
-  const button=element("button","rv7-range","Експорт JSON");button.type="button";
-  button.onclick=()=>{
-    const payload={schema:"rakurs-solar-report-v1",kind:name,exported_at_utc:new Date().toISOString(),report:data};
-    const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)+"\n"],{type:"application/json;charset=utf-8"}));
-    const a=element("a","","");a.href=url;a.download="rakurs-"+name+"-"+new Date().toISOString().slice(0,10)+".json";
+  const group=element("div","solar-export-actions");
+  const error=element("span","subtle","");
+  error.setAttribute("role","status");
+  function download(blob,ext,stamp){
+    const url=URL.createObjectURL(blob),a=element("a","","");
+    a.href=url;a.download="rakurs-"+name+"-"+stamp.slice(0,10)+"."+ext;
     document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-  };return button;
+  }
+  for(const [ext,label] of [["json","Експорт JSON"],["xlsx","Експорт Excel"],["pdf","Друк / PDF"]]){
+    const button=element("button","rv7-range",label);button.type="button";
+    button.onclick=()=>{error.textContent="";try{
+      const stamp=new Date().toISOString();
+      if(ext==="json")download(new Blob([JSON.stringify({schema:"rakurs-solar-report-v1",kind:name,exported_at_utc:stamp,report:data},null,2)+"\n"],{type:"application/json;charset=utf-8"}),ext,stamp);
+      else{
+        const tables=solarReportTables(data,name,stamp);
+        if(ext==="xlsx")download(solarXlsx(tables),ext,stamp);
+        else solarPrintReport(tables,solarReportNames[name]||name);
+      }
+    }catch(_){error.textContent="Не вдалося сформувати звіт. Повторіть експорт.";}};group.appendChild(button);
+  }
+  group.appendChild(error);return group;
 }
 function renderMultiyearOptimization(cycle,host,controls,thermal,ac){
   const box=element("details","product-analytics solar-multiyear"),form=element("div","product-analytics-controls"),out=element("div","");
@@ -593,7 +703,7 @@ function renderPoaScenario(cycle,host=main,profile=null){
         tile("Deye "+a.slot+" · виробіток",v.scenario_kwh==null?"—":fmt(v.scenario_kwh)+" кВт·год",p.kwp==null?"Потрібна DC потужність":coverage+" · без обмеження AC");
       }
       tile("Два Deye · сценарний виробіток",s.available_total_kwh==null?"—":fmt(s.available_total_kwh)+" кВт·год",s.common_hours+" / "+s.expected_hours+" спільних год");
-      body.appendChild(stats);
+      add(body,stats,solarExportButton(data,"poa-scenario"));
       const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
       for(const [key,label,unit,factor] of [["poa_wh_m2","Опромінення площин","кВт·год/м²",.001],["specific_kwh_kwp","Питомий виробіток","кВт·год/кВтп",1],["scenario_kwh","Сценарний виробіток","кВт·год",1]]){
         const lines=[1,2].map(slot=>({label:"Deye №"+slot,key:"pv_power",slot,color:solarColor(slot===1?"deye1":"deye2"),dashed:slot===2,points:b.map(x=>{const v=x.arrays.find(a=>a.slot===slot)[key];return {observed_at_utc:x.start,value_decimal:v==null?null:v*factor};})}));

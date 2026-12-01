@@ -45,7 +45,7 @@ grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-p
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app-stable-20261124.js"
 grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-57"' "$HERE/templates/index.html"
-grep -Fq 'href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261130-59"' "$HERE/templates/index.html"
+grep -Fq 'href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261201-61"' "$HERE/templates/index.html"
 python3 "$HERE/build_overview_css.py" --check
 grep -Fq '@app.get("/api/v1/parallel")' "$HERE/app.py"
 grep -Fq '@app.get("/api/v1/parallel/snapshot")' "$HERE/app.py"

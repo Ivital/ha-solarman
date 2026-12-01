@@ -783,7 +783,7 @@ def run():
                             assert page.locator(".product-poa-history .weather-stat").count()==7
                             assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
                             poa=page.locator(".product-poa-history")
-                            assert poa.locator("input[type=number]").count()==11
+                            assert poa.locator("input[type=number]").count()==13
                             poa.get_by_role("button",name="Порівняти 19 кутів").click()
                             poa.locator("tbody tr").first.wait_for()
                             assert poa.locator("tbody tr").count()==38
@@ -792,7 +792,9 @@ def run():
                             assert "8758 / 8760 спільних годин" in poa.inner_text()
                             assert poa.locator("tbody tr").filter(has_text="35° ★").count()==2
                             poa.screenshot(path=str(OUT/f"poa-optimizer-{width}.png"))
-                            assert poa.get_by_role("button",name="Експорт JSON").count()==1
+                            assert poa.get_by_role("button",name="Експорт JSON").count()==2
+                            assert poa.get_by_role("button",name="Експорт Excel").count()==2
+                            assert poa.get_by_role("button",name="Друк / PDF").count()==2
                             comparison=page.locator(".solar-year-comparison")
                             comparison.locator("summary").click()
                             comparison.get_by_role("button",name="Порівняти роки").click()
@@ -801,6 +803,40 @@ def run():
                             assert "100 / 8760 спільних годин" in comparison.inner_text()
                             assert comparison.get_by_role("button",name="Експорт JSON").count()==1
                             comparison.screenshot(path=str(OUT/f"solar-year-comparison-{width}.png"))
+                            if width>=1366:
+                                import zipfile
+                                from xml.etree import ElementTree as ET
+                                with page.expect_download() as dl:
+                                    comparison.get_by_role("button",name="Експорт Excel").click()
+                                downloaded=dl.value
+                                assert downloaded.suggested_filename.endswith(".xlsx")
+                                target=OUT/f"solar-year-comparison-{width}.xlsx"
+                                downloaded.save_as(str(target))
+                                ns={"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+                                with zipfile.ZipFile(target) as z:
+                                    assert z.testzip() is None
+                                    for filename in z.namelist():
+                                        if filename.endswith((".xml",".rels")):ET.fromstring(z.read(filename))
+                                    book=ET.fromstring(z.read("xl/workbook.xml"))
+                                    assert len(book.findall(".//s:sheet",ns))>=3
+                                    sheets=[ET.fromstring(z.read(n)) for n in z.namelist() if n.startswith("xl/worksheets/sheet")]
+                                    assert any("Паспорт" in t for t in [book.find(".//s:sheet",ns).get("name")])
+                                    assert any(c.find("s:v",ns) is not None and c.get("t") is None for s in sheets for c in s.findall(".//s:c",ns))
+                                    assert all(not s.findall(".//s:f",ns) for s in sheets)
+                                    assert any("Спільні години" in (t.text or "") for s in sheets for t in s.findall(".//s:t",ns))
+                                page.evaluate("window.__rakursOriginalPrint=window.print;window.print=()=>{}")
+                                comparison.get_by_role("button",name="Друк / PDF").click()
+                                report=page.locator("body > .solar-print-report")
+                                assert report.count()==1
+                                assert "Міжрічне порівняння" in report.text_content()
+                                page.emulate_media(media="print")
+                                assert report.is_visible() and not page.locator(".layout").is_visible()
+                                pdf=page.pdf(path=str(OUT/f"solar-year-comparison-{width}.pdf"),prefer_css_page_size=True,print_background=True)
+                                assert pdf.startswith(b"%PDF-") and len(pdf)>5000
+                                page.evaluate("window.dispatchEvent(new Event('afterprint'));window.print=window.__rakursOriginalPrint")
+                                page.emulate_media(media="screen")
+                                assert report.count()==0 and page.locator(".layout").is_visible()
+                                print("RAKURS_V61_NATIVE_XLSX_AND_PRINT_PDF=PASS")
                             multi=page.locator(".solar-multiyear")
                             multi.locator("summary").click()
                             multi.get_by_role("button",name="Оптимізувати за роками").click()

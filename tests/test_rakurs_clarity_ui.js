@@ -279,7 +279,7 @@ async function run() {
   assert(css.includes(".energy-diagram"));
   assert(css.includes("@media(max-width:760px)"));
   assert(css.includes("prefers-reduced-motion"));
-  assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261130-59"'));
+  assert(html.includes('href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261201-61"'));
   assert(html.includes('src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product61"'));
   assert(html.includes('src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261129-57"'));
   assert(html.indexOf('src="/static/rakurs-product-charts.js')<html.indexOf('src="/static/app-parallel-twin-20261125.js'));
