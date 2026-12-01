@@ -359,7 +359,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/parallel/raw":
             self.reply({"total":1,"raw_registers":[{"register_address":672,"function_code":3,"raw_uint16":510}]})
         elif path == "/api/v1/config":
-            self.reply({"available":True,"devices":[],"shared_rs485_buses":[],"enabled":False,"interval_seconds":60,"worker_online":False})
+            self.reply({"available":True,"devices":[{"id":i,"device_key":key,"slot_no":i,"display_name":f"Deye №{i}","verified_connection":False,"enabled":False} for i,key in enumerate((D1,D2),1)],"shared_rs485_buses":[],"enabled":False,"interval_seconds":60,"worker_online":False})
         elif path == "/api/v1/devices":
             self.reply({"devices":[{"device_key":D1,"kind":"inverter","model":"Deye 20 kW"}]})
         elif path == "/api/v1/batches":
@@ -973,8 +973,21 @@ def run():
                             if route=="battery":
                                 page.locator(".battery-tabs").get_by_role("button",name="Огляд і комірки",exact=True).click()
                                 assert page.locator(".battery-pane:visible").count()==1
+                        if route=="settings":
+                            cards=page.locator(".settings-inverter-card")
+                            assert cards.count()>=2
+                            assert cards.first.locator(".settings-fields").is_hidden()
+                            cards.first.locator("summary").click()
+                            assert cards.first.locator(".settings-fields").is_visible()
+                            cards.first.locator("summary").click()
+                            assert cards.first.locator(".settings-fields").is_hidden()
+                            guide=page.locator(".settings-instructions")
+                            assert guide.locator(".shared-bus-rules").is_hidden()
+                            guide.locator("summary").click()
+                            assert guide.locator(".shared-bus-rules").is_visible()
                         if route=="parallel":
                             assert page.locator(".parallel-device").count()==2
+                            assert page.locator(".parallel-devices").evaluate("(el)=>Boolean(el.compareDocumentPosition(document.querySelector('.pair-comparison')) & Node.DOCUMENT_POSITION_FOLLOWING)")
                             assert page.locator(".pair-shared").count()==4
                             assert page.locator(".pair-report").count()==4
                             assert page.locator(".parallel-reading").count()==6
