@@ -1014,3 +1014,17 @@ body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offs
 .energy-heat-absent{border-style:dashed;opacity:.45}
 .energy-heat-cell:focus-visible,.energy-heat-cell[aria-pressed=true]{outline:2px solid #4788e6;outline-offset:1px}
 .energy-heat-detail{margin-top:.7rem;overflow-wrap:anywhere}
+
+/* V62: synchronized frame balance, compact enough for the dispatch overview. */
+.rv7-frame-balance{border-top:1px solid var(--v7-line);padding:8px 12px;min-width:0}
+.rv7-frame-summary{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.rv7-frame-summary>strong{font-size:12px}
+.rv7-frame-note{flex:1;color:var(--v7-muted);font-size:11px}
+.rv7-frame-summary>.rv7-link{font-size:11px;padding:2px 7px;min-height:26px}
+.rv7-frame-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:5px}
+.rv7-frame-value{padding:5px 8px;border:1px solid var(--v7-line);border-radius:6px;min-width:0;display:flex;align-items:baseline;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.rv7-frame-value small{font-size:10px;color:var(--v7-muted)}
+.rv7-frame-value strong{font-size:13px;font-variant-numeric:tabular-nums}
+.rv7-frame-balance[data-review=true] .rv7-frame-value:last-child{border-color:#d99b32}
+.rv7-frame-balance[data-review=true] .rv7-frame-note{color:inherit;font-weight:650}
+@media(max-width:600px){.rv7-frame-balance{padding:5px 8px}.rv7-frame-summary{gap:3px 7px}.rv7-frame-note{flex-basis:50%}.rv7-frame-value{padding:4px;display:block}.rv7-frame-value small,.rv7-frame-value strong{display:block}.rv7-frame-value strong{font-size:12px}}

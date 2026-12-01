@@ -562,6 +562,10 @@ def run():
                     assert page.locator(f".rv7-desktop [data-flow={node}]").get_attribute("data-flow-kw")=="4"
                 assert page.locator(".rv7-desktop [data-motion=battery][data-direction=forward]").count()==1
                 assert page.locator(".rv7-desktop [data-motion=grid]").count()==0
+                frame_balance=page.locator(".rv7-frame-balance")
+                assert frame_balance.get_attribute("data-state")=="available"
+                assert frame_balance.locator(".rv7-frame-value").count()==3
+                assert frame_balance.get_attribute("data-review")=="false"
                 page.locator(".rv7-desktop.rv7-monitor").screenshot(path=str(OUT/"coherent_inverter_flows.png"))
                 context.close();server.scenario="normal"
                 print("RAKURS_COHERENT_ARCHIVE_BRANCH_RENDER=PASS")
