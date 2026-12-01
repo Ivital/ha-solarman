@@ -26,11 +26,17 @@ def register_sets(node):
     if isinstance(node, dict):
         if "registers" in node:
             registers = node["registers"]
-            if not isinstance(registers,list) or any(type(x) is not int or
-                    not 0 <= x <= 65535 for x in registers):
+            # Some sensors specify a list of register layouts indexed by
+            # model. Preserve every alternative, including empty variants
+            # in the original definition; inventory their union only.
+            if not isinstance(registers,list):
                 raise ValueError("Invalid register list")
-            if registers:
-                result.append(registers)
+            layouts = registers if registers and all(isinstance(x,list) for x in registers) else [registers]
+            for layout in layouts:
+                if any(type(x) is not int or not 0 <= x <= 65535 for x in layout):
+                    raise ValueError("Invalid register layout")
+                if layout:
+                    result.append(layout)
         for key, value in node.items():
             if key != "registers" and isinstance(value,(dict,list)):
                 result.extend(register_sets(value))
@@ -56,7 +62,8 @@ def classify(item, group):
         return "formatted", reasons + ["non_numeric_rule"]
     if TRANSFORMS.intersection(item):
         return "transformed", reasons + ["special_transform_required"]
-    if isinstance(item.get("scale"),list) or isinstance(item.get("offset"),list):
+    if (isinstance(item.get("scale"),list) or isinstance(item.get("offset"),list)
+            or any(isinstance(x,list) for x in item.get("registers",[]))):
         return "model_dependent", reasons + ["explicit_model_variant_required"]
     registers = item.get("registers",[])
     if len(registers) not in (1,2,4) or len(set(registers)) != len(registers):
