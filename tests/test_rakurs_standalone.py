@@ -76,6 +76,33 @@ class StandaloneMySqlTests(unittest.TestCase):
                 poll_worker.poll_probe({"gateway_ip":"8.8.8.8"})
             connect.assert_not_called()
 
+    def test_v64_read_plan_preserves_word_boundaries_and_functions(self):
+        from standalone.register_decoder import Field,candidate_fields,plan_candidate_reads
+        fields=candidate_fields()
+        plan=plan_candidate_reads(fields)
+        self.assertFalse(plan["profile_verified"])
+        self.assertFalse(plan["live_ingest_allowed"])
+        self.assertEqual(len(plan["requests"]),7)
+        for field in fields:
+            self.assertTrue(any(
+                r["function_code"]==field.function_code and
+                field.key in r["field_keys"] and
+                all(r["start_address"]<=a<r["start_address"]+r["register_count"]
+                    for a in field.addresses) for r in plan["requests"]))
+        for r in plan["requests"]:
+            self.assertLessEqual(r["register_count"],8)
+            known={a for f in fields if f.function_code==r["function_code"] for a in f.addresses}
+            self.assertTrue(set(range(r["start_address"],r["start_address"]+r["register_count"]))<=known)
+        overlap=[Field("a","V",(1,2)),Field("b","V",(2,3)),
+                 Field("c","V",(9,),function_code=4)]
+        requests=plan_candidate_reads(overlap,maximum_words=2)["requests"]
+        self.assertEqual([(r["function_code"],r["start_address"],r["register_count"])
+                          for r in requests],[(3,1,2),(3,2,2),(4,9,1)])
+        with self.assertRaises(ValueError):
+            plan_candidate_reads([Field("gap","V",(1,3))])
+        with self.assertRaises(ValueError):
+            plan_candidate_reads(overlap,maximum_words=1)
+
     def test_v64_candidate_decoder_numeric_formats(self):
         from standalone.register_decoder import Field,candidate_fields
         field=Field("test","kWh",(11,10),Decimal(".1"))
