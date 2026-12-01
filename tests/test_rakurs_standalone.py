@@ -157,6 +157,305 @@ class StandaloneMySqlTests(unittest.TestCase):
                 self.assertEqual(self.client.get("/api/v1/weather/poa?date=2025-01-01&"+query).status_code,400)
             self.assertEqual(report.call_count,1)
 
+    def test_aligned_energy_balance_and_shared_disagreement(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1)
+        def reading(v,first=lo,last=hi,status="full"):
+            return {"value":Decimal(str(v)),"first_at":first,"last_at":last,"status":status}
+        values=dict(zip(module.BALANCE_CHANNELS,[3,4,5,2,1,3,2]))
+        channels={k:reading(v) for k,v in values.items()}
+        secondary={k:reading(values[k]) for k in module.ENERGY_COUNTERS[1:]}
+        secondary["load_energy_total"]=reading(6)
+        b={"start":lo,"end":hi,"label":"02:00","local_key":"02:00+0200","channels":channels,"secondary_shared":secondary}
+        base={"period":"day","date":"2026-01-01","sources":{},"buckets":[b]}
+        result=module.balance_report(base)
+        self.assertEqual(result["summary"]["incoming_kwh"],11)
+        self.assertEqual(result["summary"]["outgoing_kwh"],9)
+        self.assertEqual(result["summary"]["residual_kwh"],2)
+        self.assertEqual(result["shared_comparison"]["load_energy_total"]["different"],1)
+        self.assertEqual(result["buckets"][0]["shared_comparison"]["load_energy_total"]["delta"],1)
+        self.assertFalse(result["physical_loss_verified"])
+        channels["pv2"]=reading(4,lo+timedelta(minutes=10),hi,"partial")
+        self.assertEqual(module.balance_report(base)["state"],"no_matched_intervals")
+        for k,v in values.items():channels[k]=reading(v,lo+timedelta(minutes=10),hi,"partial")
+        result=module.balance_report(base)
+        self.assertEqual(result["summary"]["matched_seconds"],3000)
+        self.assertEqual(result["summary"]["full_buckets"],0)
+        self.assertEqual(result["summary"]["residual_kwh"],2)
+        channels["pv1"]=reading(3,status="reset")
+        self.assertIsNone(module.balance_report(base)["summary"]["residual_kwh"])
+
+    def test_inverter_analytics_exact_frames_and_units(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1); later=lo+timedelta(minutes=1)
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        samples=[]
+        def put(slot,key,value,unit="kW",at=lo):
+            samples.append({"device_id":slot,"signal_key":key,"v":value,"unit":unit,"t":at})
+        put(1,"pv_power",5);put(2,"pv_power",7)
+        put(1,"pv_power",100,at=later)
+        put(1,"pv1_power",3);put(1,"pv1_voltage",300,"V");put(1,"pv1_current",10,"A")
+        put(1,"pv2_power",2);put(1,"pv2_voltage",200,"V");put(1,"pv2_current",9,"A")
+        put(2,"pv1_power",4);put(2,"pv1_voltage",400,"V");put(2,"pv1_current",10,"A",later)
+        put(1,"pv1_current",999,"mA",later)
+        put(2,"pv2_power",0);put(2,"pv2_voltage",0,"V");put(2,"pv2_current",0,"A")
+        put(1,"output_power",-1)
+        report=module.inverter_analytics_report(samples,devices,lo,hi)
+        self.assertEqual(report["comparisons"]["pv_power"]["slot1"]["mean"],5)
+        self.assertEqual(report["comparisons"]["pv_power"]["absolute_difference"]["max"],2)
+        self.assertEqual(report["inverters"][0]["pv"]["max"],100)
+        self.assertEqual(report["inverters"][0]["pv_minus_mppt_sum_kw"]["mean"],0)
+        self.assertEqual(report["inverters"][0]["trackers"][0]["active_absolute_residual_kw"]["max"],0)
+        self.assertEqual(report["inverters"][0]["trackers"][1]["active_absolute_residual_kw"]["max"],Decimal("0.2"))
+        self.assertEqual(report["inverters"][1]["trackers"][0]["aligned_triplets"],0)
+        self.assertEqual(report["inverters"][1]["trackers"][1]["active_triplets"],0)
+        self.assertEqual(report["inverters"][0]["ac_output"]["min"],-1)
+        self.assertFalse(report["efficiency_verified"])
+
+    def test_inverter_analytics_conflicts_and_half_open_day(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1)
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        def sample(slot,value,stamp=lo,unit="kW"):
+            return {"device_id":slot,"signal_key":"pv_power","v":value,"unit":unit,"t":stamp}
+        samples=[sample(1,5),sample(1,5),sample(1,6),sample(1,5),sample(2,7),
+                 sample(2,999,hi),sample(2,999,lo-timedelta(seconds=1)),
+                 sample(2,-1,lo+timedelta(minutes=1))]
+        for sequence in (samples,list(reversed(samples))):
+            report=module.inverter_analytics_report(sequence,devices,lo,hi)
+            self.assertEqual(report["conflicting_samples"],1)
+            self.assertEqual(report["invalid_samples"],1)
+            self.assertEqual(report["frame_count"],1)
+            self.assertEqual(report["inverters"][0]["pv"]["count"],0)
+            self.assertEqual(report["inverters"][1]["pv"]["count"],1)
+            self.assertEqual(report["inverters"][1]["pv"]["max"],7)
+            self.assertEqual(report["comparisons"]["pv_power"]["slot1"]["count"],0)
+        profile={"period":"day","date":"2026-01-01","sources":{},
+                 "buckets":[{"start":lo,"end":hi,"label":"02:00","local_key":"02:00+0200","channels":{}}]}
+        for sequence in (samples,list(reversed(samples))):
+            report=module.anomaly_report(profile,devices,sequence,[])
+            self.assertEqual(report["conflicting_samples"],1)
+            self.assertEqual(report["invalid_samples"],1)
+            self.assertNotIn("pv_pair_difference",report["evaluated"])
+            self.assertEqual([e["count"] for e in report["events"] if e["rule"]=="sample_conflict"],[1])
+
+    def test_inverter_analytics_date_and_sample_limit(self):
+        with patch.object(module,"parallel_registered_devices",return_value=[{"id":1,"slot_no":1,"device_key":"a"}]),patch.object(module,"INVERTER_ANALYTICS_LIMIT",1):
+            self.data_rows=lambda sql,params: [{},{}]
+            self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=2026-01-01").get_json()["state"],"sample_limit")
+            self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=bad").status_code,400)
+
+    def test_pv_comparison_exact_full_coverage(self):
+        from datetime import timedelta,timezone
+        from standalone.solar_resource import optimization_parameters
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1)
+        buckets=[(lo,hi,"02:00","02:00+0200"),(hi,hi+timedelta(hours=1),"03:00","03:00+0200")]
+        devices=[{"id":1,"slot_no":1},{"id":2,"slot_no":2}]
+        def counter(v,start=lo,end=hi):
+            return {"unit":"kWh","n":2,"valid_n":2,"opening":Decimal(10),"closing":Decimal(10+v),"first_at":start,"last_at":end,"decreases":0}
+        counters={(1,0):counter(2),(2,0):counter(3),(1,1):counter(0,hi,hi+timedelta(hours=1))}
+        t=int(lo.replace(tzinfo=timezone.utc).timestamp())
+        params=optimization_parameters({"kwp2":"10"})
+        potential={t:{1:{"poa_wh_m2":500,"specific_kwh_kwp":.4,"scenario_kwh":None},2:{"poa_wh_m2":500,"specific_kwh_kwp":.4,"scenario_kwh":4}}}
+        r=module.pv_resource_comparison(buckets,devices,counters,potential,params)
+        self.assertEqual(r["expected_hours"],2)
+        self.assertEqual(r["arrays"][0]["matched"]["archive_kwh"],2)
+        self.assertIsNone(r["arrays"][0]["matched"]["scenario_kwh"])
+        self.assertEqual(r["arrays"][1]["common"]["archive_to_scenario_pct"],75)
+        self.assertEqual(r["arrays"][1]["common"]["difference_kwh"],-1)
+        self.assertEqual(r["buckets"][1]["arrays"][0]["state"],"resource_incomplete")
+        self.assertIsNone(r["buckets"][1]["arrays"][0]["archive_kwh"])
+        counters[(2,0)]=counter(3,lo+timedelta(minutes=1),hi)
+        r=module.pv_resource_comparison(buckets,devices,counters,potential,params)
+        self.assertEqual(r["arrays"][0]["common"]["hours"],0)
+        self.assertEqual(r["arrays"][0]["matched"]["hours"],1)
+
+    def test_pv_comparison_api_no_network(self):
+        with patch("standalone.solar_resource.hourly_potential",return_value={}) as model,patch.object(module,"parallel_registered_devices",return_value=[]):
+            r=self.client.get("/api/v1/weather/pv-comparison?date=2026-01-01&period=day")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["state"],"no_matched_intervals")
+            self.assertEqual(r.get_json()["expected_hours"],24)
+            model.assert_called_once()
+            self.assertEqual(self.client.get("/api/v1/weather/pv-comparison?date=bad").status_code,400)
+
+    def test_battery_analytics_matched_energy_and_sample_statistics(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1); end=hi+timedelta(hours=1)
+        buckets=[(lo,hi,"02:00","02:00+0200"),(hi,end,"03:00","03:00+0200")]
+        def row(value,a=lo,b=hi):
+            return {"unit":"kWh","n":2,"valid_n":2,"opening":Decimal(10),"closing":Decimal(10+value),"first_at":a,"last_at":b,"decreases":0}
+        counters={(0,"battery_charge_total"):row(4),(0,"battery_discharge_total"):row(2),
+                  (1,"battery_charge_total"):row(1,hi,end),(1,"battery_discharge_total"):row(0,hi+timedelta(minutes=1),end)}
+        samples={(0,"battery_soc"):{"n":3,"valid_n":2,"total":Decimal(100),"minimum":Decimal(40),"maximum":Decimal(60)},
+                 (1,"battery_soc"):{"n":1,"valid_n":1,"total":Decimal(80),"minimum":Decimal(80),"maximum":Decimal(80)}}
+        r=module.battery_analytics_report(buckets,counters,samples,Decimal(10),"primary")
+        s=r["summary"]
+        self.assertEqual(s["charge_kwh"],4)
+        self.assertEqual(s["discharge_kwh"],2)
+        self.assertEqual(s["throughput_kwh"],6)
+        self.assertEqual(s["equivalent_full_cycles"],Decimal(".3"))
+        self.assertEqual(s["coverage_pct"],50)
+        self.assertEqual(s["statistics"]["battery_soc"]["mean"],60)
+        self.assertEqual(s["statistics"]["battery_soc"]["invalid_samples"],1)
+        self.assertEqual(r["buckets"][1]["state"],"unaligned")
+        self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["equivalent_full_cycles"])
+        counters[(0,"battery_charge_total")]["decreases"]=1
+        self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["throughput_kwh"])
+
+    def test_anomaly_screening_grouped_exact_frames(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1);hi=lo+timedelta(hours=1)
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        def reading(v):
+            return {"status":"full","first_at":lo,"last_at":hi,"value":Decimal(str(v))}
+        channels={k:reading(v) for k,v in zip(module.BALANCE_CHANNELS,[5,1,8,0,0,0,0])}
+        secondary={k:reading(0) for k in module.ENERGY_COUNTERS[1:]}
+        secondary["load_energy_total"]=reading(7)
+        profile={"period":"day","date":"2026-01-01","sources":{},"buckets":[{"start":lo,"end":hi,"label":"02:00","local_key":"02:00+0200","channels":channels,"secondary_shared":secondary}]}
+        samples=[]
+        def put(slot,key,value,unit="kW",at=lo):
+            samples.append({"device_id":slot,"signal_key":key,"v":value,"unit":unit,"t":at})
+        for stamp,p in [(lo,5),(lo+timedelta(minutes=1),6)]:
+            put(1,"pv1_power",p,at=stamp);put(1,"pv1_voltage",300,"V",stamp);put(1,"pv1_current",10,"A",stamp)
+        put(1,"pv_power",5);put(2,"pv_power",0)
+        put(1,"battery_soc",60,"%");put(2,"battery_soc",40,"%")
+        put(2,"battery_soc",120,"%",lo+timedelta(minutes=1))
+        put(1,"pv2_power",7,at=lo+timedelta(minutes=2))
+        put(1,"pv2_voltage",300,"V",lo+timedelta(minutes=3))
+        put(1,"pv2_current",10,"A",lo+timedelta(minutes=3))
+        r=module.anomaly_report(profile,devices,samples,[{"start":lo,"load_kwh":2}])
+        events={e["rule"]:e for e in r["events"]}
+        self.assertEqual(events["mppt_power_residual"]["count"],2)
+        self.assertEqual(events["mppt_power_residual"]["value"],3)
+        self.assertEqual(events["mppt_power_residual"]["peak_at"],lo+timedelta(minutes=1))
+        self.assertEqual(events["soc_pair_difference"]["value"],-20)
+        self.assertEqual(events["sample_invalid"]["count"],1)
+        self.assertIn("balance_residual",events)
+        self.assertIn("shared_counter_difference",events)
+        self.assertIn("load_above_history",events)
+        self.assertNotIn("pv_sum_residual",events)
+        self.assertEqual(r["evaluated"]["mppt_power_residual"],2)
+        self.assertFalse(r["physical_fault_verified"])
+        r=module.anomaly_report(profile,devices,None,[])
+        self.assertEqual(r["sample_state"],"sample_limit")
+        self.assertNotIn("mppt_power_residual",r["evaluated"])
+
+    def test_anomaly_api_validation_and_read_only_limit(self):
+        empty={"period":"day","date":"2026-01-01","sources":{},"buckets":[]}
+        with patch.object(module,"parallel_registered_devices",return_value=[]),patch.object(module,"build_energy_profile",return_value=empty),patch.object(module,"anomaly_sample_rows",return_value=[{},{}]),patch.object(module,"INVERTER_ANALYTICS_LIMIT",1),patch.object(module,"night_history_profile",return_value=[]):
+            r=self.client.get("/api/v1/parallel/anomalies?date=2026-01-01")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["sample_state"],"sample_limit")
+            self.assertEqual(r.get_json()["state"],"no_data")
+            self.assertEqual(self.client.get("/api/v1/parallel/anomalies?date=2026-01-01&period=year").status_code,400)
+
+    def test_energy_heatmap_zero_partial_reset_and_dst(self):
+        from datetime import datetime,timedelta
+        day=datetime(2026,10,25)
+        buckets=module.profile_bounds(day,"day")
+        self.assertEqual(len(buckets),25)
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        def counter(i,value,partial=False,reset=0):
+            lo,hi,*_=buckets[i]
+            return {"unit":"kWh","n":2,"valid_n":2,"opening":Decimal(10),"closing":Decimal(10+value),
+                    "first_at":lo+timedelta(minutes=1) if partial else lo,"last_at":hi,"decreases":reset}
+        found={(1,"pv_energy_total",0):counter(0,0),(2,"pv_energy_total",0):counter(0,0),
+               (1,"pv_energy_total",1):counter(1,2,True),(2,"pv_energy_total",1):counter(1,1,True),
+               (1,"pv_energy_total",2):counter(2,2,True),(2,"pv_energy_total",2):counter(2,1),
+               (1,"pv_energy_total",3):counter(3,2,reset=1),(2,"pv_energy_total",3):counter(3,1),
+               (1,"pv_energy_total",4):counter(4,3),(2,"pv_energy_total",4):counter(4,4)}
+        r=module.energy_heatmap_report(buckets,"pv",devices,found)
+        self.assertEqual([c["state"] for c in r["cells"][:6]],["full","partial","unaligned","reset","full","missing"])
+        self.assertEqual(r["cells"][0]["value"],0)
+        self.assertEqual(r["cells"][1]["value"],3)
+        self.assertEqual(r["summary"]["full_total_kwh"],7)
+        self.assertEqual(r["summary"]["full_hours"],2)
+        self.assertEqual(r["summary"]["partial_hours"],1)
+        self.assertEqual(sum(c["fold"] for c in r["cells"]),1)
+        self.assertEqual(len({(c["hour"],c["fold"]) for c in r["cells"]}),25)
+
+    def test_energy_heatmap_api_bounded_and_primary_only(self):
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"profile_counter_rows",return_value=[]) as read:
+            r=self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=load")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["summary"]["expected_hours"],743)
+            self.assertEqual(read.call_count,5)
+            self.assertTrue(all(c.args[0]==1 and c.args[1]==["load_energy_total"] and len(c.args[2])<=168 for c in read.call_args_list))
+            self.assertEqual(self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=bad").status_code,400)
+
+    def test_night_history_bounded_dst_batches(self):
+        from datetime import date,timedelta
+        selected=datetime(2026,10,26)
+        buckets=module.profile_bounds(selected,"day")
+        def query(device,keys,chunk):
+            self.assertEqual(device,1)
+            self.assertEqual(keys,["load_energy_total"])
+            self.assertLessEqual(len(chunk),168)
+            return [{"bucket":i,"unit":"kWh","n":2,"valid_n":2,"opening":Decimal(10),
+                     "closing":Decimal(12),"first_at":b[0],"last_at":b[1],"decreases":0}
+                    for i,b in enumerate(chunk)]
+        with patch.object(module,"profile_counter_rows",side_effect=query) as read:
+            history=module.night_history_profile(selected,buckets,{"id":1},date(2026,10,26))
+        self.assertEqual([len(c.args[2]) for c in read.call_args_list],[168,1])
+        self.assertTrue(all(h["history_samples"]==7 and h["load_kwh"]==2 for h in history))
+
+    def test_night_plan_backward_reserve_and_solar_order(self):
+        p={"capacity_kwh":10.,"initial_soc":20.,"reserve_soc":20.,"charge_efficiency":1.,"discharge_efficiency":1.,
+           "grid_charge_kw":2.,"charge_hours":2.,"load_factor":1.}
+        hours=[{"load_kwh":4.,"pv_kwh":0.},{"load_kwh":1.,"pv_kwh":6.},{"load_kwh":3.,"pv_kwh":0.}]
+        r=module.night_plan(hours,p)
+        self.assertEqual(r["state"],"feasible_scenario")
+        self.assertEqual(r["summary"]["minimum_start_soc"],60)
+        self.assertEqual(r["summary"]["grid_charge_required_kwh"],4)
+        self.assertEqual(r["summary"]["grid_support_kwh"],0)
+        self.assertEqual(r["summary"]["end_soc"],40)
+        limited=module.night_plan(hours,{**p,"charge_hours":1.})
+        self.assertEqual(limited["state"],"grid_support_required")
+        self.assertEqual(limited["summary"]["grid_support_kwh"],2)
+        # Later PV cannot rescue an earlier deficit exceeding capacity.
+        insufficient=module.night_plan([{"load_kwh":9.,"pv_kwh":0.},{"load_kwh":0.,"pv_kwh":20.}],p)
+        self.assertFalse(insufficient["summary"]["capacity_feasible"])
+        self.assertEqual(insufficient["state"],"grid_support_required")
+        self.assertEqual(module.night_plan([{"load_kwh":None,"pv_kwh":0.}],p)["state"],"insufficient_data")
+        self.assertEqual(module.night_plan([{"load_kwh":0.,"pv_kwh":None}],p)["state"],"insufficient_data")
+        losses=module.night_plan([{"load_kwh":3.2,"pv_kwh":0.}],{**p,"charge_efficiency":.8,"discharge_efficiency":.8,"charge_hours":3.})
+        self.assertAlmostEqual(losses["summary"]["grid_charge_required_kwh"],5.)
+
+    def test_night_plan_api_no_implicit_forecast(self):
+        from datetime import timedelta
+        day=datetime(2026,1,1)
+        url="/api/v1/battery/night-plan?date=2026-01-01&capacity_kwh=10&initial_soc=20&reserve_soc=20&grid_charge_kw=2&charge_hours=3&start_hour=23"
+        with patch.object(module,"parallel_registered_devices",return_value=[]),patch.object(module,"night_history_profile",return_value=[{"start":day,"end":day+timedelta(hours=1),"load_kwh":2.,"history_samples":3}]),patch("standalone.pv_forecast.peek_forecast") as peek:
+            r=self.client.get(url)
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["state"],"feasible_scenario")
+            peek.assert_not_called()
+            self.assertEqual(self.client.get(url+"&pv_mode=invalid").status_code,400)
+            peek.return_value={"state":"not_configured"}
+            r=self.client.get(url+"&pv_mode=cached")
+            self.assertEqual(r.get_json()["state"],"insufficient_data")
+            peek.assert_called_once()
+
+    def test_battery_analytics_api_primary_only(self):
+        with patch.object(module,"parallel_registered_devices",return_value=[{"id":2,"slot_no":2,"device_key":"secondary"}]),patch.object(module,"profile_counter_rows") as counters,patch.object(module,"battery_sample_rows") as samples:
+            r=self.client.get("/api/v1/battery/analytics?period=day&date=2026-01-01")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["state"],"no_data")
+            counters.assert_not_called();samples.assert_not_called()
+            for cap in ("NaN","0","-1","Infinity","abc"):
+                self.assertEqual(self.client.get("/api/v1/battery/analytics?date=2026-01-01&capacity_kwh="+cap).status_code,400)
+
+    def test_energy_balance_api_read_only(self):
+        with patch.object(module,"build_energy_profile",return_value={"period":"day","date":"2026-01-01","sources":{},"buckets":[]}) as build:
+            r=self.client.get("/api/v1/energy/balance?period=day&date=2026-01-01")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["state"],"no_matched_intervals")
+            self.assertTrue(build.call_args.kwargs["compare_shared"])
+            self.assertEqual(self.client.get("/api/v1/energy/balance?period=invalid&date=2026-01-01").status_code,400)
+            build.assert_called_once()
+
     def test_poa_optimizer_local_only(self):
         with patch("standalone.solar_resource.optimization_report",return_value={"state":"not_imported","arrays":[]}) as report:
             url="/api/v1/weather/poa/optimize?date=2025-01-01"
@@ -474,7 +773,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertIn('data-initial-mode="real"', html)
         self.assertIn("Архів MySQL", html)
         self.assertIn("Збережені дані MySQL, не статус з’єднання з Deye", html)
-        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261201-61", html)
+        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261201-62-r2", html)
         status = self.client.get("/api/v1/status").get_json()
         self.assertEqual(status["mode"], "real")
         self.assertEqual(status["registered_devices"], 3)

@@ -97,6 +97,151 @@ async function renderPairComparison(host,devices,cycle){
   power.onchange=draw;draw();
 }
 
+async function renderEnergyBalance(cycle,host,devices){
+  const box=element("details","product-analytics parallel-energy-balance"),controls=element("div","product-analytics-controls"),out=element("div","");
+  const period=element("select","");period.setAttribute("aria-label","Період балансу");
+  for(const [value,label] of [["day","Доба"],["month","Місяць"],["year","Рік"]]){const option=element("option","",label);option.value=value;period.appendChild(option);}
+  const date=element("input","");date.type="date";date.setAttribute("aria-label","Дата балансу");
+  const stamps=devices.flatMap(d=>Object.values(d.values||{}).map(v=>Date.parse(v?.observed_at_utc))).filter(Number.isFinite);
+  const anchor=Math.max(...stamps);
+  const fmtDate=t=>{const p=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(t);return ["year","month","day"].map(k=>p.find(x=>x.type===k).value).join("-");};
+  date.value=fmtDate(Number.isFinite(anchor)?anchor:Date.now());
+  const run=element("button","rv7-range","Розрахувати баланс");run.type="button";
+  add(controls,period,date,run);
+  add(box,element("summary","","Енергетичний баланс · узгоджені інтервали"),controls,out);host.appendChild(box);
+  const labels={pv1:"PV Deye №1",pv2:"PV Deye №2",load_energy_total:"Будинок",grid_import_total:"Імпорт мережі",grid_export_total:"Експорт мережі",battery_charge_total:"Заряд АКБ",battery_discharge_total:"Розряд АКБ"};
+  let revision=0;
+  const val=v=>v==null?"—":pretty(Number(v),3);
+  const invalid=()=>{revision++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Розрахуйте баланс."));};
+  period.onchange=date.onchange=invalid;
+  async function refresh(){
+    if(!box.open||!current(cycle)||!date.value)return;
+    const token=++revision;run.disabled=true;out.replaceChildren(element("p","subtle","Читання узгоджених лічильників…"));
+    try{
+      const data=await api("/energy/balance?"+new URLSearchParams({period:period.value,date:date.value}));
+      if(!current(cycle)||token!==revision||!box.open)return;
+      const s=data.summary;out.replaceChildren(element("p","subtle","Алгебра збережених лічильників за однаковими часовими межами. Спільні канали — звіт Deye №1, звіт №2 лише для контролю. Нев'язка не є виміряними втратами; фізична топологія не підтверджена."));
+      const stats=element("div","weather-stats");
+      for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд"],["Витрати",s.outgoing_kwh,"Будинок + експорт + заряд"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
+        const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(value)+(value==null?"":" кВт·год")),element("small","subtle",note));stats.appendChild(tile);
+      }
+      add(out,stats,element("p","subtle",s.matched_buckets+" / "+s.expected_buckets+" інтервалів · "+s.full_buckets+" повних · "+pretty(s.coverage_pct,2)+"% тривалості узгоджених вікон. Підсумки лише за ними."));
+      if(s.channels){const channels=element("div","weather-stats");for(const [key,label] of Object.entries(labels)){const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(s.channels[key])+" кВт·год"));channels.appendChild(tile);}out.appendChild(channels);}
+      out.appendChild(element("h3","","Узгодження спільних лічильників"));
+      const scroll=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),rows=element("tbody","");
+      for(const label of ["Канал","Збігаються","Різні значення","Різний час","Недоступні"])tr.appendChild(element("th","",label));head.appendChild(tr);
+      for(const [key,r] of Object.entries(data.shared_comparison)){const row=element("tr","");for(const v of [labels[key]||key,r.aligned,r.different,r.unaligned,r.unavailable])row.appendChild(element("td","",String(v)));rows.appendChild(row);}
+      add(table,head,rows);scroll.appendChild(table);out.appendChild(scroll);
+      const detail=element("details",""),wrap=element("div","weather-table-scroll"),t=element("table",""),h=element("thead",""),r=element("tr",""),b=element("tbody","");
+      detail.appendChild(element("summary","","Інтервали та нев'язка"));
+      for(const title of ["Інтервал · Київ","Стан","Надходження, кВт·год","Витрати, кВт·год","Нев'язка, кВт·год"])r.appendChild(element("th","",title));h.appendChild(r);
+      const stateLabels={full:"Повний",partial:"Частковий",missing_or_invalid:"Немає коректних даних",unaligned:"Різні межі"};
+      for(const item of data.buckets){const row=element("tr","");for(const v of [item.local_key,stateLabels[item.state]||item.state,val(item.balance?.incoming_kwh),val(item.balance?.outgoing_kwh),val(item.balance?.residual_kwh)])row.appendChild(element("td","",v));b.appendChild(row);}
+      add(t,h,b);wrap.appendChild(t);detail.appendChild(wrap);out.appendChild(detail);
+    }catch(_){if(current(cycle)&&token===revision&&box.open)out.replaceChildren(createEmpty("Баланс недоступний","Перевірте період та повторіть запит."));}
+    finally{if(token===revision)run.disabled=false;}
+  }
+  run.onclick=refresh;box.addEventListener("toggle",()=>{if(box.open)refresh();else{revision++;run.disabled=false;}});
+}
+function renderInverterAnalytics(cycle,host,devices){
+  const box=element("details","product-analytics parallel-inverter-analytics"),controls=element("div","product-analytics-controls"),out=element("div","");
+  const date=element("input","");date.type="date";date.setAttribute("aria-label","Дата аналітики інверторів");
+  const stamps=devices.flatMap(d=>Object.values(d.values||{}).map(v=>Date.parse(v?.observed_at_utc))).filter(Number.isFinite);
+  const anchor=stamps.length?Math.max(...stamps):Date.now();
+  const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(anchor);
+  date.value=["year","month","day"].map(k=>parts.find(p=>p.type===k).value).join("-");
+  const run=element("button","rv7-range","Розрахувати аналітику");run.type="button";
+  add(controls,date,run);add(box,element("summary","","Аналітика інверторів та MPPT · доба"),controls,out);host.appendChild(box);
+  const val=v=>v==null?"—":pretty(Number(v),3);
+  let rev=0;
+  function table(headers,rows){
+    const wrap=element("div","weather-table-scroll"),t=element("table",""),head=element("thead",""),h=element("tr",""),body=element("tbody","");
+    for(const label of headers)h.appendChild(element("th","",label));head.appendChild(h);
+    for(const values of rows){const r=element("tr","");for(const v of values){const c=element("td","");if(typeof v==="object"&&v!==null)c.appendChild(v);else c.textContent=String(v);r.appendChild(c);}body.appendChild(r);}
+    add(t,head,body);wrap.appendChild(t);return wrap;
+  }
+  function peakLink(stats,key,device){
+    const b=element("button","rv7-range",stats?.max_at?time(stats.max_at):"—");b.type="button";b.disabled=!stats?.max_at;
+    b.onclick=()=>{if(stats?.max_at)openArchivePoint(key,stats.max_at,device);};return b;
+  }
+  async function refresh(){
+    if(!box.open||!current(cycle)||!date.value)return;
+    const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Читання архіву інверторів…"));
+    try{
+      const data=await api("/parallel/inverter-analytics?date="+encodeURIComponent(date.value));
+      if(!current(cycle)||token!==rev||!box.open)return;
+      if(data.state!=="available"){out.replaceChildren(createEmpty("Аналітика недоступна",data.state==="sample_limit"?"Перевищено ліміт вибірки; результат не усічено.":"Немає коректних записів за добу."));return;}
+      out.replaceChildren(element("p","subtle",data.frame_count+" часових міток · "+(data.invalid_samples??0)+" некоректних записів · "+(data.conflicting_samples??0)+" суперечливих груп виключено. Середні — за записами, не за тривалістю. PV та AC не дають ККД без повного енергетичного балансу; потужності можуть належати різним сторонам перетворення."));
+      out.appendChild(table(["Інвертор","PV сер. / макс., кВт","AC сер. / макс., кВт","Температура сер. / макс., °C","Спільні PV / AC записи","Пік PV · архів"],
+        data.inverters.map(d=>["Deye №"+d.slot,val(d.pv.mean)+" / "+val(d.pv.max),val(d.ac_output.mean)+" / "+val(d.ac_output.max),val(d.temperature.mean)+" / "+val(d.temperature.max),d.simultaneous_pv_ac_samples,peakLink(d.pv,"pv_power",d.device_key)])));
+      add(out,element("h3","","Чотири MPPT"),table(["Трекер","Потужність сер. / макс., кВт","Напруга сер., В","Струм сер., А","Спільні P/U/I","Активні P/U/I","Макс. |P−UI|, кВт","Пік · архів"],
+        data.inverters.flatMap(d=>d.trackers.map(t=>["Deye №"+d.slot+" / MPPT "+t.mppt,val(t.power.mean)+" / "+val(t.power.max),val(t.voltage.mean),val(t.current.mean),t.aligned_triplets,t.active_triplets,val(t.active_absolute_residual_kw.max),peakLink(t.power,"pv"+t.mppt+"_power",d.device_key)]))),
+        element("p","subtle","P−UI — різниця збереженої потужності та добутку напруги на струм. Активні точки: P ≥ "+data.active_power_floor_kw+" кВт, U та I > 0. Це перевірка узгодженості показників, не діагноз несправності."));
+      add(out,element("h3","","Порівняння за однаковими часовими мітками"),table(["Показник","Спільні записи","Deye №1 · сер.","Deye №2 · сер.","Макс. абсолютна різниця"],
+        [["pv_power","PV, кВт"],["output_power","AC, кВт"],["inverter_temperature","Температура, °C"],["pv1_power","MPPT 1, кВт"],["pv2_power","MPPT 2, кВт"]].map(([k,label])=>{const r=data.comparisons[k];return [label,r?.slot1.count??0,val(r?.slot1.mean),val(r?.slot2.mean),val(r?.absolute_difference.max)];})));
+      for(const d of data.inverters)out.appendChild(element("p","subtle","Deye №"+d.slot+" · PV − сума MPPT: середнє "+val(d.pv_minus_mppt_sum_kw.mean)+" кВт · "+d.pv_minus_mppt_sum_kw.count+" спільних записів."));
+    }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Аналітика недоступна","Повторіть запит."));}
+    finally{if(token===rev)run.disabled=false;}
+  }
+  date.onchange=()=>{rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Дата змінена. Розрахуйте аналітику."));};
+  run.onclick=refresh;box.addEventListener("toggle",()=>{if(box.open)refresh();else{rev++;run.disabled=false;}});
+}
+function renderAnomalies(cycle,host,devices){
+  const box=element("details","product-analytics parallel-anomalies"),controls=element("div","product-analytics-controls"),out=element("div","");
+  const date=element("input","");date.type="date";date.setAttribute("aria-label","Дата діагностики аномалій");
+  const stamps=devices.flatMap(d=>Object.values(d.values||{}).map(v=>Date.parse(v?.observed_at_utc))).filter(Number.isFinite);
+  const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(stamps.length?Math.max(...stamps):Date.now());
+  date.value=["year","month","day"].map(k=>parts.find(p=>p.type===k).value).join("-");
+  const run=element("button","rv7-range","Перевірити аномалії");run.type="button";
+  add(controls,date,run);add(box,element("summary","","Діагностика аномалій · доба"),controls,out);host.appendChild(box);
+  const names={balance_residual:"Нев'язка енергобалансу",shared_counter_difference:"Розбіжність спільного лічильника",mppt_power_residual:"MPPT: P − UI",pv_sum_residual:"PV: розбіжність суми MPPT",pv_pair_difference:"Різниця PV двох Deye",soc_pair_difference:"Розбіжність SOC",load_above_history:"Споживання вище історичної медіани",counter_reset:"Зменшення лічильника",counter_invalid:"Некоректний лічильник",sample_invalid:"Некоректний запис",sample_conflict:"Суперечливі записи одного каналу",counter_quality:"Перевірка лічильників",sample_quality:"Перевірка записів"};
+  const categories={data_quality:"Якість даних",consistency:"Узгодженість",observation:"Спостереження"};
+  const units={kWh:"кВт·год",kW:"кВт",percentage_points:"в. п."};
+  let rev=0;
+  const val=v=>v==null?"—":pretty(Number(v),3);
+  function table(headers,rows){
+    const wrap=element("div","weather-table-scroll"),t=element("table",""),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
+    for(const h of headers)tr.appendChild(element("th","",h));head.appendChild(tr);
+    for(const vals of rows){const r=element("tr","");for(const v of vals){const c=element("td","");if(typeof v==="object"&&v!==null)c.appendChild(v);else c.textContent=String(v);r.appendChild(c);}body.appendChild(r);}
+    add(t,head,body);wrap.appendChild(t);return wrap;
+  }
+  async function refresh(){
+    if(!box.open||!current(cycle)||!date.value)return;
+    const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Зіставлення архівних записів…"));
+    try{
+      const data=await api("/parallel/anomalies?date="+encodeURIComponent(date.value));
+      if(!current(cycle)||token!==rev||!box.open)return;
+      out.replaceChildren(element("p","subtle","Евристична діагностика збережених даних, не підтвердження несправності. Різна конфігурація панелей, обмеження потужності й неповне покриття можуть пояснювати відхилення."));
+      const stats=element("div","weather-stats");
+      for(const [key,label] of Object.entries(categories)){
+        const tile=element("div","weather-stat"),events=data.events.filter(e=>e.category===key);
+        add(tile,element("small","",label),element("strong","",String(events.length)),element("small","subtle","Групи за годинами та каналами"));stats.appendChild(tile);}
+      add(out,stats,element("p","subtle",data.full_balance_hours+" / "+data.expected_hours+" повних годин енергобалансу · "+data.valid_frame_count+" часових міток · "+(data.conflicting_samples??0)+" суперечливих груп виключено. "+(data.sample_state==="sample_limit"?"Ліміт вибірки: перевірки миттєвих показників не виконано.":data.sample_state==="no_data"?"Миттєві записи відсутні.":"Порівнюються лише синхронні значення.")));
+      const filter=element("select","");filter.setAttribute("aria-label","Категорія аномалій");
+      for(const [k,label] of [["all","Усі категорії"],...Object.entries(categories)]){const opt=element("option","",label);opt.value=k;filter.appendChild(opt);}
+      const list=element("div","anomaly-events");add(out,filter,list);
+      function render(){
+        const events=data.events.filter(e=>filter.value==="all"||e.category===filter.value);
+        list.replaceChildren();
+        if(!events.length){list.appendChild(element("p","subtle","У цій категорії відхилень не виявлено серед виконаних перевірок. Це не підтверджує справність усіх каналів."));return;}
+        list.appendChild(table(["Година · Київ","Категорія","Перевірка","Канал","Кількість","Відхилення / поріг","Архів"],events.map(e=>{
+          const b=element("button","rv7-range",e.peak_at?time(e.peak_at):"—");b.type="button";b.disabled=!(e.signal_key&&e.device_key&&e.peak_at);
+          b.onclick=()=>openArchivePoint(e.signal_key,e.peak_at,e.device_key);
+          const unit=units[data.thresholds?.[e.rule]?.unit]||"";
+          return [e.local_key,categories[e.category]||e.category,names[e.rule]||e.rule,(e.slot?"Deye №"+e.slot+" · ":"")+(e.signal_key||"Станція"),e.count,val(e.value)+" / "+val(e.threshold)+" "+unit,b];
+        })));
+      }
+      filter.onchange=render;render();
+      const detail=element("details","");detail.appendChild(element("summary","","Покриття перевірок і пороги"));
+      const checks=new Set([...Object.keys(data.thresholds||{}),...Object.keys(data.evaluated||{})]);
+      detail.appendChild(table(["Правило","Виконано","Абсолютний поріг","Відносний поріг"],[...checks].map(k=>{const p=data.thresholds?.[k];return [names[k]||k,data.evaluated?.[k]||0,p?val(p.absolute)+" "+(units[p.unit]||p.unit):"—",p?val(Number(p.relative)*100)+"%":"—"];})));
+      add(detail,element("p","subtle","Для числових відхилень використовується більший з абсолютного та відносного порогів. Пороги сценарні, не паспортні. Профіль споживання — медіана до "+data.history_days+" попередніх завершених діб."));out.appendChild(detail);
+    }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Діагностика недоступна","Повторіть запит."));}
+    finally{if(token===rev)run.disabled=false;}
+  }
+  date.onchange=()=>{rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Дата змінена. Повторіть діагностику."));};
+  run.onclick=refresh;box.addEventListener("toggle",()=>{if(box.open)refresh();else{rev++;run.disabled=false;}});
+}
 async function renderParallel(cycle) {
   addStatusMessage();
   section("Паралельна система Deye",
@@ -132,6 +277,9 @@ async function renderParallel(cycle) {
   }
   const comparison=element("section","product-analytics pair-comparison");
   add(main,strip,comparison);
+  renderEnergyBalance(cycle,main,devices);
+  renderInverterAnalytics(cycle,main,devices);
+  renderAnomalies(cycle,main,devices);
   renderPairComparison(comparison,devices,cycle).catch(()=>{if(current(cycle))comparison.appendChild(createEmpty("Історія порівняння недоступна","Спробуйте оновити сторінку."));});
   const grid = element("div", "parallel-devices");
   main.appendChild(grid);

@@ -535,6 +535,136 @@ def parallel_comparison():
                               "frames":[{"t":s,"v":aligned[s]} for s in sorted(selected)]}))
 
 
+
+# Sample statistics deliberately not integrated over time. Only exact timestamps
+# enter comparisons; no inferred DC/AC efficiency or string-fault diagnosis.
+INVERTER_ANALYTICS_KEYS=("pv_power","output_power","inverter_temperature",
+    *(f"pv{n}_{field}" for n in (1,2) for field in ("power","voltage","current")))
+INVERTER_ANALYTICS_LIMIT=100000
+
+def inverter_sample_value(key,unit,value):
+    units={"power":{"кВт","kW"},"voltage":{"В","V"},"current":{"А","A"},
+           "temperature":{"°C","°С"}}
+    if unit not in units[key.rsplit("_",1)[-1]] or value is None:
+        return None
+    try:v=Decimal(str(value))
+    except (ValueError,ArithmeticError):return None
+    if not v.is_finite() or (key.startswith("pv") and v<0):
+        return None
+    return v
+
+
+def inverter_sample_statistics(points):
+    if not points:
+        return {"count":0,"mean":None,"min":None,"max":None,"max_at":None}
+    peak=max(points,key=lambda p:p[1])
+    return {"count":len(points),"mean":sum(v for _,v in points)/len(points),
+            "min":min(v for _,v in points),"max":peak[1],"max_at":peak[0]}
+
+
+def insert_exact_sample(frames, conflicts, stamp, slot, key, value):
+    """Collapse identical reports; exclude contradictory readings at one instant."""
+    identity=(stamp,slot,key)
+    if identity in conflicts:
+        return False
+    frame=frames.setdefault(stamp,{})
+    channel=(slot,key)
+    if channel in frame and frame[channel]!=value:
+        del frame[channel]
+        if not frame:
+            del frames[stamp]
+        conflicts.add(identity)
+        return True
+    frame[channel]=value
+    return False
+
+
+def inverter_analytics_report(samples,devices,start,end):
+    slots={d["id"]:int(d["slot_no"]) for d in devices}
+    frames={}
+    conflicts=set()
+    invalid=0
+    for row in samples:
+        stamp=row["t"]
+        slot=slots.get(row["device_id"])
+        key=row["signal_key"]
+        if slot is None or key not in INVERTER_ANALYTICS_KEYS or not start<=stamp<end:
+            continue
+        value=inverter_sample_value(key,row["unit"],row["v"])
+        if value is None:
+            invalid+=1
+        else:
+            insert_exact_sample(frames,conflicts,stamp,slot,key,value)
+    ordered_frames=sorted(frames.items())
+    comparisons={}
+    for key in INVERTER_ANALYTICS_KEYS:
+        pairs=[(t,f[(1,key)],f[(2,key)]) for t,f in ordered_frames if (1,key) in f and (2,key) in f]
+        comparisons[key]={"slot1":inverter_sample_statistics([(t,a) for t,a,b in pairs]),
+                          "slot2":inverter_sample_statistics([(t,b) for t,a,b in pairs]),
+                          "absolute_difference":inverter_sample_statistics([(t,abs(a-b)) for t,a,b in pairs])}
+    inverters=[]
+    for d in sorted(devices,key=lambda d:d["slot_no"]):
+        slot=int(d["slot_no"])
+        def points(key):
+            return [(t,f[(slot,key)]) for t,f in ordered_frames if (slot,key) in f]
+        trackers=[]
+        for n in (1,2):
+            prefix=f"pv{n}_"
+            triplets=[(t,f[(slot,prefix+"power")],f[(slot,prefix+"voltage")],f[(slot,prefix+"current")])
+                      for t,f in ordered_frames if all((slot,prefix+k) in f for k in ("power","voltage","current"))]
+            residual=[(t,p-v*i/1000) for t,p,v,i in triplets]
+            active=[(t,p-v*i/1000) for t,p,v,i in triplets if p>=Decimal("0.1") and v>0 and i>0]
+            trackers.append({"mppt":n,"power":inverter_sample_statistics(points(prefix+"power")),
+                "voltage":inverter_sample_statistics(points(prefix+"voltage")),"current":inverter_sample_statistics(points(prefix+"current")),
+                "aligned_triplets":len(triplets),"active_triplets":len(active),
+                "zero_power_samples":sum(v==0 for _,v in points(prefix+"power")),
+                "power_minus_vi_kw":inverter_sample_statistics(residual),
+                "active_absolute_residual_kw":inverter_sample_statistics([(t,abs(v)) for t,v in active])})
+        pv_parts=[(t,f[(slot,"pv_power")]-f[(slot,"pv1_power")]-f[(slot,"pv2_power")]) for t,f in ordered_frames
+                  if all((slot,k) in f for k in ("pv_power","pv1_power","pv2_power"))]
+        simultaneous=[(t,f[(slot,"pv_power")],f[(slot,"output_power")]) for t,f in ordered_frames
+                      if (slot,"pv_power") in f and (slot,"output_power") in f]
+        inverters.append({"slot":slot,"device_key":d["device_key"],"trackers":trackers,
+                          "pv":inverter_sample_statistics(points("pv_power")),
+                          "ac_output":inverter_sample_statistics(points("output_power")),
+                          "temperature":inverter_sample_statistics(points("inverter_temperature")),
+                          "pv_minus_mppt_sum_kw":inverter_sample_statistics(pv_parts),
+                          "simultaneous_pv_ac_samples":len(simultaneous)})
+    return {"state":"available" if frames else "no_data","start":start,"end":end,
+            "frame_count":len(frames),"invalid_samples":invalid,"conflicting_samples":len(conflicts),
+            "inverters":inverters,"comparisons":comparisons,
+            "active_power_floor_kw":Decimal("0.1"),"method":"exact_timestamp_unweighted_sample_statistics",
+            "efficiency_verified":False,"physical_topology_verified":False}
+
+
+@app.get("/api/v1/parallel/inverter-analytics")
+def inverter_analytics():
+    day=request.args.get("date","")
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",day):
+            raise ValueError("date")
+        selected=datetime.strptime(day,"%Y-%m-%d")
+        if not 2000<=selected.year<=2100:raise ValueError("year")
+    except ValueError:
+        abort(400,description="Некоректна дата")
+    buckets=profile_bounds(selected,"day")
+    start,end=buckets[0][0],buckets[-1][1]
+    devices=parallel_registered_devices()
+    if not devices:return jsonify(serialize(inverter_analytics_report([],[],start,end)))
+    ids=tuple(d["id"] for d in devices)
+    keys=INVERTER_ANALYTICS_KEYS
+    samples=rows("SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
+                 "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+                 "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
+                 "AND s.signal_key IN ("+",".join(["%s"]*len(keys))+") "
+                 "AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
+                 "ORDER BY m.observed_at_utc LIMIT %s",
+                 ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+    if len(samples)>INVERTER_ANALYTICS_LIMIT:
+        return jsonify({"state":"sample_limit","limit":INVERTER_ANALYTICS_LIMIT,"inverters":[],"comparisons":{}})
+    return jsonify(serialize(inverter_analytics_report(samples,devices,start,end)))
+
+
 LOAD_KEYS = ("load_power", "load_l1_power", "load_l2_power", "load_l3_power")
 
 
@@ -989,8 +1119,7 @@ def profile_reading(row, lo, hi):
     return out
 
 
-@app.get("/api/v1/energy/profile")
-def energy_profile():
+def energy_profile_request():
     period=request.args.get("period","day")
     if period not in {"day","month","year"}:
         abort(400,description="Період: доба, місяць або рік")
@@ -1003,6 +1132,10 @@ def energy_profile():
             raise ValueError("year")
     except ValueError:
         abort(400,description="Некоректна дата")
+    return day,period
+
+
+def build_energy_profile(day,period,compare_shared=False):
     buckets=profile_bounds(day,period)
     devices=parallel_registered_devices()
     channels={"pv1":None,"pv2":None,**{k:None for k in ENERGY_COUNTERS[1:]}}
@@ -1015,8 +1148,11 @@ def energy_profile():
         for key in ENERGY_COUNTERS[1:]:
             channels[key]=(primary,key)
     found={}
+    secondary=next((d for d in devices if d["slot_no"]==2),None)
     for device in devices:
         keys=[s[1] for s in channels.values() if s and s[0]["id"]==device["id"]]
+        if compare_shared and secondary and device["id"]==secondary["id"]:
+            keys=list(dict.fromkeys(keys+list(ENERGY_COUNTERS[1:])))
         for r in profile_counter_rows(device["id"],keys,buckets):
             found[(device["id"],r["signal_key"],int(r["bucket"]))]=r
     output=[]
@@ -1025,10 +1161,574 @@ def energy_profile():
         for channel,source in channels.items():
             row=found.get((source[0]["id"],source[1],i)) if source else None
             values[channel]=profile_reading(row,lo,hi)
-        output.append({"start":lo,"end":hi,"label":label,"local_key":local_key,"channels":values})
-    return jsonify(serialize({"period":period,"date":day.date().isoformat(),"buckets":output,
-                              "sources":{k:{"device":v[0]["device_key"],"key":v[1]} for k,v in channels.items() if v},
-                              "aggregation_verified":False}))
+        bucket={"start":lo,"end":hi,"label":label,"local_key":local_key,"channels":values}
+        if compare_shared:
+            bucket["secondary_shared"]={key:profile_reading(found.get((secondary["id"],key,i)) if secondary else None,lo,hi) for key in ENERGY_COUNTERS[1:]}
+        output.append(bucket)
+    return {"period":period,"date":day.date().isoformat(),"buckets":output,
+            "sources":{k:{"device":v[0]["device_key"],"key":v[1]} for k,v in channels.items() if v},
+            "aggregation_verified":False}
+
+
+
+@app.get("/api/v1/energy/profile")
+def energy_profile():
+    return jsonify(serialize(build_energy_profile(*energy_profile_request())))
+
+
+BALANCE_CHANNELS=("pv1","pv2",*ENERGY_COUNTERS[1:])
+
+def counter_window(reading):
+    if reading.get("status") not in {"full","partial"}:
+        return None
+    first,last=reading.get("first_at"),reading.get("last_at")
+    value=reading.get("value")
+    if not isinstance(first,datetime) or not isinstance(last,datetime) or first>=last or value is None:
+        return None
+    try:
+        value=Decimal(str(value))
+        if not value.is_finite() or value<0:return None
+    except (ValueError,ArithmeticError):
+        return None
+    return first,last,value
+
+
+def balance_report(profile):
+    """Algebra of stored counter deltas, not a physical efficiency/loss claim."""
+    totals={k:Decimal(0) for k in BALANCE_CHANNELS}
+    output=[]
+    expected_seconds=matched_seconds=0
+    matched_buckets=full_buckets=0
+    counts={"missing_or_invalid":0,"unaligned":0}
+    shared_stats={k:{"aligned":0,"different":0,"unavailable":0,"unaligned":0} for k in ENERGY_COUNTERS[1:]}
+    for b in profile["buckets"]:
+        lo,hi=b["start"],b["end"]
+        expected_seconds+=(hi-lo).total_seconds()
+        channels=b["channels"]
+        windows={k:counter_window(channels.get(k,{})) for k in BALANCE_CHANNELS}
+        comparison={}
+        for k in ENERGY_COUNTERS[1:]:
+            a,c=windows[k],counter_window(b.get("secondary_shared",{}).get(k,{}))
+            if a is None or c is None:
+                result={"state":"unavailable","delta":None}
+            elif a[:2]!=c[:2]:
+                result={"state":"unaligned","delta":None}
+            else:
+                d=c[2]-a[2]
+                result={"state":"different" if d else "aligned","delta":d,"first_at":a[0],"last_at":a[1]}
+            shared_stats[k][result["state"]]+=1
+            comparison[k]=result
+        row={"start":lo,"end":hi,"label":b["label"],"local_key":b["local_key"],
+             "channels":channels,"shared_comparison":comparison,"balance":None}
+        if any(v is None for v in windows.values()):
+            row["state"]="missing_or_invalid"
+        elif len({v[:2] for v in windows.values()})!=1:
+            row["state"]="unaligned"
+        else:
+            first,last=windows["pv1"][:2]
+            if not lo<=first<last<=hi:
+                row["state"]="unaligned"
+            else:
+                v={k:w[2] for k,w in windows.items()}
+                incoming=v["pv1"]+v["pv2"]+v["grid_import_total"]+v["battery_discharge_total"]
+                outgoing=v["load_energy_total"]+v["grid_export_total"]+v["battery_charge_total"]
+                seconds=(last-first).total_seconds()
+                full=first==lo and last==hi
+                row.update(state="full" if full else "partial",balance={"first_at":first,"last_at":last,"seconds":seconds,
+                           "incoming_kwh":incoming,"outgoing_kwh":outgoing,"residual_kwh":incoming-outgoing})
+                matched_buckets+=1
+                full_buckets+=int(full)
+                matched_seconds+=seconds
+                for k in totals:totals[k]+=v[k]
+        if row["state"] in counts:counts[row["state"]]+=1
+        output.append(row)
+    summary={"expected_seconds":expected_seconds,"matched_seconds":matched_seconds,
+             "expected_buckets":len(output),"matched_buckets":matched_buckets,"full_buckets":full_buckets,
+             "excluded":counts,"coverage_pct":round(100*matched_seconds/expected_seconds,4) if expected_seconds else 0,
+             "channels":totals if matched_buckets else None,
+             "incoming_kwh":None,"outgoing_kwh":None,"residual_kwh":None}
+    if matched_buckets:
+        incoming=totals["pv1"]+totals["pv2"]+totals["grid_import_total"]+totals["battery_discharge_total"]
+        outgoing=totals["load_energy_total"]+totals["grid_export_total"]+totals["battery_charge_total"]
+        summary.update(incoming_kwh=incoming,outgoing_kwh=outgoing,residual_kwh=incoming-outgoing)
+    return {"period":profile["period"],"date":profile["date"],"sources":profile["sources"],
+            "state":"available" if matched_buckets else "no_matched_intervals",
+            "aggregation_verified":False,"physical_loss_verified":False,
+            "method":"exact_shared_counter_windows_primary_slot_1",
+            "summary":summary,"shared_comparison":shared_stats,"buckets":output}
+
+
+@app.get("/api/v1/energy/balance")
+def energy_balance():
+    day,period=energy_profile_request()
+    return jsonify(serialize(balance_report(build_energy_profile(day,period,compare_shared=True))))
+
+
+
+BATTERY_COUNTERS=("battery_charge_total","battery_discharge_total")
+BATTERY_STATS=("battery_soc","battery_soh","battery_temperature","battery_power")
+
+def battery_sample_rows(device_id,buckets):
+    # Half-open buckets: a sample at midnight contributes to only one period.
+    bounds=" UNION ALL ".join("SELECT %s AS bucket,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi" for _ in buckets)
+    args=tuple(x for i,(lo,hi,_,_) in enumerate(buckets) for x in (i,lo,hi))
+    return rows("WITH bounds AS ("+bounds+"), samples AS ("
+        "SELECT b.bucket,s.signal_key,CASE "
+        "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit='%' AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
+        "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal END AS v "
+        "FROM bounds b CROSS JOIN rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
+        "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
+        "WHERE s.signal_key IN (%s,%s,%s,%s)) "
+        "SELECT bucket,signal_key,COUNT(*) AS n,COUNT(v) AS valid_n,SUM(v) AS total,MIN(v) AS minimum,MAX(v) AS maximum "
+        "FROM samples GROUP BY bucket,signal_key",args+(device_id,)+BATTERY_STATS)
+
+
+def battery_statistics(items):
+    n=sum(int(r["n"]) for r in items)
+    valid=[r for r in items if r["valid_n"]]
+    count=sum(int(r["valid_n"]) for r in valid)
+    return {"samples":n,"valid_samples":count,"invalid_samples":n-count,
+            "mean":sum(r["total"] for r in valid)/count if count else None,
+            "min":min(r["minimum"] for r in valid) if count else None,
+            "max":max(r["maximum"] for r in valid) if count else None}
+
+
+def battery_analytics_report(buckets,counters,measurements,capacity=None,source=None):
+    expected_seconds=matched_seconds=0.
+    matched=full=0
+    charge=discharge=Decimal(0)
+    output=[]
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        expected_seconds+=(hi-lo).total_seconds()
+        reads={k:profile_reading(counters.get((i,k)),lo,hi) for k in BATTERY_COUNTERS}
+        a,b=(counter_window(reads[k]) for k in BATTERY_COUNTERS)
+        state="missing_or_invalid"
+        energy=None
+        if a is not None and b is not None:
+            if a[:2]!=b[:2] or not lo<=a[0]<a[1]<=hi:
+                state="unaligned"
+            else:
+                seconds=(a[1]-a[0]).total_seconds()
+                state="full" if a[:2]==(lo,hi) else "partial"
+                matched+=1;full+=int(state=="full");matched_seconds+=seconds
+                charge+=a[2];discharge+=b[2]
+                energy={"first_at":a[0],"last_at":a[1],"seconds":seconds,"charge_kwh":a[2],
+                        "discharge_kwh":b[2],"throughput_kwh":a[2]+b[2],"net_charge_kwh":a[2]-b[2]}
+        output.append({"start":lo,"end":hi,"label":label,"local_key":local_key,
+                       "state":state,"counters":reads,"energy":energy,
+                       "statistics":{k:battery_statistics([measurements[(i,k)]] if (i,k) in measurements else []) for k in BATTERY_STATS}})
+    stats={k:battery_statistics([r for (i,key),r in measurements.items() if key==k]) for k in BATTERY_STATS}
+    throughput=charge+discharge
+    summary={"matched_intervals":matched,"full_intervals":full,"expected_intervals":len(buckets),
+             "matched_seconds":matched_seconds,"expected_seconds":expected_seconds,
+             "coverage_pct":round(100*matched_seconds/expected_seconds,4) if expected_seconds else 0,
+             "charge_kwh":charge if matched else None,"discharge_kwh":discharge if matched else None,
+             "throughput_kwh":throughput if matched else None,"net_charge_kwh":charge-discharge if matched else None,
+             "equivalent_full_cycles":throughput/(2*capacity) if matched and capacity is not None else None,
+             "statistics":stats}
+    return {"state":"available" if matched or any(v["valid_samples"] for v in stats.values()) else "no_data",
+            "source":source,"source_slot":1,"capacity_kwh":capacity,"summary":summary,"buckets":output,
+            "physical_efficiency_verified":False,"physical_capacity_verified":False,
+            "method":"matched_counter_windows_and_unweighted_sample_statistics"}
+
+
+@app.get("/api/v1/battery/analytics")
+def battery_analytics():
+    day,period=energy_profile_request()
+    raw=request.args.get("capacity_kwh","")
+    try:
+        capacity=Decimal(raw) if raw else None
+        if capacity is not None and (not capacity.is_finite() or not Decimal("0.01")<=capacity<=Decimal(10000)):
+            raise ValueError("capacity")
+    except (ValueError,ArithmeticError):
+        abort(400,description="Некоректна ємність АКБ")
+    buckets=profile_bounds(day,period)
+    primary=next((d for d in parallel_registered_devices() if d["slot_no"]==1),None)
+    counters={}
+    samples={}
+    if primary:
+        counters={(int(r["bucket"]),r["signal_key"]):r for r in profile_counter_rows(primary["id"],BATTERY_COUNTERS,buckets)}
+        samples={(int(r["bucket"]),r["signal_key"]):r for r in battery_sample_rows(primary["id"],buckets)}
+    return jsonify(serialize({"period":period,"date":day.date().isoformat(),
+            **battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None)}))
+
+
+
+# Advisory-only planning. No settings changes, live control or implicit forecast.
+NIGHT_HISTORY_DAYS=7
+NIGHT_MIN_HISTORY=3
+
+def night_history_profile(day,buckets,primary,today):
+    from statistics import median
+    # Completed local calendar days only; no look-ahead on historical scenarios.
+    cutoff=min(day.date(),today)
+    history=[]
+    for n in range(NIGHT_HISTORY_DAYS,0,-1):
+        d=datetime.combine(cutoff-timedelta(days=n),datetime.min.time())
+        history.extend(profile_bounds(d,"day"))
+    records={}
+    if primary:
+        for offset in range(0,len(history),168):
+            for r in profile_counter_rows(primary["id"],["load_energy_total"],history[offset:offset+168]):
+                records[offset+int(r["bucket"])]=r
+    zone=ZoneInfo("Europe/Kyiv")
+    def key(stamp):
+        local=stamp.replace(tzinfo=timezone.utc).astimezone(zone)
+        return local.hour,local.fold
+    groups={}
+    for i,(lo,hi,_,_) in enumerate(history):
+        r=profile_reading(records.get(i),lo,hi)
+        w=counter_window(r)
+        if r["status"]=="full" and w is not None and w[:2]==(lo,hi):
+            groups.setdefault(key(lo),[]).append(w[2])
+    out=[]
+    for lo,hi,label,local_key in buckets:
+        values=groups.get(key(lo),[])
+        out.append({"start":lo,"end":hi,"label":label,"local_key":local_key,
+                    "history_samples":len(values),"load_kwh":float(median(values)) if len(values)>=NIGHT_MIN_HISTORY else None})
+    return out
+
+
+def night_plan(hours,params):
+    """Backward minimum-energy envelope, followed by a forward SOC scenario.
+
+    AC load and PV are compared on each one-hour interval. Efficiencies convert
+    between AC energy and usable stored energy. No intrahour or BMS guarantee.
+    """
+    capacity=params["capacity_kwh"]
+    reserve=capacity*params["reserve_soc"]/100
+    initial=capacity*params["initial_soc"]/100
+    ec,ed=params["charge_efficiency"],params["discharge_efficiency"]
+    base={"parameters":params,"physical_limits_verified":False,"control_commands":False,
+          "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY}
+    if not hours or any(h["load_kwh"] is None or h["pv_kwh"] is None for h in hours):
+        return {**base,"state":"insufficient_data","hours":hours,"summary":None}
+    required=reserve
+    maximum_required=reserve
+    envelopes=[]
+    for h in reversed(hours):
+        demand=h["load_kwh"]*params["load_factor"]-h["pv_kwh"]
+        required=max(reserve,required+demand/ed) if demand>=0 else max(reserve,required+demand*ec)
+        maximum_required=max(maximum_required,required)
+        envelopes.append(required)
+    feasible_capacity=maximum_required<=capacity+1e-9
+    target=min(capacity,max(initial,required))
+    grid_required=max(0.,target-initial)/ec
+    grid_available=params["grid_charge_kw"]*params["charge_hours"]
+    grid_charge=min(grid_required,grid_available)
+    energy=min(capacity,initial+grid_charge*ec)
+    start_energy=energy
+    trajectory=[]
+    unserved=spill=0.
+    for h,needed in zip(hours,reversed(envelopes)):
+        load=h["load_kwh"]*params["load_factor"]
+        net=h["pv_kwh"]-load
+        if net>=0:
+            added=min(net*ec,capacity-energy)
+            excess=max(0.,net-added/ec)
+            energy+=added
+            shortfall=0.
+        else:
+            used=min(max(0.,energy-reserve),-net/ed)
+            energy-=used
+            shortfall=max(0.,-net-used*ed)
+            excess=0.
+        unserved+=shortfall;spill+=excess
+        trajectory.append({**h,"scenario_load_kwh":load,"required_start_soc":100*needed/capacity,
+                           "end_soc":100*energy/capacity,"grid_support_kwh":shortfall,"excess_pv_kwh":excess})
+    feasible_window=grid_required<=grid_available+1e-9
+    feasible=feasible_capacity and feasible_window and initial+grid_charge*ec>=reserve-1e-9 and unserved<=1e-8
+    return {**base,"state":"feasible_scenario" if feasible else "grid_support_required",
+            "summary":{"minimum_start_soc":100*required/capacity,"maximum_required_soc":100*maximum_required/capacity,
+                       "target_soc":100*target/capacity,"achievable_start_soc":100*start_energy/capacity,
+                       "grid_charge_required_kwh":grid_required,"grid_charge_possible_kwh":grid_charge,
+                       "grid_charge_budget_kwh":grid_available,"capacity_feasible":feasible_capacity,
+                       "window_feasible":feasible_window,"load_kwh":sum(h["load_kwh"]*params["load_factor"] for h in hours),
+                       "pv_kwh":sum(h["pv_kwh"] for h in hours),"grid_support_kwh":unserved,
+                       "excess_pv_kwh":spill,"end_soc":100*energy/capacity},"hours":trajectory}
+
+
+@app.get("/api/v1/battery/night-plan")
+def battery_night_plan():
+    import math
+    from .pv_forecast import peek_forecast
+    day,period=energy_profile_request()
+    def number(key,lo,hi,default=None):
+        v=float(request.args.get(key,default))
+        if not math.isfinite(v) or not lo<=v<=hi:raise ValueError(key)
+        return v
+    try:
+        if period!="day":raise ValueError("period")
+        params={"capacity_kwh":number("capacity_kwh",.01,10000),
+                "initial_soc":number("initial_soc",0,100),"reserve_soc":number("reserve_soc",0,100),
+                "charge_efficiency":number("charge_efficiency",.5,1,.95),
+                "discharge_efficiency":number("discharge_efficiency",.5,1,.95),
+                "grid_charge_kw":number("grid_charge_kw",0,1000),"charge_hours":number("charge_hours",0,24),
+                "load_factor":number("load_factor",1,3,1.2),"start_hour":number("start_hour",0,23,6)}
+        if params["start_hour"]%1:raise ValueError("start_hour")
+        mode=request.args.get("pv_mode","zero")
+        if mode not in ("zero","manual","cached"):raise ValueError("pv_mode")
+        params["pv_mode"]=mode
+        zone=ZoneInfo("Europe/Kyiv")
+        buckets=[b for b in profile_bounds(day,"day") if b[0].replace(tzinfo=timezone.utc).astimezone(zone).hour>=params["start_hour"]]
+        if mode=="manual":
+            params["manual_pv_kwh"]=number("manual_pv_kwh",0,10000)
+            params["pv_first_hour"]=number("pv_first_hour",0,23,8)
+            params["pv_last_hour"]=number("pv_last_hour",1,24,16)
+            if params["pv_first_hour"]%1 or params["pv_last_hour"]%1 or params["pv_first_hour"]>=params["pv_last_hour"]:
+                raise ValueError("manual PV window")
+            solar_hours=[b[0] for b in buckets if params["pv_first_hour"]<=b[0].replace(tzinfo=timezone.utc).astimezone(zone).hour<params["pv_last_hour"]]
+            if not solar_hours:raise ValueError("manual PV window outside horizon")
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри нічного заряджання")
+    now=datetime.now(timezone.utc)
+    primary=next((d for d in parallel_registered_devices() if d["slot_no"]==1),None)
+    hours=night_history_profile(day,buckets,primary,now.astimezone(zone).date())
+    updated=None
+    if mode=="cached":
+        forecast=peek_forecast(now.timestamp())
+        updated=forecast.get("updated_at_utc")
+        by_slot={a["slot"]:{h["start_utc"]:h.get("kw") for h in a["hours"]} for a in forecast.get("arrays",[])}
+        for h in hours:
+            stamp=h["start"].replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
+            values=[by_slot.get(s,{}).get(stamp) for s in (1,2)]
+            h["pv_kwh"]=sum(values) if all(v is not None and math.isfinite(v) and v>=0 for v in values) else None
+    elif mode=="manual":
+        for h in hours:h["pv_kwh"]=params["manual_pv_kwh"]/len(solar_hours) if h["start"] in solar_hours else 0.
+    else:
+        for h in hours:h["pv_kwh"]=0.
+    return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
+            "source":primary["device_key"] if primary else None,**night_plan(hours,params)}))
+
+
+
+
+# V62 screening thresholds, not manufacturer limits or fault diagnoses.
+ANOMALY_RULES={
+    "balance_residual":{"absolute":Decimal("0.5"),"relative":Decimal("0.10"),"unit":"kWh"},
+    "shared_counter_difference":{"absolute":Decimal("0.1"),"relative":Decimal("0.05"),"unit":"kWh"},
+    "mppt_power_residual":{"absolute":Decimal("0.2"),"relative":Decimal("0.10"),"unit":"kW"},
+    "pv_sum_residual":{"absolute":Decimal("0.3"),"relative":Decimal("0.10"),"unit":"kW"},
+    "pv_pair_difference":{"absolute":Decimal("1"),"relative":Decimal("0.50"),"unit":"kW"},
+    "soc_pair_difference":{"absolute":Decimal("5"),"relative":Decimal("0"),"unit":"percentage_points"},
+    "load_above_history":{"absolute":Decimal("1"),"relative":Decimal("1"),"unit":"kWh"},
+}
+ANOMALY_SAMPLE_KEYS=(*INVERTER_ANALYTICS_KEYS,"battery_soc")
+
+def anomaly_sample_rows(devices,start,end):
+    if not devices:return []
+    ids=tuple(d["id"] for d in devices)
+    keys=ANOMALY_SAMPLE_KEYS
+    return rows("SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
+                "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+                "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
+                "AND s.signal_key IN ("+",".join(["%s"]*len(keys))+") "
+                "AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
+                "ORDER BY m.observed_at_utc LIMIT %s",
+                ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+
+
+def anomaly_report(profile,devices,samples,history):
+    """Group observations per rule/channel/hour. Missing tests never imply normality."""
+    from bisect import bisect_right
+    buckets=profile["buckets"]
+    starts=[b["start"] for b in buckets]
+    slots={int(d["slot_no"]):d for d in devices}
+    by_id={d["id"]:int(d["slot_no"]) for d in devices}
+    events={}
+    evaluated={}
+    def tested(rule):
+        evaluated[rule]=evaluated.get(rule,0)+1
+    def record(rule,category,index,slot,key,stamp,value=None,threshold=None,reference=None):
+        if not 0<=index<len(buckets):return
+        identity=(index,rule,slot,key)
+        event=events.get(identity)
+        if event is None:
+            b=buckets[index]
+            events[identity]={"rule":rule,"category":category,"slot":slot,"signal_key":key,
+                "device_key":slots.get(slot,{}).get("device_key"),"start":b["start"],"end":b["end"],
+                "local_key":b["local_key"],"first_at":stamp,"last_at":stamp,"peak_at":stamp,
+                "count":1,"value":value,"threshold":threshold,"reference":reference}
+        else:
+            event["count"]+=1
+            event["first_at"]=min(event["first_at"],stamp)
+            event["last_at"]=max(event["last_at"],stamp)
+            if value is not None and (event["value"] is None or abs(value)>abs(event["value"])):
+                event.update(value=value,threshold=threshold,reference=reference,peak_at=stamp)
+    def check(rule,category,index,slot,key,stamp,value,reference):
+        tested(rule)
+        p=ANOMALY_RULES[rule]
+        threshold=max(p["absolute"],p["relative"]*abs(reference))
+        if abs(value)>threshold:
+            record(rule,category,index,slot,key,stamp,value,threshold,reference)
+    balance=balance_report(profile)
+    baseline={h["start"]:h for h in history}
+    for i,(b,computed) in enumerate(zip(buckets,balance["buckets"])):
+        for slot,channels in ((1,b["channels"]),(2,b.get("secondary_shared",{}))):
+            for key,r in channels.items():
+                if slot==1 and key=="pv2":actual_slot=2
+                elif slot==1 and key=="pv1":actual_slot=1
+                else:actual_slot=slot
+                signal="pv_energy_total" if key in ("pv1","pv2") else key
+                if r.get("status") not in ("missing",None):
+                    tested("counter_quality")
+                if r.get("status") in ("reset","invalid") and r.get("last_at") is not None:
+                    record("counter_"+r["status"],"data_quality",i,actual_slot,signal,r["last_at"])
+        bal=computed["balance"]
+        if bal and computed["state"]=="full":
+            check("balance_residual","consistency",i,None,None,bal["last_at"],bal["residual_kwh"],
+                  max(bal["incoming_kwh"],bal["outgoing_kwh"]))
+        for key,r in computed["shared_comparison"].items():
+            if r["state"] in ("aligned","different"):
+                a=b["channels"][key]
+                c=b["secondary_shared"][key]
+                check("shared_counter_difference","consistency",i,2,key,r["last_at"],r["delta"],
+                      max(a["value"],c["value"]))
+        load=b["channels"].get("load_energy_total",{})
+        reference=baseline.get(b["start"],{}).get("load_kwh")
+        if load.get("status")=="full" and counter_window(load) is not None and reference is not None:
+            tested("load_above_history")
+            ref=Decimal(str(reference))
+            delta=Decimal(str(load["value"]))-ref
+            threshold=max(ANOMALY_RULES["load_above_history"]["absolute"],ref)
+            if delta>threshold:
+                record("load_above_history","observation",i,1,"load_energy_total",load["last_at"],delta,threshold,ref)
+    frames={}
+    conflicts=set()
+    invalid=0
+    sample_state="sample_limit" if samples is None else "available" if samples else "no_data"
+    for row in samples or []:
+        stamp=row["t"]
+        i=bisect_right(starts,stamp)-1
+        slot=by_id.get(row["device_id"])
+        key=row["signal_key"]
+        if slot is None or key not in ANOMALY_SAMPLE_KEYS or not 0<=i<len(buckets) or stamp>=buckets[i]["end"]:
+            continue
+        if key=="battery_soc":
+            try:
+                v=Decimal(str(row["v"]))
+                if row["unit"]!="%" or not v.is_finite() or not 0<=v<=100:v=None
+            except (ValueError,ArithmeticError):v=None
+        else:
+            v=inverter_sample_value(key,row["unit"],row["v"])
+        tested("sample_quality")
+        if v is None:
+            invalid+=1
+            record("sample_invalid","data_quality",i,slot,key,stamp)
+        elif insert_exact_sample(frames,conflicts,stamp,slot,key,v):
+            record("sample_conflict","data_quality",i,slot,key,stamp)
+    for stamp,f in sorted(frames.items()):
+        i=bisect_right(starts,stamp)-1
+        for slot in slots:
+            for n in (1,2):
+                prefix=f"pv{n}_"
+                p,u,a=(f.get((slot,prefix+k)) for k in ("power","voltage","current"))
+                if None not in (p,u,a) and max(p,u*a/1000)>=Decimal("0.1"):
+                    calculated=u*a/1000
+                    check("mppt_power_residual","consistency",i,slot,prefix+"power",stamp,p-calculated,max(p,calculated))
+            pv,p1,p2=(f.get((slot,k)) for k in ("pv_power","pv1_power","pv2_power"))
+            if None not in (pv,p1,p2) and max(pv,p1+p2)>=Decimal("0.1"):
+                check("pv_sum_residual","consistency",i,slot,"pv_power",stamp,pv-p1-p2,max(pv,p1+p2))
+        a,b=(f.get((slot,"pv_power")) for slot in (1,2))
+        if None not in (a,b) and max(a,b)>=Decimal("1"):
+            check("pv_pair_difference","observation",i,1,"pv_power",stamp,a-b,max(a,b))
+        a,b=(f.get((slot,"battery_soc")) for slot in (1,2))
+        if None not in (a,b):
+            check("soc_pair_difference","consistency",i,2,"battery_soc",stamp,b-a,max(a,b))
+    ordered=sorted(events.values(),key=lambda e:(e["start"],e["category"],e["rule"],e["slot"] or 0,e["signal_key"] or ""))
+    return {"state":"available" if evaluated else "no_data","date":profile["date"],
+            "events":ordered,"evaluated":evaluated,"sample_state":sample_state,"valid_frame_count":len(frames),
+            "invalid_samples":invalid,"conflicting_samples":len(conflicts),"thresholds":ANOMALY_RULES,"physical_fault_verified":False,
+            "expected_hours":len(buckets),"full_balance_hours":balance["summary"]["full_buckets"],
+            "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY}
+
+
+@app.get("/api/v1/parallel/anomalies")
+def parallel_anomalies():
+    day,period=energy_profile_request()
+    if period!="day":abort(400,description="Діагностика аномалій: оберіть добу")
+    buckets=profile_bounds(day,"day")
+    devices=parallel_registered_devices()
+    profile=build_energy_profile(day,"day",compare_shared=True)
+    samples=anomaly_sample_rows(devices,buckets[0][0],buckets[-1][1])
+    if len(samples)>INVERTER_ANALYTICS_LIMIT:samples=None
+    primary=next((d for d in devices if d["slot_no"]==1),None)
+    today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    history=night_history_profile(day,buckets,primary,today)
+    return jsonify(serialize(anomaly_report(profile,devices,samples,history)))
+
+
+# Month heatmap: one metric per request, bounded SQL batches, real Kyiv hours.
+HEATMAP_METRICS={"pv":((1,"pv_energy_total"),(2,"pv_energy_total")),
+                 "pv1":((1,"pv_energy_total"),),"pv2":((2,"pv_energy_total"),),
+                 "load":((1,"load_energy_total"),),"import":((1,"grid_import_total"),),
+                 "export":((1,"grid_export_total"),),"charge":((1,"battery_charge_total"),),
+                 "discharge":((1,"battery_discharge_total"),)}
+
+def energy_heatmap_report(buckets,metric,devices,found):
+    zone=ZoneInfo("Europe/Kyiv")
+    slots={int(d["slot_no"]):d for d in devices}
+    members=HEATMAP_METRICS[metric]
+    cells=[]
+    full=partial=0
+    total=Decimal(0)
+    maximum=None
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        local=lo.replace(tzinfo=timezone.utc).astimezone(zone)
+        readings=[]
+        for slot,key in members:
+            device=slots.get(slot)
+            reading=profile_reading(found.get((slot,key,i)),lo,hi)
+            readings.append({"slot":slot,"device":device["device_key"] if device else None,"key":key,**reading})
+        windows=[counter_window(r) for r in readings]
+        value=None
+        if any(w is None for w in windows):
+            state="reset" if any(r["status"]=="reset" for r in readings) else "invalid" if any(r["status"]=="invalid" for r in readings) else "missing"
+        elif len({w[:2] for w in windows})!=1 or not lo<=windows[0][0]<windows[0][1]<=hi:
+            state="unaligned"
+        else:
+            value=sum(w[2] for w in windows)
+            state="full" if windows[0][:2]==(lo,hi) else "partial"
+            if state=="full":
+                full+=1;total+=value
+                maximum=value if maximum is None else max(maximum,value)
+            else:partial+=1
+        cells.append({"start":lo,"end":hi,"day":local.date().isoformat(),"hour":local.hour,"fold":local.fold,
+                      "offset":local.strftime("%z"),"state":state,"value":value,"readings":readings})
+    return {"metric":metric,"unit":"kWh","cells":cells,"summary":{"expected_hours":len(cells),"full_hours":full,
+                "partial_hours":partial,"excluded_hours":len(cells)-full-partial,
+                "full_total_kwh":total if full else None,"full_max_kwh":maximum},
+            "aggregation_verified":False,"method":"exact_counter_windows_no_extrapolation"}
+
+
+@app.get("/api/v1/energy/heatmap")
+def energy_heatmap():
+    month=request.args.get("month","")
+    metric=request.args.get("metric","pv")
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}",month) or metric not in HEATMAP_METRICS:raise ValueError("parameters")
+        opening=datetime.strptime(month,"%Y-%m")
+        if not 2000<=opening.year<=2100:raise ValueError("year")
+    except ValueError:
+        abort(400,description="Некоректний місяць або показник")
+    end=(opening+timedelta(days=32)).replace(day=1)
+    buckets=[]
+    cursor=opening
+    while cursor<end:
+        buckets.extend(profile_bounds(cursor,"day"))
+        cursor+=timedelta(days=1)
+    devices=parallel_registered_devices()
+    slots={int(d["slot_no"]):d for d in devices}
+    found={}
+    # <=168 hour-bound rows per statement, independent of month length/DST.
+    for slot,key in HEATMAP_METRICS[metric]:
+        device=slots.get(slot)
+        if not device:continue
+        for offset in range(0,len(buckets),168):
+            for r in profile_counter_rows(device["id"],[key],buckets[offset:offset+168]):
+                found[(slot,key,offset+int(r["bucket"]))]=r
+    return jsonify(serialize({"month":month,**energy_heatmap_report(buckets,metric,devices,found)}))
 
 
 @app.get("/api/v1/energy/hourly")
@@ -1362,6 +2062,88 @@ def solar_poa_optimize():
         return jsonify(optimization_report(day,period,params))
     except (OSError,ValueError,sqlite3.Error,KeyError):
         return jsonify({"state":"unavailable","arrays":[]})
+
+
+def pv_resource_comparison(buckets,devices,counters,potential,params):
+    """Compare only complete UTC-aligned calendar intervals, not estimated losses."""
+    arrays={a["slot"]:a for a in params["arrays"]}
+    slots={d["slot_no"]:d for d in devices}
+    expected=sum(int((hi-lo).total_seconds()//3600) for lo,hi,_,_ in buckets)
+    def accumulator():
+        return {"hours":0,"intervals":0,"archive_kwh":0.,"poa_wh_m2":0.,"specific_kwh_kwp":0.,"scenario_kwh":0.}
+    sums={s:accumulator() for s in (1,2)}
+    common={s:accumulator() for s in (1,2)}
+    def finish(acc,slot):
+        v=dict(acc)
+        if not v["hours"]:
+            for k in ("archive_kwh","poa_wh_m2","specific_kwh_kwp","scenario_kwh"):v[k]=None
+        if arrays[slot]["kwp"] is None:v["scenario_kwh"]=None
+        model=v["scenario_kwh"]
+        v["archive_to_scenario_pct"]=round(100*v["archive_kwh"]/model,4) if model is not None and model>0 else None
+        v["difference_kwh"]=round(v["archive_kwh"]-model,6) if model is not None else None
+        v["coverage_pct"]=round(100*v["hours"]/expected,4) if expected else 0
+        return v
+    def accumulate(acc,v,hours):
+        acc["hours"]+=hours;acc["intervals"]+=1
+        for k in ("archive_kwh","poa_wh_m2","specific_kwh_kwp","scenario_kwh"):
+            if v[k] is not None:acc[k]+=v[k]
+    result=[]
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        start=int(lo.replace(tzinfo=timezone.utc).timestamp())
+        end=int(hi.replace(tzinfo=timezone.utc).timestamp())
+        stamps=range(start,end,3600)
+        hours=len(stamps)
+        by_slot=[]
+        for slot in (1,2):
+            device=slots.get(slot)
+            reading=profile_reading(counters.get((device["id"],i)) if device else None,lo,hi)
+            window=counter_window(reading)
+            complete=reading["status"]=="full" and window is not None and window[:2]==(lo,hi)
+            model=[potential[t][slot] for t in stamps if t in potential and slot in potential[t]]
+            entry={"slot":slot,"counter_status":reading["status"],"resource_hours":len(model),"expected_hours":hours,
+                   "state":"matched" if complete and len(model)==hours else "counter_incomplete" if not complete else "resource_incomplete",
+                   "archive_kwh":None,"poa_wh_m2":None,"specific_kwh_kwp":None,"scenario_kwh":None}
+            if entry["state"]=="matched":
+                entry.update(archive_kwh=float(window[2]),poa_wh_m2=sum(m["poa_wh_m2"] for m in model),
+                    specific_kwh_kwp=sum(m["specific_kwh_kwp"] for m in model),
+                    scenario_kwh=sum(m["scenario_kwh"] for m in model) if arrays[slot]["kwp"] is not None else None)
+                accumulate(sums[slot],entry,hours)
+            by_slot.append(entry)
+        both=all(v["state"]=="matched" for v in by_slot)
+        if both:
+            for v in by_slot:accumulate(common[v["slot"]],v,hours)
+        result.append({"start":lo,"end":hi,"label":label,"local_key":local_key,"common":both,"arrays":by_slot})
+    return {"state":"available" if any(v["hours"] for v in sums.values()) else "no_matched_intervals",
+            "source":"CAMS Radiation Service v4.6","temperature_source":"NASA POWER" if params["thermal"] else None,
+            "scenario":params,"expected_hours":expected,"physical_efficiency_verified":False,"archive_provenance_verified":False,
+            "arrays":[{"slot":s,"matched":finish(sums[s],s),"common":finish(common[s],s)} for s in (1,2)],
+            "buckets":result}
+
+
+@app.get("/api/v1/weather/pv-comparison")
+def solar_pv_comparison():
+    import sqlite3
+    from .solar_resource import optimization_parameters,hourly_potential
+    from .pv_profile import arguments
+    day,period=energy_profile_request()
+    try:
+        if day.year<2025:raise ValueError("year")
+        params=optimization_parameters(arguments(request.args))
+    except (OSError,ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри сценарію PV")
+    buckets=profile_bounds(day,period)
+    lo=int(buckets[0][0].replace(tzinfo=timezone.utc).timestamp())
+    hi=int(buckets[-1][1].replace(tzinfo=timezone.utc).timestamp())
+    try:potential=hourly_potential(lo,hi,params)
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","buckets":[]})
+    devices=parallel_registered_devices()
+    counters={}
+    for d in devices:
+        for r in profile_counter_rows(d["id"],["pv_energy_total"],buckets):
+            counters[(d["id"],int(r["bucket"]))]=r
+    return jsonify(serialize({"period":period,"date":day.date().isoformat(),
+        **pv_resource_comparison(buckets,devices,counters,potential,params)}))
 
 
 @app.get("/api/v1/weather/poa/multiyear")

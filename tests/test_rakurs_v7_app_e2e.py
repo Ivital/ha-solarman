@@ -228,6 +228,13 @@ class Handler(BaseHTTPRequestHandler):
                     for i,(hour,v) in enumerate([("01",230),("02",209),("03",230),("08",228)])]
             self.reply({"start":date+"T00:00:00Z","end":(datetime.fromisoformat(date)+timedelta(days=1)).isoformat()+"Z",
                         "frames":frames,"plot":[0,1,2,3],"gaps":[[2,3]],"peak":1})
+        elif path == "/api/v1/energy/heatmap":
+            self.reply({"metric":"pv","summary":{"expected_hours":3,"full_hours":1,"partial_hours":1,"excluded_hours":1,"full_total_kwh":0,"full_max_kwh":0},"cells":[{"start":f"2025-01-01T0{i}:00:00Z","end":f"2025-01-01T0{i+1}:00:00Z","day":"2025-01-01","hour":i+2,"fold":0,"offset":"+0200","state":state,"value":value,"readings":[]} for i,(state,value) in enumerate([("full",0),("partial",1),("missing",None)])]})
+        elif path == "/api/v1/battery/night-plan":
+            self.reply({"state":"feasible_scenario","parameters":{"pv_mode":"zero"},"summary":{"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":4,"pv_kwh":0,"excess_pv_kwh":0,"end_soc":20},"hours":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","history_samples":7,"scenario_load_kwh":4,"pv_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0}]})
+        elif path == "/api/v1/battery/analytics":
+            stat={"samples":3,"valid_samples":3,"mean":60,"min":50,"max":70}
+            self.reply({"state":"available","capacity_kwh":None,"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]})
         elif path == "/api/v1/bms/history":
             if "at" in args:
                 self.reply({"modules":{"1":{"cell_1_voltage":3310,"cell_2_voltage":3350},"2":{"min_cell_voltage":3300,"max_cell_voltage":3360}}})
@@ -239,6 +246,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+        elif path == "/api/v1/weather/pv-comparison":
+            s={"hours":1,"archive_kwh":2,"poa_wh_m2":500,"specific_kwh_kwp":.4,"scenario_kwh":None,"archive_to_scenario_pct":None}
+            self.reply({"state":"available","expected_hours":24,"arrays":[{"slot":slot,"matched":s,"common":s} for slot in (1,2)],"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","arrays":[{"slot":slot,"counter_status":"full","resource_hours":1,"expected_hours":1,"archive_kwh":2,"scenario_kwh":None} for slot in (1,2)]}]})
         elif path == "/api/v1/weather/poa/multiyear":
             months=[{"month":i,"hours":720 if i==4 else 0,"expected_hours":720} for i in range(1,13)]
             arrays=[{"slot":slot,"monthly":[{"best_tilts":[15] if i==4 else []} for i in range(1,13)],"plans":[]} for slot in (1,2)]
@@ -262,6 +272,13 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"state":"available","first_utc":"2025-01-01T00:00:00Z","end_utc":MEASURED,"summary":summary,"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00",**summary}]})
         elif path == "/api/v1/weather/history":
             self.reply({"state":"available","imported_at_utc":MEASURED,"summary":{"expected_hours":24,"ghi_wh_m2":1200,"clear_wh_m2":2000,"coverage":{"ghi_wh_m2":24,"clear_wh_m2":24}},"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}},{"start":"2026-11-24T23:00:00Z","end":"2026-11-25T00:00:00Z","label":"01:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}}]})
+        elif path == "/api/v1/parallel/anomalies":
+            self.reply({"state":"available","full_balance_hours":1,"expected_hours":24,"valid_frame_count":2,"sample_state":"available","history_days":7,"thresholds":{"mppt_power_residual":{"absolute":.2,"relative":.1,"unit":"kW"}},"evaluated":{"mppt_power_residual":2},"events":[{"category":"consistency","rule":"mppt_power_residual","slot":1,"signal_key":"pv1_power","device_key":D1,"local_key":"02:00+0200","peak_at":MEASURED,"count":2,"value":3,"threshold":.6}]})
+        elif path == "/api/v1/parallel/inverter-analytics":
+            stat={"count":2,"mean":3,"min":2,"max":4,"max_at":MEASURED}
+            self.reply({"state":"available","frame_count":2,"active_power_floor_kw":.1,"inverters":[{"slot":slot,"device_key":D1 if slot==1 else D2,"pv":stat,"ac_output":stat,"temperature":stat,"simultaneous_pv_ac_samples":2,"pv_minus_mppt_sum_kw":stat,"trackers":[{"mppt":n,"power":stat,"voltage":stat,"current":stat,"aligned_triplets":2,"active_triplets":1,"active_absolute_residual_kw":stat} for n in (1,2)]} for slot in (1,2)],"comparisons":{k:{"slot1":stat,"slot2":stat,"absolute_difference":stat} for k in ("pv_power","output_power","inverter_temperature","pv1_power","pv2_power")}})
+        elif path == "/api/v1/energy/balance":
+            self.reply({"summary":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2,"matched_buckets":1,"expected_buckets":24,"full_buckets":1,"coverage_pct":4.1667,"channels":{"pv1":3,"pv2":4,"load_energy_total":5,"grid_import_total":2,"grid_export_total":1,"battery_charge_total":3,"battery_discharge_total":2}},"shared_comparison":{"load_energy_total":{"aligned":0,"different":1,"unaligned":0,"unavailable":23}},"buckets":[{"local_key":"02:00+0200","state":"full","balance":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2}}]})
         elif path == "/api/v1/weather/pv-profile":
             self.reply({"state":"configured","profile":{"arrays":[{"slot":1,"confirmed":["azimuth"]},{"slot":2,"confirmed":["azimuth"]}]},"parameters":{"tilt1":60,"tilt2":60,"azimuth1":220,"azimuth2":220,"kwp1":None,"kwp2":None,"pr1":.8,"pr2":.8,"albedo":.2,"noct":45,"gamma":-.0035,"ac1":None,"ac2":None}})
         elif path == "/api/v1/weather/pv-forecast":
@@ -545,6 +562,10 @@ def run():
                     assert page.locator(f".rv7-desktop [data-flow={node}]").get_attribute("data-flow-kw")=="4"
                 assert page.locator(".rv7-desktop [data-motion=battery][data-direction=forward]").count()==1
                 assert page.locator(".rv7-desktop [data-motion=grid]").count()==0
+                frame_balance=page.locator(".rv7-frame-balance")
+                assert frame_balance.get_attribute("data-state")=="available"
+                assert frame_balance.locator(".rv7-frame-value").count()==3
+                assert frame_balance.get_attribute("data-review")=="false"
                 page.locator(".rv7-desktop.rv7-monitor").screenshot(path=str(OUT/"coherent_inverter_flows.png"))
                 context.close();server.scenario="normal"
                 print("RAKURS_COHERENT_ARCHIVE_BRANCH_RENDER=PASS")
@@ -676,8 +697,13 @@ def run():
                             page.wait_for_selector(".product-energy-row")
                             assert any("/energy?" in path and "period=month" in path for _,path in server.calls)
                             chart=page.locator(".trend-card .product-chart-interactive").first
-                            chart.get_by_role("button",name="Збільшити масштаб").click()
-                            chart.get_by_role("button",name="Скинути масштаб").click()
+                            full_window=chart.locator(":scope > .subtle").inner_text()
+                            reset_window=chart.get_by_role("button",name="Відновити весь часовий проміжок",exact=True)
+                            assert reset_window.count()==1
+                            assert chart.get_by_role("button",name="Скинути масштаб",exact=True).count()<=1
+                            chart.get_by_role("button",name="Збільшити масштаб",exact=True).click()
+                            reset_window.click()
+                            assert chart.locator(":scope > .subtle").inner_text()==full_window
                         if route in {"grid","load","inverter"}:
                             assert page.locator(".product-phase-grid .product-phase-card").count()==3
                         if route=="battery":
@@ -689,6 +715,20 @@ def run():
                             assert page.locator(".battery-plots .product-echarts").count()==2
                             assert page.locator(".battery-cell").count()==2
                             page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}.png"))
+                            battery_analytics=page.locator(".battery-energy-analytics")
+                            battery_analytics.locator("summary").first.click()
+                            battery_analytics.get_by_text("Еквівалентні повні цикли",exact=True).wait_for()
+                            assert "Потрібна корисна ємність" in battery_analytics.inner_text()
+                            assert "1 / 24" in battery_analytics.inner_text()
+                            battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}.png"))
+                            night=page.locator(".battery-night-plan")
+                            night.locator("summary").first.click()
+                            for i,value in enumerate(["10","20","20","2","3"]):
+                                night.locator("input[type=number]").nth(i).fill(value)
+                            night.get_by_role("button",name="Розрахувати план заряджання").click()
+                            night.get_by_text("Сценарій енергетично можливий",exact=True).wait_for()
+                            assert "Не команда керування" in night.inner_text()
+                            night.screenshot(path=str(OUT/f"battery-night-plan-{width}.png"))
                             assert page.locator(".bms-summary").count()==1
                             assert page.locator(".product-bms-gauge").count()==2
                             page.locator(".product-bms-records > summary").click()
@@ -739,6 +779,14 @@ def run():
                             page.keyboard.press("Home")
                             page.wait_for_function("document.querySelector('.solar-frame-time')?.textContent.includes('02:00')")
                             panel.screenshot(path=str(OUT/f"solar-analysis-{width}.png"))
+                            heatmap=page.locator(".energy-month-heatmap")
+                            heatmap.locator("summary").first.click()
+                            heatmap.locator(".energy-heat-cell.zero").wait_for()
+                            assert heatmap.locator(".energy-heat-cell.partial").count()==1
+                            assert heatmap.locator(".energy-heat-cell.missing").count()==1
+                            heatmap.locator(".energy-heat-cell.zero").click()
+                            assert "0 кВт·год" in heatmap.locator(".energy-heat-detail").inner_text()
+                            heatmap.screenshot(path=str(OUT/f"energy-heatmap-{width}.png"))
                             assert page.locator(".product-mppt").count()==1
                             assert page.locator(".product-mppt .product-phase-card").count()==2
                             assert page.locator(".solar-pane:visible").count()==1
@@ -845,6 +893,14 @@ def run():
                             assert "Недостатнє покриття" in multi.inner_text()
                             assert "15°" in multi.inner_text()
                             multi.screenshot(path=str(OUT/f"solar-multiyear-{width}.png"))
+                            pvcomp=page.locator(".solar-pv-comparison")
+                            pvcomp.locator("summary").first.click()
+                            pvcomp.get_by_role("button",name="Порівняти виробіток").click()
+                            pvcomp.locator(".weather-stat").first.wait_for()
+                            assert "Абсолютний сценарій недоступний" in pvcomp.inner_text()
+                            assert "1 / 24 год" in pvcomp.inner_text()
+                            assert pvcomp.locator(".solar-export-actions button").count()==3
+                            pvcomp.screenshot(path=str(OUT/f"solar-pv-comparison-{width}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
@@ -909,6 +965,26 @@ def run():
                             assert page.locator(".pair-shared").count()==4
                             assert page.locator(".pair-report").count()==4
                             assert page.locator(".parallel-reading").count()==6
+                            balance=page.locator(".parallel-energy-balance")
+                            balance.locator("summary").first.click()
+                            balance.get_by_text("Нев'язка",exact=True).wait_for()
+                            assert "11 кВт·год" in balance.inner_text()
+                            assert "1 / 24" in balance.inner_text()
+                            assert "не є виміряними втратами" in balance.inner_text()
+                            balance.screenshot(path=str(OUT/f"energy-balance-{width}.png"))
+                            inv=page.locator(".parallel-inverter-analytics")
+                            inv.locator("summary").first.click()
+                            inv.get_by_text("Чотири MPPT",exact=True).wait_for()
+                            assert inv.locator("table").nth(1).locator("tbody tr").count()==4
+                            assert "не дають ККД" in inv.inner_text()
+                            inv.screenshot(path=str(OUT/f"inverter-analytics-{width}.png"))
+                            anomalies=page.locator(".parallel-anomalies")
+                            anomalies.locator("summary").first.click()
+                            anomalies.locator(".anomaly-events").get_by_text("MPPT: P − UI",exact=True).wait_for()
+                            anomalies.get_by_label("Категорія аномалій").select_option("observation")
+                            assert "відхилень не виявлено серед виконаних перевірок" in anomalies.inner_text()
+                            anomalies.get_by_label("Категорія аномалій").select_option("all")
+                            anomalies.screenshot(path=str(OUT/f"anomalies-{width}.png"))
                             assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2
                             panel=page.locator(".pair-comparison")
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
@@ -980,6 +1056,14 @@ def run():
                     assert toggle.get_attribute("aria-pressed")=="false"
                     assert section.locator(".product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().legend[0].selected['Сонячна генерація']===false")
                     toggle.click()
+                    energy_chart=section.locator(".product-energy-profile")
+                    before_interval=energy_chart.get_attribute("data-energy-interval")
+                    toggle.focus()
+                    page.keyboard.press("Home")
+                    assert energy_chart.get_attribute("data-energy-interval")==before_interval
+                    section.locator(".product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).dispatchAction({type:'dataZoom',start:25,end:75})")
+                    section.get_by_role("button",name="Скинути масштаб",exact=True).click()
+                    assert section.locator(".product-echarts-canvas").evaluate("(el)=>{const z=echarts.getInstanceByDom(el).getOption().dataZoom[0];return z.start===0&&z.end===100}")
                     page.get_by_label("Період профілю енергії").select_option("month")
                     page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===30")
                     page.get_by_label("Порівняти попередній період").check()
@@ -1035,6 +1119,8 @@ def run():
                 initial_range=page.evaluate("RakursProductCharts.getRange()")
                 zooms=page.evaluate("""()=>{const graphs=[...document.querySelectorAll('.trend-card .product-echarts')].filter(g=>g.chartInstance());if(graphs.length<2)return [];graphs[0].chartInstance().dispatchAction({type:'dataZoom',start:25,end:75});return graphs.map(g=>{const o=g.chartInstance().getOption();return {start:o.dataZoom[0].start,end:o.dataZoom[0].end,min:o.xAxis[0].min,max:o.xAxis[0].max};});}""")
                 assert len(zooms)>=2 and all(abs(z["start"]-25)<1e-7 and abs(z["end"]-75)<1e-7 and z["max"]==zooms[0]["max"] for z in zooms),zooms
+                graph.get_by_role("button",name="Скинути масштаб",exact=True).click()
+                assert graph.evaluate("(el)=>{const z=el.chartInstance().getOption().dataZoom[0];return z.start===0&&z.end===100}")
                 print("RAKURS_LINKED_PRODUCT_ZOOM=PASS")
                 page.evaluate("location.hash='#/history'")
                 page.wait_for_selector(".history-workspace .product-echarts[data-engine=echarts]")

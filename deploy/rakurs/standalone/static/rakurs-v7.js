@@ -305,12 +305,24 @@
   }
   return svg;
  }
+ // Geometry is identical across successive archive frames. Bound the cache to
+ // the fixed scene variants; it contains coordinates, never DOM references.
+ const streamGeometry=new Map();
+ function geometrySamples(path,track){
+  let value=streamGeometry.get(path);
+  if(value)return value;
+  const length=track.getTotalLength();
+  if(!length)return null;
+  const steps=Math.max(2,Math.ceil(length/2));
+  value={length,steps,samples:Array.from({length:steps+1},(_,i)=>track.getPointAtLength(length*i/steps))};
+  if(streamGeometry.size>=64)streamGeometry.delete(streamGeometry.keys().next().value);
+  streamGeometry.set(path,value);return value;
+ }
  function drawFlow(svg,phase){
   for(const stream of svg.rakursStreams||[]){
    if(!stream.particles){
-    const length=stream.track.getTotalLength();if(!length)continue;
-    const count=Math.max(1,Math.ceil(length/112)),particles=[],steps=Math.max(2,Math.ceil(length/2));
-    const samples=Array.from({length:steps+1},(_,i)=>stream.track.getPointAtLength(length*i/steps));
+    const geometry=geometrySamples(stream.path,stream.track);if(!geometry)continue;
+    const {length,steps,samples}=geometry,count=Math.max(1,Math.ceil(length/112)),particles=[];
     for(let i=0;i<count;i++){
      const aura=s("path",{d:stream.path,class:"rv7-stream-aura","stroke-width":Math.max(4.5,stream.appearance.width*1.1),opacity:.18});
      const trail=s("path",{d:stream.path,class:"rv7-stream-tail","stroke-width":Math.max(2.5,stream.appearance.width*.7),opacity:.54});
@@ -772,6 +784,7 @@
    const inspector=h("button","rv7-range rv7-node-inspector");inspector.type="button";inspector.hidden=true;
    headActions.prepend(inspector);
    const solarTotal=h("span","rv7-solar-total");
+   const frameQuality=h("section","rv7-frame-balance");frameQuality.setAttribute("aria-label","Узгодженість поточного кадру");
    const kpis=h("div","rv7-monitor-kpis");
    function applyKpis(){for(const key of kpiOrder){const node=Array.from(kpis.children).find(el=>el.dataset.kpi===key);if(node){node.hidden=hiddenKpis.has(key);kpis.appendChild(node);}}}
    const show=(id,trigger)=>{
@@ -799,6 +812,26 @@
       ["grid","Мережа",M.fmt(gridReading.valid?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),reportIssue([grid])?.label||M.sharedFlow(grid,"grid_power").label]
     ];
     kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),h("span","",sub));node.dataset.kpi=tone;return node;}));applyKpis();
+    const balance=M.frameBalance(displayed);
+    frameQuality.dataset.state=balance.state;
+    frameQuality.dataset.review=String(balance.review===true);
+    const summary=h("div","rv7-frame-summary"),label=h("strong","","Миттєвий баланс"),note=h("small","rv7-frame-note");
+    const reasons={missing:"Недостатньо синхронних показників",unit_mismatch:"Несумісні одиниці",unaligned:"Різний час показників",conflict:"Розбіжність спільних звітів",invalid:"Некоректні значення"};
+    const link=h("a","rv7-link","Аналітика інверторів");link.href="#/parallel";
+    put(summary,label,note,link);
+    frameQuality.replaceChildren(summary);
+    if(balance.state==="available"){
+      note.textContent=(balance.review?"Потрібна перевірка":"У межах сценарного порога")+" · "+M.ukTime(balance.at);
+      const readings=h("div","rv7-frame-values");
+      for(const [name,v] of [["Надходження",balance.incoming],["Витрати",balance.outgoing],["Нев’язка",balance.residual]]){
+        put(readings,put(h("div","rv7-frame-value"),h("small","",name),h("strong","",M.pretty(v,3)+" кВт")));
+      }
+      frameQuality.appendChild(readings);
+      frameQuality.title="Нев’язка збережених потужностей, не виміряні втрати. Поріг: "+M.pretty(balance.threshold,3)+" кВт.";
+    }else{
+      note.textContent=reasons[balance.state]||"Немає узгодженого кадру";
+      frameQuality.title="Баланс не розраховано без точного спільного кадру двох Deye.";
+    }
     wrapped.replaceChildren(diagram(displayed,show,false),mobile);
     notifyMotion?.();
    }
@@ -806,12 +839,13 @@
    diagramCard.appendChild(wrapped);
    let lastFrame=0,lastPaint=0,visible=true;
    // Match the SVG visibility breakpoint without forced layout on each frame.
-   const hasStreams=()=>Array.from(wrapped.children).some(svg=>svg.rakursStreams?.length>0);
+   const activeSvg=()=>mobileLayout?wrapped.children[mobileLayout.matches?1:0]:Array.from(wrapped.children).find(el=>el.getClientRects().length);
+   const hasStreams=()=>!!activeSvg()?.rakursStreams?.length;
    const shouldAnimate=()=>!scope.cancelled&&motionEnabled&&!document.hidden&&!reducedMotion.matches&&visible&&hasStreams();
    const animate=t=>{
     scope.flowFrame=0;if(!shouldAnimate()){lastFrame=0;return;}
     const dt=lastFrame?Math.min(.1,(t-lastFrame)/1000):0;lastFrame=t;flowPhase+=dt;
-    if(t-lastPaint>=30){lastPaint=t;const svg=mobileLayout?wrapped.children[mobileLayout.matches?1:0]:Array.from(wrapped.children).find(el=>el.getClientRects().length);if(svg)drawFlow(svg,flowPhase);}
+    if(t-lastPaint>=30){lastPaint=t;const svg=activeSvg();if(svg)drawFlow(svg,flowPhase);}
     scope.flowFrame=root.requestAnimationFrame(animate);
    };
    function syncMotion(){
@@ -820,8 +854,8 @@
    }
    const intersection=typeof root.IntersectionObserver==="function"?new root.IntersectionObserver(items=>{visible=items.some(item=>item.isIntersecting);syncMotion();}):null;
    intersection?.observe(wrapped);
-   document.addEventListener("visibilitychange",syncMotion);reducedMotion.addEventListener?.("change",syncMotion);
-   scope.disposeMotion=()=>{intersection?.takeRecords?.();intersection?.disconnect();document.removeEventListener("visibilitychange",syncMotion);reducedMotion.removeEventListener?.("change",syncMotion);};
+   document.addEventListener("visibilitychange",syncMotion);reducedMotion.addEventListener?.("change",syncMotion);mobileLayout?.addEventListener?.("change",syncMotion);
+   scope.disposeMotion=()=>{intersection?.takeRecords?.();intersection?.disconnect();document.removeEventListener("visibilitychange",syncMotion);reducedMotion.removeEventListener?.("change",syncMotion);mobileLayout?.removeEventListener?.("change",syncMotion);};
    notifyMotion=syncMotion;
    syncMotion();
    const foot=h("div","rv7-flow-foot");
@@ -829,6 +863,7 @@
     "Умовна схема балансу: гілки Deye — внесок PV; AC — окремий показник виходу. АКБ, будинок і мережа спільні."));
    // The engineering tab and equipment inspectors already provide details.
    diagramCard.appendChild(foot);
+   diagramCard.appendChild(frameQuality);
    leftColumn.appendChild(diagramCard);
    shell.appendChild(leftColumn);
    paintHistory(shell,snap,config,scope,(timestamp,series)=>{

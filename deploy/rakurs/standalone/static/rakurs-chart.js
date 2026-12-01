@@ -46,7 +46,7 @@
   const chart=root.echarts.init(host,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});
   let state=null,disposed=false,rangeKey="",zoom=null,refresh=null,lastLayout=null,overlay=!!options.overlay,layoutInput=null;
   const pointCache=new WeakMap();
-  const resize=()=>{if(!disposed&&host.clientWidth>0&&host.clientHeight>0){chart.resize();}};
+  const resize=()=>{if(!disposed&&host.clientWidth>0&&host.clientHeight>0){chart.resize();if(layoutInput&&(layoutInput.width<520)!==(host.clientWidth<520))refresh?.();}};
   const observer=typeof ResizeObserver==="function"?new ResizeObserver(resize):null;observer?.observe(host);
   const themeObserver=typeof MutationObserver==="function"?new MutationObserver(()=>{if(refresh)refresh();}):null;
   if(root.document?.body)themeObserver?.observe(root.document.body,{attributes:true,attributeFilter:["data-theme"]});

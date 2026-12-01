@@ -467,7 +467,7 @@ function annualTiltStrategies(data){
   }return box;
 }
 // Local export of the exact response already displayed, without API calls.
-const solarReportNames={"pv-forecast":"Прогноз сонячного виробітку","multiyear-optimization":"Багаторічна оптимізація нахилу","year-comparison":"Міжрічне порівняння","tilt-optimization":"Оптимізація нахилу","poa-scenario":"Опромінення площини панелей"};
+const solarReportNames={"energy-heatmap":"Погодинна теплова карта енергії","night-plan":"Сценарій нічного заряджання АКБ","battery-analytics":"Енергетичний оборот АКБ","pv-comparison":"Порівняння архівної та сценарної генерації","pv-forecast":"Прогноз сонячного виробітку","multiyear-optimization":"Багаторічна оптимізація нахилу","year-comparison":"Міжрічне порівняння","tilt-optimization":"Оптимізація нахилу","poa-scenario":"Опромінення площини панелей"};
 const solarReportLabels={state:"Стан",source:"Джерело",provider:"Постачальник",model:"Модель",method:"Метод",period:"Період",date:"Дата",start:"Початок UTC",end:"Кінець UTC",start_utc:"Початок UTC",end_utc:"Кінець UTC",updated_at_utc:"Оновлено UTC",hours:"Години",expected_hours:"Очікувані години",common_hours:"Спільні години",coverage_hours:"Години покриття",complete:"Повне покриття",annual_eligible:"Достатнє річне покриття",minimum_month_coverage_pct:"Мін. покриття місяця, %",slot:"Deye №",tilt:"Нахил, °",azimuth:"Азимут, °",kwp:"DC, кВтₚ",ac_kw:"AC, кВт",ac_limit_kw:"AC-ліміт, кВт",pr:"PR",performance_ratio:"PR",thermal:"Температурна корекція",noct_c:"NOCT, °C",gamma_per_c:"Температурний коефіцієнт, 1/°C",albedo:"Альбедо",month:"Місяць",year:"Рік",years:"Роки",label:"Інтервал",specific_kwh_kwp:"кВт·год/кВтₚ",scenario_kwh:"Сценарій, кВт·год",estimated_kwh:"Оцінка, кВт·год",poa_wh_m2:"POA, Вт·год/м²",ghi_wh_m2:"GHI, Вт·год/м²",gti_w_m2:"GTI, Вт/м²",kw:"Потужність, кВт",gain_pct:"Приріст, %",delta_pct:"Зміна, %",changes:"Кількість змін",max_changes:"Ліміт змін",tilts:"Нахили, °",change_months:"Місяці зміни",best_tilts:"Найкращі нахили, °",beam_wh_m2:"Пряме, Вт·год/м²",diffuse_wh_m2:"Розсіяне, Вт·год/м²",reflected_wh_m2:"Відбите, Вт·год/м²"};
 const solarSectionLabels={scenario:"Параметри сценарію",summary:"Підсумок",arrays:"Масиви",baseline:"Базовий нахил",best_available:"Найкращий доступний",candidates:"Варіанти нахилу",monthly:"Місячні результати",strategies:"Стратегії",plans:"Плани",year_values:"Результати за роками",values:"Значення",buckets:"Інтервали",hours:"Погодинні результати",available_values:"Наявні значення"};
 function solarLabel(key){return key.split(".").map(k=>solarReportLabels[k]||solarSectionLabels[k]||k).join(" · ");}
@@ -498,7 +498,7 @@ function solarReportTables(data,name,stamp){
       }else if(value!==null&&typeof value==="object"&&!Array.isArray(value))walk(value,p,context);
     }
   }
-  metadata.push(["Звіт",solarReportNames[name]||name],["Сформовано UTC",stamp],["Схема","rakurs-solar-report-v1"],["Примітка","Сценарна оцінка / прогноз, не виміряний виробіток. Пропуски не замінено нулями."]);
+  metadata.push(["Звіт",solarReportNames[name]||name],["Сформовано UTC",stamp],["Схема","rakurs-solar-report-v1"],["Примітка",["energy-heatmap","battery-analytics"].includes(name)?"Розрахунок за збереженими лічильниками; фізичне походження не верифіковано. Пропуски не замінено нулями.":"Сценарна оцінка / прогноз, не виміряний виробіток. Пропуски не замінено нулями."]);
   for(const [k,v] of Object.entries(rowFields(data)))metadata.push([solarLabel(k),v]);
   walk(data);
   const tables=[{name:"Паспорт",title:"Паспорт звіту",headers:["Параметр","Значення"],rows:metadata}];
@@ -664,6 +664,50 @@ function renderYearComparison(cycle,host,controls,thermal,ac){
     finally{if(token===revision)run.disabled=false;}
   };
 }
+function renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period){
+  const box=element("details","product-analytics solar-pv-comparison"),out=element("div",""),run=element("button","rv7-range","Порівняти виробіток");
+  run.type="button";
+  add(box,element("summary","","Архівний виробіток та сонячний потенціал"),element("p","subtle","Використовуються дата, період, геометрія, PR, температурна модель й AC-ліміт з інженерного сценарію вище. Доба — години, місяць — доби, рік — місяці. Враховуються лише повністю покриті інтервали."),run,out);host.appendChild(box);
+  let rev=0;
+  const fmt=(v,f=1)=>v==null?"—":pretty(Number(v)*f,3);
+  const invalidate=()=>{rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть порівняння."));};
+  for(const f of [date,period,thermal,...Object.values(controls),...Object.values(ac)])f.addEventListener("change",invalidate);
+  box.addEventListener("toggle",()=>{if(!box.open){rev++;run.disabled=false;}});
+  run.onclick=async()=>{
+    if(!box.open||!current(cycle))return;
+    if(!date.value||Object.entries(controls).some(([k,v])=>(!k.startsWith("kwp")&&!v.value.trim())||v.validity?.valid===false)||Object.values(ac).some(v=>v.validity?.valid===false)){out.replaceChildren(createEmpty("Некоректні параметри","Перевірте сценарій."));return;}
+    const token=++rev,query=new URLSearchParams({date:date.value,period:period.value,thermal:thermal.value});
+    for(const [k,v] of Object.entries({...controls,...ac}))query.set(k,v.value);
+    run.disabled=true;out.replaceChildren(element("p","subtle","Зіставлення CAMS та архівних лічильників…"));
+    try{
+      const data=await api("/weather/pv-comparison?"+query);
+      if(!current(cycle)||token!==rev||!box.open)return;
+      if(!data.arrays){out.replaceChildren(createEmpty("Порівняння недоступне","Перевірте архів сонячного ресурсу."));return;}
+      out.replaceChildren(element("p","subtle","Архівні значення не є незалежно верифікованим вимірюванням. Модельний виробіток залежить від заданого DC, PR та інших припущень. Різниця не означає фізичні втрати або ККД."));
+      const stats=element("div","weather-stats");
+      for(const a of data.arrays){
+        const s=a.matched,tile=element("div","weather-stat");
+        add(tile,element("small","","Deye №"+a.slot+" · "+s.hours+" / "+data.expected_hours+" год"),element("strong","",fmt(s.archive_kwh)+" кВт·год · архів"),
+          element("small","subtle","POA: "+fmt(s.poa_wh_m2,.001)+" кВт·год/м² · питомий потенціал: "+fmt(s.specific_kwh_kwp)+" кВт·год/кВтₚ"),
+          element("small","subtle",s.scenario_kwh==null?"Абсолютний сценарій недоступний без DC або покриття":"Сценарій "+fmt(s.scenario_kwh)+" кВт·год · архів/сценарій "+fmt(s.archive_to_scenario_pct)+"%"),
+          element("small","subtle","Спільно з другим Deye: "+a.common.hours+" год"));stats.appendChild(tile);
+      }
+      add(out,stats,solarExportButton(data,"pv-comparison"));
+      const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
+      for(const slot of [1,2]){
+        const lines=[["archive_kwh","Архів","#4788e6"],["scenario_kwh","Сценарій","#bf841a"]].map(([key,label,color])=>({label,key:"pv_power",slot,color,dashed:key==="scenario_kwh",points:b.map(x=>({observed_at_utc:x.start,value_decimal:x.arrays.find(a=>a.slot===slot)?.[key]??null}))}));
+        if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(out,element("h3","","Deye №"+slot+" · виробіток"),multiDeviceChart(lines,"кВт·год",first,last));
+      }
+      const detail=element("details",""),wrap=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),rows=element("tbody","");
+      detail.appendChild(element("summary","","Покриття та результати за інтервалами"));
+      for(const label of ["Інтервал · Київ","Deye","Лічильник","Ресурс, год","Архів, кВт·год","Сценарій, кВт·год"])tr.appendChild(element("th","",label));head.appendChild(tr);
+      const states={full:"Повний",partial:"Частковий",missing:"Відсутній",invalid:"Некоректний",reset:"Скидання"};
+      for(const x of b)for(const a of x.arrays){const row=element("tr","");for(const v of [x.local_key,String(a.slot),states[a.counter_status]||a.counter_status,a.resource_hours+"/"+a.expected_hours,fmt(a.archive_kwh),fmt(a.scenario_kwh)])row.appendChild(element("td","",v));rows.appendChild(row);}
+      add(table,head,rows);wrap.appendChild(table);detail.appendChild(wrap);out.appendChild(detail);
+    }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Порівняння недоступне","Повторіть запит."));}
+    finally{if(token===rev)run.disabled=false;}
+  };
+}
 function renderPoaScenario(cycle,host=main,profile=null){
   const box=element("details","product-analytics product-poa-history"),tools=element("div","product-analytics-controls"),body=element("div","");
   box.appendChild(element("summary","","Опромінення площини панелей · сценарний розрахунок"));
@@ -777,6 +821,62 @@ function renderPoaScenario(cycle,host=main,profile=null){
   box.addEventListener("toggle",()=>{if(!box.open){optRev++;optimize.disabled=false;}});
   renderYearComparison(cycle,host,controls,thermal,ac);
   renderMultiyearOptimization(cycle,host,controls,thermal,ac);
+  renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period);
+}
+function renderEnergyHeatmap(cycle,host,initialMetric){
+  const box=element("details","product-analytics energy-month-heatmap"),tools=element("div","product-analytics-controls"),out=element("div","");
+  const month=settingsField(tools,"Місяць теплової карти",sharedDay(Date.now()).slice(0,7),"month");
+  const labels={pv:"PV · обидва Deye",pv1:"PV · Deye №1",pv2:"PV · Deye №2",load:"Будинок",import:"Імпорт мережі",export:"Експорт мережі",charge:"Заряд АКБ",discharge:"Розряд АКБ"};
+  const metric=settingsField(tools,"Показник теплової карти",initialMetric,"select",Object.entries(labels));
+  const run=element("button","rv7-range","Побудувати карту");run.type="button";
+  add(tools,run);add(box,element("summary","","Погодинна теплова карта · місяць"),tools,out);host.appendChild(box);
+  const fmt=v=>v==null?"—":pretty(Number(v),3);
+  const states={full:"Повний інтервал",partial:"Частковий інтервал",missing:"Недостатньо записів",invalid:"Некоректні дані",reset:"Скидання лічильника",unaligned:"Різні часові межі"};
+  let rev=0;
+  function invalidate(){rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Побудуйте карту."));}
+  month.onchange=metric.onchange=invalidate;
+  async function refresh(){
+    if(!current(cycle)||!box.open||!/^\d{4}-\d{2}$/.test(month.value))return;
+    const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Читання погодинних лічильників…"));
+    try{
+      const data=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value}));
+      if(!current(cycle)||token!==rev||!box.open)return;
+      const s=data.summary,cells=data.cells,peak=Number(s.full_max_kwh??0);
+      out.replaceChildren(element("p","subtle",labels[data.metric]+" · "+s.full_hours+" / "+s.expected_hours+" повних годин · "+s.partial_hours+" часткових · "+s.excluded_hours+" виключено. Підсумок повних годин: "+fmt(s.full_total_kwh)+" кВт·год."));
+      const legend=element("div","energy-heat-legend");
+      for(const [cls,label] of [["zero","0"],["low","Мала енергія"],["high","Максимум "+fmt(s.full_max_kwh)+" кВт·год"],["partial","Часткові"],["missing","Немає даних"],["invalid","Некоректні / скидання"]]){const item=element("span","");add(item,element("i","energy-heat-swatch "+cls),element("span","",label));legend.appendChild(item);}
+      add(out,legend,element("p","subtle","Шкала відносна до максимуму повних годин поточного місяця. Часткові інтервали не включено до шкали й підсумку. Спільні лічильники не сумуються."));
+      const lookup=new Map(cells.map(c=>[c.day+"/"+c.hour+"/"+c.fold,c])),days=[...new Set(cells.map(c=>c.day))],folds=new Set(cells.filter(c=>c.fold===1).map(c=>c.hour));
+      const cols=Array.from({length:24},(_,h)=>folds.has(h)?[[h,0],[h,1]]:[[h,0]]).flat();
+      const scroll=element("div","weather-table-scroll energy-heat-scroll"),table=element("table","energy-heat-table"),head=element("thead",""),tr=element("tr",""),body=element("tbody",""),detail=element("div","energy-heat-detail");
+      tr.appendChild(element("th","","Дата"));
+      for(const [h,fold] of cols){const header=element("th","",String(h).padStart(2,"0")+(fold?"²":""));header.title=fold?"Повторна година після переходу на зимовий час":"Година за Києвом";tr.appendChild(header);}head.appendChild(tr);
+      const buttons=[];
+      function select(c,button){
+        for(const b of buttons)b.setAttribute("aria-pressed",String(b===button));
+        detail.replaceChildren(element("h3","",c.day+" · "+String(c.hour).padStart(2,"0")+":00 · UTC"+c.offset),element("p","",states[c.state]+" · "+fmt(c.value)+" кВт·год"));
+        for(const r of c.readings){
+          add(detail,element("p","subtle","Deye №"+r.slot+" · "+(states[r.status]||r.status)+" · "+fmt(r.value)+" кВт·год"+(r.first_at&&r.last_at?" · "+time(r.first_at)+" — "+time(r.last_at):"")));
+          if(r.device&&r.last_at){const b=element("button","rv7-range","Архів · Deye №"+r.slot);b.type="button";b.onclick=()=>{setRange(Date.parse(c.start),Date.parse(c.end));openArchivePoint(r.key,r.last_at,r.device);};detail.appendChild(b);}
+        }
+      }
+      for(const d of days){const row=element("tr","");row.appendChild(element("th","",d.slice(8)+"."+d.slice(5,7)));
+        for(const [h,fold] of cols){const td=element("td",""),c=lookup.get(d+"/"+h+"/"+fold);
+          if(!c){td.appendChild(element("span","energy-heat-absent","·"));td.title="Немає такої календарної години";}
+          else{const b=element("button","energy-heat-cell "+c.state+(c.state==="full"&&Number(c.value)===0?" zero":""),c.state==="full"?"":c.state==="partial"?"◐":c.state==="reset"?"↺":c.state==="invalid"||c.state==="unaligned"?"!":"·");
+            b.type="button";b.title=d+" "+String(h).padStart(2,"0")+":00 UTC"+c.offset+" · "+states[c.state]+" · "+fmt(c.value)+" кВт·год";b.setAttribute("aria-label",b.title);b.setAttribute("aria-pressed","false");
+            if(c.state==="full"&&Number(c.value)>0)b.style.setProperty("--heat",Math.round(20+75*(peak?Math.min(1,Number(c.value)/peak):0))+"%");
+            b.onclick=()=>select(c,b);buttons.push(b);td.appendChild(b);}
+          row.appendChild(td);
+        }body.appendChild(row);
+      }
+      add(table,head,body);scroll.appendChild(table);
+      add(out,scroll,detail,solarExportButton(data,"energy-heatmap"));
+      detail.appendChild(element("p","subtle","Оберіть годину для перегляду показників і переходу до архіву."));
+    }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Карта недоступна","Повторіть запит."));}
+    finally{if(token===rev)run.disabled=false;}
+  }
+  run.onclick=refresh;box.addEventListener("toggle",()=>{if(box.open)refresh();else{rev++;run.disabled=false;}});
 }
 async function renderLoadProfile(host,cycle,devices){
   const device=devices?.[0];
@@ -1061,6 +1161,108 @@ async function renderBatteryHistory(host,cycle,devices){
   await refresh();
 }
 
+function renderBatteryAnalytics(cycle,host,devices){
+  const box=element("details","product-analytics battery-energy-analytics"),tools=element("div","product-analytics-controls"),out=element("div","");
+  const d=devices.find(d=>Number(d.slot_no)===1),stamp=Date.parse(d?.values?.battery_soc?.observed_at_utc);
+  const date=settingsField(tools,"Дата аналітики АКБ",sharedDay(Number.isFinite(stamp)?stamp:Date.now()),"date");
+  const period=settingsField(tools,"Період АКБ","month","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
+  const cap=settingsField(tools,"Корисна ємність АКБ, кВт·год","","number");cap.min=".01";cap.max="10000";cap.step=".01";
+  try{const pref=JSON.parse(localStorage.getItem("rakurs.battery.estimate")||"null");if(Number(pref?.capacity)>0)cap.value=String(pref.capacity);}catch(_){}
+  const run=element("button","rv7-range","Розрахувати оборот АКБ");run.type="button";
+  add(tools,run);add(box,element("summary","","Енергетичний оборот та статистика АКБ"),tools,out);host.appendChild(box);
+  let rev=0;
+  const fmt=(v,n=2)=>v==null?"—":pretty(Number(v),n);
+  function invalid(){rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));}
+  for(const f of [date,period,cap])f.addEventListener("change",invalid);
+  async function refresh(){
+    if(!current(cycle)||!box.open||!date.value)return;
+    if(cap.validity?.valid===false){out.replaceChildren(createEmpty("Некоректна ємність","Вкажіть допустиме значення або залиште поле порожнім."));return;}
+    const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Читання лічильників та статистики АКБ…"));
+    try{
+      const data=await api("/battery/analytics?"+new URLSearchParams({date:date.value,period:period.value,capacity_kwh:cap.value}));
+      if(!current(cycle)||token!==rev||!box.open)return;
+      const s=data.summary;
+      out.replaceChildren(element("p","subtle","Спільна АКБ: використано один набір лічильників. Енергетичні підсумки лише за узгодженими вікнами заряду й розряду; фізична ємність і ККД не верифіковані."));
+      const tiles=element("div","weather-stats");
+      for(const [label,value,unit,note] of [["Заряд",s.charge_kwh,"кВт·год",""],["Розряд",s.discharge_kwh,"кВт·год",""],["Оборот",s.throughput_kwh,"кВт·год","Заряд + розряд"],["Нетто-заряд",s.net_charge_kwh,"кВт·год","Заряд − розряд"],["Еквівалентні повні цикли",s.equivalent_full_cycles,"",data.capacity_kwh==null?"Потрібна корисна ємність":"Оборот / (2 × ємність); не фактичні цикли"]]){
+        const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+(value==null?"":" "+unit)),element("small","subtle",note));tiles.appendChild(tile);
+      }
+      add(out,tiles,element("p","subtle",s.matched_intervals+" / "+s.expected_intervals+" узгоджених інтервалів · "+s.full_intervals+" повних · "+fmt(s.coverage_pct)+"% тривалості вікон. Внутрішні прогалини не оцінюються за межами лічильників."),solarExportButton(data,"battery-analytics"));
+      const labels={battery_soc:["SOC","%"],battery_soh:["SOH · BMS","%"],battery_temperature:["Температура","°C"],battery_power:["Потужність","кВт"]};
+      const stats=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),rows=element("tbody","");
+      for(const h of ["Показник","Мін.","Середнє","Макс.","Коректні / усі записи"])tr.appendChild(element("th","",h));head.appendChild(tr);
+      for(const [k,[label,unit]] of Object.entries(labels)){const r=s.statistics[k],row=element("tr","");for(const v of [label+" · "+unit,fmt(r.min),fmt(r.mean),fmt(r.max),r.valid_samples+" / "+r.samples])row.appendChild(element("td","",v));rows.appendChild(row);}
+      add(table,head,rows);stats.appendChild(table);
+      add(out,element("h3","","SOC, SOH та температурний режим"),stats,element("p","subtle","Середні значення — за записами, а не за тривалістю. SOH є збереженим звітом BMS, не оцінкою залишкового ресурсу."));
+      const buckets=data.buckets,first=Date.parse(buckets[0]?.start),last=Date.parse(buckets.at(-1)?.end);
+      const series=(keys,values,metric)=>keys.map(([key,label,color],i)=>({key:metric,label,color,slot:i+1,dashed:i===1,points:buckets.map(b=>({observed_at_utc:b.start,value_decimal:values(b,key)}))}));
+      const charts=[["Заряд і розряд","кВт·год",series([["charge_kwh","Заряд","#4788e6"],["discharge_kwh","Розряд","#199d8d"]],(b,k)=>b.energy?.[k]??null,"battery_power")],["Діапазон SOC","%",series([["min","Мінімум","#4788e6"],["max","Максимум","#199d8d"]],(b,k)=>b.statistics?.battery_soc?.[k]??null,"battery_soc")]];
+      for(const [label,unit,lines] of charts)if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(out,element("h3","",label),multiDeviceChart(lines,unit,first,last));
+    }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Аналітика АКБ недоступна","Повторіть запит."));}
+    finally{if(token===rev)run.disabled=false;}
+  }
+  run.onclick=refresh;box.addEventListener("toggle",()=>{if(box.open)refresh();else{rev++;run.disabled=false;}});
+}
+function renderNightPlan(cycle,host){
+  const box=element("details","product-analytics battery-night-plan"),tools=element("div","product-analytics-controls"),out=element("div","");
+  const tomorrow=new Date(sharedDay(Date.now())+"T12:00:00Z");tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
+  const fields={date:settingsField(tools,"Дата планування",tomorrow.toISOString().slice(0,10),"date")};
+  for(const [key,label,value,min,max,step] of [
+    ["capacity_kwh","Корисна ємність, кВт·год","",.01,10000,.01],["initial_soc","SOC на початку заряджання, %","",0,100,1],
+    ["reserve_soc","Резерв SOC, %","",0,100,1],["grid_charge_kw","Потужність мережі саме для заряду, кВт","",0,1000,.01],
+    ["charge_hours","Доступні години заряджання","",0,24,.25],["start_hour","Початок прогнозного періоду, год",6,0,23,1],
+    ["charge_efficiency","Коефіцієнт заряду (0–1)",.95,.5,1,.01],["discharge_efficiency","Коефіцієнт розряду (0–1)",.95,.5,1,.01],
+    ["load_factor","Множник резерву навантаження",1.2,1,3,.05]
+  ]){const f=settingsField(tools,label,String(value),"number");f.min=String(min);f.max=String(max);f.step=String(step);fields[key]=f;}
+  try{const pref=JSON.parse(localStorage.getItem("rakurs.battery.estimate")||"null");if(Number(pref?.capacity)>0)fields.capacity_kwh.value=String(pref.capacity);if(pref?.reserve!==undefined&&pref.reserve!==null&&pref.reserve!=="")fields.reserve_soc.value=String(pref.reserve);}catch(_){}
+  fields.pv_mode=settingsField(tools,"Сонячний сценарій","zero","select",[["zero","Без сонця · консервативний сценарій"],["manual","Ручний сценарій · рівномірна генерація"],["cached","Збережений прогноз PV (якщо доступний)"]]);
+  const manual=element("div","product-analytics-controls");box.appendChild(element("summary","","План нічного заряджання АКБ"));
+  for(const [key,label,value,min,max,step] of [["manual_pv_kwh","Сценарна генерація у вказаному вікні, кВт·год","",0,10000,.01],["pv_first_hour","Початок генерації, год",8,0,23,1],["pv_last_hour","Кінець генерації, год",16,1,24,1]]){
+    const f=settingsField(manual,label,String(value),"number");f.min=String(min);f.max=String(max);f.step=String(step);fields[key]=f;}
+  manual.hidden=true;
+  const run=element("button","rv7-range","Розрахувати план заряджання");run.type="button";
+  add(box,element("p","subtle","Рекомендаційний сценарій до кінця вибраної доби. Споживання — медіана за 7 попередніх завершених діб (мінімум 3 повні записи на годину). Початковий SOC, ємність, резерв і доступна для заряду потужність задаються оператором. Споживання під час нічного заряджання не моделюється: вкажіть потужність, доступну після інших навантажень. Мережеве живлення під час заряджання не гарантовано."),tools,manual,run,out);host.appendChild(box);
+  let rev=0;
+  const fmt=(v,n=2)=>v==null?"—":pretty(Number(v),n);
+  const manualKeys=["manual_pv_kwh","pv_first_hour","pv_last_hour"];
+  function invalidate(){manual.hidden=fields.pv_mode.value!=="manual";rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));}
+  for(const f of Object.values(fields))f.addEventListener("change",invalidate);
+  box.addEventListener("toggle",()=>{if(!box.open){rev++;run.disabled=false;}});
+  run.onclick=async()=>{
+    if(!current(cycle)||!box.open)return;
+    const query=new URLSearchParams();
+    for(const [key,field] of Object.entries(fields)){
+      if(manualKeys.includes(key)&&fields.pv_mode.value!=="manual")continue;
+      if(!field.value.trim()||field.validity?.valid===false){out.replaceChildren(createEmpty("Заповніть параметри","Необхідні явні характеристики АКБ та зарядного вікна."));return;}
+      query.set(key,field.value);
+    }
+    const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Розрахунок енергетичного сценарію…"));
+    try{
+      const data=await api("/battery/night-plan?"+query);
+      if(!current(cycle)||token!==rev||!box.open)return;
+      if(!data.summary){
+        const missing=(data.hours||[]).filter(h=>h.load_kwh==null||h.pv_kwh==null);
+        out.replaceChildren(createEmpty("Недостатньо даних","Неузгоджені або відсутні години: "+missing.length+". Перевірте історію споживання та доступність прогнозу. Немає автоматичної заміни пропусків нулями."));return;
+      }
+      const s=data.summary,stats=element("div","weather-stats");
+      const state=data.state==="feasible_scenario"?"Сценарій енергетично можливий":"Потрібна підтримка мережі або інший сценарій";
+      add(out,element("h3","",state),element("p","subtle","Не команда керування. Не враховано внутрішньогодинні піки, ліміти BMS, фізичні струмові обмеження та доступність мережі. Резерв не гарантовано."));
+      for(const [label,value,unit] of [["Мінімальний SOC на початок",s.minimum_start_soc,"%"],["Цільовий SOC у межах ємності",s.target_soc,"%"],["Досяжний SOC",s.achievable_start_soc,"%"],["Потрібна енергія нічного заряду",s.grid_charge_required_kwh,"кВт·год"],["Можливий заряд із мережі",s.grid_charge_possible_kwh,"кВт·год"],["Денна підтримка мережі",s.grid_support_kwh,"кВт·год"],["Споживання сценарію",s.load_kwh,"кВт·год"],["Генерація сценарію",s.pv_kwh,"кВт·год"],["Надлишок PV",s.excess_pv_kwh,"кВт·год"],["SOC наприкінці доби",s.end_soc,"%"]]){
+        const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+" "+unit));stats.appendChild(tile);}
+      add(out,stats,element("p","subtle","Сонце: "+({zero:"нульовий сценарій",manual:"рівномірний ручний сценарій",cached:"кешований прогноз"}[data.parameters.pv_mode]||"—")+(data.forecast_updated_at_utc?" · "+time(data.forecast_updated_at_utc):"")),solarExportButton(data,"night-plan"));
+      const b=data.hours,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
+      if(b.length){
+        const lines=[["end_soc","SOC наприкінці години","#199d8d"],["required_start_soc","Необхідний SOC на початок","#bf841a"]].map(([key,label,color],i)=>({key:"battery_soc",label,color,slot:i+1,dashed:i===1,points:b.map(h=>({observed_at_utc:h.start,value_decimal:h[key]}))}));
+        add(out,element("h3","","Розрахункова траєкторія SOC"),multiDeviceChart(lines,"%",first,last));
+        const wrap=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),rows=element("tbody","");
+        for(const label of ["Година · Київ","Діб історії","Навантаження, кВт·год","PV, кВт·год","SOC наприкінці, %","Підтримка мережі, кВт·год"])tr.appendChild(element("th","",label));head.appendChild(tr);
+        for(const h of b){const row=element("tr","");for(const v of [h.local_key,String(h.history_samples),fmt(h.scenario_load_kwh),fmt(h.pv_kwh),fmt(h.end_soc),fmt(h.grid_support_kwh)])row.appendChild(element("td","",v));rows.appendChild(row);}
+        add(table,head,rows);wrap.appendChild(table);out.appendChild(wrap);
+      }
+    }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("План недоступний","Перевірте параметри та повторіть запит."));}
+    finally{if(token===rev)run.disabled=false;}
+  };
+}
 function renderBatteryEstimate(box,values){
   const model=window.RakursV7Model;if(!model?.batteryEstimate)return;
   const section=element("details","product-analytics product-battery-estimate");
@@ -1185,6 +1387,7 @@ async function renderGroup(groups, title, cycle) {
   if(solar){
     const host=element("section","product-analytics solar-analysis"),track=element("section","product-analytics product-mppt");
     panes.overview.appendChild(host);technical.appendChild(track);
+    renderEnergyHeatmap(cycle,panes.overview,"pv");
     renderSolarAnalysis(cycle,host,track).catch(()=>{if(current(cycle))host.textContent="Сонячна аналітика недоступна.";});
     renderWeatherStatus(cycle,panes.weather);renderSolarForecast(cycle,panes.weather);renderIndependentPvForecast(cycle,panes.weather);renderWeatherHistory(cycle,panes.weather);
     renderCamsAnalysis(cycle,panes.resource);
@@ -1200,6 +1403,8 @@ async function renderGroup(groups, title, cycle) {
     const devices=await fetchParallelDevices(cycle).catch(()=>[]);
     if(!current(cycle))return;
     sharedDevice=devices?.[0]?.device_key;
+    renderEnergyHeatmap(cycle,main,load?"load":grid?"import":"charge");
+    if(!grid&&!load){renderBatteryAnalytics(cycle,main,devices);renderNightPlan(cycle,main);}
     (load?renderLoadProfile:grid?renderGridDay:renderBatteryHistory)(host,cycle,devices).catch(()=>{if(current(cycle))host.textContent="Історія недоступна.";});
   }
   const known = verifiedKeys();

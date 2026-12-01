@@ -160,6 +160,28 @@
       physical:{pv_arrays:2,inverters:2,load_nodes:1,battery_nodes:1,grid_nodes:1}
     });
   }
+  // A numerical balance only when both PV sources and all common power reports
+  // have identical timestamps, compatible units and no material disagreement.
+  function frameBalance(snap){
+    const missing={state:"missing",at:null,incoming:null,outgoing:null,residual:null,threshold:null,physical_verified:false};
+    if(!snap||snap.devices.length!==2||snap.devices.some(d=>d.telemetry_error))return missing;
+    const pvs=snap.sources.map(x=>x.reading),keys=["load_power","battery_power","grid_power"];
+    const shared=keys.map(k=>snap.reports[k]);
+    const values=[...pvs,...shared.flatMap(r=>r.reports)];
+    if(values.length!==8||values.some(r=>!r?.valid||!r.observed_at_utc))return missing;
+    if(values.some(r=>!["кВт","kW"].includes(r.unit)))return {...missing,state:"unit_mismatch"};
+    const stamp=values[0].observed_at_utc;
+    if(values.some(r=>r.observed_at_utc!==stamp))return {...missing,state:"unaligned"};
+    // Treat even small opposite nonzero reports as incompatible directions.
+    if(shared.some(r=>r.conflict||r.comparison.status!=="aligned"||
+      (r.reports[0].number!==0&&r.reports[1].number!==0&&Math.sign(r.reports[0].number)!==Math.sign(r.reports[1].number))))
+      return {...missing,state:"conflict",at:stamp};
+    const pv=pvs[0].number+pvs[1].number,load=shared[0].reading.number,bat=shared[1].reading.number,grid=shared[2].reading.number;
+    if(pvs.some(r=>r.number<0)||load<0)return {...missing,state:"invalid",at:stamp};
+    const incoming=pv+Math.max(0,bat)+Math.max(0,grid),outgoing=load+Math.max(0,-bat)+Math.max(0,-grid);
+    const residual=incoming-outgoing,threshold=Math.max(.2,.05*Math.max(incoming,outgoing));
+    return {state:"available",at:stamp,incoming,outgoing,residual,threshold,review:Math.abs(residual)>threshold,physical_verified:false};
+  }
   function normalizeHistory(points){
     if(!Array.isArray(points))return [];
     return points.map(point=>{
@@ -296,6 +318,6 @@
       playbackSpeed:[600,1200,2400].includes(p.playbackSpeed)?p.playbackSpeed:1200
     };
   }
-  return Object.freeze({overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

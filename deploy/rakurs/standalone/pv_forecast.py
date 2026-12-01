@@ -4,6 +4,7 @@ from pathlib import Path
 import fcntl
 import hashlib
 import json
+import math
 import os
 import stat
 import tempfile
@@ -154,6 +155,28 @@ def cached_forecast(config,now,path=None,fetch=None):
         result=model(cached["payloads"],config,now)
         result.update(updated_at_utc=iso(cached["at"]),retry_at_utc=iso(cached["next"]))
         return result
+
+def peek_forecast(now=None,path=None):
+    """Read a recent authorized forecast only. Never request, lock or write."""
+    now=time.time() if now is None else now
+    try:
+        config=load_config()
+        if config is None:return {"state":"not_configured"}
+        identity=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+        fd=os.open(path or CACHE,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,"r",encoding="utf-8") as stream:
+            st=os.fstat(stream.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size>1_000_000:raise ValueError("Invalid cache")
+            cached=json.load(stream)
+        at=float(cached["at"])
+        if not math.isfinite(at) or not 0<=now-at<=21600 or cached.get("identity")!=identity or cached.get("error"):
+            return {"state":"stale_or_unavailable"}
+        result=model(cached["payloads"],config,now)
+        result["updated_at_utc"]=iso(at)
+        return result
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
+        return {"state":"unavailable"}
+
 
 def forecast():
     try:config=load_config()

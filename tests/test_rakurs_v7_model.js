@@ -220,3 +220,18 @@ assert.equal(malformedPrefs.playbackSpeed,1200);
 assert.equal(malformedPrefs.scene,"standard");
 assert.deepEqual(M.overviewPreferences(JSON.parse(JSON.stringify(malformedPrefs))),malformedPrefs);
 console.log("RAKURS_OVERVIEW_PREFERENCES_VALIDATION=PASS");
+
+const coherentBalance=M.frameBalance(M.snapshot({devices:[ga,gb]}));
+assert.equal(coherentBalance.state,"available");
+assert.equal(coherentBalance.incoming,8);
+assert.equal(coherentBalance.outgoing,8);
+assert.equal(coherentBalance.residual,0);
+assert.equal(coherentBalance.review,false);
+assert.equal(coherentBalance.physical_verified,false);
+assert.equal(M.frameBalance(M.snapshot(cfg)).state,"conflict");
+assert.equal(M.frameBalance(M.snapshot({devices:[ga]})).state,"missing");
+assert.equal(M.frameBalance(M.snapshot({devices:[ga,coherent(2,4,3,"2026-11-25T00:16:18.000001Z")]})).state,"unaligned");
+const altered=[ga,gb].map(d=>({...d,values:{...d.values,load_power:row(3)}}));
+assert.equal(M.frameBalance(M.snapshot({devices:altered})).residual,3);
+assert.equal(M.frameBalance(M.snapshot({devices:altered})).review,true);
+console.log("RAKURS_V62_EXACT_FRAME_BALANCE=PASS");

@@ -993,3 +993,38 @@ body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offs
   .solar-print-report th{font-weight:700;background:#eaf0f6;print-color-adjust:exact;-webkit-print-color-adjust:exact}
   .solar-print-report tr{break-inside:avoid}
 }
+
+/* V62 monthly energy heatmaps: neutral zero, distinct missing/invalid states. */
+.energy-heat-legend{display:flex;flex-wrap:wrap;gap:.45rem 1rem;margin:.6rem 0;font-size:.82rem}
+.energy-heat-legend>span{display:inline-flex;align-items:center;gap:.35rem}
+.energy-heat-swatch{display:inline-block;width:1.1rem;height:1.1rem;border:1px solid #8491a066;border-radius:3px}
+.energy-heat-scroll{max-height:36rem;overflow:auto}
+.energy-heat-table{min-width:810px;border-spacing:3px;border-collapse:separate;table-layout:fixed;font-size:.76rem}
+.energy-heat-table th,.energy-heat-table td{padding:1px!important;text-align:center;border:0!important}
+.energy-heat-table th:first-child{width:3.8rem}
+.energy-heat-table thead th{position:sticky;top:0;z-index:1;background:var(--panel,inherit)}
+.energy-heat-cell,.energy-heat-absent{display:flex;align-items:center;justify-content:center;width:100%;min-width:24px;height:1.55rem;border:1px solid #8491a066;border-radius:3px;box-sizing:border-box;color:inherit}
+.energy-heat-cell{cursor:pointer;font:inherit;padding:0;background:transparent}
+.energy-heat-cell.full,.energy-heat-swatch.low,.energy-heat-swatch.high{background:color-mix(in srgb,#199d8d var(--heat,20%),transparent)}
+.energy-heat-swatch.high{--heat:95%}
+.energy-heat-cell.zero,.energy-heat-swatch.zero{background:#8491a014}
+.energy-heat-cell.partial,.energy-heat-swatch.partial{background:repeating-linear-gradient(135deg,#d99b3222 0 4px,#d99b3266 4px 6px)}
+.energy-heat-cell.missing,.energy-heat-swatch.missing{background:repeating-linear-gradient(135deg,transparent 0 4px,#8491a044 4px 6px)}
+.energy-heat-cell.invalid,.energy-heat-cell.reset,.energy-heat-cell.unaligned,.energy-heat-swatch.invalid{background:#d7656533;border-color:#d7656599}
+.energy-heat-absent{border-style:dashed;opacity:.45}
+.energy-heat-cell:focus-visible,.energy-heat-cell[aria-pressed=true]{outline:2px solid #4788e6;outline-offset:1px}
+.energy-heat-detail{margin-top:.7rem;overflow-wrap:anywhere}
+
+/* V62: synchronized frame balance, compact enough for the dispatch overview. */
+.rv7-frame-balance{border-top:1px solid var(--v7-line);padding:8px 12px;min-width:0}
+.rv7-frame-summary{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.rv7-frame-summary>strong{font-size:12px}
+.rv7-frame-note{flex:1;color:var(--v7-muted);font-size:11px}
+.rv7-frame-summary>.rv7-link{font-size:11px;padding:2px 7px;min-height:26px}
+.rv7-frame-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:5px}
+.rv7-frame-value{padding:5px 8px;border:1px solid var(--v7-line);border-radius:6px;min-width:0;display:flex;align-items:baseline;justify-content:space-between;gap:4px;flex-wrap:wrap}
+.rv7-frame-value small{font-size:10px;color:var(--v7-muted)}
+.rv7-frame-value strong{font-size:13px;font-variant-numeric:tabular-nums}
+.rv7-frame-balance[data-review=true] .rv7-frame-value:last-child{border-color:#d99b32}
+.rv7-frame-balance[data-review=true] .rv7-frame-note{color:inherit;font-weight:650}
+@media(max-width:600px){.rv7-frame-balance{padding:5px 8px}.rv7-frame-summary{gap:3px 7px}.rv7-frame-note{flex-basis:50%}.rv7-frame-value{padding:4px;display:block}.rv7-frame-value small,.rv7-frame-value strong{display:block}.rv7-frame-value strong{font-size:12px}}
