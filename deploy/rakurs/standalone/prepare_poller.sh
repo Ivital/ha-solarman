@@ -81,7 +81,8 @@ if getent passwd rakurs-poller >/dev/null || getent group rakurs-poller >/dev/nu
     echo "Existing poller identity requires manual inspection" >&2
     exit 1
 fi
-tmp="$(mktemp)"
+tmpdir="$(mktemp -d)"
+tmp="$tmpdir/unit"
 created_user=0
 created_unit=0
 created_runtime=0
@@ -90,7 +91,7 @@ complete=0
 cleanup() {
     rc=$?
     trap - EXIT
-    rm -f "$tmp" "$tmp.module"
+    rm -rf -- "$tmpdir"
     if [[ "$complete" == 0 ]]; then
         # Only remove objects created by this invocation; never touch
         # an existing account, credential, database, or commissioning state.
@@ -120,7 +121,7 @@ created_user=1
 sudo mkdir -m 0755 "$runtime"
 created_runtime=1
 sudo install -d -o root -g root -m 0755 "$runtime/standalone"
-for file in "${modules[@]}" requirements.txt; do
+for file in "${modules[@]}" requirements.txt provision_mysql_ingest.py; do
     git -C "$root" show "$head:$relative/$file" > "$tmp.module"
     sudo install -o root -g root -m 0644 "$tmp.module" "$runtime/standalone/$file"
 done
@@ -137,7 +138,7 @@ sudo chmod -R go-w "$runtime"
 sudo mkdir -m 0750 "$config"
 created_config=1
 sudo chown root:rakurs-poller "$config"
-sudo -u rakurs-poller env PYTHONPATH="$runtime" \
+sudo -u rakurs-poller env PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$runtime" \
     "$runtime/.venv/bin/python" -m standalone.poll_worker
 if sudo -u rakurs-poller test -r /etc/rakurs/mysql_password || \
    sudo -u rakurs-poller test -r /etc/rakurs/session_secret; then
