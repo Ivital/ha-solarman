@@ -329,8 +329,8 @@ def decode_composite_reference(entry, payload, *, variant=None, mppt_count=None,
         raise ValueError("Invalid capture time window")
     if variant is not None and (type(variant) is not int or variant<0):
         raise ValueError("Explicit nonnegative model variant required")
-    for count,limit in ((mppt_count,12),(pack_count,20),(phase_count,3)):
-        if count is not None and (type(count) is not int or not 1<=count<=limit):
+    for count,lo,limit in ((mppt_count,1,12),(pack_count,0,20),(phase_count,1,3)):
+        if count is not None and (type(count) is not int or not lo<=count<=limit):
             raise ValueError("Invalid explicit equipment count")
     group=entry.get("group_constraints",{})
     for required,available in ((group.get("pack"),pack_count),
