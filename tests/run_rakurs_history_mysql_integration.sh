@@ -142,13 +142,13 @@ echo 'INTEGRATION_IDEMPOTENCE_GUARD=PASS'
 echo 'HARDWARE_MODBUS_COMMANDS=0'
 
 # Validate the exact production grant generator in the isolated MySQL8
-# instance; only the account host is changed to localhost for CI.
+# instance; only the account host is changed to 127.0.0.1 for CI.
 query <<'SQL'
-CREATE USER 'rakurs_ingest'@'localhost' IDENTIFIED BY 'ci-ingest-only-password' REQUIRE SSL;
+CREATE USER 'rakurs_ingest'@'127.0.0.1' IDENTIFIED BY 'ci-ingest-only-password' REQUIRE SSL;
 SQL
 PYTHONPATH="$ROOT/deploy/rakurs/standalone" python3 - <<'PY' | query
 from provision_mysql_ingest import grants
-print(";\n".join(grants("localhost"))+";")
+print(";\n".join(grants("127.0.0.1"))+";")
 PY
 ingest() {
   docker exec -i "$NAME" mysql --protocol=TCP -h127.0.0.1 --ssl-mode=REQUIRED \
