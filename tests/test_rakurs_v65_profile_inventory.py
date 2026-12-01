@@ -205,6 +205,39 @@ class V65ProfileInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode_profile_capture(p,report=self.report,pack_count=-1)
 
+    def test_battery_derived_reference_no_guessed_capacity_or_polarity(self):
+        from audit_profile_inventory import battery_derived_review
+        review=dict(device_key="deye_inverter_1",poll_uid="review_test_01",
+                    payload_sha256="a"*64,profile_sha256="b"*64,
+                    fields=[dict(field_key=k,state="candidate",value=v) for k,v in
+                            [("p3_0021","200"),("p3_0161","202"),
+                             ("p3_0126","10.1"),("p3_0128","1010"),
+                             ("p3_0156","0")]])
+        def decoded(**kw):
+            r=battery_derived_review(review,**kw)
+            self.assertFalse(r["live_ingest_allowed"])
+            self.assertEqual(r["database_writes"],0)
+            return {x["field_key"]:x for x in r["fields"]}
+        fields=decoded()
+        self.assertEqual(fields["p3_0130"]["state"],"derived_dependency_required")
+        self.assertEqual(fields["p3_0159"]["state"],"derived_dependency_required")
+        fields=decoded(nominal_voltage=50,cycle_rating=6000,power_direction_confirmed=True)
+        self.assertEqual(float(fields["p3_0130"]["value"]),1.0)
+        self.assertEqual(float(fields["p3_0131"]["value"]),100.0)
+        self.assertFalse(fields["p3_0157"]["bms_measured"])
+        self.assertEqual(fields["p3_0158"]["state"],"historical_series_required")
+        self.assertEqual(fields["p3_0159"]["value"],"idle")
+        review["fields"][-1]["value"]="-51"
+        self.assertEqual(decoded(power_direction_confirmed=True)["p3_0159"]["value"],"charging")
+        review["fields"][1]["value"]="300"
+        self.assertEqual(decoded(nominal_voltage=50)["p3_0130"]["nominal_kwh"],"10")
+        review["fields"][2]["value"]="0"
+        self.assertEqual(decoded(nominal_voltage=50)["p3_0130"]["value"],"0")
+        review["fields"][2]["state"]="missing_registers"
+        self.assertEqual(decoded(nominal_voltage=50)["p3_0130"]["state"],"derived_dependency_required")
+        with self.assertRaises(ValueError):
+            decoded(nominal_voltage=0)
+
     def test_classification_preserves_model_and_expression_limits(self):
         self.assertEqual(classify({"rule":1,"registers":[12],"scale":[.1,1]}, {})[0],
                          "model_dependent")
