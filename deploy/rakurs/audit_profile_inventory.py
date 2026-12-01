@@ -551,6 +551,90 @@ def decode_profile_capture(payload, *, variant=None, mppt_count=None,
             "database_writes":0}
 
 
+def battery_derived_review(review, *, nominal_voltage=None, cycle_rating=None,
+                           power_direction_confirmed=False):
+    """Five P3 rule-0 references, with explicit inputs and no live authorization.
+
+    Formulas follow SolarmanBatteryCustomSensor in sensor.py. Capacity
+    estimation requires a separate historical series, not a snapshot.
+    The SOH formula is a throughput-based model, NOT BMS-measured SOH.
+    """
+    from decimal import Decimal, localcontext
+    fields={f["field_key"]:f for f in review["fields"]}
+    def positive(value):
+        if value is None:return None
+        if isinstance(value,bool):raise ValueError("Invalid battery context")
+        number=Decimal(str(value))
+        if not number.is_finite() or number<=0:
+            raise ValueError("Positive finite battery context required")
+        return number
+    voltage=positive(nominal_voltage)
+    rating=positive(cycle_rating)
+    if type(power_direction_confirmed) is not bool:
+        raise ValueError("Explicit direction confirmation required")
+    def read(key):
+        row=fields.get(key,{})
+        if row.get("state")!="candidate" or row.get("value") is None:
+            return None
+        n=Decimal(str(row["value"]))
+        return n if n.is_finite() else None
+    def result(key,state,value=None,**extra):
+        return {"field_key":key,"state":state,"value":value,
+                "profile_verified":False,"live_ingest_allowed":False,**extra}
+    capacity=read("p3_0021")
+    corrected=read("p3_0161")
+    capacity_source="p3_0021"
+    if capacity is not None and capacity<=0:
+        capacity=None
+    if capacity is not None and corrected is not None and corrected>0:
+        if abs(corrected-capacity)<=capacity*Decimal(".05"):
+            capacity=corrected
+            capacity_source="p3_0161"
+    with localcontext() as ctx:
+        ctx.prec=80
+        nominal_kwh=capacity*voltage/1000 if capacity is not None and voltage is not None else None
+        output=[]
+        for key,dependency in (("p3_0130","p3_0126"),("p3_0131","p3_0128")):
+            charge=read(dependency)
+            if charge is None or nominal_kwh is None:
+                output.append(result(key,"derived_dependency_required"))
+            elif charge<0:
+                output.append(result(key,"physical_out_of_range"))
+            else:
+                cycles=charge/nominal_kwh
+                # Preserve P3 total-cycle minimum; zero remains a known
+                # zero but is not silently promoted to a validated value.
+                if key=="p3_0131" and 0<cycles<Decimal(".1"):
+                    output.append(result(key,"physical_out_of_range",raw_result=str(cycles)))
+                else:
+                    output.append(result(key,"candidate",str(cycles),
+                        dependency_keys=[dependency,capacity_source],nominal_kwh=str(nominal_kwh),
+                        method="charge_throughput_equivalent_cycles"))
+        charge=read("p3_0128")
+        if charge is None or nominal_kwh is None or rating is None:
+            output.append(result("p3_0157","derived_dependency_required"))
+        else:
+            soh=100-charge/nominal_kwh/(rating*Decimal(".05"))
+            if charge<0 or not 0<=soh<=100:
+                output.append(result("p3_0157","physical_out_of_range",raw_result=str(soh)))
+            else:
+                output.append(result("p3_0157","candidate",str(soh),
+                    dependency_keys=["p3_0128",capacity_source],method="throughput_soh_estimate",
+                    bms_measured=False,cycle_rating=str(rating)))
+        output.append(result("p3_0158","historical_series_required"))
+        power=read("p3_0156")
+        if power is None or not power_direction_confirmed:
+            output.append(result("p3_0159","derived_dependency_required"))
+        else:
+            output.append(result("p3_0159","candidate",
+                "discharging" if power>50 else "charging" if power<-50 else "idle",
+                dependency_keys=["p3_0156"],method="explicit_p3_power_polarity_threshold"))
+    return {"device_key":review["device_key"],"poll_uid":review["poll_uid"],
+            "payload_sha256":review["payload_sha256"],"profile_sha256":review["profile_sha256"],
+            "fields":output,"nominal_voltage":str(voltage) if voltage is not None else None,
+            "profile_verified":False,"live_ingest_allowed":False,"database_writes":0}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json",action="store_true",help="Emit complete audit JSON to stdout")
