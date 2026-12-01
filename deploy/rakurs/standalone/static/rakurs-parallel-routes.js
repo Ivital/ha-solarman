@@ -171,7 +171,7 @@ function renderInverterAnalytics(cycle,host,devices){
       const data=await api("/parallel/inverter-analytics?date="+encodeURIComponent(date.value));
       if(!current(cycle)||token!==rev||!box.open)return;
       if(data.state!=="available"){out.replaceChildren(createEmpty("Аналітика недоступна",data.state==="sample_limit"?"Перевищено ліміт вибірки; результат не усічено.":"Немає коректних записів за добу."));return;}
-      out.replaceChildren(element("p","subtle",data.frame_count+" часових міток. Середні — за записами, не за тривалістю. PV та AC не дають ККД без повного енергетичного балансу; потужності можуть належати різним сторонам перетворення."));
+      out.replaceChildren(element("p","subtle",data.frame_count+" часових міток · "+(data.invalid_samples??0)+" некоректних записів · "+(data.conflicting_samples??0)+" суперечливих груп виключено. Середні — за записами, не за тривалістю. PV та AC не дають ККД без повного енергетичного балансу; потужності можуть належати різним сторонам перетворення."));
       out.appendChild(table(["Інвертор","PV сер. / макс., кВт","AC сер. / макс., кВт","Температура сер. / макс., °C","Спільні PV / AC записи","Пік PV · архів"],
         data.inverters.map(d=>["Deye №"+d.slot,val(d.pv.mean)+" / "+val(d.pv.max),val(d.ac_output.mean)+" / "+val(d.ac_output.max),val(d.temperature.mean)+" / "+val(d.temperature.max),d.simultaneous_pv_ac_samples,peakLink(d.pv,"pv_power",d.device_key)])));
       add(out,element("h3","","Чотири MPPT"),table(["Трекер","Потужність сер. / макс., кВт","Напруга сер., В","Струм сер., А","Спільні P/U/I","Активні P/U/I","Макс. |P−UI|, кВт","Пік · архів"],
@@ -194,7 +194,7 @@ function renderAnomalies(cycle,host,devices){
   date.value=["year","month","day"].map(k=>parts.find(p=>p.type===k).value).join("-");
   const run=element("button","rv7-range","Перевірити аномалії");run.type="button";
   add(controls,date,run);add(box,element("summary","","Діагностика аномалій · доба"),controls,out);host.appendChild(box);
-  const names={balance_residual:"Нев'язка енергобалансу",shared_counter_difference:"Розбіжність спільного лічильника",mppt_power_residual:"MPPT: P − UI",pv_sum_residual:"PV: розбіжність суми MPPT",pv_pair_difference:"Різниця PV двох Deye",soc_pair_difference:"Розбіжність SOC",load_above_history:"Споживання вище історичної медіани",counter_reset:"Зменшення лічильника",counter_invalid:"Некоректний лічильник",sample_invalid:"Некоректний запис",counter_quality:"Перевірка лічильників",sample_quality:"Перевірка записів"};
+  const names={balance_residual:"Нев'язка енергобалансу",shared_counter_difference:"Розбіжність спільного лічильника",mppt_power_residual:"MPPT: P − UI",pv_sum_residual:"PV: розбіжність суми MPPT",pv_pair_difference:"Різниця PV двох Deye",soc_pair_difference:"Розбіжність SOC",load_above_history:"Споживання вище історичної медіани",counter_reset:"Зменшення лічильника",counter_invalid:"Некоректний лічильник",sample_invalid:"Некоректний запис",sample_conflict:"Суперечливі записи одного каналу",counter_quality:"Перевірка лічильників",sample_quality:"Перевірка записів"};
   const categories={data_quality:"Якість даних",consistency:"Узгодженість",observation:"Спостереження"};
   const units={kWh:"кВт·год",kW:"кВт",percentage_points:"в. п."};
   let rev=0;
@@ -216,7 +216,7 @@ function renderAnomalies(cycle,host,devices){
       for(const [key,label] of Object.entries(categories)){
         const tile=element("div","weather-stat"),events=data.events.filter(e=>e.category===key);
         add(tile,element("small","",label),element("strong","",String(events.length)),element("small","subtle","Групи за годинами та каналами"));stats.appendChild(tile);}
-      add(out,stats,element("p","subtle",data.full_balance_hours+" / "+data.expected_hours+" повних годин енергобалансу · "+data.valid_frame_count+" часових міток. "+(data.sample_state==="sample_limit"?"Ліміт вибірки: перевірки миттєвих показників не виконано.":data.sample_state==="no_data"?"Миттєві записи відсутні.":"Порівнюються лише синхронні значення.")));
+      add(out,stats,element("p","subtle",data.full_balance_hours+" / "+data.expected_hours+" повних годин енергобалансу · "+data.valid_frame_count+" часових міток · "+(data.conflicting_samples??0)+" суперечливих груп виключено. "+(data.sample_state==="sample_limit"?"Ліміт вибірки: перевірки миттєвих показників не виконано.":data.sample_state==="no_data"?"Миттєві записи відсутні.":"Порівнюються лише синхронні значення.")));
       const filter=element("select","");filter.setAttribute("aria-label","Категорія аномалій");
       for(const [k,label] of [["all","Усі категорії"],...Object.entries(categories)]){const opt=element("option","",label);opt.value=k;filter.appendChild(opt);}
       const list=element("div","anomaly-events");add(out,filter,list);
