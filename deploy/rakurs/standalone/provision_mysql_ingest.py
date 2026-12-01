@@ -33,7 +33,7 @@ RUNTIME_COLUMNS=("worker_heartbeat_utc","last_attempt_utc","last_success_utc",
 
 
 def account(host=CLIENT):
-    if host not in (CLIENT,"localhost"):
+    if host not in (CLIENT,"127.0.0.1"):
         raise ValueError("Fixed production or isolated CI account only")
     return f"'rakurs_ingest'@'{host}'"
 
