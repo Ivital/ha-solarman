@@ -238,6 +238,41 @@ class V65ProfileInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decoded(nominal_voltage=0)
 
+    def test_capacity_history_uses_disjoint_monotonic_windows(self):
+        from datetime import datetime, timedelta, timezone
+        from audit_profile_inventory import battery_capacity_history
+        base=datetime(2026,12,1,tzinfo=timezone.utc)
+        reviews=[]
+        for i in range(44):
+            step=i%4
+            # Eleven nonoverlapping 6% SOC windows with 2.4 kWh
+            # throughput: exactly 40 kWh per window.
+            reviews.append(dict(device_key="deye_inverter_1",slave_id=1,
+                context={"variant":0},profile_sha256="b"*64,
+                poll_uid=f"history_{i:04d}",payload_sha256=f"{i:064x}",
+                observed_at_utc=(base+timedelta(minutes=i)).isoformat(),
+                fields=[dict(field_key=k,state="candidate",value=v) for k,v in
+                  [("p3_0156","-1000"),("p3_0155",str(20+2*step)),
+                   ("p3_0128",str(1000+4*(i//4)+0.8*step))]]))
+        r=battery_capacity_history(reviews,power_direction_confirmed=True)
+        self.assertEqual(r["state"],"candidate")
+        self.assertAlmostEqual(float(r["value"]),40)
+        self.assertEqual(len(r["windows"]),11)
+        self.assertEqual(r["retained_windows"],1)
+        self.assertFalse(r["bms_measured"])
+        self.assertFalse(r["live_ingest_allowed"])
+        self.assertEqual(battery_capacity_history(reviews[:-1],
+                         power_direction_confirmed=True)["state"],"insufficient_history")
+        self.assertEqual(battery_capacity_history(reviews)["state"],"derived_dependency_required")
+        self.assertEqual(battery_capacity_history(reviews,
+                         power_direction_confirmed=True,maximum_gap_seconds=30)["state"],
+                         "insufficient_history")
+        with self.assertRaisesRegex(ValueError,"Duplicate poll"):
+            battery_capacity_history(reviews[:1]+reviews[:1],power_direction_confirmed=True)
+        reviews[-1]["device_key"]="deye_inverter_2"
+        with self.assertRaisesRegex(ValueError,"Mixed device"):
+            battery_capacity_history(reviews,power_direction_confirmed=True)
+
     def test_classification_preserves_model_and_expression_limits(self):
         self.assertEqual(classify({"rule":1,"registers":[12],"scale":[.1,1]}, {})[0],
                          "model_dependent")
