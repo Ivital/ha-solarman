@@ -826,16 +826,16 @@ def run():
                                     assert any("Години" in (t.text or "") for s in sheets for t in s.findall(".//s:t",ns))
                                 page.evaluate("window.__rakursOriginalPrint=window.print;window.print=()=>{}")
                                 comparison.get_by_role("button",name="Друк / PDF").click()
-                                report=page.locator("body > .solar-print-report")
-                                assert report.count()==1
-                                assert "Міжрічне порівняння" in report.text_content()
+                                print_report=page.locator("body > .solar-print-report")
+                                assert print_report.count()==1
+                                assert "Міжрічне порівняння" in print_report.text_content()
                                 page.emulate_media(media="print")
-                                assert report.is_visible() and not page.locator(".layout").is_visible()
+                                assert print_report.is_visible() and not page.locator(".layout").is_visible()
                                 pdf=page.pdf(path=str(OUT/f"solar-year-comparison-{width}.pdf"),prefer_css_page_size=True,print_background=True)
                                 assert pdf.startswith(b"%PDF-") and len(pdf)>5000
                                 page.evaluate("window.dispatchEvent(new Event('afterprint'));window.print=window.__rakursOriginalPrint")
                                 page.emulate_media(media="screen")
-                                assert report.count()==0 and page.locator(".layout").is_visible()
+                                assert print_report.count()==0 and page.locator(".layout").is_visible()
                                 print("RAKURS_V61_NATIVE_XLSX_AND_PRINT_PDF=PASS")
                             multi=page.locator(".solar-multiyear")
                             multi.locator("summary").click()
