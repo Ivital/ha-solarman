@@ -5,7 +5,6 @@ operations. Preserve full upstream definitions rather than guessing omitted
 scales, word ordering, model selection or derived expressions from the catalog.
 """
 from collections import Counter
-from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 import argparse
@@ -84,7 +83,7 @@ def inventory(profile_path=PROFILE, catalog_path=CATALOG, reference_path=REFEREN
         key=row["key"]
         if (key in seen or row["group"] != group["group"]
                 or str(row["rule"]) != str(item["rule"])
-                or row["name"] != item["name"]):
+                or row["name"] != (item["name"] or "(unnamed "+item.get("platform","sensor")+")")):
             raise ValueError("Profile identity mismatch: "+key)
         seen.add(key)
         sets=register_sets(item)
@@ -96,7 +95,7 @@ def inventory(profile_path=PROFILE, catalog_path=CATALOG, reference_path=REFEREN
         result.append({"key":key,"group":group["group"],"name":item["name"],
             "classification":state,"review_reasons":reasons,
             "pack":group.get("pack"),"registers":actual,
-            "register_sets_lsw_first":sets,
+            "register_sets_source_order":sets,
             "document_shared_addresses":[a for a in actual if zones.get(a,{}).get("origin")=="both"],
             "definition":item,
             "group_constraints":{k:v for k,v in group.items() if k!="items"},
