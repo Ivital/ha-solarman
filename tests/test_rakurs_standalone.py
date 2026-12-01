@@ -157,6 +157,37 @@ class StandaloneMySqlTests(unittest.TestCase):
                 self.assertEqual(self.client.get("/api/v1/weather/poa?date=2025-01-01&"+query).status_code,400)
             self.assertEqual(report.call_count,1)
 
+    def test_counter_boundary_coverage_is_not_sampling_continuity(self):
+        from datetime import timedelta
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1)
+        raw={"unit":"kWh","n":2,"valid_n":2,"first_at":lo,"last_at":hi,
+             "opening":Decimal(10),"closing":Decimal(11),"decreases":0,"max_gap_us":3600000000}
+        reading=module.profile_reading(raw,lo,hi)
+        self.assertEqual(reading["status"],"full")
+        self.assertEqual(reading["max_gap_seconds"],3600)
+        channels={k:dict(reading) for k in module.BALANCE_CHANNELS}
+        channels["pv2"]["max_gap_seconds"]=1800
+        profile={"period":"day","date":"2026-01-01","sources":{},"buckets":[
+            {"start":lo,"end":hi,"label":"02:00","local_key":"02:00+0200","channels":channels}]}
+        result=module.balance_report(profile)
+        self.assertEqual(result["summary"]["coverage_pct"],100)
+        self.assertFalse(result["sampling"]["continuity_verified"])
+        self.assertEqual(result["sampling"]["channels"]["pv1"]["max_gap_seconds"],3600)
+        self.assertEqual(result["sampling"]["channels"]["pv2"]["max_gap_seconds"],1800)
+        self.assertEqual(result["sampling"]["channels"]["pv1"]["windows_with_gap"],1)
+        channels["pv2"]["status"]="reset"
+        self.assertIsNone(module.balance_report(profile)["sampling"]["channels"]["pv1"]["max_gap_seconds"])
+
+    def test_signals_catalog_exists_semijoin(self):
+        with patch.object(module,"rows",return_value=[{"signal_key":"pv_power","label_uk":"PV","unit":"kW"}]) as read:
+            r=self.client.get("/api/v1/signals")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["signals"][0]["signal_key"],"pv_power")
+            sql=read.call_args.args[0]
+            self.assertIn("WHERE EXISTS (SELECT 1 FROM rakurs_samples",sql)
+            self.assertIn("LIMIT 500",sql)
+            self.assertNotIn("JOIN rakurs_samples",sql)
+
     def test_aligned_energy_balance_and_shared_disagreement(self):
         from datetime import timedelta
         lo=datetime(2026,1,1); hi=lo+timedelta(hours=1)
