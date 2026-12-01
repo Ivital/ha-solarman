@@ -42,6 +42,36 @@ class V65ProfileInventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"register mismatch"):
                 inventory(catalog_path=path)
 
+    def test_nested_register_layouts_preserve_all_model_alternatives(self):
+        from audit_profile_inventory import register_sets
+        self.assertEqual(register_sets({"sensors":[{"registers":[[],[536]]},
+                                                    {"registers":[527,528]}]}),
+                         [[536],[527,528]])
+        with self.assertRaises(ValueError):
+            register_sets({"registers":[1,[2]]})
+
+    def test_numeric_reference_conversion_is_explicit_and_never_falls_back(self):
+        from audit_profile_inventory import decode_scalar_reference
+        def decode(item,words,**kwargs):
+            state,_=classify(item,{})
+            return decode_scalar_reference({"definition":item,"classification":state},
+                                           words,**kwargs)
+        base={"rule":3,"registers":[516,517],"scale":.1}
+        result=decode(base,[2,1])
+        self.assertEqual(result["value"],"6553.8")
+        self.assertFalse(result["live_ingest_allowed"])
+        self.assertEqual(decode({"rule":2,"registers":[591],"scale":.01},[65535])["value"],"-0.01")
+        self.assertEqual(decode({"rule":1,"registers":[100],"offset":1000,"scale":.1},[1250])["value"],"25.0")
+        variants={"rule":1,"registers":[100],"scale":[.01,.1]}
+        self.assertEqual(decode(variants,[5123])["state"],"variant_required")
+        self.assertEqual(decode(variants,[5123],variant=0)["value"],"51.23")
+        self.assertEqual(decode(variants,[5123],variant=1)["value"],"512.3")
+        self.assertEqual(decode(dict(base,range={"min":1,"default":99}),[0,0])["state"],"raw_out_of_range")
+        self.assertEqual(decode(dict(base,validation={"max":1,"default":99}),[2,1])["state"],"physical_out_of_range")
+        self.assertEqual(decode(dict(base,lookup=[]),[2,1])["state"],"unsupported_reference")
+        with self.assertRaises(ValueError):
+            decode(base,[True,1])
+
     def test_classification_preserves_model_and_expression_limits(self):
         self.assertEqual(classify({"rule":1,"registers":[12],"scale":[.1,1]}, {})[0],
                          "model_dependent")
