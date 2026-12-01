@@ -1678,6 +1678,44 @@ HEATMAP_METRICS={"pv":((1,"pv_energy_total"),(2,"pv_energy_total")),
                  "export":((1,"grid_export_total"),),"charge":((1,"battery_charge_total"),),
                  "discharge":((1,"battery_discharge_total"),)}
 
+def heatmap_counter_rows(device_id,key,buckets):
+    """One indexed month range, with boundary samples assigned to both hours.
+
+    All supplied buckets must be contiguous one-hour UTC windows. Kyiv DST
+    changes only their local labels, not their duration. Preserve the same
+    closed-window reset, null and sample-gap semantics as profile_counter_rows.
+    """
+    if not buckets:return []
+    lo=buckets[0][0]; hi=buckets[-1][1]
+    if len(buckets)>745 or any(
+            start!=lo+timedelta(hours=i) or end!=start+timedelta(hours=1)
+            for i,(start,end,_,_) in enumerate(buckets)):
+        raise ValueError("Expected contiguous hourly UTC windows within one month")
+    # Read only one counter per device. Exact UTC hour boundary rows belong
+    # to the preceding and following hour, except the outermost boundaries.
+    return rows(
+        "WITH raw AS (SELECT s.id AS sid,s.signal_key,s.unit,"
+        "m.observed_at_utc AS t,m.value_decimal AS v,"
+        "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
+        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
+        "ON m.device_id=%s AND m.signal_id=s.id "
+        "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key=%s), "
+        "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,"
+        "sid,signal_key,unit,t,v FROM raw CROSS JOIN "
+        "(SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
+        "WHERE (c.previous_hour=0 AND us<%s) OR "
+        "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)), "
+        "ordered AS (SELECT bucket,signal_key,unit,t,v,"
+        "LAG(v) OVER (PARTITION BY bucket,sid ORDER BY t) AS prev,"
+        "LAG(t) OVER (PARTITION BY bucket,sid ORDER BY t) AS prev_at FROM assigned) "
+        "SELECT bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,"
+        "MIN(t) AS first_at,MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
+        "SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases,"
+        "MAX(TIMESTAMPDIFF(MICROSECOND,prev_at,t)) AS max_gap_us "
+        "FROM ordered GROUP BY bucket,signal_key,unit",
+        (lo,device_id,lo,hi,key,len(buckets)*3600000000))
+
+
 def energy_heatmap_report(buckets,metric,devices,found):
     zone=ZoneInfo("Europe/Kyiv")
     slots={int(d["slot_no"]):d for d in devices}
@@ -1733,13 +1771,13 @@ def energy_heatmap():
     devices=parallel_registered_devices()
     slots={int(d["slot_no"]):d for d in devices}
     found={}
-    # <=168 hour-bound rows per statement, independent of month length/DST.
+    # One bounded indexed range per selected counter, rather than up to
+    # five separate 168-bound statements per counter.
     for slot,key in HEATMAP_METRICS[metric]:
         device=slots.get(slot)
         if not device:continue
-        for offset in range(0,len(buckets),168):
-            for r in profile_counter_rows(device["id"],[key],buckets[offset:offset+168]):
-                found[(slot,key,offset+int(r["bucket"]))]=r
+        for r in heatmap_counter_rows(device["id"],key,buckets):
+            found[(slot,key,int(r["bucket"]))]=r
     return jsonify(serialize({"month":month,**energy_heatmap_report(buckets,metric,devices,found)}))
 
 
