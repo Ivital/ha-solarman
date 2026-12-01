@@ -9,6 +9,7 @@ from .poll_worker import poll_probe, ready_devices
 from .modbus_archive import normalize, persist
 from .register_decoder import plan_candidate_reads
 import os
+import secrets
 
 
 def _identity(device):
@@ -32,8 +33,9 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None):
     plan = plan_candidate_reads()["requests"]
     deadline = monotonic() + maximum_seconds
     receipts = []
+    cycle_id = "v64g_" + secrets.token_hex(16)
     state = "complete"
-    for group in plan:
+    for ordinal, group in enumerate(plan, 1):
         with db.cursor() as cur:
             cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
             switch = cur.fetchone()
@@ -71,6 +73,8 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None):
             if (frame["function_code"], frame["start_address"], frame["requested_count"]) != (
                     group["function_code"], group["start_address"], group["register_count"]):
                 raise ValueError("Unexpected raw capture register range")
+            # Link only captures from this invocation, even after restart.
+            payload = dict(payload, poll_uid=f"{cycle_id}_{ordinal:02d}")
             # Archive each independently verified raw reply before the next
             # request; no partial group is relabeled as successful telemetry.
             receipt = persist(db, payload)
@@ -83,7 +87,7 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None):
         except (OSError, ValueError, RuntimeError) as exc:
             state = "failed_" + type(exc).__name__
             break
-    return {"state": state, "planned_groups": len(plan),
+    return {"state": state, "cycle_id": cycle_id, "planned_groups": len(plan),
             "archived_groups": len(receipts), "receipts": receipts,
             "profile_verified": False, "live_ingest_allowed": False,
             "control_commands": False}
