@@ -88,6 +88,31 @@ def candidate_fields():
         Field("output_frequency", "Hz", (0x027E,), Decimal(".01")),
         Field("load_frequency", "Hz", (0x028F,), Decimal(".01")),
     ))
+    # V105.3 (2024-07-10), pp. 37–38: each total is explicitly
+    # low word followed by high word, 0.1 kWh. Reverse address order
+    # for the decoder's explicit MSW-first representation.
+    for key, daily, low in (
+        ("battery_charge", 514, 516),
+        ("battery_discharge", 515, 518),
+        ("grid_import", 520, 522),
+        ("grid_export", 521, 524),
+        ("load_energy", 526, 527),
+    ):
+        f.extend((
+            Field(key + "_day", "kWh", (daily,), Decimal(".1")),
+            Field(key + "_total", "kWh", (low + 1, low), Decimal(".1")),
+        ))
+    # V105.3 pp. 41–43: battery 1 signed current, three grid
+    # phase voltages and six explicitly signed CT currents.
+    f.append(Field("battery1_current", "A", (591,), Decimal(".01"), signed=True))
+    for i in range(1, 4):
+        f.extend((
+            Field(f"grid_l{i}_voltage", "V", (597 + i,), Decimal(".1")),
+            Field(f"internal_ct{i}_current", "A", (609 + i,), Decimal(".01"), signed=True),
+            Field(f"external_ct{i}_current", "A", (612 + i,), Decimal(".01"), signed=True),
+        ))
+    # PV lifetime 534/535 is marked reserved in the supplied document.
+    # Do not treat it as a validated production counter.
     return tuple(f)
 
 
@@ -135,7 +160,7 @@ def decode_candidate(payload, fields=None):
             row["state"] = "incomplete_frame"
         result.append(row)
     return {"device_key": item["device_key"], "poll_uid": item["poll_uid"],
-            "slave_id": item["slave_id"], "profile": "deye_p3_candidate_subset",
+            "slave_id": item["slave_id"], "profile": "deye_p3_v1053_candidate_subset",
             "profile_verified": False, "live_ingest_allowed": False,
             "fields": result}
 
