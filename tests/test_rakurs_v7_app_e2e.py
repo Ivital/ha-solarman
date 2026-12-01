@@ -239,6 +239,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+        elif path == "/api/v1/weather/pv-comparison":
+            s={"hours":1,"archive_kwh":2,"poa_wh_m2":500,"specific_kwh_kwp":.4,"scenario_kwh":None,"archive_to_scenario_pct":None}
+            self.reply({"state":"available","expected_hours":24,"arrays":[{"slot":slot,"matched":s,"common":s} for slot in (1,2)],"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","arrays":[{"slot":slot,"counter_status":"full","resource_hours":1,"expected_hours":1,"archive_kwh":2,"scenario_kwh":None} for slot in (1,2)]}]})
         elif path == "/api/v1/weather/poa/multiyear":
             months=[{"month":i,"hours":720 if i==4 else 0,"expected_hours":720} for i in range(1,13)]
             arrays=[{"slot":slot,"monthly":[{"best_tilts":[15] if i==4 else []} for i in range(1,13)],"plans":[]} for slot in (1,2)]
@@ -850,6 +853,14 @@ def run():
                             assert "Недостатнє покриття" in multi.inner_text()
                             assert "15°" in multi.inner_text()
                             multi.screenshot(path=str(OUT/f"solar-multiyear-{width}.png"))
+                            pvcomp=page.locator(".solar-pv-comparison")
+                            pvcomp.locator("summary").first.click()
+                            pvcomp.get_by_role("button",name="Порівняти виробіток").click()
+                            pvcomp.locator(".weather-stat").first.wait_for()
+                            assert "Абсолютний сценарій недоступний" in pvcomp.inner_text()
+                            assert "1 / 24 год" in pvcomp.inner_text()
+                            assert pvcomp.locator(".solar-export-actions button").count()==3
+                            pvcomp.screenshot(path=str(OUT/f"solar-pv-comparison-{width}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2

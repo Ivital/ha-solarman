@@ -553,6 +553,46 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
     return result
 
 
+def hourly_potential(lo,hi,params,path=DB,nasa_path=nasa.DB):
+    """Fixed scenario on independent resource hours; no inferred installed capacity."""
+    try:con=nasa.connect_read(path)
+    except FileNotFoundError:return {}
+    try:
+        con.row_factory=sqlite3.Row
+        meta=dict(con.execute("SELECT key,value FROM metadata"))
+        latitude,longitude=map(float,json.loads(meta["site"]))
+        records=[dict(r) for r in con.execute("SELECT * FROM solar WHERE stamp>=? AND stamp<? AND reliability>0 ORDER BY stamp",(lo,hi))]
+    finally:con.close()
+    temps={}
+    if params["thermal"]:
+        try:con=nasa.connect_read(nasa_path)
+        except FileNotFoundError:return {}
+        try:
+            if dict(con.execute("SELECT key,value FROM metadata")).get("site")!=meta.get("site"):
+                raise ValueError("CAMS and NASA site mismatch")
+            temps=dict(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",(lo,hi)))
+        finally:con.close()
+    planes={a["slot"]:(a["tilt"],a["azimuth"]) for a in params["arrays"]}
+    geometry={p:prepared_geometry(*p) for p in set(planes.values())}
+    out={}
+    for row in records:
+        t=row["stamp"]
+        temp=temps.get(t)
+        if params["thermal"] and (temp is None or not math.isfinite(temp)):continue
+        daylight=[v for offset in range(150,3600,300) if (v:=sun_vector(t+offset,latitude,longitude))[2]>0] if row["bni_wh_m2"]>0 else []
+        if row["bni_wh_m2"]>0 and not daylight:continue
+        projected={p:prepared_poa(row,daylight,g,params["albedo"]) for p,g in geometry.items()}
+        values={}
+        for a in params["arrays"]:
+            poa_value=projected[planes[a["slot"]]]
+            if poa_value is None:continue
+            specific=optimization_yield(poa_value,a,params,temp)
+            values[a["slot"]]={"poa_wh_m2":poa_value,"specific_kwh_kwp":specific,
+                "scenario_kwh":specific*a["kwp"] if a["kwp"] is not None else None}
+        out[t]=values
+    return out
+
+
 def multiyear_optimization(years,params,path=DB,nasa_path=nasa.DB):
     """Common UTC calendar hours, equal year weights, no missing-hour imputation."""
     years=list(years)

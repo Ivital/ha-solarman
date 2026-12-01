@@ -218,6 +218,40 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=2026-01-01").get_json()["state"],"sample_limit")
             self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=bad").status_code,400)
 
+    def test_pv_comparison_exact_full_coverage(self):
+        from datetime import timedelta,timezone
+        from standalone.solar_resource import optimization_parameters
+        lo=datetime(2026,1,1); hi=lo+timedelta(hours=1)
+        buckets=[(lo,hi,"02:00","02:00+0200"),(hi,hi+timedelta(hours=1),"03:00","03:00+0200")]
+        devices=[{"id":1,"slot_no":1},{"id":2,"slot_no":2}]
+        def counter(v,start=lo,end=hi):
+            return {"unit":"kWh","n":2,"valid_n":2,"opening":Decimal(10),"closing":Decimal(10+v),"first_at":start,"last_at":end,"decreases":0}
+        counters={(1,0):counter(2),(2,0):counter(3),(1,1):counter(0,hi,hi+timedelta(hours=1))}
+        t=int(lo.replace(tzinfo=timezone.utc).timestamp())
+        params=optimization_parameters({"kwp2":"10"})
+        potential={t:{1:{"poa_wh_m2":500,"specific_kwh_kwp":.4,"scenario_kwh":None},2:{"poa_wh_m2":500,"specific_kwh_kwp":.4,"scenario_kwh":4}}}
+        r=module.pv_resource_comparison(buckets,devices,counters,potential,params)
+        self.assertEqual(r["expected_hours"],2)
+        self.assertEqual(r["arrays"][0]["matched"]["archive_kwh"],2)
+        self.assertIsNone(r["arrays"][0]["matched"]["scenario_kwh"])
+        self.assertEqual(r["arrays"][1]["common"]["archive_to_scenario_pct"],75)
+        self.assertEqual(r["arrays"][1]["common"]["difference_kwh"],-1)
+        self.assertEqual(r["buckets"][1]["arrays"][0]["state"],"resource_incomplete")
+        self.assertIsNone(r["buckets"][1]["arrays"][0]["archive_kwh"])
+        counters[(2,0)]=counter(3,lo+timedelta(minutes=1),hi)
+        r=module.pv_resource_comparison(buckets,devices,counters,potential,params)
+        self.assertEqual(r["arrays"][0]["common"]["hours"],0)
+        self.assertEqual(r["arrays"][0]["matched"]["hours"],1)
+
+    def test_pv_comparison_api_no_network(self):
+        with patch("standalone.solar_resource.hourly_potential",return_value={}) as model,patch.object(module,"parallel_registered_devices",return_value=[]):
+            r=self.client.get("/api/v1/weather/pv-comparison?date=2026-01-01&period=day")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["state"],"no_matched_intervals")
+            self.assertEqual(r.get_json()["expected_hours"],24)
+            model.assert_called_once()
+            self.assertEqual(self.client.get("/api/v1/weather/pv-comparison?date=bad").status_code,400)
+
     def test_energy_balance_api_read_only(self):
         with patch.object(module,"build_energy_profile",return_value={"period":"day","date":"2026-01-01","sources":{},"buckets":[]}) as build:
             r=self.client.get("/api/v1/energy/balance?period=day&date=2026-01-01")

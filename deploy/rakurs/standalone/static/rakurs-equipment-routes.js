@@ -467,7 +467,7 @@ function annualTiltStrategies(data){
   }return box;
 }
 // Local export of the exact response already displayed, without API calls.
-const solarReportNames={"pv-forecast":"Прогноз сонячного виробітку","multiyear-optimization":"Багаторічна оптимізація нахилу","year-comparison":"Міжрічне порівняння","tilt-optimization":"Оптимізація нахилу","poa-scenario":"Опромінення площини панелей"};
+const solarReportNames={"pv-comparison":"Порівняння архівної та сценарної генерації","pv-forecast":"Прогноз сонячного виробітку","multiyear-optimization":"Багаторічна оптимізація нахилу","year-comparison":"Міжрічне порівняння","tilt-optimization":"Оптимізація нахилу","poa-scenario":"Опромінення площини панелей"};
 const solarReportLabels={state:"Стан",source:"Джерело",provider:"Постачальник",model:"Модель",method:"Метод",period:"Період",date:"Дата",start:"Початок UTC",end:"Кінець UTC",start_utc:"Початок UTC",end_utc:"Кінець UTC",updated_at_utc:"Оновлено UTC",hours:"Години",expected_hours:"Очікувані години",common_hours:"Спільні години",coverage_hours:"Години покриття",complete:"Повне покриття",annual_eligible:"Достатнє річне покриття",minimum_month_coverage_pct:"Мін. покриття місяця, %",slot:"Deye №",tilt:"Нахил, °",azimuth:"Азимут, °",kwp:"DC, кВтₚ",ac_kw:"AC, кВт",ac_limit_kw:"AC-ліміт, кВт",pr:"PR",performance_ratio:"PR",thermal:"Температурна корекція",noct_c:"NOCT, °C",gamma_per_c:"Температурний коефіцієнт, 1/°C",albedo:"Альбедо",month:"Місяць",year:"Рік",years:"Роки",label:"Інтервал",specific_kwh_kwp:"кВт·год/кВтₚ",scenario_kwh:"Сценарій, кВт·год",estimated_kwh:"Оцінка, кВт·год",poa_wh_m2:"POA, Вт·год/м²",ghi_wh_m2:"GHI, Вт·год/м²",gti_w_m2:"GTI, Вт/м²",kw:"Потужність, кВт",gain_pct:"Приріст, %",delta_pct:"Зміна, %",changes:"Кількість змін",max_changes:"Ліміт змін",tilts:"Нахили, °",change_months:"Місяці зміни",best_tilts:"Найкращі нахили, °",beam_wh_m2:"Пряме, Вт·год/м²",diffuse_wh_m2:"Розсіяне, Вт·год/м²",reflected_wh_m2:"Відбите, Вт·год/м²"};
 const solarSectionLabels={scenario:"Параметри сценарію",summary:"Підсумок",arrays:"Масиви",baseline:"Базовий нахил",best_available:"Найкращий доступний",candidates:"Варіанти нахилу",monthly:"Місячні результати",strategies:"Стратегії",plans:"Плани",year_values:"Результати за роками",values:"Значення",buckets:"Інтервали",hours:"Погодинні результати",available_values:"Наявні значення"};
 function solarLabel(key){return key.split(".").map(k=>solarReportLabels[k]||solarSectionLabels[k]||k).join(" · ");}
@@ -664,6 +664,50 @@ function renderYearComparison(cycle,host,controls,thermal,ac){
     finally{if(token===revision)run.disabled=false;}
   };
 }
+function renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period){
+  const box=element("details","product-analytics solar-pv-comparison"),out=element("div",""),run=element("button","rv7-range","Порівняти виробіток");
+  run.type="button";
+  add(box,element("summary","","Архівний виробіток та сонячний потенціал"),element("p","subtle","Використовуються дата, період, геометрія, PR, температурна модель й AC-ліміт з інженерного сценарію вище. Доба — години, місяць — доби, рік — місяці. Враховуються лише повністю покриті інтервали."),run,out);host.appendChild(box);
+  let rev=0;
+  const fmt=(v,f=1)=>v==null?"—":pretty(Number(v)*f,3);
+  const invalidate=()=>{rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть порівняння."));};
+  for(const f of [date,period,thermal,...Object.values(controls),...Object.values(ac)])f.addEventListener("change",invalidate);
+  box.addEventListener("toggle",()=>{if(!box.open){rev++;run.disabled=false;}});
+  run.onclick=async()=>{
+    if(!box.open||!current(cycle))return;
+    if(!date.value||Object.entries(controls).some(([k,v])=>(!k.startsWith("kwp")&&!v.value.trim())||v.validity?.valid===false)||Object.values(ac).some(v=>v.validity?.valid===false)){out.replaceChildren(createEmpty("Некоректні параметри","Перевірте сценарій."));return;}
+    const token=++rev,query=new URLSearchParams({date:date.value,period:period.value,thermal:thermal.value});
+    for(const [k,v] of Object.entries({...controls,...ac}))query.set(k,v.value);
+    run.disabled=true;out.replaceChildren(element("p","subtle","Зіставлення CAMS та архівних лічильників…"));
+    try{
+      const data=await api("/weather/pv-comparison?"+query);
+      if(!current(cycle)||token!==rev||!box.open)return;
+      if(!data.arrays){out.replaceChildren(createEmpty("Порівняння недоступне","Перевірте архів сонячного ресурсу."));return;}
+      out.replaceChildren(element("p","subtle","Архівні значення не є незалежно верифікованим вимірюванням. Модельний виробіток залежить від заданого DC, PR та інших припущень. Різниця не означає фізичні втрати або ККД."));
+      const stats=element("div","weather-stats");
+      for(const a of data.arrays){
+        const s=a.matched,tile=element("div","weather-stat");
+        add(tile,element("small","","Deye №"+a.slot+" · "+s.hours+" / "+data.expected_hours+" год"),element("strong","",fmt(s.archive_kwh)+" кВт·год · архів"),
+          element("small","subtle","POA: "+fmt(s.poa_wh_m2,.001)+" кВт·год/м² · питомий потенціал: "+fmt(s.specific_kwh_kwp)+" кВт·год/кВтₚ"),
+          element("small","subtle",s.scenario_kwh==null?"Абсолютний сценарій недоступний без DC або покриття":"Сценарій "+fmt(s.scenario_kwh)+" кВт·год · архів/сценарій "+fmt(s.archive_to_scenario_pct)+"%"),
+          element("small","subtle","Спільно з другим Deye: "+a.common.hours+" год"));stats.appendChild(tile);
+      }
+      add(out,stats,solarExportButton(data,"pv-comparison"));
+      const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
+      for(const slot of [1,2]){
+        const lines=[["archive_kwh","Архів","#4788e6"],["scenario_kwh","Сценарій","#bf841a"]].map(([key,label,color])=>({label,key:"pv_power",slot,color,dashed:key==="scenario_kwh",points:b.map(x=>({observed_at_utc:x.start,value_decimal:x.arrays.find(a=>a.slot===slot)?.[key]??null}))}));
+        if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(out,element("h3","","Deye №"+slot+" · виробіток"),multiDeviceChart(lines,"кВт·год",first,last));
+      }
+      const detail=element("details",""),wrap=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),rows=element("tbody","");
+      detail.appendChild(element("summary","","Покриття та результати за інтервалами"));
+      for(const label of ["Інтервал · Київ","Deye","Лічильник","Ресурс, год","Архів, кВт·год","Сценарій, кВт·год"])tr.appendChild(element("th","",label));head.appendChild(tr);
+      const states={full:"Повний",partial:"Частковий",missing:"Відсутній",invalid:"Некоректний",reset:"Скидання"};
+      for(const x of b)for(const a of x.arrays){const row=element("tr","");for(const v of [x.local_key,String(a.slot),states[a.counter_status]||a.counter_status,a.resource_hours+"/"+a.expected_hours,fmt(a.archive_kwh),fmt(a.scenario_kwh)])row.appendChild(element("td","",v));rows.appendChild(row);}
+      add(table,head,rows);wrap.appendChild(table);detail.appendChild(wrap);out.appendChild(detail);
+    }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Порівняння недоступне","Повторіть запит."));}
+    finally{if(token===rev)run.disabled=false;}
+  };
+}
 function renderPoaScenario(cycle,host=main,profile=null){
   const box=element("details","product-analytics product-poa-history"),tools=element("div","product-analytics-controls"),body=element("div","");
   box.appendChild(element("summary","","Опромінення площини панелей · сценарний розрахунок"));
@@ -777,6 +821,7 @@ function renderPoaScenario(cycle,host=main,profile=null){
   box.addEventListener("toggle",()=>{if(!box.open){optRev++;optimize.disabled=false;}});
   renderYearComparison(cycle,host,controls,thermal,ac);
   renderMultiyearOptimization(cycle,host,controls,thermal,ac);
+  renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period);
 }
 async function renderLoadProfile(host,cycle,devices){
   const device=devices?.[0];

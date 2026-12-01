@@ -308,3 +308,16 @@ try:profile.validate(bad)
 except ValueError:pass
 else:raise AssertionError("unknown key accepted")
 print("RAKURS_V61_PV_PROFILE_PROVENANCE_AND_EXPLICIT_OVERRIDES=PASS")
+
+# V62: fixed-geometry hourly model preserves exact resource hours and unknown capacity.
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p:(p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"),patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+        m.publish(rows,meta,p)
+        lo=rows[0][0];hi=lo+3600
+        result=m.hourly_potential(lo,hi,opt,p)
+        assert set(result)=={lo}
+        assert set(result[lo])=={1,2}
+        assert all(v["scenario_kwh"] is None for v in result[lo].values())
+        assert m.hourly_potential(lo,hi,clipped,p,Path(folder)/"absent")=={}
+print("RAKURS_V62_HOURLY_PV_RESOURCE=PASS")

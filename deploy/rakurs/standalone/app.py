@@ -1574,6 +1574,88 @@ def solar_poa_optimize():
         return jsonify({"state":"unavailable","arrays":[]})
 
 
+def pv_resource_comparison(buckets,devices,counters,potential,params):
+    """Compare only complete UTC-aligned calendar intervals, not estimated losses."""
+    arrays={a["slot"]:a for a in params["arrays"]}
+    slots={d["slot_no"]:d for d in devices}
+    expected=sum(int((hi-lo).total_seconds()//3600) for lo,hi,_,_ in buckets)
+    def accumulator():
+        return {"hours":0,"intervals":0,"archive_kwh":0.,"poa_wh_m2":0.,"specific_kwh_kwp":0.,"scenario_kwh":0.}
+    sums={s:accumulator() for s in (1,2)}
+    common={s:accumulator() for s in (1,2)}
+    def finish(acc,slot):
+        v=dict(acc)
+        if not v["hours"]:
+            for k in ("archive_kwh","poa_wh_m2","specific_kwh_kwp","scenario_kwh"):v[k]=None
+        if arrays[slot]["kwp"] is None:v["scenario_kwh"]=None
+        model=v["scenario_kwh"]
+        v["archive_to_scenario_pct"]=round(100*v["archive_kwh"]/model,4) if model is not None and model>0 else None
+        v["difference_kwh"]=round(v["archive_kwh"]-model,6) if model is not None else None
+        v["coverage_pct"]=round(100*v["hours"]/expected,4) if expected else 0
+        return v
+    def accumulate(acc,v,hours):
+        acc["hours"]+=hours;acc["intervals"]+=1
+        for k in ("archive_kwh","poa_wh_m2","specific_kwh_kwp","scenario_kwh"):
+            if v[k] is not None:acc[k]+=v[k]
+    result=[]
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        start=int(lo.replace(tzinfo=timezone.utc).timestamp())
+        end=int(hi.replace(tzinfo=timezone.utc).timestamp())
+        stamps=range(start,end,3600)
+        hours=len(stamps)
+        by_slot=[]
+        for slot in (1,2):
+            device=slots.get(slot)
+            reading=profile_reading(counters.get((device["id"],i)) if device else None,lo,hi)
+            window=counter_window(reading)
+            complete=reading["status"]=="full" and window is not None and window[:2]==(lo,hi)
+            model=[potential[t][slot] for t in stamps if t in potential and slot in potential[t]]
+            entry={"slot":slot,"counter_status":reading["status"],"resource_hours":len(model),"expected_hours":hours,
+                   "state":"matched" if complete and len(model)==hours else "counter_incomplete" if not complete else "resource_incomplete",
+                   "archive_kwh":None,"poa_wh_m2":None,"specific_kwh_kwp":None,"scenario_kwh":None}
+            if entry["state"]=="matched":
+                entry.update(archive_kwh=float(window[2]),poa_wh_m2=sum(m["poa_wh_m2"] for m in model),
+                    specific_kwh_kwp=sum(m["specific_kwh_kwp"] for m in model),
+                    scenario_kwh=sum(m["scenario_kwh"] for m in model) if arrays[slot]["kwp"] is not None else None)
+                accumulate(sums[slot],entry,hours)
+            by_slot.append(entry)
+        both=all(v["state"]=="matched" for v in by_slot)
+        if both:
+            for v in by_slot:accumulate(common[v["slot"]],v,hours)
+        result.append({"start":lo,"end":hi,"label":label,"local_key":local_key,"common":both,"arrays":by_slot})
+    return {"state":"available" if any(v["hours"] for v in sums.values()) else "no_matched_intervals",
+            "source":"CAMS Radiation Service v4.6","temperature_source":"NASA POWER" if params["thermal"] else None,
+            "scenario":params,"expected_hours":expected,"physical_efficiency_verified":False,"archive_provenance_verified":False,
+            "arrays":[{"slot":s,"matched":finish(sums[s],s),"common":finish(common[s],s)} for s in (1,2)],
+            "buckets":result}
+
+
+@app.get("/api/v1/weather/pv-comparison")
+def solar_pv_comparison():
+    import sqlite3
+    from .solar_resource import optimization_parameters,hourly_potential
+    from .pv_profile import arguments
+    day,period=energy_profile_request()
+    try:
+        if day.year<2025:raise ValueError("year")
+        params=optimization_parameters(arguments(request.args))
+    except (OSError,ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри сценарію PV")
+    buckets=profile_bounds(day,period)
+    lo=int(buckets[0][0].replace(tzinfo=timezone.utc).timestamp())
+    hi=int(buckets[-1][1].replace(tzinfo=timezone.utc).timestamp())
+    try:potential=hourly_potential(lo,hi,params)
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","buckets":[]})
+    devices=parallel_registered_devices()
+    counters={}
+    for d in devices:
+        for r in profile_counter_rows(d["id"],["pv_energy_total"],buckets):
+            counters[(d["id"],int(r["bucket"]))]=r
+    return jsonify(serialize({"period":period,"date":day.date().isoformat(),
+        **pv_resource_comparison(buckets,devices,counters,potential,params)}))
+
+
 @app.get("/api/v1/weather/poa/multiyear")
 def solar_poa_multiyear():
     import sqlite3

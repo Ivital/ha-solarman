@@ -195,7 +195,7 @@ function prepare(mode = "seeded") {
   const requestedModules=[];
   doc.head={appendChild(script){
     requestedModules.push(script.src);
-    const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system|archive|equipment|trend|parallel)-routes\.js)\?v=rakurs-energy-monitor-20261129-54(?:-r(?:1[12356789]|2[01]))?$/);
+    const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system|archive|equipment|trend|parallel)-routes\.js)\?v=rakurs-energy-monitor-20261129-54(?:-r(?:1[12356789]|2[012]))?$/);
     assert(match,"Unexpected route module URL: "+script.src);
     script.remove=()=>{};
     vm.runInNewContext(fs.readFileSync(path.join(root,"static",match[1]),"utf8"),sandbox,{filename:match[1]});
@@ -745,7 +745,7 @@ async function run() {
   byClass(app.main,"solar-tab")[4].listeners.click();
   assert.equal(byClass(app.main,"solar-pane-technical")[0].hidden,false);
   assert.equal(byClass(app.main,"solar-pane-overview")[0].hidden,true);
-  assert.equal(app.requestedModules.filter(u=>u.endsWith("rakurs-equipment-routes.js?v=rakurs-energy-monitor-20261129-54-r21")).length,1,"V61 equipment module loaded exactly once with its new cache key");
+  assert.equal(app.requestedModules.filter(u=>u.endsWith("rakurs-equipment-routes.js?v=rakurs-energy-monitor-20261129-54-r22")).length,1,"V62 equipment module loaded exactly once with its new cache key");
   console.log("CLARITY_SIGNAL_FILTER=PASS");
 
   app.loc.hash="#/history";
