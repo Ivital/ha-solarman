@@ -562,18 +562,39 @@ def inverter_sample_statistics(points):
             "min":min(v for _,v in points),"max":peak[1],"max_at":peak[0]}
 
 
+def insert_exact_sample(frames, conflicts, stamp, slot, key, value):
+    """Collapse identical reports; exclude contradictory readings at one instant."""
+    identity=(stamp,slot,key)
+    if identity in conflicts:
+        return False
+    frame=frames.setdefault(stamp,{})
+    channel=(slot,key)
+    if channel in frame and frame[channel]!=value:
+        del frame[channel]
+        if not frame:
+            del frames[stamp]
+        conflicts.add(identity)
+        return True
+    frame[channel]=value
+    return False
+
+
 def inverter_analytics_report(samples,devices,start,end):
     slots={d["id"]:int(d["slot_no"]) for d in devices}
     frames={}
+    conflicts=set()
+    invalid=0
     for row in samples:
         stamp=row["t"]
         slot=slots.get(row["device_id"])
         key=row["signal_key"]
-        if slot is None or key not in INVERTER_ANALYTICS_KEYS or not start<=stamp<=end:
+        if slot is None or key not in INVERTER_ANALYTICS_KEYS or not start<=stamp<end:
             continue
         value=inverter_sample_value(key,row["unit"],row["v"])
-        if value is not None:
-            frames.setdefault(stamp,{})[(slot,key)]=value
+        if value is None:
+            invalid+=1
+        else:
+            insert_exact_sample(frames,conflicts,stamp,slot,key,value)
     ordered_frames=sorted(frames.items())
     comparisons={}
     for key in INVERTER_ANALYTICS_KEYS:
@@ -610,7 +631,8 @@ def inverter_analytics_report(samples,devices,start,end):
                           "pv_minus_mppt_sum_kw":inverter_sample_statistics(pv_parts),
                           "simultaneous_pv_ac_samples":len(simultaneous)})
     return {"state":"available" if frames else "no_data","start":start,"end":end,
-            "frame_count":len(frames),"inverters":inverters,"comparisons":comparisons,
+            "frame_count":len(frames),"invalid_samples":invalid,"conflicting_samples":len(conflicts),
+            "inverters":inverters,"comparisons":comparisons,
             "active_power_floor_kw":Decimal("0.1"),"method":"exact_timestamp_unweighted_sample_statistics",
             "efficiency_verified":False,"physical_topology_verified":False}
 
@@ -1573,6 +1595,7 @@ def anomaly_report(profile,devices,samples,history):
             if delta>threshold:
                 record("load_above_history","observation",i,1,"load_energy_total",load["last_at"],delta,threshold,ref)
     frames={}
+    conflicts=set()
     invalid=0
     sample_state="sample_limit" if samples is None else "available" if samples else "no_data"
     for row in samples or []:
@@ -1593,8 +1616,8 @@ def anomaly_report(profile,devices,samples,history):
         if v is None:
             invalid+=1
             record("sample_invalid","data_quality",i,slot,key,stamp)
-        else:
-            frames.setdefault(stamp,{})[(slot,key)]=v
+        elif insert_exact_sample(frames,conflicts,stamp,slot,key,v):
+            record("sample_conflict","data_quality",i,slot,key,stamp)
     for stamp,f in sorted(frames.items()):
         i=bisect_right(starts,stamp)-1
         for slot in slots:
@@ -1616,7 +1639,7 @@ def anomaly_report(profile,devices,samples,history):
     ordered=sorted(events.values(),key=lambda e:(e["start"],e["category"],e["rule"],e["slot"] or 0,e["signal_key"] or ""))
     return {"state":"available" if evaluated else "no_data","date":profile["date"],
             "events":ordered,"evaluated":evaluated,"sample_state":sample_state,"valid_frame_count":len(frames),
-            "invalid_samples":invalid,"thresholds":ANOMALY_RULES,"physical_fault_verified":False,
+            "invalid_samples":invalid,"conflicting_samples":len(conflicts),"thresholds":ANOMALY_RULES,"physical_fault_verified":False,
             "expected_hours":len(buckets),"full_balance_hours":balance["summary"]["full_buckets"],
             "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY}
 
