@@ -625,7 +625,7 @@ def run():
                 # Every existing internal route, both representative viewports and themes.
                 route_targets = {
                     "pv": ".solar-tabs .solar-tab",
-                    "battery": ".product-metric-catalog .metric",
+                    "battery": ".battery-history .battery-plots .product-timeseries",
                     "grid": ".product-metric-catalog .metric",
                     "load": ".product-metric-catalog .metric",
                     "inverter": ".product-metric-catalog .metric",
