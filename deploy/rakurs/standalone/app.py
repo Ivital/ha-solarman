@@ -1475,6 +1475,79 @@ def battery_night_plan():
             "source":primary["device_key"] if primary else None,**night_plan(hours,params)}))
 
 
+
+# Month heatmap: one metric per request, bounded SQL batches, real Kyiv hours.
+HEATMAP_METRICS={"pv":((1,"pv_energy_total"),(2,"pv_energy_total")),
+                 "pv1":((1,"pv_energy_total"),),"pv2":((2,"pv_energy_total"),),
+                 "load":((1,"load_energy_total"),),"import":((1,"grid_import_total"),),
+                 "export":((1,"grid_export_total"),),"charge":((1,"battery_charge_total"),),
+                 "discharge":((1,"battery_discharge_total"),)}
+
+def energy_heatmap_report(buckets,metric,devices,found):
+    zone=ZoneInfo("Europe/Kyiv")
+    slots={int(d["slot_no"]):d for d in devices}
+    members=HEATMAP_METRICS[metric]
+    cells=[]
+    full=partial=0
+    total=Decimal(0)
+    maximum=None
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        local=lo.replace(tzinfo=timezone.utc).astimezone(zone)
+        readings=[]
+        for slot,key in members:
+            device=slots.get(slot)
+            reading=profile_reading(found.get((slot,key,i)),lo,hi)
+            readings.append({"slot":slot,"device":device["device_key"] if device else None,"key":key,**reading})
+        windows=[counter_window(r) for r in readings]
+        value=None
+        if any(w is None for w in windows):
+            state="reset" if any(r["status"]=="reset" for r in readings) else "invalid" if any(r["status"]=="invalid" for r in readings) else "missing"
+        elif len({w[:2] for w in windows})!=1 or not lo<=windows[0][0]<windows[0][1]<=hi:
+            state="unaligned"
+        else:
+            value=sum(w[2] for w in windows)
+            state="full" if windows[0][:2]==(lo,hi) else "partial"
+            if state=="full":
+                full+=1;total+=value
+                maximum=value if maximum is None else max(maximum,value)
+            else:partial+=1
+        cells.append({"start":lo,"end":hi,"day":local.date().isoformat(),"hour":local.hour,"fold":local.fold,
+                      "offset":local.strftime("%z"),"state":state,"value":value,"readings":readings})
+    return {"metric":metric,"unit":"kWh","cells":cells,"summary":{"expected_hours":len(cells),"full_hours":full,
+                "partial_hours":partial,"excluded_hours":len(cells)-full-partial,
+                "full_total_kwh":total if full else None,"full_max_kwh":maximum},
+            "aggregation_verified":False,"method":"exact_counter_windows_no_extrapolation"}
+
+
+@app.get("/api/v1/energy/heatmap")
+def energy_heatmap():
+    month=request.args.get("month","")
+    metric=request.args.get("metric","pv")
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}",month) or metric not in HEATMAP_METRICS:raise ValueError("parameters")
+        opening=datetime.strptime(month,"%Y-%m")
+        if not 2000<=opening.year<=2100:raise ValueError("year")
+    except ValueError:
+        abort(400,description="Некоректний місяць або показник")
+    end=(opening+timedelta(days=32)).replace(day=1)
+    buckets=[]
+    cursor=opening
+    while cursor<end:
+        buckets.extend(profile_bounds(cursor,"day"))
+        cursor+=timedelta(days=1)
+    devices=parallel_registered_devices()
+    slots={int(d["slot_no"]):d for d in devices}
+    found={}
+    # <=168 hour-bound rows per statement, independent of month length/DST.
+    for slot,key in HEATMAP_METRICS[metric]:
+        device=slots.get(slot)
+        if not device:continue
+        for offset in range(0,len(buckets),168):
+            for r in profile_counter_rows(device["id"],[key],buckets[offset:offset+168]):
+                found[(slot,key,offset+int(r["bucket"]))]=r
+    return jsonify(serialize({"month":month,**energy_heatmap_report(buckets,metric,devices,found)}))
+
+
 @app.get("/api/v1/energy/hourly")
 def hourly_balance():
     try:

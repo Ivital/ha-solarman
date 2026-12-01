@@ -228,6 +228,8 @@ class Handler(BaseHTTPRequestHandler):
                     for i,(hour,v) in enumerate([("01",230),("02",209),("03",230),("08",228)])]
             self.reply({"start":date+"T00:00:00Z","end":(datetime.fromisoformat(date)+timedelta(days=1)).isoformat()+"Z",
                         "frames":frames,"plot":[0,1,2,3],"gaps":[[2,3]],"peak":1})
+        elif path == "/api/v1/energy/heatmap":
+            self.reply({"metric":"pv","summary":{"expected_hours":3,"full_hours":1,"partial_hours":1,"excluded_hours":1,"full_total_kwh":0,"full_max_kwh":0},"cells":[{"start":f"2025-01-01T0{i}:00:00Z","end":f"2025-01-01T0{i+1}:00:00Z","day":"2025-01-01","hour":i+2,"fold":0,"offset":"+0200","state":state,"value":value,"readings":[]} for i,(state,value) in enumerate([("full",0),("partial",1),("missing",None)])]})
         elif path == "/api/v1/battery/night-plan":
             self.reply({"state":"feasible_scenario","parameters":{"pv_mode":"zero"},"summary":{"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":4,"pv_kwh":0,"excess_pv_kwh":0,"end_soc":20},"hours":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","history_samples":7,"scenario_load_kwh":4,"pv_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0}]})
         elif path == "/api/v1/battery/analytics":
@@ -766,6 +768,14 @@ def run():
                             page.keyboard.press("Home")
                             page.wait_for_function("document.querySelector('.solar-frame-time')?.textContent.includes('02:00')")
                             panel.screenshot(path=str(OUT/f"solar-analysis-{width}.png"))
+                            heatmap=page.locator(".energy-month-heatmap")
+                            heatmap.locator("summary").first.click()
+                            heatmap.locator(".energy-heat-cell.zero").wait_for()
+                            assert heatmap.locator(".energy-heat-cell.partial").count()==1
+                            assert heatmap.locator(".energy-heat-cell.missing").count()==1
+                            heatmap.locator(".energy-heat-cell.zero").click()
+                            assert "0 кВт·год" in heatmap.locator(".energy-heat-detail").inner_text()
+                            heatmap.screenshot(path=str(OUT/f"energy-heatmap-{width}.png"))
                             assert page.locator(".product-mppt").count()==1
                             assert page.locator(".product-mppt .product-phase-card").count()==2
                             assert page.locator(".solar-pane:visible").count()==1

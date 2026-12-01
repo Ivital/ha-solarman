@@ -276,6 +276,41 @@ class StandaloneMySqlTests(unittest.TestCase):
         counters[(0,"battery_charge_total")]["decreases"]=1
         self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["throughput_kwh"])
 
+    def test_energy_heatmap_zero_partial_reset_and_dst(self):
+        from datetime import datetime,timedelta
+        day=datetime(2026,10,25)
+        buckets=module.profile_bounds(day,"day")
+        self.assertEqual(len(buckets),25)
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        def counter(i,value,partial=False,reset=0):
+            lo,hi,*_=buckets[i]
+            return {"unit":"kWh","n":2,"valid_n":2,"opening":Decimal(10),"closing":Decimal(10+value),
+                    "first_at":lo+timedelta(minutes=1) if partial else lo,"last_at":hi,"decreases":reset}
+        found={(1,"pv_energy_total",0):counter(0,0),(2,"pv_energy_total",0):counter(0,0),
+               (1,"pv_energy_total",1):counter(1,2,True),(2,"pv_energy_total",1):counter(1,1,True),
+               (1,"pv_energy_total",2):counter(2,2,True),(2,"pv_energy_total",2):counter(2,1),
+               (1,"pv_energy_total",3):counter(3,2,reset=1),(2,"pv_energy_total",3):counter(3,1),
+               (1,"pv_energy_total",4):counter(4,3),(2,"pv_energy_total",4):counter(4,4)}
+        r=module.energy_heatmap_report(buckets,"pv",devices,found)
+        self.assertEqual([c["state"] for c in r["cells"][:6]],["full","partial","unaligned","reset","full","missing"])
+        self.assertEqual(r["cells"][0]["value"],0)
+        self.assertEqual(r["cells"][1]["value"],3)
+        self.assertEqual(r["summary"]["full_total_kwh"],7)
+        self.assertEqual(r["summary"]["full_hours"],2)
+        self.assertEqual(r["summary"]["partial_hours"],1)
+        self.assertEqual(sum(c["fold"] for c in r["cells"]),1)
+        self.assertEqual(len({(c["hour"],c["fold"]) for c in r["cells"]}),25)
+
+    def test_energy_heatmap_api_bounded_and_primary_only(self):
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"profile_counter_rows",return_value=[]) as read:
+            r=self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=load")
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.get_json()["summary"]["expected_hours"],743)
+            self.assertEqual(read.call_count,5)
+            self.assertTrue(all(c.args[0]==1 and c.args[1]==["load_energy_total"] and len(c.args[2])<=168 for c in read.call_args_list))
+            self.assertEqual(self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=bad").status_code,400)
+
     def test_night_plan_backward_reserve_and_solar_order(self):
         p={"capacity_kwh":10.,"initial_soc":20.,"reserve_soc":20.,"charge_efficiency":1.,"discharge_efficiency":1.,
            "grid_charge_kw":2.,"charge_hours":2.,"load_factor":1.}
@@ -648,7 +683,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertIn('data-initial-mode="real"', html)
         self.assertIn("Архів MySQL", html)
         self.assertIn("Збережені дані MySQL, не статус з’єднання з Deye", html)
-        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261201-61", html)
+        self.assertIn("/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261201-62", html)
         status = self.client.get("/api/v1/status").get_json()
         self.assertEqual(status["mode"], "real")
         self.assertEqual(status["registered_devices"], 3)
