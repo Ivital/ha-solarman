@@ -45,6 +45,9 @@ jobs:
           bash -n deploy/rakurs/standalone/deploy_clarity_ui.sh
           bash -n deploy/rakurs/standalone/deploy_events_ui.sh
           bash -n deploy/rakurs/standalone/audit_parallel_host_readonly.sh
+          bash -n deploy/rakurs/standalone/prepare_poller.sh
+          bash deploy/rakurs/standalone/prepare_poller.sh --check
+          python deploy/rakurs/audit_profile_inventory.py
           # Historical one-time installers are not valid acceptance checks
           # for the unified MySQL release. Test syntax only; current release
           # acceptance runs in deploy_parallel_ui.sh --check.

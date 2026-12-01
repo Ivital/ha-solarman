@@ -141,6 +141,66 @@ echo 'INTEGRATION_MYSQL_POSTVERIFY=PASS'
 echo 'INTEGRATION_IDEMPOTENCE_GUARD=PASS'
 echo 'HARDWARE_MODBUS_COMMANDS=0'
 
+# Validate the exact production grant generator in the isolated MySQL8
+# instance; only the account host is changed to 127.0.0.1 for CI.
+query <<'SQL'
+CREATE USER 'rakurs_ingest'@'127.0.0.1' IDENTIFIED BY 'ci-ingest-only-password' REQUIRE SSL;
+SQL
+PYTHONPATH="$ROOT/deploy/rakurs/standalone" python3 - <<'PY' | query
+from provision_mysql_ingest import grants
+print(";\n".join(grants("127.0.0.1"))+";")
+PY
+ingest() {
+  docker exec -i "$NAME" mysql --protocol=TCP -h127.0.0.1 --ssl-mode=REQUIRED \
+    -urakurs_ingest -pci-ingest-only-password "$DBNAME" "$@"
+}
+ingest <<'SQL'
+START TRANSACTION;
+SELECT id,kind FROM rakurs_devices ORDER BY id LIMIT 1 FOR SHARE;
+SELECT modbus_address FROM rakurs_parallel_members LIMIT 1 FOR SHARE;
+SELECT payload_sha256 FROM rakurs_modbus_poll_fingerprints LIMIT 1 FOR SHARE;
+UPDATE rakurs_poll_runtime SET worker_heartbeat_utc=UTC_TIMESTAMP(6) WHERE id=1;
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,created_at_utc)
+VALUES (2,'ci_ingest_permission_fixture',UTC_TIMESTAMP(6),'gateway',1,'complete','good','ci_fixture',UTC_TIMESTAMP(6));
+SET @poll=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_frames
+(poll_id,device_id,sequence_no,captured_at_utc,function_code,start_address,requested_count,status)
+VALUES (@poll,2,1,UTC_TIMESTAMP(6),3,0,1,'ok');
+SET @frame=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_register_samples
+(poll_id,frame_id,device_id,observed_at_utc,function_code,register_address,raw_uint16,quality,ingest_source)
+VALUES (@poll,@frame,2,UTC_TIMESTAMP(6),3,0,5,'good','ci_fixture');
+INSERT INTO rakurs_modbus_poll_fingerprints(poll_id,payload_sha256,created_at_utc)
+VALUES (@poll,REPEAT('a',64),UTC_TIMESTAMP(6));
+INSERT INTO rakurs_device_events(device_id,observed_at_utc,severity,event_code,message,source)
+VALUES (2,UTC_TIMESTAMP(6),'warning','CI_GRANT_TEST','Rollback-only privilege fixture','ci_fixture');
+ROLLBACK;
+SQL
+# The actual collector must not have rights to change metadata, polling
+# switches, fingerprints, auth or historical measurements.
+for statement in \
+  'UPDATE rakurs_devices SET kind=kind WHERE 1=0' \
+  'UPDATE rakurs_poll_settings SET enabled=enabled WHERE 1=0' \
+  'UPDATE rakurs_modbus_poll_fingerprints SET payload_sha256=payload_sha256 WHERE 1=0' \
+  'DELETE FROM rakurs_modbus_poll_runs WHERE 1=0' \
+  'SELECT id FROM rakurs_users LIMIT 0' \
+  'INSERT INTO rakurs_samples SELECT * FROM rakurs_samples WHERE 1=0' \
+  'INSERT INTO rakurs_modbus_field_samples SELECT * FROM rakurs_modbus_field_samples WHERE 1=0'
+do
+    if ingest --execute="$statement" >/dev/null 2>&1; then
+        echo "INGEST_PRIVILEGE_DENIAL=FAIL" >&2
+        exit 2
+    fi
+done
+if docker exec "$NAME" mysql --protocol=TCP -h127.0.0.1 --ssl-mode=DISABLED \
+   -urakurs_ingest -pci-ingest-only-password "$DBNAME" --execute='SELECT 1' >/dev/null 2>&1; then
+    echo "INGEST_TLS_REQUIRED=FAIL" >&2
+    exit 2
+fi
+echo 'INGEST_SHARED_LOCKS_AND_PRIVILEGE_DENIAL=PASS'
+echo 'INGEST_TLS_REQUIRED=PASS'
+
 
 # Execute the actual application analytics SELECTs against this isolated database.
 # Test counters are inserted only after the history import and exact-count checks.
