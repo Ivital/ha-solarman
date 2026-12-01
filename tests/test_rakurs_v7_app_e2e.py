@@ -971,7 +971,7 @@ def run():
                             inv.screenshot(path=str(OUT/f"inverter-analytics-{width}.png"))
                             anomalies=page.locator(".parallel-anomalies")
                             anomalies.locator("summary").first.click()
-                            anomalies.get_by_text("MPPT: P − UI",exact=True).wait_for()
+                            anomalies.locator(".anomaly-events").get_by_text("MPPT: P − UI",exact=True).wait_for()
                             anomalies.get_by_label("Категорія аномалій").select_option("observation")
                             assert "відхилень не виявлено серед виконаних перевірок" in anomalies.inner_text()
                             anomalies.get_by_label("Категорія аномалій").select_option("all")
