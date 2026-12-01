@@ -265,6 +265,44 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(m.raw_capture_health(device,dict(last,poll_uid="poll_12345678"))["state"],"probe_success")
             query.assert_not_called()
 
+    def test_v64_candidate_review_preserves_wire_evidence_and_cycle_identity(self):
+        import struct
+        from standalone.register_decoder import candidate_cycle_review, plan_candidate_reads
+        from standalone.modbus_archive import normalize,payload_fingerprint
+        prefix="v64g_"+"b"*32
+        plan=plan_candidate_reads()["requests"]
+        polls=[]
+        for i,g in enumerate(plan,1):
+            fc,start,count=g["function_code"],g["start_address"],g["register_count"]
+            request=struct.pack(">HHHBBHH",i,0,6,1,fc,start,count)
+            pdu=bytes([fc,count*2])+struct.pack(">H",1)*count
+            reply=struct.pack(">HHHB",i,0,len(pdu)+1,1)+pdu
+            polls.append(dict(device_key="deye_inverter_1",poll_uid=f"{prefix}_{i:02d}",
+                         quality="good",transport="modbus-tcp",ingest_source="rakurs_poll_worker",
+                         slave_id=1,observed_at_utc="2026-12-01T10:00:00Z",
+                         frames=[dict(sequence_no=1,function_code=fc,start_address=start,
+                                      requested_count=count,status="ok",words=[1]*count,
+                                      request_hex=request.hex(),response_hex=reply.hex())]))
+        review=candidate_cycle_review(reversed(polls))
+        self.assertEqual(review["capture_state"],"complete_capture")
+        self.assertEqual(review["candidate_count"],41)
+        self.assertFalse(review["live_ingest_allowed"])
+        self.assertEqual(review["database_writes"],0)
+        for field in review["fields"]:
+            poll=polls[field["source_cycle_ordinal"]-1]
+            self.assertEqual(field["source_poll_uid"],poll["poll_uid"])
+            self.assertEqual(field["source_payload_sha256"],payload_fingerprint(normalize(poll)))
+            self.assertEqual(field["source_frame_sequence"],1)
+        partial=candidate_cycle_review(polls[:-1])
+        self.assertEqual(partial["capture_state"],"partial_capture")
+        self.assertLess(partial["candidate_count"],41)
+        with self.assertRaises(ValueError):
+            candidate_cycle_review([polls[0],dict(polls[1],poll_uid="v64g_"+"c"*32+"_02")])
+        with self.assertRaises(ValueError):
+            candidate_cycle_review([dict(polls[0],poll_uid=prefix+"_02")])
+        with self.assertRaises(ValueError):
+            candidate_cycle_review([dict(polls[0],ingest_source="generated")])
+
     def test_v64_gated_raw_group_capture(self):
         import struct
         from unittest.mock import MagicMock,patch
