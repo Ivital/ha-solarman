@@ -118,6 +118,34 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(fields["external_ct3_current"].addresses,(615,))
         self.assertEqual(fields["internal_ct1_current"].decode([65534]),(Decimal("-.02"),"candidate"))
 
+    def test_v64_reference_profiles_are_separate_and_explicit(self):
+        from standalone.register_decoder import (
+            candidate_fields, plan_candidate_reads, split_power_reference_fields,
+            lv_reference_fields, battery_pack_reference_fields)
+        base={f.key for f in candidate_fields()}
+        powers={f.key:f for f in split_power_reference_fields()}
+        self.assertEqual(len(powers),16)
+        self.assertEqual(powers["grid_internal_l1_power"].addresses,(700,604))
+        self.assertEqual(powers["grid_external_total_power"].addresses,(708,619))
+        self.assertEqual(powers["output_total_power"].addresses,(694,636))
+        self.assertEqual(powers["load_total_power"].addresses,(659,653))
+        self.assertEqual(powers["output_total_power"].decode([65535,65534]),
+                         (Decimal(-2),"candidate"))
+        with self.assertRaises(ValueError):
+            plan_candidate_reads(tuple(powers.values()))
+        lv={f.key:f for f in lv_reference_fields()}
+        self.assertEqual(len(lv),6)
+        self.assertEqual(lv["battery1_voltage"].decode([5123]),(Decimal("51.23"),"candidate"))
+        self.assertEqual(lv["pv4_power"].addresses,(675,))
+        pack={f.key:f for f in battery_pack_reference_fields()}
+        self.assertEqual(len(pack),22)
+        self.assertEqual(pack["module1_soc"].decode([875]),(Decimal("87.5"),"candidate"))
+        self.assertEqual(pack["module1_soc"].decode([1001]),(None,"out_of_range"))
+        self.assertEqual(pack["module1_max_cell_voltage"].decode([335]),(Decimal("3.35"),"candidate"))
+        self.assertTrue(all(a>=10000 for f in pack.values() for a in f.addresses))
+        self.assertFalse(base.intersection(powers.keys() | lv.keys() | pack.keys()))
+        self.assertTrue(all(r["start_address"]<10000 for r in plan_candidate_reads()["requests"]))
+
     def test_v64_candidate_decoder_numeric_formats(self):
         from standalone.register_decoder import Field,candidate_fields
         field=Field("test","kWh",(11,10),Decimal(".1"))
