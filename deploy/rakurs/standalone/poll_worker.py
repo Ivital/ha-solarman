@@ -24,7 +24,7 @@ import pymysql
 from .config_api import validate_ip
 from .modbus_archive import persist
 from .modbus_wire import crc16, verify_read
-from .mysql_transport import mysql_tls_options
+from .mysql_transport import mysql_tls_options, VerifiedTLSConnection
 
 DB_HOST="192.168.5.30"
 SCHEMA="rakurs"
@@ -49,7 +49,7 @@ def connect():
     if not re.fullmatch(r"[A-Za-z0-9_]{1,32}",user):
         raise RuntimeError("Dedicated ingest MySQL user required")
     tls=mysql_tls_options(require_verified=True)
-    return pymysql.connect(
+    return VerifiedTLSConnection(
         host=DB_HOST,port=3306,database=SCHEMA,user=user,password=secret(),
         autocommit=True,charset="utf8mb4",cursorclass=pymysql.cursors.DictCursor,
         connect_timeout=5,read_timeout=10,write_timeout=5,**tls)
