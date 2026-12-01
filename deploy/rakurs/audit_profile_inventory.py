@@ -544,6 +544,7 @@ def decode_profile_capture(payload, *, variant=None, mppt_count=None,
         raise ValueError("Duplicate profile field keys")
     return {"device_key":capture["device_key"],"slave_id":capture["slave_id"],
             "poll_uid":capture["poll_uid"],"payload_sha256":fingerprint,
+            "observed_at_utc":capture["observed"].isoformat()+"Z",
             "profile_sha256":report["profile_sha256"],"context":context,
             "field_count":624,"candidate_count":sum(r["state"]=="candidate" for r in results),
             "state_counts":dict(Counter(r["state"] for r in results)),
@@ -633,6 +634,98 @@ def battery_derived_review(review, *, nominal_voltage=None, cycle_rating=None,
             "payload_sha256":review["payload_sha256"],"profile_sha256":review["profile_sha256"],
             "fields":output,"nominal_voltage":str(voltage) if voltage is not None else None,
             "profile_verified":False,"live_ingest_allowed":False,"database_writes":0}
+
+
+def battery_capacity_history(reviews, *, power_direction_confirmed=False,
+                             maximum_gap_seconds=900):
+    """Conservative throughput/SOC estimate, distinct from measured capacity.
+
+    Review objects are offline inputs, not authenticated historical evidence.
+    Use one device and profile/context only; never combine parallel members.
+    Disjoint monotonic windows require >=4 distinct counter readings, >=5%
+    SOC change, and >=200 W throughout. At least 11 windows are needed for
+    a five-per-tail trimmed mean. No interpolation across missing samples.
+    """
+    from datetime import datetime
+    from decimal import Decimal, localcontext
+    import re
+    if type(power_direction_confirmed) is not bool:
+        raise ValueError("Explicit power direction confirmation required")
+    if type(maximum_gap_seconds) is not int or not 1<=maximum_gap_seconds<=3600:
+        raise ValueError("Invalid history gap")
+    if not isinstance(reviews,list) or len(reviews)>10000:
+        raise ValueError("Expected bounded review series (max 10000)")
+    def result(state,value=None,**extra):
+        return {"field_key":"p3_0158","state":state,"value":value,"unit":"kWh",
+                "method":"disjoint_monotonic_soc_throughput_trimmed_mean",
+                "profile_verified":False,"live_ingest_allowed":False,**extra}
+    if not power_direction_confirmed:
+        return result("derived_dependency_required")
+    if not reviews:
+        return result("historical_series_required",windows=[])
+    first=reviews[0]
+    identity=tuple(first[k] for k in ("device_key","slave_id","profile_sha256","context"))
+    seen=set()
+    previous=None
+    window=[]
+    estimates=[]
+    rejected=0
+    def number(fields,key):
+        row=fields.get(key,{})
+        if row.get("state")!="candidate" or row.get("value") is None:
+            return None
+        n=Decimal(str(row["value"]))
+        return n if n.is_finite() else None
+    with localcontext() as ctx:
+        ctx.prec=80
+        for review in reviews:
+            if tuple(review[k] for k in ("device_key","slave_id","profile_sha256","context"))!=identity:
+                raise ValueError("Mixed device, profile or model context in history")
+            uid=review["poll_uid"]
+            digest=review["payload_sha256"]
+            if uid in seen or not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest):
+                raise ValueError("Duplicate poll or invalid source digest")
+            seen.add(uid)
+            stamp=datetime.fromisoformat(review["observed_at_utc"].replace("Z","+00:00"))
+            if stamp.utcoffset() is None or (previous is not None and stamp<=previous):
+                raise ValueError("History must be strictly chronological and timezone-aware")
+            gap=previous is not None and (stamp-previous).total_seconds()>maximum_gap_seconds
+            previous=stamp
+            fields={r["field_key"]:r for r in review["fields"]}
+            power=number(fields,"p3_0156")
+            soc=number(fields,"p3_0155")
+            direction="charge" if power is not None and power<=-200 else "discharge" if power is not None and power>=200 else None
+            counter=number(fields,"p3_0128" if direction=="charge" else "p3_0129") if direction else None
+            if gap or direction is None or soc is None or not 0<=soc<=100 or counter is None or counter<0:
+                rejected+=bool(window)
+                window=[]
+                if direction is None or soc is None or not 0<=soc<=100 or counter is None or counter<0:
+                    continue
+            point=(direction,soc,counter,uid,digest,stamp)
+            if window:
+                last=window[-1]
+                if (direction!=last[0] or counter<last[2] or
+                        (soc<last[1] if direction=="charge" else soc>last[1])):
+                    rejected+=1
+                    window=[]
+            window.append(point)
+            start=window[0]
+            delta=abs(soc-start[1])
+            if len({p[2] for p in window})>=4 and delta>=5 and counter>start[2]:
+                estimate=(counter-start[2])*100/delta
+                estimates.append({"value_kwh":str(estimate),"direction":direction,
+                    "soc_delta":str(delta),"energy_delta_kwh":str(counter-start[2]),
+                    "start_poll_uid":start[3],"end_poll_uid":uid,
+                    "source_hashes":[p[4] for p in window]})
+                window=[]
+        if len(estimates)<11:
+            return result("insufficient_history",windows=estimates,rejected_windows=rejected,
+                          required_windows=11)
+        values=sorted(Decimal(w["value_kwh"]) for w in estimates)[5:-5]
+        return result("candidate",str(sum(values)/len(values)),windows=estimates,
+                      rejected_windows=rejected,retained_windows=len(values),
+                      device_key=identity[0],profile_sha256=identity[2],
+                      bms_measured=False)
 
 
 def main():
