@@ -2614,6 +2614,73 @@ def parallel_page_options(max_limit):
     return offset, limit
 
 
+def raw_capture_health(device, last):
+    """Evidence of archived wire reads, never a live telemetry assertion.
+
+    Inspect only the latest poll for the slot, then exact versioned group
+    UIDs from that same cycle. Do not combine independent cycles.
+    """
+    result = {"state":"not_observed","cycle_id":None,
+              "expected_groups":None,"archived_groups":0,"successful_groups":0,
+              "missing_groups":[], "telemetry_verified":False}
+    if (not last or last.get("ingest_source")!="rakurs_poll_worker"
+            or last.get("transport") not in ("modbus-tcp","gateway")
+            or last.get("slave_id") is None
+            or not device.get("member_verified") or not device.get("transport_verified")
+            or device.get("modbus_address")!=last.get("slave_id")):
+        return result
+    import re
+    from .register_decoder import plan_candidate_reads
+    uid=last.get("poll_uid") or ""
+    match=re.fullmatch(r"(v64g_[0-9a-f]{32})_([0-9]{2})",uid)
+    if not match:
+        good=(last.get("status")=="complete" and last.get("quality")=="good"
+              and last.get("request_count")==last.get("response_count")==1
+              and last.get("exception_count")==0)
+        result.update(state="probe_success" if good else "probe_unsuccessful",
+                      archived_groups=1,successful_groups=int(good))
+        return result
+    plan=plan_candidate_reads()["requests"]
+    expected={f"{match[1]}_{i:02d}":g for i,g in enumerate(plan,1)}
+    if uid not in expected:
+        result["state"]="invalid_cycle"
+        return result
+    captures=rows(
+        "SELECT p.poll_uid,p.status AS poll_status,p.quality,p.transport,p.slave_id,"
+        "p.request_count,p.response_count,p.exception_count,"
+        "f.function_code,f.start_address,f.requested_count,f.status AS frame_status "
+        "FROM rakurs_modbus_poll_runs p JOIN rakurs_modbus_frames f ON "
+        "f.poll_id=p.id AND f.device_id=p.device_id "
+        "WHERE p.device_id=%s AND p.ingest_source=%s AND p.poll_uid IN ("+
+        ",".join(["%s"]*len(expected))+") LIMIT %s",
+        (device["id"],"rakurs_poll_worker",*expected,len(expected)+1))
+    found=set()
+    successful=set()
+    invalid=False
+    for row in captures:
+        key=row.get("poll_uid")
+        group=expected.get(key)
+        if (group is None or key in found
+                or row.get("transport")!=last["transport"]
+                or row.get("slave_id")!=last["slave_id"]
+                or row.get("request_count")!=1
+                or any(row.get(k)!=group[k] for k in ("function_code","start_address"))
+                or row.get("requested_count")!=group["register_count"]):
+            invalid=True
+            continue
+        found.add(key)
+        if (row.get("poll_status")=="complete" and row.get("quality")=="good"
+                and row.get("frame_status")=="ok" and row.get("response_count")==1
+                and row.get("exception_count")==0):
+            successful.add(key)
+    state=("invalid_cycle" if invalid else
+           "cycle_complete" if len(successful)==len(expected) else "cycle_partial")
+    result.update(state=state,cycle_id=match[1],expected_groups=len(expected),
+                  archived_groups=len(found),successful_groups=len(successful),
+                  missing_groups=[i for i,key in enumerate(expected,1) if key not in found])
+    return result
+
+
 @app.get("/api/v1/parallel/health")
 def parallel_live_health():
     """Observation-only health: no connection/collector activity is inferred.
@@ -2627,7 +2694,7 @@ def parallel_live_health():
     for device in devices:
         last = one(
             "SELECT observed_at_utc,finished_at_utc,status,quality,"
-            "response_count,exception_count,transport,slave_id "
+            "response_count,exception_count,transport,slave_id,poll_uid,ingest_source,request_count "
             "FROM rakurs_modbus_poll_runs "
             "WHERE device_id=%s "
             "ORDER BY observed_at_utc DESC,id DESC LIMIT 1",
@@ -2651,6 +2718,7 @@ def parallel_live_health():
             "age_seconds": max(0, int(age)) if age is not None else None,
             "freshness_state": freshness,
             "last_poll": serialize(last),
+            "raw_capture": raw_capture_health(device,last),
             "collector_process_confirmed": False,
         })
     return jsonify({
