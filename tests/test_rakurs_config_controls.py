@@ -42,7 +42,11 @@ class ValidationTests(unittest.TestCase):
 
     def test_transport_and_ranges_are_bounded(self):
         self.assertEqual(valid_device(config_payload())["gateway_ip"],"192.168.5.21")
-        for ip in ("8.8.8.8","127.0.0.1","169.254.10.2","224.0.0.1","::1"):
+        for ip in ("8.8.8.8","100.64.0.12"):
+            self.assertEqual(validate_ip(ip),ip)
+            self.assertEqual(valid_device(config_payload(gateway_ip=ip))["gateway_ip"],ip)
+        for ip in ("127.0.0.1","169.254.10.2","224.0.0.1","::1",
+                   "192.0.2.55","255.255.255.255","0.0.0.0"):
             with self.subTest(ip=ip),self.assertRaises(ValueError):
                 validate_ip(ip)
         for changes in (
@@ -112,6 +116,14 @@ class PollTransportTests(unittest.TestCase):
                                  device_key="inverter_2"))
         self.assertEqual(data["wire_format"],"rtu")
         self.assertEqual(normalize(data)["frames"][0]["words"],[0x1234,0x5678])
+
+    def test_public_gateway_requires_explicit_allowlist(self):
+        config=dict(config_payload(gateway_ip="8.8.8.8"),device_key="inverter_1")
+        with patch("standalone.poll_worker.socket.create_connection") as sock, \
+             patch.dict(os.environ,{"RAKURS_ALLOWED_GATEWAY_IPS":"192.168.5.21"}):
+            with self.assertRaises(PermissionError):
+                poll_probe(config)
+            sock.assert_not_called()
 
     def test_no_allowlist_disables_all_outbound_requests(self):
         with patch("standalone.poll_worker.socket.create_connection") as sock,\

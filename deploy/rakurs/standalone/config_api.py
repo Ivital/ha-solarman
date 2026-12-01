@@ -23,14 +23,22 @@ GROUP = "deye_sun20k_parallel_shared_battery"
 def validate_ip(value):
     if value is None or value == "":
         return None
-    try:
-        address = ipaddress.ip_address(value)
-    except ValueError:
+    if not isinstance(value, str):
         raise ValueError("Некоректна IP-адреса")
-    if (address.version != 4 or not address.is_private or address.is_loopback
-            or address.is_link_local or address.is_multicast
-            or address.is_unspecified):
-        raise ValueError("Дозволена лише приватна адреса IPv4 обладнання")
+    try:
+        address = ipaddress.IPv4Address(value.strip())
+    except ValueError:
+        raise ValueError("Потрібна коректна IPv4-адреса шлюзу")
+    # Accept unicast LAN, CGNAT/VPN and globally routed IPv4 addresses.
+    # Saving an endpoint does NOT authorize network access: the collector
+    # independently enforces its administrator-provisioned gateway allowlist,
+    # physical commissioning and device/transport verification.
+    private_ranges = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
+    if (address.is_loopback or address.is_link_local or address.is_multicast
+            or address.is_unspecified or address.is_reserved
+            or not (address.is_global or any(
+                address in ipaddress.IPv4Network(net) for net in private_ranges))):
+        raise ValueError("Потрібна IPv4-адреса обладнання: локальна, VPN або публічна; службові адреси заборонені")
     return str(address)
 
 
