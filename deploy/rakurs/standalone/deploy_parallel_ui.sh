@@ -476,6 +476,48 @@ if _profile_stamps:
     assert all(set(b["channels"])=={"pv1","pv2","load_energy_total","grid_import_total","grid_export_total","battery_charge_total","battery_discharge_total"} for b in _p["buckets"])
     print("ENERGY_PROFILE_PROVENANCE_AND_CALENDAR=PASS")
     print("ENERGY_PROFILE_SERVER_TIMING="+_profile.headers.get("Server-Timing","unavailable"))
+    # Exercise parameterized SQL against the deployed MySQL service before
+    # the rollback trap is released; compare every counter with the previous
+    # closed-window algorithm, including hourly boundary and gap metadata.
+    last_day=_datetime.strptime(_profile_date,"%Y-%m-%d")
+    audit_month=(last_day.replace(day=1)-timedelta(days=1)).replace(day=1)
+    next_month=(audit_month+timedelta(days=32)).replace(day=1)
+    buckets=[]
+    day=audit_month
+    while day<next_month:
+        buckets.extend(m.profile_bounds(day,"day"))
+        day+=timedelta(days=1)
+    with m.app.test_request_context():
+        for device in m.parallel_registered_devices():
+            slot=int(device["slot_no"])
+            keys=m.ENERGY_COUNTERS if slot==1 else ("pv_energy_total",)
+            for key in keys:
+                started=time.perf_counter()
+                old=[]
+                for offset in range(0,len(buckets),168):
+                    for row in m.profile_counter_rows(device["id"],[key],buckets[offset:offset+168]):
+                        old.append({**row,"bucket":offset+int(row["bucket"])})
+                old_ms=(time.perf_counter()-started)*1000
+                started=time.perf_counter()
+                new=[{**row,"bucket":int(row["bucket"])} for row in m.heatmap_counter_rows(device["id"],key,buckets)]
+                new_ms=(time.perf_counter()-started)*1000
+                order=lambda row:(row["bucket"],row["signal_key"],row["unit"])
+                assert sorted(old,key=order)==sorted(new,key=order), ("V63 heatmap mismatch",slot,key)
+                print(f"V63_HEATMAP_EQUIVALENCE=PASS SLOT={slot} KEY={key} ROWS={len(new)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+    for path,params in (
+        ("energy/balance",{"date":_profile_date,"period":"day"}),
+        ("battery/analytics",{"date":_profile_date,"period":"day"}),
+        ("parallel/inverter-analytics",{"date":_profile_date}),
+        ("parallel/anomalies",{"date":_profile_date}),
+        ("energy/heatmap",{"month":_profile_date[:7],"metric":"pv"}),
+        ("weather/pv-comparison",{"date":_profile_date,"period":"day"}),
+    ):
+        result=c.get("/api/v1/"+path+"?"+urlencode(params),base_url="https://localhost")
+        assert result.status_code==200,(path,result.status_code)
+        payload=result.get_json()
+        assert isinstance(payload,dict),path
+        print("V63_ANALYTICS "+path+" HTTP=200 STATE="+str(payload.get("state","available")))
+    print("V63_ANALYTICS_MYSQL_ACCEPTANCE=PASS")
 rejected = c.get("/api/v1/parallel/latest?device=simulated_deye_sg05lp3",
                  base_url="https://localhost")
 assert rejected.status_code == 404
