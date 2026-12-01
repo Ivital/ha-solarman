@@ -231,6 +231,40 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertTrue(strict.call_args.kwargs["ssl_verify_identity"])
             fallback.assert_not_called()
 
+    def test_v64_raw_capture_health_does_not_mix_cycles_or_claim_telemetry(self):
+        from unittest.mock import patch
+        from standalone import app as m
+        from standalone.register_decoder import plan_candidate_reads
+        device=dict(id=1,member_verified=1,transport_verified=1,modbus_address=1)
+        prefix="v64g_"+"a"*32
+        plan=plan_candidate_reads()["requests"]
+        last=dict(poll_uid=prefix+"_01",ingest_source="rakurs_poll_worker",
+                  transport="modbus-tcp",slave_id=1,status="complete",
+                  quality="good",request_count=1,response_count=1,exception_count=0)
+        captures=[dict(poll_uid=f"{prefix}_{i:02d}",poll_status="complete",
+                    quality="good",transport="modbus-tcp",slave_id=1,
+                    request_count=1,response_count=1,exception_count=0,
+                    function_code=g["function_code"],start_address=g["start_address"],
+                    requested_count=g["register_count"],frame_status="ok")
+                    for i,g in enumerate(plan,1)]
+        with patch.object(m,"rows",return_value=captures) as query:
+            result=m.raw_capture_health(device,last)
+            self.assertEqual(result["state"],"cycle_complete")
+            self.assertEqual(result["successful_groups"],len(plan))
+            self.assertFalse(result["telemetry_verified"])
+            self.assertIn(prefix+"_01",query.call_args.args[1])
+            query.return_value=captures[:-1]
+            result=m.raw_capture_health(device,last)
+            self.assertEqual(result["state"],"cycle_partial")
+            self.assertEqual(result["missing_groups"],[len(plan)])
+            query.return_value=[dict(captures[0],slave_id=2)]
+            self.assertEqual(m.raw_capture_health(device,last)["state"],"invalid_cycle")
+            query.reset_mock()
+            self.assertEqual(m.raw_capture_health(device,dict(last,ingest_source="generated"))["state"],"not_observed")
+            self.assertEqual(m.raw_capture_health(dict(device,member_verified=0),last)["state"],"not_observed")
+            self.assertEqual(m.raw_capture_health(device,dict(last,poll_uid="poll_12345678"))["state"],"probe_success")
+            query.assert_not_called()
+
     def test_v64_gated_raw_group_capture(self):
         import struct
         from unittest.mock import MagicMock,patch
@@ -263,6 +297,9 @@ class StandaloneMySqlTests(unittest.TestCase):
             r=c.capture_candidate_groups(db,device)
             self.assertEqual(r["state"],"complete")
             self.assertEqual(r["archived_groups"],len(groups))
+            self.assertRegex(r["cycle_id"],r"^v64g_[0-9a-f]{32}$")
+            self.assertEqual([x.args[1]["poll_uid"] for x in save.call_args_list],
+                             [f'{r["cycle_id"]}_{i:02d}' for i in range(1,len(groups)+1)])
             self.assertEqual(ready.call_count,len(groups))
             self.assertEqual(read.call_count,len(groups))
             self.assertFalse(r["live_ingest_allowed"])
