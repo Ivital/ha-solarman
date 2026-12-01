@@ -823,7 +823,7 @@ function renderPoaScenario(cycle,host=main,profile=null){
   renderMultiyearOptimization(cycle,host,controls,thermal,ac);
   renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period);
 }
-function renderEnergyHeatmap(cycle,host,initialMetric){
+function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
   const box=element("details","product-analytics energy-month-heatmap"),tools=element("div","product-analytics-controls"),out=element("div","");
   const month=settingsField(tools,"Місяць теплової карти",sharedDay(Date.now()).slice(0,7),"month");
   const labels={pv:"PV · обидва Deye",pv1:"PV · Deye №1",pv2:"PV · Deye №2",load:"Будинок",import:"Імпорт мережі",export:"Експорт мережі",charge:"Заряд АКБ",discharge:"Розряд АКБ"};
@@ -832,13 +832,22 @@ function renderEnergyHeatmap(cycle,host,initialMetric){
   add(tools,run);add(box,element("summary","","Погодинна теплова карта · місяць"),tools,out);host.appendChild(box);
   const fmt=v=>v==null?"—":pretty(Number(v),3);
   const states={full:"Повний інтервал",partial:"Частковий інтервал",missing:"Недостатньо записів",invalid:"Некоректні дані",reset:"Скидання лічильника",unaligned:"Різні часові межі"};
-  let rev=0;
+  let rev=0,initialMonth=true;
   function invalidate(){rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Побудуйте карту."));}
-  month.onchange=metric.onchange=invalidate;
+  month.onchange=()=>{initialMonth=false;invalidate();};
+  metric.onchange=invalidate;
   async function refresh(){
     if(!current(cycle)||!box.open||!/^\d{4}-\d{2}$/.test(month.value))return;
     const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Читання погодинних лічильників…"));
     try{
+      if(initialMonth){
+        const devices=preloadedDevices||await fetchParallelDevices(cycle).catch(()=>[]);
+        if(!current(cycle)||token!==rev||!box.open)return;
+        initialMonth=false;
+        const sources=metric.value==="pv"?[[1,"pv_energy_total"],[2,"pv_energy_total"]]:metric.value==="pv1"?[[1,"pv_energy_total"]]:metric.value==="pv2"?[[2,"pv_energy_total"]]:[[1,({load:"load_energy_total",import:"grid_import_total",export:"grid_export_total",charge:"battery_charge_total",discharge:"battery_discharge_total"})[metric.value]]];
+        const stamps=sources.map(([slot,key])=>Date.parse(devices?.find(d=>Number(d.slot_no)===slot)?.values?.[key]?.observed_at_utc)).filter(Number.isFinite);
+        if(stamps.length)month.value=sharedDay(Math.min(...stamps)).slice(0,7);
+      }
       const data=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value}));
       if(!current(cycle)||token!==rev||!box.open)return;
       const s=data.summary,cells=data.cells,peak=Number(s.full_max_kwh??0);
@@ -857,6 +866,7 @@ function renderEnergyHeatmap(cycle,host,initialMetric){
         detail.replaceChildren(element("h3","",c.day+" · "+String(c.hour).padStart(2,"0")+":00 · UTC"+c.offset),element("p","",states[c.state]+" · "+fmt(c.value)+" кВт·год"));
         for(const r of c.readings){
           add(detail,element("p","subtle","Deye №"+r.slot+" · "+(states[r.status]||r.status)+" · "+fmt(r.value)+" кВт·год"+(r.first_at&&r.last_at?" · "+time(r.first_at)+" — "+time(r.last_at):"")));
+          if(r.max_gap_seconds!=null)add(detail,element("small","subtle","Найбільший інтервал між записами: "+pretty(Number(r.max_gap_seconds)/60,1)+" хв"));
           if(r.device&&r.last_at){const b=element("button","rv7-range","Архів · Deye №"+r.slot);b.type="button";b.onclick=()=>{setRange(Date.parse(c.start),Date.parse(c.end));openArchivePoint(r.key,r.last_at,r.device);};detail.appendChild(b);}
         }
       }
@@ -1403,7 +1413,7 @@ async function renderGroup(groups, title, cycle) {
     const devices=await fetchParallelDevices(cycle).catch(()=>[]);
     if(!current(cycle))return;
     sharedDevice=devices?.[0]?.device_key;
-    renderEnergyHeatmap(cycle,main,load?"load":grid?"import":"charge");
+    renderEnergyHeatmap(cycle,main,load?"load":grid?"import":"charge",devices);
     if(!grid&&!load){renderBatteryAnalytics(cycle,main,devices);renderNightPlan(cycle,main);}
     (load?renderLoadProfile:grid?renderGridDay:renderBatteryHistory)(host,cycle,devices).catch(()=>{if(current(cycle))host.textContent="Історія недоступна.";});
   }
