@@ -577,6 +577,29 @@ if _profile_stamps:
             assert m.anomaly_report(new,registered,old_samples,history)==m.anomaly_report(new,registered,new_samples,history),"V71 anomaly report mismatch"
             assert m.inverter_analytics_report(old_samples,registered,lo,hi)==m.inverter_analytics_report(new_samples,registered,lo,hi),"V71 inverter report mismatch"
             print(f"V71_SAMPLE_REPORT_EQUIVALENCE=PASS ROWS={len(new_samples)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+        # Paired alternating measurements with fixed completed windows and exact parity.
+        from statistics import median
+        today=_datetime.now(ZoneInfo("Europe/Kyiv")).date()
+        timings={"legacy":[],"combined":[]}
+        for repeat in range(4):
+            results={}
+            for name in (("legacy","combined") if repeat%2==0 else ("combined","legacy")):
+                started=time.perf_counter()
+                results[name]=m.anomaly_counter_inputs(audit_day,day_buckets,registered,today,legacy=name=="legacy")
+                timings[name].append((time.perf_counter()-started)*1000)
+            assert results["legacy"]==results["combined"],"V72 counter/baseline parity"
+        print(f"V72_ANOMALY_INPUT_EQUIVALENCE=PASS LEGACY_MEDIAN_MS={median(timings['legacy']):.2f} COMBINED_MEDIAN_MS={median(timings['combined']):.2f}")
+        found={(next(d["slot_no"] for d in registered if d["id"]==r["device_id"]),r["signal_key"],int(r["bucket"])):r for r in predecessor}
+        report=m.energy_heatmap_report(buckets,"pv",registered,found,compact=True)
+        timings={"legacy":[],"direct":[]}
+        for repeat in range(4):
+            responses={}
+            for name in (("legacy","direct") if repeat%2==0 else ("direct","legacy")):
+                started=time.perf_counter()
+                responses[name]=(m.jsonify(m.serialize(report)) if name=="legacy" else m.exact_heatmap_json(report)).data
+                timings[name].append((time.perf_counter()-started)*1000)
+            assert responses["legacy"]==responses["direct"],"V72 direct JSON byte mismatch"
+        print(f"V72_HEATMAP_JSON_EQUIVALENCE=PASS BYTES={len(responses['direct'])} LEGACY_MEDIAN_MS={median(timings['legacy']):.2f} DIRECT_MEDIAN_MS={median(timings['direct']):.2f}")
         for device in registered:
             if device["slot_no"]!=1:continue
             day_buckets=m.profile_bounds(audit_day,"day")

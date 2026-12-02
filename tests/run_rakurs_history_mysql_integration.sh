@@ -243,6 +243,15 @@ FROM rakurs_devices d CROSS JOIN rakurs_signals s CROSS JOIN (
   UNION ALL SELECT '2026-10-25 06:10:00.000000',1
   UNION ALL SELECT '2026-10-25 06:10:00.000001',2
 ) t WHERE s.signal_key IN ('pv_energy_total','grid_import_total','pv_power');
+-- Prior-day data, including the exact Kyiv midnight shared boundary.
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+SELECT d.id,s.id,t.stamp,t.stamp,t.val+d.id,'generated','ci_v72_causal_range'
+FROM rakurs_devices d CROSS JOIN rakurs_signals s CROSS JOIN (
+  SELECT '2026-10-24 19:00:00.000000' AS stamp,4 AS val
+  UNION ALL SELECT '2026-10-24 20:00:00.000000',5
+  UNION ALL SELECT '2026-10-24 20:59:59.999999',6
+  UNION ALL SELECT '2026-10-24 21:00:00.000000',7
+) t WHERE s.signal_key IN ('pv_energy_total','grid_import_total');
 SQL
 RAKURS_CI_CONTAINER="$NAME" RAKURS_CI_PASSWORD="$PASS" PYTHONPATH="$ROOT/deploy/rakurs" python3 - <<'PY'
 import os
@@ -349,6 +358,19 @@ with patch.object(module,"rows",side_effect=query),module.app.test_request_conte
     assert any(int(r["decreases"])==1 for r in new),"V71 reset fixture missing"
     assert all(int(r["decreases"])<=1 for r in new),"V71 cross-hour false reset"
     assert {int(r["device_id"]) for r in new}=={2,3}
+    previous=module.profile_bounds(datetime(2026,10,24),"day")
+    offset=len(previous)
+    segmented=module.hourly_counter_segment_rows([(2,["pv_energy_total"],0),(2,["grid_import_total"],offset),(3,["pv_energy_total"],offset)],previous+buckets)
+    daily=[{**r,"bucket":str(int(r["bucket"])-offset)} for r in segmented if int(r["bucket"])>=offset]
+    assert normalized(old)==normalized(daily),"V72 segmented day parity"
+    baseline=[{**r,"device_id":"2"} for r in module.hourly_counter_rows(2,["pv_energy_total"],previous)]
+    actual=[r for r in segmented if int(r["bucket"])<offset and r["device_id"]=="2" and r["signal_key"]=="pv_energy_total"]
+    assert len(baseline)>=2 and normalized(baseline)==normalized(actual),"V72 causal history parity"
+    # Other channels may contribute only the single exact midnight boundary
+    # to the preceding bucket. No earlier samples may enter their range.
+    boundary_only=[r for r in segmented if int(r["bucket"])<offset and (r["device_id"],r["signal_key"])!=("2","pv_energy_total")]
+    assert len(boundary_only)==2 and all(r["first_at"]==r["last_at"]==buckets[0][0] and int(r["n"])==1 for r in boundary_only),"V72 unrelated history leaked"
+    print("INTEGRATION_MYSQL_V72_SEGMENTED_COUNTERS=PASS")
     for ids in ([{"id":2}],[{"id":2},{"id":3}]):
         lo,hi=buckets[0][0],buckets[-1][1]
         old_samples=module.analytics_sample_rows(ids,["pv_power"],lo,hi,legacy=True)

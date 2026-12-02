@@ -1193,7 +1193,7 @@ def energy_profile_request():
     return day,period
 
 
-def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=True):
+def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=True,preloaded=None):
     buckets=profile_bounds(day,period)
     if devices is None:
         devices=parallel_registered_devices()
@@ -1215,7 +1215,9 @@ def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=Tru
         if compare_shared and secondary and device["id"]==secondary["id"]:
             keys=list(dict.fromkeys(keys+list(ENERGY_COUNTERS[1:])))
         if keys:requests.append((device["id"],keys))
-    if hourly and period=="day" and len(requests)>1:
+    if preloaded is not None:
+        found=preloaded
+    elif hourly and period=="day" and len(requests)>1:
         for r in hourly_counter_batch_rows(requests,buckets):
             found[(r["device_id"],r["signal_key"],int(r["bucket"]))]=r
     else:
@@ -1527,16 +1529,23 @@ def battery_analytics():
 NIGHT_HISTORY_DAYS=7
 NIGHT_MIN_HISTORY=3
 
-def night_history_profile(day,buckets,primary,today):
-    from statistics import median
+def night_history_bounds(day,today):
     # Completed local calendar days only; no look-ahead on historical scenarios.
     cutoff=min(day.date(),today)
     history=[]
     for n in range(NIGHT_HISTORY_DAYS,0,-1):
         d=datetime.combine(cutoff-timedelta(days=n),datetime.min.time())
         history.extend(profile_bounds(d,"day"))
+    return history
+
+
+def night_history_profile(day,buckets,primary,today,preloaded=None):
+    from statistics import median
+    history=night_history_bounds(day,today)
     records={}
-    if primary:
+    if preloaded is not None:
+        records=preloaded
+    elif primary:
         for r in hourly_counter_rows(primary["id"],["load_energy_total"],history):
             records[int(r["bucket"])]=r
     zone=ZoneInfo("Europe/Kyiv")
@@ -1802,18 +1811,43 @@ def anomaly_report(profile,devices,samples,history):
             "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY}
 
 
+def anomaly_counter_inputs(day,buckets,devices,today,legacy=False):
+    """Share one counter read for the selected day and causal load baseline.
+
+    Only the primary load counter spans historical hours. Other channels read
+    the selected day; future dates keep the existing disjoint-window path.
+    """
+    primary=next((d for d in devices if d["slot_no"]==1),None)
+    if legacy or primary is None or day.date()>today:
+        return (build_energy_profile(day,"day",compare_shared=True,devices=devices,hourly=True),
+                night_history_profile(day,buckets,primary,today))
+    history=night_history_bounds(day,today)
+    offset=len(history)
+    windows=history+list(buckets)
+    segments=[(primary["id"],["load_energy_total"],0),
+              (primary["id"],[k for k in ENERGY_COUNTERS if k!="load_energy_total"],offset)]
+    segments.extend((d["id"],list(ENERGY_COUNTERS),offset) for d in devices if d["id"]!=primary["id"])
+    daily={};baseline={}
+    for r in hourly_counter_segment_rows(segments,windows):
+        i=int(r["bucket"])
+        if i>=offset:
+            daily[(r["device_id"],r["signal_key"],i-offset)]={**r,"bucket":i-offset}
+        elif r["device_id"]==primary["id"] and r["signal_key"]=="load_energy_total":
+            baseline[i]=r
+    return (build_energy_profile(day,"day",compare_shared=True,devices=devices,hourly=True,preloaded=daily),
+            night_history_profile(day,buckets,primary,today,preloaded=baseline))
+
+
 @app.get("/api/v1/parallel/anomalies")
 def parallel_anomalies():
     day,period=energy_profile_request()
     if period!="day":abort(400,description="Діагностика аномалій: оберіть добу")
     buckets=profile_bounds(day,"day")
     devices=timed_stage("inventory",parallel_registered_devices)
-    profile=timed_stage("counters",build_energy_profile,day,"day",compare_shared=True,devices=devices,hourly=True)
+    today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    profile,history=timed_stage("counters_baseline",anomaly_counter_inputs,day,buckets,devices,today)
     samples=timed_stage("samples",anomaly_sample_rows,devices,buckets[0][0],buckets[-1][1])
     if len(samples)>INVERTER_ANALYTICS_LIMIT:samples=None
-    primary=next((d for d in devices if d["slot_no"]==1),None)
-    today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
-    history=timed_stage("baseline",night_history_profile,day,buckets,primary,today)
     report=timed_stage("report",anomaly_report,profile,devices,samples,history)
     return timed_stage("encoding",lambda:jsonify(serialize(report)))
 
@@ -1910,17 +1944,28 @@ def heatmap_range_rows(requests,buckets):
     """
     if not buckets:return []
     if len(requests)>2 or len({d for d,_ in requests})!=len(requests):raise ValueError("Expected distinct registered devices")
+    return hourly_counter_segment_rows([(d,keys,0) for d,keys in requests],buckets)
+
+
+def hourly_counter_segment_rows(segments,buckets):
+    """Bounded indexed ranges on a shared UTC hour axis, disjoint signal sets."""
+    if not buckets:return []
+    if len(segments)>3 or len({d for d,_,_ in segments})>2:raise ValueError("Too many counter ranges")
     lo,hi=hourly_bounds(buckets)
-    queries=[];params=[]
-    for device_id,keys in requests:
+    queries=[];params=[];seen=set()
+    for device_id,keys,index in segments:
+        if not isinstance(index,int) or not 0<=index<len(buckets):raise ValueError("Invalid counter range")
         keys=tuple(dict.fromkeys(keys))
+        pairs={(device_id,k) for k in keys}
+        if pairs & seen:raise ValueError("Overlapping counter ranges")
+        seen.update(pairs)
         if not keys:continue
         marks=",".join(["%s"]*len(keys))
         queries.append("SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
                        "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
                        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
                        "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key IN ("+marks+")")
-        params.extend((lo,device_id,lo,hi,*keys))
+        params.extend((lo,device_id,buckets[index][0],hi,*keys))
     if not queries:return []
     return rows("WITH raw AS ("+" UNION ALL ".join(queries)+"), "
                 "ordered AS (SELECT raw.*,LAG(v) OVER (PARTITION BY device_id,sid ORDER BY t) AS prev,"
@@ -1952,6 +1997,26 @@ def heatmap_month_bounds(month):
                  for i in range(int((stop-start).total_seconds()//3600)))
 
 
+@lru_cache(maxsize=24)
+def heatmap_calendar_labels(buckets):
+    """Immutable local-calendar labels only; never cache measurement data."""
+    zone=ZoneInfo("Europe/Kyiv")
+    return tuple((local.date().isoformat(),local.hour,local.fold,local.strftime("%z"))
+                 for lo,_,_,_ in buckets
+                 for local in (lo.replace(tzinfo=timezone.utc).astimezone(zone),))
+
+
+def exact_heatmap_json(report):
+    """Encode directly with the same scalar contract as serialize + jsonify."""
+    def default(value):
+        if isinstance(value,(datetime,Decimal)):return serialize(value)
+        raise TypeError("Unexpected heatmap JSON value")
+    # Match Flask's JSON provider's sorting, ASCII and compactness policy.
+    compact=app.json.compact
+    options={"separators":(",",":")} if compact is True or (compact is None and not app.debug) else {"indent":2}
+    return app.response_class(app.json.dumps(report,default=default,**options)+"\n",mimetype=app.json.mimetype)
+
+
 def compact_heatmap_reading(r):
     row=[r["status"],r["value"]]
     if "samples" in r:row.extend([r["first_at"],r["last_at"],r["samples"],r["max_gap_seconds"]])
@@ -1959,7 +2024,7 @@ def compact_heatmap_reading(r):
 
 
 def energy_heatmap_report(buckets,metric,devices,found,compact=False):
-    zone=ZoneInfo("Europe/Kyiv")
+    labels=heatmap_calendar_labels(tuple(buckets))
     slots={int(d["slot_no"]):d for d in devices}
     members=HEATMAP_METRICS[metric]
     sources=[{"slot":slot,"device":slots[slot]["device_key"] if slot in slots else None,"key":key} for slot,key in members]
@@ -1968,7 +2033,7 @@ def energy_heatmap_report(buckets,metric,devices,found,compact=False):
     total=Decimal(0)
     maximum=None
     for i,(lo,hi,label,local_key) in enumerate(buckets):
-        local=lo.replace(tzinfo=timezone.utc).astimezone(zone)
+        day,hour,fold,offset=labels[i]
         readings=[profile_reading(found.get((slot,key,i)),lo,hi) for slot,key in members]
         windows=[counter_window(r) for r in readings]
         value=None
@@ -1984,11 +2049,11 @@ def energy_heatmap_report(buckets,metric,devices,found,compact=False):
                 maximum=value if maximum is None else max(maximum,value)
             else:partial+=1
         if compact:
-            cells.append([local.date().isoformat(),local.hour,local.fold,local.strftime("%z"),state,value,
+            cells.append([day,hour,fold,offset,state,value,
                           [compact_heatmap_reading(r) for r in readings]])
         else:
-            cells.append({"start":lo,"end":hi,"day":local.date().isoformat(),"hour":local.hour,"fold":local.fold,
-                          "offset":local.strftime("%z"),"state":state,"value":value,
+            cells.append({"start":lo,"end":hi,"day":day,"hour":hour,"fold":fold,
+                          "offset":offset,"state":state,"value":value,
                           "readings":[{**source,**reading} for source,reading in zip(sources,readings)]})
     report={"metric":metric,"unit":"kWh","cells":cells,"summary":{"expected_hours":len(cells),"full_hours":full,
                 "partial_hours":partial,"excluded_hours":len(cells)-full-partial,
@@ -2038,7 +2103,7 @@ def energy_heatmap():
     for r in timed_stage("counters",heatmap_range_rows,[(device_id,[key]) for _,key,device_id in selected],buckets):
         found[(by_id[r["device_id"]],r["signal_key"],int(r["bucket"]))]=r
     report={"month":month,**timed_stage("report",energy_heatmap_report,buckets,metric,devices,found,compact=wire_format=="compact-v1")}
-    return timed_stage("encoding",lambda:jsonify(serialize(report)))
+    return timed_stage("encoding",exact_heatmap_json,report)
 
 
 @app.get("/api/v1/energy/hourly")

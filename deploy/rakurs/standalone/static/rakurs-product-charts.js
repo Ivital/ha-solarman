@@ -47,6 +47,12 @@
   const upper=Number.isFinite(end)?end*1000+(Number.isFinite(start)&&end-start>=31*86400000?0:999):last;
   return {origin,end:Math.max(upper,last)};
  }
+ function zoomWindow(start,end,factor,minimum=0){
+  if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end>100||end<=start||!Number.isFinite(factor)||factor<=0)return {start:0,end:100};
+  const width=Math.min(100,Math.max(Math.min(100,Math.max(0,minimum)),(end-start)*factor));
+  const left=Math.max(0,Math.min(100-width,(start+end-width)/2));
+  return {start:left,end:left+width};
+ }
  function syncZoom(source,zoom){
   for(const e of entries)if(e!==source&&e.sync&&e.domain===source.domain&&e.host.isConnected)e.applyZoom?.(zoom);
  }
@@ -118,7 +124,7 @@
   watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();return host;
  }
  // Shared controls for the actual visible chart. No external export service.
- function chartActions(host,getChart,filename="rakurs-chart",resetZoom=null){
+ function chartActions(host,getChart,filename="rakurs-chart",resetZoom=null,zoomBy=null){
   const row=document.createElement("div");row.className="rakurs-chart-actions";
   const button=(label,action)=>{const b=document.createElement("button");b.type="button";b.className="rv7-range rakurs-chart-action";b.textContent=label;b.onclick=action;row.appendChild(b);return b;};
   const status=document.createElement("span");status.setAttribute("role","status");status.className="subtle";
@@ -129,6 +135,10 @@
   });
   // Fullscreen change is handled by the browser and ResizeObserver.
   full.setAttribute("aria-label","Повноекранний графік");
+  if(zoomBy){
+   button("＋",()=>{if(getChart())zoomBy(.5);}).setAttribute("aria-label","Збільшити масштаб");
+   button("−",()=>{if(getChart())zoomBy(2);}).setAttribute("aria-label","Зменшити масштаб");
+  }
   if(resetZoom)button("Скинути масштаб",()=>{if(getChart())resetZoom();});
   button("PNG",()=>{
    try{const chart=getChart();if(!chart){status.textContent="Графік ще не готовий до експорту.";return;}const a=document.createElement("a");a.download=filename+".png";
@@ -317,7 +327,8 @@
    prepared.forEach((l,i)=>{
     const c=l.color||color(l.key||config.key,l.slot||1,dark),p=preparedData[i];
     series.push({id:"line-"+i,name:l.label||config.unit||"Показник",type:"line",data:p.data,connectNulls:false,showSymbol:false,smooth:false,animation:false,lineStyle:{color:c,width:2.4,type:l.dashed||l.forecast?"dashed":"solid"},itemStyle:{color:c},emphasis:{disabled:true},...(config.area?{areaStyle:{color:new root.echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:c+"30"},{offset:1,color:c+"04"}])}}:{})});
-    if(p.single.length)series.push({id:"single-"+i,type:"scatter",data:p.single,symbolSize:5,itemStyle:{color:c},silent:true,tooltip:{show:false}});
+    // The isolated-point overlay must be governed by the same legend item.
+    if(p.single.length)series.push({id:"single-"+i,name:l.label||config.unit||"Показник",type:"scatter",data:p.single,symbolSize:5,itemStyle:{color:c},silent:true,tooltip:{show:false}});
    });
    const x=micros(selected)-origin;
    series.push({id:"shared-cursor",type:"line",data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:dark?"#dce9ff":"#35516a",width:1.5,type:"dashed"},data:Number.isFinite(x)&&x>=0&&x<=max?[{xAxis:x}]:[]}});
@@ -341,7 +352,7 @@
    chart.on("legendselectchanged",e=>{legendSelection=e.selected;});
    chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z){zoom={start:z.start,end:z.end};if(e.sync)syncZoom(e,zoom);}});
    chart.getZr().on("click",ev=>{if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);pick(nearest(coords,p[0]));});
-   chart.getZr().on("mousemove",ev=>{if(!e.sync||!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=nearest(coords,p[0]);if(idx>=0)hover(stamps[idx][0],e);});
+   chart.getZr().on("mousemove",ev=>{if(!e.sync)return;if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY])){hover(null,e);return;}const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=nearest(coords,p[0]);if(idx>=0)hover(stamps[idx][0],e);});
    chart.getZr().on("globalout",()=>{if(e.sync)hover(null,e);});
    redraw();show(selected);
   }
@@ -355,9 +366,18 @@
   });
   host.resetZoom=()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});if(e.sync)syncZoom(e,{start:0,end:100});};
   host.chartInstance=()=>chart;
-  host.appendChild(chartActions(host,()=>chart,"rakurs-"+(config.key||"history"),config.zoom?host.resetZoom:null));
+  const zoomBy=factor=>{
+   if(!chart)return;
+   const z=chart.getOption().dataZoom?.[0];
+   if(!z)return;
+   // Preserve the centre of the visible window, with a one-minute floor
+   // (or the whole period if the requested domain is shorter).
+   const next=zoomWindow(z.start,z.end,factor,60000000/max*100);
+   chart.dispatchAction({type:"dataZoom",...next});
+  };
+  host.appendChild(chartActions(host,()=>chart,"rakurs-"+(config.key||"history"),config.zoom?host.resetZoom:null,config.zoom&&config.zoomButtons!==false?zoomBy:null));
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
+ return Object.freeze({canonical,micros,points,chartDomain,zoomWindow,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });
