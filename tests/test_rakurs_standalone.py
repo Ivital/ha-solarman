@@ -870,12 +870,15 @@ class StandaloneMySqlTests(unittest.TestCase):
                 if len(encoded)==6:restored.update(zip(("first_at","last_at","samples","max_gap_seconds"),encoded[2:]))
                 self.assertEqual(restored,reading)
         self.assertEqual(full["summary"],compact["summary"])
+        direct=module.serialize(module.energy_heatmap_report(buckets,"pv",devices,
+             {(1,"pv_energy_total",0):raw,(2,"pv_energy_total",0):raw},compact=True))
+        self.assertEqual(direct,compact)
         self.assertLess(len(json.dumps(compact)),len(json.dumps(full))*.5)
         self.assertEqual(sum(row[2] for row in compact["cells"]),1)
 
     def test_energy_heatmap_api_bounded_and_primary_only(self):
         devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
-        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"heatmap_counter_rows",return_value=[]) as read:
+        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"heatmap_counter_rows",return_value=[]) as read,patch.object(module,"hourly_counter_batch_rows",return_value=[]) as batch:
             r=self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=load")
             self.assertEqual(r.status_code,200)
             self.assertEqual(r.get_json()["summary"]["expected_hours"],743)
@@ -886,7 +889,10 @@ class StandaloneMySqlTests(unittest.TestCase):
             r=self.client.get("/api/v1/energy/heatmap?month=2026-10&metric=pv")
             self.assertEqual(r.status_code,200)
             self.assertEqual(r.get_json()["summary"]["expected_hours"],745)
-            self.assertEqual([c.args[:2] for c in read.call_args_list],[(1,"pv_energy_total"),(2,"pv_energy_total")])
+            read.assert_not_called()
+            batch.assert_called_once()
+            self.assertEqual(batch.call_args.args[0],[(1,["pv_energy_total"]),(2,["pv_energy_total"])])
+            self.assertEqual(len(batch.call_args.args[1]),745)
             self.assertEqual(self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=bad").status_code,400)
             compact=self.client.get("/api/v1/energy/heatmap?month=2026-10&metric=pv&format=compact-v1")
             self.assertEqual(compact.status_code,200)
@@ -894,6 +900,52 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(len(compact.get_json()["cells"]),745)
             self.assertLess(len(compact.data),len(r.data)*.5)
             self.assertEqual(self.client.get("/api/v1/energy/heatmap?month=2026-03&format=bad").status_code,400)
+
+    def test_v70_batched_hourly_and_battery_sql(self):
+        from pymysql.connections import Connection
+        conn=Connection(defer_connect=True,charset="utf8mb4")
+        conn.server_status=0
+        cursor=conn.cursor()
+        buckets=module.profile_bounds(datetime(2026,10,25),"day")
+        with patch.object(module,"rows",return_value=[]) as read:
+            module.hourly_counter_batch_rows([(7,["pv_energy_total","load_energy_total"]),(8,["pv_energy_total"])],buckets)
+            sql,args=read.call_args.args
+            rendered=cursor.mogrify(sql,args)
+            self.assertIn("m.device_id=7",rendered)
+            self.assertIn("m.device_id=8",rendered)
+            self.assertIn("PARTITION BY bucket,device_id,sid",rendered)
+            self.assertIn("GROUP BY device_id,bucket,signal_key,unit",rendered)
+            self.assertEqual(args,(buckets[0][0],7,buckets[0][0],buckets[-1][1],"pv_energy_total","load_energy_total",
+                                   buckets[0][0],8,buckets[0][0],buckets[-1][1],"pv_energy_total",25*3600000000))
+            with self.assertRaises(ValueError):
+                module.hourly_counter_batch_rows([(7,["x"]),(7,["y"])],buckets)
+            read.reset_mock()
+            module.hourly_battery_sample_rows(7,buckets)
+            sql,args=read.call_args.args
+            rendered=cursor.mogrify(sql,args)
+            self.assertIn("s.unit='%' AND",rendered)
+            self.assertIn("m.observed_at_utc<",rendered)
+            self.assertIn("DIV 3600000000",rendered)
+            self.assertEqual(args,(buckets[0][0],"%",7,buckets[0][0],buckets[-1][1],*module.BATTERY_STATS))
+
+    def test_v70_calendar_cache_preserves_dst_and_no_data(self):
+        for month,count in (("2026-03",743),("2026-10",745),("2024-02",696)):
+            buckets=module.heatmap_month_bounds(month)
+            self.assertEqual(len(buckets),count)
+            self.assertIs(buckets,module.heatmap_month_bounds(month))
+            self.assertEqual(module.energy_heatmap_report(buckets,"pv",[],{},compact=True),
+                             module.compact_heatmap_report(module.energy_heatmap_report(buckets,"pv",[],{})))
+
+    def test_v70_profile_batches_registered_slots_only(self):
+        devices=[{"id":7,"slot_no":1,"device_key":"a"},{"id":8,"slot_no":2,"device_key":"b"}]
+        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"hourly_counter_batch_rows",return_value=[]) as batch,patch.object(module,"profile_counter_rows",return_value=[]) as legacy:
+            profile=module.build_energy_profile(datetime(2026,10,25),"day",compare_shared=True)
+            batch.assert_called_once()
+            self.assertEqual(batch.call_args.args[0],[(7,list(module.ENERGY_COUNTERS)),(8,list(module.ENERGY_COUNTERS))])
+            self.assertEqual(len(profile["buckets"]),25)
+            legacy.assert_not_called()
+            module.build_energy_profile(datetime(2026,10,25),"month")
+            self.assertEqual(legacy.call_count,2)
 
     def test_heatmap_counter_range_sql_boundaries(self):
         from datetime import timedelta
