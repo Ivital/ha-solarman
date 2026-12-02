@@ -1145,6 +1145,27 @@ def run():
                     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
                     context.close()
                 print("RAKURS_V73_OVERVIEW_MODULE_PERSIST_REORDER_RESET=PASS")
+                context=browser.new_context(viewport={"width":390,"height":844},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
+                assert page.locator(".rv7-monitor-kpis").is_hidden()
+                page.locator(".rv7-layout-settings summary").click()
+                page.get_by_label("Картки показників на телефоні").check()
+                assert page.locator(".rv7-monitor-kpis").is_visible()
+                page.get_by_label("Показувати картку Генерація PV").uncheck()
+                assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
+                page.get_by_role("button",name="Перемістити Мережа вище").click()
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery"]
+                page.reload(wait_until="load");wait_rendered(page)
+                assert page.locator(".rv7-monitor-kpis").is_visible()
+                assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
+                page.locator(".rv7-layout-settings summary").click()
+                assert page.get_by_label("Картки показників на телефоні").is_checked()
+                page.get_by_role("button",name="Відновити розташування").click()
+                assert page.locator(".rv7-monitor-kpis").is_hidden()
+                assert page.locator(".rv7 [data-node='pv1']").count()==2
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
+                context.close()
+                print("RAKURS_V74_MOBILE_KPI_OPT_IN_PERSIST_RESET=PASS")
                 # Profile: real ECharts signed stacks, compatible coverage, month selection,
                 # combined SOC axes, native local export and layout preference.
                 for width,height in [(390,844),(1440,900)]:

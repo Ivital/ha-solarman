@@ -2023,7 +2023,7 @@ def compact_heatmap_reading(r):
     return row
 
 
-def energy_heatmap_report(buckets,metric,devices,found,compact=False):
+def energy_heatmap_report(buckets,metric,devices,found,compact=False,legacy=False):
     labels=heatmap_calendar_labels(tuple(buckets))
     slots={int(d["slot_no"]):d for d in devices}
     members=HEATMAP_METRICS[metric]
@@ -2034,7 +2034,18 @@ def energy_heatmap_report(buckets,metric,devices,found,compact=False):
     maximum=None
     for i,(lo,hi,label,local_key) in enumerate(buckets):
         day,hour,fold,offset=labels[i]
-        readings=[profile_reading(found.get((slot,key,i)),lo,hi) for slot,key in members]
+        raw=[found.get((slot,key,i)) for slot,key in members]
+        # An empty interval cannot contain a valid counter, reset, or partial
+        # coverage. Skip repeated conversion and window validation only here.
+        if not legacy and not any(raw):
+            if compact:
+                cells.append([day,hour,fold,offset,"missing",None,[["missing",None] for _ in members]])
+            else:
+                cells.append({"start":lo,"end":hi,"day":day,"hour":hour,"fold":fold,
+                              "offset":offset,"state":"missing","value":None,
+                              "readings":[{**source,"value":None,"status":"missing"} for source in sources]})
+            continue
+        readings=[profile_reading(row,lo,hi) for row in raw]
         windows=[counter_window(r) for r in readings]
         value=None
         if any(w is None for w in windows):

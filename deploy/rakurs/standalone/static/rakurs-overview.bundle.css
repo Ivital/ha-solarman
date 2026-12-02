@@ -1830,7 +1830,8 @@ body[data-theme=dark] .rv7,.rv7[data-theme=dark]{--v7-load:#70b7ff;--v7-load-sof
 /* Keep the physical energy diagram and chart header visible on the first phone viewport.
    The mobile diagram already contains the same values, so don't duplicate the desktop KPI cards. */
 @media(max-width:600px){
- .rv7 .rv7-monitor-kpis{display:none}
+ .rv7 .rv7-monitor-kpis:not([data-mobile-kpis=true]){display:none}
+ .rv7 .rv7-monitor-kpis[data-mobile-kpis=true]:has(>.rv7-monitor-kpi:not([hidden])){display:grid}
  .rv7-diagram-card .rv7-flow-foot{padding:2px 8px}
  .rv7-diagram-card .rv7-schema-wrap{padding:0}
  .rv7-diagram.rv7-mobile.rv7-monitor{margin:0 auto}
@@ -1952,7 +1953,7 @@ body[data-theme=dark] .rv7-diagram [data-conflict=true] .rv7-node-bg{stroke:#ffc
 .rv7-chart-card[data-density=compact] .rv7-echarts.has-soc{height:310px}
 .rv7-chart-card[data-density=large] .rv7-echarts{height:clamp(420px,38vw,620px)}
 .rv7-chart-card[data-density=large] .rv7-echarts.has-soc{height:clamp(500px,44vw,720px)}
-@media(max-width:600px){.rv7-workspace-nav{gap:3px;margin-bottom:6px}.rv7-workspace-nav .rv7-tabs{gap:8px}.rv7-shortcuts{gap:4px}.rv7-shortcut{font-size:11px;padding:6px 2px}.rv7-layout-settings{margin-inline:8px}.rv7-layout-kpis,.rv7-layout-help{display:none}}
+@media(max-width:600px){.rv7-workspace-nav{gap:3px;margin-bottom:6px}.rv7-workspace-nav .rv7-tabs{gap:8px}.rv7-shortcuts{gap:4px}.rv7-shortcut{font-size:11px;padding:6px 2px}.rv7-layout-settings{margin-inline:8px}.rv7-layout-kpi-row button{min-width:44px;min-height:44px}.rv7-layout-kpi-row label{min-height:44px}.rv7-layout-options>label{min-height:44px}.rv7-layout-options input[type=checkbox]{width:20px;height:20px;flex-shrink:0}}
 /* V54-r1: production visual acceptance; no fake zero or hidden partial data. */
 body[data-theme] .mobile-menu-empty[hidden]{display:none!important}
 .rv7 .rv7-pill.is-polling-off{color:var(--ux-warn);background:var(--ux-warn-bg);border:1px solid var(--ux-solar-line)}

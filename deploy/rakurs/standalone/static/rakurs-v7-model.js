@@ -310,7 +310,7 @@
       hours:[24,72,168].includes(p.hours)?p.hours:24,
       motion:typeof p.motion==="boolean"?p.motion:true,
       scene:["standard","holo"].includes(p.scene)?p.scene:"standard",
-      overlaySoc:p.overlaySoc===true,chartFirst:p.chartFirst===true,
+      overlaySoc:p.overlaySoc===true,chartFirst:p.chartFirst===true,mobileKpis:p.mobileKpis===true,
       series:Array.isArray(p.series)?unique(p.series,OVERVIEW_SERIES):["pv1","pv2","load","soc"],
       kpiOrder:[...order,...OVERVIEW_KPIS.filter(k=>!order.includes(k))],
       hiddenKpis:Array.isArray(p.hiddenKpis)?unique(p.hiddenKpis,OVERVIEW_KPIS):[],
