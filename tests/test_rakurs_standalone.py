@@ -23,6 +23,16 @@ AUTH_ACCOUNT = {"id": 123, "username": "admin", "role": "admin",
 
 class StandaloneMySqlTests(unittest.TestCase):
     def setUp(self):
+        # The audit can run on a provisioned host as an unprivileged user.
+        # Never let API unit tests inherit or open the real root-owned PV
+        # profile. Exercise the actual missing-file path, not a mocked loader.
+        from standalone import pv_profile
+        profile_dir=tempfile.TemporaryDirectory(prefix="rakurs-test-pv-")
+        self.addCleanup(profile_dir.cleanup)
+        profile_path=Path(profile_dir.name)/"pv-profile.json"
+        profile_patch=patch.object(pv_profile,"CONFIG",profile_path)
+        profile_patch.start()
+        self.addCleanup(profile_patch.stop)
         module.app.config.update(
             TESTING=True, SECRET_KEY="testing-only-secret-key-not-used-in-real-app",
             AUTH_READY=True, SESSION_COOKIE_SECURE=False,
@@ -995,6 +1005,16 @@ class StandaloneMySqlTests(unittest.TestCase):
                 self.assertEqual(self.client.get("/api/v1/weather/poa/compare?"+bad).status_code,400)
             self.assertEqual(self.client.get(url+"&ac1=5").status_code,400)
             self.assertEqual(report.call_count,1)
+
+    def test_pv_profile_fixture_never_reads_deployed_configuration(self):
+        from standalone import pv_profile
+        self.assertNotEqual(pv_profile.CONFIG,Path("/etc/rakurs/pv-profile.json"))
+        self.assertFalse(pv_profile.CONFIG.exists())
+        self.assertIsNone(pv_profile.load())
+        self.assertEqual(pv_profile.arguments({"tilt1":"45"}),{"tilt1":"45"})
+        response=self.client.get("/api/v1/weather/pv-profile")
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.get_json()["state"],"scenario_defaults")
 
     def test_pv_profile_read_only(self):
         from standalone import pv_profile
