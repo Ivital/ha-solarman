@@ -174,6 +174,7 @@ if stamps:
                   'SERVER_TIMING',response.headers.get('Server-Timing','unavailable'))
             response.close()
         print('V68_API_PROFILE_SUMMARY',endpoint,'FIRST_MS',samples[0],'MIN_MS',min(samples),'MAX_MS',max(samples))
+        print('V71_API_PROFILE_MEAN',endpoint,'MEAN_MS',round(sum(samples)/len(samples),2))
 else:
     print('V68_API_PROFILE=NO_ARCHIVE_TIMESTAMPS')
 status=read('/api/v1/status')

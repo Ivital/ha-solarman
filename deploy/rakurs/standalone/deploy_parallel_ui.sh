@@ -545,6 +545,11 @@ if _profile_stamps:
         new_ms=(time.perf_counter()-started)*1000
         assert sorted(monthly_baseline,key=order)==sorted(monthly_batched,key=order),"V70 full month device batch mismatch"
         print(f"V70_MONTH_BATCH_EQUIVALENCE=PASS ROWS={len(monthly_batched)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+        started=time.perf_counter()
+        predecessor=[{**row,"bucket":int(row["bucket"])} for row in m.heatmap_range_rows(pv_selected,buckets)]
+        predecessor_ms=(time.perf_counter()-started)*1000
+        assert sorted(monthly_batched,key=order)==sorted(predecessor,key=order),"V71 predecessor month mismatch"
+        print(f"V71_HEATMAP_PREDECESSOR_EQUIVALENCE=PASS ROWS={len(predecessor)} OLD_MS={new_ms:.2f} NEW_MS={predecessor_ms:.2f}")
         # Choose the completed day with greatest observed PV counter coverage.
         from collections import Counter
         days=Counter(buckets[int(row["bucket"])][0].replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Kyiv")).date()
@@ -554,6 +559,24 @@ if _profile_stamps:
         new=m.build_energy_profile(audit_day,"day",compare_shared=True,devices=registered,hourly=True)
         assert old==new and m.balance_report(old)==m.balance_report(new),"V70 profile/balance mismatch"
         print("V70_PROFILE_BALANCE_EQUIVALENCE=PASS DATE="+audit_day.date().isoformat())
+        day_buckets=m.profile_bounds(audit_day,"day")
+        lo,hi=day_buckets[0][0],day_buckets[-1][1]
+        started=time.perf_counter()
+        old_samples=m.analytics_sample_rows(registered,m.ANOMALY_SAMPLE_KEYS,lo,hi,legacy=True)
+        old_ms=(time.perf_counter()-started)*1000
+        started=time.perf_counter()
+        new_samples=m.analytics_sample_rows(registered,m.ANOMALY_SAMPLE_KEYS,lo,hi)
+        new_ms=(time.perf_counter()-started)*1000
+        if len(old_samples)>m.INVERTER_ANALYTICS_LIMIT:
+            assert len(new_samples)>m.INVERTER_ANALYTICS_LIMIT,"V71 sample limit mismatch"
+            print("V71_SAMPLE_EQUIVALENCE=SAMPLE_LIMIT")
+        else:
+            row_order=lambda r:(r["t"],r["device_id"],r["signal_key"],r["unit"],str(r["v"]))
+            assert sorted(old_samples,key=row_order)==sorted(new_samples,key=row_order),"V71 sample range mismatch"
+            history=m.night_history_profile(audit_day,day_buckets,next((d for d in registered if d["slot_no"]==1),None),_datetime.now(ZoneInfo("Europe/Kyiv")).date())
+            assert m.anomaly_report(new,registered,old_samples,history)==m.anomaly_report(new,registered,new_samples,history),"V71 anomaly report mismatch"
+            assert m.inverter_analytics_report(old_samples,registered,lo,hi)==m.inverter_analytics_report(new_samples,registered,lo,hi),"V71 inverter report mismatch"
+            print(f"V71_SAMPLE_REPORT_EQUIVALENCE=PASS ROWS={len(new_samples)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
         for device in registered:
             if device["slot_no"]!=1:continue
             day_buckets=m.profile_bounds(audit_day,"day")
