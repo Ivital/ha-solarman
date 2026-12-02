@@ -901,7 +901,14 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const summary=element("summary","","Таблиця лічильників");
   showTable.appendChild(summary);
   add(head,element("h2","","Профіль енергії"),tools);add(host,head,body);
-  let revision=0,started=false,selected=null,focusStamp=null,focusGraph=null;
+  let revision=0,started=false,selected=null,focusStamp=null,focusGraph=null,lazyObserver=null;
+  function stopLazy(){
+    const owned=lazyObserver;
+    if(!owned)return;
+    lazyObserver=null;
+    owned.takeRecords?.();owned.disconnect();
+    if(energyProfileObserver===owned)energyProfileObserver=null;
+  }
   const intervalAt=buckets=>{const t=Date.parse(focusStamp);return Number.isFinite(t)?buckets.findIndex(b=>Date.parse(b.start)<=t&&t<Date.parse(b.end)):-1;};
   const fmt=v=>v==null?"—":pretty(Number(v),2)+" кВт·год";
   const statuses={full:"Повне покриття",partial:"Частково",missing:"Немає показів",reset:"Зменшення лічильника",invalid:"Некоректні дані"};
@@ -1017,12 +1024,15 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     }
     const wrap=element("div","balance-scroll rakurs-energy-records");wrap.appendChild(table);showTable.appendChild(wrap);body.appendChild(showTable);
   }
-  for(const control of [periodSelect,date,compare])control.addEventListener("change",()=>{if(energyProfileObserver){energyProfileObserver.disconnect();energyProfileObserver=null;}refresh();});
+  for(const control of [periodSelect,date,compare])control.addEventListener("change",()=>{stopLazy();refresh();});
   if(lazy&&typeof IntersectionObserver==="function"){
     body.appendChild(element("p","subtle","Профіль енергії завантажується при перегляді."));
     energyProfileObserver?.disconnect();
-    energyProfileObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!started){energyProfileObserver?.disconnect();energyProfileObserver=null;refresh();}},{rootMargin:"80px"});
-    energyProfileObserver.observe(host);
+    const owned=new IntersectionObserver(entries=>{
+      if(lazyObserver!==owned||energyProfileObserver!==owned||!current(cycle)||!host.isConnected)return;
+      if(entries.some(e=>e.isIntersecting)&&!started){stopLazy();refresh();}
+    },{rootMargin:"80px"});
+    lazyObserver=owned;energyProfileObserver=owned;owned.observe(host);
   }else refresh();
   return (day,stamp)=>{if(!current(cycle)||!host.isConnected||!/^\d{4}-\d{2}-\d{2}$/.test(day))return;focusStamp=stamp;if(date.value!==day){date.value=day;if(started)refresh();}else focusGraph?.();};
 }
