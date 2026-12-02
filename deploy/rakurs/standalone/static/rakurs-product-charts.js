@@ -193,16 +193,16 @@
   make("rect",{x:hubX,y:52,width:hubW,height:194,rx:4,fill:"currentColor",opacity:.24});
   make("text",{x:360,y:31,"text-anchor":"middle",fill:"currentColor","font-size":13},"Вузол обліку");
   for(const side of ["in","out"]){
-   const rows=model.flows.filter(f=>f.side===side);let offset=52;
+   const rows=model.flows.filter(f=>f.side===side);let offset=52,edge=30;
    rows.forEach((f,i)=>{
-    const left=side==="in",y=48+i*57,thickness=f.value*scale,center=offset+thickness/2;
+    const left=side==="in",thickness=f.value*scale,center=offset+thickness/2,y=edge+thickness/2;
+    edge+=thickness+18;
     const start=left?158:hubX+hubW,end=left?hubX:562,sy=left?y:center,ey=left?center:y;
     if(thickness>0){const path=make("path",{d:"M "+start+" "+sy+" C "+(start+70)+" "+sy+" "+(end-70)+" "+ey+" "+end+" "+ey,fill:"none",stroke:palette[f.key],"stroke-width":thickness,opacity:.82});paths.push({key:f.key,path});}
     offset+=thickness;
     const x=left?8:712,anchor=left?"start":"end";
-    make("text",{x,y:y-5,fill:"currentColor","font-size":13,"text-anchor":anchor},f.label);
-    make("text",{x,y:y+12,fill:"currentColor","font-size":12,"text-anchor":anchor},fmt(f.value));
-    const b=document.createElement("button");b.type="button";b.dataset.flow=f.key;b.textContent=f.label;b.setAttribute("aria-pressed","false");b.onclick=()=>choose(f.key);controls.appendChild(b);buttons.push(b);
+    make("text",{x,y:y+4,fill:"currentColor","font-size":13,"text-anchor":anchor},f.label);
+    const b=document.createElement("button");b.type="button";b.dataset.flow=f.key;b.textContent=f.label+" · "+fmt(f.value);b.setAttribute("aria-pressed","false");b.onclick=()=>choose(f.key);controls.appendChild(b);buttons.push(b);
    });
   }
   host.append(controls,detail);return host;
