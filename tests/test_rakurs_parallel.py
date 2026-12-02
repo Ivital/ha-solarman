@@ -408,16 +408,20 @@ class ParallelApiTests(unittest.TestCase):
                            {"id":22,"device_key":"inverter_2","model":MODEL,"slot_no":2}]
         buckets=module.profile_bounds(datetime(2026,11,25),"day")
         lo,hi,*_=buckets[0]
-        def fixture(device,keys,period):
+        def fixture(requests,period):
             self.assertEqual(len(period),24)
-            self.assertEqual(keys, list(module.ENERGY_COUNTERS) if device==21 else ["pv_energy_total"])
-            return [dict(bucket=0,signal_key=k,unit="kWh",n=2,valid_n=2,first_at=lo,last_at=hi,
-                         opening=Decimal("10"),closing=Decimal("11"),decreases=0) for k in keys]
-        with patch.object(module,"profile_counter_rows",side_effect=fixture) as query:
+            self.assertEqual(requests,[(21,list(module.ENERGY_COUNTERS)),(22,["pv_energy_total"])])
+            return [dict(device_id=device,bucket=0,signal_key=k,unit="kWh",n=2,valid_n=2,first_at=lo,last_at=hi,
+                         opening=Decimal("10"),closing=Decimal("11" if device==22 else "12"),decreases=0)
+                    for device,keys in requests for k in keys]
+        with patch.object(module,"hourly_counter_batch_rows",side_effect=fixture) as query,patch.object(module,"profile_counter_rows") as legacy:
             r=self.client.get("/api/v1/energy/profile?date=2026-11-25&period=day")
+            legacy.assert_not_called()
         self.assertEqual(r.status_code,200)
         p=r.get_json()
-        self.assertEqual(query.call_count,2)
+        query.assert_called_once()
+        self.assertEqual(p["buckets"][0]["channels"]["pv1"]["value"],"2")
+        self.assertEqual(p["buckets"][0]["channels"]["load_energy_total"]["value"],"2")
         self.assertFalse(p["aggregation_verified"])
         self.assertEqual(p["sources"]["load_energy_total"]["device"],"inverter_1")
         self.assertEqual(p["sources"]["pv2"]["device"],"inverter_2")
