@@ -17,20 +17,13 @@ DOMAIN=rakurs.zakryttya.org.ua
 PUBLIC_STATIC=/var/www/rakurs-static
 VHOST=/etc/nginx/sites-available/rakurs-https.conf
 VHOST_TEMPLATE="$HERE/nginx-standalone-static.conf"
-FILES=(
-  app.py auth.py mfa.py config_api.py poll_worker.py register_decoder.py candidate_capture.py parallel_support.py modbus_archive.py modbus_wire.py
-  mysql_transport.py solar_forecast.py weather_history.py solar_resource.py cams_refresh.py weather_status.py weather_run.py pv_forecast.py pv_profile.py alert_monitor.py templates/index.html templates/login.html templates/deye_server.html
-  static/style.css static/login.css static/deye-server.css static/clarity-ui-20261124.css static/events-ui-20261124.css
-  static/rakurs-logo.png static/app.js static/app-stable-20261124.js
-  static/app-parallel-twin-20261125.js static/parallel-twin-20261125.css
-  static/rakurs-color-20261125.css static/register-reference-v1053.json static/rakurs-register-routes.js static/rakurs-event-routes.js static/rakurs-system-routes.js static/rakurs-archive-routes.js static/rakurs-equipment-routes.js static/rakurs-trend-routes.js static/rakurs-parallel-routes.js
-  static/rakurs-pages-20261126.css static/rakurs-page-theme-20261126.js
-  static/rakurs-mobile-nav-20261126.js static/rakurs-mobile-nav-20261126.css
-  static/rakurs-v7-model.js static/rakurs-v7.js static/rakurs-v7.css static/rakurs-overview.bundle.css
-  static/rakurs-chart.js static/rakurs-product-charts.js static/vendor/echarts-6.1.0.common.min.js
-  static/vendor/echarts-6.1.0.LICENSE.txt static/vendor/echarts-6.1.0.NOTICE.txt static/vendor/licenses/LICENSE-d3
-  static/rakurs.webmanifest static/rakurs-app-icon.svg static/rakurs-sw.js
-)
+# Shared managed backend/static file allowlist; also consumed by the audit.
+mapfile -t FILES < "$HERE/parallel_release_manifest.txt"
+(( ${#FILES[@]} > 0 ))
+for path in "${FILES[@]}"; do
+  [[ "$path" =~ ^[A-Za-z0-9_./-]+$ && "$path" != /* && "$path" != *..* ]] || { echo "STOP: invalid release path $path" >&2; exit 2; }
+done
+[[ "$(printf '%s\n' "${FILES[@]}" | sort -u | wc -l)" -eq "${#FILES[@]}" ]]
 RETIRED=(static/rakurs-energy-board-20261126.js static/rakurs-energy-board-20261126.css)
 cd "$ROOT"
 test -s "$VHOST_TEMPLATE"
@@ -507,6 +500,51 @@ if _profile_stamps:
                 order=lambda row:(row["bucket"],row["signal_key"],row["unit"])
                 assert sorted(old,key=order)==sorted(new,key=order), ("V63 heatmap mismatch",slot,key)
                 print(f"V63_HEATMAP_EQUIVALENCE=PASS SLOT={slot} KEY={key} ROWS={len(new)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+    # Prove multi-counter and history range equivalence on completed archive
+    # intervals, not moving current-day windows.
+    with m.app.test_request_context():
+        registered=m.parallel_registered_devices()
+        for device in registered:
+            keys=list(m.ENERGY_COUNTERS)
+            window=buckets[:min(169,len(buckets))]
+            started=time.perf_counter()
+            old=[]
+            for offset in range(0,len(window),168):
+                old.extend({**row,"bucket":offset+int(row["bucket"])}
+                           for row in m.profile_counter_rows(device["id"],keys,window[offset:offset+168]))
+            old_ms=(time.perf_counter()-started)*1000
+            started=time.perf_counter()
+            new=[{**row,"bucket":int(row["bucket"])} for row in m.hourly_counter_rows(device["id"],keys,window)]
+            new_ms=(time.perf_counter()-started)*1000
+            order=lambda row:(row["bucket"],row["signal_key"],row["unit"])
+            assert sorted(old,key=order)==sorted(new,key=order),("V69 multicounter mismatch",device["slot_no"])
+            print(f"V69_HOURLY_MULTI_COUNTER_EQUIVALENCE=PASS SLOT={device['slot_no']} ROWS={len(new)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+    # Request the same completed month using both wire formats, then compare
+    # every reconstructed value, timestamp, status and source.
+    query=urlencode({"month":audit_month.strftime("%Y-%m"),"metric":"pv"})
+    with c.get("/api/v1/energy/heatmap?"+query,base_url="https://localhost") as full, \
+         c.get("/api/v1/energy/heatmap?"+query+"&format=compact-v1",base_url="https://localhost") as compact:
+        assert full.status_code==compact.status_code==200
+        original=full.get_json()
+        packed=compact.get_json()
+        assert packed.pop("format")=="compact-v1"
+        start=_datetime.fromisoformat(packed.pop("start").replace("Z","+00:00"))
+        members=packed.pop("members")
+        restored=[]
+        for i,row in enumerate(packed["cells"]):
+            day,hour,fold,offset,state,value,readings=row
+            assert len(readings)==len(members)
+            details=[]
+            for member,encoded in zip(members,readings):
+                assert len(encoded) in (2,6)
+                details.append({**member,**dict(zip(("status","value","first_at","last_at","samples","max_gap_seconds"),encoded))})
+            def stamp(index):
+                return (start+timedelta(hours=index)).isoformat().replace("+00:00","Z")
+            restored.append({"start":stamp(i),"end":stamp(i+1),"day":day,"hour":hour,"fold":fold,
+                             "offset":offset,"state":state,"value":value,"readings":details})
+        packed["cells"]=restored
+        assert packed==original,"V69 heatmap wire roundtrip mismatch"
+        print(f"V69_HEATMAP_WIRE_EQUIVALENCE=PASS FULL_BYTES={len(full.data)} COMPACT_BYTES={len(compact.data)} REDUCTION_PCT={100*(1-len(compact.data)/len(full.data)):.2f}")
     for path,params in (
         ("energy/balance",{"date":_profile_date,"period":"day"}),
         ("battery/analytics",{"date":_profile_date,"period":"day"}),

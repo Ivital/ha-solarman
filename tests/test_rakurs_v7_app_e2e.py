@@ -229,7 +229,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"start":date+"T00:00:00Z","end":(datetime.fromisoformat(date)+timedelta(days=1)).isoformat()+"Z",
                         "frames":frames,"plot":[0,1,2,3],"gaps":[[2,3]],"peak":1})
         elif path == "/api/v1/energy/heatmap":
-            self.reply({"metric":"pv","summary":{"expected_hours":3,"full_hours":1,"partial_hours":1,"excluded_hours":1,"full_total_kwh":0,"full_max_kwh":0},"cells":[{"start":f"2025-01-01T0{i}:00:00Z","end":f"2025-01-01T0{i+1}:00:00Z","day":"2025-01-01","hour":i+2,"fold":0,"offset":"+0200","state":state,"value":value,"readings":[]} for i,(state,value) in enumerate([("full",0),("partial",1),("missing",None)])]})
+            assert args.get("format")==["compact-v1"]
+            self.reply({"metric":"pv","format":"compact-v1","start":"2025-01-01T00:00:00Z","members":[{"slot":1,"device":D1,"key":"pv_energy_total"}],"summary":{"expected_hours":3,"full_hours":1,"partial_hours":1,"excluded_hours":1,"full_total_kwh":0,"full_max_kwh":0},"cells":[["2025-01-01",2,0,"+0200","full",0,[["full",0,"2025-01-01T00:00:00Z","2025-01-01T01:00:00Z",2,3600]]],["2025-01-01",3,0,"+0200","partial",1,[["partial",1]]],["2025-01-01",4,0,"+0200","missing",None,[["missing",None]]]]})
         elif path == "/api/v1/battery/night-plan":
             self.reply({"state":"feasible_scenario","parameters":{"pv_mode":"zero"},"summary":{"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":4,"pv_kwh":0,"excess_pv_kwh":0,"end_soc":20},"hours":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","history_samples":7,"scenario_load_kwh":4,"pv_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0}]})
         elif path == "/api/v1/battery/analytics":
@@ -248,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
         elif path == "/api/v1/weather/pv-forecast/accuracy":
             pairs=[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","archive_kwh":2,"forecast_kwh":3,"error_kwh":1}]
-            self.reply({"state":"available","history_state":"available","arrays":[{"slot":1,"completed_hours":24,"forecast_hours":1,"matched_hours":1,"archive_kwh":2,"forecast_kwh":3,"mae_kwh":1,"rmse_kwh":1,"bias_kwh":1,"wape_pct":50,"pairs":pairs},{"slot":2,"completed_hours":24,"forecast_hours":0,"matched_hours":0,"archive_kwh":None,"forecast_kwh":None,"mae_kwh":None,"rmse_kwh":None,"bias_kwh":None,"wape_pct":None,"pairs":[]}]})
+            self.reply({"state":"available","history_state":"available","history_diagnostics":{"snapshot_count":2,"last_issued_at_utc":MEASURED,"absolute_capacity_slots":[1],"slots":[{"slot":1,"completed_hours":1,"future_hours":2},{"slot":2,"completed_hours":0,"future_hours":0}]},"arrays":[{"slot":1,"completed_hours":24,"forecast_hours":1,"matched_hours":1,"archive_kwh":2,"forecast_kwh":3,"mae_kwh":1,"rmse_kwh":1,"bias_kwh":1,"wape_pct":50,"pairs":pairs},{"slot":2,"completed_hours":24,"forecast_hours":0,"matched_hours":0,"archive_kwh":None,"forecast_kwh":None,"mae_kwh":None,"rmse_kwh":None,"bias_kwh":None,"wape_pct":None,"pairs":[]}]})
         elif path == "/api/v1/weather/pv-comparison":
             s={"hours":1,"archive_kwh":2,"poa_wh_m2":500,"specific_kwh_kwp":.4,"scenario_kwh":None,"archive_to_scenario_pct":None}
             self.reply({"state":"available","expected_hours":24,"arrays":[{"slot":slot,"matched":s,"common":s} for slot in (1,2)],"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","arrays":[{"slot":slot,"counter_status":"full","resource_hours":1,"expected_hours":1,"archive_kwh":2,"scenario_kwh":None} for slot in (1,2)]}]})
@@ -920,7 +921,10 @@ def run():
                             accuracy.get_by_text("WAPE",exact=True).first.wait_for()
                             assert "1 зіставлених / 1 прогнозованих / 24 завершених годин" in accuracy.inner_text()
                             assert "0 зіставлених / 0 прогнозованих / 24 завершених годин" in accuracy.inner_text()
-                            assert accuracy.locator(".weather-stat").count()==12
+                            assert accuracy.locator(".weather-stat").count()==15
+                            assert "Збережені випуски" in accuracy.inner_text()
+                            assert "1 / 2" in accuracy.inner_text()
+                            assert "1 завершених / 2 майбутніх годин" in accuracy.inner_text()
                             accuracy.screenshot(path=str(OUT/f"solar-forecast-accuracy-{width}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()

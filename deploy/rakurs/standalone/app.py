@@ -1138,9 +1138,11 @@ def energy_profile_request():
     return day,period
 
 
-def build_energy_profile(day,period,compare_shared=False):
+def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=False):
     buckets=profile_bounds(day,period)
-    devices=parallel_registered_devices()
+    if devices is None:
+        devices=parallel_registered_devices()
+    read=hourly_counter_rows if hourly and period=="day" else profile_counter_rows
     channels={"pv1":None,"pv2":None,**{k:None for k in ENERGY_COUNTERS[1:]}}
     # Shared counters use exactly one registered report, never sum both.
     # Physical attribution remains unverified.
@@ -1156,7 +1158,7 @@ def build_energy_profile(day,period,compare_shared=False):
         keys=[s[1] for s in channels.values() if s and s[0]["id"]==device["id"]]
         if compare_shared and secondary and device["id"]==secondary["id"]:
             keys=list(dict.fromkeys(keys+list(ENERGY_COUNTERS[1:])))
-        for r in profile_counter_rows(device["id"],keys,buckets):
+        for r in read(device["id"],keys,buckets):
             found[(device["id"],r["signal_key"],int(r["bucket"]))]=r
     output=[]
     for i,(lo,hi,label,local_key) in enumerate(buckets):
@@ -1454,9 +1456,8 @@ def night_history_profile(day,buckets,primary,today):
         history.extend(profile_bounds(d,"day"))
     records={}
     if primary:
-        for offset in range(0,len(history),168):
-            for r in profile_counter_rows(primary["id"],["load_energy_total"],history[offset:offset+168]):
-                records[offset+int(r["bucket"])]=r
+        for r in hourly_counter_rows(primary["id"],["load_energy_total"],history):
+            records[int(r["bucket"])]=r
     zone=ZoneInfo("Europe/Kyiv")
     def key(stamp):
         local=stamp.replace(tzinfo=timezone.utc).astimezone(zone)
@@ -1735,7 +1736,7 @@ def parallel_anomalies():
     if period!="day":abort(400,description="Діагностика аномалій: оберіть добу")
     buckets=profile_bounds(day,"day")
     devices=parallel_registered_devices()
-    profile=build_energy_profile(day,"day",compare_shared=True)
+    profile=build_energy_profile(day,"day",compare_shared=True,devices=devices,hourly=True)
     samples=anomaly_sample_rows(devices,buckets[0][0],buckets[-1][1])
     if len(samples)>INVERTER_ANALYTICS_LIMIT:samples=None
     primary=next((d for d in devices if d["slot_no"]==1),None)
@@ -1751,28 +1752,30 @@ HEATMAP_METRICS={"pv":((1,"pv_energy_total"),(2,"pv_energy_total")),
                  "export":((1,"grid_export_total"),),"charge":((1,"battery_charge_total"),),
                  "discharge":((1,"battery_discharge_total"),)}
 
-def heatmap_counter_rows(device_id,key,buckets):
-    """One indexed month range, with boundary samples assigned to both hours.
+def hourly_counter_rows(device_id,keys,buckets):
+    """Indexed hourly range for selected counters, with shared boundary samples.
 
     All supplied buckets must be contiguous one-hour UTC windows. Kyiv DST
     changes only their local labels, not their duration. Preserve the same
     closed-window reset, null and sample-gap semantics as profile_counter_rows.
     """
-    if not buckets:return []
+    if not buckets or not keys:return []
+    keys=tuple(dict.fromkeys(keys))
     lo=buckets[0][0]; hi=buckets[-1][1]
     if len(buckets)>745 or any(
             start!=lo+timedelta(hours=i) or end!=start+timedelta(hours=1)
             for i,(start,end,_,_) in enumerate(buckets)):
         raise ValueError("Expected contiguous hourly UTC windows within one month")
-    # Read only one counter per device. Exact UTC hour boundary rows belong
-    # to the preceding and following hour, except the outermost boundaries.
+    # Exact UTC hour boundary rows belong to both adjacent hours.
+    # Partition by signal id as well as bucket to preserve per-counter resets.
+    marks=",".join(["%s"]*len(keys))
     return rows(
         "WITH raw AS (SELECT s.id AS sid,s.signal_key,s.unit,"
         "m.observed_at_utc AS t,m.value_decimal AS v,"
         "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
         "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
         "ON m.device_id=%s AND m.signal_id=s.id "
-        "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key=%s), "
+        "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key IN ("+marks+")), "
         "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,"
         "sid,signal_key,unit,t,v FROM raw CROSS JOIN "
         "(SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
@@ -1786,7 +1789,11 @@ def heatmap_counter_rows(device_id,key,buckets):
         "SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases,"
         "MAX(TIMESTAMPDIFF(MICROSECOND,prev_at,t)) AS max_gap_us "
         "FROM ordered GROUP BY bucket,signal_key,unit",
-        (lo,device_id,lo,hi,key,len(buckets)*3600000000))
+        (lo,device_id,lo,hi,*keys,len(buckets)*3600000000))
+
+
+def heatmap_counter_rows(device_id,key,buckets):
+    return hourly_counter_rows(device_id,[key],buckets)
 
 
 def energy_heatmap_report(buckets,metric,devices,found):
@@ -1825,10 +1832,31 @@ def energy_heatmap_report(buckets,metric,devices,found):
             "aggregation_verified":False,"method":"exact_counter_windows_no_extrapolation"}
 
 
+def compact_heatmap_report(report):
+    """Versioned lossless wire format. Legacy object representation remains default."""
+    cells=report["cells"]
+    members=[{k:r[k] for k in ("slot","device","key")} for r in cells[0]["readings"]] if cells else []
+    packed=[]
+    for c in cells:
+        readings=[]
+        for r in c["readings"]:
+            row=[r["status"],r["value"]]
+            if "samples" in r:
+                row.extend([r["first_at"],r["last_at"],r["samples"],r["max_gap_seconds"]])
+            readings.append(row)
+        packed.append([c["day"],c["hour"],c["fold"],c["offset"],c["state"],c["value"],readings])
+    return {**{k:v for k,v in report.items() if k!="cells"},
+            "format":"compact-v1","start":cells[0]["start"] if cells else None,
+            "members":members,"cells":packed}
+
+
 @app.get("/api/v1/energy/heatmap")
 def energy_heatmap():
     month=request.args.get("month","")
     metric=request.args.get("metric","pv")
+    wire_format=request.args.get("format","full")
+    if wire_format not in {"full","compact-v1"}:
+        abort(400,description="Некоректний формат теплової карти")
     try:
         if not re.fullmatch(r"\d{4}-\d{2}",month) or metric not in HEATMAP_METRICS:raise ValueError("parameters")
         opening=datetime.strptime(month,"%Y-%m")
@@ -1851,7 +1879,8 @@ def energy_heatmap():
         if not device:continue
         for r in heatmap_counter_rows(device["id"],key,buckets):
             found[(slot,key,int(r["bucket"]))]=r
-    return jsonify(serialize({"month":month,**energy_heatmap_report(buckets,metric,devices,found)}))
+    report={"month":month,**energy_heatmap_report(buckets,metric,devices,found)}
+    return jsonify(serialize(compact_heatmap_report(report) if wire_format=="compact-v1" else report))
 
 
 @app.get("/api/v1/energy/hourly")
@@ -2350,11 +2379,11 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now):
 
 @app.get("/api/v1/weather/pv-forecast/accuracy")
 def independent_pv_forecast_accuracy():
-    from .pv_forecast import read_forecast_history
+    from .pv_forecast import forecast_history_details
     day,period=energy_profile_request()
     if period!="day":abort(400,description="Оцінка прогнозу: лише доба")
     now=datetime.now(timezone.utc).timestamp()
-    state,predictions=read_forecast_history(now)
+    state,predictions,diagnostics=forecast_history_details(now)
     buckets=profile_bounds(day,"day")
     devices=parallel_registered_devices() if predictions else []
     counters={}
@@ -2363,7 +2392,7 @@ def independent_pv_forecast_accuracy():
             for r in profile_counter_rows(d["id"],["pv_energy_total"],buckets):
                 counters[(d["id"],int(r["bucket"]))]=r
     report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now)
-    return jsonify(serialize({"date":day.date().isoformat(),"history_state":state,**report}))
+    return jsonify(serialize({"date":day.date().isoformat(),"history_state":state,"history_diagnostics":diagnostics,**report}))
 
 @app.get("/api/v1/weather/pv-forecast")
 def independent_pv_forecast():

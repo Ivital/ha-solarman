@@ -41,6 +41,7 @@ jobs:
           python tests/test_rakurs_v7_visual.py
           python tests/test_rakurs_v7_app_e2e.py
           python tests/profile_rakurs_css_coverage.py
+          python tests/test_rakurs_browser_soak.py --cycles 12
       - name: Upload mobile and desktop screenshots
         if: always()
         uses: actions/upload-artifact@v4

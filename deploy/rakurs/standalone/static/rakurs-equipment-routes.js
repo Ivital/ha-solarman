@@ -732,7 +732,19 @@ function renderForecastAccuracy(cycle,host,archiveDay){
       const data=await api("/weather/pv-forecast/accuracy?"+new URLSearchParams({date:date.value,period:"day"}));
       if(!current(cycle)||token!==rev||!box.open)return;
       out.replaceChildren();
-      if(data.state!=="available"){out.appendChild(createEmpty("Немає зіставлених годин",data.history_state==="not_configured"?"Незалежний прогноз не налаштовано.":"Потрібні раніше збережений прогноз із DC-потужністю та повний годинний лічильник."));return;}
+      const diag=data.history_diagnostics;
+      const reasons={not_configured:"Незалежний прогноз не налаштовано.",configuration_error:"Конфігурація прогнозу недоступна або некоректна.",configuration_changed:"Параметри прогнозу змінено. Потрібне наступне дозволене оновлення.",no_history:"Кеш прогнозу ще не створено.",no_completed_forecasts:"Немає завершених годин зі збереженим прогнозом.",unavailable:"Кеш прогнозу недоступний.",available:"Історія прогнозів наявна."};
+      if(diag){
+        const info=element("div","weather-stats");
+        for(const [label,value] of [["Збережені випуски",diag.snapshot_count],["Останній випуск",diag.last_issued_at_utc?time(diag.last_issued_at_utc):"—"],["DC-потужність задано",(diag.absolute_capacity_slots||[]).length+" / 2"]]){
+          const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",String(value)));info.appendChild(tile);
+        }
+        const counts=(diag.slots||[]).map(a=>"Deye №"+a.slot+": "+a.completed_hours+" завершених / "+a.future_hours+" майбутніх годин у кеші").join(" · ");
+        add(out,element("p","subtle",reasons[data.history_state]||"Стан історії невідомий."),info,element("p","subtle",counts));
+        if(diag.refresh_error)add(out,element("p","subtle","Останнє оновлення прогнозу не завершилось успішно."));
+        if((diag.absolute_capacity_slots||[]).length<2)add(out,element("p","subtle","Для абсолютного прогнозу потрібна задана DC-потужність відповідного масиву."));
+      }
+      if(data.state!=="available"){out.appendChild(createEmpty("Немає зіставлених годин",reasons[data.history_state]||"Потрібні попередній прогноз і повний годинний лічильник."));return;}
       for(const a of data.arrays){
         const tiles=element("div","weather-stats");
         for(const [label,value,unit] of [["Архів",a.archive_kwh,"кВт·год"],["Прогноз",a.forecast_kwh,"кВт·год"],["MAE",a.mae_kwh,"кВт·год"],["RMSE",a.rmse_kwh,"кВт·год"],["Систематичне відхилення",a.bias_kwh,"кВт·год"],["WAPE",a.wape_pct,"%"]]){
@@ -893,7 +905,22 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
         const stamps=sources.map(([slot,key])=>Date.parse(devices?.find(d=>Number(d.slot_no)===slot)?.values?.[key]?.observed_at_utc)).filter(Number.isFinite);
         if(stamps.length)month.value=sharedDay(Math.min(...stamps)).slice(0,7);
       }
-      const data=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value}));
+      const wire=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value,format:"compact-v1"}));
+      // Restore the full object schema for details, archive links and exports.
+      let data=wire;
+      if(wire.format==="compact-v1"){
+        const start=Date.parse(wire.start),stamp=i=>new Date(start+i*3600000).toISOString().replace(".000Z","Z");
+        if(!Number.isFinite(start)||!Array.isArray(wire.members)||!Array.isArray(wire.cells)||wire.cells.length!==wire.summary.expected_hours)throw Error("Invalid heatmap format");
+        const cells=wire.cells.map(([day,hour,fold,offset,state,value,readings],i)=>{
+          if(!Array.isArray(readings)||readings.length!==wire.members.length)throw Error("Invalid heatmap readings");
+          return {start:stamp(i),end:stamp(i+1),day,hour,fold,offset,state,value,readings:readings.map((r,j)=>{
+            if(!Array.isArray(r)||![2,6].includes(r.length))throw Error("Invalid heatmap reading");
+            return {...wire.members[j],status:r[0],value:r[1],...(r.length===6?{first_at:r[2],last_at:r[3],samples:r[4],max_gap_seconds:r[5]}:{})};
+          })};
+        });
+        const {format:_format,start:_start,members:_members,...rest}=wire;
+        data={...rest,cells};
+      }
       if(!current(cycle)||token!==rev||!box.open)return;
       const s=data.summary,cells=data.cells,peak=Number(s.full_max_kwh??0);
       out.replaceChildren(element("p","subtle",labels[data.metric]+" · "+s.full_hours+" / "+s.expected_hours+" повних годин · "+s.partial_hours+" часткових · "+s.excluded_hours+" виключено. Підсумок повних годин: "+fmt(s.full_total_kwh)+" кВт·год."));

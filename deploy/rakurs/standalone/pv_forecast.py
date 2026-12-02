@@ -147,24 +147,68 @@ def select_history(history,now):
                 selected[key]={"issued_at":issued,"forecast_kwh":value}
     return selected
 
-def read_forecast_history(now=None,path=None):
-    """Read-only: no provider call, no cache mutation, no retrospective reconstruction."""
+def forecast_history_details(now=None,path=None):
+    """Read cache once. Diagnostics expose no provider keys, location or file paths."""
     now=time.time() if now is None else now
+    details={"snapshot_count":0,"last_issued_at_utc":None,
+             "last_success_at_utc":None,"next_attempt_at_utc":None,
+             "refresh_error":None,"absolute_capacity_slots":[],
+             "slots":[{"slot":s,"stored_hours":0,"completed_hours":0,"future_hours":0} for s in (1,2)]}
+    def result(state,records=None):
+        return state,records or {},details
+    def safe_stamp(value):
+        if isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value):
+            try:return iso(value)
+            except (ValueError,OverflowError,OSError):pass
+        return None
     try:
         config=load_config()
-        if config is None:return "not_configured",{}
+        if config is None:return result("not_configured")
+        details["absolute_capacity_slots"]=[a["slot"] for a in config["arrays"] if a.get("kwp") is not None]
         identity=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
+        return result("configuration_error")
+    try:
         fd=os.open(path or CACHE,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd,"r",encoding="utf-8") as stream:
             st=os.fstat(stream.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_size>1_000_000:raise ValueError("Invalid cache")
             cached=json.load(stream)
-        if cached.get("identity")!=identity:return "configuration_changed",{}
-        records=select_history(cached.get("history",[]),now)
-        return ("available" if records else "no_completed_forecasts"),records
-    except FileNotFoundError:return "no_history",{}
+        if cached.get("identity")!=identity:return result("configuration_changed")
+        details["last_success_at_utc"]=safe_stamp(cached.get("at"))
+        details["next_attempt_at_utc"]=safe_stamp(cached.get("next"))
+        error=cached.get("error")
+        details["refresh_error"]=error if error in ("refresh_interrupted","provider_throttle","provider_http_error","provider_connection","provider_payload") else ("cached_failure" if error else None)
+        history=history_at(cached.get("history",[]),now)
+        details["snapshot_count"]=len(history)
+        if history:details["last_issued_at_utc"]=safe_stamp(max(h["issued_at"] for h in history))
+        records=select_history(history,now)
+        # Future predictions are counted separately, never returned for accuracy.
+        future={s:set() for s in (1,2)}
+        for h in history:
+            for row in h["rows"]:
+                if not isinstance(row,list) or len(row)!=3:continue
+                slot,start,value=row
+                if (type(slot) is not int or slot not in (1,2) or type(start) is not int or start%3600
+                        or start+3600<=now or start-h["issued_at"]<MIN_EVALUATION_LEAD
+                        or not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value) or value<0):
+                    continue
+                future[slot].add(start)
+        for entry in details["slots"]:
+            slot=entry["slot"]
+            entry["completed_hours"]=sum(1 for s,_ in records if s==slot)
+            entry["future_hours"]=len(future[slot])
+            entry["stored_hours"]=entry["completed_hours"]+entry["future_hours"]
+        return result("available" if records else "no_completed_forecasts",records)
+    except FileNotFoundError:return result("no_history")
     except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
-        return "unavailable",{}
+        return result("unavailable")
+
+
+def read_forecast_history(now=None,path=None):
+    """Compatibility wrapper: completed causal forecasts only."""
+    state,records,_=forecast_history_details(now,path)
+    return state,records
 
 def cached_forecast(config,now,path=None,fetch=None):
     path=path or CACHE
