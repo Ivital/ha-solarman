@@ -1052,7 +1052,7 @@ function multiDeviceChart(lines,unit,first,last,onSelect=null){
   function pick(stamp){selected=stamp;for(const [l,b] of archiveButtons)b.disabled=!l.points.some(p=>productCharts().canonical(p.observed_at_utc)===productCharts().canonical(stamp)&&p.value_decimal!=null);onSelect?.(stamp);}
   function draw(){
     const visible=lines.map(l=>({...l,points:l.points.filter(p=>Date.parse(p.observed_at_utc)>=from&&Date.parse(p.observed_at_utc)<=to)}));
-    const graph=makeProductChart({lines:visible,unit,start:from,end:to,initialStamp:selected,zoom:true,onSelect:pick,sync:!lines.every(l=>l.forecast),fallback:()=>legacyMultiDeviceChart(visible,unit,from,to,onSelect)});
+    const graph=makeProductChart({lines:visible,unit,start:from,end:to,initialStamp:selected,zoom:true,zoomButtons:false,onSelect:pick,sync:!lines.every(l=>l.forecast),fallback:()=>legacyMultiDeviceChart(visible,unit,from,to,onSelect)});
     plot.replaceChildren(graph||createEmpty("Немає точок","За вибраний період немає числових записів."));
   }
   function zoom(f){const width=Math.min(last-first,Math.max(Math.min(last-first,60000),(to-from)*f)),middle=(to+from)/2;from=Math.max(first,Math.min(last-width,middle-width/2));to=from+width;draw();}
@@ -1120,7 +1120,7 @@ function legacyMultiDeviceChart(lines,unit,first,last,onSelect=null){
 }
 let chartGradientId=0;
 function svgChart(points,unit,domain={}){
-  return makeProductChart({lines:[{label:domain.label||domain.key||"Показник",key:domain.key,points}],unit,start:domain.start,end:domain.end,bounds:domain.bounds,band:domain.band,guides:domain.guides,highlight:domain.highlight,maxGap:domain.maxGap,area:true,zero:!!domain.batteryFlow,zoom:true,onSelect:(stamp,ms)=>domain.onSelect?.(ms,stamp),fallback:()=>legacySvgChart(points,unit,domain)})||legacySvgChart(points,unit,domain);
+  return makeProductChart({lines:[{label:domain.label||domain.key||"Показник",key:domain.key,points}],unit,start:domain.start,end:domain.end,bounds:domain.bounds,band:domain.band,guides:domain.guides,highlight:domain.highlight,maxGap:domain.maxGap,area:true,zero:!!domain.batteryFlow,zoom:true,zoomButtons:domain.zoomButtons,onSelect:(stamp,ms)=>domain.onSelect?.(ms,stamp),fallback:()=>legacySvgChart(points,unit,domain)})||legacySvgChart(points,unit,domain);
 }
 function legacySvgChart(points, unit, domain={}) {
   const ns="http://www.w3.org/2000/svg";
@@ -1240,7 +1240,7 @@ function interactiveChart(points,unit,domain={}){
   const times=valid.map(p=>Date.parse(p.observed_at_utc)),first=domain.start??Math.min(...times),last=domain.end??Math.max(...times);
   let start=first,end=last,pinch=null;
   const status=element("span","subtle");
-  function redraw(){const subset=(points||[]).filter(p=>{const t=Date.parse(p.observed_at_utc);return Number.isFinite(t)&&t>=start&&t<=end;});plot.replaceChildren(svgChart(subset,unit,{...domain,start,end}));status.textContent=time(new Date(start).toISOString())+" — "+time(new Date(end).toISOString());}
+  function redraw(){const subset=(points||[]).filter(p=>{const t=Date.parse(p.observed_at_utc);return Number.isFinite(t)&&t>=start&&t<=end;});plot.replaceChildren(svgChart(subset,unit,{...domain,start,end,zoomButtons:false}));status.textContent=time(new Date(start).toISOString())+" — "+time(new Date(end).toISOString());}
   function windowAt(center,width){const extent=last-first;const w=Math.min(extent,Math.max(Math.min(60000,extent),width));start=Math.max(first,Math.min(last-w,center-w/2));end=start+w;redraw();}
   function zoom(f){windowAt((start+end)/2,(end-start)*f);}
   for(const [label,name,action] of [["−","Зменшити масштаб",()=>zoom(2)],["+","Збільшити масштаб",()=>zoom(.5)],["‹","Попередній проміжок",()=>windowAt((start+end)/2-(end-start)*.5,end-start)],["›","Наступний проміжок",()=>windowAt((start+end)/2+(end-start)*.5,end-start)],["Увесь","Відновити весь часовий проміжок",()=>{start=first;end=last;redraw();}]]){

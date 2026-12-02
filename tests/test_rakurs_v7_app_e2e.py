@@ -713,6 +713,8 @@ def run():
                             reset_window=chart.get_by_role("button",name="Відновити весь часовий проміжок",exact=True)
                             assert reset_window.count()==1
                             assert chart.get_by_role("button",name="Скинути масштаб",exact=True).count()<=1
+                            assert chart.get_by_role("button",name="Збільшити масштаб",exact=True).count()==1
+                            assert chart.get_by_role("button",name="Зменшити масштаб",exact=True).count()==1
                             chart.get_by_role("button",name="Збільшити масштаб",exact=True).click()
                             reset_window.click()
                             assert chart.locator(":scope > .subtle").inner_text()==full_window
@@ -1202,15 +1204,16 @@ def run():
                 assert len(zooms)>=2 and all(abs(z["start"]-25)<1e-7 and abs(z["end"]-75)<1e-7 and z["max"]==zooms[0]["max"] for z in zooms),zooms
                 graph.get_by_role("button",name="Скинути масштаб",exact=True).click()
                 assert graph.evaluate("(el)=>{const z=el.chartInstance().getOption().dataZoom[0];return z.start===0&&z.end===100}")
-                graph.get_by_role("button",name="Збільшити масштаб",exact=True).click()
-                assert graph.evaluate("(el)=>{const z=el.chartInstance().getOption().dataZoom[0];return Math.abs(z.start-25)<1e-7&&Math.abs(z.end-75)<1e-7}")
-                graph.get_by_role("button",name="Зменшити масштаб",exact=True).click()
-                assert graph.evaluate("(el)=>{const z=el.chartInstance().getOption().dataZoom[0];return z.start===0&&z.end===100}")
+                assert graph.get_by_role("button",name="Збільшити масштаб",exact=True).count()==0
                 print("RAKURS_LINKED_PRODUCT_ZOOM=PASS")
                 # An isolated sample (scatter overlay) must disappear with its line.
-                page.evaluate("""()=>{const stamp='2026-11-24T10:00:00.000123Z';const g=RakursProductCharts.create({sync:false,unit:'кВт',start:Date.parse(stamp)-3600000,end:Date.parse(stamp)+3600000,lines:[{label:'V72 A',points:[{observed_at_utc:stamp,value_decimal:'1'}]},{label:'V72 B',points:[{observed_at_utc:stamp,value_decimal:'2'}]}]});g.id='v72-legend-check';document.querySelector('#content').append(g);}""")
+                page.evaluate("""()=>{const stamp='2026-11-24T10:00:00.000123Z';const g=RakursProductCharts.create({sync:false,zoom:true,unit:'кВт',start:Date.parse(stamp)-3600000,end:Date.parse(stamp)+3600000,lines:[{label:'V72 A',points:[{observed_at_utc:stamp,value_decimal:'1'}]},{label:'V72 B',points:[{observed_at_utc:stamp,value_decimal:'2'}]}]});g.id='v72-legend-check';document.querySelector('#content').append(g);}""")
                 isolated=page.locator("#v72-legend-check[data-engine=echarts]")
                 isolated.wait_for()
+                isolated.get_by_role("button",name="Збільшити масштаб",exact=True).click()
+                assert isolated.evaluate("(el)=>{const z=el.chartInstance().getOption().dataZoom[0];return Math.abs(z.start-25)<1e-7&&Math.abs(z.end-75)<1e-7}")
+                isolated.get_by_role("button",name="Зменшити масштаб",exact=True).click()
+                assert isolated.evaluate("(el)=>{const z=el.chartInstance().getOption().dataZoom[0];return z.start===0&&z.end===100}")
                 assert isolated.evaluate("""el=>{const chart=el.chartInstance();const all=chart.getOption().series;const line=all.find(s=>s.id==='line-0'),point=all.find(s=>s.id==='single-0');if(!line||!point||line.name!==point.name)return false;chart.dispatchAction({type:'legendUnSelect',name:line.name});const model=chart.getModel();const group=model.getSeriesByName(line.name);return group.length===2&&group.every(s=>model.isSeriesFiltered(s));}""")
                 isolated.evaluate("el=>el.remove()")
                 print("RAKURS_V72_LEGEND_ISOLATED_POINTS=PASS")

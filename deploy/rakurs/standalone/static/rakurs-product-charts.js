@@ -375,7 +375,7 @@
    const next=zoomWindow(z.start,z.end,factor,60000000/max*100);
    chart.dispatchAction({type:"dataZoom",...next});
   };
-  host.appendChild(chartActions(host,()=>chart,"rakurs-"+(config.key||"history"),config.zoom?host.resetZoom:null,config.zoom?zoomBy:null));
+  host.appendChild(chartActions(host,()=>chart,"rakurs-"+(config.key||"history"),config.zoom?host.resetZoom:null,config.zoom&&config.zoomButtons!==false?zoomBy:null));
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
