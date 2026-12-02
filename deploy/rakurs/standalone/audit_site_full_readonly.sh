@@ -54,6 +54,10 @@ echo '=== C. NGINX AND SYSTEMD ==='
 systemctl is-active rakurs-standalone.service nginx.service
 systemctl show rakurs-standalone.service -p ActiveState -p MainPID -p User -p WorkingDirectory -p FragmentPath
 sudo nginx -t
+for timer in rakurs-alert-monitor.timer rakurs-nasa-daily.timer rakurs-nasa-weekly.timer rakurs-cams-daily.timer; do
+  systemctl show "$timer" -p Id -p ActiveState -p LastTriggerUSec -p NextElapseUSecRealtime
+  systemctl is-active --quiet "$timer" || { echo "TIMER_INACTIVE=$timer"; exit 1; }
+done
 for url in /login /api/v1/status /api/v1/parallel; do
   status="$(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 10 "http://127.0.0.1:8765$url" || true)"
   echo "ANONYMOUS_HTTP $url $status"
@@ -72,6 +76,7 @@ done
 
 echo '=== E. ACTUAL FLASK API: IN-PROCESS READ-ONLY REQUESTS ==='
 sudo -u rakurs env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/rakurs \
+  RAKURS_MYSQL_REQUIRE_TLS=1 RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem \
   RAKURS_DB_USER=rakurs_web \
   RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password \
   RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret \
@@ -88,6 +93,7 @@ guest=m.app.test_client()
 for path,expected in [('/login',200),('/api/v1/status',401),('/api/v1/parallel',401)]:
     response=guest.get(path,base_url='https://localhost')
     print('GUEST_API',path,'HTTP',response.status_code,'EXPECTED',expected)
+    assert response.status_code==expected,(path,response.status_code,expected)
     response.close()
 client=m.app.test_client()
 with client.session_transaction(base_url='https://localhost') as session:
@@ -128,13 +134,15 @@ print('MYSQL_DEVICE_CONSISTENCY','STATUS_COUNT',sc,'LIST_COUNT',dc,
       'RESULT','MATCH' if sc==dc else 'MISMATCH')
 assert sc==dc and status.get('mode')=='real'
 print('FLASK_API_HTTP_FAILURES=',failures)
+assert failures==0, failures
 print('AUTH_API_USED_LOCAL_EPHEMERAL_SESSION_ONLY=YES')
 print('MYSQL_WRITES=0 MODBUS_COMMANDS=0')
 PY
 
 echo '=== F. RELEASE CODE: FULL SOURCE TESTS IN SEPARATE CLONE ==='
 git fetch --no-tags origin "refs/heads/$BRANCH"
-PATCH_SHA="$(git rev-parse FETCH_HEAD)"
+PATCH_SHA="$BASE"
+git cat-file -e "$PATCH_SHA^{commit}"
 git clone --shared --no-checkout -q "$ROOT" "$WORK/source"
 git -C "$WORK/source" checkout -q --detach "$PATCH_SHA"
 cd "$WORK/source"
