@@ -878,18 +878,19 @@ class StandaloneMySqlTests(unittest.TestCase):
 
     def test_energy_heatmap_api_bounded_and_primary_only(self):
         devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
-        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"heatmap_counter_rows",return_value=[]) as read,patch.object(module,"hourly_counter_batch_rows",return_value=[]) as batch:
+        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"heatmap_range_rows",return_value=[]) as batch:
             r=self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=load")
             self.assertEqual(r.status_code,200)
             self.assertEqual(r.get_json()["summary"]["expected_hours"],743)
-            read.assert_called_once()
-            self.assertEqual(read.call_args.args[:2],(1,"load_energy_total"))
-            self.assertEqual(len(read.call_args.args[2]),743)
-            read.reset_mock()
+            batch.assert_called_once()
+            self.assertEqual(batch.call_args.args[0],[(1,["load_energy_total"])])
+            self.assertEqual(len(batch.call_args.args[1]),743)
+            self.assertIn("counters;dur=",r.headers["Server-Timing"])
+            self.assertIn("encoding;dur=",r.headers["Server-Timing"])
+            batch.reset_mock()
             r=self.client.get("/api/v1/energy/heatmap?month=2026-10&metric=pv")
             self.assertEqual(r.status_code,200)
             self.assertEqual(r.get_json()["summary"]["expected_hours"],745)
-            read.assert_not_called()
             batch.assert_called_once()
             self.assertEqual(batch.call_args.args[0],[(1,["pv_energy_total"]),(2,["pv_energy_total"])])
             self.assertEqual(len(batch.call_args.args[1]),745)
@@ -900,6 +901,59 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(len(compact.get_json()["cells"]),745)
             self.assertLess(len(compact.data),len(r.data)*.5)
             self.assertEqual(self.client.get("/api/v1/energy/heatmap?month=2026-03&format=bad").status_code,400)
+
+    def test_v71_compact_chart_payload_lossless_and_opt_in(self):
+        import json
+        from datetime import timedelta
+        start=datetime(2026,10,25)
+        points=[{"observed_at_utc":module.serialize(start+timedelta(microseconds=i)),
+                 "value_decimal":"0.000000000" if i%2 else None,
+                 "raw_value":"raw" if i%2 else None,"quality":"measured","unit":"kW","bucket_id":0}
+                for i in range(240)]
+        report={"resolution":"extrema","points":points,"sample_count":240,"truncated":False}
+        packed=module.compact_chart_points(report)
+        self.assertEqual([dict(zip(packed["columns"],row)) for row in packed["points"]],points)
+        self.assertEqual(packed["point_format"],"compact-v1")
+        self.assertLess(len(json.dumps(packed)),len(json.dumps(report))*.55)
+        with patch.object(module,"chart_points",return_value=report):
+            with module.app.test_request_context("/api/v1/history/range?resolution=auto"):
+                self.assertEqual(module.chart_payload(1,"pv_power",start,start),report)
+            with module.app.test_request_context("/api/v1/history/range?resolution=auto&format=compact-v1"):
+                self.assertEqual(module.chart_payload(1,"pv_power",start,start),packed)
+        raw={"resolution":"raw","points":[{k:v for k,v in points[0].items() if k!="bucket_id"}]}
+        self.assertEqual(dict(zip(module.compact_chart_points(raw)["columns"],module.compact_chart_points(raw)["points"][0])),raw["points"][0])
+        self.assertEqual(module.compact_chart_points({"resolution":"raw","points":[]})["points"],[])
+        with self.assertRaises(ValueError):
+            module.compact_chart_points({"resolution":"raw","points":[{"unknown":1}]})
+
+    def test_v71_range_predecessor_and_sample_bounds(self):
+        from pymysql.connections import Connection
+        conn=Connection(defer_connect=True,charset="utf8mb4")
+        conn.server_status=0
+        cursor=conn.cursor()
+        buckets=module.profile_bounds(datetime(2026,10,25),"day")
+        lo,hi=buckets[0][0],buckets[-1][1]
+        with patch.object(module,"rows",return_value=[]) as read:
+            module.heatmap_range_rows([(7,["pv_energy_total"]),(8,["pv_energy_total"])],buckets)
+            sql,args=read.call_args.args
+            rendered=cursor.mogrify(sql,args)
+            self.assertIn("PARTITION BY device_id,sid ORDER BY t",rendered)
+            self.assertIn("prev_us>=bucket*3600000000 AND prev>v",rendered)
+            self.assertIn("THEN us-prev_us END",rendered)
+            self.assertIn("us>0 AND MOD(us,3600000000)=0",rendered)
+            self.assertEqual(args,(lo,7,lo,hi,"pv_energy_total",lo,8,lo,hi,"pv_energy_total",25*3600000000))
+            read.reset_mock()
+            devices=[{"id":7},{"id":8}]
+            module.analytics_sample_rows(devices,["pv_power"],lo,hi)
+            sql,args=read.call_args.args
+            rendered=cursor.mogrify(sql,args)
+            self.assertIn("m.device_id=7",rendered)
+            self.assertIn("m.device_id=8",rendered)
+            self.assertNotIn("ORDER BY",rendered)
+            self.assertEqual(rendered.count("LIMIT 100001"),3)
+            self.assertEqual(args,(7,lo,hi,"pv_power",100001,8,lo,hi,"pv_power",100001,100001))
+        with patch.object(module,"rows",return_value=[{"t":hi},{"t":lo}]):
+            self.assertEqual(module.analytics_sample_rows(devices,["pv_power"],lo,hi),[{"t":lo},{"t":hi}])
 
     def test_v70_batched_hourly_and_battery_sql(self):
         from pymysql.connections import Connection
@@ -1579,7 +1633,10 @@ class AuthenticationTests(unittest.TestCase):
         self.assertIn('restoreServerReadings();', js)
         self.assertIn('critical.every(key => values[key]', js)
         self.assertNotIn('FORCE_REAL_MODE', js)
-        self.assertIn('const url = base + path + suffix;', js)
+        self.assertIn('const base = "/api/v1";', js)
+        self.assertIn('const url = base + path + suffix + chartFormat;', js)
+        self.assertIn('format=compact-v1', js)
+        self.assertIn('decodeChartPayload(await response.json())', js)
         self.assertNotIn('window.location.replace(', js)
         self.assertNotIn('message("СИМУЛЯЦІЯ DEYE — НЕ РЕАЛЬНІ ВИМІРЮВАННЯ"', js)
         html = (RAKURS / "standalone/templates/index.html").read_text()

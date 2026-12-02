@@ -166,6 +166,15 @@ def serialize(value):
     return value
 
 
+def timed_stage(name,loader,*args,**kwargs):
+    """Fixed internal labels only; no query values, SQL, or user identifiers."""
+    started=perf_counter()
+    try:return loader(*args,**kwargs)
+    finally:
+        timings=g.setdefault("analytics_timings",{})
+        timings[name]=timings.get(name,0)+(perf_counter()-started)*1000
+
+
 @app.before_request
 def localhost_only():
     g.request_started = perf_counter()
@@ -202,6 +211,8 @@ def secure_headers(response):
             f'dbread;dur={g.get("db_read_ms",0):.2f};desc="{g.get("db_read_count",0)} reads"')
         if g.get("read_cache_state"):
             response.headers["Server-Timing"] += f', readcache;desc="{g.read_cache_state}"'
+        for label,ms in g.get("analytics_timings",{}).items():
+            response.headers["Server-Timing"] += f", {label};dur={ms:.2f}"
     return response
 
 
@@ -637,6 +648,36 @@ def inverter_analytics_report(samples,devices,start,end):
             "efficiency_verified":False,"physical_topology_verified":False}
 
 
+def analytics_sample_rows(devices,keys,start,end,legacy=False):
+    """Bounded exact samples, no lossy downsampling or cross-device merging."""
+    if not devices:return []
+    ids=tuple(d["id"] for d in devices)
+    keys=tuple(keys)
+    if len(ids)>2 or len(set(ids))!=len(ids):raise ValueError("Expected distinct registered Deye slots")
+    marks=",".join(["%s"]*len(keys))
+    fields="SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
+    if legacy:
+        return rows(fields+"FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+                    "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
+                    "AND s.signal_key IN ("+marks+") AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
+                    "ORDER BY m.observed_at_utc LIMIT %s",ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+    # Equality on device_id and signal_id enables an indexed range per branch.
+    # Do not sort a potentially over-limit result in SQL: over-limit responses
+    # are rejected, never interpreted as a partial or complete measurement set.
+    query=fields+"FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+    query+="AND m.observed_at_utc>=%s AND m.observed_at_utc<%s WHERE s.signal_key IN ("+marks+") LIMIT %s"
+    limit=INVERTER_ANALYTICS_LIMIT+1
+    params=tuple(v for device_id in ids for v in (device_id,start,end,*keys,limit))
+    # Keep the outer cap on the combined result and bound each branch.
+    if len(ids)==1:
+        result=rows(query,params)
+    else:
+        result=rows("SELECT * FROM ("+" UNION ALL ".join("("+query+")" for _ in ids)+") AS bounded LIMIT %s",params+(limit,))
+    if len(result)<=INVERTER_ANALYTICS_LIMIT:
+        result.sort(key=lambda r:r["t"])
+    return result
+
+
 @app.get("/api/v1/parallel/inverter-analytics")
 def inverter_analytics():
     day=request.args.get("date","")
@@ -651,18 +692,11 @@ def inverter_analytics():
     start,end=buckets[0][0],buckets[-1][1]
     devices=parallel_registered_devices()
     if not devices:return jsonify(serialize(inverter_analytics_report([],[],start,end)))
-    ids=tuple(d["id"] for d in devices)
-    keys=INVERTER_ANALYTICS_KEYS
-    samples=rows("SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
-                 "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
-                 "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
-                 "AND s.signal_key IN ("+",".join(["%s"]*len(keys))+") "
-                 "AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
-                 "ORDER BY m.observed_at_utc LIMIT %s",
-                 ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+    samples=timed_stage("samples",analytics_sample_rows,devices,INVERTER_ANALYTICS_KEYS,start,end)
     if len(samples)>INVERTER_ANALYTICS_LIMIT:
         return jsonify({"state":"sample_limit","limit":INVERTER_ANALYTICS_LIMIT,"inverters":[],"comparisons":{}})
-    return jsonify(serialize(inverter_analytics_report(samples,devices,start,end)))
+    report=timed_stage("report",inverter_analytics_report,samples,devices,start,end)
+    return timed_stage("encoding",lambda:jsonify(serialize(report)))
 
 
 LOAD_KEYS = ("load_power", "load_l1_power", "load_l2_power", "load_l3_power")
@@ -982,6 +1016,27 @@ def chart_points(device_id, key, start, end):
             "bucket_seconds":bucket_us/1000000}
 
 
+CHART_POINT_COLUMNS=("observed_at_utc","value_decimal","raw_value","quality","unit")
+
+
+def compact_chart_points(report):
+    """Lossless, opt-in chart wire encoding; no change to raw archive pages."""
+    columns=CHART_POINT_COLUMNS+(("bucket_id",) if report["resolution"]=="extrema" else ())
+    points=report["points"]
+    if any(set(point)!=set(columns) for point in points):
+        raise ValueError("Unexpected chart point fields")
+    return {**report,"point_format":"compact-v1","columns":list(columns),
+            "points":[[point[k] for k in columns] for point in points]}
+
+
+def chart_payload(device_id,key,start,end):
+    wire_format=request.args.get("format","full")
+    if wire_format not in ("full","compact-v1"):
+        abort(400,description="Некоректний формат графіка")
+    report=timed_stage("chart",chart_points,device_id,key,start,end)
+    return timed_stage("chartpack",compact_chart_points,report) if wire_format=="compact-v1" else report
+
+
 @app.get("/api/v1/history")
 def history():
     key = checked_key()
@@ -1014,7 +1069,7 @@ def history():
         start = end-timedelta(hours=hours) if end else None
         return jsonify({"data_source":"mysql","signal":signal,"hours":hours,
                         "primary_device_id":device_id,"aggregate_verified":False,
-                        **chart_points(device_id,key,start,end)})
+                        **chart_payload(device_id,key,start,end)})
     # All signals of the selected device share one archive endpoint; do not
     # move the window independently for every graph.
     cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
@@ -1629,16 +1684,7 @@ ANOMALY_RULES={
 ANOMALY_SAMPLE_KEYS=(*INVERTER_ANALYTICS_KEYS,"battery_soc")
 
 def anomaly_sample_rows(devices,start,end):
-    if not devices:return []
-    ids=tuple(d["id"] for d in devices)
-    keys=ANOMALY_SAMPLE_KEYS
-    return rows("SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
-                "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
-                "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
-                "AND s.signal_key IN ("+",".join(["%s"]*len(keys))+") "
-                "AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
-                "ORDER BY m.observed_at_utc LIMIT %s",
-                ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+    return analytics_sample_rows(devices,ANOMALY_SAMPLE_KEYS,start,end)
 
 
 def anomaly_report(profile,devices,samples,history):
@@ -1761,14 +1807,15 @@ def parallel_anomalies():
     day,period=energy_profile_request()
     if period!="day":abort(400,description="Діагностика аномалій: оберіть добу")
     buckets=profile_bounds(day,"day")
-    devices=parallel_registered_devices()
-    profile=build_energy_profile(day,"day",compare_shared=True,devices=devices,hourly=True)
-    samples=anomaly_sample_rows(devices,buckets[0][0],buckets[-1][1])
+    devices=timed_stage("inventory",parallel_registered_devices)
+    profile=timed_stage("counters",build_energy_profile,day,"day",compare_shared=True,devices=devices,hourly=True)
+    samples=timed_stage("samples",anomaly_sample_rows,devices,buckets[0][0],buckets[-1][1])
     if len(samples)>INVERTER_ANALYTICS_LIMIT:samples=None
     primary=next((d for d in devices if d["slot_no"]==1),None)
     today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
-    history=night_history_profile(day,buckets,primary,today)
-    return jsonify(serialize(anomaly_report(profile,devices,samples,history)))
+    history=timed_stage("baseline",night_history_profile,day,buckets,primary,today)
+    report=timed_stage("report",anomaly_report,profile,devices,samples,history)
+    return timed_stage("encoding",lambda:jsonify(serialize(report)))
 
 
 # Month heatmap: one metric per request, bounded SQL batches, real Kyiv hours.
@@ -1853,6 +1900,40 @@ def hourly_counter_batch_rows(requests,buckets):
         "MIN(v) AS opening,MAX(v) AS closing,SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases,"
         "MAX(TIMESTAMPDIFF(MICROSECOND,prev_at,t)) AS max_gap_us FROM ordered GROUP BY device_id,bucket,signal_key,unit",
         tuple(params)+(len(buckets)*3600000000,))
+
+
+def heatmap_range_rows(requests,buckets):
+    """Compute predecessor once per device/signal; assign shared boundaries later.
+
+    A predecessor outside the assigned closed window must never contribute a
+    reset or sample gap. Integer microseconds preserve boundary precision.
+    """
+    if not buckets:return []
+    if len(requests)>2 or len({d for d,_ in requests})!=len(requests):raise ValueError("Expected distinct registered devices")
+    lo,hi=hourly_bounds(buckets)
+    queries=[];params=[]
+    for device_id,keys in requests:
+        keys=tuple(dict.fromkeys(keys))
+        if not keys:continue
+        marks=",".join(["%s"]*len(keys))
+        queries.append("SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
+                       "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
+                       "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+                       "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key IN ("+marks+")")
+        params.extend((lo,device_id,lo,hi,*keys))
+    if not queries:return []
+    return rows("WITH raw AS ("+" UNION ALL ".join(queries)+"), "
+                "ordered AS (SELECT raw.*,LAG(v) OVER (PARTITION BY device_id,sid ORDER BY t) AS prev,"
+                "LAG(us) OVER (PARTITION BY device_id,sid ORDER BY t) AS prev_us FROM raw), "
+                "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,ordered.* "
+                "FROM ordered CROSS JOIN (SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
+                "WHERE (c.previous_hour=0 AND us<%s) OR "
+                "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)) "
+                "SELECT device_id,bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,MIN(t) AS first_at,"
+                "MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
+                "SUM(CASE WHEN prev_us>=bucket*3600000000 AND prev>v THEN 1 ELSE 0 END) AS decreases,"
+                "MAX(CASE WHEN prev_us>=bucket*3600000000 THEN us-prev_us END) AS max_gap_us "
+                "FROM assigned GROUP BY device_id,bucket,signal_key,unit",tuple(params)+(len(buckets)*3600000000,))
 
 
 def heatmap_counter_rows(device_id,key,buckets):
@@ -1949,20 +2030,15 @@ def energy_heatmap():
     except ValueError:
         abort(400,description="Некоректний місяць або показник")
     buckets=heatmap_month_bounds(month)
-    devices=parallel_registered_devices()
+    devices=timed_stage("inventory",parallel_registered_devices)
     slots={int(d["slot_no"]):d for d in devices}
     found={}
     selected=[(slot,key,slots[slot]["id"]) for slot,key in HEATMAP_METRICS[metric] if slot in slots]
-    if len(selected)>1:
-        by_id={device_id:slot for slot,_,device_id in selected}
-        for r in hourly_counter_batch_rows([(device_id,[key]) for _,key,device_id in selected],buckets):
-            found[(by_id[r["device_id"]],r["signal_key"],int(r["bucket"]))]=r
-    else:
-        for slot,key,device_id in selected:
-            for r in heatmap_counter_rows(device_id,key,buckets):
-                found[(slot,key,int(r["bucket"]))]=r
-    report={"month":month,**energy_heatmap_report(buckets,metric,devices,found,compact=wire_format=="compact-v1")}
-    return jsonify(serialize(report))
+    by_id={device_id:slot for slot,_,device_id in selected}
+    for r in timed_stage("counters",heatmap_range_rows,[(device_id,[key]) for _,key,device_id in selected],buckets):
+        found[(by_id[r["device_id"]],r["signal_key"],int(r["bucket"]))]=r
+    report={"month":month,**timed_stage("report",energy_heatmap_report,buckets,metric,devices,found,compact=wire_format=="compact-v1")}
+    return timed_stage("encoding",lambda:jsonify(serialize(report)))
 
 
 @app.get("/api/v1/energy/hourly")
@@ -2513,7 +2589,7 @@ def history_range():
         return jsonify({"points":serialize(preceding[::-1]+following)})
     if request.args.get("resolution") == "auto":
         return jsonify({"data_source":"mysql","signal_key":key,"primary_device_id":selected,
-                        **chart_points(selected,key,start,end)})
+                        **chart_payload(selected,key,start,end)})
     before = checked_utc("before") if request.args.get("before") else None
     if before is not None and not start < before <= end:
         abort(400, description="Некоректний курсор архіву")
@@ -2797,7 +2873,7 @@ def parallel_device_history():
         end = device_archive_end(selected["id"]) if anchor == "latest" else datetime.now(timezone.utc).replace(tzinfo=None)
         return jsonify({"data_source":"mysql","device_key":selected["device_key"],"signal_key":key,
                         "hours":hours,"aggregation_verified":False,
-                        **chart_points(selected["id"],key,end-timedelta(hours=hours) if end else None,end)})
+                        **chart_payload(selected["id"],key,end-timedelta(hours=hours) if end else None,end)})
     cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
     end = device_archive_end(selected["id"]) if anchor == "latest" else None
     cutoff_args = (end,) if anchor == "latest" else ()

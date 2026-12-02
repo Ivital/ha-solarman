@@ -93,6 +93,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def reply(self, obj, status=200):
+        parts=urlsplit(self.path)
+        args=parse_qs(parts.query)
+        if status==200 and parts.path in {"/api/v1/history","/api/v1/history/range","/api/v1/parallel/history"} and args.get("resolution")==["auto"] and args.get("format")==["compact-v1"] and "points" in obj:
+            columns=["observed_at_utc","value_decimal","raw_value","quality","unit"]
+            resolution=obj.get("resolution","raw")
+            if resolution=="extrema":columns.append("bucket_id")
+            obj={**obj,"resolution":resolution,"point_format":"compact-v1","columns":columns,
+                 "points":[[p.get(k) if k!="bucket_id" else p.get(k,0) for k in columns] for p in obj["points"]]}
         self.respond(status, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
     def do_POST(self):

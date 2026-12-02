@@ -73,7 +73,10 @@ class HistoricalPreviewSafetyTests(unittest.TestCase):
             self.assertNotIn(word,self.js)
         self.assertIn('key === "deye_inverter_1"',self.js)
         self.assertIn('key === "deye_inverter_2"',self.js)
-        self.assertIn('const url = base + path + suffix;',self.js)
+        self.assertIn('const base = "/api/v1";', self.js)
+        self.assertIn('const url = base + path + suffix + chartFormat;', self.js)
+        self.assertIn('format=compact-v1', self.js)
+        self.assertIn('decodeChartPayload(await response.json())', self.js)
         for p in ("static/app.js","static/app-stable-20261124.js"):
             self.assertEqual((ROOT/p).read_text(encoding="utf-8"),self.js)
 
