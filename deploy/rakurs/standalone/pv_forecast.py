@@ -1,6 +1,9 @@
 """Independent opt-in irradiance forecast; MET weather remains unchanged."""
+import argparse
 from datetime import datetime,timezone
 from pathlib import Path
+import grp
+import sys
 import fcntl
 import hashlib
 import json
@@ -46,7 +49,7 @@ def validate(value,site):
                     "kwp":kwp,"ac_limit_kw":cap,"performance_ratio":b(a.get("performance_ratio"),.1,1)})
     return {"provider":provider,"api_key":key,"latitude":site["latitude"],"longitude":site["longitude"],"arrays":out}
 
-def load_config(path=None):
+def read_raw_config(path=None):
     try:
         fd=os.open(path or CONFIG,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd,"r",encoding="utf-8") as stream:
@@ -54,12 +57,120 @@ def load_config(path=None):
             if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_mode & 0o037 or st.st_size>8192:
                 raise ValueError("Unsafe PV configuration")
             value=json.load(stream)
+            if not isinstance(value,dict):raise ValueError("Invalid PV configuration")
+            return value
     except FileNotFoundError:return None
-    if isinstance(value,dict) and value.get("enabled") is True:
+
+
+def load_config(path=None):
+    value=read_raw_config(path)
+    if value is None or value.get("enabled") is not True:return None
+    profile=pv_profile.load()
+    if profile is not None:
+        value={**value,"arrays":[{k:v for k,v in a.items() if k!="confirmed"} for a in profile["arrays"]]}
+    return validate(value,weather.load_config())
+
+
+def forecast_readiness():
+    """Local-only, sanitized readiness independent of forecast activation."""
+    required={"tilt","azimuth","kwp"}
+    result={"site_state":"not_configured","profile_state":"not_configured",
+            "forecast_state":"not_configured","slots":[{"slot":s,"confirmed_fields":[],"missing_fields":sorted(required)} for s in (1,2)]}
+    try:
+        site=weather.load_config()
+        if site is not None:result["site_state"]="configured"
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        result["site_state"]="configuration_error"
+    try:
         profile=pv_profile.load()
         if profile is not None:
-            value={**value,"arrays":[{k:v for k,v in a.items() if k!="confirmed"} for a in profile["arrays"]]}
-    return validate(value,weather.load_config())
+            result["profile_state"]="configured"
+            result["slots"]=[{"slot":a["slot"],"confirmed_fields":sorted(set(a["confirmed"])&required),
+                              "missing_fields":sorted(required-set(a["confirmed"]))} for a in profile["arrays"]]
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        result["profile_state"]="configuration_error"
+    try:
+        if load_config() is not None:result["forecast_state"]="configured"
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        result["forecast_state"]="configuration_error"
+    result["ready_to_configure"]=result["site_state"]=="configured" and result["profile_state"]=="configured" and all(not a["missing_fields"] for a in result["slots"])
+    return result
+
+
+def provisioned_config(raw,profile,site):
+    """Build a root-provisioned configuration; no default approvals or hardware."""
+    if not isinstance(raw,dict) or type(raw.get("enabled")) is not bool:raise ValueError("Explicit enabled required")
+    if raw["enabled"] is False:
+        if set(raw)!={"enabled"}:raise ValueError("Disable requires only enabled=false")
+        return {"enabled":False}
+    allowed={"enabled","provider","terms_accepted","external_location_sharing_approved","noncommercial_use_confirmed","api_key"}
+    if set(raw)-allowed:raise ValueError("Unexpected forecast configuration fields")
+    if profile is None:raise ValueError("PV engineering profile required")
+    profile=pv_profile.validate(profile)
+    if any(not {"tilt","azimuth","kwp"}<=set(a["confirmed"]) for a in profile["arrays"]):
+        raise ValueError("Both array geometries and DC capacities must be confirmed")
+    if raw.get("provider")=="open_meteo_customer" and "noncommercial_use_confirmed" in raw:
+        raise ValueError("Conflicting provider declarations")
+    if raw.get("provider")=="open_meteo_noncommercial" and "api_key" in raw:
+        raise ValueError("Unexpected API key")
+    value={**raw,"arrays":[{k:v for k,v in a.items() if k!="confirmed"} for a in profile["arrays"]]}
+    if validate(value,site) is None:raise ValueError("Invalid enabled configuration")
+    return value
+
+
+def publish_config(value,path=None):
+    """Atomic root-owned publication, never invoked by web routes."""
+    path=path or CONFIG
+    if os.geteuid()!=0:raise PermissionError("Root required")
+    directory=path.parent.lstat()
+    if not stat.S_ISDIR(directory.st_mode) or directory.st_uid!=0 or directory.st_mode & 0o022:
+        raise ValueError("Unsafe configuration directory")
+    fd=os.open(str(path)+".lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
+    with os.fdopen(fd,"a") as lock:
+        st=os.fstat(lock.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_mode & 0o077:raise ValueError("Unsafe configuration lock")
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        if read_raw_config(path)==value:return False
+        with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,prefix=".pv-forecast-",delete=False) as stream:
+            tmp=Path(stream.name)
+            try:
+                json.dump(value,stream,indent=2,allow_nan=False)
+                stream.write("\n");stream.flush()
+                os.fchown(stream.fileno(),0,grp.getgrnam("rakurs").gr_gid)
+                os.fchmod(stream.fileno(),0o640);os.fsync(stream.fileno())
+            except BaseException:
+                tmp.unlink(missing_ok=True);raise
+        try:
+            os.replace(tmp,path)
+            fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+        finally:tmp.unlink(missing_ok=True)
+    return True
+
+
+def main():
+    parser=argparse.ArgumentParser(description="Local PV forecast readiness and explicit root provisioning")
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--show",action="store_true")
+    mode.add_argument("--check",action="store_true")
+    mode.add_argument("--apply",action="store_true")
+    args=parser.parse_args()
+    if args.show:
+        print(json.dumps(forecast_readiness(),ensure_ascii=False,indent=2))
+        return
+    try:
+        raw=sys.stdin.read(8193)
+        if len(raw)>8192:raise ValueError("Input too large")
+        value=json.loads(raw)
+        disabled=isinstance(value,dict) and value.get("enabled") is False
+        config=provisioned_config(value,None if disabled else pv_profile.load(),None if disabled else weather.load_config())
+        if args.apply:print("PV_FORECAST_CONFIG="+("UPDATED" if publish_config(config) else "UNCHANGED"))
+        else:print("PV_FORECAST_CONFIG_CHECK=PASS")
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        raise SystemExit("PV_FORECAST_CONFIG=REJECTED") from None
+    print("PROVIDER_REQUESTS=0 MYSQL_WRITES=0 MODBUS_COMMANDS=0")
+
 
 def iso(t):
     return datetime.fromtimestamp(t,timezone.utc).isoformat().replace("+00:00","Z")
@@ -285,6 +396,10 @@ def peek_forecast(now=None,path=None):
 def forecast():
     try:config=load_config()
     except (OSError,ValueError,TypeError,KeyError):return {"state":"configuration_error","arrays":[]}
-    if config is None:return {"state":"not_configured","arrays":[]}
+    if config is None:return {"state":"not_configured","arrays":[],"readiness":forecast_readiness()}
     try:return cached_forecast(config,time.time())
     except (OSError,ValueError,TypeError,KeyError,OverflowError):return weather.forecast_unavailable("local_cache_io")
+
+
+if __name__=="__main__":
+    main()

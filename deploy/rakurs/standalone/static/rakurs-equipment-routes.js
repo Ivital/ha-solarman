@@ -159,6 +159,17 @@ function renderIndependentPvForecast(cycle,host){
       if(data.state!=="available"){
         const note=data.state==="not_configured"?"Потрібно окремо дозволити джерело прогнозу опромінення та вказати геометрію масивів. MET Norway залишається джерелом погодних даних.":data.state==="configuration_error"?"Перевірте серверну конфігурацію PV.":"Немає зіставних майбутніх годин прогнозу опромінення.";
         out.appendChild(createEmpty("Прогноз PV недоступний",note));
+        if(data.readiness){
+          const readiness=data.readiness,states={configured:"Налаштовано",not_configured:"Не налаштовано",configuration_error:"Помилка конфігурації"};
+          const fields={tilt:"нахил",azimuth:"азимут",kwp:"DC-потужність"};
+          const table=element("table","data-table"),head=element("tr","");
+          for(const label of ["Умова","Стан"])head.appendChild(element("th","",label));
+          table.appendChild(head);
+          for(const [label,value] of [["Місце встановлення",states[readiness.site_state]],["Інженерний профіль",states[readiness.profile_state]],["Джерело прогнозу",states[readiness.forecast_state]],...(readiness.slots||[]).map(a=>["Deye №"+a.slot,a.missing_fields.length?"Потрібно підтвердити: "+a.missing_fields.map(k=>fields[k]||k).join(", "):"Геометрію та DC підтверджено"])]){
+            const row=element("tr","");add(row,element("th","",label),element("td","",value||"—"));table.appendChild(row);
+          }
+          add(out,table,element("p","subtle",readiness.ready_to_configure?"Параметри готові. Адміністратор має окремо дозволити провайдера.":"Для налаштування абсолютного прогнозу підтвердьте параметри обох масивів."));
+        }
         if(data.retry_at_utc)out.appendChild(element("p","subtle","Наступний запит: "+time(data.retry_at_utc)));
         return;
       }
