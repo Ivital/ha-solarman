@@ -56,6 +56,11 @@ for name,version in mutable:
     body=(root/"static"/name).read_bytes()
     blob=hashlib.sha1(f"blob {len(body)}\0".encode()+body).hexdigest()
     assert version=="git-"+blob[:16], f"Stale asset cache key: {name}; expected git-{blob[:16]}"
+trend=(root/"static/rakurs-trend-routes.js").read_bytes()
+trend_blob=hashlib.sha1(f"blob {len(trend)}\0".encode()+trend).hexdigest()
+loader=(root/"static/app-parallel-twin-20261125.js").read_text(encoding="utf-8")
+assert f'key==="trends"?"git-{trend_blob[:16]}"' in loader, "Stale trend module cache key"
+print("V74_TREND_ASSET_VERSION=PASS")
 print(f"V73_ENTRY_ASSET_VERSIONS=PASS FILES={len(mutable)}")
 RAKURS_ASSET_VERSIONS
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
@@ -610,6 +615,15 @@ if _profile_stamps:
         print(f"V72_ANOMALY_INPUT_EQUIVALENCE=PASS LEGACY_MEDIAN_MS={median(timings['legacy']):.2f} COMBINED_MEDIAN_MS={median(timings['combined']):.2f}")
         found={(next(d["slot_no"] for d in registered if d["id"]==r["device_id"]),r["signal_key"],int(r["bucket"])):r for r in predecessor}
         report=m.energy_heatmap_report(buckets,"pv",registered,found,compact=True)
+        report_timings={"legacy":[],"sparse":[]}
+        for repeat in range(6):
+            reports={}
+            for name in (("legacy","sparse") if repeat%2==0 else ("sparse","legacy")):
+                started=time.perf_counter()
+                reports[name]=m.energy_heatmap_report(buckets,"pv",registered,found,compact=True,legacy=name=="legacy")
+                report_timings[name].append((time.perf_counter()-started)*1000)
+            assert reports["legacy"]==reports["sparse"],"V74 sparse heatmap parity"
+        print(f"V74_SPARSE_HEATMAP_EQUIVALENCE=PASS HOURS={len(buckets)} LEGACY_MEDIAN_MS={median(report_timings['legacy']):.2f} SPARSE_MEDIAN_MS={median(report_timings['sparse']):.2f}")
         timings={"legacy":[],"direct":[]}
         for repeat in range(4):
             responses={}

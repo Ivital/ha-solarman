@@ -841,6 +841,9 @@ class StandaloneMySqlTests(unittest.TestCase):
                (1,"pv_energy_total",3):counter(3,2,reset=1),(2,"pv_energy_total",3):counter(3,1),
                (1,"pv_energy_total",4):counter(4,3),(2,"pv_energy_total",4):counter(4,4)}
         r=module.energy_heatmap_report(buckets,"pv",devices,found)
+        for compact in (False,True):
+            self.assertEqual(module.energy_heatmap_report(buckets,"pv",devices,found,compact=compact),
+                             module.energy_heatmap_report(buckets,"pv",devices,found,compact=compact,legacy=True))
         self.assertEqual([c["state"] for c in r["cells"][:6]],["full","partial","unaligned","reset","full","missing"])
         self.assertEqual(r["cells"][0]["value"],0)
         self.assertEqual(r["cells"][1]["value"],3)
@@ -945,6 +948,20 @@ class StandaloneMySqlTests(unittest.TestCase):
                 self.assertEqual(legacy.mimetype,direct.mimetype)
             self.assertIs(module.heatmap_calendar_labels(buckets),module.heatmap_calendar_labels(buckets))
             self.assertEqual(sum(x[2] for x in module.heatmap_calendar_labels(buckets)),1)
+
+    def test_v74_sparse_heatmap_all_metrics(self):
+        buckets=module.heatmap_month_bounds("2026-10")
+        lo,hi,*_=buckets[0]
+        row={"unit":"kWh","n":2,"valid_n":2,"opening":Decimal("0.0"),"closing":Decimal("0.0"),
+             "first_at":lo,"last_at":hi,"decreases":0,"max_gap_us":3600000000}
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        for metric,members in module.HEATMAP_METRICS.items():
+            for found in ({},{(slot,key,0):row for slot,key in members},
+                          {(members[0][0],members[0][1],0):{**row,"decreases":1}}):
+                for compact in (False,True):
+                    with self.subTest(metric=metric,compact=compact,found=len(found)):
+                        self.assertEqual(module.energy_heatmap_report(buckets,metric,devices,found,compact=compact),
+                                         module.energy_heatmap_report(buckets,metric,devices,found,compact=compact,legacy=True))
 
     def test_v72_anomaly_counter_ranges_and_causal_fallback(self):
         from datetime import date

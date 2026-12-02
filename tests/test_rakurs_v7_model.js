@@ -240,3 +240,8 @@ assert.deepEqual(M.overviewModulePreferences(null),{order:"weather-first",weathe
 assert.deepEqual(M.overviewModulePreferences({order:"energy-first",weather:false,energy:"false",other:"ignored"}),{order:"energy-first",weather:false,energy:true});
 assert.deepEqual(M.overviewModulePreferences({order:"bad",weather:0,energy:false}),{order:"weather-first",weather:true,energy:false});
 console.log("RAKURS_V73_OVERVIEW_MODULE_PREFERENCES=PASS");
+
+assert.equal(M.overviewPreferences(null).mobileKpis,false);
+assert.equal(M.overviewPreferences({mobileKpis:true}).mobileKpis,true);
+assert.equal(M.overviewPreferences({mobileKpis:"true"}).mobileKpis,false);
+console.log("RAKURS_V74_MOBILE_KPI_PREFERENCE=PASS");

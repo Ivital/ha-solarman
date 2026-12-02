@@ -189,10 +189,13 @@ async function renderComparativeAnalytics(cycle,devices){
       const shown=shared?[{...primary,label:metric[1]}]:lines;
       card.appendChild(multiDeviceChart(shown.map((line,i)=>({...line,archive:{key:metric[0],device:devices[i].device_key}})).concat(forecast),units[0]||metric[2],start,end));
       if(shared && lines[1]){
-        const other=new Map(lines[1].points.filter(p=>p.value_decimal!=null).map(p=>[p.observed_at_utc,Number(p.value_decimal)]));
-        const delta=primary.points.filter(p=>p.value_decimal!=null && other.has(p.observed_at_utc))
-          .map(p=>Math.abs(Number(p.value_decimal)-other.get(p.observed_at_utc)));
-        if(delta.length && Math.max(...delta)>0)card.appendChild(element("p","subtle","Найбільша різниця одночасних показів Deye: "+pretty(Math.max(...delta),3)+" "+metric[2]));
+        const valid=p=>p.value_decimal!=null&&p.value_decimal!==""&&Number.isFinite(Number(p.value_decimal));
+        const other=new Map(lines[1].points.filter(valid).map(p=>[p.observed_at_utc,Number(p.value_decimal)]));
+        let maximum=0,paired=0;
+        for(const p of primary.points)if(valid(p)&&other.has(p.observed_at_utc)){
+          maximum=Math.max(maximum,Math.abs(Number(p.value_decimal)-other.get(p.observed_at_utc)));paired++;
+        }
+        if(paired)card.appendChild(element("p","subtle","Розбіжність у завантаженій вибірці · "+paired+" синхронних пар · максимум "+pretty(maximum,3)+" "+(units[0]||metric[2])+". Це не максимум усього сирого архіву."));
       }
     }
     if(lines.some(l=>l.failed))card.appendChild(element("p","subtle","Частина архіву недоступна."));
