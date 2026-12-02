@@ -850,6 +850,29 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(sum(c["fold"] for c in r["cells"]),1)
         self.assertEqual(len({(c["hour"],c["fold"]) for c in r["cells"]}),25)
 
+    def test_compact_heatmap_preserves_readings_and_dst(self):
+        import json
+        from datetime import timedelta
+        buckets=module.profile_bounds(datetime(2026,10,25),"day")
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        lo,hi,*_=buckets[0]
+        raw={"unit":"kWh","n":2,"valid_n":2,"opening":Decimal(10),"closing":Decimal(10),
+             "first_at":lo,"last_at":hi,"decreases":0,"max_gap_us":3600000000}
+        full=module.serialize(module.energy_heatmap_report(buckets,"pv",devices,
+             {(1,"pv_energy_total",0):raw,(2,"pv_energy_total",0):raw}))
+        compact=module.serialize(module.compact_heatmap_report(module.energy_heatmap_report(buckets,"pv",devices,
+             {(1,"pv_energy_total",0):raw,(2,"pv_energy_total",0):raw})))
+        for i,(cell,row) in enumerate(zip(full["cells"],compact["cells"])):
+            self.assertEqual([cell[k] for k in ("day","hour","fold","offset","state","value")],row[:6])
+            self.assertEqual(cell["start"],module.serialize(buckets[i][0]))
+            for reading,member,encoded in zip(cell["readings"],compact["members"],row[6]):
+                restored={**member,"status":encoded[0],"value":encoded[1]}
+                if len(encoded)==6:restored.update(zip(("first_at","last_at","samples","max_gap_seconds"),encoded[2:]))
+                self.assertEqual(restored,reading)
+        self.assertEqual(full["summary"],compact["summary"])
+        self.assertLess(len(json.dumps(compact)),len(json.dumps(full))*.5)
+        self.assertEqual(sum(row[2] for row in compact["cells"]),1)
+
     def test_energy_heatmap_api_bounded_and_primary_only(self):
         devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
         with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"heatmap_counter_rows",return_value=[]) as read:
@@ -865,6 +888,12 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(r.get_json()["summary"]["expected_hours"],745)
             self.assertEqual([c.args[:2] for c in read.call_args_list],[(1,"pv_energy_total"),(2,"pv_energy_total")])
             self.assertEqual(self.client.get("/api/v1/energy/heatmap?month=2026-03&metric=bad").status_code,400)
+            compact=self.client.get("/api/v1/energy/heatmap?month=2026-10&metric=pv&format=compact-v1")
+            self.assertEqual(compact.status_code,200)
+            self.assertEqual(compact.get_json()["format"],"compact-v1")
+            self.assertEqual(len(compact.get_json()["cells"]),745)
+            self.assertLess(len(compact.data),len(r.data)*.5)
+            self.assertEqual(self.client.get("/api/v1/energy/heatmap?month=2026-03&format=bad").status_code,400)
 
     def test_heatmap_counter_range_sql_boundaries(self):
         from datetime import timedelta
@@ -879,6 +908,7 @@ class StandaloneMySqlTests(unittest.TestCase):
             rendered=cursor.mogrify(sql,args)
             self.assertIn("m.device_id=7",rendered)
             self.assertIn("m.observed_at_utc BETWEEN",rendered)
+            self.assertIn("s.signal_key IN ('pv_energy_total')",rendered)
             self.assertIn("us<90000000000",rendered)
             self.assertIn("us>0 AND MOD(us,3600000000)=0",rendered)
             self.assertIn("LAG(v) OVER",rendered)
@@ -897,13 +927,13 @@ class StandaloneMySqlTests(unittest.TestCase):
         def query(device,keys,chunk):
             self.assertEqual(device,1)
             self.assertEqual(keys,["load_energy_total"])
-            self.assertLessEqual(len(chunk),168)
+            self.assertLessEqual(len(chunk),169)
             return [{"bucket":i,"unit":"kWh","n":2,"valid_n":2,"opening":Decimal(10),
                      "closing":Decimal(12),"first_at":b[0],"last_at":b[1],"decreases":0}
                     for i,b in enumerate(chunk)]
-        with patch.object(module,"profile_counter_rows",side_effect=query) as read:
+        with patch.object(module,"hourly_counter_rows",side_effect=query) as read:
             history=module.night_history_profile(selected,buckets,{"id":1},date(2026,10,26))
-        self.assertEqual([len(c.args[2]) for c in read.call_args_list],[168,1])
+        self.assertEqual([len(c.args[2]) for c in read.call_args_list],[169])
         self.assertTrue(all(h["history_samples"]==7 and h["load_kwh"]==2 for h in history))
 
     def test_night_plan_backward_reserve_and_solar_order(self):
@@ -1089,13 +1119,13 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(result[0]["start_utc"],"1970-01-01T01:00:00Z")
 
     def test_pwa_network_only_assets(self):
-        manifest=self.client.get("/static/rakurs.webmanifest")
-        self.assertEqual(manifest.status_code,200)
-        self.assertEqual(json.loads(manifest.data)["display"],"standalone")
-        worker=self.client.get("/static/rakurs-sw.js")
-        self.assertEqual(worker.headers["Service-Worker-Allowed"],"/")
-        self.assertEqual(worker.headers["Cache-Control"],"no-store")
-        self.assertNotIn("caches.open",worker.get_data(as_text=True))
+        with self.client.get("/static/rakurs.webmanifest") as manifest:
+            self.assertEqual(manifest.status_code,200)
+            self.assertEqual(json.loads(manifest.data)["display"],"standalone")
+        with self.client.get("/static/rakurs-sw.js") as worker:
+            self.assertEqual(worker.headers["Service-Worker-Allowed"],"/")
+            self.assertEqual(worker.headers["Cache-Control"],"no-store")
+            self.assertNotIn("caches.open",worker.get_data(as_text=True))
 
     def test_remote_clients_denied(self):
         self.assertEqual(
@@ -1699,12 +1729,14 @@ class AuthenticationTests(unittest.TestCase):
             self.assertEqual(attempt(self.client,"203.0.113.9","fixture-only-password").status_code,429)
 
     def test_static_cache_policy_and_request_size(self):
-        asset=self.client.get("/static/app.js?v=arbitrary")
-        self.assertEqual(asset.headers["Cache-Control"],"public, max-age=0, must-revalidate")
-        conditional=self.client.get("/static/app.js?v=arbitrary",headers={"If-None-Match":asset.headers["ETag"]})
-        self.assertEqual(conditional.status_code,304)
-        self.assertIn("immutable",self.client.get("/static/vendor/echarts-6.1.0.common.min.js?v=6.1.0").headers["Cache-Control"])
-        self.assertEqual(self.client.get("/static/rakurs-sw.js").headers["Cache-Control"],"no-store")
+        with self.client.get("/static/app.js?v=arbitrary") as asset:
+            self.assertEqual(asset.headers["Cache-Control"],"public, max-age=0, must-revalidate")
+            with self.client.get("/static/app.js?v=arbitrary",headers={"If-None-Match":asset.headers["ETag"]}) as conditional:
+                self.assertEqual(conditional.status_code,304)
+        with self.client.get("/static/vendor/echarts-6.1.0.common.min.js?v=6.1.0") as vendor:
+            self.assertIn("immutable",vendor.headers["Cache-Control"])
+        with self.client.get("/static/rakurs-sw.js") as worker:
+            self.assertEqual(worker.headers["Cache-Control"],"no-store")
         self.assertEqual(self.client.get("/api/v1/auth").headers["Cache-Control"],"no-store")
         self.assertEqual(self.client.post("/login",data=b"x"*65537,content_type="application/x-www-form-urlencoded").status_code,413)
 

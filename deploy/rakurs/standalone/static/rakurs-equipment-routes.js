@@ -893,7 +893,22 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
         const stamps=sources.map(([slot,key])=>Date.parse(devices?.find(d=>Number(d.slot_no)===slot)?.values?.[key]?.observed_at_utc)).filter(Number.isFinite);
         if(stamps.length)month.value=sharedDay(Math.min(...stamps)).slice(0,7);
       }
-      const data=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value}));
+      const wire=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value,format:"compact-v1"}));
+      // Restore the full object schema for details, archive links and exports.
+      let data=wire;
+      if(wire.format==="compact-v1"){
+        const start=Date.parse(wire.start),stamp=i=>new Date(start+i*3600000).toISOString().replace(".000Z","Z");
+        if(!Number.isFinite(start)||!Array.isArray(wire.members)||!Array.isArray(wire.cells)||wire.cells.length!==wire.summary.expected_hours)throw Error("Invalid heatmap format");
+        const cells=wire.cells.map(([day,hour,fold,offset,state,value,readings],i)=>{
+          if(!Array.isArray(readings)||readings.length!==wire.members.length)throw Error("Invalid heatmap readings");
+          return {start:stamp(i),end:stamp(i+1),day,hour,fold,offset,state,value,readings:readings.map((r,j)=>{
+            if(!Array.isArray(r)||![2,6].includes(r.length))throw Error("Invalid heatmap reading");
+            return {...wire.members[j],status:r[0],value:r[1],...(r.length===6?{first_at:r[2],last_at:r[3],samples:r[4],max_gap_seconds:r[5]}:{})};
+          })};
+        });
+        const {format:_format,start:_start,members:_members,...rest}=wire;
+        data={...rest,cells};
+      }
       if(!current(cycle)||token!==rev||!box.open)return;
       const s=data.summary,cells=data.cells,peak=Number(s.full_max_kwh??0);
       out.replaceChildren(element("p","subtle",labels[data.metric]+" · "+s.full_hours+" / "+s.expected_hours+" повних годин · "+s.partial_hours+" часткових · "+s.excluded_hours+" виключено. Підсумок повних годин: "+fmt(s.full_total_kwh)+" кВт·год."));

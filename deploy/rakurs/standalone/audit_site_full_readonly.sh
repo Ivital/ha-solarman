@@ -18,6 +18,9 @@ trap 'rm -rf "$WORK"' EXIT
 
 echo '=== A. ACTIVE RELEASE MANIFEST: SHA-256 ==='
 MATCH=0; DIFFERENT=0; MISSING=0
+STATIC_MATCH=0; STATIC_DIFFERENT=0
+git show "$BASE:$PREFIX/parallel_release_manifest.txt" > "$WORK/managed-files"
+test -s "$WORK/managed-files"
 while IFS= read -r relative; do
   [[ -z "$relative" || "$relative" == \#* ]] && continue
   case "$relative" in
@@ -34,9 +37,18 @@ while IFS= read -r relative; do
   else
     echo "DIFFERENT=$relative"; DIFFERENT=$((DIFFERENT + 1))
   fi
-done < <(git show "$BASE:$PREFIX/release_manifest.txt")
+  if [[ "$relative" == static/* ]]; then
+    if sudo test -f "/var/www/rakurs-static/${relative#static/}" &&
+       [[ "$(sudo sha256sum "/var/www/rakurs-static/${relative#static/}" | cut -d' ' -f1)" == "$expected" ]]; then
+      STATIC_MATCH=$((STATIC_MATCH+1))
+    else
+      echo "STATIC_MIRROR_DIFFERENT=$relative"; STATIC_DIFFERENT=$((STATIC_DIFFERENT+1))
+    fi
+  fi
+done < "$WORK/managed-files"
 echo "MANIFEST_MATCH=$MATCH DIFFERENT=$DIFFERENT MISSING=$MISSING"
-(( DIFFERENT==0 && MISSING==0 )) || { echo "RELEASE_MANIFEST_MISMATCH=FAIL"; exit 1; }
+echo "STATIC_MIRROR_MATCH=$STATIC_MATCH DIFFERENT=$STATIC_DIFFERENT"
+(( MATCH>0 && STATIC_MATCH>0 && DIFFERENT==0 && MISSING==0 && STATIC_DIFFERENT==0 )) || { echo "RELEASE_MANIFEST_MISMATCH=FAIL"; exit 1; }
 
 echo '=== B. INSTALLED PYTHON/JS SYNTAX ==='
 sudo python3 - <<'PY'
@@ -65,13 +77,14 @@ for url in /login /api/v1/status /api/v1/parallel; do
 done
 
 echo '=== D. PUBLIC HTTPS ACTIVE ASSET CONTENT ==='
-for relative in static/style.css static/clarity-ui-20261124.css static/events-ui-20261124.css static/parallel-twin-20261125.css static/app-parallel-twin-20261125.js; do
+for relative in static/rakurs-overview.bundle.css static/rakurs-product-charts.js static/rakurs-equipment-routes.js static/rakurs-parallel-routes.js static/rakurs-v7.js static/app-parallel-twin-20261125.js; do
   expected="$(git show "$BASE:$PREFIX/$relative" | sha256sum | cut -d' ' -f1)"
   if curl --noproxy '*' -fsS --connect-timeout 5 --max-time 15 "https://$DOMAIN/$relative" -o "$WORK/asset"; then
     actual="$(sha256sum "$WORK/asset" | cut -d' ' -f1)"
-    [[ "$actual" == "$expected" ]] && echo "PUBLIC_ASSET_MATCH=$relative" || echo "PUBLIC_ASSET_DIFFERENT=$relative"
+    [[ "$actual" == "$expected" ]] || { echo "PUBLIC_ASSET_DIFFERENT=$relative"; exit 1; }
+    echo "PUBLIC_ASSET_MATCH=$relative"
   else
-    echo "PUBLIC_ASSET_UNAVAILABLE=$relative"
+    echo "PUBLIC_ASSET_UNAVAILABLE=$relative"; exit 1
   fi
 done
 
@@ -138,7 +151,7 @@ if stamps:
         ('energy/profile','date='+day+'&period=day'),
         ('energy/balance','date='+day+'&period=day'),
         ('battery/analytics','date='+day+'&period=day'),
-        ('energy/heatmap','month='+day[:7]+'&metric=pv'),
+        ('energy/heatmap','month='+day[:7]+'&metric=pv&format=compact-v1'),
         ('parallel/inverter-analytics','date='+day),
         ('parallel/anomalies','date='+day),
         ('weather/pv-forecast/accuracy','date='+day+'&period=day'),

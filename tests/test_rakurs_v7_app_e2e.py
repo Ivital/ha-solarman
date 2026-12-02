@@ -229,7 +229,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"start":date+"T00:00:00Z","end":(datetime.fromisoformat(date)+timedelta(days=1)).isoformat()+"Z",
                         "frames":frames,"plot":[0,1,2,3],"gaps":[[2,3]],"peak":1})
         elif path == "/api/v1/energy/heatmap":
-            self.reply({"metric":"pv","summary":{"expected_hours":3,"full_hours":1,"partial_hours":1,"excluded_hours":1,"full_total_kwh":0,"full_max_kwh":0},"cells":[{"start":f"2025-01-01T0{i}:00:00Z","end":f"2025-01-01T0{i+1}:00:00Z","day":"2025-01-01","hour":i+2,"fold":0,"offset":"+0200","state":state,"value":value,"readings":[]} for i,(state,value) in enumerate([("full",0),("partial",1),("missing",None)])]})
+            assert args.get("format")==["compact-v1"]
+            self.reply({"metric":"pv","format":"compact-v1","start":"2025-01-01T00:00:00Z","members":[{"slot":1,"device":D1,"key":"pv_energy_total"}],"summary":{"expected_hours":3,"full_hours":1,"partial_hours":1,"excluded_hours":1,"full_total_kwh":0,"full_max_kwh":0},"cells":[["2025-01-01",2,0,"+0200","full",0,[["full",0,"2025-01-01T00:00:00Z","2025-01-01T01:00:00Z",2,3600]]],["2025-01-01",3,0,"+0200","partial",1,[["partial",1]]],["2025-01-01",4,0,"+0200","missing",None,[["missing",None]]]]})
         elif path == "/api/v1/battery/night-plan":
             self.reply({"state":"feasible_scenario","parameters":{"pv_mode":"zero"},"summary":{"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":4,"pv_kwh":0,"excess_pv_kwh":0,"end_soc":20},"hours":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","history_samples":7,"scenario_load_kwh":4,"pv_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0}]})
         elif path == "/api/v1/battery/analytics":
