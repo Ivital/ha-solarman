@@ -1119,6 +1119,32 @@ def run():
                 assert page.locator(".rv7-shortcuts a[href='#/system']").is_visible()
                 context.close()
                 print("RAKURS_OVERVIEW_PERSONALIZATION_PERSIST_RESET=PASS")
+                for width,height in [(390,844),(1440,900)]:
+                    context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")
+                    page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
+                    controls=page.locator(".overview-module-settings")
+                    controls.locator("summary").click()
+                    page.get_by_label("Порядок додаткових блоків").select_option("energy-first")
+                    page.get_by_label("Показувати енергопрофіль").uncheck()
+                    assert page.locator(".rakurs-energy-section").is_hidden()
+                    assert page.locator(".rv7 [data-node='pv1']").count()==2
+                    page.reload(wait_until="load");wait_rendered(page)
+                    controls=page.locator(".overview-module-settings")
+                    controls.locator("summary").click()
+                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="energy-first"
+                    assert not page.get_by_label("Показувати енергопрофіль").is_checked()
+                    assert page.locator(".rakurs-energy-section").is_hidden()
+                    assert page.evaluate("()=>!!(document.querySelector('.rakurs-energy-section').compareDocumentPosition(document.querySelector('.overview-weather-host'))&Node.DOCUMENT_POSITION_FOLLOWING)")
+                    page.get_by_label("Показувати енергопрофіль").check()
+                    page.locator(".rakurs-energy-section").scroll_into_view_if_needed()
+                    page.locator(".product-energy-profile[data-engine=echarts]").wait_for()
+                    controls.get_by_role("button",name="Відновити додаткові блоки").click()
+                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="weather-first"
+                    assert page.get_by_label("Показувати енергопрофіль").is_checked()
+                    assert page.get_by_label("Показувати блок погоди").is_checked()
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
+                    context.close()
+                print("RAKURS_V73_OVERVIEW_MODULE_PERSIST_REORDER_RESET=PASS")
                 # Profile: real ECharts signed stacks, compatible coverage, month selection,
                 # combined SOC axes, native local export and layout preference.
                 for width,height in [(390,844),(1440,900)]:
@@ -1138,7 +1164,14 @@ def run():
                     toggle.click()
                     assert toggle.get_attribute("aria-pressed")=="false"
                     assert section.locator(".product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().legend[0].selected['Сонячна генерація']===false")
-                    toggle.click()
+                    # The preference survives a full reload, not just one ECharts instance.
+                    page.reload(wait_until="load");wait_rendered(page)
+                    section=page.locator(".rakurs-energy-section");section.scroll_into_view_if_needed()
+                    section.locator(".product-energy-profile[data-engine=echarts]").wait_for()
+                    toggle=section.locator(".rakurs-energy-legend button[data-energy-series=pv]")
+                    assert toggle.get_attribute("aria-pressed")=="false"
+                    section.get_by_role("button",name="Показати всі серії графіка",exact=True).click()
+                    assert toggle.get_attribute("aria-pressed")=="true"
                     energy_chart=section.locator(".product-energy-profile")
                     before_interval=energy_chart.get_attribute("data-energy-interval")
                     toggle.focus()
@@ -1155,6 +1188,13 @@ def run():
                     with page.expect_download() as download:
                         section.get_by_role("button",name="PNG",exact=True).click()
                     assert download.value.suggested_filename.endswith(".png")
+                    with page.expect_download() as csv_download:
+                        section.get_by_role("button",name="CSV · завантажені дані графіка",exact=True).click()
+                    import csv as csv_module
+                    with open(csv_download.value.path(),encoding="utf-8-sig",newline="") as f:
+                        records=list(csv_module.DictReader(f))
+                    assert len(records)==30*6 and all(row["start_utc"].endswith("Z") for row in records)
+                    assert {row["signal_key"] for row in records}=={"pv","battery_discharge_total","grid_import_total","load_energy_total","battery_charge_total","grid_export_total"}
                     section.locator(".product-energy-profile").focus()
                     page.keyboard.press("Home")
                     assert section.locator(".rakurs-energy-value").count()==6

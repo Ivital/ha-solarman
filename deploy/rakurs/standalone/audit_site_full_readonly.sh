@@ -79,10 +79,16 @@ done
 echo '=== D. PUBLIC HTTPS ACTIVE ASSET CONTENT ==='
 for relative in static/rakurs-overview.bundle.css static/rakurs-product-charts.js static/rakurs-equipment-routes.js static/rakurs-parallel-routes.js static/rakurs-v7.js static/app-parallel-twin-20261125.js; do
   expected="$(git show "$BASE:$PREFIX/$relative" | sha256sum | cut -d' ' -f1)"
-  if curl --noproxy '*' -fsS --connect-timeout 5 --max-time 15 "https://$DOMAIN/$relative" -o "$WORK/asset"; then
+  if curl --noproxy '*' -fsS --connect-timeout 5 --max-time 15 "https://$DOMAIN/$relative" -D "$WORK/asset.headers" -o "$WORK/asset"; then
     actual="$(sha256sum "$WORK/asset" | cut -d' ' -f1)"
     [[ "$actual" == "$expected" ]] || { echo "PUBLIC_ASSET_DIFFERENT=$relative"; exit 1; }
     echo "PUBLIC_ASSET_MATCH=$relative"
+    grep -Eiq '^cache-control:.*max-age=0.*must-revalidate' "$WORK/asset.headers" || { echo "V73_MUTABLE_CACHE_POLICY_FAIL=$relative"; exit 1; }
+    etag="$(awk 'tolower($1)=="etag:" {sub(/\r$/,""); sub(/^[^:]*:[[:space:]]*/,""); print; exit}' "$WORK/asset.headers")"
+    test -n "$etag" || { echo "V73_ETAG_MISSING=$relative"; exit 1; }
+    conditional="$(curl --noproxy '*' -sS --connect-timeout 5 --max-time 15 -H "If-None-Match: $etag" -o /dev/null -w '%{http_code}' "https://$DOMAIN/$relative")"
+    [[ "$conditional" == 304 ]] || { echo "V73_CONDITIONAL_CACHE_FAIL=$relative STATUS=$conditional"; exit 1; }
+    echo "V73_MUTABLE_ASSET_REVALIDATION=PASS FILE=$relative STATUS=$conditional"
   else
     echo "PUBLIC_ASSET_UNAVAILABLE=$relative"; exit 1
   fi
@@ -156,9 +162,17 @@ if stamps:
         ('parallel/anomalies','date='+day),
         ('weather/pv-forecast/accuracy','date='+day+'&period=day'),
     ]
+    # Fixed selected calendar window, one warm-up, then 15 measurements.
+    # Nearest-rank P95 is reported, not used as an absolute SLA gate.
+    from statistics import median
+    from math import ceil
+    print("V73_API_PROFILE_SCOPE","DATE",day,"WARMUP",1,"SAMPLES",15,"SCOPE","in-process-authenticated-serial")
     for endpoint,query in analytics:
+        warm=client.get('/api/v1/'+endpoint+'?'+query,base_url='https://localhost')
+        try:assert warm.status_code==200,(endpoint,"warmup",warm.status_code)
+        finally:warm.close()
         samples=[]
-        for _ in range(3):
+        for _ in range(15):
             start=time.monotonic()
             response=client.get('/api/v1/'+endpoint+'?'+query,base_url='https://localhost')
             samples.append(round((time.monotonic()-start)*1000,2))
@@ -175,6 +189,8 @@ if stamps:
             response.close()
         print('V68_API_PROFILE_SUMMARY',endpoint,'FIRST_MS',samples[0],'MIN_MS',min(samples),'MAX_MS',max(samples))
         print('V71_API_PROFILE_MEAN',endpoint,'MEAN_MS',round(sum(samples)/len(samples),2))
+        print('V73_API_PROFILE',endpoint,'N',len(samples),'MEDIAN_MS',round(median(samples),2),
+              'P95_MS',sorted(samples)[ceil(.95*len(samples))-1],'MEAN_MS',round(sum(samples)/len(samples),2))
 else:
     print('V68_API_PROFILE=NO_ARCHIVE_TIMESTAMPS')
 status=read('/api/v1/status')
