@@ -1257,6 +1257,26 @@ def run():
                 assert not errors,errors
                 context.close()
                 print("RAKURS_V68_REPEATED_ROUTE_DISPOSAL_AND_HIDDEN_THEME=PASS")
+                # Overview controls must not be destroyed by a periodic refresh.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page()
+                page.goto(base+"/",wait_until="load");wait_rendered(page)
+                page.wait_for_function("RakursV7.canAutoRefresh()")
+                settings=page.locator(".rv7-layout-settings")
+                settings.locator("summary").click()
+                assert not page.evaluate("RakursV7.canAutoRefresh()")
+                assert page.evaluate("RakursV7.updateDevices(document.querySelector('.v7-host'),[],null)===false")
+                assert settings.get_attribute("open") is not None
+                settings.locator("summary").click()
+                page.wait_for_function("RakursV7.canAutoRefresh()")
+                date=page.get_by_label("Кінцева дата архіву")
+                date.focus()
+                assert not page.evaluate("RakursV7.canAutoRefresh()")
+                date.evaluate("el=>el.blur()")
+                page.wait_for_function("RakursV7.canAutoRefresh()")
+                assert page.evaluate("RakursV7.diagnostics().flowFrames===0")
+                context.close()
+                print("RAKURS_V68_OVERVIEW_REFRESH_INTERACTION_GUARD=PASS")
                 # Real standalone server-rendered templates, both themes on desktop and phone.
                 for width,height in [(390,844),(1440,900)]:
                     context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")

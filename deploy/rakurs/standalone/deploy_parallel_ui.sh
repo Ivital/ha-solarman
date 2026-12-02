@@ -96,6 +96,7 @@ if command -v node >/dev/null 2>&1; then
   node tests/test_rakurs_clarity_ui.js
 fi
 bash -n "$HERE/audit_parallel_host_readonly.sh"
+bash -n "$HERE/audit_site_full_readonly.sh"
 python3 -m py_compile "$HERE/app.py" "$HERE/auth.py" "$HERE/mfa.py" "$HERE/parallel_support.py" \
   "$HERE/modbus_archive.py" "$HERE/modbus_wire.py" "$HERE/mysql_transport.py" \
   "$HERE/config_api.py" "$HERE/poll_worker.py" "$HERE/register_decoder.py" "$HERE/candidate_capture.py" "$HERE/solar_forecast.py" "$HERE/weather_history.py" "$HERE/solar_resource.py" "$HERE/alert_monitor.py"
@@ -513,6 +514,7 @@ if _profile_stamps:
         ("parallel/anomalies",{"date":_profile_date}),
         ("energy/heatmap",{"month":_profile_date[:7],"metric":"pv"}),
         ("weather/pv-comparison",{"date":_profile_date,"period":"day"}),
+        ("weather/pv-forecast/accuracy",{"date":_profile_date,"period":"day"}),
     ):
         result=c.get("/api/v1/"+path+"?"+urlencode(params),base_url="https://localhost")
         assert result.status_code==200,(path,result.status_code)
@@ -526,6 +528,13 @@ if _profile_stamps:
         if path=="battery/analytics":
             assert "discharge_to_charge_pct" in payload["summary"]
             print("V67_BATTERY_ACCEPTANCE=PASS")
+            assert {"battery_voltage","battery_current"}<=set(payload["summary"]["statistics"])
+            print("V68_BATTERY_ELECTRICAL_ACCEPTANCE=PASS")
+        if path=="weather/pv-forecast/accuracy":
+            assert payload["minimum_lead_hours"]==3 and payload["archive_provenance_verified"] is False
+            assert [a["slot"] for a in payload["arrays"]]==[1,2]
+            assert all(a["matched_hours"]<=a["forecast_hours"]<=a["completed_hours"] for a in payload["arrays"])
+            print("V68_FORECAST_ACCURACY_ACCEPTANCE=PASS STATE="+payload["state"])
         print("V63_ANALYTICS "+path+" HTTP=200 STATE="+str(payload.get("state","available")))
     print("V63_ANALYTICS_MYSQL_ACCEPTANCE=PASS")
 rejected = c.get("/api/v1/parallel/latest?device=simulated_deye_sg05lp3",
