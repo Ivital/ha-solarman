@@ -920,6 +920,23 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(module.heatmap_counter_rows(7,"pv_energy_total",[]),[])
             read.assert_called_once()
 
+    def test_hourly_multi_counter_sql_preserves_signal_partition(self):
+        from pymysql.connections import Connection
+        conn=Connection(defer_connect=True,charset="utf8mb4")
+        conn.server_status=0
+        cursor=conn.cursor()
+        buckets=module.profile_bounds(datetime(2026,10,25),"day")
+        with patch.object(module,"rows",return_value=[]) as read:
+            module.hourly_counter_rows(7,["pv_energy_total","load_energy_total","pv_energy_total"],buckets)
+            sql,args=read.call_args.args
+            rendered=cursor.mogrify(sql,args)
+            self.assertIn("s.signal_key IN ('pv_energy_total','load_energy_total')",rendered)
+            self.assertIn("PARTITION BY bucket,sid ORDER BY t",rendered)
+            self.assertEqual(args,(buckets[0][0],7,buckets[0][0],buckets[-1][1],"pv_energy_total","load_energy_total",25*3600000000))
+            read.reset_mock()
+            self.assertEqual(module.hourly_counter_rows(7,[],buckets),[])
+            read.assert_not_called()
+
     def test_night_history_bounded_dst_batches(self):
         from datetime import date,timedelta
         selected=datetime(2026,10,26)

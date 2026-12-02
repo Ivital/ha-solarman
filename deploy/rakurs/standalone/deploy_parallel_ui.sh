@@ -500,6 +500,51 @@ if _profile_stamps:
                 order=lambda row:(row["bucket"],row["signal_key"],row["unit"])
                 assert sorted(old,key=order)==sorted(new,key=order), ("V63 heatmap mismatch",slot,key)
                 print(f"V63_HEATMAP_EQUIVALENCE=PASS SLOT={slot} KEY={key} ROWS={len(new)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+    # Prove multi-counter and history range equivalence on completed archive
+    # intervals, not moving current-day windows.
+    with m.app.test_request_context():
+        registered=m.parallel_registered_devices()
+        for device in registered:
+            keys=list(m.ENERGY_COUNTERS)
+            window=buckets[:min(169,len(buckets))]
+            started=time.perf_counter()
+            old=[]
+            for offset in range(0,len(window),168):
+                old.extend({**row,"bucket":offset+int(row["bucket"])}
+                           for row in m.profile_counter_rows(device["id"],keys,window[offset:offset+168]))
+            old_ms=(time.perf_counter()-started)*1000
+            started=time.perf_counter()
+            new=[{**row,"bucket":int(row["bucket"])} for row in m.hourly_counter_rows(device["id"],keys,window)]
+            new_ms=(time.perf_counter()-started)*1000
+            order=lambda row:(row["bucket"],row["signal_key"],row["unit"])
+            assert sorted(old,key=order)==sorted(new,key=order),("V69 multicounter mismatch",device["slot_no"])
+            print(f"V69_HOURLY_MULTI_COUNTER_EQUIVALENCE=PASS SLOT={device['slot_no']} ROWS={len(new)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+    # Request the same completed month using both wire formats, then compare
+    # every reconstructed value, timestamp, status and source.
+    query=urlencode({"month":audit_month.strftime("%Y-%m"),"metric":"pv"})
+    with c.get("/api/v1/energy/heatmap?"+query,base_url="https://localhost") as full, \
+         c.get("/api/v1/energy/heatmap?"+query+"&format=compact-v1",base_url="https://localhost") as compact:
+        assert full.status_code==compact.status_code==200
+        original=full.get_json()
+        packed=compact.get_json()
+        assert packed.pop("format")=="compact-v1"
+        start=_datetime.fromisoformat(packed.pop("start").replace("Z","+00:00"))
+        members=packed.pop("members")
+        restored=[]
+        for i,row in enumerate(packed["cells"]):
+            day,hour,fold,offset,state,value,readings=row
+            assert len(readings)==len(members)
+            details=[]
+            for member,encoded in zip(members,readings):
+                assert len(encoded) in (2,6)
+                details.append({**member,**dict(zip(("status","value","first_at","last_at","samples","max_gap_seconds"),encoded))})
+            def stamp(index):
+                return (start+timedelta(hours=index)).isoformat().replace("+00:00","Z")
+            restored.append({"start":stamp(i),"end":stamp(i+1),"day":day,"hour":hour,"fold":fold,
+                             "offset":offset,"state":state,"value":value,"readings":details})
+        packed["cells"]=restored
+        assert packed==original,"V69 heatmap wire roundtrip mismatch"
+        print(f"V69_HEATMAP_WIRE_EQUIVALENCE=PASS FULL_BYTES={len(full.data)} COMPACT_BYTES={len(compact.data)} REDUCTION_PCT={100*(1-len(compact.data)/len(full.data)):.2f}")
     for path,params in (
         ("energy/balance",{"date":_profile_date,"period":"day"}),
         ("battery/analytics",{"date":_profile_date,"period":"day"}),
