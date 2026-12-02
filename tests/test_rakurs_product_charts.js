@@ -61,3 +61,22 @@ const partial=A.balanceComparison({...summary,matched_seconds:1800,full_buckets:
 assert.equal(partial.comparable,false);assert.equal(partial.rows[0].delta,null);
 assert.equal(A.balanceComparison(summary,summary).rows[0].percent,0);
 console.log("RAKURS_V68_BALANCE_LEDGER_AND_COMPARISON=PASS");
+
+// V73: CSV preserves exact timestamps, signed decimals, nulls and text safety.
+assert.equal(A.csvCell("-12.3456789",true),'"-12.3456789"');
+assert.equal(A.csvCell("=1+1"),'"\'=1+1"');
+assert.equal(A.csvCell("  @SUM(1)",true),'"\'  @SUM(1)"');
+assert.equal(A.csvCell('a"b'),'"a""b"');
+assert.equal(A.csvCell(null,true),'""');
+const exportText=A.seriesCSV([{label:"PV",key:"pv_power",points:[p(a,"1.000000001"),p(b,null),p(c,"-2.10")]}],"кВт");
+assert(exportText.startsWith("\ufeffobserved_at_utc"));
+assert(exportText.includes(a)&&exportText.includes(b)&&exportText.includes(c));
+assert(exportText.includes('"1.000000001"')&&exportText.includes('"-2.10"'));
+assert.equal(exportText.trimEnd().split("\r\n").length,4);
+assert(A.energyCSV([bucket]).includes("start_utc,end_utc"));
+assert.equal(A.energyCSV([bucket]).trimEnd().split("\r\n").length,7);
+const prefKey=A.legendKey(["PV","АКБ"]);
+assert.deepEqual(A.legendPreferences({[prefKey]:["АКБ","unknown"]},prefKey,["PV","АКБ"]),{"АКБ":false});
+assert.deepEqual(A.legendPreferences({[prefKey]:"АКБ"},prefKey,["PV","АКБ"]),{});
+assert.equal(A.legendKey(["PV"]),null);
+console.log("RAKURS_V73_CSV_EXACT_AND_LEGEND_VALIDATION=PASS");
