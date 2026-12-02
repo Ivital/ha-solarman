@@ -696,7 +696,9 @@ function renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period){
         add(tile,element("small","","Deye №"+a.slot+" · "+s.hours+" / "+data.expected_hours+" год"),element("strong","",fmt(s.archive_kwh)+" кВт·год · архів"),
           element("small","subtle","POA: "+fmt(s.poa_wh_m2,.001)+" кВт·год/м² · питомий потенціал: "+fmt(s.specific_kwh_kwp)+" кВт·год/кВтₚ"),
           element("small","subtle",s.scenario_kwh==null?"Абсолютний сценарій недоступний без DC або покриття":"Сценарій "+fmt(s.scenario_kwh)+" кВт·год · архів/сценарій "+fmt(s.archive_to_scenario_pct)+"%"),
-          element("small","subtle","Спільно з другим Deye: "+a.common.hours+" год"));stats.appendChild(tile);
+          element("small","subtle","Питомий архів за заданою DC: "+fmt(s.archive_specific_kwh_kwp)+" кВт·год/кВтₚ"),
+          element("small","subtle","Відхилення від сценарію: "+(s.scenario_deviation_pct==null?"—":fmt(s.scenario_deviation_pct)+"%")),
+          element("small","subtle","Спільно з другим Deye: "+a.common.hours+" год · питомий архів "+fmt(a.common.archive_specific_kwh_kwp)+" кВт·год/кВтₚ"));stats.appendChild(tile);
       }
       add(out,stats,solarExportButton(data,"pv-comparison"));
       const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
@@ -1200,7 +1202,7 @@ function renderBatteryAnalytics(cycle,host,devices){
       const s=data.summary;
       out.replaceChildren(element("p","subtle","Спільна АКБ: використано один набір лічильників. Енергетичні підсумки лише за узгодженими вікнами заряду й розряду; фізична ємність і ККД не верифіковані."));
       const tiles=element("div","weather-stats");
-      for(const [label,value,unit,note] of [["Заряд",s.charge_kwh,"кВт·год",""],["Розряд",s.discharge_kwh,"кВт·год",""],["Оборот",s.throughput_kwh,"кВт·год","Заряд + розряд"],["Нетто-заряд",s.net_charge_kwh,"кВт·год","Заряд − розряд"],["Еквівалентні повні цикли",s.equivalent_full_cycles,"",data.capacity_kwh==null?"Потрібна корисна ємність":"Оборот / (2 × ємність); не фактичні цикли"]]){
+      for(const [label,value,unit,note] of [["Заряд",s.charge_kwh,"кВт·год",""],["Розряд",s.discharge_kwh,"кВт·год",""],["Оборот",s.throughput_kwh,"кВт·год","Заряд + розряд"],["Розряд / заряд за період",s.discharge_to_charge_pct,"%","Не ККД: SOC на початку та в кінці може відрізнятися"],["Нетто-заряд",s.net_charge_kwh,"кВт·год","Заряд − розряд"],["Еквівалентні повні цикли",s.equivalent_full_cycles,"",data.capacity_kwh==null?"Потрібна корисна ємність":"Оборот / (2 × ємність); не фактичні цикли"]]){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+(value==null?"":" "+unit)),element("small","subtle",note));tiles.appendChild(tile);
       }
       add(out,tiles,element("p","subtle",s.matched_intervals+" / "+s.expected_intervals+" узгоджених інтервалів · "+s.full_intervals+" повних · "+fmt(s.coverage_pct)+"% тривалості вікон. Внутрішні прогалини не оцінюються за межами лічильників."),solarExportButton(data,"battery-analytics"));

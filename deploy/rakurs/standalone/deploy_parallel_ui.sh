@@ -393,6 +393,8 @@ PY
 echo '=== READ-ONLY AUTHENTICATED MYSQL CHECK ==='
 sudo -u rakurs env \
   PYTHONPATH=/opt/rakurs \
+  RAKURS_MYSQL_REQUIRE_TLS=1 \
+  RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem \
   RAKURS_DB_USER=rakurs_web \
   RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password \
   RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret \
@@ -516,6 +518,14 @@ if _profile_stamps:
         assert result.status_code==200,(path,result.status_code)
         payload=result.get_json()
         assert isinstance(payload,dict),path
+        if path=="energy/balance":
+            bounds=payload["allocation_bounds"]
+            assert bounds["physical_attribution_verified"] is False
+            assert bounds["accepted_intervals"]<=payload["summary"]["matched_buckets"]
+            print("V67_ALLOCATION_ACCEPTANCE=PASS")
+        if path=="battery/analytics":
+            assert "discharge_to_charge_pct" in payload["summary"]
+            print("V67_BATTERY_ACCEPTANCE=PASS")
         print("V63_ANALYTICS "+path+" HTTP=200 STATE="+str(payload.get("state","available")))
     print("V63_ANALYTICS_MYSQL_ACCEPTANCE=PASS")
 rejected = c.get("/api/v1/parallel/latest?device=simulated_deye_sg05lp3",
