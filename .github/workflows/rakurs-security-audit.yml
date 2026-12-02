@@ -1,5 +1,8 @@
 name: Rakurs security audit
 on:
+  # Explicit release-branch fallback if the pull_request event is not delivered.
+  push:
+    branches: [feature/rakurs-v73-product-workspace]
   pull_request:
     branches: [feature/deye-trb145-monitoring]
   workflow_dispatch:
