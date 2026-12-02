@@ -174,10 +174,10 @@ for(const fragment of [
   'id="mobile-tabs"','id="mobile-more"','id="mobile-pages"',
   'id="mobile-pages-close"','id="mobile-pages-search"',
   'role="dialog" aria-modal="true"','aria-controls="mobile-pages"',
-  '/static/rakurs-mobile-nav-20261126.js?v=rakurs-mobile-nav-v2-r1',
-  '/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261201-62-r2',
   'id="mobile-route-back"'
 ])assert(html.includes(fragment),"Missing HTML mobile navigation element: "+fragment);
+assert(/src="\/static\/rakurs-mobile-nav-20261126\.js\?v=git-[0-9a-f]{16}"/.test(html),"Mobile navigation requires a content-derived cache key");
+assert(/href="\/static\/rakurs-overview\.bundle\.css\?v=git-[0-9a-f]{16}"/.test(html),"Overview CSS requires a content-derived cache key");
 for(const route of ["overview","parallel","pv","history"])
   assert(html.includes('data-route="'+route+'" href="#/'+route+'"'));
 assert(html.indexOf("rakurs-mobile-nav-20261126.js")>html.indexOf("app-parallel-twin-20261125.js"),
