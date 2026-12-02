@@ -36,6 +36,7 @@ while IFS= read -r relative; do
   fi
 done < <(git show "$BASE:$PREFIX/release_manifest.txt")
 echo "MANIFEST_MATCH=$MATCH DIFFERENT=$DIFFERENT MISSING=$MISSING"
+(( DIFFERENT==0 && MISSING==0 )) || { echo "RELEASE_MANIFEST_MISMATCH=FAIL"; exit 1; }
 
 echo '=== B. INSTALLED PYTHON/JS SYNTAX ==='
 sudo python3 - <<'PY'
@@ -126,6 +127,37 @@ def read(path):
     r=client.get(path,base_url='https://localhost')
     try:return r.get_json() if r.status_code==200 else {}
     finally:r.close()
+# Profile real stored calendar periods, without changing data or contacting weather providers.
+from datetime import datetime,timezone
+from zoneinfo import ZoneInfo
+snapshot=read('/api/v1/parallel/snapshot')
+stamps=[v.get("observed_at_utc") for d in snapshot.get("devices",[]) for v in d.get("values",{}).values() if v.get("observed_at_utc")]
+if stamps:
+    day=max(datetime.fromisoformat(t.replace("Z","+00:00")) for t in stamps).astimezone(ZoneInfo("Europe/Kyiv")).date().isoformat()
+    analytics=[
+        ('energy/profile','date='+day+'&period=day'),
+        ('energy/balance','date='+day+'&period=day'),
+        ('battery/analytics','date='+day+'&period=day'),
+        ('energy/heatmap','month='+day[:7]+'&metric=pv'),
+        ('parallel/inverter-analytics','date='+day),
+        ('parallel/anomalies','date='+day),
+        ('weather/pv-forecast/accuracy','date='+day+'&period=day'),
+    ]
+    for endpoint,query in analytics:
+        samples=[]
+        for _ in range(3):
+            start=time.monotonic()
+            response=client.get('/api/v1/'+endpoint+'?'+query,base_url='https://localhost')
+            samples.append(round((time.monotonic()-start)*1000,2))
+            assert response.status_code==200,(endpoint,response.status_code)
+            payload=response.get_json()
+            print('V68_API_PROFILE',endpoint,'HTTP',response.status_code,'MS',samples[-1],
+                  'BYTES',len(response.data),'STATE',payload.get('state','available'),
+                  'SERVER_TIMING',response.headers.get('Server-Timing','unavailable'))
+            response.close()
+        print('V68_API_PROFILE_SUMMARY',endpoint,'FIRST_MS',samples[0],'MIN_MS',min(samples),'MAX_MS',max(samples))
+else:
+    print('V68_API_PROFILE=NO_ARCHIVE_TIMESTAMPS')
 status=read('/api/v1/status')
 devices=read('/api/v1/devices')
 sc=status.get('registered_devices')

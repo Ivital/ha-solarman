@@ -6,7 +6,8 @@
  else root.RakursProductCharts=api;
 })(typeof window!=="undefined"?window:globalThis,function(root){
  const entries=new Set();
- let cursor=null,range=null,scheduled=0,observer=null,resizer=null,theme=null,hoverFrame=0,pendingHover=null;
+ let cursor=null,range=null,scheduled=0,observer=null,resizer=null,hoverFrame=0,pendingHover=null,orphanSweep=0;
+ const ORPHAN_GRACE_MS=5000;
  const validNumber=v=>v===null||v===undefined||v===""?null:Number.isFinite(Number(v))?Number(v):null;
  function canonical(stamp){
   const t=Date.parse(stamp);if(!Number.isFinite(t))return null;
@@ -54,19 +55,39 @@
  function nearest(values,target){let lo=0,hi=values.length-1;if(!values.length||!Number.isFinite(target))return -1;while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}return lo&&target-values[lo-1]<=values[lo]-target?lo-1:lo;}
  function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
  function schedule(){if(scheduled)return;scheduled=root.requestAnimationFrame(scan);}
+ function scheduleOrphanSweep(delay){
+  if(orphanSweep)root.clearTimeout(orphanSweep);
+  orphanSweep=root.setTimeout(()=>{orphanSweep=0;schedule();},Math.max(1,Math.ceil(delay)));
+ }
  function scan(){
   root.RakursV7?.releaseDetachedCharts?.();
-  scheduled=0;const nextTheme=root.document.body?.dataset.theme||"light",changed=theme!==nextTheme;theme=nextTheme;
+  scheduled=0;const nextTheme=root.document.body?.dataset.theme||"light";
+  let nextSweep=Infinity;
   for(const e of entries){
-   if(!e.host.isConnected){if(e.seen||performance.now()-e.created>5000)e.dispose();continue;}
+   if(!e.host.isConnected){
+    const remaining=ORPHAN_GRACE_MS-(performance.now()-e.created);
+    if(e.seen||remaining<=0)e.dispose();else nextSweep=Math.min(nextSweep,remaining);
+    continue;
+   }
    e.seen=true;
-   if(!e.canvas.clientWidth||!e.canvas.clientHeight)continue;
-   try{if(!e.chart)e.mount();else if(changed)e.redraw();}
+   const width=e.canvas.clientWidth,height=e.canvas.clientHeight;
+   if(!width||!height){e.size=null;continue;}
+   try{
+    if(!e.chart)e.mount();
+    else{
+     if(!e.size||e.size[0]!==width||e.size[1]!==height)e.chart.resize();
+     if(e.theme!==nextTheme)e.redraw();
+    }
+    e.theme=nextTheme;e.size=[width,height];
+   }
    catch(error){console.warn("RAKURS product chart fallback",error);e.fallback();}
   }
+  if(Number.isFinite(nextSweep))scheduleOrphanSweep(nextSweep);
+  else if(orphanSweep){root.clearTimeout(orphanSweep);orphanSweep=0;}
  }
  function disposeAll(){
   if(scheduled)root.cancelAnimationFrame(scheduled);scheduled=0;
+  if(orphanSweep)root.clearTimeout(orphanSweep);orphanSweep=0;
   if(hoverFrame)root.cancelAnimationFrame(hoverFrame);hoverFrame=0;pendingHover=null;
   for(const e of [...entries])e.dispose();
   observer?.disconnect();resizer?.disconnect();observer=null;resizer=null;
@@ -77,7 +98,7 @@
    if(records.some(r=>r.type==="attributes"||r.type==="childList"&&[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&!n.closest?.(".product-echarts-canvas"))))schedule();
   });
   observer.observe(root.document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["data-theme","open","hidden"]});
-  resizer=new ResizeObserver(records=>{for(const r of records){const e=r.target.__rakursProductEntry;if(!e)continue;if(e.chart&&r.target.clientWidth&&r.target.clientHeight)e.chart.resize();else schedule();}});
+  resizer=new ResizeObserver(records=>{if(records.some(r=>r.target.__rakursProductEntry))schedule();});
  }
  function bars(config){
   if(!available()||!config.entries?.length)return null;

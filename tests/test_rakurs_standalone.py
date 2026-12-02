@@ -950,7 +950,10 @@ class StandaloneMySqlTests(unittest.TestCase):
                 self.assertIn("m.device_id=7",rendered)
                 self.assertIn("m.observed_at_utc<b.hi",rendered)
                 self.assertNotIn("%s",rendered)
-                self.assertEqual(args[-6:],("%",7,*module.BATTERY_STATS))
+                self.assertEqual(args[-(2+len(module.BATTERY_STATS)):],("%",7,*module.BATTERY_STATS))
+                self.assertIn("battery_voltage",rendered)
+                self.assertIn("battery_current",rendered)
+                self.assertEqual(sql.count("%s"),len(args))
 
     def test_battery_analytics_api_primary_only(self):
         with patch.object(module,"parallel_registered_devices",return_value=[{"id":2,"slot_no":2,"device_key":"secondary"}]),patch.object(module,"profile_counter_rows") as counters,patch.object(module,"battery_sample_rows") as samples:

@@ -1227,6 +1227,36 @@ def run():
                 print("RAKURS_V65_CAPTURE_REVIEW_EVIDENCE_AND_DEVICE_ISOLATION=PASS")
                 context.close()
                 print("RAKURS_UNIFIED_PRODUCT_CURSOR_RANGE_AND_CHART_DISPOSAL=PASS")
+                # Repeated route churn, hidden theme change and abandoned chart ownership.
+                server.scenario="normal"
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();errors=[]
+                page.on("pageerror",lambda error:errors.append(str(error)))
+                page.goto(base+"/#/trends",wait_until="load")
+                page.wait_for_selector(".trend-card .product-echarts[data-engine=echarts]")
+                page.evaluate("""()=>{const holder=document.createElement('div');holder.id='v68-chart-test';document.body.append(holder);const host=RakursProductCharts.bars({label:'test',unit:'kW',entries:[{name:'x',value:1}]});holder.append(host);}""")
+                page.wait_for_selector("#v68-chart-test [data-engine=echarts]")
+                initial_color=page.evaluate("""()=>echarts.getInstanceByDom(document.querySelector('#v68-chart-test .product-echarts-canvas')).getOption().xAxis[0].axisLabel.color""")
+                page.evaluate("""()=>{document.querySelector('#v68-chart-test').hidden=true;document.body.dataset.theme=document.body.dataset.theme==='dark'?'light':'dark';}""")
+                page.wait_for_timeout(150)
+                page.evaluate("document.querySelector('#v68-chart-test').hidden=false")
+                page.wait_for_function("""color=>echarts.getInstanceByDom(document.querySelector('#v68-chart-test .product-echarts-canvas')).getOption().xAxis[0].axisLabel.color!==color""",arg=initial_color)
+                page.evaluate("document.querySelector('#v68-chart-test').remove()")
+                page.evaluate("location.hash='#/system'")
+                page.wait_for_selector(".product-health")
+                page.wait_for_function("RakursProductCharts.diagnostics().instances===0 && RakursProductCharts.diagnostics().pending===0")
+                page.evaluate("""()=>{RakursProductCharts.bars({label:'abandoned',unit:'kW',entries:[{name:'x',value:1}]});}""")
+                page.wait_for_function("RakursProductCharts.diagnostics().pending===0",timeout=10000)
+                for _ in range(8):
+                    page.evaluate("location.hash='#/trends'")
+                    page.wait_for_selector(".trend-card .product-echarts[data-engine=echarts]")
+                    page.evaluate("location.hash='#/system'")
+                    page.wait_for_selector(".product-health")
+                    page.wait_for_function("RakursProductCharts.diagnostics().instances===0 && RakursProductCharts.diagnostics().pending===0 && RakursV7.diagnostics().scopes===0 && RakursV7.diagnostics().flowFrames===0")
+                    assert page.locator(".product-echarts-canvas").count()==0
+                assert not errors,errors
+                context.close()
+                print("RAKURS_V68_REPEATED_ROUTE_DISPOSAL_AND_HIDDEN_THEME=PASS")
                 # Real standalone server-rendered templates, both themes on desktop and phone.
                 for width,height in [(390,844),(1440,900)]:
                     context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")
