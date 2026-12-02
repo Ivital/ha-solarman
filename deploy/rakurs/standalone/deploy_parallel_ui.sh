@@ -519,6 +519,49 @@ if _profile_stamps:
             order=lambda row:(row["bucket"],row["signal_key"],row["unit"])
             assert sorted(old,key=order)==sorted(new,key=order),("V69 multicounter mismatch",device["slot_no"])
             print(f"V69_HOURLY_MULTI_COUNTER_EQUIVALENCE=PASS SLOT={device['slot_no']} ROWS={len(new)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+    # V70: validate batched device isolation, complete reports and half-open
+    # battery statistics before committing the live directory exchange.
+    with m.app.test_request_context():
+        registered=m.parallel_registered_devices()
+        selected=[(d["id"],list(m.ENERGY_COUNTERS)) for d in registered]
+        window=buckets[:min(169,len(buckets))]
+        started=time.perf_counter()
+        baseline=[{**row,"device_id":device_id,"bucket":int(row["bucket"])}
+                  for device_id,keys in selected for row in m.hourly_counter_rows(device_id,keys,window)]
+        old_ms=(time.perf_counter()-started)*1000
+        started=time.perf_counter()
+        batched=[{**row,"bucket":int(row["bucket"])} for row in m.hourly_counter_batch_rows(selected,window)]
+        new_ms=(time.perf_counter()-started)*1000
+        order=lambda row:(row["device_id"],row["bucket"],row["signal_key"],row["unit"])
+        assert sorted(baseline,key=order)==sorted(batched,key=order),"V70 device batch mismatch"
+        print(f"V70_BATCH_COUNTER_EQUIVALENCE=PASS ROWS={len(batched)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+        pv_selected=[(d["id"],["pv_energy_total"]) for d in registered]
+        started=time.perf_counter()
+        monthly_baseline=[{**row,"device_id":device_id,"bucket":int(row["bucket"])}
+                          for device_id,keys in pv_selected for row in m.hourly_counter_rows(device_id,keys,buckets)]
+        old_ms=(time.perf_counter()-started)*1000
+        started=time.perf_counter()
+        monthly_batched=[{**row,"bucket":int(row["bucket"])} for row in m.hourly_counter_batch_rows(pv_selected,buckets)]
+        new_ms=(time.perf_counter()-started)*1000
+        assert sorted(monthly_baseline,key=order)==sorted(monthly_batched,key=order),"V70 full month device batch mismatch"
+        print(f"V70_MONTH_BATCH_EQUIVALENCE=PASS ROWS={len(monthly_batched)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+        # Choose the completed day with greatest observed PV counter coverage.
+        from collections import Counter
+        days=Counter(buckets[int(row["bucket"])][0].replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Kyiv")).date()
+                     for row in monthly_batched)
+        audit_day=_datetime.combine(days.most_common(1)[0][0] if days else audit_month.date(),_datetime.min.time())
+        old=m.build_energy_profile(audit_day,"day",compare_shared=True,devices=registered,hourly=False)
+        new=m.build_energy_profile(audit_day,"day",compare_shared=True,devices=registered,hourly=True)
+        assert old==new and m.balance_report(old)==m.balance_report(new),"V70 profile/balance mismatch"
+        print("V70_PROFILE_BALANCE_EQUIVALENCE=PASS DATE="+audit_day.date().isoformat())
+        for device in registered:
+            if device["slot_no"]!=1:continue
+            day_buckets=m.profile_bounds(audit_day,"day")
+            old=[{**r,"bucket":int(r["bucket"])} for r in m.battery_sample_rows(device["id"],day_buckets)]
+            new=[{**r,"bucket":int(r["bucket"])} for r in m.hourly_battery_sample_rows(device["id"],day_buckets)]
+            order=lambda row:(row["bucket"],row["signal_key"])
+            assert sorted(old,key=order)==sorted(new,key=order),"V70 battery sample mismatch"
+            print(f"V70_BATTERY_SAMPLE_EQUIVALENCE=PASS ROWS={len(new)}")
     # Request the same completed month using both wire formats, then compare
     # every reconstructed value, timestamp, status and source.
     query=urlencode({"month":audit_month.strftime("%Y-%m"),"metric":"pv"})

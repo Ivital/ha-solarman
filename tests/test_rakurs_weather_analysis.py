@@ -189,3 +189,30 @@ with tempfile.TemporaryDirectory() as folder:
     with patch.object(pv,"load_config",side_effect=PermissionError):
         assert pv.forecast_history_details(now,path)[0]=="configuration_error"
 print("RAKURS_V69_FORECAST_HISTORY_DIAGNOSTICS_READ_ONLY=PASS")
+
+# V70: explicit provisioning does not fabricate DC, geometry or terms.
+profile=pv.pv_profile.default_profile()
+approved={"enabled":True,"provider":"open_meteo_noncommercial","terms_accepted":True,
+          "external_location_sharing_approved":True,"noncommercial_use_confirmed":True}
+for a in profile["arrays"]:
+    a["kwp"]=10
+    a["confirmed"]=["tilt","azimuth","kwp"]
+with patch.object(pv.weather,"retrieve") as remote:
+    value=pv.provisioned_config(approved,profile,site)
+    assert value["arrays"][0]["kwp"]==10 and "confirmed" not in value["arrays"][0]
+    assert pv.provisioned_config({"enabled":False},None,None)=={"enabled":False}
+    for raw,prof,loc in [(approved,pv.pv_profile.default_profile(),site),
+                         (dict(approved,terms_accepted=False),profile,site),
+                         (dict(approved,external_location_sharing_approved=False),profile,site),
+                         (dict(approved,api_key="unexpected"),profile,site),
+                         (approved,profile,None)]:
+        try:pv.provisioned_config(raw,prof,loc)
+        except ValueError:pass
+        else:raise AssertionError("unsafe forecast configuration")
+    with patch.object(pv,"load_config",return_value=None),patch.object(pv.pv_profile,"load",return_value=profile),patch.object(pv.weather,"load_config",return_value=site):
+        details=pv.forecast_readiness()
+        assert details["ready_to_configure"] and details["forecast_state"]=="not_configured"
+        assert "latitude" not in details and "api_key" not in details
+        assert pv.forecast()["readiness"]==details
+    remote.assert_not_called()
+print("RAKURS_V70_FORECAST_PROVISIONING_EXPLICIT_LOCAL_ONLY=PASS")

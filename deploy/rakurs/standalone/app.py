@@ -1138,7 +1138,7 @@ def energy_profile_request():
     return day,period
 
 
-def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=False):
+def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=True):
     buckets=profile_bounds(day,period)
     if devices is None:
         devices=parallel_registered_devices()
@@ -1154,12 +1154,19 @@ def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=Fal
             channels[key]=(primary,key)
     found={}
     secondary=next((d for d in devices if d["slot_no"]==2),None)
+    requests=[]
     for device in devices:
         keys=[s[1] for s in channels.values() if s and s[0]["id"]==device["id"]]
         if compare_shared and secondary and device["id"]==secondary["id"]:
             keys=list(dict.fromkeys(keys+list(ENERGY_COUNTERS[1:])))
-        for r in read(device["id"],keys,buckets):
-            found[(device["id"],r["signal_key"],int(r["bucket"]))]=r
+        if keys:requests.append((device["id"],keys))
+    if hourly and period=="day" and len(requests)>1:
+        for r in hourly_counter_batch_rows(requests,buckets):
+            found[(r["device_id"],r["signal_key"],int(r["bucket"]))]=r
+    else:
+        for device_id,keys in requests:
+            for r in read(device_id,keys,buckets):
+                found[(device_id,r["signal_key"],int(r["bucket"]))]=r
     output=[]
     for i,(lo,hi,label,local_key) in enumerate(buckets):
         values={}
@@ -1352,6 +1359,23 @@ def energy_balance():
 BATTERY_COUNTERS=("battery_charge_total","battery_discharge_total")
 BATTERY_STATS=("battery_soc","battery_soh","battery_temperature","battery_power","battery_voltage","battery_current")
 
+def hourly_battery_sample_rows(device_id,buckets):
+    """Indexed half-open UTC range; no repeated per-hour joins."""
+    if not buckets:return []
+    lo,hi=hourly_bounds(buckets)
+    marks=",".join(["%s"]*len(BATTERY_STATS))
+    return rows("WITH samples AS (SELECT TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) DIV 3600000000 AS bucket,s.signal_key,CASE "
+        "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
+        "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal "
+        "WHEN s.signal_key='battery_voltage' AND s.unit IN ('В','V') AND m.value_decimal>=0 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_current' AND s.unit IN ('А','A') THEN m.value_decimal END AS v "
+        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+        "AND m.observed_at_utc>=%s AND m.observed_at_utc<%s WHERE s.signal_key IN ("+marks+")) "
+        "SELECT bucket,signal_key,COUNT(*) AS n,COUNT(v) AS valid_n,SUM(v) AS total,MIN(v) AS minimum,MAX(v) AS maximum "
+        "FROM samples GROUP BY bucket,signal_key",(lo,"%",device_id,lo,hi,*BATTERY_STATS))
+
+
 def battery_sample_rows(device_id,buckets):
     # Half-open buckets: a sample at midnight contributes to only one period.
     bounds=" UNION ALL ".join("SELECT %s AS bucket,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi" for _ in buckets)
@@ -1435,8 +1459,10 @@ def battery_analytics():
     counters={}
     samples={}
     if primary:
-        counters={(int(r["bucket"]),r["signal_key"]):r for r in profile_counter_rows(primary["id"],BATTERY_COUNTERS,buckets)}
-        samples={(int(r["bucket"]),r["signal_key"]):r for r in battery_sample_rows(primary["id"],buckets)}
+        counter_read=hourly_counter_rows if period=="day" else profile_counter_rows
+        sample_read=hourly_battery_sample_rows if period=="day" else battery_sample_rows
+        counters={(int(r["bucket"]),r["signal_key"]):r for r in counter_read(primary["id"],BATTERY_COUNTERS,buckets)}
+        samples={(int(r["bucket"]),r["signal_key"]):r for r in sample_read(primary["id"],buckets)}
     return jsonify(serialize({"period":period,"date":day.date().isoformat(),
             **battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None)}))
 
@@ -1752,6 +1778,15 @@ HEATMAP_METRICS={"pv":((1,"pv_energy_total"),(2,"pv_energy_total")),
                  "export":((1,"grid_export_total"),),"charge":((1,"battery_charge_total"),),
                  "discharge":((1,"battery_discharge_total"),)}
 
+def hourly_bounds(buckets):
+    lo=buckets[0][0];hi=buckets[-1][1]
+    if len(buckets)>745 or any(
+            start!=lo+timedelta(hours=i) or end!=start+timedelta(hours=1)
+            for i,(start,end,_,_) in enumerate(buckets)):
+        raise ValueError("Expected contiguous hourly UTC windows within one month")
+    return lo,hi
+
+
 def hourly_counter_rows(device_id,keys,buckets):
     """Indexed hourly range for selected counters, with shared boundary samples.
 
@@ -1761,11 +1796,7 @@ def hourly_counter_rows(device_id,keys,buckets):
     """
     if not buckets or not keys:return []
     keys=tuple(dict.fromkeys(keys))
-    lo=buckets[0][0]; hi=buckets[-1][1]
-    if len(buckets)>745 or any(
-            start!=lo+timedelta(hours=i) or end!=start+timedelta(hours=1)
-            for i,(start,end,_,_) in enumerate(buckets)):
-        raise ValueError("Expected contiguous hourly UTC windows within one month")
+    lo,hi=hourly_bounds(buckets)
     # Exact UTC hour boundary rows belong to both adjacent hours.
     # Partition by signal id as well as bucket to preserve per-counter resets.
     marks=",".join(["%s"]*len(keys))
@@ -1792,25 +1823,72 @@ def hourly_counter_rows(device_id,keys,buckets):
         (lo,device_id,lo,hi,*keys,len(buckets)*3600000000))
 
 
+def hourly_counter_batch_rows(requests,buckets):
+    """One round-trip for up to two device-specific indexed counter ranges."""
+    if not buckets:return []
+    if len(requests)>2 or len({device_id for device_id,_ in requests})!=len(requests):
+        raise ValueError("Expected at most two distinct registered devices")
+    queries=[]
+    params=[]
+    lo,hi=hourly_bounds(buckets)
+    for device_id,keys in requests:
+        keys=tuple(dict.fromkeys(keys))
+        if not keys:continue
+        marks=",".join(["%s"]*len(keys))
+        queries.append("SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
+            "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
+            "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+            "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key IN ("+marks+")")
+        params.extend((lo,device_id,lo,hi,*keys))
+    if not queries:return []
+    return rows("WITH raw AS ("+" UNION ALL ".join(queries)+"), "
+        "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,device_id,sid,signal_key,unit,t,v "
+        "FROM raw CROSS JOIN (SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
+        "WHERE (c.previous_hour=0 AND us<%s) OR "
+        "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)), "
+        "ordered AS (SELECT bucket,device_id,signal_key,unit,t,v,"
+        "LAG(v) OVER (PARTITION BY bucket,device_id,sid ORDER BY t) AS prev,"
+        "LAG(t) OVER (PARTITION BY bucket,device_id,sid ORDER BY t) AS prev_at FROM assigned) "
+        "SELECT device_id,bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,MIN(t) AS first_at,MAX(t) AS last_at,"
+        "MIN(v) AS opening,MAX(v) AS closing,SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases,"
+        "MAX(TIMESTAMPDIFF(MICROSECOND,prev_at,t)) AS max_gap_us FROM ordered GROUP BY device_id,bucket,signal_key,unit",
+        tuple(params)+(len(buckets)*3600000000,))
+
+
 def heatmap_counter_rows(device_id,key,buckets):
     return hourly_counter_rows(device_id,[key],buckets)
 
 
-def energy_heatmap_report(buckets,metric,devices,found):
+@lru_cache(maxsize=24)
+def heatmap_month_bounds(month):
+    # Cache immutable calendar geometry only, never mutable archive values.
+    opening=datetime.strptime(month,"%Y-%m")
+    end=(opening+timedelta(days=32)).replace(day=1)
+    zone=ZoneInfo("Europe/Kyiv")
+    start=opening.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    stop=end.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    return tuple((start+timedelta(hours=i),start+timedelta(hours=i+1),"","")
+                 for i in range(int((stop-start).total_seconds()//3600)))
+
+
+def compact_heatmap_reading(r):
+    row=[r["status"],r["value"]]
+    if "samples" in r:row.extend([r["first_at"],r["last_at"],r["samples"],r["max_gap_seconds"]])
+    return row
+
+
+def energy_heatmap_report(buckets,metric,devices,found,compact=False):
     zone=ZoneInfo("Europe/Kyiv")
     slots={int(d["slot_no"]):d for d in devices}
     members=HEATMAP_METRICS[metric]
+    sources=[{"slot":slot,"device":slots[slot]["device_key"] if slot in slots else None,"key":key} for slot,key in members]
     cells=[]
     full=partial=0
     total=Decimal(0)
     maximum=None
     for i,(lo,hi,label,local_key) in enumerate(buckets):
         local=lo.replace(tzinfo=timezone.utc).astimezone(zone)
-        readings=[]
-        for slot,key in members:
-            device=slots.get(slot)
-            reading=profile_reading(found.get((slot,key,i)),lo,hi)
-            readings.append({"slot":slot,"device":device["device_key"] if device else None,"key":key,**reading})
+        readings=[profile_reading(found.get((slot,key,i)),lo,hi) for slot,key in members]
         windows=[counter_window(r) for r in readings]
         value=None
         if any(w is None for w in windows):
@@ -1824,12 +1902,19 @@ def energy_heatmap_report(buckets,metric,devices,found):
                 full+=1;total+=value
                 maximum=value if maximum is None else max(maximum,value)
             else:partial+=1
-        cells.append({"start":lo,"end":hi,"day":local.date().isoformat(),"hour":local.hour,"fold":local.fold,
-                      "offset":local.strftime("%z"),"state":state,"value":value,"readings":readings})
-    return {"metric":metric,"unit":"kWh","cells":cells,"summary":{"expected_hours":len(cells),"full_hours":full,
+        if compact:
+            cells.append([local.date().isoformat(),local.hour,local.fold,local.strftime("%z"),state,value,
+                          [compact_heatmap_reading(r) for r in readings]])
+        else:
+            cells.append({"start":lo,"end":hi,"day":local.date().isoformat(),"hour":local.hour,"fold":local.fold,
+                          "offset":local.strftime("%z"),"state":state,"value":value,
+                          "readings":[{**source,**reading} for source,reading in zip(sources,readings)]})
+    report={"metric":metric,"unit":"kWh","cells":cells,"summary":{"expected_hours":len(cells),"full_hours":full,
                 "partial_hours":partial,"excluded_hours":len(cells)-full-partial,
                 "full_total_kwh":total if full else None,"full_max_kwh":maximum},
             "aggregation_verified":False,"method":"exact_counter_windows_no_extrapolation"}
+    if compact:report.update(format="compact-v1",start=buckets[0][0] if cells else None,members=sources if cells else [])
+    return report
 
 
 def compact_heatmap_report(report):
@@ -1863,24 +1948,21 @@ def energy_heatmap():
         if not 2000<=opening.year<=2100:raise ValueError("year")
     except ValueError:
         abort(400,description="Некоректний місяць або показник")
-    end=(opening+timedelta(days=32)).replace(day=1)
-    buckets=[]
-    cursor=opening
-    while cursor<end:
-        buckets.extend(profile_bounds(cursor,"day"))
-        cursor+=timedelta(days=1)
+    buckets=heatmap_month_bounds(month)
     devices=parallel_registered_devices()
     slots={int(d["slot_no"]):d for d in devices}
     found={}
-    # One bounded indexed range per selected counter, rather than up to
-    # five separate 168-bound statements per counter.
-    for slot,key in HEATMAP_METRICS[metric]:
-        device=slots.get(slot)
-        if not device:continue
-        for r in heatmap_counter_rows(device["id"],key,buckets):
-            found[(slot,key,int(r["bucket"]))]=r
-    report={"month":month,**energy_heatmap_report(buckets,metric,devices,found)}
-    return jsonify(serialize(compact_heatmap_report(report) if wire_format=="compact-v1" else report))
+    selected=[(slot,key,slots[slot]["id"]) for slot,key in HEATMAP_METRICS[metric] if slot in slots]
+    if len(selected)>1:
+        by_id={device_id:slot for slot,_,device_id in selected}
+        for r in hourly_counter_batch_rows([(device_id,[key]) for _,key,device_id in selected],buckets):
+            found[(by_id[r["device_id"]],r["signal_key"],int(r["bucket"]))]=r
+    else:
+        for slot,key,device_id in selected:
+            for r in heatmap_counter_rows(device_id,key,buckets):
+                found[(slot,key,int(r["bucket"]))]=r
+    report={"month":month,**energy_heatmap_report(buckets,metric,devices,found,compact=wire_format=="compact-v1")}
+    return jsonify(serialize(report))
 
 
 @app.get("/api/v1/energy/hourly")
@@ -2294,8 +2376,9 @@ def solar_pv_comparison():
         return jsonify({"state":"unavailable","buckets":[]})
     devices=parallel_registered_devices()
     counters={}
+    read=hourly_counter_rows if period=="day" else profile_counter_rows
     for d in devices:
-        for r in profile_counter_rows(d["id"],["pv_energy_total"],buckets):
+        for r in read(d["id"],["pv_energy_total"],buckets):
             counters[(d["id"],int(r["bucket"]))]=r
     return jsonify(serialize({"period":period,"date":day.date().isoformat(),
         **pv_resource_comparison(buckets,devices,counters,potential,params)}))
@@ -2389,7 +2472,7 @@ def independent_pv_forecast_accuracy():
     counters={}
     if any((slot,int(lo.replace(tzinfo=timezone.utc).timestamp())) in predictions for slot in (1,2) for lo,_,_,_ in buckets):
         for d in devices:
-            for r in profile_counter_rows(d["id"],["pv_energy_total"],buckets):
+            for r in hourly_counter_rows(d["id"],["pv_energy_total"],buckets):
                 counters[(d["id"],int(r["bucket"]))]=r
     report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now)
     return jsonify(serialize({"date":day.date().isoformat(),"history_state":state,"history_diagnostics":diagnostics,**report}))

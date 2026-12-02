@@ -799,6 +799,14 @@ def run():
                                 assert heatmap.locator(".energy-heat-table").evaluate("(el)=>el.getBoundingClientRect().width>=el.parentElement.clientWidth-3")
                             heatmap.locator(".energy-heat-cell.zero").click()
                             assert "0 кВт·год" in heatmap.locator(".energy-heat-detail").inner_text()
+                            assert heatmap.locator(".energy-heat-cell[tabindex='0']").count()==1
+                            heatmap.locator(".energy-heat-cell.zero").press("ArrowRight")
+                            assert heatmap.locator(".energy-heat-cell.partial").get_attribute("aria-pressed")=="true"
+                            heatmap.locator(".energy-heat-cell.partial").press("End")
+                            assert heatmap.locator(".energy-heat-cell.missing").get_attribute("aria-pressed")=="true"
+                            heatmap.locator(".energy-heat-cell.missing").press("Home")
+                            assert heatmap.locator(".energy-heat-cell.zero").get_attribute("aria-pressed")=="true"
+                            assert heatmap.locator(".energy-heat-cell[tabindex='0']").count()==1
                             heatmap.screenshot(path=str(OUT/f"energy-heatmap-{width}.png"))
                             assert page.locator(".product-mppt").count()==1
                             assert page.locator(".product-mppt .product-phase-card").count()==2
@@ -814,6 +822,11 @@ def run():
                             assert "DC потужність не задана" in pv.inner_text()
                             assert "часткове покриття" in pv.inner_text()
                             pv.screenshot(path=str(OUT/f"solar-independent-forecast-{width}.png"))
+                            page.route("**/api/v1/weather/pv-forecast",lambda route:route.fulfill(json={"state":"not_configured","arrays":[],"readiness":{"site_state":"configured","profile_state":"configured","forecast_state":"not_configured","ready_to_configure":False,"slots":[{"slot":1,"missing_fields":["kwp"]},{"slot":2,"missing_fields":["tilt","kwp"]}]}}))
+                            pv.get_by_role("button",name="Оновити прогноз PV").click()
+                            pv.get_by_text("Потрібно підтвердити: DC-потужність",exact=True).wait_for()
+                            assert "Потрібно підтвердити: нахил, DC-потужність" in pv.inner_text()
+                            page.unroute("**/api/v1/weather/pv-forecast")
                             pv.locator("summary").click()
                             status=page.locator(".weather-source-status")
                             status.locator("summary").first.click()
