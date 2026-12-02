@@ -799,6 +799,14 @@ def run():
                                 assert heatmap.locator(".energy-heat-table").evaluate("(el)=>el.getBoundingClientRect().width>=el.parentElement.clientWidth-3")
                             heatmap.locator(".energy-heat-cell.zero").click()
                             assert "0 кВт·год" in heatmap.locator(".energy-heat-detail").inner_text()
+                            assert heatmap.locator(".energy-heat-cell[tabindex='0']").count()==1
+                            heatmap.locator(".energy-heat-cell.zero").press("ArrowRight")
+                            assert heatmap.locator(".energy-heat-cell.partial").get_attribute("aria-pressed")=="true"
+                            heatmap.locator(".energy-heat-cell.partial").press("End")
+                            assert heatmap.locator(".energy-heat-cell.missing").get_attribute("aria-pressed")=="true"
+                            heatmap.locator(".energy-heat-cell.missing").press("Home")
+                            assert heatmap.locator(".energy-heat-cell.zero").get_attribute("aria-pressed")=="true"
+                            assert heatmap.locator(".energy-heat-cell[tabindex='0']").count()==1
                             heatmap.screenshot(path=str(OUT/f"energy-heatmap-{width}.png"))
                             assert page.locator(".product-mppt").count()==1
                             assert page.locator(".product-mppt .product-phase-card").count()==2

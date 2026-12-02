@@ -943,9 +943,14 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
       const scroll=element("div","weather-table-scroll energy-heat-scroll"),table=element("table","energy-heat-table"),head=element("thead",""),tr=element("tr",""),body=element("tbody",""),detail=element("div","energy-heat-detail");
       tr.appendChild(element("th","","Дата"));
       for(const [h,fold] of cols){const header=element("th","",String(h).padStart(2,"0")+(fold?"²":""));header.title=fold?"Повторна година після переходу на зимовий час":"Година за Києвом";tr.appendChild(header);}head.appendChild(tr);
-      const buttons=[];
+      const buttons=[],positions=new Map();
+      function focusCell(button){
+        for(const b of buttons)b.tabIndex=b===button?0:-1;
+        button.focus({preventScroll:true});
+        button.scrollIntoView({block:"nearest",inline:"nearest"});
+      }
       function select(c,button){
-        for(const b of buttons)b.setAttribute("aria-pressed",String(b===button));
+        for(const b of buttons){b.setAttribute("aria-pressed",String(b===button));b.tabIndex=b===button?0:-1;}
         detail.replaceChildren(element("h3","",c.day+" · "+String(c.hour).padStart(2,"0")+":00 · UTC"+c.offset),element("p","",states[c.state]+" · "+fmt(c.value)+" кВт·год"));
         for(const r of c.readings){
           add(detail,element("p","subtle","Deye №"+r.slot+" · "+(states[r.status]||r.status)+" · "+fmt(r.value)+" кВт·год"+(r.first_at&&r.last_at?" · "+time(r.first_at)+" — "+time(r.last_at):"")));
@@ -953,19 +958,40 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
           if(r.device&&r.last_at){const b=element("button","rv7-range","Архів · Deye №"+r.slot);b.type="button";b.onclick=()=>{setRange(Date.parse(c.start),Date.parse(c.end));openArchivePoint(r.key,r.last_at,r.device);};detail.appendChild(b);}
         }
       }
-      for(const d of days){const row=element("tr","");row.appendChild(element("th","",d.slice(8)+"."+d.slice(5,7)));
-        for(const [h,fold] of cols){const td=element("td",""),c=lookup.get(d+"/"+h+"/"+fold);
+      for(const [di,d] of days.entries()){const row=element("tr","");row.appendChild(element("th","",d.slice(8)+"."+d.slice(5,7)));
+        for(const [ci,[h,fold]] of cols.entries()){const td=element("td",""),c=lookup.get(d+"/"+h+"/"+fold);
           if(!c){td.appendChild(element("span","energy-heat-absent","·"));td.title="Немає такої календарної години";}
           else{const b=element("button","energy-heat-cell "+c.state+(c.state==="full"&&Number(c.value)===0?" zero":""),c.state==="full"?"":c.state==="partial"?"◐":c.state==="reset"?"↺":c.state==="invalid"||c.state==="unaligned"?"!":"·");
             b.type="button";b.title=d+" "+String(h).padStart(2,"0")+":00 UTC"+c.offset+" · "+states[c.state]+" · "+fmt(c.value)+" кВт·год";b.setAttribute("aria-label",b.title);b.setAttribute("aria-pressed","false");
             if(c.state==="full"&&Number(c.value)>0)b.style.setProperty("--heat",Math.round(20+75*(peak?Math.min(1,Number(c.value)/peak):0))+"%");
-            b.onclick=()=>select(c,b);buttons.push(b);td.appendChild(b);}
+            b.tabIndex=-1;
+            b.onclick=()=>select(c,b);buttons.push(b);positions.set(di+"/"+ci,{button:b,cell:c});
+            b.onkeydown=e=>{
+              let next=null;
+              if(e.key==="Home"||e.key==="End"){
+                const indices=Array.from({length:cols.length},(_,i)=>i);
+                if(e.key==="End")indices.reverse();
+                next=indices.map(i=>positions.get(di+"/"+i)).find(Boolean);
+              }else if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){
+                const vertical=e.key==="ArrowUp"||e.key==="ArrowDown",step=e.key==="ArrowLeft"||e.key==="ArrowUp"?-1:1;
+                for(let i=(vertical?di:ci)+step;i>=0&&i<(vertical?days.length:cols.length);i+=step){
+                  next=positions.get((vertical?i:di)+"/"+(vertical?ci:i));
+                  if(next)break;
+                }
+              }else return;
+              e.preventDefault();
+              if(next){select(next.cell,next.button);focusCell(next.button);}
+            };
+            td.appendChild(b);}
           row.appendChild(td);
         }body.appendChild(row);
       }
+      const initial=buttons.find(b=>b.classList.contains("full"))||buttons[0];
+      if(initial)initial.tabIndex=0;
+      table.setAttribute("aria-label","Погодинна теплова карта. Стрілки переміщують між годинами й днями, Home та End — до початку й кінця дня.");
       add(table,head,body);scroll.appendChild(table);
       add(out,scroll,detail,solarExportButton(data,"energy-heatmap"));
-      detail.appendChild(element("p","subtle","Оберіть годину для перегляду показників і переходу до архіву."));
+      detail.appendChild(element("p","subtle","Оберіть годину для перегляду показників і переходу до архіву. Стрілки — навігація клавіатурою."));
     }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Карта недоступна","Повторіть запит."));}
     finally{if(token===rev)run.disabled=false;}
   }

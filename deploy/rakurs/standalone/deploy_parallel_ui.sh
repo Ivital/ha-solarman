@@ -535,10 +535,21 @@ if _profile_stamps:
         order=lambda row:(row["device_id"],row["bucket"],row["signal_key"],row["unit"])
         assert sorted(baseline,key=order)==sorted(batched,key=order),"V70 device batch mismatch"
         print(f"V70_BATCH_COUNTER_EQUIVALENCE=PASS ROWS={len(batched)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
-        # Pick a completed archive day with actual counter rows when available.
-        days=sorted({window[int(row["bucket"])][0].replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Kyiv")).date()
-                     for row in batched})
-        audit_day=_datetime.combine(days[0] if days else audit_month.date(),_datetime.min.time())
+        pv_selected=[(d["id"],["pv_energy_total"]) for d in registered]
+        started=time.perf_counter()
+        monthly_baseline=[{**row,"device_id":device_id,"bucket":int(row["bucket"])}
+                          for device_id,keys in pv_selected for row in m.hourly_counter_rows(device_id,keys,buckets)]
+        old_ms=(time.perf_counter()-started)*1000
+        started=time.perf_counter()
+        monthly_batched=[{**row,"bucket":int(row["bucket"])} for row in m.hourly_counter_batch_rows(pv_selected,buckets)]
+        new_ms=(time.perf_counter()-started)*1000
+        assert sorted(monthly_baseline,key=order)==sorted(monthly_batched,key=order),"V70 full month device batch mismatch"
+        print(f"V70_MONTH_BATCH_EQUIVALENCE=PASS ROWS={len(monthly_batched)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+        # Choose the completed day with greatest observed PV counter coverage.
+        from collections import Counter
+        days=Counter(buckets[int(row["bucket"])][0].replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Kyiv")).date()
+                     for row in monthly_batched)
+        audit_day=_datetime.combine(days.most_common(1)[0][0] if days else audit_month.date(),_datetime.min.time())
         old=m.build_energy_profile(audit_day,"day",compare_shared=True,devices=registered,hourly=False)
         new=m.build_energy_profile(audit_day,"day",compare_shared=True,devices=registered,hourly=True)
         assert old==new and m.balance_report(old)==m.balance_report(new),"V70 profile/balance mismatch"
