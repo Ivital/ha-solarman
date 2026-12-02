@@ -56,6 +56,11 @@ for name,version in mutable:
     body=(root/"static"/name).read_bytes()
     blob=hashlib.sha1(f"blob {len(body)}\0".encode()+body).hexdigest()
     assert version=="git-"+blob[:16], f"Stale asset cache key: {name}; expected git-{blob[:16]}"
+trend=(root/"static/rakurs-trend-routes.js").read_bytes()
+trend_blob=hashlib.sha1(f"blob {len(trend)}\0".encode()+trend).hexdigest()
+loader=(root/"static/app-parallel-twin-20261125.js").read_text(encoding="utf-8")
+assert f'key==="trends"?"git-{trend_blob[:16]}"' in loader, "Stale trend module cache key"
+print("V74_TREND_ASSET_VERSION=PASS")
 print(f"V73_ENTRY_ASSET_VERSIONS=PASS FILES={len(mutable)}")
 RAKURS_ASSET_VERSIONS
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"

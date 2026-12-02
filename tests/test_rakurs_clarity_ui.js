@@ -195,7 +195,8 @@ function prepare(mode = "seeded") {
   const requestedModules=[];
   doc.head={appendChild(script){
     requestedModules.push(script.src);
-    const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system|archive|equipment|trend|parallel)-routes\.js)\?v=rakurs-energy-monitor-20261129-54(?:-r(?:1[123456789]|2[012345]))?$/);
+    const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system|archive|equipment|trend|parallel)-routes\.js)\?v=([^&]+)$/);
+    if(match)assert.equal(match[2],match[1]==="rakurs-trend-routes.js"?"git-5e6c1ea38a30fb23": "rakurs-energy-monitor-20261129-54"+(match[1]==="rakurs-equipment-routes.js"?"-r25":match[1]==="rakurs-parallel-routes.js"?"-r14":""));
     assert(match,"Unexpected route module URL: "+script.src);
     script.remove=()=>{};
     vm.runInNewContext(fs.readFileSync(path.join(root,"static",match[1]),"utf8"),sandbox,{filename:match[1]});
