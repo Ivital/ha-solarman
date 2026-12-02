@@ -585,6 +585,24 @@ if _profile_stamps:
             order=lambda row:(row["bucket"],row["signal_key"])
             assert sorted(old,key=order)==sorted(new,key=order),"V70 battery sample mismatch"
             print(f"V70_BATTERY_SAMPLE_EQUIVALENCE=PASS ROWS={len(new)}")
+    # Compare both chart wire formats through authenticated API requests.
+    # Select completed UTC windows for both registered devices. No moving
+    # latest anchor or raw archive mutation is needed for this comparison.
+    chart_lo,chart_hi=day_buckets[0][0],day_buckets[-1][1]-timedelta(microseconds=1)
+    for device in registered:
+        for key in ("pv_power","battery_soc"):
+            query=urlencode({"device":device["device_key"],"key":key,
+                             "start":m.serialize(chart_lo),"end":m.serialize(chart_hi),"resolution":"auto"})
+            with c.get("/api/v1/history/range?"+query,base_url="https://localhost") as full, \
+                 c.get("/api/v1/history/range?"+query+"&format=compact-v1",base_url="https://localhost") as compact:
+                assert full.status_code==compact.status_code==200,"V71 chart API error"
+                original,packed=full.get_json(),compact.get_json()
+                assert packed.pop("point_format")=="compact-v1"
+                columns=packed.pop("columns")
+                assert all(len(row)==len(columns) for row in packed["points"]),"V71 chart row width"
+                packed["points"]=[dict(zip(columns,row)) for row in packed["points"]]
+                assert packed==original,"V71 chart wire mismatch"
+                print(f"V71_CHART_WIRE_EQUIVALENCE=PASS SLOT={device['slot_no']} KEY={key} POINTS={len(original['points'])} FULL_BYTES={len(full.data)} COMPACT_BYTES={len(compact.data)} REDUCTION_PCT={100*(1-len(compact.data)/len(full.data)):.2f}")
     # Request the same completed month using both wire formats, then compare
     # every reconstructed value, timestamp, status and source.
     query=urlencode({"month":audit_month.strftime("%Y-%m"),"metric":"pv"})
