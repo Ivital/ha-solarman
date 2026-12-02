@@ -34,11 +34,32 @@ grep -Fxq "CacheDirectoryMode=0750" "$HERE/weather-cache.conf"
 for path in "${FILES[@]}"; do
   test -s "$HERE/$path" || { echo "STOP: missing $path" >&2; exit 2; }
 done
-grep -Fq 'src="/static/app-parallel-twin-20261125.js?v=rakurs-flow-v4-20261129-product62"' "$HERE/templates/index.html"
+# Mutable entry assets use Git blob identifiers as cache keys. The filename
+# remains stable; Nginx still revalidates it rather than marking it immutable.
+python3 - "$HERE" <<'RAKURS_ASSET_VERSIONS'
+import hashlib
+import pathlib
+import re
+import sys
+
+root=pathlib.Path(sys.argv[1])
+html=(root/"templates/index.html").read_text(encoding="utf-8")
+assets=re.findall(r'(?:src|href)="/static/([^"?]+\.(?:js|css))(?:\?v=([^"]+))?"',html)
+mutable=[(name,version) for name,version in assets if not name.startswith("vendor/")]
+required={"rakurs-overview.bundle.css","rakurs-v7-model.js","rakurs-chart.js",
+          "rakurs-product-charts.js","rakurs-v7.js","app-parallel-twin-20261125.js",
+          "rakurs-mobile-nav-20261126.js"}
+assert required <= {name for name,_ in mutable}, "Missing overview asset"
+assert len(mutable)==len({name for name,_ in mutable}), "Duplicate overview asset"
+for name,version in mutable:
+    assert re.fullmatch(r'[A-Za-z0-9_./-]+',name) and '..' not in name, name
+    body=(root/"static"/name).read_bytes()
+    blob=hashlib.sha1(f"blob {len(body)}\0".encode()+body).hexdigest()
+    assert version=="git-"+blob[:16], f"Stale asset cache key: {name}; expected git-{blob[:16]}"
+print(f"V73_ENTRY_ASSET_VERSIONS=PASS FILES={len(mutable)}")
+RAKURS_ASSET_VERSIONS
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app-stable-20261124.js"
-grep -Fq 'src="/static/rakurs-product-charts.js?v=rakurs-energy-monitor-20261201-62"' "$HERE/templates/index.html"
-grep -Fq 'href="/static/rakurs-overview.bundle.css?v=rakurs-energy-monitor-20261201-62-r2"' "$HERE/templates/index.html"
 python3 "$HERE/build_overview_css.py" --check
 grep -Fq '@app.get("/api/v1/parallel")' "$HERE/app.py"
 grep -Fq '@app.get("/api/v1/parallel/snapshot")' "$HERE/app.py"
@@ -51,10 +72,8 @@ grep -Fq 'function dashboardConfigurator(deck,values)' "$HERE/static/app-paralle
 grep -Fq 'id="refresh-data"' "$HERE/templates/index.html"
 grep -Fq 'id="mobile-tabs"' "$HERE/templates/index.html"
 grep -Fq 'id="mobile-pages"' "$HERE/templates/index.html"
-grep -Fq 'rakurs-mobile-nav-20261126.js?v=rakurs-mobile-nav-v2-r1' "$HERE/templates/index.html"
 ! grep -Fq '/static/rakurs-energy-board-20261126' "$HERE/templates/index.html"
 grep -Fq 'window.RakursV7.render(boardHost' "$HERE/static/app-parallel-twin-20261125.js"
-grep -Fq 'rakurs-v7.js?v=rakurs-energy-monitor-20261201-62-r2' "$HERE/templates/index.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/login.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/deye_server.html"
 grep -Fq 'Архів MySQL' "$HERE/templates/index.html"
