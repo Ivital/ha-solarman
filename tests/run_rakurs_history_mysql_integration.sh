@@ -349,6 +349,14 @@ with patch.object(module,"rows",side_effect=query),module.app.test_request_conte
     assert any(int(r["decreases"])==1 for r in new),"V71 reset fixture missing"
     assert all(int(r["decreases"])<=1 for r in new),"V71 cross-hour false reset"
     assert {int(r["device_id"]) for r in new}=={2,3}
+    previous=module.profile_bounds(datetime(2026,10,24),"day")
+    offset=len(previous)
+    segmented=module.hourly_counter_segment_rows([(2,["pv_energy_total"],0),(2,["grid_import_total"],offset),(3,["pv_energy_total"],offset)],previous+buckets)
+    daily=[{**r,"bucket":str(int(r["bucket"])-offset)} for r in segmented if int(r["bucket"])>=offset]
+    assert normalized(old)==normalized(daily),"V72 segmented day parity"
+    # The boundary shared with history is not permitted to influence the selected day.
+    assert not [r for r in segmented if int(r["bucket"])<offset and r["signal_key"]!="pv_energy_total" and r["first_at"]!=buckets[0][0]]
+    print("INTEGRATION_MYSQL_V72_SEGMENTED_COUNTERS=PASS")
     for ids in ([{"id":2}],[{"id":2},{"id":3}]):
         lo,hi=buckets[0][0],buckets[-1][1]
         old_samples=module.analytics_sample_rows(ids,["pv_power"],lo,hi,legacy=True)

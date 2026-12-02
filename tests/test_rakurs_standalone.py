@@ -926,6 +926,60 @@ class StandaloneMySqlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.compact_chart_points({"resolution":"raw","points":[{"unknown":1}]})
 
+    def test_v72_heatmap_direct_json_equivalence(self):
+        from datetime import timedelta
+        buckets=module.heatmap_month_bounds("2026-10")
+        lo,hi,*_=buckets[0]
+        row={"unit":"kWh","n":2,"valid_n":2,"opening":Decimal("10.000000001"),
+             "closing":Decimal("12.000000002"),"first_at":lo,"last_at":hi,"decreases":0,"max_gap_us":3600000000}
+        found={(1,"pv_energy_total",0):row,(2,"pv_energy_total",0):row,
+               (1,"pv_energy_total",1):{**row,"decreases":1},
+               (2,"pv_energy_total",2):{**row,"valid_n":1}}
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        with module.app.test_request_context():
+            for compact in (False,True):
+                report=module.energy_heatmap_report(buckets,"pv",devices,found,compact=compact)
+                legacy=module.jsonify(module.serialize(report))
+                direct=module.exact_heatmap_json(report)
+                self.assertEqual(legacy.data,direct.data)
+                self.assertEqual(legacy.mimetype,direct.mimetype)
+            self.assertIs(module.heatmap_calendar_labels(buckets),module.heatmap_calendar_labels(buckets))
+            self.assertEqual(sum(x[2] for x in module.heatmap_calendar_labels(buckets)),1)
+
+    def test_v72_anomaly_counter_ranges_and_causal_fallback(self):
+        from datetime import date
+        day=datetime(2026,10,25)
+        today=date(2026,10,26)
+        buckets=module.profile_bounds(day,"day")
+        devices=[{"id":7,"slot_no":1,"device_key":"a"},{"id":8,"slot_no":2,"device_key":"b"}]
+        history=module.night_history_bounds(day,today)
+        offset=len(history)
+        with patch.object(module,"hourly_counter_segment_rows",return_value=[]) as combined:
+            report,baseline=module.anomaly_counter_inputs(day,buckets,devices,today)
+            combined.assert_called_once()
+            segments,windows=combined.call_args.args
+            self.assertEqual(segments[0],(7,["load_energy_total"],0))
+            self.assertEqual(segments[1][2],offset)
+            self.assertNotIn("load_energy_total",segments[1][1])
+            self.assertEqual(segments[2],(8,list(module.ENERGY_COUNTERS),offset))
+            self.assertEqual(len(windows),offset+25)
+            self.assertTrue(all(x["load_kwh"] is None for x in baseline))
+            self.assertEqual(len(report["buckets"]),25)
+            with patch.object(module,"hourly_counter_batch_rows",return_value=[]),patch.object(module,"hourly_counter_rows",return_value=[]):
+                self.assertEqual((report,baseline),module.anomaly_counter_inputs(day,buckets,devices,today,legacy=True))
+                combined.reset_mock()
+                future=datetime(2026,10,27)
+                module.anomaly_counter_inputs(future,module.profile_bounds(future,"day"),devices,today)
+                combined.assert_not_called()
+        with patch.object(module,"rows",return_value=[]) as read:
+            module.hourly_counter_segment_rows([(7,["load_energy_total"],0),(7,["pv_energy_total"],offset)],history+buckets)
+            sql,args=read.call_args.args
+            self.assertEqual(args[2],history[0][0])
+            self.assertEqual(args[7],buckets[0][0])
+            self.assertIn("UNION ALL",sql)
+            with self.assertRaises(ValueError):
+                module.hourly_counter_segment_rows([(7,["pv_energy_total"],0),(7,["pv_energy_total"],offset)],history+buckets)
+
     def test_v71_range_predecessor_and_sample_bounds(self):
         from pymysql.connections import Connection
         conn=Connection(defer_connect=True,charset="utf8mb4")
