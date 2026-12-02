@@ -225,6 +225,23 @@ SELECT 2,s.id,TIMESTAMPADD(SECOND,n,'2026-11-24 12:30:00.123456'),
 '2026-11-24 13:00:00',CASE WHEN n=600 THEN 10000 WHEN n=601 THEN -9000 ELSE MOD(n,9) END,'generated','ci_chart_resolution'
 FROM rakurs_signals s CROSS JOIN seq WHERE s.signal_key='ci_dense_signal';
 SQL
+# V71 exact boundary, null, reset, multi-device and missing-hour fixtures.
+# Outside the existing history count and cursor tests' time range.
+query <<'SQL'
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+SELECT d.id,s.id,t.stamp,t.stamp,CASE WHEN t.val IS NULL THEN NULL ELSE t.val+d.id END,'generated','ci_v71_boundary'
+FROM rakurs_devices d CROSS JOIN rakurs_signals s CROSS JOIN (
+  SELECT '2026-10-25 00:00:00.000000' AS stamp,10 AS val
+  UNION ALL SELECT '2026-10-25 00:59:59.999999',12
+  UNION ALL SELECT '2026-10-25 01:00:00.000000',13
+  UNION ALL SELECT '2026-10-25 01:00:00.000001',NULL
+  UNION ALL SELECT '2026-10-25 01:40:00.000000',2
+  UNION ALL SELECT '2026-10-25 01:50:00.000000',1
+  UNION ALL SELECT '2026-10-25 02:00:00.000000',4
+  UNION ALL SELECT '2026-10-25 04:10:00.000000',1
+  UNION ALL SELECT '2026-10-25 05:00:00.000000',3
+) t WHERE s.signal_key IN ('pv_energy_total','grid_import_total','pv_power');
+SQL
 RAKURS_CI_CONTAINER="$NAME" RAKURS_CI_PASSWORD="$PASS" PYTHONPATH="$ROOT/deploy/rakurs" python3 - <<'PY'
 import os
 import subprocess
@@ -258,7 +275,7 @@ def query(sql, params=()):
         for key, value in row.items():
             if value == "NULL":
                 row[key] = None
-            elif key in {"stamp", "first_at", "last_at", "observed_at_utc", "received_at_utc"}:
+            elif key in {"stamp", "t", "first_at", "last_at", "observed_at_utc", "received_at_utc"}:
                 row[key] = datetime.fromisoformat(value)
             elif key in {"samples", "decreases"}:
                 row[key] = int(value)
@@ -307,6 +324,30 @@ with patch.object(module, "selected_overview_device_id", return_value=2), patch.
         second=module.history_range().get_json()
     assert len(second["points"])==200 and not second["truncated"]
     assert len({r["observed_at_utc"] for r in first["points"]+second["points"]})==1200
+with patch.object(module,"rows",side_effect=query),module.app.test_request_context():
+    buckets=module.profile_bounds(datetime(2026,10,25),"day")
+    assert len(buckets)==25
+    requests=[(2,["pv_energy_total","grid_import_total"]),(3,["pv_energy_total"])]
+    old=module.hourly_counter_batch_rows(requests,buckets)
+    new=module.heatmap_range_rows(requests,buckets)
+    order=lambda r:(int(r["device_id"]),int(r["bucket"]),r["signal_key"],r["unit"])
+    def normalized(data):
+        return sorted([{**r,**{k:Decimal(r[k]) if r[k] is not None else None for k in ("n","valid_n","opening","closing","decreases","max_gap_us")}} for r in data],key=order)
+    assert old and normalized(old)==normalized(new),(old,new)
+    assert any(int(r["n"])>int(r["valid_n"]) for r in new)
+    assert any(int(r["max_gap_us"] or 0)==1 for r in new)
+    assert any(int(r["decreases"])==1 for r in new)
+    assert all(int(r["decreases"])<=1 for r in new)  # no cross-hour false reset
+    assert {int(r["device_id"]) for r in new}=={2,3}
+    for ids in ([{"id":2}],[{"id":2},{"id":3}]):
+        lo,hi=buckets[0][0],buckets[-1][1]
+        old_samples=module.analytics_sample_rows(ids,["pv_power"],lo,hi,legacy=True)
+        new_samples=module.analytics_sample_rows(ids,["pv_power"],lo,hi)
+        sample_order=lambda r:(r["t"],r["device_id"],r["signal_key"],str(r["v"]))
+        assert old_samples and sorted(old_samples,key=sample_order)==sorted(new_samples,key=sample_order)
+        with patch.object(module,"INVERTER_ANALYTICS_LIMIT",3):
+            assert len(module.analytics_sample_rows(ids,["pv_power"],lo,hi))==4
+print("INTEGRATION_MYSQL_V71_EXACT_BOUNDARIES_AND_BOUNDED_SAMPLES=PASS")
 print("INTEGRATION_MYSQL_ADAPTIVE_HISTORY_AND_RAW_CURSOR=PASS")
 print("INTEGRATION_MYSQL_ANALYTICS_COUNTERS_BATCH_LATEST_AND_ARCHIVE=PASS")
 PY

@@ -668,8 +668,11 @@ def analytics_sample_rows(devices,keys,start,end,legacy=False):
     query+="AND m.observed_at_utc>=%s AND m.observed_at_utc<%s WHERE s.signal_key IN ("+marks+") LIMIT %s"
     limit=INVERTER_ANALYTICS_LIMIT+1
     params=tuple(v for device_id in ids for v in (device_id,start,end,*keys,limit))
-    # MySQL supports parenthesized SELECTs with local LIMIT inside UNION.
-    result=rows(" UNION ALL ".join("("+query+")" for _ in ids)+" LIMIT %s",params+(limit,))
+    # Keep the outer cap on the combined result and bound each branch.
+    if len(ids)==1:
+        result=rows(query,params)
+    else:
+        result=rows("SELECT * FROM ("+" UNION ALL ".join("("+query+")" for _ in ids)+") AS bounded LIMIT %s",params+(limit,))
     if len(result)<=INVERTER_ANALYTICS_LIMIT:
         result.sort(key=lambda r:r["t"])
     return result
