@@ -1196,6 +1196,75 @@ def counter_window(reading):
     return first,last,value
 
 
+def allocation_bounds_report(buckets, expected_seconds):
+    """Feasible energy-allocation bounds, never measured source attribution.
+
+    Under a lossless single-node accounting model each incoming channel can
+    supply any outgoing channel. For source amount S, sink amount T and total
+    flow F, the feasible allocation is max(0,S+T-F)..min(S,T).
+    Evaluate separately by observed window before summing. Exclude missing,
+    unaligned, conflicting shared reports and any nonzero balance residual.
+    """
+    keys=("pv_to_load", "pv_retained", "nongrid_to_load", "grid_to_load")
+    sums={k:[Decimal(0),Decimal(0)] for k in keys}
+    denominators={"pv_to_load":Decimal(0),"pv_retained":Decimal(0),
+                  "nongrid_to_load":Decimal(0),"grid_to_load":Decimal(0)}
+    counts={"missing_or_unaligned":0,"shared_not_aligned":0,"nonzero_residual":0}
+    seconds=0
+    accepted=0
+    details=[]
+    for row in buckets:
+        entry={"local_key":row["local_key"],"state":None,"bounds":None}
+        balance=row.get("balance")
+        if row.get("state") not in {"full","partial"} or not balance:
+            state="missing_or_unaligned"
+        elif any(row.get("shared_comparison",{}).get(k,{}).get("state")!="aligned"
+                 for k in ENERGY_COUNTERS[1:]):
+            state="shared_not_aligned"
+        elif balance["residual_kwh"]!=0:
+            state="nonzero_residual"
+        else:
+            state="accepted"
+            v={k:counter_window(row["channels"][k])[2] for k in BALANCE_CHANNELS}
+            pv=v["pv1"]+v["pv2"]
+            load=v["load_energy_total"]
+            grid=v["grid_import_total"]
+            non_grid=pv+v["battery_discharge_total"]
+            retained_sink=load+v["battery_charge_total"]
+            total=balance["incoming_kwh"]
+            pairs={"pv_to_load":(pv,load,load),"pv_retained":(pv,retained_sink,pv),
+                   "nongrid_to_load":(non_grid,load,load),"grid_to_load":(grid,load,load)}
+            entry["bounds"]={}
+            for k,(source,sink,denominator) in pairs.items():
+                low=max(Decimal(0),source+sink-total)
+                high=min(source,sink)
+                sums[k][0]+=low
+                sums[k][1]+=high
+                denominators[k]+=denominator
+                entry["bounds"][k]={"lower_kwh":low,"upper_kwh":high}
+            seconds+=balance["seconds"]
+            accepted+=1
+        entry["state"]=state
+        if state!="accepted":
+            counts[state]+=1
+        details.append(entry)
+    metrics={}
+    for k,(low,high) in sums.items():
+        denom=denominators[k]
+        metrics[k]={"lower_kwh":low if accepted else None,
+                    "upper_kwh":high if accepted else None,
+                    "denominator_kwh":denom if accepted else None,
+                    "lower_pct":100*low/denom if denom>0 else None,
+                    "upper_pct":100*high/denom if denom>0 else None}
+    return {"state":"available" if accepted else "no_eligible_windows",
+            "method":"lossless_single_node_transport_bounds_per_window",
+            "physical_attribution_verified":False,
+            "accepted_intervals":accepted,"accepted_seconds":seconds,
+            "expected_seconds":expected_seconds,
+            "coverage_pct":round(100*seconds/expected_seconds,4) if expected_seconds else 0,
+            "excluded":counts,"metrics":metrics,"buckets":details}
+
+
 def balance_report(profile):
     """Algebra of stored counter deltas, not a physical efficiency/loss claim."""
     totals={k:Decimal(0) for k in BALANCE_CHANNELS}
@@ -1267,6 +1336,7 @@ def balance_report(profile):
             "state":"available" if matched_buckets else "no_matched_intervals",
             "aggregation_verified":False,"physical_loss_verified":False,
             "method":"exact_shared_counter_windows_primary_slot_1",
+            "allocation_bounds":allocation_bounds_report(output,expected_seconds),
             "summary":summary,"sampling":{"method":"maximum_observed_gap_within_matched_windows","continuity_verified":False,"channels":sampling},"shared_comparison":shared_stats,"buckets":output}
 
 
@@ -1338,6 +1408,7 @@ def battery_analytics_report(buckets,counters,measurements,capacity=None,source=
              "charge_kwh":charge if matched else None,"discharge_kwh":discharge if matched else None,
              "throughput_kwh":throughput if matched else None,"net_charge_kwh":charge-discharge if matched else None,
              "equivalent_full_cycles":throughput/(2*capacity) if matched and capacity is not None else None,
+             "discharge_to_charge_pct":100*discharge/charge if matched and charge>0 else None,
              "statistics":stats}
     return {"state":"available" if matched or any(v["valid_samples"] for v in stats.values()) else "no_data",
             "source":source,"source_slot":1,"capacity_kwh":capacity,"summary":summary,"buckets":output,
@@ -2131,6 +2202,9 @@ def pv_resource_comparison(buckets,devices,counters,potential,params):
         model=v["scenario_kwh"]
         v["archive_to_scenario_pct"]=round(100*v["archive_kwh"]/model,4) if model is not None and model>0 else None
         v["difference_kwh"]=round(v["archive_kwh"]-model,6) if model is not None else None
+        kwp=arrays[slot]["kwp"]
+        v["archive_specific_kwh_kwp"]=round(v["archive_kwh"]/kwp,6) if v["archive_kwh"] is not None and kwp is not None and kwp>0 else None
+        v["scenario_deviation_pct"]=round(100*(v["archive_kwh"]-model)/model,4) if model is not None and model>0 else None
         v["coverage_pct"]=round(100*v["hours"]/expected,4) if expected else 0
         return v
     def accumulate(acc,v,hours):

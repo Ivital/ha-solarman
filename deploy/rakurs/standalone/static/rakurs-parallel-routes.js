@@ -126,6 +126,23 @@ async function renderEnergyBalance(cycle,host,devices){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(value)+(value==null?"":" кВт·год")),element("small","subtle",note));stats.appendChild(tile);
       }
       add(out,stats,element("p","subtle",s.matched_buckets+" / "+s.expected_buckets+" інтервалів · "+s.full_buckets+" повних · "+pretty(s.coverage_pct,2)+"% тривалості узгоджених вікон. Підсумки лише за ними."));
+      const allocation=data.allocation_bounds;
+      if(allocation){
+        const fmtRange=(m,unit)=>m?.lower_pct==null?"—":pretty(Number(m.lower_pct),2)+(Number(m.lower_pct)===Number(m.upper_pct)?"":" – "+pretty(Number(m.upper_pct),2))+unit;
+        const bounds=element("div","weather-stats");
+        for(const [key,label,note] of [
+          ["pv_to_load","Пряме покриття будинку від PV","Частка навантаження; без приписування розряду АКБ до сонця"],
+          ["pv_retained","Локально залишена PV-енергія","Частка PV, що могла піти в будинок або заряд АКБ"],
+          ["nongrid_to_load","Покриття без прямого імпорту","PV + розряд АКБ; не доказ відновлюваного походження"],
+          ["grid_to_load","Прямий імпорт для будинку","Частка навантаження, яку могла забезпечити мережа"]
+        ]){
+          const m=allocation.metrics?.[key],tile=element("div","weather-stat");
+          const energy=m?.lower_kwh==null?"—":val(m.lower_kwh)+" – "+val(m.upper_kwh)+" кВт·год";
+          add(tile,element("small","",label),element("strong","",fmtRange(m,"%")),element("small","subtle",energy),element("small","subtle",note));bounds.appendChild(tile);
+        }
+        add(out,element("h3","","Межі розподілу енергії"),bounds,
+          element("p","subtle","Розрахункові межі ідеалізованої моделі, а не виміряне власне споживання чи автономність. "+allocation.accepted_intervals+" інтервалів · "+pretty(allocation.coverage_pct,2)+"% тривалості. Виключено: неповні/неузгоджені "+allocation.excluded.missing_or_unaligned+", розбіжність спільних звітів "+allocation.excluded.shared_not_aligned+", ненульова нев’язка "+allocation.excluded.nonzero_residual+"."));
+      }
       const sampling=data.sampling?.channels;
       if(sampling){
         const gaps=Object.entries(sampling).filter(([,r])=>r.max_gap_seconds!=null);

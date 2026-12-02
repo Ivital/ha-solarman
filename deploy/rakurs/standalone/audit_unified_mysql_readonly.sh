@@ -19,6 +19,8 @@ done
 sudo -v
 sudo -u rakurs env \
   PYTHONPATH="$WORK" PYTHONDONTWRITEBYTECODE=1 \
+  RAKURS_MYSQL_REQUIRE_TLS=1 \
+  RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem \
   RAKURS_DB_USER=rakurs_web \
   RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password \
   RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret \
