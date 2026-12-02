@@ -64,5 +64,37 @@ class AllocationTests(unittest.TestCase):
         values[(0,"battery_charge_total")]=counter(0)
         self.assertIsNone(m.battery_analytics_report([(lo,hi,"00","00")],values,{})["summary"]["discharge_to_charge_pct"])
 
+    def test_partial_window_coverage(self):
+        b=row()
+        last=b["start"]+timedelta(minutes=30)
+        for channel in list(b["channels"].values())+list(b["secondary_shared"].values()):
+            channel.update(last_at=last,status="partial")
+        r=report(b)
+        self.assertEqual(r["coverage_pct"],50)
+        self.assertEqual(r["accepted_seconds"],1800)
+    def test_pv_normalized_archive_and_zero_reference(self):
+        from datetime import timezone
+        lo=datetime(2026,11,28); hi=lo+timedelta(hours=1)
+        stamp=int(lo.replace(tzinfo=timezone.utc).timestamp())
+        def counter(value):
+            return dict(unit="kWh",n=2,valid_n=2,opening=D(0),closing=D(value),decreases=0,first_at=lo,last_at=hi,max_gap_us=3600000000)
+        devices=[{"slot_no":1,"id":1},{"slot_no":2,"id":2}]
+        counters={(1,0):counter(8),(2,0):counter(0)}
+        potential={stamp:{1:{"poa_wh_m2":600,"specific_kwh_kwp":0.5,"scenario_kwh":5},
+                          2:{"poa_wh_m2":0,"specific_kwh_kwp":0,"scenario_kwh":0}}}
+        params={"arrays":[{"slot":1,"kwp":10},{"slot":2,"kwp":None}],"thermal":False}
+        buckets=[(lo,hi,"00","00")]
+        r=m.pv_resource_comparison(buckets,devices,counters,potential,params)
+        first,second=[a["common"] for a in r["arrays"]]
+        self.assertEqual(first["archive_specific_kwh_kwp"],0.8)
+        self.assertEqual(first["scenario_deviation_pct"],60)
+        self.assertIsNone(second["archive_specific_kwh_kwp"])
+        self.assertIsNone(second["scenario_deviation_pct"])
+        params["arrays"][1]["kwp"]=10
+        r=m.pv_resource_comparison(buckets,devices,counters,potential,params)
+        self.assertEqual(r["arrays"][1]["common"]["archive_specific_kwh_kwp"],0)
+        self.assertIsNone(r["arrays"][1]["common"]["scenario_deviation_pct"])
+        self.assertFalse(r["physical_efficiency_verified"])
+
 if __name__=="__main__":
     unittest.main()
