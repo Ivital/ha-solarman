@@ -318,6 +318,10 @@ with patch.object(module, "selected_overview_device_id", return_value=2), patch.
     assert min(Decimal(r["value_decimal"]) for r in points)==Decimal("-9000")
     assert points[0]["observed_at_utc"]==module.serialize(start)
     assert points[-1]["observed_at_utc"]==module.serialize(end)
+    packed=module.compact_chart_points(overview)
+    assert [dict(zip(packed["columns"],r)) for r in packed["points"]]==points
+    import json
+    print("INTEGRATION_MYSQL_V71_CHART_WIRE=PASS",len(json.dumps(overview)),len(json.dumps(packed)))
     from urllib.parse import urlencode
     params={"key":"ci_dense_signal","start":module.serialize(start),"end":module.serialize(end)}
     with module.app.test_request_context("/api/v1/history/range?"+urlencode(params)):

@@ -1016,6 +1016,27 @@ def chart_points(device_id, key, start, end):
             "bucket_seconds":bucket_us/1000000}
 
 
+CHART_POINT_COLUMNS=("observed_at_utc","value_decimal","raw_value","quality","unit")
+
+
+def compact_chart_points(report):
+    """Lossless, opt-in chart wire encoding; no change to raw archive pages."""
+    columns=CHART_POINT_COLUMNS+(("bucket_id",) if report["resolution"]=="extrema" else ())
+    points=report["points"]
+    if any(set(point)!=set(columns) for point in points):
+        raise ValueError("Unexpected chart point fields")
+    return {**report,"point_format":"compact-v1","columns":list(columns),
+            "points":[[point[k] for k in columns] for point in points]}
+
+
+def chart_payload(device_id,key,start,end):
+    wire_format=request.args.get("format","full")
+    if wire_format not in ("full","compact-v1"):
+        abort(400,description="Некоректний формат графіка")
+    report=timed_stage("chart",chart_points,device_id,key,start,end)
+    return timed_stage("chartpack",compact_chart_points,report) if wire_format=="compact-v1" else report
+
+
 @app.get("/api/v1/history")
 def history():
     key = checked_key()
@@ -1048,7 +1069,7 @@ def history():
         start = end-timedelta(hours=hours) if end else None
         return jsonify({"data_source":"mysql","signal":signal,"hours":hours,
                         "primary_device_id":device_id,"aggregate_verified":False,
-                        **chart_points(device_id,key,start,end)})
+                        **chart_payload(device_id,key,start,end)})
     # All signals of the selected device share one archive endpoint; do not
     # move the window independently for every graph.
     cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
@@ -2568,7 +2589,7 @@ def history_range():
         return jsonify({"points":serialize(preceding[::-1]+following)})
     if request.args.get("resolution") == "auto":
         return jsonify({"data_source":"mysql","signal_key":key,"primary_device_id":selected,
-                        **chart_points(selected,key,start,end)})
+                        **chart_payload(selected,key,start,end)})
     before = checked_utc("before") if request.args.get("before") else None
     if before is not None and not start < before <= end:
         abort(400, description="Некоректний курсор архіву")
@@ -2852,7 +2873,7 @@ def parallel_device_history():
         end = device_archive_end(selected["id"]) if anchor == "latest" else datetime.now(timezone.utc).replace(tzinfo=None)
         return jsonify({"data_source":"mysql","device_key":selected["device_key"],"signal_key":key,
                         "hours":hours,"aggregation_verified":False,
-                        **chart_points(selected["id"],key,end-timedelta(hours=hours) if end else None,end)})
+                        **chart_payload(selected["id"],key,end-timedelta(hours=hours) if end else None,end)})
     cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
     end = device_archive_end(selected["id"]) if anchor == "latest" else None
     cutoff_args = (end,) if anchor == "latest" else ()

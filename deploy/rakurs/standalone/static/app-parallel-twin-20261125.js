@@ -161,12 +161,27 @@ function message(title, detail, warning) {
 }
 const inFlightReads=new Map();
 let snapshotSupported=false,bootPair=null;
+function decodeChartPayload(data){
+  if(data?.point_format!=="compact-v1")return data;
+  const columns=["observed_at_utc","value_decimal","raw_value","quality","unit"];
+  if(data.resolution==="extrema")columns.push("bucket_id");
+  if(!Array.isArray(data.columns)||data.columns.length!==columns.length||
+     !columns.every((key,i)=>data.columns[i]===key)||!Array.isArray(data.points))
+    throw Error("Некоректний формат графіка");
+  const points=data.points.map(row=>{
+    if(!Array.isArray(row)||row.length!==columns.length)throw Error("Некоректний ряд графіка");
+    return Object.fromEntries(columns.map((key,i)=>[key,row[i]]));
+  });
+  const {point_format:_format,columns:_columns,...rest}=data;
+  return {...rest,points};
+}
 async function api(path, options = {}) {
   const scoped = /^\/(latest|history(?:\/range)?|modbus-fields|energy|bms\/cells)(\?|$)/.test(path);
   const suffix = scoped && state.selectedDeviceKey && !/[?&]device=/.test(path) ?
     (path.includes("?") ? "&" : "?") +
     "device=" + encodeURIComponent(state.selectedDeviceKey) : "";
-  const url = base + path + suffix;
+  const chartFormat=!options.body&&/^\/(?:parallel\/history|history(?:\/range)?)(\?|$)/.test(path)&&/[?&]resolution=auto(?:&|$)/.test(path)&&!/[?&]format=/.test(path)&&!/[?&]around=/.test(path)?"&format=compact-v1":"";
+  const url = base + path + suffix + chartFormat;
   // Deduplicate concurrent identical reads only, never cache telemetry or POST.
   const key=options.body?null:state.cycle+"|"+url;
   if(key&&inFlightReads.has(key))return inFlightReads.get(key);
@@ -187,7 +202,7 @@ async function performRequest(url, options) {
     const error = await response.json().catch(() => ({}));
     throw new Error(error.error || "Помилка API RAKURS (" + response.status + ")");
   }
-  return await response.json();
+  return decodeChartPayload(await response.json());
   } catch(error){if(error.name==="AbortError")throw Error("Час очікування API вичерпано. Повторіть запит.");throw error;}
   finally{if(timer!==null)window.clearTimeout(timer);}
 }

@@ -902,6 +902,30 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertLess(len(compact.data),len(r.data)*.5)
             self.assertEqual(self.client.get("/api/v1/energy/heatmap?month=2026-03&format=bad").status_code,400)
 
+    def test_v71_compact_chart_payload_lossless_and_opt_in(self):
+        import json
+        from datetime import timedelta
+        start=datetime(2026,10,25)
+        points=[{"observed_at_utc":module.serialize(start+timedelta(microseconds=i)),
+                 "value_decimal":"0.000000000" if i%2 else None,
+                 "raw_value":"raw" if i%2 else None,"quality":"measured","unit":"kW","bucket_id":0}
+                for i in range(240)]
+        report={"resolution":"extrema","points":points,"sample_count":240,"truncated":False}
+        packed=module.compact_chart_points(report)
+        self.assertEqual([dict(zip(packed["columns"],row)) for row in packed["points"]],points)
+        self.assertEqual(packed["point_format"],"compact-v1")
+        self.assertLess(len(json.dumps(packed)),len(json.dumps(report))*.55)
+        with patch.object(module,"chart_points",return_value=report):
+            with module.app.test_request_context("/api/v1/history/range?resolution=auto"):
+                self.assertEqual(module.chart_payload(1,"pv_power",start,start),report)
+            with module.app.test_request_context("/api/v1/history/range?resolution=auto&format=compact-v1"):
+                self.assertEqual(module.chart_payload(1,"pv_power",start,start),packed)
+        raw={"resolution":"raw","points":[{k:v for k,v in points[0].items() if k!="bucket_id"}]}
+        self.assertEqual(dict(zip(module.compact_chart_points(raw)["columns"],module.compact_chart_points(raw)["points"][0])),raw["points"][0])
+        self.assertEqual(module.compact_chart_points({"resolution":"raw","points":[]})["points"],[])
+        with self.assertRaises(ValueError):
+            module.compact_chart_points({"resolution":"raw","points":[{"unknown":1}]})
+
     def test_v71_range_predecessor_and_sample_bounds(self):
         from pymysql.connections import Connection
         conn=Connection(defer_connect=True,charset="utf8mb4")
