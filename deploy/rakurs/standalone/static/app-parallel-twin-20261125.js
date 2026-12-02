@@ -629,7 +629,9 @@ function renderOverviewWeather(cycle,host){
 // Supplementary blocks are presentation preferences only. The physical board
 // and both registered inverters remain present regardless of these choices.
 function overviewModuleControls(weatherHost,energyHost){
-  const key="rakurs.overview.modules.v1",normalize=window.RakursV7Model.overviewModulePreferences;
+  const key="rakurs.overview.modules.v1",normalize=window.RakursV7Model?.overviewModulePreferences;
+  // A stale pre-V73 model must not prevent the core overview from rendering.
+  if(typeof normalize!=="function")return null;
   let raw=null;
   try{raw=JSON.parse(localStorage.getItem(key)||"null");}catch(_error){}
   let prefs=normalize(raw);
@@ -646,7 +648,8 @@ function overviewModuleControls(weatherHost,energyHost){
     }
     const ordered=prefs.order==="energy-first"?[energyHost,weatherHost]:[weatherHost,energyHost];
     // Reparent only when the order actually changes. Preserve loaded charts.
-    for(const host of ordered)main.appendChild(host);
+    if(settings.nextElementSibling!==ordered[0]||ordered[0].nextElementSibling!==ordered[1])
+      for(const host of ordered)main.appendChild(host);
   };
   const save=()=>{try{localStorage.setItem(key,JSON.stringify(prefs));}catch(_error){}};
   for(const control of [order,weather,energy])control.addEventListener("change",()=>{
