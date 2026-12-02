@@ -240,6 +240,8 @@ FROM rakurs_devices d CROSS JOIN rakurs_signals s CROSS JOIN (
   UNION ALL SELECT '2026-10-25 02:00:00.000000',4
   UNION ALL SELECT '2026-10-25 04:10:00.000000',1
   UNION ALL SELECT '2026-10-25 05:00:00.000000',3
+  UNION ALL SELECT '2026-10-25 06:10:00.000000',1
+  UNION ALL SELECT '2026-10-25 06:10:00.000001',2
 ) t WHERE s.signal_key IN ('pv_energy_total','grid_import_total','pv_power');
 SQL
 RAKURS_CI_CONTAINER="$NAME" RAKURS_CI_PASSWORD="$PASS" PYTHONPATH="$ROOT/deploy/rakurs" python3 - <<'PY'
@@ -264,7 +266,9 @@ def query(sql, params=()):
     statement = sql % tuple(literal(p) for p in params)
     cmd = ["docker", "exec", "-i", os.environ["RAKURS_CI_CONTAINER"], "mysql",
            "-uroot", "-p" + os.environ["RAKURS_CI_PASSWORD"], "rakurs", "--batch", "--raw"]
-    result = subprocess.run(cmd, input=statement, text=True, capture_output=True, check=True)
+    result = subprocess.run(cmd, input=statement, text=True, capture_output=True)
+    if result.returncode:
+        raise AssertionError("Isolated MySQL query failed: "+result.stderr)
     lines = result.stdout.splitlines()
     if len(lines) < 2:
         return []
@@ -334,10 +338,12 @@ with patch.object(module,"rows",side_effect=query),module.app.test_request_conte
     def normalized(data):
         return sorted([{**r,**{k:Decimal(r[k]) if r[k] is not None else None for k in ("n","valid_n","opening","closing","decreases","max_gap_us")}} for r in data],key=order)
     assert old and normalized(old)==normalized(new),(old,new)
-    assert any(int(r["n"])>int(r["valid_n"]) for r in new)
-    assert any(int(r["max_gap_us"] or 0)==1 for r in new)
-    assert any(int(r["decreases"])==1 for r in new)
-    assert all(int(r["decreases"])<=1 for r in new)  # no cross-hour false reset
+    assert any(int(r["n"])>int(r["valid_n"]) for r in new),"V71 null fixture missing"
+    # Isolated pair in a single hour: the maximum gap must actually be 1 us.
+    pair=[r for r in new if r["first_at"]==datetime(2026,10,25,6,10)]
+    assert len(pair)==3 and all(int(r["n"])==2 and int(r["max_gap_us"])==1 and int(r["decreases"])==0 for r in pair),("V71 microsecond/gap isolation",pair)
+    assert any(int(r["decreases"])==1 for r in new),"V71 reset fixture missing"
+    assert all(int(r["decreases"])<=1 for r in new),"V71 cross-hour false reset"
     assert {int(r["device_id"]) for r in new}=={2,3}
     for ids in ([{"id":2}],[{"id":2},{"id":3}]):
         lo,hi=buckets[0][0],buckets[-1][1]
