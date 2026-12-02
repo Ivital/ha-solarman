@@ -165,3 +165,27 @@ with tempfile.TemporaryDirectory() as folder:
     with patch.object(pv,"load_config",return_value=config):
         assert pv.read_forecast_history(start+3600,path)==("no_completed_forecasts",{})
 print("RAKURS_V68_FORECAST_HISTORY_CAUSAL_READ_ONLY=PASS")
+
+# V69: distinguish missing history, future coverage and unavailable capacity
+# without retrieving weather or mutating the cache.
+with tempfile.TemporaryDirectory() as folder:
+    path=Path(folder)/"pv.json"
+    start=(now//3600+4)*3600
+    identity=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+    pv.save(path,{"identity":identity,"history":[{"issued_at":now,"rows":[[1,start,0],[2,start,2],[1,start+3600,1],[2,start+3600,2]]}],"at":now,"next":now+10800})
+    saved=path.read_bytes()
+    with patch.object(pv,"load_config",return_value=config),patch.object(pv.weather,"retrieve") as remote:
+        state,records,diag=pv.forecast_history_details(start+3600,path)
+        assert state=="available" and len(records)==2
+        assert diag["snapshot_count"]==1 and diag["last_issued_at_utc"]==pv.iso(now)
+        assert all(x["stored_hours"]==2 and x["completed_hours"]==1 and x["future_hours"]==1 for x in diag["slots"])
+        assert "identity" not in diag and "api_key" not in diag
+        assert pv.forecast_history_details(now,path)[0]=="no_completed_forecasts"
+        assert pv.forecast_history_details(now,path.with_name("missing.json"))[0]=="no_history"
+        remote.assert_not_called()
+    assert path.read_bytes()==saved
+    with patch.object(pv,"load_config",return_value=None):
+        assert pv.forecast_history_details(now,path)[0]=="not_configured"
+    with patch.object(pv,"load_config",side_effect=PermissionError):
+        assert pv.forecast_history_details(now,path)[0]=="configuration_error"
+print("RAKURS_V69_FORECAST_HISTORY_DIAGNOSTICS_READ_ONLY=PASS")

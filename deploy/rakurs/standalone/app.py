@@ -2379,11 +2379,11 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now):
 
 @app.get("/api/v1/weather/pv-forecast/accuracy")
 def independent_pv_forecast_accuracy():
-    from .pv_forecast import read_forecast_history
+    from .pv_forecast import forecast_history_details
     day,period=energy_profile_request()
     if period!="day":abort(400,description="Оцінка прогнозу: лише доба")
     now=datetime.now(timezone.utc).timestamp()
-    state,predictions=read_forecast_history(now)
+    state,predictions,diagnostics=forecast_history_details(now)
     buckets=profile_bounds(day,"day")
     devices=parallel_registered_devices() if predictions else []
     counters={}
@@ -2392,7 +2392,7 @@ def independent_pv_forecast_accuracy():
             for r in profile_counter_rows(d["id"],["pv_energy_total"],buckets):
                 counters[(d["id"],int(r["bucket"]))]=r
     report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now)
-    return jsonify(serialize({"date":day.date().isoformat(),"history_state":state,**report}))
+    return jsonify(serialize({"date":day.date().isoformat(),"history_state":state,"history_diagnostics":diagnostics,**report}))
 
 @app.get("/api/v1/weather/pv-forecast")
 def independent_pv_forecast():

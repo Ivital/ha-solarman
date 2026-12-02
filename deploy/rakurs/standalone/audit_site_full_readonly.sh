@@ -164,6 +164,11 @@ if stamps:
             samples.append(round((time.monotonic()-start)*1000,2))
             assert response.status_code==200,(endpoint,response.status_code)
             payload=response.get_json()
+            if endpoint=="weather/pv-forecast/accuracy" and not samples[:-1]:
+                diagnostic=payload.get("history_diagnostics",{})
+                print("PV_FORECAST_HISTORY_STATE",payload.get("history_state"),"SNAPSHOTS",diagnostic.get("snapshot_count"),
+                      "CAPACITY_SLOTS",diagnostic.get("absolute_capacity_slots"),"SLOTS",diagnostic.get("slots"),
+                      "LAST_ISSUED",diagnostic.get("last_issued_at_utc"),"REFRESH_ERROR",diagnostic.get("refresh_error"))
             print('V68_API_PROFILE',endpoint,'HTTP',response.status_code,'MS',samples[-1],
                   'BYTES',len(response.data),'STATE',payload.get('state','available'),
                   'SERVER_TIMING',response.headers.get('Server-Timing','unavailable'))

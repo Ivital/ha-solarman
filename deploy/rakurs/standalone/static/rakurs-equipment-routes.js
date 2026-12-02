@@ -732,7 +732,19 @@ function renderForecastAccuracy(cycle,host,archiveDay){
       const data=await api("/weather/pv-forecast/accuracy?"+new URLSearchParams({date:date.value,period:"day"}));
       if(!current(cycle)||token!==rev||!box.open)return;
       out.replaceChildren();
-      if(data.state!=="available"){out.appendChild(createEmpty("Немає зіставлених годин",data.history_state==="not_configured"?"Незалежний прогноз не налаштовано.":"Потрібні раніше збережений прогноз із DC-потужністю та повний годинний лічильник."));return;}
+      const diag=data.history_diagnostics;
+      const reasons={not_configured:"Незалежний прогноз не налаштовано.",configuration_error:"Конфігурація прогнозу недоступна або некоректна.",configuration_changed:"Параметри прогнозу змінено. Потрібне наступне дозволене оновлення.",no_history:"Кеш прогнозу ще не створено.",no_completed_forecasts:"Немає завершених годин зі збереженим прогнозом.",unavailable:"Кеш прогнозу недоступний.",available:"Історія прогнозів наявна."};
+      if(diag){
+        const info=element("div","weather-stats");
+        for(const [label,value] of [["Збережені випуски",diag.snapshot_count],["Останній випуск",diag.last_issued_at_utc?time(diag.last_issued_at_utc):"—"],["DC-потужність задано",(diag.absolute_capacity_slots||[]).length+" / 2"]]){
+          const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",String(value)));info.appendChild(tile);
+        }
+        const counts=(diag.slots||[]).map(a=>"Deye №"+a.slot+": "+a.completed_hours+" завершених / "+a.future_hours+" майбутніх годин у кеші").join(" · ");
+        add(out,element("p","subtle",reasons[data.history_state]||"Стан історії невідомий."),info,element("p","subtle",counts));
+        if(diag.refresh_error)add(out,element("p","subtle","Останнє оновлення прогнозу не завершилось успішно."));
+        if((diag.absolute_capacity_slots||[]).length<2)add(out,element("p","subtle","Для абсолютного прогнозу потрібна задана DC-потужність відповідного масиву."));
+      }
+      if(data.state!=="available"){out.appendChild(createEmpty("Немає зіставлених годин",reasons[data.history_state]||"Потрібні попередній прогноз і повний годинний лічильник."));return;}
       for(const a of data.arrays){
         const tiles=element("div","weather-stats");
         for(const [label,value,unit] of [["Архів",a.archive_kwh,"кВт·год"],["Прогноз",a.forecast_kwh,"кВт·год"],["MAE",a.mae_kwh,"кВт·год"],["RMSE",a.rmse_kwh,"кВт·год"],["Систематичне відхилення",a.bias_kwh,"кВт·год"],["WAPE",a.wape_pct,"%"]]){
