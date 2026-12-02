@@ -235,3 +235,8 @@ const altered=[ga,gb].map(d=>({...d,values:{...d.values,load_power:row(3)}}));
 assert.equal(M.frameBalance(M.snapshot({devices:altered})).residual,3);
 assert.equal(M.frameBalance(M.snapshot({devices:altered})).review,true);
 console.log("RAKURS_V62_EXACT_FRAME_BALANCE=PASS");
+
+assert.deepEqual(M.overviewModulePreferences(null),{order:"weather-first",weather:true,energy:true});
+assert.deepEqual(M.overviewModulePreferences({order:"energy-first",weather:false,energy:"false",other:"ignored"}),{order:"energy-first",weather:false,energy:true});
+assert.deepEqual(M.overviewModulePreferences({order:"bad",weather:0,energy:false}),{order:"weather-first",weather:true,energy:false});
+console.log("RAKURS_V73_OVERVIEW_MODULE_PREFERENCES=PASS");

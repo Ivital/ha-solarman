@@ -626,6 +626,36 @@ function renderOverviewWeather(cycle,host){
     panel.replaceChildren(link);panel.hidden=false;
   });
 }
+// Supplementary blocks are presentation preferences only. The physical board
+// and both registered inverters remain present regardless of these choices.
+function overviewModuleControls(weatherHost,energyHost){
+  const key="rakurs.overview.modules.v1",normalize=window.RakursV7Model.overviewModulePreferences;
+  let raw=null;
+  try{raw=JSON.parse(localStorage.getItem(key)||"null");}catch(_error){}
+  let prefs=normalize(raw);
+  const settings=element("details","product-analytics overview-module-settings");
+  settings.appendChild(element("summary","","Додаткові блоки огляду"));
+  const fields=element("div","product-analytics-controls");
+  const order=settingsField(fields,"Порядок додаткових блоків",prefs.order,"select",[["weather-first","Погода, енергопрофіль"],["energy-first","Енергопрофіль, погода"]]);
+  const weather=settingsField(fields,"Показувати блок погоди",prefs.weather,"checkbox");
+  const energy=settingsField(fields,"Показувати енергопрофіль",prefs.energy,"checkbox");
+  const reset=element("button","rv7-range","Відновити додаткові блоки");reset.type="button";
+  const apply=()=>{
+    for(const [host,visible] of [[weatherHost,prefs.weather],[energyHost,prefs.energy]]){
+      host.hidden=!visible;host.style.display=visible?"":"none";
+    }
+    const ordered=prefs.order==="energy-first"?[energyHost,weatherHost]:[weatherHost,energyHost];
+    // Reparent only when the order actually changes. Preserve loaded charts.
+    for(const host of ordered)main.appendChild(host);
+  };
+  const save=()=>{try{localStorage.setItem(key,JSON.stringify(prefs));}catch(_error){}};
+  for(const control of [order,weather,energy])control.addEventListener("change",()=>{
+    prefs=normalize({order:order.value,weather:weather.checked,energy:energy.checked});save();apply();
+  });
+  reset.onclick=()=>{prefs=normalize(null);order.value=prefs.order;weather.checked=prefs.weather;energy.checked=prefs.energy;save();apply();};
+  fields.appendChild(reset);settings.appendChild(fields);main.appendChild(settings);apply();
+  return settings;
+}
 async function renderOverview(cycle, primedValues = null, preparedDevices = null) {
   addStatusMessage();
   const v7 = Boolean(window.RakursV7 && window.RakursV7.enabled());
@@ -707,7 +737,8 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     const stamp=boardDevices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
     const anchor=analysisRange?.end||overviewRange?.end||(stamp.length?Math.max(...stamp):Date.now());
     const host=element("section","product-analytics rakurs-energy-section");
-    main.appendChild(host);followEnergyDay=renderEnergyProfile(host,cycle,anchor,true);if(boardDay)followEnergyDay?.(boardDay,boardStamp);
+    main.appendChild(host);overviewModuleControls(weatherHost,host);
+    followEnergyDay=renderEnergyProfile(host,cycle,anchor,true);if(boardDay)followEnergyDay?.(boardDay,boardStamp);
     if(minuteInput&&stamp.length){minuteForm.hidden=false;minuteInput.max=localValue(new Date(Math.max(...stamp)));if(!minuteInput.value)minuteInput.value=localValue(new Date(anchor));
       minuteForm.onsubmit=event=>{event.preventDefault();const value=minuteInput.value,at=+parseKyiv(value,true);if(!Number.isFinite(at)||!window.RakursV7.seekMinute(at)){minuteInput.setCustomValidity("Виберіть доступну архівну хвилину");minuteInput.reportValidity();return;}requestedMinute=value;minuteInput.setCustomValidity("");if(minuteResult)minuteResult.textContent="Читання архіву…";};
       minuteInput.oninput=()=>minuteInput.setCustomValidity("");

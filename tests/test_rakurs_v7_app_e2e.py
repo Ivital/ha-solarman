@@ -1119,6 +1119,32 @@ def run():
                 assert page.locator(".rv7-shortcuts a[href='#/system']").is_visible()
                 context.close()
                 print("RAKURS_OVERVIEW_PERSONALIZATION_PERSIST_RESET=PASS")
+                for width,height in [(390,844),(1440,900)]:
+                    context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")
+                    page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
+                    controls=page.locator(".overview-module-settings")
+                    controls.locator("summary").click()
+                    page.get_by_label("Порядок додаткових блоків").select_option("energy-first")
+                    page.get_by_label("Показувати енергопрофіль").uncheck()
+                    assert page.locator(".rakurs-energy-section").is_hidden()
+                    assert page.locator(".rv7 [data-node='pv1']").count()==2
+                    page.reload(wait_until="load");wait_rendered(page)
+                    controls=page.locator(".overview-module-settings")
+                    controls.locator("summary").click()
+                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="energy-first"
+                    assert not page.get_by_label("Показувати енергопрофіль").is_checked()
+                    assert page.locator(".rakurs-energy-section").is_hidden()
+                    assert page.evaluate("()=>!!(document.querySelector('.rakurs-energy-section').compareDocumentPosition(document.querySelector('.overview-weather-host'))&Node.DOCUMENT_POSITION_FOLLOWING)")
+                    page.get_by_label("Показувати енергопрофіль").check()
+                    page.locator(".rakurs-energy-section").scroll_into_view_if_needed()
+                    page.locator(".product-energy-profile[data-engine=echarts]").wait_for()
+                    controls.get_by_role("button",name="Відновити додаткові блоки").click()
+                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="weather-first"
+                    assert page.get_by_label("Показувати енергопрофіль").is_checked()
+                    assert page.get_by_label("Показувати блок погоди").is_checked()
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
+                    context.close()
+                print("RAKURS_V73_OVERVIEW_MODULE_PERSIST_REORDER_RESET=PASS")
                 # Profile: real ECharts signed stacks, compatible coverage, month selection,
                 # combined SOC axes, native local export and layout preference.
                 for width,height in [(390,844),(1440,900)]:

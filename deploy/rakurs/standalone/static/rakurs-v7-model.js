@@ -318,6 +318,11 @@
       playbackSpeed:[600,1200,2400].includes(p.playbackSpeed)?p.playbackSpeed:1200
     };
   }
-  return Object.freeze({overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  function overviewModulePreferences(input){
+    const p=input&&typeof input==="object"&&!Array.isArray(input)?input:{};
+    return {order:p.order==="energy-first"?"energy-first":"weather-first",
+            weather:p.weather!==false,energy:p.energy!==false};
+  }
+  return Object.freeze({overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

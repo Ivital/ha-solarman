@@ -79,10 +79,16 @@ done
 echo '=== D. PUBLIC HTTPS ACTIVE ASSET CONTENT ==='
 for relative in static/rakurs-overview.bundle.css static/rakurs-product-charts.js static/rakurs-equipment-routes.js static/rakurs-parallel-routes.js static/rakurs-v7.js static/app-parallel-twin-20261125.js; do
   expected="$(git show "$BASE:$PREFIX/$relative" | sha256sum | cut -d' ' -f1)"
-  if curl --noproxy '*' -fsS --connect-timeout 5 --max-time 15 "https://$DOMAIN/$relative" -o "$WORK/asset"; then
+  if curl --noproxy '*' -fsS --connect-timeout 5 --max-time 15 "https://$DOMAIN/$relative" -D "$WORK/asset.headers" -o "$WORK/asset"; then
     actual="$(sha256sum "$WORK/asset" | cut -d' ' -f1)"
     [[ "$actual" == "$expected" ]] || { echo "PUBLIC_ASSET_DIFFERENT=$relative"; exit 1; }
     echo "PUBLIC_ASSET_MATCH=$relative"
+    grep -Eiq '^cache-control:.*max-age=0.*must-revalidate' "$WORK/asset.headers" || { echo "V73_MUTABLE_CACHE_POLICY_FAIL=$relative"; exit 1; }
+    etag="$(awk 'tolower($1)=="etag:" {sub(/\r$/,""); sub(/^[^:]*:[[:space:]]*/,""); print; exit}' "$WORK/asset.headers")"
+    test -n "$etag" || { echo "V73_ETAG_MISSING=$relative"; exit 1; }
+    conditional="$(curl --noproxy '*' -sS --connect-timeout 5 --max-time 15 -H "If-None-Match: $etag" -o /dev/null -w '%{http_code}' "https://$DOMAIN/$relative")"
+    [[ "$conditional" == 304 ]] || { echo "V73_CONDITIONAL_CACHE_FAIL=$relative STATUS=$conditional"; exit 1; }
+    echo "V73_MUTABLE_ASSET_REVALIDATION=PASS FILE=$relative STATUS=$conditional"
   else
     echo "PUBLIC_ASSET_UNAVAILABLE=$relative"; exit 1
   fi
