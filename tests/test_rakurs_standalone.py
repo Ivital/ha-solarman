@@ -1634,6 +1634,25 @@ class AuthenticationTests(unittest.TestCase):
         with patch.dict(os.environ,{"RAKURS_ADMIN_SESSION_SECONDS":"999999"}):
             self.assertEqual(auth.session_seconds("admin"),28800)
 
+    def test_read_requests_never_extend_absolute_session_lifetime(self):
+        from standalone import auth
+        issued=int(time.time())
+        for role,limit in (("admin",14400),("viewer",28800)):
+            with self.subTest(role=role),patch.dict(os.environ,{"RAKURS_ADMIN_SESSION_SECONDS":"14400","RAKURS_VIEWER_SESSION_SECONDS":"28800"}),patch.object(module,"one",return_value={**AUTH_ACCOUNT,"role":role}):
+                with self.client.session_transaction() as sess:
+                    sess.update(uid=123,ver=1,at=issued,csrf="test-only")
+                with patch.object(auth.time,"time",return_value=issued+limit-2):
+                    for _ in range(3):
+                        with self.client.get("/api/v1/auth") as response:
+                            self.assertEqual(response.status_code,200)
+                            self.assertIn("no-store",response.headers["Cache-Control"])
+                            self.assertEqual(int(datetime.fromisoformat(response.get_json()["session_expires_at_utc"]).timestamp()),issued+limit)
+                    with self.client.session_transaction() as sess:
+                        self.assertEqual(sess["at"],issued)
+                with patch.object(auth.time,"time",return_value=issued+limit+1):
+                    with self.client.get("/api/v1/auth") as expired:
+                        self.assertEqual(expired.status_code,401)
+
     def test_admin_audit_does_not_record_request_secrets(self):
         import json
         with self.client.session_transaction() as sess:
