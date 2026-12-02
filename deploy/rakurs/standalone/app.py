@@ -1348,7 +1348,7 @@ def energy_balance():
 
 
 BATTERY_COUNTERS=("battery_charge_total","battery_discharge_total")
-BATTERY_STATS=("battery_soc","battery_soh","battery_temperature","battery_power")
+BATTERY_STATS=("battery_soc","battery_soh","battery_temperature","battery_power","battery_voltage","battery_current")
 
 def battery_sample_rows(device_id,buckets):
     # Half-open buckets: a sample at midnight contributes to only one period.
@@ -1358,10 +1358,12 @@ def battery_sample_rows(device_id,buckets):
         "SELECT b.bucket,s.signal_key,CASE "
         "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
         "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
-        "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal END AS v "
+        "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal "
+        "WHEN s.signal_key='battery_voltage' AND s.unit IN ('В','V') AND m.value_decimal>=0 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_current' AND s.unit IN ('А','A') THEN m.value_decimal END AS v "
         "FROM bounds b CROSS JOIN rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
         "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
-        "WHERE s.signal_key IN (%s,%s,%s,%s)) "
+        "WHERE s.signal_key IN (%s,%s,%s,%s,%s,%s)) "
         "SELECT bucket,signal_key,COUNT(*) AS n,COUNT(v) AS valid_n,SUM(v) AS total,MIN(v) AS minimum,MAX(v) AS maximum "
         "FROM samples GROUP BY bucket,signal_key",args+("%",device_id)+BATTERY_STATS)
 
@@ -2312,6 +2314,56 @@ def solar_poa_compare():
     except (OSError,ValueError,sqlite3.Error,KeyError):
         return jsonify({"state":"unavailable","years":list(years)})
 
+
+def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now):
+    """Only complete measured-archive counter windows and prior forecasts."""
+    from math import sqrt
+    slots={d["slot_no"]:d["id"] for d in devices}
+    result=[]
+    for slot in (1,2):
+        pairs=[];forecast_hours=0;completed=0
+        for i,(lo,hi,label,local_key) in enumerate(buckets):
+            start=int(lo.replace(tzinfo=timezone.utc).timestamp())
+            if hi.replace(tzinfo=timezone.utc).timestamp()>now:continue
+            completed+=1
+            pred=predictions.get((slot,start))
+            if pred is None:continue
+            forecast_hours+=1
+            reading=profile_reading(counters.get((slots.get(slot),i)),lo,hi)
+            window=counter_window(reading)
+            if reading["status"]!="full" or not window or window[:2]!=(lo,hi):continue
+            actual=float(window[2]);forecast=pred["forecast_kwh"]
+            pairs.append({"start":lo,"end":hi,"local_key":local_key,"issued_at_utc":datetime.fromtimestamp(pred["issued_at"],timezone.utc).isoformat(),
+                          "archive_kwh":actual,"forecast_kwh":forecast,"error_kwh":forecast-actual})
+        n=len(pairs)
+        actual=sum(p["archive_kwh"] for p in pairs)
+        forecast=sum(p["forecast_kwh"] for p in pairs)
+        absolute=sum(abs(p["error_kwh"]) for p in pairs)
+        result.append({"slot":slot,"completed_hours":completed,"forecast_hours":forecast_hours,"matched_hours":n,
+                       "archive_kwh":actual if n else None,"forecast_kwh":forecast if n else None,
+                       "mae_kwh":absolute/n if n else None,
+                       "rmse_kwh":sqrt(sum(p["error_kwh"]**2 for p in pairs)/n) if n else None,
+                       "bias_kwh":(forecast-actual)/n if n else None,"wape_pct":100*absolute/actual if n and actual>0 else None,
+                       "pairs":pairs})
+    return {"state":"available" if any(a["matched_hours"] for a in result) else "no_matched_hours",
+            "minimum_lead_hours":3,"archive_provenance_verified":False,"arrays":result}
+
+@app.get("/api/v1/weather/pv-forecast/accuracy")
+def independent_pv_forecast_accuracy():
+    from .pv_forecast import read_forecast_history
+    day,period=energy_profile_request()
+    if period!="day":abort(400,description="Оцінка прогнозу: лише доба")
+    now=datetime.now(timezone.utc).timestamp()
+    state,predictions=read_forecast_history(now)
+    buckets=profile_bounds(day,"day")
+    devices=parallel_registered_devices() if predictions else []
+    counters={}
+    if any((slot,int(lo.replace(tzinfo=timezone.utc).timestamp())) in predictions for slot in (1,2) for lo,_,_,_ in buckets):
+        for d in devices:
+            for r in profile_counter_rows(d["id"],["pv_energy_total"],buckets):
+                counters[(d["id"],int(r["bucket"]))]=r
+    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now)
+    return jsonify(serialize({"date":day.date().isoformat(),"history_state":state,**report}))
 
 @app.get("/api/v1/weather/pv-forecast")
 def independent_pv_forecast():
