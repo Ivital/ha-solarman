@@ -36,37 +36,56 @@ def run(seconds,minimum_cycles,interval):
                 cdp=context.new_cdp_session(page)
                 cdp.send("Performance.enable")
                 page.goto(base+"/",wait_until="load")
-                fixture.wait_rendered(page)
+                # Do not let the measuring harness retain DOM element handles.
+                # CDP evaluates primitives by value, with no Playwright locator,
+                # utility-world polling task, or remote object reference.
+                def evaluate(expression):
+                    result=cdp.send("Runtime.evaluate",{"expression":expression,"returnByValue":True})
+                    if result.get("exceptionDetails"):raise AssertionError(result["exceptionDetails"])
+                    return result["result"].get("value")
+                def wait(expression,timeout=20):
+                    deadline=time.monotonic()+timeout
+                    while time.monotonic()<deadline:
+                        if evaluate(expression):return
+                        time.sleep(.05)
+                    raise AssertionError("Timeout: "+expression)
+                def overview_ready():
+                    wait("!!document.querySelector('.rv7 [data-node=pv1]') && !!document.querySelector('.rv7-echarts[data-engine=echarts]')")
+                overview_ready()
                 def visit(route,selector):
-                    page.evaluate("route=>location.hash='#/'+route",route)
-                    page.wait_for_function("(route)=>document.body.dataset.route===route",arg=route,timeout=20000).dispose()
-                    page.locator("#content "+selector).first.wait_for(timeout=20000)
+                    evaluate("location.hash="+json.dumps("#/"+route)+";true")
+                    wait("document.body.dataset.route==="+json.dumps(route)+" && !!document.querySelector("+json.dumps("#content "+selector)+")")
                 def quiet():
-                    page.wait_for_function("""()=>RakursProductCharts.diagnostics().instances===0 &&
+                    wait("""RakursProductCharts.diagnostics().instances===0 &&
                       RakursProductCharts.diagnostics().pending===0 && RakursV7.diagnostics().scopes===0 &&
-                      RakursV7.diagnostics().flowFrames===0""",timeout=20000).dispose()
+                      RakursV7.diagnostics().flowFrames===0 && RakursV7.diagnostics().observedCharts===0""")
                 def measure(index):
                     quiet()
+                    # Let queued observer callbacks and cancelled fetches settle.
+                    time.sleep(.25)
+                    cdp.send("HeapProfiler.collectGarbage")
+                    time.sleep(.10)
                     cdp.send("HeapProfiler.collectGarbage")
                     heap=cdp.send("Runtime.getHeapUsage")
                     dom=cdp.send("Memory.getDOMCounters")
                     row={"cycle":index,"elapsed_seconds":round(time.monotonic()-started,2),
                          "heap_bytes":int(heap["usedSize"]),"documents":dom["documents"],
-                         "nodes":dom["nodes"],"listeners":dom["jsEventListeners"]}
+                         "nodes":dom["nodes"],"listeners":dom["jsEventListeners"],
+                         "attached_nodes":evaluate("document.querySelectorAll('*').length")}
                     samples.append(row)
                     print("V69_BROWSER_SAMPLE "+json.dumps(row),flush=True)
                 started=time.monotonic()
                 index=0
                 while index<minimum_cycles or time.monotonic()-started<seconds:
                     visit("overview",".rv7 [data-node='pv1']")
-                    fixture.wait_rendered(page)
-                    if interval:page.wait_for_timeout(interval*1000)
+                    overview_ready()
+                    if interval:time.sleep(interval)
                     visit("trends",".trend-card .product-echarts[data-engine=echarts]")
-                    if interval:page.wait_for_timeout(interval*1000)
+                    if interval:time.sleep(interval)
                     visit("system",".product-health")
                     quiet()
                     assert not errors,errors[:5]
-                    assert page.locator(".product-echarts-canvas").count()==0
+                    assert evaluate("document.querySelectorAll('.product-echarts-canvas').length")==0
                     with server.lock:
                         assert all(verb=="GET" for verb,_ in server.calls)
                         server.calls.clear()
