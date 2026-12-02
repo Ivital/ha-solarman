@@ -246,6 +246,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+        elif path == "/api/v1/weather/pv-forecast/accuracy":
+            pairs=[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","archive_kwh":2,"forecast_kwh":3,"error_kwh":1}]
+            self.reply({"state":"available","history_state":"available","arrays":[{"slot":1,"completed_hours":24,"forecast_hours":1,"matched_hours":1,"archive_kwh":2,"forecast_kwh":3,"mae_kwh":1,"rmse_kwh":1,"bias_kwh":1,"wape_pct":50,"pairs":pairs},{"slot":2,"completed_hours":24,"forecast_hours":0,"matched_hours":0,"archive_kwh":None,"forecast_kwh":None,"mae_kwh":None,"rmse_kwh":None,"bias_kwh":None,"wape_pct":None,"pairs":[]}]})
         elif path == "/api/v1/weather/pv-comparison":
             s={"hours":1,"archive_kwh":2,"poa_wh_m2":500,"specific_kwh_kwp":.4,"scenario_kwh":None,"archive_to_scenario_pct":None}
             self.reply({"state":"available","expected_hours":24,"arrays":[{"slot":slot,"matched":s,"common":s} for slot in (1,2)],"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","arrays":[{"slot":slot,"counter_status":"full","resource_hours":1,"expected_hours":1,"archive_kwh":2,"scenario_kwh":None} for slot in (1,2)]}]})
@@ -722,6 +725,8 @@ def run():
                             battery_analytics.get_by_text("Еквівалентні повні цикли",exact=True).wait_for()
                             assert "Потрібна корисна ємність" in battery_analytics.inner_text()
                             assert "1 / 24" in battery_analytics.inner_text()
+                            assert "Напруга · В" in battery_analytics.inner_text()
+                            assert "Струм · А" in battery_analytics.inner_text()
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}.png"))
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
@@ -909,6 +914,14 @@ def run():
                             assert "1 / 24 год" in pvcomp.inner_text()
                             assert pvcomp.locator(".solar-export-actions button").count()==3
                             pvcomp.screenshot(path=str(OUT/f"solar-pv-comparison-{width}.png"))
+                            accuracy=page.locator(".solar-forecast-accuracy")
+                            accuracy.locator("summary").click()
+                            accuracy.get_by_role("button",name="Перевірити прогноз").click()
+                            accuracy.get_by_text("WAPE",exact=True).first.wait_for()
+                            assert "1 зіставлених / 1 прогнозованих / 24 завершених годин" in accuracy.inner_text()
+                            assert "0 зіставлених / 0 прогнозованих / 24 завершених годин" in accuracy.inner_text()
+                            assert accuracy.locator(".weather-stat").count()==12
+                            accuracy.screenshot(path=str(OUT/f"solar-forecast-accuracy-{width}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2

@@ -96,5 +96,40 @@ class AllocationTests(unittest.TestCase):
         self.assertIsNone(r["arrays"][1]["common"]["scenario_deviation_pct"])
         self.assertFalse(r["physical_efficiency_verified"])
 
+class V68AccuracyTests(unittest.TestCase):
+    def test_forecast_archive_alignment_and_error(self):
+        from datetime import timezone
+        lo=datetime(2026,11,28);hi=lo+timedelta(hours=1)
+        start=int(lo.replace(tzinfo=timezone.utc).timestamp())
+        buckets=[(lo,hi,"00","00"),(hi,hi+timedelta(hours=1),"01","01")]
+        devices=[{"slot_no":1,"id":1},{"slot_no":2,"id":2}]
+        def counter(v):
+            return dict(unit="kWh",n=2,valid_n=2,opening=D(0),closing=D(v),decreases=0,first_at=lo,last_at=hi,max_gap_us=3600000000)
+        readings={(1,0):counter(4),(2,0):counter(0)}
+        predictions={(1,start):{"issued_at":start-14400,"forecast_kwh":6},(2,start):{"issued_at":start-14400,"forecast_kwh":0},(1,start+3600):{"issued_at":start-14400,"forecast_kwh":10}}
+        r=m.pv_forecast_accuracy_report(buckets,devices,readings,predictions,start+3600)
+        a,b=r["arrays"]
+        self.assertEqual(a["completed_hours"],1)
+        self.assertEqual(a["matched_hours"],1)
+        self.assertEqual(a["mae_kwh"],2)
+        self.assertEqual(a["rmse_kwh"],2)
+        self.assertEqual(a["bias_kwh"],2)
+        self.assertEqual(a["wape_pct"],50)
+        self.assertEqual(b["mae_kwh"],0)
+        self.assertIsNone(b["wape_pct"])
+        readings[(1,0)]["last_at"]=lo+timedelta(minutes=30)
+        a=m.pv_forecast_accuracy_report(buckets,devices,readings,predictions,start+3600)["arrays"][0]
+        self.assertEqual(a["matched_hours"],0)
+        self.assertIsNone(a["mae_kwh"])
+    def test_battery_voltage_current_statistics(self):
+        lo=datetime(2026,11,28);hi=lo+timedelta(hours=1)
+        stats={(0,"battery_voltage"):{"n":3,"valid_n":2,"total":D(102),"minimum":D(50),"maximum":D(52)},
+               (0,"battery_current"):{"n":2,"valid_n":2,"total":D(-4),"minimum":D(-6),"maximum":D(2)}}
+        r=m.battery_analytics_report([(lo,hi,"00","00")],{},stats)
+        self.assertEqual(r["summary"]["statistics"]["battery_voltage"]["mean"],51)
+        self.assertEqual(r["summary"]["statistics"]["battery_voltage"]["invalid_samples"],1)
+        self.assertEqual(r["buckets"][0]["statistics"]["battery_current"]["mean"],-2)
+        self.assertIsNone(r["summary"]["charge_kwh"])
+
 if __name__=="__main__":
     unittest.main()
