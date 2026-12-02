@@ -17,7 +17,7 @@ ca=/etc/rakurs/mysql-ca.pem
 source_ca=/etc/rakurs-poller/mysql-ca.pem
 tls="$here/v66-web-tls.conf"
 hard="$here/v66-poller-hardening.conf"
-for f in "$tls" "$hard"; do test -s "$f"; done
+for f in "$tls" "$hard" "$here/v66_unit_layout.py"; do test -s "$f"; done
 echo "V66_RELEASE=$head"
 if [[ "$mode" == --check ]]; then
     [[ $# -le 1 ]]
@@ -31,9 +31,9 @@ sudo -v
 exec 9>"$HOME/.rakurs-v66-deploy.lock"
 flock -n 9
 safe_poller() {
-    [[ "$(systemctl show "$poll" -p ActiveState --value)" == inactive ]]
-    [[ "$(systemctl show "$poll" -p UnitFileState --value)" == disabled ]]
-    sudo test ! -e /etc/rakurs-poller/commissioned
+    [[ "$(systemctl show "$poll" -p ActiveState --value)" == inactive ]] &&
+    [[ "$(systemctl show "$poll" -p UnitFileState --value)" == disabled ]] &&
+    sudo test ! -e /etc/rakurs-poller/commissioned &&
     sudo test ! -L /etc/rakurs-poller/commissioned
 }
 safe_poller
@@ -41,9 +41,22 @@ systemctl is-active --quiet "$web"
 systemctl is-active --quiet "$timer"
 for u in "$web" "$alert" "$poll"; do
     [[ "$(systemctl show "$u" -p FragmentPath --value)" == "$conf/$u" ]]
-    sudo cmp "$here/$u" "$conf/$u"
+    sudo test -f "$conf/$u"
+    sudo test ! -L "$conf/$u"
+    if [[ "$u" == "$web" ]]; then
+        sudo cat "$conf/$u" | python3 "$here/v66_unit_layout.py" "$here/$u"
+    else
+        sudo cmp "$here/$u" "$conf/$u"
+    fi
 done
 [[ "$(systemctl show "$web" -p DropInPaths --value)" == "$conf/$web.d/59-weather-cache.conf" ]]
+weather="$conf/$web.d/59-weather-cache.conf"
+sudo test -f "$weather"
+sudo test ! -L "$weather"
+sudo cat "$weather" | python3 "$here/v66_unit_layout.py" --weather
+[[ "$(systemctl show "$web" -p CacheDirectory --value)" == rakurs-weather ]]
+[[ "$(systemctl show "$web" -p CacheDirectoryMode --value)" == 0750 ]]
+echo 'V66_UNIT_LAYOUT=PASS'
 for u in "$alert" "$poll"; do
     [[ -z "$(systemctl show "$u" -p DropInPaths --value)" ]]
 done
@@ -63,7 +76,7 @@ fp="$(sudo openssl x509 -in "$source_ca" -outform DER | sha256sum | cut -d' ' -f
 sudo -u rakurs test ! -r /etc/rakurs-poller/mysql_password
 sudo -u rakurs-poller test ! -r /etc/rakurs/mysql_password
 # Baseline: loopback web port is actually reachable before testing denial.
-curl --max-time 5 -fsS -o /dev/null http://127.0.0.1:8765/
+curl --noproxy '*' --max-time 5 -fsS -o /dev/null http://127.0.0.1:8765/
 probe='import errno, hashlib, socket
 from pathlib import Path
 from standalone.provision_mysql_ingest import connect, validate_connection
@@ -184,11 +197,11 @@ print("WEB_SQL_TLS=PASS")
 web_changed=1
 sudo systemctl restart "$web"
 for attempt in $(seq 1 30); do
-    if curl --max-time 3 -fsS -o /dev/null http://127.0.0.1:8765/; then break; fi
+    if curl --noproxy '*' --max-time 3 -fsS -o /dev/null http://127.0.0.1:8765/; then break; fi
     sleep 1
 done
 systemctl is-active --quiet "$web"
-curl --max-time 10 -fsS -o /dev/null https://rakurs.zakryttya.org.ua/
+curl --noproxy '*' --max-time 10 -fsS -o /dev/null https://rakurs.zakryttya.org.ua/
 pid="$(systemctl show "$web" -p MainPID --value)"
 sudo python3 - "$pid" <<'PY'
 from pathlib import Path
