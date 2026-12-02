@@ -35,3 +35,22 @@ assert.equal(A.energyReading({...bucket,channels:{...bucket.channels,grid_import
 assert.equal(A.energySummary([{...bucket,channels:{...bucket.channels,grid_import_total:channel(0,"partial")}}]).totals.pv,null);
 console.log("RAKURS_ENERGY_PROFILE_MATCHED_COVERAGE_AND_ZERO=PASS");
 console.log("RAKURS_PRODUCT_CHART_EXACT_MICROSECONDS_GAPS_PALETTE_RANGE=PASS");
+
+const summary={matched_buckets:1,full_buckets:1,expected_buckets:1,matched_seconds:3600,expected_seconds:3600,incoming_kwh:10,outgoing_kwh:9,residual_kwh:1,channels:{pv1:4,pv2:2,grid_import_total:3,battery_discharge_total:1,load_energy_total:5,grid_export_total:1,battery_charge_total:3}};
+const flow=A.balanceFlowModel(summary);
+assert.equal(flow.total,10);assert.deepEqual(flow.flows.at(-1),{key:"residual",label:"Нев’язка обліку",side:"out",value:1});
+assert.equal(flow.flows.filter(f=>f.side==="in").reduce((s,f)=>s+f.value,0),10);
+assert.equal(flow.flows.filter(f=>f.side==="out").reduce((s,f)=>s+f.value,0),10);
+assert.equal(A.balanceFlowModel({...summary,residual_kwh:0}),null);
+assert.equal(A.balanceFlowModel({...summary,channels:{...summary.channels,pv1:null}}),null);
+assert.equal(A.balanceFlowModel({...summary,matched_buckets:0}),null);
+const negative={...summary,outgoing_kwh:11,residual_kwh:-1,channels:{...summary.channels,load_energy_total:7}};
+assert.equal(A.balanceFlowModel(negative).flows.at(-1).side,"in");
+const zero={...summary,incoming_kwh:0,outgoing_kwh:0,residual_kwh:0,channels:Object.fromEntries(Object.keys(summary.channels).map(k=>[k,0]))};
+assert.equal(A.balanceFlowModel(zero).total,0);
+const compared=A.balanceComparison(summary,zero);
+assert.equal(compared.comparable,true);assert.equal(compared.rows[0].delta,4);assert.equal(compared.rows[0].percent,null);
+const partial=A.balanceComparison({...summary,matched_seconds:1800,full_buckets:0},zero);
+assert.equal(partial.comparable,false);assert.equal(partial.rows[0].delta,null);
+assert.equal(A.balanceComparison(summary,summary).rows[0].percent,0);
+console.log("RAKURS_V68_BALANCE_LEDGER_AND_COMPARISON=PASS");

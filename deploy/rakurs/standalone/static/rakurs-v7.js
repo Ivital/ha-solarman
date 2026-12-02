@@ -492,7 +492,10 @@
     console.warn("RAKURS: ECharts fallback",error);disposeChart();return false;
    }
   }
-  scope.onDispose=()=>{stopPlayback();disposeChart();};scope.pausePlayback=stopPlayback;scope.canAutoRefresh=()=>!explicitSelection&&timer===null&&!scope.dialogClose&&!scope.historyBusy;
+  scope.onDispose=()=>{stopPlayback();disposeChart();};scope.pausePlayback=stopPlayback;scope.canAutoRefresh=()=>!scope.cancelled&&!explicitSelection&&timer===null&&!scope.dialogClose&&!scope.historyBusy
+   &&!scope.host?.querySelector(".rv7-layout-settings[open],.rv7-custom-period[open]")
+   &&!(document.fullscreenElement&&scope.host?.contains(document.fullscreenElement))
+   &&!(scope.host?.contains(document.activeElement)&&document.activeElement?.matches("input,select,textarea,[contenteditable=true]"));
   play.addEventListener("click",()=>{
    if(timer!==null){stopPlayback();return;}
    if(availableTimes.length<2)return;
@@ -837,7 +840,7 @@
    }
    paint();
    diagramCard.appendChild(wrapped);
-   let lastFrame=0,lastPaint=0,visible=true;
+   let lastFrame=0,lastPaint=0,visible=typeof root.IntersectionObserver!=="function";
    // Match the SVG visibility breakpoint without forced layout on each frame.
    const activeSvg=()=>mobileLayout?wrapped.children[mobileLayout.matches?1:0]:Array.from(wrapped.children).find(el=>el.getClientRects().length);
    const hasStreams=()=>!!activeSvg()?.rakursStreams?.length;
@@ -845,7 +848,7 @@
    const animate=t=>{
     scope.flowFrame=0;if(!shouldAnimate()){lastFrame=0;return;}
     const dt=lastFrame?Math.min(.1,(t-lastFrame)/1000):0;lastFrame=t;flowPhase+=dt;
-    if(t-lastPaint>=30){lastPaint=t;const svg=activeSvg();if(svg)drawFlow(svg,flowPhase);}
+    if(t-lastPaint>=(mobileLayout?.matches?50:33)){lastPaint=t;const svg=activeSvg();if(svg)drawFlow(svg,flowPhase);}
     scope.flowFrame=root.requestAnimationFrame(animate);
    };
    function syncMotion(){
@@ -974,7 +977,7 @@
  root.RakursV7=Object.freeze({render,enabled,geometry,diagram,fitChart,
    seekMinute:at=>Array.from(activeScopes).some(s=>s.seekMinute?.(at)),
    canAutoRefresh:()=>mode==="overview"&&Array.from(activeScopes).some(s=>s.canAutoRefresh?.()),
-   updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return;chosenTime=null;render(host,{...scope.config,devices,status:status===undefined?scope.config.status:status});},
+   updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return false;chosenTime=null;render(host,{...scope.config,devices,range:null,sharedCursor:null,status:status===undefined?scope.config.status:status});return true;},
    disposeAll:()=>{for(const scope of Array.from(activeScopes))disposeScope(scope);for(const svg of observedCharts)chartSizeObserver?.unobserve(svg);observedCharts.clear();},
    releaseDetachedCharts,
    diagnostics:()=>({scopes:activeScopes.size,flowFrames:[...activeScopes].filter(s=>!!s.flowFrame).length,observedCharts:observedCharts.size}),

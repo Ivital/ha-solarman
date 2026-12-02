@@ -246,6 +246,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
             self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+        elif path == "/api/v1/weather/pv-forecast/accuracy":
+            pairs=[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","archive_kwh":2,"forecast_kwh":3,"error_kwh":1}]
+            self.reply({"state":"available","history_state":"available","arrays":[{"slot":1,"completed_hours":24,"forecast_hours":1,"matched_hours":1,"archive_kwh":2,"forecast_kwh":3,"mae_kwh":1,"rmse_kwh":1,"bias_kwh":1,"wape_pct":50,"pairs":pairs},{"slot":2,"completed_hours":24,"forecast_hours":0,"matched_hours":0,"archive_kwh":None,"forecast_kwh":None,"mae_kwh":None,"rmse_kwh":None,"bias_kwh":None,"wape_pct":None,"pairs":[]}]})
         elif path == "/api/v1/weather/pv-comparison":
             s={"hours":1,"archive_kwh":2,"poa_wh_m2":500,"specific_kwh_kwp":.4,"scenario_kwh":None,"archive_to_scenario_pct":None}
             self.reply({"state":"available","expected_hours":24,"arrays":[{"slot":slot,"matched":s,"common":s} for slot in (1,2)],"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","arrays":[{"slot":slot,"counter_status":"full","resource_hours":1,"expected_hours":1,"archive_kwh":2,"scenario_kwh":None} for slot in (1,2)]}]})
@@ -278,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
             stat={"count":2,"mean":3,"min":2,"max":4,"max_at":MEASURED}
             self.reply({"state":"available","frame_count":2,"active_power_floor_kw":.1,"inverters":[{"slot":slot,"device_key":D1 if slot==1 else D2,"pv":stat,"ac_output":stat,"temperature":stat,"simultaneous_pv_ac_samples":2,"pv_minus_mppt_sum_kw":stat,"trackers":[{"mppt":n,"power":stat,"voltage":stat,"current":stat,"aligned_triplets":2,"active_triplets":1,"active_absolute_residual_kw":stat} for n in (1,2)]} for slot in (1,2)],"comparisons":{k:{"slot1":stat,"slot2":stat,"absolute_difference":stat} for k in ("pv_power","output_power","inverter_temperature","pv1_power","pv2_power")}})
         elif path == "/api/v1/energy/balance":
-            self.reply({"summary":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2,"matched_buckets":1,"expected_buckets":24,"full_buckets":1,"coverage_pct":4.1667,"channels":{"pv1":3,"pv2":4,"load_energy_total":5,"grid_import_total":2,"grid_export_total":1,"battery_charge_total":3,"battery_discharge_total":2}},"shared_comparison":{"load_energy_total":{"aligned":0,"different":1,"unaligned":0,"unavailable":23}},"buckets":[{"local_key":"02:00+0200","state":"full","balance":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2}}]})
+            self.reply({"period":args.get("period",["day"])[0],"date":args.get("date",["2026-11-25"])[0],"summary":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2,"matched_buckets":1,"expected_buckets":24,"full_buckets":1,"matched_seconds":3600,"expected_seconds":86400,"coverage_pct":4.1667,"channels":{"pv1":3,"pv2":4,"load_energy_total":5,"grid_import_total":2,"grid_export_total":1,"battery_charge_total":3,"battery_discharge_total":2}},"shared_comparison":{"load_energy_total":{"aligned":0,"different":1,"unaligned":0,"unavailable":23}},"buckets":[{"local_key":"02:00+0200","state":"full","balance":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2}}]})
         elif path == "/api/v1/weather/pv-profile":
             self.reply({"state":"configured","profile":{"arrays":[{"slot":1,"confirmed":["azimuth"]},{"slot":2,"confirmed":["azimuth"]}]},"parameters":{"tilt1":60,"tilt2":60,"azimuth1":220,"azimuth2":220,"kwp1":None,"kwp2":None,"pr1":.8,"pr2":.8,"albedo":.2,"noct":45,"gamma":-.0035,"ac1":None,"ac2":None}})
         elif path == "/api/v1/weather/pv-forecast":
@@ -722,6 +725,8 @@ def run():
                             battery_analytics.get_by_text("Еквівалентні повні цикли",exact=True).wait_for()
                             assert "Потрібна корисна ємність" in battery_analytics.inner_text()
                             assert "1 / 24" in battery_analytics.inner_text()
+                            assert "Напруга · В" in battery_analytics.inner_text()
+                            assert "Струм · А" in battery_analytics.inner_text()
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}.png"))
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
@@ -909,6 +914,14 @@ def run():
                             assert "1 / 24 год" in pvcomp.inner_text()
                             assert pvcomp.locator(".solar-export-actions button").count()==3
                             pvcomp.screenshot(path=str(OUT/f"solar-pv-comparison-{width}.png"))
+                            accuracy=page.locator(".solar-forecast-accuracy")
+                            accuracy.locator("summary").click()
+                            accuracy.get_by_role("button",name="Перевірити прогноз").click()
+                            accuracy.get_by_text("WAPE",exact=True).first.wait_for()
+                            assert "1 зіставлених / 1 прогнозованих / 24 завершених годин" in accuracy.inner_text()
+                            assert "0 зіставлених / 0 прогнозованих / 24 завершених годин" in accuracy.inner_text()
+                            assert accuracy.locator(".weather-stat").count()==12
+                            accuracy.screenshot(path=str(OUT/f"solar-forecast-accuracy-{width}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
@@ -998,6 +1011,22 @@ def run():
                             assert "11 кВт·год" in balance.inner_text()
                             assert "1 / 24" in balance.inner_text()
                             assert "не є виміряними втратами" in balance.inner_text()
+                            flow=balance.locator(".product-balance-flow")
+                            flow.locator("svg").wait_for()
+                            assert flow.locator("button[data-flow]").count()==8
+                            flow.locator("button[data-flow=residual]").click()
+                            assert flow.locator("button[data-flow=residual]").get_attribute("aria-pressed")=="true"
+                            assert "2 кВт·год" in flow.locator("[role=status]").inner_text()
+                            flow.locator("button[data-flow=residual]").click()
+                            assert flow.locator("button[data-flow=residual]").get_attribute("aria-pressed")=="false"
+                            balance.get_by_text("Порівняння періодів · Доба",exact=True).click()
+                            balance.get_by_label("Дата періоду порівняння").fill("2026-11-24")
+                            balance.get_by_role("button",name="Порівняти",exact=True).click()
+                            balance.get_by_text("Неповне покриття: зміна не розраховується.",exact=False).wait_for()
+                            comparison=balance.locator("details").filter(has_text="Порівняння періодів").first
+                            assert comparison.locator("tbody tr").count()==7
+                            assert all(row.locator("td").nth(3).inner_text()=="—" and row.locator("td").nth(4).inner_text()=="—" for row in comparison.locator("tbody tr").all())
+                            flow.screenshot(path=str(OUT/f"balance-flow-{width}.png"))
                             balance.screenshot(path=str(OUT/f"energy-balance-{width}.png"))
                             inv=page.locator(".parallel-inverter-analytics")
                             inv.locator("summary").first.click()
@@ -1198,6 +1227,56 @@ def run():
                 print("RAKURS_V65_CAPTURE_REVIEW_EVIDENCE_AND_DEVICE_ISOLATION=PASS")
                 context.close()
                 print("RAKURS_UNIFIED_PRODUCT_CURSOR_RANGE_AND_CHART_DISPOSAL=PASS")
+                # Repeated route churn, hidden theme change and abandoned chart ownership.
+                server.scenario="normal"
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();errors=[]
+                page.on("pageerror",lambda error:errors.append(str(error)))
+                page.goto(base+"/#/trends",wait_until="load")
+                page.wait_for_selector(".trend-card .product-echarts[data-engine=echarts]")
+                page.evaluate("""()=>{const holder=document.createElement('div');holder.id='v68-chart-test';document.body.append(holder);const host=RakursProductCharts.bars({label:'test',unit:'kW',entries:[{name:'x',value:1}]});holder.append(host);}""")
+                page.wait_for_selector("#v68-chart-test [data-engine=echarts]")
+                initial_color=page.evaluate("""()=>echarts.getInstanceByDom(document.querySelector('#v68-chart-test .product-echarts-canvas')).getOption().xAxis[0].axisLabel.color""")
+                page.evaluate("""()=>{document.querySelector('#v68-chart-test').hidden=true;document.body.dataset.theme=document.body.dataset.theme==='dark'?'light':'dark';}""")
+                page.wait_for_timeout(150)
+                page.evaluate("document.querySelector('#v68-chart-test').hidden=false")
+                page.wait_for_function("""color=>echarts.getInstanceByDom(document.querySelector('#v68-chart-test .product-echarts-canvas')).getOption().xAxis[0].axisLabel.color!==color""",arg=initial_color)
+                page.evaluate("document.querySelector('#v68-chart-test').remove()")
+                page.evaluate("location.hash='#/system'")
+                page.wait_for_selector(".product-health")
+                page.wait_for_function("RakursProductCharts.diagnostics().instances===0 && RakursProductCharts.diagnostics().pending===0")
+                page.evaluate("""()=>{RakursProductCharts.bars({label:'abandoned',unit:'kW',entries:[{name:'x',value:1}]});}""")
+                page.wait_for_function("RakursProductCharts.diagnostics().pending===0",timeout=10000)
+                for _ in range(8):
+                    page.evaluate("location.hash='#/trends'")
+                    page.wait_for_selector(".trend-card .product-echarts[data-engine=echarts]")
+                    page.evaluate("location.hash='#/system'")
+                    page.wait_for_selector(".product-health")
+                    page.wait_for_function("RakursProductCharts.diagnostics().instances===0 && RakursProductCharts.diagnostics().pending===0 && RakursV7.diagnostics().scopes===0 && RakursV7.diagnostics().flowFrames===0")
+                    assert page.locator(".product-echarts-canvas").count()==0
+                assert not errors,errors
+                context.close()
+                print("RAKURS_V68_REPEATED_ROUTE_DISPOSAL_AND_HIDDEN_THEME=PASS")
+                # Overview controls must not be destroyed by a periodic refresh.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page()
+                page.goto(base+"/",wait_until="load");wait_rendered(page)
+                page.wait_for_function("RakursV7.canAutoRefresh()")
+                settings=page.locator(".rv7-layout-settings")
+                settings.locator("summary").click()
+                assert not page.evaluate("RakursV7.canAutoRefresh()")
+                assert page.evaluate("RakursV7.updateDevices(document.querySelector('.v7-host'),[],null)===false")
+                assert settings.get_attribute("open") is not None
+                settings.locator("summary").click()
+                page.wait_for_function("RakursV7.canAutoRefresh()")
+                date=page.get_by_label("Кінцева дата архіву")
+                date.focus()
+                assert not page.evaluate("RakursV7.canAutoRefresh()")
+                date.evaluate("el=>el.blur()")
+                page.wait_for_function("RakursV7.canAutoRefresh()")
+                assert page.evaluate("RakursV7.diagnostics().flowFrames===0")
+                context.close()
+                print("RAKURS_V68_OVERVIEW_REFRESH_INTERACTION_GUARD=PASS")
                 # Real standalone server-rendered templates, both themes on desktop and phone.
                 for width,height in [(390,844),(1440,900)]:
                     context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")

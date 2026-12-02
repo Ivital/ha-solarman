@@ -1469,7 +1469,7 @@ async function render() {
       return;
     }
     preparedV7Devices = preparedV7Devices || [];
-    state.overviewSignature=overviewSignature(preparedV7Devices);
+    state.overviewSignature=overviewSignature(preparedV7Devices,state.status);
     // V7 consumes only device-scoped parallel endpoints, not legacy /latest.
     primedValues = {};
   }
@@ -1541,7 +1541,10 @@ async function render() {
     case "settings": await renderSettings(cycle); break;
   }
 }
-function overviewSignature(devices){return JSON.stringify((devices||[]).map(d=>[d.device_key,d.telemetry_error,Object.entries(d.values||{}).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,v.value_decimal,v.observed_at_utc,v.quality,v.sign_verified,v.register_verified])]));}
+function overviewSignature(devices,status){
+  const dataState=window.RakursV7Model?.snapshot?.({devices:devices||[],status})?.data_state??null;
+  return JSON.stringify([dataState,status?.collector?.enabled,status?.collector_active,status?.physical_topology_verified,status?.register_semantics_verified,(devices||[]).map(d=>[d.device_key,d.slot_no,d.telemetry_error,Object.entries(d.values||{}).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,v.value_decimal,v.unit,v.observed_at_utc,v.quality,v.sign_verified,v.register_verified])])]);
+}
 async function refreshOverviewInPlace(){
   if(state.autoBusy||state.route!=="overview"||document.hidden||!window.RakursV7?.canAutoRefresh?.())return;
   state.autoBusy=true;
@@ -1551,13 +1554,14 @@ async function refreshOverviewInPlace(){
     if(!current(cycle))return;
     const devices=results[0].status==="fulfilled"?results[0].value:null;
     const nextStatus=results[1].status==="fulfilled"?results[1].value:null;
-    const statusChanged=JSON.stringify([state.status?.collector?.enabled,state.status?.collector_active,state.status?.physical_topology_verified,state.status?.register_semantics_verified])!==JSON.stringify([nextStatus?.collector?.enabled,nextStatus?.collector_active,nextStatus?.physical_topology_verified,nextStatus?.register_semantics_verified]);
     state.status=nextStatus;updateConnection(nextStatus!==null);
     if(!devices?.length||devices.some(d=>d.telemetry_error)||!window.RakursV7.canAutoRefresh())return;
-    if(statusChanged||overviewSignature(devices)!==state.overviewSignature){
-      // Replace only the overview component; preserve navigation, theme, and scroll.
+    const signature=overviewSignature(devices,nextStatus);
+    if(signature!==state.overviewSignature){
+      // Commit the signature only after the view has actually accepted the update.
+      // Freshness can change even when counter values and timestamps have not.
       const host=main.querySelector(".v7-host");
-      if(host){state.overviewSignature=overviewSignature(devices);window.RakursV7.updateDevices(host,devices,state.status);}
+      if(host&&window.RakursV7.updateDevices(host,devices,nextStatus))state.overviewSignature=signature;
     }
   }catch(_error){/* Keep last successfully displayed readings. */}
   finally{state.autoBusy=false;}

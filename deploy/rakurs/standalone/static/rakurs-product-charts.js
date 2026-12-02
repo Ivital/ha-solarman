@@ -6,7 +6,8 @@
  else root.RakursProductCharts=api;
 })(typeof window!=="undefined"?window:globalThis,function(root){
  const entries=new Set();
- let cursor=null,range=null,scheduled=0,observer=null,resizer=null,theme=null,hoverFrame=0,pendingHover=null;
+ let cursor=null,range=null,scheduled=0,observer=null,resizer=null,hoverFrame=0,pendingHover=null,orphanSweep=0;
+ const ORPHAN_GRACE_MS=5000;
  const validNumber=v=>v===null||v===undefined||v===""?null:Number.isFinite(Number(v))?Number(v):null;
  function canonical(stamp){
   const t=Date.parse(stamp);if(!Number.isFinite(t))return null;
@@ -54,19 +55,39 @@
  function nearest(values,target){let lo=0,hi=values.length-1;if(!values.length||!Number.isFinite(target))return -1;while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}return lo&&target-values[lo-1]<=values[lo]-target?lo-1:lo;}
  function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
  function schedule(){if(scheduled)return;scheduled=root.requestAnimationFrame(scan);}
+ function scheduleOrphanSweep(delay){
+  if(orphanSweep)root.clearTimeout(orphanSweep);
+  orphanSweep=root.setTimeout(()=>{orphanSweep=0;schedule();},Math.max(1,Math.ceil(delay)));
+ }
  function scan(){
   root.RakursV7?.releaseDetachedCharts?.();
-  scheduled=0;const nextTheme=root.document.body?.dataset.theme||"light",changed=theme!==nextTheme;theme=nextTheme;
+  scheduled=0;const nextTheme=root.document.body?.dataset.theme||"light";
+  let nextSweep=Infinity;
   for(const e of entries){
-   if(!e.host.isConnected){if(e.seen||performance.now()-e.created>5000)e.dispose();continue;}
+   if(!e.host.isConnected){
+    const remaining=ORPHAN_GRACE_MS-(performance.now()-e.created);
+    if(e.seen||remaining<=0)e.dispose();else nextSweep=Math.min(nextSweep,remaining);
+    continue;
+   }
    e.seen=true;
-   if(!e.canvas.clientWidth||!e.canvas.clientHeight)continue;
-   try{if(!e.chart)e.mount();else if(changed)e.redraw();}
+   const width=e.canvas.clientWidth,height=e.canvas.clientHeight;
+   if(!width||!height){e.size=null;continue;}
+   try{
+    if(!e.chart)e.mount();
+    else{
+     if(!e.size||e.size[0]!==width||e.size[1]!==height)e.chart.resize();
+     if(e.theme!==nextTheme)e.redraw();
+    }
+    e.theme=nextTheme;e.size=[width,height];
+   }
    catch(error){console.warn("RAKURS product chart fallback",error);e.fallback();}
   }
+  if(Number.isFinite(nextSweep))scheduleOrphanSweep(nextSweep);
+  else if(orphanSweep){root.clearTimeout(orphanSweep);orphanSweep=0;}
  }
  function disposeAll(){
   if(scheduled)root.cancelAnimationFrame(scheduled);scheduled=0;
+  if(orphanSweep)root.clearTimeout(orphanSweep);orphanSweep=0;
   if(hoverFrame)root.cancelAnimationFrame(hoverFrame);hoverFrame=0;pendingHover=null;
   for(const e of [...entries])e.dispose();
   observer?.disconnect();resizer?.disconnect();observer=null;resizer=null;
@@ -77,7 +98,7 @@
    if(records.some(r=>r.type==="attributes"||r.type==="childList"&&[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&!n.closest?.(".product-echarts-canvas"))))schedule();
   });
   observer.observe(root.document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["data-theme","open","hidden"]});
-  resizer=new ResizeObserver(records=>{for(const r of records){const e=r.target.__rakursProductEntry;if(!e)continue;if(e.chart&&r.target.clientWidth&&r.target.clientHeight)e.chart.resize();else schedule();}});
+  resizer=new ResizeObserver(records=>{if(records.some(r=>r.target.__rakursProductEntry))schedule();});
  }
  function bars(config){
   if(!available()||!config.entries?.length)return null;
@@ -140,6 +161,72 @@
   if(key==="battery_charge_total")return dark?"#3ea68e":"#176f60";
   if(key==="grid_export_total")return dark?"#e6a3bc":"#b65079";
   return color(key==="pv"?"pv_power":key,1,dark);
+ }
+ // Accounting Sankey: all links end at a common ledger, never infer source-to-sink attribution.
+ const balanceFlows=[
+  ["pv1","PV Deye №1","in"],["pv2","PV Deye №2","in"],
+  ["grid_import_total","Імпорт мережі","in"],["battery_discharge_total","Розряд АКБ","in"],
+  ["load_energy_total","Будинок","out"],["grid_export_total","Експорт мережі","out"],
+  ["battery_charge_total","Заряд АКБ","out"]
+ ];
+ function balanceFlowModel(summary){
+  if(!summary?.channels||!(summary.matched_buckets>0))return null;
+  const flows=balanceFlows.map(([key,label,side])=>({key,label,side,value:validNumber(summary.channels[key])}));
+  if(flows.some(f=>f.value===null||f.value<0))return null;
+  const incoming=flows.filter(f=>f.side==="in").reduce((s,f)=>s+f.value,0);
+  const outgoing=flows.filter(f=>f.side==="out").reduce((s,f)=>s+f.value,0);
+  const residual=validNumber(summary.residual_kwh), reportedIn=validNumber(summary.incoming_kwh),reportedOut=validNumber(summary.outgoing_kwh);
+  const tolerance=1e-9*Math.max(1,incoming,outgoing);
+  if(residual===null||reportedIn===null||reportedOut===null||Math.abs(incoming-reportedIn)>tolerance||Math.abs(outgoing-reportedOut)>tolerance||Math.abs(incoming-outgoing-residual)>tolerance)return null;
+  if(residual!==0)flows.push({key:"residual",label:"Нев’язка обліку",side:residual>0?"out":"in",value:Math.abs(residual)});
+  return {flows,incoming,outgoing,residual,total:Math.max(incoming,outgoing)};
+ }
+ function balanceComparison(current,reference){
+  const a=balanceFlowModel(current),b=balanceFlowModel(reference);
+  if(!a||!b)return null;
+  const complete=s=>Number(s.expected_seconds)>0&&Number(s.matched_seconds)===Number(s.expected_seconds)&&Number(s.full_buckets)===Number(s.expected_buckets);
+  const comparable=complete(current)&&complete(reference);
+  return {comparable,rows:balanceFlows.map(([key,label])=>{
+   const value=a.flows.find(f=>f.key===key).value,previous=b.flows.find(f=>f.key===key).value;
+   return {key,label,value,previous,delta:comparable?value-previous:null,percent:comparable&&previous>0?100*(value-previous)/previous:null};
+  })};
+ }
+ function balanceDiagram(summary){
+  const model=balanceFlowModel(summary);if(!model||!root.document)return null;
+  const host=document.createElement("section");host.className="product-balance-flow";
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 720 320");svg.setAttribute("width","100%");svg.setAttribute("role","img");svg.setAttribute("aria-label","Потоки за узгодженими лічильниками через спільний вузол обліку");host.appendChild(svg);
+  const make=(tag,attrs,content)=>{const el=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));if(content!==undefined)el.textContent=content;svg.appendChild(el);return el;};
+  const fmt=v=>v.toLocaleString("uk-UA",{maximumFractionDigits:3})+" кВт·год";
+  const detail=document.createElement("p");detail.className="subtle";detail.setAttribute("role","status");detail.textContent="Оберіть канал для перегляду його частки.";
+  const controls=document.createElement("div");controls.className="rakurs-energy-legend";controls.setAttribute("aria-label","Канали енергобалансу");
+  const paths=[],buttons=[];let active=null;
+  function choose(key){
+   active=active===key?null:key;
+   for(const item of paths)item.path.setAttribute("opacity",active===null||active===item.key?".82":".15");
+   for(const b of buttons)b.setAttribute("aria-pressed",String(b.dataset.flow===active));
+   const flow=model.flows.find(f=>f.key===active);
+   detail.textContent=flow?flow.label+": "+fmt(flow.value)+(model.total>0?" · "+(100*flow.value/model.total).toLocaleString("uk-UA",{maximumFractionDigits:2})+"% від більшої сторони балансу":""):"Оберіть канал для перегляду його частки.";
+  }
+  const palette={pv1:"#d89b26",pv2:"#d46b35",grid_import_total:"#8266b8",grid_export_total:"#8266b8",battery_discharge_total:"#259b83",battery_charge_total:"#259b83",load_energy_total:"#367fc5",residual:"#86909d"};
+  const scale=model.total>0?194/model.total:0;
+  const hubX=350,hubW=20;
+  make("rect",{x:hubX,y:52,width:hubW,height:194,rx:4,fill:"currentColor",opacity:.24});
+  make("text",{x:360,y:31,"text-anchor":"middle",fill:"currentColor","font-size":13},"Вузол обліку");
+  for(const side of ["in","out"]){
+   const rows=model.flows.filter(f=>f.side===side);let offset=52,edge=30;
+   rows.forEach((f,i)=>{
+    const left=side==="in",thickness=f.value*scale,center=offset+thickness/2,y=edge+thickness/2;
+    edge+=thickness+18;
+    const start=left?158:hubX+hubW,end=left?hubX:562,sy=left?y:center,ey=left?center:y;
+    if(thickness>0){const path=make("path",{d:"M "+start+" "+sy+" C "+(start+70)+" "+sy+" "+(end-70)+" "+ey+" "+end+" "+ey,fill:"none",stroke:palette[f.key],"stroke-width":thickness,opacity:.82});paths.push({key:f.key,path});}
+    offset+=thickness;
+    const x=left?8:712,anchor=left?"start":"end";
+    make("text",{x,y:y+4,fill:"currentColor","font-size":13,"text-anchor":anchor},f.label);
+    const b=document.createElement("button");b.type="button";b.dataset.flow=f.key;b.textContent=f.label+" · "+fmt(f.value);b.setAttribute("aria-pressed","false");b.onclick=()=>choose(f.key);controls.appendChild(b);buttons.push(b);
+   });
+  }
+  host.append(controls,detail);return host;
  }
  function energyProfile(config){
   if(!available()||!config.buckets?.some(b=>energyMetrics.some(([key])=>energyReading(b,key).value!==null)))return null;
@@ -272,5 +359,5 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
+ return Object.freeze({canonical,micros,points,chartDomain,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });

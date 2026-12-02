@@ -17,6 +17,9 @@ from . import pv_profile
 CONFIG=Path("/etc/rakurs/pv-forecast.json")
 CACHE=Path("/var/cache/rakurs-weather/pv-forecast.json")
 MIN_INTERVAL=10800
+HISTORY_SECONDS=7*86400
+HISTORY_LIMIT=64
+MIN_EVALUATION_LEAD=10800
 
 def validate(value,site):
     if not isinstance(value,dict):raise ValueError("Invalid PV config")
@@ -109,6 +112,60 @@ def save(path,value):
     finally:
         if os.path.exists(name):os.unlink(name)
 
+def forecast_snapshot(result,issued_at):
+    """Persist only predictions actually available when the provider replied."""
+    issued=float(issued_at)
+    rows=[]
+    for a in result["arrays"]:
+        for h in a["hours"]:
+            start=int(datetime.fromisoformat(h["start_utc"].replace("Z","+00:00")).timestamp())
+            kw=h["kw"]
+            if start>=issued+MIN_EVALUATION_LEAD and kw is not None:
+                rows.append([a["slot"],start,kw])
+    return {"issued_at":issued,"rows":rows}
+
+def history_at(history,now):
+    """Bound retention, even after errors; do not promote legacy cache to history."""
+    if not isinstance(history,list):return []
+    return [h for h in history if isinstance(h,dict) and isinstance(h.get("issued_at"),(int,float))
+            and now-HISTORY_SECONDS<=h["issued_at"]<=now and isinstance(h.get("rows"),list)][-HISTORY_LIMIT:]
+
+def select_history(history,now):
+    """Latest forecast available at least three hours before each completed UTC hour."""
+    selected={}
+    for h in history_at(history,now):
+        issued=h["issued_at"]
+        for row in h["rows"]:
+            if not isinstance(row,list) or len(row)!=3:continue
+            slot,start,value=row
+            if (type(slot) is not int or slot not in (1,2) or type(start) is not int or start%3600
+                    or start+3600>now or start-issued<MIN_EVALUATION_LEAD
+                    or not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value) or value<0):
+                continue
+            key=(slot,start)
+            if key not in selected or issued>selected[key]["issued_at"]:
+                selected[key]={"issued_at":issued,"forecast_kwh":value}
+    return selected
+
+def read_forecast_history(now=None,path=None):
+    """Read-only: no provider call, no cache mutation, no retrospective reconstruction."""
+    now=time.time() if now is None else now
+    try:
+        config=load_config()
+        if config is None:return "not_configured",{}
+        identity=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+        fd=os.open(path or CACHE,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,"r",encoding="utf-8") as stream:
+            st=os.fstat(stream.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size>1_000_000:raise ValueError("Invalid cache")
+            cached=json.load(stream)
+        if cached.get("identity")!=identity:return "configuration_changed",{}
+        records=select_history(cached.get("history",[]),now)
+        return ("available" if records else "no_completed_forecasts"),records
+    except FileNotFoundError:return "no_history",{}
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
+        return "unavailable",{}
+
 def cached_forecast(config,now,path=None,fetch=None):
     path=path or CACHE
     fetch=fetch or weather.retrieve
@@ -127,7 +184,8 @@ def cached_forecast(config,now,path=None,fetch=None):
         try:next_at=max(float(cached.get("next",0)),float(cached.get("attempted_at",0))+MIN_INTERVAL)
         except (ValueError,TypeError):next_at=0
         if now>=next_at:
-            cached={"identity":identity,"attempted_at":now,"next":now+MIN_INTERVAL,"error":"refresh_interrupted"}
+            history=history_at(cached.get("history",[]),now) if cached.get("identity")==identity else []
+            cached={"identity":identity,"attempted_at":now,"next":now+MIN_INTERVAL,"error":"refresh_interrupted","history":history}
             save(path,cached)
             try:
                 payloads=[]
@@ -139,7 +197,9 @@ def cached_forecast(config,now,path=None,fetch=None):
                     payloads.append({"hourly":{"time":payload["hourly"]["time"],"global_tilted_irradiance":payload["hourly"]["global_tilted_irradiance"]},
                                      "hourly_units":{"global_tilted_irradiance":payload["hourly_units"]["global_tilted_irradiance"]}})
                 model(payloads,config,now)
-                cached.update(payloads=payloads,at=now,error=None)
+                issued=time.time()
+                snapshot=forecast_snapshot(model(payloads,config,issued),issued)
+                cached.update(payloads=payloads,at=issued,error=None,history=history_at(history+[snapshot],issued))
             except HTTPError as exc:
                 cached["error"]="provider_throttle" if exc.code==429 else "provider_http_error"
                 try:cached["next"]=max(cached["next"],now+int(exc.headers.get("Retry-After","0")))

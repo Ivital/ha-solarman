@@ -138,3 +138,30 @@ with tempfile.TemporaryDirectory() as folder:
     with patch.object(pv,"load_config",return_value={**config,"arrays":[dict(config["arrays"][0],tilt=45),config["arrays"][1]]}):
         assert pv.peek_forecast(now,path)["state"]=="stale_or_unavailable"
 print("RAKURS_V62_PV_CACHE_READ_ONLY=PASS")
+
+# V68: prospective receipts, zero forecasts, lead time, retention and read-only history.
+with tempfile.TemporaryDirectory() as folder:
+    path=Path(folder)/"pv.json"
+    start=(now//3600+4)*3600
+    issued=now
+    snapshot={"issued_at":issued,"rows":[[1,start,0],[2,start,2],[1,start-7200,9]]}
+    later={"issued_at":start-3600,"rows":[[1,start,99]]}
+    old={"issued_at":now-8*86400,"rows":[[1,start,100]]}
+    selected=pv.select_history([old,snapshot,later],start+3600)
+    assert selected[(1,start)]["forecast_kwh"]==0
+    assert selected[(2,start)]["forecast_kwh"]==2
+    assert (1,start-7200) not in selected
+    assert pv.select_history([snapshot],start)=={}
+    import hashlib,json
+    identity=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+    pv.save(path,{"identity":identity,"history":[snapshot],"error":"provider_connection"})
+    saved=path.read_bytes()
+    with patch.object(pv,"load_config",return_value=config),patch.object(pv.weather,"retrieve") as remote:
+        state,rows=pv.read_forecast_history(start+3600,path)
+        assert state=="available" and rows==selected
+        remote.assert_not_called()
+    assert path.read_bytes()==saved
+    pv.save(path,{"identity":identity,"payloads":[p,p],"at":now})
+    with patch.object(pv,"load_config",return_value=config):
+        assert pv.read_forecast_history(start+3600,path)==("no_completed_forecasts",{})
+print("RAKURS_V68_FORECAST_HISTORY_CAUSAL_READ_ONLY=PASS")

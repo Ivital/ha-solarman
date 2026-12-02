@@ -126,6 +126,32 @@ async function renderEnergyBalance(cycle,host,devices){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(value)+(value==null?"":" кВт·год")),element("small","subtle",note));stats.appendChild(tile);
       }
       add(out,stats,element("p","subtle",s.matched_buckets+" / "+s.expected_buckets+" інтервалів · "+s.full_buckets+" повних · "+pretty(s.coverage_pct,2)+"% тривалості узгоджених вікон. Підсумки лише за ними."));
+      const diagram=productCharts()?.balanceDiagram?.(s);
+      if(diagram)add(out,element("h3","","Структура енергетичних потоків"),diagram,element("p","subtle","Потоки через спільний вузол обліку. Нев’язка позначається окремо; це не виміряні втрати та не розподіл від конкретного джерела до споживача."));
+      const compare=element("details",""),compareControls=element("div","product-analytics-controls"),compareOut=element("div","");
+      const reference=element("input","");reference.type="date";reference.value=date.value;reference.setAttribute("aria-label","Дата періоду порівняння");
+      const compareRun=element("button","rv7-range","Порівняти");compareRun.type="button";
+      const periodLabel=period.options[period.selectedIndex].textContent;
+      add(compareControls,reference,compareRun);add(compare,element("summary","","Порівняння періодів · "+periodLabel),compareControls,compareOut);out.appendChild(compare);
+      let compareRevision=0;
+      reference.onchange=()=>{compareRevision++;compareRun.disabled=false;compareOut.replaceChildren();};
+      compareRun.onclick=async()=>{
+        if(!reference.value)return;
+        const id=++compareRevision,requested=reference.value;compareRun.disabled=true;
+        compareOut.replaceChildren(element("p","subtle","Читання періоду порівняння…"));
+        try{
+          const previous=await api("/energy/balance?"+new URLSearchParams({period:data.period,date:requested}));
+          if(!current(cycle)||token!==revision||id!==compareRevision||!box.open||!compare.isConnected)return;
+          const result=productCharts()?.balanceComparison?.(s,previous.summary);
+          if(!result){compareOut.replaceChildren(createEmpty("Порівняння недоступне","Немає узгоджених лічильників в одному з періодів."));return;}
+          const wrap=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),body=element("tbody",""),tr=element("tr","");
+          for(const label of ["Канал",data.date,previous.date,"Різниця, кВт·год","Зміна, %"])tr.appendChild(element("th","",label));head.appendChild(tr);
+          for(const r of result.rows){const row=element("tr","");for(const value of [r.label,val(r.value),val(r.previous),val(r.delta),val(r.percent)])row.appendChild(element("td","",value));body.appendChild(row);}
+          add(table,head,body);wrap.appendChild(table);
+          compareOut.replaceChildren(element("p","subtle","Покриття: "+pretty(s.coverage_pct,2)+"% / "+pretty(previous.summary.coverage_pct,2)+"%. "+(result.comparable?"Різниця підсумків за повними періодами; тривалість періодів може різнитися.":"Неповне покриття: зміна не розраховується.")),wrap);
+        }catch(_){if(current(cycle)&&token===revision&&id===compareRevision&&compare.isConnected)compareOut.replaceChildren(createEmpty("Порівняння недоступне","Повторіть запит."));}
+        finally{if(id===compareRevision)compareRun.disabled=false;}
+      };
       const allocation=data.allocation_bounds;
       if(allocation){
         const fmtRange=(m,unit)=>m?.lower_pct==null?"—":pretty(Number(m.lower_pct),2)+(Number(m.lower_pct)===Number(m.upper_pct)?"":" – "+pretty(Number(m.upper_pct),2))+unit;
