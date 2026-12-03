@@ -8,8 +8,12 @@ const crypto = require("node:crypto");
 const root = path.join(__dirname, "../deploy/rakurs/standalone");
 const js = fs.readFileSync(path.join(root, "static/app-parallel-twin-20261125.js"), "utf8");
 // Derive the expected cache key independently from the actual route module bytes.
-const equipmentBytes = fs.readFileSync(path.join(root, "static/rakurs-equipment-routes.js"));
-const equipmentVersion = "git-" + crypto.createHash("sha1").update("blob " + equipmentBytes.length + "\0").update(equipmentBytes).digest("hex").slice(0,16);
+function routeVersion(name) {
+  const bytes = fs.readFileSync(path.join(root, "static", name));
+  return "git-" + crypto.createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex").slice(0,16);
+}
+const equipmentVersion = routeVersion("rakurs-equipment-routes.js");
+const systemVersion = routeVersion("rakurs-system-routes.js");
 const css = fs.readFileSync(path.join(root, "static/clarity-ui-20261124.css"), "utf8");
 const chartCss = fs.readFileSync(path.join(root, "static/parallel-twin-20261125.css"), "utf8");
 const energyBoardJs = fs.readFileSync(path.join(root,"static/rakurs-energy-board-20261126.js"),"utf8");
@@ -143,7 +147,8 @@ function prepare(mode = "seeded") {
         {groups:{pv:[{key:"pv_power",label:"PV power"}]},all_metric_count:316}
       : url.includes("/status") ?
         {mode:"real",displayed_signals:316,registered_devices:2,
-         has_real_samples:true,collector_active:false}
+         has_real_samples:true,has_stored_samples:true,stored_signal_count:316,
+         stored_samples_provenance_verified:false,live_telemetry_ready:false,collector_active:false}
       : url.includes("/signals") ?
         {signals:[{signal_key:"pv_power",label_uk:"PV power",unit:"кВт"}]}
       : url.includes("/auth") ? mode === "admin" ? {authenticated:true,username:"admin",role:"admin",csrf:"token"} : {authenticated:false}
@@ -202,7 +207,7 @@ function prepare(mode = "seeded") {
   doc.head={appendChild(script){
     requestedModules.push(script.src);
     const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system|archive|equipment|trend|parallel)-routes\.js)\?v=([^&]+)$/);
-    if(match)assert.equal(match[2],match[1]==="rakurs-trend-routes.js"?"git-3a3fbfd0134dd8aa":match[1]==="rakurs-event-routes.js"?"git-1233249e9d3be2b9":match[1]==="rakurs-system-routes.js"?"git-9db1ec070dc81de6":match[1]==="rakurs-archive-routes.js"?"git-74c341612aaa2d38":match[1]==="rakurs-equipment-routes.js"?equipmentVersion:match[1]==="rakurs-parallel-routes.js"?"git-31fd33154ef417c1": "rakurs-energy-monitor-20261129-54"+(match[1]==="rakurs-equipment-routes.js"?"-r25":match[1]==="rakurs-parallel-routes.js"?"-r14":""));
+    if(match)assert.equal(match[2],match[1]==="rakurs-trend-routes.js"?"git-3a3fbfd0134dd8aa":match[1]==="rakurs-event-routes.js"?"git-1233249e9d3be2b9":match[1]==="rakurs-system-routes.js"?systemVersion:match[1]==="rakurs-archive-routes.js"?"git-74c341612aaa2d38":match[1]==="rakurs-equipment-routes.js"?equipmentVersion:match[1]==="rakurs-parallel-routes.js"?"git-31fd33154ef417c1": "rakurs-energy-monitor-20261129-54"+(match[1]==="rakurs-equipment-routes.js"?"-r25":match[1]==="rakurs-parallel-routes.js"?"-r14":""));
     assert(match,"Unexpected route module URL: "+script.src);
     script.remove=()=>{};
     vm.runInNewContext(fs.readFileSync(path.join(root,"static",match[1]),"utf8"),sandbox,{filename:match[1]});
@@ -779,6 +784,11 @@ async function run() {
   const systemText=descendants(app.main).map(x=>x.textContent||"").join("|");
   assert(systemText.includes("Пристрої у базі"));
   assert(systemText.includes("Показники у базі"));
+  assert(systemText.includes("Походження архіву"));
+  const liveCard=byClass(app.main,"product-phase-card").find(card=>descendants(card).some(n=>n.textContent==="Телеметрія в реальному часі"));
+  assert(liveCard,"Dedicated live telemetry card must be present");
+  assert(descendants(liveCard).some(n=>n.tagName==="strong"&&n.textContent==="Не підтверджено"),"Stored data cannot imply live telemetry readiness");
+  assert.equal(app.requestedModules.filter(u=>u.endsWith("rakurs-system-routes.js?v="+systemVersion)).length,1);
   assert(systemText.includes("2"), "Only two Deye devices remain after cleanup");
   assert(!systemText.includes("sim_deye20k"));
   assert(!systemText.includes("simulated"));

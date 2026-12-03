@@ -1497,6 +1497,10 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(obj["data_source"], "mysql")
         self.assertEqual(obj["registered_devices"], 0)
         self.assertFalse(obj["has_real_samples"])
+        self.assertFalse(obj["has_stored_samples"])
+        self.assertEqual(obj["stored_signal_count"], 0)
+        self.assertFalse(obj["stored_samples_provenance_verified"])
+        self.assertFalse(obj["live_telemetry_ready"])
         self.assertFalse(obj["home_assistant_dependency"])
 
     def test_status_counts_all_mysql_devices_without_quality_filter(self):
@@ -1517,6 +1521,10 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(status["mode"], "real")
             self.assertEqual(status["displayed_signals"], 316)
             self.assertTrue(status["has_real_samples"])
+            self.assertTrue(status["has_stored_samples"])
+            self.assertEqual(status["stored_signal_count"], 316)
+            self.assertFalse(status["stored_samples_provenance_verified"])
+            self.assertFalse(status["live_telemetry_ready"])
 
     def test_collector_uses_heartbeat_success_and_state_not_just_switch(self):
         from datetime import timezone, timedelta
@@ -1526,6 +1534,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.data_one = lambda sql, _: runtime if "FROM rakurs_poll_settings p" in sql else None
         result = self.client.get("/api/v1/status").get_json()
         self.assertTrue(result["collector_active"])
+        self.assertFalse(result["live_telemetry_ready"], "Raw probe success is not decoded telemetry")
         self.assertFalse(result["collector"]["telemetry_decoder_ready"])
         self.assertFalse(result["register_semantics_verified"])
         runtime["last_success_utc"] = now-timedelta(hours=1)

@@ -335,6 +335,9 @@ async function renderSystem(cycle) {
   const healthGrid=element("div","product-comparison-grid system-service-grid");
   const collector=status?.collector;
   for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",collector?.worker_online?"Працює":polling?.worker_online?"Працює":"Не підтверджено",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",collector?.collector_active?"Є успішне читання":polling?.enabled===true?"Немає підтвердженого читання":polling?.enabled===false?"Вимкнено":"Невідомо",collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",collector?.telemetry_decoder_ready?"Готове":"Не підтверджено","Не ототожнюється з доступністю RS485"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
+  const telemetry=element("article","product-phase-card");
+  add(telemetry,element("small","","Телеметрія в реальному часі"),element("strong","",status?.live_telemetry_ready===true?"Готовність підтверджено":"Не підтверджено"),element("p","subtle","Наявність архіву або успішний Modbus-запит не підтверджують декодування фізичних вимірювань."));
+  healthGrid.appendChild(telemetry);
   diagnostic.appendChild(healthGrid);
   diagnostic.appendChild(element("h3","system-device-heading","Фізичні джерела Modbus"));
   const deviceGrid=element("div","product-comparison-grid system-device-grid");
@@ -358,7 +361,8 @@ async function renderSystem(cycle) {
     ["База", "rakurs"],
     ["Джерело", "MySQL"],
     ["Пристрої у базі", status ? status.registered_devices : "—"],
-    ["Показники у базі", status ? status.displayed_signals : "—"],
+    ["Показники у базі", status ? (status.stored_signal_count ?? status.displayed_signals ?? "—") : "—"],
+    ["Походження архіву", status?.stored_samples_provenance_verified===true ? "Підтверджено" : "Не підтверджено"],
     ["Автоматичне опитування", polling?.actively_polling ? "Виконується" : polling?.enabled===true ? "Увімкнено, агент не підтверджений" : polling?.enabled===false ? "Вимкнено" : "Невідомо"]
   ].forEach(pair => {
     const item = element("div", "");

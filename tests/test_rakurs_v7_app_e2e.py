@@ -153,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/status":
             self.reply({"mode": "real", "registered_devices": 2,
                         "displayed_signals": 10, "has_real_samples": True,
+                        "has_stored_samples": True, "stored_signal_count": 10,
+                        "stored_samples_provenance_verified": False, "live_telemetry_ready": False,
                         "collector_active": False,
                         "physical_topology_verified": False,
                         "register_semantics_verified": False})
@@ -1073,7 +1075,12 @@ def run():
                             page.wait_for_function("document.querySelector(\".event-count-card strong\").textContent !== \"…\"")
                         if route=="system":
                             assert page.locator(".product-health").count()==1
-                            assert page.locator(".system-service-grid .product-phase-card").count()==4
+                            cards=page.locator(".system-service-grid .product-phase-card")
+                            assert cards.count()==5
+                            live=cards.filter(has_text="Телеметрія в реальному часі")
+                            assert live.count()==1
+                            assert live.locator("strong").inner_text()=="Не підтверджено"
+                            assert "Походження архіву" in page.locator("main").inner_text()
                             assert page.locator(".system-device-grid .product-phase-card").count()==2
                             assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/status').length""")==1
                             assert "Фізичне приймання ще не виконано" in page.locator(".capture-review").inner_text()

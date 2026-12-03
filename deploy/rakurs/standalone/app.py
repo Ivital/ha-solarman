@@ -468,9 +468,16 @@ def status():
         "data_source": "mysql", "mode": "real", "database": SCHEMA,
         "mysql_host": HOST,
         "registered_devices": devices["n"] if devices else 0,
+        # Legacy aliases describe stored inventory only, not physical verification.
         "verified_signals": total_signals,
         "displayed_signals": total_signals,
-        "has_real_samples": bool(sample), "collector_active": collector["collector_active"],
+        "has_real_samples": bool(sample),
+        "has_stored_samples": bool(sample),
+        "stored_signal_count": total_signals,
+        # The current archive mixes unverified sources; raw probes are not decoded ingest.
+        "stored_samples_provenance_verified": False,
+        "live_telemetry_ready": False,
+        "collector_active": collector["collector_active"],
         "collector": serialize(collector), "physical_topology_verified": False,
         "register_semantics_verified": False,
         "home_assistant_dependency": False,
