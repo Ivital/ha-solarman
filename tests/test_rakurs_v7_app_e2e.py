@@ -997,10 +997,19 @@ def run():
                         if route in {"history","archive","trends","parallel"}:
                             chart=page.locator("#content .product-timeseries").first
                             label=chart.locator(".product-chart-label")
-                            before=label.text_content()
+                            # Earlier interactions may already have selected Home.
+                            # Verify both endpoints on the same actual chart rather
+                            # than assuming an initial cursor position or DOM order.
                             chart.focus()
+                            page.keyboard.press("End")
+                            end_stamp=chart.get_attribute("data-stamp")
+                            end_label=label.text_content()
                             page.keyboard.press("Home")
-                            assert label.text_content()!=before,route
+                            start_stamp=chart.get_attribute("data-stamp")
+                            assert start_stamp and end_stamp and start_stamp<end_stamp, (route,start_stamp,end_stamp)
+                            assert label.text_content()!=end_label,route
+                            page.keyboard.press("End")
+                            assert chart.get_attribute("data-stamp")==end_stamp,route
                         if route in {"pv","battery","grid","load","inverter"}:
                             if route=="pv":
                                 page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
