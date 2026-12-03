@@ -2,6 +2,42 @@
 /* Route-local engineering views. Dependencies are injected by the dashboard; no boot side effects. */
 (function(root){
   function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty}){
+const groupLabels={"Info":"Ідентифікація","Control":"Керування","Settings":"Налаштування","Grid Parameters":"Параметри мережі","Work Mode":"Режим роботи"};
+function groupLabel(name){return groupLabels[name]||name||"Інше";}
+const fieldLabels={
+  "Device":"Тип пристрою","Device Modbus Address":"Адреса Modbus","Device Protocol Version":"Версія протоколу",
+  "Device Serial Number":"Серійний номер","Device Rated Power":"Номінальна потужність",
+  "Device MPPTs":"Кількість MPPT","Device Phases":"Кількість фаз",
+  "Battery Equalization":"Напруга вирівнювання АКБ","Battery Absorption":"Напруга абсорбції АКБ",
+  "Battery Float":"Напруга підтримання АКБ","Battery Capacity":"Ємність АКБ",
+  "Battery Max Charging Current":"Максимальний струм заряду","Battery Max Discharging Current":"Максимальний струм розряду",
+  "Battery Shutdown SOC":"SOC вимкнення","Battery Restart SOC":"SOC повторного запуску","Battery Low SOC":"Низький SOC",
+  "Grid Voltage":"Напруга мережі","Time of Use":"Розклад роботи"
+};
+function fieldLabel(name){return fieldLabels[name]||name||"";}
+function fieldQuality(f){
+  if(f.value_decimal==null&&f.value_text==null)return "Немає запису";
+  if(f.quality==="generated")return "Розрахунковий запис";
+  return f.quality?"Якість: "+f.quality+" · фізично не підтверджено":"Походження не підтверджено";
+}
+function pageControls(host,drawPage){
+  const bar=element("div","engineering-pagination");
+  const prev=element("button","more-button","Назад"),next=element("button","more-button","Далі"),status=element("span","subtle");
+  prev.type=next.type="button";status.setAttribute("aria-live","polite");
+  let page=0,total=0;
+  function render(){
+    const size=100,pages=Math.max(1,Math.ceil(total/size));
+    page=Math.max(0,Math.min(pages-1,page));
+    const start=page*size,end=Math.min(start+size,total);
+    drawPage(start,end);
+    prev.disabled=page===0;next.disabled=page+1>=pages;
+    status.textContent=total?(start+1)+"–"+end+" із "+total+" · Сторінка "+(page+1)+"/"+pages:"Немає збігів";
+  }
+  prev.addEventListener("click",()=>{if(!prev.disabled){page--;render();}});
+  next.addEventListener("click",()=>{if(!next.disabled){page++;render();}});
+  add(bar,prev,status,next);host.appendChild(bar);
+  return {reset(n){total=n;page=0;render();}};
+}
 async function renderModbus(cycle) {
   addStatusMessage();
   section("Довідник Modbus · Deye №"+state.selectedSlotNo,
@@ -30,7 +66,7 @@ async function renderModbus(cycle) {
     root.appendChild(element("p","subtle","Значення адреси у полі регістра належить архівному запису. Налаштований Unit ID каналу наведено в «Керуванні»."));
     const groups = [...new Set(fields.map(f => f.group_name || "Інше"))].sort((a,b)=>a.localeCompare(b,"uk",{numeric:true}));
     for (const name of groups) {
-      const option = element("option", "", name);
+      const option = element("option", "", groupLabel(name));
       option.value = name;
       group.appendChild(option);
     }
@@ -42,62 +78,58 @@ async function renderModbus(cycle) {
     const wrapper = element("div", "table-wrap");
     const table = element("table", "data-table modbus-table");
     const thead = element("thead", ""), tr = element("tr", "");
-    ["Група", "Параметр", "Регістр", "Значення", "Од.", "Дата й час"].forEach(t =>
+    ["Група", "Параметр", "Регістр", "Значення", "Од.", "Якість запису", "Дата й час"].forEach(t =>
       tr.appendChild(element("th", "", t)));
     thead.appendChild(tr);
     const tbody = element("tbody", "");
     add(table, thead, tbody);
     wrapper.appendChild(table);
     root.appendChild(wrapper);
-    const more = element("button", "more-button", "Показати ще 100");
-    more.type = "button";
-    root.appendChild(more);
+
     const prepared = fields.map(f => {
-      let addresses = f.registers_json || "[]";
+      let addresses = f.registers_json || "[]", decimalAddresses="";
       try {
-        addresses = JSON.parse(addresses).map(n =>
+        const parsed=JSON.parse(addresses);
+        decimalAddresses=parsed.map(n=>String(n)).join(", ");
+        addresses = parsed.map(n =>
           "0x" + Number(n).toString(16).toUpperCase().padStart(4, "0")).join(", ");
       } catch (_error) {
         addresses = String(addresses);
       }
       return {
-        field: f, addresses,
+        field: f, addresses, decimalAddresses,
         search: ((f.field_name || "") + " " + (f.field_key || "") + " " +
-          (f.group_name || "") + " " + addresses).toLocaleLowerCase("uk")
+          (f.group_name || "") + " " + groupLabel(f.group_name) + " " + fieldLabel(f.field_name) + " " + addresses + " " + decimalAddresses).toLocaleLowerCase("uk")
       };
     });
-    let matches = prepared, displayed = 0;
+    let matches = prepared;
     function drawRows(start, end) {
+      clear(tbody);wrapper.scrollTop=0;
       for (const item of matches.slice(start, end)) {
         const f = item.field;
         const row = element("tr", "");
         const value = f.value_text !== null && f.value_text !== undefined ?
-          String(f.value_text) : f.value_decimal === null ?
+          String(f.value_text) : f.value_decimal == null || f.value_decimal === "" ?
           "—" : pretty(Number(f.value_decimal), 3);
-        [f.group_name || "—", f.field_name || f.field_key,
-         item.addresses || "Розрахунковий", value, f.unit || "—",
+        [groupLabel(f.group_name), fieldLabel(f.field_name)!==f.field_name&&f.field_name ? fieldLabel(f.field_name)+" · "+f.field_name : f.field_name || f.field_key,
+         item.addresses ? item.addresses+(item.decimalAddresses?" ("+item.decimalAddresses+")":"") : "Без адреси", value, f.unit || "—", fieldQuality(f),
          f.observed_at_utc ? time(f.observed_at_utc) : "—"].forEach(x =>
           row.appendChild(element("td", "", x)));
         tbody.appendChild(row);
       }
-      displayed = end;
-      indicator.textContent = "Показано " + displayed + " із " + matches.length;
-      more.hidden = displayed >= matches.length;
+      indicator.textContent = "Знайдено " + matches.length + " параметрів";
     }
+    const pager=pageControls(root,drawRows);
     function filter() {
       const q = search.value.trim().toLocaleLowerCase("uk");
       const selected = group.value;
       matches = prepared.filter(item => (!selected ||
         (item.field.group_name || "Інше") === selected) &&
         item.search.includes(q));
-      displayed = 0;
-      clear(tbody);
-      drawRows(0, Math.min(100, matches.length));
+      pager.reset(matches.length);
     }
     search.addEventListener("input", filter);
     group.addEventListener("change", filter);
-    more.addEventListener("click", () =>
-      drawRows(displayed, Math.min(displayed + 100, matches.length)));
     filter();
   } catch (_error) {
     root.appendChild(createEmpty("Modbus недоступний",
@@ -157,10 +189,10 @@ async function renderRegisterReference(cycle) {
     for(const label of ["Адреса","Джерело","Розділ V105.3","Назви полів профілю","Од. з профілю"])tr.appendChild(element("th","",label));
     head.appendChild(tr);
     const body=element("tbody","");add(table,head,body);wrap.appendChild(table);root.appendChild(wrap);
-    const more=element("button","more-button","Показати ще 100");more.type="button";root.appendChild(more);
     const badges={both:"Два джерела",document_only:"Лише V105.3",profile_only:"Лише deye_p3"};
-    let matched=[],displayed=0;
+    let matched=[];
     function draw(start,end){
+      clear(body);wrap.scrollTop=0;
       for(const entry of matched.slice(start,end)){
         const row=element("tr","register-row");
         add(row,element("td","",entry.address+" ("+entry.hex+")"));
@@ -171,21 +203,20 @@ async function renderRegisterReference(cycle) {
           element("td","",entry.units.length?entry.units.join(", "):"—"));
         body.appendChild(row);
       }
-      displayed=end;indicator.textContent="Показано "+displayed+" із "+matched.length+
+      indicator.textContent="Знайдено "+matched.length+
         " адрес · у документі 777 рядків, включно з повторними адресами";
-      more.hidden=displayed>=matched.length;
     }
+    const pager=pageControls(root,draw);
     function filter(){
       const query=search.value.trim().toLocaleLowerCase("uk");
       matched=data.entries.filter(entry=>
         (!origin.value||origin.value===entry.origin)&&(!zone.value||zone.value===entry.kind)&&
         (!query||[entry.address,entry.hex,entry.zone,...entry.names,...entry.units].join(" ").toLocaleLowerCase("uk").includes(query)));
-      displayed=0;clear(body);draw(0,Math.min(100,matched.length));
+      pager.reset(matched.length);
     }
     search.addEventListener("input",filter);
     origin.addEventListener("change",filter);
     zone.addEventListener("change",filter);
-    more.addEventListener("click",()=>draw(displayed,Math.min(displayed+100,matched.length)));
     filter();
     root.appendChild(element("p","register-note",
       "Довідник адрес не доводить сумісність конкретної прошивки. Особливо обережно: 60–499 — налаштування; 10000+ — окремий опис батарейних пакетів; 20000+ — мовні ресурси. Жодних записів FC05/06/10/15/16 застосунок не виконує."));

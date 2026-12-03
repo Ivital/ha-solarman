@@ -56,11 +56,15 @@ for name,version in mutable:
     body=(root/"static"/name).read_bytes()
     blob=hashlib.sha1(f"blob {len(body)}\0".encode()+body).hexdigest()
     assert version=="git-"+blob[:16], f"Stale asset cache key: {name}; expected git-{blob[:16]}"
-trend=(root/"static/rakurs-trend-routes.js").read_bytes()
-trend_blob=hashlib.sha1(f"blob {len(trend)}\0".encode()+trend).hexdigest()
 loader=(root/"static/app-parallel-twin-20261125.js").read_text(encoding="utf-8")
-assert f'key==="trends"?"git-{trend_blob[:16]}"' in loader, "Stale trend module cache key"
+routes={"trends":"trend","events":"event","system":"system","archive":"archive",
+        "equipment":"equipment","parallel":"parallel","registers":"register"}
+for key,stem in routes.items():
+    body=(root/f"static/rakurs-{stem}-routes.js").read_bytes()
+    blob=hashlib.sha1(f"blob {len(body)}\0".encode()+body).hexdigest()
+    assert f'key==="{key}"?"git-{blob[:16]}"' in loader, f"Stale route module cache key: {key}"
 print("V74_TREND_ASSET_VERSION=PASS")
+print(f"V80_ROUTE_ASSET_VERSIONS=PASS FILES={len(routes)}")
 print(f"V73_ENTRY_ASSET_VERSIONS=PASS FILES={len(mutable)}")
 RAKURS_ASSET_VERSIONS
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
@@ -81,7 +85,8 @@ grep -Fq 'id="mobile-pages"' "$HERE/templates/index.html"
 grep -Fq 'window.RakursV7.render(boardHost' "$HERE/static/app-parallel-twin-20261125.js"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/login.html"
 grep -Fq '/static/rakurs-pages-20261126.css?v=rakurs-ux2-20261128-50-r1' "$HERE/templates/deye_server.html"
-grep -Fq 'Архів MySQL' "$HERE/templates/index.html"
+grep -Fq 'Архів · стан невідомий' "$HERE/templates/index.html"
+grep -Fq 'Архів · не верифіковано' "$HERE/static/app-parallel-twin-20261125.js"
 grep -Fq 'ПОКАЗНИКИ З MYSQL' "$HERE/templates/deye_server.html"
 ! grep -Fq 'name="demo"' "$HERE/templates/login.html"
 grep -Fq 'aggregate_verified": False' "$HERE/parallel_support.py"

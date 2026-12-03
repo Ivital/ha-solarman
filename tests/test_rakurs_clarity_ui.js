@@ -14,6 +14,7 @@ function routeVersion(name) {
 }
 const equipmentVersion = routeVersion("rakurs-equipment-routes.js");
 const systemVersion = routeVersion("rakurs-system-routes.js");
+const registerVersion = routeVersion("rakurs-register-routes.js");
 const css = fs.readFileSync(path.join(root, "static/clarity-ui-20261124.css"), "utf8");
 const chartCss = fs.readFileSync(path.join(root, "static/parallel-twin-20261125.css"), "utf8");
 const energyBoardJs = fs.readFileSync(path.join(root,"static/rakurs-energy-board-20261126.js"),"utf8");
@@ -89,7 +90,7 @@ const history = Array.from({length: 30}, (_, i) => ({
 const fields = Array.from({length: 160}, (_, i) => ({
   field_key: "reg_" + i, field_name: "Input " + i, group_name: "Power",
   registers_json: JSON.stringify([i]), value_decimal: String(i + 1),
-  value_text: null, unit: "W"
+  value_text: null, unit: "W", quality: "generated"
 }));
 function prepare(mode = "seeded") {
   const main = new Node("main");
@@ -207,7 +208,7 @@ function prepare(mode = "seeded") {
   doc.head={appendChild(script){
     requestedModules.push(script.src);
     const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system|archive|equipment|trend|parallel)-routes\.js)\?v=([^&]+)$/);
-    if(match)assert.equal(match[2],match[1]==="rakurs-trend-routes.js"?"git-3a3fbfd0134dd8aa":match[1]==="rakurs-event-routes.js"?"git-1233249e9d3be2b9":match[1]==="rakurs-system-routes.js"?systemVersion:match[1]==="rakurs-archive-routes.js"?"git-74c341612aaa2d38":match[1]==="rakurs-equipment-routes.js"?equipmentVersion:match[1]==="rakurs-parallel-routes.js"?"git-31fd33154ef417c1": "rakurs-energy-monitor-20261129-54"+(match[1]==="rakurs-equipment-routes.js"?"-r25":match[1]==="rakurs-parallel-routes.js"?"-r14":""));
+    if(match)assert.equal(match[2],match[1]==="rakurs-register-routes.js"?registerVersion:match[1]==="rakurs-trend-routes.js"?"git-3a3fbfd0134dd8aa":match[1]==="rakurs-event-routes.js"?"git-1233249e9d3be2b9":match[1]==="rakurs-system-routes.js"?systemVersion:match[1]==="rakurs-archive-routes.js"?"git-74c341612aaa2d38":match[1]==="rakurs-equipment-routes.js"?equipmentVersion:match[1]==="rakurs-parallel-routes.js"?"git-31fd33154ef417c1": "rakurs-energy-monitor-20261129-54"+(match[1]==="rakurs-equipment-routes.js"?"-r25":match[1]==="rakurs-parallel-routes.js"?"-r14":""));
     assert(match,"Unexpected route module URL: "+script.src);
     script.remove=()=>{};
     vm.runInNewContext(fs.readFileSync(path.join(root,"static",match[1]),"utf8"),sandbox,{filename:match[1]});
@@ -656,7 +657,7 @@ async function run() {
   assert.equal(byClass(app.main,"parallel-home-device").length,2);
   assert.equal(byClass(app.main,"trend-card").length,4);
   assert.equal(byClass(app.nav,"nav-group-label").length,3);
-  assert.equal(app.elements["mode-indicator"].textContent,"Архів MySQL");
+  assert.equal(app.elements["mode-indicator"].textContent,"Архів · не верифіковано");
   assert.equal(app.elements["mode-indicator"].className,"mode-indicator mode-archive");
   assert(app.fetchCalls.some(x=>x.includes("/api/v1/history?key=pv_power")));
   const selectors = byClass(app.main, "parallel-open-link")
@@ -716,6 +717,13 @@ async function run() {
   const sections=["full-trends","product-device-comparison","hourly-balance","rakurs-energy-section","product-counter-report"].map(cls=>app.main.childNodes.findIndex(n=>(n.className||"").split(/\s+/).includes(cls)));
   assert(sections.every((index,i)=>index>=0&&(i===0||index>sections[i-1])),"V75 chart section hierarchy");
   const chartTiles = byClass(app.main,"trend-card");
+  const trendPicker=byClass(app.main,"trend-series-filter")[0];
+  trendPicker.value="battery";trendPicker.listeners.change();
+  assert.equal(chartTiles.filter(t=>!t.hidden).length,2);
+  trendPicker.value="solar";trendPicker.listeners.change();
+  assert.equal(chartTiles.filter(t=>!t.hidden).length,1);
+  trendPicker.value="all";trendPicker.listeners.change();
+  assert.equal(chartTiles.filter(t=>!t.hidden).length,5);
   assert.equal(chartTiles.filter(tile => tile.className.split(/\s+/).includes("trend-grid")).length,0,
     "No chart tile may reuse the trend-grid layout class");
   const networkTile=chartTiles.find(tile => tile.className.split(/\s+/).includes("trend-network"));
@@ -733,8 +741,18 @@ async function run() {
   await app.events.hashchange();
   const tbody=descendants(app.main).find(x=>x.tagName==="tbody");
   assert.equal(tbody.childNodes.length,100);
-  byClass(app.main,"more-button")[0].listeners.click();
-  assert.equal(tbody.childNodes.length,160);
+  assert(descendants(tbody.childNodes[0]).some(n=>n.textContent==="Розрахунковий запис"));
+  assert(descendants(tbody.childNodes[0]).some(n=>n.textContent==="0x0000 (0)"));
+  const [prevPage,nextPage]=byClass(app.main,"engineering-pagination")[0].childNodes.filter(n=>n.tagName==="button");
+  assert.equal(prevPage.disabled,true);
+  assert.equal(nextPage.disabled,false);
+  nextPage.listeners.click();
+  assert.equal(tbody.childNodes.length,60);
+  assert.equal(nextPage.disabled,true);
+  assert.equal(prevPage.disabled,false);
+  prevPage.listeners.click();
+  assert.equal(tbody.childNodes.length,100);
+  nextPage.listeners.click();
   const search=byClass(app.main,"search-field")[0];
   search.value="Input 149";
   search.listeners.input();

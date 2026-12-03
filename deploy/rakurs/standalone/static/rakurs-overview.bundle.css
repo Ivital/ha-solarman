@@ -2102,3 +2102,37 @@ body[data-theme] .settings-instructions{margin-top:10px}
 body[data-theme] .settings-instructions>summary{cursor:pointer;color:var(--ux-link);font-weight:650;min-height:34px}
 body[data-route=overview] .rakurs-energy-records{max-height:28rem;overflow:auto}
 body[data-route=overview] .rakurs-energy-records tr:first-child th{position:sticky;top:0;background:var(--ux-surface);z-index:1}
+/* V80 visual acceptance: local, theme-aware improvements. */
+body[data-theme] .energy-heat-table thead th{position:static;background:var(--ux-surface);color:var(--ux-ink);font-weight:650;font-variant-numeric:tabular-nums}
+body[data-theme] :is(.modbus-workspace,.register-workspace) .table-wrap{max-height: min(68vh,720px);overflow:auto}
+body[data-theme] :is(.modbus-workspace,.register-workspace) thead th{position:sticky;top:0;z-index:2;background:var(--ux-surface);color:var(--ux-ink)}
+body[data-theme] .stored-quality{color:var(--ux-muted);font-size:11px;overflow-wrap:anywhere}
+body[data-theme] .battery-module-matrix{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:8px;align-items:start}
+body[data-theme] .battery-module-matrix .battery-module{border:1px solid var(--ux-line);border-radius:8px;padding:9px;background:var(--ux-subtle);min-width:0}
+body[data-theme] .battery-module-matrix .battery-module summary{cursor:pointer}
+body[data-theme] .battery-module-matrix .battery-spread{display:block;margin:4px 0 0;color:var(--ux-muted);font-size:11px}
+body[data-theme] button.more-button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+@media(min-width:951px) and (max-height:900px){
+ body[data-theme] .sidebar{padding-top:10px;padding-bottom:10px}
+ body[data-theme] .brand{margin-bottom:8px}
+ body[data-theme] .nav a{min-height:30px;padding:4px 9px}
+ body[data-theme] .side-label{margin-top:8px;margin-bottom:4px}
+}
+/* V80: bounded parameter catalogs and engineering table navigation. */
+body[data-theme] .engineering-pagination{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;padding:10px 0}
+body[data-theme] .engineering-pagination[hidden]{display:none!important}
+body[data-theme] .engineering-pagination .more-button{margin:0;min-height:36px;width:auto}
+body[data-theme] .catalog-controls select{max-width:100%;min-width:0}
+@media(max-width:760px){
+ body[data-theme] .modbus-table td:nth-child(7){grid-column:1/-1}
+ body[data-theme] .modbus-table td:nth-child(6):before{content:"Якість: ";color:var(--ux-muted)}
+}
+@media(min-width:951px) and (max-height:900px){
+ body[data-theme] .nav-group-label{margin-top:8px;margin-bottom:4px}
+}
+/* Distinguish chart selection and local archive-window controls. */
+body[data-theme] .trend-series-filter{max-width:100%;min-width:0}
+body[data-theme] .trend-section.full-trends .trend-card[hidden]{display:none!important}
+body[data-theme] .trend-section.full-trends .trend-grid[data-visible-count="1"] .trend-card:not([hidden]){grid-column:1/-1}
+body[data-theme] .product-zoom-controls .chart-window-label{font-size:11px;color:var(--ux-muted);flex-basis:100%}
+body[data-theme] .product-zoom-controls .rakurs-chart-action{border-radius:6px}

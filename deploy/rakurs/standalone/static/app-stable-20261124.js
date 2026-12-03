@@ -254,6 +254,16 @@ function buildNav() {
   }
 }
 function updateConnection(connected) {
+  const mode = document.getElementById("mode-indicator");
+  if (mode) {
+    if(!connected){mode.textContent="Архів · стан невідомий";mode.className="mode-indicator mode-pending";mode.title="Не вдалося перевірити доступність та походження записів.";}else{
+    const empty = !(state.status?.has_stored_samples ?? state.status?.has_real_samples);
+    mode.textContent = empty ? "Очікування показників" : state.status?.stored_samples_provenance_verified===true?"Архів MySQL":"Архів · не верифіковано";
+    mode.className = "mode-indicator " + (empty ? "mode-pending" : "mode-archive");
+    mode.title = empty ? "У базі ще немає вимірювань" :
+      "Архівні записи — це не підтвердження зв’язку з інвертором";
+    }
+  }
   const node = document.getElementById("connection");
   node.className = "connection " + (connected ? "ok" : "error");
   node.title = connected ? "Працює база MySQL, а не обов’язково зв’язок із Deye" : "Немає підтвердження з’єднання з MySQL";
@@ -818,6 +828,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     ["grid_power", "Обмін із мережею", "кВт", "network"]
   ];
   if(!compact)series.push(["battery_power","Потужність АКБ","кВт","battery"]);
+  const cards=[];
   const bodies = series.map(([key, label, unit, tone]) => {
     const chartCard = element("article", "trend-card trend-" + tone);
     const cap = element("div", "trend-card-caption");
@@ -826,8 +837,23 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     const container = element("div", "trend-content");
     chartCard.appendChild(container);
     grid.appendChild(chartCard);
+    cards.push({key,tone,chartCard});
     return container;
   });
+  if(!compact){
+    const picker=element("select","trend-series-filter");
+    picker.setAttribute("aria-label","Вибір графіків енергосистеми");
+    const choices=[["all","Усі графіки"],["solar","Генерація PV"],["load","Навантаження"],["battery","Акумулятор · SOC і потужність"],["network","Електромережа"]];
+    for(const [value,label] of choices){const o=element("option","",label);o.value=value;picker.appendChild(o);}
+    picker.value=choices.some(x=>x[0]===state.trendSeriesFilter)?state.trendSeriesFilter:"all";
+    function showCards(){
+      state.trendSeriesFilter=picker.value;
+      let count=0;
+      for(const card of cards){card.chartCard.hidden=picker.value!=="all"&&card.tone!==picker.value;if(!card.chartCard.hidden)count++;}
+      grid.dataset.visibleCount=String(count);
+    }
+    picker.addEventListener("change",showCards);heading.appendChild(picker);showCards();
+  }
   main.appendChild(root);
   let requestIndex = 0;
   function selectHours(value) {
@@ -1154,7 +1180,7 @@ function legacyMultiDeviceChart(lines,unit,first,last,onSelect=null){
 }
 let chartGradientId=0;
 function svgChart(points,unit,domain={}){
-  return makeProductChart({lines:[{label:domain.label||domain.key||"Показник",key:domain.key,points}],unit,start:domain.start,end:domain.end,bounds:domain.bounds,band:domain.band,guides:domain.guides,highlight:domain.highlight,maxGap:domain.maxGap,area:true,zero:!!domain.batteryFlow,zoom:true,zoomButtons:domain.zoomButtons,onSelect:(stamp,ms)=>domain.onSelect?.(ms,stamp),fallback:()=>legacySvgChart(points,unit,domain)})||legacySvgChart(points,unit,domain);
+  return makeProductChart({lines:[{label:domain.label||Object.values(state.catalog?.groups||{}).flat().find(m=>m.key===domain.key)?.label||domain.key||"Показник",key:domain.key,points}],unit,start:domain.start,end:domain.end,bounds:domain.bounds,band:domain.band,guides:domain.guides,highlight:domain.highlight,maxGap:domain.maxGap,area:true,zero:!!domain.batteryFlow,zoom:true,zoomButtons:domain.zoomButtons,onSelect:(stamp,ms)=>domain.onSelect?.(ms,stamp),fallback:()=>legacySvgChart(points,unit,domain)})||legacySvgChart(points,unit,domain);
 }
 function legacySvgChart(points, unit, domain={}) {
   const ns="http://www.w3.org/2000/svg";
@@ -1274,11 +1300,12 @@ function interactiveChart(points,unit,domain={}){
   const times=valid.map(p=>Date.parse(p.observed_at_utc)),first=domain.start??Math.min(...times),last=domain.end??Math.max(...times);
   let start=first,end=last,pinch=null;
   const status=element("span","subtle");
+  controls.appendChild(element("span","chart-window-label","Вікно архіву · масштаб і зміщення вибірки"));
   function redraw(){const subset=(points||[]).filter(p=>{const t=Date.parse(p.observed_at_utc);return Number.isFinite(t)&&t>=start&&t<=end;});plot.replaceChildren(svgChart(subset,unit,{...domain,start,end,zoomButtons:false}));status.textContent=time(new Date(start).toISOString())+" — "+time(new Date(end).toISOString());}
   function windowAt(center,width){const extent=last-first;const w=Math.min(extent,Math.max(Math.min(60000,extent),width));start=Math.max(first,Math.min(last-w,center-w/2));end=start+w;redraw();}
   function zoom(f){windowAt((start+end)/2,(end-start)*f);}
-  for(const [label,name,action] of [["−","Зменшити масштаб",()=>zoom(2)],["+","Збільшити масштаб",()=>zoom(.5)],["‹","Попередній проміжок",()=>windowAt((start+end)/2-(end-start)*.5,end-start)],["›","Наступний проміжок",()=>windowAt((start+end)/2+(end-start)*.5,end-start)],["Увесь","Відновити весь часовий проміжок",()=>{start=first;end=last;redraw();}]]){
-    const btn=element("button","",label);btn.type="button";btn.setAttribute("aria-label",name);btn.addEventListener("click",action);controls.appendChild(btn);
+  for(const [label,name,action] of [["−","Зменшити масштаб",()=>zoom(2)],["+","Збільшити масштаб",()=>zoom(.5)],["‹","Попередній проміжок",()=>windowAt((start+end)/2-(end-start)*.5,end-start)],["›","Наступний проміжок",()=>windowAt((start+end)/2+(end-start)*.5,end-start)],["Весь інтервал","Відновити весь часовий проміжок",()=>{start=first;end=last;redraw();}]]){
+    const btn=element("button","rv7-range rakurs-chart-action",label);btn.type="button";btn.setAttribute("aria-label",name);btn.addEventListener("click",action);controls.appendChild(btn);
   }
   const distance=e=>Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
   plot.addEventListener("touchstart",e=>{if(e.touches.length===2){pinch={initial:distance(e),last:distance(e)};}},{passive:true});
@@ -1437,7 +1464,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-1233249e9d3be2b9":key==="system"?"git-c30543069d655d69":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-a2a20a09c802c334":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-3a77222c7fd4d33e":key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-1233249e9d3be2b9":key==="system"?"git-5fe8891547a8ceff":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-138a9e7614ba592b":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -1654,14 +1681,6 @@ async function boot() {
   state.verified = results[2].status === "fulfilled" ? results[2].value.signals : [];
   // One operational MySQL view; show every stored measurement.
 
-  const mode = document.getElementById("mode-indicator");
-  if (mode) {
-    const empty = !(state.status?.has_stored_samples ?? state.status?.has_real_samples);
-    mode.textContent = empty ? "Очікування показників" : "Архів MySQL";
-    mode.className = "mode-indicator " + (empty ? "mode-pending" : "mode-archive");
-    mode.title = empty ? "У базі ще немає вимірювань" :
-      "Архівні записи — це не підтвердження зв’язку з інвертором";
-  }
   // Styling and data selection use the same operational mode.
   updateConnection(state.status !== null);
   if (results[3].status === "fulfilled") {

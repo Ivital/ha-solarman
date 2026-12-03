@@ -115,7 +115,7 @@
   const e={host,canvas,chart:null,sync:false,created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
   function redraw(){
    if(!chart)return;const dark=root.document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
-   chart.setOption({animation:false,grid:{left:48,right:62,top:8,bottom:27},xAxis:{type:"value",axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},yAxis:{type:"category",inverse:true,data:config.entries.map(x=>x.name),axisLabel:{color:muted}},tooltip:{trigger:"item",renderMode:"richText",confine:true,formatter:p=>p.name+": "+p.value+" "+config.unit},series:[{type:"bar",barMaxWidth:16,data:config.entries.map((x,i)=>({value:x.value,itemStyle:{color:color("phase",i%2+1,dark),borderRadius:3}})),label:{show:true,position:"right",color:ink,fontSize:10,formatter:p=>p.value==null?"—":String(p.value).replace(".",",")+" "+config.unit}}]},{notMerge:true});
+   chart.setOption({animation:false,grid:{left:48,right:62,top:8,bottom:27},xAxis:{type:"value",axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},yAxis:{type:"category",inverse:true,data:config.entries.map(x=>x.name),axisLabel:{color:muted}},tooltip:{trigger:"item",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>p.name+": "+p.value+" "+config.unit},series:[{type:"bar",barMaxWidth:16,data:config.entries.map((x,i)=>({value:x.value,itemStyle:{color:color("phase",i%2+1,dark),borderRadius:3}})),label:{show:true,position:"right",color:ink,fontSize:10,formatter:p=>p.value==null?"—":String(p.value).replace(".",",")+" "+config.unit}}]},{notMerge:true});
    host.dataset.engine="echarts";
   }
   function mount(){chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;redraw();}
@@ -272,7 +272,7 @@
   const model=balanceFlowModel(summary);if(!model||!root.document)return null;
   const host=document.createElement("section");host.className="product-balance-flow";
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-  svg.setAttribute("viewBox","0 0 720 320");svg.setAttribute("width","100%");svg.setAttribute("role","img");svg.setAttribute("aria-label","Потоки за узгодженими лічильниками через спільний вузол обліку");host.appendChild(svg);
+  svg.setAttribute("viewBox","0 0 720 350");svg.setAttribute("width","100%");svg.setAttribute("role","img");svg.setAttribute("aria-label","Потоки за узгодженими лічильниками через спільний вузол обліку");host.appendChild(svg);
   const make=(tag,attrs,content)=>{const el=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));if(content!==undefined)el.textContent=content;svg.appendChild(el);return el;};
   const fmt=v=>v.toLocaleString("uk-UA",{maximumFractionDigits:3})+" кВт·год";
   const detail=document.createElement("p");detail.className="subtle";detail.setAttribute("role","status");detail.textContent="Оберіть канал для перегляду його частки.";
@@ -294,12 +294,13 @@
    const rows=model.flows.filter(f=>f.side===side);let offset=52,edge=30;
    rows.forEach((f,i)=>{
     const left=side==="in",thickness=f.value*scale,center=offset+thickness/2,y=edge+thickness/2;
-    edge+=thickness+18;
+    edge+=thickness+24;
     const start=left?158:hubX+hubW,end=left?hubX:562,sy=left?y:center,ey=left?center:y;
     if(thickness>0){const path=make("path",{d:"M "+start+" "+sy+" C "+(start+70)+" "+sy+" "+(end-70)+" "+ey+" "+end+" "+ey,fill:"none",stroke:palette[f.key],"stroke-width":thickness,opacity:.82});paths.push({key:f.key,path});}
     offset+=thickness;
     const x=left?8:712,anchor=left?"start":"end";
-    make("text",{x,y:y+4,fill:"currentColor","font-size":13,"text-anchor":anchor},f.label);
+    make("text",{x,y:y-3,fill:"currentColor","font-size":13,"text-anchor":anchor},f.label);
+    make("text",{x,y:y+10,fill:"currentColor","font-size":11,"font-weight":650,"text-anchor":anchor,"data-flow-value":f.key},fmt(f.value));
     const b=document.createElement("button");b.type="button";b.dataset.flow=f.key;b.textContent=f.label+" · "+fmt(f.value);b.setAttribute("aria-pressed","false");b.onclick=()=>choose(f.key);controls.appendChild(b);buttons.push(b);
    });
   }
@@ -342,7 +343,7 @@
     })
    }));
    series[0].markLine={silent:true,symbol:"none",label:{show:false},lineStyle:{color:ink,width:1.5,type:"dashed"},data:[{xAxis:String(selected)}]};
-   chart.setOption({animation:false,legend:{show:false,data:energyMetrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";return [b.label,...energyMetrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год"+(r.status==="partial"?" · частково":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
+   chart.setOption({animation:false,legend:{show:false,data:energyMetrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";return [b.label,...energyMetrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год"+(r.status==="partial"?" · частково":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
    host.dataset.engine="echarts";
   }
   function mount(){

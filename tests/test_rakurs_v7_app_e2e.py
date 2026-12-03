@@ -698,6 +698,14 @@ def run():
                         nav_icon = page.locator(".mobile-tabs a[data-route=overview] .mobile-tab-symbol" if width < 761 else '.nav a[href="#/overview"] .symbol').first
                         assert nav_icon.evaluate("(el)=>getComputedStyle(el, '::before').maskImage") != "none"
                         if route=="trends":
+                            picker=page.get_by_label("Вибір графіків енергосистеми")
+                            picker.select_option("battery")
+                            assert page.locator(".trend-card:visible").count()==2
+                            picker.select_option("solar")
+                            assert page.locator(".trend-card:visible").count()==1
+                            assert page.locator(".trend-card.trend-solar").is_visible()
+                            picker.select_option("all")
+                            assert page.locator(".trend-card:visible").count()==5
                             hourly=page.locator(".hourly-balance")
                             hourly.get_by_label("Порівняти з попередньою добою").check()
                             hourly.get_by_role("button",name="Енергобаланс 05:00–06:00").click()
@@ -752,6 +760,8 @@ def run():
                             page.get_by_role("button",name="Найбільший розкид за добу").click()
                             page.wait_for_function("document.querySelector('.battery-module strong')?.textContent==='Модуль 2'")
                             assert "60 мВ" in page.locator(".battery-module").first.inner_text()
+                            assert page.locator(".battery-module-matrix").count()==1
+                            assert page.locator(".battery-module").first.get_attribute("open") is not None
                             assert page.locator(".battery-plots .product-echarts").count()==2
                             assert page.locator(".battery-cell").count()==2
                             page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}.png"))
@@ -833,6 +843,9 @@ def run():
                             heatmap.locator(".energy-heat-cell.zero").wait_for()
                             assert heatmap.locator(".energy-heat-cell.partial").count()==1
                             assert heatmap.locator(".energy-heat-cell.missing").count()==1
+                            assert heatmap.locator(".energy-heat-table thead th").first.inner_text()=="Дата"
+                            assert heatmap.locator(".energy-heat-table thead th").last.inner_text()=="23"
+                            assert heatmap.locator(".energy-heat-table thead th").last.evaluate("(el)=>getComputedStyle(el).position==='static'")
                             if width>=1200:
                                 assert heatmap.locator(".energy-heat-table").evaluate("(el)=>el.getBoundingClientRect().width>=el.parentElement.clientWidth-3")
                             heatmap.locator(".energy-heat-cell.zero").click()
@@ -1143,7 +1156,13 @@ def run():
                             search.fill("неможливий_ключ")
                             assert page.locator(".product-metric-catalog .metric:visible").count() == 0
                             search.fill("")
-                            assert page.locator(".product-metric-catalog .metric:visible").count() > 0
+                            assert 0 < page.locator(".product-metric-catalog .metric:visible").count() <= 40
+                            if route=="battery":
+                                group=page.get_by_label("Група показників обладнання")
+                                group.select_option("bms_module_1")
+                                assert page.locator(".product-metric-catalog .metric:visible").count()==3
+                                assert "Модуль 1" in page.locator(".product-metric-catalog").inner_text()
+                                group.select_option("")
                             if route=="pv":
                                 page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                             if route=="battery":
@@ -1176,6 +1195,8 @@ def run():
                             flow=balance.locator(".product-balance-flow")
                             flow.locator("svg").wait_for()
                             assert flow.locator("button[data-flow]").count()==8
+                            assert flow.locator("svg text[data-flow-value]").count()==8
+                            assert flow.locator("svg text[data-flow-value=residual]").text_content()=="2 кВт·год"
                             flow.locator("button[data-flow=residual]").click()
                             assert flow.locator("button[data-flow=residual]").get_attribute("aria-pressed")=="true"
                             assert "2 кВт·год" in flow.locator("[role=status]").inner_text()
