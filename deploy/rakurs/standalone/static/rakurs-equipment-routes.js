@@ -16,6 +16,12 @@ function equipmentWorkspace(prefix,label,sections){
   function activate(key){
     for(const [id,pane] of Object.entries(panes)){pane.hidden=id!==key;buttons[id].setAttribute("aria-pressed",String(id===key));}
   }
+  nav.addEventListener("keydown",event=>{
+    if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)||!Object.values(buttons).includes(event.target))return;
+    const keys=Object.keys(buttons),i=keys.findIndex(key=>buttons[key]===event.target);
+    const next=event.key==="Home"?0:event.key==="End"?keys.length-1:(i+(event.key==="ArrowLeft"?-1:1)+keys.length)%keys.length;
+    event.preventDefault();activate(keys[next]);buttons[keys[next]].focus();
+  });
   add(main,nav,workspace);activate("overview");return panes;
 }
 function solarWorkspace(){return equipmentWorkspace("solar","Розділи сонячної генерації",[["overview","Огляд"],["weather","Погода"],["resource","Сонячний ресурс"],["optimize","Оптимізація"],["technical","MPPT і параметри"]]);}
@@ -1712,7 +1718,10 @@ async function renderGroup(groups, title, cycle) {
     return;
   }
   const battery=groups[0]==="battery";
-  const panes=solar?solarWorkspace():battery?batteryWorkspace():null,technical=panes?.technical||main;
+  const type=groups[0],separate=["grid","load","inverter"].includes(type);
+  const panes=solar?solarWorkspace():battery?batteryWorkspace():separate?equipmentWorkspace(type,"Розділи · "+title,[
+    ["overview","Огляд"],...(["grid","load"].includes(type)?[["energy","Енергетика"]]:[]),["technical","Параметри й графіки"]
+  ]):null,technical=panes?.technical||main;
   if(solar){
     const host=element("section","product-analytics solar-analysis"),track=element("section","product-analytics product-mppt");
     panes.overview.appendChild(host);technical.appendChild(track);
@@ -1731,12 +1740,12 @@ async function renderGroup(groups, title, cycle) {
   if(["battery","grid","load"].includes(groups[0])){
     const grid=groups[0]==="grid",load=groups[0]==="load";
     const host=element("section","product-analytics "+(load?"load-profile":grid?"grid-day":"battery-history"));
-    (battery?panes.overview:main).appendChild(host);
+    (panes?.overview||main).appendChild(host);
     if(!battery)firstEquipmentPanel=host;
     const devices=await fetchParallelDevices(cycle).catch(()=>[]);
     if(!current(cycle))return;
     sharedDevice=devices?.[0]?.device_key;
-    renderEnergyHeatmap(cycle,battery?panes.energy:main,load?"load":grid?"import":"charge",devices);
+    renderEnergyHeatmap(cycle,panes?.energy||main,load?"load":grid?"import":"charge",devices);
     if(battery){renderBatteryAnalytics(cycle,panes.energy,devices);renderNightPlan(cycle,panes.planning);}
     (load?renderLoadProfile:grid?renderGridDay:renderBatteryHistory)(host,cycle,devices).catch(()=>{if(current(cycle))host.textContent="Історія недоступна.";});
   }
@@ -1789,7 +1798,7 @@ async function renderGroup(groups, title, cycle) {
     controls.appendChild(metricGroup);
   }
   controls.appendChild(count);
-  if(groups[0]==="inverter")main.appendChild(element("p","subtle","Адреса Modbus у цьому каталозі — збережене поле інвертора. Налаштований Unit ID каналу наведено в розділі «Керування»."));
+  if(groups[0]==="inverter")technical.appendChild(element("p","subtle","Адреса Modbus у цьому каталозі — збережене поле інвертора. Налаштований Unit ID каналу наведено в розділі «Керування»."));
   const preferred={pv:["pv_power","pv_energy_today"],battery:["battery_soc","battery_power","battery_voltage","battery_current"],grid:["grid_power","grid_voltage","grid_frequency"],load:["load_power","load_energy_today"],inverter:["inverter_temperature","inverter_power","output_power"]};
   const priority=(preferred[groups[0]]||[]).map(key=>items.find(item=>item.key===key)).filter(Boolean);
   const highlight=priority.length?priority:items.filter(item=>values[item.key]?.value_decimal!=null).slice(0,3);
@@ -1805,9 +1814,9 @@ async function renderGroup(groups, title, cycle) {
       overview.appendChild(tile);
     }
     if(solar)overview.setAttribute("aria-label","Останні показники Deye №"+state.selectedSlotNo);
-    if(battery)panes.overview.prepend(overview);else if(firstEquipmentPanel)main.insertBefore(overview,firstEquipmentPanel);else technical.appendChild(overview);
+    if(battery||separate)panes.overview.prepend(overview);else if(firstEquipmentPanel)firstEquipmentPanel.parentElement.insertBefore(overview,firstEquipmentPanel);else technical.appendChild(overview);
   }
-  if(!solar)renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null);
+  if(!solar)renderTechnicalSummary(groups,values,battery?panes.bms:panes?.overview||main,battery?panes.planning:null);
   if(solar)technical.appendChild(element("h2","","Останні параметри · Deye №"+state.selectedSlotNo));
   renderEquipmentHistory(groups,items,known,cycle,sharedDevice,technical);
   technical.appendChild(controls);

@@ -2252,3 +2252,18 @@ body[data-theme] #content .product-bms-module summary{overflow-wrap:anywhere}
 @media(max-width:760px),(pointer:coarse){
  body[data-theme] #content :is(.trend-card .settings-save,.product-alert-center>.more-button){min-height:44px}
 }
+
+/* V83 workspace composition: shared navigation, compact chart actions.
+ * Archive-window selection is a distinct data operation, not a second native zoom. */
+body[data-theme] #content .solar-workspace>.solar-pane[hidden]{display:none!important}
+body[data-theme] #content :is(.grid-tabs,.load-tabs,.inverter-tabs){margin-bottom:12px}
+body[data-theme] #content .product-overlay-chart .rakurs-chart-actions>.product-zoom-controls{margin-right:auto}
+body[data-theme] #content .product-chart-interactive .rakurs-chart-actions>.product-zoom-controls{padding:0;gap:4px;align-items:center}
+body[data-theme] #content .product-zoom-controls .chart-window-label{flex-basis:auto;margin-right:3px}
+body[data-theme] #content .product-chart-interactive .rakurs-chart-actions{align-items:center}
+@media(min-width:951px) and (pointer:fine){
+ body[data-theme] #content .product-chart-interactive .rakurs-chart-actions>.product-zoom-controls{margin-right:auto}
+}
+@media(max-width:760px){
+ body[data-theme] #content .product-chart-interactive .rakurs-chart-actions>.product-zoom-controls{flex-basis:100%}
+}

@@ -1102,7 +1102,6 @@ function multiDeviceChart(lines,unit,first,last,onSelect=null){
   const measured=lines.some(l=>!l.forecast&&l.points.length),all=lines.filter(l=>!measured||!l.forecast).flatMap(l=>l.points.filter(p=>p.value_decimal!=null&&p.value_decimal!=="").map(p=>p.observed_at_utc)).filter(s=>Number.isFinite(Date.parse(s))).sort();
   if(!all.length)return legacyMultiDeviceChart(lines,unit,first,last,onSelect);
   let selected=measured?productCharts().getCursor():null;if(!selected||Date.parse(selected)<first||Date.parse(selected)>last)selected=all.at(-1);
-  let from=first,to=last;
   const archiveButtons=[];
   for(const l of lines){
     const count=l.points.filter(p=>p.value_decimal!=null&&p.value_decimal!==""&&Number.isFinite(Number(p.value_decimal))).length;
@@ -1111,13 +1110,10 @@ function multiDeviceChart(lines,unit,first,last,onSelect=null){
   }
   function pick(stamp){selected=stamp;for(const [l,b] of archiveButtons)b.disabled=!l.points.some(p=>productCharts().canonical(p.observed_at_utc)===productCharts().canonical(stamp)&&p.value_decimal!=null);onSelect?.(stamp);}
   function draw(){
-    const visible=lines.map(l=>({...l,points:l.points.filter(p=>Date.parse(p.observed_at_utc)>=from&&Date.parse(p.observed_at_utc)<=to)}));
-    const graph=makeProductChart({lines:visible,unit,start:from,end:to,initialStamp:selected,zoom:true,zoomButtons:false,onSelect:pick,sync:!lines.every(l=>l.forecast),fallback:()=>legacyMultiDeviceChart(visible,unit,from,to,onSelect)});
-    plot.replaceChildren(graph||createEmpty("Немає точок","За вибраний період немає числових записів."));
-  }
-  function zoom(f){const width=Math.min(last-first,Math.max(Math.min(last-first,60000),(to-from)*f)),middle=(to+from)/2;from=Math.max(first,Math.min(last-width,middle-width/2));to=from+width;draw();}
-  for(const [label,name,action] of [["+","Збільшити масштаб порівняння",()=>zoom(.5)],["−","Зменшити масштаб порівняння",()=>zoom(2)],["Увесь","Скинути масштаб порівняння",()=>{from=first;to=last;draw();}]]){
-    const b=element("button","",label);b.type="button";b.setAttribute("aria-label",name);b.onclick=action;controls.appendChild(b);
+    const graph=makeProductChart({lines,unit,start:first,end:last,initialStamp:selected,zoom:true,onSelect:pick,sync:!lines.every(l=>l.forecast),fallback:()=>{controls.remove();return legacyMultiDeviceChart(lines,unit,first,last,onSelect);}});
+    plot.replaceChildren(graph||legacyMultiDeviceChart(lines,unit,first,last,onSelect));
+    const toolbar=graph?.querySelector(".rakurs-chart-actions");
+    if(toolbar&&controls.childElementCount)toolbar.prepend(controls);else controls.remove();
   }
   if(legend.childNodes.length){legend.className="product-chart-coverage";host.appendChild(legend);}add(host,plot,controls);draw();pick(selected);return host;
 }
@@ -1473,7 +1469,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-b3ac223c023ae4d5":key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-f45f675ec1847ac5":key==="system"?"git-5fe8891547a8ceff":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-1b0248190ee8f371":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-b3ac223c023ae4d5":key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-f45f675ec1847ac5":key==="system"?"git-5fe8891547a8ceff":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-dc8ea62332855fa7":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

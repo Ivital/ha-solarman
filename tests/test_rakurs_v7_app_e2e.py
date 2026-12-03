@@ -650,9 +650,9 @@ def run():
                 route_targets = {
                     "pv": ".solar-tabs .solar-tab",
                     "battery": ".battery-history .battery-plots .product-timeseries",
-                    "grid": ".product-metric-catalog .metric",
-                    "load": ".product-metric-catalog .metric",
-                    "inverter": ".product-metric-catalog .metric",
+                    "grid": ".grid-pane-overview .product-metric-summary",
+                    "load": ".load-pane-overview .product-metric-summary",
+                    "inverter": ".inverter-pane-overview .product-metric-summary",
                     "parallel": ".pair-comparison .product-timeseries",
                     "trends": ".trend-card .product-timeseries",
                     "history": ".history-workspace .product-timeseries",
@@ -1170,6 +1170,19 @@ def run():
                             page.keyboard.press("End")
                             assert chart.get_attribute("data-stamp")==end_stamp,route
                         if route in {"pv","battery","grid","load","inverter"}:
+                            if route in {"grid","load","inverter"}:
+                                tabs=page.locator("."+route+"-tabs")
+                                assert page.locator("."+route+"-pane:visible").count()==1
+                                assert not page.locator(".product-metric-catalog").is_visible()
+                                if route in {"grid","load"}:
+                                    tabs.get_by_role("button",name="Енергетика",exact=True).click()
+                                    assert page.locator("."+route+"-pane-energy").is_visible()
+                                    assert page.locator(".energy-month-heatmap").is_visible()
+                                    page.screenshot(path=str(OUT/f"v83-{route}-energy-{width}-{theme}.png"),full_page=True)
+                                tabs.get_by_role("button",name="Параметри й графіки",exact=True).click()
+                                page.wait_for_selector(".product-metric-catalog .metric:visible")
+                                assert page.locator("."+route+"-pane:visible").count()==1
+                                page.screenshot(path=str(OUT/f"v83-{route}-technical-{width}-{theme}.png"),full_page=True)
                             if route=="pv":
                                 page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
                             if route=="battery":
@@ -1190,6 +1203,9 @@ def run():
                             if route=="battery":
                                 page.locator(".battery-tabs").get_by_role("button",name="Огляд і комірки",exact=True).click()
                                 assert page.locator(".battery-pane:visible").count()==1
+                            if route in {"grid","load","inverter"}:
+                                page.locator("."+route+"-tabs").get_by_role("button",name="Огляд",exact=True).click()
+                                assert page.locator("."+route+"-pane:visible").count()==1
                         if route=="settings":
                             cards=page.locator(".settings-inverter-card")
                             assert cards.count()>=2
