@@ -1156,3 +1156,54 @@ body[data-theme][data-route="system"] #content :is(.kv strong,.kv small,.product
  body[data-theme][data-route="system"] .kv>div:last-child:nth-child(odd){grid-column:1/-1}
  body[data-theme][data-route="system"] .product-health .system-device-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* V83 production screenshot review: action hierarchy and content-sized controls.
+ * Avoid global button selectors: calendar cells, heatmap cells and segmented
+ * overview controls retain their independent semantics and geometry. */
+body[data-theme]:not([data-route="overview"]) #content button.rv7-range{
+ display:inline-flex;align-items:center;justify-content:center;gap:4px;
+ width:auto;max-width:100%;border:1px solid var(--ux-line);border-radius:7px;
+ background:var(--ux-subtle);color:var(--ux-ink);font-weight:650;line-height:1.25;
+ white-space:normal;overflow-wrap:anywhere;cursor:pointer
+}
+body[data-theme]:not([data-route="overview"]) #content button.rv7-range:hover:not(:disabled),
+body[data-theme]:not([data-route="overview"]) #content button.rv7-range[aria-pressed=true]{
+ border-color:var(--ux-accent);background:var(--ux-raised);color:var(--ux-link)
+}
+body[data-theme] #content :is(.rv7-range,.settings-save,.more-button):focus-visible{
+ outline:2px solid var(--ux-accent);outline-offset:2px
+}
+body[data-theme] #content :is(.rv7-range,.settings-save,.more-button):disabled{opacity:.5;cursor:not-allowed}
+body[data-theme] #content .settings-fields>.settings-save{
+ justify-self:start;align-self:end;width:fit-content;max-width:100%;margin:0;
+ white-space:normal;overflow-wrap:anywhere
+}
+body[data-theme] #content :is(.trend-card>.settings-save,.trend-card .settings-save,.product-alert-center>.more-button){
+ width:fit-content;max-width:100%;margin:6px 0 0;
+ background:var(--ux-subtle);color:var(--ux-link);border:1px solid var(--ux-line)
+}
+body[data-theme] #content .archive-chooser .archive-actions>button:first-child,
+body[data-theme] #content .battery-night-plan button.rv7-range:not([aria-pressed]){
+ background:var(--ux-accent);border-color:var(--ux-accent);color:var(--ux-surface)
+}
+body[data-theme] #content .archive-actions{gap:6px}
+body[data-theme] #content .bms-summary .stored-quality{display:block;color:var(--ux-muted);font-size:11px;margin-top:3px;overflow-wrap:anywhere}
+body[data-theme] #content .product-bms-module summary{overflow-wrap:anywhere}
+@media(min-width:951px) and (pointer:fine){
+ body[data-theme] #content .settings-fields:has(>.settings-save){grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end}
+ body[data-theme] #content .settings-fields>.settings-save{height:36px;min-height:36px;padding:5px 12px}
+ body[data-theme] #content :is(.trend-card .settings-save,.product-alert-center>.more-button){min-height:32px;padding:5px 10px;font-size:12px}
+ body[data-theme] .rv7 .rv7-playback-actions{display:flex;justify-content:flex-start;flex-wrap:wrap}
+ body[data-theme] .rv7 .rv7-playback-actions button{min-height:32px;width:auto;padding:4px 10px}
+ body[data-theme] .rv7-layout-options{gap:6px}
+ body[data-theme] .rv7-layout-kpi-row{padding:1px 0}
+ body[data-theme] .rv7-layout-kpi-row button{min-height:32px;min-width:32px}
+ body[data-theme] .rv7-layout-options>button{justify-self:start}
+ body[data-theme] .product-metric-catalog .metric{padding:8px 12px;gap:8px}
+ body[data-theme] .product-metric-catalog .metric-info small{margin-top:3px}
+ body[data-theme] .energy-heat-table{border-spacing:2px}
+ body[data-theme] :is(.energy-heat-cell,.energy-heat-absent){height:21px}
+}
+@media(max-width:760px),(pointer:coarse){
+ body[data-theme] #content :is(.trend-card .settings-save,.product-alert-center>.more-button){min-height:44px}
+}

@@ -786,13 +786,16 @@ def run():
                             night.locator("summary").first.click()
                             for i,value in enumerate(["10","20","20","2","3"]):
                                 night.locator("input[type=number]").nth(i).fill(value)
-                            night.get_by_role("button",name="Розрахувати план заряджання").click()
+                            night_action=night.get_by_role("button",name="Розрахувати план заряджання")
+                            assert night_action.evaluate("(el)=>parseFloat(getComputedStyle(el).borderTopWidth)>0")
+                            night_action.click()
                             night.get_by_text("Сценарій енергетично можливий",exact=True).wait_for()
                             assert "Не команда керування" in night.inner_text()
                             night.screenshot(path=str(OUT/f"battery-night-plan-{width}-{theme}.png"))
                             page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
                             assert page.locator(".bms-summary").count()==1
                             assert page.locator(".product-bms-gauge").count()==2
+                            assert page.locator(".bms-summary .product-phase-card > .stored-quality").count()==6
                             page.locator(".product-bms-records > summary").click()
                             module=page.locator(".product-bms-module").first
                             module.locator("summary").click()
@@ -803,6 +806,8 @@ def run():
                             assert "BMS 1" in cells.first.inner_text()
                             assert "29,5 °C" in cells.first.inner_text()
                             assert "25.11.2026" in cells.first.inner_text()
+                            assert cells.first.locator(".stored-quality").inner_text().strip()
+                            assert module.locator(".stored-quality").count()==2
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             page.locator(".product-battery-estimate summary").click()
                             inputs=page.locator(".product-battery-estimate input")
@@ -850,6 +855,7 @@ def run():
                             heatmap=page.locator(".energy-month-heatmap")
                             heatmap.locator("summary").first.click()
                             heatmap.locator(".energy-heat-cell.zero").wait_for()
+                            assert heatmap.get_by_role("button",name="Побудувати карту",exact=True).evaluate("(el)=>parseFloat(getComputedStyle(el).borderTopWidth)>0")
                             assert heatmap.locator(".energy-heat-cell.partial").count()==1
                             assert heatmap.locator(".energy-heat-cell.missing").count()==1
                             assert heatmap.locator(".energy-heat-table thead th").first.inner_text()=="Дата"
@@ -1300,7 +1306,7 @@ def run():
                                     return r.width>0&&r.height>0&&s.visibility==='visible'&&el.checkVisibility();
                                 }).map(el=>{
                                     const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-                                    return {tag:el.tagName,classes:el.getAttribute('class')||'',label:(el.getAttribute('aria-label')||el.innerText||el.title||'').trim().slice(0,120),width:Math.round(r.width*10)/10,height:Math.round(r.height*10)/10,compact:el.matches(compact),denseOverview:el.matches('.rv7 .rv7-workspace-nav .rv7-tab,.rv7 .rv7-scene-picker .rv7-range,.rv7 .rv7-status .rv7-arrange'),minHeight:parseFloat(s.minHeight)||0};
+                                    return {tag:el.tagName,classes:el.getAttribute('class')||'',label:(el.getAttribute('aria-label')||el.innerText||el.title||'').trim().slice(0,120),width:Math.round(r.width*10)/10,height:Math.round(r.height*10)/10,compact:el.matches(compact),denseOverview:el.matches('.rv7 .rv7-workspace-nav .rv7-tab,.rv7 .rv7-scene-picker .rv7-range,.rv7 .rv7-status .rv7-arrange'),minHeight:parseFloat(s.minHeight)||0,periodApply:el.matches(".settings-fields>.settings-save")&&el.textContent.trim()==="Застосувати період",borderStyle:s.borderTopStyle,borderWidth:parseFloat(s.borderTopWidth)||0};
                                 });
                                 const overflow=root.scrollWidth>innerWidth+2?[...document.querySelectorAll('body *')].filter(el=>{
                                     const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.right>innerWidth+2&&el.checkVisibility();
@@ -1319,6 +1325,9 @@ def run():
                                 case_failures.append({"error":"pageerror","messages":list(matrix_errors)})
                                 matrix_errors.clear()
                             for control in metrics["controls"]:
+                                if control["periodApply"] and width>=951 and metrics["fine"]:
+                                    if control["width"]>240 or control["height"]>40:
+                                        case_failures.append({"error":"oversized period action","control":control})
                                 if control["compact"] and width>=951 and metrics["fine"]:
                                     if control["minHeight"]>36:
                                         case_failures.append({"error":"desktop control minimum","control":control})

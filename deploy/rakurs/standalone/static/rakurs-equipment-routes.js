@@ -1636,6 +1636,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null){
   for(const [key,label] of [["battery_soc","SOC"],["battery_soh","SOH"],["battery_temperature","Температура"],["bms_voltage","Напруга BMS"],["bms_max_charge_current","Макс. зарядний струм"],["bms_max_discharge_current","Макс. розрядний струм"]]){
     const card=element("div","product-phase-card");add(card,element("small","",label),element("strong","",show(key)));
     const value=read(key);
+    card.appendChild(element("small","stored-quality",storedQuality(value)+(value?.observed_at_utc?" · "+time(value.observed_at_utc):"")));
     if((key==="battery_soc"||key==="battery_soh")&&value&&value.unit==="%"&&Number(value.value_decimal)>=0&&Number(value.value_decimal)<=100){
       const gauge=element("div","product-bms-gauge"),fill=element("span","");
       gauge.setAttribute("role","meter");gauge.setAttribute("aria-label",label);gauge.setAttribute("aria-valuemin","0");gauge.setAttribute("aria-valuemax","100");gauge.setAttribute("aria-valuenow",String(Number(value.value_decimal)));
@@ -1649,6 +1650,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null){
     if(!fields.some(k=>read(prefix+k))&&!Object.keys(values).some(k=>k.startsWith(prefix+"cell_")&&read(k)))continue;
     const card=element("details","product-bms-module"),min=read(prefix+"min_cell_voltage"),max=read(prefix+"max_cell_voltage");
     add(card,element("summary","","Модуль "+n+" · "+show(prefix+"voltage")+" · "+show(prefix+"temperature")));
+    for(const [key,label] of [["voltage","Напруга"],["temperature","Температура"]]){const r=read(prefix+key);card.appendChild(element("small","stored-quality",label+": "+storedQuality(r)+(r?.observed_at_utc?" · "+time(r.observed_at_utc):"")));}
     if(min&&max&&min.unit===max.unit&&min.observed_at_utc===max.observed_at_utc&&Number(max.value_decimal)>=Number(min.value_decimal)){
       const scale=min.unit==="В"||min.unit==="V"?1000:min.unit==="мВ"||min.unit==="mV"?1:null;
       if(scale!==null)add(card,element("strong","product-bms-delta","Δ комірок: "+number((Number(max.value_decimal)-Number(min.value_decimal))*scale)+" мВ"));
@@ -1669,7 +1671,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null){
     const grid=element("div","bms-temperature-grid");
     for(const {name,r} of temperatures){
       const cell=element("div","bms-temperature-cell");
-      add(cell,element("small","",name),element("strong","",show("bms_"+name.split(" ")[1]+"_temperature")),element("small","subtle",r.observed_at_utc?time(r.observed_at_utc):"Час відсутній"));
+      add(cell,element("small","",name),element("strong","",show("bms_"+name.split(" ")[1]+"_temperature")),element("small","subtle",r.observed_at_utc?time(r.observed_at_utc):"Час відсутній"),element("small","stored-quality",storedQuality(r)));
       grid.appendChild(cell);
     }
     add(moduleList,element("h3","","Температури модулів"),element("p","subtle","Архівні значення · час кожного запису наведено окремо. Колір не є діагнозом перегріву."),grid);
