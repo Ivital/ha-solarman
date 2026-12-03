@@ -2130,3 +2130,9 @@ body[data-theme] .catalog-controls select{max-width:100%;min-width:0}
 @media(min-width:951px) and (max-height:900px){
  body[data-theme] .nav-group-label{margin-top:8px;margin-bottom:4px}
 }
+/* Distinguish chart selection and local archive-window controls. */
+body[data-theme] .trend-series-filter{max-width:100%;min-width:0}
+body[data-theme] .trend-section.full-trends .trend-card[hidden]{display:none!important}
+body[data-theme] .trend-section.full-trends .trend-grid[data-visible-count="1"] .trend-card:not([hidden]){grid-column:1/-1}
+body[data-theme] .product-zoom-controls .chart-window-label{font-size:11px;color:var(--ux-muted);flex-basis:100%}
+body[data-theme] .product-zoom-controls .rakurs-chart-action{border-radius:6px}
