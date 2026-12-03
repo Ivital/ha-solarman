@@ -823,7 +823,7 @@ function horizonPreview(controls){
       const values=[...mask,mask[0]],j=Math.floor(a/30),t=(a-j*30)/30,obstacle=values[j]*(1-t)+values[j+1]*t;
       draw("polyline",{points:values.map((v,k)=>x(k*30)+","+y(v)).join(" "),fill:"none",stroke:color,"stroke-width":3,"stroke-dasharray":i?"7 4":"none"});
       draw("circle",{cx:x(a),cy:y(obstacle),r:4,fill:color});
-      notes.push(name+": перешкода "+pretty(obstacle,1)+"° · "+(h<=0?"Сонце на горизонті":h<obstacle?"пряме Сонце закрите":"пряме Сонце видиме"));
+      notes.push(name+": перешкода "+pretty(obstacle,1)+"° · "+(h<=0?"Сонце на горизонті":h<=obstacle?"пряме Сонце закрите":"пряме Сонце видиме"));
     }
     draw("line",{x1:x(a),x2:x(a),y1:y(0),y2:y(90),stroke:"currentColor","stroke-dasharray":"3 4",opacity:.4});
     draw("circle",{cx:x(a),cy:y(h),r:6,fill:"#e3b341",stroke:"currentColor","stroke-width":1});
