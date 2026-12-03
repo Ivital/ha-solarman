@@ -922,6 +922,46 @@ def run():
                             assert poa.get_by_role("button",name="Експорт JSON").count()==2
                             assert poa.get_by_role("button",name="Експорт Excel").count()==2
                             assert poa.get_by_role("button",name="Друк / PDF").count()==2
+                            # Complete annual server fixture, then a deliberately incomplete month.
+                            annual_months=[{"month":m,"hours":720,"expected_hours":720,"arrays":[{"slot":slot,"candidates":[{"tilt":t,"specific_kwh_kwp":float(100-abs(t-30))} for t in range(0,91,5)]} for slot in (1,2)]} for m in range(1,13)]
+                            annual_candidates=[{"tilt":t,"poa_wh_m2":1000.0,"specific_kwh_kwp":float(12*(100-abs(t-30))),"scenario_kwh":None} for t in range(0,91,5)]
+                            annual_plans=[{"max_changes":0,"tilts":[30]*12,"changes":0,"specific_kwh_kwp":1200.0,"gain_pct":42.8571},{"max_changes":2,"tilts":[45]*3+[15]*5+[45]*4,"changes":2,"specific_kwh_kwp":1020.0,"gain_pct":21.4286}]
+                            annual={"state":"available","hours":8640,"expected_hours":8640,"complete":True,"annual_eligible":True,"monthly":annual_months,"scenario":{"arrays":[{"slot":1,"kwp":19.6},{"slot":2,"kwp":None}]},"strategies":[{"slot":slot,"plans":annual_plans} for slot in (1,2)],"arrays":[{"slot":slot,"candidates":annual_candidates,"baseline":annual_candidates[12],"best_tilts":[30],"best_available":annual_candidates[6],"gain_pct":42.8571} for slot in (1,2)]}
+                            annual_url="**/api/v1/weather/poa/optimize?*"
+                            page.route(annual_url,lambda route:route.fulfill(json=annual))
+                            poa.get_by_label("Оптимізація",exact=True).select_option("year")
+                            poa.get_by_role("button",name="Порівняти 19 кутів").click()
+                            calendars=poa.locator(".solar-season-calendar")
+                            calendars.last.wait_for()
+                            assert calendars.count()==2
+                            assert calendars.first.locator("svg rect").count()==12
+                            assert calendars.first.locator("svg circle").count()==2
+                            assert calendars.first.get_by_text("Сценарний виробіток",exact=True).count()==1
+                            assert calendars.last.get_by_text("Сценарний виробіток",exact=True).count()==0
+                            calendars.first.get_by_label("PV1 · стратегія").select_option("0")
+                            assert calendars.first.locator("svg circle").count()==0
+                            assert calendars.last.locator("svg circle").count()==2
+                            heat=poa.locator(".solar-tilt-heatmap").first
+                            heat.locator("summary").click()
+                            heat.get_by_label("PV1 · шкала карти").select_option("relative")
+                            assert heat.locator("tbody tr").nth(6).locator("td").first.inner_text()=="100%"
+                            calendars.first.screenshot(path=str(OUT/f"solar-season-calendar-{width}.png"))
+                            annual["monthly"][0]["hours"]=700
+                            annual["hours"]=8620
+                            annual["complete"]=False
+                            annual["annual_eligible"]=False
+                            annual["strategies"]=[]
+                            poa.get_by_role("button",name="Порівняти 19 кутів").click()
+                            poa.get_by_text("Річні графіки регулювання доступні лише",exact=False).wait_for()
+                            assert calendars.count()==0
+                            heat=poa.locator(".solar-tilt-heatmap").first
+                            heat.locator("summary").click()
+                            assert "*" in heat.locator("tbody tr").nth(6).locator("td").first.inner_text()
+                            heat.get_by_label("PV1 · шкала карти").select_option("relative")
+                            assert heat.locator("tbody tr").nth(6).locator("td").first.inner_text()=="—"
+                            assert heat.locator("tbody tr").nth(6).locator("td").nth(1).inner_text()=="100%"
+                            page.unroute(annual_url)
+                            print("RAKURS_V79_SEASON_CALENDAR_AND_RELATIVE_HEATMAP=PASS")
                             comparison=page.locator(".solar-year-comparison")
                             comparison.locator("summary").click()
                             comparison.get_by_role("button",name="Порівняти роки").click()
