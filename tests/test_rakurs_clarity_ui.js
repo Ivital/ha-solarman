@@ -717,6 +717,13 @@ async function run() {
   const sections=["full-trends","product-device-comparison","hourly-balance","rakurs-energy-section","product-counter-report"].map(cls=>app.main.childNodes.findIndex(n=>(n.className||"").split(/\s+/).includes(cls)));
   assert(sections.every((index,i)=>index>=0&&(i===0||index>sections[i-1])),"V75 chart section hierarchy");
   const chartTiles = byClass(app.main,"trend-card");
+  const trendPicker=byClass(app.main,"trend-series-filter")[0];
+  trendPicker.value="battery";trendPicker.listeners.change();
+  assert.equal(chartTiles.filter(t=>!t.hidden).length,2);
+  trendPicker.value="solar";trendPicker.listeners.change();
+  assert.equal(chartTiles.filter(t=>!t.hidden).length,1);
+  trendPicker.value="all";trendPicker.listeners.change();
+  assert.equal(chartTiles.filter(t=>!t.hidden).length,5);
   assert.equal(chartTiles.filter(tile => tile.className.split(/\s+/).includes("trend-grid")).length,0,
     "No chart tile may reuse the trend-grid layout class");
   const networkTile=chartTiles.find(tile => tile.className.split(/\s+/).includes("trend-network"));
