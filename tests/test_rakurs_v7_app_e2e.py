@@ -1470,7 +1470,18 @@ def run():
                 assert len(zooms)>=2 and all(abs(z["start"]-25)<1e-7 and abs(z["end"]-75)<1e-7 and z["max"]==zooms[0]["max"] for z in zooms),zooms
                 graph.get_by_role("button",name="Скинути масштаб",exact=True).click()
                 assert graph.evaluate("(el)=>{const z=el.chartInstance().getOption().dataZoom[0];return z.start===0&&z.end===100}")
-                assert graph.get_by_role("button",name="Збільшити масштаб",exact=True).count()==0
+                # V81 moves the archive-window buttons into the chart toolbar.
+                # They remain distinct from native ECharts dataZoom controls.
+                toolbar=graph.locator(".rakurs-chart-actions")
+                assert toolbar.count()==1
+                window_controls=toolbar.locator(".product-zoom-controls")
+                assert window_controls.count()==1
+                for label in ("Збільшити масштаб","Зменшити масштаб","Відновити весь часовий проміжок"):
+                    assert toolbar.get_by_role("button",name=label,exact=True).count()==1
+                    assert window_controls.get_by_role("button",name=label,exact=True).count()==1
+                assert toolbar.get_by_role("button",name="Скинути масштаб",exact=True).count()==1
+                assert graph.get_by_role("button",name="Збільшити масштаб",exact=True).count()==1
+                assert graph.get_by_role("button",name="Зменшити масштаб",exact=True).count()==1
                 print("RAKURS_LINKED_PRODUCT_ZOOM=PASS")
                 # An isolated sample (scatter overlay) must disappear with its line.
                 page.evaluate("""()=>{const stamp='2026-11-24T10:00:00.000123Z';const g=RakursProductCharts.create({sync:false,zoom:true,unit:'кВт',start:Date.parse(stamp)-3600000,end:Date.parse(stamp)+3600000,lines:[{label:'V72 A',points:[{observed_at_utc:stamp,value_decimal:'1'}]},{label:'V72 B',points:[{observed_at_utc:stamp,value_decimal:'2'}]}]});g.id='v72-legend-check';document.querySelector('#content').append(g);}""")
