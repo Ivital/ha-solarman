@@ -455,6 +455,39 @@ function tiltYieldChart(arrays){
   }
   add(wrap,element("h3","","Виробіток залежно від нахилу"),svg,element("p","subtle","Deye №1 — суцільна охриста; Deye №2 — штрихова синя. Точні значення в таблицях нижче."));return wrap;
 }
+// Present the exact server-selected recurring schedule; do not optimize in the browser.
+function seasonalCalendar(slot,plans,months,scenario){
+  const box=element("section","solar-season-calendar"),form=element("div","product-analytics-controls"),out=element("div",""),ns="http://www.w3.org/2000/svg";
+  const label=p=>p.max_changes===0?"Фіксована":p.max_changes===12?"Щомісячна":"До "+p.max_changes+" змін";
+  const preferred=plans.find(p=>p.max_changes===2)||plans[0];
+  const choice=settingsField(form,"PV"+slot+" · стратегія",String(preferred.max_changes),"select",plans.map(p=>[String(p.max_changes),label(p)]));
+  add(box,element("h4","","PV"+slot+" · календар нахилу"),form,out);
+  const draw=()=>{
+    const p=plans.find(p=>String(p.max_changes)===choice.value);
+    if(!p||!Array.isArray(p.tilts)||p.tilts.length!==12||p.tilts.some(t=>!Number.isFinite(t)||t<0||t>90)){out.replaceChildren(createEmpty("Календар недоступний","Некоректні дані стратегії."));return;}
+    const color=solarColor(slot===1?"deye1":"deye2"),stats=element("div","weather-stats"),svg=document.createElementNS(ns,"svg"),monthText=element("p","subtle");
+    const tile=(name,value)=>{const t=element("div","weather-stat");add(t,element("small","",name),element("strong","",value));stats.appendChild(t);};
+    const fmt=v=>Number.isFinite(v)?pretty(v,2):"—";
+    tile("Питомий виробіток",fmt(p.specific_kwh_kwp)+" кВт·год/кВтₚ");
+    tile("Приріст до бази",p.gain_pct==null?"—":fmt(p.gain_pct)+"%");
+    tile("Змін протягом циклу",String(p.changes));
+    if(Number.isFinite(scenario?.kwp)&&scenario.kwp>0&&Number.isFinite(p.specific_kwh_kwp))tile("Сценарний виробіток",fmt(p.specific_kwh_kwp*scenario.kwp)+" кВт·год");
+    svg.setAttribute("viewBox","0 0 600 225");svg.setAttribute("width","100%");svg.setAttribute("role","img");svg.setAttribute("aria-label","PV"+slot+" · календар нахилів за місяцями");
+    const node=(tag,attrs,txt)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(txt!=null)n.textContent=txt;svg.appendChild(n);return n;};
+    const y=t=>180-t*1.6;
+    for(let t=0;t<=90;t+=15){node("line",{x1:36,x2:592,y1:y(t),y2:y(t),stroke:"currentColor",opacity:.14});node("text",{x:29,y:y(t)+4,"text-anchor":"end","font-size":11,fill:"currentColor"},t+"°");}
+    for(const [i,t] of p.tilts.entries()){
+      const x=43+i*46,change=t!==p.tilts[(i+11)%12],rect=node("rect",{x,y:y(t),width:36,height:Math.max(1,180-y(t)),rx:3,fill:color,opacity:.8});
+      const tip=document.createElementNS(ns,"title");tip.textContent=months[i]+": "+t+"°"+(change?" · зміна нахилу":"");rect.appendChild(tip);
+      node("text",{x:x+18,y:y(t)-7,"text-anchor":"middle","font-size":12,fill:"currentColor"},t+"°");
+      node("text",{x:x+18,y:198,"text-anchor":"middle","font-size":10,fill:"currentColor"},months[i]);
+      if(change)node("circle",{cx:x+18,cy:210,r:3,fill:color});
+    }
+    monthText.textContent=p.tilts.map((t,i)=>months[i]+" "+t+"°").join(" · ");
+    out.replaceChildren(stats,svg,monthText,element("p","subtle","Крапки — місяці зміни нахилу, включно з переходом між груднем і січнем. Історичний сценарій, не монтажна рекомендація."));
+  };
+  choice.addEventListener("change",draw);draw();return box;
+}
 function annualTiltStrategies(data){
   const box=element("section","solar-strategies"),months=["Січ","Лют","Бер","Кві","Тра","Чер","Лип","Сер","Вер","Жов","Лис","Гру"];
   add(box,element("h3","","Річні стратегії регулювання"),element("p","subtle","Перемикання на межі місяців; зміна між груднем та січнем також врахована. Це історична оптимізація, а не прогноз чи підтвердження можливості механічного регулювання. "+(data.complete?"Повне покриття.":"Неповне покриття; лише доступні години.")));
@@ -462,7 +495,8 @@ function annualTiltStrategies(data){
   for(const slot of [1,2]){
     box.appendChild(element("h4","","Deye №"+slot));
     const plans=data.strategies?.find(a=>a.slot===slot)?.plans||[];
-    if(plans.length){
+    if(plans.length&&data.annual_eligible===true){
+      box.appendChild(seasonalCalendar(slot,plans,months,data.scenario?.arrays?.find(a=>a.slot===slot)));
       const table=element("table",""),head=element("thead",""),row=element("tr",""),body=element("tbody","");
       for(const name of ["Стратегія","кВт·год/кВтₚ","Приріст до бази","Зміни",...months])row.appendChild(element("th","",name));head.appendChild(row);
       for(const plan of plans){const r=element("tr","");for(const v of [plan.max_changes===0?"Фіксована":plan.max_changes===12?"Щомісячна":"До "+plan.max_changes+" змін",pretty(plan.specific_kwh_kwp,2),plan.gain_pct==null?"—":pretty(plan.gain_pct,2)+"%",String(plan.changes),...plan.tilts.map(t=>t+"°")])r.appendChild(element("td","",v));body.appendChild(r);}
@@ -471,16 +505,25 @@ function annualTiltStrategies(data){
     const details=element("details","solar-tilt-heatmap"),table=element("table",""),head=element("thead",""),body=element("tbody",""),row=element("tr","");
     details.appendChild(element("summary","","Теплова карта · місяць × нахил"));
     for(const name of ["Кут",...months])row.appendChild(element("th","",name));head.appendChild(row);
+    const options=element("div","product-analytics-controls"),mode=settingsField(options,"PV"+slot+" · шкала карти","absolute","select",[["absolute","Виробіток, кВт·год/кВтₚ"],["relative","Відносно найкращого кута місяця, %"]]);
+    const note=element("p","subtle");
+    const renderCells=()=>{body.replaceChildren();
     const all=data.monthly.flatMap(m=>m.arrays.find(a=>a.slot===slot).candidates.map(c=>c.specific_kwh_kwp)).filter(v=>v!=null);
     const max=Math.max(1,...all);
     for(let t=0;t<=90;t+=5){
       const r=element("tr","");r.appendChild(element("th","",t+"°"));
       for(const m of data.monthly){const value=m.arrays.find(a=>a.slot===slot).candidates.find(c=>c.tilt===t).specific_kwh_kwp;
-        const cell=element("td","",value==null?"—":pretty(value,1));
-        if(value!=null)cell.style.backgroundColor="rgba(217,155,50,"+(0.08+0.58*value/max)+")";
-        cell.title=months[m.month-1]+" · "+t+"° · "+m.hours+"/"+m.expected_hours+" год";r.appendChild(cell);
+        const partial=m.hours!==m.expected_hours,peak=Math.max(0,...m.arrays.find(a=>a.slot===slot).candidates.map(c=>c.specific_kwh_kwp).filter(Number.isFinite));
+        const relative=mode.value==="relative",valid=Number.isFinite(value)&&(!relative||(!partial&&peak>0)),ratio=valid?(relative?value/peak:value/max):0;
+        const cell=element("td","",valid?pretty(relative?ratio*100:value,1)+(relative?"%":partial?" *":""):"—");
+        if(valid)cell.style.backgroundColor="rgba(217,155,50,"+(0.08+0.58*ratio)+")";
+        cell.title=months[m.month-1]+" · "+t+"° · "+m.hours+"/"+m.expected_hours+" год"+(partial?" · неповний місяць":"");r.appendChild(cell);
       }body.appendChild(r);
-    }add(table,head,body);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);add(details,scroll,element("p","subtle","Питомий виробіток, кВт·год/кВтₚ. Одна шкала в межах кожного інвертора; — немає даних."));box.appendChild(details);
+    }
+    note.textContent=mode.value==="relative"?"100% — найкращий з 19 кутів у цьому місяці. Неповні місяці та місяці без позитивного виробітку не оцінюються.":"Питомий виробіток, кВт·год/кВтₚ. Одна шкала в межах масиву; * неповний місяць, — немає даних.";
+    };
+    mode.addEventListener("change",renderCells);renderCells();
+    add(table,head,body);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);add(details,options,scroll,note);box.appendChild(details);
   }return box;
 }
 // Local export of the exact response already displayed, without API calls.
