@@ -698,6 +698,14 @@ def run():
                         nav_icon = page.locator(".mobile-tabs a[data-route=overview] .mobile-tab-symbol" if width < 761 else '.nav a[href="#/overview"] .symbol').first
                         assert nav_icon.evaluate("(el)=>getComputedStyle(el, '::before').maskImage") != "none"
                         if route=="trends":
+                            picker=page.get_by_label("Вибір графіків енергосистеми")
+                            picker.select_option("battery")
+                            assert page.locator(".trend-card:visible").count()==2
+                            picker.select_option("solar")
+                            assert page.locator(".trend-card:visible").count()==1
+                            assert page.locator(".trend-card.trend-solar").is_visible()
+                            picker.select_option("all")
+                            assert page.locator(".trend-card:visible").count()==5
                             hourly=page.locator(".hourly-balance")
                             hourly.get_by_label("Порівняти з попередньою добою").check()
                             hourly.get_by_role("button",name="Енергобаланс 05:00–06:00").click()
