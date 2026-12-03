@@ -967,6 +967,10 @@ def run():
                             assert "Збережені випуски" in accuracy.inner_text()
                             assert "1 / 2" in accuracy.inner_text()
                             assert "1 завершених / 2 майбутніх годин" in accuracy.inner_text()
+                            accuracy.get_by_label("Горизонт прогнозу").select_option("12-24")
+                            with page.expect_request(lambda r:"/weather/pv-forecast/accuracy?" in r.url and "lead_band=12-24" in r.url):
+                                accuracy.get_by_role("button",name="Перевірити прогноз").click()
+                            accuracy.get_by_text("WAPE",exact=True).first.wait_for()
                             accuracy.screenshot(path=str(OUT/f"solar-forecast-accuracy-{width}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()

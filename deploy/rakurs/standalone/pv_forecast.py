@@ -20,8 +20,10 @@ from . import pv_profile
 CONFIG=Path("/etc/rakurs/pv-forecast.json")
 CACHE=Path("/var/cache/rakurs-weather/pv-forecast.json")
 MIN_INTERVAL=10800
-HISTORY_SECONDS=7*86400
-HISTORY_LIMIT=64
+HISTORY_SECONDS=30*86400
+HISTORY_LIMIT=256
+MAX_CACHE_BYTES=2_000_000
+LEAD_BANDS={"all":(3,48),"3-6":(3,6),"6-12":(6,12),"12-24":(12,24),"24-48":(24,48)}
 MIN_EVALUATION_LEAD=10800
 
 def validate(value,site):
@@ -273,8 +275,15 @@ def history_at(history,now):
     return [h for h in history if isinstance(h,dict) and isinstance(h.get("issued_at"),(int,float))
             and now-HISTORY_SECONDS<=h["issued_at"]<=now and isinstance(h.get("rows"),list)][-HISTORY_LIMIT:]
 
-def select_history(history,now):
-    """Latest forecast available at least three hours before each completed UTC hour."""
+def lead_matches(issued,start,band="all"):
+    low,high=LEAD_BANDS[band]
+    lead=start-issued
+    return low*3600<=lead and (lead<high*3600 or (high==48 and lead==high*3600))
+
+
+def select_history(history,now,lead_band="all"):
+    """Latest causal forecast within the selected nonoverlapping lead interval."""
+    if lead_band not in LEAD_BANDS:raise ValueError("Invalid lead band")
     selected={}
     for h in history_at(history,now):
         issued=h["issued_at"]
@@ -282,7 +291,7 @@ def select_history(history,now):
             if not isinstance(row,list) or len(row)!=3:continue
             slot,start,value=row
             if (type(slot) is not int or slot not in (1,2) or type(start) is not int or start%3600
-                    or start+3600>now or start-issued<MIN_EVALUATION_LEAD
+                    or start+3600>now or not lead_matches(issued,start,lead_band)
                     or not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value) or value<0):
                 continue
             key=(slot,start)
@@ -290,10 +299,12 @@ def select_history(history,now):
                 selected[key]={"issued_at":issued,"forecast_kwh":value}
     return selected
 
-def forecast_history_details(now=None,path=None):
+def forecast_history_details(now=None,path=None,lead_band="all"):
     """Read cache once. Diagnostics expose no provider keys, location or file paths."""
     now=time.time() if now is None else now
-    details={"snapshot_count":0,"last_issued_at_utc":None,
+    if lead_band not in LEAD_BANDS:raise ValueError("Invalid lead band")
+    details={"retention_days":HISTORY_SECONDS//86400,"snapshot_limit":HISTORY_LIMIT,"lead_band":lead_band,
+             "snapshot_count":0,"last_issued_at_utc":None,
              "last_success_at_utc":None,"next_attempt_at_utc":None,
              "refresh_error":None,"absolute_capacity_slots":[],
              "slots":[{"slot":s,"stored_hours":0,"completed_hours":0,"future_hours":0} for s in (1,2)]}
@@ -315,7 +326,7 @@ def forecast_history_details(now=None,path=None):
         fd=os.open(path or CACHE,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd,"r",encoding="utf-8") as stream:
             st=os.fstat(stream.fileno())
-            if not stat.S_ISREG(st.st_mode) or st.st_size>1_000_000:raise ValueError("Invalid cache")
+            if not stat.S_ISREG(st.st_mode) or st.st_size>MAX_CACHE_BYTES:raise ValueError("Invalid cache")
             cached=json.load(stream)
         if cached.get("identity")!=identity:return result("configuration_changed")
         details["last_success_at_utc"]=safe_stamp(cached.get("at"))
@@ -333,7 +344,7 @@ def forecast_history_details(now=None,path=None):
                 if not isinstance(row,list) or len(row)!=3:continue
                 slot,start,value=row
                 if (type(slot) is not int or slot not in (1,2) or type(start) is not int or start%3600
-                        or start+3600<=now or start-h["issued_at"]<MIN_EVALUATION_LEAD
+                        or start+3600<=now or not lead_matches(h["issued_at"],start)
                         or not isinstance(value,(int,float)) or isinstance(value,bool) or not math.isfinite(value) or value<0):
                     continue
                 future[slot].add(start)
@@ -342,7 +353,8 @@ def forecast_history_details(now=None,path=None):
             entry["completed_hours"]=sum(1 for s,_ in records if s==slot)
             entry["future_hours"]=len(future[slot])
             entry["stored_hours"]=entry["completed_hours"]+entry["future_hours"]
-        return result("available" if records else "no_completed_forecasts",records)
+        filtered=records if lead_band=="all" else select_history(history,now,lead_band)
+        return result("available" if filtered else "no_completed_forecasts",filtered)
     except FileNotFoundError:return result("no_history")
     except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
         return result("unavailable")
@@ -362,8 +374,8 @@ def cached_forecast(config,now,path=None,fetch=None):
         fcntl.flock(lock,fcntl.LOCK_EX)
         try:
             with path.open(encoding="utf-8") as stream:
-                raw=stream.read(1_000_001)
-            if len(raw)>1_000_000:raise ValueError("Cache too large")
+                raw=stream.read(MAX_CACHE_BYTES+1)
+            if len(raw)>MAX_CACHE_BYTES:raise ValueError("Cache too large")
             cached=json.loads(raw)
             if not isinstance(cached,dict):cached={}
         except (OSError,ValueError,TypeError):cached={}
@@ -413,7 +425,7 @@ def peek_forecast(now=None,path=None):
         fd=os.open(path or CACHE,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         with os.fdopen(fd,"r",encoding="utf-8") as stream:
             st=os.fstat(stream.fileno())
-            if not stat.S_ISREG(st.st_mode) or st.st_size>1_000_000:raise ValueError("Invalid cache")
+            if not stat.S_ISREG(st.st_mode) or st.st_size>MAX_CACHE_BYTES:raise ValueError("Invalid cache")
             cached=json.load(stream)
         at=float(cached["at"])
         if not math.isfinite(at) or not 0<=now-at<=21600 or cached.get("identity")!=identity or cached.get("error"):

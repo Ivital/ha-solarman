@@ -2642,13 +2642,13 @@ def solar_poa_compare():
         return jsonify({"state":"unavailable","years":list(years)})
 
 
-def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now):
+def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band="all"):
     """Only complete measured-archive counter windows and prior forecasts."""
     from math import sqrt
     slots={d["slot_no"]:d["id"] for d in devices}
     result=[]
     for slot in (1,2):
-        pairs=[];forecast_hours=0;completed=0
+        pairs=[];forecast_hours=0;completed=0;unmatched={}
         for i,(lo,hi,label,local_key) in enumerate(buckets):
             start=int(lo.replace(tzinfo=timezone.utc).timestamp())
             if hi.replace(tzinfo=timezone.utc).timestamp()>now:continue
@@ -2658,30 +2658,38 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now):
             forecast_hours+=1
             reading=profile_reading(counters.get((slots.get(slot),i)),lo,hi)
             window=counter_window(reading)
-            if reading["status"]!="full" or not window or window[:2]!=(lo,hi):continue
+            if reading["status"]!="full" or not window or window[:2]!=(lo,hi):
+                reason="device_unregistered" if slot not in slots else reading["status"] if reading["status"]!="full" else "invalid_window"
+                unmatched[reason]=unmatched.get(reason,0)+1
+                continue
             actual=float(window[2]);forecast=pred["forecast_kwh"]
             pairs.append({"start":lo,"end":hi,"local_key":local_key,"issued_at_utc":datetime.fromtimestamp(pred["issued_at"],timezone.utc).isoformat(),
+                          "lead_hours":round((start-pred["issued_at"])/3600,4),
                           "archive_kwh":actual,"forecast_kwh":forecast,"error_kwh":forecast-actual})
         n=len(pairs)
         actual=sum(p["archive_kwh"] for p in pairs)
         forecast=sum(p["forecast_kwh"] for p in pairs)
         absolute=sum(abs(p["error_kwh"]) for p in pairs)
         result.append({"slot":slot,"completed_hours":completed,"forecast_hours":forecast_hours,"matched_hours":n,
+                       "no_forecast_hours":completed-forecast_hours,"unmatched_forecast_hours":forecast_hours-n,
+                       "unmatched_reasons":unmatched,
                        "archive_kwh":actual if n else None,"forecast_kwh":forecast if n else None,
                        "mae_kwh":absolute/n if n else None,
                        "rmse_kwh":sqrt(sum(p["error_kwh"]**2 for p in pairs)/n) if n else None,
                        "bias_kwh":(forecast-actual)/n if n else None,"wape_pct":100*absolute/actual if n and actual>0 else None,
                        "pairs":pairs})
     return {"state":"available" if any(a["matched_hours"] for a in result) else "no_matched_hours",
-            "minimum_lead_hours":3,"archive_provenance_verified":False,"arrays":result}
+            "minimum_lead_hours":3,"lead_band":lead_band,"archive_provenance_verified":False,"arrays":result}
 
 @app.get("/api/v1/weather/pv-forecast/accuracy")
 def independent_pv_forecast_accuracy():
-    from .pv_forecast import forecast_history_details
+    from .pv_forecast import forecast_history_details,LEAD_BANDS
     day,period=energy_profile_request()
     if period!="day":abort(400,description="Оцінка прогнозу: лише доба")
     now=datetime.now(timezone.utc).timestamp()
-    state,predictions,diagnostics=forecast_history_details(now)
+    lead_band=request.args.get("lead_band","all")
+    if lead_band not in LEAD_BANDS:abort(400,description="Некоректний горизонт прогнозу")
+    state,predictions,diagnostics=forecast_history_details(now,lead_band=lead_band)
     buckets=profile_bounds(day,"day")
     devices=parallel_registered_devices() if predictions else []
     counters={}
@@ -2689,7 +2697,7 @@ def independent_pv_forecast_accuracy():
         for d in devices:
             for r in hourly_counter_rows(d["id"],["pv_energy_total"],buckets):
                 counters[(d["id"],int(r["bucket"]))]=r
-    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now)
+    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band)
     return jsonify(serialize({"date":day.date().isoformat(),"history_state":state,"history_diagnostics":diagnostics,**report}))
 
 @app.get("/api/v1/weather/pv-forecast")
