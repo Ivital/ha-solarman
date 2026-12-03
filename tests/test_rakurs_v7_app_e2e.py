@@ -1299,7 +1299,7 @@ def run():
                                     return r.width>0&&r.height>0&&s.visibility==='visible'&&el.checkVisibility();
                                 }).map(el=>{
                                     const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-                                    return {tag:el.tagName,classes:el.getAttribute('class')||'',label:(el.getAttribute('aria-label')||el.innerText||el.title||'').trim().slice(0,120),width:Math.round(r.width*10)/10,height:Math.round(r.height*10)/10,compact:el.matches(compact),denseOverview:el.matches('.rv7 .rv7-workspace-nav .rv7-tab,.rv7 .rv7-scene-picker .rv7-range'),minHeight:parseFloat(s.minHeight)||0};
+                                    return {tag:el.tagName,classes:el.getAttribute('class')||'',label:(el.getAttribute('aria-label')||el.innerText||el.title||'').trim().slice(0,120),width:Math.round(r.width*10)/10,height:Math.round(r.height*10)/10,compact:el.matches(compact),denseOverview:el.matches('.rv7 .rv7-workspace-nav .rv7-tab,.rv7 .rv7-scene-picker .rv7-range,.rv7 .rv7-status .rv7-arrange'),minHeight:parseFloat(s.minHeight)||0};
                                 });
                                 return {viewport:innerWidth,scrollWidth:root.scrollWidth,controls,
                                     theme:document.body.dataset.theme,fine:matchMedia('(pointer:fine)').matches};
@@ -1313,7 +1313,9 @@ def run():
                                 if control["compact"] and width>=951 and metrics["fine"]:
                                     assert control["minHeight"]<=36,(route,width,theme,control)
                                 if control["compact"] and width<=760:
-                                    min_target=27 if width<=600 and control["denseOverview"] else 43
+                                    min_target=43
+                                    if width<=600 and control["denseOverview"]:
+                                        min_target=33 if "rv7-arrange" in control["classes"] else 31 if "rv7-tab" in control["classes"] else 27
                                     assert control["height"]>=min_target,(route,width,theme,control)
                             if route in {"overview","pv"}:
                                 page.screenshot(path=str(OUT/f"v82-density-{route}-{width}x{height}-{theme}.png"),animations="disabled")
