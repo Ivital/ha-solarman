@@ -28,6 +28,7 @@ class Node {
     this.childNodes = [];
     this.attributes = {};
     this.dataset = {};
+    this.style = {};
     this.value = "";
     this.textContent = "";
     this.hidden = false;
@@ -749,6 +750,7 @@ async function run() {
   await app.events.hashchange();
   assert.equal(byClass(app.main,"metric").length,1);
   assert.equal(byClass(app.main,"solar-tab").length,5);
+  assert.equal(byClass(app.main,"solar-array-geometry-card").length,2);
   assert.equal(byClass(app.main,"solar-pane").filter(p=>!p.hidden).length,1);
   byClass(app.main,"solar-tab")[4].listeners.click();
   assert.equal(byClass(app.main,"solar-pane-technical")[0].hidden,false);
