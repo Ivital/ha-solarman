@@ -1144,3 +1144,15 @@ body[data-theme] .solar-tab{flex:0 1 auto;max-width:100%;white-space:normal;over
  body[data-theme] .rv7 .rv7-scene-picker .rv7-range{min-height:28px;padding:3px 6px}
  body[data-theme] .rv7 .rv7-status .rv7-arrange{min-height:34px;padding:6px 10px}
 }
+
+/* V82.3: technical values must not widen the page at the two-column breakpoint.
+ * Preserve local table scrolling rather than clipping information. */
+body[data-theme][data-route="system"] #content :is(.panel,.product-health,.product-comparison-grid,.kv,.kv>div,.product-phase-card,.capture-review-result,.table-wrap){min-width:0;max-width:100%}
+body[data-theme][data-route="system"] #content :is(.kv strong,.kv small,.product-phase-card strong,.product-phase-card small,.capture-review-evidence p){overflow-wrap:anywhere;white-space:normal}
+@media(max-width:760px){
+ body[data-theme][data-route="system"] .kv{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ body[data-theme][data-route="system"] .kv>div{padding:10px}
+ body[data-theme][data-route="system"] .kv strong{font-size:clamp(15px,4.2vw,19px);line-height:1.3}
+ body[data-theme][data-route="system"] .kv>div:last-child:nth-child(odd){grid-column:1/-1}
+ body[data-theme][data-route="system"] .product-health .system-device-grid{grid-template-columns:minmax(0,1fr)}
+}

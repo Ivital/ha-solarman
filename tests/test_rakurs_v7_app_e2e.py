@@ -1271,6 +1271,7 @@ def run():
                                    (1024,768),(1366,768),(1440,900),(1920,1080),
                                    (2560,1440),(3840,2160)]
                 geometry_report = []
+                geometry_failures = []
                 for theme in ("light","dark"):
                     server.scenario = "normal"
                     context = browser.new_context(viewport={"width":1440,"height":900},
@@ -1301,26 +1302,43 @@ def run():
                                     const r=el.getBoundingClientRect(),s=getComputedStyle(el);
                                     return {tag:el.tagName,classes:el.getAttribute('class')||'',label:(el.getAttribute('aria-label')||el.innerText||el.title||'').trim().slice(0,120),width:Math.round(r.width*10)/10,height:Math.round(r.height*10)/10,compact:el.matches(compact),denseOverview:el.matches('.rv7 .rv7-workspace-nav .rv7-tab,.rv7 .rv7-scene-picker .rv7-range,.rv7 .rv7-status .rv7-arrange'),minHeight:parseFloat(s.minHeight)||0};
                                 });
-                                return {viewport:innerWidth,scrollWidth:root.scrollWidth,controls,
+                                const overflow=root.scrollWidth>innerWidth+2?[...document.querySelectorAll('body *')].filter(el=>{
+                                    const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.right>innerWidth+2&&el.checkVisibility();
+                                }).slice(0,30).map(el=>({tag:el.tagName,classes:el.getAttribute('class')||'',text:(el.innerText||'').trim().slice(0,100),right:Math.round(el.getBoundingClientRect().right*10)/10})): [];
+                                return {viewport:innerWidth,scrollWidth:root.scrollWidth,controls,overflow,
                                     theme:document.body.dataset.theme,fine:matchMedia('(pointer:fine)').matches};
                             }""")
                             geometry_report.append({"route":route,"width":width,"height":height,"theme":theme,**metrics})
                             (OUT/"v82-control-geometry.json").write_text(json.dumps(geometry_report,ensure_ascii=False,indent=2),encoding="utf-8")
-                            assert metrics["theme"]==theme,(route,width,theme,metrics["theme"])
-                            assert metrics["scrollWidth"]<=width+2,(route,width,theme,"document overflow",metrics["scrollWidth"])
-                            assert not matrix_errors,(route,width,theme,matrix_errors)
+                            case_failures=[]
+                            if metrics["theme"]!=theme:
+                                case_failures.append({"error":"theme mismatch","actual":metrics["theme"]})
+                            if metrics["scrollWidth"]>width+2:
+                                case_failures.append({"error":"document overflow","actual":metrics["scrollWidth"],"elements":metrics["overflow"]})
+                            if matrix_errors:
+                                case_failures.append({"error":"pageerror","messages":list(matrix_errors)})
+                                matrix_errors.clear()
                             for control in metrics["controls"]:
                                 if control["compact"] and width>=951 and metrics["fine"]:
-                                    assert control["minHeight"]<=36,(route,width,theme,control)
+                                    if control["minHeight"]>36:
+                                        case_failures.append({"error":"desktop control minimum","control":control})
                                 if control["compact"] and width<=760:
                                     min_target=43
                                     if width<=600 and control["denseOverview"]:
                                         min_target=33 if "rv7-arrange" in control["classes"] else 31 if "rv7-tab" in control["classes"] else 27
-                                    assert control["height"]>=min_target,(route,width,theme,control)
+                                    if control["height"]<min_target:
+                                        case_failures.append({"error":"touch control height","minimum":min_target,"control":control})
+                            if case_failures:
+                                geometry_failures.append({"route":route,"width":width,"height":height,"theme":theme,"failures":case_failures})
+                                (OUT/"v82-geometry-failures.json").write_text(json.dumps(geometry_failures,ensure_ascii=False,indent=2),encoding="utf-8")
+                                page.screenshot(path=str(OUT/f"v82-failure-{route}-{width}x{height}-{theme}.png"),animations="disabled")
                             if route in {"overview","pv"}:
                                 page.screenshot(path=str(OUT/f"v82-density-{route}-{width}x{height}-{theme}.png"),animations="disabled")
-                        print(f"RAKURS_V82_GEOMETRY_{route}_{theme}=PASS")
+                        route_failed=any(x["route"]==route and x["theme"]==theme for x in geometry_failures)
+                        print(f"RAKURS_V82_GEOMETRY_{route}_{theme}={'FAIL' if route_failed else 'PASS'}")
                     context.close()
+                assert len(geometry_report)==300,len(geometry_report)
+                assert not geometry_failures, json.dumps(geometry_failures,ensure_ascii=False)[:16000]
                 print("RAKURS_V82_RESPONSIVE_GEOMETRY=PASS")
                 # V77: hold the independent counter report while the energy
                 # profile mounts and loads on scroll; no wall-clock speed gate.
