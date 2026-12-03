@@ -752,6 +752,8 @@ def run():
                             page.get_by_role("button",name="Найбільший розкид за добу").click()
                             page.wait_for_function("document.querySelector('.battery-module strong')?.textContent==='Модуль 2'")
                             assert "60 мВ" in page.locator(".battery-module").first.inner_text()
+                            assert page.locator(".battery-module-matrix").count()==1
+                            assert page.locator(".battery-module").first.get_attribute("open") is not None
                             assert page.locator(".battery-plots .product-echarts").count()==2
                             assert page.locator(".battery-cell").count()==2
                             page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}.png"))
@@ -833,6 +835,9 @@ def run():
                             heatmap.locator(".energy-heat-cell.zero").wait_for()
                             assert heatmap.locator(".energy-heat-cell.partial").count()==1
                             assert heatmap.locator(".energy-heat-cell.missing").count()==1
+                            assert heatmap.locator(".energy-heat-table thead th").first.inner_text()=="Дата"
+                            assert heatmap.locator(".energy-heat-table thead th").last.inner_text()=="23"
+                            assert heatmap.locator(".energy-heat-table thead th").last.evaluate("(el)=>getComputedStyle(el).position==='static'")
                             if width>=1200:
                                 assert heatmap.locator(".energy-heat-table").evaluate("(el)=>el.getBoundingClientRect().width>=el.parentElement.clientWidth-3")
                             heatmap.locator(".energy-heat-cell.zero").click()
