@@ -1154,7 +1154,7 @@ function legacyMultiDeviceChart(lines,unit,first,last,onSelect=null){
 }
 let chartGradientId=0;
 function svgChart(points,unit,domain={}){
-  return makeProductChart({lines:[{label:domain.label||domain.key||"Показник",key:domain.key,points}],unit,start:domain.start,end:domain.end,bounds:domain.bounds,band:domain.band,guides:domain.guides,highlight:domain.highlight,maxGap:domain.maxGap,area:true,zero:!!domain.batteryFlow,zoom:true,zoomButtons:domain.zoomButtons,onSelect:(stamp,ms)=>domain.onSelect?.(ms,stamp),fallback:()=>legacySvgChart(points,unit,domain)})||legacySvgChart(points,unit,domain);
+  return makeProductChart({lines:[{label:domain.label||Object.values(state.catalog?.groups||{}).flat().find(m=>m.key===domain.key)?.label||domain.key||"Показник",key:domain.key,points}],unit,start:domain.start,end:domain.end,bounds:domain.bounds,band:domain.band,guides:domain.guides,highlight:domain.highlight,maxGap:domain.maxGap,area:true,zero:!!domain.batteryFlow,zoom:true,zoomButtons:domain.zoomButtons,onSelect:(stamp,ms)=>domain.onSelect?.(ms,stamp),fallback:()=>legacySvgChart(points,unit,domain)})||legacySvgChart(points,unit,domain);
 }
 function legacySvgChart(points, unit, domain={}) {
   const ns="http://www.w3.org/2000/svg";
@@ -1437,7 +1437,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-1233249e9d3be2b9":key==="system"?"git-c30543069d655d69":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-a2a20a09c802c334":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-4ba1fdf64e6b9173":key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-1233249e9d3be2b9":key==="system"?"git-c30543069d655d69":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-71e53bafebf91f2c":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
