@@ -781,6 +781,60 @@ function renderForecastAccuracy(cycle,host,archiveDay){
     finally{if(token===rev)run.disabled=false;}
   };
 }
+// The horizon preview is a local geometric illustration, not a solar ephemeris.
+function horizonPreview(controls){
+  const wrap=element("section","solar-horizon-preview"),ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
+  svg.setAttribute("viewBox","0 0 640 220");svg.setAttribute("width","100%");svg.setAttribute("role","img");svg.setAttribute("aria-label","Порівняння сценарних масок горизонту PV1 та PV2");
+  const sliders=element("div","product-analytics-controls"),status=element("p","subtle");
+  status.setAttribute("aria-live","polite");
+  const az=settingsField(sliders,"Тестовий азимут Сонця, °","220","range"),alt=settingsField(sliders,"Тестова висота Сонця, °","20","range");
+  az.min="0";az.max="359";az.step="1";alt.min="0";alt.max="90";alt.step="1";
+  // A range input may clamp its initial value to its default bounds.
+  az.value="220";alt.value="20";
+  const azValue=element("output","","220°"),altValue=element("output","","20°");
+  sliders.appendChild(azValue);sliders.appendChild(altValue);
+  const copy=element("button","rv7-range","Копіювати горизонт PV1 → PV2");copy.type="button";sliders.appendChild(copy);
+  const parse=field=>{
+    const parts=field.value.split(",");
+    if(parts.length!==12||parts.some(p=>!/^\d{1,2}(?:\.\d)?$/.test(p)))return null;
+    const values=parts.map(Number);
+    return values.every(v=>Number.isFinite(v)&&v>=0&&v<=90)?values:null;
+  };
+  function draw(tag,attrs,label){
+    const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));
+    if(label!=null)n.textContent=label;svg.appendChild(n);return n;
+  }
+  const x=a=>45+a/360*565,y=h=>184-h/90*150;
+  function render(){
+    const masks=[parse(controls.horizon1),parse(controls.horizon2)],a=Number(az.value),h=Number(alt.value);
+    azValue.textContent=a+"°";altValue.textContent=h+"°";svg.replaceChildren();
+    for(let v=0;v<=90;v+=30){
+      draw("line",{x1:x(0),x2:x(360),y1:y(v),y2:y(v),stroke:"currentColor",opacity:.16});
+      draw("text",{x:39,y:y(v)+4,"text-anchor":"end",fill:"currentColor","font-size":12},v+"°");
+    }
+    for(const [v,label] of [[0,"Пн 0°"],[90,"Сх 90°"],[180,"Пд 180°"],[270,"Зх 270°"],[360,"Пн 360°"]]){
+      draw("text",{x:x(v),y:204,"text-anchor":"middle",fill:"currentColor","font-size":12},label);
+    }
+    draw("text",{x:45,y:19,fill:"currentColor","font-size":12},"Висота над горизонтом");
+    const notes=[];
+    for(const [i,mask] of masks.entries()){
+      const name="PV"+(i+1),color=solarColor(i===0?"deye1":"deye2");
+      if(!mask){notes.push(name+": некоректні кути");continue;}
+      const values=[...mask,mask[0]],j=Math.floor(a/30),t=(a-j*30)/30,obstacle=values[j]*(1-t)+values[j+1]*t;
+      draw("polyline",{points:values.map((v,k)=>x(k*30)+","+y(v)).join(" "),fill:"none",stroke:color,"stroke-width":3,"stroke-dasharray":i?"7 4":"none"});
+      draw("circle",{cx:x(a),cy:y(obstacle),r:4,fill:color});
+      notes.push(name+": перешкода "+pretty(obstacle,1)+"° · "+(h<=0?"Сонце на горизонті":h<obstacle?"пряме Сонце закрите":"пряме Сонце видиме"));
+    }
+    draw("line",{x1:x(a),x2:x(a),y1:y(0),y2:y(90),stroke:"currentColor","stroke-dasharray":"3 4",opacity:.4});
+    draw("circle",{cx:x(a),cy:y(h),r:6,fill:"#e3b341",stroke:"currentColor","stroke-width":1});
+    status.textContent="Тестове Сонце: "+a+"° / "+h+"° · "+notes.join(" | ");
+    copy.disabled=!masks[0];
+  }
+  for(const field of [az,alt,controls.horizon1,controls.horizon2])field.addEventListener("input",render);
+  copy.addEventListener("click",()=>{if(parse(controls.horizon1)){controls.horizon2.value=controls.horizon1.value;render();}});
+  add(wrap,element("h3","","Геометрія горизонту · PV1 / PV2"),element("p","subtle","PV1 — суцільна охриста; PV2 — штрихова синя. Жовта точка — задане вручну положення Сонця. Нульова маска не підтверджує відсутності перешкод."),svg,sliders,status);
+  render();return wrap;
+}
 function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay(Date.now())){
   const box=element("details","product-analytics product-poa-history"),tools=element("div","product-analytics-controls"),body=element("div","");
   box.appendChild(element("summary","","Опромінення площини панелей · сценарний розрахунок"));
@@ -802,6 +856,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
   add(box,element("p","subtle","Редаговані параметри інженерного сценарію. Азимут від півночі за годинниковою стрілкою. Оцінені потужності з окремого сценарію використовуються лише тут, не як паспортні дані. Пропускання 1 = без додаткового затінення, 0 = повне блокування відповідної складової. Горизонт: 12 кутових висот перешкод через 30° азимуту (0°, 30° … 330°), через кому, десяткова крапка. Нулі — без додаткової перешкоди. Пряме сонце нижче інтерпольованого горизонту блокується. Сталі коефіцієнти та горизонт — сценарні, не виміряна тінь. Розсіяне коригується лише окремим коефіцієнтом, відбите не змінюється. Сніг, локальні тіні на окремих модулях та електричний mismatch не моделюються. Температурні втрати й AC ліміт доступні в оптимізаторі."),tools);host.appendChild(box);
   const profileNote=element("p","subtle",profile?.state==="configured"?"Завантажено збережений інженерний профіль. Зміни полів діють лише в поточному сценарії.":profile?.state==="configuration_error"?"Помилка профілю: використано лише явні сценарні значення.":"Профіль не збережено: використовуються сценарні припущення.");
   box.appendChild(profileNote);
+  box.appendChild(horizonPreview(controls));
   if(profile?.scenario?.state==="estimated"){
     for(const a of profile.scenario.arrays){
       box.appendChild(element("p","subtle","PV"+a.slot+" · сценарна оцінка: "+a.panel_count+" × "+a.module_wp+" Вт = "+pretty(a.kwp,3)+" кВтп. Не паспортна потужність; не активує прогноз."));
