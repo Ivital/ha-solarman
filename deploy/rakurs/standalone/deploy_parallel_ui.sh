@@ -483,6 +483,41 @@ for device in snap["devices"]:
     assert all(v["device_key"] == device["device_key"] for v in device["values"].values())
 print("BATCH_SNAPSHOT_REGISTERED_SLOTS_AND_PROVENANCE=PASS")
 print("BATCH_SNAPSHOT_SERVER_TIMING="+snapshot.headers.get("Server-Timing","unavailable"))
+# Local weather archives: compare fixed-date reports without provider calls
+# or changes to archive/cache files. Retry if a publisher replaces an image.
+from standalone import weather_status as ws
+from statistics import median
+from datetime import timezone
+weather_today=datetime.now(timezone.utc).date()
+for source,path,table,columns,target in (
+    ("NASA",ws.nasa.DB,"weather",ws.nasa.COLS,weather_today-timedelta(days=8)),
+    ("CAMS",ws.cams.DB,"solar",ws.cams.COLS,weather_today-timedelta(days=1))):
+    def identity():
+        try:return ws.archive_identity(path)
+        except OSError:return None
+    for attempt in range(3):
+        before=identity()
+        with ws._AGGREGATE_LOCK:
+            ws._AGGREGATES.clear()
+        started=time.perf_counter()
+        cold=ws.archive_status(path,table,columns,target)
+        cold_ms=(time.perf_counter()-started)*1000
+        times={True:[],False:[]}
+        equal=True
+        for repeat in range(4):
+            results={}
+            for legacy in ((True,False) if repeat%2==0 else (False,True)):
+                started=time.perf_counter()
+                results[legacy]=ws.archive_status(path,table,columns,target,legacy=legacy)
+                times[legacy].append((time.perf_counter()-started)*1000)
+            equal=equal and results[True]==results[False]==cold
+        if identity()!=before:
+            continue
+        assert equal,"V76 weather archive parity "+source
+        print(f"V76_WEATHER_ARCHIVE_EQUIVALENCE=PASS SOURCE={source} STATE={cold['state']} COLD_MS={cold_ms:.2f} LEGACY_MEDIAN_MS={median(times[True]):.2f} WARM_MEDIAN_MS={median(times[False]):.2f}")
+        break
+    else:
+        raise RuntimeError("V76 weather archive changed during all parity attempts: "+source)
 from zoneinfo import ZoneInfo
 from datetime import timezone
 from datetime import datetime as _datetime
@@ -543,6 +578,31 @@ if _profile_stamps:
             order=lambda row:(row["bucket"],row["signal_key"],row["unit"])
             assert sorted(old,key=order)==sorted(new,key=order),("V69 multicounter mismatch",device["slot_no"])
             print(f"V69_HOURLY_MULTI_COUNTER_EQUIVALENCE=PASS SLOT={device['slot_no']} ROWS={len(new)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+    # V76: exact snapshot parity and alternating measurements on the
+    # completed monthly profile and ordered observed signal catalog.
+    with m.app.test_request_context():
+        from statistics import median
+        db=m.conn()
+        with db.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        try:
+            devices=m.parallel_registered_devices()
+            for metric,loader in (
+                ("signals",lambda legacy:m.signal_catalog_rows(legacy=legacy)),
+                ("calendar_month",lambda legacy:m.build_energy_profile(audit_month,"month",devices=devices,legacy_calendar=legacy))):
+                assert loader(True)==loader(False),"V76 warmup parity "+metric
+                measurements={True:[],False:[]}
+                for repeat in range(6):
+                    results={}
+                    for legacy in ((True,False) if repeat%2==0 else (False,True)):
+                        started=time.perf_counter()
+                        results[legacy]=loader(legacy)
+                        measurements[legacy].append((time.perf_counter()-started)*1000)
+                    assert results[True]==results[False],"V76 parity "+metric
+                print(f"V76_SQL_EQUIVALENCE=PASS METRIC={metric} V75_MEDIAN_MS={median(measurements[True]):.2f} V76_MEDIAN_MS={median(measurements[False]):.2f}")
+        finally:
+            db.rollback()
     # V70: validate batched device isolation, complete reports and half-open
     # battery statistics before committing the live directory exchange.
     with m.app.test_request_context():

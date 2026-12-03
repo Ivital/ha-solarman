@@ -1,7 +1,7 @@
 "use strict";
 /* Route-local UI; uses the existing authenticated API and injected helpers. */
 (function(root){
-  function create({main,state,api,current,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,openArchivePoint,svgChart,displayDeviceKey,normalizedTwinDevices}){
+  function create({main,state,api,current,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,openArchivePoint,svgChart,displayDeviceKey,normalizedTwinDevices,fetchRegisteredProfile}){
 async function renderStateTimeline(host,cycle){
   const head=element("div","grid-day-head"),period=element("select",""),lanes=element("div","state-lanes"),detail=element("section","state-detail"),editor=element("details","state-editor");
   period.setAttribute("aria-label","Період історії станів");
@@ -227,7 +227,7 @@ async function renderEvents(cycle) {
   }
   }
   for(const filter of [severity,device,period])filter.addEventListener("change",()=>{offset=0;loadEvents();});previous.addEventListener("click",()=>{offset=Math.max(0,offset-50);loadEvents();});next.addEventListener("click",()=>{offset+=50;loadEvents();});
-  const responses=await Promise.allSettled([loadEvents(),api("/batches"),api("/parallel")]);
+  const responses=await Promise.allSettled([loadEvents(),api("/batches"),fetchRegisteredProfile()]);
   if(!current(cycle))return;
   const batches=responses[1];if(responses[2].status==="fulfilled")for(const [i,d] of normalizedTwinDevices(responses[2].value.devices).entries())opt(device,d.device_key,deviceLabel(d,i));
   if (batches.status !== "fulfilled") {

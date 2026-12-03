@@ -166,6 +166,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"snapshot_api":1,"devices": [
                     {"device_key": D1, "slot_no": 1, "model": "Deye 20 kW"},
                     {"device_key": D2, "slot_no": 2, "model": "Deye 20 kW"}]})
+        elif path == "/api/v1/parallel/health":
+            # Normal health fixture reflects uncommissioned physical devices.
+            self.reply({"devices":[{"device_key":d,"slot_no":i,"member_verified":False,
+                                    "transport_verified":False,"raw_capture":{"state":"not_observed","cycle_id":None}}
+                                   for i,d in enumerate((D1,D2),1)]})
         elif path == "/api/v1/parallel/snapshot":
             if scenario in {"twin-down","both-down","d2-down"}:
                 self.reply({"error":"API offline"},503)
@@ -671,6 +676,18 @@ def run():
                         assert not errors,(route,errors)
                         if width < 761:
                             assert page.locator(".topbar").bounding_box()["height"] <= 110, f"Oversized header: {route}"
+                            if route=="trends":
+                                page.locator("#mobile-more").click()
+                                sheet=page.locator("#mobile-pages")
+                                assert sheet.is_visible()
+                                assert sheet.locator("input, [role=searchbox]").count()==0
+                                assert sheet.locator("a[data-route]:visible").count()==15
+                                assert sheet.locator(".mobile-menu-group:visible").count()==3
+                                assert page.locator("#mobile-pages-close").evaluate("el=>document.activeElement===el")
+                                page.keyboard.press("Escape")
+                                assert not sheet.is_visible()
+                                assert page.locator("#mobile-more").evaluate("el=>document.activeElement===el")
+                                print("RAKURS_V76_MOBILE_SECTIONS_NO_SEARCH=PASS")
                         nav_icon = page.locator(".mobile-tabs a[data-route=overview] .mobile-tab-symbol" if width < 761 else '.nav a[href="#/overview"] .symbol').first
                         assert nav_icon.evaluate("(el)=>getComputedStyle(el, '::before').maskImage") != "none"
                         if route=="trends":
@@ -955,6 +972,9 @@ def run():
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                         if route=="events":
+                            page.wait_for_function("""()=>document.querySelector('select[aria-label="Інвертор"]')!==null || document.querySelector(".events-list")!==null""").dispose()
+                            page.wait_for_function("""()=>performance.getEntriesByType('resource').some(e=>new URL(e.name).pathname==='/api/v1/batches')""").dispose()
+                            assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/parallel').length""")==1
                             tl=page.locator(".state-timeline")
                             tl.locator(".state-active").first.click()
                             assert "81 %" in tl.locator(".state-detail > strong").inner_text()
@@ -968,12 +988,21 @@ def run():
                             page.wait_for_function("document.querySelector(\".event-count-card strong\").textContent !== \"…\"")
                         if route=="system":
                             assert page.locator(".product-health").count()==1
+                            assert page.locator(".system-service-grid .product-phase-card").count()==4
+                            assert page.locator(".system-device-grid .product-phase-card").count()==2
+                            assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/status').length""")==1
                             assert "Фізичне приймання ще не виконано" in page.locator(".capture-review").inner_text()
                         if route=="archive":
                             assert page.locator("input[type=datetime-local]").last.input_value()=="2026-11-25T02:16"
                             wb=page.locator(".archive-workbench")
                             if width<=760:
                                 wb.get_by_text("Показники й період",exact=True).click()
+                            original_inputs=wb.locator("input[type=datetime-local]").evaluate_all("els=>els.map(e=>e.value)")
+                            wb.get_by_role("button",name="Попередній період").click()
+                            assert wb.locator("input[type=datetime-local]").evaluate_all("els=>els.map(e=>e.value)")!=original_inputs
+                            wb.get_by_role("button",name="Наступний період").click()
+                            assert wb.locator("input[type=datetime-local]").evaluate_all("els=>els.map(e=>e.value)")==original_inputs
+                            wb.locator(".archive-series-summary > div").first.wait_for()
                             wb.get_by_label("Джерело",exact=True).select_option(D2)
                             wb.get_by_role("button",name="Додати показник поруч").click()
                             wb.get_by_label("Показник",exact=True).select_option("battery_soc")
@@ -981,6 +1010,9 @@ def run():
                             page.wait_for_function("document.querySelectorAll('.archive-plots .product-timeseries').length === 2")
                             wb.get_by_role("button",name="Попередній запис").click()
                             assert len(set(wb.locator(".product-chart-label").all_text_contents()))==1
+                            assert wb.locator(".archive-series-summary > div").count()==3
+                            assert wb.locator(".archive-point-quality").count()==3
+                            assert any("Розрахунковий запис" in t for t in wb.locator(".archive-point-quality").all_text_contents())
                             with page.expect_download() as exported:
                                 wb.get_by_role("button",name="Експорт CSV").click()
                             csv=Path(exported.value.path()).read_text(encoding="utf-8-sig")

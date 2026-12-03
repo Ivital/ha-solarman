@@ -59,20 +59,10 @@
     display:grid;place-items:center;border-radius:11px;
     border:1px solid var(--ux-line);background:var(--ux-subtle);
     color:var(--ux-title);font-size:20px;cursor:pointer}
-  body[data-theme] .mobile-pages-search{
-    display:block;width:calc(100% - 36px);margin:2px 18px 12px;
-    min-height:45px;padding:10px 13px;
-    border:1px solid var(--ux-line);border-radius:12px;
-    background:var(--ux-subtle);color:var(--ux-title);
-    font:inherit;font-size:15px;box-sizing:border-box}
-  body[data-theme] .mobile-pages-search::placeholder{color:var(--ux-muted)}
   body[data-theme] .mobile-pages-list{
     overflow-y:auto;overscroll-behavior:contain;
     padding:2px 12px 18px;-webkit-overflow-scrolling:touch}
   body[data-theme] .mobile-menu-group{margin:0 0 10px}
-  body[data-theme] .mobile-menu-group[hidden],
-  body[data-theme] .mobile-menu-link[hidden],
-  body[data-theme] .mobile-menu-empty[hidden]{display:none!important}
   body[data-theme] .mobile-menu-group-title{
     color:var(--ux-muted);font-size:10px;
     font-weight:830;letter-spacing:.08em;
@@ -89,11 +79,8 @@
   body[data-theme] .mobile-menu-link.is-active{
     color:var(--ux-accent);background:var(--ux-raised)}
   body[data-theme] .mobile-menu-link:focus-visible,
-  body[data-theme] .mobile-pages-close:focus-visible,
-  body[data-theme] .mobile-pages-search:focus-visible{
+  body[data-theme] .mobile-pages-close:focus-visible{
     outline:2px solid var(--ux-accent);outline-offset:1px}
-  body[data-theme] .mobile-menu-empty{
-    color:var(--ux-muted);padding:16px 9px;text-align:center}
   body[data-theme].mobile-menu-open{overflow:hidden}
 }
 @media(min-width:761px){

@@ -2,7 +2,7 @@ name: Rakurs 53 vs 54 Performance
 on:
   # Explicit release-branch fallback if the pull_request event is not delivered.
   push:
-    branches: [feature/rakurs-v75-performance]
+    branches: [feature/rakurs-v76-system-audit]
   pull_request:
     branches: [feature/deye-trb145-monitoring]
   workflow_dispatch:
@@ -38,6 +38,28 @@ jobs:
         with:
           name: rakurs-browser-performance
           path: artifacts/performance/
+  frontend-v76:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install local browser profiling dependencies
+        run: |
+          python -m pip install playwright jinja2
+          python -m playwright install --with-deps chromium
+          git worktree add --detach /tmp/rakurs-baseline-75 f94c8f0e84c1e3441c28959b5e70f0bd0217f0e7
+      - name: Profile all 15 routes on desktop and mobile
+        run: python tests/profile_rakurs_v76_frontend.py /tmp/rakurs-baseline-75 . artifacts/frontend-v76
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rakurs-v76-frontend-profile
+          path: artifacts/frontend-v76/
   sql:
     runs-on: ubuntu-latest
     timeout-minutes: 12

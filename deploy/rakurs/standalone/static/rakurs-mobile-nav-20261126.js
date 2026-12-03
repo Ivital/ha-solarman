@@ -39,15 +39,13 @@
     const panel = doc.getElementById("mobile-pages");
     const overlay = doc.getElementById("mobile-pages-backdrop");
     const close = doc.getElementById("mobile-pages-close");
-    const input = doc.getElementById("mobile-pages-search");
     const list = doc.getElementById("mobile-page-list");
-    if (!tabs || !more || !back || !panel || !overlay || !close || !input || !list) return;
+    if (!tabs || !more || !back || !panel || !overlay || !close || !list) return;
     // Guard against a second init on a restored page.
     if (tabs.getAttribute("data-ready") === "true") return;
     tabs.setAttribute("data-ready","true");
     const quick = Array.from(tabs.querySelectorAll("a[data-route]"));
     const menuLinks = [];
-    const menuGroups = [];
     for (const [heading, items] of groups) {
       const group = doc.createElement("div");
       group.className = "mobile-menu-group";
@@ -55,7 +53,6 @@
       title.className = "mobile-menu-group-title";
       title.textContent = heading;
       group.appendChild(title);
-      let links = [];
       for (const [key, label, symbol] of items) {
         const a = doc.createElement("a");
         a.className = "mobile-menu-link";
@@ -70,17 +67,10 @@
         name.textContent = label;
         a.append(icon,name);
         group.appendChild(a);
-        links.push({a,key,label});
-        menuLinks.push({a,key,label});
+        menuLinks.push({a,key});
       }
       list.appendChild(group);
-      menuGroups.push({group,links});
     }
-    const noResults = doc.createElement("p");
-    noResults.className = "mobile-menu-empty";
-    noResults.textContent = "Нічого не знайдено";
-    noResults.hidden = true;
-    list.appendChild(noResults);
     let previousFocus = null;
     let activePage = routeOf(root.location.hash);
     const routeTrail = [];
@@ -123,20 +113,6 @@
       more.setAttribute("aria-label",other ?
         "Розділи, зараз: " + routeMap.get(selected)[1] : "Усі розділи");
     }
-    function filter() {
-      const query = input.value.trim().toLocaleLowerCase("uk");
-      let matches = 0;
-      for (const {group,links} of menuGroups) {
-        let shown = 0;
-        for (const item of links) {
-          const visible = !query || (item.label+" "+item.key).toLocaleLowerCase("uk").includes(query);
-          item.a.hidden = !visible;
-          if (visible) {shown++; matches++;}
-        }
-        group.hidden = shown===0;
-      }
-      noResults.hidden = !query || matches>0;
-    }
     function toggle(open,restoreFocus=true) {
       const currentlyOpen = !panel.hidden;
       if (open===currentlyOpen) return;
@@ -146,9 +122,8 @@
       more.setAttribute("aria-expanded",String(open));
       doc.body.classList.toggle("mobile-menu-open",open);
       if (open) {
-        input.value="";
-        filter();
-        if(typeof input.focus==="function") input.focus();
+        // Focus the close button, not an input: do not summon the keyboard.
+        if(typeof close.focus==="function") close.focus({preventScroll:true});
       } else if (restoreFocus && previousFocus && typeof previousFocus.focus==="function") {
         previousFocus.focus();
       }
@@ -165,7 +140,6 @@
     more.addEventListener("click",()=>toggle(panel.hidden));
     close.addEventListener("click",()=>toggle(false));
     overlay.addEventListener("click",()=>toggle(false));
-    input.addEventListener("input",filter);
     for (const {a,key} of menuLinks) {
       a.addEventListener("click",()=>{
         toggle(false,true);
@@ -187,7 +161,7 @@
         toggle(false);
       } else if(event.key==="Tab"){
         // Simple focus loop inside the modal sheet for keyboard accessibility.
-        const nodes=[close,input,...menuLinks.filter(item=>!item.a.hidden).map(item=>item.a)];
+        const nodes=[close,...menuLinks.map(item=>item.a)];
         const first=nodes[0], last=nodes[nodes.length-1];
         if(event.shiftKey && doc.activeElement===first) {
           event.preventDefault();last.focus();

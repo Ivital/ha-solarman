@@ -55,7 +55,7 @@ const el=id=>{const item=document.createElement(id==="mobile-more"||id==="mobile
 const tabs=el("mobile-tabs"),more=el("mobile-more"),panel=el("mobile-pages");
 const back=el("mobile-route-back");
 const overlay=el("mobile-pages-backdrop"),close=el("mobile-pages-close");
-const input=el("mobile-pages-search"),list=el("mobile-page-list");
+const list=el("mobile-page-list");
 panel.hidden=true;overlay.hidden=true;
 for(const route of ["overview","parallel","pv","history"]){
   const a=document.createElement("a");a.dataset.route=route;a.href="#/"+route;tabs.appendChild(a);
@@ -96,13 +96,9 @@ assert.equal(panel.hidden,false);
 assert.equal(overlay.hidden,false);
 assert.equal(more.getAttribute("aria-expanded"),"true");
 assert(document.body.classList.contains("mobile-menu-open"));
-assert.equal(document.activeElement,input,"Search must receive initial focus");
-input.value="регістри";input.trigger("input");
-assert.equal(menuLinks.filter(a=>!a.hidden).length,1);
-assert.equal(menuLinks.find(a=>!a.hidden).dataset.route,"registers");
-input.value="немає-такої-сторінки";input.trigger("input");
-assert.equal(menuLinks.filter(a=>!a.hidden).length,0);
-assert.equal(list.childNodes.at(-1).hidden,false,"Empty search state must be visible");
+assert.equal(document.activeElement,close,"Close receives focus without opening a keyboard");
+assert.equal(menuLinks.filter(a=>!a.hidden).length,15);
+assert(!document.getElementById("mobile-pages-search"));
 let prevented=false;
 document.trigger("keydown",{key:"Escape",preventDefault(){prevented=true;}});
 assert(prevented&&panel.hidden&&overlay.hidden);
@@ -111,7 +107,6 @@ assert(!document.body.classList.contains("mobile-menu-open"));
 assert.equal(document.activeElement,more,"Escape restores focus");
 
 more.trigger("click");
-input.value="акум";input.trigger("input");
 const battery=menuLinks.find(a=>a.dataset.route==="battery");
 assert(!battery.hidden);
 battery.trigger("click");
@@ -162,7 +157,7 @@ document.trigger("keydown",{key:"Tab",shiftKey:true,preventDefault(){trapped=tru
 assert(trapped&&document.activeElement===last,"Shift-Tab must wrap inside the sheet");
 desktopChange({matches:true});
 assert(panel.hidden,"Switching to desktop closes the mobile overlay");
-console.log("MOBILE_NAV_SEARCH_SHEET_ESCAPE_FOCUS_TRAP=PASS");
+console.log("MOBILE_NAV_NO_SEARCH_SHEET_ESCAPE_FOCUS_TRAP=PASS");
 
 nav.init();
 assert.equal(menuLinks.length,15);
@@ -172,7 +167,7 @@ console.log("MOBILE_NAV_IDEMPOTENT=PASS");
 
 for(const fragment of [
   'id="mobile-tabs"','id="mobile-more"','id="mobile-pages"',
-  'id="mobile-pages-close"','id="mobile-pages-search"',
+  'id="mobile-pages-close"',
   'role="dialog" aria-modal="true"','aria-controls="mobile-pages"',
   'id="mobile-route-back"'
 ])assert(html.includes(fragment),"Missing HTML mobile navigation element: "+fragment);
@@ -182,6 +177,7 @@ for(const route of ["overview","parallel","pv","history"])
   assert(html.includes('data-route="'+route+'" href="#/'+route+'"'));
 assert(html.indexOf("rakurs-mobile-nav-20261126.js")>html.indexOf("app-parallel-twin-20261125.js"),
   "Navigation must initialize after the main dashboard script");
+assert(!html.includes("mobile-pages-search")&&!source.includes("mobile-pages-search")&&!css.includes("mobile-pages-search"),"Remove section search markup, behavior and styles");
 assert(css.includes("@media(max-width:760px)")&&css.includes(".sidebar{display:none!important}"));
 assert(css.includes("env(safe-area-inset-bottom"));
 assert(css.includes("max-height:min(72dvh,650px)"));

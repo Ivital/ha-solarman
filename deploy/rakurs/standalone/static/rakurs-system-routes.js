@@ -1,7 +1,7 @@
 "use strict";
 /* Route-local UI; uses the existing authenticated API and injected helpers. */
 (function(root){
-  function create({main,state,api,current,addStatusMessage,section,panel,element,add,time,createEmpty,displayDeviceKey,deviceLabel,settingsField,message}){
+  function create({main,state,api,current,addStatusMessage,section,panel,element,add,time,createEmpty,displayDeviceKey,deviceLabel,settingsField,message,fetchInitialStatus}){
 async function renderTable(path, sectionName, headings, fields, cycle) {
   addStatusMessage();
   section(sectionName, "Записи з MySQL rakurs");
@@ -326,15 +326,18 @@ function renderCaptureReview(health,cycle) {
 async function renderSystem(cycle) {
   addStatusMessage();
   section("Конфігурація системи", "Показники та пристрої MySQL");
-  const responses=await Promise.allSettled([api("/config"),api("/status"),api("/parallel/health")]);
+  const responses=await Promise.allSettled([api("/config"),fetchInitialStatus(),api("/parallel/health")]);
   if(!current(cycle))return;
   const polling=responses[0].status==="fulfilled"?responses[0].value:null;
   const status=responses[1].status==="fulfilled"?responses[1].value:null;
   const health=responses[2].status==="fulfilled"?responses[2].value:null;
   const diagnostic=element("section","product-analytics product-health");diagnostic.appendChild(element("h2","","Оперативний стан"));
-  const healthGrid=element("div","product-comparison-grid");
+  const healthGrid=element("div","product-comparison-grid system-service-grid");
   const collector=status?.collector;
-  for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",collector?.worker_online?"Працює":polling?.worker_online?"Працює":"Не підтверджено",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",collector?.collector_active?"Є успішне читання":polling?.enabled?"Немає підтвердженого читання":"Вимкнено",collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",collector?.telemetry_decoder_ready?"Готове":"Не підтверджено","Не ототожнюється з доступністю RS485"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
+  for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",collector?.worker_online?"Працює":polling?.worker_online?"Працює":"Не підтверджено",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",collector?.collector_active?"Є успішне читання":polling?.enabled===true?"Немає підтвердженого читання":polling?.enabled===false?"Вимкнено":"Невідомо",collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",collector?.telemetry_decoder_ready?"Готове":"Не підтверджено","Не ототожнюється з доступністю RS485"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
+  diagnostic.appendChild(healthGrid);
+  diagnostic.appendChild(element("h3","system-device-heading","Фізичні джерела Modbus"));
+  const deviceGrid=element("div","product-comparison-grid system-device-grid");
   for(const d of health?.devices||[]){
     const card=element("article","product-phase-card");
     const raw=d.raw_capture;
@@ -343,9 +346,10 @@ async function renderSystem(cycle) {
     add(card,element("small","",deviceLabel(d)),element("strong","",title),element("p","subtle",d.last_poll?.observed_at_utc?"Час архівного запису: "+time(d.last_poll.observed_at_utc):"Час відсутній"));
     if(raw?.expected_groups!=null)card.appendChild(element("p","subtle","Успішні групи: "+raw.successful_groups+" / "+raw.expected_groups));
     if(raw&&raw.state!=="not_observed")card.appendChild(element("p","subtle","Вихідні Modbus-кадри · декодування не підтверджено"));
-    healthGrid.appendChild(card);
+    deviceGrid.appendChild(card);
   }
-  diagnostic.appendChild(healthGrid);main.appendChild(diagnostic);
+  if(!health?.devices?.length)deviceGrid.appendChild(createEmpty(health?"Немає відомостей про пристрої":"API стану обладнання недоступний","Фізичний стан не підтверджено."));
+  diagnostic.appendChild(deviceGrid);main.appendChild(diagnostic);
   main.appendChild(renderCaptureReview(health,cycle));
   const pane = panel("Єдина MySQL");
   const info = element("div", "kv");
@@ -355,7 +359,7 @@ async function renderSystem(cycle) {
     ["Джерело", "MySQL"],
     ["Пристрої у базі", status ? status.registered_devices : "—"],
     ["Показники у базі", status ? status.displayed_signals : "—"],
-    ["Автоматичне опитування", polling?.actively_polling ? "Виконується" : polling?.enabled ? "Увімкнено, агент не підтверджений" : "Вимкнено"]
+    ["Автоматичне опитування", polling?.actively_polling ? "Виконується" : polling?.enabled===true ? "Увімкнено, агент не підтверджений" : polling?.enabled===false ? "Вимкнено" : "Невідомо"]
   ].forEach(pair => {
     const item = element("div", "");
     add(item, element("strong", "", pair[1]), element("small", "", pair[0]));

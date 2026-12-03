@@ -3,7 +3,7 @@ on:
   push:
     branches:
       - 'feature/rakurs-v7-*'
-      - 'feature/rakurs-v75-performance'
+      - 'feature/rakurs-v76-system-audit'
       - 'feature/deye-trb145-monitoring'
   pull_request:
     branches:

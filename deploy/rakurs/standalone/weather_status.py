@@ -3,21 +3,67 @@ from datetime import datetime,timedelta
 import json
 import math
 import sqlite3
+from collections import OrderedDict
+from threading import Lock
 
 from . import weather_history as nasa
 from . import solar_resource as cams
 from . import solar_forecast as met
 from . import weather_run
 
-def archive_status(path,table,columns,target_day):
+# Publishers create a checked SQLite image and atomically replace the file.
+# Cache only immutable scalar aggregates; never cache a connection, report,
+# target date, job receipts, forecast state or HTTP response.
+_AGGREGATES=OrderedDict()
+_AGGREGATE_LOCK=Lock()
+_AGGREGATE_MAX=8
+
+def archive_identity(path):
+    st=path.stat()
+    return (str(path),st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,
+            st.st_ctime_ns,st.st_mode,st.st_uid,st.st_gid)
+
+def archive_aggregates(con,table,columns,legacy=False):
+    sql=("SELECT count(*),min(stamp),max(stamp),"+",".join(
+         "count("+c+"),max(CASE WHEN "+c+" IS NOT NULL THEN stamp END)" for c in columns))
+    reliability=",sum(CASE WHEN reliability>0 THEN 1 ELSE 0 END),sum(CASE WHEN reliability<1 THEN 1 ELSE 0 END)"
+    row=tuple(con.execute(sql+(reliability if table=="solar" and not legacy else "")+" FROM "+table).fetchone())
+    if table=="solar" and legacy and row[0]:
+        row+=tuple(con.execute("SELECT "+reliability[1:]+" FROM solar").fetchone())
+    return row
+
+def cached_aggregates(con,path,identity,table,columns):
+    # A rename between stat and connect can open another generation.
+    # In that case read the open snapshot but do not reuse or publish a cache entry.
+    key=(identity,table,tuple(columns))
+    if archive_identity(path)!=identity:
+        return archive_aggregates(con,table,columns)
+    with _AGGREGATE_LOCK:
+        row=_AGGREGATES.get(key)
+        if row is not None:
+            _AGGREGATES.move_to_end(key)
+    if row is not None:
+        return row
+    row=archive_aggregates(con,table,columns)
+    if archive_identity(path)==identity:
+        with _AGGREGATE_LOCK:
+            _AGGREGATES[key]=row
+            _AGGREGATES.move_to_end(key)
+            while len(_AGGREGATES)>_AGGREGATE_MAX:
+                _AGGREGATES.popitem(last=False)
+    return row
+
+def archive_status(path,table,columns,target_day,legacy=False):
     result={"state":"unavailable","fields":[],"days":[]}
     # All identifiers are internal constants, not request input.
-    try:con=nasa.connect_read(path)
+    try:
+        identity=archive_identity(path)
+        con=nasa.connect_read(path)
     except FileNotFoundError:return {**result,"state":"not_imported"}
     except (OSError,ValueError,sqlite3.Error):return result
     try:
-        row=con.execute("SELECT count(*),min(stamp),max(stamp),"+",".join(
-            "count("+c+"),max(CASE WHEN "+c+" IS NOT NULL THEN stamp END)" for c in columns)+" FROM "+table).fetchone()
+        row=(archive_aggregates(con,table,columns,legacy=True) if legacy else
+             cached_aggregates(con,path,identity,table,columns))
         count,first,last=row[:3]
         if not count:return {**result,"state":"no_data"}
         expected=(last-first)//3600+1
@@ -42,7 +88,7 @@ def archive_status(path,table,columns,target_day):
                          "rows":counts[0],"expected":24,"fields":dict(zip(columns,counts[1:]))})
         reliability=None
         if table=="solar":
-            valid,below=con.execute("SELECT sum(CASE WHEN reliability>0 THEN 1 ELSE 0 END),sum(CASE WHEN reliability<1 THEN 1 ELSE 0 END) FROM solar").fetchone()
+            valid,below=row[3+2*len(columns):]
             reliability={"usable_hours":valid,"below_one_hours":below,"zero_hours":count-valid}
         return {"state":"complete" if count==expected and last>=target and all(f["missing"]==0 for f in fields) else "partial",
                 "rows":count,"expected_hours":expected,"missing_hours":expected-count,
@@ -78,11 +124,11 @@ def forecast_cache_status(now,path=None):
         return {**result,"state":"available" if hours else "expired","future_hours":len(hours)}
     except (OSError,ValueError,TypeError,KeyError,AttributeError):return result
 
-def report(now=None,nasa_path=None,cams_path=None,met_path=None):
+def report(now=None,nasa_path=None,cams_path=None,met_path=None,legacy=False):
     now=datetime.now(nasa.UTC) if now is None else now
     today=now.astimezone(nasa.UTC).date()
     return {"checked_at_utc":nasa.iso(now.timestamp()),
-            "nasa":archive_status(nasa_path or nasa.DB,"weather",nasa.COLS,today-timedelta(days=8)),
-            "cams":archive_status(cams_path or cams.DB,"solar",cams.COLS,today-timedelta(days=1)),
+            "nasa":archive_status(nasa_path or nasa.DB,"weather",nasa.COLS,today-timedelta(days=8),legacy=legacy),
+            "cams":archive_status(cams_path or cams.DB,"solar",cams.COLS,today-timedelta(days=1),legacy=legacy),
             "met":forecast_cache_status(now.timestamp(),met_path),
             "jobs":{kind:weather_run.read_receipt(kind,now) for kind in weather_run.KINDS}}

@@ -970,20 +970,10 @@ body[data-theme] .refresh-data:disabled{transform:none;box-shadow:none}
     display:grid;place-items:center;border-radius:11px;
     border:1px solid var(--ux-line);background:var(--ux-subtle);
     color:var(--ux-title);font-size:20px;cursor:pointer}
-  body[data-theme] .mobile-pages-search{
-    display:block;width:calc(100% - 36px);margin:2px 18px 12px;
-    min-height:45px;padding:10px 13px;
-    border:1px solid var(--ux-line);border-radius:12px;
-    background:var(--ux-subtle);color:var(--ux-title);
-    font:inherit;font-size:15px;box-sizing:border-box}
-  body[data-theme] .mobile-pages-search::placeholder{color:var(--ux-muted)}
   body[data-theme] .mobile-pages-list{
     overflow-y:auto;overscroll-behavior:contain;
     padding:2px 12px 18px;-webkit-overflow-scrolling:touch}
   body[data-theme] .mobile-menu-group{margin:0 0 10px}
-  body[data-theme] .mobile-menu-group[hidden],
-  body[data-theme] .mobile-menu-link[hidden],
-  body[data-theme] .mobile-menu-empty[hidden]{display:none!important}
   body[data-theme] .mobile-menu-group-title{
     color:var(--ux-muted);font-size:10px;
     font-weight:830;letter-spacing:.08em;
@@ -1000,11 +990,8 @@ body[data-theme] .refresh-data:disabled{transform:none;box-shadow:none}
   body[data-theme] .mobile-menu-link.is-active{
     color:var(--ux-accent);background:var(--ux-raised)}
   body[data-theme] .mobile-menu-link:focus-visible,
-  body[data-theme] .mobile-pages-close:focus-visible,
-  body[data-theme] .mobile-pages-search:focus-visible{
+  body[data-theme] .mobile-pages-close:focus-visible{
     outline:2px solid var(--ux-accent);outline-offset:1px}
-  body[data-theme] .mobile-menu-empty{
-    color:var(--ux-muted);padding:16px 9px;text-align:center}
   body[data-theme].mobile-menu-open{overflow:hidden}
 }
 @media(min-width:761px){
@@ -1604,6 +1591,11 @@ body[data-theme] .product-equipment-history summary{cursor:pointer;font-weight:6
 body[data-theme] .product-pair-table{table-layout:fixed;width:100%;min-width:0}
 body[data-theme] .product-pair-table :is(th,td){padding:8px;white-space:normal;overflow-wrap:anywhere}
 body[data-theme] .product-health .product-phase-card>strong{font-size:16px;overflow-wrap:anywhere}
+body[data-theme] .product-health .system-service-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px}
+body[data-theme] .product-health .system-device-heading{font-size:13px;font-weight:700;color:var(--ux-muted);margin:16px 0 4px}
+body[data-theme] .product-health .system-device-grid{margin-top:8px}
+body[data-theme] .product-health .product-phase-card .subtle{margin:5px 0 0;overflow-wrap:anywhere}
+@media(min-width:360px) and (max-width:760px){body[data-theme] .product-health .system-service-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 body[data-theme] .event-filter{margin-top:12px}
 body[data-theme] .event-filter select{max-width:100%;min-height:40px}
 @media(max-width:760px){
@@ -1759,8 +1751,12 @@ body[data-theme] .solar-analysis .product-chart-legend span[data-series="1"]:bef
 .archive-workbench{min-width:0}.archive-actions,.archive-chips,.archive-legend{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .7rem;margin:.6rem 0}
 .archive-plots svg{width:100%;touch-action:pan-y;user-select:none}.archive-legend strong{border-left:4px solid;padding-left:.45rem;font-size:.9rem}
 .archive-rows{overflow-x:auto;max-width:100%}.archive-rows table{width:100%}.archive-rows tr{cursor:pointer}.archive-active{background:#508cd225}
-.archive-inspect-values{display:none}.archive-chips button:disabled{opacity:.85}
-@media(max-width:760px){.archive-rows{display:none}.archive-inspect-values{display:grid;gap:.4rem}.archive-inspect-values>div{display:flex;align-items:center;justify-content:space-between;gap:.8rem}.archive-inspect-values strong{white-space:nowrap}}
+.archive-chips button:disabled{opacity:.85}
+body[data-theme] :is(.archive-series-summary,.archive-inspect-values){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;margin:8px 0;min-width:0}
+body[data-theme] :is(.archive-series-summary,.archive-inspect-values)>div{display:grid;gap:3px;min-width:0;padding:9px 10px;background:var(--ux-subtle);border-radius:9px;overflow-wrap:anywhere}
+body[data-theme] :is(.archive-series-summary,.archive-inspect-values) small{color:var(--ux-muted);font-size:12px}
+body[data-theme] .archive-inspect-values strong{font-variant-numeric:tabular-nums}
+@media(max-width:760px){.archive-rows{display:none}body[data-theme] .archive-actions button{min-height:44px}body[data-theme] .archive-inspect-values{grid-template-columns:1fr}}
 .archive-chooser summary{cursor:pointer;font-weight:650;padding:.4rem 0}.archive-chooser[open] summary{margin-bottom:.5rem}
 
 .rv7-shell{grid-template-columns:minmax(0,1fr)}
