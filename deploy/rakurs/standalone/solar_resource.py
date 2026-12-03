@@ -506,19 +506,6 @@ def optimization_yield(poa_wh_m2,array,params,temperature=None):
         specific=min(specific,array["ac_kw"]/array["kwp"])
     return specific
 
-# Ordered counterfactual stages on identical resource hours. These are
-# modeled specific-energy equivalents, not measured losses or independent factors.
-BASELINE_STAGES=("horizontal","unshaded_plane","optical_plane","residual_pr","thermal","ac_limited")
-
-def baseline_stages(row,daylight,geometry,projected,array,params,temp):
-    unshaded=prepared_poa(row,daylight,geometry,params["albedo"])
-    if unshaded is None:
-        raise ValueError("Unexpected unshaded baseline coverage mismatch")
-    residual=projected/1000*array["pr"]
-    thermal=optimization_yield(projected,{**array,"ac_kw":None},params,temp)
-    final=optimization_yield(projected,array,params,temp)
-    return (row["ghi_wh_m2"]/1000,unshaded/1000,projected/1000,residual,thermal,final)
-
 def cyclic_tilt_schedule(months,max_changes):
     """Maximize energy on a recurring Jan-Dec schedule; count Dec-Jan change."""
     if len(months)!=12 or max_changes not in (0,2,4,12):
@@ -587,7 +574,6 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
     # Identical array geometries share hourly POA, even with different PR/DC/AC.
     planes={(a["slot"],tilt):plane_key(a,tilt) for a in params["arrays"] for tilt in sums[a["slot"]]}
     geometries={key:prepared_geometry(*key[:2]) for key in set(planes.values())}
-    stage_sums={a["slot"]:[0.]*len(BASELINE_STAGES) for a in params["arrays"]}
     hours=0
     monthly=({i:{"hours":0,"values":{a["slot"]:{t:0. for t in OPTIMIZER_TILTS} for a in params["arrays"]}} for i in range(1,13)} if period=="year" else None)
     for row in records:
@@ -608,12 +594,6 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
                 if p is None:
                     raise ValueError("Unexpected candidate coverage mismatch")
                 values.append((a["slot"],tilt,p,optimization_yield(p,a,params,temp)))
-        for a in params["arrays"]:
-            slot=a["slot"]
-            key=planes[(slot,a["tilt"])]
-            stages=baseline_stages(row,daylight,geometries[key],projections[key],a,params,temp)
-            for i,v in enumerate(stages):
-                stage_sums[slot][i]+=v
         month=monthly[datetime.fromtimestamp(t,nasa.ZONE).month] if monthly is not None else None
         for slot,tilt,p,s in values:
             sums[slot][tilt][0]+=p
@@ -644,12 +624,6 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
             "period":period,"start":nasa.iso(lo),"end":nasa.iso(hi),
             "hours":hours,"expected_hours":expected,"complete":hours==expected,
             "scenario":params,"arrays":arrays}
-    result["baseline_breakdown"]={"hours":hours,"expected_hours":expected,
-        "method":"ordered_counterfactual_specific_energy_v1",
-        "arrays":[{"slot":a["slot"],"stages":[
-            {"key":key,"specific_kwh_kwp":round(v,6) if hours else None,
-             "scenario_kwh":round(v*a["kwp"],6) if hours and a["kwp"] is not None else None}
-            for key,v in zip(BASELINE_STAGES,stage_sums[a["slot"]])]} for a in params["arrays"]]}
     if monthly is not None:
         intervals=nasa.bounds(day,"year")
         result["monthly"]=[{"month":i,"hours":m["hours"],"expected_hours":(intervals[i-1][1]-intervals[i-1][0])//3600,
