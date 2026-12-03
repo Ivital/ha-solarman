@@ -115,7 +115,7 @@ def run():
                                     page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                                     routes.append("battery:" + pane)
                                 tabs.get_by_role("button", name="Огляд і комірки", exact=True).click()
-                            if route in {"grid","load","inverter","parallel"}:
+                            if route in {"grid","load","inverter","parallel","trends"}:
                                 tabs=page.locator("."+route+"-tabs")
                                 buttons=tabs.locator("button")
                                 for index in range(1,buttons.count()):
@@ -133,6 +133,12 @@ def run():
                                         detail=active.locator(".energy-month-heatmap")
                                         if detail.get_attribute("open") is None:
                                             detail.locator("summary").first.click()
+                                    if route=="trends" and pane_id.endswith("-energy"):
+                                        profile=active.locator(".rakurs-energy-section")
+                                        profile.scroll_into_view_if_needed()
+                                        profile.locator(".rakurs-energy-coverage").wait_for(timeout=20000)
+                                    if route=="trends" and pane_id.endswith("-comparison"):
+                                        active.locator(".product-echarts[data-engine=echarts]").first.wait_for(timeout=20000)
                                     if active.locator(".product-metric-catalog").count():
                                         active.locator(".product-metric-catalog .metric").first.wait_for(state="visible")
                                     page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")

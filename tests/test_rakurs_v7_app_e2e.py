@@ -706,6 +706,10 @@ def run():
                             assert page.locator(".trend-card.trend-solar").is_visible()
                             picker.select_option("all")
                             assert page.locator(".trend-card:visible").count()==5
+                            tabs=page.locator(".trends-tabs")
+                            assert page.locator(".trends-pane:visible").count()==1
+                            assert page.locator(".hourly-balance").is_hidden()
+                            tabs.get_by_role("button",name="Енергобаланс",exact=True).click()
                             hourly=page.locator(".hourly-balance")
                             hourly.get_by_label("Порівняти з попередньою добою").check()
                             hourly.get_by_role("button",name="Енергобаланс 05:00–06:00").click()
@@ -717,16 +721,20 @@ def run():
                             assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]
                             hourly.screenshot(path=str(OUT/f"hourly-balance-{width}-{theme}.png"))
 
+                            tabs.get_by_role("button",name="Порівняння",exact=True).click()
                             page.wait_for_selector(".product-comparison-card .product-echarts[data-engine=echarts]")
                             assert page.locator(".product-comparison-card .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
+                            tabs.get_by_role("button",name="Лічильники",exact=True).click()
                             page.wait_for_selector(".product-energy-row")
                             assert page.locator(".product-energy-row").count()==12
                             assert page.evaluate("""()=>{const sections=['.full-trends','.product-device-comparison','.hourly-balance','.rakurs-energy-section','.product-counter-report'].map(s=>document.querySelector('#content '+s));return sections.every(Boolean)&&sections.slice(1).every((node,i)=>!!(sections[i].compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING));}""")
                             assert page.locator(".product-counter-report .product-comparison-grid > article").first.get_by_role("heading",name="Зведення енергосистеми").count()==1
                             assert page.locator(".period-column").count()==2
                             assert "Зменшення лічильника" not in page.locator(".product-energy-row").first.inner_text()
+                            tabs.get_by_role("button",name="Порівняння",exact=True).click()
                             page.get_by_label("Показник порівняння").select_option("load_power")
                             page.wait_for_function("(()=>{const e=document.querySelector('.product-comparison-card .product-echarts-canvas');return e&&echarts.getInstanceByDom(e)?.getOption().series.filter(s=>s.id.startsWith('line-')).length===1})()")
+                            tabs.get_by_role("button",name="Потужність і SOC",exact=True).click()
                             series=page.locator(".trend-card .product-timeseries").first
                             series.focus()
                             page.keyboard.press("Home")
@@ -738,10 +746,13 @@ def run():
                             assert len(page.locator(".history-workspace optgroup").all())>0
                             assert datetime.fromisoformat(chosen.replace("Z","+00:00")).minute==int(page.locator("input[type=datetime-local]").last.input_value()[-2:])
                             page.go_back()
+                            page.wait_for_selector(".trends-tabs")
+                            tabs.get_by_role("button",name="Лічильники",exact=True).click()
                             page.wait_for_selector(".period-column")
                             page.get_by_label("Період енергетичного звіту").select_option("month")
                             page.wait_for_selector(".product-energy-row")
                             assert any("/energy?" in path and "period=month" in path for _,path in server.calls)
+                            tabs.get_by_role("button",name="Потужність і SOC",exact=True).click()
                             chart=page.locator(".trend-card .product-chart-interactive").first
                             full_window=chart.locator(":scope > .subtle").inner_text()
                             reset_window=chart.get_by_role("button",name="Відновити весь часовий проміжок",exact=True)
@@ -1382,19 +1393,25 @@ def run():
                     server.counter_report_gate.clear()
                     try:
                         page.goto(base+"/#/trends",wait_until="load")
+                        page.wait_for_selector(".trends-tabs")
+                        tabs=page.locator(".trends-tabs")
+                        tabs.get_by_role("button",name="Лічильники",exact=True).click()
                         page.wait_for_selector(".product-counter-report")
                         assert "Розрахунок за лічильниками" in page.locator(".product-counter-report").inner_text()
+                        tabs.get_by_role("button",name="Енергобаланс",exact=True).click()
                         profile=page.locator(".rakurs-energy-section")
                         profile.scroll_into_view_if_needed()
                         profile.locator(".rakurs-energy-coverage").wait_for(timeout=20000)
                         assert page.locator(".product-counter-report .product-energy-row").count()==0
-                        assert page.locator(".product-counter-report").is_visible()
+                        assert page.locator(".product-counter-report").is_hidden()
+                        assert profile.is_visible()
                         if width==390:
                             profile.locator(".rakurs-chart-action").first.wait_for()
                             assert all(v>=44 for v in profile.locator(".rakurs-chart-action:visible").evaluate_all("els=>els.map(e=>e.getBoundingClientRect().height)"))
                     finally:
                         server.counter_report_gate.set()
                     try:
+                        tabs.get_by_role("button",name="Лічильники",exact=True).click()
                         page.wait_for_selector(".product-counter-report .product-energy-row",timeout=20000)
                         assert page.locator(".product-counter-report .product-energy-row").count()==12
                     finally:

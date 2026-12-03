@@ -1,8 +1,8 @@
 "use strict";
 /* Route-local analytics, with shared range and API ownership in the core. */
 (function(root){
-  function create({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges}){
-let hourlyCompare=false;
+  function create({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,sectionWorkspace,ranges}){
+let hourlyCompare=false,activeTrendPane="overview";
 function renderHourlyBalance(host,cycle,range){
   const metrics=[["pv","Генерація PV","#e5ad26"],["grid_import_total","Імпорт","#4382d2"],["battery_discharge_total","Розряд АКБ","#198b80"],["load_energy_total","Навантаження","#67778f"],["battery_charge_total","Заряд АКБ","#44b7ac"],["grid_export_total","Експорт","#9c78bc"]];
   const labels=Object.fromEntries(metrics.map(([k,label])=>[k,label]));
@@ -135,24 +135,24 @@ async function renderTrends(cycle) {
   const latest=stamps.length?Math.max(...stamps):Date.now();
   if(!ranges.analysis)setRange(ranges.overview?.start??(latest-24*3600000),ranges.overview?.end??latest);
   main.appendChild(rangeEditor(ranges.analysis,render));
-  // The Graphs route leads with time series, then comparison and energy
-  // accounting. Keep independent reads concurrent and the detailed report
-  // below the energy profile; do not make DOM order depend on API latency.
-  const trends=renderTrendDeck(cycle,72,false,devices[0]?.device_key);
+  const panes=sectionWorkspace("trends","Аналітика енергосистеми",[
+    ["overview","Потужність і SOC"],["comparison","Порівняння"],["energy","Енергобаланс"],["counters","Лічильники"]
+  ],activeTrendPane,key=>{activeTrendPane=key;});
+  // Mount all independent containers before waiting on data. A hidden pane
+  // does not mount ECharts until measurable, and the profile fetch is lazy.
+  const trends=renderTrendDeck(cycle,72,false,devices[0]?.device_key,panes.overview);
   const energy=element("section","product-analytics product-counter-report");
-  const comparison=renderComparativeAnalytics(cycle,devices,energy);
-  const balance=element("section","product-analytics hourly-balance");main.appendChild(balance);
+  const comparison=renderComparativeAnalytics(cycle,devices,energy,panes.comparison);
+  const balance=element("section","product-analytics hourly-balance");panes.energy.appendChild(balance);
   renderHourlyBalance(balance,cycle,ranges.analysis);
-  // Mount independent sections synchronously; keep profile network loading
-  // intersection-driven. A slow counter report cannot hide other controls.
   const energyProfile=element("section","product-analytics rakurs-energy-section");
-  main.appendChild(energyProfile);renderEnergyProfile(energyProfile,cycle,ranges.analysis.end,true);
-  main.appendChild(energy);
+  panes.energy.appendChild(energyProfile);renderEnergyProfile(energyProfile,cycle,ranges.analysis.end,true);
+  panes.counters.appendChild(energy);
   await Promise.allSettled([comparison,trends]);
 }
 
 // Independent report comparison and observed energy counters, on existing Graphs route.
-async function renderComparativeAnalytics(cycle,devices,energy){
+async function renderComparativeAnalytics(cycle,devices,energy,host){
   const panelRoot=element("section","product-analytics product-device-comparison");
   const head=element("div","product-analytics-head");
   add(head,element("h2","","Порівняння Deye №1 і №2"),element("p","subtle","Спільний часовий інтервал і масштаб; показники спільних вузлів не сумуються."));
@@ -162,7 +162,7 @@ async function renderComparativeAnalytics(cycle,devices,energy){
   for(const [key,label] of keys){const opt=element("option","",label);opt.value=key;selector.appendChild(opt);}
   selector.value="pv_power";
   add(controls,selector);const body=element("div","product-comparison-grid");
-  add(panelRoot,head,controls,body);main.appendChild(panelRoot);
+  add(panelRoot,head,controls,body);host.appendChild(panelRoot);
   add(energy,element("h2","","Звіт накопичувальних лічильників"),element("p","subtle","Зведення системи та деталізація інверторів. Не повний баланс без підтвердженого покриття."));
   const period=element("select","");period.setAttribute("aria-label","Період енергетичного звіту");
   for(const [value,label] of [["range","Вибраний період"],["day","Доба"],["month","Місяць"],["year","Рік"],["all","Весь час"]]){const opt=element("option","",label);opt.value=value;period.appendChild(opt);}period.value="range";

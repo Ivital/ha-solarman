@@ -126,7 +126,7 @@ function element(tag, className, content) {
   return item;
 }
 function add(parent, ...nodes) { for (const node of nodes) parent.appendChild(node); return parent; }
-function sectionWorkspace(prefix,label,sections){
+function sectionWorkspace(prefix,label,sections,initial="overview",onActivate=null){
   const nav=element("nav","solar-tabs "+prefix+"-tabs"),workspace=element("div","solar-workspace "+prefix+"-workspace"),panes={},buttons={};
   nav.setAttribute("aria-label",label);
   for(const [key,label] of sections){
@@ -137,6 +137,7 @@ function sectionWorkspace(prefix,label,sections){
   }
   function activate(key){
     for(const [id,pane] of Object.entries(panes)){pane.hidden=id!==key;buttons[id].setAttribute("aria-pressed",String(id===key));}
+    onActivate?.(key);
   }
   nav.addEventListener("keydown",event=>{
     if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)||!Object.values(buttons).includes(event.target))return;
@@ -144,7 +145,7 @@ function sectionWorkspace(prefix,label,sections){
     const next=event.key==="Home"?0:event.key==="End"?keys.length-1:(i+(event.key==="ArrowLeft"?-1:1)+keys.length)%keys.length;
     event.preventDefault();activate(keys[next]);buttons[keys[next]].focus();
   });
-  add(main,nav,workspace);activate("overview");return panes;
+  add(main,nav,workspace);activate(Object.hasOwn(panes,initial)?initial:"overview");return panes;
 }
 
 function clear(node) { node.replaceChildren(); }
@@ -811,7 +812,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     element("span", "", "Збережені показники MySQL"));
   main.appendChild(footer);
 }
-async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedKey=null) {
+async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedKey=null,host=main) {
   const root = element("section", compact ? "trend-section" : "trend-section full-trends");
   const heading = element("div", "trend-section-head");
   const title = element("div", "");
@@ -875,7 +876,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     }
     picker.addEventListener("change",showCards);heading.appendChild(picker);showCards();
   }
-  main.appendChild(root);
+  host.appendChild(root);
   let requestIndex = 0;
   function selectHours(value) {
     hours = value;
@@ -1469,7 +1470,7 @@ async function renderTwinSummary(cycle,preloadedDevices=null) {
 const routeModules=new Map();
 const archiveRanges=Object.freeze({get analysis(){return analysisRange;},get overview(){return overviewRange;},takeFocus(){const focus=archiveFocus;archiveFocus=null;return focus;}});
 const routeModuleSpecs=Object.freeze({
-  trends:{file:"rakurs-trend-routes.js",global:"RakursTrendRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges:archiveRanges})},
+  trends:{file:"rakurs-trend-routes.js",global:"RakursTrendRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,sectionWorkspace,ranges:archiveRanges})},
   parallel:{file:"rakurs-parallel-routes.js",global:"RakursParallelRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,time,number,pretty,createEmpty,localValue,productCharts,sharedCursor,makeProductChart,openArchivePoint,deviceLabel,deviceReading,storedDeviceNote,fetchParallelDevices,sectionWorkspace,ranges:archiveRanges})},
   equipment:{file:"rakurs-equipment-routes.js",global:"RakursEquipmentRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,number,createEmpty,message,groupItems,verifiedKeys,reading,fetchParallelDevices,settingsField,localValue,parseKyiv,setRange,rangeQuery,sharedCursor,sharedDay,chooseDay,openArchivePoint,productCharts,makeProductChart,multiDeviceChart,svgChart,interactiveChart,sectionWorkspace,ranges:archiveRanges})},
   archive:{file:"rakurs-archive-routes.js",global:"RakursArchiveRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,sharedCursor,productCharts,makeProductChart,interactiveChart,ranges:archiveRanges})},
@@ -1490,7 +1491,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-b3ac223c023ae4d5":key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-f45f675ec1847ac5":key==="system"?"git-5fe8891547a8ceff":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-08dd1edbb0b2f263":key==="parallel"?"git-dfbd3984d5e0b544":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-b3ac223c023ae4d5":key==="trends"?"git-515498af03bdfdb0":key==="events"?"git-f45f675ec1847ac5":key==="system"?"git-5fe8891547a8ceff":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-08dd1edbb0b2f263":key==="parallel"?"git-dfbd3984d5e0b544":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

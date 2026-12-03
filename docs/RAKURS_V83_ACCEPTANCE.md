@@ -30,3 +30,8 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 - Parallel overview, comparison, energy balance and MPPT/anomaly diagnostics separated without changing data sources or URLs.
 - CSS coverage now exercises newly separated equipment and parallel panes instead of waiting for a hidden catalog.
 - Previous CI: functional Chromium and 300 geometry cases PASS; CSS coverage FAIL due to outdated route target. This increment corrects that test and keeps the acceptance checklist open.
+
+## Increment 3 (pending CI)
+- Increment 2: all five PR checks PASS, including Chromium, 300 default-route geometries, and CSS coverage.
+- Graphs route separated into power/SOC, comparison, energy balance, and counter report; selected pane preserved during range refresh, independent requests retained, chart mount deferred while hidden.
+- Browser functional and CSS coverage checks follow the actual pane navigation; independent slow-counter regression remains mandatory.
