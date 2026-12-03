@@ -715,7 +715,7 @@ def run():
                             hourly.get_by_role("button",name="Енергобаланс 13:00–14:00").click()
                             assert "3 кВт·год" in hourly.locator(".balance-values").inner_text()
                             assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]
-                            hourly.screenshot(path=str(OUT/f"hourly-balance-{width}.png"))
+                            hourly.screenshot(path=str(OUT/f"hourly-balance-{width}-{theme}.png"))
 
                             page.wait_for_selector(".product-comparison-card .product-echarts[data-engine=echarts]")
                             assert page.locator(".product-comparison-card .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
@@ -764,7 +764,7 @@ def run():
                             assert page.locator(".battery-module").first.get_attribute("open") is not None
                             assert page.locator(".battery-plots .product-echarts").count()==2
                             assert page.locator(".battery-cell").count()==2
-                            page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}.png"))
+                            page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}-{theme}.png"))
                             assert page.locator(".battery-pane:visible").count()==1
                             page.locator(".battery-tabs").get_by_role("button",name="Енергетика",exact=True).click()
                             battery_analytics=page.locator(".battery-energy-analytics")
@@ -780,7 +780,7 @@ def run():
                             assert picker.count()==1
                             picker.select_option("1")
                             assert battery_analytics.locator(".battery-stat-plot h3").inner_text()=="Діапазон SOC"
-                            battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}.png"))
+                            battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}-{theme}.png"))
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
                             night.locator("summary").first.click()
@@ -789,7 +789,7 @@ def run():
                             night.get_by_role("button",name="Розрахувати план заряджання").click()
                             night.get_by_text("Сценарій енергетично можливий",exact=True).wait_for()
                             assert "Не команда керування" in night.inner_text()
-                            night.screenshot(path=str(OUT/f"battery-night-plan-{width}.png"))
+                            night.screenshot(path=str(OUT/f"battery-night-plan-{width}-{theme}.png"))
                             page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
                             assert page.locator(".bms-summary").count()==1
                             assert page.locator(".product-bms-gauge").count()==2
@@ -816,7 +816,7 @@ def run():
                             panel.locator(".load-hour:enabled").click()
                             panel.get_by_role("button",name="Уся доба",exact=False).click()
                             panel.locator(".load-phase").first.wait_for()
-                            panel.screenshot(path=str(OUT/f"load-profile-{width}.png"))
+                            panel.screenshot(path=str(OUT/f"load-profile-{width}-{theme}.png"))
                         if route=="grid":
                             grid=page.locator(".grid-day")
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
@@ -826,7 +826,7 @@ def run():
                             grid.locator(".grid-gap").click()
                             assert "Перший після" in grid.locator(".grid-day-coverage").inner_text()
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
-                            grid.screenshot(path=str(OUT/f"grid-day-{width}.png"))
+                            grid.screenshot(path=str(OUT/f"grid-day-{width}-{theme}.png"))
                             assert "230 В" in page.locator(".product-phase-grid").inner_text()
                             assert page.locator(".product-technical-bars").count()>=1
                         if route=="pv":
@@ -846,7 +846,7 @@ def run():
                             panel.locator(".product-timeseries").first.focus()
                             page.keyboard.press("Home")
                             page.wait_for_function("document.querySelector('.solar-frame-time')?.textContent.includes('02:00')")
-                            panel.screenshot(path=str(OUT/f"solar-analysis-{width}.png"))
+                            panel.screenshot(path=str(OUT/f"solar-analysis-{width}-{theme}.png"))
                             heatmap=page.locator(".energy-month-heatmap")
                             heatmap.locator("summary").first.click()
                             heatmap.locator(".energy-heat-cell.zero").wait_for()
@@ -867,7 +867,7 @@ def run():
                             heatmap.locator(".energy-heat-cell.missing").press("Home")
                             assert heatmap.locator(".energy-heat-cell.zero").get_attribute("aria-pressed")=="true"
                             assert heatmap.locator(".energy-heat-cell[tabindex='0']").count()==1
-                            heatmap.screenshot(path=str(OUT/f"energy-heatmap-{width}.png"))
+                            heatmap.screenshot(path=str(OUT/f"energy-heatmap-{width}-{theme}.png"))
                             assert page.locator(".product-mppt").count()==1
                             assert page.locator(".product-mppt .product-phase-card").count()==2
                             assert page.locator(".solar-pane:visible").count()==1
@@ -881,7 +881,7 @@ def run():
                             pv.locator(".weather-stat").first.wait_for()
                             assert "DC потужність не задана" in pv.inner_text()
                             assert "часткове покриття" in pv.inner_text()
-                            pv.screenshot(path=str(OUT/f"solar-independent-forecast-{width}.png"))
+                            pv.screenshot(path=str(OUT/f"solar-independent-forecast-{width}-{theme}.png"))
                             page.route("**/api/v1/weather/pv-forecast",lambda route:route.fulfill(json={"state":"not_configured","arrays":[],"readiness":{"site_state":"configured","profile_state":"configured","forecast_state":"not_configured","ready_to_configure":False,"slots":[{"slot":1,"missing_fields":["kwp"]},{"slot":2,"missing_fields":["tilt","kwp"]}]}}))
                             pv.get_by_role("button",name="Оновити прогноз PV").click()
                             pv.get_by_text("Потрібно підтвердити: DC-потужність",exact=True).wait_for()
@@ -897,7 +897,7 @@ def run():
                             assert "GHI" in status.inner_text()
                             status.locator("details summary").click()
                             assert "2025-01-01" in status.inner_text()
-                            status.screenshot(path=str(OUT/f"weather-status-{width}.png"))
+                            status.screenshot(path=str(OUT/f"weather-status-{width}-{theme}.png"))
                             status.locator("summary").first.click()
                             assert page.locator(".weather-hourly tbody tr").count()==3
                             page.locator(".product-weather-history summary").click()
@@ -933,7 +933,7 @@ def run():
                             assert "некоректна геометрія" in geometry.locator("svg").first.get_attribute("aria-label")
                             tilt.fill(original_tilt)
                             azimuth.fill(original_azimuth)
-                            geometry.screenshot(path=str(OUT/f"poa-array-geometry-{width}.png"))
+                            geometry.screenshot(path=str(OUT/f"poa-array-geometry-{width}-{theme}.png"))
                             poa.get_by_label("PV2 · NOCT, °C").fill("55")
                             poa.get_by_label("PV1 · пропускання прямого, 0–1").fill("0.8")
                             poa.get_by_label("PV1 · горизонт, 12 кутів (°)").fill("30,0,0,0,0,0,0,0,0,0,0,0")
@@ -948,7 +948,7 @@ def run():
                             preview.get_by_role("button",name="Копіювати горизонт PV1 → PV2").click()
                             assert poa.get_by_label("PV2 · горизонт, 12 кутів (°)").input_value()=="30,0,0,0,0,0,0,0,0,0,0,0"
                             poa.get_by_label("PV2 · горизонт, 12 кутів (°)").fill("0,0,0,0,0,0,0,0,0,0,0,0")
-                            preview.screenshot(path=str(OUT/f"poa-horizon-{width}.png"))
+                            preview.screenshot(path=str(OUT/f"poa-horizon-{width}-{theme}.png"))
                             with page.expect_request(lambda r:"/weather/poa/optimize?" in r.url and "noct2=55" in r.url and "noct1=45" in r.url and "beam_transmission1=0.8" in r.url and "beam_transmission2=1" in r.url and "horizon1=30%2C0" in r.url and "horizon2=0%2C0" in r.url):
                                 poa.get_by_role("button",name="Порівняти 19 кутів").click()
                             poa.locator(".solar-candidate-details summary").first.wait_for()
@@ -961,7 +961,7 @@ def run():
                             assert poa.get_by_text("найкращий серед перевірених: 35°",exact=False).count()==2
                             assert "8758 / 8760 спільних годин" in poa.inner_text()
                             assert poa.locator("tbody tr").filter(has_text="35° ★").count()==2
-                            poa.screenshot(path=str(OUT/f"poa-optimizer-{width}.png"))
+                            poa.screenshot(path=str(OUT/f"poa-optimizer-{width}-{theme}.png"))
                             # POA results are invalidated by edits; explicitly recalculate before export.
                             poa.get_by_role("button",name="Розрахувати",exact=True).click()
                             poa.locator(".solar-scenario-charts .weather-stat").first.wait_for()
@@ -991,7 +991,7 @@ def run():
                             heat.locator("summary").click()
                             heat.get_by_label("PV1 · шкала карти").select_option("relative")
                             assert heat.locator("tbody tr").nth(6).locator("td").first.inner_text()=="100%"
-                            calendars.first.screenshot(path=str(OUT/f"solar-season-calendar-{width}.png"))
+                            calendars.first.screenshot(path=str(OUT/f"solar-season-calendar-{width}-{theme}.png"))
                             annual["monthly"][0]["hours"]=700
                             annual["hours"]=8620
                             annual["complete"]=False
@@ -1015,7 +1015,7 @@ def run():
                             assert comparison.locator("tbody tr").count()==12
                             assert "100 / 8760 спільних годин" in comparison.inner_text()
                             assert comparison.get_by_role("button",name="Експорт JSON").count()==1
-                            comparison.screenshot(path=str(OUT/f"solar-year-comparison-{width}.png"))
+                            comparison.screenshot(path=str(OUT/f"solar-year-comparison-{width}-{theme}.png"))
                             if width>=1366:
                                 import zipfile
                                 from xml.etree import ElementTree as ET
@@ -1057,7 +1057,7 @@ def run():
                             assert multi.locator("tbody tr").count()==12
                             assert "Недостатнє покриття" in multi.inner_text()
                             assert "15°" in multi.inner_text()
-                            multi.screenshot(path=str(OUT/f"solar-multiyear-{width}.png"))
+                            multi.screenshot(path=str(OUT/f"solar-multiyear-{width}-{theme}.png"))
                             pvcomp=page.locator(".solar-pv-comparison")
                             pvcomp.locator("summary").first.click()
                             pvcomp.get_by_role("button",name="Порівняти виробіток").click()
@@ -1065,7 +1065,7 @@ def run():
                             assert "Абсолютний сценарій недоступний" in pvcomp.inner_text()
                             assert "1 / 24 год" in pvcomp.inner_text()
                             assert pvcomp.locator(".solar-export-actions button").count()==3
-                            pvcomp.screenshot(path=str(OUT/f"solar-pv-comparison-{width}.png"))
+                            pvcomp.screenshot(path=str(OUT/f"solar-pv-comparison-{width}-{theme}.png"))
                             accuracy=page.locator(".solar-forecast-accuracy")
                             accuracy.locator("summary").click()
                             accuracy.get_by_role("button",name="Перевірити прогноз").click()
@@ -1080,7 +1080,7 @@ def run():
                             with page.expect_request(lambda r:"/weather/pv-forecast/accuracy?" in r.url and "lead_band=12-24" in r.url):
                                 accuracy.get_by_role("button",name="Перевірити прогноз").click()
                             accuracy.get_by_text("WAPE",exact=True).first.wait_for()
-                            accuracy.screenshot(path=str(OUT/f"solar-forecast-accuracy-{width}.png"))
+                            accuracy.screenshot(path=str(OUT/f"solar-forecast-accuracy-{width}-{theme}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
@@ -1097,7 +1097,7 @@ def run():
                             assert "Межа відновлення 73 %" in tl.locator(".state-detail").inner_text()
                             assert tl.locator(".state-row").count()==3
                             assert tl.locator(".state-unknown").count()>0
-                            tl.screenshot(path=str(OUT/f"events-states-{width}.png"))
+                            tl.screenshot(path=str(OUT/f"events-states-{width}-{theme}.png"))
                             page.wait_for_selector(".product-alert-center .product-energy-row")
                             assert "Монітор працює" in page.locator(".product-alert-center").inner_text()
                             page.get_by_label("Важливість подій").select_option("critical")
@@ -1146,7 +1146,7 @@ def run():
                             page.goto(link)
                             page.wait_for_function("document.querySelectorAll('.archive-plots .product-timeseries').length === 2")
                             assert wb.locator(".period-reading").inner_text()==chosen
-                            wb.screenshot(path=str(OUT/f"archive-multi-{width}.png"))
+                            wb.screenshot(path=str(OUT/f"archive-multi-{width}-{theme}.png"))
                         if route in {"history","archive","trends","parallel"}:
                             chart=page.locator("#content .product-timeseries").first
                             label=chart.locator(".product-chart-label")
@@ -1225,23 +1225,23 @@ def run():
                             comparison=balance.locator("details").filter(has_text="Порівняння періодів").first
                             assert comparison.locator("tbody tr").count()==7
                             assert all(row.locator("td").nth(3).inner_text()=="—" and row.locator("td").nth(4).inner_text()=="—" for row in comparison.locator("tbody tr").all())
-                            flow.screenshot(path=str(OUT/f"balance-flow-{width}.png"))
+                            flow.screenshot(path=str(OUT/f"balance-flow-{width}-{theme}.png"))
                             assert "Профіль споживання" in balance.inner_text()
                             assert "Нетто-імпорт" in balance.inner_text()
-                            balance.screenshot(path=str(OUT/f"energy-balance-{width}.png"))
+                            balance.screenshot(path=str(OUT/f"energy-balance-{width}-{theme}.png"))
                             inv=page.locator(".parallel-inverter-analytics")
                             inv.locator("summary").first.click()
                             inv.get_by_text("Чотири MPPT",exact=True).wait_for()
                             assert inv.locator("table").nth(1).locator("tbody tr").count()==4
                             assert "не дають ККД" in inv.inner_text()
-                            inv.screenshot(path=str(OUT/f"inverter-analytics-{width}.png"))
+                            inv.screenshot(path=str(OUT/f"inverter-analytics-{width}-{theme}.png"))
                             anomalies=page.locator(".parallel-anomalies")
                             anomalies.locator("summary").first.click()
                             anomalies.locator(".anomaly-events").get_by_text("MPPT: P − UI",exact=True).wait_for()
                             anomalies.get_by_label("Категорія аномалій").select_option("observation")
                             assert "відхилень не виявлено серед виконаних перевірок" in anomalies.inner_text()
                             anomalies.get_by_label("Категорія аномалій").select_option("all")
-                            anomalies.screenshot(path=str(OUT/f"anomalies-{width}.png"))
+                            anomalies.screenshot(path=str(OUT/f"anomalies-{width}-{theme}.png"))
                             assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2
                             panel=page.locator(".pair-comparison")
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
@@ -1253,7 +1253,7 @@ def run():
                             page.wait_for_function("""()=>{const graphs=[...document.querySelectorAll('.pair-comparison .product-echarts')];return graphs.length===2&&graphs.every(g=>g.dataset.engine==='echarts'&&g.chartInstance()?.getOption().series.some(s=>s.id.startsWith('line-')&&s.data.some(p=>p[1]!=null)))}""")
                             # Screenshots are taken only after the newly mounted chart paints.
                             page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
-                            panel.screenshot(path=str(OUT/f"pair-{width}.png"))
+                            panel.screenshot(path=str(OUT/f"pair-{width}-{theme}.png"))
                             assert not page.locator("details.parallel-raw-viewer").first.get_attribute("open")
                             page.locator("details.parallel-raw-viewer summary").first.click()
                             assert page.locator("details.parallel-raw-viewer").first.get_attribute("open") is not None
@@ -1265,6 +1265,60 @@ def run():
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
+                # V82: responsive geometry audit in normal-motion Chromium.
+                # Full functional tests above remain separate from this layout matrix.
+                viewport_matrix = [(360,680),(390,844),(414,896),(768,1024),
+                                   (1024,768),(1366,768),(1440,900),(1920,1080),
+                                   (2560,1440),(3840,2160)]
+                geometry_report = []
+                for theme in ("light","dark"):
+                    server.scenario = "normal"
+                    context = browser.new_context(viewport={"width":1440,"height":900},
+                        locale="uk-UA",timezone_id="Europe/Kyiv",reduced_motion="no-preference")
+                    context.add_init_script(script=f"localStorage.setItem('rakurs_theme','{theme}')")
+                    page = context.new_page()
+                    matrix_errors = []
+                    page.on("pageerror",lambda error:matrix_errors.append(str(error)))
+                    for route,selector in {"overview":None, **route_targets}.items():
+                        page.set_viewport_size({"width":1440,"height":900})
+                        page.goto(base+"/#/"+route,wait_until="load")
+                        page.reload(wait_until="load")
+                        page.wait_for_function("(route)=>document.body.dataset.route===route",arg=route)
+                        if selector:
+                            page.wait_for_selector("#content "+selector,timeout=20000)
+                        else:
+                            wait_rendered(page)
+                        for width,height in viewport_matrix:
+                            page.set_viewport_size({"width":width,"height":height})
+                            page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+                            metrics = page.evaluate("""()=>{
+                                const root=document.documentElement;
+                                const compact='.solar-tab,.rv7-tab,.rv7-range,.rv7-arrange,.rakurs-chart-action,.product-zoom-controls button,.engineering-pagination .more-button,.settings-save,.settings-inverter-card>summary';
+                                const controls=[...document.querySelectorAll('button,select,input:not([type=hidden]),summary,a[role=button]')].filter(el=>{
+                                    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                                    return r.width>0&&r.height>0&&s.visibility==='visible'&&el.checkVisibility();
+                                }).map(el=>{
+                                    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                                    return {tag:el.tagName,classes:el.getAttribute('class')||'',label:(el.getAttribute('aria-label')||el.innerText||el.title||'').trim().slice(0,120),width:Math.round(r.width*10)/10,height:Math.round(r.height*10)/10,compact:el.matches(compact),minHeight:parseFloat(s.minHeight)||0};
+                                });
+                                return {viewport:innerWidth,scrollWidth:root.scrollWidth,controls,
+                                    theme:document.body.dataset.theme,fine:matchMedia('(pointer:fine)').matches};
+                            }""")
+                            geometry_report.append({"route":route,"width":width,"height":height,"theme":theme,**metrics})
+                            (OUT/"v82-control-geometry.json").write_text(json.dumps(geometry_report,ensure_ascii=False,indent=2),encoding="utf-8")
+                            assert metrics["theme"]==theme,(route,width,theme,metrics["theme"])
+                            assert metrics["scrollWidth"]<=width+2,(route,width,theme,"document overflow",metrics["scrollWidth"])
+                            assert not matrix_errors,(route,width,theme,matrix_errors)
+                            for control in metrics["controls"]:
+                                if control["compact"] and width>=951 and metrics["fine"]:
+                                    assert control["minHeight"]<=36,(route,width,theme,control)
+                                if control["compact"] and width<=760:
+                                    assert control["height"]>=43,(route,width,theme,control)
+                            if route in {"overview","pv"}:
+                                page.screenshot(path=str(OUT/f"v82-density-{route}-{width}x{height}-{theme}.png"),animations="disabled")
+                        print(f"RAKURS_V82_GEOMETRY_{route}_{theme}=PASS")
+                    context.close()
+                print("RAKURS_V82_RESPONSIVE_GEOMETRY=PASS")
                 # V77: hold the independent counter report while the energy
                 # profile mounts and loads on scroll; no wall-clock speed gate.
                 for width,height in [(390,844),(1440,900)]:

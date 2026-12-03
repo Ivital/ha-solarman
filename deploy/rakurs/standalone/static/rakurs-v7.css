@@ -1112,3 +1112,27 @@ body[data-theme] .product-chart-interactive .product-zoom-controls{margin:0}
  body[data-theme] .sidebar .nav-group-label{margin:6px 0 2px;padding-block:0;line-height:1.2}
  body[data-theme] .sidebar .side-bottom{display:none}
 }
+
+/* V82: common control density. Keep touch targets independent of desktop density. */
+body[data-theme]{
+ --rakurs-control-compact:32px;
+ --rakurs-control-primary:36px;
+ --rakurs-control-touch:44px;
+}
+body[data-theme] .solar-tabs{gap:5px;padding:5px;margin-bottom:10px;border-radius:9px;align-items:center}
+body[data-theme] .solar-tab{flex:0 1 auto;max-width:100%;white-space:normal;overflow-wrap:anywhere;border-radius:6px;font-size:12px;line-height:1.25}
+@media(min-width:951px) and (pointer:fine){
+ body[data-theme] .solar-tab{min-height:var(--rakurs-control-compact);padding:5px 10px}
+ body[data-theme] .rv7-tab{min-height:var(--rakurs-control-compact);padding:4px 3px 6px}
+ body[data-theme] :is(.rv7-range,.rv7-arrange,.rakurs-chart-actions .rakurs-chart-action,.product-zoom-controls button,.engineering-pagination .more-button){min-height:var(--rakurs-control-compact);padding:4px 8px;line-height:1.25}
+ body[data-theme] .product-zoom-controls button{min-width:var(--rakurs-control-compact)}
+ body[data-theme] .settings-save{min-height:var(--rakurs-control-primary);padding:5px 12px;line-height:1.25}
+ body[data-theme] .settings-inverter-card>summary{min-height:34px;gap:8px}
+ body[data-theme] .engineering-pagination{gap:8px;padding:6px 0}
+ body[data-theme] .rakurs-chart-actions{gap:4px;padding:3px 0}
+}
+@media(max-width:760px),(pointer:coarse){
+ body[data-theme] :is(.solar-tab,.rv7-tab,.rv7-range,.rv7-arrange,.rv7-series-button,.rv7-scene-picker button,.settings-save,.settings-inverter-card>summary,.engineering-pagination .more-button,.rakurs-chart-actions .rakurs-chart-action,.product-zoom-controls button){min-height:var(--rakurs-control-touch)}
+ body[data-theme] .solar-tab{flex:1 1 calc(50% - 5px);padding:6px 8px}
+ body[data-theme] :is(.product-zoom-controls button,.rakurs-chart-actions .rakurs-chart-action){min-width:var(--rakurs-control-touch)}
+}
