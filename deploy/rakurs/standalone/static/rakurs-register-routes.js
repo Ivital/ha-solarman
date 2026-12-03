@@ -14,7 +14,35 @@ const fieldLabels={
   "Battery Shutdown SOC":"SOC вимкнення","Battery Restart SOC":"SOC повторного запуску","Battery Low SOC":"Низький SOC",
   "Grid Voltage":"Напруга мережі","Time of Use":"Розклад роботи"
 };
-function fieldLabel(name){return fieldLabels[name]||name||"";}
+Object.assign(fieldLabels,{
+ "Device MCU Board Version":"Версія плати MCU","Device ACI Version":"Версія ACI","Device MCU Version":"Версія MCU",
+ "Device Control Board Firmware Version":"Прошивка плати керування","Device Communication Board Firmware Version":"Прошивка плати зв’язку",
+ "Device Self-check":"Самоперевірка пристрою","Self-check time":"Час самоперевірки","Date & Time":"Дата й час","Summer time":"Літній час",
+ "Battery Control Mode":"Режим керування АКБ","Battery Empty":"Напруга розрядженої АКБ","Zero Export power":"Потужність нульового експорту",
+ "Battery Equalization Cycle":"Період вирівнювання АКБ","Battery Equalization Time":"Тривалість вирівнювання АКБ",
+ "Battery Temperature Compensation":"Температурна компенсація АКБ","Battery Operation Mode":"Режим роботи АКБ",
+ "Battery Wake Up":"Пробудження АКБ","Battery Resistance":"Опір АКБ","Battery Charging efficiency":"Ефективність заряджання АКБ",
+ "Battery Shutdown Voltage":"Напруга вимкнення АКБ","Battery Restart Voltage":"Напруга повторного запуску АКБ","Battery Low Voltage":"Низька напруга АКБ",
+ "Generator Operating Time":"Час роботи генератора","Generator Cooling Time":"Час охолодження генератора",
+ "Battery Generator Charging Start Voltage":"Напруга початку заряду від генератора","Battery Generator Charging Start":"Поріг початку заряду від генератора",
+ "Battery Generator Charging Current":"Струм заряду від генератора","Battery Grid Charging Start Voltage":"Напруга початку заряду від мережі",
+ "Battery Grid Charging Start":"Поріг початку заряду від мережі","Battery Grid Charging Current":"Струм заряду від мережі",
+ "Battery Generator Charging":"Заряд АКБ від генератора","Battery Grid Charging":"Заряд АКБ від мережі",
+ "Generator":"Генератор","IO Mode":"Режим вводу/виводу","SmartLoad Off Voltage":"Напруга вимкнення SmartLoad",
+ "SmartLoad Off":"Вимкнення SmartLoad","SmartLoad On Voltage":"Напруга ввімкнення SmartLoad","SmartLoad On":"Ввімкнення SmartLoad",
+ "Generator Min PV Power":"Мінімальна потужність PV для генератора","Charging Signal":"Сигнал заряджання",
+ "Energy Pattern":"Профіль енергоспоживання","Work Mode":"Режим роботи","Export Surplus Power":"Потужність експорту надлишків",
+ "Export Surplus":"Експорт надлишків","Export Asymmetry":"Асиметрія експорту","PV Power":"Потужність PV",
+ "MPPT multi-point scanning":"Багатоточкове сканування MPPT","Microinverter Export cut-off":"Відсікання експорту мікроінвертора",
+ "Generator Peak shaving":"Обмеження піків генератора","Grid Peak shaving":"Обмеження піків мережі",
+ "Generator On Grid":"Генератор у режимі мережі","Off Grid":"Автономний режим"
+});
+function fieldLabel(name){
+  if(Object.prototype.hasOwnProperty.call(fieldLabels,name))return fieldLabels[name];
+  const p=/^Program ([1-6]) (Time|Power|Voltage|SOC|Charging)$/.exec(name||"");
+  if(p)return "Програма "+p[1]+" · "+({Time:"час",Power:"потужність",Voltage:"напруга",SOC:"SOC",Charging:"заряджання"}[p[2]]);
+  return name||"";
+}
 function fieldQuality(f){
   if(f.value_decimal==null&&f.value_text==null)return "Немає запису";
   if(f.quality==="generated")return "Розрахунковий запис";

@@ -230,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
             if scenario == "legacy-down":
                 self.reply({"error": "API offline"}, 503)
             else:
-                self.reply({"values": {**device_values(1),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В"),"bms_1_max_cell_voltage":reading(3.35,"В"),"bms_1_voltage":reading(53.2,"В")}})
+                self.reply({"values": {**device_values(1),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В"),"bms_1_max_cell_voltage":reading(3.35,"В"),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
         elif path == "/api/v1/load/profile":
             day=datetime.fromisoformat(args["day"][0])
             start=day-timedelta(hours=2)
@@ -776,6 +776,10 @@ def run():
                             assert "Середня інтенсивність обороту" in battery_analytics.inner_text()
                             assert "Напруга · В" in battery_analytics.inner_text()
                             assert "Струм · А" in battery_analytics.inner_text()
+                            picker=battery_analytics.get_by_label("Графік статистики АКБ")
+                            assert picker.count()==1
+                            picker.select_option("1")
+                            assert battery_analytics.locator(".battery-stat-plot h3").inner_text()=="Діапазон SOC"
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}.png"))
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
@@ -794,6 +798,11 @@ def run():
                             module.locator("summary").click()
                             assert "40 мВ" in module.locator(".product-bms-delta").text_content()
                             assert module.locator(".product-technical-bars").count()==1
+                            cells=page.locator(".bms-temperature-cell")
+                            assert cells.count()==1
+                            assert "BMS 1" in cells.first.inner_text()
+                            assert "29,5 °C" in cells.first.inner_text()
+                            assert "25.11.2026" in cells.first.inner_text()
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             page.locator(".product-battery-estimate summary").click()
                             inputs=page.locator(".product-battery-estimate input")
@@ -942,6 +951,10 @@ def run():
                             preview.screenshot(path=str(OUT/f"poa-horizon-{width}.png"))
                             with page.expect_request(lambda r:"/weather/poa/optimize?" in r.url and "noct2=55" in r.url and "noct1=45" in r.url and "beam_transmission1=0.8" in r.url and "beam_transmission2=1" in r.url and "horizon1=30%2C0" in r.url and "horizon2=0%2C0" in r.url):
                                 poa.get_by_role("button",name="Порівняти 19 кутів").click()
+                            poa.locator(".solar-candidate-details summary").first.wait_for()
+                            assert poa.locator(".solar-candidate-details[open]").count()==0
+                            for summary in poa.locator(".solar-candidate-details summary").all():
+                                summary.click()
                             poa.locator("tbody tr").first.wait_for()
                             assert poa.locator("tbody tr").count()==38
                             assert poa.locator(".solar-tilt-chart svg").count()==1
@@ -1076,8 +1089,11 @@ def run():
                             page.wait_for_function("""()=>performance.getEntriesByType('resource').some(e=>new URL(e.name).pathname==='/api/v1/batches')""").dispose()
                             assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/parallel').length""")==1
                             tl=page.locator(".state-timeline")
+                            assert tl.locator(".state-key-observed").inner_text()=="Є архівні записи"
+                            assert "розрахунковими" in tl.locator(".state-provenance").inner_text()
                             tl.locator(".state-active").first.click()
                             assert "81 %" in tl.locator(".state-detail > strong").inner_text()
+                            assert "Розрахунковий запис" in tl.locator(".state-detail > strong").inner_text()
                             assert "Межа відновлення 73 %" in tl.locator(".state-detail").inner_text()
                             assert tl.locator(".state-row").count()==3
                             assert tl.locator(".state-unknown").count()>0
@@ -1454,7 +1470,18 @@ def run():
                 assert len(zooms)>=2 and all(abs(z["start"]-25)<1e-7 and abs(z["end"]-75)<1e-7 and z["max"]==zooms[0]["max"] for z in zooms),zooms
                 graph.get_by_role("button",name="Скинути масштаб",exact=True).click()
                 assert graph.evaluate("(el)=>{const z=el.chartInstance().getOption().dataZoom[0];return z.start===0&&z.end===100}")
-                assert graph.get_by_role("button",name="Збільшити масштаб",exact=True).count()==0
+                # V81 moves the archive-window buttons into the chart toolbar.
+                # They remain distinct from native ECharts dataZoom controls.
+                toolbar=graph.locator(".rakurs-chart-actions")
+                assert toolbar.count()==1
+                window_controls=toolbar.locator(".product-zoom-controls")
+                assert window_controls.count()==1
+                for label in ("Збільшити масштаб","Зменшити масштаб","Відновити весь часовий проміжок"):
+                    assert toolbar.get_by_role("button",name=label,exact=True).count()==1
+                    assert window_controls.get_by_role("button",name=label,exact=True).count()==1
+                assert toolbar.get_by_role("button",name="Скинути масштаб",exact=True).count()==1
+                assert graph.get_by_role("button",name="Збільшити масштаб",exact=True).count()==1
+                assert graph.get_by_role("button",name="Зменшити масштаб",exact=True).count()==1
                 print("RAKURS_LINKED_PRODUCT_ZOOM=PASS")
                 # An isolated sample (scatter overlay) must disappear with its line.
                 page.evaluate("""()=>{const stamp='2026-11-24T10:00:00.000123Z';const g=RakursProductCharts.create({sync:false,zoom:true,unit:'кВт',start:Date.parse(stamp)-3600000,end:Date.parse(stamp)+3600000,lines:[{label:'V72 A',points:[{observed_at_utc:stamp,value_decimal:'1'}]},{label:'V72 B',points:[{observed_at_utc:stamp,value_decimal:'2'}]}]});g.id='v72-legend-check';document.querySelector('#content').append(g);}""")
@@ -1566,7 +1593,9 @@ def run():
                 page.goto(base+"/",wait_until="load");wait_rendered(page)
                 page.wait_for_function("RakursV7.canAutoRefresh()")
                 settings=page.locator(".rv7-layout-settings")
+                assert not settings.locator(".rv7-layout-options").is_visible()
                 settings.locator("summary").click()
+                assert settings.locator(".rv7-layout-options").is_visible()
                 assert not page.evaluate("RakursV7.canAutoRefresh()")
                 assert page.evaluate("RakursV7.updateDevices(document.querySelector('.v7-host'),[],null)===false")
                 assert settings.get_attribute("open") is not None
