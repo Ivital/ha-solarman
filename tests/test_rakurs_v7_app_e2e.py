@@ -166,6 +166,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"snapshot_api":1,"devices": [
                     {"device_key": D1, "slot_no": 1, "model": "Deye 20 kW"},
                     {"device_key": D2, "slot_no": 2, "model": "Deye 20 kW"}]})
+        elif path == "/api/v1/parallel/health":
+            # Normal health fixture reflects uncommissioned physical devices.
+            self.reply({"devices":[{"device_key":d,"slot_no":i,"member_verified":False,
+                                    "transport_verified":False,"raw_capture":{"state":"not_observed","cycle_id":None}}
+                                   for i,d in enumerate((D1,D2),1)]})
         elif path == "/api/v1/parallel/snapshot":
             if scenario in {"twin-down","both-down","d2-down"}:
                 self.reply({"error":"API offline"},503)
@@ -967,6 +972,9 @@ def run():
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
                             assert page.locator(".product-forecast .product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                         if route=="events":
+                            page.wait_for_function("""()=>document.querySelector('select[aria-label="Інвертор"]')!==null || document.querySelector(".events-list")!==null""").dispose()
+                            page.wait_for_function("""()=>performance.getEntriesByType('resource').some(e=>new URL(e.name).pathname==='/api/v1/batches')""").dispose()
+                            assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/parallel').length""")==1
                             tl=page.locator(".state-timeline")
                             tl.locator(".state-active").first.click()
                             assert "81 %" in tl.locator(".state-detail > strong").inner_text()

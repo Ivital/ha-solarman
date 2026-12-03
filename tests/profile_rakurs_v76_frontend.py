@@ -38,7 +38,7 @@ def metrics(cdp):
     return {v["name"]:v["value"] for v in cdp.send("Performance.getMetrics")["metrics"]}
 
 
-def profile(browser, server, root, release, width, height, theme, trial):
+def profile(browser, server, root, release, width, height, theme, trial, journal):
     fixture.STATIC = root / "deploy/rakurs/standalone/static"
     fixture.TEMPLATES = root / "deploy/rakurs/standalone/templates"
     fixture.TEMPLATE = Environment(loader=FileSystemLoader(str(fixture.TEMPLATES)),autoescape=True).get_template("index.html")
@@ -120,6 +120,8 @@ def profile(browser, server, root, release, width, height, theme, trial):
                 "main_thread_task_ms_to_ready":round(max(0,ready_metrics.get("TaskDuration",0)-before.get("TaskDuration",0))*1000,3),
                 "heap_after_gc":final["JSHeapUsedSize"],"dom_nodes_after_gc":final["Nodes"],
                 "listeners_after_gc":final["JSEventListeners"]}
+        with journal.open("a",encoding="utf-8") as stream:
+            stream.write(json.dumps(result)+"\n")
         print("RAKURS_V76_FRONTEND_TRIAL="+json.dumps(result),flush=True)
         return result
 
@@ -154,6 +156,8 @@ def main():
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
     results=[]
+    journal=args.output/"v76-route-trials.jsonl"
+    journal.write_text("",encoding="utf-8")
     try:
         with sync_playwright() as pw:
             browser=pw.chromium.launch(headless=True,args=["--no-sandbox","--disable-dev-shm-usage"])
@@ -163,7 +167,7 @@ def main():
                         versions=[("75",args.baseline),("76",args.candidate)]
                         if trial%2:versions.reverse()
                         for release,root in versions:
-                            results.extend(profile(browser,server,root.resolve(),release,width,height,theme,trial))
+                            results.extend(profile(browser,server,root.resolve(),release,width,height,theme,trial,journal))
                             with server.lock:server.calls.clear()
             finally:browser.close()
     finally:
