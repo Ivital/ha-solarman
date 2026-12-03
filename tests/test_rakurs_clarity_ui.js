@@ -657,7 +657,7 @@ async function run() {
   assert.equal(byClass(app.main,"parallel-home-device").length,2);
   assert.equal(byClass(app.main,"trend-card").length,4);
   assert.equal(byClass(app.nav,"nav-group-label").length,3);
-  assert.equal(app.elements["mode-indicator"].textContent,"Архів MySQL");
+  assert.equal(app.elements["mode-indicator"].textContent,"Архів · не верифіковано");
   assert.equal(app.elements["mode-indicator"].className,"mode-indicator mode-archive");
   assert(app.fetchCalls.some(x=>x.includes("/api/v1/history?key=pv_power")));
   const selectors = byClass(app.main, "parallel-open-link")
