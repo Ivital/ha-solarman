@@ -478,15 +478,19 @@ def status():
     })
 
 
+def signal_catalog_rows(legacy=False):
+    # V76: measured scalar existence probe avoids the costly semi-join plan.
+    predicate = ("EXISTS (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id)"
+                 if legacy else
+                 "(SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id LIMIT 1)=1")
+    return rows("SELECT DISTINCT s.signal_key,s.label_uk,s.unit "
+                "FROM rakurs_signals AS s WHERE " + predicate +
+                " ORDER BY s.label_uk,s.signal_key,s.unit LIMIT 500")
+
+
 @app.get("/api/v1/signals")
 def signals():
-    result = rows(
-        "SELECT DISTINCT s.signal_key,s.label_uk,s.unit "
-        "FROM rakurs_signals AS s "
-        "WHERE EXISTS (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id) "
-        "ORDER BY s.label_uk,s.signal_key,s.unit LIMIT 500"
-    )
-    return jsonify({"data_source": "mysql", "signals": serialize(result)})
+    return jsonify({"data_source": "mysql", "signals": serialize(signal_catalog_rows())})
 
 
 @app.get("/api/v1/parallel/comparison")
@@ -1170,6 +1174,49 @@ def profile_counter_rows(device_id, keys, buckets):
         params+(device_id,)+tuple(keys))
 
 
+def calendar_counter_batch_rows(requests, buckets):
+    """Scan device/signal ranges once; assign exact calendar boundaries later."""
+    if not buckets or not requests:
+        return []
+    if len(requests) > 2 or len({d for d, _ in requests}) != len(requests):
+        raise ValueError("Expected distinct registered slots")
+    if any(lo >= hi for lo, hi, *_ in buckets) or any(
+        a[1] != b[0] for a, b in zip(buckets, buckets[1:])
+    ):
+        raise ValueError("Expected contiguous calendar windows")
+    bounds = " UNION ALL ".join(
+        "SELECT %s AS bucket,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi"
+        for _ in buckets
+    )
+    params = [x for i, (lo, hi, *_) in enumerate(buckets) for x in (i, lo, hi)]
+    parts = []
+    for device_id, keys in requests:
+        keys = tuple(dict.fromkeys(keys))
+        if not keys:
+            continue
+        marks = ",".join(["%s"] * len(keys))
+        parts.append(
+            "SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,"
+            "m.value_decimal AS v FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
+            "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc BETWEEN %s AND %s "
+            "WHERE s.signal_key IN (" + marks + ")"
+        )
+        params.extend((device_id, buckets[0][0], buckets[-1][1], *keys))
+    if not parts:
+        return []
+    return rows(
+        "WITH bounds AS (" + bounds + "), raw AS (" + " UNION ALL ".join(parts) + "), "
+        "ordered AS (SELECT raw.*,LAG(v) OVER (PARTITION BY device_id,sid ORDER BY t) AS prev,"
+        "LAG(t) OVER (PARTITION BY device_id,sid ORDER BY t) AS prev_at FROM raw) "
+        "SELECT device_id,b.bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,"
+        "MIN(t) AS first_at,MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
+        "SUM(CASE WHEN prev_at>=b.lo AND prev>v THEN 1 ELSE 0 END) AS decreases,"
+        "MAX(CASE WHEN prev_at>=b.lo THEN TIMESTAMPDIFF(MICROSECOND,prev_at,t) END) AS max_gap_us "
+        "FROM ordered STRAIGHT_JOIN bounds b ON t BETWEEN b.lo AND b.hi "
+        "GROUP BY device_id,b.bucket,signal_key,unit", tuple(params)
+    )
+
+
 def profile_reading(row, lo, hi):
     out={"value":None,"status":"missing"}
     if not row:
@@ -1205,7 +1252,7 @@ def energy_profile_request():
     return day,period
 
 
-def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=True,preloaded=None):
+def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=True,preloaded=None,legacy_calendar=False):
     buckets=profile_bounds(day,period)
     if devices is None:
         devices=parallel_registered_devices()
@@ -1231,6 +1278,10 @@ def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=Tru
         found=preloaded
     elif hourly and period=="day" and len(requests)>1:
         for r in hourly_counter_batch_rows(requests,buckets):
+            found[(r["device_id"],r["signal_key"],int(r["bucket"]))]=r
+    elif period=="month" and len(requests)==2 and not compare_shared and not legacy_calendar:
+        # Only the measured two-slot monthly scenario is promoted in V76.
+        for r in calendar_counter_batch_rows(requests,buckets):
             found[(r["device_id"],r["signal_key"],int(r["bucket"]))]=r
     else:
         for device_id,keys in requests:

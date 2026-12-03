@@ -622,13 +622,15 @@ class StandaloneMySqlTests(unittest.TestCase):
         channels["pv2"]["status"]="reset"
         self.assertIsNone(module.balance_report(profile)["sampling"]["channels"]["pv1"]["max_gap_seconds"])
 
-    def test_signals_catalog_exists_semijoin(self):
+    def test_v76_signals_catalog_scalar_probe(self):
         with patch.object(module,"rows",return_value=[{"signal_key":"pv_power","label_uk":"PV","unit":"kW"}]) as read:
             r=self.client.get("/api/v1/signals")
             self.assertEqual(r.status_code,200)
             self.assertEqual(r.get_json()["signals"][0]["signal_key"],"pv_power")
             sql=read.call_args.args[0]
-            self.assertIn("WHERE EXISTS (SELECT 1 FROM rakurs_samples",sql)
+            self.assertIn("WHERE (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id LIMIT 1)=1",sql)
+            module.signal_catalog_rows(legacy=True)
+            self.assertIn("WHERE EXISTS (SELECT 1 FROM rakurs_samples",read.call_args.args[0])
             self.assertIn("LIMIT 500",sql)
             self.assertNotIn("JOIN rakurs_samples",sql)
 
@@ -1100,8 +1102,38 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(batch.call_args.args[0],[(7,list(module.ENERGY_COUNTERS)),(8,list(module.ENERGY_COUNTERS))])
             self.assertEqual(len(profile["buckets"]),25)
             legacy.assert_not_called()
-            module.build_energy_profile(datetime(2026,10,25),"month")
-            self.assertEqual(legacy.call_count,2)
+            with patch.object(module,"calendar_counter_batch_rows",return_value=[]) as month:
+                module.build_energy_profile(datetime(2026,10,25),"month")
+                month.assert_called_once()
+                self.assertEqual(month.call_args.args[0],[(7,list(module.ENERGY_COUNTERS)),(8,["pv_energy_total"])])
+                self.assertEqual(len(month.call_args.args[1]),31)
+                legacy.assert_not_called()
+                module.build_energy_profile(datetime(2026,10,25),"month",legacy_calendar=True)
+                module.build_energy_profile(datetime(2026,10,25),"month",compare_shared=True)
+                module.build_energy_profile(datetime(2026,10,25),"year")
+                module.build_energy_profile(datetime(2026,10,25),"month",devices=devices[:1])
+                self.assertEqual(legacy.call_count,7)
+                month.assert_called_once()
+
+    def test_v76_calendar_batch_sql_and_bounds(self):
+        buckets=module.profile_bounds(datetime(2026,10,25),"month")
+        self.assertIn(25*3600,[(hi-lo).total_seconds() for lo,hi,*_ in buckets])
+        with patch.object(module,"rows",return_value=[]) as read:
+            module.calendar_counter_batch_rows([(7,["pv_energy_total"]),(8,["pv_energy_total"])],buckets)
+            read.assert_called_once()
+            sql,params=read.call_args.args
+            self.assertIn("PARTITION BY device_id,sid ORDER BY t",sql)
+            self.assertIn("prev_at>=b.lo",sql)
+            self.assertIn("t BETWEEN b.lo AND b.hi",sql)
+            self.assertEqual(params[-8:],(7,buckets[0][0],buckets[-1][1],"pv_energy_total",8,buckets[0][0],buckets[-1][1],"pv_energy_total"))
+            read.reset_mock()
+            self.assertEqual(module.calendar_counter_batch_rows([],buckets),[])
+            self.assertEqual(module.calendar_counter_batch_rows([(7,[])],buckets),[])
+            with self.assertRaises(ValueError):
+                module.calendar_counter_batch_rows([(7,["pv_energy_total"]),(7,["pv_energy_total"])],buckets)
+            with self.assertRaises(ValueError):
+                module.calendar_counter_batch_rows([(7,["pv_energy_total"])],[buckets[0],buckets[2]])
+            read.assert_not_called()
 
     def test_heatmap_counter_range_sql_boundaries(self):
         from datetime import timedelta

@@ -543,6 +543,31 @@ if _profile_stamps:
             order=lambda row:(row["bucket"],row["signal_key"],row["unit"])
             assert sorted(old,key=order)==sorted(new,key=order),("V69 multicounter mismatch",device["slot_no"])
             print(f"V69_HOURLY_MULTI_COUNTER_EQUIVALENCE=PASS SLOT={device['slot_no']} ROWS={len(new)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+    # V76: exact snapshot parity and alternating measurements on the
+    # completed monthly profile and ordered observed signal catalog.
+    with m.app.test_request_context():
+        from statistics import median
+        db=m.conn()
+        with db.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        try:
+            devices=m.parallel_registered_devices()
+            for metric,loader in (
+                ("signals",lambda legacy:m.signal_catalog_rows(legacy=legacy)),
+                ("calendar_month",lambda legacy:m.build_energy_profile(audit_month,"month",devices=devices,legacy_calendar=legacy))):
+                assert loader(True)==loader(False),"V76 warmup parity "+metric
+                measurements={True:[],False:[]}
+                for repeat in range(6):
+                    results={}
+                    for legacy in ((True,False) if repeat%2==0 else (False,True)):
+                        started=time.perf_counter()
+                        results[legacy]=loader(legacy)
+                        measurements[legacy].append((time.perf_counter()-started)*1000)
+                    assert results[True]==results[False],"V76 parity "+metric
+                print(f"V76_SQL_EQUIVALENCE=PASS METRIC={metric} V75_MEDIAN_MS={median(measurements[True]):.2f} V76_MEDIAN_MS={median(measurements[False]):.2f}")
+        finally:
+            db.rollback()
     # V70: validate batched device isolation, complete reports and half-open
     # battery statistics before committing the live directory exchange.
     with m.app.test_request_context():

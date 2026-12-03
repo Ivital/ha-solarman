@@ -143,6 +143,33 @@ try:
     assert len(year_bounds)==12
     yearly_reading=module.profile_reading(november,year_bounds[10][0],year_bounds[10][1])
     assert yearly_reading["status"]=="partial" and yearly_reading["value"]==Decimal("28.8")
+    # V76 calendar candidate: exact closed windows across 25h DST, gaps,
+    # microseconds, boundary resets, NULL and a second device.
+    fall=module.profile_bounds(datetime(2026,10,25),"month")
+    dst=next(b for b in fall if (b[1]-b[0]).total_seconds()==90000)
+    left,right=dst[:2]
+    extra=[]
+    for d in (1,2):
+        for key in ("pv_energy_total","grid_export_total","battery_charge_total"):
+            for i,t in enumerate((left-timedelta(microseconds=1),left,left+timedelta(microseconds=1),
+                                  right-timedelta(microseconds=1),right,right+timedelta(microseconds=1))):
+                if d==2 and i==1:continue
+                val=None if key=="battery_charge_total" and i==2 else Decimal(0 if key=="grid_export_total" and i==1 else 100+i)
+                extra.append((d,ids[key],t,val,"good"))
+    many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",extra)
+    with patch.object(module,"rows",side_effect=record):
+        devices=[{"id":1,"slot_no":1,"device_key":"one"},{"id":2,"slot_no":2,"device_key":"two"}]
+        for day in (datetime(2026,10,25),datetime(2026,11,25),datetime(2026,12,1)):
+            windows=module.profile_bounds(day,"month")
+            for requested in ([(1,keys),(2,("pv_energy_total",))],[(1,keys),(2,keys)],[(2,("pv_energy_total",))]):
+                old=[dict(r,device_id=d) for d,ks in requested for r in module.profile_counter_rows(d,ks,windows)]
+                new=module.calendar_counter_batch_rows(requested,windows)
+                order=lambda r:(r["device_id"],r["bucket"],r["signal_key"],r["unit"])
+                assert sorted(old,key=order)==sorted(new,key=order)
+            old=module.build_energy_profile(day,"month",devices=devices,legacy_calendar=True)
+            new=module.build_energy_profile(day,"month",devices=devices)
+            assert old==new
+    print("RAKURS_V76_CALENDAR_MYSQL_PARITY=PASS",flush=True)
     # Full-size BMS catalog: every supported module/cell key, near misses,
     # missing cells, latest NULL and zero, independent device and exact timestamp.
     bms_keys=[f"bms_{m}_cell_{c}_voltage" for m in range(1,21) for c in range(1,65)]
@@ -266,6 +293,9 @@ try:
         with module.app.test_request_context("/api/v1/signals"):
             module.signals()
     signal_sql,signal_params=observed[-1]
+    with patch.object(module,"rows",side_effect=query):
+        assert module.signal_catalog_rows()==module.signal_catalog_rows(legacy=True)
+    print("RAKURS_V76_SIGNAL_MYSQL_PARITY=PASS",flush=True)
     def full_catalog(sql,params=()):
         return sorted(query(sql.replace(" LIMIT 500",""),params),key=lambda r:r["signal_key"])
     assert full_catalog(old_signals)==full_catalog(signal_sql,signal_params)
