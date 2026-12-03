@@ -1289,7 +1289,7 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(result.get_json()["state"],"not_imported")
             self.assertEqual(report.call_args.args[1],"season")
             self.assertEqual(report.call_args.args[2]["arrays"][0]["ac_kw"],5)
-            for suffix in ("period=day","thermal=bad","ac1=5","noct=nan","gamma=1","noct2=76","gamma1=nan"):
+            for suffix in ("period=day","thermal=bad","ac1=5","noct=nan","gamma=1","noct2=76","gamma1=nan","beam_transmission1=2","diffuse_transmission2=nan"):
                 self.assertEqual(self.client.get(url+"&"+suffix).status_code,400)
             self.assertEqual(report.call_count,1)
 

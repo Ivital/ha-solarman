@@ -375,3 +375,40 @@ with tempfile.TemporaryDirectory() as folder:
         assert r["annual_eligible"] is True and r["complete"]
         assert all(len(a["plans"])==4 for a in r["strategies"])
 print("RAKURS_V78_THERMAL_ARRAY_ISOLATION_AND_ANNUAL_COVERAGE=PASS")
+
+# V78: constant optical transmission is an explicit scenario, not a horizon
+# estimate. Fast and component models agree; unshaded defaults remain exact.
+for bad in ({"beam_transmission1":"nan"},{"diffuse_transmission2":"-1"},{"beam_transmission2":"1.01"},{"diffuse_transmission1":True}):
+    try:m.scenario_parameters(bad)
+    except ValueError:pass
+    else:raise AssertionError("invalid optical transmission")
+shade=m.scenario_parameters({"tilt1":60,"azimuth1":180,"kwp1":10,"beam_transmission1":.4,"diffuse_transmission1":.7})
+a=shade["arrays"][0]
+for tilt in (0,10,60,85,90):
+    a={**a,"tilt":tilt}
+    before=m.poa(row,vectors,{**a,"beam_transmission":1,"diffuse_transmission":1},.2)
+    after=m.poa(row,vectors,a,.2)
+    assert math.isclose(after["beam_wh_m2"],before["beam_wh_m2"]*.4)
+    assert math.isclose(after["diffuse_wh_m2"],before["diffuse_wh_m2"]*.7)
+    assert after["reflected_wh_m2"]==before["reflected_wh_m2"]
+    assert after["poa_wh_m2"]<=before["poa_wh_m2"]
+    daylight=[v for v in vectors if v[2]>0]
+    assert math.isclose(after["poa_wh_m2"],m.prepared_poa(row,daylight,m.prepared_geometry(tilt,180),.2,*m.transmission(a)),abs_tol=1e-9)
+assert m.transmission(shade["arrays"][1])==(1.,1.)
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p:sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True)),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"),patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+        m.publish(rows,meta,p)
+        common={"tilt1":60,"tilt2":60,"azimuth1":180,"azimuth2":180,"kwp1":10,"kwp2":10}
+        p1=m.optimization_parameters(common)
+        p2=m.optimization_parameters({**common,"beam_transmission1":0,"diffuse_transmission1":0})
+        first=m.hourly_potential(lo=rows[0][0],hi=rows[-1][0]+3600,params=p1,path=p)
+        second=m.hourly_potential(lo=rows[0][0],hi=rows[-1][0]+3600,params=p2,path=p)
+        assert first.keys()==second.keys()
+        assert all(first[t][2]==second[t][2] for t in first)
+        assert any(first[t][1]["scenario_kwh"]>second[t][1]["scenario_kwh"] for t in first)
+        full=m.optimization_report(date(2025,1,1),"month",p1,p)
+        partial=m.optimization_report(date(2025,1,1),"month",p2,p)
+        assert full["hours"]==partial["hours"] and full["arrays"][1]==partial["arrays"][1]
+        assert partial["arrays"][0]["baseline"]["scenario_kwh"]<full["arrays"][0]["baseline"]["scenario_kwh"]
+print("RAKURS_V78_OPTICAL_TRANSMISSION_AND_ARRAY_ISOLATION=PASS")

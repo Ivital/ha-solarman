@@ -253,6 +253,11 @@ def scenario_parameters(args):
                        "azimuth":num("azimuth"+suffix,220,0,360)%360,
                        "kwp":None if cap in ("",None) else num("kwp"+suffix,0,0.01,1000),
                        "pr":num("pr"+suffix,.8,.1,1)})
+    for a in arrays:
+        for key in ("beam_transmission","diffuse_transmission"):
+            field=key+str(a["slot"])
+            if field in args:
+                a[key]=num(field,1,0,1)
     return {"arrays":arrays,"albedo":num("albedo",.2,0,1)}
 
 def sun_vector(stamp,latitude,longitude):
@@ -284,11 +289,21 @@ def prepared_geometry(tilt,azimuth):
     return (tilt,math.sin(b)*math.sin(z),math.sin(b)*math.cos(z),math.cos(b))
 
 
-def prepared_poa(row,daylight,geometry,albedo):
+def transmission(array):
+    return array.get("beam_transmission",1.),array.get("diffuse_transmission",1.)
+
+
+def plane_key(array,tilt):
+    return (tilt,array["azimuth"],*transmission(array))
+
+
+def prepared_poa(row,daylight,geometry,albedo,beam_factor=1.,diffuse_factor=1.):
     """Same scalar POA model as poa(), with geometry and daylight precomputed."""
     tilt,nx,ny,nz=geometry
     if tilt==0:
-        return row["ghi_wh_m2"]
+        if beam_factor==diffuse_factor==1:
+            return row["ghi_wh_m2"]
+        return row["bhi_wh_m2"]*beam_factor+row["dhi_wh_m2"]*diffuse_factor
     dni=row["bni_wh_m2"]
     if dni and not daylight:
         return None
@@ -296,7 +311,7 @@ def prepared_poa(row,daylight,geometry,albedo):
     beam=dni*(sum(max(0,min(1,x*nx+y*ny+z*nz)) for x,y,z in daylight)/len(daylight)) if dni else 0.
     diffuse=row["dhi_wh_m2"]*(1+nz)/2
     reflected=row["ghi_wh_m2"]*albedo*(1-nz)/2
-    return beam+diffuse+reflected
+    return beam*beam_factor+diffuse*diffuse_factor+reflected
 
 
 def poa(row,vectors,array,albedo):
@@ -312,8 +327,11 @@ def poa(row,vectors,array,albedo):
         beam=row["bni_wh_m2"]*(factor or 0)
     diffuse=row["dhi_wh_m2"]*(1+math.cos(b))/2
     reflected=row["ghi_wh_m2"]*albedo*(1-math.cos(b))/2
+    beam_factor,diffuse_factor=transmission(array)
+    beam*=beam_factor
+    diffuse*=diffuse_factor
     total=beam+diffuse+reflected
-    if array["tilt"]==0:
+    if array["tilt"]==0 and beam_factor==diffuse_factor==1:
         total=row["ghi_wh_m2"]
     energy=None if array["kwp"] is None else total/1000*array["kwp"]*array["pr"]
     return {"poa_wh_m2":total,"beam_wh_m2":beam,"diffuse_wh_m2":diffuse,
@@ -486,8 +504,8 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
             finally:con.close()
     sums={a["slot"]:{t:[0.,0.] for t in sorted(set(OPTIMIZER_TILTS)|{a["tilt"]})} for a in params["arrays"]}
     # Identical array geometries share hourly POA, even with different PR/DC/AC.
-    planes={(a["slot"],tilt):(tilt,a["azimuth"]) for a in params["arrays"] for tilt in sums[a["slot"]]}
-    geometries={key:prepared_geometry(*key) for key in set(planes.values())}
+    planes={(a["slot"],tilt):plane_key(a,tilt) for a in params["arrays"] for tilt in sums[a["slot"]]}
+    geometries={key:prepared_geometry(*key[:2]) for key in set(planes.values())}
     hours=0
     monthly=({i:{"hours":0,"values":{a["slot"]:{t:0. for t in OPTIMIZER_TILTS} for a in params["arrays"]}} for i in range(1,13)} if period=="year" else None)
     for row in records:
@@ -500,7 +518,7 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
         # Horizontal and tilted candidates must still share identical coverage.
         if row["bni_wh_m2"]>0 and not daylight:
             continue
-        projections={key:prepared_poa(row,daylight,geometry,params["albedo"]) for key,geometry in geometries.items()}
+        projections={key:prepared_poa(row,daylight,geometry,params["albedo"],*key[2:]) for key,geometry in geometries.items()}
         values=[]
         for a in params["arrays"]:
             for tilt in sums[a["slot"]]:
@@ -581,8 +599,8 @@ def hourly_potential(lo,hi,params,path=DB,nasa_path=nasa.DB):
                 raise ValueError("CAMS and NASA site mismatch")
             temps=dict(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",(lo,hi)))
         finally:con.close()
-    planes={a["slot"]:(a["tilt"],a["azimuth"]) for a in params["arrays"]}
-    geometry={p:prepared_geometry(*p) for p in set(planes.values())}
+    planes={a["slot"]:plane_key(a,a["tilt"]) for a in params["arrays"]}
+    geometry={p:prepared_geometry(*p[:2]) for p in set(planes.values())}
     out={}
     for row in records:
         t=row["stamp"]
@@ -590,7 +608,7 @@ def hourly_potential(lo,hi,params,path=DB,nasa_path=nasa.DB):
         if params["thermal"] and (temp is None or not math.isfinite(temp)):continue
         daylight=[v for offset in range(150,3600,300) if (v:=sun_vector(t+offset,latitude,longitude))[2]>0] if row["bni_wh_m2"]>0 else []
         if row["bni_wh_m2"]>0 and not daylight:continue
-        projected={p:prepared_poa(row,daylight,g,params["albedo"]) for p,g in geometry.items()}
+        projected={p:prepared_poa(row,daylight,g,params["albedo"],*p[2:]) for p,g in geometry.items()}
         values={}
         for a in params["arrays"]:
             poa_value=projected[planes[a["slot"]]]
@@ -639,8 +657,8 @@ def multiyear_optimization(years,params,path=DB,nasa_path=nasa.DB):
                     temps.update(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",bounds(y)))
             finally:con.close()
     tilts={a["slot"]:sorted(set(OPTIMIZER_TILTS)|{a["tilt"]}) for a in params["arrays"]}
-    planes={(a["slot"],t):(t,a["azimuth"]) for a in params["arrays"] for t in tilts[a["slot"]]}
-    geometries={k:prepared_geometry(*k) for k in set(planes.values())}
+    planes={(a["slot"],t):plane_key(a,t) for a in params["arrays"] for t in tilts[a["slot"]]}
+    geometries={k:prepared_geometry(*k[:2]) for k in set(planes.values())}
     grids=[{a["slot"]:[{t:0. for t in tilts[a["slot"]]} for _ in range(12)] for a in params["arrays"]} for y in years]
     counts=[0]*12
     for k in sorted(set.intersection(*(set(r) for r in records))):
@@ -650,7 +668,7 @@ def multiyear_optimization(years,params,path=DB,nasa_path=nasa.DB):
             if params["thermal"] and (temp is None or not math.isfinite(temp)):break
             daylight=[v for offset in range(150,3600,300) if (v:=sun_vector(stamp+offset,lat,lon))[2]>0] if row["bni_wh_m2"]>0 else []
             if row["bni_wh_m2"]>0 and not daylight:break
-            projections={plane:prepared_poa(row,daylight,g,params["albedo"]) for plane,g in geometries.items()}
+            projections={plane:prepared_poa(row,daylight,g,params["albedo"],*plane[2:]) for plane,g in geometries.items()}
             evaluated.append({a["slot"]:{t:optimization_yield(projections[planes[a["slot"],t]],a,params,temp) for t in tilts[a["slot"]]} for a in params["arrays"]})
         if len(evaluated)!=len(years):continue
         month=k[0]-1
