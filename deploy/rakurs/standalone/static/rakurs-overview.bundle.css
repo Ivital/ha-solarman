@@ -2118,3 +2118,15 @@ body[data-theme] button.more-button:disabled{opacity:.45;cursor:not-allowed;box-
  body[data-theme] .nav a{min-height:30px;padding:4px 9px}
  body[data-theme] .side-label{margin-top:8px;margin-bottom:4px}
 }
+/* V80: bounded parameter catalogs and engineering table navigation. */
+body[data-theme] .engineering-pagination{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;padding:10px 0}
+body[data-theme] .engineering-pagination[hidden]{display:none!important}
+body[data-theme] .engineering-pagination .more-button{margin:0;min-height:36px;width:auto}
+body[data-theme] .catalog-controls select{max-width:100%;min-width:0}
+@media(max-width:760px){
+ body[data-theme] .modbus-table td:nth-child(7){grid-column:1/-1}
+ body[data-theme] .modbus-table td:nth-child(6):before{content:"Якість: ";color:var(--ux-muted)}
+}
+@media(min-width:951px) and (max-height:900px){
+ body[data-theme] .nav-group-label{margin-top:8px;margin-bottom:4px}
+}
