@@ -230,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
             if scenario == "legacy-down":
                 self.reply({"error": "API offline"}, 503)
             else:
-                self.reply({"values": {**device_values(1),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В"),"bms_1_max_cell_voltage":reading(3.35,"В"),"bms_1_voltage":reading(53.2,"В")}})
+                self.reply({"values": {**device_values(1),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В"),"bms_1_max_cell_voltage":reading(3.35,"В"),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
         elif path == "/api/v1/load/profile":
             day=datetime.fromisoformat(args["day"][0])
             start=day-timedelta(hours=2)
@@ -798,7 +798,11 @@ def run():
                             module.locator("summary").click()
                             assert "40 мВ" in module.locator(".product-bms-delta").text_content()
                             assert module.locator(".product-technical-bars").count()==1
-                            assert page.locator(".bms-temperature-cell").count()>0
+                            cells=page.locator(".bms-temperature-cell")
+                            assert cells.count()==1
+                            assert "BMS 1" in cells.first.inner_text()
+                            assert "29,5 °C" in cells.first.inner_text()
+                            assert "25.11.2026" in cells.first.inner_text()
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             page.locator(".product-battery-estimate summary").click()
                             inputs=page.locator(".product-battery-estimate input")
@@ -1085,8 +1089,11 @@ def run():
                             page.wait_for_function("""()=>performance.getEntriesByType('resource').some(e=>new URL(e.name).pathname==='/api/v1/batches')""").dispose()
                             assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/parallel').length""")==1
                             tl=page.locator(".state-timeline")
+                            assert tl.locator(".state-key-observed").inner_text()=="Є архівні записи"
+                            assert "розрахунковими" in tl.locator(".state-provenance").inner_text()
                             tl.locator(".state-active").first.click()
                             assert "81 %" in tl.locator(".state-detail > strong").inner_text()
+                            assert "Розрахунковий запис" in tl.locator(".state-detail > strong").inner_text()
                             assert "Межа відновлення 73 %" in tl.locator(".state-detail").inner_text()
                             assert tl.locator(".state-row").count()==3
                             assert tl.locator(".state-unknown").count()>0
