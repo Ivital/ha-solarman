@@ -412,3 +412,48 @@ with tempfile.TemporaryDirectory() as folder:
         assert full["hours"]==partial["hours"] and full["arrays"][1]==partial["arrays"][1]
         assert partial["arrays"][0]["baseline"]["scenario_kwh"]<full["arrays"][0]["baseline"]["scenario_kwh"]
 print("RAKURS_V78_OPTICAL_TRANSMISSION_AND_ARRAY_ISOLATION=PASS")
+
+# V78: horizon mask periodic interpolation and exact all-sun-up denominator.
+mask=(30.,)+(0.,)*11
+assert m.horizon_elevation(mask,345)==15 and m.horizon_elevation(mask,-15)==15
+assert m.horizon_elevation(mask,360)==30 and m.horizon_elevation(mask,30)==0
+for bad in ("","0,0","90,"*11+"91","0,"*11+"nan","0,"*11+"-1","0,"*11+"1e1","0,"*12):
+    try:m.scenario_parameters({"horizon1":bad})
+    except ValueError:pass
+    else:raise AssertionError("invalid horizon")
+v1=(0,math.sqrt(.96),.2)
+v2=(0,-math.sqrt(.96),.2)
+daylight=[v1,v2]
+assert m.visible_daylight(daylight,mask)==[v2]
+a={"slot":1,"tilt":0,"azimuth":180,"kwp":10,"pr":.8,"horizon_deg":list(mask)}
+before=m.poa(row,daylight,{**a,"horizon_deg":[0]*12},.2)
+after=m.poa(row,daylight,a,.2)
+assert math.isclose(after["beam_wh_m2"],before["beam_wh_m2"]/2)
+assert after["diffuse_wh_m2"]==before["diffuse_wh_m2"]
+assert m.poa(row,daylight,{**a,"horizon_deg":[90]*12},.2)["beam_wh_m2"]==0
+for tilt in (0,30,60,85,90):
+    a={**a,"tilt":tilt,"azimuth":0}
+    reference=m.poa(row,daylight,a,.2)
+    fast=m.prepared_poa(row,daylight,m.prepared_geometry(tilt,0),.2,*m.transmission(a),m.horizon_mask(a))
+    assert math.isclose(reference["poa_wh_m2"],fast,abs_tol=1e-9)
+# One blocked half-hour must reduce direct energy, not renormalize the
+# remaining visible interval to a full hour.
+a={**a,"tilt":0}
+assert m.masked_beam(row,daylight,m.prepared_geometry(0,0),[v2])==row["bhi_wh_m2"]/2
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p:sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True)),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"),patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+        m.publish(rows,meta,p)
+        common={"tilt1":60,"tilt2":60,"azimuth1":180,"azimuth2":180,"kwp1":10,"kwp2":10}
+        p1=m.optimization_parameters(common)
+        p2=m.optimization_parameters({**common,"horizon1":",".join(["90"]*12)})
+        first=m.hourly_potential(rows[0][0],rows[-1][0]+3600,p1,p)
+        second=m.hourly_potential(rows[0][0],rows[-1][0]+3600,p2,p)
+        assert first.keys()==second.keys()
+        assert all(first[t][2]==second[t][2] for t in first)
+        assert any(first[t][1]["scenario_kwh"]>second[t][1]["scenario_kwh"] for t in first)
+        full=m.optimization_report(date(2025,1,1),"month",p1,p)
+        blocked=m.optimization_report(date(2025,1,1),"month",p2,p)
+        assert full["hours"]==blocked["hours"] and full["arrays"][1]==blocked["arrays"][1]
+        assert blocked["arrays"][0]["baseline"]["scenario_kwh"]<full["arrays"][0]["baseline"]["scenario_kwh"]
+print("RAKURS_V78_HORIZON_MASK_INTERPOLATION_AND_COVERAGE=PASS")

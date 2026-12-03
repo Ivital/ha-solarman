@@ -897,7 +897,8 @@ def run():
                             assert poa.locator("input[type=number]").count()==19
                             poa.get_by_label("PV2 · NOCT, °C").fill("55")
                             poa.get_by_label("PV1 · пропускання прямого, 0–1").fill("0.8")
-                            with page.expect_request(lambda r:"/weather/poa/optimize?" in r.url and "noct2=55" in r.url and "noct1=45" in r.url and "beam_transmission1=0.8" in r.url and "beam_transmission2=1" in r.url):
+                            poa.get_by_label("PV1 · горизонт, 12 кутів (°)").fill("30,0,0,0,0,0,0,0,0,0,0,0")
+                            with page.expect_request(lambda r:"/weather/poa/optimize?" in r.url and "noct2=55" in r.url and "noct1=45" in r.url and "beam_transmission1=0.8" in r.url and "beam_transmission2=1" in r.url and "horizon1=30%2C0" in r.url and "horizon2=0%2C0" in r.url):
                                 poa.get_by_role("button",name="Порівняти 19 кутів").click()
                             poa.locator("tbody tr").first.wait_for()
                             assert poa.locator("tbody tr").count()==38
