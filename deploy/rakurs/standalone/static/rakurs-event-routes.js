@@ -14,7 +14,7 @@ async function renderStateTimeline(host,cycle){
   const shared=k=>/^(load_|battery_|grid_)/.test(k);
   const names=new Map((state.verified||[]).map(s=>[s.signal_key,s.label_uk]));
   const specs=[],known=new Set(),latest=devices.flatMap(d=>Object.values(d.values||{})).map(v=>Date.parse(v.observed_at_utc)).filter(Number.isFinite);
-  if(!latest.length){lanes.textContent="Немає часу останнього вимірювання.";return;}
+  if(!latest.length){lanes.textContent="Немає часу останнього архівного запису.";return;}
   const end=Math.max(...latest);
   function put(key,slot,unit,rule){
     const device=shared(key)?devices[0]:devices.find(d=>Number(d.slot_no)===Number(slot));
@@ -38,10 +38,11 @@ async function renderStateTimeline(host,cycle){
   const apply=element("button","rv7-range","Показати на шкалі"),validation=element("span","subtle");
   apply.type="button";add(editor,form,apply,validation);
   metric.onchange=()=>{slot.disabled=shared(metric.value);threshold.value="";};metric.onchange();
-  const phases={observed:"Є вимірювання",normal:"Норма",pending:"Очікування",active:"Активний епізод",unknown:"Немає даних"};
+  const phases={observed:"Є архівні записи",normal:"У межах умови",pending:"Очікування за умовою",active:"Епізод за умовою",unknown:"Немає даних"};
   const legend=element("div","state-key");
   for(const [k,label] of Object.entries(phases))legend.appendChild(element("span","state-key-"+k,label));
   head.after(legend);
+  legend.after(element("p","subtle state-provenance","Шкала побудована за збереженими записами MySQL, зокрема розрахунковими. Аналіз умов не підтверджує фізичні вимірювання або аварії обладнання."));
   let revision=0;
   async function refresh(){
     const token=++revision,start=end-Number(period.value)*3600000;
@@ -64,7 +65,7 @@ async function renderStateTimeline(host,cycle){
       const unit=s.unit,r=s.rule;
       detail.replaceChildren(element("h3","",s.label));
       if(part.phase==="unknown"){
-        detail.appendChild(element("p","subtle","Немає підтверджених вимірювань · "+time(new Date(part.a).toISOString())+" — "+time(new Date(part.b).toISOString())));return;
+        detail.appendChild(element("p","subtle","Немає придатних архівних записів · "+time(new Date(part.a).toISOString())+" — "+time(new Date(part.b).toISOString())));return;
       }
       const a=ep?Date.parse(ep.start):part.a,b=ep?Date.parse(ep.end||ep.last):part.last;
       const valid=points.filter(p=>p.value_decimal!=null&&p.unit===unit);
@@ -74,10 +75,10 @@ async function renderStateTimeline(host,cycle){
       const context=Math.max(1800000,(b-a)/3),left=Math.max(start,a-context),right=Math.min(end,b+context);
       const guides=r?[Number(r.threshold)]:[];
       if(r&&r.hysteresis>0)guides.push(r.threshold+(r.direction==="above"?-1:1)*r.hysteresis);
-      const info=element("p","subtle",ep?("Початок "+time(ep.start)+" · "+(ep.state==="recovered"?"Відновлення "+time(ep.end):"Останнє підтвердження "+time(ep.last))+" · "+pretty(ep.durationSeconds/60,1)+" хв підтверджено"):phases[part.phase]);
+      const info=element("p","subtle",ep?("Початок "+time(ep.start)+" · "+(ep.state==="recovered"?"Відновлення "+time(ep.end):"Останнє підтвердження "+time(ep.last))+" · "+pretty(ep.durationSeconds/60,1)+" хв за архівними записами"):phases[part.phase]);
       const selected=element("strong",""),archive=element("button","rv7-range","Відкрити в архіві");archive.type="button";
       const values=new Map(valid.map(p=>[p.observed_at_utc,p]));
-      function choose(t,stamp){selected.textContent=time(stamp)+" · "+pretty(Number(values.get(stamp).value_decimal),3)+" "+unit;archive.onclick=()=>openArchivePoint(s.key,stamp,s.device);}
+      function choose(t,stamp){const record=values.get(stamp);selected.textContent=time(stamp)+" · "+pretty(Number(record.value_decimal),3)+" "+unit+(record.quality==="generated"?" · Розрахунковий запис":" · Архівний запис");archive.onclick=()=>openArchivePoint(s.key,stamp,s.device);}
       const chart=svgChart(points.filter(p=>{const t=Date.parse(p.observed_at_utc);return t>=left&&t<=right;}).map(p=>p.unit===unit?p:{...p,value_decimal:null}),unit,{start:left,end:right,guides,highlight:[a,b],maxGap:r?r.maxGapSeconds*1000:undefined,onSelect:choose,key:s.key});
       add(detail,info,chart);
       if(guides.length)detail.appendChild(element("small","subtle","Поріг "+pretty(guides[0],3)+" "+unit+(guides.length>1?" · Межа відновлення "+pretty(guides[1],3)+" "+unit:"")));
