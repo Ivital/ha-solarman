@@ -1091,3 +1091,24 @@ body[data-theme] .trend-section.full-trends .trend-card[hidden]{display:none!imp
 body[data-theme] .trend-section.full-trends .trend-grid[data-visible-count="1"] .trend-card:not([hidden]){grid-column:1/-1}
 body[data-theme] .product-zoom-controls .chart-window-label{font-size:11px;color:var(--ux-muted);flex-basis:100%}
 body[data-theme] .product-zoom-controls .rakurs-chart-action{border-radius:6px}
+/* V81 screenshot follow-up: compact controls without losing access. */
+body[data-theme] .rv7-layout-settings:not([open])>.rv7-layout-options{display:none!important}
+body[data-theme] .solar-candidate-details:not([open])>div{display:none!important}
+body[data-theme] .solar-candidate-details{margin-block:8px}
+body[data-theme] .bms-temperature-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:6px}
+body[data-theme] .bms-temperature-cell{display:grid;gap:3px;padding:8px;border:1px solid var(--ux-line);background:var(--ux-subtle);border-radius:7px;min-width:0}
+body[data-theme] .bms-temperature-cell strong{font-size:16px}
+body[data-theme] .bms-temperature-cell small{font-size:11px;overflow-wrap:anywhere}
+body[data-theme] .stored-quality{font-size:10px;line-height:1.25}
+body[data-theme] .state-provenance{margin:6px 0 10px}
+body[data-theme] .product-chart-interactive{display:flex;flex-direction:column;gap:4px}
+body[data-theme] .product-chart-interactive .product-zoom-controls{margin:0}
+@media(min-width:951px){
+ body[data-theme] .sidebar{padding-block:9px}
+ body[data-theme] .sidebar .brand{margin-bottom:6px;padding-block:0}
+ body[data-theme] .sidebar .brand img{width:42px;height:auto}
+ body[data-theme] .sidebar .nav{gap:1px;padding-bottom:4px}
+ body[data-theme] .sidebar .nav a{min-height:28px;padding:3px 8px;font-size:12px}
+ body[data-theme] .sidebar .nav-group-label{margin:6px 0 2px;padding-block:0;line-height:1.2}
+ body[data-theme] .sidebar .side-bottom{display:none}
+}
