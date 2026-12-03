@@ -2,6 +2,13 @@
 /* Route-local engineering views. Dependencies are injected by the dashboard; no boot side effects. */
 (function(root){
   function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty}){
+const groupLabels={"Info":"Ідентифікація","Control":"Керування","Settings":"Налаштування","Grid Parameters":"Параметри мережі","Work Mode":"Режим роботи"};
+function groupLabel(name){return groupLabels[name]||name||"Інше";}
+function fieldQuality(f){
+  if(f.value_decimal==null&&f.value_text==null)return "Немає запису";
+  if(f.quality==="generated")return "Розрахунковий запис";
+  return f.quality?"Якість: "+f.quality+" · фізично не підтверджено":"Походження не підтверджено";
+}
 async function renderModbus(cycle) {
   addStatusMessage();
   section("Довідник Modbus · Deye №"+state.selectedSlotNo,
@@ -30,7 +37,7 @@ async function renderModbus(cycle) {
     root.appendChild(element("p","subtle","Значення адреси у полі регістра належить архівному запису. Налаштований Unit ID каналу наведено в «Керуванні»."));
     const groups = [...new Set(fields.map(f => f.group_name || "Інше"))].sort((a,b)=>a.localeCompare(b,"uk",{numeric:true}));
     for (const name of groups) {
-      const option = element("option", "", name);
+      const option = element("option", "", groupLabel(name));
       option.value = name;
       group.appendChild(option);
     }
@@ -42,7 +49,7 @@ async function renderModbus(cycle) {
     const wrapper = element("div", "table-wrap");
     const table = element("table", "data-table modbus-table");
     const thead = element("thead", ""), tr = element("tr", "");
-    ["Група", "Параметр", "Регістр", "Значення", "Од.", "Дата й час"].forEach(t =>
+    ["Група", "Параметр", "Регістр", "Значення", "Од.", "Якість запису", "Дата й час"].forEach(t =>
       tr.appendChild(element("th", "", t)));
     thead.appendChild(tr);
     const tbody = element("tbody", "");
@@ -53,17 +60,19 @@ async function renderModbus(cycle) {
     more.type = "button";
     root.appendChild(more);
     const prepared = fields.map(f => {
-      let addresses = f.registers_json || "[]";
+      let addresses = f.registers_json || "[]", decimalAddresses="";
       try {
-        addresses = JSON.parse(addresses).map(n =>
+        const parsed=JSON.parse(addresses);
+        decimalAddresses=parsed.map(n=>String(n)).join(", ");
+        addresses = parsed.map(n =>
           "0x" + Number(n).toString(16).toUpperCase().padStart(4, "0")).join(", ");
       } catch (_error) {
         addresses = String(addresses);
       }
       return {
-        field: f, addresses,
+        field: f, addresses, decimalAddresses,
         search: ((f.field_name || "") + " " + (f.field_key || "") + " " +
-          (f.group_name || "") + " " + addresses).toLocaleLowerCase("uk")
+          (f.group_name || "") + " " + groupLabel(f.group_name) + " " + addresses + " " + decimalAddresses).toLocaleLowerCase("uk")
       };
     });
     let matches = prepared, displayed = 0;
@@ -72,10 +81,10 @@ async function renderModbus(cycle) {
         const f = item.field;
         const row = element("tr", "");
         const value = f.value_text !== null && f.value_text !== undefined ?
-          String(f.value_text) : f.value_decimal === null ?
+          String(f.value_text) : f.value_decimal == null || f.value_decimal === "" ?
           "—" : pretty(Number(f.value_decimal), 3);
-        [f.group_name || "—", f.field_name || f.field_key,
-         item.addresses || "Розрахунковий", value, f.unit || "—",
+        [groupLabel(f.group_name), f.field_name || f.field_key,
+         item.addresses ? item.addresses+(item.decimalAddresses?" ("+item.decimalAddresses+")":"") : "Без адреси", value, f.unit || "—", fieldQuality(f),
          f.observed_at_utc ? time(f.observed_at_utc) : "—"].forEach(x =>
           row.appendChild(element("td", "", x)));
         tbody.appendChild(row);
