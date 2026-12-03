@@ -997,6 +997,12 @@ def run():
                             wb=page.locator(".archive-workbench")
                             if width<=760:
                                 wb.get_by_text("Показники й період",exact=True).click()
+                            original_inputs=wb.locator("input[type=datetime-local]").evaluate_all("els=>els.map(e=>e.value)")
+                            wb.get_by_role("button",name="Попередній період").click()
+                            assert wb.locator("input[type=datetime-local]").evaluate_all("els=>els.map(e=>e.value)")!=original_inputs
+                            wb.get_by_role("button",name="Наступний період").click()
+                            assert wb.locator("input[type=datetime-local]").evaluate_all("els=>els.map(e=>e.value)")==original_inputs
+                            wb.locator(".archive-series-summary > div").first.wait_for()
                             wb.get_by_label("Джерело",exact=True).select_option(D2)
                             wb.get_by_role("button",name="Додати показник поруч").click()
                             wb.get_by_label("Показник",exact=True).select_option("battery_soc")
@@ -1004,6 +1010,9 @@ def run():
                             page.wait_for_function("document.querySelectorAll('.archive-plots .product-timeseries').length === 2")
                             wb.get_by_role("button",name="Попередній запис").click()
                             assert len(set(wb.locator(".product-chart-label").all_text_contents()))==1
+                            assert wb.locator(".archive-series-summary > div").count()==3
+                            assert wb.locator(".archive-point-quality").count()==3
+                            assert any("Розрахунковий запис" in t for t in wb.locator(".archive-point-quality").all_text_contents())
                             with page.expect_download() as exported:
                                 wb.get_by_role("button",name="Експорт CSV").click()
                             csv=Path(exported.value.path()).read_text(encoding="utf-8-sig")
