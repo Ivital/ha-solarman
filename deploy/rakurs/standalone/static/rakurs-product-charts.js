@@ -186,8 +186,16 @@
     if(!host.requestFullscreen)throw Error("fullscreen unavailable");await host.requestFullscreen();}
    catch(_error){status.textContent="Повноекранний режим недоступний у цьому браузері.";}
   });
-  // Fullscreen change is handled by the browser and ResizeObserver.
-  full.setAttribute("aria-label","Повноекранний графік");
+  // Host-local listener: removed with its chart, never retained by document.
+  const fullscreenState=()=>{
+   const active=document.fullscreenElement===host;
+   full.textContent=active?"Вийти з повного екрана":"На весь екран";
+   full.setAttribute("aria-label",active?"Вийти з повноекранного графіка":"Повноекранний графік");
+   full.setAttribute("aria-pressed",String(active));
+   if(active)status.textContent="";
+  };
+  host.addEventListener("fullscreenchange",fullscreenState);
+  fullscreenState();
   if(zoomBy){
    button("＋",()=>{if(getChart())zoomBy(.5);}).setAttribute("aria-label","Збільшити масштаб");
    button("−",()=>{if(getChart())zoomBy(2);}).setAttribute("aria-label","Зменшити масштаб");
@@ -315,7 +323,11 @@
   host.prepend(legend);
   const e={host,canvas,chart:null,sync:false,created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
   const resetLegend=()=>{legendSelection={};saveLegend(prefKey,names,legendSelection);for(const b of legend.children)b.setAttribute("aria-pressed","true");for(const name of names)chart?.dispatchAction({type:"legendSelect",name});};
-  host.appendChild(chartActions(host,()=>chart,"rakurs-energy-"+config.date,()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});},null,()=>energyCSV(config.buckets),resetLegend));
+  const zoomBy=factor=>{
+   const z=chart?.getOption().dataZoom?.[0];if(!z)return;
+   chart.dispatchAction({type:"dataZoom",...zoomWindow(z.start,z.end,factor,100/config.buckets.length)});
+  };
+  host.appendChild(chartActions(host,()=>chart,"rakurs-energy-"+config.date,()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});},zoomBy,()=>energyCSV(config.buckets),resetLegend));
   function redraw(){
    if(!chart)return;
    const dark=document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
@@ -330,7 +342,7 @@
     })
    }));
    series[0].markLine={silent:true,symbol:"none",label:{show:false},lineStyle:{color:ink,width:1.5,type:"dashed"},data:[{xAxis:String(selected)}]};
-   chart.setOption({animation:false,legend:{show:false,data:energyMetrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";return [b.label,...energyMetrics.map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год"+(r.status==="partial"?" · частково":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
+   chart.setOption({animation:false,legend:{show:false,data:energyMetrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";return [b.label,...energyMetrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год"+(r.status==="partial"?" · частково":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
    host.dataset.engine="echarts";
   }
   function mount(){
@@ -402,7 +414,7 @@
    const tooltip=params=>{
     const idx=nearest(coords,Number(params?.[0]?.axisValue));if(idx<0)return "";
     const stamp=stamps[idx][0];
-    return [timeText(stamp),...prepared.map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":String(v).replace(".",",")+" "+config.unit);})].join("\n");
+    return [timeText(stamp),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":String(v).replace(".",",")+" "+config.unit);})].join("\n");
    };
    const ticks=[1,5,10,15,30,60,120,180,360,720,1440,2880,4320,10080].map(m=>m*60000000);
    const interval=ticks.find(t=>t>=max/(canvas.clientWidth<500?3:7))||ticks.at(-1);
@@ -411,7 +423,8 @@
   }
   function mount(){
    chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;
-   chart.on("legendselectchanged",e=>{legendSelection=e.selected;saveLegend(prefKey,names,legendSelection);});
+   const updateLegend=event=>{if(event.selected){legendSelection=event.selected;saveLegend(prefKey,names,legendSelection);}};
+   for(const type of ["legendselectchanged","legendselected","legendunselected"])chart.on(type,updateLegend);
    chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z){zoom={start:z.start,end:z.end};if(e.sync)syncZoom(e,zoom);}});
    chart.getZr().on("click",ev=>{if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);pick(nearest(coords,p[0]));});
    chart.getZr().on("mousemove",ev=>{if(!e.sync)return;if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY])){hover(null,e);return;}const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=nearest(coords,p[0]);if(idx>=0)hover(stamps[idx][0],e);});
