@@ -736,8 +736,16 @@ async function run() {
   assert.equal(tbody.childNodes.length,100);
   assert(descendants(tbody.childNodes[0]).some(n=>n.textContent==="Розрахунковий запис"));
   assert(descendants(tbody.childNodes[0]).some(n=>n.textContent==="0x0000 (0)"));
-  byClass(app.main,"more-button")[0].listeners.click();
-  assert.equal(tbody.childNodes.length,160);
+  const [prevPage,nextPage]=byClass(app.main,"engineering-pagination")[0].childNodes.filter(n=>n.tagName==="button");
+  assert.equal(prevPage.disabled,true);
+  assert.equal(nextPage.disabled,false);
+  nextPage.listeners.click();
+  assert.equal(tbody.childNodes.length,60);
+  assert.equal(nextPage.disabled,true);
+  assert.equal(prevPage.disabled,false);
+  prevPage.listeners.click();
+  assert.equal(tbody.childNodes.length,100);
+  nextPage.listeners.click();
   const search=byClass(app.main,"search-field")[0];
   search.value="Input 149";
   search.listeners.input();
