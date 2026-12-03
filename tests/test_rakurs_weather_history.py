@@ -150,6 +150,9 @@ with tempfile.TemporaryDirectory() as folder:
         assert fields["ghi_wh_m2"]["missing"]==2 and fields["temperature_c"]["available"]==2
         assert r["nasa"]["days"][-1]["fields"]["ghi_wh_m2"]==1
         assert r["cams"]["state"]=="not_imported" and r["met"]["state"]=="not_configured"
+        target=date(2025,1,1)
+        assert status.archive_status(p,"weather",m.COLS,target)==status.archive_status(p,"weather",m.COLS,target,legacy=True)
+        assert status.archive_status(p,"weather",m.COLS,target+timedelta(days=1))==status.archive_status(p,"weather",m.COLS,target+timedelta(days=1),legacy=True)
 print("RAKURS_WEATHER_SOURCE_LOCAL_COVERAGE=PASS")
 
 # V76: scalar aggregates are tied to the exact atomic archive generation.
@@ -194,6 +197,15 @@ with tempfile.TemporaryDirectory() as folder:
         changed=status.archive_status(p,"solar",cams.COLS,target)
         assert len(queries)==2 and changed["rows"]==4
         assert changed==status.archive_status(p,"solar",cams.COLS,target,legacy=True)
+        # Simulate a publication between the initial stat and opening the
+        # image. The reader must not associate the new file with an old key.
+        original=ro
+        def replace_before_open(path):
+            publish_fixture(path,records)
+            return original(path)
+        with patch.object(status.nasa,"connect_read",side_effect=replace_before_open):
+            race=status.archive_status(p,"solar",cams.COLS,target)
+        assert race["rows"]==3 and race==status.archive_status(p,"solar",cams.COLS,target,legacy=True)
         # A denied open must never return cached data.
         with patch.object(status.nasa,"connect_read",side_effect=ValueError("permission")):
             assert status.archive_status(p,"solar",cams.COLS,target)["state"]=="unavailable"
