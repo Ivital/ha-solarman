@@ -186,6 +186,7 @@ async function renderSettings(cycle) {
     inputs.enabled=settingsField(fields,"Дозволити опитування цього інвертора",
       d.enabled||false,"checkbox");
     body.appendChild(fields);
+    body.appendChild(element("p","subtle","Дозвіл на опитування — лише налаштування. Він не підтверджує канал, роботу агента або отримання вимірювань."));
     body.appendChild(element("p","subtle",
       "Спільний TRB145: однакові IP, TCP-порт і транспорт, різні Modbus Unit ID. "+
       "Зміна параметрів вимагає повторної фізичної перевірки."));
@@ -347,6 +348,12 @@ async function renderSystem(cycle) {
     const labels={not_observed:"Немає підтвердженого читання",probe_success:"Пробне читання успішне",probe_unsuccessful:"Пробне читання неуспішне",cycle_complete:"Груповий цикл завершено",cycle_partial:"Груповий цикл неповний",invalid_cycle:"Некоректний цикл"};
     const title=raw&&raw.state!=="not_observed"?labels[raw.state]||"Стан невідомий":d.last_poll?.status==="generated"?"Розрахунковий запис":labels.not_observed;
     add(card,element("small","",deviceLabel(d)),element("strong","",title),element("p","subtle",d.last_poll?.observed_at_utc?"Час архівного запису: "+time(d.last_poll.observed_at_utc):"Час відсутній"));
+    if(d.last_poll?.ingest_source==="rakurs_poll_worker"&&raw&&raw.state!=="not_observed"){
+      const poll=d.last_poll;
+      card.appendChild(element("p","subtle","Відповіді: "+(poll.response_count??"—")+" · Винятки Modbus: "+(poll.exception_count??"—")+" · Запити: "+(poll.request_count??"—")));
+      if(d.age_seconds!=null&&d.freshness_state!=="invalid_time")card.appendChild(element("p","subtle","Вік останнього запису: "+d.age_seconds+" с · не доказ поточної доступності"));
+      if(poll.finished_at_utc)card.appendChild(element("p","subtle","Завершення циклу: "+time(poll.finished_at_utc)));
+    }
     if(raw?.expected_groups!=null)card.appendChild(element("p","subtle","Успішні групи: "+raw.successful_groups+" / "+raw.expected_groups));
     if(raw&&raw.state!=="not_observed")card.appendChild(element("p","subtle","Вихідні Modbus-кадри · декодування не підтверджено"));
     deviceGrid.appendChild(card);
