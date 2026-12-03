@@ -4,6 +4,17 @@
   function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty}){
 const groupLabels={"Info":"Ідентифікація","Control":"Керування","Settings":"Налаштування","Grid Parameters":"Параметри мережі","Work Mode":"Режим роботи"};
 function groupLabel(name){return groupLabels[name]||name||"Інше";}
+const fieldLabels={
+  "Device":"Тип пристрою","Device Modbus Address":"Адреса Modbus","Device Protocol Version":"Версія протоколу",
+  "Device Serial Number":"Серійний номер","Device Rated Power":"Номінальна потужність",
+  "Device MPPTs":"Кількість MPPT","Device Phases":"Кількість фаз",
+  "Battery Equalization":"Напруга вирівнювання АКБ","Battery Absorption":"Напруга абсорбції АКБ",
+  "Battery Float":"Напруга підтримання АКБ","Battery Capacity":"Ємність АКБ",
+  "Battery Max Charging Current":"Максимальний струм заряду","Battery Max Discharging Current":"Максимальний струм розряду",
+  "Battery Shutdown SOC":"SOC вимкнення","Battery Restart SOC":"SOC повторного запуску","Battery Low SOC":"Низький SOC",
+  "Grid Voltage":"Напруга мережі","Time of Use":"Розклад роботи"
+};
+function fieldLabel(name){return fieldLabels[name]||name||"";}
 function fieldQuality(f){
   if(f.value_decimal==null&&f.value_text==null)return "Немає запису";
   if(f.quality==="generated")return "Розрахунковий запис";
@@ -72,7 +83,7 @@ async function renderModbus(cycle) {
       return {
         field: f, addresses, decimalAddresses,
         search: ((f.field_name || "") + " " + (f.field_key || "") + " " +
-          (f.group_name || "") + " " + groupLabel(f.group_name) + " " + addresses + " " + decimalAddresses).toLocaleLowerCase("uk")
+          (f.group_name || "") + " " + groupLabel(f.group_name) + " " + fieldLabel(f.field_name) + " " + addresses + " " + decimalAddresses).toLocaleLowerCase("uk")
       };
     });
     let matches = prepared, displayed = 0;
@@ -83,7 +94,7 @@ async function renderModbus(cycle) {
         const value = f.value_text !== null && f.value_text !== undefined ?
           String(f.value_text) : f.value_decimal == null || f.value_decimal === "" ?
           "—" : pretty(Number(f.value_decimal), 3);
-        [groupLabel(f.group_name), f.field_name || f.field_key,
+        [groupLabel(f.group_name), fieldLabel(f.field_name)!==f.field_name&&f.field_name ? fieldLabel(f.field_name)+" · "+f.field_name : f.field_name || f.field_key,
          item.addresses ? item.addresses+(item.decimalAddresses?" ("+item.decimalAddresses+")":"") : "Без адреси", value, f.unit || "—", fieldQuality(f),
          f.observed_at_utc ? time(f.observed_at_utc) : "—"].forEach(x =>
           row.appendChild(element("td", "", x)));
