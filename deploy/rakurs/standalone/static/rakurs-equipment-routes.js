@@ -1400,7 +1400,8 @@ async function renderBatteryHistory(host,cycle,devices){
       try{
         const response=await api("/bms/history?at="+encodeURIComponent(stamp));
         if(!current(cycle)||token!==frameToken)return;
-        frame.replaceChildren(element("h3","","Напруга комірок · "+time(stamp)));
+        frame.replaceChildren(element("h3","","Напруга комірок · "+time(stamp)),element("p","subtle","Збережений кадр MySQL · фізична наявність модулів не підтверджена."));
+        const matrix=element("div","battery-module-matrix");frame.appendChild(matrix);
         const modules=Object.entries(response.modules||{}).sort(([a],[b])=>Number(b===highlight)-Number(a===highlight)||Number(a)-Number(b));
         if(!modules.length)frame.appendChild(element("p","subtle","За вибрану мить показів комірок немає."));
         for(const [id,fields] of modules){
@@ -1408,16 +1409,16 @@ async function renderBatteryHistory(host,cycle,devices){
           const pair=fields.min_cell_voltage!=null&&fields.max_cell_voltage!=null&&Number(fields.max_cell_voltage)>=Number(fields.min_cell_voltage);
           const lo=pair?Number(fields.min_cell_voltage):cells.length>=2?Math.min(...cells.map(c=>c.v)):null;
           const hi=pair?Number(fields.max_cell_voltage):cells.length>=2?Math.max(...cells.map(c=>c.v)):null;
-          const box=element("article","battery-module"),head=element("strong","","Модуль "+id);
-          box.appendChild(head);
-          if(lo!=null)box.appendChild(element("span","battery-spread","Мін. "+pretty(lo/1000,3)+" В · Макс. "+pretty(hi/1000,3)+" В · Розкид "+pretty(hi-lo,2)+" мВ"));
+          const box=element("details","battery-module"),head=element("strong","","Модуль "+id),summary=element("summary","");
+          summary.appendChild(head);box.appendChild(summary);if(id===highlight)box.open=true;
+          if(lo!=null)summary.appendChild(element("span","battery-spread","Мін. "+pretty(lo/1000,3)+" В · Макс. "+pretty(hi/1000,3)+" В · Розкид "+pretty(hi-lo,2)+" мВ"));
           const tiles=element("div","battery-cells");
           for(const c of cells){
             const tag=element("span","battery-cell","C"+c.n+" · "+pretty(c.v/1000,3)+" В");
             if(c.v===lo||c.v===hi)tag.appendChild(element("small","",lo===hi?"Мін./макс.":c.v===lo?"Мін.":"Макс."));
             tiles.appendChild(tag);
           }
-          add(box,tiles);frame.appendChild(box);
+          add(box,tiles);matrix.appendChild(box);
         }
       }catch(error){if(current(cycle)&&token===frameToken)frame.textContent="Не вдалося прочитати кадр BMS.";}
     },120);
@@ -1637,7 +1638,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null){
     const prefix="bms_"+n+"_",fields=["voltage","current","temperature","soh","min_cell_voltage","max_cell_voltage","alarm","fault"];
     if(!fields.some(k=>read(prefix+k))&&!Object.keys(values).some(k=>k.startsWith(prefix+"cell_")&&read(k)))continue;
     const card=element("details","product-bms-module"),min=read(prefix+"min_cell_voltage"),max=read(prefix+"max_cell_voltage");
-    add(card,element("summary","","Модуль "+n+" · "+show(prefix+"voltage")));
+    add(card,element("summary","","Модуль "+n+" · "+show(prefix+"voltage")+" · "+show(prefix+"temperature")));
     if(min&&max&&min.unit===max.unit&&min.observed_at_utc===max.observed_at_utc&&Number(max.value_decimal)>=Number(min.value_decimal)){
       const scale=min.unit==="В"||min.unit==="V"?1000:min.unit==="мВ"||min.unit==="mV"?1:null;
       if(scale!==null)add(card,element("strong","product-bms-delta","Δ комірок: "+number((Number(max.value_decimal)-Number(min.value_decimal))*scale)+" мВ"));
@@ -1674,6 +1675,11 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main)
   const controls=element("div","product-analytics-controls"),body=element("div","");add(controls,select,period);add(panel,controls,body);host.appendChild(panel);let revision=0;
   async function refresh(){if(!panel.open)return;reflectPeriod();const token=++revision;body.replaceChildren(element("p","subtle","Читання історії…"));try{const active=ranges.analysis||ranges.overview;const r=await api((active?"/history/range?key="+encodeURIComponent(select.value)+"&"+rangeQuery(active):"/history?key="+encodeURIComponent(select.value)+"&hours="+period.value+"&anchor=latest")+"&resolution=auto"+(sharedDevice?"&device="+encodeURIComponent(sharedDevice):""));if(current(cycle)&&token===revision)body.replaceChildren(interactiveChart(r.points||[],r.signal?.unit||options.find(x=>x.key===select.value)?.unit||"",{key:select.value,...(active||{})}));}catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Історія недоступна","Повторіть запит."));}}
   panel.addEventListener("toggle",refresh);select.addEventListener("change",refresh);period.addEventListener("change",()=>{if(period.value==="custom")return;const active=ranges.analysis||ranges.overview;if(active&&Number.isFinite(active.end)){setRange(active.end-Number(period.value)*3600000,active.end);sharedCursor(null);}refresh();});
+}
+function storedQuality(record){
+  if(!record||record.value_decimal==null||record.value_decimal==="")return "Немає запису";
+  if(record.quality==="generated")return "Розрахунковий запис";
+  return record.quality?"Якість: "+record.quality+" · джерело не підтверджено":"Походження не підтверджено";
 }
 async function renderGroup(groups, title, cycle) {
   addStatusMessage();
@@ -1762,11 +1768,12 @@ async function renderGroup(groups, title, cycle) {
       const tile=element("div","product-metric-highlight");
       add(tile,element("small","",metric.label),
         element("strong","",value==null||value===""?"—":pretty(Number(value),3)+" "+(record.unit||"")),
-        element("span","",record?.observed_at_utc?time(record.observed_at_utc):"Немає запису"));
+        element("span","",record?.observed_at_utc?time(record.observed_at_utc):"Немає запису"),
+        element("small","stored-quality",storedQuality(record)));
       overview.appendChild(tile);
     }
     if(solar)overview.setAttribute("aria-label","Останні показники Deye №"+state.selectedSlotNo);
-    if(battery)panes.overview.prepend(overview);else technical.appendChild(overview);
+    if(battery)panes.overview.prepend(overview);else if(["grid","load","inverter"].includes(groups[0]))main.prepend(overview);else technical.appendChild(overview);
   }
   if(!solar)renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null);
   if(solar)technical.appendChild(element("h2","","Останні параметри · Deye №"+state.selectedSlotNo));
@@ -1783,7 +1790,8 @@ async function renderGroup(groups, title, cycle) {
       element("small", "", metric.key),
       element("time","subtle metric-timestamp",
         record && record.observed_at_utc ?
-          time(record.observed_at_utc) : "Час відсутній"));
+          time(record.observed_at_utc) : "Час відсутній"),
+      element("small","stored-quality",storedQuality(record)));
     const val = element("div", "metric-reading");
     add(val, element("span", "number" + (hasValue ? "" : " unknown"),
         hasValue ? pretty(Number(record.value_decimal), 3) : "—"),
