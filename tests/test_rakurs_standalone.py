@@ -1,6 +1,6 @@
 """Standalone RAKURS MySQL-only authentication and telemetry behavior tests."""
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 import os
 from pathlib import Path
