@@ -143,7 +143,8 @@ function prepare(mode = "seeded") {
         {groups:{pv:[{key:"pv_power",label:"PV power"}]},all_metric_count:316}
       : url.includes("/status") ?
         {mode:"real",displayed_signals:316,registered_devices:2,
-         has_real_samples:true,collector_active:false}
+         has_real_samples:true,has_stored_samples:true,stored_signal_count:316,
+         stored_samples_provenance_verified:false,live_telemetry_ready:false,collector_active:false}
       : url.includes("/signals") ?
         {signals:[{signal_key:"pv_power",label_uk:"PV power",unit:"кВт"}]}
       : url.includes("/auth") ? mode === "admin" ? {authenticated:true,username:"admin",role:"admin",csrf:"token"} : {authenticated:false}
@@ -779,6 +780,9 @@ async function run() {
   const systemText=descendants(app.main).map(x=>x.textContent||"").join("|");
   assert(systemText.includes("Пристрої у базі"));
   assert(systemText.includes("Показники у базі"));
+  assert(systemText.includes("Походження архіву"));
+  assert(systemText.includes("Телеметрія в реальному часі"));
+  assert(systemText.includes("Не підтверджено"));
   assert(systemText.includes("2"), "Only two Deye devices remain after cleanup");
   assert(!systemText.includes("sim_deye20k"));
   assert(!systemText.includes("simulated"));
