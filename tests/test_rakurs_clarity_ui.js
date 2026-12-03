@@ -197,7 +197,7 @@ function prepare(mode = "seeded") {
   doc.head={appendChild(script){
     requestedModules.push(script.src);
     const match=script.src.match(/^\/static\/(rakurs-(?:register|event|system|archive|equipment|trend|parallel)-routes\.js)\?v=([^&]+)$/);
-    if(match)assert.equal(match[2],match[1]==="rakurs-trend-routes.js"?"git-9897edbc0159baad":match[1]==="rakurs-event-routes.js"?"git-1233249e9d3be2b9":match[1]==="rakurs-system-routes.js"?"git-9db1ec070dc81de6":match[1]==="rakurs-archive-routes.js"?"git-74c341612aaa2d38":match[1]==="rakurs-equipment-routes.js"?"git-4f62a51c98c5b0f7":match[1]==="rakurs-parallel-routes.js"?"git-31fd33154ef417c1": "rakurs-energy-monitor-20261129-54"+(match[1]==="rakurs-equipment-routes.js"?"-r25":match[1]==="rakurs-parallel-routes.js"?"-r14":""));
+    if(match)assert.equal(match[2],match[1]==="rakurs-trend-routes.js"?"git-3a3fbfd0134dd8aa":match[1]==="rakurs-event-routes.js"?"git-1233249e9d3be2b9":match[1]==="rakurs-system-routes.js"?"git-9db1ec070dc81de6":match[1]==="rakurs-archive-routes.js"?"git-74c341612aaa2d38":match[1]==="rakurs-equipment-routes.js"?"git-4f62a51c98c5b0f7":match[1]==="rakurs-parallel-routes.js"?"git-31fd33154ef417c1": "rakurs-energy-monitor-20261129-54"+(match[1]==="rakurs-equipment-routes.js"?"-r25":match[1]==="rakurs-parallel-routes.js"?"-r14":""));
     assert(match,"Unexpected route module URL: "+script.src);
     script.remove=()=>{};
     vm.runInNewContext(fs.readFileSync(path.join(root,"static",match[1]),"utf8"),sandbox,{filename:match[1]});

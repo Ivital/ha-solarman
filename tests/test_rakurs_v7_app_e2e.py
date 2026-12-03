@@ -72,6 +72,8 @@ class TestServer(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.startup_gate = threading.Event()
         self.startup_gate.set()
+        self.counter_report_gate = threading.Event()
+        self.counter_report_gate.set()
 
     def record(self, verb, target):
         with self.lock:
@@ -342,6 +344,9 @@ class Handler(BaseHTTPRequestHandler):
                 hours.append({"start":a,"end":b,"label":f"{h:02}:00","offset":"+0200","channels":channels,"comparison":matches if args.get("compare")==["1"] else {}})
             self.reply({"hours":hours,"prior_day":(day-timedelta(days=1)).date().isoformat(),"sources":{key:{"key":"pv_energy_total" if key.startswith("pv") else key,"device":D2 if key=="pv2" else D1} for key in keys}})
         elif path == "/api/v1/energy":
+            if not self.server.counter_report_gate.wait(timeout=45):
+                self.reply({"error":"counter report gate timeout"},503)
+                return
             self.reply({"period":args.get("period",["day"])[0],"start":"2026-11-24T22:00:00Z","anchor":MEASURED,"daily":[{"day":"2026-11-24","value":"12.5"}],"counters":[{"key":"pv_energy_total","unit":"кВт·год","value":"12.5","samples":8,"first_at":"2026-11-24T22:00:00Z","last_at":MEASURED,"decreases":"0"}],"aggregate_verified":False})
         elif path == "/api/v1/history/range" and args.get("device") and "start" in args:
             key=args.get("key",[""])[0]
@@ -1142,6 +1147,32 @@ def run():
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
+                # V77: hold the independent counter report while the energy
+                # profile mounts and loads on scroll; no wall-clock speed gate.
+                for width,height in [(390,844),(1440,900)]:
+                    context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")
+                    page=context.new_page();server.scenario="normal"
+                    server.counter_report_gate.clear()
+                    try:
+                        page.goto(base+"/#/trends",wait_until="load")
+                        page.wait_for_selector(".product-counter-report")
+                        assert "Розрахунок за лічильниками" in page.locator(".product-counter-report").inner_text()
+                        profile=page.locator(".rakurs-energy-section")
+                        profile.scroll_into_view_if_needed()
+                        profile.locator(".rakurs-energy-coverage").wait_for(timeout=20000)
+                        assert page.locator(".product-counter-report .product-energy-row").count()==0
+                        assert page.locator(".product-counter-report").is_visible()
+                        if width==390:
+                            profile.locator(".rakurs-chart-action").first.wait_for()
+                            assert all(v>=44 for v in profile.locator(".rakurs-chart-action:visible").evaluate_all("els=>els.map(e=>e.getBoundingClientRect().height)"))
+                    finally:
+                        server.counter_report_gate.set()
+                    try:
+                        page.wait_for_selector(".product-counter-report .product-energy-row",timeout=20000)
+                        assert page.locator(".product-counter-report .product-energy-row").count()==12
+                    finally:
+                        context.close()
+                print("RAKURS_V77_INDEPENDENT_TREND_SECTIONS_AND_TOUCH_TARGETS=PASS")
                 # Local-only layout options persist and never remove the physical diagram.
                 context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
                 page=context.new_page();server.scenario="normal"
