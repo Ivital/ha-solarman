@@ -106,7 +106,7 @@
    }
    // Cursor is tied to the exact selected archive record on both grids.
    const cursorSeries=grids.map((_,i)=>({id:"cursor-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:accent,width:1.5,type:"dashed"},data:selectedX===null?[]:[{xAxis:selectedX}]}}));
-   const fmt=(value,id)=>value===null?"—":(M?.pretty(value)||String(value))+" "+(id==="soc"?"%":"кВт");
+   const fmt=(value,id)=>value===null?"—":new Intl.NumberFormat("uk-UA",{maximumFractionDigits:id==="soc"?1:3,useGrouping:false}).format(value)+" "+(id==="soc"?"%":"кВт");
    const tooltip=(params)=>{
     const raw=Array.isArray(params)?params[0]?.axisValue:params?.axisValue;
     const idx=nearest(coords,Number(raw));if(idx<0)return "";

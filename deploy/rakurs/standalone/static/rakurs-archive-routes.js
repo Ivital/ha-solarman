@@ -99,7 +99,7 @@ async function renderHistory(cycle, archived) {
       plot.appendChild(interactiveChart(points, unit,{key:picker.value,...(ranges.analysis||{})}));
 
       const head = element("div", "history-table-head");
-      head.appendChild(element("h3", "", result.resolution==="extrema"?"Вибрані точки графіка":"Останні вимірювання"));
+      head.appendChild(element("h3", "", result.resolution==="extrema"?"Вибрані точки графіка":"Останні архівні записи"));
       head.appendChild(element("span", "subtle", "До 30 останніх отриманих точок · час Київ · MySQL"));
       tableArea.appendChild(head);
       const wrapper = element("div", "table-wrap");
@@ -135,7 +135,7 @@ async function renderHistory(cycle, archived) {
 }
 
 async function renderArchive(cycle) {
-  section("Архів","Вимірювання за вибраний період · час Києва");
+  section("Архів","Записи за вибраний період · час Києва");
   const root=panel("Пошук в архіві","");root.className+=" history-workspace archive-workbench";main.appendChild(root);
   const devices=await fetchParallelDevices(cycle);
   if(!current(cycle))return;

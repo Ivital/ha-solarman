@@ -356,14 +356,15 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
         body.appendChild(comparison);
       }
       const buckets=data.buckets||[],first=Date.parse(buckets[0]?.start),last=Date.parse(buckets.at(-1)?.end);
-      const charts=[["Сонячне опромінення",["ghi_wh_m2","clear_wh_m2"]],["Температура",["temperature_c"]],["Вологість",["humidity_pct"]],["Вітер",["wind_ms"]],["Опади",["precipitation_mm"]]];
+      const charts=[["Сонячне опромінення",["ghi_wh_m2","clear_wh_m2"]],["Температура",["temperature_c"]],["Вологість",["humidity_pct"]],["Вітер",["wind_ms"]],["Опади",["precipitation_mm"]]],available=[];
       for(const [label,keys] of charts){
         const lines=keys.map(key=>{const [,name,,factor]=fields.find(f=>f[0]===key);return {label:name,key,slot:1,color:solarColor({ghi_wh_m2:"beam",clear_wh_m2:"reflected",temperature_c:"temperature",humidity_pct:"humidity",wind_ms:"wind",precipitation_mm:"rain"}[key]),dashed:key==="clear_wh_m2",forecast:false,points:buckets.map(b=>({observed_at_utc:b.start,value_decimal:b[key]==null?null:Number(b[key])*factor}))};});
         if(lines.some(l=>l.points.some(p=>p.value_decimal!=null))){
           const unit=fields.find(f=>f[0]===keys[0])[2];
-          body.appendChild(element("h3","",label));body.appendChild(multiDeviceChart(lines,unit,first,last));
+          available.push([label,unit,lines]);
         }
       }
+      if(available.length){const picker=settingsField(body,"Графік погодного архіву","0","select",available.map(([label],i)=>[String(i),label]));const graph=element("div","weather-history-plot");body.appendChild(graph);function draw(){const [label,unit,lines]=available[Number(picker.value)]||available[0];graph.replaceChildren(element("h3","",label),multiDeviceChart(lines,unit,first,last));}picker.addEventListener("change",draw);draw();}
       const details=element("details","weather-hourly"),table=element("table",""),head=element("tr","");
       details.appendChild(element("summary","","Таблиця погодного архіву"));
       head.appendChild(element("th","","Інтервал · Київ"));
@@ -415,11 +416,12 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
       const s=data.summary,stats=element("div","weather-stats");
       function tile(label,value,coverage){const node=element("div","weather-stat");add(node,element("small","",label),element("strong","",value),element("small","subtle",coverage));stats.appendChild(node);}
       for(const [key,label] of [["nasa","NASA POWER"],["cams","CAMS"],["selected","Доповнений ряд"]]){
-        const x=s[key];tile(label+" · GHI",fmt(x.available_values.ghi_wh_m2)+" кВт·год/м²",x.hours+" / "+x.expected_hours+" год"+(x.hours!==x.expected_hours?" · частково":""));
+        const x=s[key];tile(label+" · GHI",fmt(x.available_values.ghi_wh_m2)+" кВт·год/м²",x.hours+" / "+x.expected_hours+" год"+(x.hours===0?" · немає даних":x.hours!==x.expected_hours?" · частково":""));
       }
       tile("Середня надійність CAMS",fmt(s.cams.reliability_mean,100)+" %",s.cams.reliability_below_one+" год із коефіцієнтом < 1");
       tile("CAMS − NASA",fmt(s.overlap.cams_minus_nasa_pct,1)+(s.overlap.cams_minus_nasa_pct==null?"":" %"),s.overlap.hours+" спільних годин");
       add(body,element("p","subtle","Доповнений ряд: NASA "+s.selected.source_hours.nasa+" год, CAMS "+s.selected.source_hours.cams+" год. Пріоритет NASA; GHI і безхмарне GHI завжди з одного джерела. Це модельне горизонтальне опромінення."),stats);
+      if(!s.overlap.hours)body.appendChild(element("p","subtle solar-no-overlap","Порівняння NASA та CAMS неможливе: немає спільних годин. Доповнений ряд не є незалежним джерелом."));
       const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
       for(const [key,title,series] of [["ghi","Порівняння горизонтального опромінення",[["nasa","NASA"],["cams","CAMS"],["selected","Доповнений ряд"]]],["clear","Безхмарне опромінення",[["nasa","NASA"],["cams","CAMS"]]]]){
         const lines=series.map(([source,label],i)=>({label,key:"pv_power",slot:i+1,color:solarColor(source),dashed:source!=="cams",points:b.map(x=>({observed_at_utc:x.start,value_decimal:x[source][key+"_wh_m2"]==null?null:x[source][key+"_wh_m2"]/1000}))}));
@@ -1343,7 +1345,7 @@ async function renderGridDay(host,cycle,devices){
         }
       }
       const wrap=element("div","table-wrap");wrap.appendChild(table);
-      inspection.replaceChildren(element("strong","","Вибране вимірювання · "+time(f.t)),wrap);
+      inspection.replaceChildren(element("strong","","Вибраний архівний запис · "+time(f.t)),wrap);
     }
     function nearest(event){
       const matrix=svg.getScreenCTM();if(!matrix)return;
@@ -1516,7 +1518,7 @@ function renderBatteryAnalytics(cycle,host,devices){
 }
 function renderNightPlan(cycle,host){
   const box=element("details","product-analytics battery-night-plan"),tools=element("div","product-analytics-controls"),out=element("div","");
-  const tomorrow=new Date(sharedDay(Date.now())+"T12:00:00Z");tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
+  const tomorrow=new Date(localValue(new Date()).slice(0,10)+"T12:00:00Z");tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
   const fields={date:settingsField(tools,"Дата планування",tomorrow.toISOString().slice(0,10),"date")};
   for(const [key,label,value,min,max,step] of [
     ["capacity_kwh","Корисна ємність, кВт·год","",.01,10000,.01],["initial_soc","SOC на початку заряджання, %","",0,100,1],
@@ -1648,7 +1650,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null){
     const prefix="bms_"+n+"_",fields=["voltage","current","temperature","soh","min_cell_voltage","max_cell_voltage","alarm","fault"];
     if(!fields.some(k=>read(prefix+k))&&!Object.keys(values).some(k=>k.startsWith(prefix+"cell_")&&read(k)))continue;
     const card=element("details","product-bms-module"),min=read(prefix+"min_cell_voltage"),max=read(prefix+"max_cell_voltage");
-    add(card,element("summary","","Модуль "+n+" · "+show(prefix+"voltage")+" · "+show(prefix+"temperature")));
+    add(card,element("summary","","Модуль "+n+" · "+show(prefix+"voltage")));
     if(min&&max&&min.unit===max.unit&&min.observed_at_utc===max.observed_at_utc&&Number(max.value_decimal)>=Number(min.value_decimal)){
       const scale=min.unit==="В"||min.unit==="V"?1000:min.unit==="мВ"||min.unit==="mV"?1:null;
       if(scale!==null)add(card,element("strong","product-bms-delta","Δ комірок: "+number((Number(max.value_decimal)-Number(min.value_decimal))*scale)+" мВ"));

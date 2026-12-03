@@ -2157,3 +2157,29 @@ body[data-theme] .product-chart-interactive .product-zoom-controls{margin:0}
  body[data-theme] .sidebar .nav-group-label{margin:6px 0 2px;padding-block:0;line-height:1.2}
  body[data-theme] .sidebar .side-bottom{display:none}
 }
+/* V82: compact desktop command bars; touch targets remain usable. */
+body[data-theme].rakurs-v7-overview .topbar .mode-indicator{display:inline-flex;white-space:nowrap}
+body[data-theme] .product-analytics-controls[hidden]{display:none!important}
+body[data-theme] .archive-range-editor{align-items:end;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
+body[data-theme] .archive-range-editor>.settings-save{justify-self:start;align-self:end;width:auto;white-space:nowrap}
+body[data-theme] .product-overlay-chart .rakurs-chart-actions>.product-zoom-controls{margin:0;justify-content:flex-start}
+body[data-theme] .product-bms-records .bms-temperature-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
+body[data-theme] .product-bms-records .bms-temperature-cell small{font-size:11px}
+body[data-theme] .product-analytics-controls>label:has(select){max-width:100%}
+@media(min-width:761px) and (pointer:fine){
+ body[data-theme] .archive-range-editor{grid-template-columns:repeat(2,minmax(0,260px)) auto;justify-content:start}
+ body[data-theme] .archive-range-editor>.settings-save{min-height:34px;padding:5px 12px;font-size:12px}
+ body[data-theme] .solar-tabs{gap:5px;padding:5px;margin-bottom:10px}
+ body[data-theme] .solar-tab{flex:0 1 auto;min-height:32px;padding:5px 14px;font-size:13px}
+ body[data-theme] .engineering-pagination .more-button{min-height:32px;padding:5px 12px}
+ body[data-theme] .rakurs-chart-actions .rakurs-chart-action,body[data-theme] .product-zoom-controls button{min-height:30px;min-width:30px;padding:4px 8px;font-size:12px}
+ body[data-theme] .product-analytics-controls :is(.rv7-range,.settings-save),body[data-theme] .archive-actions button{min-height:32px;padding:5px 10px}
+ body[data-theme] .trend-card .settings-save,body[data-theme] .product-alert-center .settings-save{min-height:34px;width:auto;justify-self:start;padding:6px 12px}
+}
+@media(max-width:760px){
+ body[data-theme] .topbar .mode-indicator{display:inline-flex;flex:0 0 auto;max-width:100%;white-space:normal}
+ body[data-theme] .topbar .top-actions{flex-wrap:wrap}
+ body[data-theme] .archive-range-editor{grid-template-columns:repeat(2,minmax(0,1fr))}
+ body[data-theme] .archive-range-editor>.settings-save{grid-column:1/-1;min-height:44px}
+ body[data-theme] .solar-tab{min-height:44px}
+}

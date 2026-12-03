@@ -675,6 +675,14 @@ def run():
                         page.reload(wait_until="load")
                         page.wait_for_function("(route) => document.body.dataset.route === route", arg=route)
                         page.wait_for_selector("#content " + selector,timeout=20000)
+                        if route in {"pv","battery"}:
+                            tabs=page.locator(".solar-tab")
+                            assert all((h>=44 if width==390 else 28<=h<=36) for h in tabs.evaluate_all("els=>els.map(e=>e.getBoundingClientRect().height)"))
+                        if route=="history":
+                            apply=page.get_by_role("button",name="Застосувати період",exact=True)
+                            assert apply.count()==1
+                            size=apply.bounding_box()
+                            assert size and (size["height"]>=44 if width==390 else 28<=size["height"]<=38 and size["width"]<=200),size
                         module_requests=page.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>/^\\/static\\/rakurs-(register|event|system|archive|equipment|trend|parallel)-routes\\.js$/.test(p))")
                         expected_module={"modbus":"register","registers":"register","events":"event","system":"system","settings":"system","history":"archive","archive":"archive","pv":"equipment","battery":"equipment","grid":"equipment","load":"equipment","inverter":"equipment","trends":"trend","parallel":"parallel"}.get(route)
                         assert module_requests==([f"/static/rakurs-{expected_module}-routes.js"] if expected_module else []),(route,module_requests)
@@ -721,6 +729,9 @@ def run():
                             assert page.locator(".product-comparison-card .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                             page.wait_for_selector(".product-energy-row")
                             assert page.locator(".product-energy-row").count()==12
+                            assert page.locator(".shared-counter-diagnostics .product-energy-row").count()==10
+                            assert not page.locator(".shared-counter-diagnostics").evaluate("(el)=>el.open")
+                            assert page.locator(".product-counter-report .product-energy-row:visible").count()==2
                             assert page.evaluate("""()=>{const sections=['.full-trends','.product-device-comparison','.hourly-balance','.rakurs-energy-section','.product-counter-report'].map(s=>document.querySelector('#content '+s));return sections.every(Boolean)&&sections.slice(1).every((node,i)=>!!(sections[i].compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING));}""")
                             assert page.locator(".product-counter-report .product-comparison-grid > article").first.get_by_role("heading",name="Зведення енергосистеми").count()==1
                             assert page.locator(".period-column").count()==2
@@ -784,6 +795,14 @@ def run():
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
                             night.locator("summary").first.click()
+                            expected_day=page.evaluate("""()=>{const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()).map(x=>[x.type,x.value]));const d=new Date(p.year+"-"+p.month+"-"+p.day+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)}""")
+                            assert night.get_by_label("Дата планування").input_value()==expected_day
+                            manual=night.get_by_label("Сценарна генерація у вказаному вікні, кВт·год")
+                            assert not manual.is_visible()
+                            night.get_by_label("Сонячний сценарій").select_option("manual")
+                            assert manual.is_visible()
+                            night.get_by_label("Сонячний сценарій").select_option("zero")
+                            assert not manual.is_visible()
                             for i,value in enumerate(["10","20","20","2","3"]):
                                 night.locator("input[type=number]").nth(i).fill(value)
                             night.get_by_role("button",name="Розрахувати план заряджання").click()
@@ -905,6 +924,8 @@ def run():
                             assert page.locator(".product-weather-history .weather-stat").count()>=6
                             assert "NASA POWER" in page.locator(".product-weather-history").inner_text()
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
+                            assert page.locator(".weather-history-plot").count()==1
+                            assert page.locator(".weather-history-plot .product-echarts").count()==1
                             page.locator(".solar-tabs").get_by_role("button",name="Сонячний ресурс",exact=True).click()
                             assert page.locator(".product-cams-history input[type=date]").input_value().startswith("2026-11-")
                             page.locator(".product-cams-history > summary").click()

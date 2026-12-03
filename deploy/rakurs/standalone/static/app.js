@@ -57,7 +57,7 @@ function rangeQuery(range){
   return new URLSearchParams({start:new Date(range.start).toISOString(),end:new Date(range.end).toISOString().replace(/Z$/,range.end-range.start>=31*86400000?"Z":"999Z")}).toString();
 }
 function rangeEditor(range,onApply){
-  const controls=element("div","settings-fields");
+  const controls=element("div","settings-fields archive-range-editor");
   const from=settingsField(controls,"Від · Київ",localValue(new Date(range.start)),"datetime-local");
   const to=settingsField(controls,"До · Київ",localValue(new Date(range.end)),"datetime-local");
   const apply=element("button","settings-save","Застосувати період");
@@ -1113,7 +1113,9 @@ function multiDeviceChart(lines,unit,first,last,onSelect=null){
   function draw(){
     const visible=lines.map(l=>({...l,points:l.points.filter(p=>Date.parse(p.observed_at_utc)>=from&&Date.parse(p.observed_at_utc)<=to)}));
     const graph=makeProductChart({lines:visible,unit,start:from,end:to,initialStamp:selected,zoom:true,zoomButtons:false,onSelect:pick,sync:!lines.every(l=>l.forecast),fallback:()=>legacyMultiDeviceChart(visible,unit,from,to,onSelect)});
+    host.appendChild(controls);
     plot.replaceChildren(graph||createEmpty("Немає точок","За вибраний період немає числових записів."));
+    const actions=graph?.querySelector?.(".rakurs-chart-actions");if(actions)actions.prepend(controls);
   }
   function zoom(f){const width=Math.min(last-first,Math.max(Math.min(last-first,60000),(to-from)*f)),middle=(to+from)/2;from=Math.max(first,Math.min(last-width,middle-width/2));to=from+width;draw();}
   for(const [label,name,action] of [["+","Збільшити масштаб порівняння",()=>zoom(.5)],["−","Зменшити масштаб порівняння",()=>zoom(2)],["Увесь","Скинути масштаб порівняння",()=>{from=first;to=last;draw();}]]){
@@ -1473,7 +1475,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-b3ac223c023ae4d5":key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-f45f675ec1847ac5":key==="system"?"git-5fe8891547a8ceff":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-1c376ea8de99e5f3":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-b3ac223c023ae4d5":key==="trends"?"git-eaa1c0b1f7368009":key==="events"?"git-f45f675ec1847ac5":key==="system"?"git-5fe8891547a8ceff":key==="archive"?"git-cf6b8d74c4983f9d":key==="equipment"?"git-cff94d89bcb4d501":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

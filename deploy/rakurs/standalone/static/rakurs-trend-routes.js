@@ -230,8 +230,12 @@ async function renderComparativeAnalytics(cycle,devices,energy){
       chart.appendChild(element("p","subtle",readings.length?"Останній показ добового лічильника в кожному дні вибірки.":"Немає добових показів за цей період."));
       totals.appendChild(chart);
     }
+    const sharedDetails=element("details","product-comparison-card product-comparison-full shared-counter-diagnostics");
+    sharedDetails.appendChild(element("summary","","Спільні лічильники · звірка джерел Deye (не сумувати)"));
+    const sharedGrid=element("div","product-comparison-grid");sharedDetails.appendChild(sharedGrid);
     devices.forEach((d,i)=>{
       const card=element("article","product-comparison-card");card.appendChild(element("h3","",deviceLabel(d,i)));
+      const source=element("article","product-comparison-card");source.appendChild(element("h3","",deviceLabel(d,i)));
       const r=results[i];
       if(r.status!=="fulfilled"){card.appendChild(createEmpty("Розрахунок недоступний","Повторіть вибір періоду."));totals.appendChild(card);return;}
       const data=r.value,records=data.counters||[];
@@ -240,10 +244,11 @@ async function renderComparativeAnalytics(cycle,devices,energy){
         const row=records.find(x=>x.key===key),line=element("div","product-energy-row");
         const value=row?.value!=null?number(row.value)+" "+row.unit:"—";
         add(line,element("span","",label),element("strong","",value),element("small","subtle",Number(row?.decreases)>0?"Зменшення лічильника":row?.samples>=2?time(row.first_at)+" — "+time(row.last_at):"Недостатньо записів"));
-        card.appendChild(line);
+        (key==="pv_energy_total"?card:source).appendChild(line);
       }
-      totals.appendChild(card);
+      totals.appendChild(card);sharedGrid.appendChild(source);
     });
+    if(sharedGrid.childNodes.length)totals.appendChild(sharedDetails);
     if(window.RakursV7Model?.pairEnergy){
       const r=window.RakursV7Model.pairEnergy(results.map(x=>x.status==="fulfilled"?x.value:null));
       const summary=element("article","product-comparison-card product-comparison-full product-balance");
