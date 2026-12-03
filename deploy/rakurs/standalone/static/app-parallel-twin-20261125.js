@@ -254,6 +254,16 @@ function buildNav() {
   }
 }
 function updateConnection(connected) {
+  const mode = document.getElementById("mode-indicator");
+  if (mode) {
+    if(!connected){mode.textContent="Архів · стан невідомий";mode.className="mode-indicator mode-pending";mode.title="Не вдалося перевірити доступність та походження записів.";}else{
+    const empty = !(state.status?.has_stored_samples ?? state.status?.has_real_samples);
+    mode.textContent = empty ? "Очікування показників" : state.status?.stored_samples_provenance_verified===true?"Архів MySQL":"Архів · не верифіковано";
+    mode.className = "mode-indicator " + (empty ? "mode-pending" : "mode-archive");
+    mode.title = empty ? "У базі ще немає вимірювань" :
+      "Архівні записи — це не підтвердження зв’язку з інвертором";
+    }
+  }
   const node = document.getElementById("connection");
   node.className = "connection " + (connected ? "ok" : "error");
   node.title = connected ? "Працює база MySQL, а не обов’язково зв’язок із Deye" : "Немає підтвердження з’єднання з MySQL";
@@ -1654,14 +1664,6 @@ async function boot() {
   state.verified = results[2].status === "fulfilled" ? results[2].value.signals : [];
   // One operational MySQL view; show every stored measurement.
 
-  const mode = document.getElementById("mode-indicator");
-  if (mode) {
-    const empty = !(state.status?.has_stored_samples ?? state.status?.has_real_samples);
-    mode.textContent = empty ? "Очікування показників" : state.status?.stored_samples_provenance_verified===true?"Архів MySQL":"Архів · не верифіковано";
-    mode.className = "mode-indicator " + (empty ? "mode-pending" : "mode-archive");
-    mode.title = empty ? "У базі ще немає вимірювань" :
-      "Архівні записи — це не підтвердження зв’язку з інвертором";
-  }
   // Styling and data selection use the same operational mode.
   updateConnection(state.status !== null);
   if (results[3].status === "fulfilled") {
