@@ -279,7 +279,7 @@ function addStatusMessage() {
     if (!state.status) {
     message("Підключення до MySQL не підтверджено",
       "Перевірте окремий read-only обліковий запис і локальний сервіс Rakurs. Значення не підставляються.", true);
-  } else if (!state.status.has_real_samples) {
+  } else if (!(state.status.has_stored_samples ?? state.status.has_real_samples)) {
     message("Очікування показників Deye",
       "Поки немає збережених показників. «—» означає відсутність значення, не нуль.");
   }
@@ -773,8 +773,8 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   if (!current(cycle)) return;
   const footer = element("div", "overview-footer");
   const statusText = state.status ?
-    (state.status.displayed_signals ||
-      state.status.verified_signals || 0) + " показників у базі" :
+    (state.status.stored_signal_count ?? state.status.displayed_signals ??
+      state.status.verified_signals ?? 0) + " показників у базі" :
     "Джерело даних: MySQL";
   add(footer, element("span", "", statusText),
     element("span", "", "Збережені показники MySQL"));
@@ -1437,7 +1437,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-1233249e9d3be2b9":key==="system"?"git-9db1ec070dc81de6":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-a2a20a09c802c334":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-1233249e9d3be2b9":key==="system"?"git-c30543069d655d69":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-a2a20a09c802c334":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -1656,11 +1656,11 @@ async function boot() {
 
   const mode = document.getElementById("mode-indicator");
   if (mode) {
-    const empty = !state.status?.has_real_samples;
+    const empty = !(state.status?.has_stored_samples ?? state.status?.has_real_samples);
     mode.textContent = empty ? "Очікування показників" : "Архів MySQL";
     mode.className = "mode-indicator " + (empty ? "mode-pending" : "mode-archive");
     mode.title = empty ? "У базі ще немає вимірювань" :
-      "Архівні вимірювання — це не підтвердження зв’язку з інвертором";
+      "Архівні записи — це не підтвердження зв’язку з інвертором";
   }
   // Styling and data selection use the same operational mode.
   updateConnection(state.status !== null);
