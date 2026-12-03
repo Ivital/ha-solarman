@@ -1,6 +1,6 @@
 """Standalone RAKURS MySQL-only authentication and telemetry behavior tests."""
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 import os
 from pathlib import Path
@@ -1015,7 +1015,7 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(args,(lo,7,lo,hi,"pv_energy_total",lo,8,lo,hi,"pv_energy_total",25*3600000000))
             read.reset_mock()
             devices=[{"id":7},{"id":8}]
-            module.analytics_sample_rows(devices,["pv_power"],lo,hi)
+            module.analytics_sample_rows(devices,["pv_power"],lo,hi,v74=True)
             sql,args=read.call_args.args
             rendered=cursor.mogrify(sql,args)
             self.assertIn("m.device_id=7",rendered)
@@ -1024,6 +1024,37 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(rendered.count("LIMIT 100001"),3)
             self.assertEqual(args,(7,lo,hi,"pv_power",100001,8,lo,hi,"pv_power",100001,100001))
         with patch.object(module,"rows",return_value=[{"t":hi},{"t":lo}]):
+            self.assertEqual(module.analytics_sample_rows(devices,["pv_power"],lo,hi),[{"t":lo},{"t":hi}])
+
+    def test_v75_analytics_single_bounded_query(self):
+        lo=datetime(2026,10,25)
+        hi=lo+timedelta(days=1)
+        devices=[{"id":7},{"id":8}]
+        with patch.object(module,"rows",return_value=[{"t":hi},{"t":lo}]) as read:
+            self.assertEqual(module.analytics_sample_rows(devices,["pv_power","battery_soc"],lo,hi),[{"t":lo},{"t":hi}])
+            read.assert_called_once()
+            sql,args=read.call_args.args
+            self.assertIn("m.device_id IN (%s,%s)",sql)
+            self.assertIn("s.signal_key IN (%s,%s)",sql)
+            self.assertIn("m.observed_at_utc>=%s AND m.observed_at_utc<%s",sql)
+            self.assertNotIn("UNION",sql)
+            self.assertNotIn("ORDER BY",sql)
+            self.assertEqual(sql.count("LIMIT"),1)
+            self.assertEqual(args,(7,8,"pv_power","battery_soc",lo,hi,module.INVERTER_ANALYTICS_LIMIT+1))
+        with patch.object(module,"rows",return_value=[]) as read:
+            self.assertEqual(module.analytics_sample_rows([],["pv_power"],lo,hi),[])
+            self.assertEqual(module.analytics_sample_rows(devices,[],lo,hi),[])
+            with self.assertRaises(ValueError):
+                module.analytics_sample_rows([{"id":7},{"id":7}],["pv_power"],lo,hi)
+            with self.assertRaises(ValueError):
+                module.analytics_sample_rows(devices+[{"id":9}],["pv_power"],lo,hi)
+            read.assert_not_called()
+            module.analytics_sample_rows(devices[:1],["pv_power"],lo,hi)
+            self.assertEqual(read.call_args.args[1],(7,"pv_power",lo,hi,module.INVERTER_ANALYTICS_LIMIT+1))
+        # Over-limit data is deliberately not sorted or interpreted as a report.
+        with patch.object(module,"INVERTER_ANALYTICS_LIMIT",2),patch.object(module,"rows",return_value=[{"t":hi},{"t":lo},{"t":lo}]):
+            self.assertEqual(module.analytics_sample_rows(devices,["pv_power"],lo,hi),[{"t":hi},{"t":lo},{"t":lo}])
+        with patch.object(module,"INVERTER_ANALYTICS_LIMIT",2),patch.object(module,"rows",return_value=[{"t":hi},{"t":lo}]):
             self.assertEqual(module.analytics_sample_rows(devices,["pv_power"],lo,hi),[{"t":lo},{"t":hi}])
 
     def test_v70_batched_hourly_and_battery_sql(self):

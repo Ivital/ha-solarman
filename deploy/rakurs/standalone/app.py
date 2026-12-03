@@ -648,11 +648,12 @@ def inverter_analytics_report(samples,devices,start,end):
             "efficiency_verified":False,"physical_topology_verified":False}
 
 
-def analytics_sample_rows(devices,keys,start,end,legacy=False):
+def analytics_sample_rows(devices,keys,start,end,legacy=False,v74=False):
     """Bounded exact samples, no lossy downsampling or cross-device merging."""
     if not devices:return []
     ids=tuple(d["id"] for d in devices)
     keys=tuple(keys)
+    if not keys:return []
     if len(ids)>2 or len(set(ids))!=len(ids):raise ValueError("Expected distinct registered Deye slots")
     marks=",".join(["%s"]*len(keys))
     fields="SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
@@ -661,6 +662,17 @@ def analytics_sample_rows(devices,keys,start,end,legacy=False):
                     "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
                     "AND s.signal_key IN ("+marks+") AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
                     "ORDER BY m.observed_at_utc LIMIT %s",ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+    # V75: a single bounded IN query avoids UNION materialization and SQL
+    # sorting. A limit+1 response remains a sentinel, never a partial report.
+    if not v74:
+        result=rows(fields+"FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+                    "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
+                    "AND s.signal_key IN ("+marks+") AND m.observed_at_utc>=%s AND m.observed_at_utc<%s LIMIT %s",
+                    ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+        if len(result)<=INVERTER_ANALYTICS_LIMIT:
+            result.sort(key=lambda r:r["t"])
+        return result
+    # Retain the V74 implementation for exact parity and measured comparisons.
     # Equality on device_id and signal_id enables an indexed range per branch.
     # Do not sort a potentially over-limit result in SQL: over-limit responses
     # are rejected, never interpreted as a partial or complete measurement set.

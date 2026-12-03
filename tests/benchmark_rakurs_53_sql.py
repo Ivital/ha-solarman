@@ -98,6 +98,30 @@ try:
         anchor=module.device_archive_end
         with patch.object(module,"one",side_effect=lambda sql,params:query(sql,params)[0]):
             assert anchor(1)==query("SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples WHERE device_id=%s",(1,))[0]["stamp"]
+    # V75 exact multiset parity on actual MySQL, including NULLs, half-open
+    # boundaries, one/two devices, no data, and the cap/overflow sentinel.
+    sample_devices=[{"id":1},{"id":2}]
+    def normalized_samples(rows):
+        return sorted(rows,key=lambda r:(r["t"],r["device_id"],r["signal_key"],r["unit"],str(r["v"])))
+    with patch.object(module,"rows",side_effect=query):
+        for selected in (sample_devices[:1],sample_devices):
+            for start,end in ((lo,hi),(hi+timedelta(days=1),hi+timedelta(days=2))):
+                variants=[module.analytics_sample_rows(selected,keys,start,end,**options)
+                          for options in ({"legacy":True},{"v74":True},{})]
+                assert all(normalized_samples(v)==normalized_samples(variants[0]) for v in variants)
+                assert all(start<=r["t"]<end and r["device_id"] in {d["id"] for d in selected} for r in variants[-1])
+                if start==lo:
+                    assert any(r["v"] is None for r in variants[-1])
+                else:
+                    assert not variants[-1]
+        for cap in (5,):
+            with patch.object(module,"INVERTER_ANALYTICS_LIMIT",cap):
+                for options in ({"legacy":True},{"v74":True},{}):
+                    assert len(module.analytics_sample_rows(sample_devices,keys,lo,hi,**options))==cap+1
+        exact=len(module.analytics_sample_rows(sample_devices,keys,lo,hi))
+        with patch.object(module,"INVERTER_ANALYTICS_LIMIT",exact):
+            assert normalized_samples(module.analytics_sample_rows(sample_devices,keys,lo,hi))==normalized_samples(module.analytics_sample_rows(sample_devices,keys,lo,hi,legacy=True))
+    print("RAKURS_V75_MYSQL_SAMPLE_PARITY=PASS",flush=True)
     by={(r["bucket"],r["signal_key"]):r for r in actual}
     assert len(by)==24*len(keys)
     for i,(start,end,*_) in enumerate(bounds):

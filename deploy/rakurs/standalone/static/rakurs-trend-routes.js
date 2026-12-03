@@ -135,19 +135,24 @@ async function renderTrends(cycle) {
   const latest=stamps.length?Math.max(...stamps):Date.now();
   if(!ranges.analysis)setRange(ranges.overview?.start??(latest-24*3600000),ranges.overview?.end??latest);
   main.appendChild(rangeEditor(ranges.analysis,render));
+  // The Graphs route leads with time series, then comparison and energy
+  // accounting. Keep independent reads concurrent and the detailed report
+  // below the energy profile; do not make DOM order depend on API latency.
+  const trends=renderTrendDeck(cycle,72,false,devices[0]?.device_key);
+  const energy=element("section","product-analytics product-counter-report");
+  const comparison=renderComparativeAnalytics(cycle,devices,energy);
   const balance=element("section","product-analytics hourly-balance");main.appendChild(balance);
   renderHourlyBalance(balance,cycle,ranges.analysis);
-  const comparison=renderComparativeAnalytics(cycle,devices);
-  await Promise.allSettled([comparison,renderTrendDeck(cycle,72,false,devices[0]?.device_key)]);
+  await Promise.allSettled([comparison,trends]);
   if(!current(cycle))return;
-  // Core time-series render before deferred energy analysis.
   const energyProfile=element("section","product-analytics rakurs-energy-section");
   main.appendChild(energyProfile);renderEnergyProfile(energyProfile,cycle,ranges.analysis.end,true);
+  main.appendChild(energy);
 }
 
 // Independent report comparison and observed energy counters, on existing Graphs route.
-async function renderComparativeAnalytics(cycle,devices){
-  const panelRoot=element("section","product-analytics");
+async function renderComparativeAnalytics(cycle,devices,energy){
+  const panelRoot=element("section","product-analytics product-device-comparison");
   const head=element("div","product-analytics-head");
   add(head,element("h2","","Порівняння Deye №1 і №2"),element("p","subtle","Спільний часовий інтервал і масштаб; показники спільних вузлів не сумуються."));
   const controls=element("div","product-analytics-controls");
@@ -157,13 +162,12 @@ async function renderComparativeAnalytics(cycle,devices){
   selector.value="pv_power";
   add(controls,selector);const body=element("div","product-comparison-grid");
   add(panelRoot,head,controls,body);main.appendChild(panelRoot);
-  const energy=element("section","product-analytics");
-  add(energy,element("h2","","Енергетична аналітика"),element("p","subtle","Різниця накопичувальних лічильників за наявним архівом. Не повний баланс без підтвердженого покриття."));
+  add(energy,element("h2","","Звіт накопичувальних лічильників"),element("p","subtle","Зведення системи та деталізація інверторів. Не повний баланс без підтвердженого покриття."));
   const period=element("select","");period.setAttribute("aria-label","Період енергетичного звіту");
   for(const [value,label] of [["range","Вибраний період"],["day","Доба"],["month","Місяць"],["year","Рік"],["all","Весь час"]]){const opt=element("option","",label);opt.value=value;period.appendChild(opt);}period.value="range";
-  const totals=element("div","product-comparison-grid");add(energy,period,totals);main.appendChild(energy);
+  const totals=element("div","product-comparison-grid");add(energy,period,totals);
   if(!current(cycle))return;
-  if(!devices?.length){body.appendChild(createEmpty("Немає інверторів","Порівняння недоступне."));return;}
+  if(!devices?.length){body.appendChild(createEmpty("Немає інверторів","Порівняння недоступне."));totals.appendChild(createEmpty("Немає інверторів","Звіт недоступний."));period.disabled=true;return;}
   let requestNo=0,energyNo=0;
   async function compare(){
     const token=++requestNo,metric=keys.find(x=>x[0]===selector.value)||keys[0];
@@ -250,7 +254,7 @@ async function renderComparativeAnalytics(cycle,devices){
         if(load>0)add(summary,element("p","subtle","Імпорт / споживання: "+number(100*imp/load)+"%. Це співвідношення лічильників, а не автономність: імпорт може заряджати АКБ."));
       }
       else summary.appendChild(element("p","subtle",r.reason));
-      totals.appendChild(summary);
+      totals.prepend(summary);
     }
   }
   selector.addEventListener("change",compare);period.addEventListener("change",report);

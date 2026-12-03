@@ -689,6 +689,8 @@ def run():
                             assert page.locator(".product-comparison-card .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
                             page.wait_for_selector(".product-energy-row")
                             assert page.locator(".product-energy-row").count()==12
+                            assert page.evaluate("""()=>{const sections=['.full-trends','.product-device-comparison','.hourly-balance','.rakurs-energy-section','.product-counter-report'].map(s=>document.querySelector('#content '+s));return sections.every(Boolean)&&sections.slice(1).every((node,i)=>!!(sections[i].compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING));}""")
+                            assert page.locator(".product-counter-report .product-comparison-grid > article").first.get_by_role("heading",name="Зведення енергосистеми").count()==1
                             assert page.locator(".period-column").count()==2
                             assert "Зменшення лічильника" not in page.locator(".product-energy-row").first.inner_text()
                             page.get_by_label("Показник порівняння").select_option("load_power")
@@ -995,10 +997,19 @@ def run():
                         if route in {"history","archive","trends","parallel"}:
                             chart=page.locator("#content .product-timeseries").first
                             label=chart.locator(".product-chart-label")
-                            before=label.text_content()
+                            # Earlier interactions may already have selected Home.
+                            # Verify both endpoints on the same actual chart rather
+                            # than assuming an initial cursor position or DOM order.
                             chart.focus()
+                            page.keyboard.press("End")
+                            end_stamp=chart.get_attribute("data-stamp")
+                            end_label=label.text_content()
                             page.keyboard.press("Home")
-                            assert label.text_content()!=before,route
+                            start_stamp=chart.get_attribute("data-stamp")
+                            assert start_stamp and end_stamp and start_stamp<end_stamp, (route,start_stamp,end_stamp)
+                            assert label.text_content()!=end_label,route
+                            page.keyboard.press("End")
+                            assert chart.get_attribute("data-stamp")==end_stamp,route
                         if route in {"pv","battery","grid","load","inverter"}:
                             if route=="pv":
                                 page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
@@ -1184,6 +1195,11 @@ def run():
                     toggle=section.locator(".rakurs-energy-legend button[data-energy-series=pv]")
                     toggle.click()
                     assert toggle.get_attribute("aria-pressed")=="false"
+                    assert section.locator(".product-echarts-canvas").evaluate("""el=>{const c=echarts.getInstanceByDom(el);const tip=c.getOption().tooltip[0].formatter([{dataIndex:0}]);return !tip.includes('Сонячна генерація:')&&tip.includes('Споживання:');}""")
+                    section.get_by_role("button",name="Збільшити масштаб",exact=True).click()
+                    assert section.locator(".product-echarts-canvas").evaluate("el=>{const z=echarts.getInstanceByDom(el).getOption().dataZoom[0];return z.end-z.start<100}")
+                    section.get_by_role("button",name="Зменшити масштаб",exact=True).click()
+                    assert section.locator(".product-echarts-canvas").evaluate("el=>{const z=echarts.getInstanceByDom(el).getOption().dataZoom[0];return z.start===0&&z.end===100}")
                     assert section.locator(".product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().legend[0].selected['Сонячна генерація']===false")
                     # The preference survives a full reload, not just one ECharts instance.
                     page.reload(wait_until="load");wait_rendered(page)
@@ -1276,7 +1292,21 @@ def run():
                 isolated.get_by_role("button",name="Зменшити масштаб",exact=True).click()
                 assert isolated.evaluate("(el)=>{const z=el.chartInstance().getOption().dataZoom[0];return z.start===0&&z.end===100}")
                 assert isolated.evaluate("""el=>{const chart=el.chartInstance();const all=chart.getOption().series;const line=all.find(s=>s.id==='line-0'),point=all.find(s=>s.id==='single-0');if(!line||!point||line.name!==point.name)return false;chart.dispatchAction({type:'legendUnSelect',name:line.name});const model=chart.getModel();const group=model.getSeriesByName(line.name);return group.length===2&&group.every(s=>model.isSeriesFiltered(s));}""")
+                assert isolated.evaluate("""el=>{const chart=el.chartInstance(),options=chart.getOption();const x=options.series.find(s=>s.id==='line-1').data[0][0];const tip=options.tooltip[0].formatter([{axisValue:x}]);return !tip.includes('V72 A:')&&tip.includes('V72 B:');}""")
+                isolated.get_by_role("button",name="Показати всі серії графіка",exact=True).click()
+                assert isolated.evaluate("""el=>{const o=el.chartInstance().getOption();return o.tooltip[0].formatter([{axisValue:o.series.find(s=>s.id==='line-1').data[0][0]}]).includes('V72 A:');}""")
+                full=isolated.get_by_role("button",name="Повноекранний графік",exact=True)
+                assert full.get_attribute("aria-pressed")=="false"
+                if page.evaluate("document.fullscreenEnabled"):
+                    full.click()
+                    page.wait_for_function("document.fullscreenElement?.id==='v72-legend-check'")
+                    exit_full=isolated.get_by_role("button",name="Вийти з повноекранного графіка",exact=True)
+                    assert exit_full.get_attribute("aria-pressed")=="true"
+                    exit_full.click()
+                    page.wait_for_function("!document.fullscreenElement")
+                    assert full.get_attribute("aria-pressed")=="false"
                 isolated.evaluate("el=>el.remove()")
+                print("RAKURS_V75_CHART_CONTROLS_AND_TOOLTIP=PASS")
                 print("RAKURS_V72_LEGEND_ISOLATED_POINTS=PASS")
                 page.evaluate("location.hash='#/history'")
                 page.wait_for_selector(".history-workspace .product-echarts[data-engine=echarts]")
