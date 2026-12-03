@@ -828,6 +828,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     ["grid_power", "Обмін із мережею", "кВт", "network"]
   ];
   if(!compact)series.push(["battery_power","Потужність АКБ","кВт","battery"]);
+  const cards=[];
   const bodies = series.map(([key, label, unit, tone]) => {
     const chartCard = element("article", "trend-card trend-" + tone);
     const cap = element("div", "trend-card-caption");
@@ -836,8 +837,23 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     const container = element("div", "trend-content");
     chartCard.appendChild(container);
     grid.appendChild(chartCard);
+    cards.push({key,tone,chartCard});
     return container;
   });
+  if(!compact){
+    const picker=element("select","trend-series-filter");
+    picker.setAttribute("aria-label","Вибір графіків енергосистеми");
+    const choices=[["all","Усі графіки"],["solar","Генерація PV"],["load","Навантаження"],["battery","Акумулятор · SOC і потужність"],["network","Електромережа"]];
+    for(const [value,label] of choices){const o=element("option","",label);o.value=value;picker.appendChild(o);}
+    picker.value=choices.some(x=>x[0]===state.trendSeriesFilter)?state.trendSeriesFilter:"all";
+    function showCards(){
+      state.trendSeriesFilter=picker.value;
+      let count=0;
+      for(const card of cards){card.chartCard.hidden=picker.value!=="all"&&card.tone!==picker.value;if(!card.chartCard.hidden)count++;}
+      grid.dataset.visibleCount=String(count);
+    }
+    picker.addEventListener("change",showCards);heading.appendChild(picker);showCards();
+  }
   main.appendChild(root);
   let requestIndex = 0;
   function selectHours(value) {
@@ -1284,11 +1300,12 @@ function interactiveChart(points,unit,domain={}){
   const times=valid.map(p=>Date.parse(p.observed_at_utc)),first=domain.start??Math.min(...times),last=domain.end??Math.max(...times);
   let start=first,end=last,pinch=null;
   const status=element("span","subtle");
+  controls.appendChild(element("span","chart-window-label","Вікно архіву · масштаб і зміщення вибірки"));
   function redraw(){const subset=(points||[]).filter(p=>{const t=Date.parse(p.observed_at_utc);return Number.isFinite(t)&&t>=start&&t<=end;});plot.replaceChildren(svgChart(subset,unit,{...domain,start,end,zoomButtons:false}));status.textContent=time(new Date(start).toISOString())+" — "+time(new Date(end).toISOString());}
   function windowAt(center,width){const extent=last-first;const w=Math.min(extent,Math.max(Math.min(60000,extent),width));start=Math.max(first,Math.min(last-w,center-w/2));end=start+w;redraw();}
   function zoom(f){windowAt((start+end)/2,(end-start)*f);}
-  for(const [label,name,action] of [["−","Зменшити масштаб",()=>zoom(2)],["+","Збільшити масштаб",()=>zoom(.5)],["‹","Попередній проміжок",()=>windowAt((start+end)/2-(end-start)*.5,end-start)],["›","Наступний проміжок",()=>windowAt((start+end)/2+(end-start)*.5,end-start)],["Увесь","Відновити весь часовий проміжок",()=>{start=first;end=last;redraw();}]]){
-    const btn=element("button","",label);btn.type="button";btn.setAttribute("aria-label",name);btn.addEventListener("click",action);controls.appendChild(btn);
+  for(const [label,name,action] of [["−","Зменшити масштаб",()=>zoom(2)],["+","Збільшити масштаб",()=>zoom(.5)],["‹","Попередній проміжок",()=>windowAt((start+end)/2-(end-start)*.5,end-start)],["›","Наступний проміжок",()=>windowAt((start+end)/2+(end-start)*.5,end-start)],["Весь інтервал","Відновити весь часовий проміжок",()=>{start=first;end=last;redraw();}]]){
+    const btn=element("button","rv7-range rakurs-chart-action",label);btn.type="button";btn.setAttribute("aria-label",name);btn.addEventListener("click",action);controls.appendChild(btn);
   }
   const distance=e=>Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
   plot.addEventListener("touchstart",e=>{if(e.touches.length===2){pinch={initial:distance(e),last:distance(e)};}},{passive:true});
