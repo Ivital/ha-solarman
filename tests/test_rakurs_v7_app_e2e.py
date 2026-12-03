@@ -988,6 +988,9 @@ def run():
                             page.wait_for_function("document.querySelector(\".event-count-card strong\").textContent !== \"…\"")
                         if route=="system":
                             assert page.locator(".product-health").count()==1
+                            assert page.locator(".system-service-grid .product-phase-card").count()==4
+                            assert page.locator(".system-device-grid .product-phase-card").count()==2
+                            assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/status').length""")==1
                             assert "Фізичне приймання ще не виконано" in page.locator(".capture-review").inner_text()
                         if route=="archive":
                             assert page.locator("input[type=datetime-local]").last.input_value()=="2026-11-25T02:16"

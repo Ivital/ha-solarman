@@ -160,7 +160,7 @@ function message(title, detail, warning) {
   main.appendChild(box);
 }
 const inFlightReads=new Map();
-let snapshotSupported=false,bootPair=null;
+let snapshotSupported=false,bootPair=null,bootStatus=null;
 function decodeChartPayload(data){
   if(data?.point_format!=="compact-v1")return data;
   const columns=["observed_at_utc","value_decimal","raw_value","quality","unit"];
@@ -1321,6 +1321,11 @@ function storedDeviceNote(reading) {
   return reading?.observed_at_utc ?
     "Останній запис: " + time(reading.observed_at_utc) : "Записів немає";
 }
+async function fetchInitialStatus() {
+  const initial=bootStatus;
+  bootStatus=null;
+  return initial||await api("/status");
+}
 async function fetchRegisteredProfile() {
   // Reuse initial registration metadata once; later navigations read afresh.
   // No persistent cache of registration or telemetry.
@@ -1417,7 +1422,7 @@ const routeModuleSpecs=Object.freeze({
   archive:{file:"rakurs-archive-routes.js",global:"RakursArchiveRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,sharedCursor,productCharts,makeProductChart,interactiveChart,ranges:archiveRanges})},
   registers:{file:"rakurs-register-routes.js",global:"RakursRegisterRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty})},
   events:{file:"rakurs-event-routes.js",global:"RakursEventRoutes",dependencies:()=>({main,state,api,current,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,openArchivePoint,svgChart,displayDeviceKey,normalizedTwinDevices,fetchRegisteredProfile})},
-  system:{file:"rakurs-system-routes.js",global:"RakursSystemRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,time,createEmpty,displayDeviceKey,deviceLabel,settingsField,message})}
+  system:{file:"rakurs-system-routes.js",global:"RakursSystemRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,time,createEmpty,displayDeviceKey,deviceLabel,settingsField,message,fetchInitialStatus})}
 });
 function loadRouteModule(key){
   if(routeModules.has(key))return routeModules.get(key);
@@ -1432,7 +1437,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="trends"?"git-9897edbc0159baad":key==="events"?"git-1233249e9d3be2b9":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="trends"?"git-9897edbc0159baad":key==="events"?"git-1233249e9d3be2b9":key==="system"?"git-9db1ec070dc81de6":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -1668,6 +1673,7 @@ async function boot() {
   snapshotSupported=profile?.snapshot_api===1;
   // Only the first render can reuse the registration metadata already read by boot.
   bootPair=profile;
+  bootStatus=state.status;
   const pair=normalizedTwinDevices(profile?.devices||[]);
   try {
     const stored=typeof localStorage !== "undefined" ?
@@ -1713,6 +1719,7 @@ async function boot() {
   }
   await render();
   bootPair=null;
+  bootStatus=null;
   if(typeof window.setInterval==="function")window.setInterval(refreshOverviewInPlace,30000);
 }
 window.addEventListener("hashchange", () => { window.scrollTo?.(0,0); return render(); });
