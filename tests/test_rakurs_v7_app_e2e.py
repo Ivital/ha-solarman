@@ -543,7 +543,7 @@ def run():
                             ".rv7-mobile [data-node='battery']").getBoundingClientRect().bottom
                         })""")
                         assert max(first_screen["gridBottom"], first_screen["batteryBottom"]) <                             first_screen["navTop"] - 6,                             "V7 critical energy nodes must be fully above the mobile bottom nav: " + str(first_screen)
-                        assert first_screen["chartTop"] < first_screen["navTop"], "Chart header must be visible on first mobile viewport"
+                        assert first_screen["chartTop"] < first_screen["navTop"], "Chart header must be visible on first mobile viewport: "+str(first_screen)
                     assert not page.locator(".rv7 .rv7-pill.is-live").count()
                     assert "Архів" in page.locator(".rv7-pill").first.inner_text()
                     assert page.locator(".rv7 .rv7-warnings").count() == 0
@@ -1299,7 +1299,7 @@ def run():
                                     return r.width>0&&r.height>0&&s.visibility==='visible'&&el.checkVisibility();
                                 }).map(el=>{
                                     const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-                                    return {tag:el.tagName,classes:el.getAttribute('class')||'',label:(el.getAttribute('aria-label')||el.innerText||el.title||'').trim().slice(0,120),width:Math.round(r.width*10)/10,height:Math.round(r.height*10)/10,compact:el.matches(compact),minHeight:parseFloat(s.minHeight)||0};
+                                    return {tag:el.tagName,classes:el.getAttribute('class')||'',label:(el.getAttribute('aria-label')||el.innerText||el.title||'').trim().slice(0,120),width:Math.round(r.width*10)/10,height:Math.round(r.height*10)/10,compact:el.matches(compact),denseOverview:el.matches('.rv7 .rv7-workspace-nav .rv7-tab,.rv7 .rv7-scene-picker .rv7-range'),minHeight:parseFloat(s.minHeight)||0};
                                 });
                                 return {viewport:innerWidth,scrollWidth:root.scrollWidth,controls,
                                     theme:document.body.dataset.theme,fine:matchMedia('(pointer:fine)').matches};
@@ -1313,7 +1313,8 @@ def run():
                                 if control["compact"] and width>=951 and metrics["fine"]:
                                     assert control["minHeight"]<=36,(route,width,theme,control)
                                 if control["compact"] and width<=760:
-                                    assert control["height"]>=43,(route,width,theme,control)
+                                    min_target=27 if width<=600 and control["denseOverview"] else 43
+                                    assert control["height"]>=min_target,(route,width,theme,control)
                             if route in {"overview","pv"}:
                                 page.screenshot(path=str(OUT/f"v82-density-{route}-{width}x{height}-{theme}.png"),animations="disabled")
                         print(f"RAKURS_V82_GEOMETRY_{route}_{theme}=PASS")

@@ -2181,3 +2181,11 @@ body[data-theme] .solar-tab{flex:0 1 auto;max-width:100%;white-space:normal;over
  body[data-theme] .solar-tab{flex:1 1 calc(50% - 5px);padding:6px 8px}
  body[data-theme] :is(.product-zoom-controls button,.rakurs-chart-actions .rakurs-chart-action){min-width:var(--rakurs-control-touch)}
 }
+
+/* V82.1: preserve first-screen energy diagram and chart on compact phones.
+ * The two segmented overview groups retain their proven compact geometry.
+ * Other touch actions keep the 44px target. */
+@media(max-width:600px){
+ body[data-theme] .rv7 .rv7-workspace-nav .rv7-tab{min-height:32px;padding:3px 0 6px}
+ body[data-theme] .rv7 .rv7-scene-picker .rv7-range{min-height:28px;padding:3px 6px}
+}
