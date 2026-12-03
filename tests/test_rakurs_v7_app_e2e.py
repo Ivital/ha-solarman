@@ -1181,6 +1181,8 @@ def run():
                             flow=balance.locator(".product-balance-flow")
                             flow.locator("svg").wait_for()
                             assert flow.locator("button[data-flow]").count()==8
+                            assert flow.locator("svg text[data-flow-value]").count()==8
+                            assert flow.locator("svg text[data-flow-value=residual]").text_content()=="2 кВт·год"
                             flow.locator("button[data-flow=residual]").click()
                             assert flow.locator("button[data-flow=residual]").get_attribute("aria-pressed")=="true"
                             assert "2 кВт·год" in flow.locator("[role=status]").inner_text()
