@@ -653,7 +653,7 @@ def run():
                     "grid": ".grid-pane-overview .product-metric-summary",
                     "load": ".load-pane-overview .product-metric-summary",
                     "inverter": ".inverter-pane-overview .product-metric-summary",
-                    "parallel": ".pair-comparison .product-timeseries",
+                    "parallel": ".parallel-devices .parallel-device",
                     "trends": ".trend-card .product-timeseries",
                     "history": ".history-workspace .product-timeseries",
                     "archive": ".history-workspace .product-timeseries",
@@ -1153,7 +1153,7 @@ def run():
                             page.wait_for_function("document.querySelectorAll('.archive-plots .product-timeseries').length === 2")
                             assert wb.locator(".period-reading").inner_text()==chosen
                             wb.screenshot(path=str(OUT/f"archive-multi-{width}-{theme}.png"))
-                        if route in {"history","archive","trends","parallel"}:
+                        if route in {"history","archive","trends"}:
                             chart=page.locator("#content .product-timeseries").first
                             label=chart.locator(".product-chart-label")
                             # Earlier interactions may already have selected Home.
@@ -1224,6 +1224,10 @@ def run():
                             assert page.locator(".pair-shared").count()==4
                             assert page.locator(".pair-report").count()==4
                             assert page.locator(".parallel-reading").count()==6
+                            tabs=page.locator(".parallel-tabs")
+                            assert page.locator(".parallel-pane:visible").count()==1
+                            assert not page.locator(".parallel-energy-balance").is_visible()
+                            tabs.get_by_role("button",name="Енергобаланс",exact=True).click()
                             balance=page.locator(".parallel-energy-balance")
                             balance.locator("summary").first.click()
                             balance.get_by_text("Нев'язка",exact=True).wait_for()
@@ -1251,6 +1255,7 @@ def run():
                             assert "Профіль споживання" in balance.inner_text()
                             assert "Нетто-імпорт" in balance.inner_text()
                             balance.screenshot(path=str(OUT/f"energy-balance-{width}-{theme}.png"))
+                            tabs.get_by_role("button",name="MPPT та діагностика",exact=True).click()
                             inv=page.locator(".parallel-inverter-analytics")
                             inv.locator("summary").first.click()
                             inv.get_by_text("Чотири MPPT",exact=True).wait_for()
@@ -1265,6 +1270,7 @@ def run():
                             anomalies.get_by_label("Категорія аномалій").select_option("all")
                             anomalies.screenshot(path=str(OUT/f"anomalies-{width}-{theme}.png"))
                             assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2
+                            tabs.get_by_role("button",name="Порівняння",exact=True).click()
                             panel=page.locator(".pair-comparison")
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
                             assert "4 °C" in panel.locator(".pair-detail > strong").inner_text()
@@ -1276,9 +1282,12 @@ def run():
                             # Screenshots are taken only after the newly mounted chart paints.
                             page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                             panel.screenshot(path=str(OUT/f"pair-{width}-{theme}.png"))
+                            tabs.get_by_role("button",name="Огляд",exact=True).click()
                             assert not page.locator("details.parallel-raw-viewer").first.get_attribute("open")
                             page.locator("details.parallel-raw-viewer summary").first.click()
                             assert page.locator("details.parallel-raw-viewer").first.get_attribute("open") is not None
+                            page.screenshot(path=str(OUT/f"v83-parallel-overview-{width}-{theme}.png"),full_page=True)
+                            tabs.get_by_role("button",name="Порівняння",exact=True).click()
                         if route in {"trends","history","archive","parallel","pv","battery","grid","load"}:
                             page.wait_for_selector("#content .product-echarts[data-engine=echarts]",timeout=20000)
                             assert page.locator("#content .product-echarts[data-engine=error]").count()==0

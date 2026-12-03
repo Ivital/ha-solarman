@@ -1,7 +1,7 @@
 "use strict";
 /* Route-local analytics, with shared range and API ownership in the core. */
 (function(root){
-  function create({main,state,api,current,addStatusMessage,section,element,add,time,number,pretty,createEmpty,localValue,productCharts,sharedCursor,makeProductChart,openArchivePoint,deviceLabel,deviceReading,storedDeviceNote,fetchParallelDevices,ranges}){
+  function create({main,state,api,current,addStatusMessage,section,element,add,time,number,pretty,createEmpty,localValue,productCharts,sharedCursor,makeProductChart,openArchivePoint,deviceLabel,deviceReading,storedDeviceNote,fetchParallelDevices,sectionWorkspace,ranges}){
 async function renderPairComparison(host,devices,cycle){
   const controls=element("div","grid-day-controls"), plots=element("div","pair-plots"), detail=element("section","pair-detail");
   const power=element("select","");
@@ -321,11 +321,14 @@ async function renderParallel(cycle) {
       "Після очищення бази дані з'являться після першого завантаження."));
     return;
   }
+  const panes=sectionWorkspace("parallel","Розділи паралельної системи",[
+    ["overview","Огляд"],["comparison","Порівняння"],["energy","Енергобаланс"],["diagnostics","MPPT та діагностика"]
+  ]);
   const strip=element("section","product-analytics pair-strip");
   const model=window.RakursV7Model;
   const snapshot=model?.snapshot({devices}),reports=snapshot?.reports;
   const provenance=element("p","subtle pair-provenance","Останні збережені звіти · "+(snapshot?.updated_at_utc?time(snapshot.updated_at_utc):"час відсутній"));
-  main.appendChild(provenance);
+  panes.overview.appendChild(provenance);
   const freshness=element("div","weather-stats");
   for(const d of devices){
     const stamps=Object.values(d.values||{}).map(v=>Date.parse(v?.observed_at_utc)).filter(Number.isFinite);
@@ -335,7 +338,7 @@ async function renderParallel(cycle) {
     add(tile,element("small","","Deye №"+d.slot_no+" · "+status),element("strong","",last===null?"—":time(new Date(last).toISOString())),element("small","subtle",age!==null&&age>=0?"Давність: "+pretty(age/3600,2)+" год":"Останній збережений час"));
     freshness.appendChild(tile);
   }
-  main.appendChild(freshness);
+  panes.overview.appendChild(freshness);
   for(const [key,label] of [["load_power","Навантаження"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","Заряд АКБ"]]){
     const card=element("div","pair-shared"),report=reports?.[key];
     const flow=report&&["grid_power","battery_power"].includes(key)?model.sharedFlow(report,key).label:"";
@@ -346,10 +349,11 @@ async function renderParallel(cycle) {
   }
   const comparison=element("section","product-analytics pair-comparison");
   const grid = element("div", "parallel-devices");
-  add(main,strip,grid,comparison);
-  renderEnergyBalance(cycle,main,devices);
-  renderInverterAnalytics(cycle,main,devices);
-  renderAnomalies(cycle,main,devices);
+  add(panes.overview,strip,grid);
+  panes.comparison.appendChild(comparison);
+  renderEnergyBalance(cycle,panes.energy,devices);
+  renderInverterAnalytics(cycle,panes.diagnostics,devices);
+  renderAnomalies(cycle,panes.diagnostics,devices);
   renderPairComparison(comparison,devices,cycle).catch(()=>{if(current(cycle))comparison.appendChild(createEmpty("Історія порівняння недоступна","Спробуйте оновити сторінку."));});
   await Promise.all(devices.map(async (device,i) => {
     const query = "?device=" + encodeURIComponent(device.device_key);

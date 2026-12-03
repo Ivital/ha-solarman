@@ -1,31 +1,11 @@
 "use strict";
 /* Equipment analytics and metric catalogs, loaded only on their routes. */
 (function(root){
-  function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,number,createEmpty,message,groupItems,verifiedKeys,reading,fetchParallelDevices,settingsField,localValue,parseKyiv,setRange,rangeQuery,sharedCursor,sharedDay,chooseDay,openArchivePoint,productCharts,makeProductChart,multiDeviceChart,svgChart,interactiveChart,ranges}){
+  function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,number,createEmpty,message,groupItems,verifiedKeys,reading,fetchParallelDevices,settingsField,localValue,parseKyiv,setRange,rangeQuery,sharedCursor,sharedDay,chooseDay,openArchivePoint,productCharts,makeProductChart,multiDeviceChart,svgChart,interactiveChart,sectionWorkspace,ranges}){
 const solarPalette=Object.freeze({deye1:"#bf841a",deye2:"#4788e6",nasa:"#9575ce",cams:"#199d8d",selected:"#ba821f",beam:"#cf8b24",diffuse:"#4788e6",reflected:"#9575ce",normal:"#9575ce",temperature:"#d56c60",humidity:"#199d8d",wind:"#8095ad",rain:"#4788e6"});
 function solarColor(key){return solarPalette[key];}
-function equipmentWorkspace(prefix,label,sections){
-  const nav=element("nav","solar-tabs "+prefix+"-tabs"),workspace=element("div","solar-workspace "+prefix+"-workspace"),panes={},buttons={};
-  nav.setAttribute("aria-label",label);
-  for(const [key,label] of sections){
-    const button=element("button","solar-tab",label),pane=element("section","solar-pane "+prefix+"-pane "+prefix+"-pane-"+key);
-    button.type="button";button.setAttribute("aria-controls",prefix+"-pane-"+key);pane.id=prefix+"-pane-"+key;
-    pane.setAttribute("aria-label",label);buttons[key]=button;panes[key]=pane;
-    button.addEventListener("click",()=>activate(key));nav.appendChild(button);workspace.appendChild(pane);
-  }
-  function activate(key){
-    for(const [id,pane] of Object.entries(panes)){pane.hidden=id!==key;buttons[id].setAttribute("aria-pressed",String(id===key));}
-  }
-  nav.addEventListener("keydown",event=>{
-    if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)||!Object.values(buttons).includes(event.target))return;
-    const keys=Object.keys(buttons),i=keys.findIndex(key=>buttons[key]===event.target);
-    const next=event.key==="Home"?0:event.key==="End"?keys.length-1:(i+(event.key==="ArrowLeft"?-1:1)+keys.length)%keys.length;
-    event.preventDefault();activate(keys[next]);buttons[keys[next]].focus();
-  });
-  add(main,nav,workspace);activate("overview");return panes;
-}
-function solarWorkspace(){return equipmentWorkspace("solar","Розділи сонячної генерації",[["overview","Огляд"],["weather","Погода"],["resource","Сонячний ресурс"],["optimize","Оптимізація"],["technical","MPPT і параметри"]]);}
-function batteryWorkspace(){return equipmentWorkspace("battery","Розділи акумулятора",[["overview","Огляд і комірки"],["energy","Енергетика"],["bms","BMS"],["planning","Планування заряду"],["technical","Усі параметри"]]);}
+function solarWorkspace(){return sectionWorkspace("solar","Розділи сонячної генерації",[["overview","Огляд"],["weather","Погода"],["resource","Сонячний ресурс"],["optimize","Оптимізація"],["technical","MPPT і параметри"]]);}
+function batteryWorkspace(){return sectionWorkspace("battery","Розділи акумулятора",[["overview","Огляд і комірки"],["energy","Енергетика"],["bms","BMS"],["planning","Планування заряду"],["technical","Усі параметри"]]);}
 function latestEnergyDay(devices){
   const stamps=(devices||[]).map(d=>Date.parse(d.values?.pv_energy_total?.observed_at_utc||d.values?.pv_power?.observed_at_utc)).filter(Number.isFinite);
   const t=stamps.length?Math.min(...stamps):Date.now();
@@ -1719,7 +1699,7 @@ async function renderGroup(groups, title, cycle) {
   }
   const battery=groups[0]==="battery";
   const type=groups[0],separate=["grid","load","inverter"].includes(type);
-  const panes=solar?solarWorkspace():battery?batteryWorkspace():separate?equipmentWorkspace(type,"Розділи · "+title,[
+  const panes=solar?solarWorkspace():battery?batteryWorkspace():separate?sectionWorkspace(type,"Розділи · "+title,[
     ["overview","Огляд"],...(["grid","load"].includes(type)?[["energy","Енергетика"]]:[]),["technical","Параметри й графіки"]
   ]):null,technical=panes?.technical||main;
   if(solar){

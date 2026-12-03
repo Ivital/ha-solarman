@@ -24,3 +24,9 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 - Grid/load/inverter use the existing equipment workspace component with separate visible overview/energy/technical panes.
 - Modern comparison charts use native ECharts zoom toolbar, not a separate chart reconstruction loop; archive window controls for single-series history retained.
 - Functional browser tests extended for new panes and screenshots. Remaining route composition, CSS inventory and baseline comparison are open.
+
+## Increment 2 (pending CI)
+- Shared sectionWorkspace component extracted into core; equipment and parallel routes use the same keyboard-operable navigation.
+- Parallel overview, comparison, energy balance and MPPT/anomaly diagnostics separated without changing data sources or URLs.
+- CSS coverage now exercises newly separated equipment and parallel panes instead of waiting for a hidden catalog.
+- Previous CI: functional Chromium and 300 geometry cases PASS; CSS coverage FAIL due to outdated route target. This increment corrects that test and keeps the acceptance checklist open.

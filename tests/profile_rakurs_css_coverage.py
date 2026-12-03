@@ -17,10 +17,10 @@ BUNDLE = "/static/rakurs-overview.bundle.css"
 ROUTES = {
     "pv": ".solar-tabs .solar-tab",
     "battery": ".battery-history .battery-plots .product-timeseries",
-    "grid": ".product-metric-catalog .metric",
-    "load": ".product-metric-catalog .metric",
-    "inverter": ".product-metric-catalog .metric",
-    "parallel": ".pair-comparison .product-timeseries",
+    "grid": ".grid-pane-overview .product-metric-summary",
+    "load": ".load-pane-overview .product-metric-summary",
+    "inverter": ".inverter-pane-overview .product-metric-summary",
+    "parallel": ".parallel-devices .parallel-device",
     "trends": ".trend-card .product-timeseries",
     "history": ".history-workspace .product-timeseries",
     "archive": ".history-workspace .product-timeseries",
@@ -115,6 +115,29 @@ def run():
                                     page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                                     routes.append("battery:" + pane)
                                 tabs.get_by_role("button", name="Огляд і комірки", exact=True).click()
+                            if route in {"grid","load","inverter","parallel"}:
+                                tabs=page.locator("."+route+"-tabs")
+                                buttons=tabs.locator("button")
+                                for index in range(1,buttons.count()):
+                                    button=buttons.nth(index)
+                                    pane_id=button.get_attribute("aria-controls")
+                                    button.click()
+                                    active=page.locator("#"+pane_id)
+                                    active.wait_for(state="visible")
+                                    assert page.locator("."+route+"-pane:visible").count()==1
+                                    if route=="parallel":
+                                        for detail in active.locator("details.product-analytics").all():
+                                            if detail.get_attribute("open") is None:
+                                                detail.locator("summary").first.click()
+                                    if active.locator(".energy-month-heatmap").count():
+                                        detail=active.locator(".energy-month-heatmap")
+                                        if detail.get_attribute("open") is None:
+                                            detail.locator("summary").first.click()
+                                    if active.locator(".product-metric-catalog").count():
+                                        active.locator(".product-metric-catalog .metric").first.wait_for(state="visible")
+                                    page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+                                    routes.append(route+":"+pane_id.split("-pane-",1)[-1])
+                                buttons.first.click()
                         result = cdp.send("CSS.stopRuleUsageTracking")
                         assert sheets, "Bundle not observed by Chromium CSS domain"
                         case_observed, case_used = set(), set()
