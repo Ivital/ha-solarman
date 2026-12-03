@@ -1301,7 +1301,16 @@ function interactiveChart(points,unit,domain={}){
   let start=first,end=last,pinch=null;
   const status=element("span","subtle");
   controls.appendChild(element("span","chart-window-label","Вікно архіву · масштаб і зміщення вибірки"));
-  function redraw(){const subset=(points||[]).filter(p=>{const t=Date.parse(p.observed_at_utc);return Number.isFinite(t)&&t>=start&&t<=end;});plot.replaceChildren(svgChart(subset,unit,{...domain,start,end,zoomButtons:false}));status.textContent=time(new Date(start).toISOString())+" — "+time(new Date(end).toISOString());}
+  function redraw(){
+    const subset=(points||[]).filter(p=>{const t=Date.parse(p.observed_at_utc);return Number.isFinite(t)&&t>=start&&t<=end;});
+    const chart=svgChart(subset,unit,{...domain,start,end,zoomButtons:false});
+    // Retain the same window-control nodes and handlers when the chart is rebuilt.
+    host.appendChild(controls);
+    plot.replaceChildren(chart);
+    const actions=chart.querySelector?.(".rakurs-chart-actions");
+    if(actions)actions.prepend(controls);
+    status.textContent=time(new Date(start).toISOString())+" — "+time(new Date(end).toISOString());
+  }
   function windowAt(center,width){const extent=last-first;const w=Math.min(extent,Math.max(Math.min(60000,extent),width));start=Math.max(first,Math.min(last-w,center-w/2));end=start+w;redraw();}
   function zoom(f){windowAt((start+end)/2,(end-start)*f);}
   for(const [label,name,action] of [["−","Зменшити масштаб",()=>zoom(2)],["+","Збільшити масштаб",()=>zoom(.5)],["‹","Попередній проміжок",()=>windowAt((start+end)/2-(end-start)*.5,end-start)],["›","Наступний проміжок",()=>windowAt((start+end)/2+(end-start)*.5,end-start)],["Весь інтервал","Відновити весь часовий проміжок",()=>{start=first;end=last;redraw();}]]){
@@ -1464,7 +1473,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-3a77222c7fd4d33e":key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-f45f675ec1847ac5":key==="system"?"git-5fe8891547a8ceff":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-1c376ea8de99e5f3":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-b3ac223c023ae4d5":key==="trends"?"git-3a3fbfd0134dd8aa":key==="events"?"git-f45f675ec1847ac5":key==="system"?"git-5fe8891547a8ceff":key==="archive"?"git-74c341612aaa2d38":key==="equipment"?"git-1c376ea8de99e5f3":key==="parallel"?"git-31fd33154ef417c1":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
