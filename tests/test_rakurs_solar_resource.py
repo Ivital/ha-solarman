@@ -457,3 +457,31 @@ with tempfile.TemporaryDirectory() as folder:
         assert full["hours"]==blocked["hours"] and full["arrays"][1]==blocked["arrays"][1]
         assert blocked["arrays"][0]["baseline"]["scenario_kwh"]<full["arrays"][0]["baseline"]["scenario_kwh"]
 print("RAKURS_V78_HORIZON_MASK_INTERPOLATION_AND_COVERAGE=PASS")
+
+# V79: matched-hour ordered counterfactual stages; signed thermal effects.
+a=m.optimization_parameters({"tilt1":60,"azimuth1":180,"kwp1":10,"thermal":"1","ac1":.5}) 
+array=a["arrays"][0]
+daylight=[v for v in vectors if v[2]>0]
+geometry=m.prepared_geometry(array["tilt"],array["azimuth"])
+unshaded=m.prepared_poa(row,daylight,geometry,a["albedo"])
+stages=m.baseline_stages(row,daylight,geometry,unshaded*.5,array,a,25)
+assert math.isclose(stages[1],unshaded/1000)
+assert math.isclose(stages[2],stages[1]*.5)
+assert math.isclose(stages[3],stages[2]*array["pr"])
+assert stages[4]<=stages[3] and stages[5]<=stages[4]
+cold=m.baseline_stages(row,daylight,geometry,unshaded*.5,{**array,"ac_kw":None},a,-50)
+assert cold[4]>cold[3] and cold[5]==cold[4]
+off=m.baseline_stages(row,daylight,geometry,unshaded,{**array,"ac_kw":None},{**a,"thermal":False},None)
+assert off[1]==off[2] and off[3]==off[4]==off[5]
+for report in (full,blocked):
+    breakdown=report["baseline_breakdown"]
+    assert breakdown["hours"]==report["hours"]
+    assert breakdown["expected_hours"]==report["expected_hours"]
+    for item in breakdown["arrays"]:
+        baseline=next(x["baseline"] for x in report["arrays"] if x["slot"]==item["slot"])
+        assert [x["key"] for x in item["stages"]]==list(m.BASELINE_STAGES)
+        assert item["stages"][-1]["specific_kwh_kwp"]==baseline["specific_kwh_kwp"]
+        assert item["stages"][-1]["scenario_kwh"]==baseline["scenario_kwh"]
+assert full["baseline_breakdown"]["arrays"][1]==blocked["baseline_breakdown"]["arrays"][1]
+assert blocked["baseline_breakdown"]["arrays"][0]["stages"][2]["specific_kwh_kwp"]<blocked["baseline_breakdown"]["arrays"][0]["stages"][1]["specific_kwh_kwp"]
+print("RAKURS_V79_MATCHED_HOUR_BASELINE_DECOMPOSITION=PASS")
