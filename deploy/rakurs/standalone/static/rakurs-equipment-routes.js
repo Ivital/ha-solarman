@@ -461,6 +461,7 @@ function seasonalCalendar(slot,plans,months,scenario){
   const label=p=>p.max_changes===0?"Фіксована":p.max_changes===12?"Щомісячна":"До "+p.max_changes+" змін";
   const preferred=plans.find(p=>p.max_changes===2)||plans[0];
   const choice=settingsField(form,"PV"+slot+" · стратегія",String(preferred.max_changes),"select",plans.map(p=>[String(p.max_changes),label(p)]));
+  choice.setAttribute("aria-label","PV"+slot+" · стратегія");
   add(box,element("h4","","PV"+slot+" · календар нахилу"),form,out);
   const draw=()=>{
     const p=plans.find(p=>String(p.max_changes)===choice.value);
@@ -506,6 +507,7 @@ function annualTiltStrategies(data){
     details.appendChild(element("summary","","Теплова карта · місяць × нахил"));
     for(const name of ["Кут",...months])row.appendChild(element("th","",name));head.appendChild(row);
     const options=element("div","product-analytics-controls"),mode=settingsField(options,"PV"+slot+" · шкала карти","absolute","select",[["absolute","Виробіток, кВт·год/кВтₚ"],["relative","Відносно найкращого кута місяця, %"]]);
+    mode.setAttribute("aria-label","PV"+slot+" · шкала карти");
     const note=element("p","subtle");
     const renderCells=()=>{body.replaceChildren();
     const all=data.monthly.flatMap(m=>m.arrays.find(a=>a.slot===slot).candidates.map(c=>c.specific_kwh_kwp)).filter(v=>v!=null);
@@ -874,9 +876,57 @@ function horizonPreview(controls){
     copy.disabled=!masks[0];
   }
   for(const field of [az,alt,controls.horizon1,controls.horizon2])field.addEventListener("input",render);
-  copy.addEventListener("click",()=>{if(parse(controls.horizon1)){controls.horizon2.value=controls.horizon1.value;render();}});
+  copy.addEventListener("click",()=>{if(parse(controls.horizon1)){controls.horizon2.value=controls.horizon1.value;controls.horizon2.dispatchEvent(new Event("input"));controls.horizon2.dispatchEvent(new Event("change"));}});
   add(wrap,element("h3","","Геометрія горизонту · PV1 / PV2"),element("p","subtle","PV1 — суцільна охриста; PV2 — штрихова синя. Жовта точка — задане вручну положення Сонця. Нульова маска не підтверджує відсутності перешкод."),svg,sliders,status);
   render();return wrap;
+}
+// Side elevation and azimuth are independent projections, not a site plan.
+function arrayGeometryPreview(controls,profile){
+  const wrap=element("section","solar-array-geometry"),grid=element("div","solar-array-geometry-grid"),ns="http://www.w3.org/2000/svg";
+  grid.style.display="grid";grid.style.gridTemplateColumns="repeat(auto-fit,minmax(min(100%, 260px),1fr))";grid.style.gap="12px";
+  add(wrap,element("h3","","Орієнтація масивів PV1 / PV2"),element("p","subtle","Нахил від горизонталі; азимут напрямку панелі від півночі за годинниковою стрілкою. Схеми показують поточні сценарні кути, не розміри або розташування панелей на будівлі."),grid);
+  const read=(field,min,max)=>field.value.trim()!==""&&field.validity?.valid!==false&&Number.isFinite(Number(field.value))&&Number(field.value)>=min&&Number(field.value)<=max?Number(field.value):null;
+  for(const slot of [1,2]){
+    const card=element("section","solar-array-geometry-card"),svg=document.createElementNS(ns,"svg"),status=element("p","subtle"),source=element("p","subtle");
+    const color=solarColor(slot===1?"deye1":"deye2");
+    card.style.border="1px solid currentColor";card.style.borderRadius="12px";card.style.padding="12px";card.style.minWidth="0";
+    status.setAttribute("aria-live","polite");svg.setAttribute("viewBox","0 0 320 168");svg.setAttribute("width","100%");svg.setAttribute("role","img");
+    const saved=profile?.state==="configured"?profile.profile?.arrays?.find(a=>a.slot===slot):null;
+    const estimate=profile?.scenario?.state==="estimated"?profile.scenario.arrays.find(a=>a.slot===slot):null;
+    const node=(tag,attrs,txt)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(txt!=null)n.textContent=txt;svg.appendChild(n);return n;};
+    const render=()=>{
+      const tilt=read(controls["tilt"+slot],0,90),az=read(controls["azimuth"+slot],0,360),kwp=read(controls["kwp"+slot],.01,1000),r=Math.PI/180;
+      const valid=tilt!==null&&az!==null;
+      svg.replaceChildren();
+      svg.setAttribute("aria-label","PV"+slot+" · "+(valid?"нахил "+tilt+"°, азимут "+(az%360)+"°":"некоректна геометрія"));
+      node("text",{x:78,y:15,fill:"currentColor","font-size":12,"text-anchor":"middle"},"Нахил");
+      node("text",{x:238,y:15,fill:"currentColor","font-size":12,"text-anchor":"middle"},"Азимут");
+      node("line",{x1:12,x2:145,y1:124,y2:124,stroke:"currentColor",opacity:.35});
+      node("circle",{cx:238,cy:84,r:47,fill:"none",stroke:"currentColor",opacity:.25});
+      for(const [x,y,label] of [[238,31,"Пн"],[296,88,"Сх"],[238,143,"Пд"],[180,88,"Зх"]])node("text",{x,y,fill:"currentColor","font-size":11,"text-anchor":"middle"},label);
+      if(valid){
+        const x=31+88*Math.cos(tilt*r),y=124-88*Math.sin(tilt*r),ax=238+40*Math.sin(az*r),ay=84-40*Math.cos(az*r);
+        node("path",{d:"M31 124 L"+x+" "+y+" L"+x+" 124 Z",fill:color,opacity:.12});
+        node("line",{x1:31,y1:124,x2:x,y2:y,stroke:color,"stroke-width":9,"stroke-linecap":"round"});
+        node("line",{x1:238,y1:84,x2:ax,y2:ay,stroke:color,"stroke-width":3});
+        const left=[ax-10*Math.sin((az+32)*r),ay+10*Math.cos((az+32)*r)],right=[ax-10*Math.sin((az-32)*r),ay+10*Math.cos((az-32)*r)];
+        node("polygon",{points:ax+","+ay+" "+left.join(",")+" "+right.join(","),fill:color});
+        node("circle",{cx:238,cy:84,r:3,fill:color});
+        node("text",{x:78,y:151,fill:"currentColor","font-size":15,"text-anchor":"middle"},pretty(tilt,1)+"°");
+        node("text",{x:238,y:159,fill:"currentColor","font-size":15,"text-anchor":"middle"},pretty(az%360,1)+"°");
+      }
+      status.textContent=valid?"Нахил "+pretty(tilt,1)+"° · азимут "+pretty(az%360,1)+"° · DC "+(kwp===null?"—":pretty(kwp,3)+" кВтₚ"):"Вкажіть допустимі кути.";
+      const tags=[];
+      for(const [key,value] of [["tilt",tilt],["azimuth",az],["kwp",kwp]]){
+        const label={tilt:"Нахил",azimuth:"Азимут",kwp:"DC"}[key],v=key==="azimuth"&&value!==null?value%360:value;
+        tags.push(label+": "+(v===null?"не задано":saved?.confirmed?.includes(key)&&saved[key]===v?"підтверджено":key==="kwp"&&estimate?.kwp===v?"оцінка":"сценарій"));
+      }
+      source.textContent=tags.join(" · ");
+    };
+    for(const key of ["tilt","azimuth","kwp"])controls[key+slot].addEventListener("input",render);
+    add(card,element("h4","","PV"+slot),svg,status,source);grid.appendChild(card);render();
+  }
+  return wrap;
 }
 function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay(Date.now())){
   const box=element("details","product-analytics product-poa-history"),tools=element("div","product-analytics-controls"),body=element("div","");
@@ -900,6 +950,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
   const profileNote=element("p","subtle",profile?.state==="configured"?"Завантажено збережений інженерний профіль. Зміни полів діють лише в поточному сценарії.":profile?.state==="configuration_error"?"Помилка профілю: використано лише явні сценарні значення.":"Профіль не збережено: використовуються сценарні припущення.");
   box.appendChild(profileNote);
   box.appendChild(element("p","subtle","Базовий стан об’єкта: PV1 не має затінення (за інформацією власника); горизонт 0° та оптичні коефіцієнти затінення 1. Для PV2 затінення не уточнено. Редагування цих параметрів є лише моделюванням альтернативного сценарію."));
+  box.appendChild(arrayGeometryPreview(controls,profile));
   box.appendChild(horizonPreview(controls));
   if(profile?.scenario?.state==="estimated"){
     for(const a of profile.scenario.arrays){
@@ -949,6 +1000,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
 
   const optTools=element("div","product-analytics-controls"),optBody=element("div","");
   const optPeriod=settingsField(optTools,"Оптимізація","season","select",[["month","Місяць"],["season","Сезон"],["year","Рік"]]);
+  optPeriod.setAttribute("aria-label","Оптимізація");
   const thermal=settingsField(optTools,"Температурна модель","0","select",[["0","Без окремої корекції"],["1","NASA · температурна корекція"]]);
   const ac={};
   for(const slot of [1,2])for(const [key,label,value,min,max,step] of [["noct","NOCT, °C",45,25,75,.5],["gamma","Температурний коефіцієнт, 1/°C",-.0035,-.02,0,.0001]]){
@@ -963,6 +1015,9 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
   const scenarioCharts=element("details","solar-scenario-charts");add(scenarioCharts,element("summary","","Графіки опромінення та сценарного виробітку"),body);box.appendChild(scenarioCharts);
   scenarioCharts.addEventListener("toggle",()=>{if(scenarioCharts.open)refresh();});
   button.onclick=()=>{if(!scenarioCharts.open)scenarioCharts.open=true;else refresh();};
+  for(const field of [date,period,...Object.values(controls)])field.addEventListener("change",()=>{rev++;body.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));});
+  scenarioCharts.addEventListener("toggle",()=>{if(!scenarioCharts.open)rev++;});
+  box.addEventListener("toggle",()=>{if(!box.open)rev++;});
   let optRev=0;
   optimize.onclick=async()=>{
     const token=++optRev;
