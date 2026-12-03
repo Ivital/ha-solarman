@@ -379,7 +379,14 @@ def optimization_parameters(args):
     params["noct_c"]=number("noct",45,25,75)
     params["gamma_per_c"]=number("gamma",-.0035,-.02,0)
     for a in params["arrays"]:
-        raw=args.get("ac"+str(a["slot"]),"")
+        slot=str(a["slot"])
+        # Optional independent thermal scenario values; legacy shared inputs
+        # remain the defaults, without inventing module or mounting properties.
+        if "noct"+slot in args:
+            a["noct_c"]=number("noct"+slot,params["noct_c"],25,75)
+        if "gamma"+slot in args:
+            a["gamma_per_c"]=number("gamma"+slot,params["gamma_per_c"],-.02,0)
+        raw=args.get("ac"+slot,"")
         a["ac_kw"]=None if raw in ("",None) else number("ac"+str(a["slot"]),0,.01,1000)
         if a["ac_kw"] is not None and a["kwp"] is None:
             raise ValueError("AC limit requires explicit DC capacity")
@@ -406,8 +413,8 @@ def optimization_yield(poa_wh_m2,array,params,temperature=None):
     if params["thermal"]:
         if temperature is None:
             raise ValueError("Temperature required")
-        cell=temperature+(params["noct_c"]-20)*poa_wh_m2/800
-        factor=max(0,1+params["gamma_per_c"]*(cell-25))
+        cell=temperature+(array.get("noct_c",params["noct_c"])-20)*poa_wh_m2/800
+        factor=max(0,1+array.get("gamma_per_c",params["gamma_per_c"])*(cell-25))
     specific=poa_wh_m2/1000*array["pr"]*factor
     if array["ac_kw"] is not None:
         specific=min(specific,array["ac_kw"]/array["kwp"])
@@ -536,8 +543,10 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
         result["monthly"]=[{"month":i,"hours":m["hours"],"expected_hours":(intervals[i-1][1]-intervals[i-1][0])//3600,
                             "arrays":[{"slot":slot,"candidates":[{"tilt":t,"specific_kwh_kwp":round(v,6) if m["hours"] else None} for t,v in data.items()]} for slot,data in m["values"].items()]} for i,m in monthly.items()]
         result["strategies"]=[]
-        # Never optimize a recurring annual schedule from entirely missing months.
-        if all(m["hours"] for m in monthly.values()):
+        # A recurring schedule must not treat partially observed months as
+        # lower-energy months. Retain candidate grids but withhold annual plans.
+        result["annual_eligible"]=all(m["hours"]==m["expected_hours"] for m in result["monthly"])
+        if result["annual_eligible"]:
             for a in arrays:
                 slot=a["slot"]
                 grids=[m["values"][slot] for m in monthly.values()]

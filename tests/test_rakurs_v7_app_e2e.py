@@ -894,8 +894,10 @@ def run():
                             assert page.locator(".product-poa-history .weather-stat").count()==7
                             assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
                             poa=page.locator(".product-poa-history")
-                            assert poa.locator("input[type=number]").count()==13
-                            poa.get_by_role("button",name="Порівняти 19 кутів").click()
+                            assert poa.locator("input[type=number]").count()==15
+                            poa.get_by_label("PV2 · NOCT, °C").fill("55")
+                            with page.expect_request(lambda r:"/weather/poa/optimize?" in r.url and "noct2=55" in r.url and "noct1=45" in r.url):
+                                poa.get_by_role("button",name="Порівняти 19 кутів").click()
                             poa.locator("tbody tr").first.wait_for()
                             assert poa.locator("tbody tr").count()==38
                             assert poa.locator(".solar-tilt-chart svg").count()==1

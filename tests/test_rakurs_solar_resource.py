@@ -348,3 +348,30 @@ for bad in ({"version":True,"arrays":estimate["arrays"]},{"version":1,"arrays":[
     except ValueError:pass
     else:raise AssertionError("invalid estimated profile accepted")
 print("RAKURS_V78_ESTIMATED_CAPACITY_ISOLATION=PASS")
+
+# V78: independent thermal scenarios preserve legacy defaults and affect only
+# the selected array, across the same POA/temperature and clipping pipeline.
+shared=m.optimization_parameters({"thermal":"1","noct":"45","gamma":"-.0035"})
+separate=m.optimization_parameters({"thermal":"1","noct":"45","gamma":"-.0035","noct2":"55","gamma2":"-.004"})
+assert m.optimization_yield(800,shared["arrays"][0],shared,25)==m.optimization_yield(800,separate["arrays"][0],separate,25)
+assert math.isclose(m.optimization_yield(800,separate["arrays"][1],separate,25),.8*.8*(1-.004*35))
+assert m.optimization_yield(800,separate["arrays"][1],separate,25)<m.optimization_yield(800,shared["arrays"][1],shared,25)
+assert m.optimization_yield(800,separate["arrays"][1],{**separate,"thermal":False})==m.optimization_yield(800,opt["arrays"][1],opt)
+for bad in ({"noct1":"nan"},{"noct2":"76"},{"gamma1":".01"},{"gamma2":"-.03"}):
+    try:m.optimization_parameters(bad)
+    except ValueError:pass
+    else:raise AssertionError("invalid array thermal parameter")
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    sparse=[(n.midnight(date(2025,month,1)),0.,100.,0.,100.,0.,100.,0.,100.,0.,1.) for month in range(1,13)]
+    with patch.object(n,"connect_read",side_effect=lambda p:sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True)),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(sparse,meta,p)
+        r=m.optimization_report(date(2025,1,1),"year",opt,p)
+        assert all(v["hours"]==1 for v in r["monthly"])
+        assert r["annual_eligible"] is False and r["strategies"]==[]
+        lo=n.midnight(date(2025,1,1));hi=n.midnight(date(2026,1,1))
+        m.publish([(t,*sparse[0][1:]) for t in range(lo,hi,3600)],meta,p)
+        r=m.optimization_report(date(2025,1,1),"year",opt,p)
+        assert r["annual_eligible"] is True and r["complete"]
+        assert all(len(a["plans"])==4 for a in r["strategies"])
+print("RAKURS_V78_THERMAL_ARRAY_ISOLATION_AND_ANNUAL_COVERAGE=PASS")
