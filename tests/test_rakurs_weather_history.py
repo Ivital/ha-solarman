@@ -15,6 +15,15 @@ for key,(_,units,_,_) in m.FIELDS.items():
     payload["properties"]["parameter"][key]={"2025010100":0,"2025010101":-999}
 rows=m.normalize(payload,date(2025,1,1),date(2025,1,1))
 assert len(rows)==1 and rows[0][1:]==(0,)*len(m.COLS)
+# Provider fill, absent, null and invalid are distinct without changing values.
+from copy import deepcopy
+diagnostic_payload=deepcopy(payload)
+ghi=diagnostic_payload["properties"]["parameter"]["ALLSKY_SFC_SW_DWN"]
+ghi.update({"2025010102":None,"2025010103":True,"2025010104":2500,"2025010105":"0"})
+counts={}
+assert m.normalize(diagnostic_payload,date(2025,1,1),date(2025,1,1),diagnostics=counts)==rows
+assert counts["ghi_wh_m2"]=={"valid":1,"fill":1,"null":1,"invalid":3,"absent":18}
+assert all(sum(c.values())==24 for c in counts.values())
 data=[dict(zip(m.COLS,rows[0][1:]))]
 assert m.summarize(data,1)["ghi_wh_m2"]==0
 assert m.summarize(data,2)["ghi_wh_m2"] is None

@@ -55,7 +55,7 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
 
-def normalize(payload, start, end):
+def normalize(payload, start, end, diagnostics=None):
     header=payload["header"]
     if header.get("time_standard") != "UTC":
         raise ValueError("NASA POWER response is not UTC")
@@ -68,6 +68,7 @@ def normalize(payload, start, end):
         if not isinstance(params.get(key),dict):
             raise ValueError("Missing NASA parameter: "+key)
     rows=[]
+    counts={key:{reason:0 for reason in ("valid","absent","fill","null","invalid")} for key in FIELDS} if diagnostics is not None else None
     t=datetime.combine(start, datetime.min.time(), UTC)
     stop=datetime.combine(end+timedelta(days=1), datetime.min.time(), UTC)
     while t<stop:
@@ -75,22 +76,35 @@ def normalize(payload, start, end):
         values=[]
         for key,(_,_,low,high) in FIELDS.items():
             val=params[key].get(label)
-            if isinstance(val,bool) or not isinstance(val,(int,float)) or not math.isfinite(val) or val==fill or not low<=val<=high:
-                val=None
-            values.append(val)
+            if label not in params[key]:
+                reason="absent"
+            elif val is None:
+                reason="null"
+            elif isinstance(val,bool) or not isinstance(val,(int,float)) or not math.isfinite(val):
+                reason="invalid"
+            elif val==fill:
+                reason="fill"
+            elif not low<=val<=high:
+                reason="invalid"
+            else:
+                reason="valid"
+            if counts is not None:counts[key][reason]+=1
+            values.append(val if reason=="valid" else None)
         if any(v is not None for v in values):
             rows.append((int(t.timestamp()), *values))
         t+=timedelta(hours=1)
+    if diagnostics is not None:
+        diagnostics.update({FIELDS[k][0]:v for k,v in counts.items()})
     return rows
 
-def fetch(config,start,end):
+def fetch(config,start,end,diagnostics=None):
     q={"parameters":",".join(FIELDS),"community":"RE","longitude":config["longitude"],"latitude":config["latitude"],"start":start.strftime("%Y%m%d"),"end":end.strftime("%Y%m%d"),"format":"JSON","time-standard":"UTC"}
     req=Request("https://power.larc.nasa.gov/api/temporal/hourly/point?"+urlencode(q),headers={"User-Agent":"RAKURS weather history/1"})
     with build_opener(NoRedirect(), ProxyHandler({})).open(req,timeout=45) as response:
         raw=response.read(2_000_001)
     if len(raw)>2_000_000:
         raise ValueError("NASA response exceeds bounded payload")
-    return normalize(json.loads(raw),start,end)
+    return normalize(json.loads(raw),start,end,diagnostics=diagnostics)
 
 def connect_read(path=DB):
     st=path.stat()
@@ -312,12 +326,15 @@ def main():
         config=load_config()
         if not config:
             raise SystemExit("Configure the site coordinates first")
-        rows=fetch(config,args.start,args.start)
+        diagnostics={}
+        rows=fetch(config,args.start,args.start,diagnostics=diagnostics)
         summary=summarize([dict(zip(COLS,r[1:])) for r in rows],24)
-        print("NASA_PROBE_ROWS="+str(len(rows)))
-        print(json.dumps(summary,ensure_ascii=False))
-        if len(rows)!=24 or summary["ghi_wh_m2"] is None:
-            raise SystemExit("NASA probe lacks complete GHI coverage")
+        print("NASA_PROBE_ROWS="+str(len(rows)),flush=True)
+        print(json.dumps(summary,ensure_ascii=False),flush=True)
+        print("NASA_PROBE_FIELD_COUNTS="+json.dumps(diagnostics,sort_keys=True),flush=True)
+        if len(rows)!=24 or any(summary["coverage"][k]!=24 for k in COLS):
+            print("NASA_PROBE=PARTIAL SQLITE_WRITES=0 MYSQL_WRITES=0 MODBUS_COMMANDS=0",flush=True)
+            raise SystemExit(2)
         print("NASA_PROBE=PASS SQLITE_WRITES=0 MYSQL_WRITES=0 MODBUS_COMMANDS=0")
         return
     from .weather_run import track
