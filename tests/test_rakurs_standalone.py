@@ -649,6 +649,10 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(result["summary"]["incoming_kwh"],11)
         self.assertEqual(result["summary"]["outgoing_kwh"],9)
         self.assertEqual(result["summary"]["residual_kwh"],2)
+        self.assertEqual(result["consumption"]["mean_load_kw"],Decimal(5))
+        self.assertEqual(result["consumption"]["peak_interval_load"]["average_kw"],Decimal(5))
+        self.assertEqual(result["consumption"]["net_grid_import_kwh"],Decimal(1))
+        self.assertEqual(result["consumption"]["pv_to_load_energy_ratio_pct"],Decimal(140))
         self.assertEqual(result["shared_comparison"]["load_energy_total"]["different"],1)
         self.assertEqual(result["buckets"][0]["shared_comparison"]["load_energy_total"]["delta"],1)
         self.assertFalse(result["physical_loss_verified"])
@@ -657,10 +661,12 @@ class StandaloneMySqlTests(unittest.TestCase):
         for k,v in values.items():channels[k]=reading(v,lo+timedelta(minutes=10),hi,"partial")
         result=module.balance_report(base)
         self.assertEqual(result["summary"]["matched_seconds"],3000)
+        self.assertEqual(result["consumption"]["mean_load_kw"],Decimal(6))
         self.assertEqual(result["summary"]["full_buckets"],0)
         self.assertEqual(result["summary"]["residual_kwh"],2)
         channels["pv1"]=reading(3,status="reset")
         self.assertIsNone(module.balance_report(base)["summary"]["residual_kwh"])
+        self.assertIsNone(module.balance_report(base)["consumption"]["mean_load_kw"])
 
     def test_inverter_analytics_exact_frames_and_units(self):
         from datetime import timedelta
@@ -771,6 +777,10 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(s["charge_kwh"],4)
         self.assertEqual(s["discharge_kwh"],2)
         self.assertEqual(s["throughput_kwh"],6)
+        self.assertEqual(r["operation"]["interval_counts"],{"charge_only":0,"discharge_only":0,"both":1,"idle":0})
+        self.assertEqual(r["operation"]["excluded"],{"missing_or_invalid":0,"unaligned":1})
+        self.assertEqual(r["operation"]["mean_charge_kw"],4)
+        self.assertEqual(r["operation"]["mean_discharge_kw"],2)
         self.assertEqual(s["equivalent_full_cycles"],Decimal(".3"))
         self.assertEqual(s["coverage_pct"],50)
         self.assertEqual(s["statistics"]["battery_soc"]["mean"],60)
@@ -779,6 +789,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["equivalent_full_cycles"])
         counters[(0,"battery_charge_total")]["decreases"]=1
         self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["throughput_kwh"])
+        self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["operation"]["mean_charge_kw"])
 
     def test_anomaly_screening_grouped_exact_frames(self):
         from datetime import timedelta

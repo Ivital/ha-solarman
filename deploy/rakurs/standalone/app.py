@@ -1394,6 +1394,26 @@ def allocation_bounds_report(buckets, expected_seconds):
             "excluded":counts,"metrics":metrics,"buckets":details}
 
 
+def consumption_indicators(buckets,totals,matched_seconds):
+    """Matched-window demand, not instantaneous peaks or source attribution."""
+    if not matched_seconds:
+        return {"mean_load_kw":None,"peak_interval_load":None,
+                "net_grid_import_kwh":None,"pv_to_load_energy_ratio_pct":None}
+    peaks=[]
+    for row in buckets:
+        balance=row.get("balance")
+        if balance is None:continue
+        load=counter_window(row["channels"]["load_energy_total"])[2]
+        average=load*3600/Decimal(str(balance["seconds"]))
+        peaks.append({"average_kw":average,"first_at":balance["first_at"],"last_at":balance["last_at"],
+                      "local_key":row["local_key"]})
+    load=totals["load_energy_total"]
+    return {"mean_load_kw":load*3600/Decimal(str(matched_seconds)),
+            "peak_interval_load":max(peaks,key=lambda r:r["average_kw"]) if peaks else None,
+            "net_grid_import_kwh":totals["grid_import_total"]-totals["grid_export_total"],
+            "pv_to_load_energy_ratio_pct":100*(totals["pv1"]+totals["pv2"])/load if load>0 else None}
+
+
 def balance_report(profile):
     """Algebra of stored counter deltas, not a physical efficiency/loss claim."""
     totals={k:Decimal(0) for k in BALANCE_CHANNELS}
@@ -1466,6 +1486,7 @@ def balance_report(profile):
             "aggregation_verified":False,"physical_loss_verified":False,
             "method":"exact_shared_counter_windows_primary_slot_1",
             "allocation_bounds":allocation_bounds_report(output,expected_seconds),
+            "consumption":consumption_indicators(output,totals,matched_seconds),
             "summary":summary,"sampling":{"method":"maximum_observed_gap_within_matched_windows","continuity_verified":False,"channels":sampling},"shared_comparison":shared_stats,"buckets":output}
 
 
@@ -1550,6 +1571,21 @@ def battery_analytics_report(buckets,counters,measurements,capacity=None,source=
                        "statistics":{k:battery_statistics([measurements[(i,k)]] if (i,k) in measurements else []) for k in BATTERY_STATS}})
     stats={k:battery_statistics([r for (i,key),r in measurements.items() if key==k]) for k in BATTERY_STATS}
     throughput=charge+discharge
+    activity={"charge_only":0,"discharge_only":0,"both":0,"idle":0}
+    excluded={"missing_or_invalid":0,"unaligned":0}
+    for item in output:
+        energy=item["energy"]
+        if energy is None:
+            excluded[item["state"]]+=1
+            continue
+        charging=energy["charge_kwh"]>0
+        discharging=energy["discharge_kwh"]>0
+        activity["both" if charging and discharging else "charge_only" if charging else "discharge_only" if discharging else "idle"]+=1
+    hours=Decimal(str(matched_seconds))/3600 if matched_seconds else None
+    operation={"interval_counts":activity,"excluded":excluded,
+               "mean_charge_kw":charge/hours if hours else None,
+               "mean_discharge_kw":discharge/hours if hours else None,
+               "mean_throughput_kw":throughput/hours if hours else None}
     summary={"matched_intervals":matched,"full_intervals":full,"expected_intervals":len(buckets),
              "matched_seconds":matched_seconds,"expected_seconds":expected_seconds,
              "coverage_pct":round(100*matched_seconds/expected_seconds,4) if expected_seconds else 0,
@@ -1560,6 +1596,7 @@ def battery_analytics_report(buckets,counters,measurements,capacity=None,source=
              "statistics":stats}
     return {"state":"available" if matched or any(v["valid_samples"] for v in stats.values()) else "no_data",
             "source":source,"source_slot":1,"capacity_kwh":capacity,"summary":summary,"buckets":output,
+            "operation":operation,
             "physical_efficiency_verified":False,"physical_capacity_verified":False,
             "method":"matched_counter_windows_and_unweighted_sample_statistics"}
 

@@ -1313,6 +1313,13 @@ function renderBatteryAnalytics(cycle,host,devices){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+(value==null?"":" "+unit)),element("small","subtle",note));tiles.appendChild(tile);
       }
       add(out,tiles,element("p","subtle",s.matched_intervals+" / "+s.expected_intervals+" узгоджених інтервалів · "+s.full_intervals+" повних · "+fmt(s.coverage_pct)+"% тривалості вікон. Внутрішні прогалини не оцінюються за межами лічильників."),solarExportButton(data,"battery-analytics"));
+      if(data.operation){
+        const o=data.operation,c=o.interval_counts,activity=element("div","weather-stats");
+        for(const [label,value,unit] of [["Лише заряд",c.charge_only,"інтервалів"],["Лише розряд",c.discharge_only,"інтервалів"],["Заряд і розряд в одному вікні",c.both,"інтервалів"],["Нульовий оборот",c.idle,"інтервалів"],["Середня потужність заряду",o.mean_charge_kw,"кВт"],["Середня потужність розряду",o.mean_discharge_kw,"кВт"],["Середня інтенсивність обороту",o.mean_throughput_kw,"кВт"]]){
+          const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+(value==null?"":" "+unit)));activity.appendChild(tile);
+        }
+        add(out,element("h3","","Режими роботи АКБ за лічильниками"),activity,element("p","subtle","Кількість інтервалів, не час роботи. Заряд і розряд у межах одного вікна не означають одночасні потоки. Середня потужність за всіма узгодженими вікнами, включно з нульовими. Виключено: відсутні/некоректні "+o.excluded.missing_or_invalid+", неузгоджені "+o.excluded.unaligned+"."));
+      }
       const labels={battery_soc:["SOC","%"],battery_soh:["SOH · BMS","%"],battery_temperature:["Температура","°C"],battery_power:["Потужність","кВт"],battery_voltage:["Напруга","В"],battery_current:["Струм","А"]};
       const stats=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),rows=element("tbody","");
       for(const h of ["Показник","Мін.","Середнє","Макс.","Коректні / усі записи"])tr.appendChild(element("th","",h));head.appendChild(tr);
