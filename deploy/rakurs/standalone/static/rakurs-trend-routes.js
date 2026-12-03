@@ -143,11 +143,12 @@ async function renderTrends(cycle) {
   const comparison=renderComparativeAnalytics(cycle,devices,energy);
   const balance=element("section","product-analytics hourly-balance");main.appendChild(balance);
   renderHourlyBalance(balance,cycle,ranges.analysis);
-  await Promise.allSettled([comparison,trends]);
-  if(!current(cycle))return;
+  // Mount independent sections synchronously; keep profile network loading
+  // intersection-driven. A slow counter report cannot hide other controls.
   const energyProfile=element("section","product-analytics rakurs-energy-section");
   main.appendChild(energyProfile);renderEnergyProfile(energyProfile,cycle,ranges.analysis.end,true);
   main.appendChild(energy);
+  await Promise.allSettled([comparison,trends]);
 }
 
 // Independent report comparison and observed energy counters, on existing Graphs route.
@@ -175,12 +176,12 @@ async function renderComparativeAnalytics(cycle,devices,energy){
     const dates=devices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
     if(!dates.length){body.replaceChildren(createEmpty("Немає часу запису","Неможливо визначити спільний період."));return;}
     const {start,end}=ranges.analysis;
-    const results=await Promise.allSettled(devices.map(d=>api("/history/range?device="+encodeURIComponent(d.device_key)+"&key="+metric[0]+"&start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString().replace(/Z$/,"999Z"))+"&resolution=auto")));
+    const history=Promise.allSettled(devices.map(d=>api("/history/range?device="+encodeURIComponent(d.device_key)+"&key="+metric[0]+"&start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString().replace(/Z$/,"999Z"))+"&resolution=auto")));
+    const forecastRequest=metric[0]==="pv_power" && end>=Date.now()-3600000 && start<Date.now()+72*3600000
+      ?api("/solar-forecast").catch(()=>null):Promise.resolve(null);
+    const [results,data]=await Promise.all([history,forecastRequest]);
     let forecast=[];
-    if(metric[0]==="pv_power" && end>=Date.now()-3600000 && start<Date.now()+72*3600000){
-      const data=await api("/solar-forecast").catch(()=>null);
-      if(data?.state==="available")forecast=(data.arrays||[]).map(a=>({label:"Прогноз PV "+a.slot,key:"pv_power",slot:Number(a.slot),forecast:true,points:(a.hours||[]).filter(h=>Date.parse(h.start_utc)>=start && Date.parse(h.start_utc)<=end).map(h=>({observed_at_utc:h.start_utc,value_decimal:h.kw}))})).filter(l=>l.points.length);
-    }
+    if(data?.state==="available")forecast=(data.arrays||[]).map(a=>({label:"Прогноз PV "+a.slot,key:"pv_power",slot:Number(a.slot),forecast:true,points:(a.hours||[]).filter(h=>Date.parse(h.start_utc)>=start && Date.parse(h.start_utc)<=end).map(h=>({observed_at_utc:h.start_utc,value_decimal:h.kw}))})).filter(l=>l.points.length);
     if(!current(cycle)||token!==requestNo)return;
     clear(body);
     const card=element("article","product-comparison-card product-comparison-full");

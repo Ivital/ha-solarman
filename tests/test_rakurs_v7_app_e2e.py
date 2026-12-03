@@ -72,6 +72,8 @@ class TestServer(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.startup_gate = threading.Event()
         self.startup_gate.set()
+        self.counter_report_gate = threading.Event()
+        self.counter_report_gate.set()
 
     def record(self, verb, target):
         with self.lock:
@@ -248,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"state":"feasible_scenario","parameters":{"pv_mode":"zero"},"summary":{"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":4,"pv_kwh":0,"excess_pv_kwh":0,"end_soc":20},"hours":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","history_samples":7,"scenario_load_kwh":4,"pv_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0}]})
         elif path == "/api/v1/battery/analytics":
             stat={"samples":3,"valid_samples":3,"mean":60,"min":50,"max":70}
-            self.reply({"state":"available","capacity_kwh":None,"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]})
+            self.reply({"state":"available","capacity_kwh":None,"operation":{"interval_counts":{"charge_only":0,"discharge_only":0,"both":1,"idle":0},"excluded":{"missing_or_invalid":23,"unaligned":0},"mean_charge_kw":4,"mean_discharge_kw":2,"mean_throughput_kw":6},"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]})
         elif path == "/api/v1/bms/history":
             if "at" in args:
                 self.reply({"modules":{"1":{"cell_1_voltage":3310,"cell_2_voltage":3350},"2":{"min_cell_voltage":3300,"max_cell_voltage":3360}}})
@@ -295,7 +297,7 @@ class Handler(BaseHTTPRequestHandler):
             stat={"count":2,"mean":3,"min":2,"max":4,"max_at":MEASURED}
             self.reply({"state":"available","frame_count":2,"active_power_floor_kw":.1,"inverters":[{"slot":slot,"device_key":D1 if slot==1 else D2,"pv":stat,"ac_output":stat,"temperature":stat,"simultaneous_pv_ac_samples":2,"pv_minus_mppt_sum_kw":stat,"trackers":[{"mppt":n,"power":stat,"voltage":stat,"current":stat,"aligned_triplets":2,"active_triplets":1,"active_absolute_residual_kw":stat} for n in (1,2)]} for slot in (1,2)],"comparisons":{k:{"slot1":stat,"slot2":stat,"absolute_difference":stat} for k in ("pv_power","output_power","inverter_temperature","pv1_power","pv2_power")}})
         elif path == "/api/v1/energy/balance":
-            self.reply({"period":args.get("period",["day"])[0],"date":args.get("date",["2026-11-25"])[0],"summary":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2,"matched_buckets":1,"expected_buckets":24,"full_buckets":1,"matched_seconds":3600,"expected_seconds":86400,"coverage_pct":4.1667,"channels":{"pv1":3,"pv2":4,"load_energy_total":5,"grid_import_total":2,"grid_export_total":1,"battery_charge_total":3,"battery_discharge_total":2}},"shared_comparison":{"load_energy_total":{"aligned":0,"different":1,"unaligned":0,"unavailable":23}},"buckets":[{"local_key":"02:00+0200","state":"full","balance":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2}}]})
+            self.reply({"period":args.get("period",["day"])[0],"date":args.get("date",["2026-11-25"])[0],"consumption":{"mean_load_kw":5,"peak_interval_load":{"average_kw":5,"first_at":"2025-01-01T00:00:00Z","last_at":"2025-01-01T01:00:00Z"},"net_grid_import_kwh":1,"pv_to_load_energy_ratio_pct":140},"summary":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2,"matched_buckets":1,"expected_buckets":24,"full_buckets":1,"matched_seconds":3600,"expected_seconds":86400,"coverage_pct":4.1667,"channels":{"pv1":3,"pv2":4,"load_energy_total":5,"grid_import_total":2,"grid_export_total":1,"battery_charge_total":3,"battery_discharge_total":2}},"shared_comparison":{"load_energy_total":{"aligned":0,"different":1,"unaligned":0,"unavailable":23}},"buckets":[{"local_key":"02:00+0200","state":"full","balance":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2}}]})
         elif path == "/api/v1/weather/pv-profile":
             self.reply({"state":"configured","profile":{"arrays":[{"slot":1,"confirmed":["azimuth"]},{"slot":2,"confirmed":["azimuth"]}]},"parameters":{"tilt1":60,"tilt2":60,"azimuth1":220,"azimuth2":220,"kwp1":None,"kwp2":None,"pr1":.8,"pr2":.8,"albedo":.2,"noct":45,"gamma":-.0035,"ac1":None,"ac2":None}})
         elif path == "/api/v1/weather/pv-forecast":
@@ -342,6 +344,9 @@ class Handler(BaseHTTPRequestHandler):
                 hours.append({"start":a,"end":b,"label":f"{h:02}:00","offset":"+0200","channels":channels,"comparison":matches if args.get("compare")==["1"] else {}})
             self.reply({"hours":hours,"prior_day":(day-timedelta(days=1)).date().isoformat(),"sources":{key:{"key":"pv_energy_total" if key.startswith("pv") else key,"device":D2 if key=="pv2" else D1} for key in keys}})
         elif path == "/api/v1/energy":
+            if not self.server.counter_report_gate.wait(timeout=45):
+                self.reply({"error":"counter report gate timeout"},503)
+                return
             self.reply({"period":args.get("period",["day"])[0],"start":"2026-11-24T22:00:00Z","anchor":MEASURED,"daily":[{"day":"2026-11-24","value":"12.5"}],"counters":[{"key":"pv_energy_total","unit":"кВт·год","value":"12.5","samples":8,"first_at":"2026-11-24T22:00:00Z","last_at":MEASURED,"decreases":"0"}],"aggregate_verified":False})
         elif path == "/api/v1/history/range" and args.get("device") and "start" in args:
             key=args.get("key",[""])[0]
@@ -755,6 +760,8 @@ def run():
                             battery_analytics.get_by_text("Еквівалентні повні цикли",exact=True).wait_for()
                             assert "Потрібна корисна ємність" in battery_analytics.inner_text()
                             assert "1 / 24" in battery_analytics.inner_text()
+                            assert "Режими роботи АКБ за лічильниками" in battery_analytics.inner_text()
+                            assert "Середня інтенсивність обороту" in battery_analytics.inner_text()
                             assert "Напруга · В" in battery_analytics.inner_text()
                             assert "Струм · А" in battery_analytics.inner_text()
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}.png"))
@@ -967,6 +974,10 @@ def run():
                             assert "Збережені випуски" in accuracy.inner_text()
                             assert "1 / 2" in accuracy.inner_text()
                             assert "1 завершених / 2 майбутніх годин" in accuracy.inner_text()
+                            accuracy.get_by_label("Горизонт прогнозу").select_option("12-24")
+                            with page.expect_request(lambda r:"/weather/pv-forecast/accuracy?" in r.url and "lead_band=12-24" in r.url):
+                                accuracy.get_by_role("button",name="Перевірити прогноз").click()
+                            accuracy.get_by_text("WAPE",exact=True).first.wait_for()
                             accuracy.screenshot(path=str(OUT/f"solar-forecast-accuracy-{width}.png"))
 
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()
@@ -1097,6 +1108,8 @@ def run():
                             assert comparison.locator("tbody tr").count()==7
                             assert all(row.locator("td").nth(3).inner_text()=="—" and row.locator("td").nth(4).inner_text()=="—" for row in comparison.locator("tbody tr").all())
                             flow.screenshot(path=str(OUT/f"balance-flow-{width}.png"))
+                            assert "Профіль споживання" in balance.inner_text()
+                            assert "Нетто-імпорт" in balance.inner_text()
                             balance.screenshot(path=str(OUT/f"energy-balance-{width}.png"))
                             inv=page.locator(".parallel-inverter-analytics")
                             inv.locator("summary").first.click()
@@ -1134,6 +1147,32 @@ def run():
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
+                # V77: hold the independent counter report while the energy
+                # profile mounts and loads on scroll; no wall-clock speed gate.
+                for width,height in [(390,844),(1440,900)]:
+                    context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")
+                    page=context.new_page();server.scenario="normal"
+                    server.counter_report_gate.clear()
+                    try:
+                        page.goto(base+"/#/trends",wait_until="load")
+                        page.wait_for_selector(".product-counter-report")
+                        assert "Розрахунок за лічильниками" in page.locator(".product-counter-report").inner_text()
+                        profile=page.locator(".rakurs-energy-section")
+                        profile.scroll_into_view_if_needed()
+                        profile.locator(".rakurs-energy-coverage").wait_for(timeout=20000)
+                        assert page.locator(".product-counter-report .product-energy-row").count()==0
+                        assert page.locator(".product-counter-report").is_visible()
+                        if width==390:
+                            profile.locator(".rakurs-chart-action").first.wait_for()
+                            assert all(v>=44 for v in profile.locator(".rakurs-chart-action:visible").evaluate_all("els=>els.map(e=>e.getBoundingClientRect().height)"))
+                    finally:
+                        server.counter_report_gate.set()
+                    try:
+                        page.wait_for_selector(".product-counter-report .product-energy-row",timeout=20000)
+                        assert page.locator(".product-counter-report .product-energy-row").count()==12
+                    finally:
+                        context.close()
+                print("RAKURS_V77_INDEPENDENT_TREND_SECTIONS_AND_TOUCH_TARGETS=PASS")
                 # Local-only layout options persist and never remove the physical diagram.
                 context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
                 page=context.new_page();server.scenario="normal"

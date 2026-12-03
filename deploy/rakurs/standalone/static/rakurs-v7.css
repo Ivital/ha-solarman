@@ -913,6 +913,7 @@ body[data-theme] .mobile-menu-empty[hidden]{display:none!important}
 .rv7 .rv7-pill.is-polling-off{color:var(--ux-warn);background:var(--ux-warn-bg);border:1px solid var(--ux-solar-line)}
 .rv7 .rv7-arrange,.rakurs-energy-section .rv7-range,body[data-theme] .rakurs-chart-actions .rakurs-chart-action{border:1px solid var(--v7-line,var(--ux-line));background:var(--v7-card-alt,var(--ux-subtle));color:var(--v7-primary,var(--ux-link));border-radius:8px;padding:6px 10px;min-height:34px}
 .rv7 .rv7-arrange[aria-pressed=true],body[data-theme] .rakurs-chart-actions .rakurs-chart-action:hover{background:var(--v7-accent-bg,var(--ux-raised))}
+@media(max-width:760px){body[data-theme] .rakurs-chart-actions .rakurs-chart-action,body[data-theme] .product-zoom-controls button{min-height:44px;min-width:44px}}
 .rv7 .rv7-shell{gap:10px}
 .rakurs-energy-section{margin-top:10px}
 .rakurs-energy-body{gap:8px}

@@ -649,6 +649,10 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(result["summary"]["incoming_kwh"],11)
         self.assertEqual(result["summary"]["outgoing_kwh"],9)
         self.assertEqual(result["summary"]["residual_kwh"],2)
+        self.assertEqual(result["consumption"]["mean_load_kw"],Decimal(5))
+        self.assertEqual(result["consumption"]["peak_interval_load"]["average_kw"],Decimal(5))
+        self.assertEqual(result["consumption"]["net_grid_import_kwh"],Decimal(1))
+        self.assertEqual(result["consumption"]["pv_to_load_energy_ratio_pct"],Decimal(140))
         self.assertEqual(result["shared_comparison"]["load_energy_total"]["different"],1)
         self.assertEqual(result["buckets"][0]["shared_comparison"]["load_energy_total"]["delta"],1)
         self.assertFalse(result["physical_loss_verified"])
@@ -657,10 +661,12 @@ class StandaloneMySqlTests(unittest.TestCase):
         for k,v in values.items():channels[k]=reading(v,lo+timedelta(minutes=10),hi,"partial")
         result=module.balance_report(base)
         self.assertEqual(result["summary"]["matched_seconds"],3000)
+        self.assertEqual(result["consumption"]["mean_load_kw"],Decimal(6))
         self.assertEqual(result["summary"]["full_buckets"],0)
         self.assertEqual(result["summary"]["residual_kwh"],2)
         channels["pv1"]=reading(3,status="reset")
         self.assertIsNone(module.balance_report(base)["summary"]["residual_kwh"])
+        self.assertIsNone(module.balance_report(base)["consumption"]["mean_load_kw"])
 
     def test_inverter_analytics_exact_frames_and_units(self):
         from datetime import timedelta
@@ -771,6 +777,10 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(s["charge_kwh"],4)
         self.assertEqual(s["discharge_kwh"],2)
         self.assertEqual(s["throughput_kwh"],6)
+        self.assertEqual(r["operation"]["interval_counts"],{"charge_only":0,"discharge_only":0,"both":1,"idle":0})
+        self.assertEqual(r["operation"]["excluded"],{"missing_or_invalid":0,"unaligned":1})
+        self.assertEqual(r["operation"]["mean_charge_kw"],4)
+        self.assertEqual(r["operation"]["mean_discharge_kw"],2)
         self.assertEqual(s["equivalent_full_cycles"],Decimal(".3"))
         self.assertEqual(s["coverage_pct"],50)
         self.assertEqual(s["statistics"]["battery_soc"]["mean"],60)
@@ -779,6 +789,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["equivalent_full_cycles"])
         counters[(0,"battery_charge_total")]["decreases"]=1
         self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["summary"]["throughput_kwh"])
+        self.assertIsNone(module.battery_analytics_report(buckets,counters,samples)["operation"]["mean_charge_kw"])
 
     def test_anomaly_screening_grouped_exact_frames(self):
         from datetime import timedelta
@@ -1345,6 +1356,35 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(report.call_count,1)
             for suffix in ["date=2025-02-30&period=day","date=2024-01-01&period=day","date=2025-01-01&period=week"]:
                 self.assertEqual(self.client.get("/api/v1/weather/history?"+suffix).status_code,400)
+            remote.assert_not_called()
+
+    def test_v77_forecast_accuracy_band_and_rejection_counts(self):
+        from datetime import timezone
+        lo=datetime(2026,11,25)
+        buckets=[(lo,lo+timedelta(hours=1),"00:00","00:00+0000"),
+                 (lo+timedelta(hours=1),lo+timedelta(hours=2),"01:00","01:00+0000"),
+                 (lo+timedelta(hours=2),lo+timedelta(hours=3),"02:00","02:00+0000")]
+        stamp=int(lo.replace(tzinfo=timezone.utc).timestamp())
+        predictions={(1,stamp):{"issued_at":stamp-21600,"forecast_kwh":3.},
+                     (1,stamp+3600):{"issued_at":stamp-21600,"forecast_kwh":1.}}
+        counters={(10,0):{"first_at":lo,"last_at":lo+timedelta(hours=1),"n":2,
+                           "valid_n":2,"unit":"kWh","opening":Decimal("0"),"closing":Decimal("2"),"decreases":0}}
+        report=module.pv_forecast_accuracy_report(buckets,[{"slot_no":1,"id":10}],counters,predictions,stamp+10800,"6-12")
+        a,b=report["arrays"]
+        self.assertEqual((a["matched_hours"],a["no_forecast_hours"],a["unmatched_forecast_hours"]),(1,1,1))
+        self.assertEqual(a["unmatched_reasons"],{"missing":1})
+        self.assertEqual(a["pairs"][0]["lead_hours"],6)
+        self.assertEqual(a["wape_pct"],50)
+        self.assertIsNone(b["mae_kwh"])
+        self.assertFalse(report["archive_provenance_verified"])
+        with patch("standalone.pv_forecast.forecast_history_details",return_value=("not_configured",{},{})) as history,patch("standalone.pv_forecast.weather.retrieve") as remote:
+            url="/api/v1/weather/pv-forecast/accuracy?date=2026-11-25&period=day"
+            self.assertEqual(self.client.get(url+"&lead_band=bad").status_code,400)
+            history.assert_not_called()
+            response=self.client.get(url+"&lead_band=24-48")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json()["lead_band"],"24-48")
+            self.assertEqual(history.call_args.kwargs["lead_band"],"24-48")
             remote.assert_not_called()
 
     def test_independent_pv_forecast_disabled_no_network(self):

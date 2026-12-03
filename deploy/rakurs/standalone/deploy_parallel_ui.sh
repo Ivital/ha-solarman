@@ -125,6 +125,8 @@ python3 tests/test_rakurs_solar_resource.py
 python3 -m py_compile "$HERE/cams_refresh.py" "$HERE/weather_status.py" "$HERE/weather_run.py" "$HERE/pv_forecast.py" "$HERE/pv_profile.py"
 bash -n "$HERE/install_cams_timer.sh"
 bash "$HERE/install_cams_timer.sh" --check
+bash -n "$HERE/install_pv_timer.sh"
+bash "$HERE/install_pv_timer.sh" --check
 python3 "$HERE/rebuild_generated_archive.py" --check
 bash -n "$HERE/install_alert_monitor.sh"
 bash "$HERE/install_alert_monitor.sh" --check

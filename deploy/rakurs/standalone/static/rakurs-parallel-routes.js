@@ -126,6 +126,13 @@ async function renderEnergyBalance(cycle,host,devices){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(value)+(value==null?"":" кВт·год")),element("small","subtle",note));stats.appendChild(tile);
       }
       add(out,stats,element("p","subtle",s.matched_buckets+" / "+s.expected_buckets+" інтервалів · "+s.full_buckets+" повних · "+pretty(s.coverage_pct,2)+"% тривалості узгоджених вікон. Підсумки лише за ними."));
+      if(data.consumption){
+        const c=data.consumption,peak=c.peak_interval_load,tiles=element("div","weather-stats");
+        for(const [label,value,unit,note] of [["Середнє навантаження",c.mean_load_kw,"кВт","Енергія / тривалість узгоджених вікон"],["Найбільше середнє навантаження",peak?.average_kw,"кВт",peak?"Вікно "+time(peak.first_at)+" – "+time(peak.last_at):"Немає узгоджених вікон"],["Нетто-імпорт",c.net_grid_import_kwh,"кВт·год","Імпорт − експорт"],["PV / споживання",c.pv_to_load_energy_ratio_pct,"%","Відношення енергій, не частка автономності"]]){
+          const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(value)+(value==null?"":" "+unit)),element("small","subtle",note));tiles.appendChild(tile);
+        }
+        add(out,element("h3","","Профіль споживання"),tiles,element("p","subtle","Пікове середнє за вибраним інтервалом не є миттєвим максимумом. Спільні лічильники з Deye №1; усі показники лише за узгодженими вікнами."));
+      }
       const diagram=productCharts()?.balanceDiagram?.(s);
       if(diagram)add(out,element("h3","","Структура енергетичних потоків"),diagram,element("p","subtle","Потоки через спільний вузол обліку. Нев’язка позначається окремо; це не виміряні втрати та не розподіл від конкретного джерела до споживача."));
       const compare=element("details",""),compareControls=element("div","product-analytics-controls"),compareOut=element("div","");

@@ -55,7 +55,7 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
 
-def normalize(payload, start, end):
+def normalize(payload, start, end, diagnostics=None):
     header=payload["header"]
     if header.get("time_standard") != "UTC":
         raise ValueError("NASA POWER response is not UTC")
@@ -68,6 +68,7 @@ def normalize(payload, start, end):
         if not isinstance(params.get(key),dict):
             raise ValueError("Missing NASA parameter: "+key)
     rows=[]
+    counts={key:{reason:0 for reason in ("valid","absent","fill","null","invalid")} for key in FIELDS} if diagnostics is not None else None
     t=datetime.combine(start, datetime.min.time(), UTC)
     stop=datetime.combine(end+timedelta(days=1), datetime.min.time(), UTC)
     while t<stop:
@@ -75,22 +76,35 @@ def normalize(payload, start, end):
         values=[]
         for key,(_,_,low,high) in FIELDS.items():
             val=params[key].get(label)
-            if isinstance(val,bool) or not isinstance(val,(int,float)) or not math.isfinite(val) or val==fill or not low<=val<=high:
-                val=None
-            values.append(val)
+            if label not in params[key]:
+                reason="absent"
+            elif val is None:
+                reason="null"
+            elif isinstance(val,bool) or not isinstance(val,(int,float)) or not math.isfinite(val):
+                reason="invalid"
+            elif val==fill:
+                reason="fill"
+            elif not low<=val<=high:
+                reason="invalid"
+            else:
+                reason="valid"
+            if counts is not None:counts[key][reason]+=1
+            values.append(val if reason=="valid" else None)
         if any(v is not None for v in values):
             rows.append((int(t.timestamp()), *values))
         t+=timedelta(hours=1)
+    if diagnostics is not None:
+        diagnostics.update({FIELDS[k][0]:v for k,v in counts.items()})
     return rows
 
-def fetch(config,start,end):
+def fetch(config,start,end,diagnostics=None):
     q={"parameters":",".join(FIELDS),"community":"RE","longitude":config["longitude"],"latitude":config["latitude"],"start":start.strftime("%Y%m%d"),"end":end.strftime("%Y%m%d"),"format":"JSON","time-standard":"UTC"}
     req=Request("https://power.larc.nasa.gov/api/temporal/hourly/point?"+urlencode(q),headers={"User-Agent":"RAKURS weather history/1"})
     with build_opener(NoRedirect(), ProxyHandler({})).open(req,timeout=45) as response:
         raw=response.read(2_000_001)
     if len(raw)>2_000_000:
         raise ValueError("NASA response exceeds bounded payload")
-    return normalize(json.loads(raw),start,end)
+    return normalize(json.loads(raw),start,end,diagnostics=diagnostics)
 
 def connect_read(path=DB):
     st=path.stat()
@@ -159,6 +173,28 @@ def chunk_coverage(con, start, end):
     counts=con.execute("SELECT count(*),"+",".join("count("+c+")" for c in COLS)+
                        " FROM weather WHERE stamp>=? AND stamp<?",(lo,hi)).fetchone()
     return (hi-lo)//3600, dict(zip(("rows",*COLS),counts))
+
+def repair_plan(con,start,end):
+    """Exact UTC-day gaps, grouped into bounded requests; no external calls."""
+    if not FIRST-timedelta(days=1)<=start<=end or (end-start).days>1096:
+        raise ValueError("Invalid repair horizon")
+    lo,hi=utc_day_start(start),utc_day_start(end+timedelta(days=1))
+    counts={r[0]:r[1:] for r in con.execute(
+        "SELECT stamp/86400,count(*),"+",".join("count("+c+")" for c in COLS)+
+        " FROM weather WHERE stamp>=? AND stamp<? AND stamp%3600=0 GROUP BY stamp/86400",(lo,hi))}
+    plans=[]
+    for stamp in range(lo,hi,86400):
+        day=datetime.fromtimestamp(stamp,UTC).date()
+        missing={k:24-v for k,v in zip(("rows",*COLS),counts.get(stamp//86400,(0,)*(len(COLS)+1))) if v<24}
+        if not missing:continue
+        previous=plans[-1] if plans else None
+        if previous and previous["end"]+timedelta(days=1)==day and previous["fields"]==list(missing) and (day-previous["start"]).days<31:
+            previous["end"]=day
+            for k,v in missing.items():previous["missing"][k]+=v
+        else:
+            plans.append({"start":day,"end":day,"fields":list(missing),"missing":missing})
+    return [{**p,"start":p["start"].isoformat(),"end":p["end"].isoformat()} for p in plans]
+
 
 def publish_chunk(config, rows, path, gid):
     """Each valid chunk is a complete atomic archive update; preserve old non-null values."""
@@ -254,6 +290,7 @@ def main():
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--apply",action="store_true")
     mode.add_argument("--probe",action="store_true",help="One UTC day, validate response without writing archive")
+    mode.add_argument("--plan-repair",action="store_true",help="Local read-only UTC repair plan; no provider calls")
     parser.add_argument("--approve-location-sharing",action="store_true")
     window=parser.add_mutually_exclusive_group()
     window.add_argument("--start",type=date.fromisoformat)
@@ -267,6 +304,18 @@ def main():
     if not FIRST<=args.start<=args.end<=datetime.now(UTC).date()-timedelta(days=8) or (args.end-args.start).days>1096:
         parser.error("Invalid date range; latest allowed date is eight days ago")
     print("NASA_RANGE",args.start,args.end)
+    if args.plan_repair:
+        from .solar_forecast import load_config
+        config=load_config()
+        if not config:raise SystemExit("Site configuration missing")
+        con=connect_read(DB)
+        try:
+            verify_site(con,config)
+            plans=repair_plan(con,args.start-timedelta(days=1),args.end)
+        finally:con.close()
+        for plan in plans:print("NASA_REPAIR_SEGMENT="+json.dumps(plan,sort_keys=True))
+        print("NASA_REPAIR_PLAN=PASS SEGMENTS="+str(len(plans))+" PROVIDER_REQUESTS=0")
+        return
     if not args.apply and not args.probe:
         print("NASA_ARCHIVE_CHECK=PASS (no network)")
         return
@@ -277,12 +326,15 @@ def main():
         config=load_config()
         if not config:
             raise SystemExit("Configure the site coordinates first")
-        rows=fetch(config,args.start,args.start)
+        diagnostics={}
+        rows=fetch(config,args.start,args.start,diagnostics=diagnostics)
         summary=summarize([dict(zip(COLS,r[1:])) for r in rows],24)
-        print("NASA_PROBE_ROWS="+str(len(rows)))
-        print(json.dumps(summary,ensure_ascii=False))
-        if len(rows)!=24 or summary["ghi_wh_m2"] is None:
-            raise SystemExit("NASA probe lacks complete GHI coverage")
+        print("NASA_PROBE_ROWS="+str(len(rows)),flush=True)
+        print(json.dumps(summary,ensure_ascii=False),flush=True)
+        print("NASA_PROBE_FIELD_COUNTS="+json.dumps(diagnostics,sort_keys=True),flush=True)
+        if len(rows)!=24 or any(summary["coverage"][k]!=24 for k in COLS):
+            print("NASA_PROBE=PARTIAL SQLITE_WRITES=0 MYSQL_WRITES=0 MODBUS_COMMANDS=0",flush=True)
+            raise SystemExit(2)
         print("NASA_PROBE=PASS SQLITE_WRITES=0 MYSQL_WRITES=0 MODBUS_COMMANDS=0")
         return
     from .weather_run import track

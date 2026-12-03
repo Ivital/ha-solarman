@@ -216,3 +216,39 @@ with patch.object(pv.weather,"retrieve") as remote:
         assert pv.forecast()["readiness"]==details
     remote.assert_not_called()
 print("RAKURS_V70_FORECAST_PROVISIONING_EXPLICIT_LOCAL_ONLY=PASS")
+
+# V77: timer refuses unconfirmed geometry or capacity; check never fetches.
+with patch.object(pv,"cached_forecast") as fetch,patch.object(pv,"load_config",return_value=None):
+    assert pv.scheduled_refresh()=={"state":"not_configured"}
+    fetch.assert_not_called()
+config=pv.validate(value,site)
+with patch.object(pv,"cached_forecast") as fetch,patch.object(pv,"load_config",return_value=config):
+    with patch.object(pv.pv_profile,"load",return_value=pv.pv_profile.default_profile()):
+        assert pv.scheduled_refresh()=={"state":"profile_not_confirmed"}
+        fetch.assert_not_called()
+    with patch.object(pv.pv_profile,"load",return_value=profile):
+        assert pv.scheduled_refresh(check=True)=={"state":"ready"}
+        fetch.assert_not_called()
+        fetch.return_value={"state":"available","common_hours":48,"api_key":"never print"}
+        assert pv.scheduled_refresh()=={"state":"available","reason_code":None,"common_hours":48}
+        fetch.assert_called_once()
+        fetch.return_value={"state":"unavailable","reason_code":"provider_throttle"}
+        assert pv.scheduled_refresh()["reason_code"]=="provider_throttle"
+        fetch.side_effect=OSError("sensitive")
+        assert pv.scheduled_refresh()=={"state":"configuration_or_cache_error"}
+print("RAKURS_V77_PV_SCHEDULED_REFRESH_GATE=PASS")
+
+# V77: 30 days of bounded prospective releases, exact disjoint horizon edges.
+start=1800000000
+snapshots=[{"issued_at":start-h*3600,"rows":[[1,start,h]]} for h in (3,6,12,24,48,49)]
+assert pv.select_history(snapshots,start+3600)[(1,start)]["forecast_kwh"]==3
+for band,expected in (("3-6",3),("6-12",6),("12-24",12),("24-48",24)):
+    assert pv.select_history(snapshots,start+3600,band)[(1,start)]["forecast_kwh"]==expected
+assert pv.select_history([snapshots[-2]],start+3600,"24-48")[(1,start)]["forecast_kwh"]==48
+assert pv.select_history([snapshots[-1]],start+3600)=={}
+assert len(pv.history_at([{"issued_at":start-29*86400,"rows":[]},{"issued_at":start-31*86400,"rows":[]}],start))==1
+assert pv.HISTORY_LIMIT==256 and pv.HISTORY_SECONDS==30*86400
+# Worst-size representative history under the single shared file cap.
+history=[{"issued_at":start-i*10800,"rows":[[slot,start+j*3600,999.123456] for slot in (1,2) for j in range(48)]} for i in range(256)]
+assert len(json.dumps({"history":history},separators=(",",":")).encode())<pv.MAX_CACHE_BYTES
+print("RAKURS_V77_FORECAST_RETENTION_AND_LEAD_BANDS=PASS")

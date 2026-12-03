@@ -122,7 +122,7 @@ def profile(browser, server, root, release, width, height, theme, trial, journal
                 "listeners_after_gc":final["JSEventListeners"]}
         with journal.open("a",encoding="utf-8") as stream:
             stream.write(json.dumps(result)+"\n")
-        print("RAKURS_V76_FRONTEND_TRIAL="+json.dumps(result),flush=True)
+        print("RAKURS_FRONTEND_TRIAL="+json.dumps(result),flush=True)
         return result
 
     try:
@@ -150,13 +150,14 @@ def main():
     p.add_argument("candidate",type=Path)
     p.add_argument("output",type=Path)
     p.add_argument("--pairs",type=int,default=2,choices=(1,2,3,4))
+    p.add_argument("--releases",nargs=2,default=["75","76"],help="Labels for baseline and candidate")
     args=p.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
     server=fixture.TestServer()
     thread=threading.Thread(target=server.serve_forever,daemon=True)
     thread.start()
     results=[]
-    journal=args.output/"v76-route-trials.jsonl"
+    journal=args.output/f"v{args.releases[1]}-route-trials.jsonl"
     journal.write_text("",encoding="utf-8")
     try:
         with sync_playwright() as pw:
@@ -164,7 +165,7 @@ def main():
             try:
                 for width,height,theme in ((390,844,"light"),(1440,900,"dark")):
                     for trial in range(args.pairs):
-                        versions=[("75",args.baseline),("76",args.candidate)]
+                        versions=[(args.releases[0],args.baseline),(args.releases[1],args.candidate)]
                         if trial%2:versions.reverse()
                         for release,root in versions:
                             results.extend(profile(browser,server,root.resolve(),release,width,height,theme,trial,journal))
@@ -186,10 +187,10 @@ def main():
     assert len(results)==expected and all(len(rows)==args.pairs for rows in groups.values())
     payload={"scope":"local no-store API fixtures; SW blocked; cold document and warm hash navigation; timings exclude production network/database; readiness is route-specific first useful content, not full completion",
              "trials":results,"medians":summaries}
-    (args.output/"v76-route-profile.json").write_text(json.dumps(payload,indent=2),encoding="utf-8")
+    (args.output/f"v{args.releases[1]}-route-profile.json").write_text(json.dumps(payload,indent=2),encoding="utf-8")
     for row in summaries:
-        print("RAKURS_V76_FRONTEND_MEDIAN="+json.dumps(row),flush=True)
-    print(f"RAKURS_V76_FRONTEND_PROFILE=PASS ROUTES={len(TARGETS)} TRIALS={len(results)}",flush=True)
+        print(f"RAKURS_V{args.releases[1]}_FRONTEND_MEDIAN="+json.dumps(row),flush=True)
+    print(f"RAKURS_V{args.releases[1]}_FRONTEND_PROFILE=PASS ROUTES={len(TARGETS)} TRIALS={len(results)}",flush=True)
 
 
 if __name__=="__main__":

@@ -2,7 +2,7 @@ name: Rakurs 53 vs 54 Performance
 on:
   # Explicit release-branch fallback if the pull_request event is not delivered.
   push:
-    branches: [feature/rakurs-v76-system-audit]
+    branches: [feature/rakurs-v77-weather-analytics]
   pull_request:
     branches: [feature/deye-trb145-monitoring]
   workflow_dispatch:
@@ -38,7 +38,7 @@ jobs:
         with:
           name: rakurs-browser-performance
           path: artifacts/performance/
-  frontend-v76:
+  frontend-v77:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -52,14 +52,14 @@ jobs:
         run: |
           python -m pip install playwright jinja2
           python -m playwright install --with-deps chromium
-          git worktree add --detach /tmp/rakurs-baseline-75 f94c8f0e84c1e3441c28959b5e70f0bd0217f0e7
+          git worktree add --detach /tmp/rakurs-baseline-76 f2495f3181ae87dd88bd7b5c72d8ff82e9765598
       - name: Profile all 15 routes on desktop and mobile
-        run: python tests/profile_rakurs_v76_frontend.py /tmp/rakurs-baseline-75 . artifacts/frontend-v76
+        run: python tests/profile_rakurs_v76_frontend.py /tmp/rakurs-baseline-76 . artifacts/frontend-v77 --releases 76 77
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rakurs-v76-frontend-profile
-          path: artifacts/frontend-v76/
+          name: rakurs-v77-frontend-profile
+          path: artifacts/frontend-v77/
   sql:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -95,7 +95,12 @@ jobs:
           path: artifacts/performance/
 
   long-soak:
-    if: github.event_name == 'workflow_dispatch' && inputs.long_soak
+    # Explicit release-test commit opt-in; ordinary pushes and PRs skip this job.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.long_soak) ||
+      (github.event_name == 'push' &&
+      github.ref == 'refs/heads/feature/rakurs-v77-weather-analytics' &&
+      contains(github.event.head_commit.message, '[v77-long-soak]'))
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
