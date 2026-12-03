@@ -1405,8 +1405,8 @@ async function renderBatteryHistory(host,cycle,devices){
         const modules=Object.entries(response.modules||{}).sort(([a],[b])=>Number(b===highlight)-Number(a===highlight)||Number(a)-Number(b));
         if(!modules.length)frame.appendChild(element("p","subtle","За вибрану мить показів комірок немає."));
         for(const [id,fields] of modules){
-          const cells=Object.entries(fields).filter(([k])=>/^cell_\d+_voltage$/.test(k)).map(([k,v])=>({n:Number(k.split("_")[1]),v:Number(v)})).sort((a,b)=>a.n-b.n);
-          const pair=fields.min_cell_voltage!=null&&fields.max_cell_voltage!=null&&Number(fields.max_cell_voltage)>=Number(fields.min_cell_voltage);
+          const cells=Object.entries(fields).filter(([k,v])=>/^cell_\d+_voltage$/.test(k)&&v!=null&&v!==""&&Number.isFinite(Number(v))).map(([k,v])=>({n:Number(k.split("_")[1]),v:Number(v)})).sort((a,b)=>a.n-b.n);
+          const pair=[fields.min_cell_voltage,fields.max_cell_voltage].every(v=>v!=null&&v!==""&&Number.isFinite(Number(v)))&&Number(fields.max_cell_voltage)>=Number(fields.min_cell_voltage);
           const lo=pair?Number(fields.min_cell_voltage):cells.length>=2?Math.min(...cells.map(c=>c.v)):null;
           const hi=pair?Number(fields.max_cell_voltage):cells.length>=2?Math.max(...cells.map(c=>c.v)):null;
           const box=element("details","battery-module"),head=element("strong","","Модуль "+id),summary=element("summary","");
@@ -1707,11 +1707,12 @@ async function renderGroup(groups, title, cycle) {
     if(!current(cycle))return;
     renderPoaScenario(cycle,panes.optimize,profile,archiveDay);
   }
-  let sharedDevice=null;
+  let sharedDevice=null,firstEquipmentPanel=null;
   if(["battery","grid","load"].includes(groups[0])){
     const grid=groups[0]==="grid",load=groups[0]==="load";
     const host=element("section","product-analytics "+(load?"load-profile":grid?"grid-day":"battery-history"));
     (battery?panes.overview:main).appendChild(host);
+    if(!battery)firstEquipmentPanel=host;
     const devices=await fetchParallelDevices(cycle).catch(()=>[]);
     if(!current(cycle))return;
     sharedDevice=devices?.[0]?.device_key;
@@ -1773,7 +1774,7 @@ async function renderGroup(groups, title, cycle) {
       overview.appendChild(tile);
     }
     if(solar)overview.setAttribute("aria-label","Останні показники Deye №"+state.selectedSlotNo);
-    if(battery)panes.overview.prepend(overview);else if(["grid","load","inverter"].includes(groups[0]))main.prepend(overview);else technical.appendChild(overview);
+    if(battery)panes.overview.prepend(overview);else if(firstEquipmentPanel)main.insertBefore(overview,firstEquipmentPanel);else technical.appendChild(overview);
   }
   if(!solar)renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null);
   if(solar)technical.appendChild(element("h2","","Останні параметри · Deye №"+state.selectedSlotNo));
