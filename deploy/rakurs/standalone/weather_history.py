@@ -160,6 +160,28 @@ def chunk_coverage(con, start, end):
                        " FROM weather WHERE stamp>=? AND stamp<?",(lo,hi)).fetchone()
     return (hi-lo)//3600, dict(zip(("rows",*COLS),counts))
 
+def repair_plan(con,start,end):
+    """Exact UTC-day gaps, grouped into bounded requests; no external calls."""
+    if not FIRST-timedelta(days=1)<=start<=end or (end-start).days>1096:
+        raise ValueError("Invalid repair horizon")
+    lo,hi=utc_day_start(start),utc_day_start(end+timedelta(days=1))
+    counts={r[0]:r[1:] for r in con.execute(
+        "SELECT stamp/86400,count(*),"+",".join("count("+c+")" for c in COLS)+
+        " FROM weather WHERE stamp>=? AND stamp<? AND stamp%3600=0 GROUP BY stamp/86400",(lo,hi))}
+    plans=[]
+    for stamp in range(lo,hi,86400):
+        day=datetime.fromtimestamp(stamp,UTC).date()
+        missing={k:24-v for k,v in zip(("rows",*COLS),counts.get(stamp//86400,(0,)*(len(COLS)+1))) if v<24}
+        if not missing:continue
+        previous=plans[-1] if plans else None
+        if previous and previous["end"]+timedelta(days=1)==day and previous["fields"]==list(missing) and (day-previous["start"]).days<31:
+            previous["end"]=day
+            for k,v in missing.items():previous["missing"][k]+=v
+        else:
+            plans.append({"start":day,"end":day,"fields":list(missing),"missing":missing})
+    return [{**p,"start":p["start"].isoformat(),"end":p["end"].isoformat()} for p in plans]
+
+
 def publish_chunk(config, rows, path, gid):
     """Each valid chunk is a complete atomic archive update; preserve old non-null values."""
     with tempfile.NamedTemporaryFile(dir=path.parent,prefix=".weather-stage-",delete=False) as stage:
@@ -254,6 +276,7 @@ def main():
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--apply",action="store_true")
     mode.add_argument("--probe",action="store_true",help="One UTC day, validate response without writing archive")
+    mode.add_argument("--plan-repair",action="store_true",help="Local read-only UTC repair plan; no provider calls")
     parser.add_argument("--approve-location-sharing",action="store_true")
     window=parser.add_mutually_exclusive_group()
     window.add_argument("--start",type=date.fromisoformat)
@@ -267,6 +290,18 @@ def main():
     if not FIRST<=args.start<=args.end<=datetime.now(UTC).date()-timedelta(days=8) or (args.end-args.start).days>1096:
         parser.error("Invalid date range; latest allowed date is eight days ago")
     print("NASA_RANGE",args.start,args.end)
+    if args.plan_repair:
+        from .solar_forecast import load_config
+        config=load_config()
+        if not config:raise SystemExit("Site configuration missing")
+        con=connect_read(DB)
+        try:
+            verify_site(con,config)
+            plans=repair_plan(con,args.start-timedelta(days=1),args.end)
+        finally:con.close()
+        for plan in plans:print("NASA_REPAIR_SEGMENT="+json.dumps(plan,sort_keys=True))
+        print("NASA_REPAIR_PLAN=PASS SEGMENTS="+str(len(plans))+" PROVIDER_REQUESTS=0")
+        return
     if not args.apply and not args.probe:
         print("NASA_ARCHIVE_CHECK=PASS (no network)")
         return

@@ -224,6 +224,11 @@ with tempfile.TemporaryDirectory() as directory:
     with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
         m.publish(rows,meta,p)
         before=p.read_bytes()
+        assert refresh.archive_plan(cfg,date(2025,1,2),p,repair_day=date(2024,12,31))==(date(2024,12,31),date(2024,12,31),74.)
+        try:refresh.archive_plan(cfg,date(2025,1,2),p,repair_day=date(2025,1,2))
+        except ValueError:pass
+        else:raise AssertionError("Future/unpublished repair accepted")
+        assert p.read_bytes()==before
         from unittest.mock import Mock
         client=Mock()
         client.retrieve.side_effect=lambda dataset,request,target:Path(target).write_bytes(raw)
@@ -234,6 +239,11 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.read_bytes()==before
         assert factory.call_count==client.retrieve.call_count==1
         assert client.retrieve.call_args.args[0]==refresh.DATASET
+        try:refresh.refresh(cfg,"test-token",date(2025,1,2),p,factory,repair_day=date(2024,12,31))
+        except ValueError:pass
+        else:raise AssertionError("incomplete historical repair accepted")
+        assert client.retrieve.call_args.args[1]["date"]==["2024-12-31/2024-12-31"]
+        assert p.read_bytes()==before
         client.retrieve.side_effect=OSError("simulated network failure")
         try:refresh.refresh(cfg,"test-token",date(2025,1,2),p,factory)
         except OSError:pass

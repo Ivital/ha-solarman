@@ -49,6 +49,23 @@ with tempfile.TemporaryDirectory() as directory:
         assert month["summary"]["ghi_wh_m2"] is None and month["buckets"][0]["ghi_wh_m2"]==2400
         assert month["buckets"][1]["ghi_wh_m2"] is None
 print("RAKURS_NASA_SQLITE_PERIOD_AGGREGATION=PASS")
+# Exact expected horizon, leading/trailing gaps, NULL and valid zero.
+from datetime import timedelta
+with sqlite3.connect(":memory:") as con:
+    con.execute("CREATE TABLE weather(stamp INTEGER PRIMARY KEY,"+",".join(c+" REAL" for c in m.COLS)+")")
+    first=date(2025,1,1)
+    base=m.utc_day_start(first)
+    records=[(base+i*3600,0,0,0,0,None,None) for i in range(32*24)]
+    records.append((base+32*86400+1,0,0,0,0,0,0)) # invalid off-hour row
+    con.executemany("INSERT INTO weather VALUES("+",".join("?" for _ in range(1+len(m.COLS)))+")",records)
+    plan=m.repair_plan(con,first-timedelta(days=1),first+timedelta(days=32))
+    assert len(plan)==4,plan
+    assert plan[0]["missing"]["rows"]==24
+    assert plan[1]["start"]=="2025-01-01" and plan[1]["end"]=="2025-01-31"
+    assert plan[1]["missing"]=={"ghi_wh_m2":744,"clear_wh_m2":744}
+    assert plan[2]["missing"]=={"ghi_wh_m2":24,"clear_wh_m2":24}
+    assert plan[3]["missing"]["rows"]==24
+print("RAKURS_V77_NASA_REPAIR_PLAN=PASS")
 
 # Regression: a valid first chunk survives transport failure; missing solar
 # does not discard weather; retry skips complete chunks and preserves GHI.

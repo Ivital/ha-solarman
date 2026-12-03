@@ -1,6 +1,6 @@
 """Opt-in CAMS ADS downloader. No network calls from the web application."""
 import argparse
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
 import fcntl
 import json
 import logging
@@ -38,7 +38,7 @@ def credentials(path=CREDENTIALS):
         raise ValueError("Invalid ADS configuration")
     return values["key"]
 
-def archive_plan(config,today,path=solar.DB):
+def archive_plan(config,today,path=solar.DB,repair_day=None):
     con=nasa.connect_read(path)
     try:
         meta=dict(con.execute("SELECT key,value FROM metadata"))
@@ -47,11 +47,19 @@ def archive_plan(config,today,path=solar.DB):
         altitude=float(meta["altitude_m"])
         if not math.isfinite(altitude) or not -500<=altitude<=9000:
             raise ValueError("Invalid altitude")
-        last=con.execute("SELECT max(stamp) FROM solar").fetchone()[0]
+        first,last=con.execute("SELECT min(stamp),max(stamp) FROM solar").fetchone()
         if last is None:
             raise ValueError("Existing validated archive required")
     finally:
         con.close()
+    if repair_day is not None:
+        if not nasa.FIRST-timedelta(days=1)<=repair_day<today:
+            raise ValueError("Repair day outside permitted archive")
+        lo=nasa.utc_day_start(repair_day)
+        hi=lo+86400
+        if hi<first or lo>last+3600:
+            raise ValueError("Repair day would leave an archive gap")
+        return repair_day,repair_day,altitude
     # An existing partial current UTC day is not a reason to reject yesterday.
     capped=min(last,nasa.utc_day_start(today)-3600)
     start,end=solar.refresh_window(today,capped)
@@ -71,7 +79,7 @@ def validate_segment(raw,config,start,end,altitude):
         raise ValueError("Altitude mismatch")
     return rows,meta
 
-def refresh(config,token,today,path=solar.DB,client_factory=None):
+def refresh(config,token,today,path=solar.DB,client_factory=None,repair_day=None):
     # Same lock as administrator CSV imports; keep plan and commit consistent.
     fd=os.open(str(path)+".lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
     with os.fdopen(fd,"a") as lock:
@@ -79,7 +87,7 @@ def refresh(config,token,today,path=solar.DB,client_factory=None):
         if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.geteuid() or st.st_mode & 0o022:
             raise ValueError("Unsafe archive lock")
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        start,end,altitude=archive_plan(config,today,path)
+        start,end,altitude=archive_plan(config,today,path,repair_day=repair_day)
         print("CAMS_REFRESH_RANGE",start,end,flush=True)
         if client_factory is None:
             import cdsapi
@@ -99,6 +107,7 @@ def main():
     mode.add_argument("--check",action="store_true")
     mode.add_argument("--apply",action="store_true")
     parser.add_argument("--approve-location-sharing",action="store_true")
+    parser.add_argument("--repair-day",type=date.fromisoformat,help="Explicit bounded historical UTC day; never replace the whole archive")
     args=parser.parse_args()
     if os.geteuid()!=0:
         parser.error("Root required")
@@ -107,7 +116,7 @@ def main():
     logging.disable(logging.CRITICAL)
     from .weather_run import track
     try:
-        with track("cams_daily" if args.apply else None):
+        with track("cams_daily" if args.apply and args.repair_day is None else None):
             _execute(args)
     except Exception as exc:
         # Do not log exception text, request payload, signed URL or token.
@@ -125,11 +134,11 @@ def _execute(args):
     today=datetime.now(nasa.UTC).date()
     if args.check:
         import cdsapi
-        start,end,_=archive_plan(config,today)
+        start,end,_=archive_plan(config,today,repair_day=args.repair_day)
         print("CAMS_REFRESH_RANGE",start,end)
         print("CAMS_ADS_PREFLIGHT=PASS (no network)")
         return
-    counts=refresh(config,token,today)
+    counts=refresh(config,token,today,repair_day=args.repair_day)
     print("CAMS_MERGE="+json.dumps(counts,sort_keys=True))
     print("CAMS_REFRESH=PASS MYSQL_WRITES=0 MODBUS_COMMANDS=0")
 
