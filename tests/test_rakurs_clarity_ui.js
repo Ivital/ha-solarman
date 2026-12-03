@@ -36,6 +36,7 @@ class Node {
   appendChild(child) { this.childNodes.push(child); return child; }
   insertBefore(child, reference) { const i=this.childNodes.indexOf(reference); if(i<0)throw new Error('Reference is not a child'); this.childNodes.splice(i,0,child); return child; }
   append(...children) { this.childNodes.push(...children); }
+  prepend(...children) { this.childNodes.unshift(...children); }
   replaceChildren(...children) { this.childNodes = children; }
   cloneNode(deep) {
     const n = new Node(this.tagName);
@@ -702,6 +703,8 @@ async function run() {
   await app.events.hashchange();
   assert.equal(byClass(app.main,"trend-card").length,5);
   assert.equal(byClass(app.main,"full-trends").length,1,"Charts route remains a compact analytics layout");
+  const sections=["full-trends","product-device-comparison","hourly-balance","rakurs-energy-section","product-counter-report"].map(cls=>app.main.childNodes.findIndex(n=>(n.className||"").split(/\s+/).includes(cls)));
+  assert(sections.every((index,i)=>index>=0&&(i===0||index>sections[i-1])),"V75 chart section hierarchy");
   const chartTiles = byClass(app.main,"trend-card");
   assert.equal(chartTiles.filter(tile => tile.className.split(/\s+/).includes("trend-grid")).length,0,
     "No chart tile may reuse the trend-grid layout class");
