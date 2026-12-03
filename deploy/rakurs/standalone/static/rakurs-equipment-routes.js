@@ -1757,6 +1757,17 @@ async function renderGroup(groups, title, cycle) {
   search.placeholder = "Знайти показник за назвою або ключем…";
   const count = element("span", "catalog-count");
   controls.appendChild(search);
+  const metricGroup=element("select","");
+  metricGroup.setAttribute("aria-label","Група показників обладнання");
+  const groupTitles={battery:"Акумулятор",bms:"BMS",inverter:"Інвертор",output:"Вихід AC",generator:"Генератор",pv:"Сонячна генерація",grid:"Мережа",load:"Навантаження"};
+  const groupTitle=g=>groupTitles[g]||(g.startsWith("bms_module_")?"Модуль BMS "+g.slice(11):g);
+  const itemGroups=new Map();
+  for(const g of groups)for(const metric of groupItems([g]))if(!itemGroups.has(metric.key))itemGroups.set(metric.key,g);
+  if(groups.length>1){
+    const all=element("option","","Усі групи");all.value="";metricGroup.appendChild(all);
+    for(const g of groups){if(![...itemGroups.values()].includes(g))continue;const option=element("option","",groupTitle(g));option.value=g;metricGroup.appendChild(option);}
+    controls.appendChild(metricGroup);
+  }
   controls.appendChild(count);
   if(groups[0]==="inverter")main.appendChild(element("p","subtle","Адреса Modbus у цьому каталозі — збережене поле інвертора. Налаштований Unit ID каналу наведено в розділі «Керування»."));
   const preferred={pv:["pv_power","pv_energy_today"],battery:["battery_soc","battery_power","battery_voltage","battery_current"],grid:["grid_power","grid_voltage","grid_frequency"],load:["load_power","load_energy_today"],inverter:["inverter_temperature","inverter_power","output_power"]};
@@ -1800,21 +1811,30 @@ async function renderGroup(groups, title, cycle) {
     row.title = hasValue ? "Запис MySQL · " + time(record.observed_at_utc) :
       "Параметр поки не має збереженого вимірювання";
     add(row, info, val);
-    entries.push({row, text: (metric.label + " " + metric.key).toLocaleLowerCase("uk")});
+    entries.push({row, group:itemGroups.get(metric.key), text: (metric.label + " " + metric.key).toLocaleLowerCase("uk")});
     list.appendChild(row);
   }
   technical.appendChild(list);
-  function filter() {
-    const q = search.value.trim().toLocaleLowerCase("uk");
-    let visible = 0;
-    for (const entry of entries) {
-      const show = entry.text.includes(q);
-      entry.row.hidden = !show;
-      if (show) visible++;
-    }
-    count.textContent = "Показано " + visible + " із " + items.length;
+  const pager=element("div","engineering-pagination");
+  const prev=element("button","more-button","Назад"),next=element("button","more-button","Далі"),pageLabel=element("span","subtle");
+  prev.type=next.type="button";pageLabel.setAttribute("aria-live","polite");
+  add(pager,prev,pageLabel,next);technical.appendChild(pager);
+  let page=0;
+  function draw(){
+    const q=search.value.trim().toLocaleLowerCase("uk");
+    const matches=entries.filter(e=>e.text.includes(q)&&(!metricGroup.value||e.group===metricGroup.value));
+    const size=40,pages=Math.max(1,Math.ceil(matches.length/size));
+    page=Math.max(0,Math.min(pages-1,page));
+    const first=page*size,end=Math.min(first+size,matches.length),shown=new Set(matches.slice(first,end));
+    for(const entry of entries)entry.row.hidden=!shown.has(entry);
+    count.textContent="Знайдено "+matches.length+" із "+items.length;
+    pageLabel.textContent=matches.length?(first+1)+"–"+end+" · Сторінка "+(page+1)+"/"+pages:"Немає збігів";
+    prev.disabled=page===0;next.disabled=page+1>=pages;pager.hidden=pages===1;
   }
-  search.addEventListener("input", filter);
+  function filter(){page=0;draw();}
+  prev.addEventListener("click",()=>{if(!prev.disabled){page--;draw();}});
+  next.addEventListener("click",()=>{if(!next.disabled){page++;draw();}});
+  search.addEventListener("input",filter);metricGroup.addEventListener("change",filter);
   filter();
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
