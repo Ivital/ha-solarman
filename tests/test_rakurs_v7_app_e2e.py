@@ -895,6 +895,21 @@ def run():
                             assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
                             poa=page.locator(".product-poa-history")
                             assert poa.locator("input[type=number]").count()==19
+                            geometry=poa.locator(".solar-array-geometry")
+                            assert geometry.locator("svg").count()==2
+                            tilt=poa.get_by_label("Deye 1 · нахил, °")
+                            azimuth=poa.get_by_label("Deye 1 · азимут, °")
+                            original_tilt,original_azimuth=tilt.input_value(),azimuth.input_value()
+                            tilt.fill("0")
+                            azimuth.fill("360")
+                            assert geometry.locator("svg").first.get_attribute("aria-label")=="PV1 · нахил 0°, азимут 0°"
+                            tilt.fill("90")
+                            assert geometry.locator("svg").first.get_attribute("aria-label")=="PV1 · нахил 90°, азимут 0°"
+                            tilt.fill("")
+                            assert "некоректна геометрія" in geometry.locator("svg").first.get_attribute("aria-label")
+                            tilt.fill(original_tilt)
+                            azimuth.fill(original_azimuth)
+                            geometry.screenshot(path=str(OUT/f"poa-array-geometry-{width}.png"))
                             poa.get_by_label("PV2 · NOCT, °C").fill("55")
                             poa.get_by_label("PV1 · пропускання прямого, 0–1").fill("0.8")
                             poa.get_by_label("PV1 · горизонт, 12 кутів (°)").fill("30,0,0,0,0,0,0,0,0,0,0,0")
@@ -919,6 +934,9 @@ def run():
                             assert "8758 / 8760 спільних годин" in poa.inner_text()
                             assert poa.locator("tbody tr").filter(has_text="35° ★").count()==2
                             poa.screenshot(path=str(OUT/f"poa-optimizer-{width}.png"))
+                            # POA results are invalidated by edits; explicitly recalculate before export.
+                            poa.get_by_role("button",name="Розрахувати",exact=True).click()
+                            poa.locator(".solar-scenario-charts .weather-stat").first.wait_for()
                             assert poa.get_by_role("button",name="Експорт JSON").count()==2
                             assert poa.get_by_role("button",name="Експорт Excel").count()==2
                             assert poa.get_by_role("button",name="Друк / PDF").count()==2
