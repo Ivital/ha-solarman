@@ -1148,7 +1148,13 @@ def run():
                             search.fill("неможливий_ключ")
                             assert page.locator(".product-metric-catalog .metric:visible").count() == 0
                             search.fill("")
-                            assert page.locator(".product-metric-catalog .metric:visible").count() > 0
+                            assert 0 < page.locator(".product-metric-catalog .metric:visible").count() <= 40
+                            if route=="battery":
+                                group=page.get_by_label("Група показників обладнання")
+                                group.select_option("bms_module_1")
+                                assert page.locator(".product-metric-catalog .metric:visible").count()==3
+                                assert "Модуль 1" in page.locator(".product-metric-catalog").inner_text()
+                                group.select_option("")
                             if route=="pv":
                                 page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                             if route=="battery":
