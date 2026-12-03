@@ -2,7 +2,7 @@ name: RAKURS V66 security contract
 on:
   # Explicit release-branch fallback if the pull_request event is not delivered.
   push:
-    branches: [feature/rakurs-v74-stability]
+    branches: [feature/rakurs-v75-performance]
   pull_request:
     branches: [feature/deye-trb145-monitoring]
   workflow_dispatch:

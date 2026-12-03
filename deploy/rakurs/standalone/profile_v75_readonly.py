@@ -39,20 +39,6 @@ def main():
                         "python_ms": max(0, total - db_ms),
                         "reads": g.get("db_read_count", 0) - before_n}
 
-    def candidate(devices, keys, lo, hi):
-        ids = tuple(d["id"] for d in devices)
-        keys = tuple(keys)
-        assert len(ids) == len(set(ids)) == 2 and keys
-        query = ("SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
-                 "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
-                 "WHERE m.device_id IN (" + ",".join(["%s"] * len(ids)) + ") "
-                 "AND s.signal_key IN (" + ",".join(["%s"] * len(keys)) + ") "
-                 "AND m.observed_at_utc>=%s AND m.observed_at_utc<%s LIMIT %s")
-        result = m.rows(query, ids + keys + (lo, hi, m.INVERTER_ANALYTICS_LIMIT + 1))
-        if len(result) <= m.INVERTER_ANALYTICS_LIMIT:
-            result.sort(key=lambda r: r["t"])
-        return result
-
     def canonical(samples):
         if len(samples) > m.INVERTER_ANALYTICS_LIMIT:
             return None
@@ -119,8 +105,8 @@ def main():
                             assert canonical(rows) == reference, (name, label, "sample parity")
                     results = benchmark(name, {
                         "legacy": lambda: m.analytics_sample_rows(devices, keys, lo, hi, legacy=True),
-                        "v74": lambda: m.analytics_sample_rows(devices, keys, lo, hi),
-                        "candidate": lambda: candidate(devices, keys, lo, hi)}, validate_samples)
+                        "v74": lambda: m.analytics_sample_rows(devices, keys, lo, hi, v74=True),
+                        "candidate": lambda: m.analytics_sample_rows(devices, keys, lo, hi)}, validate_samples)
                     normalized = {label: canonical(rows) for label, rows in results.items()}
                     sample_count = len(results["legacy"])
                     if normalized["legacy"] is not None:

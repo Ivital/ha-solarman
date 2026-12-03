@@ -601,6 +601,22 @@ if _profile_stamps:
             assert m.anomaly_report(new,registered,old_samples,history)==m.anomaly_report(new,registered,new_samples,history),"V71 anomaly report mismatch"
             assert m.inverter_analytics_report(old_samples,registered,lo,hi)==m.inverter_analytics_report(new_samples,registered,lo,hi),"V71 inverter report mismatch"
             print(f"V71_SAMPLE_REPORT_EQUIVALENCE=PASS ROWS={len(new_samples)} OLD_MS={old_ms:.2f} NEW_MS={new_ms:.2f}")
+        # Compare the measured V75 candidate with the V74 implementation.
+        from statistics import median
+        for sample_name, sample_keys in (("anomaly",m.ANOMALY_SAMPLE_KEYS),("inverter",m.INVERTER_ANALYTICS_KEYS)):
+            sample_times={"v74":[],"v75":[]}
+            for repeat in range(6):
+                compared={}
+                for name in (("v74","v75") if repeat%2==0 else ("v75","v74")):
+                    started=time.perf_counter()
+                    compared[name]=m.analytics_sample_rows(registered,sample_keys,lo,hi,v74=name=="v74")
+                    sample_times[name].append((time.perf_counter()-started)*1000)
+                order_samples=lambda r:(r["t"],r["device_id"],r["signal_key"],r["unit"],str(r["v"]))
+                if len(compared["v74"])>m.INVERTER_ANALYTICS_LIMIT:
+                    assert len(compared["v75"])>m.INVERTER_ANALYTICS_LIMIT,"V75 sample cap mismatch"
+                else:
+                    assert sorted(compared["v74"],key=order_samples)==sorted(compared["v75"],key=order_samples),"V75 sample mismatch"
+            print(f"V75_SAMPLE_EQUIVALENCE=PASS METRIC={sample_name} V74_MEDIAN_MS={median(sample_times['v74']):.2f} V75_MEDIAN_MS={median(sample_times['v75']):.2f}")
         # Paired alternating measurements with fixed completed windows and exact parity.
         from statistics import median
         today=_datetime.now(ZoneInfo("Europe/Kyiv")).date()
