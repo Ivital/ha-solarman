@@ -788,12 +788,19 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
   const date=settingsField(tools,"Дата",archiveDay(),"date");date.min="2025-01-01";
   const controls={};
   for(const [key,label,value,min,max,step] of [["tilt1","Deye 1 · нахил, °","60",0,90,1],["azimuth1","Deye 1 · азимут, °","220",0,360,1],["kwp1","Deye 1 · DC кВтп","",.01,1000,.01],["pr1","Deye 1 · PR","0.8",.1,1,.01],["tilt2","Deye 2 · нахил, °","60",0,90,1],["azimuth2","Deye 2 · азимут, °","220",0,360,1],["kwp2","Deye 2 · DC кВтп","",.01,1000,.01],["pr2","Deye 2 · PR","0.8",.1,1,.01],["albedo","Альбедо","0.2",0,1,.01]]){
-    const preset=profile?.parameters?.[key];const field=settingsField(tools,label,profile?.parameters&&key in profile.parameters?String(preset??""):value,"number");field.min=String(min);field.max=String(max);field.step=String(step);controls[key]=field;
+    const estimate=key.startsWith("kwp")&&profile?.scenario?.state==="estimated"?profile.scenario.arrays.find(a=>a.slot===Number(key.slice(3))):null;
+    const preset=profile?.parameters?.[key]??estimate?.kwp;
+    const field=settingsField(tools,label,profile?.parameters&&key in profile.parameters?String(preset??""):value,"number");field.min=String(min);field.max=String(max);field.step=String(step);controls[key]=field;
   }
   const button=element("button","rv7-range","Розрахувати");button.type="button";tools.appendChild(button);
-  add(box,element("p","subtle","Редаговані параметри інженерного сценарію. Азимут від півночі за годинниковою стрілкою. Непідтверджені потужності не підставляються. Модель не враховує затінення, сніг, температурні втрати окремо або обмеження інвертора."),tools);host.appendChild(box);
+  add(box,element("p","subtle","Редаговані параметри інженерного сценарію. Азимут від півночі за годинниковою стрілкою. Оцінені потужності з окремого сценарію використовуються лише тут, не як паспортні дані. Модель не враховує затінення, сніг, температурні втрати окремо або обмеження інвертора."),tools);host.appendChild(box);
   const profileNote=element("p","subtle",profile?.state==="configured"?"Завантажено збережений інженерний профіль. Зміни полів діють лише в поточному сценарії.":profile?.state==="configuration_error"?"Помилка профілю: використано лише явні сценарні значення.":"Профіль не збережено: використовуються сценарні припущення.");
   box.appendChild(profileNote);
+  if(profile?.scenario?.state==="estimated"){
+    for(const a of profile.scenario.arrays){
+      box.appendChild(element("p","subtle","PV"+a.slot+" · сценарна оцінка: "+a.panel_count+" × "+a.module_wp+" Вт = "+pretty(a.kwp,3)+" кВтп. Не паспортна потужність; не активує прогноз."));
+    }
+  }else if(profile?.scenario?.state==="configuration_error")box.appendChild(element("p","subtle","Помилка окремого сценарію: оцінені потужності не підставлено."));
   if(profile?.state==="configured")for(const a of profile.profile.arrays)box.appendChild(element("p","subtle","Deye №"+a.slot+" · підтверджено: "+(a.confirmed.map(k=>({tilt:"нахил",azimuth:"азимут",kwp:"DC потужність",ac_limit_kw:"AC ліміт"}[k]||k)).join(", ")||"жодного фізичного параметра")+"; PR — модельний коефіцієнт."));
   let rev=0;
   const fmt=(x,f=1)=>x==null?"—":pretty(Number(x)*f,2);

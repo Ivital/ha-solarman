@@ -331,3 +331,20 @@ with tempfile.TemporaryDirectory() as folder:
         assert all(v["scenario_kwh"] is None for v in result[lo].values())
         assert m.hourly_potential(lo,hi,clipped,p,Path(folder)/"absent")=={}
 print("RAKURS_V62_HOURLY_PV_RESOURCE=PASS")
+
+# V78: estimated capacity is independent of confirmed hardware and forecast.
+estimate={"version":1,"arrays":[{"slot":1,"panel_count":28,"module_wp":700},{"slot":2,"panel_count":8,"module_wp":700}]}
+v=profile.validate_scenario(estimate)
+with patch.object(profile,"load",return_value=profile.default_profile()),patch.object(profile,"load_scenario",return_value=v):
+    r=profile.public_profile()
+    assert r["scenario"]["state"]=="estimated"
+    assert [a["kwp"] for a in r["scenario"]["arrays"]]==[19.6,5.6]
+    assert r["parameters"]["kwp1"] is None and r["parameters"]["kwp2"] is None
+    assert profile.arguments({})["kwp1"] is None
+    assert not pvforecast.forecast_readiness()["ready_to_configure"]
+    assert profile.arguments({"kwp1":"19.6"})["kwp1"]=="19.6"
+for bad in ({"version":True,"arrays":estimate["arrays"]},{"version":1,"arrays":[{"slot":1,"panel_count":True,"module_wp":700},estimate["arrays"][1]]},{"version":1,"arrays":[{"slot":1,"panel_count":28,"module_wp":float("nan")},estimate["arrays"][1]]}):
+    try:profile.validate_scenario(bad)
+    except ValueError:pass
+    else:raise AssertionError("invalid estimated profile accepted")
+print("RAKURS_V78_ESTIMATED_CAPACITY_ISOLATION=PASS")
