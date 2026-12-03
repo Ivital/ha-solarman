@@ -216,3 +216,24 @@ with patch.object(pv.weather,"retrieve") as remote:
         assert pv.forecast()["readiness"]==details
     remote.assert_not_called()
 print("RAKURS_V70_FORECAST_PROVISIONING_EXPLICIT_LOCAL_ONLY=PASS")
+
+# V77: timer refuses unconfirmed geometry or capacity; check never fetches.
+with patch.object(pv,"cached_forecast") as fetch,patch.object(pv,"load_config",return_value=None):
+    assert pv.scheduled_refresh()=={"state":"not_configured"}
+    fetch.assert_not_called()
+config=pv.validate(value,site)
+with patch.object(pv,"cached_forecast") as fetch,patch.object(pv,"load_config",return_value=config):
+    with patch.object(pv.pv_profile,"load",return_value=pv.pv_profile.default_profile()):
+        assert pv.scheduled_refresh()=={"state":"profile_not_confirmed"}
+        fetch.assert_not_called()
+    with patch.object(pv.pv_profile,"load",return_value=profile):
+        assert pv.scheduled_refresh(check=True)=={"state":"ready"}
+        fetch.assert_not_called()
+        fetch.return_value={"state":"available","common_hours":48,"api_key":"never print"}
+        assert pv.scheduled_refresh()=={"state":"available","reason_code":None,"common_hours":48}
+        fetch.assert_called_once()
+        fetch.return_value={"state":"unavailable","reason_code":"provider_throttle"}
+        assert pv.scheduled_refresh()["reason_code"]=="provider_throttle"
+        fetch.side_effect=OSError("sensitive")
+        assert pv.scheduled_refresh()=={"state":"configuration_or_cache_error"}
+print("RAKURS_V77_PV_SCHEDULED_REFRESH_GATE=PASS")

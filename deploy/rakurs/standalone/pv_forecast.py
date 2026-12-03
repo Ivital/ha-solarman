@@ -149,13 +149,45 @@ def publish_config(value,path=None):
     return True
 
 
+def scheduled_refresh(check=False):
+    """Explicitly installed timer; share the existing lock and provider throttle.
+    No database, Modbus, inferred hardware, credentials or URLs in diagnostics.
+    """
+    try:
+        config=load_config()
+        if config is None:
+            return {"state":"not_configured"}
+        profile=pv_profile.load()
+        required={"tilt","azimuth","kwp"}
+        if profile is None or any(not required<=set(a["confirmed"]) for a in profile["arrays"]) or any(a["kwp"] is None for a in config["arrays"]):
+            return {"state":"profile_not_confirmed"}
+        if check:return {"state":"ready"}
+        result=cached_forecast(config,time.time())
+        state=result.get("state")
+        reason=result.get("reason_code")
+        allowed={"refresh_interrupted","provider_throttle","provider_http_error","provider_connection","provider_payload","configuration_changed","cached_failure","local_cache_io"}
+        return {"state":"available" if state=="available" else "unavailable",
+                "reason_code":reason if reason in allowed else None,
+                "common_hours":int(result.get("common_hours",0))}
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
+        return {"state":"configuration_or_cache_error"}
+
+
 def main():
-    parser=argparse.ArgumentParser(description="Local PV forecast readiness and explicit root provisioning")
+    parser=argparse.ArgumentParser(description="Local PV forecast readiness, provisioning and opt-in scheduled refresh")
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--show",action="store_true")
     mode.add_argument("--check",action="store_true")
     mode.add_argument("--apply",action="store_true")
+    mode.add_argument("--check-refresh",action="store_true")
+    mode.add_argument("--refresh",action="store_true")
     args=parser.parse_args()
+    if args.refresh or args.check_refresh:
+        result=scheduled_refresh(check=args.check_refresh)
+        print("PV_SCHEDULED_REFRESH="+json.dumps(result,sort_keys=True),flush=True)
+        if result["state"] not in ({"ready"} if args.check_refresh else {"available","not_configured","profile_not_confirmed"}):
+            raise SystemExit(2)
+        return
     if args.show:
         print(json.dumps(forecast_readiness(),ensure_ascii=False,indent=2))
         return
