@@ -152,6 +152,58 @@ with tempfile.TemporaryDirectory() as folder:
         assert r["cams"]["state"]=="not_imported" and r["met"]["state"]=="not_configured"
 print("RAKURS_WEATHER_SOURCE_LOCAL_COVERAGE=PASS")
 
+# V76: scalar aggregates are tied to the exact atomic archive generation.
+# Fresh target dates, NULL, holes and all three CAMS reliability levels
+# retain the old report contract. No provider calls or writes by the reader.
+from standalone import solar_resource as cams
+with tempfile.TemporaryDirectory() as folder:
+    directory=Path(folder)
+    p=directory/"solar.sqlite3"
+    def publish_fixture(path,records):
+        tmp=directory/"next.sqlite3"
+        with sqlite3.connect(tmp) as con:
+            con.execute("CREATE TABLE solar(stamp INTEGER PRIMARY KEY,"+",".join(c+" REAL NOT NULL" for c in cams.COLS)+")")
+            con.executemany("INSERT INTO solar VALUES("+",".join("?" for _ in range(1+len(cams.COLS)))+")",records)
+        con.close()
+        os.replace(tmp,path)
+    first=m.utc_day_start(date(2025,1,1))
+    records=[(first,*([0]*9),0),(first+3600,*([1]*9),.5),(first+7200,*([2]*9),1)]
+    publish_fixture(p,records)
+    target=date(2025,1,1)
+    queries=[]
+    def ro(path):
+        path.stat()
+        con=sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)
+        con.set_trace_callback(queries.append)
+        return con
+    with patch.object(status.nasa,"connect_read",side_effect=ro):
+        baseline=status.archive_status(p,"solar",cams.COLS,target,legacy=True)
+        queries.clear()
+        cold=status.archive_status(p,"solar",cams.COLS,target)
+        assert cold==baseline
+        assert cold["reliability"]=={"usable_hours":2,"below_one_hours":2,"zero_hours":1}
+        assert len(queries)==2,queries
+        queries.clear()
+        assert status.archive_status(p,"solar",cams.COLS,target)==baseline
+        assert len(queries)==1,queries
+        tomorrow=target+timedelta(days=1)
+        assert status.archive_status(p,"solar",cams.COLS,tomorrow)==status.archive_status(p,"solar",cams.COLS,tomorrow,legacy=True)
+        assert status.archive_status(p,"solar",cams.COLS,tomorrow)["target_utc"]!=baseline["target_utc"]
+        publish_fixture(p,records+[(first+10800,*([3]*9),1)])
+        queries.clear()
+        changed=status.archive_status(p,"solar",cams.COLS,target)
+        assert len(queries)==2 and changed["rows"]==4
+        assert changed==status.archive_status(p,"solar",cams.COLS,target,legacy=True)
+        # A denied open must never return cached data.
+        with patch.object(status.nasa,"connect_read",side_effect=ValueError("permission")):
+            assert status.archive_status(p,"solar",cams.COLS,target)["state"]=="unavailable"
+        publish_fixture(p,[])
+        assert status.archive_status(p,"solar",cams.COLS,target)==status.archive_status(p,"solar",cams.COLS,target,legacy=True)
+        assert status.archive_status(p,"solar",cams.COLS,target)["state"]=="no_data"
+        p.unlink()
+        assert status.archive_status(p,"solar",cams.COLS,target)["state"]=="not_imported"
+print("RAKURS_V76_WEATHER_ARCHIVE_GENERATION_PARITY=PASS")
+
 # Import receipts: partial is not failure, expired running state is detectable,
 # no provider credentials or exception strings are serialized.
 import json
