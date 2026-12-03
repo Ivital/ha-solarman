@@ -776,6 +776,10 @@ def run():
                             assert "Середня інтенсивність обороту" in battery_analytics.inner_text()
                             assert "Напруга · В" in battery_analytics.inner_text()
                             assert "Струм · А" in battery_analytics.inner_text()
+                            picker=battery_analytics.get_by_label("Графік статистики АКБ")
+                            assert picker.count()==1
+                            picker.select_option("1")
+                            assert battery_analytics.locator(".battery-stat-plot h3").inner_text()=="Діапазон SOC"
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}.png"))
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
@@ -794,6 +798,7 @@ def run():
                             module.locator("summary").click()
                             assert "40 мВ" in module.locator(".product-bms-delta").text_content()
                             assert module.locator(".product-technical-bars").count()==1
+                            assert page.locator(".bms-temperature-cell").count()>0
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             page.locator(".product-battery-estimate summary").click()
                             inputs=page.locator(".product-battery-estimate input")
@@ -942,6 +947,10 @@ def run():
                             preview.screenshot(path=str(OUT/f"poa-horizon-{width}.png"))
                             with page.expect_request(lambda r:"/weather/poa/optimize?" in r.url and "noct2=55" in r.url and "noct1=45" in r.url and "beam_transmission1=0.8" in r.url and "beam_transmission2=1" in r.url and "horizon1=30%2C0" in r.url and "horizon2=0%2C0" in r.url):
                                 poa.get_by_role("button",name="Порівняти 19 кутів").click()
+                            poa.locator(".solar-candidate-details summary").first.wait_for()
+                            assert poa.locator(".solar-candidate-details[open]").count()==0
+                            for summary in poa.locator(".solar-candidate-details summary").all():
+                                summary.click()
                             poa.locator("tbody tr").first.wait_for()
                             assert poa.locator("tbody tr").count()==38
                             assert poa.locator(".solar-tilt-chart svg").count()==1
@@ -1566,7 +1575,9 @@ def run():
                 page.goto(base+"/",wait_until="load");wait_rendered(page)
                 page.wait_for_function("RakursV7.canAutoRefresh()")
                 settings=page.locator(".rv7-layout-settings")
+                assert not settings.locator(".rv7-layout-options").is_visible()
                 settings.locator("summary").click()
+                assert settings.locator(".rv7-layout-options").is_visible()
                 assert not page.evaluate("RakursV7.canAutoRefresh()")
                 assert page.evaluate("RakursV7.updateDevices(document.querySelector('.v7-host'),[],null)===false")
                 assert settings.get_attribute("open") is not None
