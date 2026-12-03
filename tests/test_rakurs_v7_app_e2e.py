@@ -671,6 +671,18 @@ def run():
                         assert not errors,(route,errors)
                         if width < 761:
                             assert page.locator(".topbar").bounding_box()["height"] <= 110, f"Oversized header: {route}"
+                            if route=="trends":
+                                page.locator("#mobile-more").click()
+                                sheet=page.locator("#mobile-pages")
+                                assert sheet.is_visible()
+                                assert sheet.locator("input, [role=searchbox]").count()==0
+                                assert sheet.locator("a[data-route]:visible").count()==15
+                                assert sheet.locator(".mobile-menu-group:visible").count()==3
+                                assert page.locator("#mobile-pages-close").evaluate("el=>document.activeElement===el")
+                                page.keyboard.press("Escape")
+                                assert not sheet.is_visible()
+                                assert page.locator("#mobile-more").evaluate("el=>document.activeElement===el")
+                                print("RAKURS_V76_MOBILE_SECTIONS_NO_SEARCH=PASS")
                         nav_icon = page.locator(".mobile-tabs a[data-route=overview] .mobile-tab-symbol" if width < 761 else '.nav a[href="#/overview"] .symbol').first
                         assert nav_icon.evaluate("(el)=>getComputedStyle(el, '::before').maskImage") != "none"
                         if route=="trends":
