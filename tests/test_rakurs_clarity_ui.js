@@ -90,7 +90,7 @@ const history = Array.from({length: 30}, (_, i) => ({
 const fields = Array.from({length: 160}, (_, i) => ({
   field_key: "reg_" + i, field_name: "Input " + i, group_name: "Power",
   registers_json: JSON.stringify([i]), value_decimal: String(i + 1),
-  value_text: null, unit: "W"
+  value_text: null, unit: "W", quality: "generated"
 }));
 function prepare(mode = "seeded") {
   const main = new Node("main");
@@ -734,6 +734,8 @@ async function run() {
   await app.events.hashchange();
   const tbody=descendants(app.main).find(x=>x.tagName==="tbody");
   assert.equal(tbody.childNodes.length,100);
+  assert(descendants(tbody.childNodes[0]).some(n=>n.textContent==="Розрахунковий запис"));
+  assert(descendants(tbody.childNodes[0]).some(n=>n.textContent==="0x0000 (0)"));
   byClass(app.main,"more-button")[0].listeners.click();
   assert.equal(tbody.childNodes.length,160);
   const search=byClass(app.main,"search-field")[0];
