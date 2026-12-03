@@ -272,7 +272,7 @@
   const model=balanceFlowModel(summary);if(!model||!root.document)return null;
   const host=document.createElement("section");host.className="product-balance-flow";
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-  svg.setAttribute("viewBox","0 0 720 320");svg.setAttribute("width","100%");svg.setAttribute("role","img");svg.setAttribute("aria-label","Потоки за узгодженими лічильниками через спільний вузол обліку");host.appendChild(svg);
+  svg.setAttribute("viewBox","0 0 720 350");svg.setAttribute("width","100%");svg.setAttribute("role","img");svg.setAttribute("aria-label","Потоки за узгодженими лічильниками через спільний вузол обліку");host.appendChild(svg);
   const make=(tag,attrs,content)=>{const el=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));if(content!==undefined)el.textContent=content;svg.appendChild(el);return el;};
   const fmt=v=>v.toLocaleString("uk-UA",{maximumFractionDigits:3})+" кВт·год";
   const detail=document.createElement("p");detail.className="subtle";detail.setAttribute("role","status");detail.textContent="Оберіть канал для перегляду його частки.";
@@ -294,12 +294,13 @@
    const rows=model.flows.filter(f=>f.side===side);let offset=52,edge=30;
    rows.forEach((f,i)=>{
     const left=side==="in",thickness=f.value*scale,center=offset+thickness/2,y=edge+thickness/2;
-    edge+=thickness+18;
+    edge+=thickness+24;
     const start=left?158:hubX+hubW,end=left?hubX:562,sy=left?y:center,ey=left?center:y;
     if(thickness>0){const path=make("path",{d:"M "+start+" "+sy+" C "+(start+70)+" "+sy+" "+(end-70)+" "+ey+" "+end+" "+ey,fill:"none",stroke:palette[f.key],"stroke-width":thickness,opacity:.82});paths.push({key:f.key,path});}
     offset+=thickness;
     const x=left?8:712,anchor=left?"start":"end";
-    make("text",{x,y:y+4,fill:"currentColor","font-size":13,"text-anchor":anchor},f.label);
+    make("text",{x,y:y-3,fill:"currentColor","font-size":13,"text-anchor":anchor},f.label);
+    make("text",{x,y:y+10,fill:"currentColor","font-size":11,"font-weight":650,"text-anchor":anchor,"data-flow-value":f.key},fmt(f.value));
     const b=document.createElement("button");b.type="button";b.dataset.flow=f.key;b.textContent=f.label+" · "+fmt(f.value);b.setAttribute("aria-pressed","false");b.onclick=()=>choose(f.key);controls.appendChild(b);buttons.push(b);
    });
   }
