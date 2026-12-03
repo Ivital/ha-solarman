@@ -47,15 +47,43 @@ def default_profile():
                                   "performance_ratio":.8,"confirmed":[]} for slot in (1,2)],
             "albedo":.2,"noct_c":45.,"gamma_per_c":-.0035}
 
-def load(path=None):
-    path=path or CONFIG
+def _load(path,validator):
     try:fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     except FileNotFoundError:return None
     with os.fdopen(fd,"r",encoding="utf-8") as stream:
         st=os.fstat(stream.fileno())
         if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or stat.S_IMODE(st.st_mode)!=0o640 or st.st_size>8192:
             raise ValueError("Unsafe PV profile file")
-        return validate(json.load(stream))
+        return validator(json.load(stream))
+
+
+def load(path=None):
+    return _load(path or CONFIG,validate)
+
+
+def scenario_path():
+    return CONFIG.with_name("pv-scenario.json")
+
+
+def validate_scenario(raw):
+    """Explicit estimates kept outside the physical profile and forecast gate."""
+    if not isinstance(raw,dict) or set(raw)!={"version","arrays"} or type(raw["version"]) is not int or raw["version"]!=1:
+        raise ValueError("Invalid scenario schema")
+    arrays=raw["arrays"]
+    if not isinstance(arrays,list) or len(arrays)!=2 or any(not isinstance(a,dict) or set(a)!={"slot","panel_count","module_wp"} or type(a["slot"]) is not int for a in arrays) or {a["slot"] for a in arrays}!={1,2}:
+        raise ValueError("Exactly two scenario arrays required")
+    result=[]
+    for a in sorted(arrays,key=lambda a:a["slot"]):
+        if type(a["panel_count"]) is not int or not 1<=a["panel_count"]<=10000:
+            raise ValueError("Invalid panel count")
+        wp=number(a["module_wp"],1,2000)
+        number(a["panel_count"]*wp/1000,.01,1000)
+        result.append({"slot":a["slot"],"panel_count":a["panel_count"],"module_wp":wp})
+    return {"version":1,"arrays":result}
+
+
+def load_scenario(path=None):
+    return _load(path or scenario_path(),validate_scenario)
 
 def parameters(profile):
     out={"albedo":profile["albedo"],"noct":profile["noct_c"],"gamma":profile["gamma_per_c"]}
@@ -68,9 +96,16 @@ def parameters(profile):
 def public_profile():
     try:profile=load()
     except (OSError,ValueError,TypeError,KeyError):return {"state":"configuration_error"}
-    return {"state":"configured" if profile is not None else "scenario_defaults",
+    result={"state":"configured" if profile is not None else "scenario_defaults",
             "profile":profile if profile is not None else default_profile(),
             "parameters":parameters(profile if profile is not None else default_profile())}
+    try:
+        scenario=load_scenario()
+        if scenario is not None:
+            result["scenario"]={"state":"estimated","arrays":[{**a,"kwp":a["panel_count"]*a["module_wp"]/1000} for a in scenario["arrays"]]}
+    except (OSError,ValueError,TypeError,KeyError,OverflowError):
+        result["scenario"]={"state":"configuration_error"}
+    return result
 
 def arguments(args):
     profile=load()
@@ -84,9 +119,8 @@ def arguments(args):
             values["ac"+slot]=None
     return values
 
-def publish(value,path=None):
-    path=path or CONFIG
-    value=validate(value)
+def _publish(value,path,validator,loader):
+    value=validator(value)
     if os.geteuid()!=0:raise PermissionError("Root required")
     directory=path.parent.lstat()
     if not stat.S_ISDIR(directory.st_mode) or directory.st_uid!=0 or directory.st_mode & 0o022:
@@ -96,7 +130,7 @@ def publish(value,path=None):
         st=os.fstat(lock.fileno())
         if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_mode & 0o077:raise ValueError("Unsafe profile lock")
         fcntl.flock(lock,fcntl.LOCK_EX)
-        existing=load(path)
+        existing=loader(path)
         if existing==value:return False
         with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,prefix=".pv-profile-",delete=False) as stream:
             tmp=Path(stream.name)
@@ -115,12 +149,22 @@ def publish(value,path=None):
         finally:tmp.unlink(missing_ok=True)
     return True
 
+def publish(value,path=None):
+    return _publish(value,path or CONFIG,validate,load)
+
+
+def publish_scenario(value,path=None):
+    return _publish(value,path or scenario_path(),validate_scenario,load_scenario)
+
+
 def main():
     parser=argparse.ArgumentParser(description="Validate or explicitly publish a PV engineering profile from stdin")
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check",action="store_true")
     mode.add_argument("--apply",action="store_true")
     mode.add_argument("--show",action="store_true")
+    mode.add_argument("--scenario-check",action="store_true")
+    mode.add_argument("--scenario-apply",action="store_true")
     args=parser.parse_args()
     if args.show:
         value=public_profile()
@@ -130,6 +174,12 @@ def main():
     raw=sys.stdin.read(8193)
     if len(raw)>8192:raise SystemExit("PV_PROFILE_TOO_LARGE")
     try:
+        if args.scenario_check or args.scenario_apply:
+            value=validate_scenario(json.loads(raw))
+            if args.scenario_apply:print("PV_SCENARIO="+("UPDATED" if publish_scenario(value) else "UNCHANGED"))
+            else:print("PV_SCENARIO_CHECK=PASS")
+            print("MYSQL_WRITES=0 MODBUS_COMMANDS=0")
+            return
         value=validate(json.loads(raw))
         if args.apply:
             print("PV_PROFILE="+("UPDATED" if publish(value) else "UNCHANGED"))

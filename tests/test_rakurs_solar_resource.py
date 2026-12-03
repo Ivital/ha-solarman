@@ -331,3 +331,129 @@ with tempfile.TemporaryDirectory() as folder:
         assert all(v["scenario_kwh"] is None for v in result[lo].values())
         assert m.hourly_potential(lo,hi,clipped,p,Path(folder)/"absent")=={}
 print("RAKURS_V62_HOURLY_PV_RESOURCE=PASS")
+
+# V78: estimated capacity is independent of confirmed hardware and forecast.
+estimate={"version":1,"arrays":[{"slot":1,"panel_count":28,"module_wp":700},{"slot":2,"panel_count":8,"module_wp":700}]}
+v=profile.validate_scenario(estimate)
+with patch.object(profile,"load",return_value=profile.default_profile()),patch.object(profile,"load_scenario",return_value=v):
+    r=profile.public_profile()
+    assert r["scenario"]["state"]=="estimated"
+    assert [a["kwp"] for a in r["scenario"]["arrays"]]==[19.6,5.6]
+    assert r["parameters"]["kwp1"] is None and r["parameters"]["kwp2"] is None
+    assert profile.arguments({})["kwp1"] is None
+    assert not pvforecast.forecast_readiness()["ready_to_configure"]
+    assert profile.arguments({"kwp1":"19.6"})["kwp1"]=="19.6"
+for bad in ({"version":True,"arrays":estimate["arrays"]},{"version":1,"arrays":[{"slot":1,"panel_count":True,"module_wp":700},estimate["arrays"][1]]},{"version":1,"arrays":[{"slot":1,"panel_count":28,"module_wp":float("nan")},estimate["arrays"][1]]}):
+    try:profile.validate_scenario(bad)
+    except ValueError:pass
+    else:raise AssertionError("invalid estimated profile accepted")
+print("RAKURS_V78_ESTIMATED_CAPACITY_ISOLATION=PASS")
+
+# V78: independent thermal scenarios preserve legacy defaults and affect only
+# the selected array, across the same POA/temperature and clipping pipeline.
+shared=m.optimization_parameters({"thermal":"1","noct":"45","gamma":"-.0035"})
+separate=m.optimization_parameters({"thermal":"1","noct":"45","gamma":"-.0035","noct2":"55","gamma2":"-.004"})
+assert m.optimization_yield(800,shared["arrays"][0],shared,25)==m.optimization_yield(800,separate["arrays"][0],separate,25)
+assert math.isclose(m.optimization_yield(800,separate["arrays"][1],separate,25),.8*.8*(1-.004*35))
+assert m.optimization_yield(800,separate["arrays"][1],separate,25)<m.optimization_yield(800,shared["arrays"][1],shared,25)
+assert m.optimization_yield(800,separate["arrays"][1],{**separate,"thermal":False})==m.optimization_yield(800,opt["arrays"][1],opt)
+for bad in ({"noct1":"nan"},{"noct2":"76"},{"gamma1":".01"},{"gamma2":"-.03"}):
+    try:m.optimization_parameters(bad)
+    except ValueError:pass
+    else:raise AssertionError("invalid array thermal parameter")
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    sparse=[(n.midnight(date(2025,month,1)),0.,100.,0.,100.,0.,100.,0.,100.,0.,1.) for month in range(1,13)]
+    with patch.object(n,"connect_read",side_effect=lambda p:sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True)),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish(sparse,meta,p)
+        r=m.optimization_report(date(2025,1,1),"year",opt,p)
+        assert all(v["hours"]==1 for v in r["monthly"])
+        assert r["annual_eligible"] is False and r["strategies"]==[]
+        lo=n.midnight(date(2025,1,1));hi=n.midnight(date(2026,1,1))
+        m.publish([(t,*sparse[0][1:]) for t in range(lo,hi,3600)],meta,p)
+        r=m.optimization_report(date(2025,1,1),"year",opt,p)
+        assert r["annual_eligible"] is True and r["complete"]
+        assert all(len(a["plans"])==4 for a in r["strategies"])
+print("RAKURS_V78_THERMAL_ARRAY_ISOLATION_AND_ANNUAL_COVERAGE=PASS")
+
+# V78: constant optical transmission is an explicit scenario, not a horizon
+# estimate. Fast and component models agree; unshaded defaults remain exact.
+for bad in ({"beam_transmission1":"nan"},{"diffuse_transmission2":"-1"},{"beam_transmission2":"1.01"},{"diffuse_transmission1":True}):
+    try:m.scenario_parameters(bad)
+    except ValueError:pass
+    else:raise AssertionError("invalid optical transmission")
+shade=m.scenario_parameters({"tilt1":60,"azimuth1":180,"kwp1":10,"beam_transmission1":.4,"diffuse_transmission1":.7})
+a=shade["arrays"][0]
+for tilt in (0,10,60,85,90):
+    a={**a,"tilt":tilt}
+    before=m.poa(row,vectors,{**a,"beam_transmission":1,"diffuse_transmission":1},.2)
+    after=m.poa(row,vectors,a,.2)
+    assert math.isclose(after["beam_wh_m2"],before["beam_wh_m2"]*.4)
+    assert math.isclose(after["diffuse_wh_m2"],before["diffuse_wh_m2"]*.7)
+    assert after["reflected_wh_m2"]==before["reflected_wh_m2"]
+    assert after["poa_wh_m2"]<=before["poa_wh_m2"]
+    daylight=[v for v in vectors if v[2]>0]
+    assert math.isclose(after["poa_wh_m2"],m.prepared_poa(row,daylight,m.prepared_geometry(tilt,180),.2,*m.transmission(a)),abs_tol=1e-9)
+assert m.transmission(shade["arrays"][1])==(1.,1.)
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p:sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True)),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"),patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+        m.publish(rows,meta,p)
+        common={"tilt1":60,"tilt2":60,"azimuth1":180,"azimuth2":180,"kwp1":10,"kwp2":10}
+        p1=m.optimization_parameters(common)
+        p2=m.optimization_parameters({**common,"beam_transmission1":0,"diffuse_transmission1":0})
+        first=m.hourly_potential(lo=rows[0][0],hi=rows[-1][0]+3600,params=p1,path=p)
+        second=m.hourly_potential(lo=rows[0][0],hi=rows[-1][0]+3600,params=p2,path=p)
+        assert first.keys()==second.keys()
+        assert all(first[t][2]==second[t][2] for t in first)
+        assert any(first[t][1]["scenario_kwh"]>second[t][1]["scenario_kwh"] for t in first)
+        full=m.optimization_report(date(2025,1,1),"month",p1,p)
+        partial=m.optimization_report(date(2025,1,1),"month",p2,p)
+        assert full["hours"]==partial["hours"] and full["arrays"][1]==partial["arrays"][1]
+        assert partial["arrays"][0]["baseline"]["scenario_kwh"]<full["arrays"][0]["baseline"]["scenario_kwh"]
+print("RAKURS_V78_OPTICAL_TRANSMISSION_AND_ARRAY_ISOLATION=PASS")
+
+# V78: horizon mask periodic interpolation and exact all-sun-up denominator.
+mask=(30.,)+(0.,)*11
+assert m.horizon_elevation(mask,345)==15 and m.horizon_elevation(mask,-15)==15
+assert m.horizon_elevation(mask,360)==30 and m.horizon_elevation(mask,30)==0
+for bad in ("","0,0","90,"*11+"91","0,"*11+"nan","0,"*11+"-1","0,"*11+"1e1","0,"*12):
+    try:m.scenario_parameters({"horizon1":bad})
+    except ValueError:pass
+    else:raise AssertionError("invalid horizon")
+v1=(0,math.sqrt(.96),.2)
+v2=(0,-math.sqrt(.96),.2)
+daylight=[v1,v2]
+assert m.visible_daylight(daylight,mask)==[v2]
+a={"slot":1,"tilt":0,"azimuth":180,"kwp":10,"pr":.8,"horizon_deg":list(mask)}
+before=m.poa(row,daylight,{**a,"horizon_deg":[0]*12},.2)
+after=m.poa(row,daylight,a,.2)
+assert math.isclose(after["beam_wh_m2"],before["beam_wh_m2"]/2)
+assert after["diffuse_wh_m2"]==before["diffuse_wh_m2"]
+assert m.poa(row,daylight,{**a,"horizon_deg":[90]*12},.2)["beam_wh_m2"]==0
+for tilt in (0,30,60,85,90):
+    a={**a,"tilt":tilt,"azimuth":0}
+    reference=m.poa(row,daylight,a,.2)
+    fast=m.prepared_poa(row,daylight,m.prepared_geometry(tilt,0),.2,*m.transmission(a),m.horizon_mask(a))
+    assert math.isclose(reference["poa_wh_m2"],fast,abs_tol=1e-9)
+# One blocked half-hour must reduce direct energy, not renormalize the
+# remaining visible interval to a full hour.
+a={**a,"tilt":0}
+assert m.masked_beam(row,daylight,m.prepared_geometry(0,0),[v2])==row["bhi_wh_m2"]/2
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p:sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True)),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"),patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+        m.publish(rows,meta,p)
+        common={"tilt1":60,"tilt2":60,"azimuth1":180,"azimuth2":180,"kwp1":10,"kwp2":10}
+        p1=m.optimization_parameters(common)
+        p2=m.optimization_parameters({**common,"horizon1":",".join(["90"]*12)})
+        first=m.hourly_potential(rows[0][0],rows[-1][0]+3600,p1,p)
+        second=m.hourly_potential(rows[0][0],rows[-1][0]+3600,p2,p)
+        assert first.keys()==second.keys()
+        assert all(first[t][2]==second[t][2] for t in first)
+        assert any(first[t][1]["scenario_kwh"]>second[t][1]["scenario_kwh"] for t in first)
+        full=m.optimization_report(date(2025,1,1),"month",p1,p)
+        blocked=m.optimization_report(date(2025,1,1),"month",p2,p)
+        assert full["hours"]==blocked["hours"] and full["arrays"][1]==blocked["arrays"][1]
+        assert blocked["arrays"][0]["baseline"]["scenario_kwh"]<full["arrays"][0]["baseline"]["scenario_kwh"]
+print("RAKURS_V78_HORIZON_MASK_INTERPOLATION_AND_COVERAGE=PASS")

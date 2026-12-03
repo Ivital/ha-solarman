@@ -3,7 +3,7 @@ on:
   push:
     branches:
       - 'feature/rakurs-v7-*'
-      - 'feature/rakurs-v77-weather-analytics'
+      - 'feature/rakurs-v78-pv-scenarios'
       - 'feature/deye-trb145-monitoring'
   pull_request:
     branches:

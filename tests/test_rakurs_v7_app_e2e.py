@@ -894,8 +894,24 @@ def run():
                             assert page.locator(".product-poa-history .weather-stat").count()==7
                             assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
                             poa=page.locator(".product-poa-history")
-                            assert poa.locator("input[type=number]").count()==13
-                            poa.get_by_role("button",name="Порівняти 19 кутів").click()
+                            assert poa.locator("input[type=number]").count()==19
+                            poa.get_by_label("PV2 · NOCT, °C").fill("55")
+                            poa.get_by_label("PV1 · пропускання прямого, 0–1").fill("0.8")
+                            poa.get_by_label("PV1 · горизонт, 12 кутів (°)").fill("30,0,0,0,0,0,0,0,0,0,0,0")
+                            preview=poa.locator(".solar-horizon-preview")
+                            assert preview.locator("svg polyline").count()==2
+                            preview.get_by_label("Тестовий азимут Сонця, °").evaluate("(el) => { el.value='0'; el.dispatchEvent(new Event('input')); }")
+                            preview.get_by_label("Тестова висота Сонця, °").evaluate("(el) => { el.value='30'; el.dispatchEvent(new Event('input')); }")
+                            assert "пряме Сонце закрите" in preview.inner_text()
+                            assert "пряме Сонце видиме" in preview.inner_text()
+                            preview.get_by_label("Тестовий азимут Сонця, °").evaluate("(el) => { el.value='359'; el.dispatchEvent(new Event('input')); }")
+                            assert preview.inner_text().count("пряме Сонце видиме")==2
+                            preview.get_by_role("button",name="Копіювати горизонт PV1 → PV2").click()
+                            assert poa.get_by_label("PV2 · горизонт, 12 кутів (°)").input_value()=="30,0,0,0,0,0,0,0,0,0,0,0"
+                            poa.get_by_label("PV2 · горизонт, 12 кутів (°)").fill("0,0,0,0,0,0,0,0,0,0,0,0")
+                            preview.screenshot(path=str(OUT/f"poa-horizon-{width}.png"))
+                            with page.expect_request(lambda r:"/weather/poa/optimize?" in r.url and "noct2=55" in r.url and "noct1=45" in r.url and "beam_transmission1=0.8" in r.url and "beam_transmission2=1" in r.url and "horizon1=30%2C0" in r.url and "horizon2=0%2C0" in r.url):
+                                poa.get_by_role("button",name="Порівняти 19 кутів").click()
                             poa.locator("tbody tr").first.wait_for()
                             assert poa.locator("tbody tr").count()==38
                             assert poa.locator(".solar-tilt-chart svg").count()==1
