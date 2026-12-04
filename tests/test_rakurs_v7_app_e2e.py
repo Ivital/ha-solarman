@@ -193,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"device_key": key,
                             "values": {} if scenario == "empty" else device_values(1 if key == D1 else 2)})
         elif path == "/api/v1/solar/calendar":
-            self.reply({"days":{"2026-11-24":{"1":{"kwh":"8","hours":24},"2":{"kwh":"10","hours":20}}},"kwp":{}})
+            self.reply({"days":{"2026-11-24":{"1":{"kwh":"8","hours":24},"2":{"kwh":"10","hours":20}},**({"2026-11-25":{"1":{"kwh":None,"hours":24},"2":{"kwh":"0","hours":24}},"2026-11-26":{"1":{"kwh":"0","hours":24},"2":{"kwh":"0","hours":24}}} if scenario=="calendar-invalid" else {})},"kwp":{}})
         elif path == "/api/v1/parallel/frame" and args.get("group")==["mppt"]:
             at=args["at"][0]
             self.reply({"devices":[{"device_key":d,"values":{"pv1_voltage":reading(322,"В",at)}} for d in (D1,D2)]})
@@ -1294,6 +1294,25 @@ def run():
                 context.close()
                 server.scenario="normal"
                 print("RAKURS_BMS_UNDATED_SAMPLES_NOT_SYNCHRONIZED=PASS")
+                # Missing PV daily energy must not be converted into zero.
+                server.scenario="calendar-invalid"
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page()
+                page.goto(base+"/#/pv",wait_until="load")
+                missing=page.locator(".solar-day[aria-label^='2026-11-25']")
+                missing.wait_for()
+                assert "—" in missing.get_attribute("aria-label")
+                assert "incomplete" in missing.get_attribute("class")
+                assert missing.evaluate("el=>el.style.getPropertyValue('--heat')")=="" 
+                zero=page.locator(".solar-day[aria-label^='2026-11-26']")
+                assert "0 кВт·год" in zero.get_attribute("aria-label")
+                assert "incomplete" not in zero.get_attribute("class")
+                missing.click()
+                assert "Deye №1 · —" in page.locator(".solar-detail").inner_text()
+                assert "Deye №2 · 0 кВт·год" in page.locator(".solar-detail").inner_text()
+                context.close()
+                server.scenario="normal"
+                print("RAKURS_SOLAR_CALENDAR_MISSING_IS_NOT_ZERO=PASS")
                 # V82: responsive geometry audit in normal-motion Chromium.
                 # Full functional tests above remain separate from this layout matrix.
                 viewport_matrix = [(360,680),(390,844),(414,896),(768,1024),

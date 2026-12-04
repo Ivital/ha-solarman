@@ -1323,6 +1323,25 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertIsNone(r.get_json()["parameters"]["kwp1"])
         self.assertNotEqual(self.client.post("/api/v1/weather/pv-profile",json={}).status_code,200)
 
+    def test_solar_calendar_uses_confirmed_physical_capacity_without_forecast(self):
+        from standalone import pv_profile
+        profile=pv_profile.default_profile()
+        profile["arrays"][0].update(kwp=19.6,confirmed=["kwp"])
+        profile["arrays"][1].update(tilt=95.,azimuth=130.,kwp=5.6,confirmed=["tilt","azimuth","kwp"])
+        profile=pv_profile.validate(profile)
+        with patch.object(module,"parallel_registered_devices",return_value=[]), \
+             patch("standalone.pv_profile.load",return_value=profile), \
+             patch("standalone.solar_forecast.load_config",side_effect=AssertionError("calendar must not read forecast")):
+            response=self.client.get("/api/v1/solar/calendar?month=2025-01")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json(),{"days":{},"kwp":{"1":19.6,"2":5.6}})
+        for missing in (None,pv_profile.default_profile()):
+            with patch.object(module,"parallel_registered_devices",return_value=[]),patch("standalone.pv_profile.load",return_value=missing):
+                response=self.client.get("/api/v1/solar/calendar?month=2025-01")
+                self.assertEqual(response.get_json()["kwp"],{})
+        with patch.object(module,"parallel_registered_devices",return_value=[]),patch("standalone.pv_profile.load",side_effect=ValueError("unsafe profile")):
+            self.assertEqual(self.client.get("/api/v1/solar/calendar?month=2025-01").get_json()["kwp"],{})
+
     def test_multiyear_optimizer_year_validation(self):
         with patch("standalone.solar_resource.multiyear_optimization",return_value={"state":"available","arrays":[]}) as report:
             r=self.client.get("/api/v1/weather/poa/multiyear?years=2025,2026")

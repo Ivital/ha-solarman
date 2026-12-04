@@ -2453,12 +2453,16 @@ def solar_calendar():
             item = days.setdefault(local_day, {}).setdefault(slots[row["device_id"]], {"hours":0})
             item["hours"] += 1
             item["kwh"] = row["value_decimal"]
-    from .solar_forecast import load_config
+    # Historical specific yield depends on confirmed physical DC capacity,
+    # not on permission to send coordinates to an external weather provider.
+    from .pv_profile import load as load_profile
     try:
-        cfg = load_config()
-    except (OSError, ValueError):
-        cfg = None
-    return jsonify(serialize({"days":days, "kwp":{str(a["slot"]):a["kwp"] for a in (cfg or {}).get("arrays", [])}}))
+        profile = load_profile()
+    except (OSError, ValueError, TypeError, KeyError):
+        profile = None
+    kwp = {str(a["slot"]):a["kwp"] for a in (profile or {}).get("arrays", [])
+           if "kwp" in a["confirmed"] and a["kwp"] is not None}
+    return jsonify(serialize({"days":days, "kwp":kwp}))
 
 
 @app.get("/api/v1/weather/status")

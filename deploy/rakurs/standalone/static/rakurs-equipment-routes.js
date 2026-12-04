@@ -65,13 +65,19 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
     const next=new Date(key+"T12:00:00Z");next.setUTCDate(next.getUTCDate()+1);
     return [+parseKyiv(key+"T00:00",false),+parseKyiv(next.toISOString().slice(0,10)+"T00:00",false)];
   }
+  function calendarValue(record){
+    const raw=record?.kwh;
+    if((typeof raw!=="number"&&typeof raw!=="string")||String(raw).trim()==="")return null;
+    const value=Number(raw);
+    return Number.isFinite(value)&&value>=0?value:null;
+  }
   function showYield(){
     const row=calendar[day]||{};
     normalize.hidden=!(capacities[1]>0 && capacities[2]>0);
     const specific=!normalize.hidden && normalize.getAttribute("aria-pressed")==="true";
     yieldLine.textContent=[1,2].map(slot=>{
-      const reading=row[slot],capacity=Number(capacities[slot]);
-      return "Deye №"+slot+" · "+(reading?pretty(Number(reading.kwh)/(specific?capacity:1))+(specific?" кВт·год/кВтₚ":" кВт·год"):"—");
+      const value=calendarValue(row[slot]),capacity=Number(capacities[slot]);
+      return "Deye №"+slot+" · "+(value!==null?pretty(value/(specific?capacity:1))+(specific?" кВт·год/кВтₚ":" кВт·год"):"—");
     }).join("     ");
   }
   function drawCalendar(){
@@ -79,13 +85,14 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
     for(const weekDay of ["Пн","Вт","Ср","Чт","Пт","Сб","Нд"])cells.appendChild(element("small","",weekDay));
     const first=new Date(month+"-01T12:00:00Z");
     for(let i=0;i<(first.getUTCDay()+6)%7;i++)cells.appendChild(element("span",""));
-    const totals=Object.values(calendar).filter(row=>row[1]&&row[2]).map(row=>Number(row[1].kwh)+Number(row[2].kwh));
+    const totals=Object.values(calendar).map(row=>[calendarValue(row[1]),calendarValue(row[2])]).filter(values=>values.every(v=>v!==null)).map(values=>values[0]+values[1]);
     const peak=Math.max(1,...totals);
     for(const date=new Date(first);date.getUTCMonth()===first.getUTCMonth();date.setUTCDate(date.getUTCDate()+1)){
-      const key=date.toISOString().slice(0,10),row=calendar[key]||{},both=row[1]&&row[2];
-      const value=both?Number(row[1].kwh)+Number(row[2].kwh):null;
+      const key=date.toISOString().slice(0,10),row=calendar[key]||{},values=[calendarValue(row[1]),calendarValue(row[2])];
+      const value=values.every(v=>v!==null)?values[0]+values[1]:null;
       const [a,b]=bounds(key),hours=(b-a)/3600000;
-      const incomplete=Object.keys(row).length>0 && (!both||Math.min(row[1].hours,row[2].hours)<hours);
+      const complete=[1,2].every(slot=>row[slot]&&Number.isFinite(Number(row[slot].hours))&&Number(row[slot].hours)===hours);
+      const incomplete=Object.keys(row).length>0 && (value===null||!complete);
       const btn=element("button","solar-day"+(incomplete?" incomplete":""),String(date.getUTCDate()));
       btn.type="button";btn.setAttribute("aria-pressed",String(key===day));
       if(value!==null)btn.style.setProperty("--heat",Math.round(12+65*Math.min(1,Math.max(0,value/peak)))+"%");
@@ -98,7 +105,8 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
   async function loadMonth(){
     const rev=++monthRevision;
     monthTitle.textContent=monthFormat.format(new Date(month+"-01T12:00:00Z"));
-    calendar={};cells.replaceChildren();note.textContent="Читання календаря…";
+    calendar={};capacities={};cells.replaceChildren();note.textContent="Читання календаря…";
+    if(day.startsWith(month))showYield();
     try{
       const result=await api("/solar/calendar?month="+month);
       if(!current(cycle)||rev!==monthRevision)return;
