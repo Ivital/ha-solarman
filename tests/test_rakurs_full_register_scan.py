@@ -120,6 +120,23 @@ class FullRegisterScanTests(unittest.TestCase):
         self.assertEqual(state.next(10+scan.RETRY_SECONDS),(100,1))
         state.result(100,1,"ok",None,4000)
         self.assertIn(100,state.observed)
+    def test_fair_priority_and_configuration_coverage(self):
+        state=scan.Sweep()
+        configs=set()
+        for cycle in range(20):
+            groups=list(state.priority_cycle(cycle*60))
+            self.assertEqual(groups[:5],list(scan.FAST))
+            configs.update(groups[5:7])
+        self.assertTrue(set(scan.CONFIG_SPANS)<=configs|set(scan.FAST))
+        self.assertTrue(any(a<=20 and a+n>=22 for a,n in scan.FAST))
+        self.assertEqual(scan.FAST[3],(604,105))
+        state.queue.clear()
+        state.result(10000,8,"timeout",None,10)
+        self.assertEqual(list(state.queue),[(10000,8,10+scan.EXTENDED_RETRY_SECONDS)])
+        self.assertIsNone(state.next(11,extended=True))
+        state.queue.append((100,8,0))
+        self.assertEqual(state.next(11,extended=False),(100,8))
+
     def test_no_approval_or_cancel_no_hardware(self):
         with patch.dict(os.environ,{"RAKURS_FULL_REGISTER_SCAN_APPROVED":"NO"}),patch.object(scan,"poll_probe") as probe:
             self.assertIsNone(scan.capture_supplemental(None,{},deadline=monotonic()+30,permit=lambda:True))
