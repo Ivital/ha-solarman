@@ -63,3 +63,7 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 - Increment 7: five PR checks PASS, including over-vertical PV2 scenario and profile tests. Production geometry remains unchanged until administrator publication after deployment.
 - System route split into operational state, MySQL inventory and physical acceptance evidence. Removed duplicate polling indicator; retained static server label explicitly marked as configured in application, not a detected address. Database table region keyboard accessible; no new URLs or writes.
 - Geometry matrix now 300 default and 420 subtab cases (720 total); CSS coverage and lifecycle soak include the eighth workspace. Browser and Node assertions adapted, including candidate-review evidence path. Pending CI.
+
+## Increment 9 (pending CI)
+- Increment 8: Chromium, functional and two security checks PASS; frontend performance profile FAIL waiting for hidden legacy .kv. Updated readiness to measure the visible operational overview while retaining compatibility with older releases. No performance PASS until rerun.
+- Added exact V82 vs V83 matched screenshot workflow: 15 default routes and 21 additional V83 panes, both themes and 390/1440 viewports; full-page images, viewport pairs, height metrics, explicit label for new panes compared with old default. Evidence generation is not manual design acceptance. Remaining expanded disclosures, final two-hour soak, visual review and deployment remain open.

@@ -51,3 +51,30 @@ jobs:
           path: artifacts/rakurs-v7
           if-no-files-found: warn
           retention-days: 14
+
+  v83-visual-comparison:
+    name: V82 versus V83 screenshot evidence
+    if: github.head_ref == 'feature/rakurs-v83-production-visual-review' || github.ref == 'refs/heads/feature/rakurs-v83-production-visual-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated screenshot dependencies
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.56.0 pillow==11.3.0 Jinja2==3.1.6
+          python -m playwright install --with-deps chromium
+          git worktree add --detach /tmp/rakurs-baseline-v82 a88e3bae86cd04625083a98daae01f9aa17efdf3
+      - name: Capture identical fixtures for both versions
+        run: python tests/compare_rakurs_v83_visual.py /tmp/rakurs-baseline-v82 . artifacts/v83-comparison
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rakurs-v82-v83-comparison
+          path: artifacts/v83-comparison/
+          if-no-files-found: error
+          retention-days: 14
