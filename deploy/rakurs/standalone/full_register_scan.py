@@ -111,8 +111,8 @@ CATALOG_RANGES = (
 # Status, relays and alarm/fault words, contiguous reads before the wide sweep.
 # Identity first, then physically observed LV telemetry. Keep the slow
 # catalog sweep separate; these values must not wait for a full sweep.
-PRIORITY = ((0, 8), (11, 8), (19, 2), (586, 2), (672, 2),
-            (500, 1), (552, 7), (102, 1), (590, 2), (220, 2))
+PRIORITY = ((0, 8), (11, 8), (19, 2), (586, 2), (672, 4),
+            (500, 1), (552, 7), (102, 1), (590, 5), (220, 2))
 # Try the narrow atomic load span first. Wide read failure is diagnostic only.
 POWER_PRIORITY = ((650, 10), (604, 105))
 # Preserve co-located multiword field layouts in a single response even
