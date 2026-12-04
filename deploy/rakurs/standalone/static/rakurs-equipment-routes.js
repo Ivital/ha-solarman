@@ -1470,7 +1470,7 @@ async function renderBatteryHistory(host,cycle,devices){
 function batteryPassportInput(host,input,passport,eventName="change"){
   const p=passport?.state==="configured"?passport.profile:null;
   if(!p||!Number.isFinite(p.nominal_kwh)||p.nominal_kwh<=0||!Number.isInteger(p.module_count)||p.module_count<=0)return;
-  const note=element("p","subtle",p.manufacturer+" "+p.model+" · "+p.module_count+" модулів за фото · "+pretty(p.nominal_kwh,2)+" кВт·год номінально. Фактична ємність, топологія та ліміти BMS не підтверджені.");
+  const note=element("p","subtle",p.manufacturer+" "+p.model+" · "+p.module_count+" модулів за фото · "+pretty(p.nominal_kwh,2)+" кВт·год номінально. Паспортна оцінка на шкалі SOC 0–100%; резерв задається окремо. Фактична ємність, топологія та ліміти BMS не підтверджені.");
   const use=element("button","rv7-range","Використати номінальну ємність");use.type="button";
   use.onclick=()=>{input.value=String(p.nominal_kwh);input.dispatchEvent(new Event(eventName,{bubbles:true}));};
   add(host,note,use);
@@ -1680,6 +1680,10 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     modules.appendChild(card);
   }
   if(!modules.childNodes.length)modules.appendChild(element("p","subtle","Немає числових записів модулів BMS."));
+  const inventory=passport?.state==="configured"?passport.profile:null;
+  if(inventory&&Number.isInteger(inventory.module_count)&&inventory.module_count>0){
+    add(box,element("p","subtle","За фото: "+inventory.module_count+" модулів "+inventory.manufacturer+" "+inventory.model+". Архівних модулів з числовими записами: "+modules.querySelectorAll(".product-bms-module").length+". Кількість записів не підтверджує кількість підключених модулів; відповідність фізичним модулям не перевірена."));
+  }
   const moduleList=element("details","product-bms-records");
   moduleList.appendChild(element("summary","","Архівні записи модулів · "+modules.querySelectorAll(".product-bms-module").length));
   moduleList.appendChild(modules);box.appendChild(moduleList);
