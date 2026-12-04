@@ -317,6 +317,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
     attempted = saved = failures = consecutive = 0
     urgent=state.priority_cycle(monotonic())
     ordinary_attempted=0
+    extended_attempted=0
     while attempted < MAX_REQUESTS and consecutive < 3:
         if not permit():
             break
@@ -337,6 +338,11 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
         if attempted>=7 and ordinary_attempted==0:
             group=state.next(monotonic(),extended=False)
             if group is not None:priority=False
+        if group is None and attempted>=10 and extended_attempted==0 and state.extended_after<=monotonic():
+            group=state.next(monotonic(),extended=True)
+            if group is not None:
+                state.extended_after=monotonic()+60
+                priority=False
         if group is None and urgent:
             group=urgent.popleft();priority=True
         if group is None:
@@ -346,7 +352,9 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
                 if group is not None:state.extended_after=monotonic()+60
             if group is None:group=state.next(monotonic(),extended=False)
         if group is None:break
-        if not priority:ordinary_attempted+=1
+        if not priority:
+            if group[0]>=10000:extended_attempted+=1
+            else:ordinary_attempted+=1
         address, count = group
         attempted += 1
         try:
@@ -413,7 +421,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
             LOG.warning("Supplemental read rejected device=%s address=%d count=%d error=%s",
                         device["device_key"], address, count, type(exc).__name__)
     report = {"attempted_groups": attempted, "saved_groups": saved,
-              "failed_groups": failures, "ordinary_groups": ordinary_attempted,
+              "failed_groups": failures, "ordinary_groups": ordinary_attempted, "extended_groups": extended_attempted,
               "observed_addresses": len(state.observed),
               "attempted_addresses": len(state.attempted),
               "planned_addresses": sum(n for _, n in supplemental_plan())}
