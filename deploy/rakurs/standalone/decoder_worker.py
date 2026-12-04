@@ -161,8 +161,11 @@ def main():
         raise PermissionError("Explicit decoder approval required")
     logging.basicConfig(level=logging.INFO)
     while True:
-        with connect() as db:
+        db=connect()
+        try:
             read,written=step(db)
+        finally:
+            db.close()
         LOG.info("Decoder archived polls examined=%s fields written=%s",read,written)
         if args.once:
             return
