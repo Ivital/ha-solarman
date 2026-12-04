@@ -44,6 +44,10 @@ function fieldLabel(name){
   return name||"";
 }
 function fieldQuality(f){
+  if(f.coverage_state==="fresh")return "Фізичні дані · актуальні";
+  if(f.coverage_state==="archived")return "Фізичні дані · архів";
+  if(f.coverage_state==="unverified")return "Непідтверджений запис";
+  if(f.coverage_state==="missing")return f.binding_active?"Активовано · немає запису":"Не декодовано";
   if(f.value_decimal==null&&f.value_text==null)return "Немає запису";
   if(["generated","simulated","demo","synthetic"].includes(f.quality))return "Запис не з обладнання";
   return f.quality==="good"?"Вимірювання":f.quality==="valid"?"Валідний запис":f.quality?"Якість: "+f.quality:"Якість не вказана";
@@ -81,6 +85,8 @@ async function renderModbus(cycle) {
     root.appendChild(element("div", "modbus-stats",
       fields.length + " параметрів · " +
       (response.register_count || 0) + " адрес регістрів"));
+    const coverage=response.coverage;
+    if(coverage)root.appendChild(element("p","subtle","Активних правил: "+coverage.active+" · підтверджених: "+coverage.verified+" · до 120 с: "+coverage.fresh+" · архів: "+coverage.archived+" · непідтверджених: "+coverage.unverified+" · без запису: "+coverage.missing));
     const toolbar = element("div", "modbus-toolbar");
     const search = element("input", "search-field");
     search.type = "search";
@@ -100,6 +106,12 @@ async function renderModbus(cycle) {
     }
     toolbar.appendChild(search);
     toolbar.appendChild(group);
+    const coverageFilter=element("select","");
+    coverageFilter.setAttribute("aria-label","Стан декодування");
+    for(const [key,label] of [["","Усі стани"],["verified","Підтверджені"],["fresh","Актуальні (120 с)"],["archived","Архівні"],["unverified","Непідтверджені"],["missing","Без запису"],["active","Активні правила"]]){
+      const option=element("option","",label);option.value=key;coverageFilter.appendChild(option);
+    }
+    toolbar.appendChild(coverageFilter);
     root.appendChild(toolbar);
     const indicator = element("p", "subtle");
     root.appendChild(indicator);
@@ -153,11 +165,12 @@ async function renderModbus(cycle) {
       const selected = group.value;
       matches = prepared.filter(item => (!selected ||
         (item.field.group_name || "Інше") === selected) &&
-        item.search.includes(q));
+        item.search.includes(q) && (!coverageFilter.value || (coverageFilter.value==="verified"?item.field.physical_verified===1:coverageFilter.value==="active"?item.field.binding_active===1:item.field.coverage_state===coverageFilter.value)));
       pager.reset(matches.length);
     }
     search.addEventListener("input", filter);
     group.addEventListener("change", filter);
+    coverageFilter.addEventListener("change",filter);
     filter();
   } catch (_error) {
     root.appendChild(createEmpty("Modbus недоступний",
