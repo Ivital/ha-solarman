@@ -291,13 +291,14 @@ console.log("RAKURS_V74_MOBILE_KPI_PREFERENCE=PASS");
  assert.equal(M.reportedFlow(snap,"battery_power").direction,"forward");
  assert.equal(M.reportedInverterFlows(snap)[0].number,-.2);
  assert.equal(M.frameBalance(snap).state,"missing");assert.equal(snap.system_verified,false);
- assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(1,1),make(2,2)]}),"battery_power").direction,"reverse");
+ assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(1,1),make(2,1)]}),"battery_power").direction,"reverse");
  assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(1,1),make(2,-2)]}),"battery_power").direction,"unknown");
  assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(1,.01),make(2,.01)]}),"battery_power").direction,"none");
  assert.equal(M.reportedFlow(M.snapshot({...cfg,now:now+180000}),"grid_power").direction,"unknown");
  assert.equal(M.reportedFlow(M.snapshot({...cfg,status:{}}),"load_power").direction,"unknown");
  assert.deepEqual(M.reportedInverterFlows(M.snapshot({...cfg,now:now+180000})),[null,null]);
- assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(2)]}),"grid_power").direction,"unknown");
+ assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(2)]}),"grid_power").direction,"none");
  assert.equal(M.pvFlow(snap,snap.sources[0].reading),"none");
+ assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(1,1),make(2,2)]}),"battery_power").direction,"unknown");
  console.log("RAKURS_V87_PHYSICAL_REPORT_DIRECTIONS=PASS");
 }
