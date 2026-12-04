@@ -1641,11 +1641,16 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(payload["register_count"], 815)
         self.assertEqual(payload["fields"][0]["field_key"], "p3_0001")
         self.assertEqual(payload["fields"][0]["quality"], "simulated")
+        self.assertEqual(payload["fields"][0]["coverage_state"], "unverified")
+        self.assertEqual(payload["coverage"]["unverified"], 1)
+        self.assertEqual(payload["coverage"]["verified"], 0)
         self.assertNotIn("simulation", payload)
         sql = next(q for action, q, _ in self.data_calls
                    if action == "rows" and "rakurs_modbus_fields" in q)
         self.assertIn("m.device_id=%s", sql)
-        self.assertNotIn("m.quality=", sql)
+        self.assertIn("m.quality=\'good\'", sql)
+        self.assertIn("THEN 1 ELSE 0 END AS physical_verified", sql)
+        self.assertNotIn("WHERE m.quality", sql)
 
     def test_malformed_keys_no_data_queries(self):
         for p in ("/api/v1/latest?keys=", "/api/v1/latest?keys=pv%27%3Bdrop",
@@ -1818,7 +1823,11 @@ class AuthenticationTests(unittest.TestCase):
             self.assertEqual(query.call_count, 2)
             for call in query.call_args_list:
                 self.assertIn("m.device_id=%s", call.args[0])
-                self.assertNotIn("m.quality=", call.args[0])
+                self.assertNotIn("WHERE m.quality", call.args[0])
+            modbus_sql, params = query.call_args_list[1].args
+            self.assertEqual(params, (7,7,7))
+            self.assertIn("THEN 1 ELSE 0 END AS physical_verified", modbus_sql)
+            self.assertIn("e.mapping_revision=b.mapping_revision", modbus_sql)
 
     def test_login_ignores_legacy_demo_query(self):
         login = self.client.get("/login?demo=1")
