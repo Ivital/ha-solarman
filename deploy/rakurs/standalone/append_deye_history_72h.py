@@ -370,6 +370,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--execute", action="store_true")
     args = p.parse_args()
+    if args.execute:
+        p.error("Production archive accepts physical telemetry only; synthetic write mode retired")
 
     fields, metrics, _addresses = prepare()
     assert len(fields) == 624 and len(metrics) == 316

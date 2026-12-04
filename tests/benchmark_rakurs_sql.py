@@ -29,7 +29,7 @@ with db.cursor() as cur:
     assert server["db"]=="rakurs_bench"
     cur.execute("CREATE TABLE rakurs_devices(id BIGINT PRIMARY KEY,device_key VARCHAR(128) NOT NULL UNIQUE)")
     cur.execute("CREATE TABLE rakurs_signals(id BIGINT PRIMARY KEY,signal_key VARCHAR(128) UNIQUE,label_uk VARCHAR(128),unit VARCHAR(20))")
-    cur.execute("CREATE TABLE rakurs_samples(device_id BIGINT NOT NULL,signal_id BIGINT NOT NULL,observed_at_utc DATETIME(6) NOT NULL,value_decimal DECIMAL(18,6),quality VARCHAR(32),PRIMARY KEY(device_id,signal_id,observed_at_utc)) ENGINE=InnoDB")
+    cur.execute("CREATE TABLE rakurs_samples(device_id BIGINT NOT NULL,signal_id BIGINT NOT NULL,observed_at_utc DATETIME(6) NOT NULL,value_decimal DECIMAL(18,6),quality VARCHAR(32),ingest_source VARCHAR(80) NOT NULL DEFAULT 'ci_fixture',PRIMARY KEY(device_id,signal_id,observed_at_utc)) ENGINE=InnoDB")
     cur.executemany("INSERT INTO rakurs_devices VALUES(%s,%s)",[(1,"fixture_deye_1"),(2,"fixture_deye_2"),(3,"excluded")])
     cur.executemany("INSERT INTO rakurs_signals VALUES(%s,%s,%s,%s)",[(i,k,k,"%" if k=="battery_soc" else "кВт") for i,k in enumerate(keys,1)])
     cur.execute("SET SESSION max_execution_time=10000")
@@ -50,7 +50,7 @@ def seed(previous, target):
                 batch=[(d,s,start+timedelta(seconds=n,microseconds=d),
                         None if n==target-1 and s==1 and d==2 else d*100+s+n/1000,
                         "unknown" if n==target-1 else "good") for n in range(previous,target)]
-                cur.executemany("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",batch)
+                cur.executemany("INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,value_decimal,quality) VALUES(%s,%s,%s,%s,%s)",batch)
                 count+=len(batch)
         cur.execute("ANALYZE TABLE rakurs_samples")
         cur.fetchall()
@@ -66,7 +66,7 @@ def actual_rows(sql,params=()):
 def old():
     values={}
     for d in devices:
-        sql=("SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.quality,m.observed_at_utc,d.device_key "
+        sql=("SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.quality,m.observed_at_utc,d.device_key,m.ingest_source "
              "FROM rakurs_samples AS m JOIN rakurs_signals AS s ON s.id=m.signal_id "
              "JOIN rakurs_devices AS d ON d.id=m.device_id WHERE m.device_id=%s AND s.signal_key IN ("+
              ",".join(["%s"]*len(keys))+") AND m.observed_at_utc=(SELECT MAX(mx.observed_at_utc) "
@@ -94,7 +94,7 @@ def reference():
             values={}
             for key in keys:
                 cur.execute("SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.quality,"
-                            "m.observed_at_utc,d.device_key FROM rakurs_signals s "
+                            "m.observed_at_utc,d.device_key,m.ingest_source FROM rakurs_signals s "
                             "JOIN rakurs_samples m ON m.signal_id=s.id "
                             "JOIN rakurs_devices d ON d.id=m.device_id "
                             "WHERE d.id=%s AND s.signal_key=%s "

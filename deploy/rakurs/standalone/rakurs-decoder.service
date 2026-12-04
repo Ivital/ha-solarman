@@ -1,0 +1,42 @@
+[Unit]
+Description=RAKURS physical archive decoder
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/rakurs-decoder/commissioned
+
+[Service]
+Type=simple
+User=rakurs-decoder
+Group=rakurs-decoder
+WorkingDirectory=/opt/rakurs-decoder
+Environment=PYTHONPATH=/opt/rakurs-decoder
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=RAKURS_DECODER_APPROVED=YES
+Environment=RAKURS_DECODER_PASSWORD_FILE=/etc/rakurs-decoder/mysql_password
+Environment=RAKURS_MYSQL_CA_FILE=/etc/rakurs-decoder/mysql-ca.pem
+Environment=RAKURS_MYSQL_REQUIRE_TLS=1
+ExecStart=/opt/rakurs-decoder/.venv/bin/python -m standalone.decoder_worker --run
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=/etc/rakurs /etc/rakurs-poller /var/lib/rakurs /opt/rakurs /opt/rakurs-poller
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=192.168.5.30/32
+MemoryMax=256M
+TasksMax=24
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

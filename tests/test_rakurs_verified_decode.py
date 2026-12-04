@@ -1,0 +1,83 @@
+"""Decoder core tests: real-frame admission and explicit transforms."""
+import sys
+import unittest
+from pathlib import Path
+from decimal import Decimal
+from unittest.mock import MagicMock
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"deploy"/"rakurs"))
+from standalone.verified_decode import decode_words,decode_binding,rule_revision,write_decoded,DecodeError
+
+class VerifiedDecoderTests(unittest.TestCase):
+    def test_signed_and_word_order(self):
+        self.assertEqual(decode_words([0xFFFF],{"mode":"numeric","signed":True,"scale":".1"}),(Decimal("-.1"),None,"good"))
+        self.assertEqual(decode_words([2,1],{"mode":"numeric","signed":False,"scale":"1","word_order":[1,0]})[0],Decimal(65538))
+        self.assertEqual(decode_words([65535],{"mode":"numeric","signed":False,"scale":"1","invalid_words":[[65535]]})[2],"sentinel")
+    def test_text_enum_bits(self):
+        self.assertEqual(decode_words([0x4142],{"mode":"ascii","byte_order":"big"}),(None,"AB","good"))
+        self.assertEqual(decode_words([3],{"mode":"enum","lookup":{"3":"On"}}),(None,"On","good"))
+        self.assertEqual(decode_words([3],{"mode":"enum","lookup":{}})[2],"unknown_enum")
+        self.assertIn('"bits":[0,2]',decode_words([5],{"mode":"bitmask","lookup":{"0":"A"}})[1])
+        self.assertEqual(decode_words([8],{"mode":"bit","bit":3})[0],Decimal(1))
+    def test_binding_identity_and_frame(self):
+        rule={"mode":"numeric","signed":False,"scale":"1","minimum":"0","maximum":"100"}
+        identity={str(i):i for i in (3,4,5,6,7,11)}
+        binding=dict(device_id=1,serial_number="2603200763",function_code=3,start_address=588,word_count=1,
+                     rule_json=rule,identity_words_json=identity,
+                     mapping_revision=rule_revision(rule,identity,"2603200763",3,588,1))
+        frame=dict(device_id=1,serial_number="2603200763",status="ok",quality="good",
+                   ingest_source="rakurs_poll_worker",function_code=3,start_address=587,words=[5437,70])
+        self.assertEqual(decode_binding(binding,frame,identity)["value_decimal"],Decimal(70))
+        self.assertIsNone(decode_binding(binding,dict(frame,device_id=2),identity))
+        self.assertIsNone(decode_binding(binding,dict(frame,ingest_source="generated"),identity))
+        self.assertIsNone(decode_binding(binding,dict(frame,words=[5437]),identity))
+        self.assertIsNone(decode_binding(binding,frame,dict(identity,**{"11":999})))
+        with self.assertRaises(DecodeError):decode_binding(dict(binding,mapping_revision="0"*64),frame,identity)
+    def test_worker_rechecks_wire_and_raw_metadata(self):
+        from standalone.decoder_worker import verified_frame
+        from standalone.modbus_wire import crc16
+        def rtu(body):return body+crc16(body).to_bytes(2,"little")
+        cur=MagicMock()
+        frame=dict(quality="good",status="ok",function_code=3,ingest_source="rakurs_poll_worker",
+                   poll_id=1,frame_id=2,device_id=1,start_address=588,requested_count=1,
+                   captured_at_utc="t",transport="gateway",slave_id=1,
+                   request_bytes=rtu(bytes.fromhex("0103024c0001")),
+                   response_bytes=rtu(bytes.fromhex("0103020046")))
+        raw=dict(register_address=588,raw_uint16=70,observed_at_utc="t",
+                 function_code=3,quality="good",ingest_source="rakurs_poll_worker")
+        cur.fetchall.return_value=[raw]
+        self.assertEqual(verified_frame(cur,frame)["words"],[70])
+        cur.fetchall.return_value=[dict(raw,raw_uint16=71)]
+        with self.assertRaises(ValueError):verified_frame(cur,frame)
+        cur.fetchall.return_value=[dict(raw,observed_at_utc="wrong")]
+        with self.assertRaises(DecodeError):verified_frame(cur,frame)
+    def test_worker_without_bindings_does_not_advance(self):
+        from standalone.decoder_worker import step
+        db=MagicMock();cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value={"last_poll_id":0}
+        cur.fetchall.return_value=[]
+        self.assertEqual(step(db),(0,0))
+        db.rollback.assert_called_once();db.commit.assert_not_called()
+    def test_dashboard_units(self):
+        from standalone.verified_decode import dashboard_value
+        self.assertEqual(dashboard_value(Decimal("5437"),"W","кВт"),Decimal("5.437"))
+        self.assertEqual(dashboard_value(Decimal("229.4"),"V","В"),Decimal("229.4"))
+        self.assertEqual(dashboard_value(Decimal("50"),"Hz","Гц"),Decimal("50"))
+        with self.assertRaises(DecodeError):dashboard_value(Decimal(1),"A","V")
+    def test_evidence_and_unit(self):
+        binding=dict(device_id=1,field_id=1,signal_id=1,field_unit="%",signal_unit="%")
+        frame=dict(captured_at_utc="2026-12-04",poll_id=7,frame_id=8)
+        result=dict(state="good",value_decimal=Decimal(70),value_text=None,words=[70],mapping_revision="a"*64)
+        db=MagicMock();cur=db.cursor.return_value.__enter__.return_value;cur.fetchone.return_value=None
+        self.assertTrue(write_decoded(db,binding,frame,result))
+        sql=" ".join(call.args[0] for call in cur.execute.call_args_list)
+        self.assertIn("INSERT INTO rakurs_modbus_field_samples",sql)
+        self.assertIn("INSERT INTO rakurs_samples",sql)
+        self.assertIn("INSERT INTO rakurs_decoded_evidence",sql)
+        cur.reset_mock()
+        with self.assertRaises(DecodeError):write_decoded(db,dict(binding,signal_unit="V"),frame,result)
+        cur.execute.assert_not_called()
+        self.assertFalse(write_decoded(db,binding,frame,dict(result,state="sentinel")))
+
+if __name__=="__main__":unittest.main()

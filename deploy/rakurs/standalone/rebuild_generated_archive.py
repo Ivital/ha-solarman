@@ -314,6 +314,8 @@ def main():
     p.add_argument("--allow-legacy-lan",action="store_true")
     p.add_argument("--tilt-deg",type=float,default=WINTER_TILT_ASSUMED,help="Panel tilt from horizontal; default 60 degrees is an assumption")
     a=p.parse_args()
+    if a.apply:
+        p.error("Production archive accepts physical telemetry only; synthetic write mode retired")
     if not math.isfinite(a.tilt_deg) or not 0<=a.tilt_deg<=90:p.error("--tilt-deg must be between 0 and 90")
     # Geometry regression: southwest favors the afternoon; night stays zero.
     morning=datetime(2026,12,21,8,tzinfo=timezone.utc)

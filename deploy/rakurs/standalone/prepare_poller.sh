@@ -70,7 +70,7 @@ state="$(systemctl show rakurs-poller.service -p LoadState --value)"
 }
 # Verify the already deployed worker matches the reviewed checkout. No code
 # deployment is performed here.
-modules=(__init__.py poll_worker.py candidate_capture.py register_decoder.py modbus_archive.py modbus_wire.py config_api.py mysql_transport.py)
+modules=(__init__.py poll_worker.py candidate_capture.py full_register_scan.py raw_register_events.py register_decoder.py modbus_archive.py modbus_wire.py config_api.py mysql_transport.py)
 for file in "${modules[@]}"; do
     sudo cmp -s "$root/$relative/$file" "/opt/rakurs/standalone/$file" || {
         echo "Installed worker mismatch: $file; deploy reviewed release first" >&2

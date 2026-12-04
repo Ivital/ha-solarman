@@ -306,9 +306,83 @@ def run_with_reconnect(capture_groups):
         delay=min(delay*2,60)
 
 
+def manual_tick(db,capture_groups):
+    """Serialize manual and periodic raw reads; do not replay interrupted jobs."""
+    if capture_groups is None:
+        return False
+    try:
+        with db.cursor() as cur:
+            cur.execute("UPDATE rakurs_poll_manual SET worker_seen_utc=UTC_TIMESTAMP(6) WHERE id=1")
+            cur.execute("SELECT request_id,device_id,state,requested_at_utc FROM rakurs_poll_manual WHERE id=1")
+            job=cur.fetchone()
+    except pymysql.MySQLError as error:
+        if error.args and error.args[0] in (1142,1146):
+            return False
+        raise
+    if not job or job["state"] not in ("queued","running"):
+        return False
+    token=job["request_id"]
+
+    def finish(state,error=None):
+        with db.cursor() as cur:
+            cur.execute("UPDATE rakurs_poll_manual SET state=%s,last_error=%s,"
+                        "finished_at_utc=UTC_TIMESTAMP(6) WHERE id=1 AND request_id=%s "
+                        "AND state IN ('queued','running')",(state,error,token))
+
+    def permit():
+        with db.cursor() as cur:
+            cur.execute("UPDATE rakurs_poll_manual SET worker_seen_utc=UTC_TIMESTAMP(6) WHERE id=1")
+            cur.execute("SELECT state FROM rakurs_poll_manual WHERE id=1 AND request_id=%s",(token,))
+            row=cur.fetchone()
+        return bool(row and row["state"]=="running")
+
+    if job["state"]=="running":
+        finish("failed","WORKER_RESTARTED")
+        return True
+    stamp=job["requested_at_utc"]
+    age=(datetime.now(timezone.utc).replace(tzinfo=None)-stamp).total_seconds() if isinstance(stamp,datetime) else 999
+    if not -30 < age <= 120:
+        finish("failed","REQUEST_EXPIRED")
+        return True
+    with db.cursor() as cur:
+        cur.execute("UPDATE rakurs_poll_manual SET state='running',"
+                    "started_at_utc=UTC_TIMESTAMP(6) WHERE id=1 AND request_id=%s AND state='queued'",(token,))
+        if cur.rowcount!=1:
+            return True
+    target=job["device_id"]
+    devices=[d for d in ready_devices(db) if target is None or d["id"]==target]
+    if len(devices)!=(2 if target is None else 1):
+        finish("failed","NO_VERIFIED_GATEWAY")
+        return True
+    if capture_groups is None:
+        finish("failed","RAW_GROUP_MODE_REQUIRED")
+        return True
+    ok=True
+    for device in devices:
+        if not permit():
+            return True
+        fresh=next((d for d in ready_devices(db) if d["id"]==device["id"]),None)
+        if fresh is None:
+            ok=False
+            break
+        try:
+            result=capture_groups(db,fresh,permit=permit,heartbeat=lambda:runtime(
+                db,"manual",device=fresh["id"],attempt=True))
+            if result["state"]!="complete":
+                ok=False
+                break
+            runtime(db,"manual",device=fresh["id"],success=True)
+        except (OSError,ValueError,RuntimeError,PermissionError):
+            ok=False
+            break
+    finish("complete" if ok else "failed",None if ok else "INCOMPLETE_MANUAL_CYCLE")
+    return True
+
+
 def run_connected(db,capture_groups):
     last_run=0.0
     while True:
+        manual_tick(db,capture_groups)
         with db.cursor() as cur:
             cur.execute("SELECT enabled,interval_seconds "
                         "FROM rakurs_poll_settings WHERE id=1")

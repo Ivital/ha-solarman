@@ -42,7 +42,7 @@ async function renderStateTimeline(host,cycle){
   const legend=element("div","state-key");
   for(const [k,label] of Object.entries(phases))legend.appendChild(element("span","state-key-"+k,label));
   head.after(legend);
-  legend.after(element("p","subtle state-provenance","Шкала побудована за збереженими записами MySQL, зокрема розрахунковими. Аналіз умов не підтверджує фізичні вимірювання або аварії обладнання."));
+  legend.after(element("p","subtle state-provenance","Шкала станів за збереженими записами MySQL. Проміжки без вимірювань позначено окремо."));
   let revision=0;
   async function refresh(){
     const token=++revision,start=end-Number(period.value)*3600000;
@@ -78,7 +78,7 @@ async function renderStateTimeline(host,cycle){
       const info=element("p","subtle",ep?("Початок "+time(ep.start)+" · "+(ep.state==="recovered"?"Відновлення "+time(ep.end):"Останнє підтвердження "+time(ep.last))+" · "+pretty(ep.durationSeconds/60,1)+" хв за архівними записами"):phases[part.phase]);
       const selected=element("strong",""),archive=element("button","rv7-range","Відкрити в архіві");archive.type="button";
       const values=new Map(valid.map(p=>[p.observed_at_utc,p]));
-      function choose(t,stamp){const record=values.get(stamp);selected.textContent=time(stamp)+" · "+pretty(Number(record.value_decimal),3)+" "+unit+(record.quality==="generated"?" · Розрахунковий запис":" · Архівний запис");archive.onclick=()=>openArchivePoint(s.key,stamp,s.device);}
+      function choose(t,stamp){const record=values.get(stamp);selected.textContent=time(stamp)+" · "+pretty(Number(record.value_decimal),3)+" "+unit+(["generated","simulated","demo","synthetic"].includes(record.quality)?" · Запис не з обладнання":" · Архівний запис");archive.onclick=()=>openArchivePoint(s.key,stamp,s.device);}
       const chart=svgChart(points.filter(p=>{const t=Date.parse(p.observed_at_utc);return t>=left&&t<=right;}).map(p=>p.unit===unit?p:{...p,value_decimal:null}),unit,{start:left,end:right,guides,highlight:[a,b],maxGap:r?r.maxGapSeconds*1000:undefined,onSelect:choose,key:s.key});
       add(detail,info,chart);
       if(guides.length)detail.appendChild(element("small","subtle","Поріг "+pretty(guides[0],3)+" "+unit+(guides.length>1?" · Межа відновлення "+pretty(guides[1],3)+" "+unit:"")));
@@ -145,8 +145,8 @@ function renderAlertCenter(cycle){
     try{
       const data=await api("/alerts");if(!current(cycle)||token!==revision)return;clear(body);
       const recent=data.state==="running",labels={running:"Монітор працює",stale:"Монітор не оновлюється",not_installed:"Фоновий монітор не встановлено",unavailable:"Стан монітора недоступний"};
-      add(body,element("strong","",labels[data.state]||"Стан невідомий"),element("p","subtle",data.checked_at_utc?"Перевірено: "+time(data.checked_at_utc):"Немає підтвердженого циклу"));
-      const phase={normal:"Норма",pending:"Очікування затримки",active:"Активний епізод",unknown:"Не підтверджено / немає даних"};
+      add(body,element("strong","",labels[data.state]||"Стан невідомий"),element("p","subtle",data.checked_at_utc?"Перевірено: "+time(data.checked_at_utc):"Немає завершеного циклу"));
+      const phase={normal:"Норма",pending:"Очікування затримки",active:"Активний епізод",unknown:"Немає даних"};
       for(const r of data.rules||[]){const row=element("div","product-energy-row");add(row,element("span","",r.label),element("strong","",recent?(phase[r.phase]||"Невідомо"):"Стан застарів"));if(r.start)row.appendChild(element("small","subtle","Початок: "+time(r.start)));body.appendChild(row);}
       const events=element("details","");events.appendChild(element("summary","","Останні переходи стану"));
       const status={active:"Виникнення",recovered:"Відновлення",unknown:"Перервано — стан невідомий"};

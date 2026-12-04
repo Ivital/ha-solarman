@@ -5,6 +5,10 @@ config_api.py
 poll_worker.py
 register_decoder.py
 candidate_capture.py
+full_register_scan.py
+raw_register_events.py
+verified_decode.py
+decoder_worker.py
 parallel_support.py
 modbus_archive.py
 modbus_wire.py

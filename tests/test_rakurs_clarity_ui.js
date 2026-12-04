@@ -280,7 +280,7 @@ async function run() {
   assert(colorCss.includes("prefers-reduced-motion"));
   assert(colorCss.includes(".trend-grid[hidden]") &&
          colorCss.includes(".mode-indicator.mode-archive"));
-  assert(html.includes('mode-indicator mode-archive'));
+  assert(html.includes('mode-indicator mode-pending'));
   console.log("CLARITY_ARCHIVE_STATUS_CSS=PASS");
   assert.equal(reference.counts.document_addresses,755);
   assert.equal(reference.counts.profile_addresses,815);
@@ -657,7 +657,7 @@ async function run() {
   assert.equal(byClass(app.main,"parallel-home-device").length,2);
   assert.equal(byClass(app.main,"trend-card").length,4);
   assert.equal(byClass(app.nav,"nav-group-label").length,3);
-  assert.equal(app.elements["mode-indicator"].textContent,"Архів · не верифіковано");
+  assert.equal(app.elements["mode-indicator"].textContent,"Архів MySQL");
   assert.equal(app.elements["mode-indicator"].className,"mode-indicator mode-archive");
   assert(app.fetchCalls.some(x=>x.includes("/api/v1/history?key=pv_power")));
   const selectors = byClass(app.main, "parallel-open-link")
@@ -741,7 +741,7 @@ async function run() {
   await app.events.hashchange();
   const tbody=descendants(app.main).find(x=>x.tagName==="tbody");
   assert.equal(tbody.childNodes.length,100);
-  assert(descendants(tbody.childNodes[0]).some(n=>n.textContent==="Розрахунковий запис"));
+  assert(descendants(tbody.childNodes[0]).some(n=>n.textContent==="Запис не з обладнання"));
   assert(descendants(tbody.childNodes[0]).some(n=>n.textContent==="0x0000 (0)"));
   const [prevPage,nextPage]=byClass(app.main,"engineering-pagination")[0].childNodes.filter(n=>n.tagName==="button");
   assert.equal(prevPage.disabled,true);
@@ -802,10 +802,10 @@ async function run() {
   const systemText=descendants(app.main).map(x=>x.textContent||"").join("|");
   assert(systemText.includes("Пристрої у базі"));
   assert(systemText.includes("Показники у базі"));
-  assert(systemText.includes("Походження архіву"));
+  assert(systemText.includes("Архів вимірювань"));
   const liveCard=byClass(app.main,"product-phase-card").find(card=>descendants(card).some(n=>n.textContent==="Телеметрія в реальному часі"));
   assert(liveCard,"Dedicated live telemetry card must be present");
-  assert(descendants(liveCard).some(n=>n.tagName==="strong"&&n.textContent==="Не підтверджено"),"Stored data cannot imply live telemetry readiness");
+  assert(descendants(liveCard).some(n=>n.tagName==="strong"&&n.textContent==="Очікування вимірювань"),"Stored data cannot imply live telemetry readiness");
   assert.equal(app.requestedModules.filter(u=>u.endsWith("rakurs-system-routes.js?v="+systemVersion)).length,1);
   assert(systemText.includes("2"), "Only two Deye devices remain after cleanup");
   assert(!systemText.includes("sim_deye20k"));

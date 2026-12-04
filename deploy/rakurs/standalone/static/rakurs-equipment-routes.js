@@ -388,7 +388,7 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
         const map=new Map((energy.buckets||[]).map(b=>[Date.parse(b.start)+"|"+Date.parse(b.end),b]));
         const pairs=buckets.flatMap(b=>{const e=map.get(Date.parse(b.start)+"|"+Date.parse(b.end)),r=e&&productCharts()?.energyReading(e,"pv");return b.ghi_wh_m2!=null&&r?.status==="full"&&r.value!=null?[{b,pv:r.value}]:[];});
         const compare=element("section","weather-comparison");compare.appendChild(element("h3","","Опромінення та збережена генерація"));
-        compare.appendChild(element("p","subtle","Спільні повні інтервали: "+pairs.length+" / "+buckets.length+". Збережена генерація може бути розрахунковою. Це не оцінка фактичного ККД."));
+        compare.appendChild(element("p","subtle","Спільні повні інтервали: "+pairs.length+" / "+buckets.length+". Порівняння генерації з сонячним ресурсом не є вимірюванням ККД."));
         if(pairs.length){
           const paired=element("div","weather-stats");
           for(const [label,value] of [["Опромінення",pretty(pairs.reduce((s,p)=>s+p.b.ghi_wh_m2,0)/1000,2)+" кВт·год/м²"],["Генерація двох Deye",pretty(pairs.reduce((s,p)=>s+p.pv,0),2)+" кВт·год"]]){const item=element("div","weather-stat");add(item,element("small","",label),element("strong","",value));paired.appendChild(item);}
@@ -568,7 +568,7 @@ function solarReportTables(data,name,stamp){
       }else if(value!==null&&typeof value==="object"&&!Array.isArray(value))walk(value,p,context);
     }
   }
-  metadata.push(["Звіт",solarReportNames[name]||name],["Сформовано UTC",stamp],["Схема","rakurs-solar-report-v1"],["Примітка",["energy-heatmap","battery-analytics","pv-forecast-accuracy"].includes(name)?"Розрахунок за збереженими лічильниками; фізичне походження не верифіковано. Пропуски не замінено нулями.":"Сценарна оцінка / прогноз, не виміряний виробіток. Пропуски не замінено нулями."]);
+  metadata.push(["Звіт",solarReportNames[name]||name],["Сформовано UTC",stamp],["Схема","rakurs-solar-report-v1"],["Примітка",["energy-heatmap","battery-analytics","pv-forecast-accuracy"].includes(name)?"Розрахунок за збереженими лічильниками. Пропуски не замінено нулями.":"Сценарна оцінка / прогноз, не виміряний виробіток. Пропуски не замінено нулями."]);
   for(const [k,v] of Object.entries(rowFields(data)))metadata.push([solarLabel(k),v]);
   walk(data);
   const tables=[{name:"Паспорт",title:"Паспорт звіту",headers:["Параметр","Значення"],rows:metadata}];
@@ -753,7 +753,7 @@ function renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period){
       const data=await api("/weather/pv-comparison?"+query);
       if(!current(cycle)||token!==rev||!box.open)return;
       if(!data.arrays){out.replaceChildren(createEmpty("Порівняння недоступне","Перевірте архів сонячного ресурсу."));return;}
-      out.replaceChildren(element("p","subtle","Архівні значення не є незалежно верифікованим вимірюванням. Модельний виробіток залежить від заданого DC, PR та інших припущень. Різниця не означає фізичні втрати або ККД."));
+      out.replaceChildren(element("p","subtle","Порівняння збереженого та очікуваного виробітку. Очікуваний виробіток залежить від DC, PR та погодних умов; різниця не дорівнює втратам."));
       const stats=element("div","weather-stats");
       for(const a of data.arrays){
         const s=a.matched,tile=element("div","weather-stat");
@@ -834,60 +834,6 @@ function renderForecastAccuracy(cycle,host,archiveDay){
     finally{if(token===rev)run.disabled=false;}
   };
 }
-// The horizon preview is a local geometric illustration, not a solar ephemeris.
-function horizonPreview(controls){
-  const wrap=element("section","solar-horizon-preview"),ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
-  svg.setAttribute("viewBox","0 0 640 220");svg.setAttribute("width","100%");svg.setAttribute("role","img");svg.setAttribute("aria-label","Порівняння сценарних масок горизонту PV1 та PV2");
-  const sliders=element("div","product-analytics-controls"),status=element("p","subtle");
-  status.setAttribute("aria-live","polite");
-  const az=settingsField(sliders,"Тестовий азимут Сонця, °","220","range"),alt=settingsField(sliders,"Тестова висота Сонця, °","20","range");
-  az.min="0";az.max="359";az.step="1";alt.min="0";alt.max="90";alt.step="1";
-  // A range input may clamp its initial value to its default bounds.
-  az.value="220";alt.value="20";
-  const azValue=element("output","","220°"),altValue=element("output","","20°");
-  sliders.appendChild(azValue);sliders.appendChild(altValue);
-  const copy=element("button","rv7-range","Копіювати горизонт PV1 → PV2");copy.type="button";sliders.appendChild(copy);
-  const parse=field=>{
-    const parts=field.value.split(",");
-    if(parts.length!==12||parts.some(p=>!/^\d{1,2}(?:\.\d)?$/.test(p)))return null;
-    const values=parts.map(Number);
-    return values.every(v=>Number.isFinite(v)&&v>=0&&v<=90)?values:null;
-  };
-  function draw(tag,attrs,label){
-    const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));
-    if(label!=null)n.textContent=label;svg.appendChild(n);return n;
-  }
-  const x=a=>45+a/360*565,y=h=>184-h/90*150;
-  function render(){
-    const masks=[parse(controls.horizon1),parse(controls.horizon2)],a=Number(az.value),h=Number(alt.value);
-    azValue.textContent=a+"°";altValue.textContent=h+"°";svg.replaceChildren();
-    for(let v=0;v<=90;v+=30){
-      draw("line",{x1:x(0),x2:x(360),y1:y(v),y2:y(v),stroke:"currentColor",opacity:.16});
-      draw("text",{x:39,y:y(v)+4,"text-anchor":"end",fill:"currentColor","font-size":12},v+"°");
-    }
-    for(const [v,label] of [[0,"Пн 0°"],[90,"Сх 90°"],[180,"Пд 180°"],[270,"Зх 270°"],[360,"Пн 360°"]]){
-      draw("text",{x:x(v),y:204,"text-anchor":"middle",fill:"currentColor","font-size":12},label);
-    }
-    draw("text",{x:45,y:19,fill:"currentColor","font-size":12},"Висота над горизонтом");
-    const notes=[];
-    for(const [i,mask] of masks.entries()){
-      const name="PV"+(i+1),color=solarColor(i===0?"deye1":"deye2");
-      if(!mask){notes.push(name+": некоректні кути");continue;}
-      const values=[...mask,mask[0]],j=Math.floor(a/30),t=(a-j*30)/30,obstacle=values[j]*(1-t)+values[j+1]*t;
-      draw("polyline",{points:values.map((v,k)=>x(k*30)+","+y(v)).join(" "),fill:"none",stroke:color,"stroke-width":3,"stroke-dasharray":i?"7 4":"none"});
-      draw("circle",{cx:x(a),cy:y(obstacle),r:4,fill:color});
-      notes.push(name+": перешкода "+pretty(obstacle,1)+"° · "+(h<=0?"Сонце на горизонті":h<=obstacle?"пряме Сонце закрите":"пряме Сонце видиме"));
-    }
-    draw("line",{x1:x(a),x2:x(a),y1:y(0),y2:y(90),stroke:"currentColor","stroke-dasharray":"3 4",opacity:.4});
-    draw("circle",{cx:x(a),cy:y(h),r:6,fill:"#e3b341",stroke:"currentColor","stroke-width":1});
-    status.textContent="Тестове Сонце: "+a+"° / "+h+"° · "+notes.join(" | ");
-    copy.disabled=!masks[0];
-  }
-  for(const field of [az,alt,controls.horizon1,controls.horizon2])field.addEventListener("input",render);
-  copy.addEventListener("click",()=>{if(parse(controls.horizon1)){controls.horizon2.value=controls.horizon1.value;controls.horizon2.dispatchEvent(new Event("input"));controls.horizon2.dispatchEvent(new Event("change"));}});
-  add(wrap,element("h3","","Геометрія горизонту · PV1 / PV2"),element("p","subtle","PV1 — суцільна охриста; PV2 — штрихова синя. Жовта точка — задане вручну положення Сонця. Нульова маска не підтверджує відсутності перешкод."),svg,sliders,status);
-  render();return wrap;
-}
 // Side elevation and azimuth are independent projections, not a site plan.
 function arrayGeometryPreview(controls,profile){
   const wrap=element("section","solar-array-geometry"),grid=element("div","solar-array-geometry-grid"),ns="http://www.w3.org/2000/svg";
@@ -959,7 +905,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
   box.appendChild(profileNote);
   box.appendChild(element("p","subtle","Базовий стан об’єкта: PV1 не має затінення (за інформацією власника); горизонт 0° та оптичні коефіцієнти затінення 1. Для PV2 затінення не уточнено. Редагування цих параметрів є лише моделюванням альтернативного сценарію."));
   box.appendChild(arrayGeometryPreview(controls,profile));
-  box.appendChild(horizonPreview(controls));
+
   if(profile?.scenario?.state==="estimated"){
     for(const a of profile.scenario.arrays){
       box.appendChild(element("p","subtle","PV"+a.slot+" · сценарна оцінка: "+a.panel_count+" × "+a.module_wp+" Вт = "+pretty(a.kwp,3)+" кВтп. Не паспортна потужність; не активує прогноз."));
@@ -1412,7 +1358,7 @@ async function renderBatteryHistory(host,cycle,devices){
       try{
         const response=await api("/bms/history?at="+encodeURIComponent(stamp));
         if(!current(cycle)||token!==frameToken)return;
-        frame.replaceChildren(element("h3","","Напруга комірок · "+time(stamp)),element("p","subtle","Збережений кадр MySQL · фізична наявність модулів не підтверджена."));
+        frame.replaceChildren(element("h3","","Напруга комірок · "+time(stamp)),element("p","subtle","Збережений кадр BMS · напруга комірок"));
         const matrix=element("div","battery-module-matrix");frame.appendChild(matrix);
         const modules=Object.entries(response.modules||{}).sort(([a],[b])=>Number(b===highlight)-Number(a===highlight)||Number(a)-Number(b));
         if(!modules.length)frame.appendChild(element("p","subtle","За вибрану мить показів комірок немає."));
@@ -1470,7 +1416,7 @@ async function renderBatteryHistory(host,cycle,devices){
 function batteryPassportInput(host,input,passport,eventName="change"){
   const p=passport?.state==="configured"?passport.profile:null;
   if(!p||!Number.isFinite(p.nominal_kwh)||p.nominal_kwh<=0||!Number.isInteger(p.module_count)||p.module_count<=0)return;
-  const note=element("p","subtle",p.manufacturer+" "+p.model+" · "+p.module_count+" модулів за фото · "+pretty(p.nominal_kwh,2)+" кВт·год номінально. Паспортна оцінка на шкалі SOC 0–100%; резерв задається окремо. Фактична ємність, топологія та ліміти BMS не підтверджені.");
+  const note=element("p","subtle",p.manufacturer+" "+p.model+" · "+p.module_count+" модулів за фото · "+pretty(p.nominal_kwh,2)+" кВт·год номінально. Паспортна оцінка на шкалі SOC 0–100%; резерв задається окремо. Поточні ліміти — за доступними показниками BMS.");
   const use=element("button","rv7-range","Використати номінальну ємність");use.type="button";
   use.onclick=()=>{input.value=String(p.nominal_kwh);input.dispatchEvent(new Event(eventName,{bubbles:true}));};
   add(host,note,use);
@@ -1496,7 +1442,7 @@ function renderBatteryAnalytics(cycle,host,devices,passport){
       const data=await api("/battery/analytics?"+new URLSearchParams({date:date.value,period:period.value,capacity_kwh:cap.value}));
       if(!current(cycle)||token!==rev||!box.open)return;
       const s=data.summary;
-      out.replaceChildren(element("p","subtle","Спільна АКБ: використано один набір лічильників. Енергетичні підсумки лише за узгодженими вікнами заряду й розряду; фізична ємність і ККД не верифіковані."));
+      out.replaceChildren(element("p","subtle","Спільна АКБ: використано один набір лічильників. Енергетичні підсумки лише за узгодженими вікнами заряду й розряду; номінальна ємність — за паспортом, ККД — за доступними вимірюваннями."));
       const tiles=element("div","weather-stats");
       for(const [label,value,unit,note] of [["Заряд",s.charge_kwh,"кВт·год",""],["Розряд",s.discharge_kwh,"кВт·год",""],["Оборот",s.throughput_kwh,"кВт·год","Заряд + розряд"],["Розряд / заряд за період",s.discharge_to_charge_pct,"%","Не ККД: SOC на початку та в кінці може відрізнятися"],["Нетто-заряд",s.net_charge_kwh,"кВт·год","Заряд − розряд"],["Еквівалентні повні цикли",s.equivalent_full_cycles,"",data.capacity_kwh==null?"Потрібна корисна ємність":"Оборот / (2 × ємність); не фактичні цикли"]]){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+(value==null?"":" "+unit)),element("small","subtle",note));tiles.appendChild(tile);
@@ -1682,7 +1628,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   if(!modules.childNodes.length)modules.appendChild(element("p","subtle","Немає числових записів модулів BMS."));
   const inventory=passport?.state==="configured"?passport.profile:null;
   if(inventory&&Number.isInteger(inventory.module_count)&&inventory.module_count>0){
-    add(box,element("p","subtle","За фото: "+inventory.module_count+" модулів "+inventory.manufacturer+" "+inventory.model+". Архівних модулів з числовими записами: "+modules.querySelectorAll(".product-bms-module").length+". Кількість записів не підтверджує кількість підключених модулів; відповідність фізичним модулям не перевірена."));
+    add(box,element("p","subtle","За фото: "+inventory.module_count+" модулів "+inventory.manufacturer+" "+inventory.model+". Модулів із доступними показниками: "+modules.querySelectorAll(".product-bms-module").length+". Для решти модулів індивідуальні показники можуть бути недоступні."));
   }
   const moduleList=element("details","product-bms-records");
   moduleList.appendChild(element("summary","","Архівні записи модулів · "+modules.querySelectorAll(".product-bms-module").length));
@@ -1719,8 +1665,8 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main)
 }
 function storedQuality(record){
   if(!record||record.value_decimal==null||record.value_decimal==="")return "Немає запису";
-  if(record.quality==="generated")return "Розрахунковий запис";
-  return record.quality?"Якість: "+record.quality+" · джерело не підтверджено":"Походження не підтверджено";
+  if(["generated","simulated","demo","synthetic"].includes(record.quality))return "Запис не з обладнання";
+  return record.quality==="good"?"Вимірювання":record.quality==="valid"?"Валідний запис":record.quality?"Якість: "+record.quality:"Якість не вказана";
 }
 async function renderGroup(groups, title, cycle) {
   addStatusMessage();

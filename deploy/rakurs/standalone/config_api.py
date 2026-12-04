@@ -10,6 +10,7 @@ import hmac
 import json
 import ipaddress
 import re
+import secrets
 from datetime import datetime, timezone
 from flask import abort, g, jsonify, request, session
 import pymysql
@@ -240,6 +241,84 @@ def register(app, *, rows, one, conn):
             "shared_rs485_buses":shared_gateway_groups(devices),
         })
 
+    def manual_row(cur, lock=False):
+        try:
+            cur.execute("SELECT * FROM rakurs_poll_manual WHERE id=1" +
+                        (" FOR UPDATE" if lock else ""))
+            return cur.fetchone()
+        except pymysql.MySQLError as error:
+            if error.args and error.args[0] in (1142,1146):
+                return None
+            raise
+
+    def manual_online(row):
+        beat=(row or {}).get("worker_seen_utc")
+        return isinstance(beat,datetime) and (
+            -30 < (datetime.now(timezone.utc).replace(tzinfo=None)-beat).total_seconds() < 90)
+
+    def cancel_manual(cur):
+        row=manual_row(cur,lock=True)
+        if row and row["state"] in ("queued","running"):
+            cur.execute("UPDATE rakurs_poll_manual SET state='cancelled',"
+                        "finished_at_utc=UTC_TIMESTAMP(6),last_error=NULL "
+                        "WHERE id=1 AND state IN ('queued','running')")
+
+    @app.get("/api/v1/config/manual-poll")
+    def manual_poll_status():
+        db=conn()
+        with db.cursor() as cur:
+            item=manual_row(cur)
+        return jsonify({"available":bool(item), "worker_online":manual_online(item),
+            "job":{k:(v.replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
+                      if isinstance(v,datetime) else v)
+                   for k,v in (item or {}).items()}})
+
+    @app.post("/api/v1/config/manual-poll")
+    def manual_poll_request():
+        data=administrator()
+        target=data.get("device_id")
+        if set(data)!={"device_id"} or (target is not None and
+                (type(target) is not int or not 1<=target<=2**63-1)):
+            return jsonify({"error":"Оберіть фізичний інвертор або всю пару"}),400
+        db=conn()
+        try:
+            db.begin()
+            with db.cursor() as cur:
+                lock_configuration(cur)
+                row=manual_row(cur,lock=True)
+                if not manual_online(row):
+                    raise ValueError("Агент ручного опитування не готовий")
+                if row["state"] in ("queued","running"):
+                    raise ValueError("Попередній ручний цикл ще не завершено")
+                cur.execute(
+                    "SELECT d.id FROM rakurs_devices d "
+                    "JOIN rakurs_device_settings c ON c.device_id=d.id "
+                    "JOIN rakurs_parallel_members pm ON pm.device_id=d.id "
+                    "JOIN rakurs_parallel_groups pg ON pg.id=pm.group_id "
+                    "WHERE d.kind='inverter' AND c.enabled=1 AND c.verified_connection=1 "
+                    "AND pm.member_kind='physical' AND pm.member_verified=1 "
+                    "AND pm.transport_verified=1 AND pm.modbus_address=c.slave_id "
+                    "AND pm.slot_no IN (1,2) AND pg.group_key=%s "
+                    "AND c.transport IN ('rtu_tcp','modbus_tcp') "
+                    "AND c.gateway_ip IS NOT NULL", (GROUP,))
+                ready={d["id"] for d in cur.fetchall()}
+                if (target is not None and target not in ready) or (target is None and len(ready)!=2):
+                    raise ValueError("Обрані фізичні джерела не підтверджені")
+                request_id=secrets.token_hex(16)
+                cur.execute(
+                    "UPDATE rakurs_poll_manual SET request_id=%s,device_id=%s,"
+                    "state='queued',requested_at_utc=UTC_TIMESTAMP(6),"
+                    "started_at_utc=NULL,finished_at_utc=NULL,last_error=NULL WHERE id=1",
+                    (request_id,target))
+            db.commit()
+        except ValueError as error:
+            db.rollback()
+            return jsonify({"error":str(error)}),409
+        except Exception:
+            db.rollback()
+            raise
+        return jsonify({"accepted":True,"request_id":request_id,"state":"queued"}),202
+
     @app.post("/api/v1/config/polling")
     def config_polling():
         data=administrator()
@@ -278,6 +357,8 @@ def register(app, *, rows, one, conn):
                     "interval_seconds=%s,updated_by=%s,"
                     "updated_at_utc=UTC_TIMESTAMP(6) WHERE id=1",
                     (int(enabled),interval,g.rakurs_user["id"]))
+                if not enabled:
+                    cancel_manual(cur)
             db.commit()
         except ValueError as error:
             db.rollback()
@@ -423,6 +504,7 @@ def register(app, *, rows, one, conn):
                     # been commissioned again by local operator controls.
                     cur.execute("UPDATE rakurs_poll_settings SET enabled=0,"
                                 "updated_at_utc=UTC_TIMESTAMP(6) WHERE id=1")
+                    cancel_manual(cur)
             db.commit()
         except ValueError as error:
             db.rollback()

@@ -18,7 +18,7 @@ def _identity(device):
             int(device["timeout_ms"]))
 
 
-def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None):
+def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, permit=None):
     """One explicitly approved read-only cycle; archive each valid raw reply.
 
     Revalidate switch, identity and allowlist before every group. Do not
@@ -36,10 +36,14 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None):
     cycle_id = "v64g_" + secrets.token_hex(16)
     state = "complete"
     for ordinal, group in enumerate(plan, 1):
-        with db.cursor() as cur:
-            cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
-            switch = cur.fetchone()
-        if not switch or not switch["enabled"]:
+        if permit is None:
+            with db.cursor() as cur:
+                cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
+                switch = cur.fetchone()
+            allowed=bool(switch and switch["enabled"])
+        else:
+            allowed=bool(permit())
+        if not allowed:
             state = "disabled"
             break
         fresh = next((d for d in ready_devices(db) if d["id"] == device["id"]), None)
@@ -87,7 +91,20 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None):
         except (OSError, ValueError, RuntimeError) as exc:
             state = "failed_" + type(exc).__name__
             break
+    supplemental = None
+    if state in ("complete","partial") and any(r["frame_status"]=="ok" for r in receipts) and os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") == "YES":
+        from .full_register_scan import capture_supplemental
+        def still_allowed():
+            if permit is not None:
+                return permit()
+            with db.cursor() as cur:
+                cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
+                switch = cur.fetchone()
+            return bool(switch and switch["enabled"])
+        supplemental = capture_supplemental(db, device, deadline=deadline,
+                                            permit=still_allowed, heartbeat=heartbeat)
     return {"state": state, "cycle_id": cycle_id, "planned_groups": len(plan),
+            "supplemental": supplemental,
             "archived_groups": len(receipts), "receipts": receipts,
             "profile_verified": False, "live_ingest_allowed": False,
             "control_commands": False}

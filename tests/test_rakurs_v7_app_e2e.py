@@ -387,8 +387,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"signal":{"unit":"кВт"},"points":[reading(1,"кВт","2026-11-24T10:00:00Z"),reading(4,"кВт","2026-11-24T11:00:00Z"),reading(2,"кВт","2026-11-24T12:00:00Z")],"truncated":False})
         elif path in {"/api/v1/modbus-fields","/api/v1/parallel/modbus-fields"}:
             self.reply({"fields":[{"field_key":"pv_power","field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED}],"register_count":1})
+        elif path == "/api/v1/parallel/raw-latest":
+            self.reply({"total":2,"catalog_addresses":1280,"observed_addresses":2,
+                        "raw_registers":[{"register_address":672,"function_code":3,"raw_uint16":510,"observed_at_utc":MEASURED},
+                                         {"register_address":588,"function_code":3,"raw_uint16":70,"observed_at_utc":MEASURED}]})
         elif path == "/api/v1/parallel/raw":
             self.reply({"total":1,"raw_registers":[{"register_address":672,"function_code":3,"raw_uint16":510}]})
+        elif path == "/api/v1/config/manual-poll":
+            self.reply({"available":True,"worker_online":False,"job":{"state":"idle"}})
         elif path == "/api/v1/config":
             self.reply({"available":True,"devices":[{"id":i,"device_key":key,"slot_no":i,"display_name":f"Deye №{i}","verified_connection":False,"enabled":False} for i,key in enumerate((D1,D2),1)],"shared_rs485_buses":[],"enabled":False,"interval_seconds":60,"worker_online":False})
         elif path == "/api/v1/devices":
@@ -588,9 +594,9 @@ def run():
                 context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
                 page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                 for node in ("inv1","inv2"):
-                    assert page.locator(f".rv7-desktop [data-motion={node}][data-direction=forward]").count()==1
-                    assert "AC: 3 кВт" in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").text_content()
-                    assert page.locator(f".rv7-desktop [data-flow={node}]").get_attribute("data-flow-kw")=="4"
+                    assert page.locator(f".rv7-desktop [data-motion={node}]").count()==0
+                    assert not any("AC:" in v for v in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").all_text_contents())
+                    assert page.locator(f".rv7-desktop [data-flow={node}]").get_attribute("data-flow-kw") is None
                 assert page.locator(".rv7-desktop [data-motion=battery][data-direction=forward]").count()==1
                 assert page.locator(".rv7-desktop [data-motion=grid]").count()==0
                 frame_balance=page.locator(".rv7-frame-balance")
@@ -802,7 +808,8 @@ def run():
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}-{theme}.png"))
                             battery_analytics.get_by_role("button",name="Використати номінальну ємність").click()
                             assert battery_analytics.locator("input[type=number]").input_value()=="30.72"
-                            assert "Фактична ємність" in battery_analytics.inner_text()
+                            assert "30,72 кВт·год номінально" in battery_analytics.inner_text()
+                            assert "Паспортна оцінка" in battery_analytics.inner_text()
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
                             night.locator("summary").first.click()
@@ -974,18 +981,7 @@ def run():
                             poa.get_by_label("PV2 · NOCT, °C").fill("55")
                             poa.get_by_label("PV1 · пропускання прямого, 0–1").fill("0.8")
                             poa.get_by_label("PV1 · горизонт, 12 кутів (°)").fill("30,0,0,0,0,0,0,0,0,0,0,0")
-                            preview=poa.locator(".solar-horizon-preview")
-                            assert preview.locator("svg polyline").count()==2
-                            preview.get_by_label("Тестовий азимут Сонця, °").evaluate("(el) => { el.value='0'; el.dispatchEvent(new Event('input')); }")
-                            preview.get_by_label("Тестова висота Сонця, °").evaluate("(el) => { el.value='30'; el.dispatchEvent(new Event('input')); }")
-                            assert "пряме Сонце закрите" in preview.inner_text()
-                            assert "пряме Сонце видиме" in preview.inner_text()
-                            preview.get_by_label("Тестовий азимут Сонця, °").evaluate("(el) => { el.value='359'; el.dispatchEvent(new Event('input')); }")
-                            assert preview.inner_text().count("пряме Сонце видиме")==2
-                            preview.get_by_role("button",name="Копіювати горизонт PV1 → PV2").click()
-                            assert poa.get_by_label("PV2 · горизонт, 12 кутів (°)").input_value()=="30,0,0,0,0,0,0,0,0,0,0,0"
-                            poa.get_by_label("PV2 · горизонт, 12 кутів (°)").fill("0,0,0,0,0,0,0,0,0,0,0,0")
-                            preview.screenshot(path=str(OUT/f"poa-horizon-{width}-{theme}.png"))
+                            assert poa.locator(".solar-horizon-preview").count()==0
                             with page.expect_request(lambda r:"/weather/poa/optimize?" in r.url and "noct2=55" in r.url and "noct1=45" in r.url and "beam_transmission1=0.8" in r.url and "beam_transmission2=1" in r.url and "horizon1=30%2C0" in r.url and "horizon2=0%2C0" in r.url):
                                 poa.get_by_role("button",name="Порівняти 19 кутів").click()
                             poa.locator(".solar-candidate-details summary").first.wait_for()
@@ -1127,10 +1123,10 @@ def run():
                             assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/parallel').length""")==1
                             tl=page.locator(".state-timeline")
                             assert tl.locator(".state-key-observed").inner_text()=="Є архівні записи"
-                            assert "розрахунковими" in tl.locator(".state-provenance").inner_text()
+                            assert "Проміжки без вимірювань" in tl.locator(".state-provenance").inner_text()
                             tl.locator(".state-active").first.click()
                             assert "81 %" in tl.locator(".state-detail > strong").inner_text()
-                            assert "Розрахунковий запис" in tl.locator(".state-detail > strong").inner_text()
+                            assert "Запис не з обладнання" in tl.locator(".state-detail > strong").inner_text()
                             assert "Межа відновлення 73 %" in tl.locator(".state-detail").inner_text()
                             assert tl.locator(".state-row").count()==3
                             assert tl.locator(".state-unknown").count()>0
@@ -1145,11 +1141,11 @@ def run():
                             assert cards.count()==5
                             live=cards.filter(has_text="Телеметрія в реальному часі")
                             assert live.count()==1
-                            assert live.locator("strong").inner_text()=="Не підтверджено"
-                            assert "Походження архіву" in page.locator("main").inner_text()
+                            assert live.locator("strong").inner_text()=="Очікування вимірювань"
+                            assert "Архів вимірювань" in page.locator("main").inner_text()
                             assert page.locator(".system-device-grid .product-phase-card").count()==2
                             assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/status').length""")==1
-                            assert "Фізичне приймання ще не виконано" in page.locator(".capture-review").inner_text()
+                            assert "Немає доступних циклів" in page.locator(".capture-review").inner_text()
                         if route=="archive":
                             assert page.locator("input[type=datetime-local]").last.input_value()=="2026-11-25T02:16"
                             wb=page.locator(".archive-workbench")
@@ -1170,7 +1166,7 @@ def run():
                             assert len(set(wb.locator(".product-chart-label").all_text_contents()))==1
                             assert wb.locator(".archive-series-summary > div").count()==3
                             assert wb.locator(".archive-point-quality").count()==3
-                            assert any("Розрахунковий запис" in t for t in wb.locator(".archive-point-quality").all_text_contents())
+                            assert any("Запис не з обладнання" in t for t in wb.locator(".archive-point-quality").all_text_contents())
                             with page.expect_download() as exported:
                                 wb.get_by_role("button",name="Експорт CSV").click()
                             csv=Path(exported.value.path()).read_text(encoding="utf-8-sig")
@@ -1244,7 +1240,7 @@ def run():
                             balance.get_by_text("Нев'язка",exact=True).wait_for()
                             assert "11 кВт·год" in balance.inner_text()
                             assert "1 / 24" in balance.inner_text()
-                            assert "не є виміряними втратами" in balance.inner_text()
+                            assert "не дорівнює виміряним втратам" in balance.inner_text()
                             flow=balance.locator(".product-balance-flow")
                             flow.locator("svg").wait_for()
                             assert flow.locator("button[data-flow]").count()==8
@@ -1276,7 +1272,7 @@ def run():
                             anomalies.locator("summary").first.click()
                             anomalies.locator(".anomaly-events").get_by_text("MPPT: P − UI",exact=True).wait_for()
                             anomalies.get_by_label("Категорія аномалій").select_option("observation")
-                            assert "відхилень не виявлено серед виконаних перевірок" in anomalies.inner_text()
+                            assert "відхилень не виявлено за доступними вимірюваннями" in anomalies.inner_text()
                             anomalies.get_by_label("Категорія аномалій").select_option("all")
                             anomalies.screenshot(path=str(OUT/f"anomalies-{width}-{theme}.png"))
                             assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2
@@ -1294,6 +1290,12 @@ def run():
                             assert not page.locator("details.parallel-raw-viewer").first.get_attribute("open")
                             page.locator("details.parallel-raw-viewer summary").first.click()
                             assert page.locator("details.parallel-raw-viewer").first.get_attribute("open") is not None
+                            all_regs=page.locator("details.parallel-register-coverage").first
+                            all_regs.locator("summary").click()
+                            all_regs.get_by_role("button",name="Завантажити всі доступні адреси").click()
+                            all_regs.locator(".parallel-raw-row").first.wait_for()
+                            assert all_regs.locator(".parallel-raw-row").count()==2
+                            assert "2 із 1280" in all_regs.inner_text()
                         if route in {"trends","history","archive","parallel","pv","battery","grid","load"}:
                             page.wait_for_selector("#content .product-echarts[data-engine=echarts]",timeout=20000)
                             assert page.locator("#content .product-echarts[data-engine=error]").count()==0
