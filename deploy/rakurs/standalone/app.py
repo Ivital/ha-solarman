@@ -1608,6 +1608,12 @@ def battery_analytics_report(buckets,counters,measurements,capacity=None,source=
             "method":"matched_counter_windows_and_unweighted_sample_statistics"}
 
 
+@app.get("/api/v1/battery/profile")
+def battery_engineering_profile():
+    from .battery_profile import public_profile
+    return jsonify(public_profile())
+
+
 @app.get("/api/v1/battery/analytics")
 def battery_analytics():
     day,period=energy_profile_request()
