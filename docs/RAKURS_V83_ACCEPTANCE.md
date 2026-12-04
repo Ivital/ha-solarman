@@ -67,3 +67,8 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 ## Increment 9 (pending CI)
 - Increment 8: Chromium, functional and two security checks PASS; frontend performance profile FAIL waiting for hidden legacy .kv. Updated readiness to measure the visible operational overview while retaining compatibility with older releases. No performance PASS until rerun.
 - Added exact V82 vs V83 matched screenshot workflow: 15 default routes and 21 additional V83 panes, both themes and 390/1440 viewports; full-page images, viewport pairs, height metrics, explicit label for new panes compared with old default. Evidence generation is not manual design acceptance. Remaining expanded disclosures, final two-hour soak, visual review and deployment remain open.
+
+## Increment 10 (pending CI)
+- Increment 9: performance, functional, security and normal Chromium acceptance PASS; paired evidence failed on hidden first desktop SVG in mobile overview. Comparator now waits for actual rendered chart and a visible PV node, visible route target and technical pane catalog; logs exact case.
+- Overview personalization moved out of chart card to a separate full-width disclosure, grouped into chart/playback and KPI controls. Existing preferences, order, reset, mobile KPI option and refresh guard retained. Playback actions use content width and shared desktop/touch heights. No change to physical topology, energy calculations or flow animation semantics.
+- Paired evidence and full visual review remain open; no claim of visual acceptance. Two-hour stability remains open.

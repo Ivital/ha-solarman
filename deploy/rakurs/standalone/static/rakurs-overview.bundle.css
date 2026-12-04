@@ -1161,7 +1161,8 @@ body[data-theme=dark] .rv7,.rv7[data-theme=dark]{
 .rv7-time-control{padding:4px 15px 12px}
 .rv7-time-control label{display:flex;justify-content:space-between;gap:6px;color:var(--v7-muted);font-size:11px}
 .rv7-time-control input{width:100%;accent-color:var(--v7-primary);min-height:30px;margin:0}
-.rv7-playback-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.rv7-playback-actions{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:7px}
+.rv7-playback-actions button{width:auto;max-width:100%}
 .rv7-play[aria-pressed=true]{background:var(--v7-accent-bg);border-color:var(--v7-primary)}
 .rv7-note{font-size:11px;color:var(--v7-muted);padding:8px 15px;margin:0;border-top:1px solid var(--v7-line)}
 .rv7-history-error{margin:5px 15px 8px;color:var(--v7-load);font-size:12px}
@@ -1936,10 +1937,14 @@ body[data-theme=dark] .rv7-diagram [data-conflict=true] .rv7-node-bg{stroke:#ffc
 .rv7-shortcut:focus-visible,.rv7-layout-settings :focus-visible{outline:2px solid var(--v7-primary);outline-offset:2px}
 .rv7-monitor-kpis>.rv7-monitor-kpi[hidden]{display:none!important}
 .rv7-monitor-kpis:not(:has(>.rv7-monitor-kpi:not([hidden]))){display:none}
-.rv7-layout-settings{margin:8px 12px 12px;border-top:1px solid var(--v7-line);padding:8px 0 0;color:var(--v7-ink)}
-.rv7-layout-settings summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--v7-primary)}
-.rv7-layout-options{display:grid;gap:10px;margin-top:10px;max-width:560px}
-.rv7-layout-options>label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.rv7-layout-settings{margin:var(--rakurs-section-gap) 0 0;border:1px solid var(--v7-line);border-radius:var(--rakurs-panel-radius);padding:var(--rakurs-gap) var(--rakurs-inline-pad);background:var(--v7-card);color:var(--v7-ink)}
+.rv7-layout-settings summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--v7-primary);line-height:1.5}
+.rv7-layout-options{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:var(--rakurs-gap);margin-top:var(--rakurs-gap)}
+.rv7-layout-group{min-width:0;margin:0;padding:var(--rakurs-gap);border:1px solid var(--v7-line);border-radius:var(--rakurs-control-radius);display:grid;align-content:start;gap:var(--rakurs-gap)}
+.rv7-layout-group legend{font-size:12px;font-weight:700;padding:0 4px;color:var(--v7-ink)}
+.rv7-layout-group>label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.rv7-layout-options>button{justify-self:start;grid-column:1/-1}
+@media(max-width:760px){.rv7-layout-options{grid-template-columns:minmax(0,1fr)}.rv7-layout-settings>summary{min-height:44px;display:list-item;align-content:center}}
 .rv7-layout-select{background:var(--v7-card-alt);color:var(--v7-ink);border:1px solid var(--v7-line);border-radius:7px;padding:7px;max-width:55%;min-height:34px}
 .rv7-layout-help{font-size:12px;color:var(--v7-muted);margin:0}
 .rv7-layout-kpis{display:grid;gap:4px}
@@ -1950,7 +1955,7 @@ body[data-theme=dark] .rv7-diagram [data-conflict=true] .rv7-node-bg{stroke:#ffc
 .rv7-chart-card[data-density=compact] .rv7-echarts.has-soc{height:310px}
 .rv7-chart-card[data-density=large] .rv7-echarts{height:clamp(420px,38vw,620px)}
 .rv7-chart-card[data-density=large] .rv7-echarts.has-soc{height:clamp(500px,44vw,720px)}
-@media(max-width:600px){.rv7-workspace-nav{gap:3px;margin-bottom:6px}.rv7-workspace-nav .rv7-tabs{gap:8px}.rv7-shortcuts{gap:4px}.rv7-shortcut{font-size:11px;padding:6px 2px}.rv7-layout-settings{margin-inline:8px}.rv7-layout-kpi-row button{min-width:44px;min-height:44px}.rv7-layout-kpi-row label{min-height:44px}.rv7-layout-options>label{min-height:44px}.rv7-layout-options input[type=checkbox]{width:20px;height:20px;flex-shrink:0}}
+@media(max-width:600px){.rv7-workspace-nav{gap:3px;margin-bottom:6px}.rv7-workspace-nav .rv7-tabs{gap:8px}.rv7-shortcuts{gap:4px}.rv7-shortcut{font-size:11px;padding:6px 2px}.rv7-layout-settings{margin-inline:0}.rv7-layout-kpi-row button{min-width:44px;min-height:44px}.rv7-layout-kpi-row label{min-height:44px}.rv7-layout-group>label{min-height:44px}.rv7-layout-options input[type=checkbox]{width:20px;height:20px;flex-shrink:0}}
 /* V54-r1: production visual acceptance; no fake zero or hidden partial data. */
 body[data-theme] .mobile-menu-empty[hidden]{display:none!important}
 .rv7 .rv7-pill.is-polling-off{color:var(--ux-warn);background:var(--ux-warn-bg);border:1px solid var(--ux-solar-line)}
@@ -2181,6 +2186,7 @@ body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offs
  body[data-theme] .rakurs-chart-actions{gap:4px;padding:3px 0}
 }
 @media(max-width:760px),(pointer:coarse){
+ body[data-theme] .rv7 .rv7-playback-actions button{min-height:var(--rakurs-control-touch)}
  body[data-theme]{--rakurs-field-height:44px;--rakurs-row-pad:10px;--rakurs-inline-pad:10px;--rakurs-panel-pad:10px}
  body[data-theme] :is(.solar-tab,.rv7-tab,.rv7-range,.rv7-arrange,.rv7-series-button,.rv7-scene-picker button,.settings-save,.settings-inverter-card>summary,.engineering-pagination .more-button,.rakurs-chart-actions .rakurs-chart-action,.product-zoom-controls button){min-height:var(--rakurs-control-touch)}
  body[data-theme] .solar-tab{flex:1 1 calc(50% - 5px);padding:6px 8px}
@@ -2245,12 +2251,10 @@ body[data-theme] #content .product-bms-module summary{overflow-wrap:anywhere}
  body[data-theme] #content .settings-fields:has(input[type=datetime-local]):has(>.settings-save){grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end}
  body[data-theme] #content .settings-fields:has(input[type=datetime-local])>.settings-save{height:var(--rakurs-field-height);min-height:var(--rakurs-control-primary);padding:5px 12px}
  body[data-theme] #content :is(.trend-card .settings-save,.product-alert-center>.more-button){min-height:32px;padding:5px 10px;font-size:12px}
- body[data-theme] .rv7 .rv7-playback-actions{display:flex;justify-content:flex-start;flex-wrap:wrap}
- body[data-theme] .rv7 .rv7-playback-actions button{min-height:32px;width:auto;padding:4px 10px}
+ body[data-theme] .rv7 .rv7-playback-actions button{min-height:var(--rakurs-control-compact);padding:4px 10px}
  body[data-theme] .rv7-layout-options{gap:6px}
  body[data-theme] .rv7-layout-kpi-row{padding:1px 0}
  body[data-theme] .rv7-layout-kpi-row button{min-height:32px;min-width:32px}
- body[data-theme] .rv7-layout-options>button{justify-self:start}
  body[data-theme] .energy-heat-table{border-spacing:2px}
  body[data-theme] :is(.energy-heat-cell,.energy-heat-absent){height:21px}
 }

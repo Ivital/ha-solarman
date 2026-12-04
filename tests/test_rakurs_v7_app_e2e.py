@@ -1762,6 +1762,11 @@ def run():
                 assert not settings.locator(".rv7-layout-options").is_visible()
                 settings.locator("summary").click()
                 assert settings.locator(".rv7-layout-options").is_visible()
+                assert settings.locator(".rv7-layout-group").count()==2
+                assert page.locator(".rv7-chart-card .rv7-layout-settings").count()==0
+                assert page.locator(".rv7-layout > .rv7-layout-settings").count()==1
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
+                page.screenshot(path=str(OUT/"v83-overview-preferences-desktop.png"),full_page=True)
                 assert not page.evaluate("RakursV7.canAutoRefresh()")
                 assert page.evaluate("RakursV7.updateDevices(document.querySelector('.v7-host'),[],null)===false")
                 assert settings.get_attribute("open") is not None

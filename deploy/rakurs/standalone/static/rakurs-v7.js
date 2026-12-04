@@ -905,6 +905,9 @@
    const options=h("details","rv7-layout-settings");
    options.appendChild(h("summary","","Налаштування огляду"));
    const panel=h("div","rv7-layout-options");
+   const chartSettings=h("fieldset","rv7-layout-group"),kpiSettings=h("fieldset","rv7-layout-group");
+   chartSettings.appendChild(h("legend","","Графіки та відтворення"));
+   kpiSettings.appendChild(h("legend","","Картки показників"));
    const sizeLabel=h("label","","Висота графіків"),size=h("select","rv7-layout-select");
    for(const [key,label] of [["compact","Компактна"],["normal","Стандартна"],["large","Збільшена"]]){const o=h("option","",label);o.value=key;size.appendChild(o);}size.value=chartDensity;sizeLabel.appendChild(size);
    const speedLabel=h("label","","Швидкість відтворення"),speed=h("select","rv7-layout-select");
@@ -914,7 +917,8 @@
    speed.onchange=()=>{scope.pausePlayback?.();playbackSpeed=Number(speed.value);savePreferences();};
    const phoneLabel=h("label","rv7-mobile-kpi-setting","Картки показників на телефоні"),phoneKpis=h("input");phoneKpis.type="checkbox";phoneKpis.checked=mobileKpis;phoneLabel.appendChild(phoneKpis);
    phoneKpis.onchange=()=>{mobileKpis=phoneKpis.checked;savePreferences();applyKpis();};
-   put(panel,sizeLabel,speedLabel,phoneLabel,h("p","rv7-layout-help","На телефоні картки вимкнено за замовчуванням, щоб не дублювати схему. Схема обладнання завжди доступна."));
+   put(chartSettings,sizeLabel,speedLabel);
+   put(kpiSettings,phoneLabel,h("p","rv7-layout-help","На телефоні картки вимкнено за замовчуванням, щоб не дублювати схему. Схема обладнання завжди доступна."));
    const settingsRows=h("div","rv7-layout-kpis"),names={pv:"Генерація PV",load:"Споживання",battery:"Заряд АКБ",grid:"Мережа"};
    function drawSettings(focusKey,focusDirection){
     settingsRows.replaceChildren();
@@ -932,8 +936,9 @@
    }
    const reset=h("button","rv7-range","Відновити розташування");reset.type="button";
    reset.onclick=()=>{kpiOrder=[...defaultKpis];hiddenKpis.clear();chartDensity="normal";playbackSpeed=1200;chartFirst=false;mobileKpis=false;phoneKpis.checked=false;scope.pausePlayback?.();size.value="normal";speed.value="1200";savePreferences();applyKpis();applyDensity();applyOrder();drawSettings();};
-   put(panel,settingsRows,reset);options.appendChild(panel);chartCard.appendChild(options);applyDensity();drawSettings();
-   layout.appendChild(shell);
+   kpiSettings.appendChild(settingsRows);
+   put(panel,chartSettings,kpiSettings,reset);options.appendChild(panel);applyDensity();drawSettings();
+   put(layout,shell,options);
    // Shared report discrepancies are engineering details, not overview notifications.
    const operationalWarnings=snap.warnings.filter(reason=>!reason.startsWith("Покази вузла «"));
    if(operationalWarnings.length){

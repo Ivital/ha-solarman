@@ -54,8 +54,12 @@ def capture(browser,server,root,release,output):
                     page.goto("about:blank",wait_until="load")
                     page.goto(origin+"/#/"+route,wait_until="load")
                     page.wait_for_function("(r)=>document.body.dataset.route===r",arg=route)
-                    page.locator("#content "+selector).first.wait_for(state="visible",timeout=20000)
-                    if route=="overview":fixture.wait_rendered(page)
+                    print(f"CAPTURE {release} {width} {theme} {route}",flush=True)
+                    if route=="overview":
+                        fixture.wait_rendered(page)
+                        page.locator("#content .rv7 [data-node=pv1]:visible").first.wait_for(timeout=20000)
+                    else:
+                        page.locator("#content "+selector+":visible").first.wait_for(timeout=20000)
                     nav=page.locator("#content .solar-tabs")
                     buttons=nav.locator("button[aria-controls]") if nav.count() else None
                     tabs=buttons.evaluate_all("els=>els.map(e=>({id:e.getAttribute('aria-controls'),label:e.textContent.trim()}))") if buttons is not None else []
@@ -65,6 +69,8 @@ def capture(browser,server,root,release,output):
                         if index:
                             buttons.nth(index).click()
                             page.locator("#"+key).wait_for(state="visible")
+                            if key.endswith("-technical"):
+                                page.locator("#"+key+" .product-metric-catalog .metric:visible").first.wait_for(timeout=20000)
                         page.evaluate("()=>window.scrollTo(0,0)")
                         page.evaluate("()=>document.fonts.ready")
                         page.wait_for_timeout(300)
@@ -78,6 +84,7 @@ def capture(browser,server,root,release,output):
                         full=folder/(stem+"--full.png")
                         page.screenshot(path=str(view),animations="disabled")
                         page.screenshot(path=str(full),full_page=True,animations="disabled")
+                        print(f"CAPTURED {release} {width} {theme} {route} {key}",flush=True)
                         records.append({"release":release,"width":width,"height":height,"theme":theme,"route":route,
                           "pane":key,"label":label,"viewport":str(view.relative_to(output)),"full":str(full.relative_to(output)),
                           "document_height":page.evaluate("document.documentElement.scrollHeight")})
