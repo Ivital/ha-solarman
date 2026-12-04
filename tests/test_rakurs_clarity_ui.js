@@ -714,8 +714,21 @@ async function run() {
   await app.events.hashchange();
   assert.equal(byClass(app.main,"trend-card").length,5);
   assert.equal(byClass(app.main,"full-trends").length,1,"Charts route remains a compact analytics layout");
-  const sections=["full-trends","product-device-comparison","hourly-balance","rakurs-energy-section","product-counter-report"].map(cls=>app.main.childNodes.findIndex(n=>(n.className||"").split(/\s+/).includes(cls)));
-  assert(sections.every((index,i)=>index>=0&&(i===0||index>sections[i-1])),"V75 chart section hierarchy");
+  const workspace=byClass(app.main,"trends-workspace")[0];
+  const navigation=byClass(app.main,"trends-tabs")[0];
+  assert(workspace&&navigation,"Shared trends workspace");
+  assert.equal(workspace.childNodes.length,4);
+  const paneKeys=["overview","comparison","energy","counters"];
+  for(const [i,classes] of [["full-trends"],["product-device-comparison"],["hourly-balance","rakurs-energy-section"],["product-counter-report"]].entries()){
+    const pane=byClass(workspace,"trends-pane-"+paneKeys[i])[0];
+    assert(pane&&workspace.childNodes[i]===pane,"V83 chart section hierarchy");
+    for(const cls of classes)assert.equal(byClass(pane,cls).length,1);
+    assert.equal(pane.hidden,i!==0);
+  }
+  navigation.childNodes[2].listeners.click();
+  assert.equal(workspace.childNodes.filter(n=>!n.hidden).length,1);
+  assert.equal(workspace.childNodes[2].hidden,false);
+  navigation.childNodes[0].listeners.click();
   const chartTiles = byClass(app.main,"trend-card");
   const trendPicker=byClass(app.main,"trend-series-filter")[0];
   trendPicker.value="battery";trendPicker.listeners.change();

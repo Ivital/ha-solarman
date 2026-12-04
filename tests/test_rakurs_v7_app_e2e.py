@@ -1313,6 +1313,7 @@ def run():
                                    (1024,768),(1366,768),(1440,900),(1920,1080),
                                    (2560,1440),(3840,2160)]
                 geometry_report = []
+                subtab_report = []
                 geometry_failures = []
                 for theme in ("light","dark"):
                     server.scenario = "normal"
@@ -1331,58 +1332,74 @@ def run():
                             page.wait_for_selector("#content "+selector,timeout=20000)
                         else:
                             wait_rendered(page)
-                        for width,height in viewport_matrix:
-                            page.set_viewport_size({"width":width,"height":height})
-                            page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
-                            metrics = page.evaluate("""()=>{
-                                const root=document.documentElement;
-                                const compact='.solar-tab,.rv7-tab,.rv7-range,.rv7-arrange,.rakurs-chart-action,.product-zoom-controls button,.engineering-pagination .more-button,.settings-save,.settings-inverter-card>summary';
-                                const controls=[...document.querySelectorAll('button,select,input:not([type=hidden]),summary,a[role=button]')].filter(el=>{
-                                    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-                                    return r.width>0&&r.height>0&&s.visibility==='visible'&&el.checkVisibility();
-                                }).map(el=>{
-                                    const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-                                    return {tag:el.tagName,classes:el.getAttribute('class')||'',label:(el.getAttribute('aria-label')||el.innerText||el.title||'').trim().slice(0,120),width:Math.round(r.width*10)/10,height:Math.round(r.height*10)/10,compact:el.matches(compact),denseOverview:el.matches('.rv7 .rv7-workspace-nav .rv7-tab,.rv7 .rv7-scene-picker .rv7-range,.rv7 .rv7-status .rv7-arrange'),minHeight:parseFloat(s.minHeight)||0,periodApply:el.matches(".settings-fields>.settings-save")&&el.textContent.trim()==="Застосувати період",borderStyle:s.borderTopStyle,borderWidth:parseFloat(s.borderTopWidth)||0};
-                                });
-                                const overflow=root.scrollWidth>innerWidth+2?[...document.querySelectorAll('body *')].filter(el=>{
-                                    const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.right>innerWidth+2&&el.checkVisibility();
-                                }).slice(0,30).map(el=>({tag:el.tagName,classes:el.getAttribute('class')||'',text:(el.innerText||'').trim().slice(0,100),right:Math.round(el.getBoundingClientRect().right*10)/10})): [];
-                                return {viewport:innerWidth,scrollWidth:root.scrollWidth,controls,overflow,
-                                    theme:document.body.dataset.theme,fine:matchMedia('(pointer:fine)').matches};
-                            }""")
-                            geometry_report.append({"route":route,"width":width,"height":height,"theme":theme,**metrics})
-                            (OUT/"v82-control-geometry.json").write_text(json.dumps(geometry_report,ensure_ascii=False,indent=2),encoding="utf-8")
-                            case_failures=[]
-                            if metrics["theme"]!=theme:
-                                case_failures.append({"error":"theme mismatch","actual":metrics["theme"]})
-                            if metrics["scrollWidth"]>width+2:
-                                case_failures.append({"error":"document overflow","actual":metrics["scrollWidth"],"elements":metrics["overflow"]})
-                            if matrix_errors:
-                                case_failures.append({"error":"pageerror","messages":list(matrix_errors)})
-                                matrix_errors.clear()
-                            for control in metrics["controls"]:
-                                if control["periodApply"] and width>=951 and metrics["fine"]:
-                                    if control["width"]>240 or control["height"]>40:
-                                        case_failures.append({"error":"oversized period action","control":control})
-                                if control["compact"] and width>=951 and metrics["fine"]:
-                                    if control["minHeight"]>36:
-                                        case_failures.append({"error":"desktop control minimum","control":control})
-                                if control["compact"] and width<=760:
-                                    min_target=43
-                                    if width<=600 and control["denseOverview"]:
-                                        min_target=33 if "rv7-arrange" in control["classes"] else 31 if "rv7-tab" in control["classes"] else 27
-                                    if control["height"]<min_target:
-                                        case_failures.append({"error":"touch control height","minimum":min_target,"control":control})
-                            if case_failures:
-                                geometry_failures.append({"route":route,"width":width,"height":height,"theme":theme,"failures":case_failures})
-                                (OUT/"v82-geometry-failures.json").write_text(json.dumps(geometry_failures,ensure_ascii=False,indent=2),encoding="utf-8")
-                                page.screenshot(path=str(OUT/f"v82-failure-{route}-{width}x{height}-{theme}.png"),animations="disabled")
-                            if route in {"overview","pv"}:
-                                page.screenshot(path=str(OUT/f"v82-density-{route}-{width}x{height}-{theme}.png"),animations="disabled")
+                        nav=page.locator("#content .solar-tabs")
+                        pane_ids=nav.locator("button[aria-controls]").evaluate_all("els=>els.map(e=>e.getAttribute('aria-controls'))") if nav.count() else []
+                        for pane in [None,*pane_ids[1:]]:
+                            if pane:
+                                nav.locator("button[aria-controls='"+pane+"']").click()
+                                active=page.locator("#"+pane)
+                                active.wait_for(state="visible")
+                                if pane.endswith("-technical"):
+                                    active.locator(".product-metric-catalog .metric").first.wait_for(state="visible",timeout=20000)
+                                assert page.locator("#content .solar-workspace>.solar-pane:visible").count()==1
+                            for width,height in viewport_matrix:
+                                page.set_viewport_size({"width":width,"height":height})
+                                page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+                                metrics = page.evaluate("""()=>{
+                                    const root=document.documentElement;
+                                    const compact='.solar-tab,.rv7-tab,.rv7-range,.rv7-arrange,.rakurs-chart-action,.product-zoom-controls button,.engineering-pagination .more-button,.settings-save,.settings-inverter-card>summary';
+                                    const controls=[...document.querySelectorAll('button,select,input:not([type=hidden]),summary,a[role=button]')].filter(el=>{
+                                        const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                                        return r.width>0&&r.height>0&&s.visibility==='visible'&&el.checkVisibility();
+                                    }).map(el=>{
+                                        const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                                        return {tag:el.tagName,classes:el.getAttribute('class')||'',label:(el.getAttribute('aria-label')||el.innerText||el.title||'').trim().slice(0,120),width:Math.round(r.width*10)/10,height:Math.round(r.height*10)/10,compact:el.matches(compact),denseOverview:el.matches('.rv7 .rv7-workspace-nav .rv7-tab,.rv7 .rv7-scene-picker .rv7-range,.rv7 .rv7-status .rv7-arrange'),minHeight:parseFloat(s.minHeight)||0,periodApply:el.matches(".settings-fields>.settings-save")&&el.textContent.trim()==="Застосувати період",borderStyle:s.borderTopStyle,borderWidth:parseFloat(s.borderTopWidth)||0};
+                                    });
+                                    const overflow=root.scrollWidth>innerWidth+2?[...document.querySelectorAll('body *')].filter(el=>{
+                                        const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.right>innerWidth+2&&el.checkVisibility();
+                                    }).slice(0,30).map(el=>({tag:el.tagName,classes:el.getAttribute('class')||'',text:(el.innerText||'').trim().slice(0,100),right:Math.round(el.getBoundingClientRect().right*10)/10})): [];
+                                    return {viewport:innerWidth,scrollWidth:root.scrollWidth,controls,overflow,
+                                        theme:document.body.dataset.theme,fine:matchMedia('(pointer:fine)').matches};
+                                }""")
+                                record={"route":route,"pane":pane,"width":width,"height":height,"theme":theme,**metrics}
+                                (subtab_report if pane else geometry_report).append(record)
+                                (OUT/"v82-control-geometry.json").write_text(json.dumps(geometry_report,ensure_ascii=False,indent=2),encoding="utf-8")
+                                (OUT/"v83-subtab-geometry.json").write_text(json.dumps(subtab_report,ensure_ascii=False,indent=2),encoding="utf-8")
+                                case_failures=[]
+                                if metrics["theme"]!=theme:
+                                    case_failures.append({"error":"theme mismatch","actual":metrics["theme"]})
+                                if metrics["scrollWidth"]>width+2:
+                                    case_failures.append({"error":"document overflow","actual":metrics["scrollWidth"],"elements":metrics["overflow"]})
+                                if matrix_errors:
+                                    case_failures.append({"error":"pageerror","messages":list(matrix_errors)})
+                                    matrix_errors.clear()
+                                for control in metrics["controls"]:
+                                    if control["periodApply"] and width>=951 and metrics["fine"]:
+                                        if control["width"]>240 or control["height"]>40:
+                                            case_failures.append({"error":"oversized period action","control":control})
+                                    if control["compact"] and width>=951 and metrics["fine"]:
+                                        if control["minHeight"]>36:
+                                            case_failures.append({"error":"desktop control minimum","control":control})
+                                    if control["compact"] and width<=760:
+                                        min_target=43
+                                        if width<=600 and control["denseOverview"]:
+                                            min_target=33 if "rv7-arrange" in control["classes"] else 31 if "rv7-tab" in control["classes"] else 27
+                                        if control["height"]<min_target:
+                                            case_failures.append({"error":"touch control height","minimum":min_target,"control":control})
+                                if case_failures:
+                                    geometry_failures.append({"route":route,"pane":pane,"width":width,"height":height,"theme":theme,"failures":case_failures})
+                                    (OUT/"v82-geometry-failures.json").write_text(json.dumps(geometry_failures,ensure_ascii=False,indent=2),encoding="utf-8")
+                                    page.screenshot(path=str(OUT/f"v83-failure-{route}-{pane or 'default'}-{width}x{height}-{theme}.png"),animations="disabled")
+                                if not pane and route in {"overview","pv"}:
+                                    page.screenshot(path=str(OUT/f"v82-density-{route}-{width}x{height}-{theme}.png"),animations="disabled")
+                                if pane and width in (390,1440):
+                                    page.screenshot(path=str(OUT/f"v83-pane-{route}-{pane}-{width}-{theme}.png"),full_page=True,animations="disabled")
                         route_failed=any(x["route"]==route and x["theme"]==theme for x in geometry_failures)
                         print(f"RAKURS_V82_GEOMETRY_{route}_{theme}={'FAIL' if route_failed else 'PASS'}")
                     context.close()
                 assert len(geometry_report)==300,len(geometry_report)
+                assert len(subtab_report)==380,len(subtab_report)
+                print("RAKURS_V83_SUBTAB_GEOMETRY_CASES="+str(len(subtab_report)))
                 assert not geometry_failures, json.dumps(geometry_failures,ensure_ascii=False)[:16000]
                 print("RAKURS_V82_RESPONSIVE_GEOMETRY=PASS")
                 # V77: hold the independent counter report while the energy

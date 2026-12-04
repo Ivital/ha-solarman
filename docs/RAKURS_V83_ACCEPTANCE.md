@@ -35,3 +35,9 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 - Increment 2: all five PR checks PASS, including Chromium, 300 default-route geometries, and CSS coverage.
 - Graphs route separated into power/SOC, comparison, energy balance, and counter report; selected pane preserved during range refresh, independent requests retained, chart mount deferred while hidden.
 - Browser functional and CSS coverage checks follow the actual pane navigation; independent slow-counter regression remains mandatory.
+
+## Increment 4 (pending CI)
+- Seven-layer CSS inventory (Unicode character count / !important occurrences): style 7882/0; clarity 14378/6; events 1735/0; parallel 9179/2; color 31550/19; mobile-nav 6356/6; v7 109618/68. Bundle 181039 characters and 101 !important before refactor. Counts are static inventory, not a dead-rule proof.
+- Workspace tabs now have one base definition; removed conflicting mobile flex-basis !important and superseded chart target sizing; consolidated chart-window and interactive container rules. Remaining panels, inputs, tables and action selectors still require review.
+- Corrected old Node hierarchy assertion to require the four actual trend panes and exclusive activation, not flat legacy DOM. Prior Chromium PASS; stage-1 FAIL on outdated V75 hierarchy.
+- Geometry audit now retains 300 default cases and adds 380 non-default pane cases (19 x 10 viewports x 2 themes); separate report and representative screenshots. Pending execution; no claim of PASS.

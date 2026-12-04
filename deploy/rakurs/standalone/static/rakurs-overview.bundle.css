@@ -1545,7 +1545,7 @@ body[data-theme] .product-bms-modules{display:grid;grid-template-columns:repeat(
 body[data-theme] .product-bms-module{border:1px solid var(--ux-line);padding:9px;border-radius:9px}
 body[data-theme] .product-bms-module summary{cursor:pointer;font-weight:650}
 body[data-theme] .product-bms-delta{display:block;font-size:15px;margin:10px 0}
-body[data-theme] .product-chart-interactive{min-width:0}
+body[data-theme] .product-chart-interactive{min-width:0;display:flex;flex-direction:column;gap:4px}
 body[data-theme] .product-zoom-controls{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
 body[data-theme] .product-zoom-controls button{min-height:34px;min-width:34px;padding:4px 8px;background:var(--ux-subtle);color:var(--ux-title);border:1px solid var(--ux-line);border-radius:6px}
 body[data-theme] .product-chart-interactive>.subtle{display:block;font-size:10px;margin:5px 0}
@@ -1557,7 +1557,6 @@ body[data-theme] .product-zoom-plot{touch-action:pan-y}
  body[data-theme] .product-phase-card{padding:8px}
  body[data-theme] .product-phase-card>strong{font-size:16px}
  body[data-theme] .product-phase-row{display:grid;gap:2px;font-size:11px}
- body[data-theme] .product-zoom-controls button{min-height:40px;min-width:40px}
 }
 
 body[data-theme] .product-bms-gauge{height:7px;background:var(--ux-line);border-radius:6px;overflow:hidden;margin-top:8px}
@@ -1883,7 +1882,7 @@ body[data-theme] .product-echarts-bars .product-echarts-canvas{min-height:100px}
 .rakurs-chart-actions .subtle{max-width:100%;font-size:11px}
 .rakurs-chart-actions .subtle:empty{display:none}
 .rakurs-chart-actions .rakurs-chart-action[aria-pressed=true]{font-weight:700}
-@media(max-width:600px){body[data-theme] .rakurs-chart-actions .rakurs-chart-action{min-height:44px;min-width:44px}.rakurs-chart-actions{justify-content:flex-start}}
+@media(max-width:600px){.rakurs-chart-actions{justify-content:flex-start}}
 .product-echarts:fullscreen,.rv7-chart-box:fullscreen{background:#fff;color:#182e46;padding:14px;overflow:auto}
 body[data-theme=dark] .product-echarts:fullscreen,body[data-theme=dark] .rv7-chart-box:fullscreen{background:#14293e;color:#e8f2fd}
 .product-echarts:fullscreen .product-echarts-canvas,.rv7-chart-box:fullscreen .rv7-echarts{height:calc(100dvh - 110px)!important;width:100%!important}
@@ -1958,7 +1957,6 @@ body[data-theme] .mobile-menu-empty[hidden]{display:none!important}
 .rv7 .rv7-pill.is-polling-off{color:var(--ux-warn);background:var(--ux-warn-bg);border:1px solid var(--ux-solar-line)}
 .rv7 .rv7-arrange,.rakurs-energy-section .rv7-range,body[data-theme] .rakurs-chart-actions .rakurs-chart-action{border:1px solid var(--v7-line,var(--ux-line));background:var(--v7-card-alt,var(--ux-subtle));color:var(--v7-primary,var(--ux-link));border-radius:8px;padding:6px 10px;min-height:34px}
 .rv7 .rv7-arrange[aria-pressed=true],body[data-theme] .rakurs-chart-actions .rakurs-chart-action:hover{background:var(--v7-accent-bg,var(--ux-raised))}
-@media(max-width:760px){body[data-theme] .rakurs-chart-actions .rakurs-chart-action,body[data-theme] .product-zoom-controls button{min-height:44px;min-width:44px}}
 .rv7 .rv7-shell{gap:10px}
 .rakurs-energy-section{margin-top:10px}
 .rakurs-energy-body{gap:8px}
@@ -2021,10 +2019,6 @@ body[data-theme] .overview-weather{display:flex;flex-wrap:wrap;align-items:cente
 .product-weather-history>summary{cursor:pointer;font-weight:650}.product-weather-history .product-analytics-controls{margin:10px 0}.product-weather-history .weather-comparison{margin-top:12px}.product-weather-history .product-echarts-canvas{height:clamp(220px,20vw,300px)}
 
 /* V59: bounded solar workspace; native buttons remain keyboard accessible. */
-body[data-theme] .solar-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;padding:8px;border:1px solid var(--ux-line);border-radius:14px;background:var(--ux-paper)}
-body[data-theme] .solar-tab{flex:1 1 9rem;min-height:42px;padding:8px 12px;border:1px solid var(--ux-line);border-radius:9px;background:transparent;color:var(--ux-ink);font-weight:650;cursor:pointer}
-body[data-theme] .solar-tab[aria-pressed=true]{background:#2464a0;color:#fff;border-color:#2464a0}
-body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offset:2px}
 .solar-workspace,.solar-pane{min-width:0}
 .solar-pane[hidden]{display:none!important}
 .solar-pane>.product-analytics{margin-bottom:12px}
@@ -2035,7 +2029,7 @@ body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offs
 .solar-scenario-charts{margin-top:16px;padding-top:12px;border-top:1px solid var(--ux-line)}
 .solar-scenario-charts>summary{cursor:pointer;font-weight:650}
 .solar-pane .weather-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr))}
-@media(max-width:760px){body[data-theme] .solar-tabs{gap:5px;padding:6px}.solar-tab{flex-basis:calc(50% - 8px)!important;font-size:13px}.solar-pane .solar-trackers{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.solar-pane .solar-trackers{grid-template-columns:minmax(0,1fr)}}
 
 /* V61: portable engineering reports. Screen UI is never part of report output. */
 .solar-export-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}
@@ -2134,7 +2128,7 @@ body[data-theme] .catalog-controls select{max-width:100%;min-width:0}
 body[data-theme] .trend-series-filter{max-width:100%;min-width:0}
 body[data-theme] .trend-section.full-trends .trend-card[hidden]{display:none!important}
 body[data-theme] .trend-section.full-trends .trend-grid[data-visible-count="1"] .trend-card:not([hidden]){grid-column:1/-1}
-body[data-theme] .product-zoom-controls .chart-window-label{font-size:11px;color:var(--ux-muted);flex-basis:100%}
+body[data-theme] .product-zoom-controls .chart-window-label{font-size:11px;color:var(--ux-muted);flex-basis:auto;margin-right:3px}
 body[data-theme] .product-zoom-controls .rakurs-chart-action{border-radius:6px}
 /* V81 screenshot follow-up: compact controls without losing access. */
 body[data-theme] .rv7-layout-settings:not([open])>.rv7-layout-options{display:none!important}
@@ -2146,7 +2140,6 @@ body[data-theme] .bms-temperature-cell strong{font-size:16px}
 body[data-theme] .bms-temperature-cell small{font-size:11px;overflow-wrap:anywhere}
 body[data-theme] .stored-quality{font-size:10px;line-height:1.25}
 body[data-theme] .state-provenance{margin:6px 0 10px}
-body[data-theme] .product-chart-interactive{display:flex;flex-direction:column;gap:4px}
 body[data-theme] .product-chart-interactive .product-zoom-controls{margin:0}
 @media(min-width:951px){
  body[data-theme] .sidebar{padding-block:9px}
@@ -2164,8 +2157,11 @@ body[data-theme]{
  --rakurs-control-primary:36px;
  --rakurs-control-touch:44px;
 }
-body[data-theme] .solar-tabs{gap:5px;padding:5px;margin-bottom:10px;border-radius:9px;align-items:center}
-body[data-theme] .solar-tab{flex:0 1 auto;max-width:100%;white-space:normal;overflow-wrap:anywhere;border-radius:6px;font-size:12px;line-height:1.25}
+/* Shared workspace tabs: one base component and explicit responsive sizing. */
+body[data-theme] .solar-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:5px;margin:0 0 10px;border:1px solid var(--ux-line);border-radius:9px;background:var(--ux-paper)}
+body[data-theme] .solar-tab{flex:0 1 auto;min-height:42px;padding:8px 12px;max-width:100%;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--ux-line);border-radius:6px;background:transparent;color:var(--ux-ink);font-size:12px;line-height:1.25;font-weight:650;cursor:pointer}
+body[data-theme] .solar-tab[aria-pressed=true]{background:#2464a0;color:#fff;border-color:#2464a0}
+body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offset:2px}
 @media(min-width:951px) and (pointer:fine){
  body[data-theme] .solar-tab{min-height:var(--rakurs-control-compact);padding:5px 10px}
  body[data-theme] .rv7-tab{min-height:var(--rakurs-control-compact);padding:4px 3px 6px}
@@ -2181,6 +2177,8 @@ body[data-theme] .solar-tab{flex:0 1 auto;max-width:100%;white-space:normal;over
  body[data-theme] .solar-tab{flex:1 1 calc(50% - 5px);padding:6px 8px}
  body[data-theme] :is(.product-zoom-controls button,.rakurs-chart-actions .rakurs-chart-action){min-width:var(--rakurs-control-touch)}
 }
+
+@media(max-width:760px){body[data-theme] .solar-tab{flex-basis:calc(50% - 8px)}}
 
 /* V82.2: preserve V81 first-screen energy diagram and chart on compact phones.
  * Compact overview selectors precede the chart. Other touch actions retain 44px. */
@@ -2256,10 +2254,8 @@ body[data-theme] #content .product-bms-module summary{overflow-wrap:anywhere}
 /* V83 workspace composition: shared navigation, compact chart actions.
  * Archive-window selection is a distinct data operation, not a second native zoom. */
 body[data-theme] #content .solar-workspace>.solar-pane[hidden]{display:none!important}
-body[data-theme] #content :is(.grid-tabs,.load-tabs,.inverter-tabs){margin-bottom:12px}
 body[data-theme] #content .product-overlay-chart .rakurs-chart-actions>.product-zoom-controls{margin-right:auto}
 body[data-theme] #content .product-chart-interactive .rakurs-chart-actions>.product-zoom-controls{padding:0;gap:4px;align-items:center}
-body[data-theme] #content .product-zoom-controls .chart-window-label{flex-basis:auto;margin-right:3px}
 body[data-theme] #content .product-chart-interactive .rakurs-chart-actions{align-items:center}
 @media(min-width:951px) and (pointer:fine){
  body[data-theme] #content .product-chart-interactive .rakurs-chart-actions>.product-zoom-controls{margin-right:auto}
