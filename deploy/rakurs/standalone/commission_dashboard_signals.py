@@ -1,0 +1,136 @@
+"""Project commissioned measurements into the existing signal archive.
+
+No equipment writes, no checkpoint reset. Existing numeric samples are never
+updated or deleted. A same-time incompatible legacy row is retained and counted.
+Shared powers remain per-inverter reports, not certified site totals.
+"""
+import argparse
+import json
+import sys
+from decimal import Decimal
+from .commission_production_pair import connect, EXPECTED
+from .commission_decoder_core import review
+from .verified_decode import dashboard_value
+
+EXISTING = json.loads("{\"p3_0021\":\"battery_capacity\",\"p3_0156\":\"battery_power\",\"p3_0160\":\"battery_current\",\"p3_0165\":\"ct1_power\",\"p3_0166\":\"ct2_power\",\"p3_0167\":\"ct3_power\",\"p3_0176\":\"external_ct1_power\",\"p3_0177\":\"external_ct2_power\",\"p3_0178\":\"external_ct3_power\",\"p3_0191\":\"output_l1_power\",\"p3_0192\":\"output_l2_power\",\"p3_0193\":\"output_l3_power\",\"p3_0208\":\"load_consumption_l1_power\",\"p3_0209\":\"load_consumption_l2_power\",\"p3_0210\":\"load_consumption_l3_power\",\"p3_0211\":\"load_power\"}")
+NEW = json.loads("[{\"field_key\":\"p3_0140\",\"name\":\"Today Production\",\"addresses\":[529],\"unit\":\"kWh\",\"signal_key\":\"pv_energy_today\",\"rule\":{\"mode\":\"numeric\",\"signed\":false,\"scale\":\"0.1\",\"minimum\":\"0\",\"maximum\":\"6553.4\"}},{\"field_key\":\"p3_0141\",\"name\":\"Total Production\",\"addresses\":[534,535],\"unit\":\"kWh\",\"signal_key\":\"pv_energy_total\",\"rule\":{\"mode\":\"numeric\",\"signed\":false,\"scale\":\"0.1\",\"minimum\":\"0\",\"maximum\":\"429496729.4\",\"word_order\":[1,0]}},{\"field_key\":\"p3_0138\",\"name\":\"Generator Energy - today\",\"addresses\":[536],\"unit\":\"kWh\",\"signal_key\":\"generator_energy_today\",\"rule\":{\"mode\":\"numeric\",\"signed\":false,\"scale\":\"0.1\",\"minimum\":\"0\",\"maximum\":\"6553.4\"}},{\"field_key\":\"p3_0139\",\"name\":\"Generator Energy\",\"addresses\":[537,538],\"unit\":\"kWh\",\"signal_key\":\"generator_energy_total\",\"rule\":{\"mode\":\"numeric\",\"signed\":false,\"scale\":\"0.1\",\"minimum\":\"0\",\"maximum\":\"429496729.4\",\"word_order\":[1,0]}},{\"field_key\":\"p3_0144\",\"name\":\"DC Temperature\",\"addresses\":[540],\"unit\":\"°C\",\"signal_key\":\"dc_temperature\",\"rule\":{\"mode\":\"numeric\",\"signed\":true,\"scale\":\"0.1\",\"minimum\":\"-40\",\"maximum\":\"150\",\"offset\":\"-100\",\"invalid_words\":[[65535]]}},{\"field_key\":\"p3_0145\",\"name\":\"Temperature\",\"addresses\":[541],\"unit\":\"°C\",\"signal_key\":\"inverter_temperature\",\"rule\":{\"mode\":\"numeric\",\"signed\":true,\"scale\":\"0.1\",\"minimum\":\"-40\",\"maximum\":\"150\",\"offset\":\"-100\",\"invalid_words\":[[65535]]}},{\"field_key\":\"p3_0181\",\"name\":\"Grid L1 Power\",\"addresses\":[622,687],\"unit\":\"W\",\"signal_key\":\"grid_l1_power\",\"rule\":{\"mode\":\"numeric\",\"signed\":true,\"scale\":\"1\",\"minimum\":\"-120000\",\"maximum\":\"120000\",\"word_order\":[1,0],\"word_offsets\":[0,65]}},{\"field_key\":\"p3_0182\",\"name\":\"Grid L2 Power\",\"addresses\":[623,688],\"unit\":\"W\",\"signal_key\":\"grid_l2_power\",\"rule\":{\"mode\":\"numeric\",\"signed\":true,\"scale\":\"1\",\"minimum\":\"-120000\",\"maximum\":\"120000\",\"word_order\":[1,0],\"word_offsets\":[0,65]}},{\"field_key\":\"p3_0183\",\"name\":\"Grid L3 Power\",\"addresses\":[624,689],\"unit\":\"W\",\"signal_key\":\"grid_l3_power\",\"rule\":{\"mode\":\"numeric\",\"signed\":true,\"scale\":\"1\",\"minimum\":\"-120000\",\"maximum\":\"120000\",\"word_order\":[1,0],\"word_offsets\":[0,65]}},{\"field_key\":\"p3_0184\",\"name\":\"Grid Power\",\"addresses\":[625,690],\"unit\":\"W\",\"signal_key\":\"grid_power\",\"rule\":{\"mode\":\"numeric\",\"signed\":true,\"scale\":\"1\",\"minimum\":\"-120000\",\"maximum\":\"120000\",\"word_order\":[1,0],\"word_offsets\":[0,65]}},{\"field_key\":\"p3_0197\",\"name\":\"Load UPS L1 Power\",\"addresses\":[640,696],\"unit\":\"W\",\"signal_key\":\"ups_l1_power\",\"rule\":{\"mode\":\"numeric\",\"signed\":true,\"scale\":\"1\",\"minimum\":\"-120000\",\"maximum\":\"120000\",\"word_order\":[1,0],\"word_offsets\":[0,56]}},{\"field_key\":\"p3_0198\",\"name\":\"Load UPS L2 Power\",\"addresses\":[641,697],\"unit\":\"W\",\"signal_key\":\"ups_l2_power\",\"rule\":{\"mode\":\"numeric\",\"signed\":true,\"scale\":\"1\",\"minimum\":\"-120000\",\"maximum\":\"120000\",\"word_order\":[1,0],\"word_offsets\":[0,56]}},{\"field_key\":\"p3_0199\",\"name\":\"Load UPS L3 Power\",\"addresses\":[642,698],\"unit\":\"W\",\"signal_key\":\"ups_l3_power\",\"rule\":{\"mode\":\"numeric\",\"signed\":true,\"scale\":\"1\",\"minimum\":\"-120000\",\"maximum\":\"120000\",\"word_order\":[1,0],\"word_offsets\":[0,56]}},{\"field_key\":\"p3_0200\",\"name\":\"Load UPS Power\",\"addresses\":[643,699],\"unit\":\"W\",\"signal_key\":\"ups_power\",\"rule\":{\"mode\":\"numeric\",\"signed\":true,\"scale\":\"1\",\"minimum\":\"-120000\",\"maximum\":\"120000\",\"word_order\":[1,0],\"word_offsets\":[0,56]}},{\"field_key\":\"p3_0213\",\"name\":\"Generator L1 Voltage\",\"addresses\":[661],\"unit\":\"V\",\"signal_key\":\"generator_l1_voltage\",\"rule\":{\"mode\":\"numeric\",\"signed\":false,\"scale\":\"0.1\",\"minimum\":\"0\",\"maximum\":\"400\",\"invalid_words\":[[65535]]}},{\"field_key\":\"p3_0214\",\"name\":\"Generator L2 Voltage\",\"addresses\":[662],\"unit\":\"V\",\"signal_key\":\"generator_l2_voltage\",\"rule\":{\"mode\":\"numeric\",\"signed\":false,\"scale\":\"0.1\",\"minimum\":\"0\",\"maximum\":\"400\",\"invalid_words\":[[65535]]}},{\"field_key\":\"p3_0215\",\"name\":\"Generator L3 Voltage\",\"addresses\":[663],\"unit\":\"V\",\"signal_key\":\"generator_l3_voltage\",\"rule\":{\"mode\":\"numeric\",\"signed\":false,\"scale\":\"0.1\",\"minimum\":\"0\",\"maximum\":\"400\",\"invalid_words\":[[65535]]}}]")
+
+def apply_existing(cur, b, signal):
+    # Only exact current evidence revision, same device, field and timestamp.
+    params=(b["device_id"],b["field_id"],b["mapping_revision"])
+    cur.execute("SELECT m.observed_at_utc,m.received_at_utc,m.value_decimal,e.signal_id "
+                "FROM rakurs_modbus_field_samples m JOIN rakurs_decoded_evidence e "
+                "ON e.device_id=m.device_id AND e.field_id=m.field_id AND e.observed_at_utc=m.observed_at_utc "
+                "WHERE m.device_id=%s AND m.field_id=%s AND e.mapping_revision=%s "
+                "AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
+                "AND m.value_decimal IS NOT NULL ORDER BY m.observed_at_utc LIMIT 20001",params)
+    records=cur.fetchall()
+    if not records or len(records)>20000:
+        raise ValueError("Missing evidence or oversized backfill; no changes")
+    inserted=collisions=0
+    for row in records:
+        stamp=row["observed_at_utc"]
+        value=dashboard_value(row["value_decimal"],b["field_unit"],signal["unit"])
+        if value!=value.quantize(Decimal(".000000001")):
+            raise ValueError("Signal precision mismatch")
+        if row["signal_id"] not in (None,signal["id"]):
+            raise ValueError("Conflicting evidence signal")
+        cur.execute("SELECT value_decimal,quality,ingest_source FROM rakurs_samples "
+                    "WHERE device_id=%s AND signal_id=%s AND observed_at_utc=%s",
+                    (b["device_id"],signal["id"],stamp))
+        previous=cur.fetchone()
+        if previous:
+            if previous["ingest_source"]!="rakurs_verified_decoder" or previous["quality"]!="good" or previous["value_decimal"]!=value:
+                collisions+=1
+                continue
+        else:
+            cur.execute("INSERT INTO rakurs_samples "
+                        "(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source) "
+                        "VALUES (%s,%s,%s,%s,%s,'good','rakurs_verified_decoder')",
+                        (b["device_id"],signal["id"],stamp,row["received_at_utc"],value))
+            inserted+=1
+        if row["signal_id"] is None:
+            cur.execute("UPDATE rakurs_decoded_evidence SET signal_id=%s "
+                        "WHERE device_id=%s AND field_id=%s AND observed_at_utc=%s AND signal_id IS NULL "
+                        "AND mapping_revision=%s",(signal["id"],b["device_id"],b["field_id"],stamp,b["mapping_revision"]))
+    cur.execute("UPDATE rakurs_decoder_bindings SET signal_id=%s "
+                "WHERE device_id=%s AND field_id=%s AND signal_id IS NULL AND mapping_revision=%s",
+                (signal["id"],*params))
+    print("BACKFILL",b["device_id"],signal["signal_key"],"inserted",inserted,"legacy_collisions",collisions,flush=True)
+    return inserted
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply",action="store_true")
+    args=parser.parse_args()
+    if args.apply:
+        print("Type APPROVE-DASHBOARD-HISTORY: ",end="",file=sys.stderr,flush=True)
+        with open("/dev/tty") as tty:
+            if tty.readline().strip()!="APPROVE-DASHBOARD-HISTORY":
+                raise PermissionError("Approval required")
+    db=connect()
+    try:
+        if not args.apply:
+            with db.cursor() as cur:cur.execute("START TRANSACTION READ ONLY")
+        else:db.begin()
+        plans=review(db,NEW)
+        with db.cursor() as cur:
+            # Serialize with decoder; never reset or advance its checkpoint.
+            cur.execute("SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1"+(" FOR UPDATE" if args.apply else ""))
+            checkpoint=cur.fetchone()["last_poll_id"]
+            cur.execute("SELECT b.*,f.field_key,f.unit AS field_unit FROM rakurs_decoder_bindings b "
+                        "JOIN rakurs_modbus_fields f ON f.id=b.field_id JOIN rakurs_devices d ON d.id=b.device_id "
+                        "JOIN rakurs_parallel_members p ON p.device_id=d.id "
+                        "WHERE b.enabled=1 AND d.serial_number=b.serial_number AND d.kind='inverter' "
+                        "AND p.member_kind='physical' AND p.member_verified=1 AND p.transport_verified=1")
+            bindings=cur.fetchall()
+            if {b["device_id"]:b["serial_number"] for b in bindings}!=EXPECTED:
+                raise ValueError("Unexpected physical membership")
+            by_field={(b["device_id"],b["field_key"]):b for b in bindings}
+            used={(b["device_id"],b["signal_id"]) for b in bindings if b["signal_id"] is not None}
+            ready=[]
+            for device in EXPECTED:
+                for field,key in EXISTING.items():
+                    b=by_field.get((device,field))
+                    if not b:raise ValueError("Missing commissioned field "+field)
+                    cur.execute("SELECT id,signal_key,unit FROM rakurs_signals WHERE signal_key=%s",(key,))
+                    signal=cur.fetchone()
+                    if not signal:raise ValueError("Missing signal "+key)
+                    dashboard_value(Decimal(1),b["field_unit"],signal["unit"])
+                    if b["signal_id"] not in (None,signal["id"]) or (b["signal_id"] is None and (device,signal["id"]) in used):
+                        raise ValueError("Signal mapping conflict "+key)
+                    ready.append((b,signal))
+                    print("MAP",device,field,key,flush=True)
+            print("EXISTING_READY",len(ready),"NEW_ELIGIBLE",len(plans),"CHECKPOINT",checkpoint,flush=True)
+            if not args.apply:
+                db.rollback()
+                print("DASHBOARD_REVIEW=PASS MYSQL_WRITES=0")
+                return
+            inserted=sum(apply_existing(cur,b,s) for b,s in ready)
+            added=0
+            for b in plans:
+                field=next(f["field_key"] for f in NEW if f["signal_key"] and f["addresses"][0]==b["start_address"])
+                previous=by_field.get((b["device_id"],field))
+                if previous:
+                    if previous["mapping_revision"]!=b["mapping_revision"] or previous["signal_id"]!=b["signal_id"]:
+                        raise ValueError("Existing new-profile conflict")
+                    continue
+                if (b["device_id"],b["signal_id"]) in used:
+                    raise ValueError("New signal already mapped")
+                cur.execute("INSERT INTO rakurs_decoder_bindings "
+                            "(device_id,field_id,signal_id,serial_number,mapping_revision,function_code,start_address,word_count,"
+                            "rule_json,identity_words_json,evidence_note,approved_at_utc,enabled) "
+                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP(6),1)",
+                            (b["device_id"],b["field_id"],b["signal_id"],b["serial_number"],b["mapping_revision"],3,
+                             b["start_address"],b["word_count"],json.dumps(b["rule_json"]),json.dumps(b["identity_words_json"]),
+                             "V86.9 reviewed physical P3 field; per-inverter report; no site aggregate approval"))
+                added+=1
+        db.commit()
+        print("DASHBOARD_HISTORY=PASS INSERTED",inserted,"NEW_BINDINGS",added,"CHECKPOINT_PRESERVED",checkpoint,flush=True)
+    except BaseException:
+        db.rollback()
+        raise
+    finally:db.close()
+
+if __name__=="__main__":
+    main()
