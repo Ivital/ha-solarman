@@ -42,8 +42,10 @@ class BulkTests(unittest.TestCase):
         data=[dict(field_key="p3_0004",value_decimal=None,value_text="2603200763",quality="good",observed_at_utc=None,ingest_source="rakurs_verified_decoder"),
               dict(field_key="p3_0151",value_decimal=None,value_text='{"raw":"0x00000000","bits":[]}',quality="good",observed_at_utc=None,ingest_source="rakurs_verified_decoder"),
               dict(field_key="p3_0180",value_decimal=Decimal("97.5"),value_text=None,quality="good",observed_at_utc=None,ingest_source="rakurs_verified_decoder")]
+        data.append(dict(field_key="p3_0002",value_decimal=Decimal(1),value_text=None,quality="good",observed_at_utc=None,ingest_source="rakurs_verified_decoder",transport_unit_id=2))
         with patch.object(app,"rows",return_value=data) as query:
-            values=app.physical_metadata_reports(1,["inverter_serial","inverter_alarm","grid_power_factor"])
+            values=app.physical_metadata_reports(2,["inverter_serial","inverter_alarm","grid_power_factor","inverter_address"])
+        self.assertEqual(values["inverter_address"]["raw_value"],"Unit ID 2 · регістр 1: 1")
         self.assertEqual(values["inverter_serial"]["raw_value"],"2603200763")
         self.assertEqual(values["inverter_alarm"]["raw_value"],"0x00000000")
         self.assertEqual(values["grid_power_factor"]["unit"],"%")
