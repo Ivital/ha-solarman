@@ -74,6 +74,36 @@ class FullRegisterScanTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 make_read("rtu_tcp",1,fc,start,count,power_snapshot=True)
 
+    def test_power_snapshot_probe_rtu_and_tcp(self):
+        import struct
+        from standalone import poll_worker as worker
+        from standalone.modbus_wire import crc16
+        class Socket:
+            def __init__(self,transport):
+                self.transport=transport
+                self.reply=b""
+            def __enter__(self): return self
+            def __exit__(self,*args): pass
+            def settimeout(self,value): pass
+            def sendall(self,request):
+                pdu=bytes([3,210])+struct.pack(">"+"H"*105,*range(105))
+                if self.transport=="rtu_tcp":
+                    raw=bytes([1])+pdu
+                    self.reply=raw+crc16(raw).to_bytes(2,"little")
+                else:
+                    self.reply=request[:4]+struct.pack(">H",len(pdu)+1)+bytes([1])+pdu
+            def recv(self,n):
+                value,self.reply=self.reply[:n],self.reply[n:]
+                return value
+        for transport in ("rtu_tcp","modbus_tcp"):
+            device=dict(device_key="deye_inverter_1",gateway_ip="192.168.89.106",
+                gateway_port=50006,transport=transport,slave_id=1,timeout_ms=2500,
+                function_code=3,register_address=604,register_count=105,power_snapshot=True)
+            with patch.dict(os.environ,{"RAKURS_ALLOWED_GATEWAY_IPS":"192.168.89.106"}),patch.object(worker.socket,"create_connection",return_value=Socket(transport)):
+                result=worker.poll_probe(device)
+                self.assertEqual(result["quality"],"good")
+                self.assertEqual(result["frames"][0]["words"],list(range(105)))
+
     def test_raw_bit_changes(self):
         from standalone.raw_register_events import changed_bits
         self.assertEqual(changed_bits(0b1001,0b0110),([1,2],[0,3]))
