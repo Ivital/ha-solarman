@@ -31,6 +31,8 @@ DB_HOST="192.168.5.30"
 SCHEMA="rakurs"
 LOG=logging.getLogger(__name__)
 TRANSIENT_DB_CODES=frozenset({2002,2003,2006,2013,2055})
+# Exact FC03 spans only: paired low/high words in one physical response.
+POWER_SNAPSHOT_SPANS=frozenset({(650,10),(604,105)})
 
 
 def secret():
@@ -79,12 +81,15 @@ def recv_exact(sock,size,deadline=None):
     return data
 
 
-def make_read(transport,slave,fc,address,count,tx=1):
+def make_read(transport,slave,fc,address,count,tx=1,*,power_snapshot=False):
     if transport not in ("modbus_tcp","rtu_tcp") or type(slave) is not int or not 1<=slave<=247:
         raise ValueError("Unverified transport/slave")
     if fc not in (3,4) or type(address) is not int or type(count) is not int:
         raise ValueError("Only bounded FC03/FC04 reads")
-    if not 0<=address<=65535 or not 1<=count<=8 or address+count>65536:
+    if power_snapshot and (fc!=3 or (address,count) not in POWER_SNAPSHOT_SPANS):
+        raise ValueError("Unapproved power snapshot span")
+    maximum=125 if power_snapshot else 8
+    if not 0<=address<=65535 or not 1<=count<=maximum or address+count>65536:
         raise ValueError("Out-of-range Modbus probe")
     pdu=struct.pack(">BHH",fc,address,count)
     if transport=="modbus_tcp":
@@ -113,7 +118,8 @@ def poll_probe(config):
     if not .2<=timeout<=5:
         raise ValueError("Invalid Modbus timeout")
     request=make_read(transport,slave,fc,addr,count,
-                      tx=secrets.randbelow(65535)+1)
+                      tx=secrets.randbelow(65535)+1,
+                      power_snapshot=config.get("power_snapshot") is True)
     captured=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
     raw_reply=None
     status="ok"
@@ -126,7 +132,7 @@ def poll_probe(config):
             if transport=="modbus_tcp":
                 header=recv_exact(sock,7,deadline)
                 size=int.from_bytes(header[4:6],"big")
-                if size<3 or size>19:
+                if size not in (3, 3+count*2):
                     raise ValueError("Unexpected MBAP response length")
                 raw_reply=header+recv_exact(sock,size-1,deadline)
                 pdu=raw_reply[7:]
