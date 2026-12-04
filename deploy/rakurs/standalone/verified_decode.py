@@ -1,0 +1,181 @@
+"""Deterministic decoding of physical, independently validated frame data.
+
+No Modbus I/O, dynamic eval, generated readings, or automatic approval.
+Only operator-approved device-specific bindings may enter the decoded archive.
+The dedicated decoder account is separate from the raw collector.
+"""
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+import json
+import re
+
+SOURCE="rakurs_verified_decoder"
+RAW_SOURCES=("rakurs_poll_worker","rakurs_full_scan")
+
+
+class DecodeError(ValueError):
+    pass
+
+
+def decimal(value):
+    try:
+        result=Decimal(str(value))
+    except (InvalidOperation,ValueError,TypeError) as exc:
+        raise DecodeError("Invalid decimal") from exc
+    if not result.is_finite():
+        raise DecodeError("Nonfinite decimal")
+    return result
+
+
+def parse_json(value):
+    return json.loads(value) if isinstance(value,(str,bytes,bytearray)) else value
+
+
+def rule_revision(rule,identity,serial,fc,start,count):
+    canonical=json.dumps({"rule":rule,"identity":identity,"serial":serial,
+                          "function":fc,"start":start,"count":count},
+                         sort_keys=True,separators=(",",":"),ensure_ascii=False,
+                         allow_nan=False)
+    return sha256(canonical.encode()).hexdigest()
+
+
+def decode_words(words, rule):
+    if not isinstance(rule,dict) or not words or len(words)>8 or any(
+            type(w) is not int or not 0<=w<=65535 for w in words):
+        raise DecodeError("Expected explicit uint16 words and rule")
+    mode=rule.get("mode")
+    order=rule.get("word_order",list(range(len(words))))
+    if not isinstance(order,list) or any(type(x) is not int for x in order) or sorted(order)!=list(range(len(words))):
+        raise DecodeError("Invalid word order")
+    invalid=rule.get("invalid_words",[])
+    if not isinstance(invalid,list) or any(not isinstance(x,list) or len(x)!=len(words) or any(
+            type(w) is not int or not 0<=w<=65535 for w in x) for x in invalid):
+        raise DecodeError("Invalid sentinel definition")
+    if list(words) in invalid:
+        return None,None,"sentinel"
+    arranged=[words[i] for i in order]
+    raw=0
+    for word in arranged:
+        raw=(raw<<16)|word
+    bits=len(words)*16
+    if mode=="numeric":
+        signed=rule.get("signed")
+        if type(signed) is not bool:
+            raise DecodeError("Explicit signedness required")
+        if signed and raw&(1<<(bits-1)):
+            raw-=1<<bits
+        scale=decimal(rule.get("scale"))
+        offset=decimal(rule.get("offset","0"))
+        if scale==0:
+            raise DecodeError("Zero scale")
+        value=decimal(raw)*scale+offset
+        if rule.get("minimum") is not None and value<decimal(rule["minimum"]):
+            return None,None,"out_of_range"
+        if rule.get("maximum") is not None and value>decimal(rule["maximum"]):
+            return None,None,"out_of_range"
+        # DECIMAL(24,9) supports at most 15 integer and 9 fractional digits.
+        if abs(value)>=Decimal("1000000000000000") or value!=value.quantize(Decimal(".000000001")):
+            return None,None,"out_of_range"
+        return value,None,"good"
+    if mode=="ascii":
+        byte_order=rule.get("byte_order")
+        if byte_order not in ("big","little"):
+            raise DecodeError("Explicit ASCII byte order required")
+        try:
+            value=b"".join(w.to_bytes(2,byte_order) for w in arranged).rstrip(b"\x00").decode("ascii")
+        except UnicodeDecodeError:
+            return None,None,"invalid_ascii"
+        if any(not 32<=ord(c)<=126 for c in value):
+            return None,None,"invalid_ascii"
+        return None,value,"good"
+    if mode=="hex":
+        return None,f"{raw:0{len(words)*4}X}","good"
+    if mode=="enum":
+        lookup=rule.get("lookup")
+        if not isinstance(lookup,dict) or any(not isinstance(v,str) or len(v)>512 for v in lookup.values()):
+            raise DecodeError("Invalid enum lookup")
+        value=lookup.get(str(raw))
+        return (None,value,"good") if value is not None else (None,None,"unknown_enum")
+    if mode=="bitmask":
+        lookup=rule.get("lookup",{})
+        if not isinstance(lookup,dict) or any(not isinstance(v,str) for v in lookup.values()):
+            raise DecodeError("Invalid bit lookup")
+        active=[i for i in range(bits) if raw&(1<<i)]
+        result=json.dumps({"raw":f"0x{raw:0{len(words)*4}X}","bits":active,
+                           "labels":[lookup.get(str(i),f"bit {i}") for i in active]},
+                          ensure_ascii=False,separators=(",",":"))
+        return (None,result,"good") if len(result)<=512 else (None,None,"out_of_range")
+    if mode=="bit":
+        bit=rule.get("bit")
+        if type(bit) is not int or not 0<=bit<bits:
+            raise DecodeError("Invalid bit position")
+        return Decimal((raw>>bit)&1),None,"good"
+    raise DecodeError("Unsupported decoding rule")
+
+
+def decode_binding(binding, frame, identity_words):
+    """Never combine words from different frames or infer identity/firmware."""
+    if frame["status"]!="ok" or frame["quality"]!="good" or frame["ingest_source"] not in RAW_SOURCES:
+        return None
+    if binding["serial_number"]!=frame["serial_number"] or binding["device_id"]!=frame["device_id"]:
+        return None
+    rule=parse_json(binding["rule_json"])
+    expected=parse_json(binding["identity_words_json"])
+    if not isinstance(expected,dict) or not expected or not all(
+            str(a) in expected for a in range(3,8)) or not any(
+            str(a) in expected for a in range(11,21)):
+        raise DecodeError("Serial and firmware evidence required")
+    if any(type(v) is not int or not 0<=v<=65535 or identity_words.get(str(k))!=v
+           for k,v in expected.items()):
+        return None
+    start,count=binding["start_address"],binding["word_count"]
+    if binding["function_code"]!=frame["function_code"]:
+        return None
+    off=start-frame["start_address"]
+    if off<0 or off+count>len(frame["words"]):
+        return None
+    revision=rule_revision(rule,expected,binding["serial_number"],binding["function_code"],start,count)
+    if not re.fullmatch(r"[a-f0-9]{64}",binding["mapping_revision"]) or revision!=binding["mapping_revision"]:
+        raise DecodeError("Mapping revision mismatch")
+    words=frame["words"][off:off+count]
+    number,value,state=decode_words(words,rule)
+    return {"value_decimal":number,"value_text":value,"state":state,"words":words,
+            "mapping_revision":revision}
+
+
+def write_decoded(db,binding,frame,result):
+    """Caller owns a transaction and has validated raw frame and current binding.
+
+    No caller-supplied decoded values are accepted by a public API.
+    Idempotent exact field/time: the same archived frame may be reviewed again,
+    but conflicting evidence is rejected, never overwritten.
+    """
+    if not result or result["state"]!="good":
+        return False
+    device,field,stamp=binding["device_id"],binding["field_id"],frame["captured_at_utc"]
+    signal=binding.get("signal_id")
+    if signal is not None and (result["value_decimal"] is None or binding.get("field_unit")!=binding.get("signal_unit")):
+        raise DecodeError("Dashboard mapping requires identical explicit unit and numeric value")
+    with db.cursor() as cur:
+        cur.execute("SELECT poll_id,frame_id,mapping_revision FROM rakurs_decoded_evidence "
+                    "WHERE device_id=%s AND field_id=%s AND observed_at_utc=%s FOR UPDATE",
+                    (device,field,stamp))
+        previous=cur.fetchone()
+        if previous:
+            if (previous["poll_id"],previous["frame_id"],previous["mapping_revision"])!=(frame["poll_id"],frame["frame_id"],result["mapping_revision"]):
+                raise DecodeError("Conflicting decoded evidence")
+            return False
+        cur.execute("INSERT INTO rakurs_modbus_field_samples "
+                    "(device_id,field_id,observed_at_utc,received_at_utc,value_decimal,value_text,raw_registers_json,quality,ingest_source) "
+                    "VALUES (%s,%s,%s,UTC_TIMESTAMP(6),%s,%s,%s,'good',%s)",
+                    (device,field,stamp,result["value_decimal"],result["value_text"],json.dumps(result["words"]),SOURCE))
+        if signal is not None:
+            cur.execute("INSERT INTO rakurs_samples "
+                        "(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source) "
+                        "VALUES (%s,%s,%s,UTC_TIMESTAMP(6),%s,'good',%s)",
+                        (device,signal,stamp,result["value_decimal"],SOURCE))
+        cur.execute("INSERT INTO rakurs_decoded_evidence "
+                    "(device_id,field_id,observed_at_utc,poll_id,frame_id,signal_id,mapping_revision) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                    (device,field,stamp,frame["poll_id"],frame["frame_id"],signal,result["mapping_revision"]))
+    return True
