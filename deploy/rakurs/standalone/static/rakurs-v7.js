@@ -60,7 +60,7 @@
   if(id==="inv1"||id==="inv2"){
    const slot=Number(id.slice(-1))-1,device=snap.sources[slot]?.device;
    const report=M.read(device?.values,"output_power",device);
-   return M.inverterFlows(snap)[slot]||(report.valid&&report.register_verified&&report.reported_quality==="good"?report:null);
+   return M.inverterFlows(snap)[slot]||(!device?.telemetry_error&&report.valid&&report.register_verified&&report.reported_quality==="good"?report:null);
   }
   if(id==="load")return snap.reports.load_power.reading;
   if(id==="grid")return snap.reports.grid_power.reading;
@@ -292,6 +292,7 @@
    if(inv){const temp=M.read(dev?.values,"inverter_temperature",dev);sub=!dev?"Немає даних":dev.telemetry_error?"Помилка API":reading?.valid?["AC: "+M.fmt(reading),temp.valid?M.fmt(temp):""].filter(Boolean).join(" · "):temp.valid?M.fmt(temp):"";}
    if(id==="battery"){const power=snap.reports.battery_power.reading;sub=M.sharedFlow(snap.reports.battery_power,"battery_power").label+(power.valid?" · "+M.fmt({...power,number:Math.abs(power.number)}):"");}
    if(id==="grid")sub=M.sharedFlow(snap.reports.grid_power,"grid_power").label;
+   if(id==="load"&&reading?.report_only)sub="Звіт · не сума";
    if(sub)group.appendChild(s("text",{y:91,"text-anchor":"middle",class:"rv7-monitor-sub"+(id==="battery"?" rv7-battery-power":""),...(id==="battery"?{"data-battery-state":M.sharedFlow(snap.reports.battery_power,"battery_power").direction}:{})},sub));
    const issue=reportIssue(id==="battery"?[snap.reports.battery_power,snap.reports.battery_soc]:id==="load"?[snap.reports.load_power]:id==="grid"?[snap.reports.grid_power]:[]);
    if(issue){
