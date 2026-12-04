@@ -59,6 +59,12 @@ class VerifiedDecoderTests(unittest.TestCase):
         cur.fetchall.return_value=[]
         self.assertEqual(step(db),(0,0))
         db.rollback.assert_called_once();db.commit.assert_not_called()
+    def test_dashboard_units(self):
+        from standalone.verified_decode import dashboard_value
+        self.assertEqual(dashboard_value(Decimal("5437"),"W","кВт"),Decimal("5.437"))
+        self.assertEqual(dashboard_value(Decimal("229.4"),"V","В"),Decimal("229.4"))
+        self.assertEqual(dashboard_value(Decimal("50"),"Hz","Гц"),Decimal("50"))
+        with self.assertRaises(DecodeError):dashboard_value(Decimal(1),"A","V")
     def test_evidence_and_unit(self):
         binding=dict(device_id=1,field_id=1,signal_id=1,field_unit="%",signal_unit="%")
         frame=dict(captured_at_utc="2026-12-04",poll_id=7,frame_id=8)

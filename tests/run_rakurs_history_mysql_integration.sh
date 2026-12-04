@@ -236,6 +236,28 @@ if ingest --execute="UPDATE rakurs_poll_manual SET device_id=3 WHERE id=1" >/dev
   exit 2
 fi
 echo 'MANUAL_POLL_SCHEMA_AND_PRIVILEGES=PASS'
+query < "$ROOT/deploy/rakurs/standalone/verified_decode_schema.sql"
+query <<'SQL'
+CREATE USER 'rakurs_decoder'@'127.0.0.1' IDENTIFIED BY 'ci-decoder-only-password' REQUIRE SSL;
+SQL
+sed "s/@'192.168.5.31'/@'127.0.0.1'/g" "$ROOT/deploy/rakurs/standalone/verified_decode_grants.sql" | query
+decoder() {
+  docker exec -i "$NAME" mysql --protocol=TCP -h127.0.0.1 --ssl-mode=REQUIRED -urakurs_decoder -pci-decoder-only-password "$DBNAME" "$@"
+}
+decoder <<'SQL'
+START TRANSACTION;
+SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1 FOR UPDATE;
+UPDATE rakurs_decoder_progress SET last_poll_id=0,updated_at_utc=UTC_TIMESTAMP(6) WHERE id=1;
+COMMIT;
+SELECT COUNT(*) FROM rakurs_decoder_bindings;
+SQL
+if decoder --execute="UPDATE rakurs_decoder_bindings SET enabled=1 WHERE 1=0" >/dev/null 2>&1 ||
+   decoder --execute="DELETE FROM rakurs_modbus_register_samples WHERE 1=0" >/dev/null 2>&1 ||
+   decoder --execute="INSERT INTO rakurs_device_events(device_id,observed_at_utc,severity,event_code,message,source) VALUES(2,UTC_TIMESTAMP(6),'info','CI','CI','CI')" >/dev/null 2>&1; then
+  echo 'DECODER_PRIVILEGE_DENIAL=FAIL' >&2
+  exit 2
+fi
+echo 'DECODER_SCHEMA_AND_PRIVILEGES=PASS'
 
 # Distinct addresses, times, devices and provenance; use only the
 # isolated CI database to exercise the production latest-register query.

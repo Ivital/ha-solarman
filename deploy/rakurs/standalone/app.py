@@ -2976,7 +2976,7 @@ def parallel_latest_batch(devices):
     ids = tuple(d["id"] for d in devices)
     return rows(
         "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.quality,"
-        "m.observed_at_utc,d.device_key "
+        "m.observed_at_utc,d.device_key,m.ingest_source "
         "FROM rakurs_signals AS s "
         "STRAIGHT_JOIN rakurs_devices AS d ON d.id IN ("+
         ",".join(["%s"]*len(ids))+") "
@@ -3012,6 +3012,8 @@ def parallel_snapshot():
 
 
 def annotate_freshness(sample, now_utc):
+    if sample.get("ingest_source")=="rakurs_verified_decoder" and sample.get("quality")=="good":
+        sample["register_verified"]=True
     stamp = sample.get("observed_at_utc")
     if isinstance(stamp, datetime):
         if stamp.tzinfo is not None:

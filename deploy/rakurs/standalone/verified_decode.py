@@ -143,6 +143,23 @@ def decode_binding(binding, frame, identity_words):
             "mapping_revision":revision}
 
 
+def dashboard_value(value, field_unit, signal_unit):
+    # Explicit unit conversion only, never infer power polarity from signedness.
+    aliases={"В":"V","А":"A","Гц":"Hz","кВт":"kW","Вт":"W",
+             "кВт·год":"kWh","кВт·г":"kWh","А·год":"Ah","А·г":"Ah"}
+    source=aliases.get(field_unit,field_unit)
+    target=aliases.get(signal_unit,signal_unit)
+    if value is None or source is None or target is None:
+        raise DecodeError("Dashboard mapping requires numeric value and units")
+    if source==target:
+        return value
+    if (source,target)==("W","kW"):
+        return value/Decimal(1000)
+    if (source,target)==("kW","W"):
+        return value*Decimal(1000)
+    raise DecodeError("Incompatible dashboard units")
+
+
 def write_decoded(db,binding,frame,result):
     """Caller owns a transaction and has validated raw frame and current binding.
 
@@ -154,11 +171,14 @@ def write_decoded(db,binding,frame,result):
         return False
     device,field,stamp=binding["device_id"],binding["field_id"],frame["captured_at_utc"]
     signal=binding.get("signal_id")
-    if signal is not None and (result["value_decimal"] is None or binding.get("field_unit")!=binding.get("signal_unit")):
-        raise DecodeError("Dashboard mapping requires identical explicit unit and numeric value")
+    signal_value=(dashboard_value(result["value_decimal"],binding.get("field_unit"),binding.get("signal_unit"))
+                  if signal is not None else None)
+    if signal_value is not None and (abs(signal_value)>=Decimal("1000000000000000") or
+            signal_value!=signal_value.quantize(Decimal(".000000001"))):
+        raise DecodeError("Dashboard precision exceeds storage")
     with db.cursor() as cur:
         cur.execute("SELECT poll_id,frame_id,mapping_revision FROM rakurs_decoded_evidence "
-                    "WHERE device_id=%s AND field_id=%s AND observed_at_utc=%s FOR UPDATE",
+                    "WHERE device_id=%s AND field_id=%s AND observed_at_utc=%s",
                     (device,field,stamp))
         previous=cur.fetchone()
         if previous:
@@ -173,7 +193,7 @@ def write_decoded(db,binding,frame,result):
             cur.execute("INSERT INTO rakurs_samples "
                         "(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source) "
                         "VALUES (%s,%s,%s,UTC_TIMESTAMP(6),%s,'good',%s)",
-                        (device,signal,stamp,result["value_decimal"],SOURCE))
+                        (device,signal,stamp,signal_value,SOURCE))
         cur.execute("INSERT INTO rakurs_decoded_evidence "
                     "(device_id,field_id,observed_at_utc,poll_id,frame_id,signal_id,mapping_revision) "
                     "VALUES (%s,%s,%s,%s,%s,%s,%s)",
