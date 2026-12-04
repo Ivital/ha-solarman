@@ -373,18 +373,8 @@ def deye_snapshot():
 @app.get("/deye/modbus")
 def deye_modbus_snapshot():
     device_id = selected_overview_device_id()
-    params = (device_id,) if device_id is not None else (-1,)
-    result = rows(
-        "SELECT f.field_key,f.group_name,f.field_name,f.unit,"
-        "f.registers_json,m.value_decimal,m.value_text,m.quality "
-        "FROM rakurs_modbus_fields AS f "
-        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
-        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
-        "AS recent ON recent.field_id=f.id "
-        "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
-        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
-        "ORDER BY f.id LIMIT 700", (params[0], params[0]),
-    )
+    result=latest_modbus_fields(device_id if device_id is not None else -1)
+    modbus_coverage(result)
     for item in result:
         addresses = json.loads(item["registers_json"] or "[]")
         item["register_display"] = ", ".join(
@@ -3589,49 +3579,74 @@ def parallel_live_frames():
 @app.get("/api/v1/parallel/modbus-fields")
 def parallel_device_modbus():
     selected = parallel_selected_device()
-    data = rows(
-        "SELECT f.field_key, f.group_name, f.field_name, f.unit, "
-        "f.registers_json, m.value_decimal, m.value_text, "
-        "m.quality, m.observed_at_utc "
-        "FROM rakurs_modbus_fields AS f "
-        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
-        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
-        "AS recent ON recent.field_id=f.id "
-        "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
-        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
-        "ORDER BY f.id LIMIT 700",
-        (selected["id"], selected["id"]),
-    )
+    data = latest_modbus_fields(selected["id"])
+    coverage=modbus_coverage(data)
     return jsonify({
         "data_source": "mysql", "device_key": selected["device_key"],
         "fields": serialize(data), "count": len(data),
+        "coverage": coverage,
         "verified_only": False, "aggregation_verified": False,
     })
+
+
+def latest_modbus_fields(device_id):
+    """Indexed exact latest-row lookup; preserve legacy records but label provenance.
+
+    A catalog flag or good quality alone is not physical decoder evidence.
+    Current revision and verified physical membership must match.
+    """
+    return rows(
+        "SELECT f.field_key,f.group_name,f.field_name,f.platform,f.unit,f.registers_json,"
+        "f.derived,f.verified,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,"
+        "CASE WHEN b.enabled=1 AND d.serial_number=b.serial_number AND p.member_kind='physical' "
+        "AND p.member_verified=1 AND p.transport_verified=1 THEN 1 ELSE 0 END AS binding_active,"
+        "CASE WHEN b.enabled=1 AND d.serial_number=b.serial_number AND p.member_kind='physical' "
+        "AND p.member_verified=1 AND p.transport_verified=1 AND m.quality='good' "
+        "AND m.ingest_source='rakurs_verified_decoder' AND e.mapping_revision=b.mapping_revision "
+        "AND (m.value_decimal IS NOT NULL OR m.value_text IS NOT NULL) THEN 1 ELSE 0 END AS physical_verified,"
+        "TIMESTAMPDIFF(SECOND,m.observed_at_utc,UTC_TIMESTAMP(6)) AS age_seconds "
+        "FROM rakurs_modbus_fields f "
+        "LEFT JOIN rakurs_devices d ON d.id=%s AND d.kind='inverter' "
+        "LEFT JOIN rakurs_parallel_members p ON p.device_id=d.id "
+        "LEFT JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=f.id "
+        "LEFT JOIN rakurs_modbus_field_samples m ON m.device_id=%s AND m.field_id=f.id "
+        "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x "
+        "WHERE x.device_id=%s AND x.field_id=f.id ORDER BY x.observed_at_utc DESC LIMIT 1) "
+        "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
+        "AND e.observed_at_utc=m.observed_at_utc ORDER BY f.id LIMIT 700",
+        (device_id,device_id,device_id))
+
+
+def modbus_coverage(data):
+    result=dict(catalog=len(data),active=0,verified=0,fresh=0,archived=0,unverified=0,missing=0,active_without_evidence=0)
+    for row in data:
+        active=bool(row.get("binding_active"))
+        verified=bool(row.get("physical_verified"))
+        present=row.get("value_decimal") is not None or row.get("value_text") is not None
+        age=row.get("age_seconds")
+        result["active"]+=int(active)
+        result["verified"]+=int(verified)
+        result["active_without_evidence"]+=int(active and not verified)
+        if verified:
+            state="fresh" if age is not None and 0<=age<=120 else "archived"
+        else:
+            state="unverified" if present else "missing"
+        result[state]+=1
+        row["coverage_state"]=state
+    return result
 
 
 @app.get("/api/v1/modbus-fields")
 def modbus_fields():
     selected = selected_overview_device_id()
-    device_id = selected if selected is not None else -1
-    data = rows(
-        "SELECT f.field_key,f.group_name,f.field_name,f.platform,"
-        "f.unit,f.registers_json,f.derived,f.verified,"
-        "m.value_decimal,m.value_text,m.quality,m.observed_at_utc "
-        "FROM rakurs_modbus_fields AS f "
-        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
-        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
-        "AS recent ON recent.field_id=f.id "
-        "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
-        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
-        "ORDER BY f.id LIMIT 700",
-        (device_id, device_id),
-    )
-    found = one("SELECT COUNT(*) AS n FROM rakurs_modbus_register_inventory")
+    data=latest_modbus_fields(selected if selected is not None else -1)
+    coverage=modbus_coverage(data)
+    found=one("SELECT COUNT(*) AS n FROM rakurs_modbus_register_inventory")
     return jsonify({
-        "data_source": "mysql", "count": len(data),
-        "register_count": found["n"] if found else 0,
-        "fields": serialize(data), "primary_device_id": selected,
-        "aggregate_verified": False,
+        "data_source":"mysql","count":len(data),
+        "register_count":found["n"] if found else 0,
+        "fields":serialize(data),"coverage":coverage,"primary_device_id":selected,
+        "aggregate_verified":False,
     })
 
 
