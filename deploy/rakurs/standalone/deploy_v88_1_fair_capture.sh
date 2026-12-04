@@ -58,7 +58,7 @@ for f in "${ASSETS[@]}"; do node --check "$HERE/static/$f"; done
 sudo env PYTHONPATH="$ROOT/deploy/rakurs" PYTHONDONTWRITEBYTECODE=1 /var/lib/rakurs/.venv/bin/python "$ROOT/tests/test_rakurs_v88_bulk.py" -v
 sudo env PYTHONPATH="$ROOT/deploy/rakurs" PYTHONDONTWRITEBYTECODE=1 /var/lib/rakurs/.venv/bin/python "$ROOT/tests/test_rakurs_parallel.py" -q
 node "$ROOT/tests/test_rakurs_v7_model.js"
-sudo env PYTHONPATH="$ROOT/deploy/rakurs" PYTHONDONTWRITEBYTECODE=1 /opt/rakurs-poller/.venv/bin/python "$ROOT/tests/test_rakurs_full_register_scan.py" -v
+sudo env PYTHONPATH="$ROOT/deploy/rakurs" PYTHONDONTWRITEBYTECODE=1 /var/lib/rakurs/.venv/bin/python "$ROOT/tests/test_rakurs_full_register_scan.py" -v
 api_check(){
 sudo -u rakurs env PYTHONPATH="$1" PYTHONDONTWRITEBYTECODE=1 RAKURS_MYSQL_REQUIRE_TLS=1 RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem RAKURS_DB_USER=rakurs_web RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret /var/lib/rakurs/.venv/bin/python - <<'PY'
 import json,time
