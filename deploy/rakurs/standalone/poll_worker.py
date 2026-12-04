@@ -313,7 +313,7 @@ def manual_tick(db,capture_groups):
     try:
         with db.cursor() as cur:
             cur.execute("UPDATE rakurs_poll_manual SET worker_seen_utc=UTC_TIMESTAMP(6) WHERE id=1")
-            cur.execute("SELECT request_id,device_id,state,requested_at_utc FROM rakurs_poll_manual WHERE id=1")
+            cur.execute("SELECT request_id,device_id,state,requested_at_utc,UTC_TIMESTAMP(6) AS db_now_utc FROM rakurs_poll_manual WHERE id=1")
             job=cur.fetchone()
     except pymysql.MySQLError as error:
         if error.args and error.args[0] in (1142,1146):
@@ -340,7 +340,8 @@ def manual_tick(db,capture_groups):
         finish("failed","WORKER_RESTARTED")
         return True
     stamp=job["requested_at_utc"]
-    age=(datetime.now(timezone.utc).replace(tzinfo=None)-stamp).total_seconds() if isinstance(stamp,datetime) else 999
+    now=job.get("db_now_utc") or datetime.now(timezone.utc).replace(tzinfo=None)
+    age=(now-stamp).total_seconds() if isinstance(stamp,datetime) else 999
     if not -30 < age <= 120:
         finish("failed","REQUEST_EXPIRED")
         return True

@@ -197,7 +197,7 @@ def register(app, *, rows, one, conn):
                 "FROM rakurs_poll_settings WHERE id=1")
             runtime = one(
                 "SELECT worker_heartbeat_utc,last_attempt_utc,last_success_utc,"
-                "last_device_id,state,last_error FROM rakurs_poll_runtime WHERE id=1")
+                "last_device_id,state,last_error,UTC_TIMESTAMP(6) AS db_now_utc FROM rakurs_poll_runtime WHERE id=1")
             devices = rows(
                 "SELECT d.id,d.device_key,d.kind,d.model,d.serial_number,"
                 "c.display_name,c.enabled,c.transport,c.gateway_ip,c.gateway_port,"
@@ -217,7 +217,7 @@ def register(app, *, rows, one, conn):
             if isinstance(value, datetime):
                 return value.replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
             return value
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = (runtime or {}).get("db_now_utc") or datetime.now(timezone.utc).replace(tzinfo=None)
         beat = (runtime or {}).get("worker_heartbeat_utc")
         alive = bool(isinstance(beat,datetime) and
                      -30 < (now-beat).total_seconds() < 90)
@@ -243,7 +243,7 @@ def register(app, *, rows, one, conn):
 
     def manual_row(cur, lock=False):
         try:
-            cur.execute("SELECT * FROM rakurs_poll_manual WHERE id=1" +
+            cur.execute("SELECT *,UTC_TIMESTAMP(6) AS db_now_utc FROM rakurs_poll_manual WHERE id=1" +
                         (" FOR UPDATE" if lock else ""))
             return cur.fetchone()
         except pymysql.MySQLError as error:
@@ -253,8 +253,8 @@ def register(app, *, rows, one, conn):
 
     def manual_online(row):
         beat=(row or {}).get("worker_seen_utc")
-        return isinstance(beat,datetime) and (
-            -30 < (datetime.now(timezone.utc).replace(tzinfo=None)-beat).total_seconds() < 90)
+        now=(row or {}).get("db_now_utc") or datetime.now(timezone.utc).replace(tzinfo=None)
+        return isinstance(beat,datetime) and -30 < (now-beat).total_seconds() < 90
 
     def cancel_manual(cur):
         row=manual_row(cur,lock=True)
@@ -345,12 +345,12 @@ def register(app, *, rows, one, conn):
                     if cur.fetchone()["n"]<1:
                         raise ValueError("Немає підтвердженого інвертора для опитування")
                     cur.execute(
-                        "SELECT worker_heartbeat_utc FROM rakurs_poll_runtime WHERE id=1")
+                        "SELECT worker_heartbeat_utc,UTC_TIMESTAMP(6) AS db_now_utc FROM rakurs_poll_runtime WHERE id=1")
                     heartbeat=cur.fetchone()
                     observed=heartbeat and heartbeat["worker_heartbeat_utc"]
+                    now=(heartbeat or {}).get("db_now_utc") or datetime.now(timezone.utc).replace(tzinfo=None)
                     if not isinstance(observed,datetime) or not (
-                        -30 < (datetime.now(timezone.utc).replace(tzinfo=None)-
-                                observed).total_seconds() < 90):
+                        -30 < (now-observed).total_seconds() < 90):
                         raise ValueError("Агент опитування не запущений")
                 cur.execute(
                     "UPDATE rakurs_poll_settings SET enabled=%s,"

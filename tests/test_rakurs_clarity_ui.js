@@ -201,7 +201,7 @@ function prepare(mode = "seeded") {
     window:{location:loc,addEventListener:(name,fn)=>{events[name]=fn;}},
     location:loc,document:doc,fetch,localStorage,
     URLSearchParams,Number,Date,String,Array,Set,Math,
-    encodeURIComponent,console:{warn(){}}
+    encodeURIComponent,console:{warn(){}},setTimeout:()=>0
   };
   vm.runInNewContext(energyBoardJs,{window:sandbox.window},{filename:"rakurs-energy-board-20261126.js"});
   const requestedModules=[];
@@ -872,6 +872,10 @@ async function run() {
   assert(byClass(admin.main,"settings-save").length>=3,
     "Admin can manage polling and at least two inverters");
   assert(byClass(admin.main,"settings-field").length>=20);
+  const startControl=byClass(admin.main,"settings-save").find(n=>n.textContent==="Увімкнути автоопитування");
+  assert(startControl && startControl.disabled===true,"Offline agent blocks start");
+  assert(startControl.title.includes("сигнал готовності"),"Disabled start explains its reason");
+  assert.equal(startControl.attributes["aria-busy"],"false");
   console.log("CLARITY_ADMIN_SETTINGS_UI=PASS");
 
   const empty=prepare("empty");
