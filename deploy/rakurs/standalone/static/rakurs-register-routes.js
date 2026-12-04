@@ -45,8 +45,8 @@ function fieldLabel(name){
 }
 function fieldQuality(f){
   if(f.value_decimal==null&&f.value_text==null)return "Немає запису";
-  if(f.quality==="generated")return "Розрахунковий запис";
-  return f.quality?"Якість: "+f.quality+" · фізично не підтверджено":"Походження не підтверджено";
+  if(["generated","simulated","demo","synthetic"].includes(f.quality))return "Запис не з обладнання";
+  return f.quality==="good"?"Вимірювання":f.quality==="valid"?"Валідний запис":f.quality?"Якість: "+f.quality:"Якість не вказана";
 }
 function pageControls(host,drawPage){
   const bar=element("div","engineering-pagination");
@@ -166,7 +166,7 @@ async function renderModbus(cycle) {
 }
 async function renderRegisterReference(cycle) {
   section("Регістри Deye · звірка V105.3",
-    "Офлайн-довідник: документація та профіль, не живе опитування");
+    "Технічний довідник · адреси та формати регістрів");
   const root = element("section", "panel register-workspace");
   main.appendChild(root);
   const intro = element("div", "register-lead");

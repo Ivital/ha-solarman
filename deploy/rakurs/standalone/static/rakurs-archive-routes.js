@@ -15,7 +15,7 @@ function qualityLabel(point){
   if(point.value_decimal==null||point.value_decimal==="")return "Значення відсутнє";
   if(numericValue(point.value_decimal)===null)return "Некоректне числове значення";
   const q=String(point.quality||"");
-  const labels={generated:"Розрахунковий запис",valid:"Валідний запис",good:"Якість: good",unknown:"Якість невідома"};
+  const labels={generated:"Запис не з обладнання",simulated:"Запис не з обладнання",valid:"Валідний запис",good:"Вимірювання",unknown:"Якість невідома"};
   return labels[q]|| (q?"Якість: "+q:"Якість не вказана");
 }
 function pointCountLabel(result){

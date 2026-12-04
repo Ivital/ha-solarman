@@ -162,9 +162,9 @@
   if(id!=="bus"&&!id.startsWith("inv")){
    const data=[
     ...(id==="battery"?[["Потужність АКБ",M.fmt(snap.reports.battery_power.reading)],["Напрямок",M.sharedFlow(snap.reports.battery_power,"battery_power").label]]:id==="grid"?[["Напрямок",M.sharedFlow(snap.reports.grid_power,"grid_power").label]]:[]),
-    ["Джерело",reading?.slot_no?"Deye №"+reading.slot_no:"Не підтверджено"],
+    ["Джерело",reading?.slot_no?"Deye №"+reading.slot_no:"—"],
     ["Дата запису",M.ukTime(reading?.observed_at_utc)],
-    ["Якість",{missing:"Немає даних",archive:"Архів",live:"Поточні дані",conflicting:"Розбіжність звітів",unverified:"Не підтверджено"}[reading?.quality]||"Не підтверджено"],
+    ["Якість",{missing:"Немає даних",archive:"Архів",live:"Поточні дані",conflicting:"Розбіжність звітів",unverified:"Недостатньо відомостей"}[reading?.quality]||"Немає даних"],
     ["Область даних",reading?.scope==="device_report"?"Звіт окремого Deye":"Не прив’язано до пристрою"],
     ["Адреса регістра",reading?.register_address??"Не визначено"],
     ["Підтвердження регістра",reading?.register_verified?"Так":"Немає"]
@@ -239,14 +239,12 @@
   }
   for(const [id,path] of g.paths){
    const inv=id.startsWith("inv"),output=inv?source(snap,id):null;
-   // Logical energy balance, not AC/DC wiring: only coherent generated frames
-   // can carry the PV contribution through an inverter branch. Net AC output
-   // remains a separate reported metric, never counted twice with battery.
-   const reading=inv?(output?.valid?source(snap,"pv"+id.slice(-1)):null):id==="battery"?snap.reports.battery_power.reading:source(snap,id);
+   // Use explicitly verified reported AC output for the inverter branch.
+   const reading=inv?(output?.valid?output:null):id==="battery"?snap.reports.battery_power.reading:source(snap,id);
    const direction=inv?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):id==="battery"?M.sharedFlow(snap.reports.battery_power,"battery_power").direction:id==="grid"?M.sharedFlow(snap.reports.grid_power,"grid_power").direction:reading?.valid&&reading.number>0?"forward":"unknown";
    const appearance=M.flowAppearance(reading,direction),tone=id.startsWith("pv")?"pv":inv?(appearance?"output":"neutral"):id;
    const wire=s("path",{d:path,"data-flow":id,...(reading?.valid?{"data-flow-kw":reading.number}:{}),class:"rv7-monitor-wire flow-"+tone+(appearance?" is-active":" is-idle")});
-   if(inv&&reading?.valid)wire.appendChild(s("title",{},"Внесок PV у баланс: "+M.fmt(reading)+"; не AC-вихід"));
+   if(inv&&reading?.valid)wire.appendChild(s("title",{},"AC-вихід: "+M.fmt(reading)));
    svg.appendChild(wire);
    if(!appearance)continue;
    wire.setAttribute("stroke-width",appearance.width+5);
@@ -381,8 +379,6 @@
    const link=h("a","rv7-link",text);link.href="#/"+route;nav.appendChild(link);
   }
   card.appendChild(nav);zone.appendChild(card);
-  zone.appendChild(h("div","rv7-message",
-   "◷ До фізичної перевірки Modbus адреси та масштаби регістрів залишаються непідтвердженими."));
   container.appendChild(zone);
  }
  // Convert a calendar date to the end of that day in Europe/Kyiv,

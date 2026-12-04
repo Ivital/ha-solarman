@@ -120,7 +120,7 @@ async function renderEnergyBalance(cycle,host,devices){
     try{
       const data=await api("/energy/balance?"+new URLSearchParams({period:period.value,date:date.value}));
       if(!current(cycle)||token!==revision||!box.open)return;
-      const s=data.summary;out.replaceChildren(element("p","subtle","Алгебра збережених лічильників за однаковими часовими межами. Спільні канали — звіт Deye №1, звіт №2 лише для контролю. Нев'язка не є виміряними втратами; фізична топологія не підтверджена."));
+      const s=data.summary;out.replaceChildren(element("p","subtle","Баланс за лічильниками з однаковими часовими межами. Спільні канали — звіт Deye №1, звіт №2 для порівняння. Нев’язка не дорівнює виміряним втратам."));
       const stats=element("div","weather-stats");
       for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд"],["Витрати",s.outgoing_kwh,"Будинок + експорт + заряд"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(value)+(value==null?"":" кВт·год")),element("small","subtle",note));stats.appendChild(tile);
@@ -270,7 +270,7 @@ function renderAnomalies(cycle,host,devices){
     try{
       const data=await api("/parallel/anomalies?date="+encodeURIComponent(date.value));
       if(!current(cycle)||token!==rev||!box.open)return;
-      out.replaceChildren(element("p","subtle","Евристична діагностика збережених даних, не підтвердження несправності. Різна конфігурація панелей, обмеження потужності й неповне покриття можуть пояснювати відхилення."));
+      out.replaceChildren(element("p","subtle","Діагностика відхилень за архівом вимірювань. Різна конфігурація панелей, обмеження потужності й неповне покриття можуть пояснювати відхилення."));
       const stats=element("div","weather-stats");
       for(const [key,label] of Object.entries(categories)){
         const tile=element("div","weather-stat"),events=data.events.filter(e=>e.category===key);
@@ -282,7 +282,7 @@ function renderAnomalies(cycle,host,devices){
       function render(){
         const events=data.events.filter(e=>filter.value==="all"||e.category===filter.value);
         list.replaceChildren();
-        if(!events.length){list.appendChild(element("p","subtle","У цій категорії відхилень не виявлено серед виконаних перевірок. Це не підтверджує справність усіх каналів."));return;}
+        if(!events.length){list.appendChild(element("p","subtle","У цій категорії відхилень не виявлено за доступними вимірюваннями."));return;}
         list.appendChild(table(["Година · Київ","Категорія","Перевірка","Канал","Кількість","Відхилення / поріг","Архів"],events.map(e=>{
           const b=element("button","rv7-range",e.peak_at?time(e.peak_at):"—");b.type="button";b.disabled=!(e.signal_key&&e.device_key&&e.peak_at);
           b.onclick=()=>openArchivePoint(e.signal_key,e.peak_at,e.device_key);
@@ -356,7 +356,7 @@ async function renderParallel(cycle) {
     const card = element("article", "parallel-device");
     const heading = element("div", "parallel-device-head");
     add(heading, element("strong", "parallel-device-name", deviceLabel(device, i)),
-      element("span", "parallel-state", device.telemetry_error?"Недоступно":"Архів"));
+      element("span", "parallel-state", device.telemetry_error?"Недоступно":Object.values(device.values||{}).some(r=>r?.value_decimal!=null)?"Є показники":"Очікування показників"));
     card.appendChild(heading);
     card.appendChild(element("p", "parallel-device-model",
       device.model || "SUN-20K-SG05LP3-EU-SM2"));

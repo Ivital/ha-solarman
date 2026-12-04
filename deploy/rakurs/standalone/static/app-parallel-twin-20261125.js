@@ -256,17 +256,17 @@ function buildNav() {
 function updateConnection(connected) {
   const mode = document.getElementById("mode-indicator");
   if (mode) {
-    if(!connected){mode.textContent="Архів · стан невідомий";mode.className="mode-indicator mode-pending";mode.title="Не вдалося перевірити доступність та походження записів.";}else{
+    if(!connected){mode.textContent="MySQL недоступна";mode.className="mode-indicator mode-pending";mode.title="Не вдалося отримати стан бази даних.";}else{
     const empty = !(state.status?.has_stored_samples ?? state.status?.has_real_samples);
-    mode.textContent = empty ? "Очікування показників" : state.status?.stored_samples_provenance_verified===true?"Архів MySQL":"Архів · не верифіковано";
+    mode.textContent = empty ? "Очікування показників" : "Архів MySQL";
     mode.className = "mode-indicator " + (empty ? "mode-pending" : "mode-archive");
     mode.title = empty ? "У базі ще немає вимірювань" :
-      "Архівні записи — це не підтвердження зв’язку з інвертором";
+      "Збережені вимірювання · актуальність за часовою міткою";
     }
   }
   const node = document.getElementById("connection");
   node.className = "connection " + (connected ? "ok" : "error");
-  node.title = connected ? "Працює база MySQL, а не обов’язково зв’язок із Deye" : "Немає підтвердження з’єднання з MySQL";
+  node.title = connected ? "Працює база MySQL, а не обов’язково зв’язок із Deye" : "MySQL недоступна";
   node.replaceChildren();
   add(node, element("i", ""), document.createTextNode(connected ? "MySQL доступна" : "MySQL недоступна"));
   document.getElementById("updated").textContent = "З’єднання перевірено: " + time(new Date().toISOString());
@@ -287,7 +287,7 @@ function verifiedKeys() {
 }
 function addStatusMessage() {
     if (!state.status) {
-    message("Підключення до MySQL не підтверджено",
+    message("MySQL недоступна",
       "Перевірте окремий read-only обліковий запис і локальний сервіс Rakurs. Значення не підставляються.", true);
   } else if (!(state.status.has_stored_samples ?? state.status.has_real_samples)) {
     message("Очікування показників Deye",
@@ -426,7 +426,7 @@ function overviewHero() {
     element("p","","Генерація, батарея, мережа й два Deye — на одному екрані. Тут показані лише збережені дані MySQL."));
   const tags=element("div","hero-tags");
   add(tags,element("span","hero-tag","● Збережені вимірювання MySQL"),
-    element("span","hero-tag pending","◷ Фізичне опитування не підтверджено"));
+    element("span","hero-tag pending",state.status?.collector?.collector_active?"● Опитування працює":state.status?.collector?.enabled===false?"◷ Опитування вимкнено":"◷ Очікування опитування"));
   copy.appendChild(tags);
   const art=element("div","hero-visual");
   art.setAttribute("aria-hidden","true");
@@ -445,7 +445,7 @@ function overviewInsights(values) {
   for(const [icon,label,value] of [
     ["▣","Джерело даних","Збережений архів MySQL"],
     ["◷","Час останнього запису",latest?time(latest):"Записів ще немає"],
-    ["⌁","Опитування обладнання","Не підтверджено"]
+    ["⌁","Опитування обладнання",state.status?.collector?.collector_active?"Працює":state.status?.collector?.enabled===false?"Вимкнено":"Очікування"]
   ]) {
     const item=element("div","insight-item"),copy=element("div","insight-copy");
     add(copy,element("small","",label),element("strong","",value));

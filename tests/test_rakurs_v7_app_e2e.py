@@ -588,9 +588,9 @@ def run():
                 context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
                 page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                 for node in ("inv1","inv2"):
-                    assert page.locator(f".rv7-desktop [data-motion={node}][data-direction=forward]").count()==1
+                    assert page.locator(f".rv7-desktop [data-motion={node}]").count()==0
                     assert "AC: 3 кВт" in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").text_content()
-                    assert page.locator(f".rv7-desktop [data-flow={node}]").get_attribute("data-flow-kw")=="4"
+                    assert page.locator(f".rv7-desktop [data-flow={node}]").get_attribute("data-flow-kw") is None
                 assert page.locator(".rv7-desktop [data-motion=battery][data-direction=forward]").count()==1
                 assert page.locator(".rv7-desktop [data-motion=grid]").count()==0
                 frame_balance=page.locator(".rv7-frame-balance")
@@ -974,18 +974,7 @@ def run():
                             poa.get_by_label("PV2 · NOCT, °C").fill("55")
                             poa.get_by_label("PV1 · пропускання прямого, 0–1").fill("0.8")
                             poa.get_by_label("PV1 · горизонт, 12 кутів (°)").fill("30,0,0,0,0,0,0,0,0,0,0,0")
-                            preview=poa.locator(".solar-horizon-preview")
-                            assert preview.locator("svg polyline").count()==2
-                            preview.get_by_label("Тестовий азимут Сонця, °").evaluate("(el) => { el.value='0'; el.dispatchEvent(new Event('input')); }")
-                            preview.get_by_label("Тестова висота Сонця, °").evaluate("(el) => { el.value='30'; el.dispatchEvent(new Event('input')); }")
-                            assert "пряме Сонце закрите" in preview.inner_text()
-                            assert "пряме Сонце видиме" in preview.inner_text()
-                            preview.get_by_label("Тестовий азимут Сонця, °").evaluate("(el) => { el.value='359'; el.dispatchEvent(new Event('input')); }")
-                            assert preview.inner_text().count("пряме Сонце видиме")==2
-                            preview.get_by_role("button",name="Копіювати горизонт PV1 → PV2").click()
-                            assert poa.get_by_label("PV2 · горизонт, 12 кутів (°)").input_value()=="30,0,0,0,0,0,0,0,0,0,0,0"
-                            poa.get_by_label("PV2 · горизонт, 12 кутів (°)").fill("0,0,0,0,0,0,0,0,0,0,0,0")
-                            preview.screenshot(path=str(OUT/f"poa-horizon-{width}-{theme}.png"))
+                            assert poa.locator(".solar-horizon-preview").count()==0
                             with page.expect_request(lambda r:"/weather/poa/optimize?" in r.url and "noct2=55" in r.url and "noct1=45" in r.url and "beam_transmission1=0.8" in r.url and "beam_transmission2=1" in r.url and "horizon1=30%2C0" in r.url and "horizon2=0%2C0" in r.url):
                                 poa.get_by_role("button",name="Порівняти 19 кутів").click()
                             poa.locator(".solar-candidate-details summary").first.wait_for()
@@ -1127,10 +1116,10 @@ def run():
                             assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/parallel').length""")==1
                             tl=page.locator(".state-timeline")
                             assert tl.locator(".state-key-observed").inner_text()=="Є архівні записи"
-                            assert "розрахунковими" in tl.locator(".state-provenance").inner_text()
+                            assert "Проміжки без вимірювань" in tl.locator(".state-provenance").inner_text()
                             tl.locator(".state-active").first.click()
                             assert "81 %" in tl.locator(".state-detail > strong").inner_text()
-                            assert "Розрахунковий запис" in tl.locator(".state-detail > strong").inner_text()
+                            assert "Запис не з обладнання" in tl.locator(".state-detail > strong").inner_text()
                             assert "Межа відновлення 73 %" in tl.locator(".state-detail").inner_text()
                             assert tl.locator(".state-row").count()==3
                             assert tl.locator(".state-unknown").count()>0
@@ -1145,11 +1134,11 @@ def run():
                             assert cards.count()==5
                             live=cards.filter(has_text="Телеметрія в реальному часі")
                             assert live.count()==1
-                            assert live.locator("strong").inner_text()=="Не підтверджено"
-                            assert "Походження архіву" in page.locator("main").inner_text()
+                            assert live.locator("strong").inner_text()=="Очікування вимірювань"
+                            assert "Архів вимірювань" in page.locator("main").inner_text()
                             assert page.locator(".system-device-grid .product-phase-card").count()==2
                             assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/status').length""")==1
-                            assert "Фізичне приймання ще не виконано" in page.locator(".capture-review").inner_text()
+                            assert "Немає доступних циклів" in page.locator(".capture-review").inner_text()
                         if route=="archive":
                             assert page.locator("input[type=datetime-local]").last.input_value()=="2026-11-25T02:16"
                             wb=page.locator(".archive-workbench")
@@ -1170,7 +1159,7 @@ def run():
                             assert len(set(wb.locator(".product-chart-label").all_text_contents()))==1
                             assert wb.locator(".archive-series-summary > div").count()==3
                             assert wb.locator(".archive-point-quality").count()==3
-                            assert any("Розрахунковий запис" in t for t in wb.locator(".archive-point-quality").all_text_contents())
+                            assert any("Запис не з обладнання" in t for t in wb.locator(".archive-point-quality").all_text_contents())
                             with page.expect_download() as exported:
                                 wb.get_by_role("button",name="Експорт CSV").click()
                             csv=Path(exported.value.path()).read_text(encoding="utf-8-sig")
