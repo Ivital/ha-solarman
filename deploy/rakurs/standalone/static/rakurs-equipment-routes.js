@@ -1337,8 +1337,8 @@ async function renderBatteryHistory(host,cycle,devices){
   for(const [key,unit] of [["battery_soc","%"],["battery_power","кВт"]]){
     const r=values[key];
     if(r?.value_decimal==null)continue;
-    const v=Number(r.value_decimal),label=key==="battery_power"?(v>0?"Розряд ":v<0?"Заряд ":""):"";
-    latest.appendChild(element("strong","battery-latest",label+pretty(Math.abs(v))+" "+unit));
+    const v=Number(r.value_decimal),label=key==="battery_power"?(r.report_only?"Звіт АКБ ":v>0?"Розряд ":v<0?"Заряд ":""):"";
+    latest.appendChild(element("strong","battery-latest",label+pretty(r.report_only?v:Math.abs(v),3)+" "+unit));
     latest.appendChild(element("small","subtle",time(r.observed_at_utc)));
   }
   const day=settingsField(tools,"Доба за Києвом",sharedDay(anchor),"date");
@@ -1398,7 +1398,7 @@ async function renderBatteryHistory(host,cycle,devices){
     let newest=null;
     all.forEach((result,i)=>{
       const points=result.value?.points||[],key=i?"battery_power":"battery_soc";
-      plots.appendChild(element("h3","",i?"Потужність АКБ · розряд (+), заряд (−)":"Рівень заряду"));
+      plots.appendChild(element("h3","",i?"Потужність АКБ · знаковий звіт інвертора":"Рівень заряду"));
       if(result.status==="rejected"){plots.appendChild(element("p","subtle","Історія недоступна."));return;}
       const limit=Math.max(.1,...points.map(p=>Math.abs(Number(p.value_decimal))||0));
       const graph=svgChart(points,i?"кВт":"%",{key,start,end,bounds:i?[-limit,limit]:[0,100],batteryFlow:!!i,onSelect:(_,stamp)=>select(stamp)});
@@ -1570,11 +1570,12 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   }
   if(!isBattery){
     const prefix=type==="inverter"?"output":type,box=element("section","product-analytics phase-summary");
+    const phaseKey=(n,suffix)=>type==="load"&&suffix==="power"?"load_consumption_l"+n+"_power":prefix+"_l"+n+"_"+suffix;
     box.appendChild(element("h2","","Три фази"));
     const grid=element("div","product-phase-grid");
     for(let n=1;n<=3;n++){
       const card=element("article","product-phase-card");card.appendChild(element("h3","","L"+n));
-      for(const [key,label] of [[prefix+"_l"+n+"_voltage","Напруга"],[prefix+"_l"+n+"_power","Потужність"],[type==="grid"?"ct"+n+"_current":prefix+"_l"+n+"_current","Струм"]]){
+      for(const [key,label] of [[prefix+"_l"+n+"_voltage","Напруга"],[phaseKey(n,"power"),"Потужність"],[type==="grid"?"ct"+n+"_current":prefix+"_l"+n+"_current","Струм"]]){
         const row=element("div","product-phase-row"),r=read(key);
         add(row,element("span","",label),element("strong","",show(key)));
         if(r?.observed_at_utc)row.title=time(r.observed_at_utc);
@@ -1589,7 +1590,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     }
     const phaseCharts=element("div","product-phase-charts");
     for(const [suffix,label] of [["voltage","Напруга, В"],["power","Потужність, кВт"]]){
-      const entries=[1,2,3].map(n=>({name:"L"+n,r:read(prefix+"_l"+n+"_"+suffix)}));
+      const entries=[1,2,3].map(n=>({name:"L"+n,r:read(phaseKey(n,suffix))}));
       if(entries.some(x=>x.r))phaseCharts.appendChild(technicalBars(label,entries));
     }
     if(phaseCharts.childElementCount)box.appendChild(phaseCharts);
@@ -1761,6 +1762,7 @@ async function renderGroup(groups, title, cycle) {
     controls.appendChild(metricGroup);
   }
   controls.appendChild(count);
+  if(["battery","grid","load"].includes(groups[0]))main.appendChild(element("p","subtle","Потужність і струм — звіти інвертора; системна сума та полярність ще не підтверджені."));
   if(groups[0]==="inverter")main.appendChild(element("p","subtle","Адреса Modbus у цьому каталозі — збережене поле інвертора. Налаштований Unit ID каналу наведено в розділі «Керування»."));
   const preferred={pv:["pv_power","pv_energy_today"],battery:["battery_soc","battery_power","battery_voltage","battery_current"],grid:["grid_power","grid_voltage","grid_frequency"],load:["load_power","load_energy_today"],inverter:["inverter_temperature","inverter_power","output_power"]};
   const priority=(preferred[groups[0]]||[]).map(key=>items.find(item=>item.key===key)).filter(Boolean);
