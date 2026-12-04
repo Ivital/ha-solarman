@@ -1665,7 +1665,8 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main)
   panel.addEventListener("toggle",refresh);select.addEventListener("change",refresh);period.addEventListener("change",()=>{if(period.value==="custom")return;const active=ranges.analysis||ranges.overview;if(active&&Number.isFinite(active.end)){setRange(active.end-Number(period.value)*3600000,active.end);sharedCursor(null);}refresh();});
 }
 function storedQuality(record){
-  if(!record||record.value_decimal==null||record.value_decimal==="")return "Немає запису";
+  if(!record||(record.value_decimal==null||record.value_decimal==="")&&!(record.metadata_report&&record.raw_value))return "Немає запису";
+  if(record.metadata_report)return "Фізичний звіт · код/значення";
   if(["generated","simulated","demo","synthetic"].includes(record.quality))return "Запис не з обладнання";
   if(record.report_only)return "Звіт · не системна сума";
   return record.quality==="good"?"Вимірювання":record.quality==="valid"?"Валідний запис":record.quality?"Якість: "+record.quality:"Якість не вказана";
@@ -1790,7 +1791,9 @@ async function renderGroup(groups, title, cycle) {
   const entries = [];
   for (const metric of items) {
     const record = values[metric.key];
-    const hasValue = record && record.value_decimal != null && record.value_decimal !== "" && Number.isFinite(Number(record.value_decimal));
+    const numericValue = record && record.value_decimal != null && record.value_decimal !== "" && Number.isFinite(Number(record.value_decimal));
+    const textValue = record?.metadata_report===true&&typeof record.raw_value==="string"&&record.raw_value.length>0;
+    const hasValue=numericValue||textValue;
     const row = element("article", "metric");
     const info = element("div", "metric-info");
     const safeLabel=({bms_charge_current:"BMS — параметр струму заряду (звіт)",bms_discharge_current:"BMS — параметр струму розряду (звіт)"})[metric.key]||metric.label;
@@ -1802,7 +1805,7 @@ async function renderGroup(groups, title, cycle) {
       element("small","stored-quality",storedQuality(record)));
     const val = element("div", "metric-reading");
     add(val, element("span", "number" + (hasValue ? "" : " unknown"),
-        hasValue ? pretty(Number(record.value_decimal), 3) : "—"),
+        numericValue ? pretty(Number(record.value_decimal), 3) : textValue ? record.raw_value : "—"),
       element("small", "", hasValue ? record.unit || "" : "Немає значення"));
     row.title = hasValue ? "Запис MySQL · " + time(record.observed_at_utc) :
       "Параметр поки не має збереженого вимірювання";
