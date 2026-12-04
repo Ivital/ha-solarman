@@ -7,8 +7,100 @@ import json
 from collections import Counter
 from datetime import timedelta
 from pathlib import Path
-from standalone.decoder_worker import connect, FRAME_SQL, verified_frame
-from standalone.verified_decode import binding_span
+CATALOG_RANGES = (
+    (0, 36),
+    (59, 430),
+    (480, 493),
+    (499, 560),
+    (583, 730),
+    (738, 739),
+    (800, 800),
+    (1000, 1007),
+    (1012, 1018),
+    (1024, 1024),
+    (1030, 1030),
+    (1036, 1050),
+    (1100, 1101),
+    (1104, 1114),
+    (1117, 1121),
+    (10000, 10083),
+    (10085, 10086),
+    (10088, 10088),
+    (10092, 10101),
+    (10108, 10121),
+    (10123, 10124),
+    (10126, 10126),
+    (10130, 10139),
+    (10146, 10159),
+    (10161, 10162),
+    (10164, 10164),
+    (10168, 10177),
+    (10184, 10197),
+    (10199, 10200),
+    (10202, 10202),
+    (10206, 10215),
+    (10222, 10235),
+    (10237, 10238),
+    (10240, 10240),
+    (10244, 10253),
+    (10260, 10273),
+    (10275, 10276),
+    (10278, 10278),
+    (10282, 10291),
+    (10298, 10311),
+    (10313, 10314),
+    (10316, 10316),
+    (10320, 10329),
+    (10336, 10349),
+    (10351, 10352),
+    (10354, 10354),
+    (10358, 10367),
+    (10374, 10387),
+    (10389, 10390),
+    (10392, 10392),
+    (10396, 10405),
+    (10412, 10425),
+    (10427, 10428),
+    (10430, 10430),
+    (10434, 10443),
+    (10450, 10463),
+    (10465, 10466),
+    (10468, 10468),
+    (10472, 10481),
+    (10488, 10501),
+    (10503, 10504),
+    (10506, 10506),
+    (10510, 10519),
+    (10526, 10539),
+    (10541, 10542),
+    (10544, 10544),
+    (10548, 10557),
+    (10564, 10577),
+    (10579, 10580),
+    (10582, 10582),
+    (10586, 10595),
+    (10602, 10615),
+    (10617, 10618),
+    (10620, 10620),
+    (10624, 10633),
+    (10640, 10653),
+    (10655, 10656),
+    (10658, 10658),
+    (10662, 10671),
+    (10678, 10691),
+    (10693, 10694),
+    (10696, 10696),
+    (10700, 10709),
+    (10716, 10729),
+    (10731, 10732),
+    (10734, 10734),
+    (10738, 10747),
+    (10754, 10767),
+    (10769, 10770),
+    (10772, 10772),
+    (10776, 10785),
+    (20000, 20010),
+)
 
 def emit(kind, data):
     print(kind, json.dumps(data,default=str,ensure_ascii=False,sort_keys=True),flush=True)
@@ -29,6 +121,8 @@ def main():
         from standalone.app import open_db
         db=open_db()
     else:
+        from standalone.decoder_worker import connect, FRAME_SQL, verified_frame
+        from standalone.verified_decode import binding_span
         db=connect()
     try:
         with db.cursor() as cur:
@@ -62,8 +156,8 @@ def main():
             definitions={f["key"]:f for f in fields}
             p3={a for f in fields for a in f["registers"]}
             # Full-sweep address plan is from the same audited commit.
-            from standalone.full_register_scan import catalog_addresses
-            planned=catalog_addresses()
+            planned={a for lo,hi in CATALOG_RANGES for a in range(lo,hi+1)}
+            assert len(planned)==1280 and p3<=planned
             for d in devices:
                 device=d["id"]
                 emit("DEVICE",d)
