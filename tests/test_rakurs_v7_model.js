@@ -278,3 +278,26 @@ console.log("RAKURS_V74_MOBILE_KPI_PREFERENCE=PASS");
  assert.equal(M.snapshot({...cfg,devices:[make(1,"2026-12-05T00:00:20Z",1.35),b]}).reports.load_power.reading.number,1.35);
  console.log("RAKURS_V86_10_STABLE_SHARED_REFERENCE=PASS");
 }
+
+// V87: independent direction of a real report, not site aggregation.
+{
+ const now=Date.parse("2026-12-05T00:00:30Z"), stamp="2026-12-05T00:00:10Z";
+ const row=(value,report_only=true)=>({value_decimal:value,unit:"кВт",observed_at_utc:stamp,quality:"good",ingest_source:"rakurs_verified_decoder",register_verified:true,report_only});
+ const make=(slot,bat=-1)=>({slot_no:slot,device_key:"flow_"+slot,values:{grid_power:row(1.5),load_power:row(1.3),battery_power:row(bat),output_power:row(-.2,false),pv_power:row(0,false)}});
+ const cfg={devices:[make(1),make(2)],now,status:{collector_active:true}};
+ const snap=M.snapshot(cfg);
+ assert.equal(M.reportedFlow(snap,"grid_power").direction,"reverse");
+ assert.equal(M.reportedFlow(snap,"load_power").direction,"forward");
+ assert.equal(M.reportedFlow(snap,"battery_power").direction,"forward");
+ assert.equal(M.reportedInverterFlows(snap)[0].number,-.2);
+ assert.equal(M.frameBalance(snap).state,"missing");assert.equal(snap.system_verified,false);
+ assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(1,1),make(2,2)]}),"battery_power").direction,"reverse");
+ assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(1,1),make(2,-2)]}),"battery_power").direction,"unknown");
+ assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(1,.01),make(2,.01)]}),"battery_power").direction,"none");
+ assert.equal(M.reportedFlow(M.snapshot({...cfg,now:now+180000}),"grid_power").direction,"unknown");
+ assert.equal(M.reportedFlow(M.snapshot({...cfg,status:{}}),"load_power").direction,"unknown");
+ assert.deepEqual(M.reportedInverterFlows(M.snapshot({...cfg,now:now+180000})),[null,null]);
+ assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(2)]}),"grid_power").direction,"unknown");
+ assert.equal(M.pvFlow(snap,snap.sources[0].reading),"none");
+ console.log("RAKURS_V87_PHYSICAL_REPORT_DIRECTIONS=PASS");
+}
