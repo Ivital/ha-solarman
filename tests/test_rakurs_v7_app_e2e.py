@@ -790,9 +790,6 @@ def run():
                             battery_analytics.locator("summary").first.click()
                             battery_analytics.get_by_text("Еквівалентні повні цикли",exact=True).wait_for()
                             assert "Потрібна корисна ємність" in battery_analytics.inner_text()
-                            battery_analytics.get_by_role("button",name="Використати номінальну ємність").click()
-                            assert battery_analytics.locator("input[type=number]").input_value()=="30.72"
-                            assert "Фактична ємність" in battery_analytics.inner_text()
                             assert "1 / 24" in battery_analytics.inner_text()
                             assert "Режими роботи АКБ за лічильниками" in battery_analytics.inner_text()
                             assert "Середня інтенсивність обороту" in battery_analytics.inner_text()
@@ -803,6 +800,9 @@ def run():
                             picker.select_option("1")
                             assert battery_analytics.locator(".battery-stat-plot h3").inner_text()=="Діапазон SOC"
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}-{theme}.png"))
+                            battery_analytics.get_by_role("button",name="Використати номінальну ємність").click()
+                            assert battery_analytics.locator("input[type=number]").input_value()=="30.72"
+                            assert "Фактична ємність" in battery_analytics.inner_text()
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
                             night.locator("summary").first.click()
