@@ -1667,6 +1667,7 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main)
 function storedQuality(record){
   if(!record||record.value_decimal==null||record.value_decimal==="")return "Немає запису";
   if(["generated","simulated","demo","synthetic"].includes(record.quality))return "Запис не з обладнання";
+  if(record.report_only)return "Звіт · не системна сума";
   return record.quality==="good"?"Вимірювання":record.quality==="valid"?"Валідний запис":record.quality?"Якість: "+record.quality:"Якість не вказана";
 }
 async function renderGroup(groups, title, cycle) {
@@ -1792,7 +1793,8 @@ async function renderGroup(groups, title, cycle) {
     const hasValue = record && record.value_decimal != null && record.value_decimal !== "" && Number.isFinite(Number(record.value_decimal));
     const row = element("article", "metric");
     const info = element("div", "metric-info");
-    add(info, element("strong", "", metric.label),
+    const safeLabel=({bms_charge_current:"BMS — параметр струму заряду (звіт)",bms_discharge_current:"BMS — параметр струму розряду (звіт)"})[metric.key]||metric.label;
+    add(info, element("strong", "", safeLabel),
       element("small", "", metric.key),
       element("time","subtle metric-timestamp",
         record && record.observed_at_utc ?
