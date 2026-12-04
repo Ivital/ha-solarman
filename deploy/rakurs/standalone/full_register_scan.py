@@ -109,7 +109,7 @@ CATALOG_RANGES = (
     (20000, 20010),
 )
 # Status, relays and alarm/fault words, contiguous reads before the wide sweep.
-PRIORITY = ((500, 1), (220, 2), (552, 7))
+PRIORITY = ((500, 1), (220, 2), (552, 7), (0, 8), (11, 8), (19, 2))
 # Preserve co-located multiword field layouts in a single response even
 # when a base scan block boundary bisects a field. Distant words are not joined.
 ATOMIC_SPANS = (

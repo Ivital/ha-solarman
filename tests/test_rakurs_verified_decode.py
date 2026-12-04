@@ -34,6 +34,31 @@ class VerifiedDecoderTests(unittest.TestCase):
         self.assertIsNone(decode_binding(binding,dict(frame,words=[5437]),identity))
         self.assertIsNone(decode_binding(binding,frame,dict(identity,**{"11":999})))
         with self.assertRaises(DecodeError):decode_binding(dict(binding,mapping_revision="0"*64),frame,identity)
+    def test_worker_rechecks_wire_and_raw_metadata(self):
+        from standalone.decoder_worker import verified_frame
+        from standalone.modbus_wire import crc16
+        def rtu(body):return body+crc16(body).to_bytes(2,"little")
+        cur=MagicMock()
+        frame=dict(quality="good",status="ok",function_code=3,ingest_source="rakurs_poll_worker",
+                   poll_id=1,frame_id=2,device_id=1,start_address=588,requested_count=1,
+                   captured_at_utc="t",transport="gateway",slave_id=1,
+                   request_bytes=rtu(bytes.fromhex("0103024c0001")),
+                   response_bytes=rtu(bytes.fromhex("0103020046")))
+        raw=dict(register_address=588,raw_uint16=70,observed_at_utc="t",
+                 function_code=3,quality="good",ingest_source="rakurs_poll_worker")
+        cur.fetchall.return_value=[raw]
+        self.assertEqual(verified_frame(cur,frame)["words"],[70])
+        cur.fetchall.return_value=[dict(raw,raw_uint16=71)]
+        with self.assertRaises(ValueError):verified_frame(cur,frame)
+        cur.fetchall.return_value=[dict(raw,observed_at_utc="wrong")]
+        with self.assertRaises(DecodeError):verified_frame(cur,frame)
+    def test_worker_without_bindings_does_not_advance(self):
+        from standalone.decoder_worker import step
+        db=MagicMock();cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value={"last_poll_id":0}
+        cur.fetchall.return_value=[]
+        self.assertEqual(step(db),(0,0))
+        db.rollback.assert_called_once();db.commit.assert_not_called()
     def test_evidence_and_unit(self):
         binding=dict(device_id=1,field_id=1,signal_id=1,field_unit="%",signal_unit="%")
         frame=dict(captured_at_utc="2026-12-04",poll_id=7,frame_id=8)
