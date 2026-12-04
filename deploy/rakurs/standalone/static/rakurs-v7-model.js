@@ -171,7 +171,7 @@
     // Even with aligned PV timestamps, a verified aggregate is still required.
     return Object.freeze({
       devices,sharedDevice,source:"MySQL",data_state:isLive?"live":validReadings.length?"archive":"missing",
-      updated_at_utc:last,generated,system_verified:systemVerified,
+      updated_at_utc:last,now_utc_ms:now,generated,system_verified:systemVerified,
       show_aggregate_pv:alignedPv&&devices.length===2&&devices[0].device_key!==devices[1].device_key&&devices.every(d=>!d.telemetry_error)&&sources.every(x=>freshPhysical(x.reading)&&x.reading.number>=0&&["кВт","kW"].includes(x.reading.unit)),
       pv_time_aligned:alignedPv,
       sources,reports,warnings,read_only:true,
@@ -237,6 +237,51 @@
     const incoming=reading.number>0;
     return {direction:incoming?"reverse":"forward",
       label:key==="battery_power"?(incoming?"Розряд":"Заряд"):(incoming?"Імпорт":"Експорт")};
+  }
+  // Direction of a commissioned LV register report, NOT verification of the
+  // whole parallel site's metering. Keep the existing strict aggregate gate.
+  // P3: grid positive import; battery positive discharge; AC positive output.
+  const REPORT_DEADBAND_KW=0.05;
+  function physicalFlowReady(snap,r){
+    return snap?.data_state==="live"&&r?.valid&&r.physical_source&&r.register_verified&&
+      r.reported_quality==="good"&&r.quality==="live"&&["кВт","kW"].includes(r.unit)&&
+      !snap.devices.find(d=>d.device_key===r.device_key)?.telemetry_error;
+  }
+  function reportedFlow(snap,key){
+    const report=snap?.reports?.[key],r=report?.reading;
+    if(!r?.report_only)return sharedFlow(report,key);
+    const unknown={direction:"unknown",label:"Звіт · не сума"};
+    if(!physicalFlowReady(snap,r)||r.slot_no!=1||report.conflict||
+       report.comparison.status==="unit_mismatch")return unknown;
+    if(Math.abs(r.number)<REPORT_DEADBAND_KW)return {direction:"none",label:"Мала потужність · звіт"};
+    if(key==="load_power")return r.number>0?{direction:"forward",label:"Споживання · звіт"}:unknown;
+    if(key==="battery_power"){
+      const other=report.reports.find(x=>Number(x.slot_no)===2);
+      // Do not depict a shared battery direction when the other branch is
+      // absent, stale, or has a materially opposing signed report.
+      if(!other?.valid||!other.physical_source||!other.register_verified||other.reported_quality!=="good"||
+         other.unit!==r.unit||Math.abs(Date.parse(other.observed_at_utc)-Date.parse(r.observed_at_utc))>60000||
+         !fresh(other.observed_at_utc,snap.now_utc_ms)||
+         snap.devices.find(d=>d.device_key===other.device_key)?.telemetry_error||
+         (Math.abs(other.number)>=REPORT_DEADBAND_KW&&Math.sign(other.number)!==Math.sign(r.number)))return unknown;
+    }
+    if(!["grid_power","battery_power"].includes(key))return unknown;
+    return {direction:r.number>0?"reverse":"forward",
+      label:(key==="grid_power"?(r.number>0?"Імпорт":"Експорт"):(r.number>0?"Розряд":"Заряд"))+" · за знаком звіту"};
+  }
+  function reportedInverterFlows(snap){
+    const strict=inverterFlows(snap);
+    return [1,2].map((slot,i)=>{
+      const device=snap?.sources?.find(x=>x.slot===slot)?.device;
+      const r=read(device?.values,"output_power",device);
+      if(!r.physical_source)return strict[i];
+      const reading={...r,quality:fresh(r.observed_at_utc,snap.now_utc_ms)?"live":"archive",report_direction:true};
+      return physicalFlowReady(snap,reading)&&Math.abs(r.number)>=REPORT_DEADBAND_KW?reading:null;
+    });
+  }
+  function pvFlow(snap,r){
+    if(r?.physical_source&&!physicalFlowReady(snap,r))return "unknown";
+    return r?.valid&&r.number>0?"forward":"none";
   }
   // Animate only explicitly verified output readings, never generated frames.
   function inverterFlows(snap){
@@ -339,6 +384,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
