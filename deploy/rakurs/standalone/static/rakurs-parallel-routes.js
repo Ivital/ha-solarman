@@ -386,7 +386,7 @@ async function renderParallel(cycle) {
     const info = element("div", "parallel-demo-counters");
     for (const [label, count] of [
       ["Поля Modbus", fields.status === "fulfilled" ? fieldList.length : "—"],
-      ["Сирі регістри", raw.status === "fulfilled" ? raw.value.total : "—"],
+      ["Регістри останнього кадру", raw.status === "fulfilled" ? raw.value.total : "—"],
       ["Останні події (до 50)", events.status === "fulfilled" ? (events.value.events || []).length : "—"]
     ]) {
       const item = element("div", "parallel-demo-counter");
@@ -442,6 +442,41 @@ async function renderParallel(cycle) {
       const poll=raw.value.poll;
       rawPanel.insertBefore?.(element("p","subtle","Остання збережена сесія · "+(poll?.observed_at_utc?time(poll.observed_at_utc):"час невідомий")+" · "+(poll?.quality||"якість невідома")),rawArea);
     }
+
+    const allPanel=element("details","parallel-raw-viewer parallel-register-coverage");
+    allPanel.appendChild(element("summary","","Усі зчитані регістри"));
+    const allNote=element("p","subtle","Останнє збережене значення кожної адреси; часові мітки можуть відрізнятися.");
+    const allArea=element("div","parallel-raw-table");
+    const allMore=element("button","more-button","Завантажити всі доступні адреси");
+    allMore.type="button";
+    add(allPanel,allNote,allArea,allMore);card.appendChild(allPanel);
+    let allRows=null,allOffset=0;
+    allMore.onclick=async()=>{
+      allMore.disabled=true;
+      try{
+        if(allRows===null){
+          const data=await api("/parallel/raw-latest"+query);
+          if(!current(cycle))return;
+          allRows=data.raw_registers||[];
+          allNote.textContent="Зчитано "+data.observed_addresses+" із "+data.catalog_addresses+
+            " адрес каталогу. Час наведено окремо для кожного значення.";
+          if(!allRows.length)allArea.appendChild(createEmpty("Очікування показників","Сирі значення ще не надійшли."));
+        }
+        for(const entry of allRows.slice(allOffset,allOffset+200)){
+          const row=element("div","parallel-raw-row");
+          add(row,element("code","",String(entry.register_address)),
+              element("span","","FC"+entry.function_code),
+              element("strong","",String(entry.raw_uint16)),
+              element("small","",entry.observed_at_utc?time(entry.observed_at_utc):"—"));
+          allArea.appendChild(row);
+        }
+        allOffset=Math.min(allRows.length,allOffset+200);
+        allMore.textContent="Показано "+allOffset+" із "+allRows.length+(allOffset<allRows.length?" · ще 200":"");
+        allMore.hidden=allOffset>=allRows.length;
+      }catch(error){
+        if(current(cycle))allNote.textContent="Не вдалося отримати регістри MySQL.";
+      }finally{if(current(cycle))allMore.disabled=false;}
+    };
 
     const fieldPanel = element("details", "parallel-raw-viewer parallel-field-viewer");
     fieldPanel.appendChild(element("summary", "",

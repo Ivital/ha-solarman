@@ -3350,6 +3350,43 @@ def parallel_live_polls():
     })
 
 
+def latest_raw_register_rows(device_id):
+    # The catalog bounds the number of indexed point lookups regardless of
+    # archive age. Each lookup retains its own observation timestamp.
+    from .full_register_scan import catalog_addresses
+    from .register_decoder import plan_candidate_reads
+    addresses={(3,a) for a in catalog_addresses()}
+    addresses.update((g["function_code"],a) for g in plan_candidate_reads()["requests"]
+                     for a in range(g["start_address"],g["start_address"]+g["register_count"]))
+    catalog=json.dumps([{"fc":fc,"address":a} for fc,a in sorted(addresses)],
+                       separators=(",",":"))
+    return rows(
+        "SELECT latest.frame_id,latest.observed_at_utc,latest.function_code,"
+        "latest.register_address,latest.raw_uint16,latest.quality,latest.ingest_source "
+        "FROM JSON_TABLE(%s,'$[*]' COLUMNS (fc INT PATH '$.fc',"
+        "address INT PATH '$.address')) AS cat "
+        "JOIN LATERAL (SELECT r.frame_id,r.observed_at_utc,r.function_code,"
+        "r.register_address,r.raw_uint16,r.quality,r.ingest_source "
+        "FROM rakurs_modbus_register_samples AS r "
+        "WHERE r.device_id=%s AND r.function_code=cat.fc AND r.register_address=cat.address "
+        "AND r.quality='good' AND r.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
+        "ORDER BY r.observed_at_utc DESC,r.poll_id DESC,r.frame_id DESC LIMIT 1) AS latest ON TRUE "
+        "ORDER BY latest.function_code,latest.register_address",
+        (catalog,device_id))
+
+
+@app.get("/api/v1/parallel/raw-latest")
+def parallel_raw_latest():
+    from .full_register_scan import catalog_addresses
+    selected=parallel_selected_device()
+    values=latest_raw_register_rows(selected["id"])
+    planned=catalog_addresses()
+    found={r["register_address"] for r in values if r["register_address"] in planned}
+    return jsonify({"device_key":selected["device_key"],"total":len(values),
+                    "catalog_addresses":len(planned),"observed_addresses":len(found),
+                    "raw_registers":serialize(values)})
+
+
 @app.get("/api/v1/parallel/raw")
 def parallel_live_raw():
     selected, poll = parallel_live_poll()

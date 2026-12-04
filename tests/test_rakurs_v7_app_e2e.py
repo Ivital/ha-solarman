@@ -387,6 +387,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"signal":{"unit":"кВт"},"points":[reading(1,"кВт","2026-11-24T10:00:00Z"),reading(4,"кВт","2026-11-24T11:00:00Z"),reading(2,"кВт","2026-11-24T12:00:00Z")],"truncated":False})
         elif path in {"/api/v1/modbus-fields","/api/v1/parallel/modbus-fields"}:
             self.reply({"fields":[{"field_key":"pv_power","field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED}],"register_count":1})
+        elif path == "/api/v1/parallel/raw-latest":
+            self.reply({"total":2,"catalog_addresses":1280,"observed_addresses":2,
+                        "raw_registers":[{"register_address":672,"function_code":3,"raw_uint16":510,"observed_at_utc":MEASURED},
+                                         {"register_address":588,"function_code":3,"raw_uint16":70,"observed_at_utc":MEASURED}]})
         elif path == "/api/v1/parallel/raw":
             self.reply({"total":1,"raw_registers":[{"register_address":672,"function_code":3,"raw_uint16":510}]})
         elif path == "/api/v1/config/manual-poll":
@@ -1286,6 +1290,12 @@ def run():
                             assert not page.locator("details.parallel-raw-viewer").first.get_attribute("open")
                             page.locator("details.parallel-raw-viewer summary").first.click()
                             assert page.locator("details.parallel-raw-viewer").first.get_attribute("open") is not None
+                            all_regs=page.locator("details.parallel-register-coverage").first
+                            all_regs.locator("summary").click()
+                            all_regs.get_by_role("button",name="Завантажити всі доступні адреси").click()
+                            all_regs.locator(".parallel-raw-row").first.wait_for()
+                            assert all_regs.locator(".parallel-raw-row").count()==2
+                            assert "2 із 1280" in all_regs.inner_text()
                         if route in {"trends","history","archive","parallel","pv","battery","grid","load"}:
                             page.wait_for_selector("#content .product-echarts[data-engine=echarts]",timeout=20000)
                             assert page.locator("#content .product-echarts[data-engine=error]").count()==0

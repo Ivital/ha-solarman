@@ -28,6 +28,18 @@ class FullRegisterScanTests(unittest.TestCase):
             extra.update(block)
         self.assertFalse(core & extra)
         self.assertEqual((core|extra)&addresses,addresses)
+    def test_latest_raw_query_uses_catalog_and_physical_sources(self):
+        from standalone import app
+        with patch.object(app,"rows",return_value=[]) as query:
+            self.assertEqual(app.latest_raw_register_rows(2),[])
+        sql,(catalog,device)=query.call_args.args
+        self.assertEqual(device,2)
+        self.assertIn("JOIN LATERAL",sql)
+        self.assertIn("r.quality='good'",sql)
+        self.assertIn("'rakurs_poll_worker','rakurs_full_scan'",sql)
+        self.assertEqual({r["address"] for r in json.loads(catalog) if r["fc"]==3},
+                         scan.catalog_addresses() | {a for g in plan_candidate_reads()["requests"]
+                         if g["function_code"]==3 for a in range(g["start_address"],g["start_address"]+g["register_count"])})
     def test_split_and_singleton_retry(self):
         state=scan.Sweep()
         state.queue.clear()
