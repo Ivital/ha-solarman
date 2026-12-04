@@ -248,6 +248,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/energy/heatmap":
             assert args.get("format")==["compact-v1"]
             self.reply({"metric":"pv","format":"compact-v1","start":"2025-01-01T00:00:00Z","members":[{"slot":1,"device":D1,"key":"pv_energy_total"}],"summary":{"expected_hours":3,"full_hours":1,"partial_hours":1,"excluded_hours":1,"full_total_kwh":0,"full_max_kwh":0},"cells":[["2025-01-01",2,0,"+0200","full",0,[["full",0,"2025-01-01T00:00:00Z","2025-01-01T01:00:00Z",2,3600]]],["2025-01-01",3,0,"+0200","partial",1,[["partial",1]]],["2025-01-01",4,0,"+0200","missing",None,[["missing",None]]]]})
+        elif path == "/api/v1/battery/profile":
+            self.reply({"state":"configured","profile":{"manufacturer":"Deye","model":"SE-G5.1 Pro-B","module_count":6,"nominal_kwh":30.72,"actual_capacity_verified":False,"physical_topology_verified":False}})
         elif path == "/api/v1/battery/night-plan":
             self.reply({"state":"feasible_scenario","parameters":{"pv_mode":"zero"},"summary":{"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":4,"pv_kwh":0,"excess_pv_kwh":0,"end_soc":20},"hours":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","history_samples":7,"scenario_load_kwh":4,"pv_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0}]})
         elif path == "/api/v1/battery/analytics":
@@ -788,6 +790,9 @@ def run():
                             battery_analytics.locator("summary").first.click()
                             battery_analytics.get_by_text("Еквівалентні повні цикли",exact=True).wait_for()
                             assert "Потрібна корисна ємність" in battery_analytics.inner_text()
+                            battery_analytics.get_by_role("button",name="Використати номінальну ємність").click()
+                            assert battery_analytics.locator("input[type=number]").input_value()=="30.72"
+                            assert "Фактична ємність" in battery_analytics.inner_text()
                             assert "1 / 24" in battery_analytics.inner_text()
                             assert "Режими роботи АКБ за лічильниками" in battery_analytics.inner_text()
                             assert "Середня інтенсивність обороту" in battery_analytics.inner_text()
@@ -801,6 +806,9 @@ def run():
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
                             night.locator("summary").first.click()
+                            night.get_by_role("button",name="Використати номінальну ємність").click()
+                            assert night.locator("input[type=number]").first.input_value()=="30.72"
+                            assert night.locator("input[type=number]").nth(1).input_value()==""
                             for i,value in enumerate(["10","20","20","2","3"]):
                                 night.locator("input[type=number]").nth(i).fill(value)
                             night.get_by_role("button",name="Розрахувати план заряджання").click()
@@ -809,6 +817,7 @@ def run():
                             night.screenshot(path=str(OUT/f"battery-night-plan-{width}-{theme}.png"))
                             page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
                             assert page.locator(".bms-summary").count()==1
+                            assert "За фото: 6 модулів" in page.locator(".bms-summary").inner_text()
                             assert page.locator(".product-bms-gauge").count()==2
                             page.locator(".product-bms-records > summary").click()
                             module=page.locator(".product-bms-module").first
@@ -823,6 +832,8 @@ def run():
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             page.locator(".product-battery-estimate summary").click()
                             inputs=page.locator(".product-battery-estimate input")
+                            page.locator(".product-battery-estimate").get_by_role("button",name="Використати номінальну ємність").click()
+                            assert inputs.nth(0).input_value()=="30.72"
                             inputs.nth(0).fill("20");inputs.nth(1).fill("20")
                             assert "10,4 кВт·год" in page.locator(".product-battery-estimate").inner_text()
                         if route=="load":
