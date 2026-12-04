@@ -313,6 +313,8 @@ def main() -> int:
     parser.add_argument("--execute", action="store_true",
                         help="insert exactly one synthetic read cycle into empty Rakurs tables")
     args = parser.parse_args()
+    if args.execute:
+        parser.error("Production archive accepts physical telemetry only; synthetic write mode retired")
     fields, ui_metrics, reg_addresses = prepare()
     print(f"P3_MODBUS_FIELDS={len(fields)}")
     print(f"P3_REGISTER_ADDRESSES={len(reg_addresses)}")

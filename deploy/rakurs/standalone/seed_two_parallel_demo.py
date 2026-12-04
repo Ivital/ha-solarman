@@ -410,6 +410,8 @@ def main():
     parser.add_argument("--execute", action="store_true",
                         help="backup, create additive schema and seed test data")
     args = parser.parse_args()
+    if args.execute:
+        parser.error("Production archive accepts physical telemetry only; synthetic write mode retired")
     fields, metrics, addresses = check_source()
     print(f"PARALLEL_TEST_DEVICES={len(DEVICE_KEYS)}")
     print(f"REGISTER_WORDS_PER_DEVICE={len(addresses)}")

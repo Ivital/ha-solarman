@@ -389,6 +389,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"fields":[{"field_key":"pv_power","field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED}],"register_count":1})
         elif path == "/api/v1/parallel/raw":
             self.reply({"total":1,"raw_registers":[{"register_address":672,"function_code":3,"raw_uint16":510}]})
+        elif path == "/api/v1/config/manual-poll":
+            self.reply({"available":True,"worker_online":False,"job":{"state":"idle"}})
         elif path == "/api/v1/config":
             self.reply({"available":True,"devices":[{"id":i,"device_key":key,"slot_no":i,"display_name":f"Deye №{i}","verified_connection":False,"enabled":False} for i,key in enumerate((D1,D2),1)],"shared_rs485_buses":[],"enabled":False,"interval_seconds":60,"worker_online":False})
         elif path == "/api/v1/devices":
@@ -589,7 +591,7 @@ def run():
                 page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                 for node in ("inv1","inv2"):
                     assert page.locator(f".rv7-desktop [data-motion={node}]").count()==0
-                    assert "AC: 3 кВт" not in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").text_content()
+                    assert not any("AC:" in v for v in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").all_text_contents())
                     assert page.locator(f".rv7-desktop [data-flow={node}]").get_attribute("data-flow-kw") is None
                 assert page.locator(".rv7-desktop [data-motion=battery][data-direction=forward]").count()==1
                 assert page.locator(".rv7-desktop [data-motion=grid]").count()==0
