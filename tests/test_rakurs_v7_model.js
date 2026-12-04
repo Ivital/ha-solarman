@@ -254,3 +254,13 @@ assert.equal(M.overviewPreferences(null).mobileKpis,false);
 assert.equal(M.overviewPreferences({mobileKpis:true}).mobileKpis,true);
 assert.equal(M.overviewPreferences({mobileKpis:"true"}).mobileKpis,false);
 console.log("RAKURS_V74_MOBILE_KPI_PREFERENCE=PASS");
+
+// V86.8: independent fresh physical data is visible, but cannot certify site totals.
+{
+ const stamp="2026-12-04T21:40:00Z",now=Date.parse(stamp)+30000;
+ const make=(slot,at)=>({slot_no:slot,device_key:"physical_"+slot,values:Object.fromEntries(["pv_power","load_power","battery_power","grid_power","battery_soc"].map(key=>[key,{value_decimal:key==="pv_power"?slot:1,unit:key==="battery_soc"?"%":"кВт",observed_at_utc:at,quality:"good",ingest_source:"rakurs_verified_decoder",register_verified:true,report_only:["load_power","battery_power","grid_power"].includes(key)}]))});
+ const view=M.snapshot({devices:[make(1,stamp),make(2,"2026-12-04T21:40:15Z")],status:{collector_active:true},now});
+ assert.equal(view.data_state,"live");assert.equal(view.system_verified,false);assert.equal(view.show_aggregate_pv,true);
+ assert.equal(view.reports.grid_power.reading.report_only,true);assert.equal(M.sharedFlow(view.reports.grid_power,"grid_power").direction,"unknown");
+ assert.equal(M.frameBalance(view).state,"missing");
+}
