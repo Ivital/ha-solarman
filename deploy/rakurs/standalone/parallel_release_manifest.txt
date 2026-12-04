@@ -17,6 +17,7 @@ weather_status.py
 weather_run.py
 pv_forecast.py
 pv_profile.py
+battery_profile.py
 alert_monitor.py
 templates/index.html
 templates/login.html

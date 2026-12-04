@@ -127,7 +127,7 @@ paths=[
  '/api/v1/signals','/api/v1/latest?keys=pv_power,battery_soc',
  '/api/v1/history?key=pv_power&hours=24',
  '/api/v1/events','/api/v1/devices',
- '/api/v1/batches','/api/v1/parallel','/api/v1/parallel/health',
+ '/api/v1/batches','/api/v1/parallel','/api/v1/parallel/health','/api/v1/battery/profile',
  '/api/v1/modbus-fields'
 ]
 failures=0
