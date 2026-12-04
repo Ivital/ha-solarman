@@ -40,6 +40,8 @@
       device_key:device?.device_key||null,
       slot_no:device?.slot_no||null,
       register_address:registerAddress,
+      report_only:item?.report_only===true,
+      physical_source:item?.ingest_source==="rakurs_verified_decoder",
       sign_verified:item?.sign_verified===true&&item?.register_verified===true,
       register_verified:item?.register_verified===true,
       scope:device?.device_key?"device_report":"unscoped"
@@ -130,15 +132,25 @@
       });
     });
     // All three physical gates + firmware/register semantics must be verified.
-    const isLive=Boolean(config.status?.collector_active===true&&
+    const systemVerified=Boolean(config.status?.collector_active===true&&
       config.status?.physical_topology_verified===true&&
       config.status?.register_semantics_verified===true&&reportedFresh&&
       SHARED_KEYS.every(key=>reports[key].comparison.status==="aligned"&&!reports[key].conflict));
+    const freshPhysical=item=>item.valid&&item.physical_source&&item.register_verified&&item.reported_quality==="good"&&fresh(item.observed_at_utc,now);
+    const partialLive=Boolean(config.status?.collector_active===true&&validReadings.some(freshPhysical));
+    const isLive=systemVerified||partialLive;
     const ctx={isLive,now};
     for(const pv of sources)pv.reading={...pv.reading,quality:quality(pv.reading,ctx)};
     for(const key of SHARED_KEYS){
-      reports[key].reading={...reports[key].reading,
-        quality:reports[key].conflict?"conflicting":quality(reports[key].reading,ctx)};
+      const report=reports[key];
+      // A projected register is a physical device report, not a verified site total.
+      // Prefer the freshest valid report; keep both in the engineer/inspector view.
+      if(report.reports.some(r=>r.report_only)){
+        const candidates=report.reports.filter(freshPhysical).sort((a,b)=>Date.parse(b.observed_at_utc)-Date.parse(a.observed_at_utc));
+        if(candidates.length)report.reading=candidates[0];
+      }
+      report.reading={...report.reading,
+        quality:report.conflict?"conflicting":quality(report.reading,ctx)};
     }
     // Batteries and grid are shared but reports may refer to inverter-local shares.
     // Keep sources visible; do not sum two reports and never assert system totals.
@@ -159,7 +171,9 @@
     // Even with aligned PV timestamps, a verified aggregate is still required.
     return Object.freeze({
       devices,sharedDevice,source:"MySQL",data_state:isLive?"live":validReadings.length?"archive":"missing",
-      updated_at_utc:last,generated,show_aggregate_pv:false,pv_time_aligned:alignedPv,
+      updated_at_utc:last,generated,system_verified:systemVerified,
+      show_aggregate_pv:alignedPv&&sources.every(x=>freshPhysical(x.reading)&&x.reading.number>=0&&["кВт","kW"].includes(x.reading.unit)),
+      pv_time_aligned:alignedPv,
       sources,reports,warnings,read_only:true,
       physical:{pv_arrays:2,inverters:2,load_nodes:1,battery_nodes:1,grid_nodes:1}
     });
@@ -172,7 +186,7 @@
     const pvs=snap.sources.map(x=>x.reading),keys=["load_power","battery_power","grid_power"];
     const shared=keys.map(k=>snap.reports[k]);
     const values=[...pvs,...shared.flatMap(r=>r.reports)];
-    if(values.length!==8||values.some(r=>!r?.valid||!r.observed_at_utc))return missing;
+    if(values.length!==8||values.some(r=>!r?.valid||!r.observed_at_utc||r.report_only))return missing;
     if(values.some(r=>!["кВт","kW"].includes(r.unit)))return {...missing,state:"unit_mismatch"};
     const stamp=values[0].observed_at_utc;
     if(values.some(r=>r.observed_at_utc!==stamp))return {...missing,state:"unaligned"};
@@ -213,6 +227,7 @@
   function sharedFlow(report,key){
     const reading=report?.reading;
     if(!reading?.valid)return {direction:"none",label:"Немає даних"};
+    if(reading.report_only)return {direction:"unknown",label:"Звіт · не сума"};
     const incompatible=(report.reports||[]).some(item=>item.valid&&item.unit!==reading.unit);
     if(incompatible)return {direction:"unknown",label:"Різні одиниці"};
     if(reading.number===0)return {direction:"none",label:"Очікування"};
