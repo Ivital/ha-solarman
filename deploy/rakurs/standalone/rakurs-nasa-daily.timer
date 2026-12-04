@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily recent NASA POWER archive repair
+
+[Timer]
+OnCalendar=*-*-* 04:20:00 Europe/Kyiv
+RandomizedDelaySec=25min
+Persistent=true
+Unit=rakurs-nasa-refresh@35.service
+
+[Install]
+WantedBy=timers.target

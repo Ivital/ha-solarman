@@ -1,0 +1,177 @@
+"""Independent, bounded replay of archived physical Modbus reads.
+
+No socket to equipment. Checkpoint and decoded evidence commit together.
+Only enabled, device-specific mappings are eligible. Raw data stays intact
+on any decoder failure. A DBA may reset the checkpoint for explicit replay.
+"""
+import argparse
+from datetime import timedelta
+import logging
+import os
+from pathlib import Path
+import stat
+import time
+import pymysql
+from .mysql_transport import VerifiedTLSConnection, mysql_tls_options
+from .modbus_wire import verify_read
+from .verified_decode import decode_binding, write_decoded, parse_json, DecodeError
+
+LOG=logging.getLogger(__name__)
+SOURCE_SQL="('rakurs_poll_worker','rakurs_full_scan')"
+BATCH=64
+
+
+def connect():
+    path=Path(os.environ["RAKURS_DECODER_PASSWORD_FILE"])
+    info=path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o077:
+        raise PermissionError("Unsafe decoder credentials")
+    password=path.read_text(encoding="utf-8").rstrip("\r\n")
+    if not password:
+        raise ValueError("Empty decoder credential")
+    return VerifiedTLSConnection(host="192.168.5.30",port=3306,database="rakurs",
+        user="rakurs_decoder",password=password,autocommit=False,charset="utf8mb4",
+        cursorclass=pymysql.cursors.DictCursor,connect_timeout=5,read_timeout=15,
+        write_timeout=10,**mysql_tls_options(require_verified=True))
+
+
+FRAME_SQL=("SELECT f.id AS frame_id,p.id AS poll_id,p.device_id,d.serial_number,"
+    "p.slave_id,p.transport,p.quality,p.ingest_source,f.captured_at_utc,f.function_code,"
+    "f.start_address,f.requested_count,f.status,f.request_bytes,f.response_bytes "
+    "FROM rakurs_modbus_frames f JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id "
+    "AND p.device_id=f.device_id JOIN rakurs_devices d ON d.id=p.device_id "
+    "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id ")
+
+
+def verified_frame(cur,frame):
+    if (frame["quality"]!="good" or frame["status"]!="ok" or
+            frame["function_code"] not in (3,4) or frame["ingest_source"] not in
+            ("rakurs_poll_worker","rakurs_full_scan")):
+        raise DecodeError("Nonphysical or failed frame")
+    cur.execute("SELECT register_address,raw_uint16,observed_at_utc,function_code,quality,ingest_source "
+                "FROM rakurs_modbus_register_samples WHERE poll_id=%s AND frame_id=%s "
+                "AND device_id=%s ORDER BY register_address",
+                (frame["poll_id"],frame["frame_id"],frame["device_id"]))
+    raw=cur.fetchall()
+    if ([r["register_address"] for r in raw]!=list(range(frame["start_address"],
+            frame["start_address"]+frame["requested_count"])) or any(
+            r["observed_at_utc"]!=frame["captured_at_utc"] or
+            r["function_code"]!=frame["function_code"] or r["quality"]!=frame["quality"] or
+            r["ingest_source"]!=frame["ingest_source"] for r in raw)):
+        raise DecodeError("Raw archive metadata mismatch")
+    words=[r["raw_uint16"] for r in raw]
+    verify_read(transport=frame["transport"],slave=frame["slave_id"],
+        fc=frame["function_code"],address=frame["start_address"],count=frame["requested_count"],
+        status="ok",request=bytes(frame["request_bytes"]),response=bytes(frame["response_bytes"]),
+        words=words,bits=[],wire_format="rtu" if frame["transport"]=="gateway" else None)
+    return dict(frame,words=words)
+
+
+def identity_for(cur,frame,addresses):
+    """Identity must be observed at or before the frame, not inferred later."""
+    result={}
+    seen={}
+    stamp=frame["captured_at_utc"]
+    for address in sorted(addresses):
+        cur.execute("SELECT r.frame_id FROM rakurs_modbus_register_samples r "
+                    "WHERE r.device_id=%s AND r.function_code=3 AND r.register_address=%s "
+                    "AND r.observed_at_utc BETWEEN %s AND %s AND r.quality='good' "
+                    "AND r.ingest_source IN "+SOURCE_SQL+" "
+                    "ORDER BY r.observed_at_utc DESC,r.poll_id DESC,r.frame_id DESC LIMIT 1",
+                    (frame["device_id"],address,stamp-timedelta(seconds=300),stamp))
+        row=cur.fetchone()
+        if not row:
+            continue
+        fid=row["frame_id"]
+        if fid not in seen:
+            cur.execute(FRAME_SQL+"WHERE f.id=%s",(fid,))
+            source=cur.fetchone()
+            if not source or source["device_id"]!=frame["device_id"] or source["slave_id"]!=frame["slave_id"]:
+                raise DecodeError("Identity source mismatch")
+            seen[fid]=verified_frame(cur,source)
+        source=seen[fid]
+        offset=address-source["start_address"]
+        if not 0<=offset<len(source["words"]):
+            raise DecodeError("Identity address mismatch")
+        result[str(address)]=source["words"][offset]
+    return result
+
+
+def step(db):
+    db.begin()
+    try:
+        with db.cursor() as cur:
+            cur.execute("SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1 FOR UPDATE")
+            position=cur.fetchone()
+            if not position:
+                raise DecodeError("Decoder migration missing")
+            cur.execute("SELECT b.*,f.unit AS field_unit,s.unit AS signal_unit "
+                        "FROM rakurs_decoder_bindings b JOIN rakurs_modbus_fields f ON f.id=b.field_id "
+                        "LEFT JOIN rakurs_signals s ON s.id=b.signal_id "
+                        "JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
+                        "JOIN rakurs_parallel_members m ON m.device_id=d.id "
+                        "WHERE b.enabled=1 AND d.kind='inverter' AND m.member_kind='physical' "
+                        "AND m.member_verified=1 AND m.transport_verified=1")
+            bindings=cur.fetchall()
+            if not bindings:
+                db.rollback()
+                return 0,0
+            cur.execute("SELECT id FROM rakurs_modbus_poll_runs WHERE id>%s ORDER BY id LIMIT %s",
+                        (position["last_poll_id"],BATCH))
+            ids=[r["id"] for r in cur.fetchall()]
+            if not ids:
+                db.rollback()
+                return 0,0
+            cur.execute(FRAME_SQL+"WHERE p.id IN ("+",".join(["%s"]*len(ids))+") "
+                        "AND p.quality='good' AND f.status='ok' AND p.ingest_source IN "+SOURCE_SQL+
+                        " AND f.function_code IN (3,4) ORDER BY p.id,f.sequence_no",tuple(ids))
+            frames=cur.fetchall()
+            written=0
+            for raw in frames:
+                candidates=[b for b in bindings if b["device_id"]==raw["device_id"] and
+                    b["function_code"]==raw["function_code"] and
+                    raw["start_address"]<=b["start_address"] and
+                    b["start_address"]+b["word_count"]<=raw["start_address"]+raw["requested_count"]]
+                if not candidates:
+                    continue
+                frame=verified_frame(cur,raw)
+                addresses={int(k) for b in candidates for k in parse_json(b["identity_words_json"])}
+                identity=identity_for(cur,frame,addresses)
+                for binding in candidates:
+                    result=decode_binding(binding,frame,identity)
+                    written+=int(write_decoded(db,binding,frame,result))
+            cur.execute("UPDATE rakurs_decoder_progress SET last_poll_id=%s,"
+                        "updated_at_utc=UTC_TIMESTAMP(6) WHERE id=1",(ids[-1],))
+        db.commit()
+        return len(ids),written
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run",action="store_true")
+    parser.add_argument("--once",action="store_true")
+    args=parser.parse_args()
+    if not args.run and not args.once:
+        print("DECODER_PREFLIGHT=PASS; MYSQL_WRITES=0; MODBUS_COMMANDS=0")
+        return
+    if os.getenv("RAKURS_DECODER_APPROVED")!="YES":
+        raise PermissionError("Explicit decoder approval required")
+    logging.basicConfig(level=logging.INFO)
+    while True:
+        db=connect()
+        try:
+            read,written=step(db)
+        finally:
+            db.close()
+        LOG.info("Decoder archived polls examined=%s fields written=%s",read,written)
+        if args.once:
+            return
+        if read<BATCH:
+            time.sleep(5)
+
+
+if __name__=="__main__":
+    main()

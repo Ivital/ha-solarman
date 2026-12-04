@@ -1,0 +1,133 @@
+name: Rakurs security audit
+on:
+  # Explicit release-branch fallback if the pull_request event is not delivered.
+  push:
+    branches: [feature/rakurs-v79-solar-ux]
+  pull_request:
+    branches: [feature/deye-trb145-monitoring]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  database:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: ['mysql:8.4', 'mariadb:11.4']
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      db:
+        image: ${{ matrix.engine }}
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-root-secret
+        ports:
+          - 3308:3306
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - run: python -m pip install flask pymysql cryptography
+      - name: Seed disposable schema and actual restricted SQL account
+        env:
+          CONTAINER: ${{ job.services.db.id }}
+        run: |
+          set -euo pipefail
+          admin() { docker exec -i -e MYSQL_PWD=ci-only-root-secret "$CONTAINER" sh -c 'if command -v mariadb >/dev/null; then exec mariadb --protocol=TCP -h127.0.0.1 -uroot; else exec mysql --protocol=TCP -h127.0.0.1 -uroot; fi'; }
+          ready=0
+          for attempt in $(seq 1 60); do
+            if printf 'SELECT 1;\n' | admin >/dev/null 2>&1; then ready=1; break; fi
+            sleep 2
+          done
+          test "$ready" = 1
+          {
+            cat tests/fixtures/rakurs_security_schema.sql
+            cat deploy/rakurs/standalone/auth_schema.sql
+            cat deploy/rakurs/standalone/mfa_schema.sql
+            cat deploy/rakurs/standalone/polling_config_schema.sql
+            python - <<'PY'
+          from werkzeug.security import generate_password_hash
+          password_hash=generate_password_hash("fixture-administrator-not-production",method="scrypt:32768:8:1")
+          print("INSERT INTO rakurs_users(username,password_hash,role,created_at_utc) VALUES ('admin','"+password_hash+"','admin',UTC_TIMESTAMP(6));")
+          import base64, hashlib
+          from cryptography.fernet import Fernet
+          key=base64.urlsafe_b64encode(b"fixture-only-mfa-key-32-bytes!!!!"[:32])
+          encrypted=Fernet(key).encrypt(b"fixture-only-totp-secret").hex()
+          recovery=hashlib.sha256(("1"*32).encode()).hexdigest()
+          print("INSERT INTO rakurs_user_mfa(user_id,secret_ciphertext) SELECT id,UNHEX('"+encrypted+"') FROM rakurs_users WHERE username='admin';")
+          print("INSERT INTO rakurs_mfa_recovery(user_id,code_hash) SELECT id,'"+recovery+"' FROM rakurs_users WHERE username='admin';")
+          PY
+            cat tests/fixtures/rakurs_security_grants.sql
+          } | admin
+      - name: Real privilege and concurrency acceptance
+        run: python tests/test_rakurs_security_db_ci.py
+  nginx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Check deployment syntax and real scoped Nginx
+        run: |
+          bash -n deploy/rakurs/standalone/deploy_parallel_ui.sh
+          bash -n deploy/rakurs/standalone/audit_unified_mysql_readonly.sh
+          bash tests/test_rakurs_nginx_ci.sh
+
+  mysql-tls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install client
+        run: python -m pip install pymysql cryptography
+      - name: Generate disposable CA and IP-SAN server certificate
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rakurs-tls
+          cd /tmp/rakurs-tls
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=RAKURS-CI-CA -keyout ca.key -out ca.crt
+          openssl req -newkey rsa:2048 -nodes -subj /CN=rakurs-fixture -keyout server.key -out server.csr
+          printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > extensions
+          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -extfile extensions -out server.crt
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=UNTRUSTED-CI-CA -keyout wrong.key -out wrong.crt
+          chmod 755 .
+          chmod 644 ca.crt wrong.crt server.crt
+          chmod 600 ca.key wrong.key server.key
+          mkdir -m 755 server
+          cp ca.crt server.crt server.key server/
+          sudo chown -R 999:999 server
+          sudo chmod 600 server/server.key
+      - name: Start isolated TLS and plaintext test databases
+        run: |
+          set -euo pipefail
+          for mode in secure plain; do
+            if [[ "$mode" == secure ]]; then
+              port=3309
+              options=(--ssl-ca=/tls/ca.crt --ssl-cert=/tls/server.crt --ssl-key=/tls/server.key --require_secure_transport=ON)
+            else
+              port=3310
+              options=(--tls-version= --require_secure_transport=OFF)
+            fi
+            docker run -d --name "rakurs-tls-$mode" -p "127.0.0.1:$port:3306" \
+              -e MYSQL_ROOT_PASSWORD=tls-ci-root-only -e MYSQL_DATABASE=tls_fixture \
+              -e MYSQL_USER=tls_fixture -e MYSQL_PASSWORD=tls-fixture-only \
+              -v /tmp/rakurs-tls/server:/tls:ro mysql:8.4 "${options[@]}"
+          done
+          for mode in secure plain; do
+            ready=0
+            for attempt in $(seq 1 90); do
+              if ! docker inspect -f '{{.State.Running}}' "rakurs-tls-$mode" | grep -qx true; then docker logs "rakurs-tls-$mode"; exit 1; fi
+              if [[ "$mode" == plain ]]; then client_options=(--ssl-mode=DISABLED --get-server-public-key); else client_options=(--ssl-mode=REQUIRED); fi
+              if docker exec "rakurs-tls-$mode" mysql --protocol=TCP -h127.0.0.1 "${client_options[@]}" -utls_fixture -ptls-fixture-only tls_fixture -e 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
+              sleep 2
+            done
+            if [[ "$ready" != 1 ]]; then docker logs "rakurs-tls-$mode"; exit 1; fi
+          done
+      - name: Verified handshake and negative cases
+        run: python tests/test_rakurs_mysql_tls_ci.py /tmp/rakurs-tls/ca.crt /tmp/rakurs-tls/wrong.crt
+      - name: Cleanup
+        if: always()
+        run: docker rm -f rakurs-tls-secure rakurs-tls-plain || true

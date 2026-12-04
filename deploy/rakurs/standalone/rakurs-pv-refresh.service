@@ -1,0 +1,28 @@
+[Unit]
+Description=RAKURS opt-in PV forecast snapshot refresh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=rakurs
+Group=rakurs
+WorkingDirectory=/opt/rakurs
+ExecStart=/var/lib/rakurs/.venv/bin/python -B -m standalone.pv_forecast --refresh
+TimeoutStartSec=45
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/cache/rakurs-weather
+InaccessiblePaths=-/etc/rakurs/mysql_password -/etc/rakurs/session_secret -/etc/rakurs/poller_mysql_password -/etc/rakurs-cams
+MemoryMax=128M
+TasksMax=16
+UMask=0077

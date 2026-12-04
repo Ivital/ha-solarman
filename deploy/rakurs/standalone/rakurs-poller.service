@@ -1,0 +1,43 @@
+[Unit]
+Description=RAKURS verified read-only Modbus polling agent
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/rakurs-poller/commissioned
+
+[Service]
+Type=simple
+User=rakurs-poller
+Group=rakurs-poller
+WorkingDirectory=/opt/rakurs-poller
+Environment=PYTHONPATH=/opt/rakurs-poller
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=RAKURS_MYSQL_REQUIRE_TLS=1
+Environment=RAKURS_POLL_COMMISSIONED=YES
+Environment=RAKURS_INGEST_DB_USER=rakurs_ingest
+Environment=RAKURS_INGEST_PASSWORD_FILE=/etc/rakurs-poller/mysql_password
+Environment=RAKURS_MYSQL_CA_FILE=/etc/rakurs-poller/mysql-ca.pem
+# Must be overridden at commissioning with the EXACT approved IPv4 address(es).
+Environment=RAKURS_ALLOWED_GATEWAY_IPS=
+ExecStart=/opt/rakurs-poller/.venv/bin/python -m standalone.poll_worker --run
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=/etc/rakurs /var/lib/rakurs /opt/rakurs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=256M
+TasksMax=24
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,505 @@
+#!/usr/bin/env bash
+# Fully isolated MySQL8 integration test of the guarded history import.
+# No production addresses, credentials, user data or networking to the plant.
+set -Eeuo pipefail
+umask 077
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DBNAME="rakurs"
+PASS="rakurs-only-ci-archive-20261125"
+NAME="rakurs-history-ci-$$"
+trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
+
+docker run -d --name "$NAME" --network none \
+  -e MYSQL_ROOT_PASSWORD="$PASS" -e MYSQL_DATABASE="$DBNAME" \
+  mysql:8.0 >/dev/null
+# No docker network means no MySQL port even on the runner.
+ready=0
+for attempt in $(seq 1 90); do
+  # The image starts a temporary socket-only server for initialization.
+  # Require authenticated TCP on the final server, inside network-none
+  # loopback only, then verify the socket used by the rest of this test.
+  if docker exec "$NAME" mysql --protocol=TCP -h127.0.0.1 --connect-timeout=2 \
+      -uroot "-p$PASS" "$DBNAME" --execute='SELECT 1' >/dev/null 2>&1 &&
+     docker exec "$NAME" mysql -uroot "-p$PASS" "$DBNAME" \
+      --execute='SELECT 1' >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 2
+done
+if [[ "$ready" != 1 ]]; then
+  echo 'INTEGRATION_MYSQL_FINAL_SERVER_READY=FAIL' >&2
+  exit 2
+fi
+echo 'INTEGRATION_MYSQL_FINAL_SERVER_READY=PASS'
+query() { docker exec -i "$NAME" mysql -uroot "-p$PASS" "$DBNAME" "$@"; }
+
+query < "$ROOT/deploy/rakurs/archive_mysql_schema.sql"
+query < "$ROOT/deploy/rakurs/standalone/auth_schema.sql"
+query < "$ROOT/deploy/rakurs/standalone/parallel_raw_modbus_schema.sql"
+query < "$ROOT/deploy/rakurs/standalone/modbus_full_schema.sql"
+query < "$ROOT/deploy/rakurs/standalone/polling_config_schema.sql"
+
+query <<'SQL'
+INSERT INTO rakurs_devices
+(id,device_key,kind,model,created_at_utc)
+VALUES (2,'sim_deye20k_parallel_1','simulation','SUN-20K-SG05LP3-EU-SM2',UTC_TIMESTAMP(6)),
+       (3,'sim_deye20k_parallel_2','simulation','SUN-20K-SG05LP3-EU-SM2',UTC_TIMESTAMP(6));
+INSERT INTO rakurs_parallel_groups
+(id,group_key,model,expected_inverters,battery_mode,topology_status,created_at_utc)
+VALUES (1,'deye_sun20k_parallel_shared_battery',
+'SUN-20K-SG05LP3-EU-SM2',2,'shared','unverified',UTC_TIMESTAMP(6));
+INSERT INTO rakurs_parallel_members
+(group_id,device_id,slot_no,member_kind,parallel_role,
+transport_verified,member_verified)
+VALUES (1,2,1,'simulation','unverified',0,0),
+       (1,3,2,'simulation','unverified',0,0);
+INSERT INTO rakurs_device_settings
+(device_id,display_name,enabled,updated_at_utc)
+VALUES (2,'Deye №1',0,UTC_TIMESTAMP(6)),
+       (3,'Deye №2',0,UTC_TIMESTAMP(6));
+
+INSERT INTO rakurs_signals
+(signal_key,label_uk,unit,verified,verification_note)
+VALUES ('pv_power','Сумарна потужність PV','кВт',0,'Synthetic sample');
+INSERT INTO rakurs_signals
+(signal_key,label_uk,unit,verified,verification_note)
+WITH RECURSIVE seq(n) AS (
+  SELECT 2 UNION ALL SELECT n+1 FROM seq WHERE n<316
+)
+SELECT CONCAT('signal_',n), CONCAT('Параметр ',n),'кВт',0,'Synthetic sample'
+FROM seq;
+
+INSERT INTO rakurs_modbus_fields
+(field_key,profile_name,group_name,field_name,platform,unit,
+registers_json,register_sets_json,created_at_utc)
+WITH RECURSIVE seq(n) AS (
+  SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<624
+)
+SELECT CONCAT('field_',n),'Deye P3','Info',
+       CONCAT('Field ',n),'sensor','W','[]','[]',UTC_TIMESTAMP(6)
+FROM seq;
+
+INSERT INTO rakurs_samples
+(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,
+quality,ingest_source)
+SELECT d.id,s.id,'2026-11-25 00:16:18.000000',
+'2026-11-25 00:16:18.000000',
+IF(s.signal_key='pv_power',5.1,2.3),
+'simulated','rakurs_parallel_sim_seed_v1'
+FROM rakurs_devices AS d CROSS JOIN rakurs_signals AS s;
+INSERT INTO rakurs_modbus_field_samples
+(device_id,field_id,observed_at_utc,received_at_utc,value_decimal,
+value_text,quality,ingest_source)
+SELECT d.id,f.id,'2026-11-25 00:16:18.000000',
+'2026-11-25 00:16:18.000000',1.5,
+IF(f.field_key='field_1','SIM-PROFILE-01-UNIT1',NULL),
+'simulated','rakurs_parallel_sim_seed_v1'
+FROM rakurs_devices AS d CROSS JOIN rakurs_modbus_fields AS f;
+
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,finished_at_utc,transport,slave_id,
+status,quality,ingest_source,request_count,response_count,created_at_utc)
+VALUES (2,'simdeye20k_parallel_1_v1','2026-11-25 00:16:18',
+'2026-11-25 00:16:18','simulation',NULL,'simulated','simulated',
+'rakurs_parallel_sim_seed_v1',1,1,UTC_TIMESTAMP(6)),
+(3,'simdeye20k_parallel_2_v1','2026-11-25 00:16:18',
+'2026-11-25 00:16:18','simulation',NULL,'simulated','simulated',
+'rakurs_parallel_sim_seed_v1',1,1,UTC_TIMESTAMP(6));
+INSERT INTO rakurs_ingest_batches
+(device_id,started_at_utc,finished_at_utc,received_count,accepted_count,status)
+VALUES (2,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),940,940,'simulated'),
+(3,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),940,940,'simulated');
+SQL
+
+docker cp "$ROOT/deploy/rakurs/standalone/populate_two_deye_history.sql" \
+  "$NAME:/tmp/populate_two_deye_history.sql"
+
+docker exec "$NAME" mysql -uroot "-p$PASS" "$DBNAME" \
+  --execute='source /tmp/populate_two_deye_history.sql'
+
+actual="$(docker exec "$NAME" mysql -uroot "-p$PASS" "$DBNAME" -N -B \
+  --execute="SELECT CONCAT(
+  (SELECT COUNT(*) FROM rakurs_devices),':',
+  (SELECT COUNT(*) FROM rakurs_samples),':',
+  (SELECT COUNT(*) FROM rakurs_modbus_field_samples),':',
+  (SELECT COUNT(*) FROM rakurs_parallel_members WHERE member_kind='archive'),':',
+  (SELECT COUNT(*) FROM rakurs_samples WHERE quality='generated'),':',
+  (SELECT COUNT(*) FROM rakurs_poll_settings WHERE enabled=1),':',
+  (SELECT COUNT(*) FROM rakurs_modbus_field_samples WHERE value_text LIKE 'SIM-PROFILE%'),':',
+  (SELECT IF(ABS(
+    (SELECT m.value_decimal FROM rakurs_samples AS m JOIN rakurs_signals AS sig
+      ON sig.id=m.signal_id WHERE m.device_id=2 AND sig.signal_key='pv_power'
+      ORDER BY m.observed_at_utc DESC LIMIT 1)-
+    (SELECT m.value_decimal FROM rakurs_samples AS m JOIN rakurs_signals AS sig
+      ON sig.id=m.signal_id WHERE m.device_id=3 AND sig.signal_key='pv_power'
+      ORDER BY m.observed_at_utc DESC LIMIT 1))>0.1,1,0)))")"
+test "$actual" = '2:212984:210912:2:212984:0:0:1' || {
+  echo "INTEGRATION_MYSQL_POSTVERIFY_FAIL=$actual" >&2
+  exit 2
+}
+# Refuse a repeat, never accidentally double-insert history.
+if docker exec "$NAME" mysql -uroot "-p$PASS" "$DBNAME" \
+    --execute='source /tmp/populate_two_deye_history.sql' >/dev/null 2>&1; then
+  echo 'INTEGRATION_IDEMPOTENCE_GUARD=FAIL: repeated source unexpectedly succeeded' >&2
+  exit 2
+fi
+echo 'INTEGRATION_MYSQL_POSTVERIFY=PASS'
+echo 'INTEGRATION_IDEMPOTENCE_GUARD=PASS'
+echo 'HARDWARE_MODBUS_COMMANDS=0'
+
+# Validate the exact production grant generator in the isolated MySQL8
+# instance; only the account host is changed to 127.0.0.1 for CI.
+query <<'SQL'
+CREATE USER 'rakurs_ingest'@'127.0.0.1' IDENTIFIED BY 'ci-ingest-only-password' REQUIRE SSL;
+SQL
+PYTHONPATH="$ROOT/deploy/rakurs/standalone" python3 - <<'PY' | query
+from provision_mysql_ingest import grants
+print(";\n".join(grants("127.0.0.1"))+";")
+PY
+ingest() {
+  docker exec -i "$NAME" mysql --protocol=TCP -h127.0.0.1 --ssl-mode=REQUIRED \
+    -urakurs_ingest -pci-ingest-only-password "$DBNAME" "$@"
+}
+ingest <<'SQL'
+START TRANSACTION;
+SELECT id,kind FROM rakurs_devices ORDER BY id LIMIT 1 FOR SHARE;
+SELECT modbus_address FROM rakurs_parallel_members LIMIT 1 FOR SHARE;
+SELECT payload_sha256 FROM rakurs_modbus_poll_fingerprints LIMIT 1 FOR SHARE;
+UPDATE rakurs_poll_runtime SET worker_heartbeat_utc=UTC_TIMESTAMP(6) WHERE id=1;
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,created_at_utc)
+VALUES (2,'ci_ingest_permission_fixture',UTC_TIMESTAMP(6),'gateway',1,'complete','good','ci_fixture',UTC_TIMESTAMP(6));
+SET @poll=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_frames
+(poll_id,device_id,sequence_no,captured_at_utc,function_code,start_address,requested_count,status)
+VALUES (@poll,2,1,UTC_TIMESTAMP(6),3,0,1,'ok');
+SET @frame=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_register_samples
+(poll_id,frame_id,device_id,observed_at_utc,function_code,register_address,raw_uint16,quality,ingest_source)
+VALUES (@poll,@frame,2,UTC_TIMESTAMP(6),3,0,5,'good','ci_fixture');
+INSERT INTO rakurs_modbus_poll_fingerprints(poll_id,payload_sha256,created_at_utc)
+VALUES (@poll,REPEAT('a',64),UTC_TIMESTAMP(6));
+INSERT INTO rakurs_device_events(device_id,observed_at_utc,severity,event_code,message,source)
+VALUES (2,UTC_TIMESTAMP(6),'warning','CI_GRANT_TEST','Rollback-only privilege fixture','ci_fixture');
+ROLLBACK;
+SQL
+# The actual collector must not have rights to change metadata, polling
+# switches, fingerprints, auth or historical measurements.
+for statement in \
+  'UPDATE rakurs_devices SET kind=kind WHERE 1=0' \
+  'UPDATE rakurs_poll_settings SET enabled=enabled WHERE 1=0' \
+  'UPDATE rakurs_modbus_poll_fingerprints SET payload_sha256=payload_sha256 WHERE 1=0' \
+  'DELETE FROM rakurs_modbus_poll_runs WHERE 1=0' \
+  'SELECT id FROM rakurs_users LIMIT 0' \
+  'INSERT INTO rakurs_samples SELECT * FROM rakurs_samples WHERE 1=0' \
+  'INSERT INTO rakurs_modbus_field_samples SELECT * FROM rakurs_modbus_field_samples WHERE 1=0'
+do
+    if ingest --execute="$statement" >/dev/null 2>&1; then
+        echo "INGEST_PRIVILEGE_DENIAL=FAIL" >&2
+        exit 2
+    fi
+done
+if docker exec "$NAME" mysql --protocol=TCP -h127.0.0.1 --ssl-mode=DISABLED \
+   -urakurs_ingest -pci-ingest-only-password "$DBNAME" --execute='SELECT 1' >/dev/null 2>&1; then
+    echo "INGEST_TLS_REQUIRED=FAIL" >&2
+    exit 2
+fi
+echo 'INGEST_SHARED_LOCKS_AND_PRIVILEGE_DENIAL=PASS'
+echo 'INGEST_TLS_REQUIRED=PASS'
+
+# Validate the new command mailbox using actual MySQL 8 permissions. All
+# users and fixtures remain inside this network-none Docker instance.
+query <<'SQL'
+CREATE USER IF NOT EXISTS 'rakurs_web'@'127.0.0.1' IDENTIFIED BY 'ci-web-only-password' REQUIRE SSL;
+SQL
+sed "s/@'192.168.5.31'/@'127.0.0.1'/g" \
+  "$ROOT/deploy/rakurs/standalone/manual_poll_schema.sql" | query
+web() {
+  docker exec -i "$NAME" mysql --protocol=TCP -h127.0.0.1 --ssl-mode=REQUIRED \
+    -urakurs_web -pci-web-only-password "$DBNAME" "$@"
+}
+web <<'SQL'
+UPDATE rakurs_poll_manual SET request_id=REPEAT('a',32),device_id=2,state='queued',
+requested_at_utc=UTC_TIMESTAMP(6) WHERE id=1;
+SQL
+ingest <<'SQL'
+UPDATE rakurs_poll_manual SET worker_seen_utc=UTC_TIMESTAMP(6),state='running',
+started_at_utc=UTC_TIMESTAMP(6) WHERE id=1;
+UPDATE rakurs_poll_manual SET state='complete',finished_at_utc=UTC_TIMESTAMP(6) WHERE id=1;
+SQL
+test "$(web -N -B --execute='SELECT state FROM rakurs_poll_manual WHERE id=1')" = complete
+if ingest --execute="UPDATE rakurs_poll_manual SET device_id=3 WHERE id=1" >/dev/null 2>&1 ||
+   web --execute="UPDATE rakurs_poll_manual SET worker_seen_utc=UTC_TIMESTAMP(6) WHERE id=1" >/dev/null 2>&1; then
+  echo 'MANUAL_POLL_PRIVILEGE_DENIAL=FAIL' >&2
+  exit 2
+fi
+echo 'MANUAL_POLL_SCHEMA_AND_PRIVILEGES=PASS'
+query < "$ROOT/deploy/rakurs/standalone/verified_decode_schema.sql"
+query <<'SQL'
+CREATE USER 'rakurs_decoder'@'127.0.0.1' IDENTIFIED BY 'ci-decoder-only-password' REQUIRE SSL;
+SQL
+sed "s/@'192.168.5.31'/@'127.0.0.1'/g" "$ROOT/deploy/rakurs/standalone/verified_decode_grants.sql" | query
+decoder() {
+  docker exec -i "$NAME" mysql --protocol=TCP -h127.0.0.1 --ssl-mode=REQUIRED -urakurs_decoder -pci-decoder-only-password "$DBNAME" "$@"
+}
+decoder <<'SQL'
+START TRANSACTION;
+SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1 FOR UPDATE;
+UPDATE rakurs_decoder_progress SET last_poll_id=0,updated_at_utc=UTC_TIMESTAMP(6) WHERE id=1;
+COMMIT;
+SELECT COUNT(*) FROM rakurs_decoder_bindings;
+SQL
+if decoder --execute="UPDATE rakurs_decoder_bindings SET enabled=1 WHERE 1=0" >/dev/null 2>&1 ||
+   decoder --execute="DELETE FROM rakurs_modbus_register_samples WHERE 1=0" >/dev/null 2>&1 ||
+   decoder --execute="INSERT INTO rakurs_device_events(device_id,observed_at_utc,severity,event_code,message,source) VALUES(2,UTC_TIMESTAMP(6),'info','CI','CI','CI')" >/dev/null 2>&1; then
+  echo 'DECODER_PRIVILEGE_DENIAL=FAIL' >&2
+  exit 2
+fi
+echo 'DECODER_SCHEMA_AND_PRIVILEGES=PASS'
+
+# Distinct addresses, times, devices and provenance; use only the
+# isolated CI database to exercise the production latest-register query.
+query <<'SQL'
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,created_at_utc)
+VALUES (2,'ci_raw_latest_1','2026-12-04 12:00:00','gateway',1,'complete','good','rakurs_poll_worker',UTC_TIMESTAMP(6));
+SET @p=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_frames
+(poll_id,device_id,sequence_no,captured_at_utc,function_code,start_address,requested_count,status)
+VALUES (@p,2,1,'2026-12-04 12:00:00',3,588,1,'ok');
+SET @f=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_register_samples
+(poll_id,frame_id,device_id,observed_at_utc,function_code,register_address,raw_uint16,quality,ingest_source)
+VALUES (@p,@f,2,'2026-12-04 12:00:00',3,588,69,'good','rakurs_poll_worker');
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,created_at_utc)
+VALUES (2,'ci_raw_latest_2','2026-12-04 12:01:00','gateway',1,'complete','good','rakurs_full_scan',UTC_TIMESTAMP(6));
+SET @p=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_frames
+(poll_id,device_id,sequence_no,captured_at_utc,function_code,start_address,requested_count,status)
+VALUES (@p,2,1,'2026-12-04 12:01:00',3,588,1,'ok'),
+       (@p,2,2,'2026-12-04 12:01:00',3,102,1,'ok');
+INSERT INTO rakurs_modbus_register_samples
+(poll_id,frame_id,device_id,observed_at_utc,function_code,register_address,raw_uint16,quality,ingest_source)
+SELECT @p,id,2,'2026-12-04 12:01:00',3,start_address,IF(start_address=588,70,600),'good','rakurs_full_scan'
+FROM rakurs_modbus_frames WHERE poll_id=@p;
+SQL
+
+# Execute the actual application analytics SELECTs against this isolated database.
+# Test counters are inserted only after the history import and exact-count checks.
+query <<'SQL'
+INSERT INTO rakurs_signals(signal_key,label_uk,unit,verified,verification_note)
+VALUES ('pv_energy_total','PV counter','кВт·год',0,'CI fixture'),
+       ('grid_import_total','Import counter','кВт·год',0,'CI fixture');
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+SELECT 2,s.id,t.stamp,t.stamp,CASE WHEN s.signal_key='pv_energy_total' THEN t.pv ELSE t.imp END,'generated','ci_energy_counter'
+FROM rakurs_signals s CROSS JOIN (
+  SELECT '2026-11-25 00:00:00' AS stamp,10.5 AS pv,7 AS imp
+  UNION ALL SELECT '2026-11-25 00:10:00',11.7,3
+  UNION ALL SELECT '2026-11-25 00:16:18',13.7,4
+) t WHERE s.signal_key IN ('pv_energy_total','grid_import_total');
+SQL
+query <<'SQL'
+SET SESSION cte_max_recursion_depth=2000;
+INSERT INTO rakurs_signals(signal_key,label_uk,unit,verified,verification_note) VALUES ('ci_dense_signal','Dense chart fixture','кВт',0,'CI fixture');
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n<1199)
+SELECT 2,s.id,TIMESTAMPADD(SECOND,n,'2026-11-24 12:30:00.123456'),
+'2026-11-24 13:00:00',CASE WHEN n=600 THEN 10000 WHEN n=601 THEN -9000 ELSE MOD(n,9) END,'generated','ci_chart_resolution'
+FROM rakurs_signals s CROSS JOIN seq WHERE s.signal_key='ci_dense_signal';
+SQL
+# V71 exact boundary, null, reset, multi-device and missing-hour fixtures.
+# Outside the existing history count and cursor tests' time range.
+query <<'SQL'
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+SELECT d.id,s.id,t.stamp,t.stamp,CASE WHEN t.val IS NULL THEN NULL ELSE t.val+d.id END,'generated','ci_v71_boundary'
+FROM rakurs_devices d CROSS JOIN rakurs_signals s CROSS JOIN (
+  SELECT '2026-10-25 00:00:00.000000' AS stamp,10 AS val
+  UNION ALL SELECT '2026-10-25 00:59:59.999999',12
+  UNION ALL SELECT '2026-10-25 01:00:00.000000',13
+  UNION ALL SELECT '2026-10-25 01:00:00.000001',NULL
+  UNION ALL SELECT '2026-10-25 01:40:00.000000',2
+  UNION ALL SELECT '2026-10-25 01:50:00.000000',1
+  UNION ALL SELECT '2026-10-25 02:00:00.000000',4
+  UNION ALL SELECT '2026-10-25 04:10:00.000000',1
+  UNION ALL SELECT '2026-10-25 05:00:00.000000',3
+  UNION ALL SELECT '2026-10-25 06:10:00.000000',1
+  UNION ALL SELECT '2026-10-25 06:10:00.000001',2
+) t WHERE s.signal_key IN ('pv_energy_total','grid_import_total','pv_power');
+-- Prior-day data, including the exact Kyiv midnight shared boundary.
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+SELECT d.id,s.id,t.stamp,t.stamp,t.val+d.id,'generated','ci_v72_causal_range'
+FROM rakurs_devices d CROSS JOIN rakurs_signals s CROSS JOIN (
+  SELECT '2026-10-24 19:00:00.000000' AS stamp,4 AS val
+  UNION ALL SELECT '2026-10-24 20:00:00.000000',5
+  UNION ALL SELECT '2026-10-24 20:59:59.999999',6
+  UNION ALL SELECT '2026-10-24 21:00:00.000000',7
+) t WHERE s.signal_key IN ('pv_energy_total','grid_import_total');
+SQL
+RAKURS_CI_CONTAINER="$NAME" RAKURS_CI_PASSWORD="$PASS" PYTHONPATH="$ROOT/deploy/rakurs" python3 - <<'PY'
+import os
+import subprocess
+from datetime import datetime
+from decimal import Decimal
+from unittest.mock import patch
+from standalone import app as module
+
+def literal(value):
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, datetime):
+        value = value.isoformat(sep=" ")
+    assert isinstance(value, str)
+    assert chr(92) not in value
+    return "'" + value.replace("'", "''") + "'"
+
+def query(sql, params=()):
+    assert sql.lstrip().upper().startswith(("SELECT ", "WITH "))
+    statement = sql % tuple(literal(p) for p in params)
+    cmd = ["docker", "exec", "-i", os.environ["RAKURS_CI_CONTAINER"], "mysql",
+           "-uroot", "-p" + os.environ["RAKURS_CI_PASSWORD"], "rakurs", "--batch", "--raw"]
+    result = subprocess.run(cmd, input=statement, text=True, capture_output=True)
+    if result.returncode:
+        raise AssertionError("Isolated MySQL query failed: "+result.stderr)
+    lines = result.stdout.splitlines()
+    if len(lines) < 2:
+        return []
+    names = lines[0].split("\t")
+    rows = []
+    for line in lines[1:]:
+        row = dict(zip(names, line.split("\t")))
+        for key, value in row.items():
+            if value == "NULL":
+                row[key] = None
+            elif key in {"stamp", "t", "first_at", "last_at", "observed_at_utc", "received_at_utc"}:
+                row[key] = datetime.fromisoformat(value)
+            elif key in {"samples", "decreases"}:
+                row[key] = int(value)
+            elif key in {"opening_value", "closing_value", "value_decimal"}:
+                row[key] = Decimal(value)
+        rows.append(row)
+    return rows
+
+def one(sql, params=()):
+    result = query(sql, params)
+    return result[0] if result else None
+
+with patch.object(module,"rows",side_effect=query):
+    raw=module.latest_raw_register_rows(2)
+    values={int(r["register_address"]):int(r["raw_uint16"]) for r in raw}
+    assert values=={102:600,588:70},values
+    assert not module.latest_raw_register_rows(3)
+print("INTEGRATION_MYSQL_FULL_RAW_LATEST=PASS")
+
+with patch.object(module, "selected_overview_device_id", return_value=2), patch.object(module, "one", side_effect=one), patch.object(module, "rows", side_effect=query):
+    with module.app.test_request_context("/api/v1/energy?period=day"):
+        data = module.energy().get_json()
+        items = {r["key"]: r for r in data["counters"]}
+        assert Decimal(items["pv_energy_total"]["value"]) == Decimal("3.2"), items
+        assert items["grid_import_total"]["value"] is None, items
+        assert items["grid_import_total"]["decreases"] == 1
+        assert data["start"] == "2026-11-24T22:00:00Z", data
+    with module.app.test_request_context("/api/v1/latest?keys=pv_energy_total,grid_import_total"):
+        result = module.latest().get_json()
+        assert Decimal(result["values"]["pv_energy_total"]["value_decimal"]) == Decimal("13.7")
+        assert Decimal(result["values"]["grid_import_total"]["value_decimal"]) == Decimal("4")
+    with module.app.test_request_context("/api/v1/history?key=pv_energy_total&hours=24&anchor=latest"):
+        data = module.history().get_json()
+        assert len(data["points"]) == 3, data
+    from datetime import timedelta
+    start=datetime(2026,11,24,12,30,0,123456)
+    end=start+timedelta(seconds=1199)
+    overview=module.chart_points(2,"ci_dense_signal",start,end)
+    assert overview["resolution"]=="extrema" and overview["sample_count"]==1200, overview["sample_count"]
+    points=overview["points"]
+    assert len(points)<=960
+    assert max(Decimal(r["value_decimal"]) for r in points)==Decimal("10000")
+    assert min(Decimal(r["value_decimal"]) for r in points)==Decimal("-9000")
+    assert points[0]["observed_at_utc"]==module.serialize(start)
+    assert points[-1]["observed_at_utc"]==module.serialize(end)
+    packed=module.compact_chart_points(overview)
+    assert [dict(zip(packed["columns"],r)) for r in packed["points"]]==points
+    import json
+    print("INTEGRATION_MYSQL_V71_CHART_WIRE=PASS",len(json.dumps(overview)),len(json.dumps(packed)))
+    from urllib.parse import urlencode
+    params={"key":"ci_dense_signal","start":module.serialize(start),"end":module.serialize(end)}
+    with module.app.test_request_context("/api/v1/history/range?"+urlencode(params)):
+        first=module.history_range().get_json()
+    assert len(first["points"])==1000 and first["truncated"]
+    params["before"]=first["next_before"]
+    with module.app.test_request_context("/api/v1/history/range?"+urlencode(params)):
+        second=module.history_range().get_json()
+    assert len(second["points"])==200 and not second["truncated"]
+    assert len({r["observed_at_utc"] for r in first["points"]+second["points"]})==1200
+with patch.object(module,"rows",side_effect=query),module.app.test_request_context():
+    buckets=module.profile_bounds(datetime(2026,10,25),"day")
+    assert len(buckets)==25
+    requests=[(2,["pv_energy_total","grid_import_total"]),(3,["pv_energy_total"])]
+    old=module.hourly_counter_batch_rows(requests,buckets)
+    new=module.heatmap_range_rows(requests,buckets)
+    order=lambda r:(int(r["device_id"]),int(r["bucket"]),r["signal_key"],r["unit"])
+    def normalized(data):
+        return sorted([{**r,**{k:Decimal(r[k]) if r[k] is not None else None for k in ("n","valid_n","opening","closing","decreases","max_gap_us")}} for r in data],key=order)
+    assert old and normalized(old)==normalized(new),(old,new)
+    assert any(int(r["n"])>int(r["valid_n"]) for r in new),"V71 null fixture missing"
+    # Isolated pair in a single hour: the maximum gap must actually be 1 us.
+    pair=[r for r in new if r["first_at"]==datetime(2026,10,25,6,10)]
+    assert len(pair)==3 and all(int(r["n"])==2 and int(r["max_gap_us"])==1 and int(r["decreases"])==0 for r in pair),("V71 microsecond/gap isolation",pair)
+    assert any(int(r["decreases"])==1 for r in new),"V71 reset fixture missing"
+    assert all(int(r["decreases"])<=1 for r in new),"V71 cross-hour false reset"
+    assert {int(r["device_id"]) for r in new}=={2,3}
+    previous=module.profile_bounds(datetime(2026,10,24),"day")
+    offset=len(previous)
+    segmented=module.hourly_counter_segment_rows([(2,["pv_energy_total"],0),(2,["grid_import_total"],offset),(3,["pv_energy_total"],offset)],previous+buckets)
+    daily=[{**r,"bucket":str(int(r["bucket"])-offset)} for r in segmented if int(r["bucket"])>=offset]
+    assert normalized(old)==normalized(daily),"V72 segmented day parity"
+    baseline=[{**r,"device_id":"2"} for r in module.hourly_counter_rows(2,["pv_energy_total"],previous)]
+    actual=[r for r in segmented if int(r["bucket"])<offset and r["device_id"]=="2" and r["signal_key"]=="pv_energy_total"]
+    assert len(baseline)>=2 and normalized(baseline)==normalized(actual),"V72 causal history parity"
+    # Other channels may contribute only the single exact midnight boundary
+    # to the preceding bucket. No earlier samples may enter their range.
+    boundary_only=[r for r in segmented if int(r["bucket"])<offset and (r["device_id"],r["signal_key"])!=("2","pv_energy_total")]
+    assert len(boundary_only)==2 and all(r["first_at"]==r["last_at"]==buckets[0][0] and int(r["n"])==1 for r in boundary_only),"V72 unrelated history leaked"
+    print("INTEGRATION_MYSQL_V72_SEGMENTED_COUNTERS=PASS")
+    for ids in ([{"id":2}],[{"id":2},{"id":3}]):
+        lo,hi=buckets[0][0],buckets[-1][1]
+        old_samples=module.analytics_sample_rows(ids,["pv_power"],lo,hi,legacy=True)
+        new_samples=module.analytics_sample_rows(ids,["pv_power"],lo,hi)
+        sample_order=lambda r:(r["t"],r["device_id"],r["signal_key"],str(r["v"]))
+        assert old_samples and sorted(old_samples,key=sample_order)==sorted(new_samples,key=sample_order)
+        with patch.object(module,"INVERTER_ANALYTICS_LIMIT",3):
+            assert len(module.analytics_sample_rows(ids,["pv_power"],lo,hi))==4
+print("INTEGRATION_MYSQL_V71_EXACT_BOUNDARIES_AND_BOUNDED_SAMPLES=PASS")
+print("INTEGRATION_MYSQL_ADAPTIVE_HISTORY_AND_RAW_CURSOR=PASS")
+print("INTEGRATION_MYSQL_ANALYTICS_COUNTERS_BATCH_LATEST_AND_ARCHIVE=PASS")
+PY
+
+
+# Verify the exact shared-signal migration, including refusal of measured rows,
+# repeatability and preservation of the other signals, in isolated MySQL only.
+query <<'SQL'
+INSERT INTO rakurs_signals(signal_key,label_uk,unit,verified,verification_note)
+VALUES ('load_power','Load','кВт',0,'CI fixture'),('battery_soc','SOC','%',0,'CI fixture');
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+SELECT d.id,s.id,'2026-11-25 00:16:18.000786','2026-11-25 00:16:18',
+ CASE WHEN s.signal_key='load_power' THEN IF(d.id=2,6.4,6.816) ELSE IF(d.id=2,72,73.8) END,
+ 'generated','rakurs_preview_history'
+FROM rakurs_devices d CROSS JOIN rakurs_signals s WHERE s.signal_key IN ('load_power','battery_soc');
+SQL
+# The CI history fixture has precisely two archive members, polling disabled.
+for attempt in 1 2; do
+  output="$(query < "$ROOT/deploy/rakurs/standalone/sync_shared_archive.sql")"
+  echo "$output"
+  grep -Fq 'SHARED_ARCHIVE_SYNC=PASS' <<<"$output"
+done
+actual="$(query -N -B --execute="SELECT CONCAT(s.signal_key,':',a.value_decimal,':',b.value_decimal) FROM rakurs_samples a JOIN rakurs_samples b ON b.device_id=3 AND a.signal_id=b.signal_id AND a.observed_at_utc=b.observed_at_utc JOIN rakurs_signals s ON s.id=a.signal_id WHERE a.device_id=2 AND s.signal_key IN ('load_power','battery_soc') ORDER BY s.signal_key")"
+test "$actual" = $'battery_soc:72.000000000:72.000000000\nload_power:6.400000000:6.400000000'
+# Refuse if raw/physical data enters the target, even when a difference exists.
+query --execute="UPDATE rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id SET m.quality='measured',m.value_decimal=75 WHERE m.device_id=3 AND s.signal_key='battery_soc'"
+if query < "$ROOT/deploy/rakurs/standalone/sync_shared_archive.sql" >/dev/null 2>&1; then
+  echo 'SHARED_ARCHIVE_PHYSICAL_GUARD=FAIL';exit 2
+fi
+test "$(query -N -B --execute="SELECT m.value_decimal FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id WHERE m.device_id=3 AND s.signal_key='battery_soc'")" = '75.000000000'
+echo 'SHARED_ARCHIVE_MYSQL_TRANSACTION_AND_GUARDS=PASS'

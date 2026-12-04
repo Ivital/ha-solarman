@@ -1,0 +1,259 @@
+"use strict";
+/* Route-local engineering views. Dependencies are injected by the dashboard; no boot side effects. */
+(function(root){
+  function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty}){
+const groupLabels={"Info":"Ідентифікація","Control":"Керування","Settings":"Налаштування","Grid Parameters":"Параметри мережі","Work Mode":"Режим роботи"};
+function groupLabel(name){return groupLabels[name]||name||"Інше";}
+const fieldLabels={
+  "Device":"Тип пристрою","Device Modbus Address":"Адреса Modbus","Device Protocol Version":"Версія протоколу",
+  "Device Serial Number":"Серійний номер","Device Rated Power":"Номінальна потужність",
+  "Device MPPTs":"Кількість MPPT","Device Phases":"Кількість фаз",
+  "Battery Equalization":"Напруга вирівнювання АКБ","Battery Absorption":"Напруга абсорбції АКБ",
+  "Battery Float":"Напруга підтримання АКБ","Battery Capacity":"Ємність АКБ",
+  "Battery Max Charging Current":"Максимальний струм заряду","Battery Max Discharging Current":"Максимальний струм розряду",
+  "Battery Shutdown SOC":"SOC вимкнення","Battery Restart SOC":"SOC повторного запуску","Battery Low SOC":"Низький SOC",
+  "Grid Voltage":"Напруга мережі","Time of Use":"Розклад роботи"
+};
+Object.assign(fieldLabels,{
+ "Device MCU Board Version":"Версія плати MCU","Device ACI Version":"Версія ACI","Device MCU Version":"Версія MCU",
+ "Device Control Board Firmware Version":"Прошивка плати керування","Device Communication Board Firmware Version":"Прошивка плати зв’язку",
+ "Device Self-check":"Самоперевірка пристрою","Self-check time":"Час самоперевірки","Date & Time":"Дата й час","Summer time":"Літній час",
+ "Battery Control Mode":"Режим керування АКБ","Battery Empty":"Напруга розрядженої АКБ","Zero Export power":"Потужність нульового експорту",
+ "Battery Equalization Cycle":"Період вирівнювання АКБ","Battery Equalization Time":"Тривалість вирівнювання АКБ",
+ "Battery Temperature Compensation":"Температурна компенсація АКБ","Battery Operation Mode":"Режим роботи АКБ",
+ "Battery Wake Up":"Пробудження АКБ","Battery Resistance":"Опір АКБ","Battery Charging efficiency":"Ефективність заряджання АКБ",
+ "Battery Shutdown Voltage":"Напруга вимкнення АКБ","Battery Restart Voltage":"Напруга повторного запуску АКБ","Battery Low Voltage":"Низька напруга АКБ",
+ "Generator Operating Time":"Час роботи генератора","Generator Cooling Time":"Час охолодження генератора",
+ "Battery Generator Charging Start Voltage":"Напруга початку заряду від генератора","Battery Generator Charging Start":"Поріг початку заряду від генератора",
+ "Battery Generator Charging Current":"Струм заряду від генератора","Battery Grid Charging Start Voltage":"Напруга початку заряду від мережі",
+ "Battery Grid Charging Start":"Поріг початку заряду від мережі","Battery Grid Charging Current":"Струм заряду від мережі",
+ "Battery Generator Charging":"Заряд АКБ від генератора","Battery Grid Charging":"Заряд АКБ від мережі",
+ "Generator":"Генератор","IO Mode":"Режим вводу/виводу","SmartLoad Off Voltage":"Напруга вимкнення SmartLoad",
+ "SmartLoad Off":"Вимкнення SmartLoad","SmartLoad On Voltage":"Напруга ввімкнення SmartLoad","SmartLoad On":"Ввімкнення SmartLoad",
+ "Generator Min PV Power":"Мінімальна потужність PV для генератора","Charging Signal":"Сигнал заряджання",
+ "Energy Pattern":"Профіль енергоспоживання","Work Mode":"Режим роботи","Export Surplus Power":"Потужність експорту надлишків",
+ "Export Surplus":"Експорт надлишків","Export Asymmetry":"Асиметрія експорту","PV Power":"Потужність PV",
+ "MPPT multi-point scanning":"Багатоточкове сканування MPPT","Microinverter Export cut-off":"Відсікання експорту мікроінвертора",
+ "Generator Peak shaving":"Обмеження піків генератора","Grid Peak shaving":"Обмеження піків мережі",
+ "Generator On Grid":"Генератор у режимі мережі","Off Grid":"Автономний режим"
+});
+function fieldLabel(name){
+  if(Object.prototype.hasOwnProperty.call(fieldLabels,name))return fieldLabels[name];
+  const p=/^Program ([1-6]) (Time|Power|Voltage|SOC|Charging)$/.exec(name||"");
+  if(p)return "Програма "+p[1]+" · "+({Time:"час",Power:"потужність",Voltage:"напруга",SOC:"SOC",Charging:"заряджання"}[p[2]]);
+  return name||"";
+}
+function fieldQuality(f){
+  if(f.value_decimal==null&&f.value_text==null)return "Немає запису";
+  if(["generated","simulated","demo","synthetic"].includes(f.quality))return "Запис не з обладнання";
+  return f.quality==="good"?"Вимірювання":f.quality==="valid"?"Валідний запис":f.quality?"Якість: "+f.quality:"Якість не вказана";
+}
+function pageControls(host,drawPage){
+  const bar=element("div","engineering-pagination");
+  const prev=element("button","more-button","Назад"),next=element("button","more-button","Далі"),status=element("span","subtle");
+  prev.type=next.type="button";status.setAttribute("aria-live","polite");
+  let page=0,total=0;
+  function render(){
+    const size=100,pages=Math.max(1,Math.ceil(total/size));
+    page=Math.max(0,Math.min(pages-1,page));
+    const start=page*size,end=Math.min(start+size,total);
+    drawPage(start,end);
+    prev.disabled=page===0;next.disabled=page+1>=pages;
+    status.textContent=total?(start+1)+"–"+end+" із "+total+" · Сторінка "+(page+1)+"/"+pages:"Немає збігів";
+  }
+  prev.addEventListener("click",()=>{if(!prev.disabled){page--;render();}});
+  next.addEventListener("click",()=>{if(!next.disabled){page++;render();}});
+  add(bar,prev,status,next);host.appendChild(bar);
+  return {reset(n){total=n;page=0;render();}};
+}
+async function renderModbus(cycle) {
+  addStatusMessage();
+  section("Довідник Modbus · Deye №"+state.selectedSlotNo,
+    "Технічні параметри · лише читання · значення MySQL");
+  const root = panel("Регістр і значення",
+    "Пошук за назвою, групою або адресою регістра");
+  root.className += " modbus-workspace";
+  main.appendChild(root);
+  try {
+    const response = await api("/modbus-fields");
+    if (!current(cycle)) return;
+    const fields = response.fields || [];
+    root.appendChild(element("div", "modbus-stats",
+      fields.length + " параметрів · " +
+      (response.register_count || 0) + " адрес регістрів"));
+    const toolbar = element("div", "modbus-toolbar");
+    const search = element("input", "search-field");
+    search.type = "search";
+    search.placeholder = "Пошук за назвою, ключем, регістром…";
+    search.setAttribute("aria-label", "Пошук Modbus");
+    const group = element("select", "");
+    group.setAttribute("aria-label", "Фільтр групи Modbus");
+    const all = element("option", "", "Усі групи");
+    all.value = "";
+    group.appendChild(all);
+    root.appendChild(element("p","subtle","Значення адреси у полі регістра належить архівному запису. Налаштований Unit ID каналу наведено в «Керуванні»."));
+    const groups = [...new Set(fields.map(f => f.group_name || "Інше"))].sort((a,b)=>a.localeCompare(b,"uk",{numeric:true}));
+    for (const name of groups) {
+      const option = element("option", "", groupLabel(name));
+      option.value = name;
+      group.appendChild(option);
+    }
+    toolbar.appendChild(search);
+    toolbar.appendChild(group);
+    root.appendChild(toolbar);
+    const indicator = element("p", "subtle");
+    root.appendChild(indicator);
+    const wrapper = element("div", "table-wrap");
+    const table = element("table", "data-table modbus-table");
+    const thead = element("thead", ""), tr = element("tr", "");
+    ["Група", "Параметр", "Регістр", "Значення", "Од.", "Якість запису", "Дата й час"].forEach(t =>
+      tr.appendChild(element("th", "", t)));
+    thead.appendChild(tr);
+    const tbody = element("tbody", "");
+    add(table, thead, tbody);
+    wrapper.appendChild(table);
+    root.appendChild(wrapper);
+
+    const prepared = fields.map(f => {
+      let addresses = f.registers_json || "[]", decimalAddresses="";
+      try {
+        const parsed=JSON.parse(addresses);
+        decimalAddresses=parsed.map(n=>String(n)).join(", ");
+        addresses = parsed.map(n =>
+          "0x" + Number(n).toString(16).toUpperCase().padStart(4, "0")).join(", ");
+      } catch (_error) {
+        addresses = String(addresses);
+      }
+      return {
+        field: f, addresses, decimalAddresses,
+        search: ((f.field_name || "") + " " + (f.field_key || "") + " " +
+          (f.group_name || "") + " " + groupLabel(f.group_name) + " " + fieldLabel(f.field_name) + " " + addresses + " " + decimalAddresses).toLocaleLowerCase("uk")
+      };
+    });
+    let matches = prepared;
+    function drawRows(start, end) {
+      clear(tbody);wrapper.scrollTop=0;
+      for (const item of matches.slice(start, end)) {
+        const f = item.field;
+        const row = element("tr", "");
+        const value = f.value_text !== null && f.value_text !== undefined ?
+          String(f.value_text) : f.value_decimal == null || f.value_decimal === "" ?
+          "—" : pretty(Number(f.value_decimal), 3);
+        [groupLabel(f.group_name), fieldLabel(f.field_name)!==f.field_name&&f.field_name ? fieldLabel(f.field_name)+" · "+f.field_name : f.field_name || f.field_key,
+         item.addresses ? item.addresses+(item.decimalAddresses?" ("+item.decimalAddresses+")":"") : "Без адреси", value, f.unit || "—", fieldQuality(f),
+         f.observed_at_utc ? time(f.observed_at_utc) : "—"].forEach(x =>
+          row.appendChild(element("td", "", x)));
+        tbody.appendChild(row);
+      }
+      indicator.textContent = "Знайдено " + matches.length + " параметрів";
+    }
+    const pager=pageControls(root,drawRows);
+    function filter() {
+      const q = search.value.trim().toLocaleLowerCase("uk");
+      const selected = group.value;
+      matches = prepared.filter(item => (!selected ||
+        (item.field.group_name || "Інше") === selected) &&
+        item.search.includes(q));
+      pager.reset(matches.length);
+    }
+    search.addEventListener("input", filter);
+    group.addEventListener("change", filter);
+    filter();
+  } catch (_error) {
+    root.appendChild(createEmpty("Modbus недоступний",
+      "Не вдалося отримати довідник регістрів MySQL."));
+  }
+}
+async function renderRegisterReference(cycle) {
+  section("Регістри Deye · звірка V105.3",
+    "Технічний довідник · адреси та формати регістрів");
+  const root = element("section", "panel register-workspace");
+  main.appendChild(root);
+  const intro = element("div", "register-lead");
+  add(intro, element("h2", "", "Що означають адреси регістрів?"),
+    element("p", "", "Порівнюємо оригінальний документ MODBUS RTU V105.3 (10.07.2024) та наявний профіль deye_p3. Збіг номера адреси не підтверджує однакову функцію для SUN-20K-SG05LP3-EU-SM2."),
+    element("p", "", "У цьому розділі немає Modbus-запитів, команд запису або автоматичного застосування масштабів. Реальні показники шукайте в розділі «Modbus»."));
+  root.appendChild(intro);
+  try {
+    const response = await fetch("/static/register-reference-v1053.json", {
+      credentials:"same-origin",cache:"no-store"});
+    if (!response.ok) throw new Error("No register reference");
+    const data = await response.json();
+    if (!current(cycle)) return;
+    const totals = element("div", "register-stats");
+    for (const [count,label] of [
+      [data.counts.document_addresses,"Адреси в документі"],
+      [data.counts.profile_addresses,"Адреси профілю"],
+      [data.counts.shared_addresses,"Є в обох"],
+      [data.counts.union_addresses,"Усього до звірки"]
+    ]) {
+      const tile = element("div", "register-stat");
+      add(tile,element("strong", "", count), element("span", "", label));
+      totals.appendChild(tile);
+    }
+    root.appendChild(totals);
+    const toolbar = element("div", "register-toolbar");
+    const search=element("input","search-field");
+    search.type="search";search.placeholder="Адреса, 0xHEX, назва поля, розділ…";
+    search.setAttribute("aria-label","Пошук у звірці регістрів");
+    const origin=element("select","");
+    origin.setAttribute("aria-label","Джерело адреси");
+    for (const [val,label] of [
+      ["","Усі адреси"],["both","У двох джерелах"],
+      ["document_only","Лише V105.3"],["profile_only","Лише профіль"]
+    ]) {const option=element("option","",label);option.value=val;origin.appendChild(option);}
+    const zone=element("select","");
+    zone.setAttribute("aria-label","Група регістрів");
+    for (const [val,label] of [
+      ["","Усі групи"],["identity","Ідентифікація"],
+      ["settings","Налаштування"],["telemetry","Телеметрія"],
+      ["custom","Спеціальні"],["battery","Батарейний пакет"],
+      ["language","Мовні"],["profile","Інші адреси профілю"]
+    ]) {const option=element("option","",label);option.value=val;zone.appendChild(option);}
+    add(toolbar,search,origin,zone);root.appendChild(toolbar);
+    const indicator=element("p","register-note");root.appendChild(indicator);
+    const wrap=element("div","table-wrap"),table=element("table","data-table");
+    const head=element("thead",""),tr=element("tr","");
+    for(const label of ["Адреса","Джерело","Розділ V105.3","Назви полів профілю","Од. з профілю"])tr.appendChild(element("th","",label));
+    head.appendChild(tr);
+    const body=element("tbody","");add(table,head,body);wrap.appendChild(table);root.appendChild(wrap);
+    const badges={both:"Два джерела",document_only:"Лише V105.3",profile_only:"Лише deye_p3"};
+    let matched=[];
+    function draw(start,end){
+      clear(body);wrap.scrollTop=0;
+      for(const entry of matched.slice(start,end)){
+        const row=element("tr","register-row");
+        add(row,element("td","",entry.address+" ("+entry.hex+")"));
+        const cell=element("td",""),badge=element("span","register-badge "+entry.origin,badges[entry.origin]||"—");
+        cell.appendChild(badge);row.appendChild(cell);
+        add(row,element("td","",entry.zone),
+          element("td","",entry.names.length?entry.names.join("; "):"Немає у профілі — див. джерело V105.3"),
+          element("td","",entry.units.length?entry.units.join(", "):"—"));
+        body.appendChild(row);
+      }
+      indicator.textContent="Знайдено "+matched.length+
+        " адрес · у документі 777 рядків, включно з повторними адресами";
+    }
+    const pager=pageControls(root,draw);
+    function filter(){
+      const query=search.value.trim().toLocaleLowerCase("uk");
+      matched=data.entries.filter(entry=>
+        (!origin.value||origin.value===entry.origin)&&(!zone.value||zone.value===entry.kind)&&
+        (!query||[entry.address,entry.hex,entry.zone,...entry.names,...entry.units].join(" ").toLocaleLowerCase("uk").includes(query)));
+      pager.reset(matched.length);
+    }
+    search.addEventListener("input",filter);
+    origin.addEventListener("change",filter);
+    zone.addEventListener("change",filter);
+    filter();
+    root.appendChild(element("p","register-note",
+      "Довідник адрес не доводить сумісність конкретної прошивки. Особливо обережно: 60–499 — налаштування; 10000+ — окремий опис батарейних пакетів; 20000+ — мовні ресурси. Жодних записів FC05/06/10/15/16 застосунок не виконує."));
+  } catch(_error){
+    if(current(cycle))root.appendChild(createEmpty("Довідник поки недоступний",
+      "Немає локального файла звірки. Показники MySQL залишаються доступними в інших розділах."));
+  }
+}
+    return Object.freeze({renderModbus,renderRegisterReference});
+  }
+  root.RakursRegisterRoutes=Object.freeze({create});
+})(window);

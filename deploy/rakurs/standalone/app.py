@@ -1,0 +1,3523 @@
+"""RAKURS standalone read-only API backed EXCLUSIVELY by LAN MySQL rakurs.
+
+No Home Assistant, Recorder, SQLite or Modbus polling. Auth writes only to MySQL users/attempts.
+Localhost-only backend. User authentication is mandatory before any data read.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import stat
+from datetime import datetime, timezone, timedelta
+from functools import lru_cache
+from zoneinfo import ZoneInfo
+from decimal import Decimal
+from pathlib import Path
+from time import perf_counter, monotonic
+from threading import Lock
+from collections import OrderedDict
+from copy import deepcopy
+
+import pymysql
+from flask import Flask, abort, g, jsonify, render_template, request, redirect, url_for
+from .parallel_support import MODEL as PARALLEL_MODEL, SIGNAL_KEYS as PARALLEL_SIGNAL_KEYS, describe_topology
+from .mysql_transport import mysql_connect, mysql_transport_state
+
+ROOT = Path(__file__).resolve().parents[1]
+CATALOG_FILE = ROOT / "signal_catalog.json"
+HOST = "192.168.5.30"
+PORT = 3306
+SCHEMA = "rakurs"
+KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
+MAX_KEYS = 24
+MAX_HISTORY = 1000
+LOGGER = logging.getLogger("rakurs.standalone")
+
+app = Flask(__name__, static_folder="static", template_folder="templates")
+app.config.update(JSON_SORT_KEYS=False, DEBUG=False, MAX_CONTENT_LENGTH=65536)
+
+
+class ConfigurationError(Exception):
+    """Missing or unsafe application database credentials."""
+
+
+def _password() -> str:
+    secret_path = os.environ.get("RAKURS_DB_PASSWORD_FILE")
+    if not secret_path:
+        raise ConfigurationError("Password file path not configured")
+    path = Path(secret_path).expanduser()
+    try:
+        meta = path.stat()
+    except OSError as exc:
+        raise ConfigurationError("Password file unavailable") from exc
+    if not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o077:
+        raise ConfigurationError("Password file must be regular with mode 0600")
+    if meta.st_uid != os.geteuid():
+        raise ConfigurationError("Password file owner must equal service UID")
+    password = path.read_text(encoding="utf-8").rstrip("\r\n")
+    if not password:
+        raise ConfigurationError("Empty password file")
+    return password
+
+
+def open_db():
+    user = os.environ.get("RAKURS_DB_USER", "").strip()
+    if not user or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", user):
+        raise ConfigurationError("Dedicated read-only database user required")
+    try:
+        return mysql_connect(
+            host=HOST, port=PORT, database=SCHEMA, user=user, password=_password(),
+            cursorclass=pymysql.cursors.DictCursor, charset="utf8mb4",
+            autocommit=True, connect_timeout=4, read_timeout=6, write_timeout=4,
+        )
+    except RuntimeError as exc:
+        raise ConfigurationError('MySQL trust anchor or transport policy invalid') from exc
+
+
+def conn():
+    if "mysql" not in g:
+        started = perf_counter()
+        g.mysql = open_db()
+        g.db_connect_ms = (perf_counter()-started)*1000
+    return g.mysql
+
+
+@app.teardown_appcontext
+def close_connection(_error):
+    db = g.pop("mysql", None)
+    if db is not None:
+        db.close()
+
+
+def _read_query(sql, params, single=False):
+    db = conn()
+    started = perf_counter()
+    try:
+        with db.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchone() if single else list(cur.fetchall())
+    finally:
+        g.db_read_ms = g.get("db_read_ms", 0.0) + (perf_counter()-started)*1000
+        g.db_read_count = g.get("db_read_count", 0) + 1
+
+
+def rows(sql: str, params=()):
+    return _read_query(sql, params)
+
+
+def one(sql: str, params=()):
+    return _read_query(sql, params, single=True)
+
+
+# Bounded process-local cache: only explicitly allowed data payloads, not
+# authentication, configuration, health decisions, or HTTP responses.
+_READ_CACHE = OrderedDict()
+_READ_CACHE_LOCK = Lock()
+_READ_CACHE_MAX = 32
+
+
+def read_cache_ttl(name, default):
+    if app.testing:
+        return 0
+    try:
+        return max(0, min(15, int(os.environ.get(name, str(default)))))
+    except ValueError:
+        return 0
+
+
+def cached_read(key, ttl, loader):
+    if not ttl:
+        g.read_cache_state = "bypass"
+        return loader()
+    started = monotonic()
+    with _READ_CACHE_LOCK:
+        entry = _READ_CACHE.get(key)
+        if entry is not None and started < entry[0]:
+            _READ_CACHE.move_to_end(key)
+            g.read_cache_state = "hit"
+            return deepcopy(entry[1])
+        _READ_CACHE.pop(key, None)
+    g.read_cache_state = "miss"
+    # Never hold the cache lock across a database operation. Errors are
+    # propagated; expired values are not returned as a fallback.
+    result = loader()
+    with _READ_CACHE_LOCK:
+        # An overlapping slower read must not replace a newer result.
+        existing = _READ_CACHE.get(key)
+        if existing is None or existing[0] <= started + ttl:
+            _READ_CACHE[key] = (started + ttl, deepcopy(result))
+            _READ_CACHE.move_to_end(key)
+        while len(_READ_CACHE) > _READ_CACHE_MAX:
+            _READ_CACHE.popitem(last=False)
+    return result
+
+
+def serialize(value):
+    if isinstance(value, dict):
+        return {k: serialize(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [serialize(v) for v in value]
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
+    if isinstance(value, Decimal):
+        return str(value)
+    return value
+
+
+def timed_stage(name,loader,*args,**kwargs):
+    """Fixed internal labels only; no query values, SQL, or user identifiers."""
+    started=perf_counter()
+    try:return loader(*args,**kwargs)
+    finally:
+        timings=g.setdefault("analytics_timings",{})
+        timings[name]=timings.get(name,0)+(perf_counter()-started)*1000
+
+
+@app.before_request
+def localhost_only():
+    g.request_started = perf_counter()
+    if request.remote_addr not in {"127.0.0.1", "::1"}:
+        abort(403)
+
+
+@app.after_request
+def secure_headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+    if request.endpoint == "static" and request.path != "/static/rakurs-sw.js" and response.status_code in (200, 304):
+        # Mutable filenames require revalidation even with a version query.
+        # Only the pinned, versioned upstream ECharts file is immutable.
+        response.headers["Cache-Control"] = ("public, max-age=31536000, immutable" if request.path == "/static/vendor/echarts-6.1.0.common.min.js" else "public, max-age=0, must-revalidate")
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'none'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; connect-src 'self'; "
+         "font-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; "
+        "frame-ancestors 'none'"
+    )
+    if request.path == "/static/rakurs-sw.js":
+        response.headers["Service-Worker-Allowed"] = "/"
+    # Authenticated successful reads expose timings only, never SQL text,
+    # device identifiers, credentials or query arguments.
+    if (request.method == "GET" and request.path.startswith("/api/v1/")
+            and response.status_code == 200 and g.get("rakurs_user")
+            and "request_started" in g):
+        app_ms = (perf_counter()-g.request_started)*1000
+        response.headers["Server-Timing"] = (
+            f'app;dur={app_ms:.2f}, dbconnect;dur={g.get("db_connect_ms",0):.2f}, '
+            f'dbread;dur={g.get("db_read_ms",0):.2f};desc="{g.get("db_read_count",0)} reads"')
+        if g.get("read_cache_state"):
+            response.headers["Server-Timing"] += f', readcache;desc="{g.read_cache_state}"'
+        for label,ms in g.get("analytics_timings",{}).items():
+            response.headers["Server-Timing"] += f", {label};dur={ms:.2f}"
+    return response
+
+
+@app.errorhandler(pymysql.MySQLError)
+@app.errorhandler(ConfigurationError)
+@app.errorhandler(OSError)
+def database_error(error):
+    # Log actionable error number and route, not SQL, credentials or payload.
+    code = error.args[0] if isinstance(error, pymysql.MySQLError) and error.args and isinstance(error.args[0], int) else None
+    LOGGER.warning("Database failure: type=%s mysql_errno=%s endpoint=%s", type(error).__name__, code, request.endpoint)
+    return jsonify({"data_source": "mysql", "error": "База Rakurs недоступна"}), 503
+
+
+# Primary Rakurs page contains server-rendered MySQL readings as well as
+# the existing JavaScript dashboard. It is never a separate demo page.
+HOME_METRICS = (
+    ("pv_power", "Генерація PV", "☀"),
+    ("load_power", "Навантаження", "⌂"),
+    ("grid_power", "Потужність мережі", "⌁"),
+    ("battery_soc", "Заряд АКБ", "▣"),
+    ("battery_power", "Потужність АКБ", "↯"),
+    ("inverter_temperature", "Температура інвертора", "♨"),
+    ("pv_energy_today", "Виробіток за добу", "◉"),
+    ("load_energy_today", "Споживання за добу", "▥"),
+)
+
+
+def primary_device_id():
+    """Default single-device overview is slot 1 of the SAME two-Deye group.
+
+    A legacy standalone device, even with an earlier numeric id, never
+    becomes the source for home KPIs, history, charts or Modbus. Never
+    add the readings of two Deye units without verified topology.
+    """
+    if not hasattr(g, "primary_device"):
+        found = one(
+            "SELECT d.id AS id FROM rakurs_devices AS d "
+            "JOIN rakurs_parallel_members AS pm ON pm.device_id=d.id "
+            "JOIN rakurs_parallel_groups AS pg ON pg.id=pm.group_id "
+            "WHERE pg.group_key=%s AND pm.slot_no IN (1,2) "
+            "AND d.model LIKE %s "
+            "ORDER BY pm.slot_no, "
+            "CASE WHEN pm.member_kind='physical' AND pm.member_verified=1 "
+            "THEN 0 WHEN pm.member_kind='physical' THEN 1 ELSE 2 END, "
+            "CASE WHEN d.kind='inverter' THEN 0 ELSE 1 END, d.id LIMIT 1",
+            ("deye_sun20k_parallel_shared_battery", "%" + PARALLEL_MODEL + "%"),
+        )
+        g.primary_device = found["id"] if found else None
+    return g.primary_device
+
+def selected_overview_device_id():
+    """Select one of the two registered Deye slots for legacy metrics APIs.
+
+    A missing parameter means slot 1. No other database device may be
+    selected, so an old standalone Deye is never mixed into these views.
+    """
+    key = request.args.get("device", "").strip()
+    if not key:
+        return primary_device_id()
+    if not KEY_RE.fullmatch(key):
+        abort(400, description="Некоректний ключ інвертора")
+    candidate = next(
+        (item for item in parallel_registered_devices()
+         if item["device_key"] == key),
+        None,
+    )
+    if candidate is None:
+        abort(404, description="Інвертор відсутній у парі Deye")
+    return candidate["id"]
+
+
+@app.get("/")
+def index():
+    if "ux" in request.args:
+        from urllib.parse import urlencode
+        args = [(key, value) for key, value in request.args.items(multi=True) if key != "ux" and not key.startswith("utm_")]
+        return redirect(url_for("index") + ("?" + urlencode(args) if args else ""), code=302)
+    selected = selected_overview_device_id()
+    readings = []
+    if selected is not None:
+        keys = tuple(key for key, _, _ in HOME_METRICS)
+        placeholders = ",".join(["%s"] * len(keys))
+        readings = rows(
+            "SELECT s.signal_key,s.unit,m.value_decimal,m.quality "
+            "FROM rakurs_signals AS s "
+            "STRAIGHT_JOIN rakurs_samples AS m ON m.device_id=%s "
+            "AND m.signal_id=s.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
+            "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
+            "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+            "WHERE s.signal_key IN (" + placeholders + ") "
+            "ORDER BY s.signal_key LIMIT 32",
+            (selected, selected) + keys,
+        )
+    latest = {item["signal_key"]: item for item in readings}
+    cards = []
+    for key, label, icon in HOME_METRICS:
+        item = latest.get(key)
+        cards.append({
+            "label": label, "icon": icon,
+            "value": _display_decimal(item["value_decimal"])
+            if item and item["value_decimal"] is not None else "—",
+            "unit": (item["unit"] or "") if item else "",
+            "quality": item["quality"] if item else None,
+        })
+    return render_template("index.html", initial_cards=cards)
+
+
+# Standalone HTML snapshot sourced from the same MySQL device as the overview.
+DEYE_SUMMARY = (
+    ("pv_power", "Сонячна генерація"),
+    ("load_power", "Навантаження"),
+    ("grid_power", "Мережа"),
+    ("battery_soc", "Заряд АКБ"),
+    ("battery_power", "Потужність АКБ"),
+    ("inverter_temperature", "Температура інвертора"),
+    ("pv_energy_today", "Генерація за добу"),
+    ("load_energy_today", "Споживання за добу"),
+)
+
+
+def _display_decimal(value):
+    if value is None:
+        return "—"
+    if isinstance(value, Decimal):
+        return format(value.normalize(), "f")
+    return str(value)
+
+@app.get("/deye")
+def deye_snapshot():
+    device_id = selected_overview_device_id()
+    result = []
+    if device_id is not None:
+        result = rows(
+            "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,"
+            "m.quality,m.observed_at_utc FROM rakurs_signals AS s "
+            "STRAIGHT_JOIN rakurs_samples AS m ON m.device_id=%s "
+            "AND m.signal_id=s.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
+            "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
+            "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+            "ORDER BY s.label_uk LIMIT 500",
+            (device_id, device_id),
+        )
+    lookup = {item["signal_key"]: item for item in result}
+    summary = [{
+        "label": label,
+        "value": _display_decimal(lookup[key]["value_decimal"]) if key in lookup else "—",
+        "unit": (lookup[key]["unit"] or "") if key in lookup else "",
+    } for key, label in DEYE_SUMMARY]
+    for item in result:
+        item["display_value"] = _display_decimal(item["value_decimal"])
+    return render_template(
+        "deye_server.html", section="overview", title="Огляд Deye",
+        summary=summary, fields=result, count=len(result),
+        timestamp=result[0]["observed_at_utc"] if result else None,
+    )
+
+
+@app.get("/deye/modbus")
+def deye_modbus_snapshot():
+    device_id = selected_overview_device_id()
+    params = (device_id,) if device_id is not None else (-1,)
+    result = rows(
+        "SELECT f.field_key,f.group_name,f.field_name,f.unit,"
+        "f.registers_json,m.value_decimal,m.value_text,m.quality "
+        "FROM rakurs_modbus_fields AS f "
+        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
+        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
+        "AS recent ON recent.field_id=f.id "
+        "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
+        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
+        "ORDER BY f.id LIMIT 700", (params[0], params[0]),
+    )
+    for item in result:
+        addresses = json.loads(item["registers_json"] or "[]")
+        item["register_display"] = ", ".join(
+            f"0x{int(address):04X}" for address in addresses
+        ) or "Розрахунковий"
+        item["display_value"] = (
+            str(item["value_text"]) if item["value_text"] is not None
+            else _display_decimal(item["value_decimal"])
+        )
+    return render_template(
+        "deye_server.html", section="modbus", title="Усі параметри Modbus",
+        fields=result, count=len(result), summary=[], timestamp=None,
+    )
+
+@lru_cache(maxsize=1)
+def catalog_data():
+    with CATALOG_FILE.open("r", encoding="utf-8") as source:
+        return json.load(source)
+
+
+@app.get("/api/v1/catalog")
+def catalog():
+    return jsonify(catalog_data())
+
+
+def collector_health():
+    """Distinguish a running probe from decoded, verified system telemetry."""
+    try:
+        runtime = one(
+            "SELECT p.enabled,p.interval_seconds,r.worker_heartbeat_utc,r.last_attempt_utc,"
+            "r.last_success_utc,r.last_device_id,r.state,r.last_error,UTC_TIMESTAMP(6) AS db_now_utc "
+            "FROM rakurs_poll_settings p LEFT JOIN rakurs_poll_runtime r ON r.id=p.id WHERE p.id=1")
+    except pymysql.ProgrammingError as error:
+        if not error.args or error.args[0] != 1146:
+            raise
+        runtime = None
+    runtime = runtime or {}
+    now = runtime.get("db_now_utc") or datetime.now(timezone.utc).replace(tzinfo=None)
+    def age(key):
+        stamp = runtime.get(key)
+        if not isinstance(stamp, datetime):
+            return None
+        if stamp.tzinfo is not None:
+            stamp = stamp.astimezone(timezone.utc).replace(tzinfo=None)
+        return (now-stamp).total_seconds()
+    heartbeat, success = age("worker_heartbeat_utc"), age("last_success_utc")
+    online = heartbeat is not None and -30 <= heartbeat < 90
+    enabled = bool(runtime.get("enabled"))
+    interval = int(runtime.get("interval_seconds") or 60)
+    active = (enabled and online and runtime.get("state") == "active" and
+              success is not None and -30 <= success <= max(180,2*interval+10))
+    return {"enabled":enabled,"worker_online":online,"collector_active":active,
+            "interval_seconds":interval,"state":runtime.get("state") or "not_configured",
+            "last_attempt_utc":runtime.get("last_attempt_utc"),
+            "last_success_utc":runtime.get("last_success_utc"),
+            "last_device_id":runtime.get("last_device_id"),
+            "worker_heartbeat_utc":runtime.get("worker_heartbeat_utc"),
+            "last_error":runtime.get("last_error"),
+            "telemetry_decoder_ready":False}
+
+
+
+def status_inventory():
+    devices = one("SELECT COUNT(*) AS n FROM rakurs_devices")
+    signals = one(
+        "SELECT COUNT(DISTINCT signal_id) AS n FROM rakurs_samples"
+    )
+    sample = one("SELECT 1 AS n FROM rakurs_samples LIMIT 1")
+    return (devices, signals, sample)
+
+
+@app.get("/api/v1/status")
+def status():
+    devices, signals, sample = cached_read(
+        ("status_inventory",), read_cache_ttl("RAKURS_STATUS_CACHE_SECONDS", 5),
+        status_inventory)
+    total_signals = signals["n"] if signals else 0
+    # Always check live collector health, even on an inventory cache hit.
+    collector = collector_health()
+    return jsonify({
+        "data_source": "mysql", "mode": "real", "database": SCHEMA,
+        "mysql_host": HOST,
+        "registered_devices": devices["n"] if devices else 0,
+        # Legacy aliases describe stored inventory only, not physical verification.
+        "verified_signals": total_signals,
+        "displayed_signals": total_signals,
+        "has_real_samples": bool(sample),
+        "has_stored_samples": bool(sample),
+        "stored_signal_count": total_signals,
+        # The current archive mixes unverified sources; raw probes are not decoded ingest.
+        "stored_samples_provenance_verified": False,
+        "live_telemetry_ready": False,
+        "collector_active": collector["collector_active"],
+        "collector": serialize(collector), "physical_topology_verified": False,
+        "register_semantics_verified": False,
+        "home_assistant_dependency": False,
+        "mysql_transport": mysql_transport_state(),
+    })
+
+
+def signal_catalog_rows(legacy=False):
+    # V76: measured scalar existence probe avoids the costly semi-join plan.
+    predicate = ("EXISTS (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id)"
+                 if legacy else
+                 "(SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id LIMIT 1)=1")
+    return rows("SELECT DISTINCT s.signal_key,s.label_uk,s.unit "
+                "FROM rakurs_signals AS s WHERE " + predicate +
+                " ORDER BY s.label_uk,s.signal_key,s.unit LIMIT 500")
+
+
+@app.get("/api/v1/signals")
+def signals():
+    return jsonify({"data_source": "mysql", "signals": serialize(signal_catalog_rows())})
+
+
+@app.get("/api/v1/parallel/comparison")
+def parallel_comparison():
+    devices = parallel_registered_devices()
+    empty = {"frames": [], "peak": None, "start": None, "end": None}
+    if not devices:
+        return jsonify(empty)
+    ids = [d["id"] for d in devices]
+    keys = ("inverter_temperature", "output_power", "pv_power")
+    filters = (" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+               "WHERE m.device_id IN (" + ",".join(["%s"]*len(ids)) + ") "
+               "AND s.signal_key IN (%s,%s,%s) AND m.value_decimal IS NOT NULL "
+               "AND ((s.signal_key='inverter_temperature' AND s.unit IN ('°C','°С')) "
+               "OR (s.signal_key<>'inverter_temperature' AND s.unit IN ('кВт','kW'))) ")
+    args = tuple(ids) + keys
+    end = one("SELECT MAX(m.observed_at_utc) AS t" + filters, args)["t"]
+    if end is None:
+        return jsonify(empty)
+    start = end - timedelta(hours=24)
+    # Optional bounded archive window from the shared product time selection.
+    # Keep this inspector at <=24h; longer historical ranges use /history/range.
+    if request.args.get("start") or request.args.get("end"):
+        start, end = checked_utc("start"), checked_utc("end")
+        if not 0 < (end-start).total_seconds() <= 86400:
+            abort(400, description="Порівняння інверторів: період до 24 годин")
+    samples = rows("SELECT m.observed_at_utc AS t,m.device_id,s.signal_key,m.value_decimal AS v" +
+                   filters + "AND m.observed_at_utc BETWEEN %s AND %s ORDER BY m.observed_at_utc",
+                   args + (start, end))
+    slots = {d["id"]: d["slot_no"]-1 for d in devices}
+    aligned = {}
+    for row in samples:
+        values = aligned.setdefault(row["t"], [None]*6)
+        values[keys.index(row["signal_key"])*2+slots[row["device_id"]]] = row["v"]
+    # Retain actual frames including per-channel extrema, transitions to missing
+    # and the largest simultaneous temperature difference before thinning.
+    selected, buckets = set(), {}
+    peak, largest, previous = None, None, None
+    for stamp, values in aligned.items():
+        if None not in values[:2]:
+            delta = abs(values[0]-values[1])
+            if largest is None or delta > largest:
+                peak, largest = stamp, delta
+        if previous is not None and any((a is None)!=(b is None) for a,b in zip(aligned[previous],values)):
+            selected.update((previous,stamp))
+        buckets.setdefault(stamp.replace(second=0,microsecond=0), []).append(stamp)
+        previous = stamp
+    for group in buckets.values():
+        selected.update((group[0],group[-1]))
+        for i in range(6):
+            valid = [s for s in group if aligned[s][i] is not None]
+            if valid:
+                selected.update((min(valid,key=lambda s:aligned[s][i]),max(valid,key=lambda s:aligned[s][i])))
+    if peak is not None:
+        selected.add(peak)
+    return jsonify(serialize({"start":start,"end":end,"peak":peak,
+                              "frames":[{"t":s,"v":aligned[s]} for s in sorted(selected)]}))
+
+
+
+# Sample statistics deliberately not integrated over time. Only exact timestamps
+# enter comparisons; no inferred DC/AC efficiency or string-fault diagnosis.
+INVERTER_ANALYTICS_KEYS=("pv_power","output_power","inverter_temperature",
+    *(f"pv{n}_{field}" for n in (1,2) for field in ("power","voltage","current")))
+INVERTER_ANALYTICS_LIMIT=100000
+
+def inverter_sample_value(key,unit,value):
+    units={"power":{"кВт","kW"},"voltage":{"В","V"},"current":{"А","A"},
+           "temperature":{"°C","°С"}}
+    if unit not in units[key.rsplit("_",1)[-1]] or value is None:
+        return None
+    try:v=Decimal(str(value))
+    except (ValueError,ArithmeticError):return None
+    if not v.is_finite() or (key.startswith("pv") and v<0):
+        return None
+    return v
+
+
+def inverter_sample_statistics(points):
+    if not points:
+        return {"count":0,"mean":None,"min":None,"max":None,"max_at":None}
+    peak=max(points,key=lambda p:p[1])
+    return {"count":len(points),"mean":sum(v for _,v in points)/len(points),
+            "min":min(v for _,v in points),"max":peak[1],"max_at":peak[0]}
+
+
+def insert_exact_sample(frames, conflicts, stamp, slot, key, value):
+    """Collapse identical reports; exclude contradictory readings at one instant."""
+    identity=(stamp,slot,key)
+    if identity in conflicts:
+        return False
+    frame=frames.setdefault(stamp,{})
+    channel=(slot,key)
+    if channel in frame and frame[channel]!=value:
+        del frame[channel]
+        if not frame:
+            del frames[stamp]
+        conflicts.add(identity)
+        return True
+    frame[channel]=value
+    return False
+
+
+def inverter_analytics_report(samples,devices,start,end):
+    slots={d["id"]:int(d["slot_no"]) for d in devices}
+    frames={}
+    conflicts=set()
+    invalid=0
+    for row in samples:
+        stamp=row["t"]
+        slot=slots.get(row["device_id"])
+        key=row["signal_key"]
+        if slot is None or key not in INVERTER_ANALYTICS_KEYS or not start<=stamp<end:
+            continue
+        value=inverter_sample_value(key,row["unit"],row["v"])
+        if value is None:
+            invalid+=1
+        else:
+            insert_exact_sample(frames,conflicts,stamp,slot,key,value)
+    ordered_frames=sorted(frames.items())
+    comparisons={}
+    for key in INVERTER_ANALYTICS_KEYS:
+        pairs=[(t,f[(1,key)],f[(2,key)]) for t,f in ordered_frames if (1,key) in f and (2,key) in f]
+        comparisons[key]={"slot1":inverter_sample_statistics([(t,a) for t,a,b in pairs]),
+                          "slot2":inverter_sample_statistics([(t,b) for t,a,b in pairs]),
+                          "absolute_difference":inverter_sample_statistics([(t,abs(a-b)) for t,a,b in pairs])}
+    inverters=[]
+    for d in sorted(devices,key=lambda d:d["slot_no"]):
+        slot=int(d["slot_no"])
+        def points(key):
+            return [(t,f[(slot,key)]) for t,f in ordered_frames if (slot,key) in f]
+        trackers=[]
+        for n in (1,2):
+            prefix=f"pv{n}_"
+            triplets=[(t,f[(slot,prefix+"power")],f[(slot,prefix+"voltage")],f[(slot,prefix+"current")])
+                      for t,f in ordered_frames if all((slot,prefix+k) in f for k in ("power","voltage","current"))]
+            residual=[(t,p-v*i/1000) for t,p,v,i in triplets]
+            active=[(t,p-v*i/1000) for t,p,v,i in triplets if p>=Decimal("0.1") and v>0 and i>0]
+            trackers.append({"mppt":n,"power":inverter_sample_statistics(points(prefix+"power")),
+                "voltage":inverter_sample_statistics(points(prefix+"voltage")),"current":inverter_sample_statistics(points(prefix+"current")),
+                "aligned_triplets":len(triplets),"active_triplets":len(active),
+                "zero_power_samples":sum(v==0 for _,v in points(prefix+"power")),
+                "power_minus_vi_kw":inverter_sample_statistics(residual),
+                "active_absolute_residual_kw":inverter_sample_statistics([(t,abs(v)) for t,v in active])})
+        pv_parts=[(t,f[(slot,"pv_power")]-f[(slot,"pv1_power")]-f[(slot,"pv2_power")]) for t,f in ordered_frames
+                  if all((slot,k) in f for k in ("pv_power","pv1_power","pv2_power"))]
+        simultaneous=[(t,f[(slot,"pv_power")],f[(slot,"output_power")]) for t,f in ordered_frames
+                      if (slot,"pv_power") in f and (slot,"output_power") in f]
+        inverters.append({"slot":slot,"device_key":d["device_key"],"trackers":trackers,
+                          "pv":inverter_sample_statistics(points("pv_power")),
+                          "ac_output":inverter_sample_statistics(points("output_power")),
+                          "temperature":inverter_sample_statistics(points("inverter_temperature")),
+                          "pv_minus_mppt_sum_kw":inverter_sample_statistics(pv_parts),
+                          "simultaneous_pv_ac_samples":len(simultaneous)})
+    return {"state":"available" if frames else "no_data","start":start,"end":end,
+            "frame_count":len(frames),"invalid_samples":invalid,"conflicting_samples":len(conflicts),
+            "inverters":inverters,"comparisons":comparisons,
+            "active_power_floor_kw":Decimal("0.1"),"method":"exact_timestamp_unweighted_sample_statistics",
+            "efficiency_verified":False,"physical_topology_verified":False}
+
+
+def analytics_sample_rows(devices,keys,start,end,legacy=False,v74=False):
+    """Bounded exact samples, no lossy downsampling or cross-device merging."""
+    if not devices:return []
+    ids=tuple(d["id"] for d in devices)
+    keys=tuple(keys)
+    if not keys:return []
+    if len(ids)>2 or len(set(ids))!=len(ids):raise ValueError("Expected distinct registered Deye slots")
+    marks=",".join(["%s"]*len(keys))
+    fields="SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
+    if legacy:
+        return rows(fields+"FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+                    "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
+                    "AND s.signal_key IN ("+marks+") AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
+                    "ORDER BY m.observed_at_utc LIMIT %s",ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+    # V75: a single bounded IN query avoids UNION materialization and SQL
+    # sorting. A limit+1 response remains a sentinel, never a partial report.
+    if not v74:
+        result=rows(fields+"FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+                    "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
+                    "AND s.signal_key IN ("+marks+") AND m.observed_at_utc>=%s AND m.observed_at_utc<%s LIMIT %s",
+                    ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+        if len(result)<=INVERTER_ANALYTICS_LIMIT:
+            result.sort(key=lambda r:r["t"])
+        return result
+    # Retain the V74 implementation for exact parity and measured comparisons.
+    # Equality on device_id and signal_id enables an indexed range per branch.
+    # Do not sort a potentially over-limit result in SQL: over-limit responses
+    # are rejected, never interpreted as a partial or complete measurement set.
+    query=fields+"FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+    query+="AND m.observed_at_utc>=%s AND m.observed_at_utc<%s WHERE s.signal_key IN ("+marks+") LIMIT %s"
+    limit=INVERTER_ANALYTICS_LIMIT+1
+    params=tuple(v for device_id in ids for v in (device_id,start,end,*keys,limit))
+    # Keep the outer cap on the combined result and bound each branch.
+    if len(ids)==1:
+        result=rows(query,params)
+    else:
+        result=rows("SELECT * FROM ("+" UNION ALL ".join("("+query+")" for _ in ids)+") AS bounded LIMIT %s",params+(limit,))
+    if len(result)<=INVERTER_ANALYTICS_LIMIT:
+        result.sort(key=lambda r:r["t"])
+    return result
+
+
+@app.get("/api/v1/parallel/inverter-analytics")
+def inverter_analytics():
+    day=request.args.get("date","")
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",day):
+            raise ValueError("date")
+        selected=datetime.strptime(day,"%Y-%m-%d")
+        if not 2000<=selected.year<=2100:raise ValueError("year")
+    except ValueError:
+        abort(400,description="Некоректна дата")
+    buckets=profile_bounds(selected,"day")
+    start,end=buckets[0][0],buckets[-1][1]
+    devices=parallel_registered_devices()
+    if not devices:return jsonify(serialize(inverter_analytics_report([],[],start,end)))
+    samples=timed_stage("samples",analytics_sample_rows,devices,INVERTER_ANALYTICS_KEYS,start,end)
+    if len(samples)>INVERTER_ANALYTICS_LIMIT:
+        return jsonify({"state":"sample_limit","limit":INVERTER_ANALYTICS_LIMIT,"inverters":[],"comparisons":{}})
+    report=timed_stage("report",inverter_analytics_report,samples,devices,start,end)
+    return timed_stage("encoding",lambda:jsonify(serialize(report)))
+
+
+LOAD_KEYS = ("load_power", "load_l1_power", "load_l2_power", "load_l3_power")
+
+
+@app.get("/api/v1/load/profile")
+def load_profile():
+    try:
+        day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
+    except ValueError:
+        abort(400, description="Оберіть добу")
+    zone = ZoneInfo("Europe/Kyiv")
+
+    def utc_start(local_day):
+        return local_day.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+
+    start, end = utc_start(day), utc_start(day + timedelta(days=1))
+    days = [(day - timedelta(days=n)).date().isoformat() for n in range(6, -1, -1)]
+    result = {"start": start, "end": end, "days": days, "hours": [], "band": [], "frames": []}
+    devices = parallel_registered_devices()
+    if not devices:
+        return jsonify(serialize(result))
+    device = devices[0]["id"]
+    source = (" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+              "WHERE m.device_id=%s AND m.observed_at_utc >= %s AND m.observed_at_utc < %s "
+              "AND s.unit IN ('кВт','kW') AND m.value_decimal IS NOT NULL ")
+    hourly = rows("SELECT DATE(m.observed_at_utc) AS d,HOUR(m.observed_at_utc) AS h,"
+                  "MAX(m.value_decimal) AS peak,AVG(m.value_decimal) AS avg_kw" + source +
+                  "AND s.signal_key='load_power' GROUP BY DATE(m.observed_at_utc),HOUR(m.observed_at_utc)",
+                  (device, utc_start(day - timedelta(days=28)), end))
+    maxima, references = {}, {}
+    for row in hourly:
+        stamp = datetime.combine(row["d"], datetime.min.time()).replace(hour=row["h"], tzinfo=timezone.utc)
+        local = stamp.astimezone(zone)
+        key = local.date().isoformat(), local.hour
+        if key[0] in days:
+            maxima[key] = max(maxima.get(key, row["peak"]), row["peak"])
+        if local.date() < day.date() and (local.weekday() < 5) == (day.weekday() < 5):
+            references.setdefault(local.hour, {}).setdefault(local.date(), []).append(float(row["avg_kw"]))
+    result["hours"] = [dict(day=d, hour=h, peak=v) for (d, h), v in sorted(maxima.items())]
+    hour = start
+    while hour < end:
+        h = hour.replace(tzinfo=timezone.utc).astimezone(zone).hour
+        values = sorted(sum(v)/len(v) for v in references.get(h, {}).values())
+        if len(values) >= 3:
+            from statistics import quantiles
+            q1, _, q3 = quantiles(values, method="inclusive")
+            result["band"].append(dict(start=hour, end=hour+timedelta(hours=1), low=q1, high=q3))
+        hour += timedelta(hours=1)
+    columns = ",".join("MAX(CASE WHEN s.signal_key=%s THEN m.value_decimal END) AS v"+str(i)
+                       for i in range(len(LOAD_KEYS)))
+    frames = rows("SELECT m.observed_at_utc AS t," + columns + source +
+                  "AND s.signal_key IN (%s,%s,%s,%s) GROUP BY m.observed_at_utc "
+                  "HAVING v0 IS NOT NULL ORDER BY m.observed_at_utc",
+                  LOAD_KEYS + (device, start, end) + LOAD_KEYS)
+    # Preserve the actual timestamp and phase readings of every retained extremum.
+    buckets = {}
+    for row in frames:
+        bucket = row["t"].replace(second=0, microsecond=0)
+        buckets.setdefault(bucket, []).append(row)
+    for group in buckets.values():
+        chosen = [group[0], min(group, key=lambda r:r["v0"]), max(group, key=lambda r:r["v0"]), group[-1]]
+        for t, row in sorted({r["t"]:r for r in chosen}.items()):
+            result["frames"].append(dict(t=t, v=[row["v"+str(i)] for i in range(4)]))
+    return jsonify(serialize(result))
+
+
+GRID_ANALYSIS_SIGNALS = (
+    ("grid_l1_voltage", "В", "V"), ("grid_l2_voltage", "В", "V"),
+    ("grid_l3_voltage", "В", "V"), ("grid_frequency", "Гц", "Hz"),
+    ("load_power", "кВт", "kW"), ("battery_power", "кВт", "kW"),
+)
+
+
+@app.get("/api/v1/grid/day")
+def grid_day():
+    try:
+        day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
+    except ValueError:
+        abort(400, description="Оберіть добу")
+    zone = ZoneInfo("Europe/Kyiv")
+    start, end = (d.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+                  for d in (day, day+timedelta(days=1)))
+    devices = parallel_registered_devices()
+    result = {"start":start, "end":end, "frames":[], "plot":[], "gaps":[], "peak":None}
+    if not devices:
+        return jsonify(serialize(result))
+    # A row is one exact UTC timestamp. Each value keeps its physical unit.
+    columns = ",".join("MAX(CASE WHEN s.signal_key=%s AND s.unit IN (%s,%s) "
+                       "THEN m.value_decimal END) AS v"+str(i) for i in range(6))
+    keys = tuple(entry[0] for entry in GRID_ANALYSIS_SIGNALS)
+    frames = rows("SELECT m.observed_at_utc AS t,"+columns+
+                  " FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+                  "WHERE m.device_id=%s AND m.observed_at_utc >= %s AND m.observed_at_utc < %s "
+                  "AND s.signal_key IN (%s,%s,%s,%s,%s,%s) AND m.value_decimal IS NOT NULL "
+                  "GROUP BY m.observed_at_utc HAVING v0 IS NOT NULL OR v1 IS NOT NULL OR v2 IS NOT NULL "
+                  "ORDER BY m.observed_at_utc",
+                  tuple(v for entry in GRID_ANALYSIS_SIGNALS for v in entry)+(devices[0]["id"],start,end)+keys)
+    if not frames:
+        return jsonify(serialize(result))
+    intervals = sorted((b["t"]-a["t"]).total_seconds() for a,b in zip(frames,frames[1:]))
+    cadence = intervals[(len(intervals)-1)//2] if intervals else None
+    threshold = 2.5*cadence if cadence else None
+    breaks = [set() for _ in frames]
+    chosen = {0,len(frames)-1}
+    gaps = []
+    prev = [None]*3
+    best = peak = None
+    for i,row in enumerate(frames):
+        if i and threshold and (row["t"]-frames[i-1]["t"]).total_seconds()>threshold:
+            gaps.append([i-1,i])
+            chosen.update([i-1,i])
+        volts = [row["v"+str(k)] for k in range(3)]
+        for k,value in enumerate(volts):
+            if value is None:
+                continue
+            j = prev[k]
+            if j is not None and (i!=j+1 or (threshold and (row["t"]-frames[j]["t"]).total_seconds()>threshold)):
+                breaks[i].add(k)
+                chosen.update([j,i])
+            prev[k]=i
+        if None not in volts:
+            spread=max(volts)-min(volts)
+            if best is None or spread>best:
+                best,peak=spread,i
+    # Keep extrema, gap boundaries and the true daily peak before reducing the plot.
+    if len(frames)<=960:
+        chosen.update(range(len(frames)))
+    else:
+        size=(len(frames)+119)//120
+        for lo in range(0,len(frames),size):
+            hi=min(lo+size,len(frames))
+            chosen.update((lo,hi-1))
+            for k in range(3):
+                key="v"+str(k)
+                valid=[i for i in range(lo,hi) if frames[i][key] is not None]
+                if valid:
+                    chosen.update((min(valid,key=lambda i:frames[i][key]),max(valid,key=lambda i:frames[i][key])))
+    if peak is not None:
+        chosen.add(peak)
+    needed=sorted({j for i in chosen for j in (i-1,i,i+1) if 0<=j<len(frames)})
+    mapping={source:i for i,source in enumerate(needed)}
+    result.update(frames=[{"t":frames[i]["t"],"v":[frames[i]["v"+str(k)] for k in range(6)],
+                           "breaks":sorted(breaks[i])} for i in needed],
+                  plot=[mapping[i] for i in sorted(chosen)],
+                  gaps=[[mapping[a],mapping[b]] for a,b in gaps],
+                  peak=mapping[peak] if peak is not None else None)
+    return jsonify(serialize(result))
+
+
+CELL_FRAME_PATTERN = r"^bms_([1-9]|1[0-9]|20)_((min|max)_cell_voltage|cell_([1-9]|[1-5][0-9]|6[0-4])_voltage)$"
+
+
+@app.get("/api/v1/bms/history")
+def battery_history():
+    devices = parallel_registered_devices()
+    if not devices:
+        return jsonify({"modules": {}, "peak": None})
+    device_id = devices[0]["id"]
+    # Convert each original unit before comparing synchronous values.
+    criteria = (" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+                "WHERE m.device_id=%s AND REGEXP_LIKE(s.signal_key,%s,'c') "
+                "AND s.unit IN ('В','V','мВ','mV') AND m.value_decimal IS NOT NULL ")
+    scale = "m.value_decimal * CASE WHEN s.unit IN ('В','V') THEN 1000 ELSE 1 END"
+    if request.args.get("at"):
+        stamp = checked_utc("at")
+        records = rows("SELECT s.signal_key," + scale + " AS mv" + criteria +
+                       "AND m.observed_at_utc=%s", (device_id, CELL_FRAME_PATTERN, stamp))
+        modules = {}
+        for record in records:
+            _, module, key = record["signal_key"].split("_", 2)
+            modules.setdefault(module, {})[key] = record["mv"]
+        return jsonify(serialize({"at": stamp, "modules": modules}))
+    start, end = checked_utc("start"), checked_utc("end")
+    if not 0 < (end-start).total_seconds() <= 25*3600:
+        abort(400, description="Оберіть одну добу")
+    peak = one(
+        "WITH samples AS (SELECT m.observed_at_utc AS stamp,"
+        "SUBSTRING_INDEX(SUBSTRING_INDEX(s.signal_key,'_',2),'_',-1) AS module,"
+        "SUBSTRING(s.signal_key,LOCATE('_',s.signal_key,5)+1) AS field_key,"
+        + scale + " AS mv" + criteria + "AND m.observed_at_utc BETWEEN %s AND %s),"
+        "frames AS (SELECT stamp,module,"
+        "MIN(CASE WHEN field_key='min_cell_voltage' THEN mv END) AS lo,"
+        "MAX(CASE WHEN field_key='max_cell_voltage' THEN mv END) AS hi,"
+        "COUNT(DISTINCT CASE WHEN LEFT(field_key,5)='cell_' THEN field_key END) AS n,"
+        "MIN(CASE WHEN LEFT(field_key,5)='cell_' THEN mv END) AS cell_lo,"
+        "MAX(CASE WHEN LEFT(field_key,5)='cell_' THEN mv END) AS cell_hi "
+        "FROM samples GROUP BY stamp,module),"
+        "spreads AS (SELECT stamp,module,CASE WHEN hi>=lo THEN hi-lo "
+        "WHEN n>=2 THEN cell_hi-cell_lo END AS spread FROM frames) "
+        "SELECT stamp,module,spread FROM spreads WHERE spread IS NOT NULL "
+        "ORDER BY spread DESC,stamp DESC,CAST(module AS UNSIGNED) LIMIT 1",
+        (device_id, CELL_FRAME_PATTERN, start, end))
+    return jsonify(serialize({"peak": peak}))
+
+
+@app.get("/api/v1/bms/cells")
+def bms_cells():
+    """Stored cell-level readings only, independent of the generic signal list limit."""
+    device_id=selected_overview_device_id()
+    if device_id is None:
+        return jsonify({"values":{}})
+    pattern=r"^bms_([1-9]|1[0-9]|20)_cell_([1-9]|[1-5][0-9]|6[0-4])_voltage$"
+    samples=rows(
+        "SELECT s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc "
+        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+        "AND m.device_id=%s AND m.observed_at_utc=(SELECT mx.observed_at_utc "
+        "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
+        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+        # The anchored LIKE narrows the indexed signal catalog before the
+        # exact, case-sensitive regex validates module and cell bounds.
+        "WHERE s.signal_key LIKE %s ESCAPE '!' AND REGEXP_LIKE(s.signal_key,%s,'c') "
+        "ORDER BY s.signal_key LIMIT 1280",
+        (device_id,device_id,"bms!_%",pattern))
+    return jsonify({"values":{r["signal_key"]:serialize(r) for r in samples},
+                    "primary_device_id":device_id})
+
+
+@app.get("/api/v1/latest")
+def latest():
+    value = request.args.get("keys", "")
+    keys = list(dict.fromkeys(k.strip() for k in value.split(",") if k.strip()))
+    if not keys or len(keys) > MAX_KEYS or any(not KEY_RE.fullmatch(k) for k in keys):
+        return jsonify({"error": "Некоректний перелік сигналів"}), 400
+    device_id = selected_overview_device_id()
+    found = {}
+    if device_id is not None and len(keys) > 1:
+        placeholders = ",".join("%s" for _ in keys)
+        result = rows(
+            "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,"
+            "m.raw_value,m.quality,m.observed_at_utc FROM rakurs_signals s "
+            "STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id AND m.device_id=%s "
+            "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples mx "
+            "WHERE mx.device_id=%s AND mx.signal_id=s.id ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+            "WHERE s.signal_key IN (" + placeholders + ")",
+            (device_id, device_id) + tuple(keys))
+        found = {item["signal_key"]: serialize(item) for item in result}
+    elif device_id is not None:
+        for key in keys:
+            result = one(
+                "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,"
+                "m.raw_value,m.quality,m.observed_at_utc "
+                "FROM rakurs_samples AS m "
+                "JOIN rakurs_signals AS s ON s.id=m.signal_id "
+                "WHERE m.device_id=%s AND s.signal_key=%s "
+                "ORDER BY m.observed_at_utc DESC LIMIT 1",
+                (device_id, key),
+            )
+            if result is not None:
+                found[key] = serialize(result)
+    return jsonify({"data_source": "mysql", "values": found,
+                    "primary_device_id": device_id,
+                    "aggregate_verified": False})
+
+
+def checked_key():
+    key = request.args.get("key", "")
+    if not KEY_RE.fullmatch(key):
+        abort(400, description="Некоректний сигнал")
+    return key
+
+
+def checked_utc(name):
+    value = request.args.get(name, "")
+    if len(value) > 40:
+        abort(400, description="Некоректний часовий інтервал")
+    try:
+        date = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if date.tzinfo is None or date.utcoffset() is None:
+            raise ValueError("timezone required")
+        return date.astimezone(timezone.utc).replace(tzinfo=None)
+    except (ValueError, OverflowError):
+        abort(400, description="Неправильна дата " + name)
+
+
+def device_archive_end(device_id):
+    item = one("SELECT MAX(observed_at_utc) AS stamp FROM ("
+               "SELECT (SELECT m.observed_at_utc FROM rakurs_samples m "
+               "WHERE m.device_id=%s AND m.signal_id=s.id "
+               "ORDER BY m.observed_at_utc DESC LIMIT 1) AS observed_at_utc "
+               "FROM rakurs_signals s) AS latest_by_signal", (device_id,))
+    return item.get("stamp") if item else None
+
+
+def chart_points(device_id, key, start, end):
+    """Keep actual first/last/min/max samples per time bucket; never invent averages.
+    At most 960 points across the entire requested interval.
+    Full raw history remains available separately for audit and CSV export.
+    """
+    empty = {"points": [], "truncated": False, "sample_count": 0, "resolution": "raw",
+             "bucket_seconds": None, "start": serialize(start), "end": serialize(end)}
+    if device_id is None or not start or not end or end < start:
+        return empty
+    where = (" FROM rakurs_samples AS m JOIN rakurs_signals AS s ON s.id=m.signal_id "
+             "WHERE m.device_id=%s AND s.signal_key=%s "
+             "AND m.observed_at_utc >= %s AND m.observed_at_utc <= %s")
+    params = (device_id,key,start,end)
+    count = one("SELECT COUNT(*) AS n" + where,params)
+    n = int(count["n"]) if count else 0
+    if n <= MAX_HISTORY:
+        data = rows("SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit" +
+                    where + " ORDER BY m.observed_at_utc ASC LIMIT %s",params+(MAX_HISTORY,))
+        return {**empty,"points":serialize(data),"sample_count":n}
+    bucket_us = max(1, (int((end-start).total_seconds()*1000000)+240)//240)
+    sql = (
+        "WITH samples AS (SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit,"
+        "FLOOR(TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc)/%s) AS bucket_id" + where +
+        "), ranked AS (SELECT samples.*,"
+        "ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY observed_at_utc) AS first_rank,"
+        "ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY observed_at_utc DESC) AS last_rank,"
+        "ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY value_decimal IS NULL,value_decimal,observed_at_utc) AS min_rank,"
+        "ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY value_decimal IS NULL,value_decimal DESC,observed_at_utc) AS max_rank "
+        "FROM samples) SELECT observed_at_utc,value_decimal,raw_value,quality,unit,bucket_id "
+        "FROM ranked WHERE first_rank=1 OR last_rank=1 OR min_rank=1 OR max_rank=1 ORDER BY observed_at_utc")
+    data = rows(sql,(start,bucket_us)+params)
+    return {**empty,"points":serialize(data),"sample_count":n,"resolution":"extrema",
+            "bucket_seconds":bucket_us/1000000}
+
+
+CHART_POINT_COLUMNS=("observed_at_utc","value_decimal","raw_value","quality","unit")
+
+
+def compact_chart_points(report):
+    """Lossless, opt-in chart wire encoding; no change to raw archive pages."""
+    columns=CHART_POINT_COLUMNS+(("bucket_id",) if report["resolution"]=="extrema" else ())
+    points=report["points"]
+    if any(set(point)!=set(columns) for point in points):
+        raise ValueError("Unexpected chart point fields")
+    return {**report,"point_format":"compact-v1","columns":list(columns),
+            "points":[[point[k] for k in columns] for point in points]}
+
+
+def chart_payload(device_id,key,start,end):
+    wire_format=request.args.get("format","full")
+    if wire_format not in ("full","compact-v1"):
+        abort(400,description="Некоректний формат графіка")
+    report=timed_stage("chart",chart_points,device_id,key,start,end)
+    return timed_stage("chartpack",compact_chart_points,report) if wire_format=="compact-v1" else report
+
+
+@app.get("/api/v1/history")
+def history():
+    key = checked_key()
+    try:
+        hours = int(request.args.get("hours", "24"))
+    except ValueError:
+        return jsonify({"error": "Некоректний проміжок часу"}), 400
+    if not 1 <= hours <= 168:
+        return jsonify({"error": "Доступно 1–168 годин"}), 400
+    anchor = request.args.get("anchor", "now")
+    if anchor not in {"now", "latest"}:
+        abort(400, description="Некоректна прив'язка періоду")
+    device_id = selected_overview_device_id()
+    if device_id is None:
+        return jsonify({"data_source": "mysql", "signal": None,
+                        "hours": hours, "points": [], "truncated": False})
+    signal = one(
+        "SELECT s.signal_key,s.label_uk,s.unit FROM rakurs_signals AS s "
+        "JOIN rakurs_samples AS m ON m.signal_id=s.id "
+        "WHERE m.device_id=%s AND s.signal_key=%s LIMIT 1",
+        (device_id, key),
+    )
+    if signal is None:
+        return jsonify({"data_source": "mysql", "signal": None,
+                        "hours": hours, "points": [], "truncated": False,
+                        "primary_device_id": device_id,
+                        "aggregate_verified": False})
+    if request.args.get("resolution") == "auto":
+        end = device_archive_end(device_id) if anchor == "latest" else datetime.now(timezone.utc).replace(tzinfo=None)
+        start = end-timedelta(hours=hours) if end else None
+        return jsonify({"data_source":"mysql","signal":signal,"hours":hours,
+                        "primary_device_id":device_id,"aggregate_verified":False,
+                        **chart_payload(device_id,key,start,end)})
+    # All signals of the selected device share one archive endpoint; do not
+    # move the window independently for every graph.
+    cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
+    end = device_archive_end(device_id) if anchor == "latest" else None
+    cutoff_args = (end,) if anchor == "latest" else ()
+    data = rows(
+        "SELECT m.observed_at_utc,m.received_at_utc,m.value_decimal,"
+        "m.raw_value,m.quality FROM rakurs_samples AS m "
+        "JOIN rakurs_signals AS s ON s.id=m.signal_id "
+        "WHERE m.device_id=%s AND s.signal_key=%s "
+        "AND m.observed_at_utc>=" + cutoff + "-INTERVAL %s HOUR "
+        "ORDER BY m.observed_at_utc DESC LIMIT %s",
+        (device_id, key) + cutoff_args + (hours, MAX_HISTORY + 1),
+    )
+    truncated = len(data) > MAX_HISTORY
+    points = data[:MAX_HISTORY]
+    points.reverse()
+    return jsonify({
+        "data_source": "mysql", "signal": signal, "hours": hours,
+        "points": serialize(points), "truncated": truncated,
+        "primary_device_id": device_id, "aggregate_verified": False,
+    })
+
+
+ENERGY_COUNTERS = ("pv_energy_total", "load_energy_total", "grid_import_total",
+                   "grid_export_total", "battery_charge_total", "battery_discharge_total")
+
+
+def profile_bounds(day, period):
+    """Return actual Kyiv calendar buckets, including 23/25-hour DST days."""
+    zone = ZoneInfo("Europe/Kyiv")
+    opening = day.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=zone)
+    if period in {"month", "year"}:
+        opening = opening.replace(day=1)
+        if period == "year":
+            opening = opening.replace(month=1)
+            following = opening.replace(year=opening.year+1)
+        else:
+            following = (opening + timedelta(days=32)).replace(day=1)
+        dates = []
+        while opening < following:
+            nxt = ((opening + timedelta(days=32)).replace(day=1)
+                   if period == "year" else opening + timedelta(days=1))
+            dates.append((opening.astimezone(timezone.utc).replace(tzinfo=None),
+                          nxt.astimezone(timezone.utc).replace(tzinfo=None),
+                          opening.strftime("%m" if period == "year" else "%d"),
+                          opening.date().isoformat()))
+            opening = nxt
+        return dates
+    end = (opening + timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
+    cursor = opening.astimezone(timezone.utc).replace(tzinfo=None)
+    dates = []
+    while cursor < end:
+        local = cursor.replace(tzinfo=timezone.utc).astimezone(zone)
+        dates.append((cursor, cursor+timedelta(hours=1),
+                      local.strftime("%H:%M"), local.strftime("%H:%M%z")))
+        cursor += timedelta(hours=1)
+    return dates
+
+
+def profile_counter_rows(device_id, keys, buckets):
+    if not keys or not buckets:
+        return []
+    # Calendar boundaries are generated server-side; scan only indexed counter
+    # ranges. Window LAG detects resets, including interior decreases. Return
+    # at most one row per bucket/signal, not the full monthly raw archive.
+    bounds = " UNION ALL ".join(
+        "SELECT %s AS bucket, CAST(%s AS DATETIME(6)) AS lo, CAST(%s AS DATETIME(6)) AS hi"
+        for _ in buckets)
+    params = tuple(x for i,(lo,hi,_,_) in enumerate(buckets) for x in (i,lo,hi))
+    marks = ",".join(["%s"]*len(keys))
+    return rows(
+        "WITH bounds AS ("+bounds+"), ordered AS ("
+        "SELECT b.bucket,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
+        "LAG(m.value_decimal) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev,"
+        "LAG(m.observed_at_utc) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev_at "
+        "FROM bounds b CROSS JOIN rakurs_signals s "
+        "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+        "AND m.observed_at_utc BETWEEN b.lo AND b.hi "
+        "WHERE s.signal_key IN ("+marks+")) "
+        "SELECT bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,MIN(t) AS first_at,"
+        "MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
+        "SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases,"
+        "MAX(TIMESTAMPDIFF(MICROSECOND,prev_at,t)) AS max_gap_us "
+        "FROM ordered GROUP BY bucket,signal_key,unit",
+        params+(device_id,)+tuple(keys))
+
+
+def calendar_counter_batch_rows(requests, buckets):
+    """Scan device/signal ranges once; assign exact calendar boundaries later."""
+    if not buckets or not requests:
+        return []
+    if len(requests) > 2 or len({d for d, _ in requests}) != len(requests):
+        raise ValueError("Expected distinct registered slots")
+    if any(lo >= hi for lo, hi, *_ in buckets) or any(
+        a[1] != b[0] for a, b in zip(buckets, buckets[1:])
+    ):
+        raise ValueError("Expected contiguous calendar windows")
+    bounds = " UNION ALL ".join(
+        "SELECT %s AS bucket,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi"
+        for _ in buckets
+    )
+    params = [x for i, (lo, hi, *_) in enumerate(buckets) for x in (i, lo, hi)]
+    parts = []
+    for device_id, keys in requests:
+        keys = tuple(dict.fromkeys(keys))
+        if not keys:
+            continue
+        marks = ",".join(["%s"] * len(keys))
+        parts.append(
+            "SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,"
+            "m.value_decimal AS v FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
+            "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc BETWEEN %s AND %s "
+            "WHERE s.signal_key IN (" + marks + ")"
+        )
+        params.extend((device_id, buckets[0][0], buckets[-1][1], *keys))
+    if not parts:
+        return []
+    return rows(
+        "WITH bounds AS (" + bounds + "), raw AS (" + " UNION ALL ".join(parts) + "), "
+        "ordered AS (SELECT raw.*,LAG(v) OVER (PARTITION BY device_id,sid ORDER BY t) AS prev,"
+        "LAG(t) OVER (PARTITION BY device_id,sid ORDER BY t) AS prev_at FROM raw) "
+        "SELECT device_id,b.bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,"
+        "MIN(t) AS first_at,MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
+        "SUM(CASE WHEN prev_at>=b.lo AND prev>v THEN 1 ELSE 0 END) AS decreases,"
+        "MAX(CASE WHEN prev_at>=b.lo THEN TIMESTAMPDIFF(MICROSECOND,prev_at,t) END) AS max_gap_us "
+        "FROM ordered STRAIGHT_JOIN bounds b ON t BETWEEN b.lo AND b.hi "
+        "GROUP BY device_id,b.bucket,signal_key,unit", tuple(params)
+    )
+
+
+def profile_reading(row, lo, hi):
+    out={"value":None,"status":"missing"}
+    if not row:
+        return out
+    out.update(first_at=row["first_at"],last_at=row["last_at"],
+               samples=int(row["n"]),
+               max_gap_seconds=float(row["max_gap_us"])/1_000_000 if row.get("max_gap_us") is not None else None)
+    if (row["unit"] not in {"кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"}
+            or row["valid_n"]!=row["n"] or row["opening"] is None
+            or row["opening"]<0):
+        out["status"]="invalid"
+    elif row["decreases"]:
+        out["status"]="reset"
+    elif row["n"]>=2 and row["last_at"]>row["first_at"]:
+        out.update(value=row["closing"]-row["opening"],
+                   status="full" if row["first_at"]==lo and row["last_at"]==hi else "partial")
+    return out
+
+
+def energy_profile_request():
+    period=request.args.get("period","day")
+    if period not in {"day","month","year"}:
+        abort(400,description="Період: доба, місяць або рік")
+    try:
+        raw=request.args.get("date","")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("date")
+        day=datetime.strptime(raw,"%Y-%m-%d")
+        if not 2000<=day.year<=2100:
+            raise ValueError("year")
+    except ValueError:
+        abort(400,description="Некоректна дата")
+    return day,period
+
+
+def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=True,preloaded=None,legacy_calendar=False):
+    buckets=profile_bounds(day,period)
+    if devices is None:
+        devices=parallel_registered_devices()
+    read=hourly_counter_rows if hourly and period=="day" else profile_counter_rows
+    channels={"pv1":None,"pv2":None,**{k:None for k in ENERGY_COUNTERS[1:]}}
+    # Shared counters use exactly one registered report, never sum both.
+    # Physical attribution remains unverified.
+    for d in devices:
+        channels["pv"+str(d["slot_no"])]=(d,"pv_energy_total")
+    primary=next((d for d in devices if d["slot_no"]==1),None)
+    if primary:
+        for key in ENERGY_COUNTERS[1:]:
+            channels[key]=(primary,key)
+    found={}
+    secondary=next((d for d in devices if d["slot_no"]==2),None)
+    requests=[]
+    for device in devices:
+        keys=[s[1] for s in channels.values() if s and s[0]["id"]==device["id"]]
+        if compare_shared and secondary and device["id"]==secondary["id"]:
+            keys=list(dict.fromkeys(keys+list(ENERGY_COUNTERS[1:])))
+        if keys:requests.append((device["id"],keys))
+    if preloaded is not None:
+        found=preloaded
+    elif hourly and period=="day" and len(requests)>1:
+        for r in hourly_counter_batch_rows(requests,buckets):
+            found[(r["device_id"],r["signal_key"],int(r["bucket"]))]=r
+    elif period=="month" and len(requests)==2 and not compare_shared and not legacy_calendar:
+        # Only the measured two-slot monthly scenario is promoted in V76.
+        for r in calendar_counter_batch_rows(requests,buckets):
+            found[(r["device_id"],r["signal_key"],int(r["bucket"]))]=r
+    else:
+        for device_id,keys in requests:
+            for r in read(device_id,keys,buckets):
+                found[(device_id,r["signal_key"],int(r["bucket"]))]=r
+    output=[]
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        values={}
+        for channel,source in channels.items():
+            row=found.get((source[0]["id"],source[1],i)) if source else None
+            values[channel]=profile_reading(row,lo,hi)
+        bucket={"start":lo,"end":hi,"label":label,"local_key":local_key,"channels":values}
+        if compare_shared:
+            bucket["secondary_shared"]={key:profile_reading(found.get((secondary["id"],key,i)) if secondary else None,lo,hi) for key in ENERGY_COUNTERS[1:]}
+        output.append(bucket)
+    return {"period":period,"date":day.date().isoformat(),"buckets":output,
+            "sources":{k:{"device":v[0]["device_key"],"key":v[1]} for k,v in channels.items() if v},
+            "aggregation_verified":False}
+
+
+
+@app.get("/api/v1/energy/profile")
+def energy_profile():
+    return jsonify(serialize(build_energy_profile(*energy_profile_request())))
+
+
+BALANCE_CHANNELS=("pv1","pv2",*ENERGY_COUNTERS[1:])
+
+def counter_window(reading):
+    if reading.get("status") not in {"full","partial"}:
+        return None
+    first,last=reading.get("first_at"),reading.get("last_at")
+    value=reading.get("value")
+    if not isinstance(first,datetime) or not isinstance(last,datetime) or first>=last or value is None:
+        return None
+    try:
+        value=Decimal(str(value))
+        if not value.is_finite() or value<0:return None
+    except (ValueError,ArithmeticError):
+        return None
+    return first,last,value
+
+
+def allocation_bounds_report(buckets, expected_seconds):
+    """Feasible energy-allocation bounds, never measured source attribution.
+
+    Under a lossless single-node accounting model each incoming channel can
+    supply any outgoing channel. For source amount S, sink amount T and total
+    flow F, the feasible allocation is max(0,S+T-F)..min(S,T).
+    Evaluate separately by observed window before summing. Exclude missing,
+    unaligned, conflicting shared reports and any nonzero balance residual.
+    """
+    keys=("pv_to_load", "pv_retained", "nongrid_to_load", "grid_to_load")
+    sums={k:[Decimal(0),Decimal(0)] for k in keys}
+    denominators={"pv_to_load":Decimal(0),"pv_retained":Decimal(0),
+                  "nongrid_to_load":Decimal(0),"grid_to_load":Decimal(0)}
+    counts={"missing_or_unaligned":0,"shared_not_aligned":0,"nonzero_residual":0}
+    seconds=0
+    accepted=0
+    details=[]
+    for row in buckets:
+        entry={"local_key":row["local_key"],"state":None,"bounds":None}
+        balance=row.get("balance")
+        if row.get("state") not in {"full","partial"} or not balance:
+            state="missing_or_unaligned"
+        elif any(row.get("shared_comparison",{}).get(k,{}).get("state")!="aligned"
+                 for k in ENERGY_COUNTERS[1:]):
+            state="shared_not_aligned"
+        elif balance["residual_kwh"]!=0:
+            state="nonzero_residual"
+        else:
+            state="accepted"
+            v={k:counter_window(row["channels"][k])[2] for k in BALANCE_CHANNELS}
+            pv=v["pv1"]+v["pv2"]
+            load=v["load_energy_total"]
+            grid=v["grid_import_total"]
+            non_grid=pv+v["battery_discharge_total"]
+            retained_sink=load+v["battery_charge_total"]
+            total=balance["incoming_kwh"]
+            pairs={"pv_to_load":(pv,load,load),"pv_retained":(pv,retained_sink,pv),
+                   "nongrid_to_load":(non_grid,load,load),"grid_to_load":(grid,load,load)}
+            entry["bounds"]={}
+            for k,(source,sink,denominator) in pairs.items():
+                low=max(Decimal(0),source+sink-total)
+                high=min(source,sink)
+                sums[k][0]+=low
+                sums[k][1]+=high
+                denominators[k]+=denominator
+                entry["bounds"][k]={"lower_kwh":low,"upper_kwh":high}
+            seconds+=balance["seconds"]
+            accepted+=1
+        entry["state"]=state
+        if state!="accepted":
+            counts[state]+=1
+        details.append(entry)
+    metrics={}
+    for k,(low,high) in sums.items():
+        denom=denominators[k]
+        metrics[k]={"lower_kwh":low if accepted else None,
+                    "upper_kwh":high if accepted else None,
+                    "denominator_kwh":denom if accepted else None,
+                    "lower_pct":100*low/denom if denom>0 else None,
+                    "upper_pct":100*high/denom if denom>0 else None}
+    return {"state":"available" if accepted else "no_eligible_windows",
+            "method":"lossless_single_node_transport_bounds_per_window",
+            "physical_attribution_verified":False,
+            "accepted_intervals":accepted,"accepted_seconds":seconds,
+            "expected_seconds":expected_seconds,
+            "coverage_pct":round(100*seconds/expected_seconds,4) if expected_seconds else 0,
+            "excluded":counts,"metrics":metrics,"buckets":details}
+
+
+def consumption_indicators(buckets,totals,matched_seconds):
+    """Matched-window demand, not instantaneous peaks or source attribution."""
+    if not matched_seconds:
+        return {"mean_load_kw":None,"peak_interval_load":None,
+                "net_grid_import_kwh":None,"pv_to_load_energy_ratio_pct":None}
+    peaks=[]
+    for row in buckets:
+        balance=row.get("balance")
+        if balance is None:continue
+        load=counter_window(row["channels"]["load_energy_total"])[2]
+        average=load*3600/Decimal(str(balance["seconds"]))
+        peaks.append({"average_kw":average,"first_at":balance["first_at"],"last_at":balance["last_at"],
+                      "local_key":row["local_key"]})
+    load=totals["load_energy_total"]
+    return {"mean_load_kw":load*3600/Decimal(str(matched_seconds)),
+            "peak_interval_load":max(peaks,key=lambda r:r["average_kw"]) if peaks else None,
+            "net_grid_import_kwh":totals["grid_import_total"]-totals["grid_export_total"],
+            "pv_to_load_energy_ratio_pct":100*(totals["pv1"]+totals["pv2"])/load if load>0 else None}
+
+
+def balance_report(profile):
+    """Algebra of stored counter deltas, not a physical efficiency/loss claim."""
+    totals={k:Decimal(0) for k in BALANCE_CHANNELS}
+    output=[]
+    expected_seconds=matched_seconds=0
+    matched_buckets=full_buckets=0
+    counts={"missing_or_invalid":0,"unaligned":0}
+    shared_stats={k:{"aligned":0,"different":0,"unavailable":0,"unaligned":0} for k in ENERGY_COUNTERS[1:]}
+    # Counter boundary coverage is not sampling continuity. Report only
+    # observed within-window gaps; never invent a required sampling cadence.
+    sampling={k:{"windows_with_gap":0,"max_gap_seconds":None} for k in BALANCE_CHANNELS}
+    for b in profile["buckets"]:
+        lo,hi=b["start"],b["end"]
+        expected_seconds+=(hi-lo).total_seconds()
+        channels=b["channels"]
+        windows={k:counter_window(channels.get(k,{})) for k in BALANCE_CHANNELS}
+        comparison={}
+        for k in ENERGY_COUNTERS[1:]:
+            a,c=windows[k],counter_window(b.get("secondary_shared",{}).get(k,{}))
+            if a is None or c is None:
+                result={"state":"unavailable","delta":None}
+            elif a[:2]!=c[:2]:
+                result={"state":"unaligned","delta":None}
+            else:
+                d=c[2]-a[2]
+                result={"state":"different" if d else "aligned","delta":d,"first_at":a[0],"last_at":a[1]}
+            shared_stats[k][result["state"]]+=1
+            comparison[k]=result
+        row={"start":lo,"end":hi,"label":b["label"],"local_key":b["local_key"],
+             "channels":channels,"shared_comparison":comparison,"balance":None}
+        if any(v is None for v in windows.values()):
+            row["state"]="missing_or_invalid"
+        elif len({v[:2] for v in windows.values()})!=1:
+            row["state"]="unaligned"
+        else:
+            first,last=windows["pv1"][:2]
+            if not lo<=first<last<=hi:
+                row["state"]="unaligned"
+            else:
+                v={k:w[2] for k,w in windows.items()}
+                incoming=v["pv1"]+v["pv2"]+v["grid_import_total"]+v["battery_discharge_total"]
+                outgoing=v["load_energy_total"]+v["grid_export_total"]+v["battery_charge_total"]
+                seconds=(last-first).total_seconds()
+                full=first==lo and last==hi
+                row.update(state="full" if full else "partial",balance={"first_at":first,"last_at":last,"seconds":seconds,
+                           "incoming_kwh":incoming,"outgoing_kwh":outgoing,"residual_kwh":incoming-outgoing})
+                matched_buckets+=1
+                full_buckets+=int(full)
+                matched_seconds+=seconds
+                for k in totals:
+                    totals[k]+=v[k]
+                    gap=channels[k].get("max_gap_seconds")
+                    if gap is not None:
+                        q=sampling[k]
+                        q["windows_with_gap"]+=1
+                        q["max_gap_seconds"]=gap if q["max_gap_seconds"] is None else max(q["max_gap_seconds"],gap)
+        if row["state"] in counts:counts[row["state"]]+=1
+        output.append(row)
+    summary={"expected_seconds":expected_seconds,"matched_seconds":matched_seconds,
+             "expected_buckets":len(output),"matched_buckets":matched_buckets,"full_buckets":full_buckets,
+             "excluded":counts,"coverage_pct":round(100*matched_seconds/expected_seconds,4) if expected_seconds else 0,
+             "channels":totals if matched_buckets else None,
+             "incoming_kwh":None,"outgoing_kwh":None,"residual_kwh":None}
+    if matched_buckets:
+        incoming=totals["pv1"]+totals["pv2"]+totals["grid_import_total"]+totals["battery_discharge_total"]
+        outgoing=totals["load_energy_total"]+totals["grid_export_total"]+totals["battery_charge_total"]
+        summary.update(incoming_kwh=incoming,outgoing_kwh=outgoing,residual_kwh=incoming-outgoing)
+    return {"period":profile["period"],"date":profile["date"],"sources":profile["sources"],
+            "state":"available" if matched_buckets else "no_matched_intervals",
+            "aggregation_verified":False,"physical_loss_verified":False,
+            "method":"exact_shared_counter_windows_primary_slot_1",
+            "allocation_bounds":allocation_bounds_report(output,expected_seconds),
+            "consumption":consumption_indicators(output,totals,matched_seconds),
+            "summary":summary,"sampling":{"method":"maximum_observed_gap_within_matched_windows","continuity_verified":False,"channels":sampling},"shared_comparison":shared_stats,"buckets":output}
+
+
+@app.get("/api/v1/energy/balance")
+def energy_balance():
+    day,period=energy_profile_request()
+    return jsonify(serialize(balance_report(build_energy_profile(day,period,compare_shared=True))))
+
+
+
+BATTERY_COUNTERS=("battery_charge_total","battery_discharge_total")
+BATTERY_STATS=("battery_soc","battery_soh","battery_temperature","battery_power","battery_voltage","battery_current")
+
+def hourly_battery_sample_rows(device_id,buckets):
+    """Indexed half-open UTC range; no repeated per-hour joins."""
+    if not buckets:return []
+    lo,hi=hourly_bounds(buckets)
+    marks=",".join(["%s"]*len(BATTERY_STATS))
+    return rows("WITH samples AS (SELECT TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) DIV 3600000000 AS bucket,s.signal_key,CASE "
+        "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
+        "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal "
+        "WHEN s.signal_key='battery_voltage' AND s.unit IN ('В','V') AND m.value_decimal>=0 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_current' AND s.unit IN ('А','A') THEN m.value_decimal END AS v "
+        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+        "AND m.observed_at_utc>=%s AND m.observed_at_utc<%s WHERE s.signal_key IN ("+marks+")) "
+        "SELECT bucket,signal_key,COUNT(*) AS n,COUNT(v) AS valid_n,SUM(v) AS total,MIN(v) AS minimum,MAX(v) AS maximum "
+        "FROM samples GROUP BY bucket,signal_key",(lo,"%",device_id,lo,hi,*BATTERY_STATS))
+
+
+def battery_sample_rows(device_id,buckets):
+    # Half-open buckets: a sample at midnight contributes to only one period.
+    bounds=" UNION ALL ".join("SELECT %s AS bucket,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi" for _ in buckets)
+    args=tuple(x for i,(lo,hi,_,_) in enumerate(buckets) for x in (i,lo,hi))
+    return rows("WITH bounds AS ("+bounds+"), samples AS ("
+        "SELECT b.bucket,s.signal_key,CASE "
+        "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
+        "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal "
+        "WHEN s.signal_key='battery_voltage' AND s.unit IN ('В','V') AND m.value_decimal>=0 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_current' AND s.unit IN ('А','A') THEN m.value_decimal END AS v "
+        "FROM bounds b CROSS JOIN rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
+        "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
+        "WHERE s.signal_key IN (%s,%s,%s,%s,%s,%s)) "
+        "SELECT bucket,signal_key,COUNT(*) AS n,COUNT(v) AS valid_n,SUM(v) AS total,MIN(v) AS minimum,MAX(v) AS maximum "
+        "FROM samples GROUP BY bucket,signal_key",args+("%",device_id)+BATTERY_STATS)
+
+
+def battery_statistics(items):
+    n=sum(int(r["n"]) for r in items)
+    valid=[r for r in items if r["valid_n"]]
+    count=sum(int(r["valid_n"]) for r in valid)
+    return {"samples":n,"valid_samples":count,"invalid_samples":n-count,
+            "mean":sum(r["total"] for r in valid)/count if count else None,
+            "min":min(r["minimum"] for r in valid) if count else None,
+            "max":max(r["maximum"] for r in valid) if count else None}
+
+
+def battery_analytics_report(buckets,counters,measurements,capacity=None,source=None):
+    expected_seconds=matched_seconds=0.
+    matched=full=0
+    charge=discharge=Decimal(0)
+    output=[]
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        expected_seconds+=(hi-lo).total_seconds()
+        reads={k:profile_reading(counters.get((i,k)),lo,hi) for k in BATTERY_COUNTERS}
+        a,b=(counter_window(reads[k]) for k in BATTERY_COUNTERS)
+        state="missing_or_invalid"
+        energy=None
+        if a is not None and b is not None:
+            if a[:2]!=b[:2] or not lo<=a[0]<a[1]<=hi:
+                state="unaligned"
+            else:
+                seconds=(a[1]-a[0]).total_seconds()
+                state="full" if a[:2]==(lo,hi) else "partial"
+                matched+=1;full+=int(state=="full");matched_seconds+=seconds
+                charge+=a[2];discharge+=b[2]
+                energy={"first_at":a[0],"last_at":a[1],"seconds":seconds,"charge_kwh":a[2],
+                        "discharge_kwh":b[2],"throughput_kwh":a[2]+b[2],"net_charge_kwh":a[2]-b[2]}
+        output.append({"start":lo,"end":hi,"label":label,"local_key":local_key,
+                       "state":state,"counters":reads,"energy":energy,
+                       "statistics":{k:battery_statistics([measurements[(i,k)]] if (i,k) in measurements else []) for k in BATTERY_STATS}})
+    stats={k:battery_statistics([r for (i,key),r in measurements.items() if key==k]) for k in BATTERY_STATS}
+    throughput=charge+discharge
+    activity={"charge_only":0,"discharge_only":0,"both":0,"idle":0}
+    excluded={"missing_or_invalid":0,"unaligned":0}
+    for item in output:
+        energy=item["energy"]
+        if energy is None:
+            excluded[item["state"]]+=1
+            continue
+        charging=energy["charge_kwh"]>0
+        discharging=energy["discharge_kwh"]>0
+        activity["both" if charging and discharging else "charge_only" if charging else "discharge_only" if discharging else "idle"]+=1
+    hours=Decimal(str(matched_seconds))/3600 if matched_seconds else None
+    operation={"interval_counts":activity,"excluded":excluded,
+               "mean_charge_kw":charge/hours if hours else None,
+               "mean_discharge_kw":discharge/hours if hours else None,
+               "mean_throughput_kw":throughput/hours if hours else None}
+    summary={"matched_intervals":matched,"full_intervals":full,"expected_intervals":len(buckets),
+             "matched_seconds":matched_seconds,"expected_seconds":expected_seconds,
+             "coverage_pct":round(100*matched_seconds/expected_seconds,4) if expected_seconds else 0,
+             "charge_kwh":charge if matched else None,"discharge_kwh":discharge if matched else None,
+             "throughput_kwh":throughput if matched else None,"net_charge_kwh":charge-discharge if matched else None,
+             "equivalent_full_cycles":throughput/(2*capacity) if matched and capacity is not None else None,
+             "discharge_to_charge_pct":100*discharge/charge if matched and charge>0 else None,
+             "statistics":stats}
+    return {"state":"available" if matched or any(v["valid_samples"] for v in stats.values()) else "no_data",
+            "source":source,"source_slot":1,"capacity_kwh":capacity,"summary":summary,"buckets":output,
+            "operation":operation,
+            "physical_efficiency_verified":False,"physical_capacity_verified":False,
+            "method":"matched_counter_windows_and_unweighted_sample_statistics"}
+
+
+@app.get("/api/v1/battery/profile")
+def battery_engineering_profile():
+    from .battery_profile import public_profile
+    return jsonify(public_profile())
+
+
+@app.get("/api/v1/battery/analytics")
+def battery_analytics():
+    day,period=energy_profile_request()
+    raw=request.args.get("capacity_kwh","")
+    try:
+        capacity=Decimal(raw) if raw else None
+        if capacity is not None and (not capacity.is_finite() or not Decimal("0.01")<=capacity<=Decimal(10000)):
+            raise ValueError("capacity")
+    except (ValueError,ArithmeticError):
+        abort(400,description="Некоректна ємність АКБ")
+    buckets=profile_bounds(day,period)
+    primary=next((d for d in parallel_registered_devices() if d["slot_no"]==1),None)
+    counters={}
+    samples={}
+    if primary:
+        counter_read=hourly_counter_rows if period=="day" else profile_counter_rows
+        sample_read=hourly_battery_sample_rows if period=="day" else battery_sample_rows
+        counters={(int(r["bucket"]),r["signal_key"]):r for r in counter_read(primary["id"],BATTERY_COUNTERS,buckets)}
+        samples={(int(r["bucket"]),r["signal_key"]):r for r in sample_read(primary["id"],buckets)}
+    return jsonify(serialize({"period":period,"date":day.date().isoformat(),
+            **battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None)}))
+
+
+
+# Advisory-only planning. No settings changes, live control or implicit forecast.
+NIGHT_HISTORY_DAYS=7
+NIGHT_MIN_HISTORY=3
+
+def night_history_bounds(day,today):
+    # Completed local calendar days only; no look-ahead on historical scenarios.
+    cutoff=min(day.date(),today)
+    history=[]
+    for n in range(NIGHT_HISTORY_DAYS,0,-1):
+        d=datetime.combine(cutoff-timedelta(days=n),datetime.min.time())
+        history.extend(profile_bounds(d,"day"))
+    return history
+
+
+def night_history_profile(day,buckets,primary,today,preloaded=None):
+    from statistics import median
+    history=night_history_bounds(day,today)
+    records={}
+    if preloaded is not None:
+        records=preloaded
+    elif primary:
+        for r in hourly_counter_rows(primary["id"],["load_energy_total"],history):
+            records[int(r["bucket"])]=r
+    zone=ZoneInfo("Europe/Kyiv")
+    def key(stamp):
+        local=stamp.replace(tzinfo=timezone.utc).astimezone(zone)
+        return local.hour,local.fold
+    groups={}
+    for i,(lo,hi,_,_) in enumerate(history):
+        r=profile_reading(records.get(i),lo,hi)
+        w=counter_window(r)
+        if r["status"]=="full" and w is not None and w[:2]==(lo,hi):
+            groups.setdefault(key(lo),[]).append(w[2])
+    out=[]
+    for lo,hi,label,local_key in buckets:
+        values=groups.get(key(lo),[])
+        out.append({"start":lo,"end":hi,"label":label,"local_key":local_key,
+                    "history_samples":len(values),"load_kwh":float(median(values)) if len(values)>=NIGHT_MIN_HISTORY else None})
+    return out
+
+
+def night_plan(hours,params):
+    """Backward minimum-energy envelope, followed by a forward SOC scenario.
+
+    AC load and PV are compared on each one-hour interval. Efficiencies convert
+    between AC energy and usable stored energy. No intrahour or BMS guarantee.
+    """
+    capacity=params["capacity_kwh"]
+    reserve=capacity*params["reserve_soc"]/100
+    initial=capacity*params["initial_soc"]/100
+    ec,ed=params["charge_efficiency"],params["discharge_efficiency"]
+    base={"parameters":params,"physical_limits_verified":False,"control_commands":False,
+          "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY}
+    if not hours or any(h["load_kwh"] is None or h["pv_kwh"] is None for h in hours):
+        return {**base,"state":"insufficient_data","hours":hours,"summary":None}
+    required=reserve
+    maximum_required=reserve
+    envelopes=[]
+    for h in reversed(hours):
+        demand=h["load_kwh"]*params["load_factor"]-h["pv_kwh"]
+        required=max(reserve,required+demand/ed) if demand>=0 else max(reserve,required+demand*ec)
+        maximum_required=max(maximum_required,required)
+        envelopes.append(required)
+    feasible_capacity=maximum_required<=capacity+1e-9
+    target=min(capacity,max(initial,required))
+    grid_required=max(0.,target-initial)/ec
+    grid_available=params["grid_charge_kw"]*params["charge_hours"]
+    grid_charge=min(grid_required,grid_available)
+    energy=min(capacity,initial+grid_charge*ec)
+    start_energy=energy
+    trajectory=[]
+    unserved=spill=0.
+    for h,needed in zip(hours,reversed(envelopes)):
+        load=h["load_kwh"]*params["load_factor"]
+        net=h["pv_kwh"]-load
+        if net>=0:
+            added=min(net*ec,capacity-energy)
+            excess=max(0.,net-added/ec)
+            energy+=added
+            shortfall=0.
+        else:
+            used=min(max(0.,energy-reserve),-net/ed)
+            energy-=used
+            shortfall=max(0.,-net-used*ed)
+            excess=0.
+        unserved+=shortfall;spill+=excess
+        trajectory.append({**h,"scenario_load_kwh":load,"required_start_soc":100*needed/capacity,
+                           "end_soc":100*energy/capacity,"grid_support_kwh":shortfall,"excess_pv_kwh":excess})
+    feasible_window=grid_required<=grid_available+1e-9
+    feasible=feasible_capacity and feasible_window and initial+grid_charge*ec>=reserve-1e-9 and unserved<=1e-8
+    return {**base,"state":"feasible_scenario" if feasible else "grid_support_required",
+            "summary":{"minimum_start_soc":100*required/capacity,"maximum_required_soc":100*maximum_required/capacity,
+                       "target_soc":100*target/capacity,"achievable_start_soc":100*start_energy/capacity,
+                       "grid_charge_required_kwh":grid_required,"grid_charge_possible_kwh":grid_charge,
+                       "grid_charge_budget_kwh":grid_available,"capacity_feasible":feasible_capacity,
+                       "window_feasible":feasible_window,"load_kwh":sum(h["load_kwh"]*params["load_factor"] for h in hours),
+                       "pv_kwh":sum(h["pv_kwh"] for h in hours),"grid_support_kwh":unserved,
+                       "excess_pv_kwh":spill,"end_soc":100*energy/capacity},"hours":trajectory}
+
+
+@app.get("/api/v1/battery/night-plan")
+def battery_night_plan():
+    import math
+    from .pv_forecast import peek_forecast
+    day,period=energy_profile_request()
+    def number(key,lo,hi,default=None):
+        v=float(request.args.get(key,default))
+        if not math.isfinite(v) or not lo<=v<=hi:raise ValueError(key)
+        return v
+    try:
+        if period!="day":raise ValueError("period")
+        params={"capacity_kwh":number("capacity_kwh",.01,10000),
+                "initial_soc":number("initial_soc",0,100),"reserve_soc":number("reserve_soc",0,100),
+                "charge_efficiency":number("charge_efficiency",.5,1,.95),
+                "discharge_efficiency":number("discharge_efficiency",.5,1,.95),
+                "grid_charge_kw":number("grid_charge_kw",0,1000),"charge_hours":number("charge_hours",0,24),
+                "load_factor":number("load_factor",1,3,1.2),"start_hour":number("start_hour",0,23,6)}
+        if params["start_hour"]%1:raise ValueError("start_hour")
+        mode=request.args.get("pv_mode","zero")
+        if mode not in ("zero","manual","cached"):raise ValueError("pv_mode")
+        params["pv_mode"]=mode
+        zone=ZoneInfo("Europe/Kyiv")
+        buckets=[b for b in profile_bounds(day,"day") if b[0].replace(tzinfo=timezone.utc).astimezone(zone).hour>=params["start_hour"]]
+        if mode=="manual":
+            params["manual_pv_kwh"]=number("manual_pv_kwh",0,10000)
+            params["pv_first_hour"]=number("pv_first_hour",0,23,8)
+            params["pv_last_hour"]=number("pv_last_hour",1,24,16)
+            if params["pv_first_hour"]%1 or params["pv_last_hour"]%1 or params["pv_first_hour"]>=params["pv_last_hour"]:
+                raise ValueError("manual PV window")
+            solar_hours=[b[0] for b in buckets if params["pv_first_hour"]<=b[0].replace(tzinfo=timezone.utc).astimezone(zone).hour<params["pv_last_hour"]]
+            if not solar_hours:raise ValueError("manual PV window outside horizon")
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри нічного заряджання")
+    now=datetime.now(timezone.utc)
+    primary=next((d for d in parallel_registered_devices() if d["slot_no"]==1),None)
+    hours=night_history_profile(day,buckets,primary,now.astimezone(zone).date())
+    updated=None
+    if mode=="cached":
+        forecast=peek_forecast(now.timestamp())
+        updated=forecast.get("updated_at_utc")
+        by_slot={a["slot"]:{h["start_utc"]:h.get("kw") for h in a["hours"]} for a in forecast.get("arrays",[])}
+        for h in hours:
+            stamp=h["start"].replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
+            values=[by_slot.get(s,{}).get(stamp) for s in (1,2)]
+            h["pv_kwh"]=sum(values) if all(v is not None and math.isfinite(v) and v>=0 for v in values) else None
+    elif mode=="manual":
+        for h in hours:h["pv_kwh"]=params["manual_pv_kwh"]/len(solar_hours) if h["start"] in solar_hours else 0.
+    else:
+        for h in hours:h["pv_kwh"]=0.
+    return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
+            "source":primary["device_key"] if primary else None,**night_plan(hours,params)}))
+
+
+
+
+# V62 screening thresholds, not manufacturer limits or fault diagnoses.
+ANOMALY_RULES={
+    "balance_residual":{"absolute":Decimal("0.5"),"relative":Decimal("0.10"),"unit":"kWh"},
+    "shared_counter_difference":{"absolute":Decimal("0.1"),"relative":Decimal("0.05"),"unit":"kWh"},
+    "mppt_power_residual":{"absolute":Decimal("0.2"),"relative":Decimal("0.10"),"unit":"kW"},
+    "pv_sum_residual":{"absolute":Decimal("0.3"),"relative":Decimal("0.10"),"unit":"kW"},
+    "pv_pair_difference":{"absolute":Decimal("1"),"relative":Decimal("0.50"),"unit":"kW"},
+    "soc_pair_difference":{"absolute":Decimal("5"),"relative":Decimal("0"),"unit":"percentage_points"},
+    "load_above_history":{"absolute":Decimal("1"),"relative":Decimal("1"),"unit":"kWh"},
+}
+ANOMALY_SAMPLE_KEYS=(*INVERTER_ANALYTICS_KEYS,"battery_soc")
+
+def anomaly_sample_rows(devices,start,end):
+    return analytics_sample_rows(devices,ANOMALY_SAMPLE_KEYS,start,end)
+
+
+def anomaly_report(profile,devices,samples,history):
+    """Group observations per rule/channel/hour. Missing tests never imply normality."""
+    from bisect import bisect_right
+    buckets=profile["buckets"]
+    starts=[b["start"] for b in buckets]
+    slots={int(d["slot_no"]):d for d in devices}
+    by_id={d["id"]:int(d["slot_no"]) for d in devices}
+    events={}
+    evaluated={}
+    def tested(rule):
+        evaluated[rule]=evaluated.get(rule,0)+1
+    def record(rule,category,index,slot,key,stamp,value=None,threshold=None,reference=None):
+        if not 0<=index<len(buckets):return
+        identity=(index,rule,slot,key)
+        event=events.get(identity)
+        if event is None:
+            b=buckets[index]
+            events[identity]={"rule":rule,"category":category,"slot":slot,"signal_key":key,
+                "device_key":slots.get(slot,{}).get("device_key"),"start":b["start"],"end":b["end"],
+                "local_key":b["local_key"],"first_at":stamp,"last_at":stamp,"peak_at":stamp,
+                "count":1,"value":value,"threshold":threshold,"reference":reference}
+        else:
+            event["count"]+=1
+            event["first_at"]=min(event["first_at"],stamp)
+            event["last_at"]=max(event["last_at"],stamp)
+            if value is not None and (event["value"] is None or abs(value)>abs(event["value"])):
+                event.update(value=value,threshold=threshold,reference=reference,peak_at=stamp)
+    def check(rule,category,index,slot,key,stamp,value,reference):
+        tested(rule)
+        p=ANOMALY_RULES[rule]
+        threshold=max(p["absolute"],p["relative"]*abs(reference))
+        if abs(value)>threshold:
+            record(rule,category,index,slot,key,stamp,value,threshold,reference)
+    balance=balance_report(profile)
+    baseline={h["start"]:h for h in history}
+    for i,(b,computed) in enumerate(zip(buckets,balance["buckets"])):
+        for slot,channels in ((1,b["channels"]),(2,b.get("secondary_shared",{}))):
+            for key,r in channels.items():
+                if slot==1 and key=="pv2":actual_slot=2
+                elif slot==1 and key=="pv1":actual_slot=1
+                else:actual_slot=slot
+                signal="pv_energy_total" if key in ("pv1","pv2") else key
+                if r.get("status") not in ("missing",None):
+                    tested("counter_quality")
+                if r.get("status") in ("reset","invalid") and r.get("last_at") is not None:
+                    record("counter_"+r["status"],"data_quality",i,actual_slot,signal,r["last_at"])
+        bal=computed["balance"]
+        if bal and computed["state"]=="full":
+            check("balance_residual","consistency",i,None,None,bal["last_at"],bal["residual_kwh"],
+                  max(bal["incoming_kwh"],bal["outgoing_kwh"]))
+        for key,r in computed["shared_comparison"].items():
+            if r["state"] in ("aligned","different"):
+                a=b["channels"][key]
+                c=b["secondary_shared"][key]
+                check("shared_counter_difference","consistency",i,2,key,r["last_at"],r["delta"],
+                      max(a["value"],c["value"]))
+        load=b["channels"].get("load_energy_total",{})
+        reference=baseline.get(b["start"],{}).get("load_kwh")
+        if load.get("status")=="full" and counter_window(load) is not None and reference is not None:
+            tested("load_above_history")
+            ref=Decimal(str(reference))
+            delta=Decimal(str(load["value"]))-ref
+            threshold=max(ANOMALY_RULES["load_above_history"]["absolute"],ref)
+            if delta>threshold:
+                record("load_above_history","observation",i,1,"load_energy_total",load["last_at"],delta,threshold,ref)
+    frames={}
+    conflicts=set()
+    invalid=0
+    sample_state="sample_limit" if samples is None else "available" if samples else "no_data"
+    for row in samples or []:
+        stamp=row["t"]
+        i=bisect_right(starts,stamp)-1
+        slot=by_id.get(row["device_id"])
+        key=row["signal_key"]
+        if slot is None or key not in ANOMALY_SAMPLE_KEYS or not 0<=i<len(buckets) or stamp>=buckets[i]["end"]:
+            continue
+        if key=="battery_soc":
+            try:
+                v=Decimal(str(row["v"]))
+                if row["unit"]!="%" or not v.is_finite() or not 0<=v<=100:v=None
+            except (ValueError,ArithmeticError):v=None
+        else:
+            v=inverter_sample_value(key,row["unit"],row["v"])
+        tested("sample_quality")
+        if v is None:
+            invalid+=1
+            record("sample_invalid","data_quality",i,slot,key,stamp)
+        elif insert_exact_sample(frames,conflicts,stamp,slot,key,v):
+            record("sample_conflict","data_quality",i,slot,key,stamp)
+    for stamp,f in sorted(frames.items()):
+        i=bisect_right(starts,stamp)-1
+        for slot in slots:
+            for n in (1,2):
+                prefix=f"pv{n}_"
+                p,u,a=(f.get((slot,prefix+k)) for k in ("power","voltage","current"))
+                if None not in (p,u,a) and max(p,u*a/1000)>=Decimal("0.1"):
+                    calculated=u*a/1000
+                    check("mppt_power_residual","consistency",i,slot,prefix+"power",stamp,p-calculated,max(p,calculated))
+            pv,p1,p2=(f.get((slot,k)) for k in ("pv_power","pv1_power","pv2_power"))
+            if None not in (pv,p1,p2) and max(pv,p1+p2)>=Decimal("0.1"):
+                check("pv_sum_residual","consistency",i,slot,"pv_power",stamp,pv-p1-p2,max(pv,p1+p2))
+        a,b=(f.get((slot,"pv_power")) for slot in (1,2))
+        if None not in (a,b) and max(a,b)>=Decimal("1"):
+            check("pv_pair_difference","observation",i,1,"pv_power",stamp,a-b,max(a,b))
+        a,b=(f.get((slot,"battery_soc")) for slot in (1,2))
+        if None not in (a,b):
+            check("soc_pair_difference","consistency",i,2,"battery_soc",stamp,b-a,max(a,b))
+    ordered=sorted(events.values(),key=lambda e:(e["start"],e["category"],e["rule"],e["slot"] or 0,e["signal_key"] or ""))
+    return {"state":"available" if evaluated else "no_data","date":profile["date"],
+            "events":ordered,"evaluated":evaluated,"sample_state":sample_state,"valid_frame_count":len(frames),
+            "invalid_samples":invalid,"conflicting_samples":len(conflicts),"thresholds":ANOMALY_RULES,"physical_fault_verified":False,
+            "expected_hours":len(buckets),"full_balance_hours":balance["summary"]["full_buckets"],
+            "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY}
+
+
+def anomaly_counter_inputs(day,buckets,devices,today,legacy=False):
+    """Share one counter read for the selected day and causal load baseline.
+
+    Only the primary load counter spans historical hours. Other channels read
+    the selected day; future dates keep the existing disjoint-window path.
+    """
+    primary=next((d for d in devices if d["slot_no"]==1),None)
+    if legacy or primary is None or day.date()>today:
+        return (build_energy_profile(day,"day",compare_shared=True,devices=devices,hourly=True),
+                night_history_profile(day,buckets,primary,today))
+    history=night_history_bounds(day,today)
+    offset=len(history)
+    windows=history+list(buckets)
+    segments=[(primary["id"],["load_energy_total"],0),
+              (primary["id"],[k for k in ENERGY_COUNTERS if k!="load_energy_total"],offset)]
+    segments.extend((d["id"],list(ENERGY_COUNTERS),offset) for d in devices if d["id"]!=primary["id"])
+    daily={};baseline={}
+    for r in hourly_counter_segment_rows(segments,windows):
+        i=int(r["bucket"])
+        if i>=offset:
+            daily[(r["device_id"],r["signal_key"],i-offset)]={**r,"bucket":i-offset}
+        elif r["device_id"]==primary["id"] and r["signal_key"]=="load_energy_total":
+            baseline[i]=r
+    return (build_energy_profile(day,"day",compare_shared=True,devices=devices,hourly=True,preloaded=daily),
+            night_history_profile(day,buckets,primary,today,preloaded=baseline))
+
+
+@app.get("/api/v1/parallel/anomalies")
+def parallel_anomalies():
+    day,period=energy_profile_request()
+    if period!="day":abort(400,description="Діагностика аномалій: оберіть добу")
+    buckets=profile_bounds(day,"day")
+    devices=timed_stage("inventory",parallel_registered_devices)
+    today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    profile,history=timed_stage("counters_baseline",anomaly_counter_inputs,day,buckets,devices,today)
+    samples=timed_stage("samples",anomaly_sample_rows,devices,buckets[0][0],buckets[-1][1])
+    if len(samples)>INVERTER_ANALYTICS_LIMIT:samples=None
+    report=timed_stage("report",anomaly_report,profile,devices,samples,history)
+    return timed_stage("encoding",lambda:jsonify(serialize(report)))
+
+
+# Month heatmap: one metric per request, bounded SQL batches, real Kyiv hours.
+HEATMAP_METRICS={"pv":((1,"pv_energy_total"),(2,"pv_energy_total")),
+                 "pv1":((1,"pv_energy_total"),),"pv2":((2,"pv_energy_total"),),
+                 "load":((1,"load_energy_total"),),"import":((1,"grid_import_total"),),
+                 "export":((1,"grid_export_total"),),"charge":((1,"battery_charge_total"),),
+                 "discharge":((1,"battery_discharge_total"),)}
+
+def hourly_bounds(buckets):
+    lo=buckets[0][0];hi=buckets[-1][1]
+    if len(buckets)>745 or any(
+            start!=lo+timedelta(hours=i) or end!=start+timedelta(hours=1)
+            for i,(start,end,_,_) in enumerate(buckets)):
+        raise ValueError("Expected contiguous hourly UTC windows within one month")
+    return lo,hi
+
+
+def hourly_counter_rows(device_id,keys,buckets):
+    """Indexed hourly range for selected counters, with shared boundary samples.
+
+    All supplied buckets must be contiguous one-hour UTC windows. Kyiv DST
+    changes only their local labels, not their duration. Preserve the same
+    closed-window reset, null and sample-gap semantics as profile_counter_rows.
+    """
+    if not buckets or not keys:return []
+    keys=tuple(dict.fromkeys(keys))
+    lo,hi=hourly_bounds(buckets)
+    # Exact UTC hour boundary rows belong to both adjacent hours.
+    # Partition by signal id as well as bucket to preserve per-counter resets.
+    marks=",".join(["%s"]*len(keys))
+    return rows(
+        "WITH raw AS (SELECT s.id AS sid,s.signal_key,s.unit,"
+        "m.observed_at_utc AS t,m.value_decimal AS v,"
+        "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
+        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
+        "ON m.device_id=%s AND m.signal_id=s.id "
+        "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key IN ("+marks+")), "
+        "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,"
+        "sid,signal_key,unit,t,v FROM raw CROSS JOIN "
+        "(SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
+        "WHERE (c.previous_hour=0 AND us<%s) OR "
+        "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)), "
+        "ordered AS (SELECT bucket,signal_key,unit,t,v,"
+        "LAG(v) OVER (PARTITION BY bucket,sid ORDER BY t) AS prev,"
+        "LAG(t) OVER (PARTITION BY bucket,sid ORDER BY t) AS prev_at FROM assigned) "
+        "SELECT bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,"
+        "MIN(t) AS first_at,MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
+        "SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases,"
+        "MAX(TIMESTAMPDIFF(MICROSECOND,prev_at,t)) AS max_gap_us "
+        "FROM ordered GROUP BY bucket,signal_key,unit",
+        (lo,device_id,lo,hi,*keys,len(buckets)*3600000000))
+
+
+def hourly_counter_batch_rows(requests,buckets):
+    """One round-trip for up to two device-specific indexed counter ranges."""
+    if not buckets:return []
+    if len(requests)>2 or len({device_id for device_id,_ in requests})!=len(requests):
+        raise ValueError("Expected at most two distinct registered devices")
+    queries=[]
+    params=[]
+    lo,hi=hourly_bounds(buckets)
+    for device_id,keys in requests:
+        keys=tuple(dict.fromkeys(keys))
+        if not keys:continue
+        marks=",".join(["%s"]*len(keys))
+        queries.append("SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
+            "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
+            "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+            "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key IN ("+marks+")")
+        params.extend((lo,device_id,lo,hi,*keys))
+    if not queries:return []
+    return rows("WITH raw AS ("+" UNION ALL ".join(queries)+"), "
+        "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,device_id,sid,signal_key,unit,t,v "
+        "FROM raw CROSS JOIN (SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
+        "WHERE (c.previous_hour=0 AND us<%s) OR "
+        "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)), "
+        "ordered AS (SELECT bucket,device_id,signal_key,unit,t,v,"
+        "LAG(v) OVER (PARTITION BY bucket,device_id,sid ORDER BY t) AS prev,"
+        "LAG(t) OVER (PARTITION BY bucket,device_id,sid ORDER BY t) AS prev_at FROM assigned) "
+        "SELECT device_id,bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,MIN(t) AS first_at,MAX(t) AS last_at,"
+        "MIN(v) AS opening,MAX(v) AS closing,SUM(CASE WHEN prev>v THEN 1 ELSE 0 END) AS decreases,"
+        "MAX(TIMESTAMPDIFF(MICROSECOND,prev_at,t)) AS max_gap_us FROM ordered GROUP BY device_id,bucket,signal_key,unit",
+        tuple(params)+(len(buckets)*3600000000,))
+
+
+def heatmap_range_rows(requests,buckets):
+    """Compute predecessor once per device/signal; assign shared boundaries later.
+
+    A predecessor outside the assigned closed window must never contribute a
+    reset or sample gap. Integer microseconds preserve boundary precision.
+    """
+    if not buckets:return []
+    if len(requests)>2 or len({d for d,_ in requests})!=len(requests):raise ValueError("Expected distinct registered devices")
+    return hourly_counter_segment_rows([(d,keys,0) for d,keys in requests],buckets)
+
+
+def hourly_counter_segment_rows(segments,buckets):
+    """Bounded indexed ranges on a shared UTC hour axis, disjoint signal sets."""
+    if not buckets:return []
+    if len(segments)>3 or len({d for d,_,_ in segments})>2:raise ValueError("Too many counter ranges")
+    lo,hi=hourly_bounds(buckets)
+    queries=[];params=[];seen=set()
+    for device_id,keys,index in segments:
+        if not isinstance(index,int) or not 0<=index<len(buckets):raise ValueError("Invalid counter range")
+        keys=tuple(dict.fromkeys(keys))
+        pairs={(device_id,k) for k in keys}
+        if pairs & seen:raise ValueError("Overlapping counter ranges")
+        seen.update(pairs)
+        if not keys:continue
+        marks=",".join(["%s"]*len(keys))
+        queries.append("SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
+                       "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
+                       "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+                       "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key IN ("+marks+")")
+        params.extend((lo,device_id,buckets[index][0],hi,*keys))
+    if not queries:return []
+    return rows("WITH raw AS ("+" UNION ALL ".join(queries)+"), "
+                "ordered AS (SELECT raw.*,LAG(v) OVER (PARTITION BY device_id,sid ORDER BY t) AS prev,"
+                "LAG(us) OVER (PARTITION BY device_id,sid ORDER BY t) AS prev_us FROM raw), "
+                "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,ordered.* "
+                "FROM ordered CROSS JOIN (SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
+                "WHERE (c.previous_hour=0 AND us<%s) OR "
+                "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)) "
+                "SELECT device_id,bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,MIN(t) AS first_at,"
+                "MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
+                "SUM(CASE WHEN prev_us>=bucket*3600000000 AND prev>v THEN 1 ELSE 0 END) AS decreases,"
+                "MAX(CASE WHEN prev_us>=bucket*3600000000 THEN us-prev_us END) AS max_gap_us "
+                "FROM assigned GROUP BY device_id,bucket,signal_key,unit",tuple(params)+(len(buckets)*3600000000,))
+
+
+def heatmap_counter_rows(device_id,key,buckets):
+    return hourly_counter_rows(device_id,[key],buckets)
+
+
+@lru_cache(maxsize=24)
+def heatmap_month_bounds(month):
+    # Cache immutable calendar geometry only, never mutable archive values.
+    opening=datetime.strptime(month,"%Y-%m")
+    end=(opening+timedelta(days=32)).replace(day=1)
+    zone=ZoneInfo("Europe/Kyiv")
+    start=opening.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    stop=end.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    return tuple((start+timedelta(hours=i),start+timedelta(hours=i+1),"","")
+                 for i in range(int((stop-start).total_seconds()//3600)))
+
+
+@lru_cache(maxsize=24)
+def heatmap_calendar_labels(buckets):
+    """Immutable local-calendar labels only; never cache measurement data."""
+    zone=ZoneInfo("Europe/Kyiv")
+    return tuple((local.date().isoformat(),local.hour,local.fold,local.strftime("%z"))
+                 for lo,_,_,_ in buckets
+                 for local in (lo.replace(tzinfo=timezone.utc).astimezone(zone),))
+
+
+def exact_heatmap_json(report):
+    """Encode directly with the same scalar contract as serialize + jsonify."""
+    def default(value):
+        if isinstance(value,(datetime,Decimal)):return serialize(value)
+        raise TypeError("Unexpected heatmap JSON value")
+    # Match Flask's JSON provider's sorting, ASCII and compactness policy.
+    compact=app.json.compact
+    options={"separators":(",",":")} if compact is True or (compact is None and not app.debug) else {"indent":2}
+    return app.response_class(app.json.dumps(report,default=default,**options)+"\n",mimetype=app.json.mimetype)
+
+
+def compact_heatmap_reading(r):
+    row=[r["status"],r["value"]]
+    if "samples" in r:row.extend([r["first_at"],r["last_at"],r["samples"],r["max_gap_seconds"]])
+    return row
+
+
+def energy_heatmap_report(buckets,metric,devices,found,compact=False,legacy=False):
+    labels=heatmap_calendar_labels(tuple(buckets))
+    slots={int(d["slot_no"]):d for d in devices}
+    members=HEATMAP_METRICS[metric]
+    sources=[{"slot":slot,"device":slots[slot]["device_key"] if slot in slots else None,"key":key} for slot,key in members]
+    cells=[]
+    full=partial=0
+    total=Decimal(0)
+    maximum=None
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        day,hour,fold,offset=labels[i]
+        raw=[found.get((slot,key,i)) for slot,key in members]
+        # An empty interval cannot contain a valid counter, reset, or partial
+        # coverage. Skip repeated conversion and window validation only here.
+        if not legacy and not any(raw):
+            if compact:
+                cells.append([day,hour,fold,offset,"missing",None,[["missing",None] for _ in members]])
+            else:
+                cells.append({"start":lo,"end":hi,"day":day,"hour":hour,"fold":fold,
+                              "offset":offset,"state":"missing","value":None,
+                              "readings":[{**source,"value":None,"status":"missing"} for source in sources]})
+            continue
+        readings=[profile_reading(row,lo,hi) for row in raw]
+        windows=[counter_window(r) for r in readings]
+        value=None
+        if any(w is None for w in windows):
+            state="reset" if any(r["status"]=="reset" for r in readings) else "invalid" if any(r["status"]=="invalid" for r in readings) else "missing"
+        elif len({w[:2] for w in windows})!=1 or not lo<=windows[0][0]<windows[0][1]<=hi:
+            state="unaligned"
+        else:
+            value=sum(w[2] for w in windows)
+            state="full" if windows[0][:2]==(lo,hi) else "partial"
+            if state=="full":
+                full+=1;total+=value
+                maximum=value if maximum is None else max(maximum,value)
+            else:partial+=1
+        if compact:
+            cells.append([day,hour,fold,offset,state,value,
+                          [compact_heatmap_reading(r) for r in readings]])
+        else:
+            cells.append({"start":lo,"end":hi,"day":day,"hour":hour,"fold":fold,
+                          "offset":offset,"state":state,"value":value,
+                          "readings":[{**source,**reading} for source,reading in zip(sources,readings)]})
+    report={"metric":metric,"unit":"kWh","cells":cells,"summary":{"expected_hours":len(cells),"full_hours":full,
+                "partial_hours":partial,"excluded_hours":len(cells)-full-partial,
+                "full_total_kwh":total if full else None,"full_max_kwh":maximum},
+            "aggregation_verified":False,"method":"exact_counter_windows_no_extrapolation"}
+    if compact:report.update(format="compact-v1",start=buckets[0][0] if cells else None,members=sources if cells else [])
+    return report
+
+
+def compact_heatmap_report(report):
+    """Versioned lossless wire format. Legacy object representation remains default."""
+    cells=report["cells"]
+    members=[{k:r[k] for k in ("slot","device","key")} for r in cells[0]["readings"]] if cells else []
+    packed=[]
+    for c in cells:
+        readings=[]
+        for r in c["readings"]:
+            row=[r["status"],r["value"]]
+            if "samples" in r:
+                row.extend([r["first_at"],r["last_at"],r["samples"],r["max_gap_seconds"]])
+            readings.append(row)
+        packed.append([c["day"],c["hour"],c["fold"],c["offset"],c["state"],c["value"],readings])
+    return {**{k:v for k,v in report.items() if k!="cells"},
+            "format":"compact-v1","start":cells[0]["start"] if cells else None,
+            "members":members,"cells":packed}
+
+
+@app.get("/api/v1/energy/heatmap")
+def energy_heatmap():
+    month=request.args.get("month","")
+    metric=request.args.get("metric","pv")
+    wire_format=request.args.get("format","full")
+    if wire_format not in {"full","compact-v1"}:
+        abort(400,description="Некоректний формат теплової карти")
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}",month) or metric not in HEATMAP_METRICS:raise ValueError("parameters")
+        opening=datetime.strptime(month,"%Y-%m")
+        if not 2000<=opening.year<=2100:raise ValueError("year")
+    except ValueError:
+        abort(400,description="Некоректний місяць або показник")
+    buckets=heatmap_month_bounds(month)
+    devices=timed_stage("inventory",parallel_registered_devices)
+    slots={int(d["slot_no"]):d for d in devices}
+    found={}
+    selected=[(slot,key,slots[slot]["id"]) for slot,key in HEATMAP_METRICS[metric] if slot in slots]
+    by_id={device_id:slot for slot,_,device_id in selected}
+    for r in timed_stage("counters",heatmap_range_rows,[(device_id,[key]) for _,key,device_id in selected],buckets):
+        found[(by_id[r["device_id"]],r["signal_key"],int(r["bucket"]))]=r
+    report={"month":month,**timed_stage("report",energy_heatmap_report,buckets,metric,devices,found,compact=wire_format=="compact-v1")}
+    return timed_stage("encoding",exact_heatmap_json,report)
+
+
+@app.get("/api/v1/energy/hourly")
+def hourly_balance():
+    try:
+        day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
+    except ValueError:
+        abort(400, description="Оберіть добу")
+    if not 2000 <= day.year <= 2100:
+        abort(400, description="Дата поза діапазоном")
+    zone = ZoneInfo("Europe/Kyiv")
+    hour = timedelta(hours=1)
+    def midnight(d):
+        return d.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    start, end = midnight(day), midnight(day+timedelta(days=1))
+    prior = midnight(day-timedelta(days=1))
+    compare = request.args.get("compare") == "1"
+    devices = parallel_registered_devices()
+    channels = {"pv1":None,"pv2":None}
+    for d in devices:
+        channels["pv"+str(d["slot_no"])] = (d,"pv_energy_total")
+    for k in ENERGY_COUNTERS[1:]:
+        channels[k] = (devices[0], k) if devices else None
+    first = prior if compare else start
+    by_hour = {}
+    for device in devices:
+        keys = [source[1] for source in channels.values() if source and source[0]["id"]==device["id"]]
+        marks = ",".join(["%s"]*len(keys))
+        samples = rows("SELECT s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
+                       "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+                       "WHERE m.device_id=%s AND s.signal_key IN ("+marks+") "
+                       "AND m.observed_at_utc BETWEEN %s AND %s ORDER BY m.observed_at_utc",
+                       (device["id"],)+tuple(keys)+(first,end))
+        for r in samples:
+            t = r["t"]
+            h = t.replace(minute=0,second=0,microsecond=0)
+            channel = "pv"+str(device["slot_no"]) if r["signal_key"]=="pv_energy_total" else r["signal_key"]
+            value = None
+            if r["unit"] in {"кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"} and r["v"] is not None:
+                try:
+                    candidate = Decimal(str(r["v"]))
+                    if candidate.is_finite() and candidate >= 0:
+                        value = candidate
+                except (ValueError, ArithmeticError):
+                    pass
+            for bucket in ([h-hour,h] if t==h else [h]):
+                by_hour.setdefault((bucket,channel),{})[t-bucket] = value
+
+    def delta(samples, lo=None, hi=None):
+        items = [(t,v) for t,v in samples.items() if lo is None or lo<=t<=hi]
+        result = {"value":None,"status":"missing"}
+        if not items:
+            return result
+        a,opening = items[0]
+        b,closing = items[-1]
+        result.update(opening=opening,closing=closing)
+        if any(v is None for t,v in items):
+            result["status"]="invalid"
+        elif any(y[1]<x[1] for x,y in zip(items,items[1:])):
+            result["status"]="reset"
+        elif b>a:
+            result.update(value=closing-opening,status="full" if a==timedelta() and b==hour else "partial")
+        return result
+
+    # Match Kyiv wall-clock hours, including the fold on the autumn transition.
+    def key(h):
+        local = h.replace(tzinfo=timezone.utc).astimezone(zone)
+        return local.hour,local.fold
+    prior_hours = {}
+    h = prior
+    while h<start:
+        prior_hours[key(h)] = h
+        h += hour
+    output = []
+    h = start
+    while h<end:
+        local = h.replace(tzinfo=timezone.utc).astimezone(zone)
+        bucket = {"start":h,"end":h+hour,"label":local.strftime("%H:%M"),"offset":local.strftime("%z"),
+                  "channels":{},"comparison":{}}
+        previous = prior_hours.get(key(h))
+        for channel in channels:
+            samples = by_hour.get((h,channel),{})
+            reading = delta(samples)
+            if samples:
+                reading.update(first_at=h+min(samples),last_at=h+max(samples))
+            bucket["channels"][channel] = reading
+        if compare and previous is not None:
+            for name,members in [("pv",["pv1","pv2"])]+[(c,[c]) for c in ENERGY_COUNTERS[1:]]:
+                sets = [by_hour.get((base,c),{}) for base in (h,previous) for c in members]
+                common = set.intersection(*(set(s) for s in sets))
+                if len(common)<2:
+                    continue
+                lo,hi = min(common),max(common)
+                vals = [delta(s,lo,hi)["value"] for s in sets]
+                if None not in vals:
+                    n=len(members)
+                    bucket["comparison"][name]={"current":sum(vals[:n]),"previous":sum(vals[n:]),
+                        "seconds":(hi-lo).total_seconds(),"first_at":h+lo,"last_at":h+hi,
+                        "prior_first":previous+lo,"prior_last":previous+hi}
+        output.append(bucket)
+        h += hour
+    sources = {c:{"device":d[0]["device_key"],"key":d[1]} for c,d in channels.items() if d}
+    return jsonify(serialize({"hours":output,"sources":sources,"prior_day":(day-timedelta(days=1)).date().isoformat()}))
+
+
+def energy_period(anchor, period):
+    local = anchor.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Kyiv"))
+    start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "month":
+        start = start.replace(day=1)
+    elif period == "year":
+        start = start.replace(month=1, day=1)
+    return start.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def daily_pv_readings(device_id, start, anchor):
+    """One bounded SQL statement instead of one request per Kyiv calendar day.
+
+    Keep the latest non-NULL actual reading, including zero. The lower and
+    upper limits are exact UTC instants, preserving partial days and DST.
+    """
+    zone = ZoneInfo("Europe/Kyiv")
+    local = start.replace(tzinfo=timezone.utc).astimezone(zone).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    bounds = []
+    while local.astimezone(timezone.utc).replace(tzinfo=None) <= anchor:
+        following = local + timedelta(days=1)
+        lower = max(start, local.astimezone(timezone.utc).replace(tzinfo=None))
+        upper = following.astimezone(timezone.utc).replace(tzinfo=None)
+        bounds.append((local.date().isoformat(), lower, upper))
+        local = following
+    if not bounds:
+        return []
+    # Half-open days with the selected range's inclusive upper boundary.
+    sql_bounds = " UNION ALL ".join(
+        "SELECT %s AS day,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi"
+        for _ in bounds)
+    params = tuple(x for item in bounds for x in item)
+    result = rows(
+        "WITH bounds AS (" + sql_bounds + ") "
+        "SELECT b.day,(SELECT m.value_decimal FROM rakurs_signals s "
+        "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+        "WHERE s.signal_key='pv_energy_today' AND m.value_decimal IS NOT NULL "
+        "AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
+        "AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 1) AS value "
+        "FROM bounds b ORDER BY b.day",
+        params+(device_id,anchor))
+    return [item for item in result if item["value"] is not None]
+
+
+@app.get("/api/v1/energy")
+def energy():
+    """Read-only observed counter differences; never sum shared device reports."""
+    period = request.args.get("period", "day")
+    if period not in {"day", "month", "year", "all", "range"}:
+        abort(400, description="Некоректний період енергії")
+    device_id = selected_overview_device_id()
+    if device_id is None:
+        return jsonify({"period": period, "counters": [], "anchor": None})
+    latest_row = one("SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples "
+                     "WHERE device_id=%s", (device_id,))
+    anchor = latest_row.get("stamp") if latest_row else None
+    if not isinstance(anchor, datetime):
+        return jsonify({"period": period, "counters": [], "anchor": None})
+    if anchor.tzinfo is not None:
+        anchor = anchor.astimezone(timezone.utc).replace(tzinfo=None)
+    if period == "range":
+        start, anchor = checked_utc("start"), checked_utc("end")
+        if not 0 < (anchor-start).total_seconds() <= 31*86400:
+            abort(400, description="Некоректний часовий інтервал")
+    elif period == "all":
+        opening = one("SELECT MIN(observed_at_utc) AS stamp FROM rakurs_samples WHERE device_id=%s",(device_id,))
+        start = (opening or {}).get("stamp") or anchor
+    else:
+        start = energy_period(anchor, period)
+    placeholders = ",".join("%s" for _ in ENERGY_COUNTERS)
+    # MySQL 8 window functions: inspect all stored numeric counter samples
+    # within the requested period, including any decreases/resets.
+    data = rows(
+        "WITH ordered AS ("
+        "SELECT s.signal_key,s.unit,m.observed_at_utc,m.value_decimal,"
+        "LAG(m.value_decimal) OVER (PARTITION BY s.id ORDER BY m.observed_at_utc) AS prev,"
+        "FIRST_VALUE(m.value_decimal) OVER (PARTITION BY s.id ORDER BY m.observed_at_utc) AS opening_value,"
+        "ROW_NUMBER() OVER (PARTITION BY s.id ORDER BY m.observed_at_utc DESC) AS last_rank "
+        "FROM rakurs_signals s JOIN rakurs_samples m ON m.signal_id=s.id "
+        "WHERE m.device_id=%s AND s.signal_key IN (" + placeholders + ") "
+        "AND m.observed_at_utc BETWEEN %s AND %s AND m.value_decimal IS NOT NULL) "
+        "SELECT signal_key,unit,COUNT(*) AS samples,MIN(observed_at_utc) AS first_at,"
+        "MAX(observed_at_utc) AS last_at,MAX(CASE WHEN last_rank=1 THEN value_decimal END) AS closing_value,"
+        "MAX(opening_value) AS opening_value,SUM(CASE WHEN prev>value_decimal THEN 1 ELSE 0 END) AS decreases "
+        "FROM ordered GROUP BY signal_key,unit",
+        (device_id,) + ENERGY_COUNTERS + (start, anchor))
+    result = []
+    for item in data:
+        first, last = item["opening_value"], item["closing_value"]
+        valid = (item["samples"] >= 2 and not item["decreases"] and
+                 first is not None and last is not None and last >= first and
+                 item["unit"] in {"кВт·год", "кВт⋅год", "кВт*год", "kWh", "кВт·г"})
+        result.append({"key": item["signal_key"], "unit": item["unit"],
+                       "value": last-first if valid else None,
+                       "samples": item["samples"], "first_at": item["first_at"],
+                       "last_at": item["last_at"], "decreases": item["decreases"],
+                       "coverage_seconds": max(0,(item["last_at"]-item["first_at"]).total_seconds()),
+                       "requested_seconds": max(0,(anchor-start).total_seconds())})
+    daily = daily_pv_readings(device_id, start, anchor) if period == "range" else []
+    return jsonify(serialize({"period": period, "anchor": anchor, "start": start,
+                              "daily": daily, "counters": result, "aggregate_verified": False}))
+
+
+@app.get("/api/v1/solar/calendar")
+def solar_calendar():
+    month = request.args.get("month", "")
+    if not re.fullmatch(r"(?:19|20)\d{2}-(?:0[1-9]|1[0-2])", month):
+        abort(400, description="Некоректний місяць")
+    zone = ZoneInfo("Europe/Kyiv")
+    opening = datetime.strptime(month, "%Y-%m").replace(tzinfo=zone)
+    following = (opening + timedelta(days=32)).replace(day=1)
+    devices = parallel_registered_devices()
+    ids = tuple(d["id"] for d in devices)
+    days = {}
+    if ids:
+        # UTC hour buckets remain distinct during the autumn clock change.
+        utc_bounds = tuple(d.astimezone(timezone.utc).replace(tzinfo=None) for d in (opening, following))
+        hourly = rows(
+            "WITH ranked AS (SELECT m.device_id,m.observed_at_utc,m.value_decimal,"
+            "ROW_NUMBER() OVER (PARTITION BY m.device_id,DATE(m.observed_at_utc),"
+            "HOUR(m.observed_at_utc) ORDER BY m.observed_at_utc DESC) AS ordinal "
+            "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+            "WHERE s.signal_key='pv_energy_today' AND m.value_decimal IS NOT NULL "
+            "AND m.observed_at_utc >= %s AND m.observed_at_utc < %s AND m.device_id IN ("
+            + ",".join(["%s"]*len(ids)) + ")) SELECT device_id,observed_at_utc,value_decimal "
+            "FROM ranked WHERE ordinal=1 ORDER BY observed_at_utc", utc_bounds + ids)
+        slots = {d["id"]:str(d["slot_no"]) for d in devices}
+        for row in hourly:
+            local_day = row["observed_at_utc"].replace(tzinfo=timezone.utc).astimezone(zone).date().isoformat()
+            item = days.setdefault(local_day, {}).setdefault(slots[row["device_id"]], {"hours":0})
+            item["hours"] += 1
+            item["kwh"] = row["value_decimal"]
+    # Historical specific yield depends on confirmed physical DC capacity,
+    # not on permission to send coordinates to an external weather provider.
+    from .pv_profile import load as load_profile
+    try:
+        profile = load_profile()
+    except (OSError, ValueError, TypeError, KeyError):
+        profile = None
+    kwp = {str(a["slot"]):a["kwp"] for a in (profile or {}).get("arrays", [])
+           if "kwp" in a["confirmed"] and a["kwp"] is not None}
+    return jsonify(serialize({"days":days, "kwp":kwp}))
+
+
+@app.get("/api/v1/weather/status")
+def weather_source_status():
+    from .weather_status import report
+    return jsonify(report())
+
+
+@app.get("/api/v1/weather/history")
+def weather_history():
+    import sqlite3
+    from .weather_history import report
+    period=request.args.get("period","day")
+    raw=request.args.get("date","")
+    try:
+        if period not in {"day","month","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("Invalid period or date")
+        day=datetime.strptime(raw,"%Y-%m-%d").date()
+        if not 2025<=day.year<=2100:
+            raise ValueError("Invalid year")
+    except ValueError:
+        abort(400,description="Некоректна дата погодного архіву")
+    try:
+        return jsonify(report(day,period))
+    except (OSError,ValueError,sqlite3.Error):
+        return jsonify({"state":"unavailable","source":"NASA POWER","buckets":[]})
+
+
+@app.get("/api/v1/weather/solar")
+def solar_resource():
+    import sqlite3
+    from .solar_resource import report
+    period=request.args.get("period","day")
+    raw=request.args.get("date","")
+    try:
+        if period not in {"day","month","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("Invalid period or date")
+        day=datetime.strptime(raw,"%Y-%m-%d").date()
+        if not 2025<=day.year<=2100:
+            raise ValueError("Invalid year")
+    except ValueError:
+        abort(400,description="Некоректна дата сонячного архіву")
+    try:
+        return jsonify(report(day,period))
+    except (OSError,ValueError,sqlite3.Error):
+        return jsonify({"state":"unavailable","buckets":[]})
+
+
+@app.get("/api/v1/weather/pv-profile")
+def pv_engineering_profile():
+    from .pv_profile import public_profile
+    return jsonify(public_profile())
+
+
+@app.get("/api/v1/weather/poa")
+def solar_poa():
+    import sqlite3
+    from .solar_resource import scenario_parameters,scenario_report
+    period=request.args.get("period","day")
+    raw=request.args.get("date","")
+    try:
+        if period not in {"day","month","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("Invalid period or date")
+        day=datetime.strptime(raw,"%Y-%m-%d").date()
+        if not 2025<=day.year<=2100:
+            raise ValueError("Invalid year")
+        from .pv_profile import arguments
+        params=scenario_parameters(arguments(request.args))
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри сонячного сценарію")
+    try:
+        return jsonify(scenario_report(day,period,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","buckets":[]})
+
+
+@app.get("/api/v1/weather/poa/optimize")
+def solar_poa_optimize():
+    import sqlite3
+    from .solar_resource import optimization_parameters,optimization_report
+    period=request.args.get("period","month")
+    raw=request.args.get("date","")
+    try:
+        if period not in {"month","season","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("Invalid period or date")
+        day=datetime.strptime(raw,"%Y-%m-%d").date()
+        if not 2025<=day.year<=2100:
+            raise ValueError("Invalid year")
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри оптимізації нахилу")
+    try:
+        return jsonify(optimization_report(day,period,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","arrays":[]})
+
+
+def pv_resource_comparison(buckets,devices,counters,potential,params):
+    """Compare only complete UTC-aligned calendar intervals, not estimated losses."""
+    arrays={a["slot"]:a for a in params["arrays"]}
+    slots={d["slot_no"]:d for d in devices}
+    expected=sum(int((hi-lo).total_seconds()//3600) for lo,hi,_,_ in buckets)
+    def accumulator():
+        return {"hours":0,"intervals":0,"archive_kwh":0.,"poa_wh_m2":0.,"specific_kwh_kwp":0.,"scenario_kwh":0.}
+    sums={s:accumulator() for s in (1,2)}
+    common={s:accumulator() for s in (1,2)}
+    def finish(acc,slot):
+        v=dict(acc)
+        if not v["hours"]:
+            for k in ("archive_kwh","poa_wh_m2","specific_kwh_kwp","scenario_kwh"):v[k]=None
+        if arrays[slot]["kwp"] is None:v["scenario_kwh"]=None
+        model=v["scenario_kwh"]
+        v["archive_to_scenario_pct"]=round(100*v["archive_kwh"]/model,4) if model is not None and model>0 else None
+        v["difference_kwh"]=round(v["archive_kwh"]-model,6) if model is not None else None
+        kwp=arrays[slot]["kwp"]
+        v["archive_specific_kwh_kwp"]=round(v["archive_kwh"]/kwp,6) if v["archive_kwh"] is not None and kwp is not None and kwp>0 else None
+        v["scenario_deviation_pct"]=round(100*(v["archive_kwh"]-model)/model,4) if model is not None and model>0 else None
+        v["coverage_pct"]=round(100*v["hours"]/expected,4) if expected else 0
+        return v
+    def accumulate(acc,v,hours):
+        acc["hours"]+=hours;acc["intervals"]+=1
+        for k in ("archive_kwh","poa_wh_m2","specific_kwh_kwp","scenario_kwh"):
+            if v[k] is not None:acc[k]+=v[k]
+    result=[]
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        start=int(lo.replace(tzinfo=timezone.utc).timestamp())
+        end=int(hi.replace(tzinfo=timezone.utc).timestamp())
+        stamps=range(start,end,3600)
+        hours=len(stamps)
+        by_slot=[]
+        for slot in (1,2):
+            device=slots.get(slot)
+            reading=profile_reading(counters.get((device["id"],i)) if device else None,lo,hi)
+            window=counter_window(reading)
+            complete=reading["status"]=="full" and window is not None and window[:2]==(lo,hi)
+            model=[potential[t][slot] for t in stamps if t in potential and slot in potential[t]]
+            entry={"slot":slot,"counter_status":reading["status"],"resource_hours":len(model),"expected_hours":hours,
+                   "state":"matched" if complete and len(model)==hours else "counter_incomplete" if not complete else "resource_incomplete",
+                   "archive_kwh":None,"poa_wh_m2":None,"specific_kwh_kwp":None,"scenario_kwh":None}
+            if entry["state"]=="matched":
+                entry.update(archive_kwh=float(window[2]),poa_wh_m2=sum(m["poa_wh_m2"] for m in model),
+                    specific_kwh_kwp=sum(m["specific_kwh_kwp"] for m in model),
+                    scenario_kwh=sum(m["scenario_kwh"] for m in model) if arrays[slot]["kwp"] is not None else None)
+                accumulate(sums[slot],entry,hours)
+            by_slot.append(entry)
+        both=all(v["state"]=="matched" for v in by_slot)
+        if both:
+            for v in by_slot:accumulate(common[v["slot"]],v,hours)
+        result.append({"start":lo,"end":hi,"label":label,"local_key":local_key,"common":both,"arrays":by_slot})
+    return {"state":"available" if any(v["hours"] for v in sums.values()) else "no_matched_intervals",
+            "source":"CAMS Radiation Service v4.6","temperature_source":"NASA POWER" if params["thermal"] else None,
+            "scenario":params,"expected_hours":expected,"physical_efficiency_verified":False,"archive_provenance_verified":False,
+            "arrays":[{"slot":s,"matched":finish(sums[s],s),"common":finish(common[s],s)} for s in (1,2)],
+            "buckets":result}
+
+
+@app.get("/api/v1/weather/pv-comparison")
+def solar_pv_comparison():
+    import sqlite3
+    from .solar_resource import optimization_parameters,hourly_potential
+    from .pv_profile import arguments
+    day,period=energy_profile_request()
+    try:
+        if day.year<2025:raise ValueError("year")
+        params=optimization_parameters(arguments(request.args))
+    except (OSError,ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри сценарію PV")
+    buckets=profile_bounds(day,period)
+    lo=int(buckets[0][0].replace(tzinfo=timezone.utc).timestamp())
+    hi=int(buckets[-1][1].replace(tzinfo=timezone.utc).timestamp())
+    try:potential=hourly_potential(lo,hi,params)
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","buckets":[]})
+    devices=parallel_registered_devices()
+    counters={}
+    read=hourly_counter_rows if period=="day" else profile_counter_rows
+    for d in devices:
+        for r in read(d["id"],["pv_energy_total"],buckets):
+            counters[(d["id"],int(r["bucket"]))]=r
+    return jsonify(serialize({"period":period,"date":day.date().isoformat(),
+        **pv_resource_comparison(buckets,devices,counters,potential,params)}))
+
+
+@app.get("/api/v1/weather/poa/multiyear")
+def solar_poa_multiyear():
+    import sqlite3
+    from .solar_resource import optimization_parameters,multiyear_optimization
+    try:
+        raw=request.args.get("years","")
+        if not re.fullmatch(r"[0-9]{4}(?:,[0-9]{4}){1,2}",raw):
+            raise ValueError("Invalid years")
+        years=list(map(int,raw.split(",")))
+        if years!=sorted(set(years)) or not all(2025<=y<=2100 for y in years):
+            raise ValueError("Invalid years")
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри багаторічної оптимізації")
+    try:
+        return jsonify(multiyear_optimization(years,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","arrays":[]})
+
+
+@app.get("/api/v1/weather/poa/compare")
+def solar_poa_compare():
+    import sqlite3
+    from .solar_resource import optimization_parameters,matched_year_report
+    try:
+        first=request.args.get("year","")
+        second=request.args.get("compare_year","")
+        if not re.fullmatch(r"[0-9]{4}",first) or not re.fullmatch(r"[0-9]{4}",second):
+            raise ValueError("Invalid comparison years")
+        years=int(first),int(second)
+        if not all(2025<=y<=2100 for y in years) or years[0]==years[1]:
+            raise ValueError("Invalid comparison years")
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри міжрічного порівняння")
+    try:
+        return jsonify(matched_year_report(*years,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","years":list(years)})
+
+
+def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band="all"):
+    """Only complete measured-archive counter windows and prior forecasts."""
+    from math import sqrt
+    slots={d["slot_no"]:d["id"] for d in devices}
+    result=[]
+    for slot in (1,2):
+        pairs=[];forecast_hours=0;completed=0;unmatched={}
+        for i,(lo,hi,label,local_key) in enumerate(buckets):
+            start=int(lo.replace(tzinfo=timezone.utc).timestamp())
+            if hi.replace(tzinfo=timezone.utc).timestamp()>now:continue
+            completed+=1
+            pred=predictions.get((slot,start))
+            if pred is None:continue
+            forecast_hours+=1
+            reading=profile_reading(counters.get((slots.get(slot),i)),lo,hi)
+            window=counter_window(reading)
+            if reading["status"]!="full" or not window or window[:2]!=(lo,hi):
+                reason="device_unregistered" if slot not in slots else reading["status"] if reading["status"]!="full" else "invalid_window"
+                unmatched[reason]=unmatched.get(reason,0)+1
+                continue
+            actual=float(window[2]);forecast=pred["forecast_kwh"]
+            pairs.append({"start":lo,"end":hi,"local_key":local_key,"issued_at_utc":datetime.fromtimestamp(pred["issued_at"],timezone.utc).isoformat(),
+                          "lead_hours":round((start-pred["issued_at"])/3600,4),
+                          "archive_kwh":actual,"forecast_kwh":forecast,"error_kwh":forecast-actual})
+        n=len(pairs)
+        actual=sum(p["archive_kwh"] for p in pairs)
+        forecast=sum(p["forecast_kwh"] for p in pairs)
+        absolute=sum(abs(p["error_kwh"]) for p in pairs)
+        result.append({"slot":slot,"completed_hours":completed,"forecast_hours":forecast_hours,"matched_hours":n,
+                       "no_forecast_hours":completed-forecast_hours,"unmatched_forecast_hours":forecast_hours-n,
+                       "unmatched_reasons":unmatched,
+                       "archive_kwh":actual if n else None,"forecast_kwh":forecast if n else None,
+                       "mae_kwh":absolute/n if n else None,
+                       "rmse_kwh":sqrt(sum(p["error_kwh"]**2 for p in pairs)/n) if n else None,
+                       "bias_kwh":(forecast-actual)/n if n else None,"wape_pct":100*absolute/actual if n and actual>0 else None,
+                       "pairs":pairs})
+    return {"state":"available" if any(a["matched_hours"] for a in result) else "no_matched_hours",
+            "minimum_lead_hours":3,"lead_band":lead_band,"archive_provenance_verified":False,"arrays":result}
+
+@app.get("/api/v1/weather/pv-forecast/accuracy")
+def independent_pv_forecast_accuracy():
+    from .pv_forecast import forecast_history_details,LEAD_BANDS
+    day,period=energy_profile_request()
+    if period!="day":abort(400,description="Оцінка прогнозу: лише доба")
+    now=datetime.now(timezone.utc).timestamp()
+    lead_band=request.args.get("lead_band","all")
+    if lead_band not in LEAD_BANDS:abort(400,description="Некоректний горизонт прогнозу")
+    state,predictions,diagnostics=forecast_history_details(now,lead_band=lead_band)
+    buckets=profile_bounds(day,"day")
+    devices=parallel_registered_devices() if predictions else []
+    counters={}
+    if any((slot,int(lo.replace(tzinfo=timezone.utc).timestamp())) in predictions for slot in (1,2) for lo,_,_,_ in buckets):
+        for d in devices:
+            for r in hourly_counter_rows(d["id"],["pv_energy_total"],buckets):
+                counters[(d["id"],int(r["bucket"]))]=r
+    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band)
+    return jsonify(serialize({"date":day.date().isoformat(),"history_state":state,"history_diagnostics":diagnostics,**report}))
+
+@app.get("/api/v1/weather/pv-forecast")
+def independent_pv_forecast():
+    from .pv_forecast import forecast
+    return jsonify(forecast())
+
+
+@app.get("/api/v1/solar-forecast")
+def solar_forecast():
+    from .solar_forecast import forecast
+    return jsonify(forecast())
+
+
+@app.get("/api/v1/history/range")
+def history_range():
+    """Bounded historical export, preserving the selected Deye device."""
+    key = checked_key()
+    start = checked_utc("start")
+    end = checked_utc("end")
+    seconds = (end-start).total_seconds()
+    if seconds <= 0 or seconds > 31*86400:
+        abort(400, description="Діапазон має бути 1 секунда — 31 доба")
+    selected = selected_overview_device_id()
+    if selected is None:
+        return jsonify({"data_source":"mysql","signal_key":key,
+                        "points":[],"truncated":False})
+    if request.args.get("around"):
+        at = checked_utc("around")
+        sql = ("SELECT m.observed_at_utc,m.value_decimal,m.quality,s.unit FROM rakurs_samples m "
+               "JOIN rakurs_signals s ON s.id=m.signal_id WHERE m.device_id=%s AND s.signal_key=%s ")
+        preceding = rows(sql+"AND m.observed_at_utc BETWEEN %s AND %s AND m.observed_at_utc<=%s "
+                         "ORDER BY m.observed_at_utc DESC LIMIT 4",(selected,key,start,end,at))
+        following = rows(sql+"AND m.observed_at_utc BETWEEN %s AND %s AND m.observed_at_utc>%s "
+                         "ORDER BY m.observed_at_utc LIMIT 3",(selected,key,start,end,at))
+        return jsonify({"points":serialize(preceding[::-1]+following)})
+    if request.args.get("resolution") == "auto":
+        return jsonify({"data_source":"mysql","signal_key":key,"primary_device_id":selected,
+                        **chart_payload(selected,key,start,end)})
+    before = checked_utc("before") if request.args.get("before") else None
+    if before is not None and not start < before <= end:
+        abort(400, description="Некоректний курсор архіву")
+    data=rows(
+        "SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit "
+        "FROM rakurs_samples AS m "
+        "JOIN rakurs_signals AS s ON s.id=m.signal_id "
+        "WHERE m.device_id=%s AND s.signal_key=%s "
+        "AND m.observed_at_utc >= %s AND m.observed_at_utc <= %s "
+        + ("AND m.observed_at_utc < %s " if before is not None else "") +
+        "ORDER BY m.observed_at_utc DESC LIMIT %s",
+        (selected,key,start,end)+((before,) if before is not None else ())+(MAX_HISTORY+1,))
+    truncated=len(data)>MAX_HISTORY
+    result=data[:MAX_HISTORY]
+    result.reverse()
+    return jsonify({"data_source":"mysql","signal_key":key,
+                    "points":serialize(result),"truncated":truncated,
+                    "next_before":serialize(result[0]["observed_at_utc"]) if truncated and result else None,
+                    "primary_device_id":selected,
+                    "start":serialize(start),"end":serialize(end)})
+
+
+@app.get("/api/v1/alerts/timeline-rules")
+def timeline_rules():
+    from .alert_monitor import load_rules
+    return jsonify({"rules":list(load_rules().values())})
+
+
+@app.get("/api/v1/alerts")
+def alerts():
+    from .alert_monitor import public_status
+    return jsonify(public_status())
+
+
+@app.get("/api/v1/events")
+def events():
+    offset, limit = parallel_page_options(100)
+    severity = request.args.get("severity","")
+    if severity not in {"","info","warning","critical"}:
+        abort(400,description="Некоректний рівень події")
+    device = request.args.get("device","")
+    if device and not KEY_RE.fullmatch(device):
+        abort(400,description="Некоректний пристрій")
+    filters, args = [], []
+    if device:
+        filters.append("d.device_key=%s"); args.append(device)
+    if severity:
+        levels = {"critical":("error","critical","alarm"),"warning":("warning","warn"),"info":("info",)}[severity]
+        filters.append("LOWER(e.severity) IN ("+",".join(["%s"]*len(levels))+")"); args.extend(levels)
+    if request.args.get("start"):
+        filters.append("e.observed_at_utc >= %s"); args.append(checked_utc("start"))
+    if request.args.get("end"):
+        filters.append("e.observed_at_utc <= %s"); args.append(checked_utc("end"))
+    where = "WHERE "+" AND ".join(filters)+" " if filters else ""
+    result = rows(
+        "SELECT e.observed_at_utc,e.severity,e.event_code,e.message,"
+        "d.device_key FROM rakurs_device_events AS e "
+        "JOIN rakurs_devices AS d ON d.id=e.device_id "
+        + where + "ORDER BY e.observed_at_utc DESC,e.id DESC LIMIT %s OFFSET %s",
+        tuple(args)+(limit+1,offset)
+    )
+    return jsonify({"data_source": "mysql", "events": serialize(result[:limit]),
+                    "limit":limit,"offset":offset,"has_more":len(result)>limit})
+
+
+@app.get("/api/v1/devices")
+def devices():
+    result = rows(
+        "SELECT device_key,kind,model,commissioned_at_utc "
+        "FROM rakurs_devices ORDER BY device_key LIMIT 100"
+    )
+    return jsonify({"data_source": "mysql", "devices": serialize(result)})
+
+
+@app.get("/api/v1/batches")
+def batches():
+    result = rows(
+        "SELECT b.started_at_utc,b.finished_at_utc,b.received_count,"
+        "b.accepted_count,b.rejected_count,b.status,b.error_code,d.device_key "
+        "FROM rakurs_ingest_batches AS b "
+        "JOIN rakurs_devices AS d ON d.id=b.device_id "
+        "ORDER BY b.started_at_utc DESC LIMIT 50"
+    )
+    return jsonify({"data_source": "mysql", "batches": serialize(result)})
+
+# Parallel group: observation only. Do not infer physical wiring from Modbus
+# addresses, and do not sum values across devices until provenance is verified.
+def parallel_registered_devices():
+    """Two Deye slots from MySQL, irrespective of legacy import classification.
+
+    Prefer physical registrations when an archive and live device occupy
+    the same slot. Rows are never treated as verified electrical topology.
+    """
+    entries = rows(
+        "SELECT d.id,d.device_key,d.kind,d.model,d.serial_number,"
+        "pm.slot_no,pm.parallel_role,pm.modbus_address,"
+        "pm.member_verified,pm.transport_verified "
+        "FROM rakurs_devices AS d "
+        "JOIN rakurs_parallel_members AS pm ON pm.device_id=d.id "
+        "JOIN rakurs_parallel_groups AS pg ON pg.id=pm.group_id "
+        "WHERE d.model LIKE %s AND pg.group_key=%s "
+        "ORDER BY pm.slot_no,"
+        "CASE WHEN pm.member_kind='physical' AND pm.member_verified=1 THEN 0 "
+        "WHEN pm.member_kind='physical' THEN 1 ELSE 2 END,"
+        "CASE WHEN d.kind='inverter' THEN 0 ELSE 1 END,"
+        "d.id LIMIT 20",
+        ("%" + PARALLEL_MODEL + "%", "deye_sun20k_parallel_shared_battery"),
+    )
+    result = []
+    seen = set()
+    for item in entries:
+        slot = item.get("slot_no")
+        if slot not in seen and slot in (1, 2):
+            result.append(item)
+            seen.add(slot)
+    return result
+
+
+@app.get("/api/v1/parallel")
+def parallel_topology():
+    devices = parallel_registered_devices()
+    return jsonify({
+        "data_source": "mysql",
+        "profile": "deye_sun20k_sg05lp3_eu_sm2_parallel2_shared_battery",
+        "snapshot_api": 1,
+        **describe_topology(devices),
+    })
+
+
+def parallel_selected_device():
+    key = request.args.get("device", "")
+    if not KEY_RE.fullmatch(key):
+        abort(400, description="Оберіть зареєстрований інвертор")
+    devices = parallel_registered_devices()
+    found = next((item for item in devices if item["device_key"] == key), None)
+    if found is None:
+        abort(404, description="Інвертор не зареєстровано у профілі")
+    return found
+
+
+@app.get("/api/v1/parallel/frame")
+def parallel_archive_frame():
+    """Exact timestamp, both registered slots. No interpolation or nearest row."""
+    at = checked_utc("at")
+    devices = parallel_registered_devices()
+    output = [{"device_key":d["device_key"],"slot_no":d["slot_no"],"values":{}} for d in devices]
+    keys = PARALLEL_SIGNAL_KEYS
+    if request.args.get("group") == "mppt":
+        keys = tuple(f"pv{n}_{field}" for n in (1, 2) for field in ("power", "voltage", "current"))
+    if devices:
+        ids = tuple(d["id"] for d in devices)
+        samples = rows(
+            "SELECT m.device_id,s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc "
+            "FROM rakurs_samples AS m JOIN rakurs_signals AS s ON s.id=m.signal_id "
+            "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
+            "AND m.observed_at_utc=%s AND s.signal_key IN ("+
+            ",".join(["%s"]*len(keys))+")",
+            ids+(at,)+keys)
+        by_id = {d["id"]:item for d,item in zip(devices,output)}
+        for sample in samples:
+            item = by_id.get(sample["device_id"])
+            if item is not None:
+                item["values"][sample["signal_key"]] = sample
+    return jsonify(serialize({"data_source":"mysql","at":at,"devices":output,
+                              "aggregate_verified":False}))
+
+
+def parallel_latest_batch(devices):
+    """Drive the latest-record lookup from registered device/signal pairs.
+    The composite (device_id, signal_id, observed_at_utc) key supports
+    a backward index lookup for each pair, then an exact-row join.
+    No filters on quality or value: a latest NULL is still a real record.
+    """
+    if not devices:
+        return []
+    ids = tuple(d["id"] for d in devices)
+    return rows(
+        "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.quality,"
+        "m.observed_at_utc,d.device_key,m.ingest_source "
+        "FROM rakurs_signals AS s "
+        "STRAIGHT_JOIN rakurs_devices AS d ON d.id IN ("+
+        ",".join(["%s"]*len(ids))+") "
+        "STRAIGHT_JOIN rakurs_samples AS m ON m.device_id=d.id AND m.signal_id=s.id "
+        "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples AS mx "
+        "WHERE mx.device_id=d.id AND mx.signal_id=s.id "
+        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+        "WHERE s.signal_key IN ("+",".join(["%s"]*len(PARALLEL_SIGNAL_KEYS))+") "
+        "ORDER BY d.id,s.signal_key",
+        ids+PARALLEL_SIGNAL_KEYS)
+
+
+@app.get("/api/v1/parallel/snapshot")
+def parallel_snapshot():
+    devices = parallel_registered_devices()
+    output = describe_topology(devices)["devices"]
+    by_key = {d["device_key"]:dict(d, values={}, telemetry_error=False) for d in output}
+    # Registry membership is resolved fresh. Snapshot caching is opt-in;
+    # cache unannotated rows and recalculate freshness on every response.
+    snapshot_key = ("parallel_snapshot", tuple((d["id"], d["device_key"]) for d in devices))
+    samples = cached_read(snapshot_key, read_cache_ttl("RAKURS_SNAPSHOT_CACHE_SECONDS", 0),
+                          lambda: parallel_latest_batch(devices))
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    for sample in samples:
+        device = by_key.get(sample["device_key"])
+        if device is None:
+            continue
+        annotate_freshness(sample, now)
+        device["values"].setdefault(sample["signal_key"], sample)
+    return jsonify(serialize({"data_source":"mysql","snapshot_api":1,
+                              "devices":list(by_key.values()),
+                              "aggregation_verified":False}))
+
+
+def annotate_freshness(sample, now_utc):
+    if sample.get("ingest_source")=="rakurs_verified_decoder" and sample.get("quality")=="good":
+        sample["register_verified"]=True
+    stamp = sample.get("observed_at_utc")
+    if isinstance(stamp, datetime):
+        if stamp.tzinfo is not None:
+            stamp = stamp.astimezone(timezone.utc).replace(tzinfo=None)
+        age = (now_utc - stamp).total_seconds()
+        sample["age_seconds"] = max(0, int(age))
+        sample["freshness_state"] = ("invalid_time" if age < -60 else
+            "online" if age <= 120 else "warning" if age <= 600 else "offline")
+    else:
+        sample["age_seconds"] = None
+        sample["freshness_state"] = "unknown"
+
+
+@app.get("/api/v1/parallel/latest")
+def parallel_device_latest():
+    selected = parallel_selected_device()
+    samples = parallel_latest_batch([selected])
+    latest = {}
+    for sample in samples:
+        latest.setdefault(sample["signal_key"], sample)
+    now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    for sample in latest.values():
+        annotate_freshness(sample, now_utc)
+    return jsonify({
+        "data_source": "mysql", 
+        "device_key": selected["device_key"],
+        "values": serialize(latest),
+        "total_values": None,
+        "shared_battery_soc": None,
+        "aggregation_verified": False,
+    })
+
+
+@app.get("/api/v1/parallel/events")
+def parallel_device_events():
+    selected = parallel_selected_device()
+    entries = rows(
+        "SELECT e.observed_at_utc, e.severity, e.event_code, e.message, "
+        "e.source, d.device_key "
+        "FROM rakurs_device_events AS e "
+        "JOIN rakurs_devices AS d ON d.id=e.device_id "
+        "WHERE e.device_id=%s ORDER BY e.observed_at_utc DESC LIMIT 50",
+        (selected["id"],),
+    )
+    return jsonify({
+        "data_source": "mysql", "device_key": selected["device_key"],
+        "events": serialize(entries),
+    })
+
+
+@app.get("/api/v1/parallel/history")
+def parallel_device_history():
+    selected = parallel_selected_device()
+    key = checked_key()
+    if key not in PARALLEL_SIGNAL_KEYS:
+        abort(400, description="Непідтверджений сигнал профілю")
+    try:
+        hours = int(request.args.get("hours", "24"))
+    except ValueError:
+        abort(400, description="Некоректний проміжок часу")
+    if not 1 <= hours <= 168:
+        abort(400, description="Доступно 1–168 годин")
+    anchor = request.args.get("anchor","now")
+    if anchor not in {"now","latest"}:
+        abort(400,description="Некоректний період")
+    if request.args.get("resolution") == "auto":
+        end = device_archive_end(selected["id"]) if anchor == "latest" else datetime.now(timezone.utc).replace(tzinfo=None)
+        return jsonify({"data_source":"mysql","device_key":selected["device_key"],"signal_key":key,
+                        "hours":hours,"aggregation_verified":False,
+                        **chart_payload(selected["id"],key,end-timedelta(hours=hours) if end else None,end)})
+    cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
+    end = device_archive_end(selected["id"]) if anchor == "latest" else None
+    cutoff_args = (end,) if anchor == "latest" else ()
+    data = rows(
+        "SELECT m.observed_at_utc, m.value_decimal, m.quality, s.unit "
+        "FROM rakurs_samples AS m "
+        "JOIN rakurs_signals AS s ON s.id=m.signal_id "
+        "WHERE m.device_id=%s AND s.signal_key=%s "
+        ""
+        "AND m.observed_at_utc >= " + cutoff + " - INTERVAL %s HOUR "
+        "ORDER BY m.observed_at_utc DESC LIMIT %s",
+        (selected["id"], key) + cutoff_args + (hours, MAX_HISTORY + 1),
+    )
+    truncated = len(data) > MAX_HISTORY
+    points = data[:MAX_HISTORY]
+    points.reverse()
+    return jsonify({
+        "data_source": "mysql", "device_key": selected["device_key"],
+        "signal_key": key, "hours": hours,
+        "points": serialize(points), "truncated": truncated,
+        "aggregation_verified": False,
+    })
+
+
+POLL_UID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def parallel_live_poll():
+    selected = parallel_selected_device()
+    poll_uid = request.args.get("poll_uid", "")
+    if poll_uid and not POLL_UID_RE.fullmatch(poll_uid):
+        abort(400, description="Некоректний ідентифікатор опитування")
+    where = "AND poll_uid=%s " if poll_uid else ""
+    params = ((selected["id"], poll_uid) if poll_uid else (selected["id"],))
+    poll = one(
+        "SELECT id,poll_uid,observed_at_utc,status,quality,request_count,"
+        "response_count,exception_count FROM rakurs_modbus_poll_runs "
+        "WHERE device_id=%s " + where +
+        "ORDER BY observed_at_utc DESC,id DESC LIMIT 1", params,
+    )
+    return selected, poll
+
+
+def parallel_page_options(max_limit):
+    try:
+        offset = int(request.args.get("offset", "0"))
+        limit = int(request.args.get("limit", "100"))
+    except ValueError:
+        abort(400, description="Некоректні параметри сторінки")
+    if not 0 <= offset <= 100000 or not 1 <= limit <= max_limit:
+        abort(400, description="Некоректний діапазон сторінки")
+    return offset, limit
+
+
+def raw_capture_health(device, last):
+    """Evidence of archived wire reads, never a live telemetry assertion.
+
+    Inspect only the latest poll for the slot, then exact versioned group
+    UIDs from that same cycle. Do not combine independent cycles.
+    """
+    result = {"state":"not_observed","cycle_id":None,
+              "expected_groups":None,"archived_groups":0,"successful_groups":0,
+              "missing_groups":[], "telemetry_verified":False}
+    if (not last or last.get("ingest_source")!="rakurs_poll_worker"
+            or last.get("transport") not in ("modbus-tcp","gateway")
+            or last.get("slave_id") is None
+            or not device.get("member_verified") or not device.get("transport_verified")
+            or device.get("modbus_address")!=last.get("slave_id")):
+        return result
+    import re
+    from .register_decoder import plan_candidate_reads
+    uid=last.get("poll_uid") or ""
+    match=re.fullmatch(r"(v64g_[0-9a-f]{32})_([0-9]{2})",uid)
+    if not match:
+        good=(last.get("status")=="complete" and last.get("quality")=="good"
+              and last.get("request_count")==last.get("response_count")==1
+              and last.get("exception_count")==0)
+        result.update(state="probe_success" if good else "probe_unsuccessful",
+                      archived_groups=1,successful_groups=int(good))
+        return result
+    plan=plan_candidate_reads()["requests"]
+    expected={f"{match[1]}_{i:02d}":g for i,g in enumerate(plan,1)}
+    if uid not in expected:
+        result["state"]="invalid_cycle"
+        return result
+    captures=rows(
+        "SELECT p.poll_uid,p.status AS poll_status,p.quality,p.transport,p.slave_id,"
+        "p.request_count,p.response_count,p.exception_count,"
+        "f.function_code,f.start_address,f.requested_count,f.status AS frame_status "
+        "FROM rakurs_modbus_poll_runs p JOIN rakurs_modbus_frames f ON "
+        "f.poll_id=p.id AND f.device_id=p.device_id "
+        "WHERE p.device_id=%s AND p.ingest_source=%s AND p.poll_uid IN ("+
+        ",".join(["%s"]*len(expected))+") LIMIT %s",
+        (device["id"],"rakurs_poll_worker",*expected,len(expected)+1))
+    found=set()
+    successful=set()
+    invalid=False
+    for row in captures:
+        key=row.get("poll_uid")
+        group=expected.get(key)
+        if (group is None or key in found
+                or row.get("transport")!=last["transport"]
+                or row.get("slave_id")!=last["slave_id"]
+                or row.get("request_count")!=1
+                or any(row.get(k)!=group[k] for k in ("function_code","start_address"))
+                or row.get("requested_count")!=group["register_count"]):
+            invalid=True
+            continue
+        found.add(key)
+        if (row.get("poll_status")=="complete" and row.get("quality")=="good"
+                and row.get("frame_status")=="ok" and row.get("response_count")==1
+                and row.get("exception_count")==0):
+            successful.add(key)
+    state=("invalid_cycle" if invalid else
+           "cycle_complete" if len(successful)==len(expected) else "cycle_partial")
+    result.update(state=state,cycle_id=match[1],expected_groups=len(expected),
+                  archived_groups=len(found),successful_groups=len(successful),
+                  missing_groups=[i for i,key in enumerate(expected,1) if key not in found])
+    return result
+
+
+@app.get("/api/v1/parallel/health")
+def parallel_live_health():
+    """Observation-only health: no connection/collector activity is inferred.
+
+    A recent poll is evidence of archived communication, NOT proof that a
+    continuously running collector process is healthy.
+    """
+    devices = parallel_registered_devices()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    entries = []
+    for device in devices:
+        last = one(
+            "SELECT observed_at_utc,finished_at_utc,status,quality,"
+            "response_count,exception_count,transport,slave_id,poll_uid,ingest_source,request_count "
+            "FROM rakurs_modbus_poll_runs "
+            "WHERE device_id=%s AND ingest_source<>'rakurs_full_scan' "
+            "ORDER BY observed_at_utc DESC,id DESC LIMIT 1",
+            (device["id"],),
+        )
+        age = None
+        freshness = "no_data"
+        if last and isinstance(last.get("observed_at_utc"), datetime):
+            observed = last["observed_at_utc"]
+            if observed.tzinfo is not None:
+                observed = observed.astimezone(timezone.utc).replace(tzinfo=None)
+            age = (now - observed).total_seconds()
+            freshness = ("invalid_time" if age < -60 else
+                         "recent" if age <= 120 else
+                         "delayed" if age <= 600 else "stale")
+        entries.append({
+            "device_key": device["device_key"],
+            "slot_no": device.get("slot_no"),
+            "member_verified": bool(device.get("member_verified")),
+            "transport_verified": bool(device.get("transport_verified")),
+            "age_seconds": max(0, int(age)) if age is not None else None,
+            "freshness_state": freshness,
+            "last_poll": serialize(last),
+            "raw_capture": raw_capture_health(device,last),
+            "collector_process_confirmed": False,
+        })
+    return jsonify({
+        "data_source": "mysql", "expected_inverters": 2,
+         "collector_process_confirmed": False,
+        "devices": entries, "shared_battery_soc_verified": False,
+        "warning": "Recent polls do not confirm collector process health; "
+                   "no physical Master/Slave or BMS source is inferred.",
+    })
+
+
+def archived_candidate_review(device, cycle_id):
+    """Reconstruct an exact V64 cycle from MySQL and verify saved fingerprints."""
+    from .register_decoder import candidate_cycle_review, plan_candidate_reads
+    from .modbus_archive import normalize, payload_fingerprint
+    if not re.fullmatch(r"v64g_[0-9a-f]{32}", cycle_id):
+        raise ValueError("Invalid capture cycle")
+    if not device.get("member_verified") or not device.get("transport_verified"):
+        raise ValueError("Unverified device membership")
+    plan=plan_candidate_reads()["requests"]
+    uids=tuple(f"{cycle_id}_{i:02d}" for i in range(1,len(plan)+1))
+    captures=rows(
+        "SELECT p.id AS poll_id,p.poll_uid,p.observed_at_utc,p.transport,"
+        "p.slave_id,p.quality,p.ingest_source,p.request_count,"
+        "f.id AS frame_id,f.sequence_no,f.captured_at_utc,f.function_code,"
+        "f.start_address,f.requested_count,f.status,f.exception_code,f.error_code,"
+        "HEX(f.request_bytes) AS request_hex,HEX(f.response_bytes) AS response_hex,"
+        "h.payload_sha256 "
+        "FROM rakurs_modbus_poll_runs p JOIN rakurs_modbus_frames f "
+        "ON f.poll_id=p.id AND f.device_id=p.device_id "
+        "JOIN rakurs_modbus_poll_fingerprints h ON h.poll_id=p.id "
+        "WHERE p.device_id=%s AND p.poll_uid IN ("+
+        ",".join(["%s"]*len(uids))+") ORDER BY p.poll_uid,f.sequence_no LIMIT %s",
+        (device["id"],*uids,len(plan)+1))
+    if not captures:
+        return None
+    if len(captures)>len(plan) or len({r["poll_uid"] for r in captures})!=len(captures):
+        raise ValueError("Unexpected capture frame count")
+    ids=tuple(r["frame_id"] for r in captures)
+    raw=rows(
+        "SELECT frame_id,poll_id,register_address,raw_uint16,function_code "
+        "FROM rakurs_modbus_register_samples WHERE device_id=%s AND frame_id IN ("+
+        ",".join(["%s"]*len(ids))+") ORDER BY frame_id,register_address LIMIT %s",
+        (device["id"],*ids,8*len(ids)+1))
+    if len(raw)>8*len(ids):
+        raise ValueError("Unexpected raw register count")
+    by_frame={frame_id:[] for frame_id in ids}
+    for row in raw:
+        by_frame[row["frame_id"]].append(row)
+    polls=[]
+    for r in captures:
+        if (r["request_count"]!=1 or r["slave_id"]!=device.get("modbus_address")
+                or r["transport"] not in ("gateway","modbus-tcp")):
+            raise ValueError("Unexpected capture identity")
+        words=by_frame[r["frame_id"]]
+        if any(w["poll_id"]!=r["poll_id"] or w["function_code"]!=r["function_code"]
+               or w["register_address"]!=r["start_address"]+i
+               for i,w in enumerate(words)):
+            raise ValueError("Raw archive register mismatch")
+        frame={k:r[k] for k in ("sequence_no","function_code","start_address",
+               "requested_count","status","exception_code","error_code","request_hex","response_hex")}
+        frame.update(captured_at_utc=serialize(r["captured_at_utc"]),
+                     words=[w["raw_uint16"] for w in words],bits=[])
+        payload={k:r[k] for k in ("poll_uid","transport","slave_id","quality","ingest_source")}
+        payload.update(device_key=device["device_key"],
+                       observed_at_utc=serialize(r["observed_at_utc"]),
+                       wire_format="rtu" if r["transport"]=="gateway" else None,
+                       frames=[frame])
+        if payload_fingerprint(normalize(payload))!=r["payload_sha256"]:
+            raise ValueError("Archived capture fingerprint mismatch")
+        polls.append(payload)
+    return candidate_cycle_review(polls)
+
+
+@app.get("/api/v1/parallel/candidate-review")
+def parallel_candidate_review():
+    selected=parallel_selected_device()
+    cycle_id=request.args.get("cycle_id","")
+    try:
+        result=archived_candidate_review(selected,cycle_id)
+    except ValueError:
+        abort(400,description="Некоректний або непідтверджений цикл Modbus")
+    return jsonify(serialize(result or {"capture_state":"not_found",
+                    "profile_verified":False,"live_ingest_allowed":False,"database_writes":0}))
+
+
+@app.get("/api/v1/parallel/polls")
+def parallel_live_polls():
+    selected = parallel_selected_device()
+    offset, limit = parallel_page_options(100)
+    total = one(
+        "SELECT COUNT(*) AS n FROM rakurs_modbus_poll_runs "
+        "WHERE device_id=%s ", (selected["id"],),
+    )
+    polls = rows(
+        "SELECT poll_uid,observed_at_utc,finished_at_utc,status,quality,"
+        "transport,slave_id,request_count,response_count,exception_count "
+        "FROM rakurs_modbus_poll_runs "
+        "WHERE device_id=%s "
+        "ORDER BY observed_at_utc DESC,id DESC LIMIT %s OFFSET %s",
+        (selected["id"], limit, offset),
+    )
+    return jsonify({
+        "data_source":"mysql",
+        "device_key":selected["device_key"],"offset":offset,"limit":limit,
+        "total":total["n"] if total else 0,"polls":serialize(polls),
+    })
+
+
+def latest_raw_register_rows(device_id):
+    # The catalog bounds the number of indexed point lookups regardless of
+    # archive age. Each lookup retains its own observation timestamp.
+    from .full_register_scan import catalog_addresses
+    from .register_decoder import plan_candidate_reads
+    addresses={(3,a) for a in catalog_addresses()}
+    addresses.update((g["function_code"],a) for g in plan_candidate_reads()["requests"]
+                     for a in range(g["start_address"],g["start_address"]+g["register_count"]))
+    catalog=json.dumps([{"fc":fc,"address":a} for fc,a in sorted(addresses)],
+                       separators=(",",":"))
+    return rows(
+        "SELECT latest.frame_id,latest.observed_at_utc,latest.function_code,"
+        "latest.register_address,latest.raw_uint16,latest.quality,latest.ingest_source "
+        "FROM JSON_TABLE(%s,'$[*]' COLUMNS (fc INT PATH '$.fc',"
+        "address INT PATH '$.address')) AS cat "
+        "JOIN LATERAL (SELECT r.frame_id,r.observed_at_utc,r.function_code,"
+        "r.register_address,r.raw_uint16,r.quality,r.ingest_source "
+        "FROM rakurs_modbus_register_samples AS r "
+        "WHERE r.device_id=%s AND r.function_code=cat.fc AND r.register_address=cat.address "
+        "AND r.quality='good' AND r.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
+        "ORDER BY r.observed_at_utc DESC,r.poll_id DESC,r.frame_id DESC LIMIT 1) AS latest ON TRUE "
+        "ORDER BY latest.function_code,latest.register_address",
+        (catalog,device_id))
+
+
+@app.get("/api/v1/parallel/raw-latest")
+def parallel_raw_latest():
+    from .full_register_scan import catalog_addresses
+    selected=parallel_selected_device()
+    values=latest_raw_register_rows(selected["id"])
+    planned=catalog_addresses()
+    found={r["register_address"] for r in values if r["register_address"] in planned}
+    return jsonify({"device_key":selected["device_key"],"total":len(values),
+                    "catalog_addresses":len(planned),"observed_addresses":len(found),
+                    "raw_registers":serialize(values)})
+
+
+@app.get("/api/v1/parallel/raw")
+def parallel_live_raw():
+    selected, poll = parallel_live_poll()
+    offset, limit = parallel_page_options(500)
+    if not poll:
+        return jsonify({"device_key":selected["device_key"],"poll":None,
+                        "total":0,"raw_registers":[]})
+    total = one(
+        "SELECT COUNT(*) AS n FROM rakurs_modbus_register_samples "
+        "WHERE device_id=%s AND poll_id=%s ",
+        (selected["id"], poll["id"]),
+    )
+    records = rows(
+        "SELECT frame_id,observed_at_utc,function_code,register_address,"
+        "raw_uint16,quality,ingest_source "
+        "FROM rakurs_modbus_register_samples "
+        "WHERE device_id=%s AND poll_id=%s "
+        "ORDER BY frame_id,register_address LIMIT %s OFFSET %s",
+        (selected["id"], poll["id"], limit, offset),
+    )
+    return jsonify({"device_key":selected["device_key"],
+                    "poll":serialize(poll),"offset":offset,"limit":limit,
+                    "total":total["n"] if total else 0,
+                    "raw_registers":serialize(records)})
+
+
+@app.get("/api/v1/parallel/bits")
+def parallel_live_bits():
+    selected, poll = parallel_live_poll()
+    offset, limit = parallel_page_options(500)
+    if not poll:
+        return jsonify({"device_key":selected["device_key"],"poll":None,
+                        "total":0,"bits":[]})
+    total = one(
+        "SELECT COUNT(*) AS n FROM rakurs_modbus_bit_samples "
+        "WHERE device_id=%s AND poll_id=%s ",
+        (selected["id"], poll["id"]),
+    )
+    records = rows(
+        "SELECT frame_id,observed_at_utc,function_code,bit_address,"
+        "bit_value,quality,ingest_source FROM rakurs_modbus_bit_samples "
+        "WHERE device_id=%s AND poll_id=%s "
+        "ORDER BY frame_id,bit_address LIMIT %s OFFSET %s",
+        (selected["id"], poll["id"], limit, offset),
+    )
+    return jsonify({"device_key":selected["device_key"],
+                    "poll":serialize(poll),"offset":offset,"limit":limit,
+                    "total":total["n"] if total else 0,"bits":serialize(records)})
+
+
+@app.get("/api/v1/parallel/frames")
+def parallel_live_frames():
+    selected, poll = parallel_live_poll()
+    offset, limit = parallel_page_options(100)
+    if not poll:
+        return jsonify({"device_key":selected["device_key"],"poll":None,
+                        "total":0,"frames":[]})
+    total = one(
+        "SELECT COUNT(*) AS n FROM rakurs_modbus_frames "
+        "WHERE device_id=%s AND poll_id=%s", (selected["id"], poll["id"]),
+    )
+    records = rows(
+        "SELECT sequence_no,captured_at_utc,function_code,start_address,"
+        "requested_count,status,exception_code,error_code,"
+        "HEX(request_bytes) AS request_hex,HEX(response_bytes) AS response_hex "
+        "FROM rakurs_modbus_frames "
+        "WHERE device_id=%s AND poll_id=%s "
+        "ORDER BY sequence_no LIMIT %s OFFSET %s",
+        (selected["id"], poll["id"], limit, offset),
+    )
+    return jsonify({"device_key":selected["device_key"],
+                    "poll":serialize(poll),"offset":offset,"limit":limit,
+                    "total":total["n"] if total else 0,"frames":serialize(records)})
+
+
+@app.get("/api/v1/parallel/modbus-fields")
+def parallel_device_modbus():
+    selected = parallel_selected_device()
+    data = rows(
+        "SELECT f.field_key, f.group_name, f.field_name, f.unit, "
+        "f.registers_json, m.value_decimal, m.value_text, "
+        "m.quality, m.observed_at_utc "
+        "FROM rakurs_modbus_fields AS f "
+        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
+        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
+        "AS recent ON recent.field_id=f.id "
+        "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
+        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
+        "ORDER BY f.id LIMIT 700",
+        (selected["id"], selected["id"]),
+    )
+    return jsonify({
+        "data_source": "mysql", "device_key": selected["device_key"],
+        "fields": serialize(data), "count": len(data),
+        "verified_only": False, "aggregation_verified": False,
+    })
+
+
+@app.get("/api/v1/modbus-fields")
+def modbus_fields():
+    selected = selected_overview_device_id()
+    device_id = selected if selected is not None else -1
+    data = rows(
+        "SELECT f.field_key,f.group_name,f.field_name,f.platform,"
+        "f.unit,f.registers_json,f.derived,f.verified,"
+        "m.value_decimal,m.value_text,m.quality,m.observed_at_utc "
+        "FROM rakurs_modbus_fields AS f "
+        "LEFT JOIN (SELECT field_id,MAX(observed_at_utc) AS latest_at "
+        "FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id) "
+        "AS recent ON recent.field_id=f.id "
+        "LEFT JOIN rakurs_modbus_field_samples AS m ON m.device_id=%s "
+        "AND m.field_id=recent.field_id AND m.observed_at_utc=recent.latest_at "
+        "ORDER BY f.id LIMIT 700",
+        (device_id, device_id),
+    )
+    found = one("SELECT COUNT(*) AS n FROM rakurs_modbus_register_inventory")
+    return jsonify({
+        "data_source": "mysql", "count": len(data),
+        "register_count": found["n"] if found else 0,
+        "fields": serialize(data), "primary_device_id": selected,
+        "aggregate_verified": False,
+    })
+
+
+# Administrative configuration writes are restricted to dedicated config
+# tables; the web service never writes measurement or Modbus register tables.
+from .config_api import register as register_config_api
+register_config_api(app, rows=rows, one=one, conn=conn)
+
+# Register MySQL-backed authorization after all application routes exist.
+from .auth import init_auth
+init_auth(app, lambda sql, params=(): one(sql, params), lambda: conn())

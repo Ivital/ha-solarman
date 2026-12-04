@@ -1,0 +1,11 @@
+[Unit]
+Description=RAKURS hourly opportunity for authorized PV forecast refresh
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+Unit=rakurs-pv-refresh.service
+
+[Install]
+WantedBy=timers.target
