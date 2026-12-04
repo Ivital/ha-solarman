@@ -35,9 +35,8 @@ git -C "$ROOT" show "$BASE:deploy/rakurs/standalone/full_register_scan.py" | sud
 git -C "$ROOT" show "$BASE:deploy/rakurs/standalone/app.py" | sudo cmp - /opt/rakurs/standalone/app.py
 echo "BASE_INTEGRITY=PASS"
 echo "=== DECODER TESTS ==="
-for t in test_rakurs_verified_decode.py test_rakurs_v88_2_decoder_recovery.py; do
-    sudo env PYTHONPATH="$ROOT/deploy/rakurs" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 /opt/rakurs-decoder/.venv/bin/python "$ROOT/tests/$t" -v
-done
+sudo env PYTHONPATH="$ROOT/deploy/rakurs" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 /var/lib/rakurs/.venv/bin/python "$ROOT/tests/test_rakurs_verified_decode.py" -v
+sudo env PYTHONPATH="$ROOT/deploy/rakurs" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 /opt/rakurs-decoder/.venv/bin/python "$ROOT/tests/test_rakurs_v88_2_decoder_recovery.py" -v
 decoder_health(){
     echo "=== DECODER HEALTH: $1 ==="
     systemctl show rakurs-decoder.service -p ActiveState -p SubState -p MainPID -p NRestarts -p ExecMainStatus -p Result
