@@ -264,3 +264,17 @@ console.log("RAKURS_V74_MOBILE_KPI_PREFERENCE=PASS");
  assert.equal(view.reports.grid_power.reading.report_only,true);assert.equal(M.sharedFlow(view.reports.grid_power,"grid_power").direction,"unknown");
  assert.equal(M.frameBalance(view).state,"missing");
 }
+
+// V86.10: the shared reference must not follow alternating wire timestamps.
+{
+ const now=Date.parse("2026-12-05T00:00:30Z");
+ const make=(slot,stamp,value)=>({slot_no:slot,device_key:"stable_"+slot,values:{load_power:{value_decimal:value,unit:"кВт",observed_at_utc:stamp,quality:"good",ingest_source:"rakurs_verified_decoder",register_verified:true,report_only:true}}});
+ const a=make(1,"2026-12-05T00:00:00Z",1.25),b=make(2,"2026-12-05T00:00:15Z",2.5);
+ const cfg={devices:[a,b],now,status:{collector_active:true}};
+ assert.equal(M.snapshot(cfg).reports.load_power.reading.number,1.25);
+ assert.equal(M.snapshot({...cfg,devices:[b,a]}).reports.load_power.reading.device_key,"stable_1");
+ assert.equal(M.snapshot({...cfg,devices:[b]}).reports.load_power.reading.valid,false);
+ assert.equal(M.snapshot({...cfg,now:now+180000}).reports.load_power.reading.quality,"archive");
+ assert.equal(M.snapshot({...cfg,devices:[make(1,"2026-12-05T00:00:20Z",1.35),b]}).reports.load_power.reading.number,1.35);
+ console.log("RAKURS_V86_10_STABLE_SHARED_REFERENCE=PASS");
+}
