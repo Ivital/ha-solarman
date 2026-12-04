@@ -115,7 +115,7 @@ async function renderSettings(cycle) {
   if(!admin) message("Перегляд без редагування",
     "Змінювати інвертори та параметри опитування може лише адміністратор.",false);
   const box=panel("Автоматичне опитування",
-    "Вимкнення має дію від наступного циклу агента. Готовність MySQL ≠ доступність інвертора.");
+    "Зупинка діє до наступного запиту Modbus; уже надісланий кадр може завершитися.");
   box.className+=" settings-panel";
   const status=element("p","settings-state","");
   const summary=element("p","subtle","");
@@ -141,14 +141,21 @@ async function renderSettings(cycle) {
   const ready=d=>d.member_kind==="physical"&&d.enabled&&d.member_verified&&d.transport_verified&&d.verified_connection;
   function paint(){
     status.textContent=cfg.worker_online?"Агент: онлайн":"Агент: офлайн";
+    const eligible=(cfg.devices||[]).filter(ready);
+    const selected=target.value;
+    const desired=[["","Обидва інвертори"],...eligible.map(d=>[String(d.id),d.display_name||d.device_key])];
+    if(Array.from(target.options||[]).map(o=>o.value).join("|")!==desired.map(o=>o[0]).join("|")){
+      target.replaceChildren(...desired.map(([value,label])=>{const o=element("option","",label);o.value=value;return o;}));
+      target.value=desired.some(o=>o[0]===selected)?selected:"";
+    }
     summary.textContent=cfg.enabled?(cfg.actively_polling?"Автоматичне опитування працює":"Автоматичне опитування дозволено · очікування/помилка"):"Автоматичне опитування вимкнено";
     details.textContent="Останнє успішне читання: "+(cfg.runtime?.last_success_utc?time(cfg.runtime.last_success_utc):"ще немає")+(cfg.runtime?.last_error?" · "+cfg.runtime.last_error:"");
     const pending=["queued","running"].includes(manual.job?.state);
     const labels={idle:"не запускалося",queued:"у черзі",running:"виконується",complete:"завершено",failed:"помилка",cancelled:"скасовано"};
-    manualState.textContent=manual.available?("Разовий цикл: "+(labels[manual.job?.state]||"—")+(manual.job?.last_error?" · "+manual.job.last_error:"")):"Разове опитування потребує оновлення агента та схеми MySQL.";
+    manualState.textContent=manual.available?("Разовий цикл: "+(labels[manual.job?.state]||"—")+(manual.job?.last_error?" · "+manual.job.last_error:"")):"Разове опитування недоступне: перевірте службову таблицю та агент.";
     startButton.disabled=busy||!admin||cfg.enabled||!cfg.worker_online||!(cfg.devices||[]).some(ready);
     stopButton.disabled=busy||!admin||(!cfg.enabled&&!pending);
-    onceButton.disabled=busy||!admin||!manual.worker_online||pending||!(cfg.devices||[]).some(ready);
+    onceButton.disabled=busy||!admin||!manual.worker_online||pending||(target.value? !eligible.some(d=>String(d.id)===target.value):eligible.length!==2);
     saveButton.disabled=busy||!admin||pending;
     refreshButton.disabled=busy;
     interval.disabled=!admin;target.disabled=!admin;
@@ -194,7 +201,8 @@ async function renderSettings(cycle) {
   stopButton.onclick=()=>action(()=>api("/config/polling",{body:{enabled:false,interval_seconds:cfg.interval_seconds}}),"Зупинку запитано; поточний кадр може завершитися.");
   saveButton.onclick=()=>action(()=>api("/config/polling",{body:{enabled:cfg.enabled,interval_seconds:seconds()}}),"Інтервал збережено.");
   onceButton.onclick=()=>action(()=>api("/config/manual-poll",{body:{device_id:target.value?Number(target.value):null}}),"Разовий цикл поставлено в чергу. Оновіть стан для перевірки результату.");
-  refreshButton.onclick=()=>action(refresh,"Стан оновлено.");
+  refreshButton.onclick=()=>action(async()=>{await refresh();if(current(cycle))interval.value=String(cfg.interval_seconds);},"Стан оновлено.");
+  target.addEventListener("change",paint);
   // Show the controls to viewers, but keep all write actions disabled.
   main.appendChild(box);
   main.appendChild(renderSharedRs485Guide(cfg));

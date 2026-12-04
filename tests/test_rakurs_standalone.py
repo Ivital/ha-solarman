@@ -204,8 +204,13 @@ class StandaloneMySqlTests(unittest.TestCase):
         from standalone import poll_worker as w, candidate_capture as c
         device=dict(id=1,device_key="deye_inverter_1")
         db=MagicMock()
-        db.cursor.return_value.__enter__.return_value.fetchone.return_value={
-            "enabled":1,"interval_seconds":15}
+        cur=db.cursor.return_value.__enter__.return_value
+        def reply():
+            sql=cur.execute.call_args.args[0]
+            if "FROM rakurs_poll_manual" in sql:
+                return {"state":"idle"}
+            return {"enabled":1,"interval_seconds":15}
+        cur.fetchone.side_effect=reply
         approved={"RAKURS_POLL_COMMISSIONED":"YES",
                   "RAKURS_RAW_GROUP_CAPTURE_APPROVED":"YES",
                   "RAKURS_ALLOWED_GATEWAY_IPS":"192.168.5.21"}
@@ -1686,9 +1691,9 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertIn("Генерація PV", html)
         self.assertIn("5.1", html)
         self.assertIn('data-initial-mode="real"', html)
-        self.assertIn("Архів · стан невідомий", html)
+        self.assertIn("Завантаження стану", html)
         self.assertNotIn(">Архів MySQL</span>", html)
-        self.assertIn("Збережені дані MySQL, не статус з’єднання з Deye", html)
+        self.assertIn("Отримання стану архіву MySQL", html)
         self.assertRegex(html, r"/static/rakurs-overview\.bundle\.css\?v=git-[0-9a-f]{16}")
         status = self.client.get("/api/v1/status").get_json()
         self.assertEqual(status["mode"], "real")

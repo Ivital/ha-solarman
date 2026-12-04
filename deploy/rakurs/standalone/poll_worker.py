@@ -331,6 +331,7 @@ def manual_tick(db,capture_groups):
 
     def permit():
         with db.cursor() as cur:
+            cur.execute("UPDATE rakurs_poll_manual SET worker_seen_utc=UTC_TIMESTAMP(6) WHERE id=1")
             cur.execute("SELECT state FROM rakurs_poll_manual WHERE id=1 AND request_id=%s",(token,))
             row=cur.fetchone()
         return bool(row and row["state"]=="running")

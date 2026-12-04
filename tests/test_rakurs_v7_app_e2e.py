@@ -804,7 +804,8 @@ def run():
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}-{theme}.png"))
                             battery_analytics.get_by_role("button",name="Використати номінальну ємність").click()
                             assert battery_analytics.locator("input[type=number]").input_value()=="30.72"
-                            assert "Фактична ємність" in battery_analytics.inner_text()
+                            assert "30,72 кВт·год номінально" in battery_analytics.inner_text()
+                            assert "Паспортна оцінка" in battery_analytics.inner_text()
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
                             night.locator("summary").first.click()
