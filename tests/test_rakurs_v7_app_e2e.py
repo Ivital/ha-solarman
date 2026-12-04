@@ -1272,7 +1272,7 @@ def run():
                             anomalies.locator("summary").first.click()
                             anomalies.locator(".anomaly-events").get_by_text("MPPT: P − UI",exact=True).wait_for()
                             anomalies.get_by_label("Категорія аномалій").select_option("observation")
-                            assert "відхилень не виявлено серед виконаних перевірок" in anomalies.inner_text()
+                            assert "відхилень не виявлено за доступними вимірюваннями" in anomalies.inner_text()
                             anomalies.get_by_label("Категорія аномалій").select_option("all")
                             anomalies.screenshot(path=str(OUT/f"anomalies-{width}-{theme}.png"))
                             assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2

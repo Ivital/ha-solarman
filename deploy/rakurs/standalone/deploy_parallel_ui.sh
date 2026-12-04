@@ -826,6 +826,15 @@ for item in profile["devices"]:
                    base_url="https://localhost")
     assert latest.status_code == 200
     assert latest.get_json()["device_key"] == device
+    raw=c.get("/api/v1/parallel/raw-latest?"+urlencode({"device":device}),base_url="https://localhost")
+    assert raw.status_code==200,raw.status_code
+    inventory=raw.get_json()
+    assert inventory["catalog_addresses"]==1280
+    assert 0<=inventory["observed_addresses"]<=1280
+    assert inventory["total"]==len(inventory["raw_registers"])
+    assert all(r["quality"]=="good" and r["ingest_source"] in ("rakurs_poll_worker","rakurs_full_scan")
+               for r in inventory["raw_registers"])
+    print("PHYSICAL_RAW_REGISTER_API=PASS SLOT="+str(item["slot_no"])+" OBSERVED="+str(inventory["observed_addresses"]))
     values=latest.get_json()["values"]
     report=c.get("/api/v1/energy?"+urlencode({"device":device,"period":"day"}),base_url="https://localhost")
     assert report.status_code==200

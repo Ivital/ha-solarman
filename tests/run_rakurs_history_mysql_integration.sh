@@ -209,6 +209,61 @@ fi
 echo 'INGEST_SHARED_LOCKS_AND_PRIVILEGE_DENIAL=PASS'
 echo 'INGEST_TLS_REQUIRED=PASS'
 
+# Validate the new command mailbox using actual MySQL 8 permissions. All
+# users and fixtures remain inside this network-none Docker instance.
+query <<'SQL'
+CREATE USER IF NOT EXISTS 'rakurs_web'@'127.0.0.1' IDENTIFIED BY 'ci-web-only-password' REQUIRE SSL;
+SQL
+sed "s/@'192.168.5.31'/@'127.0.0.1'/g" \
+  "$ROOT/deploy/rakurs/standalone/manual_poll_schema.sql" | query
+web() {
+  docker exec -i "$NAME" mysql --protocol=TCP -h127.0.0.1 --ssl-mode=REQUIRED \
+    -urakurs_web -pci-web-only-password "$DBNAME" "$@"
+}
+web <<'SQL'
+UPDATE rakurs_poll_manual SET request_id=REPEAT('a',32),device_id=2,state='queued',
+requested_at_utc=UTC_TIMESTAMP(6) WHERE id=1;
+SQL
+ingest <<'SQL'
+UPDATE rakurs_poll_manual SET worker_seen_utc=UTC_TIMESTAMP(6),state='running',
+started_at_utc=UTC_TIMESTAMP(6) WHERE id=1;
+UPDATE rakurs_poll_manual SET state='complete',finished_at_utc=UTC_TIMESTAMP(6) WHERE id=1;
+SQL
+test "$(web -N -B --execute='SELECT state FROM rakurs_poll_manual WHERE id=1')" = complete
+if ingest --execute="UPDATE rakurs_poll_manual SET device_id=3 WHERE id=1" >/dev/null 2>&1 ||
+   web --execute="UPDATE rakurs_poll_manual SET worker_seen_utc=UTC_TIMESTAMP(6) WHERE id=1" >/dev/null 2>&1; then
+  echo 'MANUAL_POLL_PRIVILEGE_DENIAL=FAIL' >&2
+  exit 2
+fi
+echo 'MANUAL_POLL_SCHEMA_AND_PRIVILEGES=PASS'
+
+# Distinct addresses, times, devices and provenance; use only the
+# isolated CI database to exercise the production latest-register query.
+query <<'SQL'
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,created_at_utc)
+VALUES (2,'ci_raw_latest_1','2026-12-04 12:00:00','gateway',1,'complete','good','rakurs_poll_worker',UTC_TIMESTAMP(6));
+SET @p=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_frames
+(poll_id,device_id,sequence_no,captured_at_utc,function_code,start_address,requested_count,status)
+VALUES (@p,2,1,'2026-12-04 12:00:00',3,588,1,'ok');
+SET @f=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_register_samples
+(poll_id,frame_id,device_id,observed_at_utc,function_code,register_address,raw_uint16,quality,ingest_source)
+VALUES (@p,@f,2,'2026-12-04 12:00:00',3,588,69,'good','rakurs_poll_worker');
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,created_at_utc)
+VALUES (2,'ci_raw_latest_2','2026-12-04 12:01:00','gateway',1,'complete','good','rakurs_full_scan',UTC_TIMESTAMP(6));
+SET @p=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_frames
+(poll_id,device_id,sequence_no,captured_at_utc,function_code,start_address,requested_count,status)
+VALUES (@p,2,1,'2026-12-04 12:01:00',3,588,1,'ok'),
+       (@p,2,2,'2026-12-04 12:01:00',3,102,1,'ok');
+INSERT INTO rakurs_modbus_register_samples
+(poll_id,frame_id,device_id,observed_at_utc,function_code,register_address,raw_uint16,quality,ingest_source)
+SELECT @p,id,2,'2026-12-04 12:01:00',3,start_address,IF(start_address=588,70,600),'good','rakurs_full_scan'
+FROM rakurs_modbus_frames WHERE poll_id=@p;
+SQL
 
 # Execute the actual application analytics SELECTs against this isolated database.
 # Test counters are inserted only after the history import and exact-count checks.
@@ -308,6 +363,13 @@ def query(sql, params=()):
 def one(sql, params=()):
     result = query(sql, params)
     return result[0] if result else None
+
+with patch.object(module,"rows",side_effect=query):
+    raw=module.latest_raw_register_rows(2)
+    values={int(r["register_address"]):int(r["raw_uint16"]) for r in raw}
+    assert values=={102:600,588:70},values
+    assert not module.latest_raw_register_rows(3)
+print("INTEGRATION_MYSQL_FULL_RAW_LATEST=PASS")
 
 with patch.object(module, "selected_overview_device_id", return_value=2), patch.object(module, "one", side_effect=one), patch.object(module, "rows", side_effect=query):
     with module.app.test_request_context("/api/v1/energy?period=day"):
