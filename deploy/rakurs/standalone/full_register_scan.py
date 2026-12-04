@@ -9,7 +9,7 @@ from time import monotonic
 import os
 import logging
 
-from .poll_worker import poll_probe, ready_devices
+from .poll_worker import poll_probe, ready_devices, POWER_SNAPSHOT_SPANS
 from .modbus_archive import persist, normalize
 from .register_decoder import plan_candidate_reads
 
@@ -112,7 +112,9 @@ CATALOG_RANGES = (
 # Identity first, then physically observed LV telemetry. Keep the slow
 # catalog sweep separate; these values must not wait for a full sweep.
 PRIORITY = ((0, 8), (11, 8), (19, 2), (586, 2), (672, 2),
-            (500, 1), (552, 7), (102, 1), (220, 2))
+            (500, 1), (552, 7), (102, 1), (590, 2), (220, 2))
+# Try the narrow atomic load span first. Wide read failure is diagnostic only.
+POWER_PRIORITY = ((650, 10), (604, 105))
 # Preserve co-located multiword field layouts in a single response even
 # when a base scan block boundary bisects a field. Distant words are not joined.
 ATOMIC_SPANS = (
@@ -239,7 +241,7 @@ class Sweep:
         extra=[(a,n) for a,n in ATOMIC_SPANS
                if not any(lo<=a and a+n<=lo+count for lo,count in base+core)]
         self.queue = deque((a,n,0.0) for a,n in base+extra)
-        self.priority_after = {group:0.0 for group in PRIORITY}
+        self.priority_after = {group:0.0 for group in PRIORITY+POWER_PRIORITY}
         self.observed = set()
         self.attempted = set()
 
@@ -277,7 +279,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
     state = _STATES.setdefault(ident, Sweep())
     limit = min(deadline, monotonic() + MAX_SECONDS)
     attempted = saved = failures = consecutive = 0
-    urgent=deque(g for g in PRIORITY if state.priority_after[g]<=monotonic())
+    urgent=deque(g for g in PRIORITY+POWER_PRIORITY if state.priority_after[g]<=monotonic())
     while attempted < MAX_REQUESTS and consecutive < 3:
         if not permit():
             break
@@ -304,7 +306,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
                     state.queue.appendleft((address, count, 0.0))
                 break
             payload = poll_probe(dict(fresh, function_code=3,
-                register_address=address, register_count=count))
+                register_address=address, register_count=count,
+                power_snapshot=priority and group in POWER_SNAPSHOT_SPANS))
             frame = payload["frames"][0]
             if (payload["device_key"] != fresh["device_key"] or
                     payload["slave_id"] != int(fresh["slave_id"]) or
