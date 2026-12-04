@@ -8,7 +8,7 @@ TARGET=/opt/rakurs/standalone
 PUBLIC=/var/www/rakurs-static
 REPORT="$HOME/RAKURS-V88-3-$(date +%Y%m%d-%H%M%S).log"
 exec > >(tee -a "$REPORT") 2>&1
-ASSETS=(rakurs-register-routes.js app.js app-stable-20261124.js app-parallel-twin-20261125.js)
+ASSETS=(rakurs-v7.js rakurs-register-routes.js app.js app-stable-20261124.js app-parallel-twin-20261125.js)
 FILES=(app.py templates/index.html)
 for f in "${ASSETS[@]}"; do FILES+=("static/$f"); done
 BACKUP=""
@@ -51,6 +51,7 @@ def blob(f):
 for f in ("app.js","app-stable-20261124.js","app-parallel-twin-20261125.js"):
     assert 'key==="registers"?"git-'+blob("rakurs-register-routes.js")+'"' in (p/"static"/f).read_text()
 assert "app-parallel-twin-20261125.js?v=git-"+blob("app-parallel-twin-20261125.js") in (p/"templates/index.html").read_text()
+assert "rakurs-v7.js?v=git-"+blob("rakurs-v7.js") in (p/"templates/index.html").read_text()
 print("SYNTAX_AND_CACHE=PASS")
 PY
 for f in "${ASSETS[@]}"; do node --check "$HERE/static/$f"; done
