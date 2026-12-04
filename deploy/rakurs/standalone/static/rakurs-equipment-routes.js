@@ -1649,7 +1649,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null){
     if(!fields.some(k=>read(prefix+k))&&!Object.keys(values).some(k=>k.startsWith(prefix+"cell_")&&read(k)))continue;
     const card=element("details","product-bms-module"),min=read(prefix+"min_cell_voltage"),max=read(prefix+"max_cell_voltage");
     add(card,element("summary","","Модуль "+n+" · "+show(prefix+"voltage")+" · "+show(prefix+"temperature")));
-    if(min&&max&&min.unit===max.unit&&min.observed_at_utc===max.observed_at_utc&&Number(max.value_decimal)>=Number(min.value_decimal)){
+    if(min&&max&&min.unit===max.unit&&min.observed_at_utc&&Number.isFinite(Date.parse(min.observed_at_utc))&&min.observed_at_utc===max.observed_at_utc&&Number(max.value_decimal)>=Number(min.value_decimal)){
       const scale=min.unit==="В"||min.unit==="V"?1000:min.unit==="мВ"||min.unit==="mV"?1:null;
       if(scale!==null)add(card,element("strong","product-bms-delta","Δ комірок: "+number((Number(max.value_decimal)-Number(min.value_decimal))*scale)+" мВ"));
     }
@@ -1657,7 +1657,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null){
       const row=element("div","product-phase-row");add(row,element("span","",label),element("strong","",show(prefix+key)));card.appendChild(row);
     }
     const cells=Object.keys(values).filter(k=>new RegExp("^"+prefix+"cell_[1-9][0-9]?_voltage$").test(k)).map(k=>({name:k.slice(prefix.length+5,-8),r:read(k)})).filter(x=>x.r).sort((a,b)=>Number(a.name)-Number(b.name));
-    if(cells.length){const latest=cells.map(x=>x.r.observed_at_utc).filter(Boolean).sort().at(-1);const aligned=cells.filter(x=>x.r.observed_at_utc===latest);if(aligned.length)card.appendChild(technicalBars("Напруги комірок · "+time(latest),aligned));if(aligned.length!==cells.length)card.appendChild(element("p","subtle","Різночасові комірки не об’єднуються."));}
+    if(cells.length){const latest=cells.map(x=>x.r.observed_at_utc).filter(v=>v&&Number.isFinite(Date.parse(v))).sort().at(-1);const aligned=latest?cells.filter(x=>x.r.observed_at_utc===latest):[];if(aligned.length)card.appendChild(technicalBars("Напруги комірок · "+time(latest),aligned));if(aligned.length!==cells.length)card.appendChild(element("p","subtle","Різночасові комірки та записи без коректного часу не об’єднуються."));}
     modules.appendChild(card);
   }
   if(!modules.childNodes.length)modules.appendChild(element("p","subtle","Немає числових записів модулів BMS."));

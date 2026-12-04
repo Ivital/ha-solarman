@@ -17,17 +17,17 @@ TARGETS = {
     "overview": ".rv7 [data-node=pv1]",
     "pv": ".solar-tabs .solar-tab",
     "battery": ".battery-history .battery-plots .product-timeseries",
-    "grid": ".product-metric-summary",
-    "load": ".product-metric-summary",
-    "inverter": ".product-metric-summary",
-    "parallel": ".parallel-devices .parallel-device",
+    "grid": ".product-metric-catalog .metric",
+    "load": ".product-metric-catalog .metric",
+    "inverter": ".product-metric-catalog .metric",
+    "parallel": ".pair-comparison .product-timeseries",
     "trends": ".trend-card .product-timeseries",
     "history": ".history-workspace .product-timeseries",
     "archive": ".history-workspace .product-timeseries",
     "events": ".events-list",
     "modbus": ".modbus-table tbody tr",
     "registers": ".register-row",
-    "system": ".product-health",
+    "system": ".kv",
     "settings": ".settings-panel",
 }
 VIEWPORTS=((390,844),(1440,900))
@@ -132,6 +132,7 @@ def main():
         assert sum(r["pane"]=="default" for r in old)==60
         assert sum(r["pane"]=="default" for r in new)==60
         assert len(new)==len(old)==92,(len(old),len(new),"expected same V82 layout: 15 routes plus 8 extra panes x 4")
+        assert {(r["route"],r["pane"],r["width"],r["theme"],r["label"]) for r in old}=={(r["route"],r["pane"],r["width"],r["theme"],r["label"]) for r in new}
         pairs=pair_images(args.output,old,new)
         (args.output/"comparison.json").write_text(json.dumps({"scope":"local identical API fixtures; default disclosure state; viewport and full-page images; manual visual review required","baseline":old,"candidate":new,"pairs":pairs},ensure_ascii=False,indent=2),encoding="utf-8")
         print(f"RAKURS_V83_SCREENSHOT_EVIDENCE=COMPLETE BASELINE={len(old)} CANDIDATE={len(new)} PAIRS={len(pairs)}")

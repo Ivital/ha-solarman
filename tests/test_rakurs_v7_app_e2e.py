@@ -230,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
             if scenario == "legacy-down":
                 self.reply({"error": "API offline"}, 503)
             else:
-                self.reply({"values": {**device_values(1),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В"),"bms_1_max_cell_voltage":reading(3.35,"В"),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
+                self.reply({"values": {**device_values(1),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
         elif path == "/api/v1/load/profile":
             day=datetime.fromisoformat(args["day"][0])
             start=day-timedelta(hours=2)
@@ -259,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.reply({"peak":{"module":"2","stamp":MEASURED,"spread":60}})
         elif path == "/api/v1/bms/cells":
-            self.reply({"values":{"bms_1_cell_1_voltage":reading(3.31,"В"),"bms_1_cell_2_voltage":reading(3.35,"В")}})
+            self.reply({"values":{"bms_1_cell_1_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_cell_2_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED)}})
         elif path == "/api/v1/alerts/timeline-rules":
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
@@ -683,10 +683,7 @@ def run():
                         assert not errors,(route,errors)
                         if width < 761:
                             assert page.locator(".topbar").bounding_box()["height"] <= 110, f"Oversized header: {route}"
-                            if route in {"trends","history","archive"} and width>=951:
-                            for button in page.locator(".settings-fields>.settings-save:visible").all():
-                                assert button.bounding_box()["width"]<=240,(route,button.bounding_box())
-                        if route=="trends":
+                            if route=="trends":
                                 page.locator("#mobile-more").click()
                                 sheet=page.locator("#mobile-pages")
                                 assert sheet.is_visible()
@@ -700,6 +697,11 @@ def run():
                                 print("RAKURS_V76_MOBILE_SECTIONS_NO_SEARCH=PASS")
                         nav_icon = page.locator(".mobile-tabs a[data-route=overview] .mobile-tab-symbol" if width < 761 else '.nav a[href="#/overview"] .symbol').first
                         assert nav_icon.evaluate("(el)=>getComputedStyle(el, '::before').maskImage") != "none"
+                        if route in {"trends","history","archive"} and width>=951:
+                            buttons=page.locator(".settings-fields>.settings-save:visible").filter(has_text="Застосувати період")
+                            for button in buttons.all():
+                                bounds=button.bounding_box()
+                                assert bounds and bounds["width"]<=240,(route,bounds)
                         if route=="trends":
                             picker=page.get_by_label("Вибір графіків енергосистеми")
                             picker.select_option("battery")
@@ -1277,6 +1279,21 @@ def run():
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
+                # Undated BMS samples are not a synchronized measurement.
+                server.scenario="bms-undated"
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page()
+                page.goto(base+"/#/battery",wait_until="load")
+                page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
+                page.locator(".product-bms-records > summary").click()
+                module=page.locator(".product-bms-module").first
+                module.locator("summary").click()
+                assert module.locator(".product-bms-delta").count()==0
+                assert module.locator(".product-technical-bars").count()==0
+                assert "без коректного часу" in module.inner_text()
+                context.close()
+                server.scenario="normal"
+                print("RAKURS_BMS_UNDATED_SAMPLES_NOT_SYNCHRONIZED=PASS")
                 # V82: responsive geometry audit in normal-motion Chromium.
                 # Full functional tests above remain separate from this layout matrix.
                 viewport_matrix = [(360,680),(390,844),(414,896),(768,1024),

@@ -15,3 +15,7 @@ PR #73 is retained, but earlier workspace redesign, CSS redesign, overview perso
 ## Current corrective commit (pending CI)
 - Restored V82 route modules, overview SVG/animation and composition, core application and test contracts; retained only PV2 geometry support, targeted action-button width correction, solar backend tests and matched comparison tooling. 
 - V82 is still deployed; no installed profile changed. Remaining data-quality and chart defects need evidence and targeted fixes; no assertion that all are resolved.
+
+## Targeted correction 2 (pending CI)
+- Previous CI: security contracts and SQL benchmark PASS; functional/browser/performance jobs blocked by an indentation error in the newly added test. Fixed test placement and restored the existing mobile menu test. No layout or CSS changes in this increment.
+- BMS: missing/invalid timestamps no longer count as a synchronized cell frame or valid min/max voltage spread. Raw values remain visible; invalid-time cell charts are excluded. Existing positive test retained; added negative browser fixture. Screenshot comparison uses established V82 route selectors and requires identical tab labels and route/pane keys.
