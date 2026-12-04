@@ -56,7 +56,13 @@ def main():
                         "AND m.ingest_source='rakurs_verified_decoder' AND m.value_decimal BETWEEN 40 AND 80 "
                         "AND m.observed_at_utc>=UTC_TIMESTAMP(6)-INTERVAL 120 SECOND GROUP BY b.device_id")
             bms_devices={x["device_id"] for x in cur.fetchall()}
-        plans=review(db,profile)
+        # Static configuration and firmware may be commissioned from the
+        # preceding 24h, with original timestamps and as-of identity proof.
+        # Dynamic values and BMS retain the 30-minute review/seed limit.
+        static=[x for x in profile if int(x["field_key"].split("_")[1])<=112]
+        dynamic=[x for x in profile if x not in static]
+        static_ids={ids[x["field_key"]] for x in static}
+        plans=review(db,static,lookback_minutes=1440)+review(db,dynamic)
         allowed_bms={ids[x["field_key"]] for x in profile if x["bms"]}
         plans=[b for b in plans if (b["device_id"],b["field_id"]) not in before
                and (b["field_id"] not in allowed_bms or b["device_id"] in bms_devices)
@@ -89,7 +95,7 @@ def main():
                             (b["device_id"],b["field_id"],b["signal_id"],b["serial_number"],b["mapping_revision"],
                              b["function_code"],b["start_address"],b["word_count"],json.dumps(b["rule_json"]),
                              json.dumps(b["identity_words_json"]),"V88 explicit LV P3 read-only profile; verified physical archive"))
-                seed_new(db,cur,b,cache)
+                seed_new(db,cur,b,cache,lookback_minutes=1440 if b['field_id'] in static_ids else 30)
             cur.execute("SELECT COUNT(*) AS n FROM rakurs_decoder_bindings WHERE enabled=1")
             count=cur.fetchone()["n"]
         db.commit()
