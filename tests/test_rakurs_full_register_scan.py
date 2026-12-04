@@ -50,7 +50,10 @@ class FullRegisterScanTests(unittest.TestCase):
                 start=min(layout);count=max(layout)-start+1
                 if count<=8 and set(range(start,start+count))<=catalog:
                     self.assertIn((start,count),scan.ATOMIC_SPANS)
-        self.assertEqual(scan.PRIORITY,((500,1),(220,2),(552,7),(0,8),(11,8),(19,2)))
+        self.assertEqual(scan.PRIORITY,((0,8),(11,8),(19,2),(586,2),(672,2),
+                                       (500,1),(552,7),(102,1),(220,2)))
+        for address in (586,587,672,673,102):
+            self.assertTrue(any(start<=address<start+count for start,count in scan.PRIORITY))
         self.assertTrue(all(set(range(a,a+n))<=catalog for a,n in scan.ATOMIC_SPANS))
     def test_raw_bit_changes(self):
         from standalone.raw_register_events import changed_bits
