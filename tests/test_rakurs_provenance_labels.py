@@ -92,8 +92,10 @@ class PublicPresentationTests(unittest.TestCase):
         self.assertIn("FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id", code)
         self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", code)
         self.assertIn("m.signal_id=s.id AND m.observed_at_utc=", code)
-        self.assertIn("FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id", code)
-        self.assertIn("AS recent ON recent.field_id=f.id", code)
+        self.assertIn("FROM rakurs_modbus_field_samples x ", code)
+        self.assertIn("WHERE x.device_id=%s AND x.field_id=f.id ORDER BY x.observed_at_utc DESC LIMIT 1", code)
+        self.assertIn("m.device_id=%s AND m.field_id=f.id", code)
+        self.assertIn("e.mapping_revision=b.mapping_revision", code)
 
 if __name__ == "__main__":
     unittest.main()
