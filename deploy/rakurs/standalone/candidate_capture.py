@@ -18,7 +18,7 @@ def _identity(device):
             int(device["timeout_ms"]))
 
 
-def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None):
+def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, permit=None):
     """One explicitly approved read-only cycle; archive each valid raw reply.
 
     Revalidate switch, identity and allowlist before every group. Do not
@@ -36,10 +36,14 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None):
     cycle_id = "v64g_" + secrets.token_hex(16)
     state = "complete"
     for ordinal, group in enumerate(plan, 1):
-        with db.cursor() as cur:
-            cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
-            switch = cur.fetchone()
-        if not switch or not switch["enabled"]:
+        if permit is None:
+            with db.cursor() as cur:
+                cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
+                switch = cur.fetchone()
+            allowed=bool(switch and switch["enabled"])
+        else:
+            allowed=bool(permit())
+        if not allowed:
             state = "disabled"
             break
         fresh = next((d for d in ready_devices(db) if d["id"] == device["id"]), None)

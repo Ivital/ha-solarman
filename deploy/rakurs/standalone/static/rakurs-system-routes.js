@@ -106,7 +106,6 @@ async function renderSettings(cycle) {
     return;
   }
   if(!current(cycle)) return;
-  main.appendChild(renderSharedRs485Guide(cfg));
   if(!cfg.available) {
     main.appendChild(createEmpty("Модуль ще не встановлено",
       cfg.reason || "Потрібна контрольована міграція MySQL."));
@@ -118,34 +117,73 @@ async function renderSettings(cycle) {
   const box=panel("Автоматичне опитування",
     "Вимкнення має дію від наступного циклу агента. Готовність MySQL ≠ доступність інвертора.");
   box.className+=" settings-panel";
-  const status=element("p","settings-state",
-    cfg.worker_online ? "Агент: відповідає" : "Агент: не запущений");
-  box.appendChild(status);
-  box.appendChild(element("p","subtle",
-    cfg.enabled ? "Увімкнення запитано · "+(cfg.actively_polling?"є робочі цикли":"виконання не підтверджено") :
-    "Опитування вимкнено"));
+  const status=element("p","settings-state","");
+  const summary=element("p","subtle","");
+  const details=element("p","subtle","");
+  add(box,status,summary,details);
   const pollFields=element("div","settings-fields");
-  const enabled=settingsField(pollFields,"Автоматичне опитування",cfg.enabled,"checkbox");
-  const interval=settingsField(pollFields,"Інтервал, секунд (15–3600)",
-    cfg.interval_seconds,"number");
+  const interval=settingsField(pollFields,"Інтервал, секунд (15–3600)",cfg.interval_seconds,"number");
+  const target=settingsField(pollFields,"Разове опитування","", "select",
+    [["","Обидва інвертори"],...(cfg.devices||[]).filter(d=>d.member_kind==="physical").map(d=>[String(d.id),d.display_name||d.device_key])]);
   box.appendChild(pollFields);
-  if(admin) {
-    const save=element("button","settings-save","Зберегти режим і інтервал");
-    save.type="button";
-    const outcome=element("p","subtle","");
-    save.addEventListener("click",async()=>{
-      save.disabled=true;
-      try {
-        await api("/config/polling",{body:{
-          enabled:enabled.checked,interval_seconds:Number(interval.value)
-        }});
-        outcome.textContent="Налаштування збережено";
-      } catch(error) {outcome.textContent=error.message;}
-      finally {save.disabled=false;}
-    });
-    box.appendChild(save);box.appendChild(outcome);
-  } else {enabled.disabled=true;interval.disabled=true;}
+  const actions=element("div","settings-fields");
+  const button=label=>{const b=element("button","settings-save",label);b.type="button";actions.appendChild(b);return b;};
+  const startButton=button("Увімкнути автоопитування");
+  const stopButton=button("Зупинити опитування");
+  const onceButton=button("Опитати зараз");
+  const saveButton=button("Зберегти інтервал");
+  const refreshButton=button("Оновити стан");
+  const outcome=element("p","subtle","");
+  outcome.setAttribute("aria-live","polite");
+  const manualState=element("p","subtle","");
+  add(box,actions,manualState,outcome);
+  let manual={},busy=false;
+  const ready=d=>d.member_kind==="physical"&&d.enabled&&d.member_verified&&d.transport_verified&&d.verified_connection;
+  function paint(){
+    status.textContent=cfg.worker_online?"Агент: онлайн":"Агент: офлайн";
+    summary.textContent=cfg.enabled?(cfg.actively_polling?"Автоматичне опитування працює":"Автоматичне опитування дозволено · очікування/помилка"):"Автоматичне опитування вимкнено";
+    details.textContent="Останнє успішне читання: "+(cfg.runtime?.last_success_utc?time(cfg.runtime.last_success_utc):"ще немає")+(cfg.runtime?.last_error?" · "+cfg.runtime.last_error:"");
+    const pending=["queued","running"].includes(manual.job?.state);
+    const labels={idle:"не запускалося",queued:"у черзі",running:"виконується",complete:"завершено",failed:"помилка",cancelled:"скасовано"};
+    manualState.textContent=manual.available?("Разовий цикл: "+(labels[manual.job?.state]||"—")+(manual.job?.last_error?" · "+manual.job.last_error:"")):"Разове опитування потребує оновлення агента та схеми MySQL.";
+    startButton.disabled=busy||!admin||cfg.enabled||!cfg.worker_online||!(cfg.devices||[]).some(ready);
+    stopButton.disabled=busy||!admin||(!cfg.enabled&&!pending);
+    onceButton.disabled=busy||!admin||!manual.worker_online||pending||!(cfg.devices||[]).some(ready);
+    saveButton.disabled=busy||!admin;
+    refreshButton.disabled=busy;
+    interval.disabled=!admin;target.disabled=!admin;
+  }
+  async function refresh(){
+    const result=await api("/config");
+    if(!current(cycle))return;
+    cfg=result;
+    try{const m=await api("/config/manual-poll");if(current(cycle))manual=m;}
+    catch(_error){manual={};}
+    if(current(cycle))paint();
+  }
+  async function action(fn,label){
+    if(busy||!current(cycle))return;
+    busy=true;paint();
+    try{await fn();if(!current(cycle))return;outcome.textContent=label;await refresh();}
+    catch(error){if(current(cycle))outcome.textContent=error.message;}
+    finally{busy=false;if(current(cycle))paint();}
+  }
+  function seconds(){
+    const n=Number(interval.value);
+    if(!Number.isInteger(n)||n<15||n>3600)throw new Error("Інтервал: 15–3600 секунд");
+    return n;
+  }
+  startButton.onclick=()=>action(()=>api("/config/polling",{body:{enabled:true,interval_seconds:seconds()}}),"Автоматичне опитування дозволено.");
+  stopButton.onclick=()=>action(()=>api("/config/polling",{body:{enabled:false,interval_seconds:cfg.interval_seconds}}),"Зупинку запитано; поточний кадр може завершитися.");
+  saveButton.onclick=()=>action(()=>api("/config/polling",{body:{enabled:cfg.enabled,interval_seconds:seconds()}}),"Інтервал збережено.");
+  onceButton.onclick=()=>action(()=>api("/config/manual-poll",{body:{device_id:target.value?Number(target.value):null}}),"Разовий цикл поставлено в чергу. Оновіть стан для перевірки результату.");
+  refreshButton.onclick=()=>action(refresh,"Стан оновлено.");
+  if(!admin){for(const b of [startButton,stopButton,onceButton,saveButton])b.hidden=true;}
   main.appendChild(box);
+  main.appendChild(renderSharedRs485Guide(cfg));
+  paint();
+  await refresh().catch(error=>{if(current(cycle))outcome.textContent=error.message;});
+  if(!current(cycle))return;
   section("Реєстр і параметри з'єднання",
     "IP шлюза, порт, Modbus ID і діапазон регістрів кожного інвертора");
   const makeCard=(d,adding=false)=>{
