@@ -14,6 +14,17 @@ class VerifiedDecoderTests(unittest.TestCase):
         self.assertEqual(decode_words([0xFFFF],{"mode":"numeric","signed":True,"scale":".1"}),(Decimal("-.1"),None,"good"))
         self.assertEqual(decode_words([2,1],{"mode":"numeric","signed":False,"scale":"1","word_order":[1,0]})[0],Decimal(65538))
         self.assertEqual(decode_words([65535],{"mode":"numeric","signed":False,"scale":"1","invalid_words":[[65535]]})[2],"sentinel")
+    def test_input_component_sum(self):
+        rule=dict(mode="sum_words",signed=False,scale="1",invalid_components=[65535],maximum="40000")
+        self.assertEqual(decode_words([100,200,300,400],rule)[0],Decimal(1000))
+        self.assertEqual(decode_words([0,65535,0,0],rule)[2],"sentinel")
+        self.assertEqual(decode_words([20000,21000,0,0],rule)[2],"out_of_range")
+        self.assertEqual(decode_words([65516,10],dict(mode="sum_words",signed=True,scale=".01"))[0],Decimal("-.10"))
+        from standalone.commission_power_fields import input_definitions
+        profile=input_definitions()
+        self.assertEqual(len(profile),3)
+        self.assertEqual([f["signal_key"] for f in profile],["pv_power",None,None])
+
     def test_text_enum_bits(self):
         self.assertEqual(decode_words([0x4142],{"mode":"ascii","byte_order":"big"}),(None,"AB","good"))
         self.assertEqual(decode_words([3],{"mode":"enum","lookup":{"3":"On"}}),(None,"On","good"))
