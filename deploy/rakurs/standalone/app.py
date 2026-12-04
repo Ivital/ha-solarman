@@ -722,7 +722,7 @@ def inverter_analytics():
     return timed_stage("encoding",lambda:jsonify(serialize(report)))
 
 
-LOAD_KEYS = ("load_power", "load_l1_power", "load_l2_power", "load_l3_power")
+LOAD_KEYS = ("load_power", "load_consumption_l1_power", "load_consumption_l2_power", "load_consumption_l3_power")
 
 
 @app.get("/api/v1/load/profile")
@@ -950,7 +950,7 @@ def latest():
         placeholders = ",".join("%s" for _ in keys)
         result = rows(
             "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,"
-            "m.raw_value,m.quality,m.observed_at_utc FROM rakurs_signals s "
+            "m.raw_value,m.quality,m.observed_at_utc,m.ingest_source FROM rakurs_signals s "
             "STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id AND m.device_id=%s "
             "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples mx "
             "WHERE mx.device_id=%s AND mx.signal_id=s.id ORDER BY mx.observed_at_utc DESC LIMIT 1) "
@@ -961,7 +961,7 @@ def latest():
         for key in keys:
             result = one(
                 "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,"
-                "m.raw_value,m.quality,m.observed_at_utc "
+                "m.raw_value,m.quality,m.observed_at_utc,m.ingest_source "
                 "FROM rakurs_samples AS m "
                 "JOIN rakurs_signals AS s ON s.id=m.signal_id "
                 "WHERE m.device_id=%s AND s.signal_key=%s "
@@ -970,6 +970,10 @@ def latest():
             )
             if result is not None:
                 found[key] = serialize(result)
+    for key,item in found.items():
+        if key in ("grid_power","load_power","battery_power","battery_current") and item.get("ingest_source")=="rakurs_verified_decoder":
+            item["report_only"]=True
+            item["sign_verified"]=False
     return jsonify({"data_source": "mysql", "values": found,
                     "primary_device_id": device_id,
                     "aggregate_verified": False})
@@ -3026,6 +3030,16 @@ def parallel_latest_batch(devices):
         ids+PARALLEL_SIGNAL_KEYS)
     # Physical report projections take precedence over old imported signal rows.
     reports=physical_field_reports(devices)
+    # A commissioned native grid total takes precedence over the external CT
+    # fallback. All shared-node values remain device reports.
+    direct_grid={(r["device_key"],r["signal_key"]) for r in signals if r["signal_key"]=="grid_power"
+                 and r.get("quality")=="good" and r.get("value_decimal") is not None
+                 and r.get("ingest_source")=="rakurs_verified_decoder"}
+    reports=[r for r in reports if (r["device_key"],r["signal_key"]) not in direct_grid]
+    for r in signals:
+        if r["signal_key"] in ("load_power","battery_power","grid_power","battery_current") and r.get("ingest_source")=="rakurs_verified_decoder":
+            r["report_only"]=True
+            r["sign_verified"]=False
     projected={(r["device_key"],r["signal_key"]) for r in reports}
     return reports+[r for r in signals if (r["device_key"],r["signal_key"]) not in projected]
 
