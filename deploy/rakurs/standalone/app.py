@@ -434,7 +434,7 @@ def collector_health():
     online = heartbeat is not None and -30 <= heartbeat < 90
     enabled = bool(runtime.get("enabled"))
     interval = int(runtime.get("interval_seconds") or 60)
-    active = (enabled and online and runtime.get("state") == "active" and
+    active = (enabled and online and runtime.get("state") in ("active","probing") and
               success is not None and -30 <= success <= max(180,2*interval+10))
     return {"enabled":enabled,"worker_online":online,"collector_active":active,
             "interval_seconds":interval,"state":runtime.get("state") or "not_configured",
@@ -2965,6 +2965,43 @@ def parallel_archive_frame():
                               "aggregate_verified":False}))
 
 
+# Read-only live projection of commissioned physical fields. No synthetic archive
+# rows and no assumption that external CT reports are independent site totals.
+LIVE_FIELD_REPORTS={
+    "p3_0211":("load_power","Навантаження · звіт","W","кВт"),
+    "p3_0179":("grid_power","Зовнішні CT · звіт","W","кВт"),
+    "p3_0156":("battery_power","АКБ · звіт","W","кВт"),
+    "p3_0160":("battery_current","Струм АКБ · звіт","A","А"),
+}
+
+
+def physical_field_reports(devices):
+    ids=tuple(d["id"] for d in devices if d.get("member_verified")==1 and d.get("transport_verified")==1 and d.get("kind")=="inverter")
+    if not ids:
+        return []
+    reports=rows(
+        "SELECT d.device_key,f.field_key,f.unit,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source "
+        "FROM rakurs_modbus_fields f STRAIGHT_JOIN rakurs_devices d ON d.id IN ("+
+        ",".join(["%s"]*len(ids))+") "
+        "STRAIGHT_JOIN rakurs_modbus_field_samples m ON m.device_id=d.id AND m.field_id=f.id "
+        "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x "
+        "WHERE x.device_id=d.id AND x.field_id=f.id AND x.quality='good' "
+        "AND x.ingest_source='rakurs_verified_decoder' ORDER BY x.observed_at_utc DESC LIMIT 1) "
+        "WHERE f.field_key IN ("+",".join(["%s"]*len(LIVE_FIELD_REPORTS))+") "
+        "AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder'",
+        ids+tuple(LIVE_FIELD_REPORTS))
+    result=[]
+    for item in reports:
+        key,label,source_unit,target_unit=LIVE_FIELD_REPORTS[item["field_key"]]
+        value=item["value_decimal"]
+        if item["unit"]!=source_unit or value is None or not Decimal(str(value)).is_finite():
+            continue
+        result.append(dict(item,signal_key=key,label_uk=label,unit=target_unit,
+                           value_decimal=Decimal(str(value))/(1000 if source_unit=="W" else 1),
+                           report_only=True,sign_verified=False))
+    return result
+
+
 def parallel_latest_batch(devices):
     """Drive the latest-record lookup from registered device/signal pairs.
     The composite (device_id, signal_id, observed_at_utc) key supports
@@ -2974,7 +3011,7 @@ def parallel_latest_batch(devices):
     if not devices:
         return []
     ids = tuple(d["id"] for d in devices)
-    return rows(
+    signals = rows(
         "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.quality,"
         "m.observed_at_utc,d.device_key,m.ingest_source "
         "FROM rakurs_signals AS s "
@@ -2987,6 +3024,10 @@ def parallel_latest_batch(devices):
         "WHERE s.signal_key IN ("+",".join(["%s"]*len(PARALLEL_SIGNAL_KEYS))+") "
         "ORDER BY d.id,s.signal_key",
         ids+PARALLEL_SIGNAL_KEYS)
+    # Physical report projections take precedence over old imported signal rows.
+    reports=physical_field_reports(devices)
+    projected={(r["device_key"],r["signal_key"]) for r in reports}
+    return reports+[r for r in signals if (r["device_key"],r["signal_key"]) not in projected]
 
 
 @app.get("/api/v1/parallel/snapshot")
