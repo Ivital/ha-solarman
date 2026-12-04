@@ -1280,18 +1280,19 @@ body[data-theme] .product-metric-highlight{padding:14px 18px;background:var(--ux
 body[data-theme] .product-metric-highlight small{display:block;font-size:12px;font-weight:650;color:var(--ux-muted)}
 body[data-theme] .product-metric-highlight strong{display:block;margin:6px 0;font-size:clamp(22px,2.7vw,32px);letter-spacing:-.045em;font-weight:760;overflow-wrap:anywhere}
 body[data-theme] .product-metric-highlight span{display:block;color:var(--ux-muted);font-size:10px}
-body[data-theme] .product-metric-catalog{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;background:var(--ux-surface);border:1px solid var(--ux-line);border-radius:14px;overflow:hidden}
-body[data-theme] .product-metric-catalog .metric{border:0;border-bottom:1px solid var(--ux-line);border-radius:0;box-shadow:none;background:transparent;margin:0;min-width:0;padding:12px 16px;display:flex;gap:12px;justify-content:space-between;align-items:center}
+body[data-theme] .product-metric-catalog{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;background:var(--ux-surface);border:1px solid var(--ux-line);border-radius:var(--rakurs-panel-radius);overflow:hidden}
+body[data-theme] .product-metric-catalog .metric{border:0;border-bottom:1px solid var(--ux-line);border-radius:0;box-shadow:none;background:transparent;margin:0;min-width:0;padding:var(--rakurs-row-pad) var(--rakurs-inline-pad);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:var(--rakurs-gap);align-items:center}
 body[data-theme] .product-metric-catalog .metric:nth-child(odd){border-right:1px solid var(--ux-line)}
 body[data-theme] .product-metric-catalog .metric-info{min-width:0}
 body[data-theme] .product-metric-catalog .metric-info strong{font-size:13px;font-weight:650}
-body[data-theme] .product-metric-catalog .metric-info small{font-size:10px;overflow-wrap:anywhere;color:var(--ux-muted)}
-body[data-theme] .product-metric-catalog .metric-timestamp{font-size:10px}
-body[data-theme] .product-metric-catalog .metric-reading{flex:none;text-align:right}
-body[data-theme] .product-metric-catalog .metric-reading .number{font-size:20px;font-weight:730;letter-spacing:-.035em}
-body[data-theme] :is(.catalog-controls,.modbus-toolbar,.register-toolbar,.history-controls,.settings-fields){gap:10px}
+body[data-theme] .product-metric-catalog .metric-info small{font-size:var(--rakurs-meta-font);margin-top:3px;overflow-wrap:anywhere;color:var(--ux-muted)}
+body[data-theme] .product-metric-catalog .metric-timestamp{display:block;font-size:var(--rakurs-meta-font);line-height:1.35}
+body[data-theme] .product-metric-catalog .metric-reading{display:grid;justify-items:end;align-content:center;min-width:0;max-width:100%;gap:2px;text-align:right}
+body[data-theme] .product-metric-catalog .metric-reading .number{font-size:19px;font-weight:730;letter-spacing:-.025em;white-space:normal;overflow-wrap:anywhere}
+body[data-theme] .product-metric-catalog .metric-reading small{font-size:12px;line-height:1.3;overflow-wrap:anywhere;color:var(--ux-muted)}
+body[data-theme] :is(.catalog-controls,.modbus-toolbar,.register-toolbar,.history-controls,.settings-fields){gap:var(--rakurs-gap)}
 body[data-theme] :is(.catalog-controls,.modbus-toolbar,.register-toolbar) input{min-width:0}
-body[data-theme] :is(.history-workspace,.modbus-workspace,.register-workspace,.settings-panel){padding:16px;background:var(--ux-surface);border:1px solid var(--ux-line);box-shadow:none}
+body[data-theme] :is(.history-workspace,.modbus-workspace,.register-workspace,.settings-panel){padding:var(--rakurs-panel-pad);background:var(--ux-surface);border:1px solid var(--ux-line);border-radius:var(--rakurs-panel-radius);box-shadow:none}
 body[data-theme] .trend-section.full-trends .trend-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 body[data-theme] .trend-section.full-trends .trend-grid>:last-child:nth-child(odd){grid-column:1/-1}
 body[data-theme] .trend-card{padding:14px;background:var(--ux-surface);border:1px solid var(--ux-line)}
@@ -1320,16 +1321,18 @@ body[data-theme] .parallel-demo-counters{margin:10px 0;gap:8px}
 body[data-theme] .parallel-demo-counter{background:transparent;border:0;border-bottom:1px solid var(--ux-line);border-radius:0;padding:8px}
 body[data-theme] .parallel-raw-viewer{margin:8px 0;padding:8px 0;border-top:1px solid var(--ux-line)}
 body[data-theme] .parallel-raw-viewer summary{cursor:pointer;font-size:12px;font-weight:700;padding:8px 0;color:var(--ux-title)}
-body[data-theme] .table-wrap{border:1px solid var(--ux-line);border-radius:10px;max-width:100%;overflow:auto}
-body[data-theme] .data-table{font-size:12px;background:var(--ux-surface)}
-body[data-theme] .data-table th{background:var(--ux-subtle);font-weight:650;padding:10px 12px}
-body[data-theme] .data-table td{padding:10px 12px}
-body[data-theme] .data-table tbody tr:hover{background:var(--ux-subtle)}
+body[data-theme] .table-wrap{border:1px solid var(--ux-line);border-radius:var(--rakurs-panel-radius);max-width:100%;overflow:auto}
+body[data-theme] .data-table{font-size:12px;font-variant-numeric:tabular-nums;background:var(--ux-surface)}
+body[data-theme] .data-table :is(th,td){padding:var(--rakurs-row-pad) var(--rakurs-inline-pad);line-height:1.4}
+body[data-theme] .data-table th{background:var(--ux-subtle);font-weight:650}
+body[data-theme] .data-table tbody tr:hover{background:var(--ux-raised)}
 body[data-theme] .event-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 12px}
 body[data-theme] .event-count-card{padding:16px;border-radius:12px}
 body[data-theme] .event-row{border-radius:0;border:0;border-bottom:1px solid var(--ux-line);padding:10px 0;background:transparent}
 body[data-theme] .settings-panel .settings-fields{margin:12px 0}
-body[data-theme] .settings-field input:not([type=checkbox]),body[data-theme] .settings-field select{width:100%;min-width:0}
+body[data-theme] .settings-field :is(input:not([type=checkbox]),select){width:100%;min-width:0;min-height:var(--rakurs-field-height);padding:6px 9px;border-radius:var(--rakurs-control-radius);font-size:13px;line-height:1.35}
+body[data-theme] .settings-field{gap:4px}
+body[data-theme] .settings-field input[type=checkbox]{accent-color:var(--ux-accent)}
 body[data-theme] .shared-bus-chain{gap:5px}
 body[data-theme] .settings-save{min-height:42px;border-radius:9px}
 body[data-theme] .footer{font-size:10px;color:var(--ux-muted)}
@@ -1345,7 +1348,6 @@ body[data-theme] .topbar .top-actions .mode-indicator{white-space:nowrap}
  body[data-theme] .product-metric-highlight strong{font-size:23px}
  body[data-theme] .product-metric-catalog{grid-template-columns:minmax(0,1fr)}
  body[data-theme] .product-metric-catalog .metric:nth-child(odd){border-right:0}
- body[data-theme] .product-metric-catalog .metric{padding:10px 12px}
  body[data-theme] .trend-section.full-trends .trend-grid{grid-template-columns:minmax(0,1fr)}
  body[data-theme] :is(.history-workspace,.modbus-workspace,.register-workspace,.settings-panel,.parallel-device,.trend-card){padding:11px}
  body[data-theme] .parallel-metric-list{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1369,7 +1371,6 @@ body[data-theme] .mobile-tab-symbol::before{width:22px;height:22px}
 body[data-theme] .nav a .symbol{color:var(--ux-muted)}
 body[data-theme] .nav a.active .symbol{color:var(--ux-accent)}
 body[data-theme] .product-metric-catalog .metric[hidden],body[data-theme] .trend-section.full-trends .trend-grid[hidden]{display:none!important}
-body[data-theme] .product-metric-catalog .metric-reading small{overflow-wrap:anywhere}
 body[data-theme] .product-timeseries{touch-action:pan-y;cursor:crosshair}
 @media(min-width:761px){
  body[data-theme] .topbar .mobile-heading-row{display:none}
@@ -1525,18 +1526,18 @@ html.rv7-dialog-open,html.rv7-dialog-open body{overflow:hidden;overscroll-behavi
 }
 
 /* Product analytics: shared report comparison, phase/BMS details and chart controls. */
-body[data-theme] .product-analytics{padding:14px;margin:14px 0;background:var(--ux-surface);border:1px solid var(--ux-line);border-radius:14px;min-width:0}
+body[data-theme] .product-analytics{padding:var(--rakurs-panel-pad);margin:var(--rakurs-section-gap) 0;background:var(--ux-surface);border:1px solid var(--ux-line);border-radius:var(--rakurs-panel-radius);min-width:0}
 body[data-theme] .product-analytics h2{font-size:18px;letter-spacing:-.025em;margin:0 0 5px}
 body[data-theme] .product-analytics p{margin:0 0 10px}
 body[data-theme] .product-analytics-controls{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
-body[data-theme] .product-analytics select{min-height:40px;max-width:100%}
-body[data-theme] .product-comparison-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+body[data-theme] .product-analytics select{min-height:var(--rakurs-field-height);max-width:100%}
+body[data-theme] .product-comparison-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--rakurs-gap);margin-top:var(--rakurs-section-gap)}
 body[data-theme] .product-comparison-card{padding:12px;border:1px solid var(--ux-line);border-radius:10px;min-width:0}
 body[data-theme] .product-comparison-card h3{font-size:16px;margin:0 0 10px}
 body[data-theme] .product-energy-row{display:grid;grid-template-columns:1fr auto;gap:4px;padding:8px 0;border-bottom:1px solid var(--ux-line)}
 body[data-theme] .product-energy-row small{grid-column:1/-1;font-size:10px}
 body[data-theme] .product-phase-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
-body[data-theme] .product-phase-card{background:var(--ux-subtle);padding:10px;border-radius:9px;min-width:0}
+body[data-theme] .product-phase-card{background:var(--ux-subtle);padding:var(--rakurs-inline-pad);border-radius:var(--rakurs-control-radius);min-width:0}
 body[data-theme] .product-phase-card h3{margin:0 0 5px;font-size:18px}
 body[data-theme] .product-phase-card>strong{display:block;font-size:21px;margin-top:4px}
 body[data-theme] .product-phase-row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px;font-size:12px;padding:6px 0;border-bottom:1px solid var(--ux-line)}
@@ -1552,9 +1553,7 @@ body[data-theme] .product-chart-interactive>.subtle{display:block;font-size:10px
 body[data-theme] .product-zoom-plot{touch-action:pan-y}
 @media(max-width:760px){
  body[data-theme] .product-comparison-grid,body[data-theme] .product-bms-modules{grid-template-columns:1fr}
- body[data-theme] .product-analytics{padding:10px}
  body[data-theme] .product-phase-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
- body[data-theme] .product-phase-card{padding:8px}
  body[data-theme] .product-phase-card>strong{font-size:16px}
  body[data-theme] .product-phase-row{display:grid;gap:2px;font-size:11px}
 }
@@ -2156,6 +2155,15 @@ body[data-theme]{
  --rakurs-control-compact:32px;
  --rakurs-control-primary:36px;
  --rakurs-control-touch:44px;
+ --rakurs-field-height:36px;
+ --rakurs-gap:8px;
+ --rakurs-row-pad:8px;
+ --rakurs-inline-pad:12px;
+ --rakurs-panel-pad:12px;
+ --rakurs-section-gap:12px;
+ --rakurs-control-radius:7px;
+ --rakurs-panel-radius:10px;
+ --rakurs-meta-font:11px;
 }
 /* Shared workspace tabs: one base component and explicit responsive sizing. */
 body[data-theme] .solar-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:5px;margin:0 0 10px;border:1px solid var(--ux-line);border-radius:9px;background:var(--ux-paper)}
@@ -2173,6 +2181,7 @@ body[data-theme] .solar-tab:focus-visible{outline:3px solid #4788e6;outline-offs
  body[data-theme] .rakurs-chart-actions{gap:4px;padding:3px 0}
 }
 @media(max-width:760px),(pointer:coarse){
+ body[data-theme]{--rakurs-field-height:44px;--rakurs-row-pad:10px;--rakurs-inline-pad:10px;--rakurs-panel-pad:10px}
  body[data-theme] :is(.solar-tab,.rv7-tab,.rv7-range,.rv7-arrange,.rv7-series-button,.rv7-scene-picker button,.settings-save,.settings-inverter-card>summary,.engineering-pagination .more-button,.rakurs-chart-actions .rakurs-chart-action,.product-zoom-controls button){min-height:var(--rakurs-control-touch)}
  body[data-theme] .solar-tab{flex:1 1 calc(50% - 5px);padding:6px 8px}
  body[data-theme] :is(.product-zoom-controls button,.rakurs-chart-actions .rakurs-chart-action){min-width:var(--rakurs-control-touch)}
@@ -2233,8 +2242,8 @@ body[data-theme] #content .archive-actions{gap:6px}
 body[data-theme] #content .bms-summary .stored-quality{display:block;color:var(--ux-muted);font-size:11px;margin-top:3px;overflow-wrap:anywhere}
 body[data-theme] #content .product-bms-module summary{overflow-wrap:anywhere}
 @media(min-width:951px) and (pointer:fine){
- body[data-theme] #content .settings-fields:has(>.settings-save){grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end}
- body[data-theme] #content .settings-fields>.settings-save{height:36px;min-height:36px;padding:5px 12px}
+ body[data-theme] #content .settings-fields:has(input[type=datetime-local]):has(>.settings-save){grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end}
+ body[data-theme] #content .settings-fields:has(input[type=datetime-local])>.settings-save{height:var(--rakurs-field-height);min-height:var(--rakurs-control-primary);padding:5px 12px}
  body[data-theme] #content :is(.trend-card .settings-save,.product-alert-center>.more-button){min-height:32px;padding:5px 10px;font-size:12px}
  body[data-theme] .rv7 .rv7-playback-actions{display:flex;justify-content:flex-start;flex-wrap:wrap}
  body[data-theme] .rv7 .rv7-playback-actions button{min-height:32px;width:auto;padding:4px 10px}
@@ -2242,8 +2251,6 @@ body[data-theme] #content .product-bms-module summary{overflow-wrap:anywhere}
  body[data-theme] .rv7-layout-kpi-row{padding:1px 0}
  body[data-theme] .rv7-layout-kpi-row button{min-height:32px;min-width:32px}
  body[data-theme] .rv7-layout-options>button{justify-self:start}
- body[data-theme] .product-metric-catalog .metric{padding:8px 12px;gap:8px}
- body[data-theme] .product-metric-catalog .metric-info small{margin-top:3px}
  body[data-theme] .energy-heat-table{border-spacing:2px}
  body[data-theme] :is(.energy-heat-cell,.energy-heat-absent){height:21px}
 }

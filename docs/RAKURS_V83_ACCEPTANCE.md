@@ -41,3 +41,8 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 - Workspace tabs now have one base definition; removed conflicting mobile flex-basis !important and superseded chart target sizing; consolidated chart-window and interactive container rules. Remaining panels, inputs, tables and action selectors still require review.
 - Corrected old Node hierarchy assertion to require the four actual trend panes and exclusive activation, not flat legacy DOM. Prior Chromium PASS; stage-1 FAIL on outdated V75 hierarchy.
 - Geometry audit now retains 300 default cases and adds 380 non-default pane cases (19 x 10 viewports x 2 themes); separate report and representative screenshots. Pending execution; no claim of PASS.
+
+## Increment 5 (pending CI)
+- Increment 4: all five checks PASS. Chromium confirms 300 default plus 380 subtab geometry scenarios; CSS coverage reports 1255 used ranges. Previous short soak: 12 cycles / 7.24 seconds; heap median 5647524 to 6018816 bytes, nodes 776 to 776, listeners 31 to 31, documents 20 to 20.
+- Consolidated catalog rows, measurement typography, forms, table cells and analytics panels into shared density and radius tokens in their existing definitions. Removed superseded catalog padding rules; constrained 3-column period form to datetime forms rather than all settings forms.
+- Lifecycle soak now rotates through all seven tabbed workspaces and returns to the quiescent system route; retains read-only request and renderer lifecycle checks. New execution still pending; separate two-hour acceptance required for final candidate.
