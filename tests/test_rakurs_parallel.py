@@ -13,6 +13,24 @@ from standalone.parallel_support import MODEL, describe_topology, verified_pv_su
 
 
 class ParallelPureTests(unittest.TestCase):
+    def test_physical_field_projection_is_read_only_and_not_a_site_total(self):
+        stamp=datetime(2026,12,4,21,40)
+        devices=[dict(id=1,kind="inverter",member_verified=1,transport_verified=1),
+                 dict(id=2,kind="inverter",member_verified=0,transport_verified=1)]
+        source=dict(device_key="physical_1",field_key="p3_0211",unit="W",
+                    value_decimal=Decimal("1139"),quality="good",observed_at_utc=stamp,
+                    ingest_source="rakurs_verified_decoder")
+        with patch.object(module,"rows",return_value=[source]) as read:
+            result=module.physical_field_reports(devices)
+        self.assertEqual(read.call_args.args[1][0],1)
+        self.assertEqual(result[0]["signal_key"],"load_power")
+        self.assertEqual(result[0]["value_decimal"],Decimal("1.139"))
+        self.assertTrue(result[0]["report_only"])
+        self.assertFalse(result[0]["sign_verified"])
+        with patch.object(module,"rows") as read:
+            self.assertEqual(module.physical_field_reports(devices[1:]),[])
+            read.assert_not_called()
+
     def test_empty_topology_does_not_invent_devices(self):
         p = describe_topology([])
         self.assertEqual(p["expected_inverters"], 2)
