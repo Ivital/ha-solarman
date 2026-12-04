@@ -25,7 +25,7 @@ def definitions():
         result.append(item)
     return result
 
-def main():
+def main(*, profile=None):
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply",action="store_true")
     args=ap.parse_args()
@@ -37,7 +37,7 @@ def main():
     db=connect()
     try:
         db.begin()
-        profile=definitions()
+        profile=definitions() if profile is None else profile
         with db.cursor() as cur:
             if not args.apply:cur.execute("START TRANSACTION READ ONLY")
             cur.execute("SELECT b.device_id,b.field_id,b.signal_id,f.field_key FROM rakurs_decoder_bindings b "
@@ -62,7 +62,8 @@ def main():
         static=[x for x in profile if int(x["field_key"].split("_")[1])<=112]
         dynamic=[x for x in profile if x not in static]
         static_ids={ids[x["field_key"]] for x in static}
-        plans=review(db,static,lookback_minutes=1440)+review(db,dynamic)
+        skip={(b['device_id'],b['field_key']) for b in existing}
+        plans=review(db,static,lookback_minutes=1440,skip_fields=skip)+review(db,dynamic,skip_fields=skip)
         allowed_bms={ids[x["field_key"]] for x in profile if x["bms"]}
         plans=[b for b in plans if (b["device_id"],b["field_id"]) not in before
                and (b["field_id"] not in allowed_bms or b["device_id"] in bms_devices)
