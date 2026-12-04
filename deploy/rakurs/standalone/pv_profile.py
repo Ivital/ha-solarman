@@ -36,7 +36,7 @@ def validate(raw):
         cap=None if a["ac_limit_kw"] is None else number(a["ac_limit_kw"],.01,20)
         if (kwp is not None)!=("kwp" in confirmed) or (cap is not None)!=("ac_limit_kw" in confirmed) or (cap is not None and kwp is None):
             raise ValueError("DC capacity and AC cap must be explicitly confirmed or null; AC needs DC")
-        result.append({"slot":a["slot"],"tilt":number(a["tilt"],0,90),"azimuth":number(a["azimuth"],0,360)%360,
+        result.append({"slot":a["slot"],"tilt":number(a["tilt"],0,180),"azimuth":number(a["azimuth"],0,360)%360,
                        "kwp":kwp,"ac_limit_kw":cap,"performance_ratio":number(a["performance_ratio"],.1,1),"confirmed":sorted(confirmed)})
     return {"version":1,"arrays":result,"albedo":number(raw["albedo"],0,1),
             "noct_c":number(raw["noct_c"],25,75),"gamma_per_c":number(raw["gamma_per_c"],-.02,0)}

@@ -193,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"device_key": key,
                             "values": {} if scenario == "empty" else device_values(1 if key == D1 else 2)})
         elif path == "/api/v1/solar/calendar":
-            self.reply({"days":{"2026-11-24":{"1":{"kwh":"8","hours":24},"2":{"kwh":"10","hours":20}}},"kwp":{}})
+            self.reply({"days":{"2026-11-24":{"1":{"kwh":"8","hours":24},"2":{"kwh":"10","hours":20}},**({"2026-11-25":{"1":{"kwh":None,"hours":24},"2":{"kwh":"0","hours":24}},"2026-11-26":{"1":{"kwh":"0","hours":24},"2":{"kwh":"0","hours":24}}} if scenario=="calendar-invalid" else {})},"kwp":{}})
         elif path == "/api/v1/parallel/frame" and args.get("group")==["mppt"]:
             at=args["at"][0]
             self.reply({"devices":[{"device_key":d,"values":{"pv1_voltage":reading(322,"В",at)}} for d in (D1,D2)]})
@@ -230,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
             if scenario == "legacy-down":
                 self.reply({"error": "API offline"}, 503)
             else:
-                self.reply({"values": {**device_values(1),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В"),"bms_1_max_cell_voltage":reading(3.35,"В"),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
+                self.reply({"values": {**device_values(1),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
         elif path == "/api/v1/load/profile":
             day=datetime.fromisoformat(args["day"][0])
             start=day-timedelta(hours=2)
@@ -259,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.reply({"peak":{"module":"2","stamp":MEASURED,"spread":60}})
         elif path == "/api/v1/bms/cells":
-            self.reply({"values":{"bms_1_cell_1_voltage":reading(3.31,"В"),"bms_1_cell_2_voltage":reading(3.35,"В")}})
+            self.reply({"values":{"bms_1_cell_1_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_cell_2_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED)}})
         elif path == "/api/v1/alerts/timeline-rules":
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
@@ -342,6 +342,11 @@ class Handler(BaseHTTPRequestHandler):
                 channels={key:{"value":i+1,"status":"full","first_at":a,"last_at":b,"opening":100,"closing":101+i} for i,key in enumerate(keys)}
                 if h==5:
                     channels["pv1"].update(value=None,status="reset",closing=0)
+                if h==6:
+                    for k in ("pv1","pv2"):
+                        channels[k].update(status="partial",last_at=(t+timedelta(minutes=30)).isoformat()+"Z")
+                if h==7:
+                    channels["pv1"].update(value="bad",status="full")
                 matches={key:{"current":2,"previous":1,"seconds":3600,"first_at":a,"last_at":b,"prior_first":a,"prior_last":b} for key in ["pv"]+keys[2:]}
                 hours.append({"start":a,"end":b,"label":f"{h:02}:00","offset":"+0200","channels":channels,"comparison":matches if args.get("compare")==["1"] else {}})
             self.reply({"hours":hours,"prior_day":(day-timedelta(days=1)).date().isoformat(),"sources":{key:{"key":"pv_energy_total" if key.startswith("pv") else key,"device":D2 if key=="pv2" else D1} for key in keys}})
@@ -697,6 +702,11 @@ def run():
                                 print("RAKURS_V76_MOBILE_SECTIONS_NO_SEARCH=PASS")
                         nav_icon = page.locator(".mobile-tabs a[data-route=overview] .mobile-tab-symbol" if width < 761 else '.nav a[href="#/overview"] .symbol').first
                         assert nav_icon.evaluate("(el)=>getComputedStyle(el, '::before').maskImage") != "none"
+                        if route in {"trends","history","archive"} and width>=951:
+                            buttons=page.locator(".settings-fields>.settings-save:visible").filter(has_text="Застосувати період")
+                            for button in buttons.all():
+                                bounds=button.bounding_box()
+                                assert bounds and bounds["width"]<=240,(route,bounds)
                         if route=="trends":
                             picker=page.get_by_label("Вибір графіків енергосистеми")
                             picker.select_option("battery")
@@ -712,6 +722,13 @@ def run():
                             hourly.locator("summary").click()
                             assert "Лічильник зменшився" in hourly.locator("details").inner_text()
                             assert hourly.locator(".balance-compare tr").count()==7
+                            assert "Лічильник зменшився" in hourly.locator(".balance-values > div").first.inner_text()
+                            hourly.get_by_role("button",name="Енергобаланс 06:00–07:00").click()
+                            assert "Неповний інтервал" in hourly.locator(".balance-values > div").first.inner_text()
+                            assert "Різниця недоступна" in hourly.locator(".balance-info").inner_text()
+                            hourly.get_by_role("button",name="Енергобаланс 07:00–08:00").click()
+                            assert "Некоректний показ" in hourly.locator(".balance-values > div").first.inner_text()
+                            assert "—" in hourly.locator(".balance-values > div").first.inner_text()
                             hourly.get_by_role("button",name="Енергобаланс 13:00–14:00").click()
                             assert "3 кВт·год" in hourly.locator(".balance-values").inner_text()
                             assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]
@@ -933,6 +950,15 @@ def run():
                             assert "некоректна геометрія" in geometry.locator("svg").first.get_attribute("aria-label")
                             tilt.fill(original_tilt)
                             azimuth.fill(original_azimuth)
+                            tilt2=poa.get_by_label("Deye 2 · нахил, °")
+                            azimuth2=poa.get_by_label("Deye 2 · азимут, °")
+                            previous2=(tilt2.input_value(),azimuth2.input_value())
+                            tilt2.fill("95")
+                            azimuth2.fill("130")
+                            assert geometry.locator("svg").last.get_attribute("aria-label")=="PV2 · нахил 95°, азимут 130°"
+                            assert tilt2.evaluate("el=>el.validity.valid")
+                            tilt2.fill(previous2[0])
+                            azimuth2.fill(previous2[1])
                             geometry.screenshot(path=str(OUT/f"poa-array-geometry-{width}-{theme}.png"))
                             poa.get_by_label("PV2 · NOCT, °C").fill("55")
                             poa.get_by_label("PV1 · пропускання прямого, 0–1").fill("0.8")
@@ -1265,6 +1291,76 @@ def run():
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
+                # Undated BMS samples are not a synchronized measurement.
+                server.scenario="bms-undated"
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page()
+                page.goto(base+"/#/battery",wait_until="load")
+                page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
+                page.locator(".product-bms-records > summary").click()
+                module=page.locator(".product-bms-module").first
+                module.locator("summary").click()
+                assert module.locator(".product-bms-delta").count()==0
+                assert module.locator(".product-technical-bars").count()==0
+                assert "без коректного часу" in module.inner_text()
+                context.close()
+                server.scenario="normal"
+                print("RAKURS_BMS_UNDATED_SAMPLES_NOT_SYNCHRONIZED=PASS")
+                # Missing PV daily energy must not be converted into zero.
+                server.scenario="calendar-invalid"
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page()
+                page.goto(base+"/#/pv",wait_until="load")
+                missing=page.locator(".solar-day[aria-label^='2026-11-25']")
+                missing.wait_for()
+                assert "—" in missing.get_attribute("aria-label")
+                assert "incomplete" in missing.get_attribute("class")
+                assert missing.evaluate("el=>el.style.getPropertyValue('--heat')")=="" 
+                zero=page.locator(".solar-day[aria-label^='2026-11-26']")
+                assert "0 кВт·год" in zero.get_attribute("aria-label")
+                assert "incomplete" not in zero.get_attribute("class")
+                missing.click()
+                assert "Deye №1 · —" in page.locator(".solar-detail").inner_text()
+                assert "Deye №2 · 0 кВт·год" in page.locator(".solar-detail").inner_text()
+                context.close()
+                server.scenario="normal"
+                print("RAKURS_SOLAR_CALENDAR_MISSING_IS_NOT_ZERO=PASS")
+                # Invalid timestamp/value must not become a selectable false reading.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page()
+                corrupt=True
+                def archive_invalid_fixture(route):
+                    points=[reading("0","кВт","2026-11-24T10:00:00.000001Z"),
+                            reading("   ","кВт","2026-11-24T11:00:00.000002Z"),
+                            reading(" =1+1","кВт","2026-11-24T12:00:00.000003Z"),
+                            reading("-1.25e-3","кВт","2026-11-24T13:00:00.000004Z")]
+                    if corrupt:points.append(reading(42,"кВт","bad-stamp"))
+                    route.fulfill(json={"points":points,"truncated":False,"resolution":"raw"})
+                page.route("**/api/v1/history/range?*",archive_invalid_fixture)
+                page.goto(base+"/#/archive",wait_until="load")
+                wb=page.locator(".archive-workbench")
+                wb.locator(".period-reading").wait_for()
+                assert "Записи з некоректним часом виключено" in wb.inner_text()
+                wb.get_by_role("button",name="Попередній запис").click()
+                assert "Некоректне числове значення" in wb.locator(".archive-point-quality").inner_text()
+                assert wb.locator(".archive-inspect-values strong").inner_text()=="—"
+                wb.get_by_role("button",name="Попередній запис").click()
+                assert wb.locator(".archive-inspect-values strong").inner_text()=="—"
+                wb.get_by_role("button",name="Попередній запис").click()
+                assert wb.locator(".archive-inspect-values strong").inner_text()=="0 кВт"
+                assert wb.get_by_role("button",name="Попередній запис").is_disabled()
+                assert not wb.locator(".archive-plots").evaluate("el=>el.innerHTML.includes('NaN')")
+                wb.get_by_role("button",name="Експорт CSV").click()
+                wb.get_by_text("Некоректна часова мітка експорту.",exact=True).wait_for()
+                corrupt=False
+                with page.expect_download() as exported:
+                    wb.get_by_role("button",name="Експорт CSV").click()
+                csv=Path(exported.value.path()).read_text(encoding="utf-8-sig")
+                assert "' =1+1" in csv
+                assert '"-1.25e-3"' in csv
+                assert ".000001Z" in csv
+                context.close()
+                print("RAKURS_ARCHIVE_INVALID_POINTS_AND_CSV_GUARD=PASS")
                 # V82: responsive geometry audit in normal-motion Chromium.
                 # Full functional tests above remain separate from this layout matrix.
                 viewport_matrix = [(360,680),(390,844),(414,896),(768,1024),

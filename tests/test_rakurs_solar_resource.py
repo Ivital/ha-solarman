@@ -457,3 +457,44 @@ with tempfile.TemporaryDirectory() as folder:
         assert full["hours"]==blocked["hours"] and full["arrays"][1]==blocked["arrays"][1]
         assert blocked["arrays"][0]["baseline"]["scenario_kwh"]<full["arrays"][0]["baseline"]["scenario_kwh"]
 print("RAKURS_V78_HORIZON_MASK_INTERPOLATION_AND_COVERAGE=PASS")
+
+# V83: over-vertical physical baseline must never be clamped to 90 degrees.
+from standalone import profile_v78_seasonal_readonly as seasonal
+over=m.scenario_parameters({"tilt2":95,"azimuth2":130,"kwp2":5.6})
+assert over["arrays"][1]["tilt"]==95
+for invalid in (-1,181):
+    try:m.scenario_parameters({"tilt2":invalid})
+    except ValueError:pass
+    else:raise AssertionError("out-of-domain tilt accepted")
+a=over["arrays"][1]
+row95={"ghi_wh_m2":600,"bhi_wh_m2":400,"dhi_wh_m2":200,"bni_wh_m2":800}
+vec95=[(0,-.866025403784,.5)]*12
+assert math.isclose(m.poa(row95,vec95,a,.2)["poa_wh_m2"],m.prepared_poa(row95,vec95,m.prepared_geometry(95,130),.2),abs_tol=1e-9)
+diffuse_only=dict(row95,bni_wh_m2=0,bhi_wh_m2=0,ghi_wh_m2=200)
+r=m.poa(diffuse_only,[],a,.2)
+assert math.isclose(r["diffuse_wh_m2"],200*(1+math.cos(math.radians(95)))/2,abs_tol=1e-9)
+assert r["diffuse_wh_m2"]<100 and r["reflected_wh_m2"]>20
+cfg95=profile.default_profile()
+cfg95["arrays"][1].update(tilt=95,azimuth=130,kwp=5.6,confirmed=["tilt","azimuth","kwp"])
+cfg95["arrays"][0].update(kwp=19.6,confirmed=["tilt","azimuth","kwp"])
+cfg95=profile.validate(cfg95)
+assert profile.parameters(cfg95)["tilt2"]==95
+with patch.object(profile,"load",return_value=cfg95),patch.object(pvforecast.weather,"load_config",return_value={"latitude":47.899333,"longitude":33.357694}),patch.object(pvforecast,"load_config",return_value=None):
+    readiness=pvforecast.forecast_readiness()
+    assert readiness["slots"][1]["provider_tilt_supported"] is False
+    assert not readiness["ready_to_configure"]
+with tempfile.TemporaryDirectory() as directory:
+    p=Path(directory)/"cams.sqlite3"
+    with patch.object(n,"connect_read",side_effect=lambda p:(p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"),patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+        m.publish(rows,meta,p)
+        r=m.optimization_report(date(2025,1,1),"year",m.optimization_parameters({"tilt2":95,"azimuth2":130,"kwp2":5.6}),p)
+        assert r["arrays"][1]["baseline"]["tilt"]==95
+        assert len(r["arrays"][1]["candidates"])==19
+        month=r["monthly"][0]["arrays"][1]
+        assert month["baseline"]["tilt"]==95
+        assert month["baseline"]["specific_kwh_kwp"]==r["arrays"][1]["baseline"]["specific_kwh_kwp"]
+        assert len(month["candidates"])==19
+        assert not r["annual_eligible"]
+        synthetic={"monthly":[{"month":1,"hours":1,"expected_hours":1,"arrays":[month]}]}
+        assert seasonal.monthly_grid(synthetic,2)[1][95]==month["baseline"]["specific_kwh_kwp"]
+print("RAKURS_V83_PV2_OVER_VERTICAL_BASELINE_AND_FORECAST_GATE=PASS")

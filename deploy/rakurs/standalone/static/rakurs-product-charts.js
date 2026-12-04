@@ -8,7 +8,12 @@
  const entries=new Set();
  let cursor=null,range=null,scheduled=0,observer=null,resizer=null,hoverFrame=0,pendingHover=null,orphanSweep=0;
  const ORPHAN_GRACE_MS=5000;
- const validNumber=v=>v===null||v===undefined||v===""?null:Number.isFinite(Number(v))?Number(v):null;
+ const validNumber=v=>{
+    if(typeof v!=="number"&&typeof v!=="string")return null;
+    if(typeof v==="string"&&!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(v.trim()))return null;
+    const n=Number(v);
+    return Number.isFinite(n)?n:null;
+  };
  function canonical(stamp){
   const t=Date.parse(stamp);if(!Number.isFinite(t))return null;
   const f=String(stamp).match(/\.(\d{1,6})(?:Z|[+-]\d\d:\d\d)$/i)?.[1]||"";

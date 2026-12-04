@@ -62,6 +62,13 @@ assert.equal(missing.valid,false);
 assert.equal(M.fmt(missing),"—");
 assert.equal(M.read({pv_power:row("not a number")},"pv_power",d1).valid,false);
 assert.equal(M.read({pv_power:row("Infinity")},"pv_power",d1).valid,false);
+for(const invalid of [" ", "\t",false,true,[],[1],{},"0x10",Infinity]){
+  assert.equal(M.read({pv_power:row(invalid)},"pv_power",d1).valid,false);
+  assert.equal(M.batteryEstimate({battery_soc:row(72,"%")},invalid,20).energyKwh,null);
+}
+assert.equal(M.read({pv_power:row("0E-9")},"pv_power",d1).number,0);
+assert.equal(M.read({pv_power:row("-1.25e-3")},"pv_power",d1).number,-.00125);
+console.log("RAKURS_MODEL_DECIMAL_VALIDATION=PASS");
 console.log("V7_MISSING_IS_NOT_ZERO_AND_NO_SYNTHETIC_DEVICE=PASS");
 s=M.snapshot({...cfg,now:Date.parse(when)+30000,
   status:{collector_active:true,physical_topology_verified:true,

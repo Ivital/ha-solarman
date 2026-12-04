@@ -14,17 +14,25 @@ docker run -d --name "$NAME" --network none \
   -e MYSQL_ROOT_PASSWORD="$PASS" -e MYSQL_DATABASE="$DBNAME" \
   mysql:8.0 >/dev/null
 # No docker network means no MySQL port even on the runner.
+ready=0
 for attempt in $(seq 1 90); do
-  # mysqladmin ping returns success even for Access denied while the image
-  # is still creating the real root account. Require authenticated SQL.
-  if docker exec "$NAME" mysql -uroot "-p$PASS" "$DBNAME" \
+  # The image starts a temporary socket-only server for initialization.
+  # Require authenticated TCP on the final server, inside network-none
+  # loopback only, then verify the socket used by the rest of this test.
+  if docker exec "$NAME" mysql --protocol=TCP -h127.0.0.1 --connect-timeout=2 \
+      -uroot "-p$PASS" "$DBNAME" --execute='SELECT 1' >/dev/null 2>&1 &&
+     docker exec "$NAME" mysql -uroot "-p$PASS" "$DBNAME" \
       --execute='SELECT 1' >/dev/null 2>&1; then
+    ready=1
     break
   fi
   sleep 2
 done
-docker exec "$NAME" mysql -uroot "-p$PASS" "$DBNAME" \
-  --execute='SELECT 1' >/dev/null
+if [[ "$ready" != 1 ]]; then
+  echo 'INTEGRATION_MYSQL_FINAL_SERVER_READY=FAIL' >&2
+  exit 2
+fi
+echo 'INTEGRATION_MYSQL_FINAL_SERVER_READY=PASS'
 query() { docker exec -i "$NAME" mysql -uroot "-p$PASS" "$DBNAME" "$@"; }
 
 query < "$ROOT/deploy/rakurs/archive_mysql_schema.sql"

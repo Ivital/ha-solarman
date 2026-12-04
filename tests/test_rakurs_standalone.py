@@ -1171,6 +1171,29 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(module.heatmap_counter_rows(7,"pv_energy_total",[]),[])
             read.assert_called_once()
 
+    def test_hourly_balance_rejects_negative_counters_and_preserves_zero(self):
+        devices=[{"id":7,"slot_no":1,"device_key":"one"},{"id":8,"slot_no":2,"device_key":"two"}]
+        def samples(_sql,params):
+            # Jan 1 at 05:00 Kyiv is 03:00 UTC; same wall-clock hour on prior day.
+            out=[]
+            for day in (datetime(2025,12,31,3),datetime(2026,1,1,3)):
+                values=([-1,2,2] if params[0]==7 and day.year==2026 else [10,12,12])
+                for i,v in enumerate(values):
+                    out.append({"signal_key":"pv_energy_total","unit":"kWh","t":day+timedelta(hours=i),"v":Decimal(v)})
+            return out
+        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"rows",side_effect=samples):
+            response=self.client.get("/api/v1/energy/hourly?day=2026-01-01&compare=1")
+        self.assertEqual(response.status_code,200)
+        hours={h["label"]:h for h in response.get_json()["hours"]}
+        bad=hours["05:00"]
+        self.assertEqual(bad["channels"]["pv1"]["status"],"invalid")
+        self.assertIsNone(bad["channels"]["pv1"]["value"])
+        self.assertNotIn("pv",bad["comparison"])
+        zero=hours["06:00"]
+        self.assertEqual(zero["channels"]["pv1"]["status"],"full")
+        self.assertEqual(Decimal(str(zero["channels"]["pv1"]["value"])),0)
+        self.assertEqual(Decimal(str(zero["comparison"]["pv"]["current"])),0)
+
     def test_hourly_multi_counter_sql_preserves_signal_partition(self):
         from pymysql.connections import Connection
         conn=Connection(defer_connect=True,charset="utf8mb4")
@@ -1322,6 +1345,25 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(r.get_json()["state"],"scenario_defaults")
             self.assertIsNone(r.get_json()["parameters"]["kwp1"])
         self.assertNotEqual(self.client.post("/api/v1/weather/pv-profile",json={}).status_code,200)
+
+    def test_solar_calendar_uses_confirmed_physical_capacity_without_forecast(self):
+        from standalone import pv_profile
+        profile=pv_profile.default_profile()
+        profile["arrays"][0].update(kwp=19.6,confirmed=["kwp"])
+        profile["arrays"][1].update(tilt=95.,azimuth=130.,kwp=5.6,confirmed=["tilt","azimuth","kwp"])
+        profile=pv_profile.validate(profile)
+        with patch.object(module,"parallel_registered_devices",return_value=[]), \
+             patch("standalone.pv_profile.load",return_value=profile), \
+             patch("standalone.solar_forecast.load_config",side_effect=AssertionError("calendar must not read forecast")):
+            response=self.client.get("/api/v1/solar/calendar?month=2025-01")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.get_json(),{"days":{},"kwp":{"1":19.6,"2":5.6}})
+        for missing in (None,pv_profile.default_profile()):
+            with patch.object(module,"parallel_registered_devices",return_value=[]),patch("standalone.pv_profile.load",return_value=missing):
+                response=self.client.get("/api/v1/solar/calendar?month=2025-01")
+                self.assertEqual(response.get_json()["kwp"],{})
+        with patch.object(module,"parallel_registered_devices",return_value=[]),patch("standalone.pv_profile.load",side_effect=ValueError("unsafe profile")):
+            self.assertEqual(self.client.get("/api/v1/solar/calendar?month=2025-01").get_json()["kwp"],{})
 
     def test_multiyear_optimizer_year_validation(self):
         with patch("standalone.solar_resource.multiyear_optimization",return_value={"state":"available","arrays":[]}) as report:

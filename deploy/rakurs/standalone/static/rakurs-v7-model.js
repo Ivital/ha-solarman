@@ -10,8 +10,12 @@
   const SHARED_KEYS=["load_power","battery_power","grid_power","battery_soc"];
   const LABELS={pv_power:"Генерація",load_power:"Будинок",
     battery_power:"Акумулятор",grid_power:"Мережа",battery_soc:"Рівень заряду"};
-  const NUM=(v)=>v===null||v===undefined||v===""?null:
-    Number.isFinite(Number(v))?Number(v):null;
+  const NUM=v=>{
+    if(typeof v!=="number"&&typeof v!=="string")return null;
+    if(typeof v==="string"&&!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(v.trim()))return null;
+    const n=Number(v);
+    return Number.isFinite(n)?n:null;
+  };
   function date(input){
     if(!input)return null;
     const d=new Date(input);

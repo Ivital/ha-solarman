@@ -12,16 +12,28 @@ function renderHourlyBalance(host,cycle,range){
   add(head,element("h2","","Погодинний енергобаланс"),controls);add(host,head,body);
   const fmt=v=>v==null?"—":pretty(Number(v),3);
   const fmtTime=t=>localValue(new Date(t)).slice(-5);
-  function pv(h){
-    const a=h.channels.pv1,b=h.channels.pv2;
-    if(a?.value==null||b?.value==null||a.first_at!==b.first_at||a.last_at!==b.last_at)return {value:null,status:"missing"};
-    return {...a,value:Number(a.value)+Number(b.value)};
+  function counterReading(raw){
+    if(!raw)return {value:null,status:"missing"};
+    if(raw.value==null)return {...raw,value:null};
+    const v=raw.value,a=Date.parse(raw.first_at),b=Date.parse(raw.last_at);
+    if(!["full","partial"].includes(raw.status)||!["number","string"].includes(typeof v)||String(v).trim()===""||
+       !Number.isFinite(Number(v))||Number(v)<0||!Number.isFinite(a)||!Number.isFinite(b)||a>=b)return {...raw,value:null,status:"invalid"};
+    return {...raw,value:Number(v)};
   }
-  function reading(h,key){return key==="pv"?pv(h):h.channels[key]||{value:null,status:"missing"};}
+  function pv(h){
+    const a=counterReading(h.channels?.pv1),b=counterReading(h.channels?.pv2);
+    if(a.value===null||b.value===null){
+      const status=[a.status,b.status].includes("invalid")?"invalid":[a.status,b.status].includes("reset")?"reset":"missing";
+      return {value:null,status};
+    }
+    if(a.first_at!==b.first_at||a.last_at!==b.last_at)return {value:null,status:"missing"};
+    return {...a,status:a.status==="full"&&b.status==="full"?"full":"partial",value:a.value+b.value};
+  }
+  function reading(h,key){return key==="pv"?pv(h):counterReading(h.channels?.[key]);}
   function balance(h){
     const rows=metrics.map(([k])=>reading(h,k));
-    if(rows.some(r=>r.value==null||r.first_at!==rows[0].first_at||r.last_at!==rows[0].last_at))return null;
-    return {v:rows.reduce((sum,r,i)=>sum+(i<3?1:-1)*Number(r.value),0),from:rows[0].first_at,to:rows[0].last_at};
+    if(rows.some(r=>r.value===null||r.first_at!==rows[0].first_at||r.last_at!==rows[0].last_at))return null;
+    return {v:rows.reduce((sum,r,i)=>sum+(i<3?1:-1)*r.value,0),from:rows[0].first_at,to:rows[0].last_at};
   }
   const statuses={missing:"Недостатньо показів",reset:"Лічильник зменшився",invalid:"Некоректний показ або одиниця",partial:"Неповний інтервал",full:"Повна година"};
   let rev=0;

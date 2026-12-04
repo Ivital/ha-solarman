@@ -1156,3 +1156,7 @@ body[data-theme][data-route="system"] #content :is(.kv strong,.kv small,.product
  body[data-theme][data-route="system"] .kv>div:last-child:nth-child(odd){grid-column:1/-1}
  body[data-theme][data-route="system"] .product-health .system-device-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* V83 defect repair only: constrain oversized action buttons; preserve V82 grids and layout. */
+body[data-theme] #content :is(.settings-fields>.settings-save,.trend-card>.settings-save){width:fit-content;max-width:100%;justify-self:start;white-space:normal;overflow-wrap:anywhere}
+@media(min-width:951px) and (pointer:fine){body[data-theme] #content .settings-fields>.settings-save{align-self:end}}
