@@ -1325,6 +1325,42 @@ def run():
                 context.close()
                 server.scenario="normal"
                 print("RAKURS_SOLAR_CALENDAR_MISSING_IS_NOT_ZERO=PASS")
+                # Invalid timestamp/value must not become a selectable false reading.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page()
+                corrupt=True
+                def archive_invalid_fixture(route):
+                    points=[reading("0","кВт","2026-11-24T10:00:00.000001Z"),
+                            reading("   ","кВт","2026-11-24T11:00:00.000002Z"),
+                            reading(" =1+1","кВт","2026-11-24T12:00:00.000003Z"),
+                            reading("-1.25e-3","кВт","2026-11-24T13:00:00.000004Z")]
+                    if corrupt:points.append(reading(42,"кВт","bad-stamp"))
+                    route.fulfill(json={"points":points,"truncated":False,"resolution":"raw"})
+                page.route("**/api/v1/history/range?*",archive_invalid_fixture)
+                page.goto(base+"/#/archive",wait_until="load")
+                wb=page.locator(".archive-workbench")
+                wb.locator(".period-reading").wait_for()
+                assert "Записи з некоректним часом виключено" in wb.inner_text()
+                wb.get_by_role("button",name="Попередній запис").click()
+                assert "Некоректне числове значення" in wb.locator(".archive-point-quality").inner_text()
+                assert wb.locator(".archive-inspect-values strong").inner_text()=="—"
+                wb.get_by_role("button",name="Попередній запис").click()
+                assert wb.locator(".archive-inspect-values strong").inner_text()=="—"
+                wb.get_by_role("button",name="Попередній запис").click()
+                assert wb.locator(".archive-inspect-values strong").inner_text()=="0 кВт"
+                assert wb.get_by_role("button",name="Попередній запис").is_disabled()
+                assert not wb.locator(".archive-plots").evaluate("el=>el.innerHTML.includes('NaN')")
+                wb.get_by_role("button",name="Експорт CSV").click()
+                wb.get_by_text("Некоректна часова мітка експорту.",exact=True).wait_for()
+                corrupt=False
+                with page.expect_download() as exported:
+                    wb.get_by_role("button",name="Експорт CSV").click()
+                csv=Path(exported.value.path()).read_text(encoding="utf-8-sig")
+                assert "' =1+1" in csv
+                assert '"-1.25e-3"' in csv
+                assert ".000001Z" in csv
+                context.close()
+                print("RAKURS_ARCHIVE_INVALID_POINTS_AND_CSV_GUARD=PASS")
                 # V82: responsive geometry audit in normal-motion Chromium.
                 # Full functional tests above remain separate from this layout matrix.
                 viewport_matrix = [(360,680),(390,844),(414,896),(768,1024),

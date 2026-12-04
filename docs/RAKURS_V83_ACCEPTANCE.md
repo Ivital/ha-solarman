@@ -27,3 +27,7 @@ PR #73 is retained, but earlier workspace redesign, CSS redesign, overview perso
 ## Targeted correction 4 (pending CI)
 - Correction 3: all five workflows PASS, calendar missing-vs-zero test and 300-case responsive matrix PASS, 92 screenshot pairs generated (https://github.com/Ivital/ha-solarman/actions/runs/47324463300/artifacts/15837342592). Manual image inspection remains outstanding.
 - Hourly energy: reject negative/nonfinite cumulative readings before computing differences and matched previous-day totals; preserve legitimate zero. Frontend verifies numeric value and nonempty valid interval before using counter data, retains reset/invalid status for combined PV, and excludes unequal windows from residual. Regression tests cover negative inputs, real zero, reset, partial and malformed values. No change to CSS, chart layout, routes or hardware configuration.
+
+## Targeted correction 5 (pending CI)
+- Correction 4: five workflows PASS.
+- Archive: invalid timestamps excluded from selectable frames, finite decimal validation shared by display and SVG/modern chart input, valid zero and exact decimal strings retained. CSV rejects malformed timestamps (existing fail-closed contract) and quotes spreadsheet formulas even with leading whitespace, preserving signed scientific notation. Added browser regression scenario for invalid timestamps, blank and malformed values, real zero and CSV. Existing archive structure and all CSS unchanged. New CI and manual screenshot review pending.
