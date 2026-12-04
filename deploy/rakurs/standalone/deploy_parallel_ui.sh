@@ -127,6 +127,8 @@ python3 tests/test_rakurs_weather_history.py
 bash -n "$HERE/install_nasa_timers.sh"
 bash "$HERE/install_nasa_timers.sh" --check
 python3 tests/test_rakurs_solar_resource.py
+python3 -m py_compile "$HERE/battery_profile.py"
+python3 tests/test_rakurs_battery_profile.py
 python3 -m py_compile "$HERE/cams_refresh.py" "$HERE/weather_status.py" "$HERE/weather_run.py" "$HERE/pv_forecast.py" "$HERE/pv_profile.py"
 bash -n "$HERE/install_cams_timer.sh"
 bash "$HERE/install_cams_timer.sh" --check
