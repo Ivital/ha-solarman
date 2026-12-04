@@ -938,6 +938,66 @@ def bms_cells():
                     "primary_device_id":device_id})
 
 
+# Project physical identity and status reports into the existing equipment list.
+# Do not write derived samples, and do not interpret unknown codes as alarms.
+METADATA_REPORTS={
+    "p3_0001":("inverter_type","text"),"p3_0002":("inverter_address","number"),
+    "p3_0003":("inverter_protocol","hex"),"p3_0004":("inverter_serial","text"),
+    "p3_0008":("inverter_control_fw","hex"),"p3_0009":("inverter_comm_fw","hex"),
+    "p3_0146":("inverter_status","code"),"p3_0148":("inverter_relay","bitmask"),
+    "p3_0151":("inverter_alarm","bitmask"),"p3_0152":("inverter_fault","bitmask"),
+    "p3_0122":("battery_alarm","hex"),"p3_0123":("battery_fault","hex"),
+    "p3_0125":("battery_bms_type","hex"),"p3_0149":("grid_status","bit"),
+    "p3_0150":("generator_status","bit"),"p3_0180":("grid_power_factor","percent"),
+}
+
+
+def physical_metadata_reports(device_id,keys):
+    fields={f:(key,kind) for f,(key,kind) in METADATA_REPORTS.items() if key in keys}
+    if device_id is None or not fields:
+        return {}
+    data=rows(
+        "SELECT f.field_key,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source "
+        "FROM rakurs_modbus_fields f JOIN rakurs_decoder_bindings b ON b.field_id=f.id AND b.device_id=%s "
+        "JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
+        "JOIN rakurs_parallel_members p ON p.device_id=d.id "
+        "JOIN rakurs_modbus_field_samples m ON m.device_id=b.device_id AND m.field_id=b.field_id "
+        "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x "
+        "WHERE x.device_id=b.device_id AND x.field_id=b.field_id "
+        "AND x.quality='good' AND x.ingest_source='rakurs_verified_decoder' ORDER BY x.observed_at_utc DESC LIMIT 1) "
+        "JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
+        "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
+        "WHERE b.enabled=1 AND d.kind='inverter' AND p.member_kind='physical' AND p.member_verified=1 "
+        "AND p.transport_verified=1 AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
+        "AND f.field_key IN ("+",".join(["%s"]*len(fields))+")",(device_id,*fields))
+    result={}
+    for item in data:
+        key,kind=fields[item["field_key"]]
+        value=item["value_decimal"]
+        raw=item["value_text"]
+        unit=""
+        if kind in ("number","percent"):
+            if value is None or not Decimal(str(value)).is_finite():continue
+            unit="%" if kind=="percent" else ""
+            raw=None
+        else:
+            if kind=="bitmask":
+                try:raw=json.loads(raw)["raw"]
+                except (TypeError,ValueError,KeyError):continue
+            elif kind=="hex":
+                if not isinstance(raw,str) or not re.fullmatch(r"[0-9A-F]{4,32}",raw):continue
+                raw="0x"+raw
+            elif kind in ("code","bit"):
+                if value is None:continue
+                raw=("Код: " if kind=="code" else "Біт: ")+str(int(value))
+            if not isinstance(raw,str) or not raw or len(raw)>128:continue
+            value=None
+        result[key]=dict(signal_key=key,value_decimal=value,raw_value=raw,unit=unit,
+                         quality=item["quality"],observed_at_utc=item["observed_at_utc"],
+                         ingest_source=item["ingest_source"],metadata_report=True)
+    return result
+
+
 @app.get("/api/v1/latest")
 def latest():
     value = request.args.get("keys", "")
@@ -970,6 +1030,9 @@ def latest():
             )
             if result is not None:
                 found[key] = serialize(result)
+    for key,item in physical_metadata_reports(device_id,keys).items():
+        if key not in found or found[key].get("ingest_source")!="rakurs_verified_decoder":
+            found[key]=serialize(item)
     for key,item in found.items():
         if key in ("grid_power","load_power","battery_power","battery_current") and item.get("ingest_source")=="rakurs_verified_decoder":
             item["report_only"]=True
