@@ -571,7 +571,7 @@
    });
    time.replaceChildren(h("div","rv7-chart-date",M.ukTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
    const frameToken=++frameRevision,selectedStamp=chosenTime;
-   if((explicitSelection||(hasRange&&chosenTime!==snap.updated_at_utc))&&typeof onFrame==="function"){
+   if(explicitSelection&&typeof onFrame==="function"){
     onFrame(selectedStamp,series);
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
@@ -827,7 +827,7 @@
       ["pv","Генерація PV",sum,displayed.show_aggregate_pv?"Сума свіжих показів":"Сума синхронних показів"],
       ["load","Споживання",M.fmt(displayed.reports.load_power.reading),reportIssue([displayed.reports.load_power])?.label||"Спільне навантаження"],
       ["battery","Заряд АКБ",M.fmt(displayed.reports.battery_soc.reading),reportIssue([bat,displayed.reports.battery_soc])?.label||(M.sharedFlow(bat,"battery_power").label+" · "+batteryMagnitude)],
-      ["grid","Мережа",M.fmt(gridReading.valid?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),reportIssue([grid])?.label||M.sharedFlow(grid,"grid_power").label]
+      ["grid","Мережа",M.fmt(gridReading.valid&&!gridReading.report_only?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),reportIssue([grid])?.label||M.sharedFlow(grid,"grid_power").label]
     ];
     kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),h("span","",sub));node.dataset.kpi=tone;return node;}));applyKpis();
     const balance=M.frameBalance(displayed);
@@ -885,8 +885,8 @@
    leftColumn.appendChild(diagramCard);
    shell.appendChild(leftColumn);
    paintHistory(shell,snap,config,scope,(timestamp,series)=>{
-    // Historical frames are built only from exact timestamp measurements.
-    // Missing records stay missing; do not silently reuse current values.
+    // Only explicit operator selection enters historical mode. Bounded earlier
+    // readings retain their own time; no synthetic synchronized frame.
     const deviceRows=(snap.devices||[]).map(d=>{
       const archive={};
       for(const row of series.filter(s=>s.device?.device_key===d.device_key)){
