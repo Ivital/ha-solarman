@@ -51,10 +51,29 @@ class FullRegisterScanTests(unittest.TestCase):
                 if count<=8 and set(range(start,start+count))<=catalog:
                     self.assertIn((start,count),scan.ATOMIC_SPANS)
         self.assertEqual(scan.PRIORITY,((0,8),(11,8),(19,2),(586,2),(672,2),
-                                       (500,1),(552,7),(102,1),(220,2)))
+                                       (500,1),(552,7),(102,1),(590,2),(220,2)))
         for address in (586,587,672,673,102):
             self.assertTrue(any(start<=address<start+count for start,count in scan.PRIORITY))
         self.assertTrue(all(set(range(a,a+n))<=catalog for a,n in scan.ATOMIC_SPANS))
+    def test_exact_power_snapshot_allowlist(self):
+        from standalone.poll_worker import make_read, POWER_SNAPSHOT_SPANS
+        from standalone.modbus_wire import verify_read, crc16
+        import struct
+        self.assertEqual(set(scan.POWER_PRIORITY),POWER_SNAPSHOT_SPANS)
+        for start,count in scan.POWER_PRIORITY:
+            with self.assertRaises(ValueError):
+                make_read("rtu_tcp",1,3,start,count)
+            request=make_read("rtu_tcp",1,3,start,count,power_snapshot=True)
+            words=list(range(count))
+            raw=bytes([1,3,count*2])+struct.pack(">"+"H"*count,*words)
+            response=raw+crc16(raw).to_bytes(2,"little")
+            verify_read(transport="gateway",wire_format="rtu",slave=1,fc=3,
+                        address=start,count=count,status="ok",request=request,
+                        response=response,words=words,bits=[])
+        for start,count,fc in ((604,104,3),(650,11,3),(604,105,4),(0,125,3)):
+            with self.assertRaises(ValueError):
+                make_read("rtu_tcp",1,fc,start,count,power_snapshot=True)
+
     def test_raw_bit_changes(self):
         from standalone.raw_register_events import changed_bits
         self.assertEqual(changed_bits(0b1001,0b0110),([1,2],[0,3]))
