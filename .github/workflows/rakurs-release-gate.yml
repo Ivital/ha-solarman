@@ -1,0 +1,46 @@
+name: RAKURS release gate
+on:
+  push:
+    branches:
+      - 'feature/rakurs-*'
+      - 'fix/rakurs-*'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install application dependencies
+        run: python -m pip install 'PyYAML>=6,<7' -r deploy/rakurs/standalone/requirements.txt
+      - name: Run full Python regression independently of browsers
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Run every JavaScript regression and deployment syntax check
+        run: |
+          set -e
+          for test in tests/test_rakurs*.js; do node "$test"; done
+          for script in deploy/rakurs/standalone/deploy_v88*.sh; do bash -n "$script"; done
+          for file in deploy/rakurs/standalone/static/*.js; do node --check "$file"; done
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Install browser QA dependencies
+        run: |
+          python -m pip install playwright==1.56.0 pillow==11.3.0 Jinja2==3.1.6
+          python -m playwright install --with-deps chromium
+      - name: Run existing Chromium regressions
+        run: |
+          python tests/test_rakurs_v7_visual.py
+          python tests/test_rakurs_v7_app_e2e.py
+          python tests/test_rakurs_v86_10_live_refresh.py
+          python tests/test_rakurs_v87_flow_directions.py
