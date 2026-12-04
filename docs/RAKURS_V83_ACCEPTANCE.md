@@ -51,3 +51,8 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 - Increment 5: all five checks PASS; 680 geometry cases, 1253 CSS ranges, rotating-workspace soak 12 cycles in 11.19 seconds; heap median 6162392 to 6865796 bytes, nodes 776 to 777, listeners 31 to 31, documents 20 to 20.
 - POA configuration groups per-array geometry/DC/PR and thermal/AC parameters, with shared albedo and collapsible shading/horizon/methodology. Existing inputs, validation, calculations and exports retained. Repeated optimizer result headings removed; baseline and best-angle metadata remain available in candidate disclosures. Functional checks cover initial collapsed state and the same request parameters.
 - Final visual comparison, extended stability and remaining engineering layout review still open.
+
+## Increment 7 (pending CI)
+- Increment 6: five PR checks PASS.
+- Owner correction: PV2 tilt 95 degrees, not 85; retain azimuth 130. Historical POA/profile validators support 0–180 degrees. The 19 adjustable candidates stay 0–90 degrees; the physical baseline is calculated separately annually and monthly. Seasonal read-only audit uses fixed 95 degrees. V78 system results at 85 degrees must be recalculated on actual archives. No installed profile modified; publish corrected root-owned profile only after accepted deployment. Estimated capacities remain separate.
+- Open-Meteo GTI documented 0–90 degrees; fail closed and expose provider restriction rather than clamp or invent forecasts. MET weather remains separate. Backend tests pending.

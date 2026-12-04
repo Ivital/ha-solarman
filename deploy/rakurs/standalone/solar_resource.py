@@ -250,7 +250,7 @@ def scenario_parameters(args):
     for slot in (1,2):
         suffix=str(slot)
         cap=args.get("kwp"+suffix,"")
-        arrays.append({"slot":slot,"tilt":num("tilt"+suffix,60,0,90),
+        arrays.append({"slot":slot,"tilt":num("tilt"+suffix,60,0,180),
                        "azimuth":num("azimuth"+suffix,220,0,360)%360,
                        "kwp":None if cap in ("",None) else num("kwp"+suffix,0,0.01,1000),
                        "pr":num("pr"+suffix,.8,.1,1)})
@@ -575,7 +575,7 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
     planes={(a["slot"],tilt):plane_key(a,tilt) for a in params["arrays"] for tilt in sums[a["slot"]]}
     geometries={key:prepared_geometry(*key[:2]) for key in set(planes.values())}
     hours=0
-    monthly=({i:{"hours":0,"values":{a["slot"]:{t:0. for t in OPTIMIZER_TILTS} for a in params["arrays"]}} for i in range(1,13)} if period=="year" else None)
+    monthly=({i:{"hours":0,"values":{a["slot"]:{t:0. for t in sorted(set(OPTIMIZER_TILTS)|{a["tilt"]})} for a in params["arrays"]}} for i in range(1,13)} if period=="year" else None)
     for row in records:
         t=row["stamp"]
         temp=temps.get(t)
@@ -598,7 +598,7 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
         for slot,tilt,p,s in values:
             sums[slot][tilt][0]+=p
             sums[slot][tilt][1]+=s
-            if month is not None and tilt in OPTIMIZER_TILTS:
+            if month is not None:
                 month["values"][slot][tilt]+=s
         if month is not None:
             month["hours"]+=1
@@ -626,8 +626,9 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
             "scenario":params,"arrays":arrays}
     if monthly is not None:
         intervals=nasa.bounds(day,"year")
+        baselines={a["slot"]:a["tilt"] for a in params["arrays"]}
         result["monthly"]=[{"month":i,"hours":m["hours"],"expected_hours":(intervals[i-1][1]-intervals[i-1][0])//3600,
-                            "arrays":[{"slot":slot,"candidates":[{"tilt":t,"specific_kwh_kwp":round(v,6) if m["hours"] else None} for t,v in data.items()]} for slot,data in m["values"].items()]} for i,m in monthly.items()]
+                            "arrays":[{"slot":slot,"baseline":{"tilt":baselines[slot],"specific_kwh_kwp":round(data[baselines[slot]],6) if m["hours"] else None},"candidates":[{"tilt":t,"specific_kwh_kwp":round(data[t],6) if m["hours"] else None} for t in OPTIMIZER_TILTS]} for slot,data in m["values"].items()]} for i,m in monthly.items()]
         result["strategies"]=[]
         # A recurring schedule must not treat partially observed months as
         # lower-energy months. Retain candidate grids but withhold annual plans.
@@ -635,7 +636,7 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
         if result["annual_eligible"]:
             for a in arrays:
                 slot=a["slot"]
-                grids=[m["values"][slot] for m in monthly.values()]
+                grids=[{t:m["values"][slot][t] for t in OPTIMIZER_TILTS} for m in monthly.values()]
                 baseline=a["baseline"]["specific_kwh_kwp"]
                 strategies=[]
                 if any(v>0 for m in grids for v in m.values()):

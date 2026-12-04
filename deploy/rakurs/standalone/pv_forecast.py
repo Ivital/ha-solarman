@@ -88,14 +88,14 @@ def forecast_readiness():
         if profile is not None:
             result["profile_state"]="configured"
             result["slots"]=[{"slot":a["slot"],"confirmed_fields":sorted(set(a["confirmed"])&required),
-                              "missing_fields":sorted(required-set(a["confirmed"]))} for a in profile["arrays"]]
+                              "missing_fields":sorted(required-set(a["confirmed"])),"provider_tilt_supported":a["tilt"]<=90} for a in profile["arrays"]]
     except (OSError,ValueError,TypeError,KeyError,AttributeError):
         result["profile_state"]="configuration_error"
     try:
         if load_config() is not None:result["forecast_state"]="configured"
     except (OSError,ValueError,TypeError,KeyError,AttributeError):
         result["forecast_state"]="configuration_error"
-    result["ready_to_configure"]=result["site_state"]=="configured" and result["profile_state"]=="configured" and all(not a["missing_fields"] for a in result["slots"])
+    result["ready_to_configure"]=result["site_state"]=="configured" and result["profile_state"]=="configured" and all(not a["missing_fields"] and a.get("provider_tilt_supported",False) for a in result["slots"])
     return result
 
 
@@ -439,7 +439,7 @@ def peek_forecast(now=None,path=None):
 
 def forecast():
     try:config=load_config()
-    except (OSError,ValueError,TypeError,KeyError):return {"state":"configuration_error","arrays":[]}
+    except (OSError,ValueError,TypeError,KeyError):return {"state":"configuration_error","arrays":[],"readiness":forecast_readiness()}
     if config is None:return {"state":"not_configured","arrays":[],"readiness":forecast_readiness()}
     try:return cached_forecast(config,time.time())
     except (OSError,ValueError,TypeError,KeyError,OverflowError):return weather.forecast_unavailable("local_cache_io")
