@@ -34,6 +34,26 @@ class VerifiedDecoderTests(unittest.TestCase):
         self.assertIsNone(decode_binding(binding,dict(frame,words=[5437]),identity))
         self.assertIsNone(decode_binding(binding,frame,dict(identity,**{"11":999})))
         with self.assertRaises(DecodeError):decode_binding(dict(binding,mapping_revision="0"*64),frame,identity)
+    def test_sparse_power_requires_single_complete_frame(self):
+        from standalone.verified_decode import binding_span
+        identity={str(i):i for i in (3,4,5,6,7,11)}
+        rule=dict(mode="numeric",signed=True,scale="1",word_order=[1,0],word_offsets=[0,89])
+        binding=dict(device_id=1,serial_number="2603200763",function_code=3,start_address=619,word_count=2,
+                     rule_json=rule,identity_words_json=identity,
+                     mapping_revision=rule_revision(rule,identity,"2603200763",3,619,2))
+        words=[0]*105
+        words[15]=65535
+        words[104]=65535
+        frame=dict(device_id=1,serial_number="2603200763",status="ok",quality="good",
+                   ingest_source="rakurs_full_scan",function_code=3,start_address=604,words=words)
+        self.assertEqual(binding_span(binding),90)
+        self.assertEqual(decode_binding(binding,frame,identity)["value_decimal"],Decimal(-1))
+        self.assertEqual(decode_binding(binding,frame,identity)["words"],[65535,65535])
+        self.assertIsNone(decode_binding(binding,dict(frame,words=words[:-1]),identity))
+        for offsets in ([0,125],[1,89],[0,0],[89,0],[0,True]):
+            with self.assertRaises(DecodeError):
+                binding_span(dict(binding,rule_json=dict(rule,word_offsets=offsets)))
+
     def test_worker_rechecks_wire_and_raw_metadata(self):
         from standalone.decoder_worker import verified_frame
         from standalone.modbus_wire import crc16
