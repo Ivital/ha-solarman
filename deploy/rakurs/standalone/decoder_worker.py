@@ -14,7 +14,7 @@ import time
 import pymysql
 from .mysql_transport import VerifiedTLSConnection, mysql_tls_options
 from .modbus_wire import verify_read
-from .verified_decode import decode_binding, write_decoded, parse_json, DecodeError
+from .verified_decode import decode_binding, write_decoded, parse_json, DecodeError, binding_span
 
 LOG=logging.getLogger(__name__)
 SOURCE_SQL="('rakurs_poll_worker','rakurs_full_scan')"
@@ -131,7 +131,7 @@ def step(db):
                 candidates=[b for b in bindings if b["device_id"]==raw["device_id"] and
                     b["function_code"]==raw["function_code"] and
                     raw["start_address"]<=b["start_address"] and
-                    b["start_address"]+b["word_count"]<=raw["start_address"]+raw["requested_count"]]
+                    b["start_address"]+binding_span(b)<=raw["start_address"]+raw["requested_count"]]
                 if not candidates:
                     continue
                 frame=verified_frame(cur,raw)
