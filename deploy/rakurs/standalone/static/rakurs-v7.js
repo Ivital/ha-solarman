@@ -809,7 +809,7 @@
     const sum=pv.length===2&&(displayed.show_aggregate_pv||pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit))?M.fmt({...pv[0],number:pv[0].number+pv[1].number}):"—";
     solarTotal.textContent="Сонце разом · "+sum;
     const bat=displayed.reports.battery_power,grid=displayed.reports.grid_power,gridReading=grid.reading;
-    const batteryMagnitude=bat.reading.valid?M.fmt({...bat.reading,number:Math.abs(bat.reading.number)}):"—";
+    const batteryMagnitude=bat.reading.valid?M.fmt({...bat.reading,number:bat.reading.report_only?bat.reading.number:Math.abs(bat.reading.number)}):"—";
     const rows=[
       ["pv","Генерація PV",sum,displayed.show_aggregate_pv?"Сума свіжих показів":"Сума синхронних показів"],
       ["load","Споживання",M.fmt(displayed.reports.load_power.reading),reportIssue([displayed.reports.load_power])?.label||"Спільне навантаження"],
