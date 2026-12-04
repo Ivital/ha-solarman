@@ -58,11 +58,16 @@ def decode_words(words, rule):
     for word in arranged:
         raw=(raw<<16)|word
     bits=len(words)*16
-    if mode=="numeric":
+    if mode in ("numeric","sum_words"):
         signed=rule.get("signed")
         if type(signed) is not bool:
             raise DecodeError("Explicit signedness required")
-        if signed and raw&(1<<(bits-1)):
+        if mode=="sum_words":
+            components=[w-65536 if signed and w>=32768 else w for w in arranged]
+            if any(w in rule.get("invalid_components",[]) for w in arranged):
+                return None,None,"sentinel"
+            raw=sum(components)
+        elif signed and raw&(1<<(bits-1)):
             raw-=1<<bits
         scale=decimal(rule.get("scale"))
         offset=decimal(rule.get("offset","0"))
