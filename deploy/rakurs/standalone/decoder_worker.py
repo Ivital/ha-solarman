@@ -19,6 +19,9 @@ from .verified_decode import decode_binding, write_decoded, parse_json, DecodeEr
 LOG=logging.getLogger(__name__)
 SOURCE_SQL="('rakurs_poll_worker','rakurs_full_scan')"
 BATCH=64
+RETRY_CODES=frozenset({1205,1213,2002,2003,2006,2013,2055})
+RETRY_DELAYS=(1,2,4,8)
+MIN_RETRY_BATCH=8
 
 
 def connect():
@@ -97,9 +100,11 @@ def identity_for(cur,frame,addresses):
     return result
 
 
-def step(db):
-    db.begin()
+def step(db, *, batch_size=BATCH):
+    if type(batch_size) is not int or not 1<=batch_size<=BATCH:
+        raise ValueError('Invalid decoder batch size')
     try:
+        db.begin()
         with db.cursor() as cur:
             cur.execute("SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1 FOR UPDATE")
             position=cur.fetchone()
@@ -117,7 +122,7 @@ def step(db):
                 db.rollback()
                 return 0,0
             cur.execute("SELECT id FROM rakurs_modbus_poll_runs WHERE id>%s ORDER BY id LIMIT %s",
-                        (position["last_poll_id"],BATCH))
+                        (position["last_poll_id"],batch_size))
             ids=[r["id"] for r in cur.fetchall()]
             if not ids:
                 db.rollback()
@@ -145,8 +150,48 @@ def step(db):
         db.commit()
         return len(ids),written
     except BaseException:
-        db.rollback()
+        # A lost SQL socket can make rollback fail too. Keep the original
+        # failure visible; the server rolls back an uncommitted transaction
+        # on disconnect. Never change checkpoint outside the transaction.
+        try:
+            db.rollback()
+        except pymysql.MySQLError as error:
+            LOG.warning('Decoder rollback unavailable: %s code=%s',type(error).__name__,error.args[0] if error.args else None)
         raise
+
+
+def transient(error):
+    if isinstance(error,pymysql.err.OperationalError):
+        return bool(error.args and error.args[0] in RETRY_CODES)
+    return isinstance(error,pymysql.err.InterfaceError) and bool(error.args and error.args[0]==0)
+
+
+def run_batch():
+    """Retry only transient SQL failures, reconnecting from durable progress.
+
+    An ambiguous commit is safe: next step rereads the locked checkpoint.
+    Authentication, invalid bindings, and integrity failures remain fatal.
+    """
+    batch_size=BATCH
+    for attempt in range(len(RETRY_DELAYS)+1):
+        db=None
+        try:
+            db=connect()
+            return step(db,batch_size=batch_size)
+        except pymysql.MySQLError as error:
+            if not transient(error) or attempt==len(RETRY_DELAYS):
+                raise
+            LOG.warning('Decoder transient SQL failure code=%s attempt=%s/%s next_batch=%s',
+                        error.args[0] if error.args else None,attempt+1,len(RETRY_DELAYS)+1,
+                        max(MIN_RETRY_BATCH,batch_size//2))
+        finally:
+            if db is not None:
+                try:db.close()
+                except pymysql.MySQLError as error:
+                    LOG.warning('Decoder connection already unavailable on close: %s',type(error).__name__)
+        batch_size=max(MIN_RETRY_BATCH,batch_size//2)
+        time.sleep(RETRY_DELAYS[attempt])
+    raise AssertionError('Unreachable decoder retry state')
 
 
 def main():
@@ -161,12 +206,9 @@ def main():
         raise PermissionError("Explicit decoder approval required")
     logging.basicConfig(level=logging.INFO)
     while True:
-        db=connect()
-        try:
-            read,written=step(db)
-        finally:
-            db.close()
-        LOG.info("Decoder archived polls examined=%s fields written=%s",read,written)
+        started=time.monotonic()
+        read,written=run_batch()
+        LOG.info("Decoder archived polls examined=%s fields written=%s elapsed_ms=%d",read,written,round((time.monotonic()-started)*1000))
         if args.once:
             return
         if read<BATCH:
