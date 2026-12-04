@@ -128,6 +128,11 @@ class FullRegisterScanTests(unittest.TestCase):
             self.assertEqual(groups[:5],list(scan.FAST))
             configs.update(groups[5:7])
         self.assertTrue(set(scan.CONFIG_SPANS)<=configs|set(scan.FAST))
+        from standalone.commission_v88_bulk import definitions
+        spans=scan.FAST+scan.CONFIG_SPANS
+        for field in definitions():
+            if int(field["field_key"].split("_")[1])<=112:
+                self.assertTrue(any(a<=min(field["addresses"]) and max(field["addresses"])<a+n for a,n in spans),field["field_key"])
         self.assertTrue(any(a<=20 and a+n>=22 for a,n in scan.FAST))
         self.assertEqual(scan.FAST[3],(604,105))
         state.queue.clear()
