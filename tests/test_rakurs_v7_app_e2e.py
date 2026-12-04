@@ -660,7 +660,7 @@ def run():
                     "events": ".events-list",
                     "modbus": ".modbus-table tbody tr",
                     "registers": ".register-row",
-                    "system": ".kv",
+                    "system": ".product-health",
                     "settings": ".settings-panel"
                 }
                 for width,height,theme in [(390,844,"light"),(390,844,"dark"),(1440,900,"light"),(1440,900,"dark")]:
@@ -1139,10 +1139,19 @@ def run():
                             live=cards.filter(has_text="Телеметрія в реальному часі")
                             assert live.count()==1
                             assert live.locator("strong").inner_text()=="Не підтверджено"
-                            assert "Походження архіву" in page.locator("main").inner_text()
+                            tabs=page.locator(".system-tabs")
+                            assert page.locator(".system-pane:visible").count()==1
+                            assert page.locator(".kv").is_hidden()
+                            tabs.get_by_role("button",name="MySQL і пристрої",exact=True).click()
+                            assert "Походження архіву" in page.locator(".system-pane-database").inner_text()
+                            page.locator(".system-pane-database tbody tr").first.wait_for()
+                            tabs.get_by_role("button",name="Оперативний стан",exact=True).click()
                             assert page.locator(".system-device-grid .product-phase-card").count()==2
                             assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/status').length""")==1
+                            tabs.get_by_role("button",name="Фізичне приймання",exact=True).click()
+                            assert page.locator(".capture-review").is_visible()
                             assert "Фізичне приймання ще не виконано" in page.locator(".capture-review").inner_text()
+                            tabs.get_by_role("button",name="Оперативний стан",exact=True).click()
                         if route=="archive":
                             assert page.locator("input[type=datetime-local]").last.input_value()=="2026-11-25T02:16"
                             wb=page.locator(".archive-workbench")
@@ -1411,7 +1420,7 @@ def run():
                         print(f"RAKURS_V82_GEOMETRY_{route}_{theme}={'FAIL' if route_failed else 'PASS'}")
                     context.close()
                 assert len(geometry_report)==300,len(geometry_report)
-                assert len(subtab_report)==380,len(subtab_report)
+                assert len(subtab_report)==420,len(subtab_report)
                 print("RAKURS_V83_SUBTAB_GEOMETRY_CASES="+str(len(subtab_report)))
                 assert not geometry_failures, json.dumps(geometry_failures,ensure_ascii=False)[:16000]
                 print("RAKURS_V82_RESPONSIVE_GEOMETRY=PASS")
@@ -1696,6 +1705,7 @@ def run():
                 page.evaluate("location.hash='#/system'")
                 page.wait_for_selector(".product-health")
                 page.wait_for_function("RakursProductCharts.diagnostics().instances===0")
+                page.locator(".system-tabs").get_by_role("button",name="Фізичне приймання",exact=True).click()
                 review=page.locator(".capture-review")
                 review.get_by_role("button",name="Перевірити архівний цикл").click()
                 review.locator("tbody tr").first.wait_for()

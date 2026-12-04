@@ -813,6 +813,15 @@ async function run() {
   app.loc.hash="#/system";
   await app.events.hashchange();
   const systemText=descendants(app.main).map(x=>x.textContent||"").join("|");
+  const sysWorkspace=byClass(app.main,"system-workspace")[0],sysTabs=byClass(app.main,"system-tabs")[0];
+  assert(sysWorkspace&&sysTabs);
+  assert.equal(sysWorkspace.childNodes.length,3);
+  assert.equal(byClass(sysWorkspace,"system-pane-overview")[0].hidden,false);
+  assert.equal(byClass(sysWorkspace,"system-pane-database")[0].hidden,true);
+  sysTabs.childNodes[2].listeners.click();
+  assert.equal(byClass(sysWorkspace,"system-pane-capture")[0].hidden,false);
+  assert.equal(sysWorkspace.childNodes.filter(n=>!n.hidden).length,1);
+  sysTabs.childNodes[0].listeners.click();
   assert(systemText.includes("Пристрої у базі"));
   assert(systemText.includes("Показники у базі"));
   assert(systemText.includes("Походження архіву"));

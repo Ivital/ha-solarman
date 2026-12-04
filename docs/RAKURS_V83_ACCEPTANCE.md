@@ -58,3 +58,8 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 - Open-Meteo GTI documented 0–90 degrees; fail closed and expose provider restriction rather than clamp or invent forecasts. MET weather remains separate. Backend tests pending.
 
 - Frontend: scenario tilt field and SVG accept 0–180 degrees; provider limitation displayed without silently substituting geometry. Added browser test at 95° / 130°. Generic unconfigured defaults remain generic; existing installed profile must be updated through administrator publication after release. Pending CI.
+
+## Increment 8 (pending CI)
+- Increment 7: five PR checks PASS, including over-vertical PV2 scenario and profile tests. Production geometry remains unchanged until administrator publication after deployment.
+- System route split into operational state, MySQL inventory and physical acceptance evidence. Removed duplicate polling indicator; retained static server label explicitly marked as configured in application, not a detected address. Database table region keyboard accessible; no new URLs or writes.
+- Geometry matrix now 300 default and 420 subtab cases (720 total); CSS coverage and lifecycle soak include the eighth workspace. Browser and Node assertions adapted, including candidate-review evidence path. Pending CI.

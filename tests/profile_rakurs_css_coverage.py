@@ -27,7 +27,7 @@ ROUTES = {
     "events": ".events-list",
     "modbus": ".modbus-table tbody tr",
     "registers": ".register-row",
-    "system": ".kv",
+    "system": ".product-health",
     "settings": ".settings-panel",
 }
 
@@ -115,7 +115,7 @@ def run():
                                     page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                                     routes.append("battery:" + pane)
                                 tabs.get_by_role("button", name="Огляд і комірки", exact=True).click()
-                            if route in {"grid","load","inverter","parallel","trends"}:
+                            if route in {"grid","load","inverter","parallel","trends","system"}:
                                 tabs=page.locator("."+route+"-tabs")
                                 buttons=tabs.locator("button")
                                 for index in range(1,buttons.count()):

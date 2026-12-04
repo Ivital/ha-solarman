@@ -86,7 +86,7 @@ def run(seconds,minimum_cycles,interval):
                     evaluate("document.querySelector('#content .solar-tabs button[aria-controls]').click();true")
                 workspaces=[("pv",".solar-tabs"),("battery",".battery-tabs"),("grid",".grid-tabs"),
                             ("load",".load-tabs"),("inverter",".inverter-tabs"),("parallel",".parallel-tabs"),
-                            ("trends",".trends-tabs")]
+                            ("trends",".trends-tabs"),("system",".system-tabs")]
                 started=time.monotonic()
                 index=0
                 while index<minimum_cycles or time.monotonic()-started<seconds:
@@ -118,7 +118,7 @@ def run(seconds,minimum_cycles,interval):
                     summary[key]={"baseline_median":before,"final_median":after,"allowed_growth":budget}
                     assert after-before<=budget,(key,before,after,budget)
                 report={"result":"PASS","cycles":index,"elapsed_seconds":round(time.monotonic()-started,2),
-                        "scope":"local Chromium fixtures; post-GC renderer counters; rotating all seven tabbed workspaces", "summary":summary}
+                        "scope":"local Chromium fixtures; post-GC renderer counters; rotating all eight tabbed workspaces", "summary":summary}
                 (fixture.OUT/"v69-soak-report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
                 print("RAKURS_V69_BROWSER_SOAK=PASS "+json.dumps(report),flush=True)
                 cdp.detach()

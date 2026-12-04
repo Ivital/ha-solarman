@@ -1,12 +1,10 @@
 "use strict";
 /* Route-local UI; uses the existing authenticated API and injected helpers. */
 (function(root){
-  function create({main,state,api,current,addStatusMessage,section,panel,element,add,time,createEmpty,displayDeviceKey,deviceLabel,settingsField,message,fetchInitialStatus}){
-async function renderTable(path, sectionName, headings, fields, cycle) {
-  addStatusMessage();
-  section(sectionName, "Записи з MySQL rakurs");
-  const root = panel();
-  main.appendChild(root);
+  function create({main,state,api,current,addStatusMessage,section,panel,element,add,time,createEmpty,displayDeviceKey,deviceLabel,settingsField,message,fetchInitialStatus,sectionWorkspace}){
+async function renderTable(path, sectionName, headings, fields, cycle, host) {
+  const root = panel(sectionName,"Записи з MySQL rakurs");
+  host.appendChild(root);
   try {
     const payload = await api(path);
     if (!current(cycle)) return;
@@ -14,7 +12,8 @@ async function renderTable(path, sectionName, headings, fields, cycle) {
     if (!source.length) { root.appendChild(createEmpty("Записів поки немає", "Наявні записи відображаються без підстановки значень.")); return; }
     const wrap = element("div", "table-wrap"), table = element("table", "data-table");
     const thead = element("thead", ""), tr = element("tr", "");
-    headings.forEach(t => tr.appendChild(element("th", "", t)));
+    headings.forEach(t => {const th=element("th","",t);th.setAttribute("scope","col");tr.appendChild(th);});
+    wrap.setAttribute("tabindex","0");wrap.setAttribute("role","region");wrap.setAttribute("aria-label",sectionName);
     thead.appendChild(tr);
     const tbody = element("tbody", "");
     source.forEach(item => {
@@ -326,12 +325,15 @@ function renderCaptureReview(health,cycle) {
 
 async function renderSystem(cycle) {
   addStatusMessage();
-  section("Конфігурація системи", "Показники та пристрої MySQL");
+  section("Система", "Оперативний стан, джерела даних та інженерне приймання");
   const responses=await Promise.allSettled([api("/config"),fetchInitialStatus(),api("/parallel/health")]);
   if(!current(cycle))return;
   const polling=responses[0].status==="fulfilled"?responses[0].value:null;
   const status=responses[1].status==="fulfilled"?responses[1].value:null;
   const health=responses[2].status==="fulfilled"?responses[2].value:null;
+  const panes=sectionWorkspace("system","Системна діагностика",[
+    ["overview","Оперативний стан"],["database","MySQL і пристрої"],["capture","Фізичне приймання"]
+  ]);
   const diagnostic=element("section","product-analytics product-health");diagnostic.appendChild(element("h2","","Оперативний стан"));
   const healthGrid=element("div","product-comparison-grid system-service-grid");
   const collector=status?.collector;
@@ -359,29 +361,26 @@ async function renderSystem(cycle) {
     deviceGrid.appendChild(card);
   }
   if(!health?.devices?.length)deviceGrid.appendChild(createEmpty(health?"Немає відомостей про пристрої":"API стану обладнання недоступний","Фізичний стан не підтверджено."));
-  diagnostic.appendChild(deviceGrid);main.appendChild(diagnostic);
-  main.appendChild(renderCaptureReview(health,cycle));
+  diagnostic.appendChild(deviceGrid);panes.overview.appendChild(diagnostic);
+  panes.capture.appendChild(renderCaptureReview(health,cycle));
   const pane = panel("Єдина MySQL");
   const info = element("div", "kv");
   [
-    ["Сервер", "192.168.5.30"],
+    ["Сервер (заданий у застосунку)", "192.168.5.30"],
     ["База", "rakurs"],
     ["Джерело", "MySQL"],
     ["Пристрої у базі", status ? status.registered_devices : "—"],
     ["Показники у базі", status ? (status.stored_signal_count ?? status.displayed_signals ?? "—") : "—"],
-    ["Походження архіву", status?.stored_samples_provenance_verified===true ? "Підтверджено" : "Не підтверджено"],
-    ["Автоматичне опитування", polling?.actively_polling ? "Виконується" : polling?.enabled===true ? "Увімкнено, агент не підтверджений" : polling?.enabled===false ? "Вимкнено" : "Невідомо"]
+    ["Походження архіву", status?.stored_samples_provenance_verified===true ? "Підтверджено" : "Не підтверджено"]
   ].forEach(pair => {
     const item = element("div", "");
     add(item, element("strong", "", pair[1]), element("small", "", pair[0]));
     info.appendChild(item);
   });
   pane.appendChild(info);
-  main.appendChild(pane);
-  const spacer = element("div", "");
-  main.appendChild(spacer);
+  panes.database.appendChild(pane);
   await renderTable("/devices", "Реєстр пристроїв", ["Ключ", "Тип", "Модель", "Зареєстровано"],
-    ["device_key", "kind", "model", "commissioned_at_utc"], cycle);
+    ["device_key", "kind", "model", "commissioned_at_utc"], cycle,panes.database);
 }
     return Object.freeze({renderSystem,renderSettings});
   }
