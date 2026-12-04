@@ -17,6 +17,19 @@
  const reducedMotion=typeof root.matchMedia==="function"?root.matchMedia("(prefers-reduced-motion: reduce)"):{matches:false};
  // The archive loader and exact-frame loader both normalize before passing
  // these immutable-by-convention arrays to the view. Build once per array.
+ // Cursor readout: original measurement time, bounded earlier value only.
+ function priorPoint(points,stamp){
+   if(!Array.isArray(points)||!stamp)return null;
+   const t=Date.parse(stamp);if(!Number.isFinite(t))return null;
+   let lo=0,hi=points.length;
+   while(lo<hi){const mid=(lo+hi)>>>1;if(points[mid].timestamp<=stamp)lo=mid+1;else hi=mid;}
+   const p=points[lo-1];return p&&t-Date.parse(p.timestamp)>=0&&t-Date.parse(p.timestamp)<=90000?p:null;
+ }
+ function cursorValue(p,line,stamp){
+   if(!p)return "—";
+   const lag=Math.max(0,Math.round((Date.parse(stamp)-Date.parse(p.timestamp))/1000));
+   return M.pretty(p.number,3)+" "+(p.unit||(line.id==="soc"?"%":"кВт"))+(p.timestamp!==stamp?" · −"+lag+" с":"");
+ }
  const exactPointIndexes=new WeakMap();
  function exactPoint(points,stamp){
   if(!points?.length)return null;
@@ -544,14 +557,14 @@
    }
    if(!chosenTime||!timestamps.includes(chosenTime))chosenTime=timestamps.at(-1);
    const active=present.map(line=>{
-    const v=exactPoint(line.points,chosenTime);
+    const v=exactPoint(line.points,chosenTime)||priorPoint(line.points,chosenTime);
     const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
     const label=h("small","",line.label);label.style.color=line.color;
-    put(stat,label,h("strong","",v?M.pretty(v.number)+" "+(v.unit||(line.id==="soc"?"%":"кВт"))+(line.id==="battery"?(v.number<0?" · Заряд":v.number>0?" · Розряд":" · Очікування"):""):"—"));
+    put(stat,label,h("strong","",cursorValue(v,line,chosenTime)));
     if(config.openArchivePoint && v){
       const link=h("button","rv7-range","Відкрити в архіві");
       link.type="button";link.setAttribute("aria-label","Відкрити в архіві · "+line.label);
-      link.onclick=()=>config.openArchivePoint(line.key,chosenTime,line.device?.device_key);
+      link.onclick=()=>config.openArchivePoint(line.key,v.timestamp,line.device?.device_key);
       stat.appendChild(link);
     }
     return stat;
@@ -565,10 +578,10 @@
     if(typeof config.frameLoader==="function"){
      loadExactFrame(selectedStamp).then(result=>{
       if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
-      const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):[]};});
+      const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):l.points};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
       onFrame(selectedStamp,[...exact,...outputs]);
-      present.forEach((line,i)=>{const r=exactPoint(exact.find(x=>x.id===line.id)?.points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=r?M.pretty(r.number)+" "+(r.unit||(line.id==="soc"?"%":"кВт"))+(line.id==="battery"?(r.number<0?" · Заряд":r.number>0?" · Розряд":" · Очікування"):""):"—";});
+      present.forEach((line,i)=>{const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link&&r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);});
      }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Точний кадр недоступний. Показано лише точки графіка.";});
     }
    }else if(!explicitSelection)onRestore?.();
@@ -877,14 +890,14 @@
     const deviceRows=(snap.devices||[]).map(d=>{
       const archive={};
       for(const row of series.filter(s=>s.device?.device_key===d.device_key)){
-        const p=exactPoint(row.points,timestamp);
+        const p=exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp);
         if(p)archive[row.key]={value_decimal:p.number,
           unit:p.unit||M.read(d.values,row.key,d).unit,
-          observed_at_utc:p.timestamp,quality:p.quality,sign_verified:false,register_verified:false};
+          observed_at_utc:p.timestamp,quality:p.quality,sign_verified:false,register_verified:false,report_only:["load_power","grid_power","battery_power"].includes(row.key)};
       }
       return {...d,values:archive};
     });
-    config.onArchiveDay?.(kyivDay(timestamp),timestamp,series.some(row=>exactPoint(row.points,timestamp)));
+    config.onArchiveDay?.(kyivDay(timestamp),timestamp,series.some(row=>exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp)));
     statusDate.textContent=M.ukTime(timestamp);
     statuses.firstChild.className="rv7-pill is-archive";
     displayed=M.snapshot({...config,devices:deviceRows,
