@@ -205,7 +205,15 @@ SOURCE = "rakurs_full_scan"
 # A singleton which failed is retried later, not permanently classified absent.
 RETRY_SECONDS = 3600
 MAX_REQUESTS = 32
-MAX_SECONDS = 12
+MAX_SECONDS = 20
+# Configuration blocks are read independently of the optional module discovery.
+# The identity/atomic rated-power span includes both words 20 and 21.
+CONFIG_SPANS = ((10,1),(19,4),(36,1),(61,4),
+    *tuple((a,min(8,192-a)) for a in range(98,192,8)),
+    (210,8),(218,6),(231,7),(340,2))
+FAST = ((0,8),(11,8),(19,4),(604,105),(650,10))
+SLOW = tuple(g for g in PRIORITY if g not in FAST and g!=(19,2))
+EXTENDED_RETRY_SECONDS = 3600
 _STATES = {}
 
 
@@ -241,23 +249,51 @@ class Sweep:
         extra=[(a,n) for a,n in ATOMIC_SPANS
                if not any(lo<=a and a+n<=lo+count for lo,count in base+core)]
         self.queue = deque((a,n,0.0) for a,n in base+extra)
-        self.priority_after = {group:0.0 for group in PRIORITY+POWER_PRIORITY}
+        self.priority_after = {group:0.0 for group in set(PRIORITY+POWER_PRIORITY+FAST+CONFIG_SPANS)}
+        self.config_queue = deque(CONFIG_SPANS)
+        self.slow_queue = deque(SLOW)
+        self.extended_after = 0.0
         self.observed = set()
         self.attempted = set()
 
-    def next(self, now):
+    def next(self, now, *, extended=None):
         for _ in range(len(self.queue)):
             a, n, after = self.queue.popleft()
-            if after <= now:
+            is_extended=a>=10000
+            if after <= now and (extended is None or is_extended==extended):
                 return a, n
             self.queue.append((a, n, after))
         return None
+
+    def priority_cycle(self, now):
+        # Start with identity and real active power; rotate other priorities.
+        # Take at most two settings groups before the remaining telemetry.
+        fast=[g for g in FAST if self.priority_after[g]<=now]
+        def rotate(queue, count):
+            result=[]
+            for _ in range(len(queue)):
+                if len(result)>=count:break
+                g=queue.popleft();queue.append(g)
+                if self.priority_after[g]<=now and g not in fast:
+                    result.append(g)
+            return result
+        config=rotate(self.config_queue,2)
+        slow=rotate(self.slow_queue,len(self.slow_queue))
+        self.slow_queue.rotate(-1)
+        # Interleave two config groups with remaining telemetry. Retain
+        # the queue rotation across cycles even if budget runs out.
+        return deque(dict.fromkeys(fast+config+slow))
 
     def result(self, start, count, status, code, now):
         self.attempted.update(range(start, start + count))
         if status == "ok":
             self.observed.update(range(start, start + count))
             self.queue.append((start, count, now))
+        elif start>=10000:
+            # The physical audit found timeouts throughout optional BMS ranges.
+            # Do not explode every timeout into many failing singleton probes.
+            # Retain the group for bounded retry; this is not an absent verdict.
+            self.queue.append((start,count,now+EXTENDED_RETRY_SECONDS))
         elif count > 1 and (status == "timeout" or (status == "exception" and code == 2)):
             half = count // 2
             self.queue.append((start, half, now))
@@ -279,7 +315,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
     state = _STATES.setdefault(ident, Sweep())
     limit = min(deadline, monotonic() + MAX_SECONDS)
     attempted = saved = failures = consecutive = 0
-    urgent=deque(g for g in PRIORITY+POWER_PRIORITY if state.priority_after[g]<=monotonic())
+    urgent=state.priority_cycle(monotonic())
+    ordinary_attempted=0
     while attempted < MAX_REQUESTS and consecutive < 3:
         if not permit():
             break
@@ -292,10 +329,24 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
             break
         if monotonic() + int(fresh["timeout_ms"]) / 1000 > limit:
             break
+        # After the first critical/config requests, reserve a normal sweep
+        # opportunity before draining all other priorities. Never allow a
+        # burst of optional high-address timeouts to consume the cycle.
         priority=bool(urgent)
-        group=urgent.popleft() if priority else state.next(monotonic())
+        group=None
+        if attempted>=7 and ordinary_attempted==0:
+            group=state.next(monotonic(),extended=False)
+            if group is not None:priority=False
+        if group is None and urgent:
+            group=urgent.popleft();priority=True
         if group is None:
-            break
+            priority=False
+            if state.extended_after<=monotonic():
+                group=state.next(monotonic(),extended=True)
+                if group is not None:state.extended_after=monotonic()+60
+            if group is None:group=state.next(monotonic(),extended=False)
+        if group is None:break
+        if not priority:ordinary_attempted+=1
         address, count = group
         attempted += 1
         try:
@@ -340,6 +391,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
                     state.observed.update(range(address,address+count))
                 # A failed priority group remains in the ordinary sweep and is
                 # retried as a priority after a bounded cooldown.
+                # Configuration and slow telemetry are scheduled by rotation,
+                # not a fixed head of the queue; fast readings recur each cycle.
                 state.priority_after[group]=monotonic()+(0 if status=="ok" else 60)
             else:
                 state.result(address, count, status, frame.get("exception_code"), monotonic())
@@ -360,7 +413,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
             LOG.warning("Supplemental read rejected device=%s address=%d count=%d error=%s",
                         device["device_key"], address, count, type(exc).__name__)
     report = {"attempted_groups": attempted, "saved_groups": saved,
-              "failed_groups": failures, "observed_addresses": len(state.observed),
+              "failed_groups": failures, "ordinary_groups": ordinary_attempted,
+              "observed_addresses": len(state.observed),
               "attempted_addresses": len(state.attempted),
               "planned_addresses": sum(n for _, n in supplemental_plan())}
     LOG.info("Supplemental register coverage device=%s %s", device["device_key"], report)
