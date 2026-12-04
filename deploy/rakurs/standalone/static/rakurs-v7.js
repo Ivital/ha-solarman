@@ -57,7 +57,11 @@
  function source(snap,id){
   if(id==="pv1")return snap.sources[0].reading;
   if(id==="pv2")return snap.sources[1].reading;
-  if(id==="inv1"||id==="inv2")return M.inverterFlows(snap)[Number(id.slice(-1))-1];
+  if(id==="inv1"||id==="inv2"){
+   const slot=Number(id.slice(-1))-1,device=snap.sources[slot]?.device;
+   const report=M.read(device?.values,"output_power",device);
+   return M.inverterFlows(snap)[slot]||(report.valid&&report.register_verified&&report.reported_quality==="good"?report:null);
+  }
   if(id==="load")return snap.reports.load_power.reading;
   if(id==="grid")return snap.reports.grid_power.reading;
   if(id==="battery")return snap.reports.battery_soc.reading;
@@ -218,6 +222,7 @@
  }
  let sceneSerial=0;
  function reportIssue(reports){
+  if(reports.some(r=>r?.reading?.report_only))return {code:"report_only",label:"Звіт · не сума"};
   if(reports.some(r=>r?.comparison?.status==="unit_mismatch"))return {code:"unit_mismatch",label:"Різні одиниці виміру"};
   if(reports.some(r=>r?.conflict))return {code:"conflict",label:"Розбіжність синхронних звітів"};
   if(reports.some(r=>r?.comparison?.status==="unaligned"))return {code:"unaligned",label:"Різні часові мітки"};
@@ -238,10 +243,10 @@
    for(const radius of (mobile?[26,39]:[49,61,84]))svg.appendChild(s("circle",{cx:hx,cy:hy,r:radius,class:"rv7-holo-ring",fill:"none","stroke-dasharray":radius===61?"2 8":"none","aria-hidden":"true"}));
   }
   for(const [id,path] of g.paths){
-   const inv=id.startsWith("inv"),output=inv?source(snap,id):null;
+   const inv=id.startsWith("inv"),output=inv?M.inverterFlows(snap)[Number(id.slice(-1))-1]:null;
    // Use explicitly verified reported AC output for the inverter branch.
    const reading=inv?(output?.valid?output:null):id==="battery"?snap.reports.battery_power.reading:source(snap,id);
-   const direction=inv?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):id==="battery"?M.sharedFlow(snap.reports.battery_power,"battery_power").direction:id==="grid"?M.sharedFlow(snap.reports.grid_power,"grid_power").direction:reading?.valid&&reading.number>0?"forward":"unknown";
+   const direction=inv?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):id==="battery"?M.sharedFlow(snap.reports.battery_power,"battery_power").direction:id==="grid"?M.sharedFlow(snap.reports.grid_power,"grid_power").direction:reading?.valid&&!reading.report_only&&reading.number>0?"forward":"unknown";
    const appearance=M.flowAppearance(reading,direction),tone=id.startsWith("pv")?"pv":inv?(appearance?"output":"neutral"):id;
    const wire=s("path",{d:path,"data-flow":id,...(reading?.valid?{"data-flow-kw":reading.number}:{}),class:"rv7-monitor-wire flow-"+tone+(appearance?" is-active":" is-idle")});
    if(inv&&reading?.valid)wire.appendChild(s("title",{},"AC-вихід: "+M.fmt(reading)));
@@ -740,7 +745,7 @@
   const statuses=h("div","rv7-status");
   statuses.appendChild(h("span","rv7-pill is-"+snap.data_state,
    snap.data_state==="archive"?"◷ Архів":
-    snap.data_state==="live"?"● Онлайн":"○ Немає даних"));
+    snap.data_state==="live"?(snap.system_verified?"● Онлайн":"● Онлайн · частково"):"○ Немає даних"));
   const statusDate=h("span","rv7-pill rv7-status-date",snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"");
   if(snap.updated_at_utc)statuses.appendChild(statusDate);
   if(config.status?.collector?.enabled===false)statuses.appendChild(h("span","rv7-pill is-polling-off","Опитування вимкнено"));
@@ -800,12 +805,12 @@
     paintedSnapshot=displayed;paintedScene=sceneMode;
     const mobile=diagram(displayed,show,true);
     const pv=displayed.sources.map(item=>item.reading);
-    const sum=pv.length===2&&pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit)?M.fmt({...pv[0],number:pv[0].number+pv[1].number}):"—";
+    const sum=pv.length===2&&(displayed.show_aggregate_pv||pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit))?M.fmt({...pv[0],number:pv[0].number+pv[1].number}):"—";
     solarTotal.textContent="Сонце разом · "+sum;
     const bat=displayed.reports.battery_power,grid=displayed.reports.grid_power,gridReading=grid.reading;
     const batteryMagnitude=bat.reading.valid?M.fmt({...bat.reading,number:Math.abs(bat.reading.number)}):"—";
     const rows=[
-      ["pv","Генерація PV",sum,"Сума синхронних показів"],
+      ["pv","Генерація PV",sum,displayed.show_aggregate_pv?"Сума свіжих показів":"Сума синхронних показів"],
       ["load","Споживання",M.fmt(displayed.reports.load_power.reading),reportIssue([displayed.reports.load_power])?.label||"Спільне навантаження"],
       ["battery","Заряд АКБ",M.fmt(displayed.reports.battery_soc.reading),reportIssue([bat,displayed.reports.battery_soc])?.label||(M.sharedFlow(bat,"battery_power").label+" · "+batteryMagnitude)],
       ["grid","Мережа",M.fmt(gridReading.valid?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),reportIssue([grid])?.label||M.sharedFlow(grid,"grid_power").label]
@@ -890,7 +895,7 @@
    },()=>{
     displayed=snap;if(snap.updated_at_utc)config.onArchiveDay?.(kyivDay(snap.updated_at_utc),snap.updated_at_utc);statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";
     statuses.firstChild.className="rv7-pill is-"+snap.data_state;
-    statuses.firstChild.textContent=snap.data_state==="live"?"● Онлайн":snap.data_state==="archive"?"◷ Архів":"○ Немає даних";paint();
+    statuses.firstChild.textContent=snap.data_state==="live"?(snap.system_verified?"● Онлайн":"● Онлайн · частково"):snap.data_state==="archive"?"◷ Архів":"○ Немає даних";paint();
     diagramCard.querySelector(".rv7-card-meta").textContent=
       snap.data_state==="live"?"Поточний стан":"Збережений стан";
    });
