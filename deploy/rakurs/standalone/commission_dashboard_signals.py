@@ -57,7 +57,7 @@ def apply_existing(cur, b, signal):
     print("BACKFILL",b["device_id"],signal["signal_key"],"inserted",inserted,"legacy_collisions",collisions,flush=True)
     return inserted
 
-def seed_new(db,cur,b):
+def seed_new(db,cur,b,cache):
     # Backfill only recent verified physical frames for newly approved fields;
     # never reset the global live position or splice separate wire responses.
     cur.execute(FRAME_SQL+"WHERE p.device_id=%s AND p.quality='good' "
@@ -65,13 +65,16 @@ def seed_new(db,cur,b):
                 "AND f.status='ok' AND f.function_code=3 AND f.start_address<=%s "
                 "AND f.start_address+f.requested_count>=%s "
                 "AND f.captured_at_utc>=UTC_TIMESTAMP(6)-INTERVAL 30 MINUTE "
-                "ORDER BY f.captured_at_utc DESC,f.id DESC LIMIT 32",
+                "ORDER BY f.captured_at_utc DESC,f.id DESC LIMIT 4",
                 (b["device_id"],b["start_address"],b["start_address"]+binding_span(b)))
     frames=cur.fetchall()
     written=0
     for raw in reversed(frames):
-        frame=verified_frame(cur,raw)
-        identity=identity_for(cur,frame,{int(k) for k in parse_json(b["identity_words_json"])})
+        key=(raw['frame_id'],tuple(sorted(int(k) for k in parse_json(b['identity_words_json']))))
+        if key not in cache:
+            frame=verified_frame(cur,raw)
+            cache[key]=(frame,identity_for(cur,frame,set(key[1])))
+        frame,identity=cache[key]
         result=decode_binding(b,frame,identity)
         written+=int(write_decoded(db,b,frame,result))
     print("NEW_SEED",b["device_id"],b["start_address"],written,flush=True)
@@ -130,6 +133,7 @@ def main():
                 return
             inserted=sum(apply_existing(cur,b,s) for b,s in ready)
             added=0
+            seed_cache={}
             for b in plans:
                 field=next(f["field_key"] for f in NEW+BMS if f["signal_key"] and f["addresses"][0]==b["start_address"])
                 previous=by_field.get((b["device_id"],field))
@@ -147,7 +151,7 @@ def main():
                              b["start_address"],b["word_count"],json.dumps(b["rule_json"]),json.dumps(b["identity_words_json"]),
                              "V86.9 reviewed physical P3 field; per-inverter report; no site aggregate approval"))
                 added+=1
-                seed_new(db,cur,b)
+                seed_new(db,cur,b,seed_cache)
         db.commit()
         print("DASHBOARD_HISTORY=PASS INSERTED",inserted,"NEW_BINDINGS",added,"CHECKPOINT_PRESERVED",checkpoint,flush=True)
     except BaseException:
