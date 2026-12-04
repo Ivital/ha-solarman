@@ -10,7 +10,7 @@ import os
 import logging
 
 from .poll_worker import poll_probe, ready_devices
-from .modbus_archive import persist
+from .modbus_archive import persist, normalize
 from .register_decoder import plan_candidate_reads
 
 LOG = logging.getLogger(__name__)
@@ -108,6 +108,94 @@ CATALOG_RANGES = (
     (10776, 10785),
     (20000, 20010),
 )
+# Status, relays and alarm/fault words, contiguous reads before the wide sweep.
+PRIORITY = ((500, 1), (220, 2), (552, 7))
+# Preserve co-located multiword field layouts in a single response even
+# when a base scan block boundary bisects a field. Distant words are not joined.
+ATOMIC_SPANS = (
+    (3, 5),
+    (11, 5),
+    (16, 3),
+    (20, 2),
+    (62, 3),
+    (516, 2),
+    (518, 2),
+    (522, 2),
+    (524, 2),
+    (527, 2),
+    (534, 2),
+    (537, 2),
+    (553, 2),
+    (555, 4),
+    (650, 7),
+    (651, 7),
+    (652, 7),
+    (653, 7),
+    (664, 5),
+    (665, 5),
+    (666, 5),
+    (667, 5),
+    (10032, 8),
+    (10058, 2),
+    (10060, 2),
+    (10070, 8),
+    (10096, 2),
+    (10098, 2),
+    (10108, 8),
+    (10134, 2),
+    (10136, 2),
+    (10146, 8),
+    (10172, 2),
+    (10174, 2),
+    (10184, 8),
+    (10210, 2),
+    (10212, 2),
+    (10222, 8),
+    (10248, 2),
+    (10250, 2),
+    (10260, 8),
+    (10286, 2),
+    (10288, 2),
+    (10298, 8),
+    (10324, 2),
+    (10326, 2),
+    (10336, 8),
+    (10362, 2),
+    (10364, 2),
+    (10374, 8),
+    (10400, 2),
+    (10402, 2),
+    (10412, 8),
+    (10438, 2),
+    (10440, 2),
+    (10450, 8),
+    (10476, 2),
+    (10478, 2),
+    (10488, 8),
+    (10514, 2),
+    (10516, 2),
+    (10526, 8),
+    (10552, 2),
+    (10554, 2),
+    (10564, 8),
+    (10590, 2),
+    (10592, 2),
+    (10602, 8),
+    (10628, 2),
+    (10630, 2),
+    (10640, 8),
+    (10666, 2),
+    (10668, 2),
+    (10678, 8),
+    (10704, 2),
+    (10706, 2),
+    (10716, 8),
+    (10742, 2),
+    (10744, 2),
+    (10754, 8),
+    (10780, 2),
+    (10782, 2),
+)
 SOURCE = "rakurs_full_scan"
 # A singleton which failed is retried later, not permanently classified absent.
 RETRY_SECONDS = 3600
@@ -141,7 +229,14 @@ def identity(d):
 
 class Sweep:
     def __init__(self):
-        self.queue = deque((a, n, 0.0) for a, n in supplemental_plan())
+        base = supplemental_plan()
+        core = [(g["start_address"],g["register_count"]) for g in plan_candidate_reads()["requests"]
+                if g["function_code"]==3]
+        # Only add atomic spans not already contained in a base/core request.
+        extra=[(a,n) for a,n in ATOMIC_SPANS
+               if not any(lo<=a and a+n<=lo+count for lo,count in base+core)]
+        self.queue = deque((a,n,0.0) for a,n in base+extra)
+        self.priority_after = {group:0.0 for group in PRIORITY}
         self.observed = set()
         self.attempted = set()
 
@@ -179,6 +274,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
     state = _STATES.setdefault(ident, Sweep())
     limit = min(deadline, monotonic() + MAX_SECONDS)
     attempted = saved = failures = consecutive = 0
+    urgent=deque(g for g in PRIORITY if state.priority_after[g]<=monotonic())
     while attempted < MAX_REQUESTS and consecutive < 3:
         if not permit():
             break
@@ -191,7 +287,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
             break
         if monotonic() + int(fresh["timeout_ms"]) / 1000 > limit:
             break
-        group = state.next(monotonic())
+        priority=bool(urgent)
+        group=urgent.popleft() if priority else state.next(monotonic())
         if group is None:
             break
         address, count = group
@@ -200,7 +297,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
             if heartbeat is not None:
                 heartbeat()
             if monotonic() + int(fresh["timeout_ms"]) / 1000 > limit:
-                state.queue.appendleft((address, count, 0.0))
+                if not priority:
+                    state.queue.appendleft((address, count, 0.0))
                 break
             payload = poll_probe(dict(fresh, function_code=3,
                 register_address=address, register_count=count))
@@ -213,11 +311,32 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
                 raise ValueError("Unexpected supplemental frame identity")
             # Keep real failure frames as diagnostics; never synthesize samples.
             payload = dict(payload, ingest_source=SOURCE)
-            receipt = persist(db, payload)
+            if os.getenv("RAKURS_RAW_REGISTER_EVENTS_APPROVED")=="YES":
+                from .raw_register_events import persist_changes
+                db.begin()
+                try:
+                    receipt=persist(db,payload,manage_transaction=False)
+                    if receipt["status"]!="saved":
+                        raise ValueError("Supplemental capture not saved")
+                    persist_changes(db,fresh["id"],normalize(payload),receipt["poll_id"])
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    raise
+            else:
+                receipt = persist(db, payload)
             if receipt["status"] != "saved":
                 raise ValueError("Supplemental capture not saved")
             status = frame["status"]
-            state.result(address, count, status, frame.get("exception_code"), monotonic())
+            if priority:
+                state.attempted.update(range(address,address+count))
+                if status=="ok":
+                    state.observed.update(range(address,address+count))
+                # A failed priority group remains in the ordinary sweep and is
+                # retried as a priority after a bounded cooldown.
+                state.priority_after[group]=monotonic()+(0 if status=="ok" else 60)
+            else:
+                state.result(address, count, status, frame.get("exception_code"), monotonic())
             if status == "ok" and payload["quality"] == "good":
                 saved += 1
                 consecutive = 0
@@ -226,7 +345,10 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
                 consecutive += 1
         except (OSError, ValueError, RuntimeError) as exc:
             # Do not treat an invalid wire reply as an unsupported address.
-            state.queue.append((address, count, monotonic() + RETRY_SECONDS))
+            if priority:
+                state.priority_after[group]=monotonic()+60
+            else:
+                state.queue.append((address, count, monotonic() + RETRY_SECONDS))
             failures += 1
             consecutive += 1
             LOG.warning("Supplemental read rejected device=%s address=%d count=%d error=%s",

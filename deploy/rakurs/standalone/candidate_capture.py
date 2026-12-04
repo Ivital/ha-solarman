@@ -92,7 +92,7 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
             state = "failed_" + type(exc).__name__
             break
     supplemental = None
-    if state == "complete" and os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") == "YES":
+    if state in ("complete","partial") and any(r["frame_status"]=="ok" for r in receipts) and os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") == "YES":
         from .full_register_scan import capture_supplemental
         def still_allowed():
             if permit is not None:

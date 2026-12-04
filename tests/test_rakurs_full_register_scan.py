@@ -40,6 +40,23 @@ class FullRegisterScanTests(unittest.TestCase):
         self.assertEqual({r["address"] for r in json.loads(catalog) if r["fc"]==3},
                          scan.catalog_addresses() | {a for g in plan_candidate_reads()["requests"]
                          if g["function_code"]==3 for a in range(g["start_address"],g["start_address"]+g["register_count"])})
+    def test_atomic_layout_and_priority(self):
+        path=ROOT/"deploy/rakurs/modbus_full_catalog.json"
+        fields=json.loads(path.read_text())["field_definitions"]
+        catalog=scan.catalog_addresses()
+        for f in fields:
+            for layout in f["register_sets"]:
+                if len(layout)<2:continue
+                start=min(layout);count=max(layout)-start+1
+                if count<=8 and set(range(start,start+count))<=catalog:
+                    self.assertIn((start,count),scan.ATOMIC_SPANS)
+        self.assertEqual(scan.PRIORITY,((500,1),(220,2),(552,7)))
+        self.assertTrue(all(set(range(a,a+n))<=catalog for a,n in scan.ATOMIC_SPANS))
+    def test_raw_bit_changes(self):
+        from standalone.raw_register_events import changed_bits
+        self.assertEqual(changed_bits(0b1001,0b0110),([1,2],[0,3]))
+        self.assertEqual(changed_bits(65535,65535),([],[]))
+        with self.assertRaises(ValueError):changed_bits(-1,0)
     def test_split_and_singleton_retry(self):
         state=scan.Sweep()
         state.queue.clear()

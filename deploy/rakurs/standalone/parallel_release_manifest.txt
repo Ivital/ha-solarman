@@ -6,6 +6,7 @@ poll_worker.py
 register_decoder.py
 candidate_capture.py
 full_register_scan.py
+raw_register_events.py
 parallel_support.py
 modbus_archive.py
 modbus_wire.py
