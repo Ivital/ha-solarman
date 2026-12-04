@@ -1,0 +1,32 @@
+name: RAKURS V87 Flow QA
+on:
+  push:
+    branches:
+      - fix/rakurs-v87-flow-directions
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flow-qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Real Node regression
+        run: |
+          node --check deploy/rakurs/standalone/static/rakurs-v7-model.js
+          node --check deploy/rakurs/standalone/static/rakurs-v7.js
+          node tests/test_rakurs_v7_model.js
+          bash -n deploy/rakurs/standalone/deploy_flow_directions.sh
+      - name: Install isolated browser
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.56.0
+          python -m playwright install --with-deps chromium
+      - name: Verify actual SVG markers
+        run: python tests/test_rakurs_v87_flow_directions.py
