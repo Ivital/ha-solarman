@@ -87,7 +87,7 @@ try:
                 if key=="grid_export_total" and n==15:val=Decimal(1)
                 if key=="battery_charge_total" and n==27:val=None
                 rows.append((d,ids[key],stamp,val,"good"))
-    many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",rows)
+    many("INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,value_decimal,quality) VALUES(%s,%s,%s,%s,%s)",rows)
     with patch.object(module,"rows",side_effect=record):
         actual=module.profile_counter_rows(1,keys,bounds)
         other=module.profile_counter_rows(2,("pv_energy_total",),bounds)
@@ -156,7 +156,7 @@ try:
                 if d==2 and i==1:continue
                 val=None if key=="battery_charge_total" and i==2 else Decimal(0 if key=="grid_export_total" and i==1 else 100+i)
                 extra.append((d,ids[key],t,val,"good"))
-    many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",extra)
+    many("INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,value_decimal,quality) VALUES(%s,%s,%s,%s,%s)",extra)
     with patch.object(module,"rows",side_effect=record):
         devices=[{"id":1,"slot_no":1,"device_key":"one"},{"id":2,"slot_no":2,"device_key":"two"}]
         for day in (datetime(2026,10,25),datetime(2026,11,25),datetime(2026,12,1)):
@@ -183,8 +183,8 @@ try:
                 None if k==bms_keys[0] and n==47 else 0 if k==bms_keys[1] and n==47 else Decimal("3.2")+Decimal(d)/100,
                 "unknown" if k==bms_keys[0] and n==47 else "good")
                for d in (1,2) for k in bms_keys[first:min(first+80,len(bms_keys)-1)] for n in range(48)]
-        many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",batch)
-    many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",
+        many("INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,value_decimal,quality) VALUES(%s,%s,%s,%s,%s)",batch)
+    many("INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,value_decimal,quality) VALUES(%s,%s,%s,%s,%s)",
          [(1,bms_ids[k],base,Decimal("99"),"good") for k in noise[:7]])
     def bms_candidate(device):
         with patch.object(module,"selected_overview_device_id",return_value=device),patch.object(module,"rows",side_effect=record):
@@ -208,7 +208,7 @@ try:
     first_at,last_at=full_year[0][0],full_year[-1][1]
     intervals=int((last_at-first_at).total_seconds()/300)
     for first in range(0,intervals+1,4000):
-        many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",
+        many("INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,value_decimal,quality) VALUES(%s,%s,%s,%s,%s)",
              [(1,ids["pv_energy_total"],first_at+timedelta(minutes=5*n),
                Decimal(100)+Decimal(n)/10,"good") for n in range(first,min(first+4000,intervals+1))])
     def annual_candidate():
@@ -249,7 +249,7 @@ try:
         for d in (1,2):
             for h,v in [(0,Decimal(99)),(2,Decimal(10+d)),(12,Decimal(0) if i==3 else Decimal(i+d)),(13,None)]:
                 solar_rows.append((d,solar_id,midnight+timedelta(hours=h,microseconds=9),v,"good"))
-    many("INSERT INTO rakurs_samples VALUES(%s,%s,%s,%s,%s)",solar_rows)
+    many("INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,value_decimal,quality) VALUES(%s,%s,%s,%s,%s)",solar_rows)
     def legacy_daily(device):
         out=[]
         local=start.replace(tzinfo=timezone.utc).astimezone(zone).replace(hour=0,minute=0,second=0,microsecond=0)

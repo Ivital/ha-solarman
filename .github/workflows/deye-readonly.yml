@@ -82,6 +82,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_rakurs_manual_poll.py' -v
           python -m unittest discover -s tests -p 'test_rakurs_full_register_scan.py' -v
           python -m unittest discover -s tests -p 'test_rakurs_verified_decode.py' -v
+          bash -n deploy/rakurs/standalone/deploy_production_capture.sh
+          python -m py_compile deploy/rakurs/standalone/production_migrate.py deploy/rakurs/standalone/commission_production_pair.py
       - name: Validate Windows MySQL retirement script syntax (no execution)
         shell: pwsh
         run: |
