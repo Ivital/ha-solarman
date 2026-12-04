@@ -69,7 +69,9 @@ def main():
                and (b["signal_id"] is None or (b["device_id"],b["signal_id"]) not in used)]
         print("V88_PROFILE_FIELDS",len(profile),"ELIGIBLE_NEW",len(plans),"BMS_DEVICES",sorted(bms_devices),flush=True)
         if not plans:
-            raise ValueError("No new verified bindings; no changes")
+            db.rollback()
+            print("V88_NO_NEW_ELIGIBLE=YES; MYSQL_WRITES=0",flush=True)
+            return
         if not args.apply:
             db.rollback()
             print("V88_BULK_REVIEW=PASS MYSQL_WRITES=0")
@@ -87,7 +89,9 @@ def main():
             if {(x["device_id"],x["field_id"],x["signal_id"]) for x in current}!={(x["device_id"],x["field_id"],x["signal_id"]) for x in existing}:
                 raise ValueError("Bindings changed during review; no writes")
             cache={}
+            applied=0
             for b in plans:
+                cur.execute("SAVEPOINT v88_binding")
                 cur.execute("INSERT INTO rakurs_decoder_bindings "
                             "(device_id,field_id,signal_id,serial_number,mapping_revision,function_code,start_address,word_count,"
                             "rule_json,identity_words_json,evidence_note,approved_at_utc,enabled) "
@@ -95,11 +99,16 @@ def main():
                             (b["device_id"],b["field_id"],b["signal_id"],b["serial_number"],b["mapping_revision"],
                              b["function_code"],b["start_address"],b["word_count"],json.dumps(b["rule_json"]),
                              json.dumps(b["identity_words_json"]),"V88 explicit LV P3 read-only profile; verified physical archive"))
-                seed_new(db,cur,b,cache,lookback_minutes=1440 if b['field_id'] in static_ids else 30)
+                seeded=seed_new(db,cur,b,cache,lookback_minutes=1440 if b['field_id'] in static_ids else 30)
+                if not seeded:
+                    cur.execute("ROLLBACK TO SAVEPOINT v88_binding")
+                    print("DEFER_UNSEEDED",b["device_id"],b["field_id"],flush=True)
+                else:applied+=1
+                cur.execute("RELEASE SAVEPOINT v88_binding")
             cur.execute("SELECT COUNT(*) AS n FROM rakurs_decoder_bindings WHERE enabled=1")
             count=cur.fetchone()["n"]
         db.commit()
-        print("V88_BULK_APPLIED",len(plans),"TOTAL_ENABLED",count,"CHECKPOINT_PRESERVED",checkpoint,flush=True)
+        print("V88_BULK_APPLIED",applied,"TOTAL_ENABLED",count,"CHECKPOINT_PRESERVED",checkpoint,flush=True)
     except BaseException:
         db.rollback()
         raise
