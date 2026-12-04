@@ -46,3 +46,8 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 - Increment 4: all five checks PASS. Chromium confirms 300 default plus 380 subtab geometry scenarios; CSS coverage reports 1255 used ranges. Previous short soak: 12 cycles / 7.24 seconds; heap median 5647524 to 6018816 bytes, nodes 776 to 776, listeners 31 to 31, documents 20 to 20.
 - Consolidated catalog rows, measurement typography, forms, table cells and analytics panels into shared density and radius tokens in their existing definitions. Removed superseded catalog padding rules; constrained 3-column period form to datetime forms rather than all settings forms.
 - Lifecycle soak now rotates through all seven tabbed workspaces and returns to the quiescent system route; retains read-only request and renderer lifecycle checks. New execution still pending; separate two-hour acceptance required for final candidate.
+
+## Increment 6 (pending CI)
+- Increment 5: all five checks PASS; 680 geometry cases, 1253 CSS ranges, rotating-workspace soak 12 cycles in 11.19 seconds; heap median 6162392 to 6865796 bytes, nodes 776 to 777, listeners 31 to 31, documents 20 to 20.
+- POA configuration groups per-array geometry/DC/PR and thermal/AC parameters, with shared albedo and collapsible shading/horizon/methodology. Existing inputs, validation, calculations and exports retained. Repeated optimizer result headings removed; baseline and best-angle metadata remain available in candidate disclosures. Functional checks cover initial collapsed state and the same request parameters.
+- Final visual comparison, extended stability and remaining engineering layout review still open.

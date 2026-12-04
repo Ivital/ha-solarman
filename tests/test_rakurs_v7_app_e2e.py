@@ -936,6 +936,9 @@ def run():
                             assert "Потрібна DC потужність" in page.locator(".product-poa-history").inner_text()
                             poa=page.locator(".product-poa-history")
                             assert poa.locator("input[type=number]").count()==19
+                            assert poa.locator(".solar-config-group").count()==7
+                            assert poa.locator(".solar-config-advanced").get_attribute("open") is None
+                            assert poa.locator(".solar-methodology").get_attribute("open") is None
                             geometry=poa.locator(".solar-array-geometry")
                             assert geometry.locator("svg").count()==2
                             tilt=poa.get_by_label("Deye 1 · нахил, °")
@@ -952,6 +955,7 @@ def run():
                             azimuth.fill(original_azimuth)
                             geometry.screenshot(path=str(OUT/f"poa-array-geometry-{width}-{theme}.png"))
                             poa.get_by_label("PV2 · NOCT, °C").fill("55")
+                            poa.locator(".solar-config-advanced > summary").click()
                             poa.get_by_label("PV1 · пропускання прямого, 0–1").fill("0.8")
                             poa.get_by_label("PV1 · горизонт, 12 кутів (°)").fill("30,0,0,0,0,0,0,0,0,0,0,0")
                             preview=poa.locator(".solar-horizon-preview")

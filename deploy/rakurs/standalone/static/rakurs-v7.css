@@ -1225,3 +1225,13 @@ body[data-theme] #content .product-chart-interactive .rakurs-chart-actions{align
 @media(max-width:760px){
  body[data-theme] #content .product-chart-interactive .rakurs-chart-actions>.product-zoom-controls{flex-basis:100%}
 }
+
+/* Scenario inputs are grouped by physical array, not by incidental flex wrapping. */
+body[data-theme] .solar-config-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--rakurs-gap);margin-block:var(--rakurs-gap)}
+body[data-theme] .solar-config-group{min-width:0;margin:0;padding:var(--rakurs-inline-pad);border:1px solid var(--ux-line);border-radius:var(--rakurs-control-radius)}
+body[data-theme] .solar-config-group legend{font-size:12px;font-weight:700;padding-inline:5px;color:var(--ux-title)}
+body[data-theme] .solar-config-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--rakurs-gap);margin:0}
+body[data-theme] .solar-config-advanced,body[data-theme] .solar-methodology{margin-block:var(--rakurs-gap);padding:var(--rakurs-gap);border:1px solid var(--ux-line);border-radius:var(--rakurs-control-radius)}
+body[data-theme] :is(.solar-config-advanced,.solar-methodology)>summary{cursor:pointer;font-weight:650;line-height:1.4}
+body[data-theme] .solar-methodology p{margin-top:var(--rakurs-gap)}
+@media(max-width:760px){body[data-theme] .solar-config-grid{grid-template-columns:minmax(0,1fr)}body[data-theme] .solar-config-fields{grid-template-columns:minmax(0,1fr)}body[data-theme] :is(.solar-config-advanced,.solar-methodology)>summary{min-height:44px}}
