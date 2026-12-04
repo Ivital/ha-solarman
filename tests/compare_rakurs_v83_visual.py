@@ -98,9 +98,7 @@ def pair_images(output,base,current):
         key=tuple(item[k] for k in ("width","theme","route","pane"))
         old=index.get(key)
         match="exact-pane"
-        if old is None:
-            old=index[(item["width"],item["theme"],item["route"],"default")]
-            match="new-pane-vs-old-default"
+        assert old is not None,("unexpected new workspace",key)
         folder=output/"pairs"/str(item["width"])/item["theme"]
         folder.mkdir(parents=True,exist_ok=True)
         target=folder/(item["route"]+"--"+item["pane"]+".png")
@@ -133,7 +131,7 @@ def main():
             finally:browser.close()
         assert sum(r["pane"]=="default" for r in old)==60
         assert sum(r["pane"]=="default" for r in new)==60
-        assert len(new)==144,(len(new),"expected 15 default and 21 extra panes x 4")
+        assert len(new)==len(old)==92,(len(old),len(new),"expected same V82 layout: 15 routes plus 8 extra panes x 4")
         pairs=pair_images(args.output,old,new)
         (args.output/"comparison.json").write_text(json.dumps({"scope":"local identical API fixtures; default disclosure state; viewport and full-page images; manual visual review required","baseline":old,"candidate":new,"pairs":pairs},ensure_ascii=False,indent=2),encoding="utf-8")
         print(f"RAKURS_V83_SCREENSHOT_EVIDENCE=COMPLETE BASELINE={len(old)} CANDIDATE={len(new)} PAIRS={len(pairs)}")

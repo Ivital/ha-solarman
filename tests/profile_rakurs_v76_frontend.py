@@ -30,7 +30,7 @@ TARGETS = {
     "modbus": ".modbus-table tbody tr",
     "registers": ".register-row",
     "settings": ".settings-panel",
-    "system": ".product-health, #content .kv",
+    "system": ".kv",
 }
 
 
@@ -94,14 +94,7 @@ def profile(browser, server, root, release, width, height, theme, trial, journal
         else:
             page.evaluate("(r)=>location.hash='#/'+r",route)
         page.wait_for_function("(r)=>document.body.dataset.route===r",arg=route,timeout=20000).dispose()
-        page.wait_for_function("""s=>[...document.querySelectorAll(s)].some(el=>el.closest('#content'))""",arg=TARGETS[route],timeout=20000).dispose()
-        if route in {"parallel","grid","load","inverter","system"}:
-            # Use first useful overview, not a hidden technical pane.
-            selectors={"parallel":".parallel-devices .parallel-device","grid":".grid-pane-overview .product-metric-summary, .product-metric-catalog .metric",
-                       "load":".load-pane-overview .product-metric-summary, .product-metric-catalog .metric",
-                       "inverter":".inverter-pane-overview .product-metric-summary, .product-metric-catalog .metric",
-                       "system":".product-health, .kv"}
-            page.wait_for_function("""s=>[...document.querySelectorAll(s)].some(el=>el.closest('#content')&&el.checkVisibility()&&el.getBoundingClientRect().width>0)""",arg=selectors[route],timeout=20000).dispose()
+        page.wait_for_function("(s)=>!!document.querySelector('#content '+s)",arg=TARGETS[route],timeout=20000).dispose()
         if route=="overview":
             fixture.wait_rendered(page)
         ready=(perf_counter()-started)*1000
@@ -142,7 +135,7 @@ def profile(browser, server, root, release, width, height, theme, trial, journal
             out.append(measure(route,"cold"))
         # Warm SPA route sequence from an already initialized overview.
         page.goto(origin+"/#/system",wait_until="load")
-        page.wait_for_selector("#content .product-health:visible, #content .kv:visible",timeout=20000)
+        page.wait_for_selector("#content .kv",timeout=20000)
         settle()
         for route in TARGETS:
             out.append(measure(route,"warm"))

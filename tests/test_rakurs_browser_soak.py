@@ -74,19 +74,6 @@ def run(seconds,minimum_cycles,interval):
                          "attached_nodes":evaluate("document.querySelectorAll('*').length")}
                     samples.append(row)
                     print("V69_BROWSER_SAMPLE "+json.dumps(row),flush=True)
-                def workspace_roundtrip(route,selector):
-                    visit(route,selector)
-                    count=evaluate("document.querySelectorAll('#content .solar-tabs button[aria-controls]').length")
-                    assert count>=2,(route,count)
-                    # Select each pane and allow chart observers to process the transition.
-                    for pane in range(count):
-                        evaluate("document.querySelectorAll('#content .solar-tabs button[aria-controls]')["+str(pane)+"].click();true")
-                        wait("document.querySelectorAll('#content .solar-workspace>.solar-pane:not([hidden])').length===1")
-                        time.sleep(.08)
-                    evaluate("document.querySelector('#content .solar-tabs button[aria-controls]').click();true")
-                workspaces=[("pv",".solar-tabs"),("battery",".battery-tabs"),("grid",".grid-tabs"),
-                            ("load",".load-tabs"),("inverter",".inverter-tabs"),("parallel",".parallel-tabs"),
-                            ("trends",".trends-tabs"),("system",".system-tabs")]
                 started=time.monotonic()
                 index=0
                 while index<minimum_cycles or time.monotonic()-started<seconds:
@@ -95,7 +82,6 @@ def run(seconds,minimum_cycles,interval):
                     if interval:time.sleep(interval)
                     visit("trends",".trend-card .product-echarts[data-engine=echarts]")
                     if interval:time.sleep(interval)
-                    workspace_roundtrip(*workspaces[index%len(workspaces)])
                     visit("system",".product-health")
                     quiet()
                     assert not errors,errors[:5]
@@ -118,7 +104,7 @@ def run(seconds,minimum_cycles,interval):
                     summary[key]={"baseline_median":before,"final_median":after,"allowed_growth":budget}
                     assert after-before<=budget,(key,before,after,budget)
                 report={"result":"PASS","cycles":index,"elapsed_seconds":round(time.monotonic()-started,2),
-                        "scope":"local Chromium fixtures; post-GC renderer counters; rotating all eight tabbed workspaces", "summary":summary}
+                        "scope":"local Chromium fixtures; post-GC renderer counters", "summary":summary}
                 (fixture.OUT/"v69-soak-report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
                 print("RAKURS_V69_BROWSER_SOAK=PASS "+json.dumps(report),flush=True)
                 cdp.detach()

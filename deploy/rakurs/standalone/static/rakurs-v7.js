@@ -245,13 +245,8 @@
    const reading=inv?(output?.valid?source(snap,"pv"+id.slice(-1)):null):id==="battery"?snap.reports.battery_power.reading:source(snap,id);
    const direction=inv?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):id==="battery"?M.sharedFlow(snap.reports.battery_power,"battery_power").direction:id==="grid"?M.sharedFlow(snap.reports.grid_power,"grid_power").direction:reading?.valid&&reading.number>0?"forward":"unknown";
    const appearance=M.flowAppearance(reading,direction),tone=id.startsWith("pv")?"pv":inv?(appearance?"output":"neutral"):id;
-   const powerUnit=["кВт","kW","Вт","W"].includes(String(reading?.unit||"").trim());
-   const zero=reading?.valid&&reading.quality!=="conflicting"&&powerUnit&&reading.number===0&&
-     (id!=="battery"&&id!=="grid"||M.sharedFlow(snap.reports[id==="battery"?"battery_power":"grid_power"],id==="battery"?"battery_power":"grid_power").label==="Очікування");
-   const flowState=appearance?"active":zero?"zero":"unavailable";
-   const wire=s("path",{d:path,"data-flow":id,"data-flow-state":flowState,...(reading?.valid?{"data-flow-kw":reading.number}:{}),class:"rv7-monitor-wire flow-"+tone+(appearance?" is-active":" is-idle")});
-   const flowLabel=flowState==="active"?(inv?"Внесок PV у баланс: "+M.fmt(reading)+"; не AC-вихід":M.fmt(reading)):flowState==="zero"?"Нульовий потік":"Напрямок не підтверджено";
-   wire.appendChild(s("title",{},flowLabel));
+   const wire=s("path",{d:path,"data-flow":id,...(reading?.valid?{"data-flow-kw":reading.number}:{}),class:"rv7-monitor-wire flow-"+tone+(appearance?" is-active":" is-idle")});
+   if(inv&&reading?.valid)wire.appendChild(s("title",{},"Внесок PV у баланс: "+M.fmt(reading)+"; не AC-вихід"));
    svg.appendChild(wire);
    if(!appearance)continue;
    wire.setAttribute("stroke-width",appearance.width+5);
@@ -329,10 +324,11 @@
     const geometry=geometrySamples(stream.path,stream.track);if(!geometry)continue;
     const {length,steps,samples}=geometry,count=Math.max(1,Math.ceil(length/112)),particles=[];
     for(let i=0;i<count;i++){
+     const aura=s("path",{d:stream.path,class:"rv7-stream-aura","stroke-width":Math.max(4.5,stream.appearance.width*1.1),opacity:.18});
      const trail=s("path",{d:stream.path,class:"rv7-stream-tail","stroke-width":Math.max(2.5,stream.appearance.width*.7),opacity:.54});
      const light=s("path",{d:stream.path,class:"rv7-stream-light","stroke-width":Math.max(1.4,stream.appearance.width*.3),opacity:.88});
      const head=s("circle",{r:Math.max(2.6,stream.appearance.width*.45),class:"rv7-monitor-comet-head"});
-     stream.dots.append(trail,light,head);particles.push({trail,light,head});
+     stream.dots.append(aura,trail,light,head);particles.push({aura,trail,light,head});
     }
     stream.length=length;stream.samples=samples;stream.steps=steps;stream.particles=particles;
    }
@@ -348,13 +344,9 @@
    stream.particles.forEach((particle,i)=>{
     let pos=(phase*stream.appearance.speed+i*length/count)%length;if(reverse)pos=length-pos;
     const p=at(pos);particle.head.setAttribute("cx",p.x);particle.head.setAttribute("cy",p.y);
-    const edge=Math.min(1,Math.min(pos,length-pos)/Math.min(14,length/4));
-    const alpha=edge*edge*(3-2*edge);
-    particle.head.setAttribute("opacity",alpha.toFixed(3));
-    particle.light.setAttribute("opacity",(.88*alpha).toFixed(3));
-    particle.trail.setAttribute("opacity",(.66*alpha).toFixed(3));
-    tail(particle.trail,pos,Math.min(64,22+stream.appearance.speed*.26));
-    tail(particle.light,pos,Math.min(24,9+stream.appearance.speed*.10));
+    tail(particle.aura,pos,Math.min(78,27+stream.appearance.speed*.3));
+    tail(particle.trail,pos,Math.min(55,18+stream.appearance.speed*.23));
+    tail(particle.light,pos,Math.min(20,8+stream.appearance.speed*.08));
    });
   }
  }
@@ -871,7 +863,7 @@
    syncMotion();
    const foot=h("div","rv7-flow-foot");
    foot.appendChild(h("span","rv7-source-label",
-    "Гілки Deye — внесок PV, не AC-вихід. АКБ, будинок і мережа спільні. Пунктир — непідтверджений напрямок; стрілки — напрямок за даними."));
+    "Умовна схема балансу: гілки Deye — внесок PV; AC — окремий показник виходу. АКБ, будинок і мережа спільні."));
    // The engineering tab and equipment inspectors already provide details.
    diagramCard.appendChild(foot);
    diagramCard.appendChild(frameQuality);
@@ -913,9 +905,6 @@
    const options=h("details","rv7-layout-settings");
    options.appendChild(h("summary","","Налаштування огляду"));
    const panel=h("div","rv7-layout-options");
-   const chartSettings=h("fieldset","rv7-layout-group"),kpiSettings=h("fieldset","rv7-layout-group");
-   chartSettings.appendChild(h("legend","","Графіки та відтворення"));
-   kpiSettings.appendChild(h("legend","","Картки показників"));
    const sizeLabel=h("label","","Висота графіків"),size=h("select","rv7-layout-select");
    for(const [key,label] of [["compact","Компактна"],["normal","Стандартна"],["large","Збільшена"]]){const o=h("option","",label);o.value=key;size.appendChild(o);}size.value=chartDensity;sizeLabel.appendChild(size);
    const speedLabel=h("label","","Швидкість відтворення"),speed=h("select","rv7-layout-select");
@@ -925,8 +914,7 @@
    speed.onchange=()=>{scope.pausePlayback?.();playbackSpeed=Number(speed.value);savePreferences();};
    const phoneLabel=h("label","rv7-mobile-kpi-setting","Картки показників на телефоні"),phoneKpis=h("input");phoneKpis.type="checkbox";phoneKpis.checked=mobileKpis;phoneLabel.appendChild(phoneKpis);
    phoneKpis.onchange=()=>{mobileKpis=phoneKpis.checked;savePreferences();applyKpis();};
-   put(chartSettings,sizeLabel,speedLabel);
-   put(kpiSettings,phoneLabel,h("p","rv7-layout-help","На телефоні картки вимкнено за замовчуванням, щоб не дублювати схему. Схема обладнання завжди доступна."));
+   put(panel,sizeLabel,speedLabel,phoneLabel,h("p","rv7-layout-help","На телефоні картки вимкнено за замовчуванням, щоб не дублювати схему. Схема обладнання завжди доступна."));
    const settingsRows=h("div","rv7-layout-kpis"),names={pv:"Генерація PV",load:"Споживання",battery:"Заряд АКБ",grid:"Мережа"};
    function drawSettings(focusKey,focusDirection){
     settingsRows.replaceChildren();
@@ -944,9 +932,8 @@
    }
    const reset=h("button","rv7-range","Відновити розташування");reset.type="button";
    reset.onclick=()=>{kpiOrder=[...defaultKpis];hiddenKpis.clear();chartDensity="normal";playbackSpeed=1200;chartFirst=false;mobileKpis=false;phoneKpis.checked=false;scope.pausePlayback?.();size.value="normal";speed.value="1200";savePreferences();applyKpis();applyDensity();applyOrder();drawSettings();};
-   kpiSettings.appendChild(settingsRows);
-   put(panel,chartSettings,kpiSettings,reset);options.appendChild(panel);applyDensity();drawSettings();
-   put(layout,shell,options);
+   put(panel,settingsRows,reset);options.appendChild(panel);chartCard.appendChild(options);applyDensity();drawSettings();
+   layout.appendChild(shell);
    // Shared report discrepancies are engineering details, not overview notifications.
    const operationalWarnings=snap.warnings.filter(reason=>!reason.startsWith("Покази вузла «"));
    if(operationalWarnings.length){
