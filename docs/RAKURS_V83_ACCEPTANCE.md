@@ -56,3 +56,5 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 - Increment 6: five PR checks PASS.
 - Owner correction: PV2 tilt 95 degrees, not 85; retain azimuth 130. Historical POA/profile validators support 0–180 degrees. The 19 adjustable candidates stay 0–90 degrees; the physical baseline is calculated separately annually and monthly. Seasonal read-only audit uses fixed 95 degrees. V78 system results at 85 degrees must be recalculated on actual archives. No installed profile modified; publish corrected root-owned profile only after accepted deployment. Estimated capacities remain separate.
 - Open-Meteo GTI documented 0–90 degrees; fail closed and expose provider restriction rather than clamp or invent forecasts. MET weather remains separate. Backend tests pending.
+
+- Frontend: scenario tilt field and SVG accept 0–180 degrees; provider limitation displayed without silently substituting geometry. Added browser test at 95° / 130°. Generic unconfigured defaults remain generic; existing installed profile must be updated through administrator publication after release. Pending CI.
