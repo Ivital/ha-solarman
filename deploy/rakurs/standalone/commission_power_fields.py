@@ -27,10 +27,32 @@ def definitions():
     result.append(next(f for f in DEFINITIONS if f["field_key"]=="p3_0021"))
     return result
 
+def input_definitions():
+    # All four LV PV registers belong to one inverter, not two shared nodes.
+    # Current is the signed sum of both battery channels specified by P3.
+    # Battery power and current remain Modbus-only until direction and scope
+    # are compared against the physical installation.
+    return [
+        dict(field_key="p3_0220",name="PV Power",addresses=[672,673,674,675],
+             unit="W",signal_key="pv_power",
+             rule=dict(mode="sum_words",signed=False,scale="1",minimum="0",
+                       maximum="40000",invalid_components=[65535])),
+        dict(field_key="p3_0156",name="Battery Power",addresses=[590],
+             unit="W",signal_key=None,
+             rule=dict(mode="numeric",signed=True,scale="1",minimum="-32000",maximum="32000")),
+        dict(field_key="p3_0160",name="Battery Current",addresses=[591,594],
+             unit="A",signal_key=None,
+             rule=dict(mode="sum_words",signed=True,scale="0.01",minimum="-1000",maximum="1000",
+                       word_offsets=[0,3])),
+    ]
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply",action="store_true")
+    ap.add_argument("--energy-inputs",action="store_true")
     args=ap.parse_args()
+    profile=input_definitions() if args.energy_inputs else definitions()
     db=connect()
     try:
         db.begin()
@@ -39,8 +61,8 @@ def main():
                 cur.execute("START TRANSACTION READ ONLY")
             cur.execute("SELECT COUNT(*) AS n FROM rakurs_decoder_bindings")
             before=cur.fetchone()["n"]
-        plans=review(db,definitions())
-        required=len(definitions())
+        plans=review(db,profile)
+        required=len(profile)
         for device in EXPECTED:
             n=sum(b["device_id"]==device for b in plans)
             print("POWER_ELIGIBLE",device,n,"OF",required,flush=True)
@@ -61,7 +83,7 @@ def main():
                 raise ValueError("Decoder migration missing")
             cur.execute("SELECT device_id,field_id,signal_id,mapping_revision,enabled FROM rakurs_decoder_bindings FOR UPDATE")
             existing=cur.fetchall()
-            if len(existing)!=before or before<89:
+            if len(existing)!=before or before<(123 if args.energy_inputs else 89):
                 raise ValueError("Unexpected existing profile size or concurrent edit")
             by_field={(b["device_id"],b["field_id"]):b for b in existing}
             by_signal={(b["device_id"],b["signal_id"]) for b in existing if b["signal_id"] is not None}
@@ -81,6 +103,7 @@ def main():
                     "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP(6),1)",
                     (b["device_id"],b["field_id"],b["signal_id"],b["serial_number"],b["mapping_revision"],3,
                      b["start_address"],b["word_count"],json.dumps(b["rule_json"]),json.dumps(b["identity_words_json"]),
+                     "V86.7 LV input profile; single-frame P3 components; no shared topology or directional approval" if args.energy_inputs else
                      "V86.5 physical atomic frame; V105.3 and P3 layout; no shared topology or directional approval"))
                 added+=1
             if added:
