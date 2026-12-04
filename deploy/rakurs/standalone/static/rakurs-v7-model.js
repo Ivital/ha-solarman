@@ -146,7 +146,7 @@
       // A projected register is a physical device report, not a verified site total.
       // Prefer the freshest valid report; keep both in the engineer/inspector view.
       if(report.reports.some(r=>r.report_only)){
-        const candidates=report.reports.filter(freshPhysical).sort((a,b)=>Date.parse(b.observed_at_utc)-Date.parse(a.observed_at_utc));
+        const candidates=report.reports.filter(r=>r.report_only&&freshPhysical(r)).sort((a,b)=>Date.parse(b.observed_at_utc)-Date.parse(a.observed_at_utc));
         if(candidates.length)report.reading=candidates[0];
       }
       report.reading={...report.reading,
@@ -172,7 +172,7 @@
     return Object.freeze({
       devices,sharedDevice,source:"MySQL",data_state:isLive?"live":validReadings.length?"archive":"missing",
       updated_at_utc:last,generated,system_verified:systemVerified,
-      show_aggregate_pv:alignedPv&&sources.every(x=>freshPhysical(x.reading)&&x.reading.number>=0&&["кВт","kW"].includes(x.reading.unit)),
+      show_aggregate_pv:alignedPv&&devices.length===2&&devices[0].device_key!==devices[1].device_key&&devices.every(d=>!d.telemetry_error)&&sources.every(x=>freshPhysical(x.reading)&&x.reading.number>=0&&["кВт","kW"].includes(x.reading.unit)),
       pv_time_aligned:alignedPv,
       sources,reports,warnings,read_only:true,
       physical:{pv_arrays:2,inverters:2,load_nodes:1,battery_nodes:1,grid_nodes:1}
