@@ -57,16 +57,18 @@ def apply_existing(cur, b, signal):
     print("BACKFILL",b["device_id"],signal["signal_key"],"inserted",inserted,"legacy_collisions",collisions,flush=True)
     return inserted
 
-def seed_new(db,cur,b,cache):
+def seed_new(db,cur,b,cache,*,lookback_minutes=30):
+    if type(lookback_minutes) is not int or not 1<=lookback_minutes<=1440:
+        raise ValueError("Invalid seed window")
     # Backfill only recent verified physical frames for newly approved fields;
     # never reset the global live position or splice separate wire responses.
     cur.execute(FRAME_SQL+"WHERE p.device_id=%s AND p.quality='good' "
                 "AND p.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
                 "AND f.status='ok' AND f.function_code=3 AND f.start_address<=%s "
                 "AND f.start_address+f.requested_count>=%s "
-                "AND f.captured_at_utc>=UTC_TIMESTAMP(6)-INTERVAL 30 MINUTE "
+                "AND f.captured_at_utc>=UTC_TIMESTAMP(6)-INTERVAL %s MINUTE "
                 "ORDER BY f.captured_at_utc DESC,f.id DESC LIMIT 4",
-                (b["device_id"],b["start_address"],b["start_address"]+binding_span(b)))
+                (b["device_id"],b["start_address"],b["start_address"]+binding_span(b),lookback_minutes))
     frames=cur.fetchall()
     written=0
     for raw in reversed(frames):
