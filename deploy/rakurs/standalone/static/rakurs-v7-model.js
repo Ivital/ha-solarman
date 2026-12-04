@@ -143,11 +143,11 @@
     for(const pv of sources)pv.reading={...pv.reading,quality:quality(pv.reading,ctx)};
     for(const key of SHARED_KEYS){
       const report=reports[key];
-      // A projected register is a physical device report, not a verified site total.
-      // Prefer the freshest valid report; keep both in the engineer/inspector view.
+      // Use the fixed slot-1 reference for shared-node reports, consistently
+      // with the equipment pages and history. Never switch based on poll order.
+      // A stale/missing reference stays stale/missing, not a different device.
       if(report.reports.some(r=>r.report_only)){
-        const candidates=report.reports.filter(r=>r.report_only&&freshPhysical(r)).sort((a,b)=>Date.parse(b.observed_at_utc)-Date.parse(a.observed_at_utc));
-        if(candidates.length)report.reading=candidates[0];
+        report.reading=read(bySlot.get(1)?.values,key,bySlot.get(1));
       }
       report.reading={...report.reading,
         quality:report.conflict?"conflicting":quality(report.reading,ctx)};
