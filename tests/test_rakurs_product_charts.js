@@ -20,6 +20,11 @@ const origin=A.micros(a),p=(t,v,extra={})=>({observed_at_utc:t,value_decimal:v,.
 assert.deepEqual(A.points([p(a,0),p(b,null),p(c,-1)],origin).data,[[0,0],[1,null],[2,-1]]);
 assert.deepEqual(A.points([p(a,3),p(c,5,{breakBefore:true})],origin).data,[[0,3],[1,null],[2,5]]);
 assert.deepEqual(A.points([p(a,""),p(b,0)],origin).single,[[1,0]]);
+for(const invalid of [" ", "\t",false,true,[],[1],{},"0x10","NaN","Infinity",Infinity]){
+  assert.deepEqual(A.points([p(a,invalid),p(b,"0E-9"),p(c,"-1.25e-3")],origin).data,[[0,null],[1,0],[2,-.00125]]);
+  assert.equal(A.energyReading({...{channels:{pv1:{value:invalid,status:"full",first_at:a,last_at:b},pv2:{value:1,status:"full",first_at:a,last_at:b}}}},"pv").value,null);
+}
+console.log("RAKURS_SHARED_CHART_DECIMAL_VALIDATION=PASS");
 assert.equal(A.points([p(a,3),p(b,4),p("2026-11-25T03:16:18.000785Z",9)],origin).data.filter(row=>row[1]===null).length,1);
 assert.notEqual(A.color("pv_power",1,true),A.color("pv_power",2,true));
 assert.notEqual(A.color("pv_power",2,true),A.color("load_power",1,true));
