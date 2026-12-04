@@ -43,10 +43,10 @@ p=Path(sys.argv[1])
 html=(p/"templates/index.html").read_text()
 for f in ("rakurs-v7-model.js","rakurs-v7.js","app-parallel-twin-20261125.js"):
     b=(p/"static"/f).read_bytes()
-    sha=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\\0"+b).hexdigest()[:16]
+    sha=hashlib.sha1(b"blob "+str(len(b)).encode()+bytes([0])+b).hexdigest()[:16]
     assert f+"?v=git-"+sha in html,(f,sha)
 b=(p/"static/rakurs-equipment-routes.js").read_bytes()
-sha=hashlib.sha1(b"blob "+str(len(b)).encode()+b"\\0"+b).hexdigest()[:16]
+sha=hashlib.sha1(b"blob "+str(len(b)).encode()+bytes([0])+b).hexdigest()[:16]
 for f in ("app.js","app-stable-20261124.js","app-parallel-twin-20261125.js"):
     assert 'key==="equipment"?"git-'+sha+'"' in (p/"static"/f).read_text(),f
 print("ASSET_CACHE_KEYS=PASS")
