@@ -1,0 +1,69 @@
+"""Full catalog coverage, bounded discovery and archive contract."""
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from time import monotonic
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"deploy"/"rakurs"))
+from standalone import full_register_scan as scan
+from standalone.register_decoder import plan_candidate_reads
+
+class FullRegisterScanTests(unittest.TestCase):
+    def test_catalog_and_disjoint_complete_plan(self):
+        path=ROOT/"deploy/rakurs/standalone/static/register-reference-v1053.json"
+        addresses={r["address"] for r in json.loads(path.read_text())["entries"]}
+        self.assertEqual(len(addresses),1280)
+        self.assertEqual(scan.catalog_addresses(),addresses)
+        core={a for g in plan_candidate_reads()["requests"] if g["function_code"]==3
+              for a in range(g["start_address"],g["start_address"]+g["register_count"])}
+        extra=set()
+        for start,count in scan.supplemental_plan():
+            self.assertTrue(1<=count<=8)
+            block=set(range(start,start+count))
+            self.assertFalse(extra & block)
+            extra.update(block)
+        self.assertFalse(core & extra)
+        self.assertEqual((core|extra)&addresses,addresses)
+    def test_split_and_singleton_retry(self):
+        state=scan.Sweep()
+        state.queue.clear()
+        state.result(100,8,"exception",2,10)
+        self.assertEqual(list(state.queue),[(100,4,10),(104,4,10)])
+        state.queue.clear()
+        state.result(100,1,"timeout",None,10)
+        self.assertIsNone(state.next(11))
+        self.assertEqual(state.next(10+scan.RETRY_SECONDS),(100,1))
+        state.result(100,1,"ok",None,4000)
+        self.assertIn(100,state.observed)
+    def test_no_approval_or_cancel_no_hardware(self):
+        with patch.dict(os.environ,{"RAKURS_FULL_REGISTER_SCAN_APPROVED":"NO"}),patch.object(scan,"poll_probe") as probe:
+            self.assertIsNone(scan.capture_supplemental(None,{},deadline=monotonic()+30,permit=lambda:True))
+            probe.assert_not_called()
+        device=dict(id=1,device_key="deye_inverter_1",gateway_ip="192.168.89.106",
+                    gateway_port=50006,transport="rtu_tcp",slave_id=1,timeout_ms=2500)
+        with patch.dict(os.environ,{"RAKURS_FULL_REGISTER_SCAN_APPROVED":"YES","RAKURS_POLL_COMMISSIONED":"YES","RAKURS_RAW_GROUP_CAPTURE_APPROVED":"YES"}),patch.object(scan,"poll_probe") as probe:
+            report=scan.capture_supplemental(None,device,deadline=monotonic()+30,permit=lambda:False)
+            self.assertEqual(report["attempted_groups"],0)
+            probe.assert_not_called()
+    def test_real_only_read_and_archive(self):
+        scan._STATES.clear()
+        device=dict(id=1,device_key="deye_inverter_1",gateway_ip="192.168.89.106",
+                    gateway_port=50006,transport="rtu_tcp",slave_id=1,timeout_ms=2500)
+        def probe(cfg):
+            self.assertEqual(cfg["function_code"],3)
+            self.assertLessEqual(cfg["register_count"],8)
+            return dict(device_key=device["device_key"],slave_id=1,quality="good",
+                        frames=[dict(status="ok",function_code=3,start_address=cfg["register_address"],
+                            requested_count=cfg["register_count"])],fields=[],signals=[])
+        with patch.dict(os.environ,{"RAKURS_FULL_REGISTER_SCAN_APPROVED":"YES","RAKURS_POLL_COMMISSIONED":"YES","RAKURS_RAW_GROUP_CAPTURE_APPROVED":"YES"}),patch.object(scan,"ready_devices",return_value=[device]),patch.object(scan,"poll_probe",side_effect=probe),patch.object(scan,"persist",return_value={"status":"saved"}) as persist,patch.object(scan,"MAX_REQUESTS",2):
+            report=scan.capture_supplemental(None,device,deadline=monotonic()+30,permit=lambda:True)
+            self.assertEqual(report["saved_groups"],2)
+            self.assertEqual(persist.call_count,2)
+            self.assertTrue(all(c.args[1]["ingest_source"]==scan.SOURCE for c in persist.call_args_list))
+
+if __name__=="__main__":
+    unittest.main()

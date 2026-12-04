@@ -1236,7 +1236,7 @@ def run():
                             balance.get_by_text("Нев'язка",exact=True).wait_for()
                             assert "11 кВт·год" in balance.inner_text()
                             assert "1 / 24" in balance.inner_text()
-                            assert "не є виміряними втратами" in balance.inner_text()
+                            assert "не дорівнює виміряним втратам" in balance.inner_text()
                             flow=balance.locator(".product-balance-flow")
                             flow.locator("svg").wait_for()
                             assert flow.locator("button[data-flow]").count()==8

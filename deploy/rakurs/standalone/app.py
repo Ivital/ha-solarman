@@ -3218,7 +3218,7 @@ def parallel_live_health():
             "SELECT observed_at_utc,finished_at_utc,status,quality,"
             "response_count,exception_count,transport,slave_id,poll_uid,ingest_source,request_count "
             "FROM rakurs_modbus_poll_runs "
-            "WHERE device_id=%s "
+            "WHERE device_id=%s AND ingest_source<>'rakurs_full_scan' "
             "ORDER BY observed_at_utc DESC,id DESC LIMIT 1",
             (device["id"],),
         )

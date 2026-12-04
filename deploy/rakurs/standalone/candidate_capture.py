@@ -91,7 +91,20 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
         except (OSError, ValueError, RuntimeError) as exc:
             state = "failed_" + type(exc).__name__
             break
+    supplemental = None
+    if state == "complete" and os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") == "YES":
+        from .full_register_scan import capture_supplemental
+        def still_allowed():
+            if permit is not None:
+                return permit()
+            with db.cursor() as cur:
+                cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
+                switch = cur.fetchone()
+            return bool(switch and switch["enabled"])
+        supplemental = capture_supplemental(db, device, deadline=deadline,
+                                            permit=still_allowed, heartbeat=heartbeat)
     return {"state": state, "cycle_id": cycle_id, "planned_groups": len(plan),
+            "supplemental": supplemental,
             "archived_groups": len(receipts), "receipts": receipts,
             "profile_verified": False, "live_ingest_allowed": False,
             "control_commands": False}
