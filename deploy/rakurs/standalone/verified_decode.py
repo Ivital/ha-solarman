@@ -113,6 +113,24 @@ def decode_words(words, rule):
     raise DecodeError("Unsupported decoding rule")
 
 
+def binding_offsets(binding):
+    """word_count counts selected words; explicit sparse offsets retain one-frame provenance."""
+    count=binding["word_count"]
+    if type(count) is not int or not 1<=count<=8:
+        raise DecodeError("Invalid binding word count")
+    rule=parse_json(binding["rule_json"])
+    offsets=rule.get("word_offsets",list(range(count)))
+    if (not isinstance(offsets,list) or len(offsets)!=count or
+            any(type(i) is not int or not 0<=i<125 for i in offsets) or
+            offsets!=sorted(set(offsets)) or offsets[0]!=0):
+        raise DecodeError("Invalid binding word offsets")
+    return offsets
+
+
+def binding_span(binding):
+    return binding_offsets(binding)[-1]+1
+
+
 def decode_binding(binding, frame, identity_words):
     """Never combine words from different frames or infer identity/firmware."""
     if frame["status"]!="ok" or frame["quality"]!="good" or frame["ingest_source"] not in RAW_SOURCES:
@@ -132,12 +150,13 @@ def decode_binding(binding, frame, identity_words):
     if binding["function_code"]!=frame["function_code"]:
         return None
     off=start-frame["start_address"]
-    if off<0 or off+count>len(frame["words"]):
+    offsets=binding_offsets(binding)
+    if off<0 or off+offsets[-1]>=len(frame["words"]):
         return None
     revision=rule_revision(rule,expected,binding["serial_number"],binding["function_code"],start,count)
     if not re.fullmatch(r"[a-f0-9]{64}",binding["mapping_revision"]) or revision!=binding["mapping_revision"]:
         raise DecodeError("Mapping revision mismatch")
-    words=frame["words"][off:off+count]
+    words=[frame["words"][off+i] for i in offsets]
     number,value,state=decode_words(words,rule)
     return {"value_decimal":number,"value_text":value,"state":state,"words":words,
             "mapping_revision":revision}
