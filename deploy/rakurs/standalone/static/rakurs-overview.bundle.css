@@ -1785,8 +1785,10 @@ body[data-theme] .archive-inspect-values strong{font-variant-numeric:tabular-num
 .rv7-monitor-sub{font-size:11px;fill:var(--v7-muted)}
 .rv7-monitor-wire,.rv7-monitor-track,.rv7-monitor-arrow{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .rv7-monitor-wire{opacity:.20}.rv7-monitor-wire.is-idle{stroke-width:2}
+.rv7-monitor-wire[data-flow-state=zero]{opacity:.34}
+.rv7-monitor-wire[data-flow-state=unavailable]{stroke:var(--v7-muted);stroke-dasharray:5 6;opacity:.58}
 .rv7-monitor-wire.is-active{opacity:.13}
-.rv7-monitor-track{opacity:.9;filter:drop-shadow(0 0 2px currentColor)}
+.rv7-monitor-track{opacity:.88;filter:drop-shadow(0 0 1.5px currentColor)}
 .rv7-monitor-arrow{stroke-width:1.8}
 .rv7-monitor-comets{fill:currentColor}
 .rv7-monitor-comet-head{fill:#fff;filter:drop-shadow(0 0 3px currentColor)}
@@ -1838,7 +1840,7 @@ body[data-theme=dark] .rv7,.rv7[data-theme=dark]{--v7-load:#70b7ff;--v7-load-sof
 .rv7-stream-core{opacity:.58;stroke:color-mix(in srgb,currentColor 40%,white)}
 .rv7-stream-tail{filter:drop-shadow(0 0 3px currentColor)}
 .rv7-stream-light{stroke:color-mix(in srgb,currentColor 30%,white)}
-.rv7-monitor .rv7-monitor-comet-head{filter:drop-shadow(0 0 3px currentColor) drop-shadow(0 0 6px currentColor)}
+.rv7-monitor .rv7-monitor-comet-head{filter:drop-shadow(0 0 3px currentColor)}
 .rv7-holo .rv7-stream-halo{opacity:.23;filter:blur(3px)}
 .rv7-holo .rv7-monitor-art{filter:drop-shadow(0 0 4px #50cbe54d) drop-shadow(0 3px 5px #0002)}
 .rv7-echarts{width:100%;height:clamp(280px,26vw,410px);min-width:0;overflow:hidden;touch-action:pan-y}
@@ -1870,10 +1872,10 @@ body[data-theme] .product-echarts-bars{width:100%;min-width:0;overflow:hidden}
 body[data-theme] .product-echarts-bars .product-echarts-canvas{min-height:100px}
 @media(max-width:760px){body[data-theme] .product-echarts-canvas{height:255px}body[data-theme] .product-echarts .product-chart-label{font-size:11px}}
 
-.rv7-stream-aura{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;pointer-events:none;filter:blur(1.5px)}
+
 
 /* Version 52: the curve is static; dash windows animate without rebuilding geometry. */
-.rv7-stream-aura,.rv7-stream-tail,.rv7-stream-light{stroke-linecap:round;stroke-linejoin:round}
+
 .rv7-monitor .rv7-monitor-comet-head{stroke:#fff;stroke-width:.6}
 .rv7-direction-markers{isolation:isolate}
 

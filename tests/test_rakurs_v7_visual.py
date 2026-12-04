@@ -133,6 +133,7 @@ if __name__ == '__main__':
         assert board.locator("[data-flow='pv1'].is-active").count() == 1
         assert board.locator("[data-flow='pv2'].is-active").count() == 1
         assert board.locator("[data-flow='grid'].is-idle").count() == 1
+        assert board.locator("[data-flow='grid']").get_attribute("data-flow-state") == "zero"
         assert_direction_markers(board)
 
 
@@ -307,6 +308,7 @@ if __name__ == '__main__':
             flow=ap.locator(".rv7-mobile [data-motion=pv1]")
             assert flow.count()==1
             assert flow.get_attribute("data-direction")=="forward"
+            assert ap.locator(".rv7-mobile [data-flow=pv1]").get_attribute("data-flow-state")=="active"
             assert float(ap.locator(".rv7-mobile [data-flow=pv1]").evaluate("(e)=>getComputedStyle(e).opacity")) < 0.5
             head=ap.locator(".rv7-mobile .rv7-monitor-comet-head").first
             head.wait_for(state="attached")
@@ -314,6 +316,8 @@ if __name__ == '__main__':
             initial=coords()
             ap.wait_for_timeout(450)
             assert initial!=coords()
+            assert 0<=float(head.get_attribute("opacity"))<=1
+            assert ap.locator(".rv7-mobile .rv7-stream-aura").count()==0
             # Moving light follows static geometry instead of allocating new polylines.
             trail=ap.locator(".rv7-mobile .rv7-stream-tail").first
             before=trail.get_attribute("d")
@@ -343,6 +347,9 @@ if __name__ == '__main__':
                     assert arrow.count()==1 and arrow.get_attribute("data-direction")==direction
                 else:
                     assert arrow.count()==0
+                    wire=ap.locator(".rv7-mobile [data-flow=battery]")
+                    assert wire.get_attribute("data-flow-state")==("zero" if direction=="none" else "unavailable")
+                    if direction=="unknown":assert wire.evaluate("e=>getComputedStyle(e).strokeDasharray")!="none"
                 assert ap.locator(".rv7-mobile [data-motion=battery]").count()==(1 if direction in {"forward","reverse"} else 0)
             for theme in ("light","dark"):
                 for scenario,node,direction,label in [

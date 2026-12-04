@@ -44,7 +44,7 @@ def capture(browser,server,root,release,output):
         for theme in ("light","dark"):
             context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",
                 timezone_id="Europe/Kyiv",reduced_motion="reduce",service_workers="block")
-            context.add_init_script("localStorage.setItem('rakurs_theme',"+json.dumps(theme)+")")
+            context.add_init_script("if (location.origin === "+json.dumps(origin)+") localStorage.setItem('rakurs_theme',"+json.dumps(theme)+")")
             context.route("**/*",lambda r:r.continue_() if urlsplit(r.request.url).netloc==urlsplit(origin).netloc else r.abort())
             page=context.new_page()
             errors=[]

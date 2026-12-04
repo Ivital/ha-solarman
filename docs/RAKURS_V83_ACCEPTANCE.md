@@ -72,3 +72,7 @@ One comprehensive PR #73; do not deploy incremental cosmetic commits. All existi
 - Increment 9: performance, functional, security and normal Chromium acceptance PASS; paired evidence failed on hidden first desktop SVG in mobile overview. Comparator now waits for actual rendered chart and a visible PV node, visible route target and technical pane catalog; logs exact case.
 - Overview personalization moved out of chart card to a separate full-width disclosure, grouped into chart/playback and KPI controls. Existing preferences, order, reset, mobile KPI option and refresh guard retained. Playback actions use content width and shared desktop/touch heights. No change to physical topology, energy calculations or flow animation semantics.
 - Paired evidence and full visual review remain open; no claim of visual acceptance. Two-hour stability remains open.
+
+## Increment 11 (pending CI)
+- Increment 10: four workflow checks and normal Chromium visual acceptance PASS; matched comparison FAIL from test init script touching localStorage on about:blank. Init restricted to local fixture origin; application errors still fail.
+- Diagram distinguishes valid zero power from unconfirmed direction (dashed static wire), without changing topology or underlying sign/quality rules. Active impulses fade near branch ends, omitting redundant animated aura path and duplicate head shadow. Static chevrons remain; motion preference and reduced-motion checks retained. Added visual tests for states and particles. No actual screenshot review or deployment claimed.
