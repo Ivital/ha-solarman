@@ -137,7 +137,7 @@ async function renderSettings(cycle) {
   outcome.setAttribute("aria-live","polite");
   const manualState=element("p","subtle","");
   add(box,actions,manualState,outcome);
-  let manual={},busy=false;
+  let manual={},busy=false,refreshGeneration=0;
   const ready=d=>d.member_kind==="physical"&&d.enabled&&d.member_verified&&d.transport_verified&&d.verified_connection;
   function paint(){
     status.textContent=cfg.worker_online?"Агент: онлайн":"Агент: офлайн";
@@ -149,7 +149,7 @@ async function renderSettings(cycle) {
     startButton.disabled=busy||!admin||cfg.enabled||!cfg.worker_online||!(cfg.devices||[]).some(ready);
     stopButton.disabled=busy||!admin||(!cfg.enabled&&!pending);
     onceButton.disabled=busy||!admin||!manual.worker_online||pending||!(cfg.devices||[]).some(ready);
-    saveButton.disabled=busy||!admin;
+    saveButton.disabled=busy||!admin||pending;
     refreshButton.disabled=busy;
     interval.disabled=!admin;target.disabled=!admin;
   }
@@ -166,7 +166,24 @@ async function renderSettings(cycle) {
     busy=true;paint();
     try{await fn();if(!current(cycle))return;outcome.textContent=label;await refresh();}
     catch(error){if(current(cycle))outcome.textContent=error.message;}
-    finally{busy=false;if(current(cycle))paint();}
+    finally{busy=false;if(current(cycle)){paint();track();}}
+  }
+  function track(){
+    const generation=++refreshGeneration;
+    let remaining=65;
+    const tick=async()=>{
+      if(!current(cycle)||generation!==refreshGeneration||remaining--<=0)return;
+      if(busy){setTimeout(tick,2000);return;}
+      busy=true;
+      try{await refresh();}
+      catch(error){if(current(cycle))outcome.textContent=error.message;}
+      finally{busy=false;if(current(cycle))paint();}
+      if(current(cycle)&&generation===refreshGeneration&&
+          (["queued","running"].includes(manual.job?.state)||
+           (cfg.enabled&&!cfg.actively_polling)))setTimeout(tick,2000);
+    };
+    if(["queued","running"].includes(manual.job?.state)||
+       (cfg.enabled&&!cfg.actively_polling))setTimeout(tick,2000);
   }
   function seconds(){
     const n=Number(interval.value);
@@ -178,12 +195,13 @@ async function renderSettings(cycle) {
   saveButton.onclick=()=>action(()=>api("/config/polling",{body:{enabled:cfg.enabled,interval_seconds:seconds()}}),"Інтервал збережено.");
   onceButton.onclick=()=>action(()=>api("/config/manual-poll",{body:{device_id:target.value?Number(target.value):null}}),"Разовий цикл поставлено в чергу. Оновіть стан для перевірки результату.");
   refreshButton.onclick=()=>action(refresh,"Стан оновлено.");
-  if(!admin){for(const b of [startButton,stopButton,onceButton,saveButton])b.hidden=true;}
+  // Show the controls to viewers, but keep all write actions disabled.
   main.appendChild(box);
   main.appendChild(renderSharedRs485Guide(cfg));
   paint();
   await refresh().catch(error=>{if(current(cycle))outcome.textContent=error.message;});
   if(!current(cycle))return;
+  track();
   section("Реєстр і параметри з'єднання",
     "IP шлюза, порт, Modbus ID і діапазон регістрів кожного інвертора");
   const makeCard=(d,adding=false)=>{

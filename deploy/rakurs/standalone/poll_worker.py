@@ -308,6 +308,8 @@ def run_with_reconnect(capture_groups):
 
 def manual_tick(db,capture_groups):
     """Serialize manual and periodic raw reads; do not replay interrupted jobs."""
+    if capture_groups is None:
+        return False
     try:
         with db.cursor() as cur:
             cur.execute("UPDATE rakurs_poll_manual SET worker_seen_utc=UTC_TIMESTAMP(6) WHERE id=1")

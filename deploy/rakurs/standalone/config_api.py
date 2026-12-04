@@ -266,15 +266,12 @@ def register(app, *, rows, one, conn):
     @app.get("/api/v1/config/manual-poll")
     def manual_poll_status():
         db=conn()
-        try:
-            with db.cursor() as cur:
-                item=manual_row(cur)
-            return jsonify({"available":bool(item), "worker_online":manual_online(item),
-                "job":{k:(v.replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
-                          if isinstance(v,datetime) else v)
-                       for k,v in (item or {}).items()}})
-        finally:
-            db.close()
+        with db.cursor() as cur:
+            item=manual_row(cur)
+        return jsonify({"available":bool(item), "worker_online":manual_online(item),
+            "job":{k:(v.replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
+                      if isinstance(v,datetime) else v)
+                   for k,v in (item or {}).items()}})
 
     @app.post("/api/v1/config/manual-poll")
     def manual_poll_request():
@@ -320,8 +317,6 @@ def register(app, *, rows, one, conn):
         except Exception:
             db.rollback()
             raise
-        finally:
-            db.close()
         return jsonify({"accepted":True,"request_id":request_id,"state":"queued"}),202
 
     @app.post("/api/v1/config/polling")
