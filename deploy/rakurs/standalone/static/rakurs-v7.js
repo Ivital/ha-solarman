@@ -879,8 +879,9 @@
    notifyMotion=syncMotion;
    syncMotion();
    const foot=h("div","rv7-flow-foot");
-   foot.appendChild(h("span","rv7-source-label",
-    "Напрямки за знаками фізичних звітів; спільні вузли — не підтверджені системні суми. Потужність менш як 50 Вт у звітах не анімується."));
+   const sourceLabel=h("span","rv7-source-label","Напрямки за звітами · не системні суми · від 50 Вт.");
+   sourceLabel.title="Напрямки за знаками фізичних звітів; спільні вузли — не підтверджені системні суми. Потужність менш як 50 Вт у звітах не анімується.";
+   foot.appendChild(sourceLabel);
    // The engineering tab and equipment inspectors already provide details.
    diagramCard.appendChild(foot);
    diagramCard.appendChild(frameQuality);
