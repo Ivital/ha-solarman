@@ -941,7 +941,7 @@ def bms_cells():
 # Project physical identity and status reports into the existing equipment list.
 # Do not write derived samples, and do not interpret unknown codes as alarms.
 METADATA_REPORTS={
-    "p3_0001":("inverter_type","text"),"p3_0002":("inverter_address","number"),
+    "p3_0001":("inverter_type","text"),"p3_0002":("inverter_address","address"),
     "p3_0003":("inverter_protocol","hex"),"p3_0004":("inverter_serial","text"),
     "p3_0008":("inverter_control_fw","hex"),"p3_0009":("inverter_comm_fw","hex"),
     "p3_0146":("inverter_status","code"),"p3_0148":("inverter_relay","bitmask"),
@@ -957,7 +957,7 @@ def physical_metadata_reports(device_id,keys):
     if device_id is None or not fields:
         return {}
     data=rows(
-        "SELECT f.field_key,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source "
+        "SELECT f.field_key,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,p.modbus_address AS transport_unit_id "
         "FROM rakurs_modbus_fields f JOIN rakurs_decoder_bindings b ON b.field_id=f.id AND b.device_id=%s "
         "JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
         "JOIN rakurs_parallel_members p ON p.device_id=d.id "
@@ -976,7 +976,11 @@ def physical_metadata_reports(device_id,keys):
         value=item["value_decimal"]
         raw=item["value_text"]
         unit=""
-        if kind in ("number","percent"):
+        if kind=="address":
+            if value is None or not Decimal(str(value)).is_finite():continue
+            raw=f"Unit ID {item['transport_unit_id']} · регістр 1: {int(value)}"
+            value=None
+        elif kind in ("number","percent"):
             if value is None or not Decimal(str(value)).is_finite():continue
             unit="%" if kind=="percent" else ""
             raw=None
