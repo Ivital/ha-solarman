@@ -317,13 +317,23 @@ class ParallelApiTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.get_json()["count"], 0)
         self.assertFalse(res.get_json()["verified_only"])
-        sql = next(q for q, _ in self.db_calls
-                   if "FROM rakurs_modbus_fields AS f" in q)
-        self.assertIn("m.device_id=%s", sql)
-        self.assertIn("FROM rakurs_modbus_field_samples WHERE device_id=%s GROUP BY field_id", sql)
-        self.assertIn("m.field_id=recent.field_id", sql)
+        sql, params = next((q, p) for q, p in self.db_calls
+                           if "FROM rakurs_modbus_fields f" in q)
+        self.assertEqual(params, (22, 22, 22))
+        self.assertIn("m.device_id=%s AND m.field_id=f.id", sql)
+        self.assertIn("x.device_id=%s AND x.field_id=f.id", sql)
+        self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1", sql)
+        self.assertIn("b.device_id=d.id AND b.field_id=f.id", sql)
+        self.assertIn("e.mapping_revision=b.mapping_revision", sql)
+        self.assertIn("m.ingest_source='rakurs_verified_decoder'", sql)
         self.assertNotIn("f.verified=1", sql)
-        self.assertNotIn("m.quality=", sql)
+        self.assertNotIn("GROUP BY field_id", sql)
+        # Provenance checks label results; they must not filter out legacy,
+        # missing or bad-quality rows.
+        self.assertNotIn("WHERE m.quality", sql)
+        self.assertNotIn("WHERE m.ingest_source", sql)
+        self.assertEqual(res.get_json()["coverage"]["catalog"], 0)
+        self.assertFalse(res.get_json()["aggregation_verified"])
 
     def test_retired_parallel_simulation_api_is_not_available(self):
         for endpoint in (
