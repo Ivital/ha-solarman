@@ -415,14 +415,14 @@ def collector_health():
     try:
         runtime = one(
             "SELECT p.enabled,p.interval_seconds,r.worker_heartbeat_utc,r.last_attempt_utc,"
-            "r.last_success_utc,r.last_device_id,r.state,r.last_error "
+            "r.last_success_utc,r.last_device_id,r.state,r.last_error,UTC_TIMESTAMP(6) AS db_now_utc "
             "FROM rakurs_poll_settings p LEFT JOIN rakurs_poll_runtime r ON r.id=p.id WHERE p.id=1")
     except pymysql.ProgrammingError as error:
         if not error.args or error.args[0] != 1146:
             raise
         runtime = None
     runtime = runtime or {}
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = runtime.get("db_now_utc") or datetime.now(timezone.utc).replace(tzinfo=None)
     def age(key):
         stamp = runtime.get(key)
         if not isinstance(stamp, datetime):

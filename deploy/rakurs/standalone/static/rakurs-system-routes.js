@@ -111,7 +111,7 @@ async function renderSettings(cycle) {
       cfg.reason || "Потрібна контрольована міграція MySQL."));
     return;
   }
-  const admin=state.role==="admin" && Boolean(state.csrf);
+  let admin=state.role==="admin" && Boolean(state.csrf);
   if(!admin) message("Перегляд без редагування",
     "Змінювати інвертори та параметри опитування може лише адміністратор.",false);
   const box=panel("Автоматичне опитування",
@@ -137,7 +137,10 @@ async function renderSettings(cycle) {
   outcome.setAttribute("aria-live","polite");
   const manualState=element("p","subtle","");
   add(box,actions,manualState,outcome);
-  let manual={},busy=false,refreshGeneration=0;
+  const blockedReason=element("p","subtle","");
+  blockedReason.setAttribute("role","status");
+  box.appendChild(blockedReason);
+  let manual={},busy=false,refreshGeneration=0,manualError="";
   const ready=d=>d.member_kind==="physical"&&d.enabled&&d.member_verified&&d.transport_verified&&d.verified_connection;
   function paint(){
     status.textContent=cfg.worker_online?"Агент: онлайн":"Агент: офлайн";
@@ -153,19 +156,24 @@ async function renderSettings(cycle) {
     const pending=["queued","running"].includes(manual.job?.state);
     const labels={idle:"не запускалося",queued:"у черзі",running:"виконується",complete:"завершено",failed:"помилка",cancelled:"скасовано"};
     manualState.textContent=manual.available?("Разовий цикл: "+(labels[manual.job?.state]||"—")+(manual.job?.last_error?" · "+manual.job.last_error:"")):"Разове опитування недоступне: перевірте службову таблицю та агент.";
-    startButton.disabled=busy||!admin||cfg.enabled||!cfg.worker_online||!(cfg.devices||[]).some(ready);
-    stopButton.disabled=busy||!admin||(!cfg.enabled&&!pending);
-    onceButton.disabled=busy||!admin||!manual.worker_online||pending||(target.value? !eligible.some(d=>String(d.id)===target.value):eligible.length!==2);
-    saveButton.disabled=busy||!admin||pending;
-    refreshButton.disabled=busy;
-    interval.disabled=!admin;target.disabled=!admin;
+    const noAdmin=!admin?"Потрібні права адміністратора та чинний сеанс.":"";
+    const startReason=noAdmin||(cfg.enabled?"Автоопитування вже увімкнено.":!cfg.worker_online?"Агент не передав актуальний сигнал готовності.":!eligible.length?"Немає доступних інверторів для читання.":"");
+    const manualReason=noAdmin||(pending?"Разовий цикл уже виконується.":manualError||(!manual.available?"Ручний режим недоступний.":!manual.worker_online?"Агент ручного опитування офлайн.":(target.value?!eligible.some(d=>String(d.id)===target.value):eligible.length!==2)?"Обрані інвертори недоступні.":""));
+    const stopReason=noAdmin||(!cfg.enabled&&!pending?"Опитування вже зупинено.":"");
+    for(const [button,reason] of [[startButton,startReason],[stopButton,stopReason],[onceButton,manualReason],[saveButton,noAdmin||(pending?"Разовий цикл виконується.":"")],[refreshButton,""]]){
+      button.disabled=busy||Boolean(reason);
+      button.title=busy?"Виконується команда…":reason;
+      button.setAttribute("aria-busy",busy?"true":"false");
+    }
+    blockedReason.textContent=(!cfg.enabled&&startReason?"Запуск: "+startReason+" ":"")+(manualReason&&!pending?"Разове опитування: "+manualReason:"");
+    interval.disabled=!admin||busy;target.disabled=!admin||busy;
   }
   async function refresh(){
     const result=await api("/config");
     if(!current(cycle))return;
     cfg=result;
-    try{const m=await api("/config/manual-poll");if(current(cycle))manual=m;}
-    catch(_error){manual={};}
+    try{const m=await api("/config/manual-poll");if(current(cycle)){manual=m;manualError="";}}
+    catch(error){manual={};manualError=error.message;}
     if(current(cycle))paint();
   }
   async function action(fn,label){
@@ -177,20 +185,14 @@ async function renderSettings(cycle) {
   }
   function track(){
     const generation=++refreshGeneration;
-    let remaining=65;
     const tick=async()=>{
-      if(!current(cycle)||generation!==refreshGeneration||remaining--<=0)return;
+      if(!current(cycle)||generation!==refreshGeneration)return;
       if(busy){setTimeout(tick,2000);return;}
-      busy=true;
       try{await refresh();}
       catch(error){if(current(cycle))outcome.textContent=error.message;}
-      finally{busy=false;if(current(cycle))paint();}
-      if(current(cycle)&&generation===refreshGeneration&&
-          (["queued","running"].includes(manual.job?.state)||
-           (cfg.enabled&&!cfg.actively_polling)))setTimeout(tick,2000);
+      if(current(cycle)&&generation===refreshGeneration)setTimeout(tick,5000);
     };
-    if(["queued","running"].includes(manual.job?.state)||
-       (cfg.enabled&&!cfg.actively_polling))setTimeout(tick,2000);
+    setTimeout(tick,5000);
   }
   function seconds(){
     const n=Number(interval.value);
