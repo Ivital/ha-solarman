@@ -589,7 +589,7 @@ def run():
                 page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                 for node in ("inv1","inv2"):
                     assert page.locator(f".rv7-desktop [data-motion={node}]").count()==0
-                    assert "AC: 3 кВт" in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").text_content()
+                    assert "AC: 3 кВт" not in page.locator(f".rv7-desktop [data-node={node}] .rv7-monitor-sub").text_content()
                     assert page.locator(f".rv7-desktop [data-flow={node}]").get_attribute("data-flow-kw") is None
                 assert page.locator(".rv7-desktop [data-motion=battery][data-direction=forward]").count()==1
                 assert page.locator(".rv7-desktop [data-motion=grid]").count()==0
