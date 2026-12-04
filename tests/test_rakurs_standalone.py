@@ -1171,6 +1171,29 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(module.heatmap_counter_rows(7,"pv_energy_total",[]),[])
             read.assert_called_once()
 
+    def test_hourly_balance_rejects_negative_counters_and_preserves_zero(self):
+        devices=[{"id":7,"slot_no":1,"device_key":"one"},{"id":8,"slot_no":2,"device_key":"two"}]
+        def samples(_sql,params):
+            # Jan 1 at 05:00 Kyiv is 03:00 UTC; same wall-clock hour on prior day.
+            out=[]
+            for day in (datetime(2025,12,31,3),datetime(2026,1,1,3)):
+                values=([-1,2,2] if params[0]==7 and day.year==2026 else [10,12,12])
+                for i,v in enumerate(values):
+                    out.append({"signal_key":"pv_energy_total","unit":"kWh","t":day+timedelta(hours=i),"v":Decimal(v)})
+            return out
+        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"rows",side_effect=samples):
+            response=self.client.get("/api/v1/energy/hourly?day=2026-01-01&compare=1")
+        self.assertEqual(response.status_code,200)
+        hours={h["label"]:h for h in response.get_json()["hours"]}
+        bad=hours["05:00"]
+        self.assertEqual(bad["channels"]["pv1"]["status"],"invalid")
+        self.assertIsNone(bad["channels"]["pv1"]["value"])
+        self.assertNotIn("pv",bad["comparison"])
+        zero=hours["06:00"]
+        self.assertEqual(zero["channels"]["pv1"]["status"],"full")
+        self.assertEqual(Decimal(str(zero["channels"]["pv1"]["value"])),0)
+        self.assertEqual(Decimal(str(zero["comparison"]["pv"]["current"])),0)
+
     def test_hourly_multi_counter_sql_preserves_signal_partition(self):
         from pymysql.connections import Connection
         conn=Connection(defer_connect=True,charset="utf8mb4")

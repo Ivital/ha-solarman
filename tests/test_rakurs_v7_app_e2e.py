@@ -342,6 +342,11 @@ class Handler(BaseHTTPRequestHandler):
                 channels={key:{"value":i+1,"status":"full","first_at":a,"last_at":b,"opening":100,"closing":101+i} for i,key in enumerate(keys)}
                 if h==5:
                     channels["pv1"].update(value=None,status="reset",closing=0)
+                if h==6:
+                    for k in ("pv1","pv2"):
+                        channels[k].update(status="partial",last_at=(t+timedelta(minutes=30)).isoformat()+"Z")
+                if h==7:
+                    channels["pv1"].update(value="bad",status="full")
                 matches={key:{"current":2,"previous":1,"seconds":3600,"first_at":a,"last_at":b,"prior_first":a,"prior_last":b} for key in ["pv"]+keys[2:]}
                 hours.append({"start":a,"end":b,"label":f"{h:02}:00","offset":"+0200","channels":channels,"comparison":matches if args.get("compare")==["1"] else {}})
             self.reply({"hours":hours,"prior_day":(day-timedelta(days=1)).date().isoformat(),"sources":{key:{"key":"pv_energy_total" if key.startswith("pv") else key,"device":D2 if key=="pv2" else D1} for key in keys}})
@@ -717,6 +722,13 @@ def run():
                             hourly.locator("summary").click()
                             assert "Лічильник зменшився" in hourly.locator("details").inner_text()
                             assert hourly.locator(".balance-compare tr").count()==7
+                            assert "Лічильник зменшився" in hourly.locator(".balance-values > div").first.inner_text()
+                            hourly.get_by_role("button",name="Енергобаланс 06:00–07:00").click()
+                            assert "Неповний інтервал" in hourly.locator(".balance-values > div").first.inner_text()
+                            assert "Різниця недоступна" in hourly.locator(".balance-info").inner_text()
+                            hourly.get_by_role("button",name="Енергобаланс 07:00–08:00").click()
+                            assert "Некоректний показ" in hourly.locator(".balance-values > div").first.inner_text()
+                            assert "—" in hourly.locator(".balance-values > div").first.inner_text()
                             hourly.get_by_role("button",name="Енергобаланс 13:00–14:00").click()
                             assert "3 кВт·год" in hourly.locator(".balance-values").inner_text()
                             assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]

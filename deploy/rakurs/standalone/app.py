@@ -2259,9 +2259,16 @@ def hourly_balance():
             t = r["t"]
             h = t.replace(minute=0,second=0,microsecond=0)
             channel = "pv"+str(device["slot_no"]) if r["signal_key"]=="pv_energy_total" else r["signal_key"]
-            valid = r["unit"] in {"кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"}
+            value = None
+            if r["unit"] in {"кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"} and r["v"] is not None:
+                try:
+                    candidate = Decimal(str(r["v"]))
+                    if candidate.is_finite() and candidate >= 0:
+                        value = candidate
+                except (ValueError, ArithmeticError):
+                    pass
             for bucket in ([h-hour,h] if t==h else [h]):
-                by_hour.setdefault((bucket,channel),{})[t-bucket] = r["v"] if valid else None
+                by_hour.setdefault((bucket,channel),{})[t-bucket] = value
 
     def delta(samples, lo=None, hi=None):
         items = [(t,v) for t,v in samples.items() if lo is None or lo<=t<=hi]
