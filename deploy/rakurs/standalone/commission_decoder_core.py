@@ -81,7 +81,13 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply",action="store_true")
     args=ap.parse_args()
-    if args.apply:\n        import sys\n        with open("/dev/tty","r") as tty:\n            print("Type APPROVE-PHYSICAL-CORE after reviewing the read-only report: ",end="",file=sys.stderr,flush=True)\n            if tty.readline().strip()!="APPROVE-PHYSICAL-CORE":\n                raise PermissionError("Explicit operator approval required")\n    db=connect()
+    if args.apply:
+        import sys
+        with open("/dev/tty","r") as tty:
+            print("Type APPROVE-PHYSICAL-CORE after reviewing the read-only report: ",end="",file=sys.stderr,flush=True)
+            if tty.readline().strip()!="APPROVE-PHYSICAL-CORE":
+                raise PermissionError("Explicit operator approval required")
+    db=connect()
     try:
         db.begin()
         plans=review(db)
