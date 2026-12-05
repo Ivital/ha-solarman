@@ -200,6 +200,37 @@
     const residual=incoming-outgoing,threshold=Math.max(.2,.05*Math.max(incoming,outgoing));
     return {state:"available",at:stamp,incoming,outgoing,residual,threshold,review:Math.abs(residual)>threshold,physical_verified:false};
   }
+  // V90: observational sum-of-branch hypothesis, not a commissioned site
+  // meter. Only fresh physical reports from two distinct registered inverters
+  // and a complete <=30 s span qualify. Never substitute an absent branch.
+  function provisionalBalance(snap){
+    const unavailable={state:"unavailable",physical_verified:false,estimated:true};
+    if(!snap||snap.data_state!=="live"||snap.devices.length!==2)return unavailable;
+    const devices=snap.devices;
+    if(devices.some(d=>d.kind!=="inverter"||d.telemetry_error||!d.device_key||
+      typeof d.serial_number!=="string"||!d.serial_number.trim())||
+      Number(devices[0].slot_no)!==1||Number(devices[1].slot_no)!==2||
+      devices[0].device_key===devices[1].device_key||devices[0].serial_number===devices[1].serial_number)return unavailable;
+    const values=devices.map(d=>Object.fromEntries(POWER_KEYS.map(k=>[k,read(d.values,k,d)])));
+    const reports=values.flatMap(v=>POWER_KEYS.map(k=>v[k]));
+    const micros=t=>Date.parse(t)*1000+Number(t.slice(-4,-1));
+    if(reports.some(r=>!r.valid||!r.physical_source||!r.register_verified||
+      r.reported_quality!=="good"||!r.observed_at_utc||!["кВт","kW"].includes(r.unit)||
+      (r.key!=="pv_power"&&!r.report_only)||
+      (["pv_power","load_power"].includes(r.key)&&r.number<0)||
+      Math.abs(r.number)>120))return unavailable;
+    const stamps=reports.map(r=>micros(r.observed_at_utc)),lo=Math.min(...stamps),hi=Math.max(...stamps);
+    const now=snap.now_utc_ms*1000;
+    if(!Number.isFinite(now)||!stamps.every(Number.isFinite)||hi>now||now-lo>120000000||hi-lo>30000000)return unavailable;
+    const sums=Object.fromEntries(POWER_KEYS.map(k=>[k,values[0][k].number+values[1][k].number]));
+    const pv=sums.pv_power,load=sums.load_power,bat=sums.battery_power,grid=sums.grid_power;
+    const incoming=pv+Math.max(0,bat)+Math.max(0,grid),outgoing=load+Math.max(0,-bat)+Math.max(0,-grid);
+    const residual=incoming-outgoing,threshold=Math.max(.2,.05*Math.max(incoming,outgoing));
+    return {state:"available",estimated:true,physical_verified:false,source_count:2,
+      first_at:reports[stamps.indexOf(lo)].observed_at_utc,at:reports[stamps.indexOf(hi)].observed_at_utc,
+      span_seconds:(hi-lo)/1000000,totals:sums,incoming,outgoing,residual,threshold,
+      review:Math.abs(residual)>threshold};
+  }
   function normalizeHistory(points){
     if(!Array.isArray(points))return [];
     return points.map(point=>{
@@ -384,6 +415,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
