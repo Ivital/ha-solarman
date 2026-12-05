@@ -30,3 +30,14 @@ const gap=A.lineData([point(t,1),point("2026-11-25T00:16:19.000001Z",2),point("2
 assert.equal(gap.data.filter(p=>p[1]===null).length,1);
 assert.deepEqual(gap.isolated,[[10800000000,3]]);
 console.log("RAKURS_ECHARTS_VENDOR_MICROSECONDS_GAPS_UNITS=PASS");
+
+const cursor="2026-11-25T00:17:48.000001Z";
+assert.equal(A.priorPoint([point(t,0),point(t2,4)],t).number,0);
+assert.equal(A.priorPoint([point(t2,4)],t),null);
+assert.equal(A.priorPoint([point(t,0)],cursor).number,0);
+assert.equal(A.priorPoint([point(t,0)],"2026-11-25T00:17:48.000002Z"),null);
+assert.equal(A.priorPoint([point(t,0),point(t2,4)],cursor).number,4);
+assert.equal(A.lagLabel(point(t,0),t2)," · −<1 с");
+assert.equal(A.lagLabel(point(t,0),cursor)," · −90 с");
+assert.equal(A.lagLabel(point(t,0),t),"");
+console.log("RAKURS_CURSOR_CAUSAL_MICROSECOND_BOUNDARY=PASS");
