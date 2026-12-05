@@ -124,7 +124,7 @@ def read_frames(cur,d,kind,since,now,limit):
         row={"ac":ac_row,"battery":battery_row,"battery_state":battery_state_row}[kind](frame)
         if row is None:rejected+=1
         else:result.append(row)
-    emit("FRAME_COVERAGE",slot=d["slot_no"],kind=kind,accepted=len(result),rejected=rejected,
+    emit("FRAME_COVERAGE",slot=d["slot_no"],frame_kind=kind,accepted=len(result),rejected=rejected,
          truncated=truncated,first=result[0]["stamp"] if result else None,last=result[-1]["stamp"] if result else None)
     return result
 
@@ -164,9 +164,9 @@ def report(ac,bat,state=None):
          voltage_difference_v=stats(a["volts"]-b["volts"] for a,b,_ in matched_state),
          soc_difference_pct=stats(a["soc"]-b["soc"] for a,b,_ in matched_state),
          latest_by_slot={slot:state[slot][-1] if state[slot] else None for slot in (1,2)})
-    emit("PAIR_COVERAGE",kind="ac",pairs=len(matched),unpaired_slot1=len(ac[1])-len(matched),
+    emit("PAIR_COVERAGE",frame_kind="ac",pairs=len(matched),unpaired_slot1=len(ac[1])-len(matched),
          unpaired_slot2=len(ac[2])-len(matched),lag_seconds=stats(lag for _,_,lag in matched))
-    emit("PAIR_COVERAGE",kind="battery",pairs=len(matched_bat),unpaired_slot1=len(bat[1])-len(matched_bat),
+    emit("PAIR_COVERAGE",frame_kind="battery",pairs=len(matched_bat),unpaired_slot1=len(bat[1])-len(matched_bat),
          unpaired_slot2=len(bat[2])-len(matched_bat),lag_seconds=stats(lag for _,_,lag in matched_bat))
     for regime in sorted({grid_regime(a,b) for a,b,_ in matched}):
         rows=[(a,b,l) for a,b,l in matched if grid_regime(a,b)==regime]
