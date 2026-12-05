@@ -13,13 +13,16 @@ from .review_v90_energy_balance import EXPECTED,read_frames
 BATTERY_KEYS={"p3_0154","p3_0155","p3_0156","p3_0160"}
 AC_KEYS={"p3_0184","p3_0194","p3_0211","p3_0220"}
 
-def complete_evidence(cur,device,frame_id,keys):
+def complete_evidence(cur,device,frame_id,keys,span):
     rows=read_rows(cur,"SELECT k.field_key FROM rakurs_decoded_evidence e "
         "JOIN rakurs_decoder_bindings b ON b.device_id=e.device_id AND b.field_id=e.field_id "
         "AND b.mapping_revision=e.mapping_revision AND b.enabled=1 "
         "JOIN rakurs_modbus_fields k ON k.id=e.field_id "
-        "WHERE e.device_id=%s AND e.frame_id=%s AND b.serial_number=%s",
-        (device["id"],frame_id,device["serial_number"]))
+        "JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.device_id=e.device_id "
+        "AND f.poll_id=e.poll_id AND f.captured_at_utc=e.observed_at_utc "
+        "WHERE e.device_id=%s AND e.frame_id=%s AND b.serial_number=%s "
+        "AND f.function_code=3 AND f.start_address=%s AND f.requested_count=%s",
+        (device["id"],frame_id,device["serial_number"],*span))
     return keys<={r["field_key"] for r in rows}
 
 def closest_complete(ac,battery,max_seconds=15):
@@ -45,8 +48,8 @@ def snapshot(db,since):
         for d in devices:
             ac=read_frames(cur,d,"ac",since,now,12)
             bat=read_frames(cur,d,"battery",since,now,12)
-            a=[r for r in ac if complete_evidence(cur,d,r["frame_id"],AC_KEYS)]
-            b=[r for r in bat if "vi_sum_w" in r and complete_evidence(cur,d,r["frame_id"],BATTERY_KEYS)]
+            a=[r for r in ac if complete_evidence(cur,d,r["frame_id"],AC_KEYS,(604,105))]
+            b=[r for r in bat if "vi_sum_w" in r and complete_evidence(cur,d,r["frame_id"],BATTERY_KEYS,(587,8))]
             pair=closest_complete(a,b)
             emit("V91_DEVICE",slot=d["slot_no"],ac_complete=len(a),battery_complete=len(b),
                  pair_lag_seconds=pair[2] if pair else None)
