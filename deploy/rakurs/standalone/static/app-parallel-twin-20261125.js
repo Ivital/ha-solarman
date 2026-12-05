@@ -708,7 +708,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
           "&hours="+encodeURIComponent(frame)+"&anchor=latest&resolution=auto"),
         range:analysisRange,setRange,rangeEditor,openArchivePoint,sharedCursor:productCharts()?.getCursor(),onCursor:sharedCursor,onArchiveDay:notifyArchiveDay,
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
-        frameLoader:at=>api("/parallel/frame?at="+encodeURIComponent(at)),
+        frameLoader:at=>api("/parallel/frame?mode=prior&at="+encodeURIComponent(at)),
         historyRangeLoader:(device,key,start,end)=>api("/history/range?device="+encodeURIComponent(device)+
           "&key="+encodeURIComponent(key)+"&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)+"&resolution=auto")
       });
