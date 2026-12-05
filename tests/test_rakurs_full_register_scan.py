@@ -125,8 +125,9 @@ class FullRegisterScanTests(unittest.TestCase):
         configs=set()
         for cycle in range(20):
             groups=list(state.priority_cycle(cycle*60))
-            self.assertEqual(groups[:5],list(scan.FAST))
-            configs.update(groups[5:7])
+            fast_count=len(scan.FAST)
+            self.assertEqual(groups[:fast_count],list(scan.FAST))
+            configs.update(groups[fast_count:fast_count+2])
         self.assertTrue(set(scan.CONFIG_SPANS)<=configs|set(scan.FAST))
         from standalone.commission_v88_bulk import definitions
         spans=scan.FAST+scan.CONFIG_SPANS
@@ -134,7 +135,10 @@ class FullRegisterScanTests(unittest.TestCase):
             if int(field["field_key"].split("_")[1])<=112:
                 self.assertTrue(any(a<=min(field["addresses"]) and max(field["addresses"])<a+n for a,n in spans),field["field_key"])
         self.assertTrue(any(a<=20 and a+n>=22 for a,n in scan.FAST))
-        self.assertEqual(scan.FAST[3],(604,105))
+        self.assertEqual(scan.FAST,((0,8),(11,8),(19,4),(604,105),(650,10),(587,8)))
+        self.assertTrue(set(range(587,595))<=scan.catalog_addresses())
+        self.assertIn((586,2),scan.PRIORITY)
+        self.assertIn((590,5),scan.PRIORITY)
         state.queue.clear()
         state.result(10000,8,"timeout",None,10)
         self.assertEqual(list(state.queue),[(10000,8,10+scan.EXTENDED_RETRY_SECONDS)])
