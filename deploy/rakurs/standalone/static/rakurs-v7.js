@@ -19,6 +19,7 @@
  // these immutable-by-convention arrays to the view. Build once per array.
  // Cursor readout: original measurement time, bounded earlier value only.
  function priorPoint(points,stamp){
+   if(root.RakursChart?.priorPoint)return root.RakursChart.priorPoint(points,stamp);
    if(!Array.isArray(points)||!stamp)return null;
    const t=Date.parse(stamp);if(!Number.isFinite(t))return null;
    let lo=0,hi=points.length;
@@ -28,7 +29,7 @@
  function cursorValue(p,line,stamp){
    if(!p)return "—";
    const lag=Math.max(0,Math.round((Date.parse(stamp)-Date.parse(p.timestamp))/1000));
-   return M.pretty(p.number,3)+" "+(p.unit||(line.id==="soc"?"%":"кВт"))+(p.timestamp!==stamp?" · −"+lag+" с":"");
+   return M.pretty(p.number,3)+" "+(p.unit||(line.id==="soc"?"%":"кВт"))+(root.RakursChart?.lagLabel?root.RakursChart.lagLabel(p,stamp):(p.timestamp!==stamp?" · −"+lag+" с":""));
  }
  const exactPointIndexes=new WeakMap();
  function exactPoint(points,stamp){
@@ -580,11 +581,11 @@
     if(typeof config.frameLoader==="function"){
      loadExactFrame(selectedStamp).then(result=>{
       if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
-      const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:r?M.normalizeHistory([r]):l.points};});
+      const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.points};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
       onFrame(selectedStamp,[...exact,...outputs]);
-      present.forEach((line,i)=>{const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link&&r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);});
-     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Точний кадр недоступний. Показано лише точки графіка.";});
+      present.forEach((line,i)=>{const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link){link.hidden=!r;if(r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);}});
+     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Архівний кадр недоступний. Показано лише точки графіка.";});
     }
    }else if(!explicitSelection)onRestore?.();
    function select(index){
