@@ -24,7 +24,7 @@ jobs:
         run: |
           set -e
           for test in tests/test_rakurs*.js; do node "$test"; done
-          for script in deploy/rakurs/standalone/deploy_v88*.sh; do bash -n "$script"; done
+          for script in deploy/rakurs/standalone/deploy_v*.sh; do bash -n "$script"; done
           for file in deploy/rakurs/standalone/static/*.js; do node --check "$file"; done
   browser:
     strategy:
