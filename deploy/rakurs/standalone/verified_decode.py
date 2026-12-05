@@ -4,6 +4,7 @@ No Modbus I/O, dynamic eval, generated readings, or automatic approval.
 Only operator-approved device-specific bindings may enter the decoded archive.
 The dedicated decoder account is separate from the raw collector.
 """
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
@@ -82,6 +83,20 @@ def decode_words(words, rule):
         if abs(value)>=Decimal("1000000000000000") or value!=value.quantize(Decimal(".000000001")):
             return None,None,"out_of_range"
         return value,None,"good"
+    if mode=="deye_clock":
+        # Binary YY/MM, DD/HH, MM/SS; local wall clock, not archive UTC.
+        if len(words)!=3 or order!=[0,1,2]:
+            raise DecodeError("Deye clock requires three ordered words")
+        yy,month=divmod(arranged[0],256)
+        day,hour=divmod(arranged[1],256)
+        minute,second=divmod(arranged[2],256)
+        if yy>99:
+            return None,None,"invalid_datetime"
+        try:
+            value=datetime(2000+yy,month,day,hour,minute,second)
+        except ValueError:
+            return None,None,"invalid_datetime"
+        return None,value.isoformat(timespec="seconds"),"good"
     if mode=="ascii":
         byte_order=rule.get("byte_order")
         if byte_order not in ("big","little"):
