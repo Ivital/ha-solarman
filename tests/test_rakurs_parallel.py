@@ -280,6 +280,41 @@ class ParallelApiTests(unittest.TestCase):
         self.assertEqual(payload["devices"][1]["values"],{})
         self.assertEqual(self.client.get("/api/v1/parallel/frame?at=2026-11-25T00:16:18").status_code,400)
 
+    def test_prior_archival_frame_retains_original_timestamps_and_bounds(self):
+        self.fake_devices=[{"id":21,"device_key":"inverter_1","model":MODEL},{"id":22,"device_key":"inverter_2","model":MODEL}]
+        at=datetime(2026,11,25,0,16,18,786)
+        def sample(device,key,lag,value):
+            return {"device_id":device,"signal_key":key,"value_decimal":value,
+                    "observed_at_utc":at-lag,"unit":"кВт","quality":"good"}
+        data=[sample(21,"pv_power",timedelta(microseconds=1),Decimal("0")),
+              sample(22,"pv_power",timedelta(seconds=90),Decimal("5.1")),
+              sample(21,"grid_power",timedelta(seconds=90,microseconds=1),Decimal("1")),
+              sample(22,"grid_power",timedelta(microseconds=-1),Decimal("1")),
+              sample(21,"battery_power",timedelta(seconds=1),None)]
+        original=module.rows.side_effect
+        def query(sql,params=()):
+            if "x.observed_at_utc BETWEEN %s AND %s" in sql:
+                self.assertEqual(params[:4],(21,22,at-timedelta(seconds=90),at))
+                self.assertIn("x.device_id=d.id AND x.signal_id=s.id",sql)
+                self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1",sql)
+                return data
+            return original(sql,params)
+        with patch.object(module,"rows",side_effect=query):
+            r=self.client.get("/api/v1/parallel/frame?mode=prior&at=2026-11-25T00:16:18.000786Z")
+        self.assertEqual(r.status_code,200)
+        p=r.get_json()
+        self.assertEqual(p["frame_mode"],"prior")
+        self.assertFalse(p["aggregate_verified"])
+        a,b=[d["values"] for d in p["devices"]]
+        self.assertEqual(a["pv_power"]["value_decimal"],"0")
+        self.assertEqual(a["pv_power"]["observed_at_utc"],"2026-11-25T00:16:18.000785Z")
+        self.assertEqual(a["pv_power"]["cursor_lag_us"],1)
+        self.assertEqual(b["pv_power"]["cursor_lag_us"],90000000)
+        self.assertNotIn("grid_power",a)
+        self.assertNotIn("grid_power",b)
+        self.assertIsNone(a["battery_power"]["value_decimal"])
+        self.assertEqual(self.client.get("/api/v1/parallel/frame?mode=nearest&at=2026-11-25T00:16:18Z").status_code,400)
+
     def test_events_scoped_to_physical_device(self):
         self.fake_devices = [{"id": 21, "device_key": "inverter_1",
                               "kind": "inverter", "model": MODEL}]
