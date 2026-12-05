@@ -211,7 +211,9 @@ MAX_SECONDS = 20
 CONFIG_SPANS = ((10,1),(19,4),(36,1),(61,4),
     *tuple((a,min(8,192-a)) for a in range(98,192,8)),
     (210,8),(218,6),(231,7),(340,2))
-FAST = ((0,8),(11,8),(19,4),(604,105),(650,10))
+# Read battery registers 587–594 in one FC03 response for coherent offline
+# voltage/current/SOC validation; retain the narrower fallback reads.
+FAST = ((0,8),(11,8),(19,4),(604,105),(650,10),(587,8))
 SLOW = tuple(g for g in PRIORITY if g not in FAST and g!=(19,2))
 EXTENDED_RETRY_SECONDS = 3600
 _STATES = {}
