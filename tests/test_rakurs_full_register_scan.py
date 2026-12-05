@@ -125,8 +125,8 @@ class FullRegisterScanTests(unittest.TestCase):
         configs=set()
         for cycle in range(20):
             groups=list(state.priority_cycle(cycle*60))
-            self.assertEqual(groups[:5],list(scan.FAST))
-            configs.update(groups[5:7])
+            self.assertEqual(groups[:len(scan.FAST)],list(scan.FAST))
+            configs.update(groups[len(scan.FAST):len(scan.FAST)+2])
         self.assertTrue(set(scan.CONFIG_SPANS)<=configs|set(scan.FAST))
         from standalone.commission_v88_bulk import definitions
         spans=scan.FAST+scan.CONFIG_SPANS
@@ -141,6 +141,33 @@ class FullRegisterScanTests(unittest.TestCase):
         self.assertIsNone(state.next(11,extended=True))
         state.queue.append((100,8,0))
         self.assertEqual(state.next(11,extended=False),(100,8))
+
+    def test_coherent_battery_normal_read_and_adjacent_priority(self):
+        from standalone.poll_worker import make_read,POWER_SNAPSHOT_SPANS
+        from standalone.modbus_wire import verify_read,crc16
+        from standalone.review_v90_energy_balance import battery_row
+        from datetime import datetime
+        import struct
+        group=scan.COHERENT_BATTERY
+        self.assertEqual(group,(587,8))
+        self.assertNotIn(group,POWER_SNAPSHOT_SPANS)
+        self.assertEqual(scan.FAST[3:5],((604,105),group))
+        self.assertTrue({587,588,590,591,594}<=set(range(group[0],sum(group))))
+        req=make_read("rtu_tcp",1,3,*group)
+        words=[5200,96,0,857,25,0,0,1748]
+        response=bytes([1,3,16])+struct.pack(">8H",*words)
+        response+=crc16(response).to_bytes(2,"little")
+        verify_read(transport="gateway",wire_format="rtu",slave=1,fc=3,address=587,count=8,
+                    status="ok",request=req,response=response,words=words,bits=[])
+        row=battery_row(dict(start_address=587,words=words,frame_id=1,captured_at_utc=datetime(2026,12,5)))
+        self.assertEqual((row["volts"],row["soc"],row["power_w"]),(52,96,857))
+        self.assertAlmostEqual(row["vi_sum_w"],52*17.73)
+        self.assertIn((590,5),scan.SLOW)
+        state=scan.Sweep()
+        state.priority_after[group]=60
+        self.assertNotIn(group,state.priority_cycle(1))
+        self.assertIn((590,5),state.priority_cycle(1))
+        self.assertIn(group,state.priority_cycle(60))
 
     def test_no_approval_or_cancel_no_hardware(self):
         with patch.dict(os.environ,{"RAKURS_FULL_REGISTER_SCAN_APPROVED":"NO"}),patch.object(scan,"poll_probe") as probe:
