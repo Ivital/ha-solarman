@@ -199,7 +199,22 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"devices":[{"device_key":d,"values":{"pv1_voltage":reading(322,"В",at)}} for d in (D1,D2)]})
         elif path == "/api/v1/parallel/frame":
             at=args.get("at",[""])[0]
-            self.reply({"at":at,"devices":[{"device_key":d,"slot_no":i,"values":{k:{**v,"observed_at_utc":at} for k,v in device_values(i).items()}} for i,d in enumerate([D1,D2],1)]})
+            mode=args.get("mode",["exact"])[0]
+            devices=[]
+            for i,d in enumerate([D1,D2],1):
+                values={}
+                for k,v in device_values(i).items():
+                    if mode=="prior" and scenario=="dense" and i==1 and k=="load_power":
+                        continue
+                    lag=7 if mode=="prior" and scenario=="dense" and i==2 and k=="pv_power" else 0
+                    stamp=at
+                    if lag:
+                        stamp=(datetime.fromisoformat(at.replace("Z","+00:00"))-timedelta(seconds=lag)).isoformat(timespec="microseconds").replace("+00:00","Z")
+                    values[k]={**v,"observed_at_utc":stamp}
+                    if mode=="prior":
+                        values[k]["cursor_lag_us"]=lag*1000000
+                devices.append({"device_key":d,"slot_no":i,"values":values})
+            self.reply({"at":at,"frame_mode":mode,"aggregate_verified":False,"devices":devices})
         elif path == "/api/v1/parallel/comparison":
             self.reply({"start":"2026-11-24T00:16:18Z","end":MEASURED,
                         "peak":"2026-11-24T12:16:18.000115Z",
@@ -1840,10 +1855,19 @@ def run():
                 server.scenario="dense"
                 dense=browser.new_context(viewport={"width":390,"height":844})
                 page=dense.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
-                slider=page.locator(".rv7-time-control input[type=range]");slider.wait_for();slider.fill("0")
+                slider=page.locator(".rv7-time-control input[type=range]");slider.wait_for()
+                with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/parallel/frame" and parse_qs(urlsplit(r.url).query).get("mode")==["prior"]) as received:
+                    slider.fill("0")
+                response=received.value
+                assert response.status==200
+                payload=response.json()
+                assert payload["frame_mode"]=="prior" and payload["aggregate_verified"] is False
+                assert payload["devices"][1]["values"]["pv_power"]["cursor_lag_us"]==7000000
                 page.wait_for_function("document.querySelector(\".rv7-mobile [data-node=pv1] .rv7-node-value\").textContent.includes(\"5,1 кВт\")")
-                assert any("/parallel/frame?at=" in path for _,path in server.calls)
-                dense.close();print("RAKURS_ADAPTIVE_CHART_EXACT_FRAME=PASS")
+                page.wait_for_function("Array.from(document.querySelectorAll('.rv7-chart-stat')).some(e=>e.textContent.includes('PV 2')&&e.textContent.includes('−7 с'))")
+                load=page.locator(".rv7-chart-stat").filter(has_text="Будинок")
+                assert load.locator("strong").text_content()=="—"
+                dense.close();print("RAKURS_ADAPTIVE_CHART_PRIOR_FRAME_LAG_AND_MISSING=PASS")
                 for scenario in ["d2-down", "empty", "legacy-down"]:
                     server.scenario = scenario
                     context = browser.new_context(viewport={"width": 390, "height": 844})
