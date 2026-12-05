@@ -3,7 +3,10 @@ from datetime import datetime,timedelta
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
+from contextlib import redirect_stdout
+from io import StringIO
+import json
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
 from standalone import review_v90_energy_balance as m
@@ -76,6 +79,60 @@ class BalanceTests(unittest.TestCase):
         self.assertEqual(scores[0]["order"],"132")
         self.assertEqual(scores[0]["mae"],0)
         self.assertGreater(next(x for x in scores if x["order"]=="123")["mae"],0)
+
+    def test_main_real_json_logger_all_frame_types_and_nonempty_report(self):
+        # Only the database and wire-reader boundary are substituted. Exercise
+        # main, read_frames, real emit, pairing and the populated report.
+        devices=[dict(id=slot,slot_no=slot,serial_number=m.EXPECTED[slot][0],
+                      modbus_address=slot) for slot in (1,2)]
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        seen=[]
+        def read(cursor,sql,args=()):
+            self.assertIs(cursor,cur)
+            if sql.startswith("SELECT UTC_TIMESTAMP"):return [{"t":T+timedelta(seconds=10)}]
+            if sql.startswith("SELECT d.id,d.serial_number"):return devices
+            self.assertIn("b.mapping_revision=e.mapping_revision",sql)
+            self.assertIn("e.frame_id=f.id",sql)
+            slot,slave,serial,anchor,lower,upper,since,now,limit=args
+            self.assertEqual((slave,serial),(slot,m.EXPECTED[slot][0]))
+            seen.append((slot,anchor))
+            if anchor=="p3_0184":
+                start=604;words=[0]*105
+                words[672-start]=296
+                words[673-start]=377
+                n=1
+            elif anchor=="p3_0156":
+                start=590;words=[669,1286,0,0,0];n=2
+            elif anchor=="p3_0155":
+                start=587;words=[5200,96];n=3
+            else:self.fail(anchor)
+            return [dict(device_id=slot,slave_id=slave,serial_number=serial,
+                         frame_id=slot*10+n,captured_at_utc=T+timedelta(seconds=slot+n),
+                         start_address=start,words=words)]
+        output=StringIO()
+        with patch.object(m,"connect",return_value=db),patch.object(m,"read_rows",side_effect=read),patch.object(m,"verified_frame",side_effect=lambda c,r:r),patch.object(sys,"argv",["review","--hours","24","--limit","2"]),redirect_stdout(output):
+            m.main()
+        events=[]
+        for line in output.getvalue().splitlines():
+            if line.startswith("RAKURS_V90_BALANCE_DIAGNOSTIC="):continue
+            name,body=line.split(" ",1)
+            events.append((name,json.loads(body)))
+        frames=[body for name,body in events if name=="FRAME_COVERAGE"]
+        self.assertEqual(len(frames),6)
+        self.assertEqual({(x["slot"],x["frame_kind"]) for x in frames},
+                         {(slot,kind) for slot in (1,2) for kind in ("ac","battery","battery_state")})
+        self.assertTrue(all(x["accepted"]==1 for x in frames))
+        self.assertEqual(len(seen),6)
+        pairs=[body for name,body in events if name=="PAIR_COVERAGE"]
+        self.assertEqual({x["frame_kind"]:x["pairs"] for x in pairs},{"ac":1,"battery":1})
+        self.assertEqual(next(body for name,body in events if name=="FOUR_FRAME_HYPOTHESIS")["n"],1)
+        self.assertFalse(next(body for name,body in events if name=="AGGREGATE_DECISION")["site_total_verified"])
+        self.assertIn("RAKURS_V90_BALANCE_DIAGNOSTIC=PASS",output.getvalue())
+        cur.execute.assert_called_once_with("START TRANSACTION READ ONLY")
+        db.rollback.assert_called_once()
+        db.commit.assert_not_called()
+        db.close.assert_called_once()
 
     def test_stats_and_empty_report_do_not_certify(self):
         self.assertEqual(m.stats([]),{"n":0})
