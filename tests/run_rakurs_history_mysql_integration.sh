@@ -393,6 +393,62 @@ with patch.object(module,"rows",side_effect=query):
     assert not module.latest_raw_register_rows(3)
 print("INTEGRATION_MYSQL_FULL_RAW_LATEST=PASS")
 
+# Exercise the actual API SQL on isolated MySQL 8.  Adjacent microseconds
+# can contain different values: exact and prior agree only at the same cursor.
+from datetime import timedelta
+from urllib.parse import urlencode
+cursor_devices=[dict(id=2,device_key="ci_2",slot_no=1),dict(id=3,device_key="ci_3",slot_no=2)]
+def cursor_query(sql,params=()):
+    result=query(sql,params)
+    for row in result:
+        if "device_id" in row:row["device_id"]=int(row["device_id"])
+    return result
+
+def archive_frame(mode,at):
+    with module.app.test_request_context("/api/v1/parallel/frame?"+urlencode({"mode":mode,"at":module.serialize(at)})):
+        result=module.parallel_archive_frame().get_json()
+    assert result["frame_mode"]==mode and result["aggregate_verified"] is False
+    assert len(result["devices"])==2
+    for device in result["devices"]:
+        did=next(d["id"] for d in cursor_devices if d["device_key"]==device["device_key"])
+        for key in module.PARALLEL_SIGNAL_KEYS:
+            prior=at if mode=="exact" else at-timedelta(seconds=90)
+            oracle=query("SELECT x.value_decimal,x.observed_at_utc,x.quality,s.unit FROM rakurs_samples x "
+                         "JOIN rakurs_signals s ON s.id=x.signal_id WHERE x.device_id=%s AND s.signal_key=%s "
+                         "AND x.observed_at_utc BETWEEN %s AND %s ORDER BY x.observed_at_utc DESC LIMIT 1",
+                         (did,key,prior,at))
+            got=device["values"].get(key)
+            if not oracle:
+                assert got is None,(mode,at,did,key,got)
+                continue
+            assert got is not None,(mode,at,did,key,oracle)
+            expected=oracle[0]
+            assert got["observed_at_utc"]==module.serialize(expected["observed_at_utc"]),(mode,at,did,key,got,expected)
+            assert got["quality"]==expected["quality"] and got["unit"]==expected["unit"]
+            assert (Decimal(got["value_decimal"]) if got["value_decimal"] is not None else None)==expected["value_decimal"],(mode,at,did,key,got,expected)
+            if mode=="prior":
+                assert got["cursor_lag_us"]==(at-expected["observed_at_utc"])//timedelta(microseconds=1)
+    return result
+
+with patch.object(module,"parallel_registered_devices",return_value=cursor_devices),patch.object(module,"rows",side_effect=cursor_query):
+    at=datetime(2026,10,25,6,10)
+    exact=archive_frame("exact",at)
+    prior=archive_frame("prior",at)
+    shifted=archive_frame("prior",at+timedelta(microseconds=1))
+    for i,did in enumerate((2,3)):
+        def pv(result):return Decimal(result["devices"][i]["values"]["pv_power"]["value_decimal"])
+        assert pv(exact)==pv(prior)==Decimal(1+did)
+        assert pv(shifted)==Decimal(2+did)
+    last=at+timedelta(microseconds=1)
+    edge=archive_frame("prior",last+timedelta(seconds=90))
+    assert all(d["values"]["pv_power"]["cursor_lag_us"]==90000000 for d in edge["devices"])
+    beyond=archive_frame("prior",last+timedelta(seconds=90,microseconds=1))
+    assert all("pv_power" not in d["values"] for d in beyond["devices"])
+    null=archive_frame("prior",datetime(2026,10,25,1,0,0,1))
+    assert all(d["values"]["pv_power"]["value_decimal"] is None for d in null["devices"])
+print("INTEGRATION_MYSQL_V89_CURSOR_ORACLE_AND_ADJACENT_MICROSECONDS=PASS")
+
+
 with patch.object(module, "selected_overview_device_id", return_value=2), patch.object(module, "one", side_effect=one), patch.object(module, "rows", side_effect=query):
     with module.app.test_request_context("/api/v1/energy?period=day"):
         data = module.energy().get_json()
