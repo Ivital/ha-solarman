@@ -294,9 +294,12 @@ class ParallelApiTests(unittest.TestCase):
         original=module.rows.side_effect
         def query(sql,params=()):
             if "x.observed_at_utc BETWEEN %s AND %s" in sql:
-                self.assertEqual(params[:4],(21,22,at-timedelta(seconds=90),at))
-                self.assertIn("x.device_id=d.id AND x.signal_id=s.id",sql)
-                self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1",sql)
+                pairs=[(did,key) for did in (21,22) for key in module.PARALLEL_SIGNAL_KEYS]
+                self.assertEqual(params,tuple(v for did,key in pairs for v in (did,key,at-timedelta(seconds=90),at)))
+                self.assertEqual(sql.count("ORDER BY x.observed_at_utc DESC LIMIT 1"),len(pairs))
+                self.assertEqual(sql.count("UNION ALL"),len(pairs)-1)
+                self.assertEqual(sql.count("WHERE x.device_id=%s AND s.signal_key=%s"),len(pairs))
+                self.assertNotIn("x.device_id=d.id",sql)
                 return data
             return original(sql,params)
         with patch.object(module,"rows",side_effect=query):
