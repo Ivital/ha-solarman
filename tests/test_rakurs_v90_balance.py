@@ -51,6 +51,24 @@ class BalanceTests(unittest.TestCase):
         self.assertEqual(r["soc"],96)
         self.assertIsNone(m.battery_row(dict(f,words=f["words"][:-1])))
 
+    def test_separate_power_and_state_frames_never_manufacture_vi(self):
+        frame=dict(start_address=590,words=[669,1286,0,0,0],frame_id=3,captured_at_utc=T)
+        power=m.battery_row(frame)
+        self.assertEqual(power["power_w"],669)
+        self.assertNotIn("volts",power)
+        self.assertNotIn("vi_sum_w",power)
+        self.assertIsNone(m.battery_state_row(frame))
+        state=m.battery_state_row(dict(frame,start_address=587,words=[5200,96]))
+        self.assertEqual(state["volts"],52)
+        self.assertEqual(state["soc"],96)
+        self.assertNotIn("power_w",state)
+        with patch.object(m,"emit") as emit:
+            m.report({1:[],2:[]},{1:[power],2:[power]},{1:[state],2:[state]})
+        local=next(c.kwargs for c in emit.call_args_list if c.args[0]=="LOCAL_BATTERY")
+        self.assertEqual(local["complete_vi_frames"],0)
+        self.assertEqual(local["p_minus_vi_sum"],{"n":0})
+        self.assertEqual(next(c.kwargs for c in emit.call_args_list if c.args[0]=="BATTERY_STATE_PAIR")["pairs"],1)
+
     def test_phase_hypothesis_no_mapping_change(self):
         a=row(1,0,grid=[10,100,900,1010])
         b=row(2,1,grid=[10,900,100,1010])
