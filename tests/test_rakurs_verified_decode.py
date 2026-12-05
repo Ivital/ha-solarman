@@ -25,6 +25,23 @@ class VerifiedDecoderTests(unittest.TestCase):
         self.assertEqual(len(profile),3)
         self.assertEqual([f["signal_key"] for f in profile],["pv_power",None,None])
 
+    def test_deye_clock(self):
+        rule={"mode":"deye_clock"}
+        self.assertEqual(decode_words([0x1a0c,0x050c,0x030e],rule),
+                         (None,"2026-12-05T12:03:14","good"))
+        self.assertEqual(decode_words([0x1a0c,0x050c,0x021e],rule),
+                         (None,"2026-12-05T12:02:30","good"))
+        self.assertEqual(decode_words([0x1802,0x1d17,0x3b3b],rule),
+                         (None,"2024-02-29T23:59:59","good"))
+        for words in ([0,0,0],[0xffff]*3,[0x1902,0x1d17,0],[0x1a0d,0x050c,0],
+                      [0x1a0c,0x0518,0],[0x1a0c,0x050c,0x003c]):
+            self.assertEqual(decode_words(words,rule),(None,None,"invalid_datetime"))
+        for words in ([0x1a0c],[0x1a0c,0x050c]):
+            with self.assertRaises(DecodeError):
+                decode_words(words,rule)
+        with self.assertRaises(DecodeError):
+            decode_words([0x1a0c,0x050c,0x030e],dict(rule,word_order=[2,1,0]))
+
     def test_text_enum_bits(self):
         self.assertEqual(decode_words([0x4142],{"mode":"ascii","byte_order":"big"}),(None,"AB","good"))
         self.assertEqual(decode_words([3],{"mode":"enum","lookup":{"3":"On"}}),(None,"On","good"))
