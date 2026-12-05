@@ -444,6 +444,18 @@ with patch.object(module,"parallel_registered_devices",return_value=cursor_devic
     assert all(d["values"]["pv_power"]["cursor_lag_us"]==90000000 for d in edge["devices"])
     beyond=archive_frame("prior",last+timedelta(seconds=90,microseconds=1))
     assert all("pv_power" not in d["values"] for d in beyond["devices"])
+    production_at=datetime(2026,10,20,8,28,40,182555)
+    for mode in ("exact","prior"):
+        matched=archive_frame(mode,production_at)
+        pv=matched["devices"][0]["values"]["pv_power"]
+        assert Decimal(pv["value_decimal"])==Decimal("0.234"),pv
+        assert pv["observed_at_utc"]==module.serialize(production_at),pv
+    shifted=archive_frame("prior",production_at+timedelta(microseconds=1))
+    assert Decimal(shifted["devices"][0]["values"]["pv_power"]["value_decimal"])==Decimal("0.235")
+    old=archive_frame("prior",production_at-timedelta(microseconds=1))
+    assert Decimal(old["devices"][0]["values"]["pv_power"]["value_decimal"])==Decimal("0.230")
+    assert "pv_power" not in old["devices"][1]["values"]
+    print("INTEGRATION_MYSQL_V89_PRODUCTION_CURSOR_REGRESSION=PASS")
     null=archive_frame("prior",datetime(2026,10,25,1,0,0,1))
     assert all(d["values"]["pv_power"]["value_decimal"] is None for d in null["devices"])
 print("INTEGRATION_MYSQL_V89_CURSOR_ORACLE_AND_ADJACENT_MICROSECONDS=PASS")
