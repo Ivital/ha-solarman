@@ -328,6 +328,15 @@ FROM rakurs_devices d CROSS JOIN rakurs_signals s CROSS JOIN (
   UNION ALL SELECT '2026-10-25 06:10:00.000000',1
   UNION ALL SELECT '2026-10-25 06:10:00.000001',2
 ) t WHERE s.signal_key IN ('pv_energy_total','grid_import_total','pv_power');
+-- Reproduce the production cursor mismatch with irregular microseconds.
+-- Use a historical window outside existing analytics fixtures.
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+SELECT 2,s.id,t.stamp,t.stamp,t.val,'good','ci_v89_cursor_regression'
+FROM rakurs_signals s CROSS JOIN (
+  SELECT '2026-10-20 08:27:33.465465' AS stamp,0.230 AS val
+  UNION ALL SELECT '2026-10-20 08:28:40.182555',0.234
+  UNION ALL SELECT '2026-10-20 08:28:40.182556',0.235
+) t WHERE s.signal_key='pv_power';
 -- Prior-day data, including the exact Kyiv midnight shared boundary.
 INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
 SELECT d.id,s.id,t.stamp,t.stamp,t.val+d.id,'generated','ci_v72_causal_range'
@@ -445,6 +454,9 @@ with patch.object(module,"parallel_registered_devices",return_value=cursor_devic
     beyond=archive_frame("prior",last+timedelta(seconds=90,microseconds=1))
     assert all("pv_power" not in d["values"] for d in beyond["devices"])
     production_at=datetime(2026,10,20,8,28,40,182555)
+    fixture=query("SELECT value_decimal,observed_at_utc FROM rakurs_samples WHERE device_id=2 AND ingest_source=%s ORDER BY observed_at_utc",("ci_v89_cursor_regression",))
+    assert [r["value_decimal"] for r in fixture]==[Decimal("0.230"),Decimal("0.234"),Decimal("0.235")],("Missing production cursor fixture",fixture)
+    print("INTEGRATION_MYSQL_V89_FIXTURE_PRESENT=PASS")
     for mode in ("exact","prior"):
         matched=archive_frame(mode,production_at)
         pv=matched["devices"][0]["values"]["pv_power"]
