@@ -83,6 +83,22 @@ def decode_words(words, rule):
         if abs(value)>=Decimal("1000000000000000") or value!=value.quantize(Decimal(".000000001")):
             return None,None,"out_of_range"
         return value,None,"good"
+    if mode=="deye_bms_current":
+        # Candidate for the observed LV BMS: 214 SOC, 215 centivolts,
+        # 216 signed current in amperes. Require the same-frame context.
+        # Only the positive nonzero regime is supported by V94.1 evidence.
+        if len(words)!=3 or order!=[0,1,2]:
+            raise DecodeError("Deye BMS current requires SOC, voltage, current")
+        soc,voltage,current=arranged
+        if not 0<=soc<=100 or not 4000<=voltage<=8000:
+            return None,None,"invalid_bms_context"
+        if current==65535:
+            return None,None,"sentinel"
+        if current==0 or current>=32768:
+            return None,None,"unverified_current_regime"
+        if current>1000:
+            return None,None,"out_of_range"
+        return Decimal(current),None,"good"
     if mode=="deye_clock":
         # Binary YY/MM, DD/HH, MM/SS; local wall clock, not archive UTC.
         if len(words)!=3 or order!=[0,1,2]:
