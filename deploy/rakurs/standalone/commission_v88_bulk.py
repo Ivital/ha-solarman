@@ -25,7 +25,11 @@ def definitions():
         result.append(item)
     return result
 
-def main(*, profile=None):
+def main(*, profile=None, device_ids=None):
+    # Optional explicit physical-device scope for narrow follow-up profiles.
+    allowed_devices=frozenset(EXPECTED if device_ids is None else device_ids)
+    if not allowed_devices or not allowed_devices<=set(EXPECTED):
+        raise ValueError("Invalid commissioning device scope")
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apply",action="store_true")
     args=ap.parse_args()
@@ -65,7 +69,8 @@ def main(*, profile=None):
         skip={(b['device_id'],b['field_key']) for b in existing}
         plans=review(db,static,lookback_minutes=1440,skip_fields=skip)+review(db,dynamic,skip_fields=skip)
         allowed_bms={ids[x["field_key"]] for x in profile if x["bms"]}
-        plans=[b for b in plans if (b["device_id"],b["field_id"]) not in before
+        plans=[b for b in plans if b["device_id"] in allowed_devices
+               and (b["device_id"],b["field_id"]) not in before
                and (b["field_id"] not in allowed_bms or b["device_id"] in bms_devices)
                and (b["signal_id"] is None or (b["device_id"],b["signal_id"]) not in used)]
         print("V88_PROFILE_FIELDS",len(profile),"ELIGIBLE_NEW",len(plans),"BMS_DEVICES",sorted(bms_devices),flush=True)
