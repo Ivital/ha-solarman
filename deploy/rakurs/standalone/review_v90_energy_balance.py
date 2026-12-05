@@ -65,16 +65,26 @@ def ac_row(frame):
 def battery_row(frame):
     # These are raw reports, not a certified shared battery measurement.
     # Only calculate V*I when both words are in this very same response.
-    w=words_for(frame,[587,588,590,591,594])
+    w=words_for(frame,[590,591,594])
     if w is None:return None
-    v,soc,p,i1,i2=w
-    if not 4000<=v<=8000 or not 0<=soc<=100 or p==65535:return None
-    p=signed16(p);i1=signed16(i1);i2=signed16(i2)
+    p,i1,i2=map(signed16,w)
     if abs(p)>30000 or max(abs(i1),abs(i2))>30000:return None
-    return dict(stamp=frame["captured_at_utc"],frame_id=frame["frame_id"],
-                volts=v/100,soc=soc,power_w=p,current_591_a=i1/100,current_594_a=i2/100,
-                vi_591_w=v*i1/10000,vi_594_w=v*i2/10000,
-                vi_sum_w=v*(i1+i2)/10000)
+    result=dict(stamp=frame["captured_at_utc"],frame_id=frame["frame_id"],
+                power_w=p,current_591_a=i1/100,current_594_a=i2/100)
+    state=battery_state_row(frame)
+    if state is not None:
+        result.update(volts=state["volts"],soc=state["soc"],
+                      vi_591_w=state["volts"]*i1/100,
+                      vi_594_w=state["volts"]*i2/100,
+                      vi_sum_w=state["volts"]*(i1+i2)/100)
+    return result
+
+def battery_state_row(frame):
+    w=words_for(frame,[587,588])
+    if w is None:return None
+    v,soc=w
+    if not 4000<=v<=8000 or not 0<=soc<=100:return None
+    return dict(stamp=frame["captured_at_utc"],frame_id=frame["frame_id"],volts=v/100,soc=soc)
 
 def phase_scores(matched,group):
     # Phase permutation is a diagnostic hypothesis only. No rewiring or map changes.
@@ -85,8 +95,11 @@ def phase_scores(matched,group):
 def read_frames(cur,d,kind,since,now,limit):
     if kind=="ac":
         anchor="p3_0184";lower=604;upper=709
-    else:
-        anchor="p3_0156";lower=587;upper=595
+    elif kind=="battery":
+        anchor="p3_0156";lower=590;upper=595
+    elif kind=="battery_state":
+        anchor="p3_0155";lower=587;upper=589
+    else:raise ValueError("Invalid frame kind")
     # Current approved evidence anchors the device/identity and mapping;
     # verified_frame independently checks bytes/CRC and raw archive metadata.
     sql=FRAME_SQL+(
@@ -108,7 +121,7 @@ def read_frames(cur,d,kind,since,now,limit):
         frame=verified_frame(cur,item)
         if frame["device_id"]!=d["id"] or frame["slave_id"]!=d["modbus_address"] or frame["serial_number"]!=d["serial_number"]:
             raise ValueError("Physical identity mismatch")
-        row=(ac_row if kind=="ac" else battery_row)(frame)
+        row={"ac":ac_row,"battery":battery_row,"battery_state":battery_state_row}[kind](frame)
         if row is None:rejected+=1
         else:result.append(row)
     emit("FRAME_COVERAGE",slot=d["slot_no"],kind=kind,accepted=len(result),rejected=rejected,
@@ -129,7 +142,8 @@ def battery_regime(a,b):
     if abs(x)<100 and abs(y)<100:return "both_near_zero"
     return "mixed_reports"
 
-def report(ac,bat):
+def report(ac,bat,state=None):
+    state=state if state is not None else {1:[],2:[]}
     for slot in (1,2):
         rows=ac[slot];battery=bat[slot]
         emit("LOCAL_AC",slot=slot,identity=stats(r["local_balance_w"] for r in rows),
@@ -138,12 +152,18 @@ def report(ac,bat):
              pv_nonzero=sum(r["pv_w"]>=100 for r in rows),
              latest=rows[-1] if rows else None)
         emit("LOCAL_BATTERY",slot=slot,power_signs=dict(Counter("positive" if r["power_w"]>=100 else "negative" if r["power_w"]<=-100 else "near_zero" for r in battery)),
-             p_minus_vi_591=stats(r["power_w"]-r["vi_591_w"] for r in battery),
-             p_minus_vi_594=stats(r["power_w"]-r["vi_594_w"] for r in battery),
-             p_minus_vi_sum=stats(r["power_w"]-r["vi_sum_w"] for r in battery),
+             p_minus_vi_591=stats(r["power_w"]-r["vi_591_w"] for r in battery if "vi_591_w" in r),
+             p_minus_vi_594=stats(r["power_w"]-r["vi_594_w"] for r in battery if "vi_594_w" in r),
+             p_minus_vi_sum=stats(r["power_w"]-r["vi_sum_w"] for r in battery if "vi_sum_w" in r),
+             complete_vi_frames=sum("vi_sum_w" in r for r in battery),
              latest=battery[-1] if battery else None)
     matched=pairs(ac[1],ac[2])
     matched_bat=pairs(bat[1],bat[2])
+    matched_state=pairs(state[1],state[2])
+    emit("BATTERY_STATE_PAIR",pairs=len(matched_state),lag_seconds=stats(l for _,_,l in matched_state),
+         voltage_difference_v=stats(a["volts"]-b["volts"] for a,b,_ in matched_state),
+         soc_difference_pct=stats(a["soc"]-b["soc"] for a,b,_ in matched_state),
+         latest_by_slot={slot:state[slot][-1] if state[slot] else None for slot in (1,2)})
     emit("PAIR_COVERAGE",kind="ac",pairs=len(matched),unpaired_slot1=len(ac[1])-len(matched),
          unpaired_slot2=len(ac[2])-len(matched),lag_seconds=stats(lag for _,_,lag in matched))
     emit("PAIR_COVERAGE",kind="battery",pairs=len(matched_bat),unpaired_slot1=len(bat[1])-len(matched_bat),
@@ -157,8 +177,6 @@ def report(ac,bat):
     for regime in sorted({battery_regime(a,b) for a,b,_ in matched_bat}):
         rows=[(a,b,l) for a,b,l in matched_bat if battery_regime(a,b)==regime]
         emit("BATTERY_PAIR_REGIME",regime=regime,n=len(rows),
-             voltage_difference_v=stats(a["volts"]-b["volts"] for a,b,_ in rows),
-             soc_difference_pct=stats(a["soc"]-b["soc"] for a,b,_ in rows),
              power_difference_w=stats(a["power_w"]-b["power_w"] for a,b,_ in rows))
     # A four-frame comparison is only approximate, never simultaneous.
     # Pair AC and battery within each inverter first, then match AC pairs;
@@ -208,8 +226,9 @@ def main():
                 raise ValueError("Unexpected physical pair")
             ac={d["slot_no"]:read_frames(cur,d,"ac",since,now,args.limit) for d in devices}
             bat={d["slot_no"]:read_frames(cur,d,"battery",since,now,args.limit) for d in devices}
+            state={d["slot_no"]:read_frames(cur,d,"battery_state",since,now,args.limit) for d in devices}
         db.rollback()
-        report(ac,bat)
+        report(ac,bat,state)
         if not all(ac.values()):
             raise ValueError("Missing coherent AC evidence")
         print("RAKURS_V90_BALANCE_DIAGNOSTIC=PASS MYSQL_WRITES=0 MODBUS_COMMANDS=0 CHECKPOINT_RESET=0",flush=True)
