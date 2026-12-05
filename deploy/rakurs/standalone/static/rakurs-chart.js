@@ -27,6 +27,21 @@
   if(u==="Вт"||u==="W")return point.number/1000;
   return null;
  }
+ // Read-only cursor lookup. Sorted normalized points retain their own timestamp.
+ function priorPoint(points,stamp,maxAgeUs=90000000){
+  if(!Array.isArray(points)||!Number.isFinite(maxAgeUs)||maxAgeUs<0)return null;
+  const t=micros(stamp);if(!Number.isFinite(t))return null;
+  let lo=0,hi=points.length;
+  while(lo<hi){const mid=(lo+hi)>>>1;if(micros(points[mid].timestamp)<=t)lo=mid+1;else hi=mid;}
+  const p=points[lo-1],lag=p?t-micros(p.timestamp):NaN;
+  return Number.isFinite(lag)&&lag>=0&&lag<=maxAgeUs?p:null;
+ }
+ function lagLabel(point,stamp){
+  if(!point)return "";
+  const lag=micros(stamp)-micros(point.timestamp);
+  if(!Number.isFinite(lag)||lag<=0)return "";
+  return " · −"+(lag<1000000?"<1":Math.ceil(lag/1000000))+" с";
+ }
  function lineData(points,origin,id){
   const input=points.map(p=>({x:micros(p.timestamp)-origin,y:displayNumber(p,id)})).filter(p=>Number.isFinite(p.x)).sort((a,b)=>a.x-b.x);
   const intervals=input.slice(1).map((p,i)=>p.x-input[i].x).filter(n=>n>0).sort((a,b)=>a-b);
@@ -111,7 +126,7 @@
     const raw=Array.isArray(params)?params[0]?.axisValue:params?.axisValue;
     const idx=nearest(coords,Number(raw));if(idx<0)return "";
     const stamp=timestamps[idx];
-    return [timeText(stamp),...present.map(l=>l.label+"  "+fmt(displayNumber(pointCache.get(l.points)?.byStamp.get(stamp),l.id),l.id))].join("\n");
+    return [timeText(stamp),...present.map(l=>{const p=priorPoint(l.points,stamp),v=displayNumber(p,l.id);return l.label+"  "+fmt(v,l.id)+(v===null?"":lagLabel(p,stamp));})].join("\n");
    };
    const axes=grids.map((_,i)=>axis(i,i===grids.length-1));
    const layout={key,combined,timestamps:[...timestamps],theme:[ink,muted,border,bg,accent].join("|"),small,lines:present.map(l=>({id:l.id,color:l.color,points:l.points}))};
@@ -126,5 +141,5 @@
   }
   return {update,setOverlay(next){overlay=!!next;lastLayout=null;layoutInput=null;refresh?.();},instance:()=>chart,resetZoom(){zoom=null;chart.dispatchAction({type:"dataZoom",start:0,end:100});},dispose(){disposed=true;observer?.disconnect();themeObserver?.disconnect();chart.dispose();refresh=null;}};
  }
- return Object.freeze({micros,nearest,displayNumber,lineData,create});
+ return Object.freeze({micros,nearest,displayNumber,priorPoint,lagLabel,lineData,create});
 });
