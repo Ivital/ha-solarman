@@ -302,3 +302,45 @@ console.log("RAKURS_V74_MOBILE_KPI_PREFERENCE=PASS");
  assert.equal(M.reportedFlow(M.snapshot({...cfg,devices:[make(1,1),make(2,2)]}),"battery_power").direction,"unknown");
  console.log("RAKURS_V87_PHYSICAL_REPORT_DIRECTIONS=PASS");
 }
+
+
+// V90: approximate branch-sum balance is never a verified site total.
+// Construct synthetic *test fixtures* with physical report metadata; not
+// production measurements or proof of an electrical topology.
+{
+ const start="2026-12-05T08:58:00.000001Z",edge="2026-12-05T08:58:30.000001Z";
+ const device=(slot,stamp,values)=>({slot_no:slot,kind:"inverter",serial_number:"fixture-"+slot,device_key:"d"+slot,
+ values:Object.fromEntries(Object.entries(values).map(([key,value])=>[key,{value_decimal:value,unit:"кВт",observed_at_utc:stamp,
+ quality:"good",ingest_source:"rakurs_verified_decoder",register_verified:true,report_only:key!=="pv_power"}]))});
+ const a=device(1,start,{pv_power:.296,load_power:.956,battery_power:.669,grid_power:0});
+ const b=device(2,edge,{pv_power:.377,load_power:1.103,battery_power:.734,grid_power:0});
+ const snap=(devices,now=Date.parse(edge)+1000,status={collector_active:true})=>M.snapshot({devices,now,status});
+ const balance=M.provisionalBalance(snap([a,b]));
+ assert.equal(balance.state,"available");
+ assert.equal(balance.estimated,true);
+ assert.equal(balance.physical_verified,false);
+ assert.equal(balance.span_seconds,30);
+ assert.equal(balance.first_at,start);
+ assert.equal(balance.at,edge);
+ assert(Math.abs(balance.residual-.017)<1e-9);
+ assert(Math.abs(balance.totals.load_power-2.059)<1e-9);
+ assert.equal(balance.totals.grid_power,0);
+ assert.equal(M.frameBalance(snap([a,b])).state,"missing");
+ const modify=(key,changes)=>({...b,values:{...b.values,[key]:{...b.values[key],...changes}}});
+ for(const bad of [
+   modify("grid_power",{value_decimal:null}),
+   modify("grid_power",{unit:"Вт"}),
+   modify("pv_power",{quality:"simulated"}),
+   modify("pv_power",{value_decimal:-1}),
+   modify("load_power",{report_only:false}),
+   modify("battery_power",{register_verified:false}),
+   modify("battery_power",{ingest_source:"archive_import"}),
+   modify("pv_power",{observed_at_utc:"2026-12-05T08:58:30.000002Z"}),
+   {...b,serial_number:a.serial_number},{...b,device_key:a.device_key},{...b,kind:"archive"},{...b,telemetry_error:true}
+ ])assert.equal(M.provisionalBalance(snap([a,bad])).state,"unavailable");
+ assert.equal(M.provisionalBalance(snap([a])).state,"unavailable");
+ assert.equal(M.provisionalBalance(snap([a,b],Date.parse(edge)-1)).state,"unavailable");
+ assert.equal(M.provisionalBalance(snap([a,b],Date.parse(start)+121000)).state,"unavailable");
+ assert.equal(M.provisionalBalance(snap([a,b],Date.parse(edge)+1000,{})).state,"unavailable");
+}
+console.log("RAKURS_V90_PROVISIONAL_BALANCE_PHYSICAL_PAIR_AND_MICROSECOND_GATE=PASS");
