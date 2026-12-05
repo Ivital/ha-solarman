@@ -3014,15 +3014,21 @@ def parallel_archive_frame():
     if devices:
         ids = tuple(d["id"] for d in devices)
         if mode=="prior":
-            samples=rows(
-                "SELECT m.device_id,s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source "
-                "FROM rakurs_signals s STRAIGHT_JOIN rakurs_devices d ON d.id IN ("+
-                ",".join(["%s"]*len(ids))+") "
-                "STRAIGHT_JOIN rakurs_samples m ON m.device_id=d.id AND m.signal_id=s.id "
-                "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_samples x "
-                "WHERE x.device_id=d.id AND x.signal_id=s.id AND x.observed_at_utc BETWEEN %s AND %s "
-                "ORDER BY x.observed_at_utc DESC LIMIT 1) WHERE s.signal_key IN ("+
-                ",".join(["%s"]*len(keys))+")",ids+(at-timedelta(seconds=90),at)+keys)
+            # Each branch is an independent bounded index lookup. Avoid the
+            # correlated scalar subquery: production MySQL returned an older
+            # row despite an exact sample at the cursor. One round trip, at
+            # most 2 x len(keys) results, no window scan or interpolation.
+            branch_sql=(
+                "(SELECT x.device_id,s.signal_key,s.unit,x.value_decimal,x.quality,"
+                "x.observed_at_utc,x.ingest_source FROM rakurs_samples x "
+                "JOIN rakurs_signals s ON s.id=x.signal_id "
+                "WHERE x.device_id=%s AND s.signal_key=%s "
+                "AND x.observed_at_utc BETWEEN %s AND %s "
+                "ORDER BY x.observed_at_utc DESC LIMIT 1)")
+            pairs=[(device_id,key) for device_id in ids for key in keys]
+            lower=at-timedelta(seconds=90)
+            params=tuple(v for device_id,key in pairs for v in (device_id,key,lower,at))
+            samples=rows("SELECT * FROM ("+" UNION ALL ".join(branch_sql for _ in pairs)+") AS cursor_rows",params)
         else:
             samples = rows(
             "SELECT m.device_id,s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc "
