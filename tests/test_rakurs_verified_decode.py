@@ -32,11 +32,14 @@ class VerifiedDecoderTests(unittest.TestCase):
                              (Decimal(current),None,"good"))
         for words in ([0,0,0],[82,0,70],[101,5270,70],[82,65535,70]):
             self.assertEqual(decode_words(words,rule),(None,None,"invalid_bms_context"))
-        for current in (0,65534,32768):
+        for raw,current in ((65482,-54),(65487,-49),(65484,-52),(65533,-3),(65532,-4),(65534,-2)):
+            self.assertEqual(decode_words([99,5610,raw],rule),
+                             (Decimal(current),None,"good"))
+        for current in (0,65535):
             self.assertEqual(decode_words([82,5270,current],rule),
                              (None,None,"unverified_current_regime"))
-        self.assertEqual(decode_words([82,5270,65535],rule),(None,None,"sentinel"))
-        self.assertEqual(decode_words([82,5270,1001],rule),(None,None,"out_of_range"))
+        for current in (1001,64535,32768):
+            self.assertEqual(decode_words([82,5270,current],rule),(None,None,"out_of_range"))
         with self.assertRaises(DecodeError):
             decode_words([70],rule)
         with self.assertRaises(DecodeError):
