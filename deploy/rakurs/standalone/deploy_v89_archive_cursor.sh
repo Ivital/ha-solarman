@@ -67,13 +67,14 @@ import json,time
 from standalone import app as m
 with m.open_db() as db:
     with db.cursor() as cur:
-        cur.execute("SELECT id,session_version FROM rakurs_users WHERE is_active=1 ORDER BY id LIMIT 1")
+        cur.execute("SELECT id,session_version FROM rakurs_users WHERE is_active=1 ORDER BY role='viewer' DESC,id LIMIT 1")
         account=cur.fetchone()
 assert account
 client=m.app.test_client()
 with client.session_transaction(base_url="https://localhost") as s:
     s["uid"]=account["id"];s["ver"]=account["session_version"];s["at"]=int(time.time())
 from datetime import datetime, timedelta
+from decimal import Decimal
 for device,expected in (("deye_inverter_1",213),("deye_inverter_2",201)):
     r=client.get("/api/v1/modbus-fields",query_string={"device":device},base_url="https://localhost")
     assert r.status_code==200
@@ -82,7 +83,7 @@ for device,expected in (("deye_inverter_1",213),("deye_inverter_2",201)):
     print("MODBUS_COVERAGE",device,json.dumps(c),flush=True)
 with m.app.app_context():
     sample=m.one("SELECT x.observed_at_utc,x.value_decimal FROM rakurs_samples x "
-        "JOIN rakurs_signals s ON s.id=x.signal_id WHERE x.device_id=1 AND s.signal_key='pv_power' "
+        "JOIN rakurs_signals s ON s.id=x.signal_id WHERE x.device_id=1 AND s.signal_key='pv_power' AND x.value_decimal IS NOT NULL AND x.observed_at_utc<=UTC_TIMESTAMP(6)-INTERVAL 5 MINUTE "
         "ORDER BY x.observed_at_utc DESC LIMIT 1")
 assert sample and sample["observed_at_utc"] and sample["value_decimal"] is not None
 at=sample["observed_at_utc"]
@@ -102,12 +103,40 @@ def frame(mode,stamp):
             if mode=="exact":assert delta==0
             else:assert 0<=delta<=90000000 and row["cursor_lag_us"]==delta
     return data
+def check_oracle(data,stamp,mode):
+    # Independent primary-key lookup for every expected channel, including
+    # absent and NULL records. Do not assume that adjacent microseconds
+    # have the same measurement, and do not compare Decimal formatting.
+    with m.app.app_context():
+        devices=m.parallel_registered_devices()
+        for d in devices:
+            actual=next(x for x in data["devices"] if x["device_key"]==d["device_key"])["values"]
+            for key in m.PARALLEL_SIGNAL_KEYS:
+                expected=m.one("SELECT x.observed_at_utc,x.value_decimal,x.quality,s.unit "
+                    "FROM rakurs_samples x JOIN rakurs_signals s ON s.id=x.signal_id "
+                    "WHERE x.device_id=%s AND s.signal_key=%s AND x.observed_at_utc BETWEEN %s AND %s "
+                    "ORDER BY x.observed_at_utc DESC LIMIT 1",
+                    (d["id"],key,stamp if mode=="exact" else stamp-timedelta(seconds=90),stamp))
+                got=actual.get(key)
+                def normalized(row):
+                    if row is None:return None
+                    t=row["observed_at_utc"]
+                    if isinstance(t,str):t=datetime.fromisoformat(t.replace("Z","+00:00")).replace(tzinfo=None)
+                    v=row["value_decimal"]
+                    return (t,None if v is None else Decimal(str(v)),row["quality"],row["unit"])
+                print("CURSOR_ORACLE",mode,d["device_key"],key,"API",normalized(got),"DB",normalized(expected),flush=True)
+                assert normalized(got)==normalized(expected),(mode,d["device_key"],key,got,expected)
 exact=frame("exact",at)
-prior=frame("prior",at+timedelta(microseconds=1))
+prior=frame("prior",at)
+shifted_at=at+timedelta(microseconds=1)
+shifted=frame("prior",shifted_at)
+for data,stamp,mode in ((exact,at,"exact"),(prior,at,"prior"),(shifted,shifted_at,"prior")):
+    check_oracle(data,stamp,mode)
 for data in (exact,prior):
     row=next(d for d in data["devices"] if d["device_key"]=="deye_inverter_1")["values"]["pv_power"]
-    assert str(row["value_decimal"])==str(sample["value_decimal"])
     print("PV_CURSOR",data["frame_mode"],row,flush=True)
+    assert row["observed_at_utc"]==m.serialize(at),row
+    assert Decimal(str(row["value_decimal"]))==Decimal(str(sample["value_decimal"])),(row,sample)
 print("V89_CURSOR_API=PASS")
 PY
 }
