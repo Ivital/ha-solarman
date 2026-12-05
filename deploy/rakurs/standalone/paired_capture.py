@@ -1,0 +1,128 @@
+"""Opt-in sequential paired physical snapshots, before the normal sweep.
+
+No additional worker, sockets in parallel, writes to equipment, decoded
+values or dashboard source changes. Existing per-device scans are retained.
+An explicit batch UID links independently archived responses; a partial
+batch is never represented as a complete or simultaneous measurement.
+"""
+import logging
+import os
+import secrets
+from time import monotonic
+
+from .poll_worker import poll_probe, ready_devices, POWER_SNAPSHOT_SPANS
+from .modbus_archive import normalize, persist
+from .full_register_scan import identity, SOURCE
+
+LOG = logging.getLogger(__name__)
+APPROVALS = ("RAKURS_POLL_COMMISSIONED", "RAKURS_RAW_GROUP_CAPTURE_APPROVED",
+             "RAKURS_FULL_REGISTER_SCAN_APPROVED", "RAKURS_PAIRED_SNAPSHOT_APPROVED")
+SPANS = ((587, 8), (210, 8), (604, 105), (650, 10))
+MAX_SECONDS = 12
+
+
+def approved():
+    return all(os.getenv(key) == "YES" for key in APPROVALS)
+
+
+def pair_identity(devices):
+    """Only the commissioned pair on one compatible gateway is eligible."""
+    if len(devices) != 2:
+        return None
+    pair = sorted(devices, key=lambda d: d["id"])
+    if [d["id"] for d in pair] != [1, 2]:
+        return None
+    if [int(d["slave_id"]) for d in pair] != [1, 2]:
+        return None
+    if len({(d["gateway_ip"], int(d["gateway_port"]), d["transport"]) for d in pair}) != 1:
+        return None
+    return tuple(identity(d) for d in pair)
+
+
+def capture_paired_snapshot(db, devices, *, heartbeat=None):
+    """One bounded best-effort batch; abort on any failed read or admission.
+
+    Persist every physical response (including a real timeout) individually.
+    SQL failures propagate to the existing worker transport/reconnect logic.
+    The 12-second admission budget includes configured network timeouts;
+    it is not a hard timeout on SQL calls.
+    """
+    if not approved():
+        return {"state": "not_approved", "attempted": 0, "saved": 0, "good": 0}
+    expected = pair_identity(devices)
+    if expected is None:
+        return {"state": "not_a_pair", "attempted": 0, "saved": 0, "good": 0}
+    batch = "v96p_" + secrets.token_hex(16)
+    report = {"batch": batch, "state": "complete", "attempted": 0, "saved": 0, "good": 0}
+    deadline = monotonic() + MAX_SECONDS
+
+    def current_pair():
+        with db.cursor() as cur:
+            cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
+            switch = cur.fetchone()
+        if not switch or not switch["enabled"] or not approved():
+            return None, "disabled"
+        fresh = ready_devices(db)
+        if pair_identity(fresh) != expected:
+            return None, "configuration_changed"
+        return {d["id"]: d for d in fresh}, None
+
+    def finish(state):
+        report["state"] = state
+        LOG.info("Paired physical snapshot %s", report)
+        return report
+
+    for address, count in SPANS:
+        for did in (1, 2):
+            fresh, state = current_pair()
+            if state:
+                return finish(state)
+            if heartbeat is not None:
+                heartbeat(did)
+            # Recheck after heartbeat and before each individual request.
+            fresh, state = current_pair()
+            if state:
+                return finish(state)
+            device = fresh[did]
+            if monotonic() + int(device["timeout_ms"]) / 1000 > deadline:
+                return finish("deadline")
+            report["attempted"] += 1
+            try:
+                payload = poll_probe(dict(device, function_code=3,
+                    register_address=address, register_count=count,
+                    power_snapshot=(address, count) in POWER_SNAPSHOT_SPANS))
+                payload = dict(payload, ingest_source=SOURCE,
+                               poll_uid=f'{batch}_{report["attempted"]:02d}')
+                item = normalize(payload)
+                if (item["device_key"] != device["device_key"]
+                        or item["slave_id"] != int(device["slave_id"])
+                        or len(item["frames"]) != 1 or item["fields"] or item["signals"]):
+                    raise ValueError("Unexpected paired capture identity")
+                frame = item["frames"][0]
+                if (frame["function_code"], frame["start_address"], frame["requested_count"]) != (3, address, count):
+                    raise ValueError("Unexpected paired capture range")
+            except (OSError, ValueError, RuntimeError) as exc:
+                LOG.warning("Paired read rejected device=%s address=%d error=%s",
+                            did, address, type(exc).__name__)
+                return finish("read_rejected")
+            if os.getenv("RAKURS_RAW_REGISTER_EVENTS_APPROVED") == "YES":
+                from .raw_register_events import persist_changes
+                db.begin()
+                try:
+                    receipt = persist(db, payload, manage_transaction=False)
+                    if receipt["status"] != "saved":
+                        raise ValueError("Paired capture not saved")
+                    persist_changes(db, did, item, receipt["poll_id"])
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    raise
+            else:
+                receipt = persist(db, payload)
+            if receipt["status"] != "saved":
+                return finish("archive_not_saved")
+            report["saved"] += 1
+            if frame["status"] != "ok" or item["quality"] != "good":
+                return finish("partial")
+            report["good"] += 1
+    return finish("complete")
