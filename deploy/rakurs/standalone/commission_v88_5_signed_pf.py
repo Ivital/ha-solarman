@@ -114,8 +114,7 @@ def main():
                     "AND f.status='ok' AND f.function_code=3 AND f.start_address<=621 "
                     "AND f.start_address+f.requested_count>621 "
                     "AND p.id<=%s AND f.captured_at_utc>=UTC_TIMESTAMP(6)-INTERVAL 10 MINUTE "
-                    "AND (%s IS NULL OR f.captured_at_utc>%s) "
-                    "ORDER BY f.captured_at_utc DESC,f.id DESC LIMIT 8",(device,device,checkpoint,stamp,stamp))
+                    "ORDER BY f.captured_at_utc DESC,f.id DESC LIMIT 8",(device,device,checkpoint))
                 frames=cur.fetchall()
                 match=None
                 for raw in frames:
@@ -125,7 +124,7 @@ def main():
                         candidate=new_binding(d,field_id,identity)
                         if candidate is None:continue
                     result=decode_binding(candidate,frame,identity)
-                    if result and result["state"]=="good":
+                    if result and result["state"]=="good" and (b is not None or stamp is None or frame["captured_at_utc"]>stamp):
                         match=(frame,result);break
                 if match is None:
                     print("PF_DEFER_NO_NEW_VERIFIED_FRAME",device,flush=True);continue
@@ -149,8 +148,19 @@ def main():
                         "evidence_note=%s,approved_at_utc=UTC_TIMESTAMP(6) WHERE device_id=%s AND field_id=%s "
                         "AND mapping_revision=%s AND enabled=1",
                         (json.dumps(NEW),candidate["mapping_revision"],note,device,field_id,b["mapping_revision"]))
-                if cur.rowcount!=1 or not write_decoded(db,candidate,frame,result):
-                    raise ValueError("PF update/seed not atomic")
+                if cur.rowcount!=1:
+                    raise ValueError("PF binding write failed")
+                if stamp is None or frame["captured_at_utc"]>stamp:
+                    if not write_decoded(db,candidate,frame,result):
+                        raise ValueError("PF update/seed not atomic")
+                    print("PF_SEEDED",device,flush=True)
+                elif b is not None:
+                    # A fully caught-up decoder may already have archived the
+                    # latest positive value under OLD. Do not overwrite it.
+                    # The next physical poll will supply new-revision evidence.
+                    print("PF_AWAIT_NEXT_FRAME",device,flush=True)
+                else:
+                    raise ValueError("New PF binding requires fresh evidence")
                 applied+=1
             cur.execute("SELECT COUNT(*) AS n FROM rakurs_decoder_bindings WHERE enabled=1")
             after=cur.fetchone()["n"]
