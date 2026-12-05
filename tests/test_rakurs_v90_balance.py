@@ -1,0 +1,71 @@
+"""Independent pure diagnostics regressions, no database or plant traffic."""
+from datetime import datetime,timedelta
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
+from standalone import review_v90_energy_balance as m
+
+T=datetime(2026,12,5,8,40)
+def row(id,second,**extra):
+    return dict(frame_id=id,stamp=T+timedelta(seconds=second),**extra)
+
+class BalanceTests(unittest.TestCase):
+    def test_pairs_are_bounded_unique_and_deterministic(self):
+        a=[row(1,0),row(2,20),row(3,90)]
+        b=[row(4,19),row(5,50),row(6,121)]
+        got=m.pairs(a,b)
+        self.assertEqual([(x["frame_id"],y["frame_id"],lag) for x,y,lag in got],[(2,4,1.0)])
+        self.assertEqual(m.pairs([row(1,0)],[row(2,30)])[0][2],30)
+        self.assertEqual(m.pairs([row(1,0)],[row(2,30.000001)]),[])
+
+    def test_ac_same_wire_signed_and_residual(self):
+        words=[0]*105
+        def set32(lo,hi,n):
+            raw=n&0xffffffff
+            words[lo-604]=raw&65535
+            words[hi-604]=raw>>16
+        for i,v in enumerate([100,-200,300,200]):
+            set32(622+i,687+i,v)
+            set32(616+i,705+i,v)
+        for i,v in enumerate([500,200,-100,600]):
+            set32(633+i,691+i,v)
+        for i,v in enumerate([600,0,200,800]):
+            set32(650+i,656+i,v)
+        words[672-604]=296;words[673-604]=377
+        f=dict(start_address=604,words=words,frame_id=1,captured_at_utc=T)
+        r=m.ac_row(f)
+        self.assertEqual(r["grid"],[100,-200,300,200])
+        self.assertEqual(r["local_balance_w"],0)
+        self.assertEqual(r["pv_w"],673)
+        self.assertIsNone(m.ac_row(dict(f,words=words[:104])))
+
+    def test_battery_same_frame_only_and_signs(self):
+        f=dict(start_address=587,words=[5200,96,0,(-1040)&65535,(-1000)&65535,0,0,(-1000)&65535],
+               frame_id=1,captured_at_utc=T)
+        r=m.battery_row(f)
+        self.assertEqual(r["power_w"],-1040)
+        self.assertEqual(r["vi_sum_w"],-1040)
+        self.assertEqual(r["soc"],96)
+        self.assertIsNone(m.battery_row(dict(f,words=f["words"][:-1])))
+
+    def test_phase_hypothesis_no_mapping_change(self):
+        a=row(1,0,grid=[10,100,900,1010])
+        b=row(2,1,grid=[10,900,100,1010])
+        scores=m.phase_scores([(a,b,1)],"grid")
+        self.assertEqual(scores[0]["order"],"132")
+        self.assertEqual(scores[0]["mae"],0)
+        self.assertGreater(next(x for x in scores if x["order"]=="123")["mae"],0)
+
+    def test_stats_and_empty_report_do_not_certify(self):
+        self.assertEqual(m.stats([]),{"n":0})
+        self.assertEqual(m.stats([-2,0,4])["mae"],2)
+        with patch.object(m,"emit") as emit:
+            m.report({1:[],2:[]},{1:[],2:[]})
+        decision=next(c.kwargs for c in emit.call_args_list if c.args[0]=="AGGREGATE_DECISION")
+        self.assertFalse(decision["site_total_verified"])
+        self.assertFalse(decision["phase_mapping_changed"])
+
+if __name__=="__main__":unittest.main()
