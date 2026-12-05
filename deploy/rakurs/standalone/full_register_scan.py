@@ -211,7 +211,10 @@ MAX_SECONDS = 20
 CONFIG_SPANS = ((10,1),(19,4),(36,1),(61,4),
     *tuple((a,min(8,192-a)) for a in range(98,192,8)),
     (210,8),(218,6),(231,7),(340,2))
-FAST = ((0,8),(11,8),(19,4),(604,105),(650,10))
+# A single normal FC03 eight-word reply covers voltage, SOC, power and
+# both battery current reports. Keep it adjacent to the wide AC reply.
+COHERENT_BATTERY = (587,8)
+FAST = ((0,8),(11,8),(19,4),(604,105),COHERENT_BATTERY,(650,10))
 SLOW = tuple(g for g in PRIORITY if g not in FAST and g!=(19,2))
 EXTENDED_RETRY_SECONDS = 3600
 _STATES = {}
@@ -335,10 +338,10 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
         # burst of optional high-address timeouts to consume the cycle.
         priority=bool(urgent)
         group=None
-        if attempted>=7 and ordinary_attempted==0:
+        if attempted>=len(FAST)+2 and ordinary_attempted==0:
             group=state.next(monotonic(),extended=False)
             if group is not None:priority=False
-        if group is None and attempted>=10 and extended_attempted==0 and state.extended_after<=monotonic():
+        if group is None and attempted>=len(FAST)+5 and extended_attempted==0 and state.extended_after<=monotonic():
             group=state.next(monotonic(),extended=True)
             if group is not None:
                 state.extended_after=monotonic()+60
