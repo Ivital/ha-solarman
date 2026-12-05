@@ -408,6 +408,12 @@ def run_connected(db,capture_groups):
                 failures=0
                 completed=0
                 interrupted=False
+                # Explicitly approved pilot; still the same sequential worker.
+                # Normal discovery and manual jobs retain their existing paths.
+                if capture_groups is not None and os.getenv("RAKURS_PAIRED_SNAPSHOT_APPROVED")=="YES":
+                    from .paired_capture import capture_paired_snapshot
+                    capture_paired_snapshot(db,devices,heartbeat=lambda did: runtime(
+                        db,"probing",device=did,attempt=True))
                 for device in devices:
                     # Re-read enabled switch before EVERY hardware request.
                     with db.cursor() as cur:
