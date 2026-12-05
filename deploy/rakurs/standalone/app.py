@@ -3001,8 +3001,11 @@ def parallel_selected_device():
 
 @app.get("/api/v1/parallel/frame")
 def parallel_archive_frame():
-    """Exact timestamp, both registered slots. No interpolation or nearest row."""
+    """Exact by default; opt-in bounded prior samples retain measured timestamps."""
     at = checked_utc("at")
+    mode=request.args.get("mode","exact")
+    if mode not in ("exact","prior"):
+        abort(400, description="Некоректний режим кадру")
     devices = parallel_registered_devices()
     output = [{"device_key":d["device_key"],"slot_no":d["slot_no"],"values":{}} for d in devices]
     keys = PARALLEL_SIGNAL_KEYS
@@ -3010,7 +3013,18 @@ def parallel_archive_frame():
         keys = tuple(f"pv{n}_{field}" for n in (1, 2) for field in ("power", "voltage", "current"))
     if devices:
         ids = tuple(d["id"] for d in devices)
-        samples = rows(
+        if mode=="prior":
+            samples=rows(
+                "SELECT m.device_id,s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source "
+                "FROM rakurs_signals s STRAIGHT_JOIN rakurs_devices d ON d.id IN ("+
+                ",".join(["%s"]*len(ids))+") "
+                "STRAIGHT_JOIN rakurs_samples m ON m.device_id=d.id AND m.signal_id=s.id "
+                "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_samples x "
+                "WHERE x.device_id=d.id AND x.signal_id=s.id AND x.observed_at_utc BETWEEN %s AND %s "
+                "ORDER BY x.observed_at_utc DESC LIMIT 1) WHERE s.signal_key IN ("+
+                ",".join(["%s"]*len(keys))+")",ids+(at-timedelta(seconds=90),at)+keys)
+        else:
+            samples = rows(
             "SELECT m.device_id,s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc "
             "FROM rakurs_samples AS m JOIN rakurs_signals AS s ON s.id=m.signal_id "
             "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
@@ -3021,9 +3035,14 @@ def parallel_archive_frame():
         for sample in samples:
             item = by_id.get(sample["device_id"])
             if item is not None:
+                if mode=="prior":
+                    stamp=sample["observed_at_utc"]
+                    if not isinstance(stamp,datetime) or not at-timedelta(seconds=90)<=stamp<=at:
+                        continue
+                    sample["cursor_lag_us"]=(at-stamp)//timedelta(microseconds=1)
                 item["values"][sample["signal_key"]] = sample
     return jsonify(serialize({"data_source":"mysql","at":at,"devices":output,
-                              "aggregate_verified":False}))
+                              "aggregate_verified":False,"frame_mode":mode}))
 
 
 # Read-only live projection of commissioned physical fields. No synthetic archive
