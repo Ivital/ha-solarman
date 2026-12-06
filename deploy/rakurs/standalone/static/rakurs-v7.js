@@ -27,7 +27,8 @@
    const p=points[lo-1];return p&&t-Date.parse(p.timestamp)>=0&&t-Date.parse(p.timestamp)<=90000?p:null;
  }
  function cursorValue(p,line,stamp){
-   if(!p)return "—";
+   if(!p||!Number.isFinite(p.number))return "—";
+   if(line.common)return M.pretty(p.number,3)+" кВт · середнє за інтервал";
    const lag=Math.max(0,Math.round((Date.parse(stamp)-Date.parse(p.timestamp))/1000));
    return M.pretty(p.number,3)+" "+(p.unit||(line.id==="soc"?"%":"кВт"))+(root.RakursChart?.lagLabel?root.RakursChart.lagLabel(p,stamp):(p.timestamp!==stamp?" · −"+lag+" с":""));
  }
@@ -456,7 +457,7 @@
   const time=h("div","rv7-history-time"),control=h("div","rv7-time-control");
   card.appendChild(chartbox);card.appendChild(legend);
   card.appendChild(time);card.appendChild(control);
-  const historyNote=h("p","rv7-note","Дані MySQL · виберіть запис натисканням на графік або повзунком часу.");
+  const historyNote=h("p","rv7-note","MySQL · Будинок, АКБ і мережа — розрахункові середні за інтервал до 5 хв обох Deye; PV і SOC — окремі вимірювання. Архівний кадр читається окремо.");
   card.appendChild(historyNote);
   container.appendChild(card);
   let series=[],revision=0,explicitSelection=!!config.sharedCursor||hasRange&&endTime!==latest,timer=null,availableTimes=[];
@@ -561,11 +562,11 @@
    }
    if(!chosenTime||!timestamps.includes(chosenTime))chosenTime=timestamps.at(-1);
    const active=present.map(line=>{
-    const v=exactPoint(line.points,chosenTime)||priorPoint(line.points,chosenTime);
+    const v=M.historyPoint(line,chosenTime,(points,stamp)=>exactPoint(points,stamp)||priorPoint(points,stamp));
     const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
     const label=h("small","",line.label);label.style.color=line.color;
     put(stat,label,h("strong","",cursorValue(v,line,chosenTime)));
-    if(config.openArchivePoint && v){
+    if(config.openArchivePoint && v && !line.common){
       const link=h("button","rv7-range","Відкрити в архіві");
       link.type="button";link.setAttribute("aria-label","Відкрити в архіві · "+line.label);
       link.onclick=()=>config.openArchivePoint(line.key,v.timestamp,line.device?.device_key);
@@ -576,16 +577,16 @@
    time.replaceChildren(h("div","rv7-chart-date",M.ukTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
    const frameToken=++frameRevision,selectedStamp=chosenTime;
    if(explicitSelection&&typeof onFrame==="function"){
-    onFrame(selectedStamp,series);
+    onFrame(selectedStamp,series.filter(l=>!l.common));
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
     if(typeof config.frameLoader==="function"){
      loadExactFrame(selectedStamp).then(result=>{
       if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
-      const exact=series.map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.points};});
+      const exact=series.filter(l=>!l.common).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.points};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
       onFrame(selectedStamp,[...exact,...outputs]);
-      present.forEach((line,i)=>{const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link){link.hidden=!r;if(r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);}});
+      present.forEach((line,i)=>{if(line.common)return;const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link){link.hidden=!r;if(r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);}});
      }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Архівний кадр недоступний. Показано лише точки графіка.";});
     }
    }else if(!explicitSelection)onRestore?.();
@@ -603,7 +604,8 @@
    for(const y of [12,81.5,151])layer.appendChild(s("line",{
     x1:42,y1:y,x2:440,y2:y,class:"rv7-chart-gridline"}));
    if(!present.length)layer.appendChild(s("text",{x:241,y:85,"text-anchor":"middle",class:"rv7-axis"},"Оберіть показники в легенді"));
-   const nums=present.filter(line=>line.id!=="soc").flatMap(line=>line.points.map(p=>p.number));
+   const plotNumber=(p,line)=>!Number.isFinite(p?.number)?null:line.id==="soc"?p.number:["W","Вт"].includes(p.unit)?p.number/1000:p.number;
+   const nums=present.filter(line=>line.id!=="soc").flatMap(line=>line.points.map(p=>plotNumber(p,line)).filter(Number.isFinite));
    const lo=Math.min(0,...nums),hi=Math.max(0,...nums),delta=Math.max(1,hi-lo);
    const first=Date.parse(timestamps[0]),last=Date.parse(timestamps.at(-1));
    const x=t=>first===last?241:42+(Date.parse(t)-first)/(last-first)*398;
@@ -626,22 +628,24 @@
     const cadence=intervals.length?intervals[Math.floor((intervals.length-1)/2)]:0;
     const gapLimit=Math.max(1200000,3*cadence);
     for(const [i,p] of line.points.entries()){
-     const gap=i&&Date.parse(p.timestamp)-Date.parse(line.points[i-1].timestamp)>gapLimit;
-     d+=(i&&!gap?" L":" M")+x(p.timestamp).toFixed(1)+" "+(line.id==="soc"?socY(p.number):y(p.number)).toFixed(1);
+     const n=plotNumber(p,line);if(n===null)continue;
+     const gap=i&&(plotNumber(line.points[i-1],line)===null||Date.parse(p.timestamp)-Date.parse(line.points[i-1].timestamp)>gapLimit);
+     d+=(i&&!gap?" L":" M")+x(p.timestamp).toFixed(1)+" "+(line.id==="soc"?socY(n):y(n)).toFixed(1);
     }
     plot.appendChild(s("path",{d,stroke:line.color,class:"rv7-chart-line"+(line.id==="soc"?" rv7-chart-soc":""),"data-series":line.id}));
     for(const [i,p] of line.points.entries()){
      const stamp=Date.parse(p.timestamp);
-     const isolatedBefore=i===0||stamp-Date.parse(line.points[i-1].timestamp)>gapLimit;
-     const isolatedAfter=i===line.points.length-1||Date.parse(line.points[i+1].timestamp)-stamp>gapLimit;
-     if(isolatedBefore&&isolatedAfter)plot.appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(p.number):y(p.number),r:3,fill:line.color}));
+     const n=plotNumber(p,line);if(n===null)continue;
+     const isolatedBefore=i===0||plotNumber(line.points[i-1],line)===null||stamp-Date.parse(line.points[i-1].timestamp)>gapLimit;
+     const isolatedAfter=i===line.points.length-1||plotNumber(line.points[i+1],line)===null||Date.parse(line.points[i+1].timestamp)-stamp>gapLimit;
+     if(isolatedBefore&&isolatedAfter)plot.appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(n):y(n),r:3,fill:line.color}));
     }
    }
    const cursor=x(chosenTime);
    layer.appendChild(s("line",{x1:cursor,y1:9,x2:cursor,y2:154,
     class:"rv7-chart-cursor"}));
    strip.appendChild(s("line",{x1:cursor,x2:cursor,y1:9,y2:84,class:"rv7-chart-cursor"}));
-   for(const line of present){const p=exactPoint(line.points,chosenTime);if(p)(line.id==="soc"?strip:layer).appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(p.number):y(p.number),r:3.5,fill:line.color,class:"rv7-chart-selection"}));}
+   for(const line of present){const p=exactPoint(line.points,chosenTime),n=plotNumber(p,line);if(n!==null)(line.id==="soc"?strip:layer).appendChild(s("circle",{cx:x(p.timestamp),cy:line.id==="soc"?socY(n):y(n),r:3.5,fill:line.color,class:"rv7-chart-selection"}));}
    function addHit(plot,height){
    const hit=s("rect",{x:0,y:0,width:480,height,class:"rv7-chart-hit"});
    hit.addEventListener("click",e=>{
@@ -669,8 +673,8 @@
    }
    slider.max=String(timestamps.length-1);slider.value=String(timestamps.indexOf(chosenTime));
    const row=h("label");
-   put(row,h("span","","Час вимірювання"),
-    h("span","",timestamps.length+" записів"));
+   put(row,h("span","","Час архіву"),
+    h("span","",timestamps.length+" позицій"));
    const restore=h("button","rv7-latest","Останній запис");restore.type="button";
    restore.addEventListener("click",()=>{stopPlayback();explicitSelection=false;config.onCursor?.(null);onRestore?.();if(hasRange&&endTime!==latest){endTime=latest;startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(latest);chosenTime=null;fetchSeries();}else{chosenTime=availableTimes.at(-1);chart();}});
    if(!control.contains(slider))control.replaceChildren(row,slider,put(h("div","rv7-playback-actions"),play,restore));
@@ -686,21 +690,28 @@
     chartbox.replaceChildren(h("div","rv7-chart-status",
      "Історія доступна після підключення до архіву MySQL"));scope.historyBusy=false;return;
    }
+   const commonIds=new Set(["load","battery","grid"]);
    const planned=metadata.map(([id,label,key,slot,color])=>({
-    id,label,key,color,device:slot?snap.devices.find(x=>Number(x.slot_no)===slot):snap.sharedDevice
+    id,label,key,color,common:commonIds.has(id),
+    device:commonIds.has(id)?null:slot?snap.devices.find(x=>Number(x.slot_no)===slot):snap.sharedDevice
    }));
-   // Include the other inverter's shared reports in historical diagnostics;
-   // never plot them as a second physical battery/grid/load or sum them.
+   // Raw branch measurements enter only the independent archive frame.
+   for(const d of snap.devices)for(const [id,label,key,,color] of metadata.filter(item=>commonIds.has(item[0])))
+     planned.push({id:id+"-raw-"+d.device_key,label,key,color,device:d,diagnostic:true,frameOnly:true});
    const other=snap.devices.find(d=>d.device_key!==snap.sharedDevice?.device_key);
-   if(other)for(const [id,label,key,slot,color] of metadata.filter(item=>item[3]===0))
-     planned.push({id:id+"-other",label,key,color,device:other,diagnostic:true});
+   if(other)planned.push({id:"soc-other",label:"SOC",key:"battery_soc",color:"var(--v7-soc)",device:other,diagnostic:true});
    if(hasRange){
     periodLabel.textContent=kyivDay(endTime-hours*3600000)+" — "+kyivDay(endTime);
     editor?.syncRange?.(startTime,endTime);
    }
+   const commonRequest=Promise.resolve().then(()=>{
+    if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
+    return M.loadCommonHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision);
+   });
    const got=await Promise.allSettled(planned.map(async item=>{
-    if(!item.device?.device_key)return {points:[],truncated:false};
-    const r=hasRange?await config.historyRangeLoader(item.device.device_key,item.key,new Date(endTime-hours*3600000).toISOString(),new Date(endTime).toISOString().replace(/Z$/,"999Z")):await config.historyLoader(item.device.device_key,item.key,hours);
+    if(item.common)return {points:(await commonRequest)[item.id],truncated:false,resolution:"common_bucket_mean"};
+    if(item.frameOnly||!item.device?.device_key)return {points:[],truncated:false};
+    const r=hasRange?await config.historyRangeLoader(item.device.device_key,item.key,new Date(startTime).toISOString(),new Date(endTime).toISOString().replace(/Z$/,"999Z")):await config.historyLoader(item.device.device_key,item.key,hours);
     const unit=M.read(item.device.values,item.key,item.device).unit||(item.id==="soc"?"%":"кВт");
     return {points:M.normalizeHistory((r?.points||[]).map(p=>({...p,unit:p.unit||unit}))),truncated:!!r?.truncated,resolution:r?.resolution,sampleCount:r?.sample_count};
    }));
@@ -709,6 +720,7 @@
    failedHistoryRequests=got.filter(item=>item.status==="rejected").length;
    historyError.textContent=failedHistoryRequests ?
     "Не вдалося прочитати частину архіву ("+failedHistoryRequests+"). Повторіть запит.":"";
+   if(got.some((item,i)=>planned[i].common&&item.status==="rejected"))historyError.textContent+=" · Спільна історія недоступна (до 7 діб). Звіти одного Deye не підставляються.";
    if(got.some(item=>item.status==="fulfilled"&&item.value.truncated))historyError.textContent+=(historyError.textContent?" · ":"")+"Ліміт записів. Для повної деталізації виберіть коротший період.";
    if(got.some(item=>item.status==="fulfilled"&&item.value.resolution==="extrema"))historyError.textContent+=(historyError.textContent?" · ":"")+"Огляд піків за весь період. Для точних записів відкрийте архів.";
    series=planned.map((item,i)=>({...item,
