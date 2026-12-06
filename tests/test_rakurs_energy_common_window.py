@@ -4,6 +4,7 @@ from decimal import Decimal as D
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
 from standalone import energy_common_window as m
@@ -83,6 +84,15 @@ class CommonEnergyTests(unittest.TestCase):
         self.assertAlmostEqual(r["net"]["load"]["positive_kwh"],D(4))
         self.assertAlmostEqual(sum(h["net"]["load"]["positive_kwh"] for h in r["hours"]),D(4))
         self.assertFalse(r["physical_efficiency_verified"])
+
+    def test_compact_report_matches_full_report_exactly(self):
+        s={k:stream(1,tuple(range(0,7201,60))) for k in m.KEYS}
+        s[1,"battery"]=[(t,-v) for t,v in s[1,"battery"]]
+        full=m.common_report(s,at(0),at(7200))
+        with patch.object(m,"estimate_window",wraps=m.estimate_window) as estimate:
+            compact=m.common_report(s,at(0),at(7200),include_hours=False)
+            self.assertEqual(estimate.call_count,1)
+        self.assertEqual(compact,{k:v for k,v in full.items() if k!="hours"})
 
 if __name__=="__main__":
     unittest.main()
