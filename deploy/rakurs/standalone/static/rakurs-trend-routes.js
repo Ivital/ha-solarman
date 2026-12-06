@@ -167,7 +167,7 @@ async function renderTrends(cycle) {
 async function renderComparativeAnalytics(cycle,devices,energy){
   const panelRoot=element("section","product-analytics product-device-comparison");
   const head=element("div","product-analytics-head");
-  add(head,element("h2","","Порівняння Deye №1 і №2"),element("p","subtle","Спільний часовий інтервал і масштаб; показники спільних вузлів не сумуються."));
+  add(head,element("h2","","Порівняння Deye №1 і №2"),element("p","subtle","Спільний часовий інтервал і масштаб; окремі звіти обох Deye, не системні підсумки."));
   const controls=element("div","product-analytics-controls");
   const selector=element("select","");selector.setAttribute("aria-label","Показник порівняння");
   const keys=[["pv_power","Генерація PV","кВт"],["load_power","Навантаження","кВт"],["battery_power","Потужність АКБ","кВт"],["battery_soc","SOC","%"],["grid_power","Мережа","кВт"],["output_power","Вихід інвертора","кВт"],["inverter_temperature","Температура","°C"],["pv1_power","MPPT 1","кВт"],["pv2_power","MPPT 2","кВт"],["grid_l1_voltage","Напруга L1","В"],["grid_l2_voltage","Напруга L2","В"],["grid_l3_voltage","Напруга L3","В"],["output_l1_current","Струм L1","А"],["output_l2_current","Струм L2","А"],["output_l3_current","Струм L3","А"]];
@@ -203,7 +203,7 @@ async function renderComparativeAnalytics(cycle,devices,energy){
     else {
       const shared=["load_power","grid_power","battery_power","battery_soc"].includes(metric[0]);
       const primary=lines[0];
-      const shown=shared?[{...primary,label:metric[1]}]:lines;
+      const shown=lines;
       card.appendChild(multiDeviceChart(shown.map((line,i)=>({...line,archive:{key:metric[0],device:devices[i].device_key}})).concat(forecast),units[0]||metric[2],start,end));
       if(shared && lines[1]){
         const valid=p=>p.value_decimal!=null&&p.value_decimal!==""&&Number.isFinite(Number(p.value_decimal));
