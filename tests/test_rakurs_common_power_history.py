@@ -1,0 +1,90 @@
+from datetime import datetime,timedelta
+from decimal import Decimal as D
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
+from standalone.common_power_history import build_history
+from standalone.energy_common_window import KEYS,estimate_window
+from standalone import app as web
+
+T=datetime(2026,12,6,12)
+
+def at(s):
+    return T+timedelta(seconds=s)
+
+def streams(times=range(0,601,60)):
+    vals={"pv":D(2),"load":D(3),"battery":D(-1),"grid":D(2)}
+    return {k:[(at(t),vals[k[1]]) for t in times] for k in KEYS}
+
+
+class CommonHistoryTests(unittest.TestCase):
+    def test_full_buckets_signed_sum(self):
+        s=streams()
+        r=build_history(s,T,at(600))
+        self.assertEqual(r["covered_seconds"],600)
+        self.assertEqual(len(r["buckets"]),2)
+        for b in r["buckets"]:
+            self.assertEqual(b["state"],"full")
+            for ch,expected in (("pv",4),("load",6),("battery",-2),("grid",4)):
+                self.assertAlmostEqual(b["channels"][ch]["mean_kw"],D(expected))
+        self.assertFalse(r["aggregation_verified"])
+
+    def test_gap_and_partial_mean_not_zero(self):
+        s=streams()
+        s[2,"grid"]=[p for p in s[2,"grid"] if p[0] not in (at(120),at(180))]
+        r=build_history(s,T,at(600))
+        self.assertEqual(r["buckets"][0]["state"],"partial")
+        self.assertEqual(r["buckets"][0]["covered_seconds"],120)
+        self.assertIsNone(r["buckets"][0]["channels"]["pv"]["mean_kw"])
+        self.assertIsNotNone(r["buckets"][0]["channels"]["pv"]["positive_kwh"])
+        self.assertEqual(r["buckets"][1]["state"],"full")
+        s[2,"grid"]=[]
+        r=build_history(s,T,at(600))
+        self.assertEqual(r["state"],"unavailable")
+        for b in r["buckets"]:
+            self.assertEqual(b["state"],"missing")
+            self.assertIsNone(b["channels"]["pv"]["positive_kwh"])
+
+    def test_cancellation_and_integral_equivalence(self):
+        s=streams()
+        s[1,"battery"]=[(at(t),D(3)-D(t)/100) for t in range(0,601,60)]
+        s[2,"battery"]=[(at(t),D(-1)) for t in range(0,601,60)]
+        s[2,"load"]=[p for p in s[2,"load"] if p[0] not in (at(120),at(180))]
+        lo,hi=at(15),at(570)
+        r=build_history(s,lo,hi)
+        e=estimate_window(s,lo,hi)
+        self.assertEqual(r["covered_seconds"],e["covered_seconds"])
+        for ch in ("pv","load","grid","battery"):
+            for direction in ("positive_kwh","negative_kwh"):
+                total=sum((b["channels"][ch][direction] or D(0) for b in r["buckets"]),D(0))
+                self.assertAlmostEqual(total,e["net"][ch][direction],places=20)
+
+    def test_invalid_window_or_duplicate(self):
+        s=streams()
+        with self.assertRaises(ValueError):
+            build_history(s,T,T+timedelta(hours=26))
+        s[1,"pv"].insert(1,s[1,"pv"][0])
+        with self.assertRaises(ValueError):
+            build_history(s,T,at(600))
+        del s[2,"grid"]
+        with self.assertRaises(ValueError):
+            build_history(s,T,at(600))
+
+    def test_no_extrapolation_at_edges(self):
+        s=streams(range(60,541,60))
+        r=build_history(s,T,at(600))
+        self.assertEqual(r["covered_seconds"],480)
+        self.assertTrue(all(b["state"]=="partial" for b in r["buckets"]))
+
+    def test_opt_in_dispatch_and_no_local_fallback(self):
+        url="/api/v1/history/range?net=1&key=battery_power&start=2026-12-06T12:00:00Z&end=2026-12-06T12:10:00Z"
+        with web.app.test_request_context(url),patch.object(web,"parallel_registered_devices",return_value=[]),patch("standalone.common_power_history.load_history",side_effect=ValueError("no pair")),patch.object(web,"selected_overview_device_id") as local:
+            r=web.history_range().get_json()
+            self.assertEqual(r["state"],"unavailable")
+            self.assertEqual(r["buckets"],[])
+            local.assert_not_called()
+
+if __name__=="__main__":
+    unittest.main()
