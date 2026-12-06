@@ -1,0 +1,75 @@
+"use strict";
+const assert=require("node:assert/strict");
+const test=require("node:test");
+const M=require("../deploy/rakurs/standalone/static/rakurs-v7-model.js");
+globalThis.RakursV7Model=M;
+const Chart=require("../deploy/rakurs/standalone/static/rakurs-chart.js");
+const T=Date.parse("2026-12-06T00:00:00Z"),DAY=86400000;
+const method="common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2";
+function report(start,end,missing=-1,partial=-1){
+ const lo=Date.parse(start),hi=Date.parse(end),buckets=[];
+ for(let t=lo,i=0;t<hi;t+=300000,i++){
+  const e=Math.min(t+300000,hi),expected=(e-t)/1000;
+  const state=i===missing?"missing":i===partial?"partial":"full";
+  const covered=state==="full"?expected:state==="partial"?expected/2:0;
+  const channels=Object.fromEntries(Object.entries({pv:4,load:6,battery:-2,grid:3}).map(([k,v])=>[k,{mean_kw:state==="full"?String(v):null}]));
+  buckets.push({start:new Date(t).toISOString(),end:new Date(e).toISOString(),state,covered_seconds:String(covered),expected_seconds:String(expected),channels});
+ }
+ return {scope:"common_eight_stream_history",method,estimated:true,aggregation_verified:false,physical_loss_verified:false,resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"a".repeat(64),state:"estimated",first:start,last:end,buckets};
+}
+test("one common request for all channels and explicit gaps",async()=>{
+ let calls=0;
+ const all=await M.loadCommonHistory(async(a,b)=>{calls++;return report(a,b,1,2)},T,T+1200000);
+ assert.equal(calls,1);
+ assert.deepEqual(all.load.map(p=>p.number),[6,null,null,6]);
+ assert.deepEqual(all.battery.map(p=>p.number),[-2,null,null,-2]);
+ assert.equal(all.grid[0].quality,"estimated");
+ const line={common:true,points:all.load};
+ const lookup=()=>{throw Error("raw fallback used")};
+ const stamp=n=>new Date(T+n).toISOString();
+ assert.equal(M.historyPoint(line,stamp(299999),lookup).number,6);
+ assert.equal(M.historyPoint(line,stamp(300000),lookup),null);
+ assert.equal(M.historyPoint(line,stamp(600000),lookup),null);
+ assert.equal(M.historyPoint(line,stamp(900000),lookup).number,6);
+ assert.equal(M.historyPoint(line,stamp(1200000),lookup),null);
+ const rendered=Chart.lineData(all.load,Chart.micros(all.load[0].timestamp),"load");
+ assert.deepEqual(rendered.data.map(p=>p[1]),[6,null,null,6]);
+ assert.equal(rendered.isolated.length,2);
+});
+test("three and seven day ranges bounded, contiguous and no duplicate buckets",async()=>{
+ for(const days of [3,7]){
+  const calls=[];
+  const all=await M.loadCommonHistory(async(a,b)=>{calls.push([Date.parse(a),Date.parse(b)]);return report(a,b)},T,T+days*DAY);
+  assert.equal(calls.length,days);
+  assert.equal(all.load.length,days*288);
+  assert.equal(new Set(all.load.map(p=>p.timestamp)).size,days*288);
+  for(let i=0;i<days;i++)assert.deepEqual(calls[i],[T+i*DAY,T+(i+1)*DAY]);
+ }
+ await assert.rejects(M.loadCommonHistory(()=>{throw Error("unexpected request")},T,T+8*DAY),/seven days/);
+});
+test("malformed data, failed chunk and changed source signature fail closed",async()=>{
+ for(const mutate of [
+   r=>{r.scope="device_report"},
+   r=>{r.buckets[1].start=r.buckets[0].start},
+   r=>{r.buckets[0].channels.load.mean_kw=null},
+   r=>{r.buckets[0].channels.load.mean_kw="-1"},
+   r=>{r.buckets[0].state="missing";r.buckets[0].covered_seconds="0"},
+   r=>{r.buckets.pop()},
+   r=>{r.source_signature="bad"},
+   r=>{r.aggregation_verified=true},
+ ]){
+  await assert.rejects(M.loadCommonHistory(async(a,b)=>{const r=report(a,b);mutate(r);return r},T,T+600000));
+ }
+ let n=0;
+ await assert.rejects(M.loadCommonHistory(async(a,b)=>{const r=report(a,b);if(++n===2)r.source_signature="b".repeat(64);return r},T,T+2*DAY),/Mixed/);
+ await assert.rejects(M.loadCommonHistory(async()=>({state:"unavailable",buckets:[]}),T,T+600000),/unavailable/);
+});
+test("stale request cannot fetch next chunk",async()=>{
+ let stopped=false,calls=0;
+ await assert.rejects(M.loadCommonHistory(async(a,b)=>{calls++;stopped=true;return report(a,b)},T,T+7*DAY,()=>stopped),/Cancelled/);
+ assert.equal(calls,1);
+});
+test("raw history keeps its independent lookup",()=>{
+ const line={common:false,points:[{number:42}]};
+ assert.equal(M.historyPoint(line,"any",(p,t)=>p[0]).number,42);
+});
