@@ -49,6 +49,7 @@ class CurrentEvidenceTests(unittest.TestCase):
         INSERT INTO rakurs_modbus_poll_fingerprints VALUES(11);
         """)
         def rows(sql, params=()):
+            sql = sql.replace(" FORCE INDEX (PRIMARY)", "")
             sql = sql.replace("STRAIGHT_JOIN", "JOIN").replace("%s", "?").replace(" <=> ", " IS ")
             sql = sql.replace("TIMESTAMPDIFF(SECOND,m.observed_at_utc,UTC_TIMESTAMP(6))", "0")
             return [dict(r) for r in self.db.execute(sql, params)]
@@ -158,6 +159,18 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertEqual(self.selected(("load_power","missing")),self.selected())
         self.assertEqual(self.selected(()),[])
         self.assertEqual(self.selected(("missing",)),[])
+
+    def test_selected_primary_index_contract(self):
+        captured=[]
+        self.ns["rows"]=lambda sql,args: captured.append((sql,args)) or []
+        for keys in (None,("load_power",)):
+            self.selected(keys)
+        for sql,args in captured:
+            self.assertIn("rakurs_samples m FORCE INDEX (PRIMARY)",sql)
+            self.assertIn("rakurs_samples mx FORCE INDEX (PRIMARY)",sql)
+            self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
+            self.assertEqual(args[:2],(1,1))
+        self.assertEqual(len(captured),2)
 
     def test_selected_legacy_preserved(self):
         self.db.execute("UPDATE rakurs_samples SET ingest_source='legacy_import'")
