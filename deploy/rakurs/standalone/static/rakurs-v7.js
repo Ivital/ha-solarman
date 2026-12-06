@@ -835,7 +835,8 @@
     kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),h("span","",sub));node.dataset.kpi=tone;return node;}));applyKpis();
     const exactBalance=M.frameBalance(displayed);
     const provisional=M.provisionalBalance(displayed);
-    const balance=exactBalance.state==="available"?exactBalance:provisional.state==="available"?provisional:exactBalance;
+    const balance=displayed.paired_mode?M.pairedBalance(displayed):
+      exactBalance.state==="available"?exactBalance:provisional.state==="available"?provisional:exactBalance;
     frameQuality.dataset.state=balance.state;
     frameQuality.dataset.estimated=String(balance.estimated===true);
     frameQuality.dataset.review=String(balance.review===true);
@@ -845,7 +846,7 @@
     put(summary,label,note,link);
     frameQuality.replaceChildren(summary);
     if(balance.state==="available"){
-      note.textContent=balance.estimated?("Сума звітів · Δt "+M.pretty(balance.span_seconds,1)+" с · не підтверджений підсумок"):(balance.review?"Потрібна перевірка":"У межах сценарного порога")+" · "+M.ukTime(balance.at);
+      note.textContent=balance.estimated?((balance.paired?"Узгоджена сума звітів":"Сума звітів")+" · Δt "+M.pretty(balance.span_seconds,1)+" с · не підтверджений підсумок"):(balance.review?"Потрібна перевірка":"У межах сценарного порога")+" · "+M.ukTime(balance.at);
       const readings=h("div","rv7-frame-values");
       for(const [name,v] of [["Надходження",balance.incoming],["Витрати",balance.outgoing],["Нев’язка",balance.residual]]){
         put(readings,put(h("div","rv7-frame-value"),h("small","",name),h("strong","",M.pretty(v,3)+" кВт")));
@@ -853,7 +854,7 @@
       frameQuality.appendChild(readings);
       frameQuality.title=(balance.estimated?"Оцінка суми звітів двох Deye. PV "+M.pretty(balance.totals.pv_power,3)+" кВт; будинок "+M.pretty(balance.totals.load_power,3)+" кВт; АКБ "+M.pretty(balance.totals.battery_power,3)+" кВт; мережа "+M.pretty(balance.totals.grid_power,3)+" кВт. Нев’язка не є виміряними втратами. ":"Нев’язка збережених потужностей, не виміряні втрати. ")+"Поріг: "+M.pretty(balance.threshold,3)+" кВт.";
     }else{
-      note.textContent=reasons[balance.state]||"Немає узгодженого кадру";
+      note.textContent=balance.paired?"Немає свіжого повного узгодженого набору":reasons[balance.state]||"Немає узгодженого кадру";
       frameQuality.title="Баланс не розраховано без точного спільного кадру або повної вибірки свіжих фізичних звітів у межах 30 с.";
     }
     wrapped.replaceChildren(diagram(displayed,show,false),mobile);
@@ -902,7 +903,8 @@
           unit:p.unit||M.read(d.values,row.key,d).unit,
           observed_at_utc:p.timestamp,quality:p.quality,sign_verified:false,register_verified:false,report_only:["load_power","grid_power","battery_power"].includes(row.key)};
       }
-      return {...d,values:archive};
+      const {paired_snapshot: _liveBatch,...archivedDevice}=d;
+      return {...archivedDevice,values:archive};
     });
     config.onArchiveDay?.(kyivDay(timestamp),timestamp,series.some(row=>exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp)));
     statusDate.textContent=M.ukTime(timestamp);
