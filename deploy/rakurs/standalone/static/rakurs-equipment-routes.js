@@ -1710,6 +1710,7 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main)
 }
 function storedQuality(record){
   if(!record||(record.value_decimal==null||record.value_decimal==="")&&!(record.metadata_report&&record.raw_value))return "Немає запису";
+  if(record.last_accepted_report)return "Останній прийнятий звіт · напрямок не підтверджено";
   if(record.metadata_report)return "Фізичний звіт · код/значення";
   if(["generated","simulated","demo","synthetic"].includes(record.quality))return "Запис не з обладнання";
   if(record.report_only)return "Звіт · не системна сума";
@@ -1760,7 +1761,7 @@ async function renderGroup(groups, title, cycle) {
     (load?renderLoadProfile:grid?renderGridDay:renderBatteryHistory)(host,cycle,devices).catch(()=>{if(current(cycle))host.textContent="Історія недоступна.";});
   }
   const known = verifiedKeys();
-  const keys = items.filter(i => known.has(i.key)).map(i => i.key);
+  const keys = items.filter(i => known.has(i.key)||(battery&&i.key==="bms_current")).map(i => i.key);
   // Limit simultaneous reads to three requests, preserving successful
   // chunks even if a different request fails. Never start another wave
   // after the operator leaves this route.
@@ -1840,7 +1841,7 @@ async function renderGroup(groups, title, cycle) {
     const hasValue=numericValue||textValue;
     const row = element("article", "metric");
     const info = element("div", "metric-info");
-    const safeLabel=({bms_charge_current:"BMS — параметр струму заряду (звіт)",bms_discharge_current:"BMS — параметр струму розряду (звіт)"})[metric.key]||metric.label;
+    const safeLabel=({bms_current:"BMS — струм (останній прийнятий звіт)",bms_charge_current:"BMS — параметр струму заряду (звіт)",bms_discharge_current:"BMS — параметр струму розряду (звіт)"})[metric.key]||metric.label;
     add(info, element("strong", "", safeLabel),
       element("small", "", metric.key),
       element("time","subtle metric-timestamp",
