@@ -155,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
                         "displayed_signals": 10, "has_real_samples": True,
                         "has_stored_samples": True, "stored_signal_count": 10,
                         "stored_samples_provenance_verified": False, "live_telemetry_ready": False,
-                        "collector_active": False,
+                        "collector_active": scenario in {"paired-live","paired-invalid"},
                         "physical_topology_verified": False,
                         "register_semantics_verified": False})
         elif path == "/api/v1/signals":
@@ -176,7 +176,33 @@ class Handler(BaseHTTPRequestHandler):
                                     "transport_verified":False,"raw_capture":{"state":"not_observed","cycle_id":None}}
                                    for i,d in enumerate((D1,D2),1)]})
         elif path == "/api/v1/parallel/snapshot":
-            if scenario in {"twin-down","both-down","d2-down"}:
+            if scenario in {"paired-live","paired-invalid"}:
+                now=datetime.now(timezone.utc)
+                first=(now-timedelta(seconds=4)).isoformat().replace("+00:00","Z")
+                last=(now-timedelta(seconds=1)).isoformat().replace("+00:00","Z")
+                balance=dict(state="available",estimated=True,physical_verified=False,
+                    source_count=2,method="paired_physical_branch_sum_hypothesis",
+                    grid_source="native_grid_report",first_at=first,at=last,span_seconds=3,
+                    totals=dict(pv_power="3.186",battery_power="-0.106",load_power="2.874",grid_power="0.098"),
+                    incoming="3.284",outgoing="2.980",residual="0.304",threshold="0.2",review=True)
+                paired=dict(state="available",wire_verified=True,aggregation_verified=False,
+                    physical_loss_verified=False,batch_id="v96p_"+"a"*32,device_keys=[D1,D2],
+                    frame_ids=list(range(1,9)),first_at=first,at=last,span_seconds=3,
+                    battery_bms_skew_seconds=.8,pair_skew_seconds=dict(battery=.5,bms=.25,ac=.48,load=.25),
+                    provisional_balance=balance)
+                if scenario=="paired-invalid":
+                    paired={"state":"incomplete_batch","provisional_balance":{"state":"unavailable"}}
+                data={"snapshot_api":1,"aggregation_verified":False,"devices":[
+                    {"device_key":d,"slot_no":i,"kind":"inverter","serial_number":"FIXTURE"+str(i),
+                     "model":"Deye 20 kW","telemetry_error":False,
+                     "values":{k:{**v,"observed_at_utc":last,"quality":"good",
+                                  "register_verified":True,"ingest_source":"rakurs_verified_decoder"}
+                               for k,v in coherent_values(i).items()}}
+                    for i,d in enumerate((D1,D2),1)]}
+                if args.get("paired")==["1"]:
+                    data["paired_snapshot"]=paired
+                self.reply(data)
+            elif scenario in {"twin-down","both-down","d2-down"}:
                 self.reply({"error":"API offline"},503)
             else:
                 self.reply({"snapshot_api":1,"aggregation_verified":False,"devices":[
@@ -621,6 +647,26 @@ def run():
                 page.locator(".rv7-desktop.rv7-monitor").screenshot(path=str(OUT/"coherent_inverter_flows.png"))
                 context.close();server.scenario="normal"
                 print("RAKURS_COHERENT_ARCHIVE_BRANCH_RENDER=PASS")
+
+                # The live overview must consume the server's one-batch estimate,
+                # not its independently sampled (deliberately different) values.
+                server.scenario="paired-live"
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();page.goto(base+"/",wait_until="load")
+                page.locator('.rv7-frame-balance[data-state="available"][data-estimated="true"]').wait_for(timeout=20000)
+                frame_balance=page.locator(".rv7-frame-balance")
+                assert "Узгоджена сума звітів" in frame_balance.inner_text()
+                assert "0,304 кВт" in frame_balance.inner_text()
+                assert frame_balance.get_attribute("data-review")=="true"
+                assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and
+                           parse_qs(urlsplit(path).query).get("paired")==["1"] for verb,path in server.calls)
+                server.scenario="paired-invalid"
+                page.reload(wait_until="load")
+                page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
+                assert page.locator(".rv7-frame-value").count()==0
+                assert "Немає свіжого повного узгодженого набору" in page.locator(".rv7-frame-balance").inner_text()
+                context.close();server.scenario="normal"
+                print("RAKURS_V96_6_LIVE_PAIRED_RENDER_AND_NO_FALLBACK=PASS")
 
                 # A historical day selection updates energy profile, not just the power chart.
                 server.scenario="normal"
