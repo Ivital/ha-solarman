@@ -62,7 +62,7 @@
       devices.filter(d=>d?.device_key===refs[0].device_key).length!==1)return null;
     return refs[0];
   }
-  function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,number,createEmpty,message,groupItems,verifiedKeys,reading,fetchParallelDevices,settingsField,localValue,parseKyiv,setRange,rangeQuery,sharedCursor,sharedDay,chooseDay,openArchivePoint,productCharts,makeProductChart,multiDeviceChart,svgChart,interactiveChart,ranges}){
+  function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,number,createEmpty,message,groupItems,verifiedKeys,reading,fetchParallelDevices,settingsField,localValue,parseKyiv,setRange,rangeQuery,sharedCursor,sharedDay,chooseDay,openArchivePoint,productCharts,makeProductChart,multiDeviceChart,svgChart,interactiveChart,ranges,readSystemHistory}){
 const solarPalette=Object.freeze({deye1:"#bf841a",deye2:"#4788e6",nasa:"#9575ce",cams:"#199d8d",selected:"#ba821f",beam:"#cf8b24",diffuse:"#4788e6",reflected:"#9575ce",normal:"#9575ce",temperature:"#d56c60",humidity:"#199d8d",wind:"#8095ad",rain:"#4788e6"});
 function solarColor(key){return solarPalette[key];}
 function equipmentWorkspace(prefix,label,sections){
@@ -1198,11 +1198,11 @@ async function renderLoadProfile(host,cycle,devices){
   const controls=element("div","grid-day-controls"), body=element("div","load-body"), heat=element("div","load-week");
   const day=settingsField(controls,"Доба за Києвом",sharedDay(latest||Date.now()),"date");
   const heading=element("div","grid-day-head");
-  add(heading,element("h2","","Профіль навантаження будинку"),controls);
+  add(heading,element("h2","","Профіль навантаження · опорний звіт Deye №"+device.slot_no),controls);
   add(host,heading,body,heat);
   let revision=0;
   function drawWeek(data){
-    heat.replaceChildren(element("h3","","Максимум навантаження за годину"));
+    heat.replaceChildren(element("h3","","Максимум опорного звіту за годину"));
     const scroll=element("div","load-week-scroll"), grid=element("div","load-heat");
     const lookup=new Map(data.hours.map(r=>[r.day+"/"+r.hour,Number(r.peak)]));
     const max=Math.max(0,...lookup.values());
@@ -1456,17 +1456,21 @@ async function renderBatteryHistory(host,cycle,devices,liveReports={}){
       best=data.peak;peak.disabled=!best;
       peakInfo.textContent=best?"Модуль "+best.module+" · "+pretty(Number(best.spread),2)+" мВ":"За добу немає одночасних показів для розрахунку.";
     }).catch(()=>{if(current(cycle)&&token===rangeToken)peakInfo.textContent="Розрахунок розкиду недоступний.";});
-    const all=await Promise.allSettled(["battery_soc","battery_power"].map(key=>api("/history/range?key="+key+"&device="+encodeURIComponent(device.device_key)+"&resolution=auto&"+query)));
+    const all=await Promise.allSettled([
+      api("/history/range?key=battery_soc&device="+encodeURIComponent(device.device_key)+"&resolution=auto&"+query),
+      readSystemHistory({start,end:Math.min(end+1,Math.max(start,anchor))},()=>!current(cycle)||token!==rangeToken)
+        .then(all=>root.RakursV7Model.commonHistoryRows(all,"battery_power"))
+    ]);
     if(!current(cycle)||token!==rangeToken)return;
     let newest=null;
     all.forEach((result,i)=>{
       const points=result.value?.points||[],key=i?"battery_power":"battery_soc";
-      plots.appendChild(element("h3","",i?"Потужність АКБ · знаковий звіт інвертора":"Рівень заряду"));
+      plots.appendChild(element("h3","",i?"Потужність АКБ · середні за інтервал обох Deye":"Рівень заряду · опорний звіт"));
       if(result.status==="rejected"){plots.appendChild(element("p","subtle","Історія недоступна."));return;}
       const limit=Math.max(.1,...points.map(p=>Math.abs(Number(p.value_decimal))||0));
-      const graph=svgChart(points,i?"кВт":"%",{key,start,end,bounds:i?[-limit,limit]:[0,100],batteryFlow:!!i,onSelect:(_,stamp)=>select(stamp)});
+      const graph=svgChart(points,i?"кВт":"%",{key,start,end,bounds:i?[-limit,limit]:[0,100],batteryFlow:!!i,...(i?{label:"Спільна АКБ · середнє за інтервал",maxGap:300000}:{}),onSelect:(_,stamp)=>select(stamp)});
       graph.dataset.signal=key;charts.push(graph);plots.appendChild(graph);
-      for(const p of points)if(p.value_decimal!=null&&(!newest||Date.parse(p.observed_at_utc)>Date.parse(newest)))newest=p.observed_at_utc;
+      if(!i)for(const p of points)if(p.value_decimal!=null&&(!newest||Date.parse(p.observed_at_utc)>Date.parse(newest)))newest=p.observed_at_utc;
     });
     if(newest){const shared=productCharts()?.getCursor();select(shared&&Date.parse(shared)>=start&&Date.parse(shared)<=end?shared:newest);}
   }
@@ -1728,7 +1732,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   renderBatteryEstimate(estimateHost||box,values,passport);
   host.appendChild(box);
 }
-function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main){
+function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,anchor=null){
   const preferred={pv:["pv_power","pv1_power","pv2_power","pv1_voltage","pv2_voltage","pv1_current","pv2_current"],battery:["battery_soc","battery_soh","battery_power","battery_temperature","bms_max_charge_current","bms_max_discharge_current"],grid:["grid_power","grid_frequency","grid_l1_voltage","grid_l2_voltage","grid_l3_voltage"],load:["load_power","load_l1_power","load_l2_power","load_l3_power"],inverter:["inverter_temperature","output_power","output_l1_current","output_l2_current","output_l3_current"]};
   const options=(preferred[groups[0]]||[]).map(key=>items.find(i=>i.key===key)).filter(i=>i&&known.has(i.key));if(!options.length)return;
   const panel=element("details","product-analytics product-equipment-history");panel.appendChild(element("summary","","Динаміка параметрів"));
@@ -1742,7 +1746,29 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main)
   }
   reflectPeriod();
   const controls=element("div","product-analytics-controls"),body=element("div","");add(controls,select,period);add(panel,controls,body);host.appendChild(panel);let revision=0;
-  async function refresh(){if(!panel.open)return;reflectPeriod();const token=++revision;body.replaceChildren(element("p","subtle","Читання історії…"));try{const active=ranges.analysis||ranges.overview;const r=await api((active?"/history/range?key="+encodeURIComponent(select.value)+"&"+rangeQuery(active):"/history?key="+encodeURIComponent(select.value)+"&hours="+period.value+"&anchor=latest")+"&resolution=auto"+(sharedDevice?"&device="+encodeURIComponent(sharedDevice):""));if(current(cycle)&&token===revision)body.replaceChildren(interactiveChart(r.points||[],r.signal?.unit||options.find(x=>x.key===select.value)?.unit||"",{key:select.value,...(active||{})}));}catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Історія недоступна","Повторіть запит."));}}
+  async function refresh(){
+    if(!panel.open)return;
+    reflectPeriod();const token=++revision,key=select.value;
+    body.replaceChildren(element("p","subtle","Читання історії…"));
+    try{
+      const active=ranges.analysis||ranges.overview;
+      const common=["battery_power","grid_power","load_power"].includes(key)&&["battery","grid","load"].includes(groups[0]);
+      const range=active||(Number.isFinite(anchor)?{start:anchor-Number(period.value)*3600000,end:anchor}:null);
+      let r;
+      if(common){
+        if(!range)throw Error("Common archive time unavailable");
+        r=root.RakursV7Model.commonHistoryRows(await readSystemHistory(range,()=>!current(cycle)||token!==revision||!panel.open),key);
+      }else{
+        r=await api((active?"/history/range?key="+encodeURIComponent(key)+"&"+rangeQuery(active):"/history?key="+encodeURIComponent(key)+"&hours="+period.value+"&anchor=latest")+"&resolution=auto"+(sharedDevice?"&device="+encodeURIComponent(sharedDevice):""));
+      }
+      if(current(cycle)&&token===revision&&panel.open){
+        const label=common?(options.find(x=>x.key===key)?.label||key)+" · середнє за інтервал обох Deye":undefined;
+        const chart=interactiveChart(r.points||[],common?"кВт":r.signal?.unit||options.find(x=>x.key===key)?.unit||"",{key,...(common?{...range,label,maxGap:300000}:active||{})});
+        body.replaceChildren(chart);
+        if(common)body.appendChild(element("p","subtle","Розрахункова сума звітів · неповні інтервали не показано."));
+      }
+    }catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Історія недоступна","Повторіть запит."));}
+  }
   panel.addEventListener("toggle",refresh);select.addEventListener("change",refresh);period.addEventListener("change",()=>{if(period.value==="custom")return;const active=ranges.analysis||ranges.overview;if(active&&Number.isFinite(active.end)){setRange(active.end-Number(period.value)*3600000,active.end);sharedCursor(null);}refresh();});
 }
 function storedQuality(record){
@@ -1780,7 +1806,7 @@ async function renderGroup(groups, title, cycle) {
     if(!current(cycle))return;
     renderPoaScenario(cycle,panes.optimize,profile,archiveDay);
   }
-  let sharedDevice=null,firstEquipmentPanel=null,batteryPassport=null,liveReports={};
+  let sharedDevice=null,firstEquipmentPanel=null,batteryPassport=null,liveReports={},sharedAnchor=null;
   const sharedRoute=["battery","grid","load"].includes(groups[0]);
   if(["battery","grid","load"].includes(groups[0])){
     const grid=groups[0]==="grid",load=groups[0]==="load";
@@ -1791,6 +1817,7 @@ async function renderGroup(groups, title, cycle) {
     if(!current(cycle))return;
     liveReports=sharedLiveReports(devices,state.status?.collector_active===true);
     sharedDevice=sharedReferenceDevice(devices)?.device_key||null;
+    const dates=devices.flatMap(d=>Object.values(d.values||{}).map(v=>Date.parse(v.observed_at_utc))).filter(Number.isFinite);sharedAnchor=dates.length?Math.max(...dates):null;
     renderEnergyHeatmap(cycle,battery?panes.energy:main,load?"load":grid?"import":"charge",devices);
     if(battery){
       batteryPassport=await api("/battery/profile").catch(()=>null);
@@ -1849,7 +1876,7 @@ async function renderGroup(groups, title, cycle) {
     controls.appendChild(metricGroup);
   }
   controls.appendChild(count);
-  if(sharedRoute)main.appendChild(element("p","subtle","Поточна потужність та струм спільної АКБ — узгоджені суми звітів; технічні параметри й історія — окремий опорний архів. Фізичний підсумок не підтверджено."));
+  if(sharedRoute)main.appendChild(element("p","subtle","Поточна потужність та струм спільної АКБ — узгоджені суми звітів. Спільна історична потужність — середні за інтервал; технічні параметри — опорний архів. Фізичний підсумок не підтверджено."));
   if(groups[0]==="inverter")main.appendChild(element("p","subtle","Адреса Modbus у цьому каталозі — збережене поле інвертора. Налаштований Unit ID каналу наведено в розділі «Керування»."));
   const preferred={pv:["pv_power","pv_energy_today"],battery:["battery_soc","battery_power","battery_voltage","battery_current"],grid:["grid_power","grid_voltage","grid_frequency"],load:["load_power","load_energy_today"],inverter:["inverter_temperature","inverter_power","output_power"]};
   const priority=(preferred[groups[0]]||[]).map(key=>items.find(item=>item.key===key)).filter(Boolean);
@@ -1871,7 +1898,7 @@ async function renderGroup(groups, title, cycle) {
   }
   if(!solar)renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null,batteryPassport);
   if(solar)technical.appendChild(element("h2","","Останні параметри · Deye №"+state.selectedSlotNo));
-  if(!sharedRoute||sharedDevice)renderEquipmentHistory(groups,items,known,cycle,sharedDevice,technical);
+  if(!sharedRoute||sharedDevice)renderEquipmentHistory(groups,items,known,cycle,sharedDevice,technical,sharedAnchor);
   technical.appendChild(controls);
   const list = element("div", "metric-list product-metric-catalog");
   const entries = [];
