@@ -113,6 +113,11 @@ def validate_report(report,lo,hi):
             or gross+TOL<charge+discharge
             or abs(totals["balance_residual_kwh"]-residual)>TOL):
         raise ValueError("Inconsistent daily energy")
+    if "load_profile" in report:
+        from .common_load_profile import validated_hours
+        hours=validated_hours(report["load_profile"],lo,last)
+        if D(len(hours)*3600)>covered+TOL:
+            raise ValueError("Hourly load profile exceeds common coverage")
     return signature,last,covered,totals
 
 
@@ -216,7 +221,7 @@ def build(first,last):
         hi=min(utc_midnight(d+timedelta(days=1)),as_of)
         if hi<=lo:
             raise ValueError("Future date")
-        report=load_day(open_db,devices,lo,hi,None,include_provenance=True)
+        report=load_day(open_db,devices,lo,hi,None,include_provenance=True,include_load_profile=True)
         records.append(day_record(d,report))
         d+=timedelta(days=1)
     # Do not silently combine dates observed under different mapping revisions.
