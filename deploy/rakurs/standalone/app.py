@@ -3143,9 +3143,18 @@ def parallel_snapshot():
             continue
         annotate_freshness(sample, now)
         device["values"].setdefault(sample["signal_key"], sample)
-    return jsonify(serialize({"data_source":"mysql","snapshot_api":1,
-                              "devices":list(by_key.values()),
-                              "aggregation_verified":False}))
+    response={"data_source":"mysql","snapshot_api":1,
+              "devices":list(by_key.values()),"aggregation_verified":False}
+    # Opt-in on the existing authenticated endpoint, so existing consumers
+    # and independent latest readings are not changed by this release.
+    if request.args.get("paired")=="1":
+        from .paired_snapshot import load_paired_snapshot, unavailable
+        try:
+            response["paired_snapshot"]=load_paired_snapshot(rows,devices,now)
+        except pymysql.MySQLError:
+            LOGGER.warning("Paired snapshot read unavailable")
+            response["paired_snapshot"]=unavailable("database_read_unavailable")
+    return jsonify(serialize(response))
 
 
 def annotate_freshness(sample, now_utc):
