@@ -417,8 +417,53 @@ def manual_tick(db,capture_groups):
     return True
 
 
+class FastPairedScheduler:
+    """Cooperative fast lane; run only between fully archived requests.
+
+    No concurrent sockets, catch-up burst, transaction replay or change to
+    the configured background interval. A failed batch earns no credit.
+    """
+    def __init__(self, interval):
+        self.interval=interval
+        self.next_due=0.0
+
+    def tick(self, db):
+        if not self.interval or time.monotonic()<self.next_due:
+            return {}
+        from .paired_capture import approved, capture_paired_snapshot, pair_identity
+        started=time.monotonic()
+        self.next_due=started+self.interval
+        if not approved():
+            return {}
+        devices=ready_devices(db)
+        expected=pair_identity(devices)
+        if expected is None:
+            return {}
+        try:
+            report=capture_paired_snapshot(db,devices,heartbeat=lambda did: runtime(
+                db,"probing",device=did,attempt=True))
+        finally:
+            # Even a slow or failed batch leaves a background opportunity.
+            self.next_due=max(self.next_due,time.monotonic()+2)
+        if (report["state"]=="complete"
+                and report["attempted"]==report["saved"]==report["good"]==8):
+            return {ident[0]:(ident,started+self.interval) for ident in expected}
+        return {}
+
+
+def fast_paired_interval():
+    raw=os.getenv("RAKURS_FAST_PAIRED_INTERVAL_SECONDS","0")
+    if not re.fullmatch(r"(0|[1-9][0-9]?)",raw):
+        raise ValueError("Invalid fast paired interval")
+    value=int(raw)
+    if value!=0 and not 10<=value<=60:
+        raise ValueError("Fast paired interval must be 0 or 10-60 seconds")
+    return value
+
+
 def run_connected(db,capture_groups):
     last_run=0.0
+    fast=FastPairedScheduler(fast_paired_interval() if capture_groups is not None else 0)
     while True:
         manual_tick(db,capture_groups)
         with db.cursor() as cur:
@@ -430,8 +475,10 @@ def run_connected(db,capture_groups):
         if not bool(cfg["enabled"]):
             runtime(db,"disabled")
             last_run=0.0
+            fast.next_due=0.0
         else:
             devices=ready_devices(db)
+            fast_credits=fast.tick(db) if devices else {}
             if not devices:
                 runtime(db,"blocked",error="NO_VERIFIED_GATEWAY")
             elif time.monotonic()-last_run >= int(cfg["interval_seconds"]):
@@ -441,8 +488,8 @@ def run_connected(db,capture_groups):
                 interrupted=False
                 # Only a completely archived paired batch earns a cycle-local
                 # priority credit. No credit survives a restart or another cycle.
-                credits={}
-                if capture_groups is not None and os.getenv("RAKURS_PAIRED_SNAPSHOT_APPROVED")=="YES":
+                credits=fast_credits
+                if not fast.interval and capture_groups is not None and os.getenv("RAKURS_PAIRED_SNAPSHOT_APPROVED")=="YES":
                     from .paired_capture import capture_paired_snapshot, pair_identity
                     expected_pair=pair_identity(devices)
                     paired=capture_paired_snapshot(db,devices,heartbeat=lambda did: runtime(
@@ -471,6 +518,8 @@ def run_connected(db,capture_groups):
                         if capture_groups is not None:
                             credit=credits.get(fresh["id"])
                             options={"paired_credit":credit} if credit is not None else {}
+                            if fast.interval:
+                                options["checkpoint"]=lambda: fast.tick(db)
                             result=capture_groups(db,fresh,heartbeat=lambda: runtime(
                                 db,"probing",device=fresh["id"],attempt=True),**options)
                             if result["state"]=="disabled":
