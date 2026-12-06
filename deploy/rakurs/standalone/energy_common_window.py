@@ -10,6 +10,7 @@ from decimal import Decimal as D
 
 from .energy_integral_audit import seconds, signed_area, MAX_POWER_GAP
 
+COVERAGE_METHOD="common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2"
 CHANNELS=("pv","load","battery","grid")
 KEYS=tuple((did,ch) for did in (1,2) for ch in CHANNELS)
 
@@ -124,7 +125,7 @@ def common_report(streams,lo,hi,*,include_hours=True):
     if not lo<hi<=lo+timedelta(hours=25):
         raise ValueError("Expected bounded common window")
     result=estimate_window(streams,lo,hi)
-    result["method"]="common_covered_linear_segments_signed_sum_before_direction_split"
+    result["method"]=COVERAGE_METHOD
     result["grid_source"]="native_grid_report"
     result["physical_efficiency_verified"]=False
     if include_hours:
