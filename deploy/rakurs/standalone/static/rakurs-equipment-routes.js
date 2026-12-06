@@ -54,6 +54,14 @@
     }
     return out;
   }
+  // The registered slot is the reference, not a hard-coded installation key.
+  function sharedReferenceDevice(devices){
+    if(!Array.isArray(devices))return null;
+    const refs=devices.filter(d=>Number(d?.slot_no)===1);
+    if(refs.length!==1||typeof refs[0].device_key!=="string"||!refs[0].device_key.trim()||
+      devices.filter(d=>d?.device_key===refs[0].device_key).length!==1)return null;
+    return refs[0];
+  }
   function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,number,createEmpty,message,groupItems,verifiedKeys,reading,fetchParallelDevices,settingsField,localValue,parseKyiv,setRange,rangeQuery,sharedCursor,sharedDay,chooseDay,openArchivePoint,productCharts,makeProductChart,multiDeviceChart,svgChart,interactiveChart,ranges}){
 const solarPalette=Object.freeze({deye1:"#bf841a",deye2:"#4788e6",nasa:"#9575ce",cams:"#199d8d",selected:"#ba821f",beam:"#cf8b24",diffuse:"#4788e6",reflected:"#9575ce",normal:"#9575ce",temperature:"#d56c60",humidity:"#199d8d",wind:"#8095ad",rain:"#4788e6"});
 function solarColor(key){return solarPalette[key];}
@@ -1782,7 +1790,7 @@ async function renderGroup(groups, title, cycle) {
     const devices=await fetchParallelDevices(cycle,true).catch(()=>[]);
     if(!current(cycle))return;
     liveReports=sharedLiveReports(devices,state.status?.collector_active===true);
-    sharedDevice=devices?.find(d=>d.device_key==="deye_inverter_1"&&Number(d.slot_no)===1)?.device_key||null;
+    sharedDevice=sharedReferenceDevice(devices)?.device_key||null;
     renderEnergyHeatmap(cycle,battery?panes.energy:main,load?"load":grid?"import":"charge",devices);
     if(battery){
       batteryPassport=await api("/battery/profile").catch(()=>null);
@@ -1916,5 +1924,5 @@ async function renderGroup(groups, title, cycle) {
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
   }
-  root.RakursEquipmentRoutes=Object.freeze({create,currentBatteryReport,sharedLiveReports});
+  root.RakursEquipmentRoutes=Object.freeze({create,currentBatteryReport,sharedLiveReports,sharedReferenceDevice});
 })(window);
