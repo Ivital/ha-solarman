@@ -1745,15 +1745,17 @@ def battery_analytics():
         report["counter_comparison"]=battery_counter_comparison(report,other)
     if request.args.get("net")=="1":
         from .energy_net_analytics import load_day, unavailable
-        if period!="day":
-            report["common_energy_estimate"]=unavailable("day_only")
-        else:
-            try:
+        try:
+            if period=="day":
                 report["common_energy_estimate"]=load_day(
                     open_db,devices,buckets[0][0],buckets[-1][1],capacity)
-            except (pymysql.MySQLError,ValueError,TimeoutError):
-                LOGGER.warning("Common daily energy estimate unavailable")
-                report["common_energy_estimate"]=unavailable("archive_read_or_budget_unavailable")
+            else:
+                from .energy_period_api import load_period
+                report["common_energy_estimate"]=load_period(
+                    open_db,devices,day.date(),period,capacity)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            LOGGER.warning("Common energy estimate unavailable")
+            report["common_energy_estimate"]=unavailable("archive_read_or_budget_unavailable")
     return jsonify(serialize({"period":period,"date":day.date().isoformat(),**report}))
 
 
