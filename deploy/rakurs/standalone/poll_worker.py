@@ -8,6 +8,7 @@ Decode to dashboard signals is intentionally blocked until verified mapping.
 from __future__ import annotations
 
 import argparse
+import errno
 import ipaddress
 import os
 import re
@@ -125,10 +126,14 @@ def poll_probe(config):
     status="ok"
     exception_code=None
     deadline=time.monotonic()+timeout
+    stage="CONNECT"
+    error_code=None
     try:
         with socket.create_connection((host,port),timeout=remaining_timeout(deadline)) as sock:
+            stage="SEND"
             sock.settimeout(remaining_timeout(deadline))
             sock.sendall(request)
+            stage="RECEIVE"
             if transport=="modbus_tcp":
                 header=recv_exact(sock,7,deadline)
                 size=int.from_bytes(header[4:6],"big")
@@ -165,8 +170,25 @@ def poll_probe(config):
         status="timeout"
         raw_reply=None
         words=[]
-    # Network errors other than timeout bubble up, and never produce a
-    # fabricated successful frame. Invalid replies are never archived as good.
+        error_code="TCP_"+stage+"_TIMEOUT"
+    except OSError as exc:
+        # Record only classified transport failures. A request ADU records
+        # the attempted read, not proof that it reached the RS485 bus.
+        # Never replay an ambiguous request; the next scheduled probe uses
+        # a fresh socket and the existing commissioning/allowlist checks.
+        network_codes={errno.ECONNRESET,errno.ECONNREFUSED,errno.ECONNABORTED,
+                       errno.EPIPE,errno.ENOTCONN,errno.ENETUNREACH,
+                       errno.EHOSTUNREACH,errno.ENETDOWN,errno.ETIMEDOUT}
+        if not isinstance(exc,ConnectionError) and exc.errno not in network_codes:
+            raise
+        status="error"
+        raw_reply=None
+        words=[]
+        exception_code=None
+        error_code="TCP_"+stage+"_"+errno.errorcode.get(exc.errno,type(exc).__name__)
+        LOG.warning("Modbus transport failure device=%s address=%d stage=%s code=%s",
+                    config["device_key"],addr,stage,error_code)
+    # Malformed protocol replies and unclassified local errors still fail closed.
     return {
         "device_key":config["device_key"],
         "poll_uid":"poll_"+secrets.token_hex(16),
@@ -181,7 +203,8 @@ def poll_probe(config):
             "requested_count":count,"status":status,
             "words":words,"bits":[], "request_hex":request.hex(),
             "response_hex":raw_reply.hex() if raw_reply is not None else None,
-            "exception_code":exception_code
+            "exception_code":exception_code,
+            "error_code":error_code
         }],
         "fields":[],"signals":[]
     }
