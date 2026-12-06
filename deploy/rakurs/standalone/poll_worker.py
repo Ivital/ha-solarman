@@ -320,11 +320,19 @@ def run_with_reconnect(capture_groups):
             db=connect()
             run_connected(db,capture_groups)
             return
-        except pymysql.err.OperationalError as exc:
-            if not exc.args or exc.args[0] not in TRANSIENT_DB_CODES:
+        except (pymysql.err.OperationalError,pymysql.err.InterfaceError) as exc:
+            code=exc.args[0] if exc.args else None
+            # PyMySQL can report InterfaceError(0, "") after a transport
+            # failure closes its socket (including during rollback).
+            # Only recover that exact disconnected state, not an arbitrary
+            # interface error or a failure before connection establishment.
+            if isinstance(exc,pymysql.err.InterfaceError):
+                if exc.args!=(0,"") or db is None or db.open:
+                    raise
+            elif code not in TRANSIENT_DB_CODES:
                 raise
-            LOG.warning("Collector DB transport interrupted (code=%s); retry in %ss",
-                        exc.args[0],delay)
+            LOG.warning("Collector DB transport interrupted (type=%s code=%s); retry in %ss",
+                        type(exc).__name__,code,delay)
         finally:
             if db is not None:
                 try:
