@@ -164,7 +164,8 @@ def query_points(query,binding,lo,hi):
 
 def audit(query,devices,lo,hi,*,common_only=False,include_hours=True):
     from .paired_snapshot import physical_pair
-    if physical_pair(devices) is None:
+    pair=physical_pair(devices)
+    if pair is None:
         raise ValueError("Expected verified physical pair")
     if not lo<hi<=lo+timedelta(hours=25):
         raise ValueError("Expected bounded audit window")
@@ -172,7 +173,7 @@ def audit(query,devices,lo,hi,*,common_only=False,include_hours=True):
     fields=tuple(k for k,v in POWER_FIELDS.items() if not common_only or v!="external_ct")
     marks=lambda values:",".join(["%s"]*len(values))
     bindings=query(
-        "SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,b.rule_json,"
+        "SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,b.rule_json,b.serial_number AS source_serial,"
         "f.field_key,f.unit,sg.signal_key "
         "FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id "
         "AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id "
@@ -188,6 +189,8 @@ def audit(query,devices,lo,hi,*,common_only=False,include_hours=True):
         selected[key]=binding
     for b in bindings:
         did=b["device_id"]
+        if did not in pair or b["source_serial"]!=pair[did]["serial_number"]:
+            raise ValueError("Source serial changed during archive read")
         if b["signal_key"] in COUNTERS and b["unit"]=="kWh":
             insert((did,b["signal_key"]),b)
         if b["field_key"] in POWER_FIELDS and b["unit"]=="W":
