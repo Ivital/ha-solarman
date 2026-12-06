@@ -1,4 +1,4 @@
-"""Live authenticated HTTPS test: two waves of four GETs, no retries.
+"""Live authenticated HTTPS test: two waves of four GETs, bounded pair observation.
 Only normal login POST may write authentication metadata. No cookies or
 credentials persisted, no operational writes, no load generator loop.
 """
@@ -26,11 +26,37 @@ class Form(HTMLParser):
 def emit(label,value):
     print(label,json.dumps(value,ensure_ascii=False),flush=True)
 
+def require(condition,label):
+    if not condition:
+        raise AssertionError(label)
+
+def pair_details(d):
+    p=d.get("paired_snapshot",{})
+    if not isinstance(p,dict):return {"paired_state":"invalid_payload"}
+    b=p.get("provisional_balance",{})
+    return {"paired_state":p.get("state"),"wire_verified":p.get("wire_verified"),
+            "balance_state":b.get("state") if isinstance(b,dict) else None,
+            "balance_reason":b.get("reason") if isinstance(b,dict) else None,
+            "device_count":len(d.get("devices",[])) if isinstance(d.get("devices"),list) else None,
+            "span_seconds":p.get("span_seconds")}
+
 def check(name,d):
-    assert isinstance(d,dict)
+    require(isinstance(d,dict),"response_object")
     if name.startswith("snapshot"):
-        assert len(d["devices"])==2 and d["aggregation_verified"] is False
-        assert d["paired_snapshot"]["state"]=="available"
+        require(len(d["devices"])==2 and d["aggregation_verified"] is False,"snapshot_topology")
+        p=d["paired_snapshot"]
+        require(p["aggregation_verified"] is False and p["physical_loss_verified"] is False,"pair_provisional")
+        state=p["state"]
+        if state=="incomplete_batch":
+            require(p["provisional_balance"]["state"]=="unavailable" and
+                    p["provisional_balance"]["physical_verified"] is False and
+                    "devices" not in p and not p.get("wire_verified"),"incomplete_fail_closed")
+            return "TRANSIENT"
+        require(state=="available","pair_not_available")
+        require(p["wire_verified"] is True and len(p["frame_ids"])==8 and
+                len(set(p["frame_ids"]))==8 and len(p["devices"])==2,"pair_evidence")
+        require(0<=float(p["span_seconds"])<=5 and
+                all(0<=float(v)<=2 for v in p["pair_skew_seconds"].values()),"pair_alignment")
     elif name=="load":
         assert d["state"]=="estimated" and d["aggregation_verified"] is False
         assert len(d["frames"])==288
@@ -50,6 +76,7 @@ def check(name,d):
         assert d["point_format"]=="compact-v1" and 0<len(d["points"])<=1000
     else:
         raise ValueError("unknown test")
+    return "PASS"
 
 async def main():
     cg=Path(sys.argv[1])
@@ -106,11 +133,18 @@ async def main():
                     item.update(status=response.status,server_timing=response.headers.get("server-timing"))
                     assert response.status==200,"non-200"
                     data=await response.json()
-                    check(name,data)
-                    item["result"]="PASS"
+                    if name.startswith("snapshot") and isinstance(data,dict):
+                        item.update(pair_details(data))
+                    elif isinstance(data,dict):
+                        item["data_state"]=data.get("state")
+                        item["sample_state"]=data.get("sample_state")
+                        item["common_energy_state"]=(data.get("common_energy_estimate") or {}).get("state")
+                    item["result"]=check(name,data)
                 except Exception as exc:
-                    # Do not output raw exception strings, cookies or response bodies.
+                    # Assertion labels are fixed by this test, not response bodies.
                     item.update(result="FAIL",error=type(exc).__name__)
+                    if isinstance(exc,AssertionError):
+                        item["check"]=str(exc)[:80] or "response_contract"
                 finally:
                     if response is not None:await response.dispose()
                 item["elapsed_ms"]=round((monotonic()-t)*1000,2)
@@ -126,29 +160,64 @@ async def main():
                     await asyncio.sleep(.2)
             task=asyncio.create_task(monitor())
             t=monotonic()
+            observations=[]
+            async def observe(label):
+                # Each observation is preserved. Only an incomplete in-progress
+                # batch can be observed again, never other integrity errors.
+                for i in range(4):
+                    if i:await asyncio.sleep(1.5)
+                    item=await call(f"snapshot_{label}_{i+1}",*snap)
+                    observations.append(item)
+                    if item["result"]!="TRANSIENT":return item["result"]=="PASS"
+                return False
+            baseline_ready=False
+            recovery_ready=None
             try:
-                results.append(await call("snapshot_baseline",*snap))
+                baseline_ready=await observe("baseline")
                 for i,wave in enumerate(waves,1):
-                    if any(r["result"]!="PASS" for r in results):break
+                    if not baseline_ready or any(r["result"]=="FAIL" for r in results) or max(samples)>=limit*.8:break
                     emit("WAVE_START",{"wave":i,"concurrency":4})
                     results.extend(await asyncio.gather(*(call(*spec) for spec in wave)))
-                    if max(samples)>=limit*.8:break
+                if len(results)==8 and not any(r["result"]=="FAIL" for r in results) and max(samples)<limit*.8:
+                    if any(r["result"]=="TRANSIENT" for r in results):
+                        recovery_ready=await observe("recovery")
                 await asyncio.sleep(1)
             finally:
                 stop.set()
                 await task
             after=events()
             delta={k:v-before.get(k,0) for k,v in after.items()}
-            summary={"requests":len(results),"expected":9,"failures":sum(r["result"]!="PASS" for r in results),
+            summary={"wave_requests":len(results),"expected_wave_requests":8,"wave_failures":sum(r["result"]=="FAIL" for r in results),
+                     "wave_transient_pairs":sum(r["result"]=="TRANSIENT" for r in results),
+                     "pair_observations":len(observations),"baseline_pair_available":baseline_ready,
+                     "recovery_pair_available":recovery_ready,
+                     "all_pair_states":[{"name":r["name"],"state":r.get("paired_state"),"result":r["result"]} for r in observations+results if r["name"].startswith("snapshot")],
                      "elapsed_seconds":round(monotonic()-t,3),"memory_baseline_mib":round(baseline/1048576,2),
                      "memory_sampled_peak_mib":round(max(samples)/1048576,2),"memory_final_mib":round(memory()/1048576,2),
                      "memory_limit_mib":round(limit/1048576,2),"memory_samples":len(samples),"memory_event_delta":delta}
             emit("CONCURRENT_SUMMARY",summary)
-            passed=len(results)==9 and summary["failures"]==0 and max(samples)<limit*.8 and not any(delta.get(k,0) for k in ("oom","oom_kill","max"))
-            print("V98_3_CONCURRENT_HTTP="+("PASS" if passed else "REVIEW_REQUIRED"),flush=True)
-            if not passed:raise SystemExit(1)
+            performance_ok=len(results)==8 and summary["wave_failures"]==0 and max(samples)<limit*.8 and not any(delta.get(k,0) for k in ("oom","oom_kill","max"))
+            pair_ok=baseline_ready and (summary["wave_transient_pairs"]==0 or recovery_ready is True) and not any(r["result"]=="FAIL" for r in observations)
+            print("V98_3_CONCURRENT_HTTP="+("PASS" if performance_ok else "REVIEW_REQUIRED"),flush=True)
+            print("V98_3_PAIR_AVAILABILITY="+("AVAILABLE_WITH_TRANSIENT" if pair_ok and any(r["result"]=="TRANSIENT" for r in observations+results) else "PASS" if pair_ok else "REVIEW_REQUIRED"),flush=True)
+            if not performance_ok or not pair_ok:raise SystemExit(1)
         finally:
             await ctx.dispose()
 
+def self_test():
+    p={"aggregation_verified":False,"physical_loss_verified":False,
+       "state":"incomplete_batch","provisional_balance":{"state":"unavailable","physical_verified":False}}
+    d={"devices":[{},{}],"aggregation_verified":False,"paired_snapshot":p}
+    assert check("snapshot_test",d)=="TRANSIENT"
+    for invalid in (dict(p,state="wire_verification_failed"),dict(p,wire_verified=True),dict(p,state="no_fresh_batch")):
+        try:check("snapshot_test",dict(d,paired_snapshot=invalid))
+        except AssertionError:pass
+        else:raise AssertionError("Invalid pair accepted")
+    good=dict(p,state="available",wire_verified=True,frame_ids=list(range(8)),devices=[{},{}],
+              span_seconds=3,pair_skew_seconds={"battery":0.3,"bms":0.4,"ac":0.5,"load":0.6})
+    assert check("snapshot_test",dict(d,paired_snapshot=good))=="PASS"
+    print("PAIR_CONTRACT_FIXTURE=PASS",flush=True)
+
 if __name__=="__main__":
-    asyncio.run(main())
+    if sys.argv[1:]==["--self-test"]:self_test()
+    else:asyncio.run(main())
