@@ -36,8 +36,8 @@ test("one common request for all channels and explicit gaps",async()=>{
  assert.deepEqual(rendered.data.map(p=>p[1]),[6,null,null,6]);
  assert.equal(rendered.isolated.length,2);
 });
-test("three and seven day ranges bounded, contiguous and no duplicate buckets",async()=>{
- for(const days of [3,7]){
+test("three, seven and 31 day ranges bounded, contiguous and no duplicate buckets",async()=>{
+ for(const days of [3,7,31]){
   const calls=[];
   const all=await M.loadCommonHistory(async(a,b)=>{calls.push([Date.parse(a),Date.parse(b)]);return report(a,b)},T,T+days*DAY);
   assert.equal(calls.length,days);
@@ -45,7 +45,7 @@ test("three and seven day ranges bounded, contiguous and no duplicate buckets",a
   assert.equal(new Set(all.load.map(p=>p.timestamp)).size,days*288);
   for(let i=0;i<days;i++)assert.deepEqual(calls[i],[T+i*DAY,T+(i+1)*DAY]);
  }
- await assert.rejects(M.loadCommonHistory(()=>{throw Error("unexpected request")},T,T+8*DAY),/seven days/);
+ await assert.rejects(M.loadCommonHistory(()=>{throw Error("unexpected request")},T,T+32*DAY),/31 days/);
 });
 test("malformed data, failed chunk and changed source signature fail closed",async()=>{
  for(const mutate of [
@@ -72,4 +72,34 @@ test("stale request cannot fetch next chunk",async()=>{
 test("raw history keeps its independent lookup",()=>{
  const line={common:false,points:[{number:42}]};
  assert.equal(M.historyPoint(line,"any",(p,t)=>p[0]).number,42);
+});
+
+test("server cutoff keeps microsecond precision and no invented tail",async()=>{
+ const start=new Date(T).toISOString(),end=new Date(T+300000).toISOString();
+ const actual="2026-12-06T00:04:59.999321Z";
+ const r=report(start,end);
+ r.last=actual;
+ r.buckets[0].end=actual;
+ r.buckets[0].covered_seconds="299.999321";
+ r.buckets[0].expected_seconds="299.999321";
+ const all=await M.loadCommonHistory(async()=>r,T,T+300000);
+ const line={common:true,points:all.load};
+ assert.equal(M.historyPoint(line,"2026-12-06T00:04:59.999320Z",()=>null).number,6);
+ assert.equal(M.historyPoint(line,actual,()=>null),null);
+});
+test("actual API wrapper never injects selected device into common query",async()=>{
+ const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
+ const source=fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/app-parallel-twin-20261125.js"),"utf8");
+ const start=source.indexOf("async function api(path, options = {})");
+ const end=source.indexOf("async function performRequest(",start);
+ assert.ok(start>=0&&end>start);
+ const calls=[];
+ const context={base:"/api/v1",state:{selectedDeviceKey:"deye_inverter_2",cycle:1},inFlightReads:new Map(),
+   performRequest:async url=>{calls.push(url);return {}}};
+ const request=vm.runInNewContext(source.slice(start,end)+"\napi",context);
+ await request("/history/range?net=1&key=load_power&start=a&end=b");
+ await request("/history/range?key=load_power&start=a&end=b&resolution=auto");
+ assert.equal(calls[0],"/api/v1/history/range?net=1&key=load_power&start=a&end=b");
+ assert.ok(calls[1].includes("device=deye_inverter_2"));
+ assert.ok(calls[1].includes("format=compact-v1"));
 });
