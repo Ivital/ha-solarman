@@ -8,6 +8,7 @@ from collections import deque
 from time import monotonic
 import os
 import logging
+import pymysql
 
 from .poll_worker import poll_probe, ready_devices, POWER_SNAPSHOT_SPANS
 from .modbus_archive import persist, normalize
@@ -262,8 +263,43 @@ class Sweep:
         self.extended_failures = 0
         self.observed = set()
         self.attempted = set()
+        # Historical attempts are scheduling hints, never verified samples.
+        self.extended_history_ready = False
+        self.extended_seen = set()
+        self.extended_last = {}
+
+    def remember_extended(self, start, count, when):
+        if start >= 10000:
+            self.extended_seen.update(range(start, start + count))
+            key = (start, count)
+            self.extended_last[key] = max(when, self.extended_last.get(key, float('-inf')))
+
+    def seed_extended(self, rows, now):
+        catalog = catalog_addresses()
+        for row in rows:
+            a, n = int(row['start_address']), int(row['requested_count'])
+            age = float(row['age_seconds'])
+            if (a >= 10000 and 1 <= n <= 8 and 0 <= age <= 7*86400
+                    and all(x in catalog for x in range(a, a+n))):
+                self.remember_extended(a, n, now-age)
+        self.extended_history_ready = True
 
     def next(self, now, *, extended=None):
+        if extended is True:
+            # Do not rotate the ordinary queue while selecting an optional
+            # group. Prefer uncovered addresses, then untried exact layouts,
+            # then the oldest attempt. Every group remains eligible for retry.
+            eligible = [(i,a,n) for i,(a,n,after) in enumerate(self.queue)
+                        if a >= 10000 and after <= now]
+            if not eligible:
+                return None
+            def rank(item):
+                i,a,n = item
+                unseen = sum(x not in self.extended_seen for x in range(a,a+n))
+                return (-unseen, self.extended_last.get((a,n), float('-inf')), i)
+            i,a,n = min(eligible, key=rank)
+            del self.queue[i]
+            return a,n
         for _ in range(len(self.queue)):
             a, n, after = self.queue.popleft()
             is_extended=a>=10000
@@ -300,6 +336,7 @@ class Sweep:
 
     def result(self, start, count, status, code, now):
         self.attempted.update(range(start, start + count))
+        self.remember_extended(start, count, now)
         if status == "ok":
             self.observed.update(range(start, start + count))
             self.queue.append((start, count, now))
@@ -314,6 +351,24 @@ class Sweep:
             self.queue.append((start + half, count - half, now))
         else:
             self.queue.append((start, count, now + RETRY_SECONDS))
+
+
+def seed_extended_history(db, device, state):
+    """Bounded historical hint; no new writes, no unsupported-register verdict."""
+    with db.cursor() as cur:
+        cur.execute(
+            "SELECT /*+ MAX_EXECUTION_TIME(1500) */ start_address,requested_count,"
+            "TIMESTAMPDIFF(MICROSECOND,MAX(captured_at_utc),UTC_TIMESTAMP(6))/1000000.0 AS age_seconds "
+            "FROM rakurs_modbus_frames WHERE device_id=%s AND function_code=3 "
+            "AND start_address>=10000 AND captured_at_utc>=UTC_TIMESTAMP(6)-INTERVAL 7 DAY "
+            "AND captured_at_utc<=UTC_TIMESTAMP(6) "
+            "GROUP BY start_address,requested_count LIMIT 513", (device['id'],))
+        rows = cur.fetchall()
+    if len(rows)>512:
+        LOG.warning('Extended history exceeds bounded span inventory device=%s',device['device_key'])
+        return False
+    state.seed_extended(rows,monotonic())
+    return True
 
 
 # The four exact requests already archived by a complete paired batch.
@@ -365,6 +420,32 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
             break
         if monotonic() + int(fresh["timeout_ms"]) / 1000 > limit:
             break
+        # Seed only when an optional probe is eligible and ordinary work has
+        # already received its quota. SQL transport errors must propagate.
+        if (ordinary_attempted>=MAIN_SWEEP_QUOTA and extended_attempted==0
+                and state.extended_after<=monotonic()
+                and not state.extended_history_ready
+                and os.getenv('RAKURS_EXTENDED_HISTORY_FAIRNESS')=='YES'):
+            try:
+                if not seed_extended_history(db, fresh, state):
+                    state.extended_after=monotonic()+EXTENDED_BACKOFF_SECONDS
+            except pymysql.MySQLError as exc:
+                if not exc.args or exc.args[0] not in (1142,3024):
+                    raise
+                LOG.warning('Extended history unavailable device=%s code=%s',fresh['device_key'],exc.args[0])
+                state.extended_after=monotonic()+EXTENDED_BACKOFF_SECONDS
+            # Recheck admission and budget after the extra SQL round trip.
+            if not permit():
+                break
+            fresh=next((d for d in ready_devices(db) if d['id']==device['id']),None)
+            if fresh is None or identity(fresh)!=ident:
+                break
+            if any(os.getenv(key)!='YES' for key in (
+                    'RAKURS_POLL_COMMISSIONED','RAKURS_RAW_GROUP_CAPTURE_APPROVED',
+                    'RAKURS_FULL_REGISTER_SCAN_APPROVED')):
+                break
+            if monotonic()+int(fresh['timeout_ms'])/1000>limit:
+                break
         # After critical/config requests, interleave four main-sweep
         # opportunities with remaining priorities. The deadline and request
         # cap are unchanged. Optional BMS probes cannot preempt this quota.
@@ -454,6 +535,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
             else:
                 state.queue.append((address, count, monotonic() + RETRY_SECONDS))
             if address>=10000:
+                state.remember_extended(address,count,monotonic())
                 state.extended_result(False,monotonic())
             failures += 1
             consecutive += 1
@@ -462,6 +544,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
     report = {"attempted_groups": attempted, "saved_groups": saved,
               "failed_groups": failures, "ordinary_groups": ordinary_attempted, "extended_groups": extended_attempted,
               "paired_priority_skipped": skipped,
+              "extended_history_ready": state.extended_history_ready,
+              "extended_scheduling_seen_addresses": len(state.extended_seen),
               "extended_consecutive_failures": state.extended_failures,
               "extended_retry_after_seconds": max(0,round(state.extended_after-monotonic())),
               "observed_addresses": len(state.observed),
