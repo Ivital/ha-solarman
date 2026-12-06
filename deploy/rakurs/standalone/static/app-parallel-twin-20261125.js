@@ -793,12 +793,17 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     element("span", "", "Збережені показники MySQL"));
   main.appendChild(footer);
 }
+async function readSystemHistory(range,cancelled=()=>false){
+  const model=window.RakursV7Model;
+  if(!model?.loadCommonHistory||!model?.commonHistoryRows)throw Error("Common history unavailable");
+  return model.loadCommonHistory((start,end)=>api("/history/range?net=1&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled);
+}
 async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedKey=null) {
   const root = element("section", compact ? "trend-section" : "trend-section full-trends");
   const heading = element("div", "trend-section-head");
   const title = element("div", "");
   add(title, element("h2", "", compact ? "Динаміка показників" : "Графіки енергосистеми"),
-    element("p", "", "Історичні записи MySQL · усі години за Києвом"));
+    element("p", "", compact?"Історичні записи MySQL · усі години за Києвом":"MySQL · спільні потужності — середні за інтервал до 5 хв; SOC — опорний звіт. Час за Києвом."));
   heading.appendChild(title);
   const ranges = element("div", "range-control");
   ranges.setAttribute("role", "group");
@@ -813,7 +818,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     ranges.appendChild(btn);
     return btn;
   });
-  heading.appendChild(element("span","subtle","Deye №"+state.selectedSlotNo));
+  heading.appendChild(element("span","subtle",compact?"Deye №"+state.selectedSlotNo:"Два Deye · розрахункова сума"));
   heading.appendChild(ranges);
   root.appendChild(heading);
   const tooltip=element("div","period-tooltip");
@@ -871,8 +876,18 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
   async function refresh() {
     const index = ++requestIndex;
     bodies.forEach(body => body.replaceChildren(element("p", "subtle", "Завантаження графіка…")));
-    const results = await Promise.allSettled(series.map(([key]) =>
-      (!compact && analysisRange)?api("/history/range?key="+encodeURIComponent(key)+"&"+rangeQuery(analysisRange)+"&resolution=auto"+(key!=="pv_power"&&sharedKey?"&device="+encodeURIComponent(sharedKey):"")):api("/history?key=" + encodeURIComponent(key) + "&hours=" + hours+"&anchor=latest&resolution=auto")));
+    const range=!compact&&analysisRange?{...analysisRange}:null;
+    const commonKeys=new Set(["pv_power","load_power","grid_power","battery_power"]);
+    const commonRequest=range?readSystemHistory(range,()=>!current(cycle)||index!==requestIndex):null;
+    const results=await Promise.allSettled(series.map(async([key])=>{
+      if(range&&commonKeys.has(key))return window.RakursV7Model.commonHistoryRows(await commonRequest,key);
+      if(range){
+        if(!sharedKey)throw Error("Reference SOC source unavailable");
+        return api("/history/range?key="+encodeURIComponent(key)+"&"+rangeQuery(range)+"&resolution=auto&device="+encodeURIComponent(sharedKey));
+      }
+      if(!compact)throw Error("Common range unavailable");
+      return api("/history?key="+encodeURIComponent(key)+"&hours="+hours+"&anchor=latest&resolution=auto");
+    }));
     if (!current(cycle) || index !== requestIndex) return;
     const allEmpty = results.every(result => result.status === "fulfilled" &&
       !(result.value.points || []).some(point => point.value_decimal !== null &&
@@ -920,22 +935,27 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
         body.appendChild(createEmpty("Немає вимірювань", "За вибраний період записів немає."));
         return;
       }
+      const common=result.value.resolution==="common_bucket_mean";
       const currentValue = numeric[numeric.length - 1].value_decimal;
       body.appendChild(element("strong", "trend-latest", pretty(Number(currentValue)) +
         " " + series[i][2]));
       const values=numeric.map(p=>Number(p.value_decimal));
-      body.appendChild(element("p","subtle","Мін. "+pretty(Math.min(...values))+" · Макс. "+pretty(Math.max(...values))+" "+series[i][2]));
+      body.appendChild(element("p","subtle",(common?"Мін./макс. середніх · ":"Мін./макс. · ")+pretty(Math.min(...values))+" / "+pretty(Math.max(...values))+" "+series[i][2]));
       const key=series[i][0];
-      const domain=!compact?{...analysisRange,key,onSelect:(stamp,exact)=>{
+      const domain=!compact?{...range,key,...(common?{label:series[i][1]+" · середнє за інтервал",maxGap:300000}:{}),onSelect:(stamp,exact)=>{
         const group=grid.querySelectorAll(".product-timeseries");
         for(const graph of group)graph.showStamp?.(stamp,key,exact);
         tooltip.replaceChildren(element("strong","",time(new Date(stamp).toISOString())));
         for(const [j,peer] of bodies.entries()){
           const readout=peer.querySelector(".period-reading");
-          const value=results[j].status==="fulfilled"?results[j].value.points.find(p=>exact&&productCharts()?productCharts().canonical(p.observed_at_utc)===productCharts().canonical(exact):Date.parse(p.observed_at_utc)===stamp):null;
-          const entry=element(series[j][0]===key?"strong":"span","",series[j][1]+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]:"—"));
+          const response=results[j].status==="fulfilled"?results[j].value:null;
+          const value=response?.points.find(p=>response.resolution==="common_bucket_mean"?
+            (p.interval_start_utc<=window.RakursV7Model.historyStamp(exact||new Date(stamp).toISOString())&&window.RakursV7Model.historyStamp(exact||new Date(stamp).toISOString())<p.interval_end_utc):
+            exact&&productCharts()?productCharts().canonical(p.observed_at_utc)===productCharts().canonical(exact):Date.parse(p.observed_at_utc)===stamp);
+          const suffix=response?.resolution==="common_bucket_mean"?" · середнє за інтервал":"";
+          const entry=element(series[j][0]===key?"strong":"span","",series[j][1]+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]+suffix:"—"));
           tooltip.appendChild(entry);
-          if(readout)readout.textContent=time(new Date(stamp).toISOString())+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]:"—");
+          if(readout)readout.textContent=time(new Date(stamp).toISOString())+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]+suffix:"—");
         }
       }}:{};
       const graph=interactiveChart(points,series[i][2],domain);
@@ -943,10 +963,10 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
       if(!compact){
         const readout=element("strong","period-reading");
         const action=element("button","settings-save","Відкрити в архіві");
-        action.onclick=()=>openArchivePoint(key,graph.querySelector(".product-timeseries")?.dataset.stamp||numeric.at(-1).observed_at_utc,key==="pv_power"?state.selectedDeviceKey:sharedKey);
+        if(common){action.disabled=true;action.title="Середнє за інтервал не є записом окремого інвертора.";}else action.onclick=()=>openArchivePoint(key,graph.querySelector(".product-timeseries")?.dataset.stamp||numeric.at(-1).observed_at_utc,sharedKey);
         add(body,readout,action);
       }
-      body.appendChild(element("p", "subtle", (result.value.resolution==="extrema"?"Деталізація: "+points.length+" із "+result.value.sample_count+" · ":"") + points.length +
+      body.appendChild(element("p", "subtle", (common?"Середні за інтервал · "+numeric.length+" повних / "+points.length+" · ":result.value.resolution==="extrema"?"Деталізація: "+points.length+" із "+result.value.sample_count+" · ":"") + points.length +
         " точок · " + time(points[0].observed_at_utc) +
         " — " + time(points[points.length - 1].observed_at_utc)));
     });
@@ -1479,7 +1499,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-d033de6a8733d62f":key==="trends"?"git-93b7b3239a010657":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-c72320ae842e8ea4":key==="parallel"?"git-d1fe717c66c14b5f":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-d033de6a8733d62f":key==="trends"?"git-899325bceab5a8fa":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-c72320ae842e8ea4":key==="parallel"?"git-d1fe717c66c14b5f":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
