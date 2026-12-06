@@ -284,6 +284,46 @@ def selected_overview_device_id():
     return candidate["id"]
 
 
+def current_selected_signal_rows(device_id, keys=None):
+    """Latest selected-device reports; reject stale physical provenance.
+
+    Choose the exact latest row before the evidence predicate; never search
+    backwards for a passing row. Legacy archive rows remain legacy.
+    """
+    if device_id is None:
+        return []
+    params = (device_id, device_id)
+    where = ""
+    if keys is not None:
+        keys = tuple(keys)
+        if not keys:
+            return []
+        where = "AND s.signal_key IN (" + ",".join(["%s"]*len(keys)) + ") "
+        params += keys
+    return rows(
+        "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.raw_value,"
+        "m.quality,m.observed_at_utc,m.ingest_source FROM rakurs_signals s "
+        "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+        "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples mx "
+        "WHERE mx.device_id=%s AND mx.signal_id=s.id "
+        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+        "WHERE (NOT (m.ingest_source <=> 'rakurs_verified_decoder') OR EXISTS ("
+        "SELECT 1 FROM rakurs_decoder_bindings b "
+        "JOIN rakurs_devices d ON d.id=b.device_id AND d.kind='inverter' "
+        "AND d.serial_number=b.serial_number "
+        "JOIN rakurs_parallel_members pm ON pm.device_id=b.device_id "
+        "AND pm.member_kind='physical' AND pm.member_verified=1 AND pm.transport_verified=1 "
+        "JOIN rakurs_decoded_evidence e ON e.device_id=b.device_id AND e.field_id=b.field_id "
+        "AND e.signal_id=s.id AND e.mapping_revision=b.mapping_revision "
+        "AND e.observed_at_utc=m.observed_at_utc "
+        "JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
+        "AND fs.observed_at_utc=e.observed_at_utc AND fs.quality='good' "
+        "AND fs.ingest_source='rakurs_verified_decoder' AND fs.value_decimal IS NOT NULL "
+        "WHERE b.device_id=m.device_id AND b.signal_id=s.id AND b.enabled=1)) "
+        + where + "ORDER BY s.label_uk,s.signal_key LIMIT 500",
+        params)
+
+
 @app.get("/")
 def index():
     if "ux" in request.args:
@@ -291,21 +331,7 @@ def index():
         args = [(key, value) for key, value in request.args.items(multi=True) if key != "ux" and not key.startswith("utm_")]
         return redirect(url_for("index") + ("?" + urlencode(args) if args else ""), code=302)
     selected = selected_overview_device_id()
-    readings = []
-    if selected is not None:
-        keys = tuple(key for key, _, _ in HOME_METRICS)
-        placeholders = ",".join(["%s"] * len(keys))
-        readings = rows(
-            "SELECT s.signal_key,s.unit,m.value_decimal,m.quality "
-            "FROM rakurs_signals AS s "
-            "STRAIGHT_JOIN rakurs_samples AS m ON m.device_id=%s "
-            "AND m.signal_id=s.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
-            "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
-            "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
-            "WHERE s.signal_key IN (" + placeholders + ") "
-            "ORDER BY s.signal_key LIMIT 32",
-            (selected, selected) + keys,
-        )
+    readings = current_selected_signal_rows(selected,tuple(key for key, _, _ in HOME_METRICS))
     latest = {item["signal_key"]: item for item in readings}
     cards = []
     for key, label, icon in HOME_METRICS:
@@ -343,18 +369,7 @@ def _display_decimal(value):
 @app.get("/deye")
 def deye_snapshot():
     device_id = selected_overview_device_id()
-    result = []
-    if device_id is not None:
-        result = rows(
-            "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,"
-            "m.quality,m.observed_at_utc FROM rakurs_signals AS s "
-            "STRAIGHT_JOIN rakurs_samples AS m ON m.device_id=%s "
-            "AND m.signal_id=s.id AND m.observed_at_utc=(SELECT mx.observed_at_utc "
-            "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
-            "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
-            "ORDER BY s.label_uk LIMIT 500",
-            (device_id, device_id),
-        )
+    result = current_selected_signal_rows(device_id)
     lookup = {item["signal_key"]: item for item in result}
     summary = [{
         "label": label,
@@ -1018,31 +1033,8 @@ def latest():
     if not keys or len(keys) > MAX_KEYS or any(not KEY_RE.fullmatch(k) for k in keys):
         return jsonify({"error": "Некоректний перелік сигналів"}), 400
     device_id = selected_overview_device_id()
-    found = {}
-    if device_id is not None and len(keys) > 1:
-        placeholders = ",".join("%s" for _ in keys)
-        result = rows(
-            "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,"
-            "m.raw_value,m.quality,m.observed_at_utc,m.ingest_source FROM rakurs_signals s "
-            "STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id AND m.device_id=%s "
-            "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples mx "
-            "WHERE mx.device_id=%s AND mx.signal_id=s.id ORDER BY mx.observed_at_utc DESC LIMIT 1) "
-            "WHERE s.signal_key IN (" + placeholders + ")",
-            (device_id, device_id) + tuple(keys))
-        found = {item["signal_key"]: serialize(item) for item in result}
-    elif device_id is not None:
-        for key in keys:
-            result = one(
-                "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,"
-                "m.raw_value,m.quality,m.observed_at_utc,m.ingest_source "
-                "FROM rakurs_samples AS m "
-                "JOIN rakurs_signals AS s ON s.id=m.signal_id "
-                "WHERE m.device_id=%s AND s.signal_key=%s "
-                "ORDER BY m.observed_at_utc DESC LIMIT 1",
-                (device_id, key),
-            )
-            if result is not None:
-                found[key] = serialize(result)
+    found = {item["signal_key"]:serialize(item)
+             for item in current_selected_signal_rows(device_id,tuple(keys))}
     # Never substitute an old imported current for this engineering report.
     found.pop("bms_current",None)
     for key,item in physical_metadata_reports(device_id,keys).items():
@@ -1182,7 +1174,7 @@ def history():
     cutoff_args = (end,) if anchor == "latest" else ()
     data = rows(
         "SELECT m.observed_at_utc,m.received_at_utc,m.value_decimal,"
-        "m.raw_value,m.quality FROM rakurs_samples AS m "
+        "m.raw_value,m.quality,m.ingest_source FROM rakurs_samples AS m "
         "JOIN rakurs_signals AS s ON s.id=m.signal_id "
         "WHERE m.device_id=%s AND s.signal_key=%s "
         "AND m.observed_at_utc>=" + cutoff + "-INTERVAL %s HOUR "
@@ -2946,7 +2938,7 @@ def history_range():
                         "points":[],"truncated":False})
     if request.args.get("around"):
         at = checked_utc("around")
-        sql = ("SELECT m.observed_at_utc,m.value_decimal,m.quality,s.unit FROM rakurs_samples m "
+        sql = ("SELECT m.observed_at_utc,m.value_decimal,m.quality,s.unit,m.ingest_source FROM rakurs_samples m "
                "JOIN rakurs_signals s ON s.id=m.signal_id WHERE m.device_id=%s AND s.signal_key=%s ")
         preceding = rows(sql+"AND m.observed_at_utc BETWEEN %s AND %s AND m.observed_at_utc<=%s "
                          "ORDER BY m.observed_at_utc DESC LIMIT 4",(selected,key,start,end,at))
@@ -2960,7 +2952,7 @@ def history_range():
     if before is not None and not start < before <= end:
         abort(400, description="Некоректний курсор архіву")
     data=rows(
-        "SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit "
+        "SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit,m.ingest_source "
         "FROM rakurs_samples AS m "
         "JOIN rakurs_signals AS s ON s.id=m.signal_id "
         "WHERE m.device_id=%s AND s.signal_key=%s "
@@ -3096,6 +3088,32 @@ def parallel_selected_device():
     return found
 
 
+def archive_signal_evidence(rows_sql):
+    """Annotate exact archived evidence without requiring today's mapping.
+
+    Fixed internal SQL only. This checks retained records, not physical
+    semantics or a new wire CRC calculation.
+    """
+    return (
+        "SELECT c.*,CASE WHEN c.ingest_source='rakurs_verified_decoder' THEN "
+        "CASE WHEN c.quality='good' AND c.value_decimal IS NOT NULL AND EXISTS ("
+        "SELECT 1 FROM rakurs_decoded_evidence e "
+        "JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id "
+        "AND fs.field_id=e.field_id AND fs.observed_at_utc=e.observed_at_utc "
+        "AND fs.quality='good' AND fs.ingest_source='rakurs_verified_decoder' "
+        "AND fs.value_decimal IS NOT NULL "
+        "JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
+        "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
+        "AND f.status='ok' AND f.function_code IN (3,4) "
+        "JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
+        "AND p.quality='good' AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
+        "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+        "WHERE e.device_id=c.device_id AND e.signal_id=c.signal_id "
+        "AND e.observed_at_utc=c.observed_at_utc AND e.mapping_revision IS NOT NULL) "
+        "THEN 'recorded' ELSE 'missing_or_mismatched' END "
+        "ELSE 'legacy_or_other' END AS archive_evidence_state FROM ("+rows_sql+") AS c")
+
+
 @app.get("/api/v1/parallel/frame")
 def parallel_archive_frame():
     """Exact by default; opt-in bounded prior samples retain measured timestamps."""
@@ -3116,7 +3134,7 @@ def parallel_archive_frame():
             # row despite an exact sample at the cursor. One round trip, at
             # most 2 x len(keys) results, no window scan or interpolation.
             branch_sql=(
-                "(SELECT x.device_id,s.signal_key,s.unit,x.value_decimal,x.quality,"
+                "(SELECT x.device_id,s.id AS signal_id,s.signal_key,s.unit,x.value_decimal,x.quality,"
                 "x.observed_at_utc,x.ingest_source FROM rakurs_samples x "
                 "JOIN rakurs_signals s ON s.id=x.signal_id "
                 "WHERE x.device_id=%s AND s.signal_key=%s "
@@ -3125,14 +3143,14 @@ def parallel_archive_frame():
             pairs=[(device_id,key) for device_id in ids for key in keys]
             lower=at-timedelta(seconds=90)
             params=tuple(v for device_id,key in pairs for v in (device_id,key,lower,at))
-            samples=rows("SELECT * FROM ("+" UNION ALL ".join(branch_sql for _ in pairs)+") AS cursor_rows",params)
+            samples=rows(archive_signal_evidence("SELECT * FROM ("+" UNION ALL ".join(branch_sql for _ in pairs)+") AS cursor_rows"),params)
         else:
             samples = rows(
-            "SELECT m.device_id,s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc "
+            archive_signal_evidence("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source "
             "FROM rakurs_samples AS m JOIN rakurs_signals AS s ON s.id=m.signal_id "
             "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
             "AND m.observed_at_utc=%s AND s.signal_key IN ("+
-            ",".join(["%s"]*len(keys))+")",
+            ",".join(["%s"]*len(keys))+")"),
             ids+(at,)+keys)
         by_id = {d["id"]:item for d,item in zip(devices,output)}
         for sample in samples:
@@ -3143,6 +3161,7 @@ def parallel_archive_frame():
                     if not isinstance(stamp,datetime) or not at-timedelta(seconds=90)<=stamp<=at:
                         continue
                     sample["cursor_lag_us"]=(at-stamp)//timedelta(microseconds=1)
+                sample.pop("signal_id",None)
                 item["values"][sample["signal_key"]] = sample
     return jsonify(serialize({"data_source":"mysql","at":at,"devices":output,
                               "aggregate_verified":False,"frame_mode":mode}))
@@ -3349,7 +3368,7 @@ def parallel_device_history():
     end = device_archive_end(selected["id"]) if anchor == "latest" else None
     cutoff_args = (end,) if anchor == "latest" else ()
     data = rows(
-        "SELECT m.observed_at_utc, m.value_decimal, m.quality, s.unit "
+        "SELECT m.observed_at_utc, m.value_decimal, m.quality, s.unit, m.ingest_source "
         "FROM rakurs_samples AS m "
         "JOIN rakurs_signals AS s ON s.id=m.signal_id "
         "WHERE m.device_id=%s AND s.signal_key=%s "
