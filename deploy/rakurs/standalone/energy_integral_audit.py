@@ -162,7 +162,7 @@ def query_points(query,binding,lo,hi):
     return points
 
 
-def audit(query,devices,lo,hi,*,common_only=False):
+def audit(query,devices,lo,hi,*,common_only=False,include_hours=True):
     from .paired_snapshot import physical_pair
     if physical_pair(devices) is None:
         raise ValueError("Expected verified physical pair")
@@ -200,7 +200,7 @@ def audit(query,devices,lo,hi,*,common_only=False):
         streams[key]=query_points(query,b,lo-timedelta(seconds=MAX_POWER_GAP),hi)
     if common_only:
         from .energy_common_window import common_report
-        result=common_report(streams,lo,hi)
+        result=common_report(streams,lo,hi,include_hours=include_hours)
         result["streams"]=[{"device_id":did,"channel":key,"field_key":b["field_key"],
                             "mapping_revision":b["mapping_revision"],"rows":len(streams[did,key])}
                            for (did,key),b in sorted(selected.items())]
