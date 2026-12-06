@@ -1,0 +1,248 @@
+"""Live browser acceptance using an existing account, no synthetic API.
+Only login POST is permitted; no cookies, credentials or response bodies saved.
+Screenshots contain private monitoring data: keep the output local.
+"""
+import argparse
+import getpass
+import json
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+from time import monotonic
+from urllib.parse import urlsplit, parse_qs
+
+from playwright.sync_api import sync_playwright
+
+BASE="https://rakurs.zakryttya.org.ua"
+TARGETS={
+    "overview":".rv7 [data-node='pv1']",
+    "parallel":".pair-comparison",
+    "pv":".solar-tabs .solar-tab",
+    "battery":".battery-history",
+    "grid":".product-metric-catalog .metric",
+    "load":".grid-day-head",
+    "inverter":".product-metric-catalog .metric",
+    "trends":".trend-card",
+    "history":".history-workspace",
+    "archive":".history-workspace",
+    "events":".events-list",
+    "modbus":".modbus-table tbody tr",
+    "registers":".register-row",
+    "settings":".settings-panel",
+    "system":".kv",
+}
+
+def emit(label, data):
+    print(label,json.dumps(data,ensure_ascii=False),flush=True)
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode",choices=("desktop","mobile","both"),default="both")
+    parser.add_argument("--day",default="2026-12-06")
+    parser.add_argument("--routes",nargs="+",choices=list(TARGETS),default=list(TARGETS))
+    parser.add_argument("--out",type=Path,required=True)
+    parser.add_argument("--channel",choices=("chrome","msedge"))
+    args=parser.parse_args()
+    datetime.strptime(args.day,"%Y-%m-%d")
+    os.umask(0o077)
+    args.out.mkdir(mode=0o700,parents=True,exist_ok=False)
+    failures=[]
+    results=[]
+    with sync_playwright() as p:
+        # Explicitly retain Chromium's sandbox. Never ignore TLS errors.
+        browser=p.chromium.launch(headless=True,chromium_sandbox=True,
+                                  **({"channel":args.channel} if args.channel else {}))
+        context=browser.new_context(viewport={"width":1440,"height":900},
+                    locale="uk-UA",timezone_id="Europe/Kyiv",service_workers="block")
+        page=context.new_page()
+        page.set_default_timeout(10000)
+        auth={"login":True}
+        blocked=[]
+        errors=[]
+        requests=[]
+        aborted=[]
+        pending={}
+        def forget(req):
+            pending.pop(req,None)
+        def path(url):
+            return urlsplit(url).path
+        def local(url):
+            u=urlsplit(url)
+            return u.scheme=="https" and u.netloc=="rakurs.zakryttya.org.ua"
+        def guard(route):
+            req=route.request
+            if not local(req.url):
+                blocked.append({"kind":"external","host":urlsplit(req.url).hostname})
+                route.abort()
+            elif req.method in ("GET","HEAD") or (auth["login"] and req.method=="POST" and path(req.url)=="/login"):
+                route.continue_()
+            else:
+                blocked.append({"kind":"write","method":req.method,"path":path(req.url)})
+                route.abort()
+        def on_request(req):
+            if local(req.url) and path(req.url).startswith("/api/"):
+                pending[req]={"path":path(req.url),"args":{k:v for k,v in parse_qs(urlsplit(req.url).query).items() if k in {"key","hours","anchor","resolution","format","net","day","start","end"}},"started":monotonic()}
+        def on_response(resp):
+            if local(resp.url):
+                target=path(resp.url)
+                if target.startswith("/api/"):
+                    requests.append({"path":target,"status":resp.status,
+                                     "timing":resp.headers.get("server-timing"),
+                                     "net":parse_qs(urlsplit(resp.url).query).get("net"),
+                                     "day":parse_qs(urlsplit(resp.url).query).get("day")})
+                if resp.status>=400:
+                    errors.append({"kind":"http","path":target,"status":resp.status,
+                                   "args":{k:v for k,v in parse_qs(urlsplit(resp.url).query).items() if k in {"key","hours","anchor","resolution","format","net","day","start","end"}}})
+                if target.startswith("/api/") and resp.status in (301,302,303,307,308):
+                    errors.append({"kind":"api_redirect","path":target,"status":resp.status})
+        def on_failed(req):
+            forget(req)
+            if not local(req.url):return
+            if "ERR_ABORTED" in (req.failure or ""):
+                aborted.append(path(req.url))
+            else:
+                errors.append({"kind":"network","path":path(req.url),"failure":req.failure})
+        context.route("**/*",guard)
+        page.on("request",on_request)
+        page.on("response",on_response)
+        page.on("requestfinished",forget)
+        page.on("requestfailed",on_failed)
+        page.on("pageerror",lambda err:errors.append({"kind":"javascript","message":str(err)[:240]}))
+        try:
+            page.goto(BASE+"/login",wait_until="domcontentloaded")
+            page.locator("#username").fill(input("RAKURS username: ").strip())
+            page.locator("#password").fill(getpass.getpass("RAKURS password: "))
+            page.locator("#mfa_code").fill(getpass.getpass("MFA code (Enter if disabled): ").strip())
+            with page.expect_response(lambda r:local(r.url) and path(r.url)=="/login" and r.request.method=="POST",timeout=15000) as login_result:
+                page.locator("form[action='/login'] button[type=submit]").click()
+            auth["login"]=False
+            status=login_result.value.status
+            emit("LOGIN_HTTP_STATUS",status)
+            if status!=303:
+                result={"status":status,"reason":"login rejected; no retry"}
+                (args.out/"report.json").write_text(json.dumps(result),encoding="utf-8")
+                emit("LOGIN_REVIEW_REQUIRED",result)
+                raise SystemExit(2)
+            page.wait_for_url(BASE+"/",timeout=15000)
+            page.locator("#content").wait_for(state="attached",timeout=15000)
+            page.locator("#nav a[href='#/overview']").wait_for(state="attached",timeout=15000)
+            assert urlsplit(page.url).path=="/","Login unsuccessful"
+            errors.clear()
+            started=monotonic()
+            def settle(budget=8):
+                stop=monotonic()+budget
+                quiet=None
+                while monotonic()<stop:
+                    page.wait_for_timeout(100)
+                    if pending:
+                        quiet=None
+                    else:
+                        quiet=quiet or monotonic()
+                        if monotonic()-quiet>=0.45:return True
+                return False
+            def theme(value):
+                if page.locator("body").get_attribute("data-theme")!=value:
+                    page.locator("#theme-toggle").click()
+                page.wait_for_function("v=>document.body.dataset.theme===v",arg=value)
+            modes=[("desktop",1440,900,"light"),("mobile",390,844,"dark")]
+            for mode,width,height,color in modes:
+                if args.mode not in ("both",mode):continue
+                page.set_viewport_size({"width":width,"height":height})
+                theme(color)
+                for route in args.routes:
+                    selector=TARGETS[route]
+                    if monotonic()-started>240:
+                        failures.append({"mode":mode,"route":route,"reason":"overall audit budget reached"})
+                        break
+                    t=monotonic()
+                    e0,r0=len(errors),len(requests)
+                    problems=[]
+                    settled=False
+                    try:
+                        # Fresh document avoids accidentally accepting detached
+                        # content from an earlier asynchronous route.
+                        # One actual navigation (not hash navigation followed by reload).
+                        # Detach prior document before clearing its request accounting.
+                        page.goto("about:blank",wait_until="load",timeout=5000)
+                        pending.clear()
+                        page.goto(BASE+"/#/"+route,wait_until="domcontentloaded",timeout=12000)
+                        page.wait_for_function("r=>document.body.dataset.route===r",arg=route)
+                        page.locator("#content "+selector).first.wait_for(state="attached")
+                        if route=="overview":
+                            page.locator(".rv7 [data-node='pv2']").first.wait_for(state="attached")
+                            page.locator(".rv7-echarts[data-engine=echarts]").first.wait_for(state="attached")
+                        settled=settle()
+                        if not settled:problems.append({"kind":"pending_api","requests":[{**v,"age_ms":round((monotonic()-v["started"])*1000)} for v in pending.values()]})
+                        if route=="load":
+                            head=page.locator(".grid-day-head").filter(has_text="Профіль навантаження · спільна оцінка")
+                            field=head.locator("input[type=date]")
+                            if field.input_value()!=args.day:
+                                with page.expect_response(lambda r:path(r.url)=="/api/v1/load/profile" and parse_qs(urlsplit(r.url).query).get("day")==[args.day],timeout=10000):
+                                    field.fill(args.day)
+                            page.locator(".load-body .product-echarts[data-engine=echarts]").first.wait_for(state="attached")
+                            assert page.locator(".load-body").get_by_role("button",name="Відкрити в архіві",exact=True).is_disabled()
+                            assert page.locator(".load-week .load-hour").count()==168
+                            assert any(q["path"]=="/api/v1/load/profile" and q["status"]==200 and q["net"]==["1"] and q["day"]==[args.day] for q in requests[r0:])
+                            settle()
+                        if route=="overview":
+                            theme("dark" if color=="light" else "light")
+                            page.screenshot(path=str(args.out/f"{mode}-{route}-alternate.png"),timeout=5000)
+                            theme(color)
+                            if mode=="mobile":
+                                page.locator("#mobile-more").click()
+                                sheet=page.locator("#mobile-pages")
+                                assert sheet.is_visible() and sheet.locator("a[data-route]:visible").count()==15
+                                assert sheet.locator("input,[role=searchbox]").count()==0
+                                page.keyboard.press("Escape")
+                                assert not sheet.is_visible()
+                                grid=page.locator(".rv7-mobile [data-node=grid]")
+                                grid.scroll_into_view_if_needed()
+                                grid.click()
+                                page.get_by_role("button",name="Деталі · Мережа").click()
+                                panel=page.locator(".rv7-panel")
+                                panel.wait_for(state="visible")
+                                page.wait_for_timeout(250)
+                                bounds=panel.bounding_box()
+                                geometry=panel.evaluate("""el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {rect:{x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom},viewport:{width:innerWidth,height:innerHeight,visualHeight:visualViewport?.height,offsetTop:visualViewport?.offsetTop},css:{position:s.position,boxSizing:s.boxSizing,maxHeight:s.maxHeight,transform:s.transform,bottom:s.bottom},scrollY:scrollY}}""")
+                                emit("MOBILE_DIALOG_GEOMETRY",geometry)
+                                page.screenshot(path=str(args.out/"mobile-grid-dialog.png"),timeout=5000)
+                                if not bounds or bounds["y"]<-1 or bounds["y"]+bounds["height"]>geometry["viewport"]["height"]+1:
+                                    problems.append({"kind":"dialog_outside_viewport","geometry":geometry})
+                                panel.get_by_role("button",name="Закрити деталі").click()
+                                assert not page.locator(".rv7-dialog-root").count()
+                        overflow=page.evaluate("document.documentElement.scrollWidth-window.innerWidth")
+                        if overflow>2:problems.append(f"horizontal overflow {overflow}px")
+                        if page.locator("body").get_attribute("data-theme")!=color:problems.append("wrong theme")
+                        if page.locator("#content").inner_text().strip()=="":problems.append("empty content")
+                        if page.locator("#content").get_by_text(re.compile(r"^(Профіль навантаження недоступний|Огляд тимчасово недоступний|MySQL недоступна)$")).count():
+                            problems.append("explicit data failure")
+                    except Exception as exc:
+                        problems.append(type(exc).__name__+": "+(str(exc).splitlines() or [repr(exc)])[0][:200])
+                    try:
+                        page.screenshot(path=str(args.out/f"{mode}-{route}-{color}.png"),timeout=5000)
+                    except Exception as exc:
+                        problems.append("screenshot: "+type(exc).__name__)
+                    problems.extend(errors[e0:])
+                    item={"mode":mode,"route":route,"theme":color,"settled":settled,
+                          "elapsed_ms":round((monotonic()-t)*1000),"api_responses":len(requests)-r0,
+                          "problems":problems}
+                    results.append(item)
+                    emit("BROWSER_ROUTE",item)
+                    if problems:failures.append(item)
+            expected=len(args.routes)*(2 if args.mode=="both" else 1)
+            summary={"tested":len(results),"expected":expected,
+                     "failures":failures,"blocked":blocked,"aborted_requests":len(aborted),
+                     "all_network_errors":errors,
+                     "elapsed_seconds":round(monotonic()-started,2)}
+            (args.out/"report.json").write_text(json.dumps({"summary":summary,"routes":results,"api":requests},ensure_ascii=False,indent=2),encoding="utf-8")
+            emit("BROWSER_SUMMARY",summary)
+            passed=len(results)==expected and not failures and not errors and not any(x["kind"]=="write" for x in blocked)
+            print("V98_2_LIVE_BROWSER="+("PASS" if passed else "REVIEW_REQUIRED"),flush=True)
+            if not passed:raise SystemExit(1)
+        finally:
+            context.close()
+            browser.close()
+
+if __name__=="__main__":
+    main()
