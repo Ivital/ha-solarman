@@ -569,7 +569,9 @@ def parallel_comparison():
 # enter comparisons; no inferred DC/AC efficiency or string-fault diagnosis.
 INVERTER_ANALYTICS_KEYS=("pv_power","output_power","inverter_temperature",
     *(f"pv{n}_{field}" for n in (1,2) for field in ("power","voltage","current")))
-INVERTER_ANALYTICS_LIMIT=100000
+# Fast paired polling increases daily volume. Retain a hard limit+1
+# sentinel; never publish a truncated report as a complete day.
+INVERTER_ANALYTICS_LIMIT=200000
 
 def inverter_sample_value(key,unit,value):
     units={"power":{"кВт","kW"},"voltage":{"В","V"},"current":{"А","A"},
@@ -674,7 +676,12 @@ def analytics_sample_rows(devices,keys,start,end,legacy=False,v74=False):
     if not keys:return []
     if len(ids)>2 or len(set(ids))!=len(ids):raise ValueError("Expected distinct registered Deye slots")
     marks=",".join(["%s"]*len(keys))
-    fields="SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
+    # Keep rejected rows in the input count, with a null numeric value.
+    # Both reports already count invalid values and never use them in
+    # their statistics or consistency comparisons. Legacy good rows retain
+    # their archive semantics; this is not a physical provenance upgrade.
+    fields=("SELECT m.device_id,s.signal_key,s.unit,m.observed_at_utc AS t,"
+            "CASE WHEN m.quality='good' THEN m.value_decimal ELSE NULL END AS v ")
     if legacy:
         return rows(fields+"FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
                     "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
