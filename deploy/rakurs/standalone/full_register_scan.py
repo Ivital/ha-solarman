@@ -358,11 +358,8 @@ def seed_extended_history(db, device, state):
     with db.cursor() as cur:
         cur.execute(
             "SELECT /*+ MAX_EXECUTION_TIME(1500) */ start_address,requested_count,"
-            "TIMESTAMPDIFF(MICROSECOND,MAX(captured_at_utc),UTC_TIMESTAMP(6))/1000000.0 AS age_seconds "
-            "FROM rakurs_modbus_frames WHERE device_id=%s AND function_code=3 "
-            "AND start_address>=10000 AND captured_at_utc>=UTC_TIMESTAMP(6)-INTERVAL 7 DAY "
-            "AND captured_at_utc<=UTC_TIMESTAMP(6) "
-            "GROUP BY start_address,requested_count LIMIT 513", (device['id'],))
+            "TIMESTAMPDIFF(MICROSECOND,last_attempt_utc,UTC_TIMESTAMP(6))/1000000.0 AS age_seconds "
+            "FROM rakurs_extended_scan_history_v1 WHERE device_id=%s LIMIT 513", (device['id'],))
         rows = cur.fetchall()
     if len(rows)>512:
         LOG.warning('Extended history exceeds bounded span inventory device=%s',device['device_key'])
@@ -430,7 +427,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
                 if not seed_extended_history(db, fresh, state):
                     state.extended_after=monotonic()+EXTENDED_BACKOFF_SECONDS
             except pymysql.MySQLError as exc:
-                if not exc.args or exc.args[0] not in (1142,3024):
+                if not exc.args or exc.args[0] not in (1142,1146,1356,3024):
                     raise
                 LOG.warning('Extended history unavailable device=%s code=%s',fresh['device_key'],exc.args[0])
                 state.extended_after=monotonic()+EXTENDED_BACKOFF_SECONDS
