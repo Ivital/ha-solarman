@@ -216,6 +216,10 @@ CONFIG_SPANS = ((10,1),(19,4),(36,1),(61,4),
 FAST = ((0,8),(11,8),(19,4),(604,105),(650,10),(587,8))
 SLOW = tuple(g for g in PRIORITY if g not in FAST and g!=(19,2))
 EXTENDED_RETRY_SECONDS = 3600
+MAIN_SWEEP_QUOTA = 4
+EXTENDED_PROBE_INTERVAL = 60
+EXTENDED_FAILURE_LIMIT = 3
+EXTENDED_BACKOFF_SECONDS = 900
 _STATES = {}
 
 
@@ -255,6 +259,7 @@ class Sweep:
         self.config_queue = deque(CONFIG_SPANS)
         self.slow_queue = deque(SLOW)
         self.extended_after = 0.0
+        self.extended_failures = 0
         self.observed = set()
         self.attempted = set()
 
@@ -285,6 +290,13 @@ class Sweep:
         # Interleave two config groups with remaining telemetry. Retain
         # the queue rotation across cycles even if budget runs out.
         return deque(dict.fromkeys(fast+config+slow))
+
+    def extended_result(self, successful, now):
+        """Throttle only the optional address class; never declare it absent."""
+        self.extended_failures = 0 if successful else self.extended_failures + 1
+        delay = (EXTENDED_BACKOFF_SECONDS if self.extended_failures >= EXTENDED_FAILURE_LIMIT
+                 else EXTENDED_PROBE_INTERVAL)
+        self.extended_after = now + delay
 
     def result(self, start, count, status, code, now):
         self.attempted.update(range(start, start + count))
@@ -349,26 +361,26 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
             break
         if monotonic() + int(fresh["timeout_ms"]) / 1000 > limit:
             break
-        # After the first critical/config requests, reserve a normal sweep
-        # opportunity before draining all other priorities. Never allow a
-        # burst of optional high-address timeouts to consume the cycle.
+        # After critical/config requests, interleave four main-sweep
+        # opportunities with remaining priorities. The deadline and request
+        # cap are unchanged. Optional BMS probes cannot preempt this quota.
         priority=bool(urgent)
         group=None
-        if attempted>=7 and ordinary_attempted==0:
+        if attempted>=7 and ordinary_attempted<MAIN_SWEEP_QUOTA and (attempted-7)%2==0:
             group=state.next(monotonic(),extended=False)
             if group is not None:priority=False
-        if group is None and attempted>=10 and extended_attempted==0 and state.extended_after<=monotonic():
+        if (group is None and attempted>=14 and ordinary_attempted>=MAIN_SWEEP_QUOTA
+                and extended_attempted==0 and state.extended_after<=monotonic()):
             group=state.next(monotonic(),extended=True)
-            if group is not None:
-                state.extended_after=monotonic()+60
-                priority=False
+            if group is not None:priority=False
         if group is None and urgent:
             group=urgent.popleft();priority=True
         if group is None:
             priority=False
-            if state.extended_after<=monotonic():
+            if ordinary_attempted<MAIN_SWEEP_QUOTA:
+                group=state.next(monotonic(),extended=False)
+            if group is None and extended_attempted==0 and state.extended_after<=monotonic():
                 group=state.next(monotonic(),extended=True)
-                if group is not None:state.extended_after=monotonic()+60
             if group is None:group=state.next(monotonic(),extended=False)
         if group is None:break
         if not priority:
@@ -423,6 +435,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
                 state.priority_after[group]=monotonic()+(0 if status=="ok" else 60)
             else:
                 state.result(address, count, status, frame.get("exception_code"), monotonic())
+            if address>=10000:
+                state.extended_result(status=="ok" and payload["quality"]=="good",monotonic())
             if status == "ok" and payload["quality"] == "good":
                 saved += 1
                 consecutive = 0
@@ -435,6 +449,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
                 state.priority_after[group]=monotonic()+60
             else:
                 state.queue.append((address, count, monotonic() + RETRY_SECONDS))
+            if address>=10000:
+                state.extended_result(False,monotonic())
             failures += 1
             consecutive += 1
             LOG.warning("Supplemental read rejected device=%s address=%d count=%d error=%s",
@@ -442,6 +458,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
     report = {"attempted_groups": attempted, "saved_groups": saved,
               "failed_groups": failures, "ordinary_groups": ordinary_attempted, "extended_groups": extended_attempted,
               "paired_priority_skipped": skipped,
+              "extended_consecutive_failures": state.extended_failures,
+              "extended_retry_after_seconds": max(0,round(state.extended_after-monotonic())),
               "observed_addresses": len(state.observed),
               "attempted_addresses": len(state.attempted),
               "planned_addresses": sum(n for _, n in supplemental_plan())}
