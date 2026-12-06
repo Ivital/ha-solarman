@@ -350,6 +350,20 @@
       intervalStart:b.lo,intervalEnd:b.hi
     }))]));
   }
+  // Product charts consume archive-shaped rows, with explicit interval
+  // provenance. These are estimates, not original device records.
+  function commonHistoryRows(all,key){
+    if(!["pv_power","load_power","grid_power","battery_power"].includes(key))
+      throw Error("Not a common power channel");
+    const points=all?.[key.slice(0,-6)];
+    if(!Array.isArray(points))throw Error("Common channel missing");
+    return {resolution:"common_bucket_mean",points:points.map(p=>({
+      observed_at_utc:p.timestamp,value_decimal:p.number,unit:"кВт",
+      quality:"estimated",source_kind:"common_interval_mean",
+      interval_start_utc:microsStamp(p.intervalStart),
+      interval_end_utc:microsStamp(p.intervalEnd)
+    }))};
+  }
   function historyPoint(line,stamp,rawLookup){
     if(!line.common)return rawLookup(line.points,stamp);
     const t=historyMicros(stamp),points=line.points;
@@ -533,6 +547,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({loadCommonHistory,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({loadCommonHistory,commonHistoryRows,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
