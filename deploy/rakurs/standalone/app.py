@@ -2924,6 +2924,21 @@ def history_range():
     seconds = (end-start).total_seconds()
     if seconds <= 0 or seconds > 31*86400:
         abort(400, description="Діапазон має бути 1 секунда — 31 доба")
+    if request.args.get("net")=="1":
+        from .common_power_history import load_history, MAX_WINDOW
+        if key not in ("pv_power","battery_power","grid_power","load_power"):
+            abort(400,description="Непідтримуваний спільний показник")
+        if end-start>MAX_WINDOW or any(request.args.get(k) for k in ("device","around","before")):
+            abort(400,description="Спільний архів: до 25 годин, без вибору окремого пристрою")
+        try:
+            report=load_history(open_db,parallel_registered_devices(),start,end)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            LOGGER.warning("Common power history unavailable")
+            report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
+                    "buckets":[],"estimated":True,"aggregation_verified":False,
+                    "physical_loss_verified":False}
+        return jsonify(serialize({"data_source":"mysql","signal_key":key,
+                                  "scope":"common_eight_stream_history",**report}))
     selected = selected_overview_device_id()
     if selected is None:
         return jsonify({"data_source":"mysql","signal_key":key,
