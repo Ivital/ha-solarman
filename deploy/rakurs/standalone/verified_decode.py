@@ -254,3 +254,75 @@ def write_decoded(db,binding,frame,result):
                     "VALUES (%s,%s,%s,%s,%s,%s,%s)",
                     (device,field,stamp,frame["poll_id"],frame["frame_id"],signal,result["mapping_revision"]))
     return True
+
+
+def write_decoded_frame(db, frame, decoded):
+    """Persist one verified frame in bounded multi-row statements.
+
+    Same field/signal/evidence records as write_decoded. No upserts,
+    no replacement of existing evidence, no commit here. The caller's
+    checkpoint transaction retains all-or-nothing behavior. Timestamps
+    of insertion are shared within each SQL statement, not measurement times.
+    """
+    if len(decoded)>624:
+        raise DecodeError("Frame binding limit")
+    device,stamp=frame["device_id"],frame["captured_at_utc"]
+    pending={}
+    for binding,result in decoded:
+        if not result or result["state"]!="good":
+            continue
+        if binding["device_id"]!=device:
+            raise DecodeError("Frame binding device mismatch")
+        field=binding["field_id"]
+        if field in pending:
+            raise DecodeError("Duplicate frame binding")
+        signal=binding.get("signal_id")
+        signal_value=(dashboard_value(result["value_decimal"],binding.get("field_unit"),binding.get("signal_unit"))
+                      if signal is not None else None)
+        if signal_value is not None and (abs(signal_value)>=Decimal("1000000000000000") or
+                signal_value!=signal_value.quantize(Decimal(".000000001"))):
+            raise DecodeError("Dashboard precision exceeds storage")
+        pending[field]=(signal,signal_value,result)
+    if not pending:
+        return 0
+    with db.cursor() as cur:
+        cur.execute("SELECT field_id,poll_id,frame_id,mapping_revision FROM rakurs_decoded_evidence "
+                    "WHERE device_id=%s AND observed_at_utc=%s AND field_id IN ("+
+                    ",".join(["%s"]*len(pending))+")",(device,stamp,*pending))
+        previous=cur.fetchall()
+        for row in previous:
+            field=row["field_id"]
+            if field not in pending:
+                raise DecodeError("Unexpected or duplicate existing evidence")
+            result=pending[field][2]
+            if (row["poll_id"],row["frame_id"],row["mapping_revision"])!=(frame["poll_id"],frame["frame_id"],result["mapping_revision"]):
+                raise DecodeError("Conflicting decoded evidence")
+            del pending[field]
+        field_rows=[]
+        signal_rows=[]
+        evidence_rows=[]
+        for field,(signal,signal_value,result) in pending.items():
+            field_rows.append((device,field,stamp,result["value_decimal"],result["value_text"],
+                               json.dumps(result["words"]),SOURCE))
+            if signal is not None:
+                signal_rows.append((device,signal,stamp,signal_value,SOURCE))
+            evidence_rows.append((device,field,stamp,frame["poll_id"],frame["frame_id"],signal,result["mapping_revision"]))
+        def insert(prefix,pattern,records):
+            # Explicit multi-row SQL: executemany can fall back to one
+            # statement per row for VALUES containing UTC_TIMESTAMP(6).
+            for start in range(0,len(records),128):
+                chunk=records[start:start+128]
+                cur.execute(prefix+"VALUES "+",".join([pattern]*len(chunk)),
+                            tuple(v for row in chunk for v in row))
+                if cur.rowcount!=len(chunk):
+                    raise DecodeError("Unexpected decoder insert row count")
+        insert("INSERT INTO rakurs_modbus_field_samples "
+               "(device_id,field_id,observed_at_utc,received_at_utc,value_decimal,value_text,raw_registers_json,quality,ingest_source) ",
+               "(%s,%s,%s,UTC_TIMESTAMP(6),%s,%s,%s,'good',%s)",field_rows)
+        insert("INSERT INTO rakurs_samples "
+               "(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source) ",
+               "(%s,%s,%s,UTC_TIMESTAMP(6),%s,'good',%s)",signal_rows)
+        insert("INSERT INTO rakurs_decoded_evidence "
+               "(device_id,field_id,observed_at_utc,poll_id,frame_id,signal_id,mapping_revision) ",
+               "(%s,%s,%s,%s,%s,%s,%s)",evidence_rows)
+    return len(pending)
