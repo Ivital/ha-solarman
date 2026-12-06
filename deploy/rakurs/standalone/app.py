@@ -2415,7 +2415,7 @@ def hourly_balance():
     for device in devices:
         keys = [source[1] for source in channels.values() if source and source[0]["id"]==device["id"]]
         marks = ",".join(["%s"]*len(keys))
-        samples = rows("SELECT s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v "
+        samples = rows("SELECT s.signal_key,s.unit,m.observed_at_utc AS t,CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END AS v "
                        "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
                        "WHERE m.device_id=%s AND s.signal_key IN ("+marks+") "
                        "AND m.observed_at_utc BETWEEN %s AND %s ORDER BY m.observed_at_utc",
