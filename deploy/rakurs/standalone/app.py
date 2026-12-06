@@ -759,7 +759,7 @@ def load_profile():
     device = devices[0]["id"]
     source = (" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
               "WHERE m.device_id=%s AND m.observed_at_utc >= %s AND m.observed_at_utc < %s "
-              "AND s.unit IN ('кВт','kW') AND m.value_decimal IS NOT NULL ")
+              "AND s.unit IN ('кВт','kW') AND m.quality='good' AND m.value_decimal IS NOT NULL ")
     hourly = rows("SELECT DATE(m.observed_at_utc) AS d,HOUR(m.observed_at_utc) AS h,"
                   "MAX(m.value_decimal) AS peak,AVG(m.value_decimal) AS avg_kw" + source +
                   "AND s.signal_key='load_power' GROUP BY DATE(m.observed_at_utc),HOUR(m.observed_at_utc)",
@@ -828,7 +828,7 @@ def grid_day():
     frames = rows("SELECT m.observed_at_utc AS t,"+columns+
                   " FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
                   "WHERE m.device_id=%s AND m.observed_at_utc >= %s AND m.observed_at_utc < %s "
-                  "AND s.signal_key IN (%s,%s,%s,%s,%s,%s) AND m.value_decimal IS NOT NULL "
+                  "AND s.signal_key IN (%s,%s,%s,%s,%s,%s) AND m.quality='good' AND m.value_decimal IS NOT NULL "
                   "GROUP BY m.observed_at_utc HAVING v0 IS NOT NULL OR v1 IS NOT NULL OR v2 IS NOT NULL "
                   "ORDER BY m.observed_at_utc",
                   tuple(v for entry in GRID_ANALYSIS_SIGNALS for v in entry)+(devices[0]["id"],start,end)+keys)
@@ -896,7 +896,7 @@ def battery_history():
     # Convert each original unit before comparing synchronous values.
     criteria = (" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
                 "WHERE m.device_id=%s AND REGEXP_LIKE(s.signal_key,%s,'c') "
-                "AND s.unit IN ('В','V','мВ','mV') AND m.value_decimal IS NOT NULL ")
+                "AND s.unit IN ('В','V','мВ','mV') AND m.quality='good' AND m.value_decimal IS NOT NULL ")
     scale = "m.value_decimal * CASE WHEN s.unit IN ('В','V') THEN 1000 ELSE 1 END"
     if request.args.get("at"):
         stamp = checked_utc("at")
@@ -1249,8 +1249,8 @@ def profile_counter_rows(device_id, keys, buckets):
     marks = ",".join(["%s"]*len(keys))
     return rows(
         "WITH bounds AS ("+bounds+"), ordered AS ("
-        "SELECT b.bucket,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
-        "LAG(m.value_decimal) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev,"
+        "SELECT b.bucket,s.signal_key,s.unit,m.observed_at_utc AS t,CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END AS v,"
+        "LAG(CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev,"
         "LAG(m.observed_at_utc) OVER (PARTITION BY b.bucket,s.id ORDER BY m.observed_at_utc) AS prev_at "
         "FROM bounds b CROSS JOIN rakurs_signals s "
         "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
@@ -1287,7 +1287,7 @@ def calendar_counter_batch_rows(requests, buckets):
         marks = ",".join(["%s"] * len(keys))
         parts.append(
             "SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,"
-            "m.value_decimal AS v FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
+            "CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END AS v FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
             "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc BETWEEN %s AND %s "
             "WHERE s.signal_key IN (" + marks + ")"
         )
@@ -1596,6 +1596,7 @@ def hourly_battery_sample_rows(device_id,buckets):
     lo,hi=hourly_bounds(buckets)
     marks=",".join(["%s"]*len(BATTERY_STATS))
     return rows("WITH samples AS (SELECT TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) DIV 3600000000 AS bucket,s.signal_key,CASE "
+        "WHEN NOT (m.quality <=> 'good') THEN NULL "
         "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
         "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
         "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal "
@@ -1613,6 +1614,7 @@ def battery_sample_rows(device_id,buckets):
     args=tuple(x for i,(lo,hi,_,_) in enumerate(buckets) for x in (i,lo,hi))
     return rows("WITH bounds AS ("+bounds+"), samples AS ("
         "SELECT b.bucket,s.signal_key,CASE "
+        "WHEN NOT (m.quality <=> 'good') THEN NULL "
         "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
         "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
         "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal "
@@ -2140,7 +2142,7 @@ def hourly_counter_rows(device_id,keys,buckets):
     marks=",".join(["%s"]*len(keys))
     return rows(
         "WITH raw AS (SELECT s.id AS sid,s.signal_key,s.unit,"
-        "m.observed_at_utc AS t,m.value_decimal AS v,"
+        "m.observed_at_utc AS t,CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END AS v,"
         "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
         "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m "
         "ON m.device_id=%s AND m.signal_id=s.id "
@@ -2173,7 +2175,7 @@ def hourly_counter_batch_rows(requests,buckets):
         keys=tuple(dict.fromkeys(keys))
         if not keys:continue
         marks=",".join(["%s"]*len(keys))
-        queries.append("SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
+        queries.append("SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END AS v,"
             "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
             "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
             "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key IN ("+marks+")")
@@ -2218,7 +2220,7 @@ def hourly_counter_segment_rows(segments,buckets):
         seen.update(pairs)
         if not keys:continue
         marks=",".join(["%s"]*len(keys))
-        queries.append("SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,m.value_decimal AS v,"
+        queries.append("SELECT m.device_id,s.id AS sid,s.signal_key,s.unit,m.observed_at_utc AS t,CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END AS v,"
                        "TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) AS us "
                        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
                        "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key IN ("+marks+")")
@@ -2514,7 +2516,7 @@ def daily_pv_readings(device_id, start, anchor):
         "WITH bounds AS (" + sql_bounds + ") "
         "SELECT b.day,(SELECT m.value_decimal FROM rakurs_signals s "
         "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
-        "WHERE s.signal_key='pv_energy_today' AND m.value_decimal IS NOT NULL "
+        "WHERE s.signal_key='pv_energy_today' AND m.quality='good' AND m.value_decimal>=0 "
         "AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
         "AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 1) AS value "
         "FROM bounds b ORDER BY b.day",
@@ -2552,14 +2554,14 @@ def energy():
     # within the requested period, including any decreases/resets.
     data = rows(
         "WITH ordered AS ("
-        "SELECT s.signal_key,s.unit,m.observed_at_utc,m.value_decimal,"
-        "LAG(m.value_decimal) OVER (PARTITION BY s.id ORDER BY m.observed_at_utc) AS prev,"
-        "FIRST_VALUE(m.value_decimal) OVER (PARTITION BY s.id ORDER BY m.observed_at_utc) AS opening_value,"
+        "SELECT s.signal_key,s.unit,m.observed_at_utc,CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END AS value_decimal,"
+        "LAG(CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END) OVER (PARTITION BY s.id ORDER BY m.observed_at_utc) AS prev,"
+        "FIRST_VALUE(CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END) OVER (PARTITION BY s.id ORDER BY m.observed_at_utc) AS opening_value,"
         "ROW_NUMBER() OVER (PARTITION BY s.id ORDER BY m.observed_at_utc DESC) AS last_rank "
         "FROM rakurs_signals s JOIN rakurs_samples m ON m.signal_id=s.id "
         "WHERE m.device_id=%s AND s.signal_key IN (" + placeholders + ") "
-        "AND m.observed_at_utc BETWEEN %s AND %s AND m.value_decimal IS NOT NULL) "
-        "SELECT signal_key,unit,COUNT(*) AS samples,MIN(observed_at_utc) AS first_at,"
+        "AND m.observed_at_utc BETWEEN %s AND %s) "
+        "SELECT signal_key,unit,COUNT(*) AS samples,COUNT(value_decimal) AS valid_samples,MIN(observed_at_utc) AS first_at,"
         "MAX(observed_at_utc) AS last_at,MAX(CASE WHEN last_rank=1 THEN value_decimal END) AS closing_value,"
         "MAX(opening_value) AS opening_value,SUM(CASE WHEN prev>value_decimal THEN 1 ELSE 0 END) AS decreases "
         "FROM ordered GROUP BY signal_key,unit",
@@ -2567,7 +2569,7 @@ def energy():
     result = []
     for item in data:
         first, last = item["opening_value"], item["closing_value"]
-        valid = (item["samples"] >= 2 and not item["decreases"] and
+        valid = (item["samples"] >= 2 and item["valid_samples"] == item["samples"] and not item["decreases"] and
                  first is not None and last is not None and last >= first and
                  item["unit"] in {"кВт·год", "кВт⋅год", "кВт*год", "kWh", "кВт·г"})
         result.append({"key": item["signal_key"], "unit": item["unit"],
@@ -2600,7 +2602,7 @@ def solar_calendar():
             "ROW_NUMBER() OVER (PARTITION BY m.device_id,DATE(m.observed_at_utc),"
             "HOUR(m.observed_at_utc) ORDER BY m.observed_at_utc DESC) AS ordinal "
             "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-            "WHERE s.signal_key='pv_energy_today' AND m.value_decimal IS NOT NULL "
+            "WHERE s.signal_key='pv_energy_today' AND m.quality='good' AND m.value_decimal>=0 "
             "AND m.observed_at_utc >= %s AND m.observed_at_utc < %s AND m.device_id IN ("
             + ",".join(["%s"]*len(ids)) + ")) SELECT device_id,observed_at_utc,value_decimal "
             "FROM ranked WHERE ordinal=1 ORDER BY observed_at_utc", utc_bounds + ids)
