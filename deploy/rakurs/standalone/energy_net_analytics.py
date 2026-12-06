@@ -8,7 +8,7 @@ from time import monotonic
 
 from .energy_integral_audit import audit
 
-COVERAGE_METHOD="common_covered_linear_segments_signed_sum_before_direction_split"
+from .energy_common_window import COVERAGE_METHOD
 
 
 def unavailable(reason):
@@ -81,10 +81,12 @@ def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False):
                 sql_seconds+=monotonic()-query_started
                 sql_calls+=1
 
-        hi=min(hi,query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"])
+        source_cutoff=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
+        hi=min(hi,source_cutoff)
         if hi<=lo:
             return unavailable("future_or_empty_day")
-        result=audit(query,devices,lo,hi,common_only=True,include_hours=False)
+        result=audit(query,devices,lo,hi,common_only=True,include_hours=False,
+                     source_cutoff=source_cutoff)
         finished=monotonic()
         if finished>deadline:
             raise TimeoutError("Daily estimate budget exceeded")
