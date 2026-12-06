@@ -304,7 +304,21 @@ class Sweep:
             self.queue.append((start, count, now + RETRY_SECONDS))
 
 
-def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
+# The four exact requests already archived by a complete paired batch.
+# Never suppress identity, narrower fallback spans or ordinary discovery.
+PAIRED_PRIORITY_SPANS = frozenset(((587,8),(210,8),(604,105),(650,10)))
+
+
+def credited_priorities(device, credit, now):
+    if credit is None or os.getenv("RAKURS_PAIRED_SNAPSHOT_APPROVED")!="YES":
+        return frozenset()
+    ident, expires=credit
+    if ident!=identity(device) or now>=expires:
+        return frozenset()
+    return PAIRED_PRIORITY_SPANS
+
+
+def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired_credit=None):
     if (os.getenv("RAKURS_POLL_COMMISSIONED") != "YES" or
             os.getenv("RAKURS_RAW_GROUP_CAPTURE_APPROVED") != "YES" or
             os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") != "YES"):
@@ -318,6 +332,9 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
     limit = min(deadline, monotonic() + MAX_SECONDS)
     attempted = saved = failures = consecutive = 0
     urgent=state.priority_cycle(monotonic())
+    covered=credited_priorities(device, paired_credit, monotonic())
+    skipped=sum(g in covered for g in urgent)
+    urgent=deque(g for g in urgent if g not in covered)
     ordinary_attempted=0
     extended_attempted=0
     while attempted < MAX_REQUESTS and consecutive < 3:
@@ -424,6 +441,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None):
                         device["device_key"], address, count, type(exc).__name__)
     report = {"attempted_groups": attempted, "saved_groups": saved,
               "failed_groups": failures, "ordinary_groups": ordinary_attempted, "extended_groups": extended_attempted,
+              "paired_priority_skipped": skipped,
               "observed_addresses": len(state.observed),
               "attempted_addresses": len(state.attempted),
               "planned_addresses": sum(n for _, n in supplemental_plan())}
