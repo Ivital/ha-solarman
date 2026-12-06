@@ -177,10 +177,11 @@ function decodeChartPayload(data){
 }
 async function api(path, options = {}) {
   const scoped = /^\/(latest|history(?:\/range)?|modbus-fields|energy|bms\/cells)(\?|$)/.test(path);
-  const suffix = scoped && state.selectedDeviceKey && !/[?&]device=/.test(path) ?
+  const commonHistory = /^\/history\/range\?/.test(path) && /[?&]net=1(?:&|$)/.test(path);
+  const suffix = scoped && !commonHistory && state.selectedDeviceKey && !/[?&]device=/.test(path) ?
     (path.includes("?") ? "&" : "?") +
     "device=" + encodeURIComponent(state.selectedDeviceKey) : "";
-  const chartFormat=!options.body&&/^\/(?:parallel\/history|history(?:\/range)?)(\?|$)/.test(path)&&/[?&]resolution=auto(?:&|$)/.test(path)&&!/[?&]format=/.test(path)&&!/[?&]around=/.test(path)?"&format=compact-v1":"";
+  const chartFormat=!commonHistory&&!options.body&&/^\/(?:parallel\/history|history(?:\/range)?)(\?|$)/.test(path)&&/[?&]resolution=auto(?:&|$)/.test(path)&&!/[?&]format=/.test(path)&&!/[?&]around=/.test(path)?"&format=compact-v1":"";
   const url = base + path + suffix + chartFormat;
   // Deduplicate concurrent identical reads only, never cache telemetry or POST.
   const key=options.body?null:state.cycle+"|"+url;
