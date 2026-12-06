@@ -103,3 +103,46 @@ test("actual API wrapper never injects selected device into common query",async(
  assert.ok(calls[1].includes("device=deye_inverter_2"));
  assert.ok(calls[1].includes("format=compact-v1"));
 });
+
+test("system chart rows retain signed means, gap and interval provenance",async()=>{
+ const all=await M.loadCommonHistory(async(a,b)=>report(a,b,1,2),T,T+1200000);
+ const Product=require("../deploy/rakurs/standalone/static/rakurs-product-charts.js");
+ const result=M.commonHistoryRows(all,"battery_power");
+ assert.equal(result.resolution,"common_bucket_mean");
+ assert.deepEqual(result.points.map(p=>p.value_decimal),[-2,null,null,-2]);
+ assert.equal(result.points[0].interval_start_utc,"2026-12-06T00:00:00.000000Z");
+ assert.equal(result.points[0].interval_end_utc,"2026-12-06T00:05:00.000000Z");
+ assert.equal(result.points[0].source_kind,"common_interval_mean");
+ assert.equal(M.commonHistoryRows(all,"pv_power").points[0].value_decimal,4);
+ assert.equal(M.commonHistoryRows(all,"grid_power").points[0].value_decimal,3);
+ assert.throws(()=>M.commonHistoryRows(all,"battery_soc"),/Not a common/);
+ assert.equal(M.historyStamp("2026-12-06T00:00:00.000123Z"),"2026-12-06T00:00:00.000123Z");
+ assert.equal(M.historyStamp("bad"),null);
+ const plot=Product.points(result.points,Product.micros(result.points[0].observed_at_utc),300000);
+ assert.deepEqual(plot.data.map(p=>p[1]),[-2,null,null,-2]);
+ const csv=Product.seriesCSV([{key:"battery_power",label:"АКБ",points:result.points}],"кВт");
+ assert.ok(csv.includes("interval_start_utc,interval_end_utc"));
+ assert.ok(csv.includes('"common_interval_mean","2026-12-06T00:00:00.000000Z","2026-12-06T00:05:00.000000Z"'));
+ const raw=Product.seriesCSV([{key:"battery_soc",label:"SOC",points:[{observed_at_utc:new Date(T).toISOString(),value_decimal:80,quality:"good"}]}],"%");
+ assert.ok(!raw.includes("interval_start_utc"));
+ assert.ok(raw.includes('"archive_series"'));
+});
+test("actual system history request helper uses one net request per day",async()=>{
+ const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
+ const source=fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/app-parallel-twin-20261125.js"),"utf8");
+ const a=source.indexOf("async function readSystemHistory("),b=source.indexOf("async function renderTrendDeck(",a);
+ assert.ok(a>=0&&b>a);
+ const calls=[];
+ const context={window:{RakursV7Model:M},encodeURIComponent,api:async url=>{
+   calls.push(url);const q=new URLSearchParams(url.split("?")[1]);
+   assert.equal(q.get("net"),"1");assert.equal(q.has("device"),false);
+   return report(q.get("start"),q.get("end"));
+ }};
+ const read=vm.runInNewContext(source.slice(a,b)+"\nreadSystemHistory",context);
+ const all=await read({start:T,end:T+2*DAY});
+ assert.equal(calls.length,2);
+ assert.equal(all.load.length,576);
+ assert.equal(all.pv[0].number,4);
+ await assert.rejects(read({start:T,end:T+DAY},()=>true),/Cancelled/);
+ assert.equal(calls.length,2);
+});
