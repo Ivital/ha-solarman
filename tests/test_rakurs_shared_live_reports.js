@@ -36,4 +36,11 @@ d=pair();d[0].paired_snapshot.provisional_balance.residual=0;assert.equal(Object
 d=pair();d[0].paired_snapshot.battery.current_a=47;assert.equal(get(d).battery_current,undefined);
 d=pair();d[0].paired_snapshot.battery.local[1].current_a=null;assert.equal(get(d).battery_current,undefined);
 d=pair();d[0].paired_snapshot.battery.state="missing";assert.equal(get(d).battery_current,undefined);
+const reference=w.RakursEquipmentRoutes.sharedReferenceDevice;
+const custom=[{slot_no:2,device_key:"integration_deye_2"},{slot_no:1,device_key:"integration_deye_1"}];
+assert.equal(reference(custom).device_key,"integration_deye_1");
+assert.equal(reference([custom[0]]),null);
+assert.equal(reference([custom[1],{slot_no:1,device_key:"other"}]),null);
+assert.equal(reference([custom[1],{slot_no:2,device_key:custom[1].device_key}]),null);
+assert.equal(reference([{slot_no:1,device_key:""}]),null);
 console.log("SHARED_LIVE_REPORTS=PASS");
