@@ -18,7 +18,7 @@ def _identity(device):
             int(device["timeout_ms"]))
 
 
-def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, permit=None):
+def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, permit=None, paired_credit=None):
     """One explicitly approved read-only cycle; archive each valid raw reply.
 
     Revalidate switch, identity and allowlist before every group. Do not
@@ -101,8 +101,10 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
                 cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
                 switch = cur.fetchone()
             return bool(switch and switch["enabled"])
+        # Manual jobs and incomplete core captures keep the full fallback.
+        options={"paired_credit":paired_credit} if paired_credit is not None and permit is None and state=="complete" else {}
         supplemental = capture_supplemental(db, device, deadline=deadline,
-                                            permit=still_allowed, heartbeat=heartbeat)
+                                            permit=still_allowed, heartbeat=heartbeat, **options)
     return {"state": state, "cycle_id": cycle_id, "planned_groups": len(plan),
             "supplemental": supplemental,
             "archived_groups": len(receipts), "receipts": receipts,
