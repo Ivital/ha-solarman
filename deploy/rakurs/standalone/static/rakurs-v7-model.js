@@ -170,7 +170,9 @@
       Math.abs(Date.parse(x.reading.observed_at_utc)-Date.parse(sources[0].reading.observed_at_utc))<=60000);
     // Even with aligned PV timestamps, a verified aggregate is still required.
     return Object.freeze({
-      paired_mode:devices.some(d=>Object.prototype.hasOwnProperty.call(d,"paired_snapshot")),
+      // When the collector is explicitly off, preserve the existing exact
+      // archive calculation. A live or unknown collector cannot fall back.
+      paired_mode:config.status?.collector_active!==false&&devices.some(d=>Object.prototype.hasOwnProperty.call(d,"paired_snapshot")),
       paired_snapshot:devices.length===2&&devices.every(d=>d.paired_snapshot===devices[0].paired_snapshot)
         ?devices[0].paired_snapshot:null,
       devices,sharedDevice,source:"MySQL",data_state:isLive?"live":validReadings.length?"archive":"missing",
