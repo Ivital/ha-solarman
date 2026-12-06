@@ -12,7 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1] / "deploy/rakurs/standalone/app.py"
-FUNCTIONS = {"physical_field_reports", "parallel_latest_batch", "latest_modbus_fields", "physical_metadata_reports"}
+FUNCTIONS = {"physical_field_reports", "parallel_latest_batch", "latest_modbus_fields", "physical_metadata_reports", "current_selected_signal_rows", "archive_signal_evidence"}
 
 
 class CurrentEvidenceTests(unittest.TestCase):
@@ -37,6 +37,16 @@ class CurrentEvidenceTests(unittest.TestCase):
         INSERT INTO rakurs_modbus_field_samples VALUES(1,1,'2026-12-06T10:00:00',1234,NULL,'good','rakurs_verified_decoder');
         INSERT INTO rakurs_samples VALUES(1,7,'2026-12-06T10:00:00',1.234,'good','rakurs_verified_decoder');
         INSERT INTO rakurs_decoded_evidence VALUES(1,1,7,'2026-12-06T10:00:00','current');
+        ALTER TABLE rakurs_samples ADD COLUMN raw_value TEXT;
+        ALTER TABLE rakurs_decoded_evidence ADD COLUMN frame_id INTEGER;
+        ALTER TABLE rakurs_decoded_evidence ADD COLUMN poll_id INTEGER;
+        UPDATE rakurs_decoded_evidence SET frame_id=9,poll_id=11;
+        CREATE TABLE rakurs_modbus_frames(id INTEGER,poll_id INTEGER,device_id INTEGER,captured_at_utc TEXT,status TEXT,function_code INTEGER);
+        CREATE TABLE rakurs_modbus_poll_runs(id INTEGER,device_id INTEGER,quality TEXT,ingest_source TEXT);
+        CREATE TABLE rakurs_modbus_poll_fingerprints(poll_id INTEGER);
+        INSERT INTO rakurs_modbus_frames VALUES(9,11,1,'2026-12-06T10:00:00','ok',3);
+        INSERT INTO rakurs_modbus_poll_runs VALUES(11,1,'good','rakurs_full_scan');
+        INSERT INTO rakurs_modbus_poll_fingerprints VALUES(11);
         """)
         def rows(sql, params=()):
             sql = sql.replace("STRAIGHT_JOIN", "JOIN").replace("%s", "?").replace(" <=> ", " IS ")
@@ -65,6 +75,7 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertEqual(self.projected(),[])
         self.assertEqual(self.batch(),[])
         self.assertEqual(self.verified(),0)
+        self.assertEqual(self.ns["current_selected_signal_rows"](1,("load_power",)),[])
 
     def test_current_revision_passes(self):
         self.assertEqual(self.projected()[0]["value_decimal"],Decimal("1.234"))
@@ -97,7 +108,7 @@ class CurrentEvidenceTests(unittest.TestCase):
 
     def test_latest_stale_does_not_relabel_earlier_record(self):
         self.db.execute("INSERT INTO rakurs_modbus_field_samples VALUES(1,1,'2026-12-06T11:00:00',2222,NULL,'good','rakurs_verified_decoder')")
-        self.db.execute("INSERT INTO rakurs_samples VALUES(1,7,'2026-12-06T11:00:00',2.222,'good','rakurs_verified_decoder')")
+        self.db.execute("INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,value_decimal,quality,ingest_source) VALUES(1,7,'2026-12-06T11:00:00',2.222,'good','rakurs_verified_decoder')")
         self.assert_rejected()
 
     def test_legacy_archive_remains_available_not_promoted(self):
@@ -132,6 +143,54 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.db.execute("UPDATE rakurs_samples SET ingest_source=NULL")
         self.assertEqual(self.projected(),[])
         self.assertIsNone(self.batch()[0]["ingest_source"])
+
+    def selected(self,keys=None):
+        return self.ns["current_selected_signal_rows"](1,keys)
+
+    def archive(self):
+        sql=self.ns["archive_signal_evidence"](
+            "SELECT * FROM rakurs_samples WHERE device_id=1")
+        return dict(self.db.execute(sql).fetchone())
+
+    def test_selected_current_single_multi_and_all(self):
+        self.assertEqual(len(self.selected()),1)
+        self.assertEqual(self.selected(("load_power",)),self.selected())
+        self.assertEqual(self.selected(("load_power","missing")),self.selected())
+        self.assertEqual(self.selected(()),[])
+        self.assertEqual(self.selected(("missing",)),[])
+
+    def test_selected_legacy_preserved(self):
+        self.db.execute("UPDATE rakurs_samples SET ingest_source='legacy_import'")
+        self.db.execute("DELETE FROM rakurs_decoded_evidence")
+        self.assertEqual(self.selected()[0]["ingest_source"],"legacy_import")
+
+    def test_archive_evidence_survives_revision_change(self):
+        self.db.execute("UPDATE rakurs_decoder_bindings SET mapping_revision='new',enabled=0")
+        self.assertEqual(self.selected(),[])
+        self.assertEqual(self.archive()["archive_evidence_state"],"recorded")
+        self.assertEqual(self.archive()["value_decimal"],1.234)
+
+    def test_archive_missing_evidence_preserves_record(self):
+        self.db.execute("DELETE FROM rakurs_decoded_evidence")
+        self.assertEqual(self.archive()["archive_evidence_state"],"missing_or_mismatched")
+        self.assertEqual(self.archive()["value_decimal"],1.234)
+
+    def test_archive_wrong_signal_or_frame(self):
+        self.db.execute("UPDATE rakurs_decoded_evidence SET signal_id=8")
+        self.assertEqual(self.archive()["archive_evidence_state"],"missing_or_mismatched")
+        self.db.execute("UPDATE rakurs_decoded_evidence SET signal_id=7")
+        self.db.execute("UPDATE rakurs_modbus_frames SET captured_at_utc='2026-12-06T10:00:01'")
+        self.assertEqual(self.archive()["archive_evidence_state"],"missing_or_mismatched")
+
+    def test_archive_missing_fingerprint(self):
+        self.db.execute("DELETE FROM rakurs_modbus_poll_fingerprints")
+        self.assertEqual(self.archive()["archive_evidence_state"],"missing_or_mismatched")
+
+    def test_archive_legacy_source(self):
+        self.db.execute("UPDATE rakurs_samples SET ingest_source='legacy_import'")
+        self.assertEqual(self.archive()["archive_evidence_state"],"legacy_or_other")
+        self.db.execute("UPDATE rakurs_samples SET ingest_source=NULL")
+        self.assertEqual(self.archive()["archive_evidence_state"],"legacy_or_other")
 
 
 if __name__ == "__main__":
