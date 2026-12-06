@@ -121,5 +121,75 @@ class PairedCaptureTests(unittest.TestCase):
         self.probe.assert_called_once()
 
 
+class PairedPriorityCreditTests(unittest.TestCase):
+    def test_credit_exact_device_and_expiry(self):
+        from standalone import full_register_scan as scan
+        dev=device(1)
+        credit=(scan.identity(dev),160.0)
+        with patch.dict(os.environ,{"RAKURS_PAIRED_SNAPSHOT_APPROVED":"YES"}):
+            self.assertEqual(scan.credited_priorities(dev,credit,120),frozenset(paired.SPANS))
+            self.assertFalse(scan.credited_priorities(device(2),credit,120))
+            self.assertFalse(scan.credited_priorities(dict(dev,gateway_port=50005),credit,120))
+            self.assertFalse(scan.credited_priorities(dev,credit,160))
+            self.assertFalse(scan.credited_priorities(dev,None,120))
+        with patch.dict(os.environ,{"RAKURS_PAIRED_SNAPSHOT_APPROVED":"NO"}):
+            self.assertFalse(scan.credited_priorities(dev,credit,120))
+
+    def test_supplemental_exact_skip_preserves_identity_and_fallback(self):
+        from standalone import full_register_scan as scan
+        from collections import deque
+        dev=device(1)
+        spans=[(0,8),(11,8),(19,4),*paired.SPANS,(586,2),(590,5),(100,1)]
+        for enabled in (False,True):
+            state=scan.Sweep()
+            with (
+                patch.dict(os.environ,{k:"YES" for k in paired.APPROVALS} |
+                           {"RAKURS_RAW_REGISTER_EVENTS_APPROVED":"NO"}),
+                patch.object(scan,"_STATES",{scan.identity(dev):state}),
+                patch.object(state,"priority_cycle",return_value=deque(spans)),
+                patch.object(state,"next",return_value=None),
+                patch.object(scan,"monotonic",return_value=100.0),
+                patch.object(scan,"ready_devices",return_value=[dev]),
+                patch.object(scan,"poll_probe",side_effect=reply) as probe,
+                patch.object(scan,"persist",return_value={"status":"saved","poll_id":1}),
+            ):
+                credit=(scan.identity(dev),160.0) if enabled else None
+                report=scan.capture_supplemental(None,dev,deadline=160,permit=lambda:True,
+                                                 paired_credit=credit)
+                actual=[(c.args[0]["register_address"],c.args[0]["register_count"])
+                        for c in probe.call_args_list]
+                expected=[g for g in spans if not enabled or g not in paired.SPANS]
+                self.assertEqual(actual,expected)
+                self.assertEqual(report["paired_priority_skipped"],4 if enabled else 0)
+
+    def test_periodic_worker_only_complete_batch_gets_credit(self):
+        from standalone import poll_worker as worker
+        from standalone import full_register_scan as scan
+        devices=[device(1),device(2)]
+        for state,good in (("complete",8),("partial",3),("complete",7)):
+            db=MagicMock()
+            db.cursor.return_value.__enter__.return_value.fetchone.return_value={
+                "enabled":1,"interval_seconds":60}
+            capture=MagicMock(return_value={"state":"complete"})
+            with (
+                patch.dict(os.environ,{"RAKURS_PAIRED_SNAPSHOT_APPROVED":"YES"}),
+                patch.object(worker,"manual_tick"),
+                patch.object(worker,"ready_devices",return_value=devices),
+                patch.object(worker,"runtime"),
+                patch.object(worker.time,"monotonic",return_value=100.0),
+                patch.object(worker.time,"sleep",side_effect=StopIteration),
+                patch.object(paired,"capture_paired_snapshot",return_value={
+                    "state":state,"attempted":8,"saved":good,"good":good}),
+            ):
+                with self.assertRaises(StopIteration):
+                    worker.run_connected(db,capture)
+            self.assertEqual(capture.call_count,2)
+            for dev,call in zip(devices,capture.call_args_list):
+                if state=="complete" and good==8:
+                    self.assertEqual(call.kwargs["paired_credit"],(scan.identity(dev),160.0))
+                else:
+                    self.assertNotIn("paired_credit",call.kwargs)
+
+
 if __name__ == "__main__":
     unittest.main()
