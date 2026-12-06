@@ -1,0 +1,261 @@
+"""Read-only calculations from one complete, fresh physical paired batch.
+
+No interpolation, latest-per-field joins, topology certification, loss
+certification or equipment I/O. A new incomplete batch is never replaced
+silently with an older batch. Evidence must match the enabled mapping revision
+and the exact physical frame. The V90 branch-sum hypothesis remains provisional.
+"""
+from collections import defaultdict
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+import re
+
+from .modbus_wire import verify_read
+
+SPANS = ((587, 8), (210, 8), (604, 105), (650, 10))
+ORDER = tuple((did, address, count) for address, count in SPANS for did in (1, 2))
+MAX_AGE = 120
+MAX_PAIR_SKEW = 2
+MAX_BATCH_SKEW = 5
+UID = re.compile(r"v96p_[0-9a-f]{32}_(0[1-8])")
+SOURCE = "rakurs_full_scan"
+DECODER = "rakurs_verified_decoder"
+FIELD_LAYOUT = {
+    "p3_0154": (587, "V"), "p3_0155": (587, "%"),
+    "p3_0156": (587, "W"), "p3_0160": (587, "A"),
+    "p3_0161": (587, "Ah"),
+    "p3_0119": (210, "A"),
+    "p3_0168": (604, "W"), "p3_0179": (604, "W"),
+    "p3_0184": (604, "W"), "p3_0194": (604, "W"),
+    "p3_0200": (604, "W"), "p3_0219": (604, "W"),
+    "p3_0220": (604, "W"),
+    "p3_0221": (604, "W"), "p3_0222": (604, "W"),
+    "p3_0223": (604, "W"), "p3_0224": (604, "W"),
+    "p3_0211": (650, "W"),
+}
+
+
+def unavailable(reason, batch=None):
+    return {"state": reason, "batch_id": batch, "physical_loss_verified": False,
+            "aggregation_verified": False,
+            "provisional_balance": {"state": "unavailable", "estimated": True,
+                                    "physical_verified": False}}
+
+
+def physical_pair(devices):
+    if len(devices) != 2:
+        return None
+    pair = sorted(devices, key=lambda d: d["slot_no"])
+    if any(d.get("kind") != "inverter" or d.get("member_verified") != 1
+           or d.get("transport_verified") != 1 or not d.get("serial_number")
+           or not d.get("device_key") for d in pair):
+        return None
+    if [(d["id"], d["slot_no"], d.get("modbus_address")) for d in pair] != [(1,1,1),(2,2,2)]:
+        return None
+    if len({d["serial_number"] for d in pair}) != 2 or len({d["device_key"] for d in pair}) != 2:
+        return None
+    return {d["id"]: d for d in pair}
+
+
+def numeric(value):
+    try:
+        result = Decimal(str(value))
+        return result if result.is_finite() else None
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def provisional_balance(values, first, last):
+    """Same V90 sign hypothesis, but only from one verified batch.
+
+    Do not mix native grid reports with external CT fallback reports. Do not
+    relabel this algebraic residual as conversion loss or a certified site total.
+    """
+    fail = {"state": "unavailable", "estimated": True, "physical_verified": False}
+    selected = {}
+    grid_sources = []
+    for did in (1, 2):
+        fields = values[did]
+        def v(key):
+            return fields.get(key, {}).get("value")
+        pv = v("p3_0220")
+        bat = v("p3_0156")
+        load = v("p3_0211")
+        native = [item["value"] for key, item in fields.items()
+                  if item.get("signal_key") == "grid_power"
+                  and FIELD_LAYOUT[key][0] == 604 and FIELD_LAYOUT[key][1] == "W"]
+        if len(native) > 1:
+            return dict(fail, reason="ambiguous_grid_source")
+        grid = native[0] if native else v("p3_0179")
+        grid_sources.append("native_grid_report" if native else "external_ct_report")
+        if any(x is None or abs(x) > 120000 for x in (pv, bat, load, grid)):
+            return dict(fail, reason="missing_or_invalid_power")
+        if pv < 0 or load < 0:
+            return dict(fail, reason="invalid_power_direction")
+        selected[did] = dict(pv_power=pv, battery_power=bat, load_power=load, grid_power=grid)
+    if len(set(grid_sources)) != 1:
+        return dict(fail, reason="mixed_grid_sources")
+    totals = {key: sum(selected[did][key] for did in (1,2)) / Decimal(1000)
+              for key in selected[1]}
+    pv, load, bat, grid = (totals[k] for k in
+                           ("pv_power","load_power","battery_power","grid_power"))
+    incoming = pv + max(0,bat) + max(0,grid)
+    outgoing = load + max(0,-bat) + max(0,-grid)
+    residual = incoming - outgoing
+    threshold = max(Decimal("0.2"), Decimal("0.05") * max(incoming,outgoing))
+    return {"state":"available", "estimated":True, "physical_verified":False,
+            "source_count":2, "method":"paired_physical_branch_sum_hypothesis",
+            "grid_source":grid_sources[0], "first_at":first, "at":last,
+            "span_seconds":(last-first).total_seconds(),
+            "totals":totals, "incoming":incoming, "outgoing":outgoing,
+            "residual":residual, "threshold":threshold, "review":abs(residual)>threshold}
+
+
+def battery_summary(values):
+    local = []
+    for did in (1,2):
+        fields=values[did]
+        v=[fields.get(k,{}).get("value") for k in ("p3_0154","p3_0160","p3_0156")]
+        if any(x is None for x in v) or not 40 <= v[0] <= 80:
+            return {"state":"missing", "current_a":None, "power_w":None,
+                    "bms_current_a":None, "bms_residual_a":None}
+        voltage,current,power=v
+        local.append({"device_id":did,"voltage_v":voltage,"current_a":current,
+                      "power_w":power,"p_minus_ui_w":power-voltage*current})
+    current=sum(x["current_a"] for x in local)
+    power=sum(x["power_w"] for x in local)
+    bms=values[1].get("p3_0119",{}).get("value")
+    return {"state":"available","current_a":current,"power_w":power,
+            "bms_current_a":bms,"bms_residual_a":None if bms is None else bms-current,
+            "local":local,"physical_loss_verified":False}
+
+
+def build_report(devices, batch, frames, raw, evidence, now):
+    pair=physical_pair(devices)
+    if pair is None:
+        return unavailable("unverified_pair",batch)
+    if not isinstance(batch,str) or not re.fullmatch(r"v96p_[0-9a-f]{32}",batch):
+        return unavailable("invalid_batch",batch)
+    if len(frames)!=8:
+        return unavailable("incomplete_batch",batch)
+    frames=sorted(frames,key=lambda f:f["poll_uid"])
+    if [f["poll_uid"] for f in frames] != [f"{batch}_{n:02d}" for n in range(1,9)]:
+        return unavailable("invalid_batch_identity",batch)
+    if [(f["device_id"],f["start_address"],f["requested_count"]) for f in frames]!=list(ORDER):
+        return unavailable("invalid_batch_layout",batch)
+    if len({f["frame_id"] for f in frames})!=8 or len({f["poll_id"] for f in frames})!=8:
+        return unavailable("duplicate_frame",batch)
+    stamps=[f["captured_at_utc"] for f in frames]
+    if any(not isinstance(t,datetime) for t in stamps):
+        return unavailable("invalid_time",batch)
+    if stamps!=sorted(stamps) or stamps[-1]>now or now-stamps[0]>timedelta(seconds=MAX_AGE):
+        return unavailable("stale_or_invalid_time",batch)
+    skews={name:(stamps[i+1]-stamps[i]).total_seconds()
+           for name,i in (("battery",0),("bms",2),("ac",4),("load",6))}
+    duration=(stamps[-1]-stamps[0]).total_seconds()
+    bms_skew=(stamps[2]-stamps[0]).total_seconds()
+    if max(skews.values())>MAX_PAIR_SKEW or duration>MAX_BATCH_SKEW or bms_skew>5:
+        return unavailable("unaligned_batch",batch)
+    by_id={f["frame_id"]:f for f in frames}
+    samples=defaultdict(list)
+    for item in raw:
+        samples[item["frame_id"]].append(item)
+    try:
+        if len({f["transport"] for f in frames})!=1:
+            raise ValueError("Mixed transports")
+        for f in frames:
+            did=f["device_id"]
+            if (f["serial_number"]!=pair[did]["serial_number"] or f["slave_id"]!=did
+                    or f["function_code"]!=3 or f["status"]!="ok" or f["quality"]!="good"
+                    or f["ingest_source"]!=SOURCE or f["transport"] not in ("gateway","modbus-tcp")):
+                raise ValueError("Physical metadata mismatch")
+            seq=sorted(samples[f["frame_id"]],key=lambda r:r["register_address"])
+            if [r["register_address"] for r in seq]!=list(range(f["start_address"],f["start_address"]+f["requested_count"])):
+                raise ValueError("Raw register coverage mismatch")
+            if any(r["device_id"]!=did or r["poll_id"]!=f["poll_id"]
+                   or r["observed_at_utc"]!=f["captured_at_utc"] or r["function_code"]!=3
+                   or r["quality"]!="good" or r["ingest_source"]!=SOURCE for r in seq):
+                raise ValueError("Raw provenance mismatch")
+            verify_read(transport=f["transport"],wire_format="rtu" if f["transport"]=="gateway" else None,
+                        slave=did,fc=3,address=f["start_address"],count=f["requested_count"],
+                        status="ok",request=bytes(f["request_bytes"]),response=bytes(f["response_bytes"]),
+                        words=[r["raw_uint16"] for r in seq],bits=[])
+    except (ValueError,TypeError,KeyError,ArithmeticError):
+        return unavailable("wire_verification_failed",batch)
+    values={1:{},2:{}}
+    for item in evidence:
+        f=by_id.get(item["frame_id"])
+        key=item["field_key"]
+        layout=FIELD_LAYOUT.get(key)
+        if f is None or layout is None or layout[0]!=f["start_address"]:
+            continue
+        did=f["device_id"]
+        value=numeric(item["value_decimal"])
+        if (item["device_id"]!=did or item["poll_id"]!=f["poll_id"]
+                or item["observed_at_utc"]!=f["captured_at_utc"] or item["quality"]!="good"
+                or item["ingest_source"]!=DECODER or item["unit"]!=layout[1]
+                or not re.fullmatch(r"[0-9a-f]{64}",str(item["mapping_revision"]))
+                or value is None or (key=="p3_0119" and did!=1)):
+            continue
+        if key in values[did]:
+            return unavailable("duplicate_field_evidence",batch)
+        values[did][key]={"value":value,"unit":item["unit"],"frame_id":f["frame_id"],
+                          "observed_at_utc":f["captured_at_utc"],
+                          "mapping_revision":item["mapping_revision"],"signal_key":item["signal_key"]}
+    return {"state":"available","batch_id":batch,"device_keys":[pair[n]["device_key"] for n in (1,2)],
+            "first_at":stamps[0],"at":stamps[-1],"span_seconds":duration,
+            "pair_skew_seconds":skews,"battery_bms_skew_seconds":bms_skew,
+            "frame_ids":[f["frame_id"] for f in frames],"wire_verified":True,
+            "aggregation_verified":False,"physical_loss_verified":False,
+            "devices":[{"device_id":n,"fields":values[n]} for n in (1,2)],
+            "battery":battery_summary(values),
+            "provisional_balance":provisional_balance(values,stamps[0],stamps[-1])}
+
+
+def load_paired_snapshot(query, devices, now):
+    """Four bounded SQL reads, using exact UIDs and frame IDs after discovery."""
+    if physical_pair(devices) is None:
+        return unavailable("unverified_pair")
+    latest=query("SELECT poll_uid FROM rakurs_modbus_poll_runs WHERE observed_at_utc BETWEEN %s AND %s "
+                 "AND LEFT(poll_uid,5)='v96p_' ORDER BY id DESC LIMIT 1",
+                 (now-timedelta(seconds=MAX_AGE),now))
+    if not latest:
+        return unavailable("no_fresh_batch")
+    uid=latest[0]["poll_uid"]
+    if not isinstance(uid,str) or not UID.fullmatch(uid):
+        return unavailable("invalid_batch_identity")
+    batch=uid.rsplit("_",1)[0]
+    uids=tuple(f"{batch}_{n:02d}" for n in range(1,9))
+    marks=",".join(["%s"]*8)
+    frames=query("SELECT p.poll_uid,f.id AS frame_id,p.id AS poll_id,p.device_id,d.serial_number,"
+                 "p.slave_id,p.transport,p.quality,p.ingest_source,f.captured_at_utc,f.function_code,"
+                 "f.start_address,f.requested_count,f.status,f.request_bytes,f.response_bytes "
+                 "FROM rakurs_modbus_frames f JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
+                 "JOIN rakurs_devices d ON d.id=p.device_id "
+                 "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+                 "WHERE p.poll_uid IN ("+marks+") ORDER BY p.poll_uid LIMIT 9",uids)
+    if len(frames)!=8:
+        return unavailable("incomplete_batch",batch)
+    ids=tuple(f["frame_id"] for f in frames)
+    raw=query("SELECT frame_id,poll_id,device_id,register_address,raw_uint16,observed_at_utc,"
+              "function_code,quality,ingest_source FROM rakurs_modbus_register_samples "
+              "WHERE frame_id IN ("+marks+") ORDER BY frame_id,register_address LIMIT 263",ids)
+    # A complete batch contains exactly 262 words. The extra row detects overflow.
+    if len(raw)!=262:
+        return unavailable("raw_coverage_mismatch",batch)
+    evidence=query("SELECT e.frame_id,e.poll_id,e.device_id,e.observed_at_utc,e.mapping_revision,"
+                   "f.field_key,f.unit,s.value_decimal,s.quality,s.ingest_source,sg.signal_key "
+                   "FROM rakurs_decoded_evidence e "
+                   "JOIN rakurs_decoder_bindings b ON b.device_id=e.device_id AND b.field_id=e.field_id "
+                   "AND b.enabled=1 AND b.mapping_revision=e.mapping_revision AND b.signal_id <=> e.signal_id "
+                   "JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
+                   "JOIN rakurs_modbus_fields f ON f.id=e.field_id "
+                   "JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id AND s.field_id=e.field_id "
+                   "AND s.observed_at_utc=e.observed_at_utc "
+                   "LEFT JOIN rakurs_signals sg ON sg.id=b.signal_id "
+                   "WHERE e.frame_id IN ("+marks+") AND f.field_key IN ("+
+                   ",".join(["%s"]*len(FIELD_LAYOUT))+") AND s.quality='good' "
+                   "AND s.ingest_source='rakurs_verified_decoder' LIMIT 129",ids+tuple(FIELD_LAYOUT))
+    if len(evidence)>128:
+        return unavailable("evidence_overflow",batch)
+    return build_report(devices,batch,frames,raw,evidence,now)
