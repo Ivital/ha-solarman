@@ -1192,19 +1192,19 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
   run.onclick=refresh;box.addEventListener("toggle",()=>{if(box.open)refresh();else{rev++;run.disabled=false;}});
 }
 async function renderLoadProfile(host,cycle,devices){
-  const device=devices?.[0];
-  if(!device){host.textContent="Немає зареєстрованого інвертора.";return;}
+  const device=sharedReferenceDevice(devices);
+  if(!device||devices.length!==2){host.textContent="Спільний профіль потребує двох зареєстрованих інверторів.";return;}
   const latest=device.values?.load_power?.observed_at_utc;
   const controls=element("div","grid-day-controls"), body=element("div","load-body"), heat=element("div","load-week");
   const day=settingsField(controls,"Доба за Києвом",sharedDay(latest||Date.now()),"date");
   const heading=element("div","grid-day-head");
-  add(heading,element("h2","","Профіль навантаження · опорний звіт Deye №"+device.slot_no),controls);
+  add(heading,element("h2","","Профіль навантаження · спільна оцінка"),controls);
   add(host,heading,body,heat);
   let revision=0;
   function drawWeek(data){
-    heat.replaceChildren(element("h3","","Максимум опорного звіту за годину"));
+    heat.replaceChildren(element("h3","","Максимум 5-хвилинних середніх за годину"));
     const scroll=element("div","load-week-scroll"), grid=element("div","load-heat");
-    const lookup=new Map(data.hours.map(r=>[r.day+"/"+r.hour,Number(r.peak)]));
+    const lookup=new Map(data.hours.filter(r=>r.peak!=null&&Number.isFinite(Number(r.peak))).map(r=>[r.day+"/"+r.hour,Number(r.peak)]));
     const max=Math.max(0,...lookup.values());
     grid.appendChild(element("span",""));
     for(let h=0;h<24;h++)grid.appendChild(element("span","",String(h).padStart(2,"0")));
@@ -1223,7 +1223,7 @@ async function renderLoadProfile(host,cycle,devices){
       }
     }
     scroll.appendChild(grid);
-    add(heat,scroll,element("small","subtle","Від 0 до "+pretty(max,2)+" кВт · штрихування — немає вимірювань"));
+    add(heat,scroll,element("small","subtle","Від 0 до "+pretty(max,2)+" кВт · штрихування — немає повної години"));
   }
   async function refresh(date,hour=null){
     const token=++revision;
@@ -1231,42 +1231,48 @@ async function renderLoadProfile(host,cycle,devices){
     if(hour===null)heat.replaceChildren();
     if(!date){body.textContent="Оберіть добу.";return;}
     try{
-      const data=await api("/load/profile?day="+encodeURIComponent(date));
+      const data=await api("/load/profile?net=1&day="+encodeURIComponent(date));
       if(!current(cycle)||revision!==token)return;
       body.replaceChildren();
+      if(data.method!=="common_full_5min_means_complete_hour_v1"||data.scope!=="common_eight_stream_estimate"||data.estimated!==true||data.aggregation_verified!==false)throw Error("Common profile contract");
       if(hour===null)drawWeek(data);
       const frames=data.frames.filter(f=>hour===null||Number(localValue(new Date(f.t)).slice(11,13))===hour);
-      if(!frames.length){body.textContent="За вибраний період немає вимірювань.";return;}
+      const valid=frames.filter(f=>f.state==="full"&&f.v?.[0]!=null&&Number.isFinite(Number(f.v[0]))&&Number(f.v[0])>=0);
+      if(!valid.length){body.textContent="За вибраний період немає повністю покритих інтервалів.";return;}
       const band=data.band.filter(b=>hour===null||Number(localValue(new Date(b.start)).slice(11,13))===hour);
-      const peak=frames.reduce((a,b)=>Number(a.v[0])>=Number(b.v[0])?a:b);
-      const tools=element("div","grid-day-controls"),peakButton=element("button","rv7-range","Пік · "+pretty(Number(peak.v[0]),2)+" кВт · "+time(peak.t));
+      const peak=valid.reduce((a,b)=>Number(a.v[0])>=Number(b.v[0])?a:b);
+      const tools=element("div","grid-day-controls"),peakButton=element("button","rv7-range","Макс. 5-хв середнє · "+pretty(Number(peak.v[0]),2)+" кВт · "+time(peak.t));
       peakButton.type="button";tools.appendChild(peakButton);
       if(hour!==null){
         const back=element("button","rv7-range","Уся доба · "+date);
         back.type="button";back.onclick=()=>{day.value=date;refresh(date);};tools.appendChild(back);
       }
       const phases=element("div","load-phases"),stampLabel=element("strong",""),archive=element("button","rv7-range","Відкрити в архіві");
-      archive.type="button";
+      archive.type="button";archive.disabled=true;archive.title="Розрахунковий інтервал не є сирим кадром одного Deye.";
       const stamps=new Map(frames.map(f=>[f.t,f]));
       function inspect(t,stamp){
         const f=stamps.get(stamp);
-        stampLabel.textContent="Фази · "+time(stamp);
+        if(!f||f.state!=="full"||f.v[0]==null){stampLabel.textContent="Немає повного інтервалу";return;}
+        stampLabel.textContent="Середнє · "+time(f.interval_start)+" — "+time(f.interval_end)+" · фази не підтверджені";
         const max=Math.max(.001,...f.v.slice(1).map(v=>Math.abs(Number(v))));
         phases.replaceChildren(...f.v.slice(1).map((v,i)=>{
           const row=element("div","load-phase"),track=element("span","load-track"),bar=element("i","");
           bar.style.width=(v==null?0:Math.abs(Number(v))*100/max)+"%";track.appendChild(bar);
           add(row,element("strong","","L"+(i+1)),track,element("b","",v==null?"—":pretty(Number(v),3)+" кВт"));return row;
         }));
-        archive.onclick=()=>openArchivePoint("load_power",stamp,device.device_key);
+        // No single-inverter archive action for a derived interval.
       }
-      const points=frames.map(f=>({observed_at_utc:f.t,value_decimal:f.v[0]}));
-      const start=hour===null?Date.parse(data.start):parseKyiv(date+"T"+String(hour).padStart(2,"0")+":00",false).getTime();
-      const end=hour===null?Date.parse(data.end):parseKyiv(date+"T"+String(hour).padStart(2,"0")+":59",true).getTime();
-      const chart=svgChart(points,"кВт",{start,end,band,onSelect:inspect,key:"load_power"});
+      const points=frames.map(f=>({observed_at_utc:f.t,value_decimal:f.state==="full"?f.v[0]:null,unit:"кВт",quality:"estimated",source_kind:"common_interval_mean",interval_start_utc:f.interval_start,interval_end_utc:f.interval_end}));
+      const start=hour===null?Date.parse(data.start):Date.parse(frames[0].interval_start);
+      const end=hour===null?Date.parse(data.end):Date.parse(frames.at(-1).interval_end);
+      const chart=makeProductChart({lines:[{label:"Спільне навантаження · середнє",key:"load_power",points}],unit:"кВт",start,end,band,maxGap:301000,area:true,zoom:true,intervalSelection:true,onSelect:(stamp,ms)=>inspect(ms,stamp)});
+      if(!chart){body.textContent="Графік спільних інтервалів недоступний.";return;}
       function selectPeak(){chart.showStamp(Date.parse(peak.t),"load_power",peak.t);inspect(Date.parse(peak.t),peak.t);}
       peakButton.onclick=()=>{sharedCursor(peak.t);selectPeak();};
       add(body,tools,chart);
-      if(band.length)body.appendChild(element("small","subtle","Сіра смуга — середні 50 % погодинних середніх за попередні 28 днів, окремо для буднів і вихідних."));
+      body.appendChild(element("small","subtle","Розрахункова оцінка обох Deye; не фізично підтверджений лічильник. Прогалини не замінюються нулями."));
+      if(band.length)body.appendChild(element("small","subtle","Сіра смуга — середні 50 % повних погодинних середніх за попередні 28 днів, окремо для буднів і вихідних."));
+      else body.appendChild(element("small","subtle","Для історичного коридору ще недостатньо сумісних повних годин."));
       add(body,stampLabel,phases,archive);
       selectPeak();
     }catch(error){if(current(cycle)&&revision===token)body.textContent="Профіль навантаження недоступний.";}
