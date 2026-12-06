@@ -48,7 +48,7 @@ def summarize(result,capacity):
     return out
 
 
-def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False):
+def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False,include_load_profile=False):
     """Isolated read-only consistent snapshot; bounded query and row budgets.
 
     Keep the ordinary battery endpoint's transaction and counters untouched.
@@ -86,11 +86,13 @@ def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False):
         if hi<=lo:
             return unavailable("future_or_empty_day")
         result=audit(query,devices,lo,hi,common_only=True,include_hours=False,
-                     source_cutoff=source_cutoff)
+                     source_cutoff=source_cutoff,include_load_profile=include_load_profile)
         finished=monotonic()
         if finished>deadline:
             raise TimeoutError("Daily estimate budget exceeded")
         report=summarize(result,capacity)
+        if include_load_profile and report["state"]=="estimated":
+            report["load_profile"]=result["load_profile"]
         if include_provenance:
             from .energy_period_rollup import source_signature
             report["source_signature"]=source_signature(devices,result["streams"])
