@@ -162,6 +162,17 @@ def query_points(query,binding,lo,hi):
     return points
 
 
+def query_common_points(query,binding,lo,hi,source_cutoff):
+    """Read both real brackets, never beyond the observed database cutoff.
+
+    Integration remains clipped to [lo, hi] and retains MAX_POWER_GAP.
+    The extra right-hand samples are evidence for interpolation, not energy
+    outside the requested interval.
+    """
+    return query_points(query,binding,lo-timedelta(seconds=MAX_POWER_GAP),
+                        min(hi+timedelta(seconds=MAX_POWER_GAP),source_cutoff))
+
+
 def select_bindings(query,devices,*,common_only=False):
     from .paired_snapshot import physical_pair
     pair=physical_pair(devices)
@@ -199,13 +210,16 @@ def select_bindings(query,devices,*,common_only=False):
     return selected
 
 
-def audit(query,devices,lo,hi,*,common_only=False,include_hours=True):
+def audit(query,devices,lo,hi,*,common_only=False,include_hours=True,source_cutoff=None):
     if not lo<hi<=lo+timedelta(hours=25):
         raise ValueError("Expected bounded audit window")
     selected=select_bindings(query,devices,common_only=common_only)
     streams={}
+    if common_only and source_cutoff is None:
+        source_cutoff=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
     for key,b in selected.items():
-        streams[key]=query_points(query,b,lo-timedelta(seconds=MAX_POWER_GAP),hi)
+        streams[key]=(query_common_points(query,b,lo,hi,source_cutoff) if common_only
+                      else query_points(query,b,lo-timedelta(seconds=MAX_POWER_GAP),hi))
     if common_only:
         from .energy_common_window import common_report
         result=common_report(streams,lo,hi,include_hours=include_hours)
