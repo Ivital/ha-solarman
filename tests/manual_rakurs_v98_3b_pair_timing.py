@@ -93,6 +93,50 @@ def main():
                 rows=list(cur.fetchall())
                 assert len(rows)<=2000,"audit row limit"
                 analyze(rows,lo,hi,label)
+            # The exact batch was seen twice without a balance, then with it.
+            # received_at_utc is a DB insertion timestamp, NOT commit visibility.
+            batch="v96p_3a3087b7ebab81e063a699f71c98bf07"
+            uids=tuple(f"{batch}_{i:02d}" for i in range(1,9))
+            marks=",".join(["%s"]*8)
+            cur.execute("SELECT p.poll_uid,p.device_id,p.created_at_utc,f.id AS frame_id,"
+                        "f.captured_at_utc,f.start_address FROM rakurs_modbus_poll_runs p "
+                        "JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id "
+                        "WHERE p.poll_uid IN ("+marks+") ORDER BY p.poll_uid LIMIT 9",uids)
+            frames=list(cur.fetchall())
+            assert len(frames)==8,"incident batch frame count"
+            ids=tuple(r["frame_id"] for r in frames)
+            by_id={r["frame_id"]:r for r in frames}
+            cur.execute("SELECT e.frame_id,e.device_id,f.field_key,sg.signal_key,"
+                        "s.observed_at_utc,s.received_at_utc,s.quality,s.ingest_source "
+                        "FROM rakurs_decoded_evidence e JOIN rakurs_modbus_fields f ON f.id=e.field_id "
+                        "JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id AND s.field_id=e.field_id "
+                        "AND s.observed_at_utc=e.observed_at_utc LEFT JOIN rakurs_signals sg ON sg.id=e.signal_id "
+                        "WHERE e.frame_id IN ("+marks+") ORDER BY e.frame_id,f.field_key LIMIT 2001",ids)
+            evidence=list(cur.fetchall())
+            assert len(evidence)<=2000,"evidence row limit"
+            grouped=defaultdict(list)
+            for e in evidence:
+                grouped[e["frame_id"]].append(e)
+            insert_lags=[]
+            for f in frames:
+                items=grouped[f["frame_id"]]
+                good=[e for e in items if e["quality"]=="good" and e["ingest_source"]=="rakurs_verified_decoder"
+                      and e["observed_at_utc"]==f["captured_at_utc"]]
+                lags=[(e["received_at_utc"]-e["observed_at_utc"]).total_seconds() for e in good]
+                insert_lags.extend(lags)
+                fields=[]
+                for e in good:
+                    if e["field_key"] in ("p3_0156","p3_0211","p3_0220","p3_0179") or e["signal_key"]=="grid_power":
+                        fields.append({"field":e["field_key"],"signal":e["signal_key"],
+                            "insert_at_utc":e["received_at_utc"],
+                            "insert_lag_s":(e["received_at_utc"]-e["observed_at_utc"]).total_seconds()})
+                emit("INCIDENT_DECODE_FRAME",{"slot":f["device_id"],"register":f["start_address"],
+                    "captured_utc":f["captured_at_utc"],"poll_created_utc":f["created_at_utc"],
+                    "archive_insert_lag_s":(f["created_at_utc"]-f["captured_at_utc"]).total_seconds(),
+                    "evidence_count":len(items),"good_evidence_count":len(good),
+                    "decode_insert_lag_seconds":stats(lags),"balance_fields":fields})
+            emit("INCIDENT_DECODE_SUMMARY",{"batch_id":batch,"frames":len(frames),
+                "evidence_rows":len(evidence),"decode_insert_lag_seconds":stats(insert_lags)})
         emit("AUDIT_ELAPSED_SECONDS",round(monotonic()-started,3))
         print("PAIR_TIMING_AUDIT=COMPLETE",flush=True)
     finally:
