@@ -11,6 +11,7 @@ from decimal import Decimal as D
 from .energy_integral_audit import seconds, signed_area, MAX_POWER_GAP
 
 COVERAGE_METHOD="common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2"
+SIGNED_LOAD_DIAGNOSTIC_METHOD="diagnostic_signed_branch_load_nonnegative_net_bracket_v1"
 CHANNELS=("pv","load","battery","grid")
 KEYS=tuple((did,ch) for did in (1,2) for ch in CHANNELS)
 
@@ -57,7 +58,25 @@ class _SegmentCursor:
         return aa,bb
 
 
-def estimate_window(streams,lo,hi):
+def nonnegative_load_fraction(pairs):
+    """Fraction of a linear segment with nonnegative combined load.
+
+    Retain only physically plausible net-load time under the diagnostic
+    hypothesis. Clip all eight channels at the same zero crossing. This
+    does not establish the physical meaning of an individual branch.
+    """
+    a,b=pairs[1,"load"]
+    c,d=pairs[2,"load"]
+    left,right=a+c,b+d
+    if left>=0 and right>=0:
+        return D(0),D(1)
+    if left<=0 and right<=0:
+        return D(0),D(0)
+    crossing=-left/(right-left)
+    return (crossing,D(1)) if left<0 else (D(0),crossing)
+
+
+def estimate_window(streams,lo,hi,*,signed_load_diagnostic=False):
     if hi<=lo:
         raise ValueError("Invalid interval")
     points={k:streams.get(k,[]) for k in KEYS}
@@ -69,8 +88,11 @@ def estimate_window(streams,lo,hi):
     n=0
     branch={k:[D(0),D(0)] for k in KEYS}
     net={ch:[D(0),D(0)] for ch in CHANNELS}
-    cursors={k:_SegmentCursor(points[k],times[k],k[1] in ("pv","load"))
+    cursors={k:_SegmentCursor(points[k],times[k],k[1]=="pv" or
+                              (k[1]=="load" and not signed_load_diagnostic))
              for k in KEYS}
+    negative_net_excluded=D(0)
+    signed_branch_covered=D(0)
     for left,right in zip(knots,knots[1:]):
         pairs={}
         for k in KEYS:
@@ -81,6 +103,24 @@ def estimate_window(streams,lo,hi):
         if len(pairs)!=len(KEYS):
             continue
         duration=seconds(right-left)
+        if signed_load_diagnostic:
+            start,end=nonnegative_load_fraction(pairs)
+            fraction=end-start
+            negative_net_excluded+=duration*(1-fraction)
+            if fraction<=0:
+                continue
+            if fraction!=1:
+                pairs={k:(a+(b-a)*start,a+(b-a)*end)
+                       for k,(a,b) in pairs.items()}
+                duration*=fraction
+                # Preserve the analytic zero at a crossing despite Decimal
+                # rounding of interpolated branch values.
+                a,b=pairs[1,"load"]
+                c,d=pairs[2,"load"]
+                pairs[2,"load"]=(-a if start>0 else c,
+                                 -b if end<1 else d)
+            if min(*pairs[1,"load"],*pairs[2,"load"])<0:
+                signed_branch_covered+=duration
         covered+=duration
         n+=1
         for k,(a,b) in pairs.items():
@@ -100,6 +140,10 @@ def estimate_window(streams,lo,hi):
             "state":"estimated" if n else "unavailable",
             "branches":None,"net":None,"directional_cancellation":None,
             "balance_residual_kwh":None}
+    if signed_load_diagnostic:
+        result.update(method=SIGNED_LOAD_DIAGNOSTIC_METHOD,diagnostic_only=True,
+                      negative_net_excluded_seconds=negative_net_excluded,
+                      signed_branch_endpoint_covered_seconds=signed_branch_covered)
     if not n:
         return result
     def directional(v):
@@ -108,7 +152,7 @@ def estimate_window(streams,lo,hi):
                         for did in (1,2)}
     result["net"]={ch:directional(net[ch]) for ch in CHANNELS}
     result["directional_cancellation"]={}
-    for ch in ("battery","grid"):
+    for ch in (("battery","grid","load") if signed_load_diagnostic else ("battery","grid")):
         gross_pos=branch[1,ch][0]+branch[2,ch][0]
         gross_neg=branch[1,ch][1]+branch[2,ch][1]
         result["directional_cancellation"][ch]={
@@ -121,11 +165,12 @@ def estimate_window(streams,lo,hi):
     return result
 
 
-def common_report(streams,lo,hi,*,include_hours=True):
+def common_report(streams,lo,hi,*,include_hours=True,signed_load_diagnostic=False):
     if not lo<hi<=lo+timedelta(hours=25):
         raise ValueError("Expected bounded common window")
-    result=estimate_window(streams,lo,hi)
-    result["method"]=COVERAGE_METHOD
+    options={"signed_load_diagnostic":True} if signed_load_diagnostic else {}
+    result=estimate_window(streams,lo,hi,**options)
+    result["method"]=SIGNED_LOAD_DIAGNOSTIC_METHOD if signed_load_diagnostic else COVERAGE_METHOD
     result["grid_source"]="native_grid_report"
     result["physical_efficiency_verified"]=False
     if include_hours:
@@ -133,7 +178,7 @@ def common_report(streams,lo,hi,*,include_hours=True):
         t=lo
         while t<hi:
             end=min(t+timedelta(hours=1),hi)
-            hours.append(estimate_window(streams,t,end))
+            hours.append(estimate_window(streams,t,end,**options))
             t=end
         result["hours"]=hours
     return result
