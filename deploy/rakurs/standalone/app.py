@@ -936,6 +936,7 @@ METADATA_REPORTS={
     "p3_0008":("inverter_control_fw","hex"),"p3_0009":("inverter_comm_fw","hex"),
     "p3_0146":("inverter_status","code"),"p3_0148":("inverter_relay","bitmask"),
     "p3_0151":("inverter_alarm","bitmask"),"p3_0152":("inverter_fault","bitmask"),
+    "p3_0119":("bms_current","bms_current_report"),
     "p3_0122":("battery_alarm","hex"),"p3_0123":("battery_fault","hex"),
     "p3_0125":("battery_bms_type","hex"),"p3_0149":("grid_status","bit"),
     "p3_0150":("generator_status","bit"),"p3_0180":("grid_power_factor","percent"),
@@ -947,7 +948,7 @@ def physical_metadata_reports(device_id,keys):
     if device_id is None or not fields:
         return {}
     data=rows(
-        "SELECT f.field_key,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,p.modbus_address AS transport_unit_id "
+         "SELECT f.field_key,f.unit AS field_unit,b.signal_id AS binding_signal_id,e.signal_id AS evidence_signal_id,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,p.modbus_address AS transport_unit_id "
         "FROM rakurs_modbus_fields f JOIN rakurs_decoder_bindings b ON b.field_id=f.id AND b.device_id=%s "
         "JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
         "JOIN rakurs_parallel_members p ON p.device_id=d.id "
@@ -966,6 +967,19 @@ def physical_metadata_reports(device_id,keys):
         value=item["value_decimal"]
         raw=item["value_text"]
         unit=""
+        if kind=="bms_current_report":
+            # Last accepted engineering report, not a live system current.
+            # The decoder deliberately leaves zero and 0xffff ambiguous.
+            if item["field_unit"]!="A" or item["binding_signal_id"] is not None or item["evidence_signal_id"] is not None:
+                continue
+            if value is None or not Decimal(str(value)).is_finite() or not -1000<=value<=1000 or value in (0,-1):
+                continue
+            result[key]=dict(signal_key=key,value_decimal=value,raw_value=None,unit="А",
+                             quality=item["quality"],observed_at_utc=item["observed_at_utc"],
+                             ingest_source=item["ingest_source"],metadata_report=True,
+                             report_only=True,sign_verified=False,last_accepted_report=True,
+                             aggregation_verified=False,source_field="p3_0119")
+            continue
         if kind=="address":
             if value is None or not Decimal(str(value)).is_finite():continue
             raw=f"Unit ID {item['transport_unit_id']} · регістр 1: {int(value)}"
@@ -1024,6 +1038,8 @@ def latest():
             )
             if result is not None:
                 found[key] = serialize(result)
+    # Never substitute an old imported current for this engineering report.
+    found.pop("bms_current",None)
     for key,item in physical_metadata_reports(device_id,keys).items():
         if key not in found or found[key].get("ingest_source")!="rakurs_verified_decoder":
             found[key]=serialize(item)
