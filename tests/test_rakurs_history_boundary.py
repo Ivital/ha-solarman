@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy" / "rakurs"))
-from standalone.energy_integral_audit import query_common_points, MAX_POWER_GAP
+from standalone.energy_integral_audit import query_common_points, MAX_POWER_GAP, MAX_COMMON_ROWS
 from standalone.energy_common_window import KEYS, COVERAGE_METHOD, common_report
 from standalone.common_power_history import build_history
 from standalone.energy_net_analytics import COVERAGE_METHOD as REPORT_METHOD
@@ -31,7 +31,7 @@ class HistoryBoundaryTests(unittest.TestCase):
                                  (at(320), at(320)), (at(310), at(310))):
             with patch("standalone.energy_integral_audit.query_points") as read:
                 query_common_points(None, {}, T, at(310), cutoff)
-                read.assert_called_once_with(None, {}, T-GAP, expected)
+                read.assert_called_once_with(None, {}, T-GAP, expected, max_rows=MAX_COMMON_ROWS)
 
     def test_real_bracket_recovers_only_requested_interval(self):
         data = streams()
