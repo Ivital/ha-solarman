@@ -1371,12 +1371,15 @@ async function fetchRegisteredProfile() {
 }
 async function fetchParallelDevices(cycle) {
   // A snapshot is a single fresh read, not a client-side telemetry cache.
+  const pairedRequested=state.route==="overview";
   if(snapshotSupported){
     try{
-      const snap=await api("/parallel/snapshot");
+      const snap=await api("/parallel/snapshot"+(pairedRequested?"?paired=1":""));
       if(!current(cycle))return null;
       if(snap.snapshot_api!==1||!Array.isArray(snap.devices))throw Error("Invalid snapshot");
-      return normalizedTwinDevices(snap.devices).map(d=>({...d,values:d.values||{},telemetry_error:!!d.telemetry_error}));
+      return normalizedTwinDevices(snap.devices).map(d=>({...d,values:d.values||{},
+        ...(pairedRequested?{paired_snapshot:snap.paired_snapshot??null}:{}),
+        telemetry_error:!!d.telemetry_error}));
     }catch(error){
       if(!current(cycle))return null;
       // Preserve per-device isolation if the batch endpoint fails.
@@ -1390,6 +1393,7 @@ async function fetchParallelDevices(cycle) {
   if (!current(cycle)) return null;
   return devices.map((d, i) => ({
     ...d, slot_no: d.slot_no,
+    ...(pairedRequested?{paired_snapshot:null}:{}),
     values: responses[i].status === "fulfilled" ? (responses[i].value.values || {}) : {},
     telemetry_error: responses[i].status !== "fulfilled",
   }));
@@ -1649,8 +1653,11 @@ async function render() {
   }
 }
 function overviewSignature(devices,status){
-  const dataState=window.RakursV7Model?.snapshot?.({devices:devices||[],status})?.data_state??null;
-  return JSON.stringify([dataState,status?.collector?.enabled,status?.collector_active,status?.physical_topology_verified,status?.register_semantics_verified,(devices||[]).map(d=>[d.device_key,d.slot_no,d.telemetry_error,Object.entries(d.values||{}).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,v.value_decimal,v.unit,v.observed_at_utc,v.quality,v.sign_verified,v.register_verified])])]);
+  const model=window.RakursV7Model;
+  const snap=model?.snapshot?.({devices:devices||[],status});
+  const dataState=snap?.data_state??null;
+  const paired=snap?.paired_mode?model.pairedBalance(snap):null;
+  return JSON.stringify([dataState,paired,status?.collector?.enabled,status?.collector_active,status?.physical_topology_verified,status?.register_semantics_verified,(devices||[]).map(d=>[d.device_key,d.slot_no,d.telemetry_error,Object.entries(d.values||{}).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,v.value_decimal,v.unit,v.observed_at_utc,v.quality,v.sign_verified,v.register_verified])])]);
 }
 async function refreshOverviewInPlace(){
   if(state.autoBusy||state.route!=="overview"||document.hidden||!window.RakursV7?.canAutoRefresh?.())return;
