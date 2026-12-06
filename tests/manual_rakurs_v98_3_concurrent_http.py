@@ -34,7 +34,7 @@ def pair_details(d):
     p=d.get("paired_snapshot",{})
     if not isinstance(p,dict):return {"paired_state":"invalid_payload"}
     b=p.get("provisional_balance",{})
-    return {"paired_state":p.get("state"),"wire_verified":p.get("wire_verified"),
+    return {"paired_state":p.get("state"),"batch_id":p.get("batch_id"),"wire_verified":p.get("wire_verified"),
             "balance_state":b.get("state") if isinstance(b,dict) else None,
             "balance_reason":b.get("reason") if isinstance(b,dict) else None,
             "device_count":len(d.get("devices",[])) if isinstance(d.get("devices"),list) else None,
@@ -47,11 +47,11 @@ def check(name,d):
         p=d["paired_snapshot"]
         require(p["aggregation_verified"] is False and p["physical_loss_verified"] is False,"pair_provisional")
         state=p["state"]
-        if state=="incomplete_batch":
+        if state in ("incomplete_batch","unaligned_batch"):
             require(p["provisional_balance"]["state"]=="unavailable" and
                     p["provisional_balance"]["physical_verified"] is False and
-                    "devices" not in p and not p.get("wire_verified"),"incomplete_fail_closed")
-            return "TRANSIENT"
+                    "devices" not in p and not p.get("wire_verified"),"pair_fail_closed")
+            return "TRANSIENT" if state=="incomplete_batch" else "PAIR_UNALIGNED"
         require(state=="available","pair_not_available")
         require(p["wire_verified"] is True and len(p["frame_ids"])==8 and
                 len(set(p["frame_ids"]))==8 and len(p["devices"])==2,"pair_evidence")
@@ -175,11 +175,11 @@ async def main():
             try:
                 baseline_ready=await observe("baseline")
                 for i,wave in enumerate(waves,1):
-                    if not baseline_ready or any(r["result"]=="FAIL" for r in results) or max(samples)>=limit*.8:break
+                    if any(r["result"]=="FAIL" for r in observations+results) or max(samples)>=limit*.8:break
                     emit("WAVE_START",{"wave":i,"concurrency":4})
                     results.extend(await asyncio.gather(*(call(*spec) for spec in wave)))
                 if len(results)==8 and not any(r["result"]=="FAIL" for r in results) and max(samples)<limit*.8:
-                    if any(r["result"]=="TRANSIENT" for r in results):
+                    if not baseline_ready or any(r["result"] in ("TRANSIENT","PAIR_UNALIGNED") for r in results):
                         recovery_ready=await observe("recovery")
                 await asyncio.sleep(1)
             finally:
@@ -189,6 +189,7 @@ async def main():
             delta={k:v-before.get(k,0) for k,v in after.items()}
             summary={"wave_requests":len(results),"expected_wave_requests":8,"wave_failures":sum(r["result"]=="FAIL" for r in results),
                      "wave_transient_pairs":sum(r["result"]=="TRANSIENT" for r in results),
+                     "unaligned_pairs":sum(r["result"]=="PAIR_UNALIGNED" for r in observations+results),
                      "pair_observations":len(observations),"baseline_pair_available":baseline_ready,
                      "recovery_pair_available":recovery_ready,
                      "all_pair_states":[{"name":r["name"],"state":r.get("paired_state"),"result":r["result"]} for r in observations+results if r["name"].startswith("snapshot")],
@@ -197,7 +198,7 @@ async def main():
                      "memory_limit_mib":round(limit/1048576,2),"memory_samples":len(samples),"memory_event_delta":delta}
             emit("CONCURRENT_SUMMARY",summary)
             performance_ok=len(results)==8 and summary["wave_failures"]==0 and max(samples)<limit*.8 and not any(delta.get(k,0) for k in ("oom","oom_kill","max"))
-            pair_ok=baseline_ready and (summary["wave_transient_pairs"]==0 or recovery_ready is True) and not any(r["result"]=="FAIL" for r in observations)
+            pair_ok=baseline_ready and summary["unaligned_pairs"]==0 and (summary["wave_transient_pairs"]==0 or recovery_ready is True) and not any(r["result"]=="FAIL" for r in observations)
             print("V98_3_CONCURRENT_HTTP="+("PASS" if performance_ok else "REVIEW_REQUIRED"),flush=True)
             print("V98_3_PAIR_AVAILABILITY="+("AVAILABLE_WITH_TRANSIENT" if pair_ok and any(r["result"]=="TRANSIENT" for r in observations+results) else "PASS" if pair_ok else "REVIEW_REQUIRED"),flush=True)
             if not performance_ok or not pair_ok:raise SystemExit(1)
@@ -209,6 +210,7 @@ def self_test():
        "state":"incomplete_batch","provisional_balance":{"state":"unavailable","physical_verified":False}}
     d={"devices":[{},{}],"aggregation_verified":False,"paired_snapshot":p}
     assert check("snapshot_test",d)=="TRANSIENT"
+    assert check("snapshot_test",dict(d,paired_snapshot=dict(p,state="unaligned_batch")))=="PAIR_UNALIGNED"
     for invalid in (dict(p,state="wire_verification_failed"),dict(p,wire_verified=True),dict(p,state="no_fresh_batch")):
         try:check("snapshot_test",dict(d,paired_snapshot=invalid))
         except AssertionError:pass
