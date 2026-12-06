@@ -285,6 +285,15 @@
   // Common power is an interval estimate, never a device measurement.
   const COMMON_HISTORY_METHOD="common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2";
   const COMMON_CHANNELS=["load","battery","grid","pv"];
+  function historyMicros(stamp){
+    if(typeof stamp!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(stamp))return NaN;
+    const ms=Date.parse(stamp),fraction=(stamp.match(/\.(\d+)Z$/)?.[1]||"").padEnd(6,"0");
+    return ms*1000+Number(fraction.slice(3));
+  }
+  function microsStamp(us){
+    const ms=Math.floor(us/1000);
+    return new Date(ms).toISOString().replace(/Z$/,String(us-ms*1000).padStart(3,"0")+"Z");
+  }
   async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{}){
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>31*86400000)
       throw Error("Common history supports up to 31 days");
@@ -305,14 +314,14 @@
       signature=report.source_signature;
       // A live endpoint may clamp the final request to its observed cutoff.
       // A short nonfinal chunk or missing interior bucket is never accepted.
-      const first=Date.parse(report.first),last=Date.parse(report.last);
-      if(first!==left||!Number.isFinite(last)||last<=left||last>right||
-         (right!==end&&last!==right))throw Error("Invalid common history bounds");
-      let cursor=left;
+      const first=historyMicros(report.first),last=historyMicros(report.last);
+      if(first!==left*1000||!Number.isSafeInteger(last)||last<=first||last>right*1000||
+         (right!==end&&last!==right*1000))throw Error("Invalid common history bounds");
+      let cursor=first;
       for(const b of report.buckets){
-        const lo=Date.parse(b.start),hi=Date.parse(b.end),covered=NUM(b.covered_seconds),expected=NUM(b.expected_seconds);
-        if(lo!==cursor||hi!==Math.min(lo+300000,last)||hi<=lo||
-           covered===null||expected!==(hi-lo)/1000||covered<0||covered>expected||
+        const lo=historyMicros(b.start),hi=historyMicros(b.end),covered=NUM(b.covered_seconds),expected=NUM(b.expected_seconds);
+        if(lo!==cursor||hi!==Math.min(lo+300000000,last)||hi<=lo||
+           covered===null||expected!==(hi-lo)/1000000||covered<0||covered>expected||
            !["full","partial","missing"].includes(b.state)||
            (b.state==="full")!==(covered===expected)||
            (b.state==="missing")!==(covered===0))throw Error("Invalid common history bucket");
@@ -336,14 +345,14 @@
       progress(Math.ceil((left-start)/86400000),Math.ceil((end-start)/86400000));
     }
     return Object.fromEntries(COMMON_CHANNELS.map(ch=>[ch,buckets.map(b=>({
-      timestamp:date(new Date(b.lo+(b.hi-b.lo)/2).toISOString()),
+      timestamp:microsStamp(b.lo+Math.floor((b.hi-b.lo)/2)),
       number:b.values[ch],unit:"кВт",quality:"estimated",
       intervalStart:b.lo,intervalEnd:b.hi
     }))]));
   }
   function historyPoint(line,stamp,rawLookup){
     if(!line.common)return rawLookup(line.points,stamp);
-    const t=Date.parse(stamp),points=line.points;
+    const t=historyMicros(stamp),points=line.points;
     if(!Number.isFinite(t)||!Array.isArray(points))return null;
     let lo=0,hi=points.length;
     while(lo<hi){const mid=(lo+hi)>>>1;if(points[mid].intervalStart<=t)lo=mid+1;else hi=mid;}
