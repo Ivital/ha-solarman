@@ -63,6 +63,13 @@
  }
  function cancelHover(source){if(pendingHover?.source!==source)return;pendingHover=null;if(hoverFrame)root.cancelAnimationFrame(hoverFrame);hoverFrame=0;}
  function hover(stamp,source){pendingHover={stamp,source};if(!hoverFrame)hoverFrame=root.requestAnimationFrame(()=>{hoverFrame=0;const h=pendingHover;pendingHover=null;if(!h||!entries.has(h.source)||!h.source.host.isConnected)return;for(const e of entries)if(e!==h.source&&e.sync&&e.host.isConnected)e.hover?.(h.stamp);});}
+ // Half-open intervals: a gap cannot select a nearby finite sample.
+ function intervalSample(rows,target){
+  if(!Number.isFinite(target))return null;
+  const p=rows.find(p=>p.source_kind==="common_interval_mean"&&
+      micros(p.interval_start_utc)<=target&&target<micros(p.interval_end_utc));
+  return p&&validNumber(p.value_decimal)!==null?p:null;
+ }
  function nearest(values,target){let lo=0,hi=values.length-1;if(!values.length||!Number.isFinite(target))return -1;while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}return lo&&target-values[lo-1]<=values[lo]-target?lo-1:lo;}
  function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
  function schedule(){if(scheduled)return;scheduled=root.requestAnimationFrame(scan);}
@@ -399,6 +406,11 @@
    if(index<0||index>=stamps.length)return;
    const [s,raw]=stamps[index];show(s);if(e.sync)select(s,e);config.onSelect?.(raw,Date.parse(raw));
   }
+  function intervalIndex(x){
+   const p=intervalSample(prepared[0]?.points||[],origin+x);
+   return p?stamps.findIndex(([s])=>s===canonical(p.observed_at_utc)):-1;
+  }
+  const pointerIndex=x=>config.intervalSelection?intervalIndex(x):nearest(coords,x);
   function applyLinkedZoom(next){if(!config.zoom)return;zoom={...next};if(chart)chart.dispatchAction({type:"dataZoom",...zoom},{silent:true});}
   function redraw(){
    if(!chart||disposed)return;
@@ -419,7 +431,7 @@
    if(config.highlight)areas.push([{xAxis:config.highlight[0]*1000-origin},{xAxis:config.highlight[1]*1000-origin}]);
    if(areas.length)series.push({id:"bands",type:"line",data:[],silent:true,markArea:{silent:true,itemStyle:{color:"#8794a340"},data:areas}});
    const tooltip=params=>{
-    const idx=nearest(coords,Number(params?.[0]?.axisValue));if(idx<0)return "";
+    const idx=pointerIndex(Number(params?.[0]?.axisValue));if(idx<0)return config.intervalSelection?"Немає повного інтервалу":"";
     const stamp=stamps[idx][0];
     return [timeText(stamp),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":new Intl.NumberFormat("uk-UA",{maximumFractionDigits:config.unit==="%"?1:Math.min(8,Math.max(3,v!==0?Math.ceil(-Math.log10(Math.abs(v)))+1:0)),useGrouping:false}).format(v)+" "+config.unit+(p?.source_kind==="common_interval_mean"?" · середнє за інтервал":""));})].join("\n");
    };
@@ -433,8 +445,8 @@
    const updateLegend=event=>{if(event.selected){legendSelection=event.selected;saveLegend(prefKey,names,legendSelection);}};
    for(const type of ["legendselectchanged","legendselected","legendunselected"])chart.on(type,updateLegend);
    chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z){zoom={start:z.start,end:z.end};if(e.sync)syncZoom(e,zoom);}});
-   chart.getZr().on("click",ev=>{if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);pick(nearest(coords,p[0]));});
-   chart.getZr().on("mousemove",ev=>{if(!e.sync)return;if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY])){hover(null,e);return;}const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=nearest(coords,p[0]);if(idx>=0)hover(stamps[idx][0],e);});
+   chart.getZr().on("click",ev=>{if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=pointerIndex(p[0]);if(idx>=0)pick(idx);else if(config.intervalSelection){show(null);if(e.sync)select(null,e);config.onSelect?.(null,NaN);}});
+   chart.getZr().on("mousemove",ev=>{if(!e.sync)return;if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY])){hover(null,e);return;}const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=pointerIndex(p[0]);if(idx>=0)hover(stamps[idx][0],e);else if(config.intervalSelection)hover(null,e);});
    chart.getZr().on("globalout",()=>{if(e.sync)hover(null,e);});
    redraw();show(selected);
   }
@@ -462,5 +474,5 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,chartDomain,zoomWindow,csvCell,seriesCSV,energyCSV,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
+ return Object.freeze({canonical,micros,points,intervalSample,chartDomain,zoomWindow,csvCell,seriesCSV,energyCSV,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });
