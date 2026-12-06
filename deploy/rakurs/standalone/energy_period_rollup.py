@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal as D
 from pathlib import Path
@@ -242,7 +243,10 @@ def main():
     if args.action=="build":
         out=build(args.first,args.last)
     else:
-        bundles=[json.loads(p.read_text()) for p in args.bundles]
+        if sum(str(p)=="-" for p in args.bundles)>1:
+            raise ValueError("Only one stdin bundle is allowed")
+        bundles=[json.load(sys.stdin) if str(p)=="-" else json.loads(p.read_text())
+                 for p in args.bundles]
         if any(b["schema"]!=SCHEMA for b in bundles):
             raise ValueError("Unsupported bundle")
         as_of=args.as_of if args.as_of is not None else max(utc_value(b["as_of"]) for b in bundles)
