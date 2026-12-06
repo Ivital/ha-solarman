@@ -948,7 +948,8 @@ def physical_metadata_reports(device_id,keys):
     if device_id is None or not fields:
         return {}
     data=rows(
-         "SELECT f.field_key,f.unit AS field_unit,b.signal_id AS binding_signal_id,e.signal_id AS evidence_signal_id,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,p.modbus_address AS transport_unit_id "
+        "SELECT f.field_key,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,p.modbus_address AS transport_unit_id,"
+        "f.unit AS field_unit,b.signal_id AS binding_signal_id,e.signal_id AS evidence_signal_id "
         "FROM rakurs_modbus_fields f JOIN rakurs_decoder_bindings b ON b.field_id=f.id AND b.device_id=%s "
         "JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
         "JOIN rakurs_parallel_members p ON p.device_id=d.id "
@@ -972,7 +973,10 @@ def physical_metadata_reports(device_id,keys):
             # The decoder deliberately leaves zero and 0xffff ambiguous.
             if item["field_unit"]!="A" or item["binding_signal_id"] is not None or item["evidence_signal_id"] is not None:
                 continue
-            if value is None or not Decimal(str(value)).is_finite() or not -1000<=value<=1000 or value in (0,-1):
+            if value is None:
+                continue
+            value=Decimal(str(value))
+            if not value.is_finite() or not -1000<=value<=1000 or value in (0,-1) or value!=value.to_integral_value():
                 continue
             result[key]=dict(signal_key=key,value_decimal=value,raw_value=None,unit="А",
                              quality=item["quality"],observed_at_utc=item["observed_at_utc"],
