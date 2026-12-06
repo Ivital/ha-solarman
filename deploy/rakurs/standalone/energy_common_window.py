@@ -14,6 +14,48 @@ CHANNELS=("pv","load","battery","grid")
 KEYS=tuple((did,ch) for did in (1,2) for ch in CHANNELS)
 
 
+class _SegmentCursor:
+    """Cache only the current original segment and its last interpolated endpoint.
+
+    The same Decimal operations and order as the reference algorithm are used.
+    No extrapolation or reuse across a changed source segment is allowed.
+    """
+    def __init__(self,points,times,nonnegative):
+        self.points=points
+        self.times=times
+        self.nonnegative=nonnegative
+        self.index=-2
+        self.segment=None
+        self.last_time=None
+        self.last_value=None
+
+    def pair(self,left,right):
+        i=bisect_right(self.times,left)-1
+        if i!=self.index:
+            self.index=i
+            self.segment=None
+            self.last_time=None
+            self.last_value=None
+            if 0<=i<len(self.times)-1:
+                t,a=self.points[i]
+                u,b=self.points[i+1]
+                dt=seconds(u-t)
+                if (dt<=MAX_POWER_GAP and a.is_finite() and b.is_finite()
+                        and (not self.nonnegative or min(a,b)>=0)):
+                    self.segment=(t,u,a,b-a,dt)
+        if self.segment is None:
+            return None
+        t,u,a,delta,dt=self.segment
+        if right>u:
+            return None
+        aa=(self.last_value if self.last_time==left else
+            a+delta*seconds(left-t)/dt)
+        bb=a+delta*seconds(right-t)/dt
+        self.last_time=right
+        self.last_value=bb
+        return aa,bb
+
+
 def estimate_window(streams,lo,hi):
     if hi<=lo:
         raise ValueError("Invalid interval")
@@ -26,22 +68,15 @@ def estimate_window(streams,lo,hi):
     n=0
     branch={k:[D(0),D(0)] for k in KEYS}
     net={ch:[D(0),D(0)] for ch in CHANNELS}
+    cursors={k:_SegmentCursor(points[k],times[k],k[1] in ("pv","load"))
+             for k in KEYS}
     for left,right in zip(knots,knots[1:]):
         pairs={}
         for k in KEYS:
-            ts=times[k]
-            i=bisect_right(ts,left)-1
-            if i<0 or i+1>=len(ts) or right>ts[i+1]:
+            pair=cursors[k].pair(left,right)
+            if pair is None:
                 break
-            t,a=points[k][i]
-            u,b=points[k][i+1]
-            dt=seconds(u-t)
-            if dt>MAX_POWER_GAP or not a.is_finite() or not b.is_finite():
-                break
-            if k[1] in ("pv","load") and min(a,b)<0:
-                break
-            pairs[k]=(a+(b-a)*seconds(left-t)/dt,
-                      a+(b-a)*seconds(right-t)/dt)
+            pairs[k]=pair
         if len(pairs)!=len(KEYS):
             continue
         duration=seconds(right-left)
