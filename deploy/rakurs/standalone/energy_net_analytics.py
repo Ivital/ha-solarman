@@ -20,6 +20,8 @@ def unavailable(reason):
 
 
 def summarize(result,capacity):
+    if result.get("diagnostic_only") or result.get("method",COVERAGE_METHOD)!=COVERAGE_METHOD:
+        raise ValueError("Diagnostic or incompatible method cannot enter production rollup")
     out=unavailable("no_common_coverage")
     out.update({"first":result["first"],"last":result["last"],
                 "coverage_pct":result["coverage_pct"],"covered_seconds":result["covered_seconds"],
