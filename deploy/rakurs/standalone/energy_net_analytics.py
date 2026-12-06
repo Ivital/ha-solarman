@@ -53,13 +53,18 @@ def load_day(open_db,devices,lo,hi,capacity):
 
     Keep the ordinary battery endpoint's transaction and counters untouched.
     """
-    deadline=monotonic()+8
+    started=monotonic()
+    deadline=started+8
     db=open_db()
+    connected=monotonic()
+    sql_seconds=0.
+    sql_calls=0
     try:
         with db.cursor() as cur:
             cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
 
         def query(sql,args=()):
+            nonlocal sql_seconds,sql_calls
             remaining=deadline-monotonic()
             if remaining<=0:
                 raise TimeoutError("Daily estimate budget exceeded")
@@ -67,17 +72,29 @@ def load_day(open_db,devices,lo,hi,capacity):
                 raise ValueError("Expected SELECT")
             limit=min(1500,max(1,int(remaining*1000)))
             sql="SELECT /*+ MAX_EXECUTION_TIME("+str(limit)+") */ "+sql[7:]
-            with db.cursor() as cur:
-                cur.execute(sql,args)
-                return list(cur.fetchall())
+            query_started=monotonic()
+            try:
+                with db.cursor() as cur:
+                    cur.execute(sql,args)
+                    return list(cur.fetchall())
+            finally:
+                sql_seconds+=monotonic()-query_started
+                sql_calls+=1
 
         hi=min(hi,query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"])
         if hi<=lo:
             return unavailable("future_or_empty_day")
-        result=audit(query,devices,lo,hi,common_only=True)
-        if monotonic()>deadline:
+        result=audit(query,devices,lo,hi,common_only=True,include_hours=False)
+        finished=monotonic()
+        if finished>deadline:
             raise TimeoutError("Daily estimate budget exceeded")
-        return summarize(result,capacity)
+        report=summarize(result,capacity)
+        report["performance"]={"connect_ms":round((connected-started)*1000,2),
+                               "select_ms":round(sql_seconds*1000,2),
+                               "other_ms":round(max(0.,finished-connected-sql_seconds)*1000,2),
+                               "select_calls":sql_calls,
+                               "total_before_close_ms":round((finished-started)*1000,2)}
+        return report
     finally:
         try:
             db.rollback()
