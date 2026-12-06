@@ -161,10 +161,11 @@
   return '"'+s.replace(/"/g,'""')+'"';
  }
  function seriesCSV(lines,unit){
-  const out=[["observed_at_utc","series","signal_key","unit","value","quality","source_kind"].join(",")];
+  const intervals=(lines||[]).some(l=>(l.points||[]).some(p=>p.source_kind==="common_interval_mean"));
+  const out=[["observed_at_utc","series","signal_key","unit","value","quality","source_kind",...(intervals?["interval_start_utc","interval_end_utc"]:[])].join(",")];
   for(const l of lines||[])for(const p of l.points||[]){
    const stamp=canonical(p.observed_at_utc);if(!stamp)continue;
-   out.push([csvCell(stamp),csvCell(l.label),csvCell(l.key||""),csvCell(p.unit||l.unit||unit),csvCell(p.value_decimal,true),csvCell(p.quality),csvCell(l.forecast?"forecast":p.source_kind==="common_interval_mean"?"common_interval_mean":"archive_series")].join(","));
+   out.push([csvCell(stamp),csvCell(l.label),csvCell(l.key||""),csvCell(p.unit||l.unit||unit),csvCell(p.value_decimal,true),csvCell(p.quality),csvCell(l.forecast?"forecast":p.source_kind==="common_interval_mean"?"common_interval_mean":"archive_series"),...(intervals?[csvCell(p.interval_start_utc),csvCell(p.interval_end_utc)]:[])].join(","));
   }
   return "\ufeff"+out.join("\r\n")+"\r\n";
  }
