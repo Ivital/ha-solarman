@@ -271,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
             if scenario == "legacy-down":
                 self.reply({"error": "API offline"}, 503)
             else:
-                self.reply({"values": {**device_values(1),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
+                self.reply({"values": {**device_values(1),"battery_soc":dict(reading(72,"%",datetime.utcnow().isoformat()+"Z"),quality="good",ingest_source="rakurs_verified_decoder"),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
         elif path == "/api/v1/load/profile":
             day=datetime.fromisoformat(args["day"][0])
             start=day-timedelta(hours=2)
@@ -926,7 +926,9 @@ def run():
                             page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
                             assert page.locator(".bms-summary").count()==1
                             assert "За фото: 6 модулів" in page.locator(".bms-summary").inner_text()
-                            assert page.locator(".product-bms-gauge").count()==2
+                            assert page.locator(".product-bms-gauge").count()==1
+                            assert "Немає актуального звіту" in page.locator(".bms-summary").inner_text()
+                            assert "Архівні записи" in page.locator(".bms-summary").inner_text()
                             page.locator(".product-bms-records > summary").click()
                             module=page.locator(".product-bms-module").first
                             module.locator("summary").click()
