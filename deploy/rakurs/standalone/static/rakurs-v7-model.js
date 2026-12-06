@@ -285,9 +285,9 @@
   // Common power is an interval estimate, never a device measurement.
   const COMMON_HISTORY_METHOD="common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2";
   const COMMON_CHANNELS=["load","battery","grid","pv"];
-  async function loadCommonHistory(loader,start,end,cancelled=()=>false){
-    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>7*86400000)
-      throw Error("Common history supports up to seven days");
+  async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{}){
+    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>31*86400000)
+      throw Error("Common history supports up to 31 days");
     let signature=null;
     const buckets=[];
     for(let left=start;left<end;){
@@ -333,6 +333,7 @@
       }
       if(cursor!==last)throw Error("Incomplete common history");
       left=right;
+      progress(Math.ceil((left-start)/86400000),Math.ceil((end-start)/86400000));
     }
     return Object.fromEntries(COMMON_CHANNELS.map(ch=>[ch,buckets.map(b=>({
       timestamp:date(new Date(b.lo+(b.hi-b.lo)/2).toISOString()),
