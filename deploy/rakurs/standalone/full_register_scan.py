@@ -330,7 +330,7 @@ def credited_priorities(device, credit, now):
     return PAIRED_PRIORITY_SPANS
 
 
-def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired_credit=None):
+def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired_credit=None, checkpoint=None):
     if (os.getenv("RAKURS_POLL_COMMISSIONED") != "YES" or
             os.getenv("RAKURS_RAW_GROUP_CAPTURE_APPROVED") != "YES" or
             os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") != "YES"):
@@ -350,6 +350,10 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
     ordinary_attempted=0
     extended_attempted=0
     while attempted < MAX_REQUESTS and consecutive < 3:
+        # Yield only between transactions, before fresh admission and before
+        # removing a group from the rotating queue. Keep the original budget.
+        if checkpoint is not None:
+            checkpoint()
         if not permit():
             break
         fresh = next((d for d in ready_devices(db) if d["id"] == device["id"]), None)
