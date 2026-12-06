@@ -16,6 +16,9 @@ MAX_POWER_GAP = 120
 MAX_COUNTER_GAP = 300
 MIN_WINDOW = 900
 MAX_ROWS = 6000
+# 25h observed density peaks at 14,600 rows per stream. Preserve all
+# samples and both brackets, with a separate finite common-window cap.
+MAX_COMMON_ROWS = 20000
 COUNTERS = {
     "pv_energy_total": ("pv", "positive"),
     "load_energy_total": ("load", "positive"),
@@ -134,7 +137,9 @@ def summarize(windows):
             "aggregation_verified":False,"physical_efficiency_verified":False}
 
 
-def query_points(query,binding,lo,hi):
+def query_points(query,binding,lo,hi,*,max_rows=MAX_ROWS):
+    if type(max_rows) is not int or not 1<=max_rows<=MAX_COMMON_ROWS:
+        raise ValueError("Invalid stream row budget")
     data=query(
         "SELECT e.observed_at_utc AS t,s.value_decimal AS v "
         "FROM rakurs_decoded_evidence e "
@@ -152,8 +157,8 @@ def query_points(query,binding,lo,hi):
         "AND s.quality='good' AND s.ingest_source='rakurs_verified_decoder' "
         "AND s.value_decimal IS NOT NULL ORDER BY e.observed_at_utc LIMIT %s",
         (binding["device_id"],binding["field_id"],binding["mapping_revision"],
-         binding["signal_id"],lo,hi,MAX_ROWS+1))
-    if len(data)>MAX_ROWS:
+         binding["signal_id"],lo,hi,max_rows+1))
+    if len(data)>max_rows:
         raise ValueError("Bounded stream row limit exceeded")
     scale=D(".001") if binding["unit"]=="W" else D(1)
     points=[(r["t"],D(r["v"])*scale) for r in data]
@@ -169,8 +174,11 @@ def query_common_points(query,binding,lo,hi,source_cutoff):
     The extra right-hand samples are evidence for interpolation, not energy
     outside the requested interval.
     """
+    if not lo<hi<=lo+timedelta(hours=25):
+        raise ValueError("Expected bounded common window")
     return query_points(query,binding,lo-timedelta(seconds=MAX_POWER_GAP),
-                        min(hi+timedelta(seconds=MAX_POWER_GAP),source_cutoff))
+                        min(hi+timedelta(seconds=MAX_POWER_GAP),source_cutoff),
+                        max_rows=MAX_COMMON_ROWS)
 
 
 def select_bindings(query,devices,*,common_only=False):
