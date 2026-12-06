@@ -218,7 +218,7 @@ def select_bindings(query,devices,*,common_only=False):
     return selected
 
 
-def audit(query,devices,lo,hi,*,common_only=False,include_hours=True,source_cutoff=None):
+def audit(query,devices,lo,hi,*,common_only=False,include_hours=True,source_cutoff=None,include_load_profile=False):
     if not lo<hi<=lo+timedelta(hours=25):
         raise ValueError("Expected bounded audit window")
     selected=select_bindings(query,devices,common_only=common_only)
@@ -231,6 +231,10 @@ def audit(query,devices,lo,hi,*,common_only=False,include_hours=True,source_cuto
     if common_only:
         from .energy_common_window import common_report
         result=common_report(streams,lo,hi,include_hours=include_hours)
+        if include_load_profile:
+            from .common_power_history import build_history
+            from .common_load_profile import hourly_profile
+            result["load_profile"]=hourly_profile(build_history(streams,lo,hi))
         result["streams"]=[{"device_id":did,"channel":key,"field_key":b["field_key"],
                             "mapping_revision":b["mapping_revision"],"rows":len(streams[did,key])}
                            for (did,key),b in sorted(selected.items())]
