@@ -949,8 +949,9 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
         for(const [j,peer] of bodies.entries()){
           const readout=peer.querySelector(".period-reading");
           const response=results[j].status==="fulfilled"?results[j].value:null;
+          const cursorStamp=window.RakursV7Model.historyStamp(exact||new Date(stamp).toISOString());
           const value=response?.points.find(p=>response.resolution==="common_bucket_mean"?
-            (p.interval_start_utc<=window.RakursV7Model.historyStamp(exact||new Date(stamp).toISOString())&&window.RakursV7Model.historyStamp(exact||new Date(stamp).toISOString())<p.interval_end_utc):
+            (cursorStamp!==null&&p.interval_start_utc<=cursorStamp&&cursorStamp<p.interval_end_utc):
             exact&&productCharts()?productCharts().canonical(p.observed_at_utc)===productCharts().canonical(exact):Date.parse(p.observed_at_utc)===stamp);
           const suffix=response?.resolution==="common_bucket_mean"?" · середнє за інтервал":"";
           const entry=element(series[j][0]===key?"strong":"span","",series[j][1]+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]+suffix:"—"));
@@ -1480,7 +1481,7 @@ const archiveRanges=Object.freeze({get analysis(){return analysisRange;},get ove
 const routeModuleSpecs=Object.freeze({
   trends:{file:"rakurs-trend-routes.js",global:"RakursTrendRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges:archiveRanges})},
   parallel:{file:"rakurs-parallel-routes.js",global:"RakursParallelRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,time,number,pretty,createEmpty,localValue,productCharts,sharedCursor,makeProductChart,openArchivePoint,deviceLabel,deviceReading,storedDeviceNote,fetchParallelDevices,ranges:archiveRanges})},
-  equipment:{file:"rakurs-equipment-routes.js",global:"RakursEquipmentRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,number,createEmpty,message,groupItems,verifiedKeys,reading,fetchParallelDevices,settingsField,localValue,parseKyiv,setRange,rangeQuery,sharedCursor,sharedDay,chooseDay,openArchivePoint,productCharts,makeProductChart,multiDeviceChart,svgChart,interactiveChart,ranges:archiveRanges})},
+  equipment:{file:"rakurs-equipment-routes.js",global:"RakursEquipmentRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,number,createEmpty,message,groupItems,verifiedKeys,reading,fetchParallelDevices,settingsField,localValue,parseKyiv,setRange,rangeQuery,sharedCursor,sharedDay,chooseDay,openArchivePoint,productCharts,makeProductChart,multiDeviceChart,svgChart,interactiveChart,ranges:archiveRanges,readSystemHistory})},
   archive:{file:"rakurs-archive-routes.js",global:"RakursArchiveRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,sharedCursor,productCharts,makeProductChart,interactiveChart,ranges:archiveRanges})},
   registers:{file:"rakurs-register-routes.js",global:"RakursRegisterRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty})},
   events:{file:"rakurs-event-routes.js",global:"RakursEventRoutes",dependencies:()=>({main,state,api,current,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,openArchivePoint,svgChart,displayDeviceKey,normalizedTwinDevices,fetchRegisteredProfile})},
@@ -1499,7 +1500,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-d033de6a8733d62f":key==="trends"?"git-899325bceab5a8fa":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-c72320ae842e8ea4":key==="parallel"?"git-d1fe717c66c14b5f":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-d033de6a8733d62f":key==="trends"?"git-899325bceab5a8fa":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-83aa4af51bf1d21c":key==="parallel"?"git-d1fe717c66c14b5f":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
