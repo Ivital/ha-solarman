@@ -706,7 +706,7 @@
    }
    const commonRequest=Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
-    return M.loadCommonHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision);
+    return M.loadCommonHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision,(done,total)=>{if(!scope.cancelled&&current===revision&&chartbox.firstElementChild)chartbox.firstElementChild.textContent="Завантаження архіву… "+done+" / "+total;});
    });
    const got=await Promise.allSettled(planned.map(async item=>{
     if(item.common)return {points:(await commonRequest)[item.id],truncated:false,resolution:"common_bucket_mean"};
@@ -720,7 +720,7 @@
    failedHistoryRequests=got.filter(item=>item.status==="rejected").length;
    historyError.textContent=failedHistoryRequests ?
     "Не вдалося прочитати частину архіву ("+failedHistoryRequests+"). Повторіть запит.":"";
-   if(got.some((item,i)=>planned[i].common&&item.status==="rejected"))historyError.textContent+=" · Спільна історія недоступна (до 7 діб). Звіти одного Deye не підставляються.";
+   if(got.some((item,i)=>planned[i].common&&item.status==="rejected"))historyError.textContent+=" · Спільна історія недоступна. Звіти одного Deye не підставляються.";
    if(got.some(item=>item.status==="fulfilled"&&item.value.truncated))historyError.textContent+=(historyError.textContent?" · ":"")+"Ліміт записів. Для повної деталізації виберіть коротший період.";
    if(got.some(item=>item.status==="fulfilled"&&item.value.resolution==="extrema"))historyError.textContent+=(historyError.textContent?" · ":"")+"Огляд піків за весь період. Для точних записів відкрийте архів.";
    series=planned.map((item,i)=>({...item,
