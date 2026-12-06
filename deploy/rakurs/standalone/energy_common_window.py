@@ -85,18 +85,19 @@ def estimate_window(streams,lo,hi):
     return result
 
 
-def common_report(streams,lo,hi):
+def common_report(streams,lo,hi,*,include_hours=True):
     if not lo<hi<=lo+timedelta(hours=25):
         raise ValueError("Expected bounded common window")
     result=estimate_window(streams,lo,hi)
     result["method"]="common_covered_linear_segments_signed_sum_before_direction_split"
     result["grid_source"]="native_grid_report"
     result["physical_efficiency_verified"]=False
-    hours=[]
-    t=lo
-    while t<hi:
-        end=min(t+timedelta(hours=1),hi)
-        hours.append(estimate_window(streams,t,end))
-        t=end
-    result["hours"]=hours
+    if include_hours:
+        hours=[]
+        t=lo
+        while t<hi:
+            end=min(t+timedelta(hours=1),hi)
+            hours.append(estimate_window(streams,t,end))
+            t=end
+        result["hours"]=hours
     return result
