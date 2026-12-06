@@ -172,5 +172,51 @@ class FullRegisterScanTests(unittest.TestCase):
             self.assertEqual(persist.call_count,2)
             self.assertTrue(all(c.args[1]["ingest_source"]==scan.SOURCE for c in persist.call_args_list))
 
+    def test_extended_backoff_is_per_device_and_recovers(self):
+        first,second=scan.Sweep(),scan.Sweep()
+        for now in (100,160,220):
+            first.extended_result(False,now)
+        self.assertEqual(first.extended_failures,3)
+        self.assertEqual(first.extended_after,1120)
+        self.assertEqual(second.extended_after,0)
+        first.extended_result(False,1120)
+        self.assertEqual(first.extended_after,2020)
+        first.extended_result(True,2020)
+        self.assertEqual(first.extended_failures,0)
+        self.assertEqual(first.extended_after,2080)
+
+    def test_main_sweep_quota_precedes_optional_probe(self):
+        from collections import deque
+        device=dict(id=1,device_key="deye_inverter_1",gateway_ip="192.168.89.106",
+                    gateway_port=50006,transport="rtu_tcp",slave_id=1,timeout_ms=2500)
+        state=scan.Sweep()
+        state.queue=deque([(300+i,1,0) for i in range(10)]+[(10000,1,0)])
+        priorities=deque((100+i,1) for i in range(15))
+        def probe(cfg):
+            a,n=cfg["register_address"],cfg["register_count"]
+            return dict(device_key=device["device_key"],slave_id=1,
+                        quality="partial" if a>=10000 else "good",
+                        frames=[dict(status="timeout" if a>=10000 else "ok",
+                                     function_code=3,start_address=a,requested_count=n)],
+                        fields=[],signals=[])
+        with patch.dict(os.environ,{"RAKURS_FULL_REGISTER_SCAN_APPROVED":"YES",
+                "RAKURS_POLL_COMMISSIONED":"YES","RAKURS_RAW_GROUP_CAPTURE_APPROVED":"YES",
+                "RAKURS_RAW_REGISTER_EVENTS_APPROVED":"NO"}), \
+             patch.object(scan,"_STATES",{scan.identity(device):state}), \
+             patch.object(state,"priority_cycle",return_value=priorities), \
+             patch.object(scan,"ready_devices",return_value=[device]), \
+             patch.object(scan,"monotonic",return_value=100.0), \
+             patch.object(scan,"poll_probe",side_effect=probe) as calls, \
+             patch.object(scan,"persist",return_value={"status":"saved"}), \
+             patch.object(scan,"MAX_REQUESTS",16):
+            report=scan.capture_supplemental(None,device,deadline=130,permit=lambda:True)
+        addresses=[c.args[0]["register_address"] for c in calls.call_args_list]
+        self.assertEqual(addresses[:7],list(range(100,107)))
+        self.assertEqual([a for a in addresses[:addresses.index(10000)] if 300<=a<310],
+                         [300,301,302,303])
+        self.assertEqual(report["extended_groups"],1)
+        self.assertEqual(report["extended_consecutive_failures"],1)
+        self.assertEqual(report["attempted_groups"],16)
+
 if __name__=="__main__":
     unittest.main()
