@@ -8,7 +8,7 @@ from datetime import timedelta
 from decimal import Decimal as D
 from time import monotonic
 
-from .energy_common_window import CHANNELS, KEYS, COVERAGE_METHOD, estimate_window
+from .energy_common_window import CHANNELS, KEYS, COVERAGE_METHOD, SIGNED_LOAD_DIAGNOSTIC_METHOD, estimate_window
 from .energy_integral_audit import seconds, select_bindings, query_common_points
 from .energy_period_rollup import source_signature
 
@@ -16,7 +16,7 @@ BUCKET_SECONDS=300
 MAX_WINDOW=timedelta(hours=25)
 
 
-def build_history(streams,lo,hi):
+def build_history(streams,lo,hi,*,signed_load_diagnostic=False):
     if not lo<hi<=lo+MAX_WINDOW:
         raise ValueError("Expected bounded common history window")
     if set(streams)!=set(KEYS):
@@ -34,7 +34,7 @@ def build_history(streams,lo,hi):
             i=max(0,bisect_right(ts,left)-1)
             j=min(len(ts),bisect_left(ts,right)+1)
             sliced[k]=streams[k][i:j]
-        r=estimate_window(sliced,left,right)
+        r=estimate_window(sliced,left,right,**({"signed_load_diagnostic":True} if signed_load_diagnostic else {}))
         duration=seconds(right-left)
         coverage=r["covered_seconds"]
         covered+=coverage
@@ -53,12 +53,13 @@ def build_history(streams,lo,hi):
         left=right
     duration=seconds(hi-lo)
     return {"state":"estimated" if covered else "unavailable",
-            "method":COVERAGE_METHOD,
+            "method":SIGNED_LOAD_DIAGNOSTIC_METHOD if signed_load_diagnostic else COVERAGE_METHOD,
             "resolution":"common_bucket_mean","bucket_seconds":BUCKET_SECONDS,
             "first":lo,"last":hi,"covered_seconds":covered,
             "excluded_seconds":duration-covered,"coverage_pct":covered*100/duration,
             "aggregation_verified":False,"physical_loss_verified":False,
-            "estimated":True,"grid_source":"native_grid_report","buckets":buckets}
+            "estimated":True,"grid_source":"native_grid_report","buckets":buckets,
+            **({"diagnostic_only":True} if signed_load_diagnostic else {})}
 
 
 def load_history(open_db,devices,lo,hi):
