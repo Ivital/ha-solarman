@@ -170,6 +170,9 @@
       Math.abs(Date.parse(x.reading.observed_at_utc)-Date.parse(sources[0].reading.observed_at_utc))<=60000);
     // Even with aligned PV timestamps, a verified aggregate is still required.
     return Object.freeze({
+      paired_mode:devices.some(d=>Object.prototype.hasOwnProperty.call(d,"paired_snapshot")),
+      paired_snapshot:devices.length===2&&devices.every(d=>d.paired_snapshot===devices[0].paired_snapshot)
+        ?devices[0].paired_snapshot:null,
       devices,sharedDevice,source:"MySQL",data_state:isLive?"live":validReadings.length?"archive":"missing",
       updated_at_utc:last,now_utc_ms:now,generated,system_verified:systemVerified,
       show_aggregate_pv:alignedPv&&devices.length===2&&devices[0].device_key!==devices[1].device_key&&devices.every(d=>!d.telemetry_error)&&sources.every(x=>freshPhysical(x.reading)&&x.reading.number>=0&&["кВт","kW"].includes(x.reading.unit)),
@@ -230,6 +233,42 @@
       first_at:reports[stamps.indexOf(lo)].observed_at_utc,at:reports[stamps.indexOf(hi)].observed_at_utc,
       span_seconds:(hi-lo)/1000000,totals:sums,incoming,outgoing,residual,threshold,
       review:Math.abs(residual)>threshold};
+  }
+  // V96.6: consume only the server's same-batch, wire-verified estimate.
+  // Do not present it as a certified site total, and do not fall back to
+  // independently sampled live values when the explicitly requested batch fails.
+  function pairedBalance(snap){
+    const missing={state:"missing",estimated:true,physical_verified:false,paired:true};
+    if(!snap?.paired_mode||snap.data_state!=="live"||snap.devices.length!==2||
+      snap.devices.some(d=>d.telemetry_error))return missing;
+    const p=snap.paired_snapshot,b=p?.provisional_balance;
+    if(p?.state!=="available"||p.wire_verified!==true||p.aggregation_verified!==false||
+      p.physical_loss_verified!==false||!/^v96p_[0-9a-f]{32}$/.test(p.batch_id||"")||
+      !Array.isArray(p.frame_ids)||p.frame_ids.length!==8||
+      new Set(p.frame_ids).size!==8||p.frame_ids.some(n=>!Number.isSafeInteger(n)||n<=0)||
+      !Array.isArray(p.device_keys)||p.device_keys.length!==2||
+      p.device_keys.some((k,i)=>k!==snap.devices[i].device_key))return missing;
+    if(b?.state!=="available"||b.estimated!==true||b.physical_verified!==false||
+      b.source_count!==2||b.method!=="paired_physical_branch_sum_hypothesis"||
+      !["native_grid_report","external_ct_report"].includes(b.grid_source))return missing;
+    const lo=Date.parse(p.first_at),hi=Date.parse(p.at),now=snap.now_utc_ms;
+    const span=NUM(p.span_seconds),bspan=NUM(b.span_seconds),bb=NUM(p.battery_bms_skew_seconds);
+    const skews=["battery","bms","ac","load"].map(k=>NUM(p.pair_skew_seconds?.[k]));
+    if(![lo,hi,now].every(Number.isFinite)||hi<lo||hi>now||now-lo>120000||
+      span===null||span<0||span>5||Math.abs((hi-lo)/1000-span)>.002||
+      bspan!==span||b.first_at!==p.first_at||b.at!==p.at||bb===null||bb<0||bb>5||
+      skews.some(v=>v===null||v<0||v>2))return {...missing,state:"unaligned"};
+    const totals=Object.fromEntries(POWER_KEYS.map(k=>[k,NUM(b.totals?.[k])]));
+    if(Object.values(totals).some(v=>v===null||Math.abs(v)>240)||
+      totals.pv_power<0||totals.load_power<0)return {...missing,state:"invalid"};
+    const {pv_power:pv,load_power:load,battery_power:bat,grid_power:grid}=totals;
+    const incoming=pv+Math.max(0,bat)+Math.max(0,grid);
+    const outgoing=load+Math.max(0,-bat)+Math.max(0,-grid);
+    const residual=incoming-outgoing,threshold=Math.max(.2,.05*Math.max(incoming,outgoing));
+    if([[incoming,b.incoming],[outgoing,b.outgoing],[residual,b.residual],[threshold,b.threshold]]
+       .some(([v,w])=>NUM(w)===null||Math.abs(v-NUM(w))>1e-7))return {...missing,state:"invalid"};
+    return {...missing,state:"available",batch_id:p.batch_id,first_at:p.first_at,at:p.at,
+      span_seconds:span,totals,incoming,outgoing,residual,threshold,review:Math.abs(residual)>threshold};
   }
   function normalizeHistory(points){
     if(!Array.isArray(points))return [];
@@ -415,6 +454,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
