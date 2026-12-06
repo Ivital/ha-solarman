@@ -289,6 +289,8 @@ def current_selected_signal_rows(device_id, keys=None):
 
     Choose the exact latest row before the evidence predicate; never search
     backwards for a passing row. Legacy archive rows remain legacy.
+    MySQL 8.0.45 chose the time-only index for absent signals; explicitly
+    constrain both lookups to the existing (device, signal, time) primary key.
     """
     if device_id is None:
         return []
@@ -303,8 +305,8 @@ def current_selected_signal_rows(device_id, keys=None):
     return rows(
         "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.raw_value,"
         "m.quality,m.observed_at_utc,m.ingest_source FROM rakurs_signals s "
-        "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
-        "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples mx "
+        "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) ON m.device_id=%s AND m.signal_id=s.id "
+        "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples mx FORCE INDEX (PRIMARY) "
         "WHERE mx.device_id=%s AND mx.signal_id=s.id "
         "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
         "WHERE (NOT (m.ingest_source <=> 'rakurs_verified_decoder') OR EXISTS ("
