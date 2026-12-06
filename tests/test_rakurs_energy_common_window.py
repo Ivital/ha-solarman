@@ -123,7 +123,7 @@ class CommonEnergyTests(unittest.TestCase):
             while t<4000:
                 v=D(rng.randrange(-5000 if ch in ("grid","battery") else 0,5001))/1000
                 data[did,ch].append((at(t)+timedelta(microseconds=rng.randrange(1000000)),v))
-                t+=rng.choice((15,30,60,121))
+                t+=rng.choice((15,30,60,60,60,60,60,121))
         for start,end in ((0,3600),(111,3999)):
             with patch.object(m,"_SegmentCursor",Reference):
                 expected=m.estimate_window(data,at(start),at(end))
