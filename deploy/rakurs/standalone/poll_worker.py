@@ -408,12 +408,18 @@ def run_connected(db,capture_groups):
                 failures=0
                 completed=0
                 interrupted=False
-                # Explicitly approved pilot; still the same sequential worker.
-                # Normal discovery and manual jobs retain their existing paths.
+                # Only a completely archived paired batch earns a cycle-local
+                # priority credit. No credit survives a restart or another cycle.
+                credits={}
                 if capture_groups is not None and os.getenv("RAKURS_PAIRED_SNAPSHOT_APPROVED")=="YES":
-                    from .paired_capture import capture_paired_snapshot
-                    capture_paired_snapshot(db,devices,heartbeat=lambda did: runtime(
+                    from .paired_capture import capture_paired_snapshot, pair_identity
+                    expected_pair=pair_identity(devices)
+                    paired=capture_paired_snapshot(db,devices,heartbeat=lambda did: runtime(
                         db,"probing",device=did,attempt=True))
+                    if (expected_pair is not None and paired["state"]=="complete"
+                            and paired["attempted"]==paired["saved"]==paired["good"]==8):
+                        expires=last_run+min(60,int(cfg["interval_seconds"]))
+                        credits={ident[0]:(ident,expires) for ident in expected_pair}
                 for device in devices:
                     # Re-read enabled switch before EVERY hardware request.
                     with db.cursor() as cur:
@@ -432,8 +438,10 @@ def run_connected(db,capture_groups):
                     runtime(db,"probing",device=fresh["id"],attempt=True)
                     try:
                         if capture_groups is not None:
+                            credit=credits.get(fresh["id"])
+                            options={"paired_credit":credit} if credit is not None else {}
                             result=capture_groups(db,fresh,heartbeat=lambda: runtime(
-                                db,"probing",device=fresh["id"],attempt=True))
+                                db,"probing",device=fresh["id"],attempt=True),**options)
                             if result["state"]=="disabled":
                                 interrupted=True
                                 break
