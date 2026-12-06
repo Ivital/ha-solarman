@@ -164,7 +164,7 @@
   const out=[["observed_at_utc","series","signal_key","unit","value","quality","source_kind"].join(",")];
   for(const l of lines||[])for(const p of l.points||[]){
    const stamp=canonical(p.observed_at_utc);if(!stamp)continue;
-   out.push([csvCell(stamp),csvCell(l.label),csvCell(l.key||""),csvCell(p.unit||l.unit||unit),csvCell(p.value_decimal,true),csvCell(p.quality),csvCell(l.forecast?"forecast":"archive_series")].join(","));
+   out.push([csvCell(stamp),csvCell(l.label),csvCell(l.key||""),csvCell(p.unit||l.unit||unit),csvCell(p.value_decimal,true),csvCell(p.quality),csvCell(l.forecast?"forecast":p.source_kind==="common_interval_mean"?"common_interval_mean":"archive_series")].join(","));
   }
   return "\ufeff"+out.join("\r\n")+"\r\n";
  }
@@ -420,7 +420,7 @@
    const tooltip=params=>{
     const idx=nearest(coords,Number(params?.[0]?.axisValue));if(idx<0)return "";
     const stamp=stamps[idx][0];
-    return [timeText(stamp),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":new Intl.NumberFormat("uk-UA",{maximumFractionDigits:config.unit==="%"?1:Math.min(8,Math.max(3,v!==0?Math.ceil(-Math.log10(Math.abs(v)))+1:0)),useGrouping:false}).format(v)+" "+config.unit);})].join("\n");
+    return [timeText(stamp),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":new Intl.NumberFormat("uk-UA",{maximumFractionDigits:config.unit==="%"?1:Math.min(8,Math.max(3,v!==0?Math.ceil(-Math.log10(Math.abs(v)))+1:0)),useGrouping:false}).format(v)+" "+config.unit+(p?.source_kind==="common_interval_mean"?" · середнє за інтервал":""));})].join("\n");
    };
    const ticks=[1,5,10,15,30,60,120,180,360,720,1440,2880,4320,10080].map(m=>m*60000000);
    const interval=ticks.find(t=>t>=max/(canvas.clientWidth<500?3:7))||ticks.at(-1);
