@@ -162,14 +162,14 @@ def query_points(query,binding,lo,hi):
     return points
 
 
-def audit(query,devices,lo,hi):
+def audit(query,devices,lo,hi,*,common_only=False):
     from .paired_snapshot import physical_pair
     if physical_pair(devices) is None:
         raise ValueError("Expected verified physical pair")
     if not lo<hi<=lo+timedelta(hours=25):
         raise ValueError("Expected bounded audit window")
-    keys=tuple(COUNTERS)+("grid_power",)
-    fields=tuple(POWER_FIELDS)
+    keys=("grid_power",) if common_only else tuple(COUNTERS)+("grid_power",)
+    fields=tuple(k for k,v in POWER_FIELDS.items() if not common_only or v!="external_ct")
     marks=lambda values:",".join(["%s"]*len(values))
     bindings=query(
         "SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,b.rule_json,"
@@ -198,6 +198,13 @@ def audit(query,devices,lo,hi):
             insert((did,"grid"),b)
     for key,b in selected.items():
         streams[key]=query_points(query,b,lo-timedelta(seconds=MAX_POWER_GAP),hi)
+    if common_only:
+        from .energy_common_window import common_report
+        result=common_report(streams,lo,hi)
+        result["streams"]=[{"device_id":did,"channel":key,"field_key":b["field_key"],
+                            "mapping_revision":b["mapping_revision"],"rows":len(streams[did,key])}
+                           for (did,key),b in sorted(selected.items())]
+        return result
     windows=[]
     t=lo
     while t<hi:
@@ -233,6 +240,7 @@ def main():
     from .app import app,open_db,parallel_registered_devices,rows
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--date",required=True,type=date.fromisoformat)
+    parser.add_argument("--common-only",action="store_true",help="Integrate only common covered power segments")
     args=parser.parse_args()
     zone=ZoneInfo("Europe/Kyiv")
     opening=datetime.combine(args.date,time.min,zone)
@@ -245,20 +253,26 @@ def main():
             with db.cursor() as cur:
                 cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
             hi=min(hi,rows("SELECT UTC_TIMESTAMP(6) AS now_utc")[0]["now_utc"])
-            result=audit(rows,parallel_registered_devices(),lo,hi)
-            print("AUDIT_METADATA",json.dumps({k:v for k,v in result.items() if k not in ("streams","reports")},default=str))
-            for s in result["streams"]:
-                print("POWER_COUNTER_STREAM",json.dumps(s,default=str))
-            for r in result["reports"]:
-                print("INTEGRAL_SUMMARY",json.dumps({k:v for k,v in r.items() if k!="windows"},default=str))
-                for w in r["windows"]:
-                    print("INTEGRAL_WINDOW",json.dumps({"device_id":r["device_id"],"counter":r["counter"],
-                          "power_source":r["power_source"],**w},default=str))
+            result=audit(rows,parallel_registered_devices(),lo,hi,common_only=args.common_only)
+            if args.common_only:
+                print("COMMON_WINDOW_SUMMARY",json.dumps({k:v for k,v in result.items() if k!="hours"},default=str))
+                for hour in result["hours"]:
+                    print("COMMON_WINDOW_HOUR",json.dumps(hour,default=str))
+                print("RAKURS_V95_4_COMMON_WINDOW=COMPLETE")
+            else:
+                print("AUDIT_METADATA",json.dumps({k:v for k,v in result.items() if k not in ("streams","reports")},default=str))
+                for s in result["streams"]:
+                    print("POWER_COUNTER_STREAM",json.dumps(s,default=str))
+                for r in result["reports"]:
+                    print("INTEGRAL_SUMMARY",json.dumps({k:v for k,v in r.items() if k!="windows"},default=str))
+                    for w in r["windows"]:
+                        print("INTEGRAL_WINDOW",json.dumps({"device_id":r["device_id"],"counter":r["counter"],
+                              "power_source":r["power_source"],**w},default=str))
         finally:
             db.rollback()
     print("AUDIT_MYSQL_WRITES=0")
     print("AUDIT_MODBUS_COMMANDS=0")
-    print("RAKURS_V95_3_INTEGRAL_AUDIT=COMPLETE")
+    print("RAKURS_V95_4_AUDIT=COMPLETE" if args.common_only else "RAKURS_V95_3_INTEGRAL_AUDIT=COMPLETE")
 
 
 if __name__=="__main__":
