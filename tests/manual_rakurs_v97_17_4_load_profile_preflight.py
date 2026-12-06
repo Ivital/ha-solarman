@@ -27,20 +27,20 @@ def fixture():
     day=date(2026,12,6)
     lo=utc_midnight(day)
     hi=lo+timedelta(hours=1)
-    # The two loads vary asynchronously, with opposite ramps. The
+    # The two loads vary with opposite ramps. The
     # coincident sum is constant, not the sum of independent maxima.
     streams={}
     for did,ch in KEYS:
         if ch=="load":
             streams[did,ch]=[(lo+timedelta(seconds=i),
-                D(1)+D(i)/3600 if did==1 else D(3)-D(i)/3600)
+                D(1)+D(i)/600 if did==1 else D(11)-D(i)/600)
                 for i in range(0,3601,60)]
         else:
             streams[did,ch]=[(lo+timedelta(seconds=i),D(1))
                 for i in range(0,3601,60)]
     history=build_history(streams,lo,hi)
     profile=hourly_profile(history)
-    assert profile=={"method":METHOD,"hours":[{"start":lo,"mean_kw":D(4),"peak_5min_kw":D(4)}]}
+    assert profile=={"method":METHOD,"hours":[{"start":lo,"mean_kw":D(12),"peak_5min_kw":D(12)}]}
     assert validated_hours(profile,lo,hi)==profile["hours"]
     # Missing observations in any of eight streams make the hour
     # ineligible, rather than replacing a missing report with zero.
