@@ -959,6 +959,7 @@ def physical_metadata_reports(device_id,keys):
         "AND x.quality='good' AND x.ingest_source='rakurs_verified_decoder' ORDER BY x.observed_at_utc DESC LIMIT 1) "
         "JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
         "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
+        "AND e.signal_id <=> b.signal_id "
         "WHERE b.enabled=1 AND d.kind='inverter' AND p.member_kind='physical' AND p.member_verified=1 "
         "AND p.transport_verified=1 AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
         "AND f.field_key IN ("+",".join(["%s"]*len(fields))+")",(device_id,*fields))
@@ -3165,11 +3166,18 @@ def physical_field_reports(devices):
         "SELECT d.device_key,f.field_key,f.unit,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source "
         "FROM rakurs_modbus_fields f STRAIGHT_JOIN rakurs_devices d ON d.id IN ("+
         ",".join(["%s"]*len(ids))+") "
+        "JOIN rakurs_parallel_members pm ON pm.device_id=d.id AND pm.member_kind='physical' "
+        "AND pm.member_verified=1 AND pm.transport_verified=1 "
+        "JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=f.id "
+        "AND b.enabled=1 AND b.serial_number=d.serial_number "
         "STRAIGHT_JOIN rakurs_modbus_field_samples m ON m.device_id=d.id AND m.field_id=f.id "
         "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x "
         "WHERE x.device_id=d.id AND x.field_id=f.id AND x.quality='good' "
         "AND x.ingest_source='rakurs_verified_decoder' ORDER BY x.observed_at_utc DESC LIMIT 1) "
-        "WHERE f.field_key IN ("+",".join(["%s"]*len(LIVE_FIELD_REPORTS))+") "
+        "JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
+        "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
+        "AND e.signal_id <=> b.signal_id "
+        "WHERE d.kind='inverter' AND f.field_key IN ("+",".join(["%s"]*len(LIVE_FIELD_REPORTS))+") "
         "AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder'",
         ids+tuple(LIVE_FIELD_REPORTS))
     result=[]
@@ -3204,6 +3212,17 @@ def parallel_latest_batch(devices):
         "WHERE mx.device_id=d.id AND mx.signal_id=s.id "
         "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
         "WHERE s.signal_key IN ("+",".join(["%s"]*len(PARALLEL_SIGNAL_KEYS))+") "
+        "AND (NOT (m.ingest_source <=> 'rakurs_verified_decoder') OR EXISTS ("
+        "SELECT 1 FROM rakurs_decoder_bindings b "
+        "JOIN rakurs_parallel_members pm ON pm.device_id=b.device_id "
+        "AND pm.member_kind='physical' AND pm.member_verified=1 AND pm.transport_verified=1 "
+        "JOIN rakurs_decoded_evidence e ON e.device_id=b.device_id AND e.field_id=b.field_id "
+        "AND e.signal_id=s.id AND e.mapping_revision=b.mapping_revision AND e.observed_at_utc=m.observed_at_utc "
+        "JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
+        "AND fs.observed_at_utc=e.observed_at_utc AND fs.quality='good' "
+        "AND fs.ingest_source='rakurs_verified_decoder' AND fs.value_decimal IS NOT NULL "
+        "WHERE b.device_id=d.id AND b.signal_id=s.id AND b.enabled=1 "
+        "AND b.serial_number=d.serial_number AND d.kind='inverter')) "
         "ORDER BY d.id,s.signal_key",
         ids+PARALLEL_SIGNAL_KEYS)
     # Physical report projections take precedence over old imported signal rows.
@@ -3733,6 +3752,7 @@ def latest_modbus_fields(device_id):
         "CASE WHEN b.enabled=1 AND d.serial_number=b.serial_number AND p.member_kind='physical' "
         "AND p.member_verified=1 AND p.transport_verified=1 AND m.quality='good' "
         "AND m.ingest_source='rakurs_verified_decoder' AND e.mapping_revision=b.mapping_revision "
+        "AND e.signal_id <=> b.signal_id "
         "AND (m.value_decimal IS NOT NULL OR m.value_text IS NOT NULL) THEN 1 ELSE 0 END AS physical_verified,"
         "TIMESTAMPDIFF(SECOND,m.observed_at_utc,UTC_TIMESTAMP(6)) AS age_seconds "
         "FROM rakurs_modbus_fields f "
