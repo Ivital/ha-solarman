@@ -40,6 +40,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode",choices=("desktop","mobile","both"),default="both")
     parser.add_argument("--day",default="2026-12-06")
+    parser.add_argument("--routes",nargs="+",choices=list(TARGETS),default=list(TARGETS))
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--channel",choices=("chrome","msedge"))
     args=parser.parse_args()
@@ -61,7 +62,9 @@ def main():
         errors=[]
         requests=[]
         aborted=[]
-        pending=set()
+        pending={}
+        def forget(req):
+            pending.pop(req,None)
         def path(url):
             return urlsplit(url).path
         def local(url):
@@ -79,20 +82,22 @@ def main():
                 route.abort()
         def on_request(req):
             if local(req.url) and path(req.url).startswith("/api/"):
-                pending.add(req)
+                pending[req]={"path":path(req.url),"args":{k:v for k,v in parse_qs(urlsplit(req.url).query).items() if k in {"key","hours","anchor","resolution","format","net","day","start","end"}},"started":monotonic()}
         def on_response(resp):
             if local(resp.url):
                 target=path(resp.url)
                 if target.startswith("/api/"):
                     requests.append({"path":target,"status":resp.status,
+                                     "timing":resp.headers.get("server-timing"),
                                      "net":parse_qs(urlsplit(resp.url).query).get("net"),
                                      "day":parse_qs(urlsplit(resp.url).query).get("day")})
                 if resp.status>=400:
-                    errors.append({"kind":"http","path":target,"status":resp.status})
+                    errors.append({"kind":"http","path":target,"status":resp.status,
+                                   "args":{k:v for k,v in parse_qs(urlsplit(resp.url).query).items() if k in {"key","hours","anchor","resolution","format","net","day","start","end"}}})
                 if target.startswith("/api/") and resp.status in (301,302,303,307,308):
                     errors.append({"kind":"api_redirect","path":target,"status":resp.status})
         def on_failed(req):
-            pending.discard(req)
+            forget(req)
             if not local(req.url):return
             if "ERR_ABORTED" in (req.failure or ""):
                 aborted.append(path(req.url))
@@ -101,7 +106,7 @@ def main():
         context.route("**/*",guard)
         page.on("request",on_request)
         page.on("response",on_response)
-        page.on("requestfinished",lambda req:pending.discard(req))
+        page.on("requestfinished",forget)
         page.on("requestfailed",on_failed)
         page.on("pageerror",lambda err:errors.append({"kind":"javascript","message":str(err)[:240]}))
         try:
@@ -135,8 +140,9 @@ def main():
                 if args.mode not in ("both",mode):continue
                 page.set_viewport_size({"width":width,"height":height})
                 theme(color)
-                for route,selector in TARGETS.items():
-                    if monotonic()-started>170:
+                for route in args.routes:
+                    selector=TARGETS[route]
+                    if monotonic()-started>240:
                         failures.append({"mode":mode,"route":route,"reason":"overall audit budget reached"})
                         break
                     t=monotonic()
@@ -146,15 +152,18 @@ def main():
                     try:
                         # Fresh document avoids accidentally accepting detached
                         # content from an earlier asynchronous route.
+                        # One actual navigation (not hash navigation followed by reload).
+                        # Detach prior document before clearing its request accounting.
+                        page.goto("about:blank",wait_until="load",timeout=5000)
+                        pending.clear()
                         page.goto(BASE+"/#/"+route,wait_until="domcontentloaded",timeout=12000)
-                        page.reload(wait_until="domcontentloaded",timeout=12000)
                         page.wait_for_function("r=>document.body.dataset.route===r",arg=route)
                         page.locator("#content "+selector).first.wait_for(state="attached")
                         if route=="overview":
                             page.locator(".rv7 [data-node='pv2']").first.wait_for(state="attached")
                             page.locator(".rv7-echarts[data-engine=echarts]").first.wait_for(state="attached")
                         settled=settle()
-                        if not settled:problems.append("API did not settle within budget")
+                        if not settled:problems.append({"kind":"pending_api","requests":[{**v,"age_ms":round((monotonic()-v["started"])*1000)} for v in pending.values()]})
                         if route=="load":
                             head=page.locator(".grid-day-head").filter(has_text="Профіль навантаження · спільна оцінка")
                             field=head.locator("input[type=date]")
@@ -185,8 +194,11 @@ def main():
                                 panel.wait_for(state="visible")
                                 page.wait_for_timeout(250)
                                 bounds=panel.bounding_box()
-                                assert bounds and bounds["y"]>=-1 and bounds["y"]+bounds["height"]<=height+1
+                                geometry=panel.evaluate("""el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return {rect:{x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom},viewport:{width:innerWidth,height:innerHeight,visualHeight:visualViewport?.height,offsetTop:visualViewport?.offsetTop},css:{position:s.position,boxSizing:s.boxSizing,maxHeight:s.maxHeight,transform:s.transform,bottom:s.bottom},scrollY:scrollY}}""")
+                                emit("MOBILE_DIALOG_GEOMETRY",geometry)
                                 page.screenshot(path=str(args.out/"mobile-grid-dialog.png"),timeout=5000)
+                                if not bounds or bounds["y"]<-1 or bounds["y"]+bounds["height"]>geometry["viewport"]["height"]+1:
+                                    problems.append({"kind":"dialog_outside_viewport","geometry":geometry})
                                 panel.get_by_role("button",name="Закрити деталі").click()
                                 assert not page.locator(".rv7-dialog-root").count()
                         overflow=page.evaluate("document.documentElement.scrollWidth-window.innerWidth")
@@ -196,7 +208,7 @@ def main():
                         if page.locator("#content").get_by_text(re.compile(r"^(Профіль навантаження недоступний|Огляд тимчасово недоступний|MySQL недоступна)$")).count():
                             problems.append("explicit data failure")
                     except Exception as exc:
-                        problems.append(type(exc).__name__+": "+str(exc).splitlines()[0][:200])
+                        problems.append(type(exc).__name__+": "+(str(exc).splitlines() or [repr(exc)])[0][:200])
                     try:
                         page.screenshot(path=str(args.out/f"{mode}-{route}-{color}.png"),timeout=5000)
                     except Exception as exc:
@@ -208,12 +220,12 @@ def main():
                     results.append(item)
                     emit("BROWSER_ROUTE",item)
                     if problems:failures.append(item)
-            expected=30 if args.mode=="both" else 15
+            expected=len(args.routes)*(2 if args.mode=="both" else 1)
             summary={"tested":len(results),"expected":expected,
                      "failures":failures,"blocked":blocked,"aborted_requests":len(aborted),
                      "all_network_errors":errors,
                      "elapsed_seconds":round(monotonic()-started,2)}
-            (args.out/"report.json").write_text(json.dumps({"summary":summary,"routes":results},ensure_ascii=False,indent=2),encoding="utf-8")
+            (args.out/"report.json").write_text(json.dumps({"summary":summary,"routes":results,"api":requests},ensure_ascii=False,indent=2),encoding="utf-8")
             emit("BROWSER_SUMMARY",summary)
             passed=len(results)==expected and not failures and not errors and not any(x["kind"]=="write" for x in blocked)
             print("V98_2_LIVE_BROWSER="+("PASS" if passed else "REVIEW_REQUIRED"),flush=True)
