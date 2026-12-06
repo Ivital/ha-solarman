@@ -290,6 +290,7 @@
     const ms=Date.parse(stamp),fraction=(stamp.match(/\.(\d+)Z$/)?.[1]||"").padEnd(6,"0");
     return ms*1000+Number(fraction.slice(3));
   }
+  function historyStamp(stamp){const us=historyMicros(stamp);return Number.isSafeInteger(us)?microsStamp(us):null;}
   function microsStamp(us){
     const ms=Math.floor(us/1000);
     return new Date(ms).toISOString().replace(/Z$/,String(us-ms*1000).padStart(3,"0")+"Z");
@@ -547,6 +548,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({loadCommonHistory,commonHistoryRows,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({loadCommonHistory,commonHistoryRows,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
