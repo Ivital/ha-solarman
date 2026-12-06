@@ -7,7 +7,7 @@ from unittest.mock import MagicMock,patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
 from standalone import energy_net_analytics as m, energy_common_window as common
-from standalone import app as web
+from standalone import app as web, energy_period_api as period_api
 
 T=datetime(2026,12,6)
 END=T+timedelta(hours=1)
@@ -64,14 +64,15 @@ class NetAnalyticsTests(unittest.TestCase):
             self.assertEqual(m.load_day(lambda:db,DEVICES,T,END,None)["reason"],"future_or_empty_day")
             audit.assert_not_called()
 
-    def test_api_opt_in_day_only_and_failure_preserves_old_report(self):
+    def test_api_opt_in_period_and_failure_preserves_old_report(self):
         with patch.object(web,"parallel_registered_devices",return_value=DEVICES), \
              patch.object(web,"hourly_counter_rows",return_value=[]), \
              patch.object(web,"hourly_battery_sample_rows",return_value=[]), \
              patch.object(web,"profile_counter_rows",return_value=[]), \
              patch.object(web,"battery_sample_rows",return_value=[]), \
-             patch.object(m,"load_day",return_value=m.summarize(result(),None)) as load:
-            for period,opt_in in (("day",False),("month",True),("day",True)):
+             patch.object(m,"load_day",return_value=m.summarize(result(),None)) as load, \
+             patch.object(period_api,"load_period",return_value={"state":"estimated","source":"stored_daily_rollups"}) as load_period:
+            for period,opt_in in (("day",False),("month",True),("year",True),("day",True)):
                 with web.app.test_request_context("/api/v1/battery/analytics?date=2026-12-06&period="+period+("&net=1" if opt_in else "")):
                     r=web.battery_analytics().get_json()
                     self.assertEqual(r["counter_scope"],"single_device_report")
@@ -79,11 +80,12 @@ class NetAnalyticsTests(unittest.TestCase):
                     self.assertIsNone(r["system_equivalent_full_cycles"])
                     if not opt_in:
                         self.assertNotIn("common_energy_estimate",r)
-                    elif period=="month":
-                        self.assertEqual(r["common_energy_estimate"]["reason"],"day_only")
+                    elif period!="day":
+                        self.assertEqual(r["common_energy_estimate"]["source"],"stored_daily_rollups")
                     else:
                         self.assertEqual(r["common_energy_estimate"]["state"],"estimated")
             load.assert_called_once()
+            self.assertEqual([c.args[3] for c in load_period.call_args_list],["month","year"])
             load.side_effect=TimeoutError("test budget")
             with web.app.test_request_context("/api/v1/battery/analytics?date=2026-12-06&period=day&net=1"):
                 r=web.battery_analytics().get_json()
