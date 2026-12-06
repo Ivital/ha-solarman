@@ -41,6 +41,7 @@
  function disposeScope(scope){
   if(!scope||scope.cancelled)return;
   scope.cancelled=true;
+  if(scope.balanceTimer!=null){root.clearTimeout(scope.balanceTimer);scope.balanceTimer=null;}
   if(scope.flowFrame)root.cancelAnimationFrame(scope.flowFrame);
   scope.flowFrame=0;
   scope.disposeMotion?.();
@@ -817,25 +818,12 @@
    diagramCard.appendChild(kpis);
    diagramCard.appendChild(solarTotal);
    let paintedSnapshot=null,paintedScene=null,notifyMotion=null;
-   function paint(){
-    if(paintedSnapshot===displayed&&paintedScene===sceneMode)return;
-    paintedSnapshot=displayed;paintedScene=sceneMode;
-    const mobile=diagram(displayed,show,true);
-    const pv=displayed.sources.map(item=>item.reading);
-    const sum=pv.length===2&&(displayed.show_aggregate_pv||pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit))?M.fmt({...pv[0],number:pv[0].number+pv[1].number}):"—";
-    solarTotal.textContent="Сонце разом · "+sum;
-    const bat=displayed.reports.battery_power,grid=displayed.reports.grid_power,gridReading=grid.reading;
-    const batteryMagnitude=bat.reading.valid?M.fmt({...bat.reading,number:bat.reading.report_only?bat.reading.number:Math.abs(bat.reading.number)}):"—";
-    const rows=[
-      ["pv","Генерація PV",sum,displayed.show_aggregate_pv?"Сума свіжих показів":"Сума синхронних показів"],
-      ["load","Споживання",M.fmt(displayed.reports.load_power.reading),displayed.reports.load_power.reading.report_only?M.reportedFlow(displayed,"load_power").label:reportIssue([displayed.reports.load_power])?.label||"Спільне навантаження"],
-      ["battery","Заряд АКБ",M.fmt(displayed.reports.battery_soc.reading),M.reportedFlow(displayed,"battery_power").label+" · "+batteryMagnitude],
-      ["grid","Мережа",M.fmt(gridReading.valid&&!gridReading.report_only?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),M.reportedFlow(displayed,"grid_power").label]
-    ];
-    kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),h("span","",sub));node.dataset.kpi=tone;return node;}));applyKpis();
+   function paintBalance(){
+    if(scope.balanceTimer!=null){root.clearTimeout(scope.balanceTimer);scope.balanceTimer=null;}
+    if(scope.cancelled)return;
     const exactBalance=M.frameBalance(displayed);
     const provisional=M.provisionalBalance(displayed);
-    const balance=displayed.paired_mode?M.pairedBalance(displayed):
+    const balance=displayed.paired_mode?M.pairedBalance({...displayed,now_utc_ms:Date.now()}):
       exactBalance.state==="available"?exactBalance:provisional.state==="available"?provisional:exactBalance;
     frameQuality.dataset.state=balance.state;
     frameQuality.dataset.estimated=String(balance.estimated===true);
@@ -855,8 +843,31 @@
       frameQuality.title=(balance.estimated?"Оцінка суми звітів двох Deye. PV "+M.pretty(balance.totals.pv_power,3)+" кВт; будинок "+M.pretty(balance.totals.load_power,3)+" кВт; АКБ "+M.pretty(balance.totals.battery_power,3)+" кВт; мережа "+M.pretty(balance.totals.grid_power,3)+" кВт. Нев’язка не є виміряними втратами. ":"Нев’язка збережених потужностей, не виміряні втрати. ")+"Поріг: "+M.pretty(balance.threshold,3)+" кВт.";
     }else{
       note.textContent=balance.paired?"Немає свіжого повного узгодженого набору":reasons[balance.state]||"Немає узгодженого кадру";
-      frameQuality.title="Баланс не розраховано без точного спільного кадру або повної вибірки свіжих фізичних звітів у межах 30 с.";
+      frameQuality.title=balance.paired?"Баланс не розраховано без свіжого повного парного набору.":"Баланс не розраховано без точного спільного кадру або повної вибірки свіжих фізичних звітів у межах 30 с.";
     }
+    // Expire even when the next network refresh fails. No archive substitution.
+    if(balance.paired&&balance.state==="available"){
+      const remaining=Date.parse(balance.first_at)+120001-Date.now();
+      scope.balanceTimer=root.setTimeout(()=>{scope.balanceTimer=null;paintBalance();},Math.max(1,remaining));
+    }
+   }
+   function paint(){
+    if(paintedSnapshot===displayed&&paintedScene===sceneMode)return;
+    paintedSnapshot=displayed;paintedScene=sceneMode;
+    const mobile=diagram(displayed,show,true);
+    const pv=displayed.sources.map(item=>item.reading);
+    const sum=pv.length===2&&(displayed.show_aggregate_pv||pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit))?M.fmt({...pv[0],number:pv[0].number+pv[1].number}):"—";
+    solarTotal.textContent="Сонце разом · "+sum;
+    const bat=displayed.reports.battery_power,grid=displayed.reports.grid_power,gridReading=grid.reading;
+    const batteryMagnitude=bat.reading.valid?M.fmt({...bat.reading,number:bat.reading.report_only?bat.reading.number:Math.abs(bat.reading.number)}):"—";
+    const rows=[
+      ["pv","Генерація PV",sum,displayed.show_aggregate_pv?"Сума свіжих показів":"Сума синхронних показів"],
+      ["load","Споживання",M.fmt(displayed.reports.load_power.reading),displayed.reports.load_power.reading.report_only?M.reportedFlow(displayed,"load_power").label:reportIssue([displayed.reports.load_power])?.label||"Спільне навантаження"],
+      ["battery","Заряд АКБ",M.fmt(displayed.reports.battery_soc.reading),M.reportedFlow(displayed,"battery_power").label+" · "+batteryMagnitude],
+      ["grid","Мережа",M.fmt(gridReading.valid&&!gridReading.report_only?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),M.reportedFlow(displayed,"grid_power").label]
+    ];
+    kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),h("span","",sub));node.dataset.kpi=tone;return node;}));applyKpis();
+    paintBalance();
     wrapped.replaceChildren(diagram(displayed,show,false),mobile);
     notifyMotion?.();
    }
