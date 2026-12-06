@@ -8,8 +8,8 @@ from datetime import timedelta
 from decimal import Decimal as D
 from time import monotonic
 
-from .energy_common_window import CHANNELS, KEYS, estimate_window
-from .energy_integral_audit import MAX_POWER_GAP, seconds, select_bindings, query_points
+from .energy_common_window import CHANNELS, KEYS, COVERAGE_METHOD, estimate_window
+from .energy_integral_audit import seconds, select_bindings, query_common_points
 from .energy_period_rollup import source_signature
 
 BUCKET_SECONDS=300
@@ -53,7 +53,7 @@ def build_history(streams,lo,hi):
         left=right
     duration=seconds(hi-lo)
     return {"state":"estimated" if covered else "unavailable",
-            "method":"common_covered_linear_segments_signed_sum_before_direction_split",
+            "method":COVERAGE_METHOD,
             "resolution":"common_bucket_mean","bucket_seconds":BUCKET_SECONDS,
             "first":lo,"last":hi,"covered_seconds":covered,
             "excluded_seconds":duration-covered,"coverage_pct":covered*100/duration,
@@ -92,7 +92,7 @@ def load_history(open_db,devices,lo,hi):
                      "mapping_revision":b["mapping_revision"]}
                     for (did,ch),b in sorted(selected.items())]
         signature=source_signature(devices,provenance)
-        streams={k:query_points(query,b,lo-timedelta(seconds=MAX_POWER_GAP),hi)
+        streams={k:query_common_points(query,b,lo,hi,now)
                  for k,b in selected.items()}
         result=build_history(streams,lo,hi)
         result.update(source_signature=signature,source_cutoff_utc=now,
