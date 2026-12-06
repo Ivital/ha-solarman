@@ -162,13 +162,11 @@ def query_points(query,binding,lo,hi):
     return points
 
 
-def audit(query,devices,lo,hi,*,common_only=False,include_hours=True):
+def select_bindings(query,devices,*,common_only=False):
     from .paired_snapshot import physical_pair
     pair=physical_pair(devices)
     if pair is None:
         raise ValueError("Expected verified physical pair")
-    if not lo<hi<=lo+timedelta(hours=25):
-        raise ValueError("Expected bounded audit window")
     keys=("grid_power",) if common_only else tuple(COUNTERS)+("grid_power",)
     fields=tuple(k for k,v in POWER_FIELDS.items() if not common_only or v!="external_ct")
     marks=lambda values:",".join(["%s"]*len(values))
@@ -181,7 +179,6 @@ def audit(query,devices,lo,hi,*,common_only=False,include_hours=True):
         "WHERE b.enabled=1 AND b.function_code=3 AND b.device_id IN (1,2) "
         "AND (sg.signal_key IN ("+marks(keys)+") OR f.field_key IN ("+marks(fields)+")) "
         "ORDER BY b.device_id,f.field_key",keys+fields)
-    streams={}
     selected={}
     def insert(key,binding):
         if key in selected:
@@ -199,6 +196,14 @@ def audit(query,devices,lo,hi,*,common_only=False,include_hours=True):
         # catalog field; keep external CT separate and never substitute it.
         if b["signal_key"]=="grid_power" and b["unit"]=="W":
             insert((did,"grid"),b)
+    return selected
+
+
+def audit(query,devices,lo,hi,*,common_only=False,include_hours=True):
+    if not lo<hi<=lo+timedelta(hours=25):
+        raise ValueError("Expected bounded audit window")
+    selected=select_bindings(query,devices,common_only=common_only)
+    streams={}
     for key,b in selected.items():
         streams[key]=query_points(query,b,lo-timedelta(seconds=MAX_POWER_GAP),hi)
     if common_only:
