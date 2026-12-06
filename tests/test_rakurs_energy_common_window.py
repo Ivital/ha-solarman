@@ -94,5 +94,54 @@ class CommonEnergyTests(unittest.TestCase):
             self.assertEqual(estimate.call_count,1)
         self.assertEqual(compact,{k:v for k,v in full.items() if k!="hours"})
 
+    def test_cached_segments_match_uncached_decimal_reference(self):
+        from bisect import bisect_right
+        from random import Random
+        rng=Random(9552)
+
+        class Reference:
+            def __init__(self,points,times,nonnegative):
+                self.points,self.times,self.nonnegative=points,times,nonnegative
+            def pair(self,left,right):
+                i=bisect_right(self.times,left)-1
+                if i<0 or i+1>=len(self.times) or right>self.times[i+1]:
+                    return None
+                t,a=self.points[i]
+                u,b=self.points[i+1]
+                dt=m.seconds(u-t)
+                if dt>m.MAX_POWER_GAP or not a.is_finite() or not b.is_finite():
+                    return None
+                if self.nonnegative and min(a,b)<0:
+                    return None
+                return (a+(b-a)*m.seconds(left-t)/dt,
+                        a+(b-a)*m.seconds(right-t)/dt)
+
+        data={}
+        for did,ch in m.KEYS:
+            t=-5
+            data[did,ch]=[]
+            while t<4000:
+                v=D(rng.randrange(-5000 if ch in ("grid","battery") else 0,5001))/1000
+                data[did,ch].append((at(t)+timedelta(microseconds=rng.randrange(1000000)),v))
+                t+=rng.choice((15,30,60,121))
+        for start,end in ((0,3600),(111,3999)):
+            with patch.object(m,"_SegmentCursor",Reference):
+                expected=m.estimate_window(data,at(start),at(end))
+            actual=m.estimate_window(data,at(start),at(end))
+            self.assertGreater(actual["segments"],0)
+            self.assertEqual(actual,expected)
+
+    def test_cursor_does_not_reuse_endpoint_from_previous_source_segment(self):
+        p=[(at(0),D("1.123456789012345678901234567")),
+           (at(60),D("-2.123456789012345678901234567")),
+           (at(120),D(3)),(at(300),D(4)),(at(360),D(5))]
+        c=m._SegmentCursor(p,[t for t,v in p],False)
+        self.assertIsNotNone(c.pair(at(30),at(60)))
+        self.assertEqual(c.pair(at(60),at(90))[0],p[1][1])
+        self.assertIsNone(c.pair(at(120),at(180)))
+        self.assertIsNone(c.pair(at(180),at(300)))
+        self.assertEqual(c.pair(at(300),at(330)),(D(4),D("4.5")))
+        self.assertIsNone(c.pair(at(360),at(361)))
+
 if __name__=="__main__":
     unittest.main()
