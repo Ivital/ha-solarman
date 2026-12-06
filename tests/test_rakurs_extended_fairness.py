@@ -1,6 +1,7 @@
 """Pure/offline scheduling tests: no actual hardware or SQL connection."""
 import unittest
 from collections import deque
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 from standalone import full_register_scan as scan
 
@@ -65,7 +66,13 @@ class ExtendedFairnessTests(unittest.TestCase):
         sql,params=cursor.execute.call_args.args
         self.assertEqual(params,(2,))
         self.assertIn("MAX_EXECUTION_TIME(1500)",sql)
-        self.assertIn("INTERVAL 7 DAY",sql)
+        self.assertIn("FROM rakurs_extended_scan_history_v1",sql)
+        self.assertNotIn("rakurs_modbus_frames",sql)
+        migration=(Path(__file__).resolve().parents[1]/"deploy/rakurs/extended_scan_history_v1.sql").read_text()
+        for fragment in ("SQL SECURITY DEFINER","ALGORITHM=TEMPTABLE", "INTERVAL 7 DAY", "device_id IN (1,2)", "GROUP BY device_id, start_address, requested_count"):
+            self.assertIn(fragment,migration)
+        self.assertNotIn("response_bytes",migration)
+        self.assertNotIn("SELECT *",migration)
         self.assertIn("LIMIT 513",sql)
         self.assertEqual(state.extended_seen,set(range(10000,10008)))
         self.assertTrue(state.extended_history_ready)
