@@ -18,7 +18,7 @@ def _identity(device):
             int(device["timeout_ms"]))
 
 
-def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, permit=None, paired_credit=None):
+def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, permit=None, paired_credit=None, checkpoint=None):
     """One explicitly approved read-only cycle; archive each valid raw reply.
 
     Revalidate switch, identity and allowlist before every group. Do not
@@ -36,6 +36,10 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
     cycle_id = "v64g_" + secrets.token_hex(16)
     state = "complete"
     for ordinal, group in enumerate(plan, 1):
+        # Periodic fast reads may run only outside an archive transaction.
+        # Manual jobs never yield; repeat every admission check afterwards.
+        if checkpoint is not None and permit is None:
+            checkpoint()
         if permit is None:
             with db.cursor() as cur:
                 cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
@@ -103,6 +107,8 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
             return bool(switch and switch["enabled"])
         # Manual jobs and incomplete core captures keep the full fallback.
         options={"paired_credit":paired_credit} if paired_credit is not None and permit is None and state=="complete" else {}
+        if checkpoint is not None and permit is None:
+            options["checkpoint"]=checkpoint
         supplemental = capture_supplemental(db, device, deadline=deadline,
                                             permit=still_allowed, heartbeat=heartbeat, **options)
     return {"state": state, "cycle_id": cycle_id, "planned_groups": len(plan),
