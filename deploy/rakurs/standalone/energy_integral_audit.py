@@ -26,7 +26,7 @@ COUNTERS = {
 }
 POWER_FIELDS = {
     "p3_0220": "pv", "p3_0211": "load", "p3_0156": "battery",
-    "p3_0179": "external_ct", "p3_0184": "grid",
+    "p3_0179": "external_ct",
 }
 D = Decimal
 
@@ -168,7 +168,7 @@ def audit(query,devices,lo,hi):
         raise ValueError("Expected verified physical pair")
     if not lo<hi<=lo+timedelta(hours=25):
         raise ValueError("Expected bounded audit window")
-    keys=tuple(COUNTERS)
+    keys=tuple(COUNTERS)+("grid_power",)
     fields=tuple(POWER_FIELDS)
     marks=lambda values:",".join(["%s"]*len(values))
     bindings=query(
@@ -192,11 +192,10 @@ def audit(query,devices,lo,hi):
             insert((did,b["signal_key"]),b)
         if b["field_key"] in POWER_FIELDS and b["unit"]=="W":
             insert((did,POWER_FIELDS[b["field_key"]]),b)
-    # Native grid report must actually be mapped to the grid signal.
-    # If not, don't silently substitute external CT for it.
-    for did in (1,2):
-        if (did,"grid") in selected and selected[did,"grid"]["signal_key"]!="grid_power":
-            del selected[did,"grid"]
+        # Select the actual commissioned native grid binding, not an assumed
+        # catalog field; keep external CT separate and never substitute it.
+        if b["signal_key"]=="grid_power" and b["unit"]=="W":
+            insert((did,"grid"),b)
     for key,b in selected.items():
         streams[key]=query_points(query,b,lo-timedelta(seconds=MAX_POWER_GAP),hi)
     windows=[]
