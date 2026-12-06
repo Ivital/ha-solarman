@@ -751,6 +751,19 @@ def load_profile():
         return local_day.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
 
     start, end = utc_start(day), utc_start(day + timedelta(days=1))
+    if request.args.get("net")=="1":
+        if request.args.get("device"):
+            abort(400,description="Спільний профіль без вибору окремого пристрою")
+        from .common_load_profile import load_profile as common_profile, METHOD
+        try:
+            report=common_profile(open_db,parallel_registered_devices(),day.date())
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            LOGGER.warning("Common load profile unavailable")
+            report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
+                    "start":start,"end":end,"method":METHOD,"scope":"common_eight_stream_estimate",
+                    "estimated":True,"aggregation_verified":False,"frames":[],"hours":[],"band":[],
+                    "days":[(day-timedelta(days=n)).date().isoformat() for n in range(6,-1,-1)]}
+        return jsonify(serialize(report))
     days = [(day - timedelta(days=n)).date().isoformat() for n in range(6, -1, -1)]
     result = {"start": start, "end": end, "days": days, "hours": [], "band": [], "frames": []}
     devices = parallel_registered_devices()
