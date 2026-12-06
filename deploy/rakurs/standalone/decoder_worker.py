@@ -14,7 +14,7 @@ import time
 import pymysql
 from .mysql_transport import VerifiedTLSConnection, mysql_tls_options
 from .modbus_wire import verify_read
-from .verified_decode import decode_binding, write_decoded, parse_json, DecodeError, binding_span
+from .verified_decode import decode_binding, write_decoded_frame, parse_json, DecodeError, binding_span
 
 LOG=logging.getLogger(__name__)
 SOURCE_SQL="('rakurs_poll_worker','rakurs_full_scan')"
@@ -142,9 +142,9 @@ def step(db, *, batch_size=BATCH):
                 frame=verified_frame(cur,raw)
                 addresses={int(k) for b in candidates for k in parse_json(b["identity_words_json"])}
                 identity=identity_for(cur,frame,addresses)
-                for binding in candidates:
-                    result=decode_binding(binding,frame,identity)
-                    written+=int(write_decoded(db,binding,frame,result))
+                decoded=[(binding,decode_binding(binding,frame,identity))
+                         for binding in candidates]
+                written+=write_decoded_frame(db,frame,decoded)
             cur.execute("UPDATE rakurs_decoder_progress SET last_poll_id=%s,"
                         "updated_at_utc=UTC_TIMESTAMP(6) WHERE id=1",(ids[-1],))
         db.commit()
