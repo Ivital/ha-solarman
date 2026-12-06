@@ -1093,7 +1093,7 @@ def checked_utc(name):
 
 def device_archive_end(device_id):
     item = one("SELECT MAX(observed_at_utc) AS stamp FROM ("
-               "SELECT (SELECT m.observed_at_utc FROM rakurs_samples m "
+               "SELECT (SELECT m.observed_at_utc FROM rakurs_samples m FORCE INDEX (PRIMARY) "
                "WHERE m.device_id=%s AND m.signal_id=s.id "
                "ORDER BY m.observed_at_utc DESC LIMIT 1) AS observed_at_utc "
                "FROM rakurs_signals s) AS latest_by_signal", (device_id,))
