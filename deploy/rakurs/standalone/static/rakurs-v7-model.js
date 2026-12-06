@@ -282,6 +282,73 @@
     }).filter(p=>p.timestamp&&p.number!==null)
       .sort((a,b)=>a.timestamp.localeCompare(b.timestamp));
   }
+  // Common power is an interval estimate, never a device measurement.
+  const COMMON_HISTORY_METHOD="common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2";
+  const COMMON_CHANNELS=["load","battery","grid","pv"];
+  async function loadCommonHistory(loader,start,end,cancelled=()=>false){
+    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>7*86400000)
+      throw Error("Common history supports up to seven days");
+    let signature=null;
+    const buckets=[];
+    for(let left=start;left<end;){
+      if(cancelled())throw Error("Cancelled history");
+      const right=Math.min(end,left+86400000);
+      const report=await loader(new Date(left).toISOString(),new Date(right).toISOString());
+      if(cancelled())throw Error("Cancelled history");
+      if(!report||report.scope!=="common_eight_stream_history"||report.method!==COMMON_HISTORY_METHOD||
+         report.estimated!==true||report.aggregation_verified!==false||report.physical_loss_verified!==false||
+         report.resolution!=="common_bucket_mean"||report.bucket_seconds!==300||
+         !/^[0-9a-f]{64}$/.test(report.source_signature||"")||!Array.isArray(report.buckets)||
+         !["estimated","unavailable"].includes(report.state)||!report.buckets.length)
+        throw Error("Common history unavailable");
+      if(signature!==null&&signature!==report.source_signature)throw Error("Mixed history provenance");
+      signature=report.source_signature;
+      // A live endpoint may clamp the final request to its observed cutoff.
+      // A short nonfinal chunk or missing interior bucket is never accepted.
+      const first=Date.parse(report.first),last=Date.parse(report.last);
+      if(first!==left||!Number.isFinite(last)||last<=left||last>right||
+         (right!==end&&last!==right))throw Error("Invalid common history bounds");
+      let cursor=left;
+      for(const b of report.buckets){
+        const lo=Date.parse(b.start),hi=Date.parse(b.end),covered=NUM(b.covered_seconds),expected=NUM(b.expected_seconds);
+        if(lo!==cursor||hi!==Math.min(lo+300000,last)||hi<=lo||
+           covered===null||expected!==(hi-lo)/1000||covered<0||covered>expected||
+           !["full","partial","missing"].includes(b.state)||
+           (b.state==="full")!==(covered===expected)||
+           (b.state==="missing")!==(covered===0))throw Error("Invalid common history bucket");
+        const values={};
+        for(const ch of COMMON_CHANNELS){
+          const value=b.channels?.[ch]?.mean_kw;
+          if(b.state==="full"){
+            const n=NUM(value);
+            if(n===null||((ch==="pv"||ch==="load")&&n<0))throw Error("Invalid common mean");
+            values[ch]=n;
+          }else{
+            if(value!==null)throw Error("Incomplete bucket contains a mean");
+            values[ch]=null;
+          }
+        }
+        buckets.push({lo,hi,values});
+        cursor=hi;
+      }
+      if(cursor!==last)throw Error("Incomplete common history");
+      left=right;
+    }
+    return Object.fromEntries(COMMON_CHANNELS.map(ch=>[ch,buckets.map(b=>({
+      timestamp:date(new Date(b.lo+(b.hi-b.lo)/2).toISOString()),
+      number:b.values[ch],unit:"кВт",quality:"estimated",
+      intervalStart:b.lo,intervalEnd:b.hi
+    }))]));
+  }
+  function historyPoint(line,stamp,rawLookup){
+    if(!line.common)return rawLookup(line.points,stamp);
+    const t=Date.parse(stamp),points=line.points;
+    if(!Number.isFinite(t)||!Array.isArray(points))return null;
+    let lo=0,hi=points.length;
+    while(lo<hi){const mid=(lo+hi)>>>1;if(points[mid].intervalStart<=t)lo=mid+1;else hi=mid;}
+    const p=points[lo-1];
+    return p&&t<p.intervalEnd&&Number.isFinite(p.number)?p:null;
+  }
   function historicalValue(points,timestamp,toleranceMs=600000){
     const exact=date(timestamp),t=Date.parse(timestamp);
     if(!exact||!Number.isFinite(t))return null;
@@ -456,6 +523,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({loadCommonHistory,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
