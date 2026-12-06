@@ -301,11 +301,15 @@ class Handler(BaseHTTPRequestHandler):
                     "primary":{"source":D1,"source_slot":1,"charge_kwh":4,"discharge_kwh":2,"matched_intervals":1},
                     "secondary":{"source":D2,"source_slot":2,"charge_kwh":3,"discharge_kwh":1,"matched_intervals":1},
                     "system_charge_kwh":None,"system_discharge_kwh":None,"system_equivalent_full_cycles":None}
-            if args.get("net")==["1"] and args.get("period")==["day"]:
+            if args.get("net")==["1"]:
                 data["common_energy_estimate"]={"state":"estimated","estimated":True,"aggregation_verified":False,
                     "net_charge_kwh":21.226,"net_discharge_kwh":7.240,"net_throughput_kwh":28.466,
                     "gross_branch_throughput_kwh":30.442,"coverage_pct":97.31,"equivalent_cycles_estimate":.463,
                     "balance_residual_kwh":3.927,"physical_loss_verified":False}
+                if args.get("period") in (["month"],["year"]):
+                    data["common_energy_estimate"].update(source="stored_daily_rollups",
+                        available_days=2,elapsed_days=6,missing_days=4,cutoff_lag_seconds=120,
+                        coverage_pct=28.4)
             data.update(counter_scope="single_device_report",aggregation_verified=False,system_equivalent_full_cycles=None)
             self.reply(data)
         elif path == "/api/v1/bms/history":
@@ -899,6 +903,14 @@ def run():
                             assert "не виміряні втрати" in battery_analytics.inner_text()
                             assert any(urlsplit(path).path=="/api/v1/battery/analytics" and
                                        parse_qs(urlsplit(path).query).get("net")==["1"] for verb,path in server.calls)
+                            for period in ("month","year"):
+                                battery_analytics.get_by_label("Період АКБ").select_option(period)
+                                battery_analytics.get_by_role("button",name="Розрахувати оборот АКБ").click()
+                                battery_analytics.get_by_text("Збережені добові підсумки: 2 із 6 діб",exact=False).wait_for()
+                                assert "без підсумку 4 діб" in battery_analytics.inner_text()
+                                assert any(urlsplit(path).path=="/api/v1/battery/analytics" and
+                                           parse_qs(urlsplit(path).query).get("period")==[period] and
+                                           parse_qs(urlsplit(path).query).get("net")==["1"] for verb,path in server.calls)
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
                             night.locator("summary").first.click()
