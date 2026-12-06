@@ -569,6 +569,7 @@ function solarReportTables(data,name,stamp){
     }
   }
   if(name==="battery-analytics")metadata.push(["Обсяг обліку","Звіт Deye №1; не підсумок спільної АКБ"],["Цикли","Умовний оборот Deye №1 / (2 × задана ємність); не системні цикли"]);
+  if(name==="battery-analytics"&&data.common_energy_estimate)metadata.push(["Нетто-оцінка","Окрема чисельна оцінка за спільними покритими ділянками; не покази лічильника, не виміряні втрати або ККД"]);
   metadata.push(["Звіт",solarReportNames[name]||name],["Сформовано UTC",stamp],["Схема","rakurs-solar-report-v1"],["Примітка",["energy-heatmap","battery-analytics","pv-forecast-accuracy"].includes(name)?"Розрахунок за збереженими лічильниками. Пропуски не замінено нулями.":"Сценарна оцінка / прогноз, не виміряний виробіток. Пропуски не замінено нулями."]);
   for(const [k,v] of Object.entries(rowFields(data)))metadata.push([solarLabel(k),v]);
   walk(data);
@@ -1440,7 +1441,7 @@ function renderBatteryAnalytics(cycle,host,devices,passport){
     if(cap.validity?.valid===false){out.replaceChildren(createEmpty("Некоректна ємність","Вкажіть допустиме значення або залиште поле порожнім."));return;}
     const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Читання лічильників та статистики АКБ…"));
     try{
-      const data=await api("/battery/analytics?"+new URLSearchParams({date:date.value,period:period.value,capacity_kwh:cap.value,compare:"1"}));
+      const data=await api("/battery/analytics?"+new URLSearchParams({date:date.value,period:period.value,capacity_kwh:cap.value,compare:"1",...(period.value==="day"?{net:"1"}:{})}));
       if(!current(cycle)||token!==rev||!box.open)return;
       const s=data.summary;
       const comparison=data.counter_comparison,secondary=comparison?.secondary;
@@ -1448,7 +1449,13 @@ function renderBatteryAnalytics(cycle,host,devices,passport){
       const otherNote=secondary&&secondary.matched_intervals>0
         ?" Deye №2: заряд "+fmt(secondary.charge_kwh)+" кВт·год, розряд "+fmt(secondary.discharge_kwh)+" кВт·год; "+secondary.matched_intervals+" інтервалів. Межі звітів можуть відрізнятися; показники не додано."
         :" Окремий звіт Deye №2 недоступний.";
-      out.replaceChildren(element("p","subtle",scopeNote+otherNote));
+      const net=data.common_energy_estimate;
+      const netNote=net?.state==="estimated"&&net.estimated===true&&net.aggregation_verified===false
+        ?" Оцінка спільної АКБ за покритими ділянками: заряд "+fmt(net.net_charge_kwh,3)+" кВт·год, розряд "+fmt(net.net_discharge_kwh,3)+" кВт·год, оборот "+fmt(net.net_throughput_kwh,3)+" кВт·год; покриття "+fmt(net.coverage_pct)+"%. Валовий оборот гілок "+fmt(net.gross_branch_throughput_kwh,3)+" кВт·год."
+          +(net.equivalent_cycles_estimate==null?"":" Умовний еквівалент циклів за заданою ємністю "+fmt(net.equivalent_cycles_estimate,3)+".")
+          +" Нев’язка загального балансу "+fmt(net.balance_residual_kwh,3)+" кВт·год — не виміряні втрати."
+        :period.value==="day"?" Нетто-оцінка спільної АКБ недоступна.":" Нетто-оцінка доступна лише за добу.";
+      out.replaceChildren(element("p","subtle",scopeNote+otherNote+netNote));
       const tiles=element("div","weather-stats");
       for(const [label,value,unit,note] of [["Заряд",s.charge_kwh,"кВт·год",""],["Розряд",s.discharge_kwh,"кВт·год",""],["Оборот",s.throughput_kwh,"кВт·год","Заряд + розряд"],["Розряд / заряд за період",s.discharge_to_charge_pct,"%","Не ККД: SOC на початку та в кінці може відрізнятися"],["Нетто-заряд",s.net_charge_kwh,"кВт·год","Заряд − розряд"],["Умовний еквівалент циклів Deye №1",s.equivalent_full_cycles,"",data.capacity_kwh==null?"Потрібна корисна ємність":"Оборот Deye №1 / (2 × задана ємність); не цикли спільної АКБ"]]){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+(value==null?"":" "+unit)),element("small","subtle",note));tiles.appendChild(tile);
