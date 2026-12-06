@@ -1666,7 +1666,44 @@ def battery_analytics_report(buckets,counters,measurements,capacity=None,source=
             "source":source,"source_slot":1,"capacity_kwh":capacity,"summary":summary,"buckets":output,
             "operation":operation,
             "physical_efficiency_verified":False,"physical_capacity_verified":False,
+            "counter_scope":"single_device_report","aggregation_verified":False,
+            "system_equivalent_full_cycles":None,
             "method":"matched_counter_windows_and_unweighted_sample_statistics"}
+
+
+def battery_counter_comparison(primary, secondary):
+    """Keep the two reports independent. Equal or unequal deltas alone cannot
+    prove physical topology. Never add independently bounded windows."""
+    keys=("charge_kwh","discharge_kwh","throughput_kwh","matched_intervals",
+          "matched_seconds","coverage_pct")
+    def summary(report):
+        return {"source":report["source"],"source_slot":report["source_slot"],
+                **{k:report["summary"][k] for k in keys}}
+    result={"state":"unavailable","aggregation_verified":False,
+            "system_charge_kwh":None,"system_discharge_kwh":None,
+            "system_equivalent_full_cycles":None,
+            "primary":summary(primary),"secondary":None,
+            "comparable_intervals":0,"identical_boundary_intervals":0,
+            "max_boundary_skew_seconds":None}
+    if secondary is None:
+        return result
+    result["secondary"]=summary(secondary)
+    if not primary["summary"]["matched_intervals"] or not secondary["summary"]["matched_intervals"]:
+        return result
+    result["state"]="independent_reports"
+    second={b["local_key"]:b for b in secondary["buckets"]}
+    for a in primary["buckets"]:
+        b=second.get(a["local_key"])
+        x,y=a.get("energy"),b.get("energy") if b else None
+        if not x or not y or max(x["first_at"],y["first_at"])>=min(x["last_at"],y["last_at"]):
+            continue
+        skew=max(abs((x["first_at"]-y["first_at"]).total_seconds()),
+                 abs((x["last_at"]-y["last_at"]).total_seconds()))
+        result["comparable_intervals"]+=1
+        result["identical_boundary_intervals"]+=int(skew==0)
+        old=result["max_boundary_skew_seconds"]
+        result["max_boundary_skew_seconds"]=skew if old is None else max(old,skew)
+    return result
 
 
 @app.get("/api/v1/battery/profile")
@@ -1686,16 +1723,27 @@ def battery_analytics():
     except (ValueError,ArithmeticError):
         abort(400,description="Некоректна ємність АКБ")
     buckets=profile_bounds(day,period)
-    primary=next((d for d in parallel_registered_devices() if d["slot_no"]==1),None)
+    devices=parallel_registered_devices()
+    primary=next((d for d in devices if d["slot_no"]==1),None)
     counters={}
     samples={}
+    counter_read=hourly_counter_rows if period=="day" else profile_counter_rows
     if primary:
-        counter_read=hourly_counter_rows if period=="day" else profile_counter_rows
         sample_read=hourly_battery_sample_rows if period=="day" else battery_sample_rows
         counters={(int(r["bucket"]),r["signal_key"]):r for r in counter_read(primary["id"],BATTERY_COUNTERS,buckets)}
         samples={(int(r["bucket"]),r["signal_key"]):r for r in sample_read(primary["id"],buckets)}
-    return jsonify(serialize({"period":period,"date":day.date().isoformat(),
-            **battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None)}))
+    report=battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None)
+    if request.args.get("compare")=="1":
+        secondary=next((d for d in devices if d["slot_no"]==2 and primary
+                        and d["id"]!=primary["id"]),None)
+        other=None
+        if secondary:
+            other_counters={(int(r["bucket"]),r["signal_key"]):r
+                            for r in counter_read(secondary["id"],BATTERY_COUNTERS,buckets)}
+            other=battery_analytics_report(buckets,other_counters,{},None,secondary["device_key"])
+            other["source_slot"]=2
+        report["counter_comparison"]=battery_counter_comparison(report,other)
+    return jsonify(serialize({"period":period,"date":day.date().isoformat(),**report}))
 
 
 
