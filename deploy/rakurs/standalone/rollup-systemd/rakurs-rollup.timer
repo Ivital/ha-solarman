@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh RAKURS derived daily energy estimates every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+AccuracySec=30s
+Persistent=true
+Unit=rakurs-rollup.service
+
+[Install]
+WantedBy=timers.target
