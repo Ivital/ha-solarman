@@ -2133,11 +2133,10 @@ def anomaly_report(profile,devices,samples,history,aligned=False):
                     crossed+=1
                     continue
                 matched+=1
-                stamp=max(t,u)
                 if key=="pv_power" and max(a,b)>=Decimal("1"):
-                    check("pv_pair_difference","observation",i,1,key,stamp,a-b,max(a,b))
+                    check("pv_pair_difference","observation",i,1,key,t,a-b,max(a,b))
                 elif key=="battery_soc":
-                    check("soc_pair_difference","consistency",i,2,key,stamp,b-a,max(a,b))
+                    check("soc_pair_difference","consistency",i,2,key,u,b-a,max(a,b))
             alignment[key]={"matched_within_hour":matched,"crossed_hour_excluded":crossed,
                             "slot1_samples":sum((1,key) in f for _,f in sorted_frames),
                             "slot2_samples":sum((2,key) in f for _,f in sorted_frames)}
