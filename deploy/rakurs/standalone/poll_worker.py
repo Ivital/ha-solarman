@@ -34,7 +34,7 @@ SCHEMA="rakurs"
 LOG=logging.getLogger(__name__)
 TRANSIENT_DB_CODES=frozenset({2002,2003,2006,2013,2055})
 # Exact FC03 spans only: paired low/high words in one physical response.
-POWER_SNAPSHOT_SPANS=frozenset({(650,10),(604,105)})
+POWER_SNAPSHOT_SPANS=frozenset({(650,10),(604,105),(584,125),(500,43)})
 
 
 def secret():
@@ -445,7 +445,7 @@ class FastPairedScheduler:
     def tick(self, db):
         if not self.interval or time.monotonic()<self.next_due or persistent_rtu.quarantined():
             return {}
-        from .paired_capture import approved, capture_paired_snapshot, pair_identity
+        from .paired_capture import approved, capture_paired_snapshot, pair_identity, complete_report
         started=time.monotonic()
         self.next_due=started+self.interval
         if not approved():
@@ -460,8 +460,7 @@ class FastPairedScheduler:
         finally:
             # Even a slow or failed batch leaves a background opportunity.
             self.next_due=max(self.next_due,time.monotonic()+2)
-        if (report["state"]=="complete"
-                and report["attempted"]==report["saved"]==report["good"]==8):
+        if complete_report(report):
             return {ident[0]:(ident,started+self.interval) for ident in expected}
         return {}
 
@@ -509,12 +508,11 @@ def run_connected(db,capture_groups):
                 # priority credit. No credit survives a restart or another cycle.
                 credits=fast_credits
                 if not fast.interval and capture_groups is not None and os.getenv("RAKURS_PAIRED_SNAPSHOT_APPROVED")=="YES":
-                    from .paired_capture import capture_paired_snapshot, pair_identity
+                    from .paired_capture import capture_paired_snapshot, pair_identity, complete_report
                     expected_pair=pair_identity(devices)
                     paired=capture_paired_snapshot(db,devices,heartbeat=lambda did: runtime(
                         db,"probing",device=did,attempt=True))
-                    if (expected_pair is not None and paired["state"]=="complete"
-                            and paired["attempted"]==paired["saved"]==paired["good"]==8):
+                    if expected_pair is not None and complete_report(paired):
                         expires=last_run+min(60,int(cfg["interval_seconds"]))
                         credits={ident[0]:(ident,expires) for ident in expected_pair}
                 for device in devices:
