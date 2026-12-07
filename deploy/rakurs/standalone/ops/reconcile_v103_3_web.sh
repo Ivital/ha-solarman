@@ -70,12 +70,15 @@ DEC=$(systemctl show rakurs-decoder.service -p MainPID --value)
 NGINX=$(systemctl show nginx.service -p MainPID --value)
 ready
 echo '=== EXACT AUDIT BASELINE ==='
+test -f "$SRC/history_cache.py"
+cmp "$SRC/history_cache.py" "$WEB/history_cache.py"
+cmp "$SRC/app.py" "$WEB/app.py"
 for item in "${OLD[@]}"; do
     f=${item%:*}; hash=${item#*:}
     test -f "$WEB/$f" && test ! -L "$WEB/$f"
     test -f "$SRC/$f"
     if cmp -s "$WEB/$f" "$SRC/$f"; then echo "ALREADY_MATCH=$f"; continue; fi
-    test "$(git hash-object "$WEB/$f")" = "$hash"
+    test "$(git -C /tmp hash-object --no-filters "$WEB/$f")" = "$hash"
     CHANGED+=("$f")
     echo "VERIFIED_OLD=$f"
 done
@@ -88,7 +91,7 @@ for f in "${ADD[@]}"; do
 done
 if ! cmp -s "$UNITFILE" "$SRC/$UNIT"; then
     test ! -L "$UNITFILE"
-    test "$(git hash-object "$UNITFILE")" = 30b498c2bed915ea44d9868a1f9404291c92104f
+    test "$(git -C /tmp hash-object --no-filters "$UNITFILE")" = 30b498c2bed915ea44d9868a1f9404291c92104f
     UNIT_CHANGE=1
 fi
 # Compare the source bytes for every other installed web module and static file.
@@ -212,6 +215,13 @@ test "$(systemctl show rakurs-poller.service -p MainPID --value)" = "$POLL"
 test "$(systemctl show rakurs-decoder.service -p MainPID --value)" = "$DEC"
 test "$(systemctl show nginx.service -p MainPID --value)" = "$NGINX"
 systemctl is-active rakurs-history-cache.timer
+echo '=== FINAL WEB TREE VERIFICATION ==='
+while IFS= read -r -d '' f; do
+    rel=${f#"$WEB/"}
+    [[ "$rel" == */__pycache__/* || "$rel" == *.pyc ]] && continue
+    cmp "$f" "$SRC/$rel"
+done < <(find "$WEB" \( -type f -o -type l \) -print0)
+echo WEB_TREE_EXACT=PASS
 ARMED=0
 echo "WEB_REPLACED=${#CHANGED[@]}"
 echo "WEB_ADDED=${#NEW[@]}"
