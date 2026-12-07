@@ -25,7 +25,7 @@ def missing_intervals(buckets,cutoff,reason):
 
 
 def load_estimates(open_db, evidence_sql, devices, requests, buckets):
-    if not buckets or len(buckets)>745:raise ValueError("Invalid bucket count")
+    if not buckets or len(buckets)>8784:raise ValueError("Invalid bucket count")
     slots={int(d["slot_no"]):d for d in devices}
     requests=tuple(dict.fromkeys(requests))
     if len(requests)>MAX_STREAMS or any(slot not in (1,2) or key not in COUNTERS for slot,key in requests):
