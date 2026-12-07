@@ -118,20 +118,21 @@ async function renderEnergyBalance(cycle,host,devices){
     if(!box.open||!current(cycle)||!date.value)return;
     const token=++revision;run.disabled=true;out.replaceChildren(element("p","subtle","Читання узгоджених лічильників…"));
     try{
-      const data=await api("/energy/balance?"+new URLSearchParams({period:period.value,date:date.value}));
+      const data=await api("/energy/balance?"+new URLSearchParams({period:period.value,date:date.value,method:"branch-calendar-v1"}));
       if(!current(cycle)||token!==revision||!box.open)return;
-      const s=data.summary;out.replaceChildren(element("p","subtle","Баланс за лічильниками з однаковими часовими межами. Спільні канали — звіт Deye №1, звіт №2 для порівняння. Нев’язка не дорівнює виміряним втратам."));
+      if(!data.summary||data.counter_scope!=="branch_gross_sum"){out.replaceChildren(createEmpty("Баланс недоступний","Немає повного розрахунку обох гілок. Повторіть запит."));return;}
+      const s=data.summary;out.replaceChildren(element("p","subtle","Баланс за приростами лічильників обох гілок Deye на спільних календарних межах. Імпорт/експорт та заряд/розряд — валова сума гілок, не нетто-облік у спільній точці. Межі можуть бути оцінені. Нев’язка не дорівнює виміряним втратам."));
       const stats=element("div","weather-stats");
       for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд"],["Витрати",s.outgoing_kwh,"Будинок + експорт + заряд"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(value)+(value==null?"":" кВт·год")),element("small","subtle",note));stats.appendChild(tile);
       }
-      add(out,stats,element("p","subtle",s.matched_buckets+" / "+s.expected_buckets+" інтервалів · "+s.full_buckets+" повних · "+pretty(s.coverage_pct,2)+"% тривалості узгоджених вікон. Підсумки лише за ними."));
+      add(out,stats,element("p","subtle",s.matched_buckets+" / "+s.expected_buckets+" інтервалів · "+s.exact_intervals+" точних · "+s.estimated_intervals+" оцінених · "+pretty(s.coverage_pct,2)+"% тривалості узгоджених вікон. Підсумки лише за ними."));
       if(data.consumption){
         const c=data.consumption,peak=c.peak_interval_load,tiles=element("div","weather-stats");
-        for(const [label,value,unit,note] of [["Середнє навантаження",c.mean_load_kw,"кВт","Енергія / тривалість узгоджених вікон"],["Найбільше середнє навантаження",peak?.average_kw,"кВт",peak?"Вікно "+time(peak.first_at)+" – "+time(peak.last_at):"Немає узгоджених вікон"],["Нетто-імпорт",c.net_grid_import_kwh,"кВт·год","Імпорт − експорт"],["PV / споживання",c.pv_to_load_energy_ratio_pct,"%","Відношення енергій, не частка автономності"]]){
+        for(const [label,value,unit,note] of [["Середнє навантаження",c.mean_load_kw,"кВт","Енергія / тривалість узгоджених вікон"],["Найбільше середнє навантаження",peak?.average_kw,"кВт",peak?"Вікно "+time(peak.first_at)+" – "+time(peak.last_at):"Немає узгоджених вікон"],["Сальдо мережі",c.net_grid_import_kwh,"кВт·год","Сума імпорту − сума експорту гілок"],["PV / споживання",c.pv_to_load_energy_ratio_pct,"%","Відношення енергій, не частка автономності"]]){
           const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(value)+(value==null?"":" "+unit)),element("small","subtle",note));tiles.appendChild(tile);
         }
-        add(out,element("h3","","Профіль споживання"),tiles,element("p","subtle","Пікове середнє за вибраним інтервалом не є миттєвим максимумом. Спільні лічильники з Deye №1; усі показники лише за узгодженими вікнами."));
+        add(out,element("h3","","Профіль споживання"),tiles,element("p","subtle","Пікове середнє за вибраним інтервалом не є миттєвим максимумом. Сума лічильників обох Deye; усі показники лише за узгодженими вікнами."));
       }
       const diagram=productCharts()?.balanceDiagram?.(s);
       if(diagram)add(out,element("h3","","Структура енергетичних потоків"),diagram,element("p","subtle","Потоки через спільний вузол обліку. Нев’язка позначається окремо; це не виміряні втрати та не розподіл від конкретного джерела до споживача."));
@@ -147,9 +148,9 @@ async function renderEnergyBalance(cycle,host,devices){
         const id=++compareRevision,requested=reference.value;compareRun.disabled=true;
         compareOut.replaceChildren(element("p","subtle","Читання періоду порівняння…"));
         try{
-          const previous=await api("/energy/balance?"+new URLSearchParams({period:data.period,date:requested}));
+          const previous=await api("/energy/balance?"+new URLSearchParams({period:data.period,date:requested,method:"branch-calendar-v1"}));
           if(!current(cycle)||token!==revision||id!==compareRevision||!box.open||!compare.isConnected)return;
-          const result=productCharts()?.balanceComparison?.(s,previous.summary);
+          const result=previous.counter_scope===data.counter_scope&&previous.summary?productCharts()?.balanceComparison?.(s,previous.summary):null;
           if(!result){compareOut.replaceChildren(createEmpty("Порівняння недоступне","Немає узгоджених лічильників в одному з періодів."));return;}
           const wrap=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),body=element("tbody",""),tr=element("tr","");
           for(const label of ["Канал",data.date,previous.date,"Різниця, кВт·год","Зміна, %"])tr.appendChild(element("th","",label));head.appendChild(tr);
@@ -186,15 +187,15 @@ async function renderEnergyBalance(cycle,host,devices){
         }
       }
       if(s.channels){const channels=element("div","weather-stats");for(const [key,label] of Object.entries(labels)){const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(s.channels[key])+" кВт·год"));channels.appendChild(tile);}out.appendChild(channels);}
-      out.appendChild(element("h3","","Узгодження спільних лічильників"));
+      out.appendChild(element("h3","","Порівняння приростів лічильників гілок"));
       const scroll=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),rows=element("tbody","");
-      for(const label of ["Канал","Збігаються","Різні значення","Різний час","Недоступні"])tr.appendChild(element("th","",label));head.appendChild(tr);
-      for(const [key,r] of Object.entries(data.shared_comparison)){const row=element("tr","");for(const v of [labels[key]||key,r.aligned,r.different,r.unaligned,r.unavailable])row.appendChild(element("td","",String(v)));rows.appendChild(row);}
+      for(const label of ["Канал","Однакові прирости","Різні прирости","Недоступні"])tr.appendChild(element("th","",label));head.appendChild(tr);
+      for(const [key,r] of Object.entries(data.shared_comparison)){const row=element("tr","");for(const v of [labels[key]||key,r.equal,r.different,r.unavailable])row.appendChild(element("td","",String(v)));rows.appendChild(row);}
       add(table,head,rows);scroll.appendChild(table);out.appendChild(scroll);
       const detail=element("details",""),wrap=element("div","weather-table-scroll"),t=element("table",""),h=element("thead",""),r=element("tr",""),b=element("tbody","");
       detail.appendChild(element("summary","","Інтервали та нев'язка"));
       for(const title of ["Інтервал · Київ","Стан","Надходження, кВт·год","Витрати, кВт·год","Нев'язка, кВт·год"])r.appendChild(element("th","",title));h.appendChild(r);
-      const stateLabels={full:"Повний",partial:"Частковий",missing_or_invalid:"Немає коректних даних",unaligned:"Різні межі"};
+      const stateLabels={exact:"Точні межі",estimated:"Оцінено",partial:"Часткове покриття",incomplete:"Неповні дані",future:"Майбутній інтервал"};
       for(const item of data.buckets){const row=element("tr","");for(const v of [item.local_key,stateLabels[item.state]||item.state,val(item.balance?.incoming_kwh),val(item.balance?.outgoing_kwh),val(item.balance?.residual_kwh)])row.appendChild(element("td","",v));b.appendChild(row);}
       add(t,h,b);wrap.appendChild(t);detail.appendChild(wrap);out.appendChild(detail);
     }catch(_){if(current(cycle)&&token===revision&&box.open)out.replaceChildren(createEmpty("Баланс недоступний","Перевірте період та повторіть запит."));}

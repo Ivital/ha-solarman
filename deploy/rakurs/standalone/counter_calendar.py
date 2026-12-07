@@ -55,7 +55,36 @@ def joint_pv(row):
     return {"state":state,"value":None,"covered_seconds":0}
 
 
-def calendar_report(hourly,calendar):
+def branch_sum_reading(a,b):
+    """Sum branch counter deltas only over one fully covered common hour."""
+    if complete(a) and complete(b) and all(r.get("covered_seconds")==3600 for r in (a,b)):
+        return {"state":"exact" if a["state"]==b["state"]=="exact" else "estimated",
+                "value":a["value"]+b["value"],"covered_seconds":3600}
+    states={a.get("state"),b.get("state")}
+    return {"state":"future" if states=={"future"} else "invalid" if "invalid" in states else
+            "reset" if "reset" in states else "missing","value":None,"covered_seconds":0}
+
+
+def branch_hourly(hourly):
+    """Preserve separate reports; never substitute a missing peer with zero."""
+    if not all("secondary_shared" in row for row in hourly["buckets"]):
+        raise ValueError("Both counter branches are required")
+    sources=dict(hourly["sources"])
+    for key in COUNTERS[1:]:
+        sources[key]={"slots":[1,2],"key":key,"scope":"branch_sum_hypothesis",
+                      "primary":hourly["sources"].get(key)}
+    rows=[]
+    for row in hourly["buckets"]:
+        channels=dict(row["channels"])
+        for key in COUNTERS[1:]:
+            channels[key]=branch_sum_reading(channels[key],row["secondary_shared"].get(key,{}))
+        rows.append({**row,"channels":channels,"primary_branch":row["channels"]})
+    return {**hourly,"buckets":rows,"sources":sources,
+            "scope":"two_branch_gross_counter_sum_estimate",
+            "aggregation_verified":False,"physical_loss_verified":False}
+
+
+def calendar_report(hourly,calendar,*,branch_sum=False):
     """Return both per-channel and common-hour subtotals at requested resolution."""
     hours=hourly["buckets"]
     expected=hourly_windows(calendar)
@@ -64,7 +93,12 @@ def calendar_report(hourly,calendar):
     if hourly["method"]!=METHOD:raise ValueError("Unexpected method")
     if hourly["errors"]:
         return {**hourly,"state":"sample_limit","buckets":[],"reason":"incomplete_query"}
+    branch_comparison=balance(hourly)["shared_comparison"] if branch_sum else None
+    if branch_sum:
+        hourly=branch_hourly(hourly)
     report=balance(hourly)
+    if branch_sum:
+        report["shared_comparison"]=branch_comparison
     grouped=[]
     offset=0
     for lo,hi,label,local_key in calendar:
@@ -93,6 +127,8 @@ def calendar_report(hourly,calendar):
                              "residual_kwh":incoming-outgoing,"seconds":count*3600}
         if rows and "secondary_shared" in rows[0]:
             item["secondary_shared"]={k:subtotal([r["secondary_shared"][k] for r in rows]) for k in COUNTERS[1:]}
+        if branch_sum:
+            item["primary_branch"]={k:subtotal([r["primary_branch"][k] for r in rows]) for k in COUNTERS[1:]}
         grouped.append(item)
     s=report["summary"]
     v=s["channels"]
@@ -109,4 +145,6 @@ def calendar_report(hourly,calendar):
                 "full_buckets":s["matched_intervals"]},
             "consumption":consumption,
             "allocation_bounds_state":"not_evaluated_for_estimated_windows",
-            "allocation_bounds_exact_method_available":True}
+            "allocation_bounds_exact_method_available":not branch_sum,
+            **({"counter_scope":"branch_gross_sum","physical_scope_verified":False,
+                "shared_comparison_semantics":"independent_branch_deltas_not_duplicate_reports"} if branch_sum else {})}

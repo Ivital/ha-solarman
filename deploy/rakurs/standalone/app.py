@@ -1425,7 +1425,7 @@ def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=Tru
 
 
 
-def bounded_counter_profile(day,period,compare=False,calendar=False):
+def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=False):
     from . import counter_estimates as ce
     devices=parallel_registered_devices()
     buckets=profile_bounds(day,period)
@@ -1435,7 +1435,7 @@ def bounded_counter_profile(day,period,compare=False,calendar=False):
         hours=hourly_windows(buckets)
         cutoff,result,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,requests,hours)
         hourly=ce.profile(devices,hours,cutoff,result,errors,period,day.date().isoformat(),compare)
-        return calendar_report(hourly,buckets)
+        return calendar_report(hourly,buckets,branch_sum=branch_sum)
     cutoff,result,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,requests,buckets)
     return ce.profile(devices,buckets,cutoff,result,errors,period,day.date().isoformat(),compare)
 
@@ -1639,11 +1639,12 @@ def balance_report(profile):
 def energy_balance():
     day,period=energy_profile_request()
     method=request.args.get("method")
-    if method in ("bounded-v1","calendar-v1"):
+    if method in ("bounded-v1","calendar-v1","branch-calendar-v1"):
         from .counter_estimates import balance
         try:
-            report=bounded_counter_profile(day,period,compare=True,calendar=method=="calendar-v1")
-            return jsonify(serialize(report if method=="calendar-v1" else balance(report)))
+            calendar=method in ("calendar-v1","branch-calendar-v1")
+            report=bounded_counter_profile(day,period,compare=True,calendar=calendar,branch_sum=method=="branch-calendar-v1")
+            return jsonify(serialize(report if calendar else balance(report)))
         except (TimeoutError,pymysql.MySQLError):
             LOGGER.warning("Bounded counter balance unavailable")
             return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
