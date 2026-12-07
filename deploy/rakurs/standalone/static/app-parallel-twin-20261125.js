@@ -710,9 +710,8 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         range:analysisRange,setRange,rangeEditor,openArchivePoint,sharedCursor:productCharts()?.getCursor(),onCursor:sharedCursor,onArchiveDay:notifyArchiveDay,
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
         frameLoader:at=>api("/parallel/frame?mode=prior&at="+encodeURIComponent(at)),
-        historyGrid:true,
         pairedHistoryLoader:loadPairedHistoryReport,
-        commonHistoryLoader:(start,end)=>api("/history/range?net=1&method=aligned-v1&key=load_power&start="+
+        commonHistoryLoader:(start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+
           encodeURIComponent(start)+"&end="+encodeURIComponent(end)),
         historyRangeLoader:(device,key,start,end)=>api("/history/range?device="+encodeURIComponent(device)+
           "&key="+encodeURIComponent(key)+"&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)+"&resolution=auto")
@@ -799,7 +798,7 @@ function loadPairedHistoryReport(start,end){return api("/history/range?net=1&met
 async function readSystemHistory(range,cancelled=()=>false){
   const model=window.RakursV7Model;
   if(!model?.loadCommonHistory||!model?.commonHistoryRows)throw Error("Common history unavailable");
-  return model.loadAlignedHistory((start,end)=>api("/history/range?net=1&method=aligned-v1&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled);
+  return model.loadAlignedHistory((start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled);
 }
 async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedKey=null) {
   const root = element("section", compact ? "trend-section" : "trend-section full-trends");
@@ -1506,7 +1505,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-d033de6a8733d62f":key==="trends"?"git-482e66cda8f2d2bd":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-7c58ca3627ba8bcc":key==="parallel"?"git-3aa709eaeebd2971":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-d033de6a8733d62f":key==="trends"?"git-899325bceab5a8fa":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-7c58ca3627ba8bcc":key==="parallel"?"git-3aa709eaeebd2971":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

@@ -183,16 +183,24 @@ def restored_bucket(row):
     return b
 
 
-def cached_report(path,loader,lo,hi,now):
+def cached_report(path,loader,lo,hi,now,*,utc_grid=False):
     """Return None for cache miss; never round operator-selected bounds.
 
     The caller supplies a live bounded loader, so the source mapping is checked
     against current MySQL evidence and the final few minutes are not cached.
     """
-    try:
-        m.tick(lo)
-    except ValueError:
-        return None
+    if utc_grid:
+        if lo.tzinfo is not None:
+            return None
+        grid_lo=m.floor_grid(lo)
+        if grid_lo<lo:
+            grid_lo+=STEP
+    else:
+        try:
+            m.tick(lo)
+        except ValueError:
+            return None
+        grid_lo=lo
     hi=min(hi,now)
     if not lo<hi or hi-lo<=MAX_LIVE_TAIL:
         return None
@@ -202,16 +210,24 @@ def cached_report(path,loader,lo,hi,now):
             latest=db.execute("SELECT MAX(tick) FROM cache_bucket").fetchone()[0]
             if latest is None: return None
             split=min(m.floor_grid(hi-STEP),m.EPOCH+timedelta(seconds=latest+S))
-            if not lo<split<hi or hi-split>MAX_LIVE_TAIL:
+            if not grid_lo<split<hi or hi-split>MAX_LIVE_TAIL:
                 return None
             # A short current source query validates mapping and fills tail.
             tail=loader(split,hi)
             if tail["first"]!=split or tail["last"]!=hi:
                 return None
-            rows,oldest=read_fresh(db,lo,split,tail["source_signature"],now)
+            rows,oldest=read_fresh(db,grid_lo,split,tail["source_signature"],now)
         finally:
             db.close()
-        buckets=[restored_bucket(b) for b in rows]+tail["buckets"]
+        head=[]
+        if grid_lo!=lo:
+            edge=loader(lo,grid_lo)
+            if (edge["first"]!=lo or edge["last"]!=grid_lo
+                    or edge["source_signature"]!=tail["source_signature"]
+                    or len(edge["buckets"])!=1):
+                return None
+            head=edge["buckets"]
+        buckets=head+[restored_bucket(b) for b in rows]+tail["buckets"]
         covered=sum((b["covered_seconds"] for b in buckets),D(0))
         duration=sum((b["expected_seconds"] for b in buckets),D(0))
         out={**tail,"first":lo,"last":hi,"buckets":buckets,
@@ -221,6 +237,8 @@ def cached_report(path,loader,lo,hi,now):
              "history_origin":"materialized_with_live_tail",
              "materialized_buckets":len(rows),
              "materialized_oldest_refresh_utc":m.EPOCH+timedelta(seconds=oldest)}
+        if utc_grid:
+            out["history_grid"]="utc5_clipped_v1"
         # Source row counts from the tail alone are not whole-range counts.
         out.pop("streams",None)
         out.pop("soc_sources",None)
@@ -272,10 +290,11 @@ def main():
                 # the SQLite reader. No network/auth configuration changes.
                 from .app import history_range,serialize
                 os.environ["RAKURS_HISTORY_CACHE_FILE"]=str(args.sqlite)
-                def api(a,b):
+                def api(a,b,grid=False):
                     with app.test_request_context("/api/v1/history/range",query_string={
                             "net":"1","method":"aligned-v1","key":"load_power",
-                            "start":serialize(a),"end":serialize(b)}):
+                            "start":serialize(a),"end":serialize(b),
+                            **({"grid":"utc5"} if grid else {})}):
                         t=monotonic()
                         response=history_range()
                         elapsed=monotonic()-t
@@ -294,6 +313,17 @@ def main():
                 print("API_CACHE_SECONDS",round(api_seconds,3))
                 print("API_OFF_GRID_SECONDS",round(custom_seconds,3))
                 print("API_EXACT_RANGE_FALLBACK=PASS")
+                a=lo+timedelta(seconds=13)
+                b=hi+timedelta(seconds=13)
+                clipped,clipped_seconds=api(a,b,grid=True)
+                assert clipped.get("history_grid")=="utc5_clipped_v1"
+                assert clipped["first"]==serialize(a) and clipped["last"]==serialize(b)
+                assert len(clipped["buckets"])==289
+                assert clipped["buckets"][0]==serialize(loader(a,lo+STEP)["buckets"][0])
+                assert clipped["buckets"][-1]==serialize(loader(hi,b)["buckets"][0])
+                assert clipped["buckets"][1:-1]==result["buckets"][1:]
+                print("API_UTC_GRID_CLIPPED_SECONDS",round(clipped_seconds,3))
+                print("API_UTC_GRID_EXACT_EDGES=PASS")
                 print("RAKURS_V103_1_CACHE=PASS")
             print("MYSQL_WRITES=0")
         finally:

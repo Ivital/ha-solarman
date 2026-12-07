@@ -323,7 +323,10 @@
       let cursor=first;
       for(const b of report.buckets){
         const lo=historyMicros(b.start),hi=historyMicros(b.end),covered=NUM(b.covered_seconds),expected=NUM(b.expected_seconds);
-        if(lo!==cursor||hi!==Math.min(lo+300000000,last)||hi<=lo||
+        const step=300000000;
+        const boundary=aligned&&report.history_grid==="utc5_clipped_v1"?
+          (Math.floor(lo/step)+1)*step:lo+step;
+        if(lo!==cursor||hi!==Math.min(boundary,last)||hi<=lo||
            covered===null||expected!==(hi-lo)/1000000||covered<0||covered>expected||
            !["full","partial","missing"].includes(b.state)||
            (b.state==="full")!==(covered===expected)||

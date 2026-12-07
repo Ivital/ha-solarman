@@ -145,8 +145,7 @@ async function renderTrends(cycle) {
   if(!current(cycle))return;
   const stamps=devices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
   const latest=stamps.length?Math.max(...stamps):Date.now();
-  const gridEnd=Math.floor(latest/300000)*300000;
-  if(!ranges.analysis)setRange(ranges.overview?.start??(gridEnd-24*3600000),ranges.overview?.end??gridEnd);
+  if(!ranges.analysis)setRange(ranges.overview?.start??(latest-24*3600000),ranges.overview?.end??latest);
   main.appendChild(rangeEditor(ranges.analysis,render));
   // The Graphs route leads with time series, then comparison and energy
   // accounting. Keep independent reads concurrent and the detailed report

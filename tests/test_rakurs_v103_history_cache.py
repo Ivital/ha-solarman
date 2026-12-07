@@ -60,6 +60,23 @@ class Cache(unittest.TestCase):
         self.assertEqual(result["last"],hi)
         self.assertIsNone(c.cached_report(self.path,self.loader,lo+timedelta(seconds=1),hi,hi))
 
+    def test_utc_grid_preserves_both_exact_boundaries(self):
+        lo=T-timedelta(hours=23)+timedelta(seconds=13)
+        hi=T+timedelta(seconds=13)
+        self.assertIsNone(c.cached_report(self.path,self.loader,lo,hi,hi))
+        result=c.cached_report(self.path,self.loader,lo,hi,hi,utc_grid=True)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["history_grid"],"utc5_clipped_v1")
+        self.assertEqual(result["first"],lo)
+        self.assertEqual(result["last"],hi)
+        self.assertEqual(len(result["buckets"]),277)
+        buckets=result["buckets"]
+        self.assertEqual(buckets[0]["expected_seconds"],D(287))
+        self.assertEqual(buckets[-1]["expected_seconds"],D(13))
+        self.assertTrue(all(a["end"]==b["start"] for a,b in zip(buckets,buckets[1:])))
+        self.assertTrue(all(b["expected_seconds"]==D(300) for b in buckets[1:-1]))
+        self.assertEqual(sum(b["expected_seconds"] for b in buckets),D(23*3600))
+
     def test_mixed_signature_and_stale_fail_closed(self):
         lo=T-timedelta(hours=23)
         self.assertIsNone(c.cached_report(self.path,lambda a,b:report(a,b,"b"*64),lo,T,T))

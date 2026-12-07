@@ -153,3 +153,24 @@ test("actual system history request helper uses one net request per day",async()
  await assert.rejects(read({start:T,end:T+DAY},()=>true),/Cancelled/);
  assert.equal(calls.length,2);
 });
+
+test("UTC grid preserves exact range, clipped edges and all eight aligned channels",async()=>{
+ const lo=T+13000,hi=T+613000;
+ const make=()=>{
+  const a=new Date(lo).toISOString(),b=new Date(hi).toISOString();
+  const r=report(a,b);
+  r.history_grid="utc5_clipped_v1";
+  r.buckets=[...report(a,new Date(T+300000).toISOString()).buckets,
+   ...report(new Date(T+300000).toISOString(),b).buckets];
+  return r;
+ };
+ const all=await M.loadAlignedHistory(async()=>make(),lo,hi);
+ assert.equal(all.load.length,3);
+ assert.equal(all.load[0].intervalStart,lo*1000);
+ assert.equal(all.load[2].intervalEnd,hi*1000);
+ assert.equal(all.load[0].intervalEnd,(T+300000)*1000);
+ assert.equal(all.load[2].intervalStart,(T+600000)*1000);
+ assert.equal(Object.keys(all).length,8);
+ for(const k of Object.keys(all))assert.deepEqual(all[k].map(p=>p.timestamp),all.load.map(p=>p.timestamp));
+ await assert.rejects(M.loadAlignedHistory(async()=>{const r=make();delete r.history_grid;return r},lo,hi),/Invalid common history bucket/);
+});

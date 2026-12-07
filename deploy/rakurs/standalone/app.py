@@ -3059,7 +3059,8 @@ def history_range():
                 if cache_file:
                     from .history_cache import cached_report
                     report=cached_report(cache_file,live,start,end,
-                                         one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"])
+                                         one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"],
+                                         utc_grid=request.args.get("grid")=="utc5")
                 if report is None:
                     report=live(start,end)
             else:
