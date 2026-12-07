@@ -294,7 +294,7 @@ INSERT INTO rakurs_signals(signal_key,label_uk,unit,verified,verification_note)
 VALUES ('pv_energy_total','PV counter','кВт·год',0,'CI fixture'),
        ('grid_import_total','Import counter','кВт·год',0,'CI fixture');
 INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
-SELECT 2,s.id,t.stamp,t.stamp,CASE WHEN s.signal_key='pv_energy_total' THEN t.pv ELSE t.imp END,'generated','ci_energy_counter'
+SELECT 2,s.id,t.stamp,t.stamp,CASE WHEN s.signal_key='pv_energy_total' THEN t.pv ELSE t.imp END,'good','ci_energy_counter'
 FROM rakurs_signals s CROSS JOIN (
   SELECT '2026-11-25 00:00:00' AS stamp,10.5 AS pv,7 AS imp
   UNION ALL SELECT '2026-11-25 00:10:00',11.7,3
@@ -481,6 +481,12 @@ with patch.object(module, "selected_overview_device_id", return_value=2), patch.
         assert items["grid_import_total"]["value"] is None, items
         assert items["grid_import_total"]["decreases"] == 1
         assert data["start"] == "2026-11-24T22:00:00Z", data
+    # Generated archival values must never become accepted counter energy.
+    with module.app.test_request_context("/api/v1/energy?period=range&start=2026-10-25T04:00:00Z&end=2026-10-25T06:00:00Z"):
+        generated = {r["key"]: r for r in module.energy().get_json()["counters"]}
+        assert generated["pv_energy_total"]["samples"] == 2, generated
+        assert generated["pv_energy_total"]["value"] is None, generated
+        assert generated["grid_import_total"]["value"] is None, generated
     with module.app.test_request_context("/api/v1/latest?keys=pv_energy_total,grid_import_total"):
         result = module.latest().get_json()
         assert Decimal(result["values"]["pv_energy_total"]["value_decimal"]) == Decimal("13.7")
