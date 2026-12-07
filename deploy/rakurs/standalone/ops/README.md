@@ -1,5 +1,12 @@
-# RAKURS V103.3 consolidation
+# RAKURS — експлуатація та контроль версій
 
-Accepted application: 67cb5a2bc517a50aa438210333684016e7150090. The operational scripts in ops are pinned recovery/deployment recipes for that historical release, not a generic rolling deploy. The canonical runtime layout is ops/runtime-layout.json; the older release_manifest.txt and parallel_release_manifest.txt are historical installers and are not a complete current runtime inventory. Never publish legacy static files or copy server-specific credentials into GitHub.
+Прийнятий прикладний код V103.3: 67cb5a2bc517a50aa438210333684016e7150090. Контрольний тег: `rakurs-v103.3-verified` (385/385 файлів, CI main 6/6). Поточний код — тільки main, зміни через перевірений коміт після зелених обох workflow.
 
-The 2026-12-07 reconciliation confirmed all 90 installed web files, 15 poller files, 5 decoder files, 36 public assets and the current base web unit. The rollup source mirror requires separate reconciliation, and recovery directories are not part of the live source tree. Preserve all local operational drop-ins until reviewed; never overwrite gateway allowlists or site profiles. The history-cache units are captured in ops/systemd. Main should receive only the accepted code and these operational artifacts, not the rejected V102 experiment. Both CI workflows must pass the exact consolidation commit before promotion.
+- `runtime-layout.json` — склад вебзастосунку, poller, decoder і публічних ресурсів. Rollup має окрему копію дерева standalone без ops і резервних каталогів.
+- `systemd/` — перевірені шаблони таймера та служби кешу.
+- `deploy_v103_2_history_cache.sh`, `reconcile_v103_3_web.sh`, `reconcile_v103_3_rollup.sh` — історичні, прив'язані до конкретних комітів сценарії приймання. Не використовувати для універсального оновлення.
+- `cleanup_retired_rollup_files.py` — контрольована синхронізація лише вилучених застарілих скриптів і зміненої документації після очищення репозиторію. Не змінює робочі Python/JS/SQL-модулі.
+
+`release_manifest.txt` і `parallel_release_manifest.txt` — історичні інсталятори, не повний опис поточного середовища. Не публікувати застарілі ресурси. Локальні конфігурації обладнання, облікові дані, профілі та адреси шлюзів не копіювати до GitHub. Не змінювати їх автоматично.
+
+Перевіряти цілісність усіх компонентів і працюючих служб перед прийманням. Резервні копії не є активним кодом.
