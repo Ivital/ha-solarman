@@ -55,10 +55,6 @@ class _SegmentCursor:
         t,u,a,delta,dt=self.segment
         if right>u:
             return None
-        if not delta:
-            self.last_time=right
-            self.last_value=a
-            return a,a
         aa=(self.last_value if self.last_time==left else
             a+delta*seconds(left-t)/dt)
         bb=a+delta*seconds(right-t)/dt
