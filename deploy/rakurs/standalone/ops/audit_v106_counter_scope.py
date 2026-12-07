@@ -51,7 +51,7 @@ def main():
         buckets = profile_bounds(args.date, "day")
         requests = [(slot, key) for slot in (1, 2) for key in ce.COUNTERS]
         cutoff, readings, errors = ce.load_estimates(open_db, archive_signal_evidence, devices, requests, buckets)
-        emit("COUNTER_ERRORS", errors)
+        emit("COUNTER_ERRORS", {str(k):v for k,v in errors.items()})
         if errors:
             raise RuntimeError("Incomplete counter query")
         lo, hi = buckets[0][0], buckets[-1][1]
