@@ -3,9 +3,6 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# HACS
-custom_components/solarman/inverter_definitions/custom/
-
 # Deye monitor: local state and secrets are never versioned
 deploy/.env
 deploy/data/
