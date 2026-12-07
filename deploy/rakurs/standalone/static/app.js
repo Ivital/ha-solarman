@@ -710,6 +710,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         range:analysisRange,setRange,rangeEditor,openArchivePoint,sharedCursor:productCharts()?.getCursor(),onCursor:sharedCursor,onArchiveDay:notifyArchiveDay,
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
         frameLoader:at=>api("/parallel/frame?mode=prior&at="+encodeURIComponent(at)),
+        pairedHistoryLoader:loadPairedHistoryReport,
         commonHistoryLoader:(start,end)=>api("/history/range?net=1&key=load_power&start="+
           encodeURIComponent(start)+"&end="+encodeURIComponent(end)),
         historyRangeLoader:(device,key,start,end)=>api("/history/range?device="+encodeURIComponent(device)+
@@ -793,6 +794,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     element("span", "", "Збережені показники MySQL"));
   main.appendChild(footer);
 }
+function loadPairedHistoryReport(start,end){return api("/history/range?net=1&method=paired-v1&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end));}
 async function readSystemHistory(range,cancelled=()=>false){
   const model=window.RakursV7Model;
   if(!model?.loadCommonHistory||!model?.commonHistoryRows)throw Error("Common history unavailable");
@@ -878,8 +880,15 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     bodies.forEach(body => body.replaceChildren(element("p", "subtle", "Завантаження графіка…")));
     const range=!compact&&analysisRange?{...analysisRange}:null;
     const commonKeys=new Set(["pv_power","load_power","grid_power","battery_power"]);
-    const commonRequest=range?readSystemHistory(range,()=>!current(cycle)||index!==requestIndex):null;
+    let paired=null,pairedFailed=false;
+    if(range&&range.end-range.start<=600000){try{paired=await window.RakursV7Model.loadPairedHistory(loadPairedHistoryReport,range.start,range.end,()=>!current(cycle)||index!==requestIndex);}catch(_error){pairedFailed=true;}}
+    if(!current(cycle)||index!==requestIndex)return;
+    const usePaired=pairedFailed||!!(paired&&!paired.empty);
+    const commonRequest=range&&!usePaired?readSystemHistory(range,()=>!current(cycle)||index!==requestIndex):null;
+    const description=title.querySelector("p");
+    if(!compact&&description)description.textContent=usePaired?"MySQL · Парні пакети; спільні потужності — розрахункова сума; SOC — Deye №1. Час за Києвом.":"MySQL · спільні потужності — середні за інтервал до 5 хв; SOC — опорний звіт. Час за Києвом.";
     const results=await Promise.allSettled(series.map(async([key])=>{
+      if(usePaired){if(pairedFailed)throw Error("Paired history unavailable");return window.RakursV7Model.pairedHistoryRows(paired,key);}
       if(range&&commonKeys.has(key))return window.RakursV7Model.commonHistoryRows(await commonRequest,key);
       if(range){
         if(!sharedKey)throw Error("Reference SOC source unavailable");
@@ -935,14 +944,14 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
         body.appendChild(createEmpty("Немає вимірювань", "За вибраний період записів немає."));
         return;
       }
-      const common=result.value.resolution==="common_bucket_mean";
+      const common=result.value.resolution==="common_bucket_mean",paired=result.value.resolution==="physical_batch_v1";
       const currentValue = numeric[numeric.length - 1].value_decimal;
       body.appendChild(element("strong", "trend-latest", pretty(Number(currentValue)) +
         " " + series[i][2]));
       const values=numeric.map(p=>Number(p.value_decimal));
       body.appendChild(element("p","subtle",(common?"Мін./макс. середніх · ":"Мін./макс. · ")+pretty(Math.min(...values))+" / "+pretty(Math.max(...values))+" "+series[i][2]));
       const key=series[i][0];
-      const domain=!compact?{...range,key,...(common?{label:series[i][1]+" · середнє за інтервал",maxGap:300000}:{}),onSelect:(stamp,exact)=>{
+      const domain=!compact?{...range,key,...(common?{label:series[i][1]+" · середнє за інтервал",maxGap:300000}:paired?{label:series[i][1]+" · парний пакет",maxGap:25000}:{}),onSelect:(stamp,exact)=>{
         const group=grid.querySelectorAll(".product-timeseries");
         for(const graph of group)graph.showStamp?.(stamp,key,exact);
         tooltip.replaceChildren(element("strong","",time(new Date(stamp).toISOString())));
@@ -953,7 +962,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
           const value=response?.points.find(p=>response.resolution==="common_bucket_mean"?
             (cursorStamp!==null&&p.interval_start_utc<=cursorStamp&&cursorStamp<p.interval_end_utc):
             exact&&productCharts()?productCharts().canonical(p.observed_at_utc)===productCharts().canonical(exact):Date.parse(p.observed_at_utc)===stamp);
-          const suffix=response?.resolution==="common_bucket_mean"?" · середнє за інтервал":"";
+          const suffix=response?.resolution==="common_bucket_mean"?" · середнє за інтервал":response?.resolution==="physical_batch_v1"?" · парний пакет":"";
           const entry=element(series[j][0]===key?"strong":"span","",series[j][1]+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]+suffix:"—"));
           tooltip.appendChild(entry);
           if(readout)readout.textContent=time(new Date(stamp).toISOString())+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]+suffix:"—");
@@ -964,7 +973,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
       if(!compact){
         const readout=element("strong","period-reading");
         const action=element("button","settings-save","Відкрити в архіві");
-        if(common){action.disabled=true;action.title="Середнє за інтервал не є записом окремого інвертора.";}else action.onclick=()=>openArchivePoint(key,graph.querySelector(".product-timeseries")?.dataset.stamp||numeric.at(-1).observed_at_utc,sharedKey);
+        if(common||paired){action.disabled=true;action.title=paired?"Координата парного пакета не є часом кожного окремого вимірювання.":"Середнє за інтервал не є записом окремого інвертора.";}else action.onclick=()=>openArchivePoint(key,graph.querySelector(".product-timeseries")?.dataset.stamp||numeric.at(-1).observed_at_utc,sharedKey);
         add(body,readout,action);
       }
       body.appendChild(element("p", "subtle", (common?"Середні за інтервал · "+numeric.length+" повних / "+points.length+" · ":result.value.resolution==="extrema"?"Деталізація: "+points.length+" із "+result.value.sample_count+" · ":"") + points.length +
