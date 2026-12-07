@@ -6,6 +6,7 @@ FC03/04 probe and raw archive are used. Candidate decoding stays offline.
 from time import monotonic
 from .config_api import validate_ip
 from .poll_worker import poll_probe, ready_devices
+from . import persistent_rtu
 from .modbus_archive import normalize, persist
 from .register_decoder import plan_candidate_reads
 import os
@@ -92,6 +93,9 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
             if frame["status"] != "ok" or receipt["status"] != "saved" or item["quality"] != "good":
                 state = "partial"
                 break
+        except persistent_rtu.ProbeDeferred:
+            state = "transport_deferred"
+            break
         except (OSError, ValueError, RuntimeError) as exc:
             state = "failed_" + type(exc).__name__
             break
