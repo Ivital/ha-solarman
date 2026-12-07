@@ -40,7 +40,7 @@ def build_history(streams,lo,hi,*,soc_streams=None):
             i=max(0,bisect_right(ts,left)-1)
             j=min(len(ts),bisect_left(ts,right)+1)
             sliced[k]=streams[k][i:j]
-        r=estimate_window(sliced,left,right)
+        r=estimate_window(sliced,left,right,branch_channels=("pv",) if aligned else ())
         duration=seconds(right-left)
         coverage=r["covered_seconds"]
         covered+=coverage
