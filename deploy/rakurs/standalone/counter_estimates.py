@@ -89,7 +89,8 @@ def profile(devices,buckets,cutoff,results,errors,period,day,compare=False):
         if compare:
             row["secondary_shared"]={k:results.get((2,k),missing)[i] for k in COUNTERS[1:]}
         output.append(row)
-    return {"state":"sample_limit" if errors else "available",
+    present=any(r["covered_seconds"] for series in results.values() for r in series)
+    return {"state":"sample_limit" if errors else "available" if present else "no_data",
             "method":METHOD,"period":period,"date":day,"cutoff_utc":cutoff,
             "aggregation_verified":False,"physical_loss_verified":False,
             "scope":"separate_pv_primary_slot_shared_counter_estimate",
@@ -180,7 +181,7 @@ def heatmap(devices,buckets,cutoff,results,errors,metric,members):
                       "fold":local.fold,"offset":local.strftime("%z"),"state":state,
                       "value":value,"readings":readings})
     return {"method":METHOD,"metric":metric,"unit":"kWh","aggregation_verified":False,"cutoff_utc":cutoff,
-            "state":"sample_limit" if errors else "available",
+            "state":"sample_limit" if errors else "available" if any(c["value"] is not None or any(r["covered_seconds"] for r in c["readings"]) for c in cells) else "no_data",
             "summary":{"expected_hours":len(cells),"counts":counts,
                        "exact_total_kwh":totals["exact"] if counts.get("exact") else None,
                        "estimated_total_kwh":totals["estimated"] if counts.get("estimated") else None,
