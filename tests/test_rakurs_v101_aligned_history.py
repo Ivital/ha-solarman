@@ -50,6 +50,36 @@ class AlignedHistoryTest(unittest.TestCase):
         self.assertEqual(result["buckets"][0]["aligned_values"]["soc"],D(71))
         self.assertEqual(result["buckets"][0]["aligned_values"]["soc-other"],D(71))
         self.assertEqual(len(result["soc_sources"]),2)
+    def test_slim_history_matches_full_decimal_integrals(self):
+        from standalone.energy_common_window import estimate_window
+        lo=datetime(2026,12,7)
+        hi=lo+timedelta(minutes=5)
+        for seed in range(12):
+            streams={}
+            for did,ch in KEYS:
+                offset=(seed+did*3+len(ch))%9
+                vals=[]
+                for i in range(-1,33):
+                    t=lo+timedelta(seconds=10*i+offset)
+                    v=D((i*17+did*13+seed)%49-24)/D(7)
+                    if ch in ("pv","load"): v=abs(v)
+                    if seed%3==0 and ch=="pv": v=D(0)
+                    if seed%4==0 and ch=="grid" and 8<=i<=22: continue
+                    vals.append((t,v))
+                streams[did,ch]=vals
+            full=estimate_window(streams,lo,hi)
+            slim=estimate_window(streams,lo,hi,branch_channels=("pv",))
+            self.assertEqual(slim["covered_seconds"],full["covered_seconds"])
+            self.assertEqual(slim["net"],full["net"])
+            if full["branches"] is not None:
+                for did in ("1","2"):
+                    self.assertEqual(slim["branches"][did]["pv"],full["branches"][did]["pv"])
+            result=build_history(streams,lo,hi,soc_streams={})
+            self.assertEqual(result["covered_seconds"],full["covered_seconds"])
+            for ch in ("pv","load","grid","battery"):
+                if full["net"] is not None:
+                    self.assertEqual(result["buckets"][0]["channels"][ch]["positive_kwh"],full["net"][ch]["positive_kwh"])
+                    self.assertEqual(result["buckets"][0]["channels"][ch]["negative_kwh"],full["net"][ch]["negative_kwh"])
     def test_power_soc_same_intervals(self):
         lo=datetime(2026,12,7)
         hi=lo+timedelta(minutes=15)
