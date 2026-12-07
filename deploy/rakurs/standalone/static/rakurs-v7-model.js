@@ -301,11 +301,24 @@
     let signature=null;
     const buckets=[];
     const extra=["pv1","pv2","soc","soc-other"],channels=aligned?[...COMMON_CHANNELS,...extra]:COMMON_CHANNELS;
+    // At most two independent day requests, consumed in chronological order.
+    // Legacy callers keep their serial contract; aligned charts share one wave.
+    let wave=[];
     for(let left=start;left<end;){
       if(cancelled())throw Error("Cancelled history");
       const right=Math.min(end,left+86400000);
-      const report=await loader(new Date(left).toISOString(),new Date(right).toISOString());
+      if(!wave.length){
+        const request=(a,b)=>Promise.resolve().then(()=>{
+          if(cancelled())throw Error("Cancelled history");
+          return loader(new Date(a).toISOString(),new Date(b).toISOString());
+        }).then(value=>({value}),error=>({error}));
+        wave.push(request(left,right));
+        if(aligned&&right<end)wave.push(request(right,Math.min(end,right+86400000)));
+      }
+      const settled=await wave.shift();
       if(cancelled())throw Error("Cancelled history");
+      if("error" in settled)throw settled.error;
+      const report=settled.value;
       if(!report||report.scope!=="common_eight_stream_history"||report.method!==COMMON_HISTORY_METHOD||
          report.estimated!==true||report.aggregation_verified!==false||report.physical_loss_verified!==false||
          report.resolution!=="common_bucket_mean"||report.bucket_seconds!==300||
