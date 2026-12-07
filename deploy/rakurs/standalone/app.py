@@ -610,7 +610,7 @@ def insert_exact_sample(frames, conflicts, stamp, slot, key, value):
     return False
 
 
-def inverter_analytics_report(samples,devices,start,end):
+def inverter_analytics_report(samples,devices,start,end,aligned=False):
     slots={d["id"]:int(d["slot_no"]) for d in devices}
     frames={}
     conflicts=set()
@@ -633,6 +633,21 @@ def inverter_analytics_report(samples,devices,start,end):
         comparisons[key]={"slot1":inverter_sample_statistics([(t,a) for t,a,b in pairs]),
                           "slot2":inverter_sample_statistics([(t,b) for t,a,b in pairs]),
                           "absolute_difference":inverter_sample_statistics([(t,abs(a-b)) for t,a,b in pairs])}
+    aligned_comparisons={}
+    if aligned:
+        from .temporal_alignment import paired_signal_frames,MAX_PAIR_SKEW_SECONDS
+        for key in INVERTER_ANALYTICS_KEYS:
+            pairs=paired_signal_frames(ordered_frames,key)
+            n1=sum((1,key) in f for _,f in ordered_frames)
+            n2=sum((2,key) in f for _,f in ordered_frames)
+            aligned_comparisons[key]={
+                "slot1":inverter_sample_statistics([(t,a) for t,a,u,b in pairs]),
+                "slot2":inverter_sample_statistics([(u,b) for t,a,u,b in pairs]),
+                "absolute_difference":inverter_sample_statistics([(max(t,u),abs(a-b)) for t,a,u,b in pairs]),
+                "matched_pairs":len(pairs),"slot1_samples":n1,"slot2_samples":n2,
+                "unmatched_slot1":n1-len(pairs),"unmatched_slot2":n2-len(pairs),
+                "max_skew_seconds":max((abs((t-u).total_seconds()) for t,a,u,b in pairs),default=None),
+                "allowed_skew_seconds":MAX_PAIR_SKEW_SECONDS}
     inverters=[]
     for d in sorted(devices,key=lambda d:d["slot_no"]):
         slot=int(d["slot_no"])
@@ -665,7 +680,10 @@ def inverter_analytics_report(samples,devices,start,end):
             "frame_count":len(frames),"invalid_samples":invalid,"conflicting_samples":len(conflicts),
             "inverters":inverters,"comparisons":comparisons,
             "active_power_floor_kw":Decimal("0.1"),"method":"exact_timestamp_unweighted_sample_statistics",
-            "efficiency_verified":False,"physical_topology_verified":False}
+            "efficiency_verified":False,"physical_topology_verified":False,
+            **({"aligned_comparisons":aligned_comparisons,
+                "comparison_method":"mutual_nearest_unique_2s_unweighted",
+                "comparison_physical_simultaneity_verified":False} if aligned else {})}
 
 
 def analytics_sample_rows(devices,keys,start,end,legacy=False,v74=False):
@@ -728,11 +746,12 @@ def inverter_analytics():
     buckets=profile_bounds(selected,"day")
     start,end=buckets[0][0],buckets[-1][1]
     devices=parallel_registered_devices()
-    if not devices:return jsonify(serialize(inverter_analytics_report([],[],start,end)))
+    aligned=request.args.get("alignment")=="bounded-v1"
+    if not devices:return jsonify(serialize(inverter_analytics_report([],[],start,end,aligned=aligned)))
     samples=timed_stage("samples",analytics_sample_rows,devices,INVERTER_ANALYTICS_KEYS,start,end)
     if len(samples)>INVERTER_ANALYTICS_LIMIT:
         return jsonify({"state":"sample_limit","limit":INVERTER_ANALYTICS_LIMIT,"inverters":[],"comparisons":{}})
-    report=timed_stage("report",inverter_analytics_report,samples,devices,start,end)
+    report=timed_stage("report",inverter_analytics_report,samples,devices,start,end,aligned=aligned)
     return timed_stage("encoding",lambda:jsonify(serialize(report)))
 
 
@@ -1406,9 +1425,25 @@ def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=Tru
 
 
 
+def bounded_counter_profile(day,period,compare=False):
+    from . import counter_estimates as ce
+    devices=parallel_registered_devices()
+    buckets=profile_bounds(day,period)
+    requests=[(1,k) for k in ce.COUNTERS]+[(2,k) for k in (ce.COUNTERS if compare else ("pv_energy_total",))]
+    cutoff,result,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,requests,buckets)
+    return ce.profile(devices,buckets,cutoff,result,errors,period,day.date().isoformat(),compare)
+
+
 @app.get("/api/v1/energy/profile")
 def energy_profile():
-    return jsonify(serialize(build_energy_profile(*energy_profile_request())))
+    day,period=energy_profile_request()
+    if request.args.get("method")=="bounded-v1":
+        try:return jsonify(serialize(bounded_counter_profile(day,period)))
+        except (TimeoutError,pymysql.MySQLError):
+            LOGGER.warning("Bounded counter profile unavailable")
+            return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
+                            "reason":"archive_read_or_budget_unavailable","buckets":[],"aggregation_verified":False})
+    return jsonify(serialize(build_energy_profile(day,period)))
 
 
 BALANCE_CHANNELS=("pv1","pv2",*ENERGY_COUNTERS[1:])
@@ -1596,6 +1631,13 @@ def balance_report(profile):
 @app.get("/api/v1/energy/balance")
 def energy_balance():
     day,period=energy_profile_request()
+    if request.args.get("method")=="bounded-v1":
+        from .counter_estimates import balance
+        try:return jsonify(serialize(balance(bounded_counter_profile(day,period,compare=True))))
+        except (TimeoutError,pymysql.MySQLError):
+            LOGGER.warning("Bounded counter balance unavailable")
+            return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
+                            "reason":"archive_read_or_budget_unavailable","buckets":[],"aggregation_verified":False})
     return jsonify(serialize(balance_report(build_energy_profile(day,period,compare_shared=True))))
 
 
@@ -1968,7 +2010,7 @@ def anomaly_sample_rows(devices,start,end):
     return analytics_sample_rows(devices,ANOMALY_SAMPLE_KEYS,start,end)
 
 
-def anomaly_report(profile,devices,samples,history):
+def anomaly_report(profile,devices,samples,history,aligned=False):
     """Group observations per rule/channel/hour. Missing tests never imply normality."""
     from bisect import bisect_right
     buckets=profile["buckets"]
@@ -2069,18 +2111,43 @@ def anomaly_report(profile,devices,samples,history):
             pv,p1,p2=(f.get((slot,k)) for k in ("pv_power","pv1_power","pv2_power"))
             if None not in (pv,p1,p2) and max(pv,p1+p2)>=Decimal("0.1"):
                 check("pv_sum_residual","consistency",i,slot,"pv_power",stamp,pv-p1-p2,max(pv,p1+p2))
-        a,b=(f.get((slot,"pv_power")) for slot in (1,2))
-        if None not in (a,b) and max(a,b)>=Decimal("1"):
-            check("pv_pair_difference","observation",i,1,"pv_power",stamp,a-b,max(a,b))
-        a,b=(f.get((slot,"battery_soc")) for slot in (1,2))
-        if None not in (a,b):
-            check("soc_pair_difference","consistency",i,2,"battery_soc",stamp,b-a,max(a,b))
+        if not aligned:
+            a,b=(f.get((slot,"pv_power")) for slot in (1,2))
+            if None not in (a,b) and max(a,b)>=Decimal("1"):
+                check("pv_pair_difference","observation",i,1,"pv_power",stamp,a-b,max(a,b))
+            a,b=(f.get((slot,"battery_soc")) for slot in (1,2))
+            if None not in (a,b):
+                check("soc_pair_difference","consistency",i,2,"battery_soc",stamp,b-a,max(a,b))
+    alignment={}
+    if aligned:
+        from .temporal_alignment import paired_signal_frames
+        sorted_frames=sorted(frames.items())
+        for key in ("pv_power","battery_soc"):
+            pairs=paired_signal_frames(sorted_frames,key)
+            matched=0
+            crossed=0
+            for t,a,u,b in pairs:
+                i=bisect_right(starts,t)-1
+                j=bisect_right(starts,u)-1
+                if i!=j or not 0<=i<len(buckets):
+                    crossed+=1
+                    continue
+                matched+=1
+                stamp=max(t,u)
+                if key=="pv_power" and max(a,b)>=Decimal("1"):
+                    check("pv_pair_difference","observation",i,1,key,stamp,a-b,max(a,b))
+                elif key=="battery_soc":
+                    check("soc_pair_difference","consistency",i,2,key,stamp,b-a,max(a,b))
+            alignment[key]={"matched_within_hour":matched,"crossed_hour_excluded":crossed,
+                            "slot1_samples":sum((1,key) in f for _,f in sorted_frames),
+                            "slot2_samples":sum((2,key) in f for _,f in sorted_frames)}
     ordered=sorted(events.values(),key=lambda e:(e["start"],e["category"],e["rule"],e["slot"] or 0,e["signal_key"] or ""))
     return {"state":"available" if evaluated else "no_data","date":profile["date"],
             "events":ordered,"evaluated":evaluated,"sample_state":sample_state,"valid_frame_count":len(frames),
             "invalid_samples":invalid,"conflicting_samples":len(conflicts),"thresholds":ANOMALY_RULES,"physical_fault_verified":False,
             "expected_hours":len(buckets),"full_balance_hours":balance["summary"]["full_buckets"],
-            "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY}
+            "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY,
+            **({"sample_alignment":alignment,"comparison_method":"mutual_nearest_unique_2s_unweighted"} if aligned else {})}
 
 
 def anomaly_counter_inputs(day,buckets,devices,today,legacy=False):
@@ -2120,7 +2187,7 @@ def parallel_anomalies():
     profile,history=timed_stage("counters_baseline",anomaly_counter_inputs,day,buckets,devices,today)
     samples=timed_stage("samples",anomaly_sample_rows,devices,buckets[0][0],buckets[-1][1])
     if len(samples)>INVERTER_ANALYTICS_LIMIT:samples=None
-    report=timed_stage("report",anomaly_report,profile,devices,samples,history)
+    report=timed_stage("report",anomaly_report,profile,devices,samples,history,aligned=request.args.get("alignment")=="bounded-v1")
     return timed_stage("encoding",lambda:jsonify(serialize(report)))
 
 
@@ -2379,6 +2446,18 @@ def energy_heatmap():
         abort(400,description="Некоректний місяць або показник")
     buckets=heatmap_month_bounds(month)
     devices=timed_stage("inventory",parallel_registered_devices)
+    if request.args.get("method")=="bounded-v1":
+        if wire_format!="full":abort(400,description="Оцінки меж: використовуйте повний формат")
+        from . import counter_estimates as ce
+        members=HEATMAP_METRICS[metric]
+        try:
+            cutoff,result,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,members,buckets)
+            report=ce.heatmap(devices,buckets,cutoff,result,errors,metric,members)
+            return jsonify(serialize({"month":month,**report}))
+        except (TimeoutError,pymysql.MySQLError):
+            LOGGER.warning("Bounded counter heatmap unavailable")
+            return jsonify({"state":"unavailable","method":ce.METHOD,"reason":"archive_read_or_budget_unavailable",
+                            "cells":[],"aggregation_verified":False})
     slots={int(d["slot_no"]):d for d in devices}
     found={}
     selected=[(slot,key,slots[slot]["id"]) for slot,key in HEATMAP_METRICS[metric] if slot in slots]
