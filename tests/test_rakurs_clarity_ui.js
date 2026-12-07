@@ -155,12 +155,12 @@ function prepare(mode = "seeded") {
         buckets.push({start:new Date(t).toISOString(),end:new Date(end).toISOString(),
           state:missing?"missing":"full",covered_seconds:missing?0:seconds,expected_seconds:seconds,
           channels:Object.fromEntries(Object.entries({pv:5.1,load:6.4,battery:1.3,grid:0})
-            .map(([k,v])=>[k,{mean_kw:missing?null:v}]))});
+            .map(([k,v])=>[k,{mean_kw:missing?null:v}])),aligned_values:{pv1:missing?null:2.5,pv2:missing?null:2.6,soc:missing?null:72,"soc-other":missing?null:73}});
       }
       return {ok:true,json:async()=>({scope:"common_eight_stream_history",
         method:"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
         estimated:true,aggregation_verified:false,physical_loss_verified:false,
-        resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"a".repeat(64),
+        resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"a".repeat(64),aligned_axis:"interval_midpoint_utc_v1",soc_method:"bounded_interval_mean",aligned_channels:["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
         state:missing?"unavailable":"estimated",first:new Date(lo).toISOString(),
         last:new Date(hi).toISOString(),buckets})};
     }
@@ -765,7 +765,8 @@ async function run() {
     assert(!q.has("device"));
     if(i)assert.equal(q.get("start"),common[i-1].get("end"));
   }
-  assert(requests.some(q=>q.get("key")==="battery_soc"&&Date.parse(q.get("end"))-Date.parse(q.get("start"))===168*3600000));
+  assert(common.every(q=>q.get("method")==="aligned-v1"));
+  assert(!requests.some(q=>q.get("key")==="battery_soc"&&q.get("net")!=="1"),"No independent SOC query on the system trend");
   console.log("CLARITY_TRENDS_24_72_168=PASS");
 
   app.loc.hash="#/modbus";

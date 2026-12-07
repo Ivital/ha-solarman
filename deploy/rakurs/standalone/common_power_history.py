@@ -69,7 +69,7 @@ def build_history(streams,lo,hi,*,soc_streams=None):
                 points=soc_streams.get(did,[])[i:j]
                 area=integrate(points,left,right,nonnegative=True) if points and all(v.is_finite() and 0<=v<=100 for _,v in points) else None
                 values["soc" if did==1 else "soc-other"]=(area["positive"]-area["negative"])*3600/duration if area is not None else None
-            bucket["aligned_values"]=values
+            bucket["aligned_values"]={k:v.quantize(D("0.000000001")) if v is not None else None for k,v in values.items()}
         buckets.append(bucket)
         left=right
     duration=seconds(hi-lo)

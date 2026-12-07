@@ -234,6 +234,9 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     lag=7 if mode=="prior" and scenario=="dense" and i==2 and k=="pv_power" else 0
                     stamp=at
+                    if mode=="prior" and scenario=="minute-prior":
+                        requested=datetime.fromisoformat(at.replace("Z","+00:00"))
+                        stamp=requested.replace(hour=(requested.hour//2)*2,minute=0,second=0,microsecond=0).isoformat(timespec="microseconds").replace("+00:00","Z")
                     if lag:
                         stamp=(datetime.fromisoformat(at.replace("Z","+00:00"))-timedelta(seconds=lag)).isoformat(timespec="microseconds").replace("+00:00","Z")
                     values[k]={**v,"observed_at_utc":stamp}
@@ -867,6 +870,7 @@ def run():
                 page.get_by_role("button",name="Останній запис",exact=True).click()
                 page.wait_for_function("document.querySelector('.rakurs-energy-section input[type=date]')?.value==='2026-11-25'")
                 minute=page.get_by_label("Архівна дата й час за Києвом");assert minute.is_visible()
+                server.scenario="minute-prior"
                 minute.fill("2026-11-24T12:00");page.locator("#archive-minute-form button").click()
                 page.wait_for_function("document.querySelector('.rv7-status-date').textContent.includes('24.11.2026, 12:00')")
                 assert section.locator("input[type=date]").input_value()=="2026-11-24"
@@ -874,7 +878,7 @@ def run():
                 minute.fill("2026-11-24T12:15");page.locator("#archive-minute-form button").click()
                 page.wait_for_function("document.querySelector('#archive-minute-result').textContent.includes('найближчий попередній')")
                 assert "12:00" in page.locator("#archive-minute-result").text_content()
-                context.close();print("RAKURS_ARCHIVE_DAY_ENERGY_PROFILE_SYNC=PASS")
+                context.close();server.scenario="normal";print("RAKURS_ARCHIVE_DAY_ENERGY_PROFILE_SYNC=PASS")
 
                 # Regression: animated page ancestors used to capture fixed modal coordinates.
                 server.scenario = "normal"

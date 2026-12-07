@@ -578,7 +578,7 @@
    time.replaceChildren(h("div","rv7-chart-date",M.ukTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
    const frameToken=++frameRevision,selectedStamp=chosenTime;
    if(explicitSelection&&typeof onFrame==="function"){
-    onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired));
+    onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired),typeof config.frameLoader==="function");
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
     if(typeof config.frameLoader==="function"){
@@ -588,7 +588,7 @@
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
       onFrame(selectedStamp,[...exact,...outputs]);
       present.forEach((line,i)=>{if(line.common||line.paired)return;const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link){link.hidden=!r;if(r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);}});
-     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Архівний кадр недоступний. Показано лише точки графіка.";});
+     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision){onFrame(selectedStamp,[]);historyError.textContent="Архівний кадр недоступний. Показано лише точки графіка.";}});
     }
    }else if(!explicitSelection)onRestore?.();
    function select(index){
@@ -746,7 +746,18 @@
     const observed=series.filter(line=>!line.diagnostic&&!line.common).flatMap(line=>line.points)
       .filter(p=>Number.isFinite(p.number)&&Date.parse(p.timestamp)<=endTime)
       .map(p=>p.timestamp).sort();
-    chosenTime=observed.at(-1)||M.historyStamp(new Date(endTime).toISOString());
+    const requested=M.historyStamp(new Date(endTime).toISOString());
+    chosenTime=observed.at(-1)||requested;
+    if(typeof config.frameLoader==="function"){
+     try{
+      const frame=await loadExactFrame(requested);
+      if(scope.cancelled||current!==revision)return;
+      const stamps=(frame.devices||[]).flatMap(d=>Object.values(d.values||{}))
+        .filter(v=>v.value_decimal!==null&&v.value_decimal!==undefined&&Number.isFinite(Number(v.value_decimal)))
+        .map(v=>M.historyStamp(v.observed_at_utc)).filter(t=>t&&t<=requested).sort();
+      chosenTime=stamps.at(-1)||requested;
+     }catch(_error){if(scope.cancelled||current!==revision)return;}
+    }
     // With no observed record, keep the requested instant as a cursor only.
     // Do not silently move it to an estimated bucket midpoint.
     if(!baseTimes.includes(chosenTime))baseTimes=[...baseTimes,chosenTime].sort();
@@ -940,7 +951,7 @@
    diagramCard.appendChild(frameQuality);
    leftColumn.appendChild(diagramCard);
    shell.appendChild(leftColumn);
-   paintHistory(shell,snap,config,scope,(timestamp,series)=>{
+   paintHistory(shell,snap,config,scope,(timestamp,series,pending=false)=>{
     // Only explicit operator selection enters historical mode. Bounded earlier
     // readings retain their own time; no synthetic synchronized frame.
     const deviceRows=(snap.devices||[]).map(d=>{
@@ -954,7 +965,7 @@
       const {paired_snapshot: _liveBatch,...archivedDevice}=d;
       return {...archivedDevice,values:archive};
     });
-    config.onArchiveDay?.(kyivDay(timestamp),timestamp,series.some(row=>Number.isFinite((exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp))?.number)));
+    if(!pending)config.onArchiveDay?.(kyivDay(timestamp),timestamp,series.some(row=>Number.isFinite((exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp))?.number)));
     statusDate.textContent=M.ukTime(timestamp);
     statuses.firstChild.className="rv7-pill is-archive";
     displayed=M.snapshot({...config,devices:deviceRows,

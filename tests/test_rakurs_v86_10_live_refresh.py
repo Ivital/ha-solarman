@@ -35,7 +35,17 @@ if __name__ == "__main__":
               }]}),250));
               RakursV7.render(document.querySelector('#host'),{
                 devices:fixtureDevices,status:fixtureStatus,historyLoader:delayed,
-                historyRangeLoader:delayed,frameLoader:async()=>{frameCalls++;return {devices:[]}}
+                historyRangeLoader:delayed,commonHistoryLoader:async(a,b)=>{
+                  await new Promise(r=>setTimeout(r,250));
+                  const buckets=[];
+                  for(let t=Date.parse(a);t<Date.parse(b);t+=300000){
+                    const end=Math.min(t+300000,Date.parse(b)),seconds=(end-t)/1000;
+                    buckets.push({start:new Date(t).toISOString(),end:new Date(end).toISOString(),state:"full",covered_seconds:seconds,expected_seconds:seconds,
+                    channels:Object.fromEntries(["pv","load","grid","battery"].map(k=>[k,{mean_kw:2}])),
+                    aligned_values:{pv1:1,pv2:1,soc:95,"soc-other":95}});
+                  }
+                  return {scope:"common_eight_stream_history",method:"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",estimated:true,aggregation_verified:false,physical_loss_verified:false,resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"a".repeat(64),state:"estimated",first:a,last:b,buckets,aligned_axis:"interval_midpoint_utc_v1",soc_method:"bounded_interval_mean",aligned_channels:["pv1","pv2","pv","load","battery","grid","soc","soc-other"]};
+                },frameLoader:async()=>{frameCalls++;return {devices:[]}}
               });
             }""")
             page.wait_for_function("RakursV7.canAutoRefresh()")

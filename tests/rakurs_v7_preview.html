@@ -78,11 +78,11 @@ body[data-theme="dark"]{background:#0b1625}
    const values={pv:10.53*sun,load:5.4+3.8*Math.sin(phase),battery:-2.4+Math.sin(phase),grid:.45*Math.sin(phase)};
    buckets.push({start:new Date(t).toISOString(),end:new Date(finish).toISOString(),
     state:missing?"missing":"full",covered_seconds:missing?0:seconds,expected_seconds:seconds,
-    channels:Object.fromEntries(Object.entries(values).map(([k,v])=>[k,{mean_kw:missing?null:v}]))});
+    channels:Object.fromEntries(Object.entries(values).map(([k,v])=>[k,{mean_kw:missing?null:v}])),aligned_values:{pv1:missing?null:5.1*sun,pv2:missing?null:5.43*sun,soc:missing?null:72+5*Math.sin(phase/4),"soc-other":missing?null:73.8+5*Math.sin(phase/4)}});
   }
   return {scope:"common_eight_stream_history",method:"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
    estimated:true,aggregation_verified:false,physical_loss_verified:false,
-   resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"b".repeat(64),
+   resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"b".repeat(64),aligned_axis:"interval_midpoint_utc_v1",soc_method:"bounded_interval_mean",aligned_channels:["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
    state:scenario==="empty"?"unavailable":"estimated",first:start,last:end,buckets};
  };
  const settings={devices:[d1,d2],selectedDeviceKey:d1.device_key,
@@ -90,6 +90,7 @@ body[data-theme="dark"]{background:#0b1625}
    register_semantics_verified:false},historyLoader:loader,
   historyRangeLoader:(device,key,lo,hi)=>loader(device,key,(Date.parse(hi)-Date.parse(lo))/3600000,Date.parse(lo)),
   commonHistoryLoader:commonLoader,
+  frameLoader:async at=>({frame_mode:"prior",devices:[d1,d2].map((d,i)=>({device_key:d.device_key,values:Object.fromEntries(["pv_power","load_power","grid_power","battery_power","battery_soc"].map(k=>[k,{value_decimal:k==="pv_power"?(i?2.5:2):k==="battery_soc"?70+i:k==="load_power"?3:0,unit:k==="battery_soc"?"%":"кВт",observed_at_utc:at,quality:"good"}]))}))}),
   now:Date.parse("2026-11-26T00:00:00Z")};
  window.__v7Fixture={settings};
  window.RakursV7.render(document.getElementById("test-stage"),settings);
