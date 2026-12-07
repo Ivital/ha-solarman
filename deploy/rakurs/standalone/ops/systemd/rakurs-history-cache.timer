@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh RAKURS derived history every two minutes
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=120s
+AccuracySec=10s
+Unit=rakurs-history-cache.service
+
+[Install]
+WantedBy=timers.target

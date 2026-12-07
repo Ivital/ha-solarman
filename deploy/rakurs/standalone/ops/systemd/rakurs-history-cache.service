@@ -1,0 +1,37 @@
+[Unit]
+Description=RAKURS verified derived five-minute history refresh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=rakurs
+Group=rakurs
+WorkingDirectory=/opt/rakurs
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=RAKURS_DB_USER=rakurs_web
+Environment=RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password
+Environment=RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret
+Environment=RAKURS_MYSQL_REQUIRE_TLS=1
+Environment=RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem
+ExecStart=/var/lib/rakurs/.venv/bin/python -B -P -m standalone.history_cache --sqlite /var/cache/rakurs-history/history.sqlite3 --days 7
+Environment=PYTHONPATH=/opt/rakurs
+CacheDirectory=rakurs-history
+CacheDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0077
+MemoryMax=256M
+TasksMax=32
+Nice=10
+TimeoutStartSec=60

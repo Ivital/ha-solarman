@@ -1,0 +1,5 @@
+# RAKURS V103.3 consolidation
+
+Accepted application: 67cb5a2bc517a50aa438210333684016e7150090. The operational scripts in ops are pinned recovery/deployment recipes for that historical release, not a generic rolling deploy. The canonical runtime layout is ops/runtime-layout.json; the older release_manifest.txt and parallel_release_manifest.txt are historical installers and are not a complete current runtime inventory. Never publish legacy static files or copy server-specific credentials into GitHub.
+
+The 2026-12-07 reconciliation confirmed all 90 installed web files, 15 poller files, 5 decoder files, 36 public assets and the current base web unit. The rollup source mirror requires separate reconciliation, and recovery directories are not part of the live source tree. Preserve all local operational drop-ins until reviewed; never overwrite gateway allowlists or site profiles. The history-cache units are captured in ops/systemd. Main should receive only the accepted code and these operational artifacts, not the rejected V102 experiment. Both CI workflows must pass the exact consolidation commit before promotion.

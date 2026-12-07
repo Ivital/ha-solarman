@@ -2,6 +2,7 @@ name: RAKURS release gate
 on:
   push:
     branches:
+      - main
       - 'feature/rakurs-*'
       - 'fix/rakurs-*'
   workflow_dispatch:
@@ -24,7 +25,8 @@ jobs:
         run: |
           set -e
           for test in tests/test_rakurs*.js; do node "$test"; done
-          for script in deploy/rakurs/standalone/deploy_v*.sh; do bash -n "$script"; done
+          for script in deploy/rakurs/standalone/deploy_v*.sh deploy/rakurs/standalone/ops/*.sh; do bash -n "$script"; done
+          python -m compileall -q deploy/rakurs/standalone/ops
           for file in deploy/rakurs/standalone/static/*.js; do node --check "$file"; done
   browser:
     strategy:
