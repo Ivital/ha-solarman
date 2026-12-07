@@ -466,6 +466,10 @@ class FastPairedScheduler:
         self.next_due=0.0
         self.counter_next_due=0.0
         self.counter_credits={}
+        self.power_credits={}
+
+    def power_credit(self, device_id):
+        return self.power_credits.get(device_id)
 
     def counter_credit(self, device_id):
         return self.counter_credits.get(device_id)
@@ -473,6 +477,7 @@ class FastPairedScheduler:
     def reset_counters(self):
         self.counter_credits={}
         self.counter_next_due=0.0
+        self.power_credits={}
 
     def tick_counters(self, db, devices):
         from .paired_capture import counter_pair_approved, capture_paired_snapshot, pair_identity
@@ -502,6 +507,7 @@ class FastPairedScheduler:
         from .paired_capture import approved, capture_paired_snapshot, pair_identity, complete_report
         started=time.monotonic()
         self.next_due=started+self.interval
+        self.power_credits={}
         if not approved():
             return {}
         devices=ready_devices(db)
@@ -515,6 +521,8 @@ class FastPairedScheduler:
             # Even a slow or failed batch leaves a background opportunity.
             self.next_due=max(self.next_due,time.monotonic()+2)
         if complete_report(report):
+            if report.get("layout")=="wide_v100":
+                self.power_credits={ident[0]:(ident,started+self.interval) for ident in expected}
             if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
                 self.tick_counters(db,devices)
             return {ident[0]:(ident,started+self.interval) for ident in expected}
@@ -597,6 +605,8 @@ def run_connected(db,capture_groups):
                                 options["checkpoint"]=lambda: fast.tick(db)
                                 if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
                                     options["counter_credit"]=lambda did=fresh["id"]: fast.counter_credit(did)
+                                if os.getenv("RAKURS_COVERAGE_DEDUP_APPROVED")=="YES":
+                                    options["power_credit"]=lambda did=fresh["id"]: fast.power_credit(did)
                             result=capture_groups(db,fresh,heartbeat=lambda: runtime(
                                 db,"probing",device=fresh["id"],attempt=True),**options)
                             if result["state"]=="disabled":

@@ -394,7 +394,31 @@ def counter_credit_valid(device, credit, now):
     return ident==identity(device) and now<expires
 
 
-def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired_credit=None, checkpoint=None, counter_wide=False, counter_credit=None):
+def coverage_until(device, fc, address, count, power_credit, counter_credit, now):
+    """A request is redundant only inside ONE fully archived physical span.
+    Never join adjacent spans or treat deferred discovery as a real sample.
+    """
+    if (os.getenv("RAKURS_COVERAGE_DEDUP_APPROVED")!="YES" or fc!=3
+            or not 1<=count<=125 or device["transport"]!="rtu_tcp"
+            or not persistent_rtu.enabled or persistent_rtu.quarantined(device["transport"])
+            or any(os.getenv(key)!="YES" for key in (
+                "RAKURS_POLL_COMMISSIONED","RAKURS_RAW_GROUP_CAPTURE_APPROVED",
+                "RAKURS_FULL_REGISTER_SCAN_APPROVED","RAKURS_PAIRED_SNAPSHOT_APPROVED",
+                "RAKURS_WIDE_PAIRED_APPROVED"))):
+        return None
+    if power_credit is not None:
+        ident,expires=power_credit
+        if ident==identity(device) and now<expires:
+            if any(lo<=address and address+count<=lo+n for lo,n in ((584,125),(210,8))):
+                return expires
+    if counter_credit_valid(device,counter_credit,now):
+        lo,n=COUNTER_SNAPSHOT_SPAN
+        if lo<=address and address+count<=lo+n:
+            return counter_credit[1]
+    return None
+
+
+def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired_credit=None, checkpoint=None, counter_wide=False, counter_credit=None,power_credit=None):
     if (os.getenv("RAKURS_POLL_COMMISSIONED") != "YES" or
             os.getenv("RAKURS_RAW_GROUP_CAPTURE_APPROVED") != "YES" or
             os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") != "YES"):
@@ -408,12 +432,16 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
     limit = min(deadline, monotonic() + MAX_SECONDS)
     attempted = saved = failures = consecutive = 0
     urgent=state.priority_cycle(monotonic())
-    covered=credited_priorities(device, paired_credit, monotonic())
+    optimized=(power_credit is not None and checkpoint is not None
+               and os.getenv("RAKURS_COVERAGE_DEDUP_APPROVED")=="YES")
+    covered=frozenset() if optimized else credited_priorities(device, paired_credit, monotonic())
     skipped=sum(g in covered for g in urgent)
     urgent=deque(g for g in urgent if g not in covered)
     counter_saved=False
     counter_skipped=0
     paired_counter_skipped=0
+    coverage_priority_skipped=0
+    coverage_ordinary_skipped=0
     # Preserve legacy priorities until this exact wide reply is archived.
     # Only scheduled invocations opt in; a failed wide read cools down for
     # five minutes so the existing narrow fallback keeps a chance to run.
@@ -498,6 +526,19 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
             if group[0]>=10000:extended_attempted+=1
             else:ordinary_attempted+=1
         address, count = group
+        if optimized:
+            expiry=coverage_until(fresh,3,address,count,power_credit(),
+                                  counter_credit() if counter_credit else None,monotonic())
+            if expiry is not None:
+                if priority:
+                    coverage_priority_skipped+=1
+                else:
+                    # Preserve the original group and retry eligibility. No
+                    # synthetic observation or successful attempt is recorded.
+                    state.queue.append((address,count,expiry))
+                    ordinary_attempted-=1
+                    coverage_ordinary_skipped+=1
+                continue
         # Only skip a fully contained priority request when a fresh, complete
         # paired counter capture exists. Ordinary discovery and manual scans
         # retain their own coverage. Recheck credit after each checkpoint.
@@ -605,6 +646,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
               "wide_counter_saved":counter_saved,
               "counter_priority_skipped":counter_skipped,
               "paired_counter_priority_skipped":paired_counter_skipped,
+              "coverage_priority_skipped":coverage_priority_skipped,
+              "coverage_ordinary_skipped":coverage_ordinary_skipped,
               "extended_discovery_deferred": not allow_extended,
               "extended_history_ready": state.extended_history_ready,
               "extended_scheduling_seen_addresses": len(state.extended_seen),

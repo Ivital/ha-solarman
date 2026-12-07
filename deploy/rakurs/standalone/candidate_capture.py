@@ -11,6 +11,9 @@ from .modbus_archive import normalize, persist
 from .register_decoder import plan_candidate_reads
 import os
 import secrets
+import logging
+
+LOG=logging.getLogger(__name__)
 
 
 def _identity(device):
@@ -19,7 +22,7 @@ def _identity(device):
             int(device["timeout_ms"]))
 
 
-def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, permit=None, paired_credit=None, checkpoint=None, counter_credit=None):
+def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, permit=None, paired_credit=None, checkpoint=None, counter_credit=None, power_credit=None):
     """One explicitly approved read-only cycle; archive each valid raw reply.
 
     Revalidate switch, identity and allowlist before every group. Do not
@@ -34,7 +37,12 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
     plan = plan_candidate_reads()["requests"]
     deadline = monotonic() + maximum_seconds
     receipts = []
-    cycle_id = "v64g_" + secrets.token_hex(16)
+    optimized=(permit is None and checkpoint is not None and power_credit is not None
+               and os.getenv("RAKURS_COVERAGE_DEDUP_APPROVED")=="YES")
+    cycle_id = ("v100g_" if optimized else "v64g_") + secrets.token_hex(16)
+    covered_groups=0
+    if optimized:
+        from .full_register_scan import coverage_until
     state = "complete"
     for ordinal, group in enumerate(plan, 1):
         # Periodic fast reads may run only outside an archive transaction.
@@ -62,6 +70,10 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
                 os.getenv("RAKURS_RAW_GROUP_CAPTURE_APPROVED") != "YES"):
             state = "approval_revoked"
             break
+        if optimized and coverage_until(fresh,group["function_code"],group["start_address"],
+                group["register_count"],power_credit(),counter_credit() if counter_credit else None,monotonic()) is not None:
+            covered_groups+=1
+            continue
         config = dict(fresh, function_code=group["function_code"],
                       register_address=group["start_address"],
                       register_count=group["register_count"])
@@ -100,7 +112,7 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
             state = "failed_" + type(exc).__name__
             break
     supplemental = None
-    if state in ("complete","partial") and any(r["frame_status"]=="ok" for r in receipts) and os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") == "YES":
+    if state in ("complete","partial") and (covered_groups or any(r["frame_status"]=="ok" for r in receipts)) and os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") == "YES":
         from .full_register_scan import capture_supplemental
         def still_allowed():
             if permit is not None:
@@ -118,9 +130,15 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
             options["counter_wide"]=True
             if counter_credit is not None:
                 options["counter_credit"]=counter_credit
+        if optimized and state=="complete":
+            options["power_credit"]=power_credit
         supplemental = capture_supplemental(db, device, deadline=deadline,
                                             permit=still_allowed, heartbeat=heartbeat, **options)
+    if optimized:
+        LOG.info("Scheduled coverage device=%s state=%s planned=%d archived=%d reused=%d",
+                 device["device_key"],state,len(plan),len(receipts),covered_groups)
     return {"state": state, "cycle_id": cycle_id, "planned_groups": len(plan),
+            "covered_groups":covered_groups, "capture_layout":"scheduled_dedup" if optimized else "legacy",
             "supplemental": supplemental,
             "archived_groups": len(receipts), "receipts": receipts,
             "profile_verified": False, "live_ingest_allowed": False,
