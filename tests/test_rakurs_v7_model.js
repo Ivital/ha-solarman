@@ -216,7 +216,15 @@ console.log("RAKURS_SHARED_REPORT_COMPARISON_EXACT_FRAME=PASS");
 
 const defaultPrefs=M.overviewPreferences(null);
 assert.deepEqual(defaultPrefs.kpiOrder,["pv","load","battery","grid"]);
-assert.deepEqual(defaultPrefs.series,["pv1","pv2","load","soc"]);
+assert.deepEqual(defaultPrefs.series,["pv1","pv2","load","battery","grid","soc"]);
+assert.equal(defaultPrefs.seriesVersion,2);
+const oldDefault=["pv1","pv2","load","soc"];
+assert.deepEqual(M.overviewPreferences({series:oldDefault}).series,defaultPrefs.series);
+assert.deepEqual(M.overviewPreferences({series:[...oldDefault].reverse()}).series,defaultPrefs.series);
+assert.deepEqual(M.overviewPreferences({series:oldDefault,seriesVersion:2}).series,oldDefault);
+assert.deepEqual(M.overviewPreferences({series:["grid","soc"]}).series,["grid","soc"]);
+assert.deepEqual(M.overviewPreferences({series:[],seriesVersion:2}).series,[]);
+console.log("RAKURS_GRID_AND_BATTERY_VISIBLE_DEFAULT_AND_MIGRATION=PASS");
 assert.equal(defaultPrefs.playbackSpeed,1200);
 const malformedPrefs=M.overviewPreferences({kpiOrder:["grid","grid","bogus","pv"],hiddenKpis:["pv","pv","unknown"],series:["bad","soc","soc"],hours:-1,motion:"false",chartDensity:"invalid",playbackSpeed:0,scene:"invalid"});
 assert.deepEqual(malformedPrefs.kpiOrder,["grid","pv","load","battery"]);

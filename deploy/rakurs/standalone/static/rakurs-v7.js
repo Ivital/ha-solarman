@@ -9,7 +9,9 @@
  let mode="overview",hours=prefs.hours,chosenTime=null,motionEnabled=prefs.motion,sceneMode=prefs.scene,flowPhase=0,overlaySoc=prefs.overlaySoc,chartFirst=prefs.chartFirst;
  let kpiOrder=prefs.kpiOrder,hiddenKpis=new Set(prefs.hiddenKpis),chartDensity=prefs.chartDensity,playbackSpeed=prefs.playbackSpeed,mobileKpis=prefs.mobileKpis;
  const views=new Set(prefs.series);
- function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed,mobileKpis}));}catch(_error){}}
+ function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,seriesVersion:2,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed,mobileKpis}));}catch(_error){}}
+ // Persist a one-time migration before a profile/legend selection is made.
+ if(stored&&stored.seriesVersion!==2)savePreferences();
  const handlers=new WeakMap(),activeScopes=new Set();
  // Reuse document-lifetime media queries. Creating a new native MediaQueryList
  // for every render is unnecessary and can extend detached view lifetimes.

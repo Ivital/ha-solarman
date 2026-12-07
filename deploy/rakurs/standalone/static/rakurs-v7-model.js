@@ -638,12 +638,17 @@
     const p=input&&typeof input==="object"?input:{};
     const unique=(items,allowed)=>[...new Set(items.filter(k=>allowed.includes(k)))];
     const order=Array.isArray(p.kpiOrder)?unique(p.kpiOrder,OVERVIEW_KPIS):[];
+    const selected=Array.isArray(p.series)?unique(p.series,OVERVIEW_SERIES):null;
+    // V104: repair the historical default that silently hid grid and battery.
+    // Preserve other explicit selections and honor all future legend choices.
+    const legacyDefault=p.seriesVersion!==2&&selected?.length===4&&["pv1","pv2","load","soc"].every(k=>selected.includes(k));
+    const visible=selected===null||legacyDefault?[...OVERVIEW_SERIES]:selected;
     return {
       hours:[24,72,168].includes(p.hours)?p.hours:24,
       motion:typeof p.motion==="boolean"?p.motion:true,
       scene:["standard","holo"].includes(p.scene)?p.scene:"standard",
       overlaySoc:p.overlaySoc===true,chartFirst:p.chartFirst===true,mobileKpis:p.mobileKpis===true,
-      series:Array.isArray(p.series)?unique(p.series,OVERVIEW_SERIES):["pv1","pv2","load","soc"],
+      seriesVersion:2,series:visible,
       kpiOrder:[...order,...OVERVIEW_KPIS.filter(k=>!order.includes(k))],
       hiddenKpis:Array.isArray(p.hiddenKpis)?unique(p.hiddenKpis,OVERVIEW_KPIS):[],
       chartDensity:["compact","normal","large"].includes(p.chartDensity)?p.chartDensity:"normal",

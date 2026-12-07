@@ -549,7 +549,7 @@ class Handler(BaseHTTPRequestHandler):
                 finish=min(end,boundary)
                 seconds=(finish-t).total_seconds()
                 missing=scenario in {"empty","dense","d2-down","both-down","twin-down"}
-                values={"pv":10.53,"load":13.216,"battery":-2.685,"grid":0}
+                values={"pv":10.53,"load":13.216,"battery":-2.685,"grid":(-1.25,0,2.5)[len(buckets)%3]}
                 buckets.append({"start":utc(t),"end":utc(finish),
                     "state":"missing" if missing else "full",
                     "covered_seconds":0 if missing else seconds,"expected_seconds":seconds,
@@ -704,7 +704,7 @@ def run():
                     period.get_by_role("button",name="Застосувати період").click()
                     page.wait_for_function("""()=>document.querySelector(".rv7-note")?.textContent.includes("Спільна координата фізичного пакета")&&document.querySelector(".rv7-echarts[data-engine=echarts]")""",timeout=20000)
                     assert "Неповних пакетів: 1" in page.locator(".rv7-history-error").inner_text()
-                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();const lines=o.series.filter(s=>['pv1','pv2','load','soc'].includes(s.id));return lines.length===4&&lines.every(s=>s.data.length===3&&s.data[1][1]===null)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();const lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===3&&s.data[1][1]===null)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
                     print("RAKURS_V100_9A_PHYSICAL_BATCH_CHART_AXIS=PASS")
                 finally:
                     server.scenario="normal"
@@ -716,6 +716,7 @@ def run():
                 cached=browser.new_context(viewport={"width":1366,"height":768})
                 try:
                     page=cached.new_page()
+                    page.add_init_script("""localStorage.setItem(\'rakurs.overview.preferences\',JSON.stringify({series:[\'pv1\',\'pv2\',\'load\',\'soc\']}));""")
                     page.goto(base+"/",wait_until="load")
                     wait_rendered(page)
                     ranges=[parse_qs(urlsplit(path).query) for verb,path in server.calls
@@ -724,7 +725,10 @@ def run():
                     assert len(common)==1 and common[0]["grid"]==["utc5"],common
                     assert common[0]["start"]==["2026-11-24T00:16:18.000Z"],common
                     assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
-                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','soc'].includes(s.id));return lines.length===4&&lines.every(s=>s.data.length===289)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===289)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    assert page.evaluate("""()=>JSON.parse(localStorage.getItem(\'rakurs.overview.preferences\')).seriesVersion===2""")
+                    assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
+                    print("RAKURS_V104_LEGACY_GRID_VISIBILITY_MIGRATION=PASS")
                     print("RAKURS_V103_3_UTC_GRID_EXACT_RANGE=PASS")
                 finally:
                     server.utc_history_grid=False
@@ -760,7 +764,7 @@ def run():
                     assert "5,43 кВт" in page.locator(
                         ".rv7 [data-node='pv2'] .rv7-node-value").first.text_content()
                     assert not has_real_ssr(page), "Trusted SSR should be replaced only by verified twin response"
-                    assert page.locator(".rv7-chart-stat").count() == 4
+                    assert page.locator(".rv7-chart-stat").count() == 6
                     page.wait_for_selector(".overview-weather:not([hidden])")
                     assert "Погода · 48 годин" in page.locator(".overview-weather").inner_text()
                     assert page.locator(".overview-weather-metric").count()==3
@@ -786,7 +790,10 @@ def run():
                     assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
                     assert not raw,raw
                     assert common[0]["method"]==["aligned-v1"]
-                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','soc'].includes(s.id));return lines.length===4&&lines.every(s=>s.data.length===288)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===288)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const s=echarts.getInstanceByDom(el).getOption().series.find(s=>s.id===\'grid\');return s&&[-1.25,0,2.5].every(v=>s.data.some(p=>p[1]===v));}""")
+                    assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
+                    assert page.locator(".rv7-series-button[data-series=battery]").get_attribute("aria-pressed")=="true"
                     print("RAKURS_DAILY_SHARED_AXIS_ALL_SERIES=PASS")
                     assert "5,1 кВт" in page.locator(".rv7-chart-stat").first.text_content()
                     picker = page.get_by_label("Обраний інвертор")
@@ -1046,6 +1053,7 @@ def run():
                             assert soc.get_by_role("button",name="Відкрити в архіві").is_disabled()
                             assert "середнє за інтервал" in page.locator(".period-tooltip").inner_text()
                             assert page.locator(".full-trends .product-echarts-canvas").evaluate_all("""els=>{const sets=els.map(el=>echarts.getInstanceByDom(el).getOption().series.find(s=>s.id.startsWith('line-'))?.data.map(p=>p[0]).join(','));return sets.length===5&&sets.every(s=>s&&s===sets[0]);}""")
+                            assert page.locator(".full-trends .trend-network .product-echarts-canvas").evaluate("""el=>{const s=echarts.getInstanceByDom(el).getOption().series.find(s=>s.id.startsWith(\'line-\'));return s&&[-1.25,0,2.5].every(v=>s.data.some(p=>p[1]===v));}""")
                             print("RAKURS_TREND_SHARED_AXIS_ALL_SERIES=PASS")
                             page.get_by_label("Період енергетичного звіту").select_option("month")
                             page.wait_for_selector(".product-energy-row")
