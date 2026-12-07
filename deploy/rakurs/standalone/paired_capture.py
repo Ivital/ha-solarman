@@ -11,6 +11,7 @@ import secrets
 from time import monotonic
 
 from .poll_worker import poll_probe, ready_devices, POWER_SNAPSHOT_SPANS
+from . import persistent_rtu
 from .modbus_archive import normalize, persist
 from .full_register_scan import identity, SOURCE
 
@@ -86,6 +87,8 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None):
             device = fresh[did]
             if monotonic() + int(device["timeout_ms"]) / 1000 > deadline:
                 return finish("deadline")
+            if persistent_rtu.quarantined(device["transport"]):
+                return finish("transport_deferred")
             report["attempted"] += 1
             try:
                 payload = poll_probe(dict(device, function_code=3,
@@ -101,6 +104,9 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None):
                 frame = item["frames"][0]
                 if (frame["function_code"], frame["start_address"], frame["requested_count"]) != (3, address, count):
                     raise ValueError("Unexpected paired capture range")
+            except persistent_rtu.ProbeDeferred:
+                report["attempted"] -= 1
+                return finish("transport_deferred")
             except (OSError, ValueError, RuntimeError) as exc:
                 LOG.warning("Paired read rejected device=%s address=%d error=%s",
                             did, address, type(exc).__name__)
