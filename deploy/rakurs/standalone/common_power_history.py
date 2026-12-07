@@ -123,7 +123,8 @@ def load_history(open_db,devices,lo,hi,*,aligned=False):
                 "FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id "
                 "AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id "
                 "WHERE b.enabled=1 AND b.function_code=3 AND b.device_id IN (1,2) "
-                "AND f.field_key='p3_0155' AND f.unit='%' ORDER BY b.device_id"):
+                "AND f.field_key=%s AND f.unit=%s ORDER BY b.device_id",
+                ("p3_0155","%")):
                 did=b["device_id"]
                 if did not in pair or did in soc_bindings or b["source_serial"]!=pair[did]["serial_number"] or not b["mapping_revision"]:
                     raise ValueError("Invalid SOC mapping")
