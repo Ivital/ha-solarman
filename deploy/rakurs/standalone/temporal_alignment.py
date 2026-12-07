@@ -1,0 +1,129 @@
+"""Pure temporal analytics; never changes measurement timestamps or source data.
+
+Cross-device pairs are statistical matches, not proof of a physical capture.
+Counter boundary interpolation is a separate estimate, not a measured delta.
+"""
+from bisect import bisect_left
+from datetime import timedelta
+from decimal import Decimal
+
+MAX_PAIR_SKEW_SECONDS = 2
+MAX_COUNTER_GAP_SECONDS = 120
+COUNTER_UNITS = frozenset(("кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"))
+ZERO = Decimal(0)
+
+
+def mutual_pairs(left, right, max_skew_seconds=MAX_PAIR_SKEW_SECONDS):
+    """Sorted unique (timestamp,value) series. Reject ties and non-mutual
+    candidates. O(n log n), no duplicate matches or interpolation."""
+    if not 0 <= max_skew_seconds <= MAX_PAIR_SKEW_SECONDS:
+        raise ValueError("Pair tolerance outside supported bounds")
+    a=list(left); b=list(right)
+    for seq in (a,b):
+        if any(x[0]>=y[0] for x,y in zip(seq,seq[1:])):
+            raise ValueError("Series timestamps must be strictly increasing")
+    at=[x[0] for x in a]; bt=[x[0] for x in b]
+    limit=timedelta(seconds=max_skew_seconds)
+    def nearest(ts,t):
+        i=bisect_left(ts,t)
+        candidates=[(abs(ts[j]-t),j) for j in (i-1,i) if 0<=j<len(ts)]
+        candidates.sort()
+        if not candidates or candidates[0][0]>limit:return None
+        if len(candidates)==2 and candidates[0][0]==candidates[1][0]:return None
+        return candidates[0][1]
+    out=[]
+    for i,(t,v) in enumerate(a):
+        j=nearest(bt,t)
+        if j is not None and nearest(at,bt[j])==i:
+            out.append((t,v,b[j][0],b[j][1]))
+    return out
+
+
+def paired_signal_frames(ordered_frames,key):
+    left=[];right=[]
+    for stamp,frame in ordered_frames:
+        if (1,key) in frame:left.append((stamp,frame[1,key]))
+        if (2,key) in frame:right.append((stamp,frame[2,key]))
+    return mutual_pairs(left,right)
+
+
+def microseconds(delta):
+    return (delta.days*86400+delta.seconds)*1000000+delta.microseconds
+
+
+def counter_value(value,unit):
+    if unit not in COUNTER_UNITS or value is None:return None
+    try:
+        result=Decimal(str(value))
+        return result if result.is_finite() and result>=ZERO else None
+    except (ValueError,ArithmeticError):
+        return None
+
+
+def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECONDS):
+    """Intersect adjacent counter segments with contiguous calendar buckets.
+
+    Each positive-duration valid segment contributes only its overlap.
+    Any bad value, decrease, duplicate timestamp or excessive gap breaks
+    coverage; missing time is never extrapolated. An exact reading at a
+    boundary is not an interpolated reading. Future buckets stay separate.
+    Partial results expose observed/estimated covered energy, not total energy.
+    """
+    if not 0<max_gap_seconds<=MAX_COUNTER_GAP_SECONDS:
+        raise ValueError("Invalid counter gap")
+    if any(lo>=hi for lo,hi,*_ in buckets) or any(a[1]!=b[0] for a,b in zip(buckets,buckets[1:])):
+        raise ValueError("Expected contiguous buckets")
+    # Duplicate/conflicting timestamps are barriers, not silently dropped.
+    unique=[]
+    for t,v in points:
+        if t>cutoff:raise ValueError("Counter point beyond snapshot cutoff")
+        if unique and t<unique[-1][0]:raise ValueError("Unsorted counter series")
+        if unique and t==unique[-1][0]:
+            unique[-1]=(t,None)
+        else:unique.append((t,v))
+    acc=[{"covered_us":0,"covered_kwh":ZERO,"interpolated":False,
+          "segments":0,"max_gap_seconds":None,"reasons":set()} for _ in buckets]
+    j=0
+    gap_us=int(max_gap_seconds*1000000)
+    for (t0,v0),(t1,v1) in zip(unique,unique[1:]):
+        dt=microseconds(t1-t0)
+        if dt<=0:raise ValueError("Nonpositive segment")
+        reason=("invalid" if v0 is None or v1 is None else
+                "reset" if v1<v0 else "gap" if dt>gap_us else None)
+        while j<len(buckets) and buckets[j][1]<=t0:j+=1
+        k=j
+        while k<len(buckets) and buckets[k][0]<t1:
+            lo,hi,*_=buckets[k]
+            a,b=max(lo,t0),min(hi,t1)
+            overlap=microseconds(b-a)
+            if overlap>0:
+                row=acc[k]
+                if reason:
+                    row["reasons"].add(reason)
+                else:
+                    row["covered_us"]+=overlap
+                    row["covered_kwh"]+=(v1-v0)*Decimal(overlap)/Decimal(dt)
+                    row["interpolated"]|=a!=t0 or b!=t1
+                    row["segments"]+=1
+                    gap=dt/1000000
+                    old=row["max_gap_seconds"]
+                    row["max_gap_seconds"]=gap if old is None else max(old,gap)
+            k+=1
+    out=[]
+    for (lo,hi,*_),row in zip(buckets,acc):
+        duration=microseconds(hi-lo)
+        covered=row["covered_us"]
+        if not 0<=covered<=duration:raise ValueError("Overlapping counter coverage")
+        if lo>=cutoff:state="future"
+        elif covered==duration:state="estimated" if row["interpolated"] else "exact"
+        elif covered:state="partial"
+        elif "invalid" in row["reasons"]:state="invalid"
+        elif "reset" in row["reasons"]:state="reset"
+        else:state="missing"
+        out.append({"state":state,"value":row["covered_kwh"] if state in ("exact","estimated") else None,
+                    "covered_kwh":row["covered_kwh"] if covered else None,
+                    "covered_seconds":covered/1000000,"expected_seconds":duration/1000000,
+                    "coverage_pct":round(100*covered/duration,4),
+                    "boundary_interpolated":row["interpolated"],"segments":row["segments"],
+                    "max_gap_seconds":row["max_gap_seconds"],"reasons":sorted(row["reasons"])})
+    return out
