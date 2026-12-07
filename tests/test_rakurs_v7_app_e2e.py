@@ -491,6 +491,39 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"error":"counter report gate timeout"},503)
                 return
             self.reply({"period":args.get("period",["day"])[0],"start":"2026-11-24T22:00:00Z","anchor":MEASURED,"daily":[{"day":"2026-11-24","value":"12.5"}],"counters":[{"key":"pv_energy_total","unit":"кВт·год","value":"12.5","samples":8,"first_at":"2026-11-24T22:00:00Z","last_at":MEASURED,"decreases":"0"}],"aggregate_verified":False})
+        elif path == "/api/v1/history/range" and args.get("net")==["1"] and args.get("method")==["paired-v1"]:
+            start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00"))
+            end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
+            assert timedelta(0)<end-start<=timedelta(minutes=10)
+            def utc(t):return t.isoformat(timespec="microseconds").replace("+00:00","Z")
+            points=[]
+            if scenario=="paired-detail":
+                for i in range(3):
+                    t=start+timedelta(seconds=10*i+1)
+                    if t+timedelta(seconds=1)>end:break
+                    batch="v100p_"+str(i+1)*32
+                    if i==1:
+                        points.append({"batch_id":batch,"at":utc(t),"state":"incomplete_batch",
+                                       "devices":[],"totals":None,"aggregation_verified":False})
+                        continue
+                    devices=[]
+                    for d in (1,2):
+                        values={"pv_power":1000*d,"load_power":2000*d,"grid_power":-500*d,
+                                "battery_power":250*d,"battery_soc":70+d}
+                        channels={k:{"value":v,"unit":"%" if k=="battery_soc" else "W",
+                                     "frame_id":d,"mapping_revision":"a"*64,
+                                     "observed_at_utc":utc(t+timedelta(milliseconds=100*d))}
+                                  for k,v in values.items()}
+                        devices.append({"device_id":d,"channels":channels})
+                    points.append({"batch_id":batch,"at":utc(t),"last_at":utc(t+timedelta(milliseconds=600)),
+                                   "state":"available","capture_layout":"wide_v100","wire_verified":True,
+                                   "estimated":True,"aggregation_verified":False,"frame_ids":[1,2,3,4],
+                                   "devices":devices,"totals":{"pv_power":3,"load_power":6,"grid_power":-1.5,"battery_power":.75}})
+            complete=sum(p["state"]=="available" for p in points)
+            self.reply({"scope":"physical_paired_history","method":"physical_batch_v1","time_axis":"first_request_utc",
+                        "start":utc(start),"end":utc(end),"aggregation_verified":False,"physical_loss_verified":False,
+                        "estimated":True,"state":"available" if complete else "unavailable","points":points,
+                        "complete_points":complete,"excluded_batches":len(points)-complete})
         elif path == "/api/v1/history/range" and args.get("net")==["1"]:
             # Exercise the production common-history wire contract independently
             # of raw per-device measurements. Missing means must remain null.
@@ -646,6 +679,25 @@ def run():
                     server.scenario="normal"
                     pwa.close()
                 print("RAKURS_PWA_NETWORK_ONLY_OFFLINE_NO_TELEMETRY_CACHE=PASS")
+                detail=browser.new_context(viewport={"width":1366,"height":768})
+                try:
+                    server.scenario="normal"
+                    page=detail.new_page()
+                    page.goto(base+"/",wait_until="load")
+                    wait_rendered(page)
+                    server.scenario="paired-detail"
+                    page.locator(".rv7-custom-period summary").click()
+                    period=page.locator(".rv7-custom-period .settings-fields")
+                    period.locator("input[type=datetime-local]").first.fill("2026-11-25T02:10")
+                    period.locator("input[type=datetime-local]").last.fill("2026-11-25T02:15")
+                    period.get_by_role("button",name="Застосувати період").click()
+                    page.wait_for_function("""()=>document.querySelector(".rv7-note")?.textContent.includes("Спільна координата фізичного пакета")&&document.querySelector(".rv7-echarts[data-engine=echarts]")""",timeout=20000)
+                    assert "Неповних пакетів: 1" in page.locator(".rv7-history-error").inner_text()
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();const lines=o.series.filter(s=>['pv1','pv2','load','soc'].includes(s.id));return lines.length===4&&lines.every(s=>s.data.length===3&&s.data[1][1]===null)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    print("RAKURS_V100_9A_PHYSICAL_BATCH_CHART_AXIS=PASS")
+                finally:
+                    server.scenario="normal"
+                    detail.close()
                 for width, height, theme in [(360, 780, "light"), (390, 844, "light"),
                                              (412, 915, "dark"), (430, 932, "light"), (768, 1024, "light"),
                                              (1366, 768, "dark"), (1920, 1080, "light")]:

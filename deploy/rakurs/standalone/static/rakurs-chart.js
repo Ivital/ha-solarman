@@ -42,11 +42,11 @@
   if(!Number.isFinite(lag)||lag<=0)return "";
   return " · −"+(lag<1000000?"<1":Math.ceil(lag/1000000))+" с";
  }
- function lineData(points,origin,id){
+ function lineData(points,origin,id,maxGapUs=null){
   const input=points.map(p=>({x:micros(p.timestamp)-origin,y:displayNumber(p,id)})).filter(p=>Number.isFinite(p.x)).sort((a,b)=>a.x-b.x);
   const intervals=input.slice(1).map((p,i)=>p.x-input[i].x).filter(n=>n>0).sort((a,b)=>a-b);
   const cadence=intervals.length?intervals[Math.floor((intervals.length-1)/2)]:0;
-  const maxGap=Math.max(1200000000,3*cadence);
+  const maxGap=maxGapUs??Math.max(1200000000,3*cadence);
   const data=[],isolated=[];
   for(let i=0;i<input.length;i++){
    const p=input[i],prev=input[i-1],next=input[i+1];
@@ -112,7 +112,7 @@
    const lines=[],markers=[],isolated=[];
    for(const l of present){
     const i=l.id==="soc"?1:0,xi=combined?0:i,clr=resolve(l.color);
-    let prepared=pointCache.get(l.points);if(!prepared||prepared.origin!==origin||prepared.id!==l.id){prepared={origin,id:l.id,...lineData(l.points,origin,l.id),byStamp:new Map(l.points.map(p=>[p.timestamp,p]))};pointCache.set(l.points,prepared);}
+    let prepared=pointCache.get(l.points);if(!prepared||prepared.origin!==origin||prepared.id!==l.id){prepared={origin,id:l.id,...lineData(l.points,origin,l.id,l.paired?25000000:null),byStamp:new Map(l.points.map(p=>[p.timestamp,p]))};pointCache.set(l.points,prepared);}
     const {data,isolated:single}=prepared;
     lines.push({id:l.id,name:l.label,type:"line",xAxisIndex:xi,yAxisIndex:i,data,connectNulls:false,showSymbol:false,smooth:false,animation:false,lineStyle:{color:clr,width:l.id==="soc"?2:2.4,type:l.id==="soc"?"dashed":"solid"},itemStyle:{color:clr},emphasis:{disabled:true},...(l.id==="pv1"||l.id==="pv2"?{areaStyle:{color:new root.echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:clr+"25"},{offset:1,color:clr+"00"}])}}:{})});
     if(single.length)isolated.push({id:l.id+"-isolated",type:"scatter",xAxisIndex:xi,yAxisIndex:i,data:single,symbolSize:5,itemStyle:{color:clr},silent:true,tooltip:{show:false}});
@@ -126,7 +126,7 @@
     const raw=Array.isArray(params)?params[0]?.axisValue:params?.axisValue;
     const idx=nearest(coords,Number(raw));if(idx<0)return "";
     const stamp=timestamps[idx];
-    return [timeText(stamp),...present.map(l=>{const p=l.common?M?.historyPoint(l,stamp,priorPoint):priorPoint(l.points,stamp),v=displayNumber(p,l.id);return l.label+"  "+fmt(v,l.id)+(v===null?"":l.common?" · середнє за інтервал":lagLabel(p,stamp));})].join("\n");
+    return [timeText(stamp),...present.map(l=>{const p=(l.common||l.paired)?M?.historyPoint(l,stamp,priorPoint):priorPoint(l.points,stamp),v=displayNumber(p,l.id);return l.label+"  "+fmt(v,l.id)+(v===null?"":l.paired?" · парний пакет":l.common?" · середнє за інтервал":lagLabel(p,stamp));})].join("\n");
    };
    const axes=grids.map((_,i)=>axis(i,i===grids.length-1));
    const layout={key,combined,timestamps:[...timestamps],theme:[ink,muted,border,bg,accent].join("|"),small,lines:present.map(l=>({id:l.id,color:l.color,points:l.points}))};

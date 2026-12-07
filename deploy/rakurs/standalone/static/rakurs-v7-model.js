@@ -365,7 +365,99 @@
       interval_end_utc:microsStamp(p.intervalEnd)
     }))};
   }
+  // A bounded detail view consumes one physical-batch report for every
+  // plotted series. Its coordinate is NOT the measurement time of each field.
+  async function loadPairedHistory(loader,start,end,cancelled=()=>false){
+    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>600000)
+      throw Error("Paired history supports up to 10 minutes");
+    const report=await loader(new Date(start).toISOString(),new Date(end).toISOString());
+    if(cancelled())throw Error("Cancelled history");
+    if(!report||report.scope!=="physical_paired_history"||report.method!=="physical_batch_v1"||
+       report.time_axis!=="first_request_utc"||report.aggregation_verified!==false||
+       report.physical_loss_verified!==false||report.estimated!==true||
+       !Array.isArray(report.points)||report.points.length>128||
+       !["available","unavailable"].includes(report.state)||
+       historyMicros(report.start)!==start*1000||
+       !Number.isSafeInteger(historyMicros(report.end))||historyMicros(report.end)>end*1000||
+       historyMicros(report.end)<=start*1000)throw Error("Invalid paired history");
+    const keys=["pv1","pv2","load","battery","grid","soc","soc-other","pv"];
+    const series=Object.fromEntries(keys.map(k=>[k,[]]));
+    let previous=-Infinity,complete=0;
+    const ids=new Set();
+    for(const p of report.points){
+      const t=historyMicros(p.at),last=historyMicros(p.last_at);
+      if(!/^(?:v100p_|v96p_)[0-9a-f]{32}$/.test(p.batch_id||"")||
+         ids.has(p.batch_id)||p.aggregation_verified!==false||
+         !Number.isSafeInteger(t)||t>historyMicros(report.end)||t<=previous)
+        throw Error("Invalid paired history coordinate");
+      ids.add(p.batch_id);
+      // Discovery may see the tail of a batch whose first request is
+      // before the requested lower bound. Count it as excluded, but do
+      // not move the chart outside the selected range.
+      if(t<start*1000){
+        if(p.state!=="boundary_incomplete"||p.totals!==null||
+           !Array.isArray(p.devices)||p.devices.length||start*1000-t>5000000)
+          throw Error("Invalid paired history boundary");
+        previous=t;
+        continue;
+      }
+      const gapBefore=t-previous>25000000&&Number.isFinite(previous);
+      previous=t;
+      const put=(k,n,unit,observed)=>series[k].push({
+        timestamp:microsStamp(t),number:n,unit,quality:n===null?"missing":"estimated",
+        batchId:p.batch_id,observedTimes:observed,breakBefore:gapBefore
+      });
+      if(p.state!=="available"){
+        if(p.totals!==null||!Array.isArray(p.devices)||p.devices.length)throw Error("Invalid paired gap");
+        for(const k of keys)put(k,null,k.startsWith("soc")?"%":"кВт",[]);
+        continue;
+      }
+      if(!p.wire_verified||!p.estimated||!Number.isSafeInteger(last)||last<t||
+         last>historyMicros(report.end)||last-t>5000000||
+         !Array.isArray(p.devices)||p.devices.length!==2||
+         p.devices[0].device_id!==1||p.devices[1].device_id!==2||
+         !Array.isArray(p.frame_ids)||p.frame_ids.length!==(p.capture_layout==="wide_v100"?4:8)||
+         !["wide_v100","legacy_v96"].includes(p.capture_layout)||
+         new Set(p.frame_ids).size!==p.frame_ids.length)throw Error("Invalid paired evidence");
+      const fields=p.devices.map(d=>Object.fromEntries(
+        ["pv_power","load_power","grid_power","battery_power","battery_soc"].map(k=>{
+          const f=d.channels?.[k],v=NUM(f?.value),stamp=historyMicros(f?.observed_at_utc);
+          if(v===null||!Number.isSafeInteger(stamp)||stamp<t||stamp>last||
+             !p.frame_ids.includes(f.frame_id)||!/^[0-9a-f]{64}$/.test(f.mapping_revision||"")||
+             f.unit!==(k==="battery_soc"?"%":"W")||
+             (k==="battery_soc"&&(v<0||v>100))||
+             (k!=="battery_soc"&&Math.abs(v)>120000)||
+             (["pv_power","load_power"].includes(k)&&v<0))throw Error("Invalid paired field");
+          return [k,{value:v,time:microsStamp(stamp)}];
+        })));
+      for(const [k,ch] of [["pv","pv_power"],["load","load_power"],["battery","battery_power"],["grid","grid_power"]]){
+        const n=NUM(p.totals?.[ch]),expected=(fields[0][ch].value+fields[1][ch].value)/1000;
+        if(n===null||Math.abs(n-expected)>1e-8)throw Error("Invalid paired total");
+        put(k,n,"кВт",fields.map(f=>f[ch].time));
+      }
+      for(const [i,k] of [[0,"pv1"],[1,"pv2"]])put(k,fields[i].pv_power.value/1000,"кВт",[fields[i].pv_power.time]);
+      for(const [i,k] of [[0,"soc"],[1,"soc-other"]])put(k,fields[i].battery_soc.value,"%",[fields[i].battery_soc.time]);
+      complete++;
+    }
+    if(complete!==report.complete_points||report.points.length-complete!==report.excluded_batches||
+       (complete>0)!==(report.state==="available"))throw Error("Invalid paired history counts");
+    return {series,complete,excluded:report.excluded_batches,empty:report.points.length===0};
+  }
+  function pairedHistoryRows(report,key){
+    const name=key==="battery_soc"?"soc":key.slice(0,-6),points=report?.series?.[name];
+    if(!Array.isArray(points))throw Error("Paired channel missing");
+    return {resolution:"physical_batch_v1",points:points.map(p=>({
+      observed_at_utc:p.timestamp,value_decimal:p.number,unit:p.unit,quality:p.quality,
+      source_kind:"physical_batch_coordinate",batch_id:p.batchId,
+      sample_times_utc:p.observedTimes,breakBefore:p.breakBefore
+    }))};
+  }
   function historyPoint(line,stamp,rawLookup){
+    if(line.paired){
+      const t=historyMicros(stamp);
+      const p=line.points.find(p=>historyMicros(p.timestamp)===t);
+      return p&&Number.isFinite(p.number)?p:null;
+    }
     if(!line.common)return rawLookup(line.points,stamp);
     const t=historyMicros(stamp),points=line.points;
     if(!Number.isFinite(t)||!Array.isArray(points))return null;
@@ -548,6 +640,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({loadCommonHistory,commonHistoryRows,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({loadCommonHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

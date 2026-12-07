@@ -28,6 +28,7 @@
  }
  function cursorValue(p,line,stamp){
    if(!p||!Number.isFinite(p.number))return "—";
+   if(line.paired)return M.pretty(p.number,3)+" "+p.unit+" · парний пакет";
    if(line.common)return M.pretty(p.number,3)+" кВт · середнє за інтервал";
    const lag=Math.max(0,Math.round((Date.parse(stamp)-Date.parse(p.timestamp))/1000));
    return M.pretty(p.number,3)+" "+(p.unit||(line.id==="soc"?"%":"кВт"))+(root.RakursChart?.lagLabel?root.RakursChart.lagLabel(p,stamp):(p.timestamp!==stamp?" · −"+lag+" с":""));
@@ -566,7 +567,7 @@
     const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
     const label=h("small","",line.label);label.style.color=line.color;
     put(stat,label,h("strong","",cursorValue(v,line,chosenTime)));
-    if(config.openArchivePoint && v && !line.common){
+    if(config.openArchivePoint && v && !line.common && !line.paired){
       const link=h("button","rv7-range","Відкрити в архіві");
       link.type="button";link.setAttribute("aria-label","Відкрити в архіві · "+line.label);
       link.onclick=()=>config.openArchivePoint(line.key,v.timestamp,line.device?.device_key);
@@ -577,16 +578,16 @@
    time.replaceChildren(h("div","rv7-chart-date",M.ukTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
    const frameToken=++frameRevision,selectedStamp=chosenTime;
    if(explicitSelection&&typeof onFrame==="function"){
-    onFrame(selectedStamp,series.filter(l=>!l.common));
+    onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired));
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
     if(typeof config.frameLoader==="function"){
      loadExactFrame(selectedStamp).then(result=>{
       if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
-      const exact=series.filter(l=>!l.common).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.points};});
+      const exact=series.filter(l=>!l.common).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
       onFrame(selectedStamp,[...exact,...outputs]);
-      present.forEach((line,i)=>{if(line.common)return;const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link){link.hidden=!r;if(r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);}});
+      present.forEach((line,i)=>{if(line.common||line.paired)return;const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link){link.hidden=!r;if(r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);}});
      }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision)historyError.textContent="Архівний кадр недоступний. Показано лише точки графіка.";});
     }
    }else if(!explicitSelection)onRestore?.();
@@ -626,7 +627,7 @@
     let d="";
     const intervals=line.points.slice(1).map((p,i)=>Date.parse(p.timestamp)-Date.parse(line.points[i].timestamp)).filter(n=>n>0).sort((a,b)=>a-b);
     const cadence=intervals.length?intervals[Math.floor((intervals.length-1)/2)]:0;
-    const gapLimit=Math.max(1200000,3*cadence);
+    const gapLimit=line.paired?25000:Math.max(1200000,3*cadence);
     for(const [i,p] of line.points.entries()){
      const n=plotNumber(p,line);if(n===null)continue;
      const gap=i&&(plotNumber(line.points[i-1],line)===null||Date.parse(p.timestamp)-Date.parse(line.points[i-1].timestamp)>gapLimit);
@@ -704,11 +705,22 @@
     periodLabel.textContent=kyivDay(endTime-hours*3600000)+" — "+kyivDay(endTime);
     editor?.syncRange?.(startTime,endTime);
    }
-   const commonRequest=Promise.resolve().then(()=>{
+   const pairedMode=hasRange&&endTime-startTime<=600000&&typeof config.pairedHistoryLoader==="function";
+   let paired=null,pairedFailed=false;
+   if(pairedMode){try{paired=await M.loadPairedHistory(config.pairedHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision);}catch(_error){pairedFailed=true;}}
+   if(scope.cancelled||current!==revision)return;
+   const usePaired=pairedMode&&(pairedFailed||!paired?.empty);
+   historyNote.textContent=usePaired?"MySQL · Спільна координата фізичного пакета. Будинок, АКБ і мережа — розрахункова сума; SOC — Deye №1. Архівний кадр читається окремо.":"MySQL · Будинок, АКБ і мережа — розрахункові середні за інтервал до 5 хв обох Deye; PV і SOC — окремі вимірювання. Архівний кадр читається окремо.";
+   const commonRequest=usePaired?null:Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
     return M.loadCommonHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision,(done,total)=>{if(!scope.cancelled&&current===revision&&chartbox.firstElementChild)chartbox.firstElementChild.textContent="Завантаження архіву… "+done+" / "+total;});
    });
    const got=await Promise.allSettled(planned.map(async item=>{
+    if(usePaired){
+     if(pairedFailed)throw Error("Paired history unavailable");
+     if(item.frameOnly)return {points:[],truncated:false};
+     return {points:paired.series[item.id]||[],truncated:false,resolution:"physical_batch_v1"};
+    }
     if(item.common)return {points:(await commonRequest)[item.id],truncated:false,resolution:"common_bucket_mean"};
     if(item.frameOnly||!item.device?.device_key)return {points:[],truncated:false};
     const r=hasRange?await config.historyRangeLoader(item.device.device_key,item.key,new Date(startTime).toISOString(),new Date(endTime).toISOString().replace(/Z$/,"999Z")):await config.historyLoader(item.device.device_key,item.key,hours);
@@ -720,10 +732,12 @@
    failedHistoryRequests=got.filter(item=>item.status==="rejected").length;
    historyError.textContent=failedHistoryRequests ?
     "Не вдалося прочитати частину архіву ("+failedHistoryRequests+"). Повторіть запит.":"";
-   if(got.some((item,i)=>planned[i].common&&item.status==="rejected"))historyError.textContent+=" · Спільна історія недоступна. Звіти одного Deye не підставляються.";
+   if(usePaired&&paired?.excluded)historyError.textContent+=(historyError.textContent?" · ":"")+"Неповних пакетів: "+paired.excluded+". Значення не підставляються.";
+   if(!usePaired&&got.some((item,i)=>planned[i].common&&item.status==="rejected"))historyError.textContent+=" · Спільна історія недоступна. Звіти одного Deye не підставляються.";
    if(got.some(item=>item.status==="fulfilled"&&item.value.truncated))historyError.textContent+=(historyError.textContent?" · ":"")+"Ліміт записів. Для повної деталізації виберіть коротший період.";
    if(got.some(item=>item.status==="fulfilled"&&item.value.resolution==="extrema"))historyError.textContent+=(historyError.textContent?" · ":"")+"Огляд піків за весь період. Для точних записів відкрийте архів.";
    series=planned.map((item,i)=>({...item,
+    common:!usePaired&&item.common,paired:usePaired&&!item.frameOnly,
     points:got[i].status==="fulfilled"?got[i].value.points:[],resolution:got[i].status==="fulfilled"?got[i].value.resolution:null}));
    baseTimes=Array.from(new Set(series.filter(line=>!line.diagnostic).flatMap(line=>line.points.map(p=>p.timestamp)))).sort();
    // A typed archive minute is a lookup of observed records, not of the
