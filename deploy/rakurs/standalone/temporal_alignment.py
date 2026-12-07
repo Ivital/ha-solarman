@@ -85,7 +85,7 @@ def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECO
             unique[-1]=(t,None,None)
         else:unique.append((t,v,revision))
     acc=[{"covered_us":0,"covered_kwh":ZERO,"interpolated":False,
-          "segments":0,"max_gap_seconds":None,"reasons":set()} for _ in buckets]
+          "segments":0,"max_gap_seconds":None,"first_at":None,"last_at":None,"reasons":set()} for _ in buckets]
     j=0
     gap_us=int(max_gap_seconds*1000000)
     for (t0,v0,rev0),(t1,v1,rev1) in zip(unique,unique[1:]):
@@ -109,6 +109,14 @@ def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECO
                     row["covered_kwh"]+=(v1-v0)*Decimal(overlap)/Decimal(dt)
                     row["interpolated"]|=a!=t0 or b!=t1
                     row["segments"]+=1
+                    # Archive navigation must target a real sample inside the
+                    # half-open bucket, never an interpolated boundary.
+                    for stamp in (t0,t1):
+                        if lo<=stamp<hi:
+                            if row["first_at"] is None or stamp<row["first_at"]:
+                                row["first_at"]=stamp
+                            if row["last_at"] is None or stamp>row["last_at"]:
+                                row["last_at"]=stamp
                     gap=dt/1000000
                     old=row["max_gap_seconds"]
                     row["max_gap_seconds"]=gap if old is None else max(old,gap)
@@ -129,5 +137,5 @@ def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECO
                     "covered_seconds":covered/1000000,"expected_seconds":duration/1000000,
                     "coverage_pct":round(100*covered/duration,4),
                     "boundary_interpolated":row["interpolated"],"segments":row["segments"],
-                    "max_gap_seconds":row["max_gap_seconds"],"reasons":sorted(row["reasons"])})
+                    "max_gap_seconds":row["max_gap_seconds"],"first_at":row["first_at"],"last_at":row["last_at"],"reasons":sorted(row["reasons"])})
     return out
