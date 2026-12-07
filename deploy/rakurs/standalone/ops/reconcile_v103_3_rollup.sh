@@ -116,7 +116,7 @@ print("ROLLUP_ADDED="+str(len(set(b)-set(a))))
 PY
 (
     cd /tmp
-    runuser -u rakurs-rollup -- env PYTHONPATH="$PARENT:$(dirname "$PARENT")/packages" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -S - "$STAGE" <<'PY'
+    runuser -u rakurs-rollup -- env PYTHONPATH="$PARENT:/opt/rakurs-rollup/packages" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -B -S - "$STAGE" <<'PY'
 import sys,importlib.util
 from pathlib import Path
 p=Path(sys.argv[1])
