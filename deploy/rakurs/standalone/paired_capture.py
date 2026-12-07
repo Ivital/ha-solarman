@@ -19,11 +19,25 @@ LOG = logging.getLogger(__name__)
 APPROVALS = ("RAKURS_POLL_COMMISSIONED", "RAKURS_RAW_GROUP_CAPTURE_APPROVED",
              "RAKURS_FULL_REGISTER_SCAN_APPROVED", "RAKURS_PAIRED_SNAPSHOT_APPROVED")
 SPANS = ((587, 8), (210, 8), (604, 105), (650, 10))
+WIDE_SPANS = ((584,125),(210,8))
 MAX_SECONDS = 12
 
 
 def approved():
     return all(os.getenv(key) == "YES" for key in APPROVALS)
+
+
+def wide_approved(devices):
+    return (os.getenv("RAKURS_WIDE_PAIRED_APPROVED")=="YES"
+            and persistent_rtu.enabled
+            and all(d["transport"]=="rtu_tcp" for d in devices))
+
+
+def complete_report(report):
+    layout=report.get("layout","legacy_v96")
+    expected={"legacy_v96":8,"wide_v100":4}.get(layout)
+    return (expected is not None and report["state"]=="complete"
+            and report["attempted"]==report["saved"]==report["good"]==expected)
 
 
 def pair_identity(devices):
@@ -53,8 +67,11 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None):
     expected = pair_identity(devices)
     if expected is None:
         return {"state": "not_a_pair", "attempted": 0, "saved": 0, "good": 0}
-    batch = "v96p_" + secrets.token_hex(16)
-    report = {"batch": batch, "state": "complete", "attempted": 0, "saved": 0, "good": 0}
+    wide=wide_approved(devices)
+    spans=WIDE_SPANS if wide else SPANS
+    batch = ("v100p_" if wide else "v96p_") + secrets.token_hex(16)
+    report = {"batch": batch, "state": "complete", "attempted": 0, "saved": 0, "good": 0,
+              "layout":"wide_v100" if wide else "legacy_v96"}
     deadline = monotonic() + MAX_SECONDS
 
     def current_pair():
@@ -64,7 +81,7 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None):
         if not switch or not switch["enabled"] or not approved():
             return None, "disabled"
         fresh = ready_devices(db)
-        if pair_identity(fresh) != expected:
+        if pair_identity(fresh) != expected or wide_approved(fresh)!=wide:
             return None, "configuration_changed"
         return {d["id"]: d for d in fresh}, None
 
@@ -73,7 +90,7 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None):
         LOG.info("Paired physical snapshot %s", report)
         return report
 
-    for address, count in SPANS:
+    for address, count in spans:
         for did in (1, 2):
             fresh, state = current_pair()
             if state:
