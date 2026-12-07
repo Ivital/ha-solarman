@@ -46,6 +46,9 @@ def fixture():
     assert all(r["state"]=="missing" and r["reasons"]==["gap"] for r in gap)
     conflict=counter_intervals([(t(0),D(0)),(t(30),D(3)),(t(30),D(4)),(t(60),D(6))],buckets,t(130))
     assert conflict[0]["state"]=="invalid"
+    revised=counter_intervals([(t(0),D(1),"rev-a"),(t(60),D(2),"rev-b"),(t(120),D(3),"rev-b")],buckets,t(130))
+    assert revised[0]["state"]=="missing" and revised[0]["reasons"]==["mapping_change"]
+    assert revised[1]["state"]=="exact" and revised[1]["value"]==1
     future=counter_intervals([(t(0),D(0)),(t(30),D(1))],buckets,t(40))
     assert future[0]["state"]=="partial" and future[1]["state"]=="future"
     assert counter_value("0","kWh")==0 and counter_value("-1","kWh") is None
