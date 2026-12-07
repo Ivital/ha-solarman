@@ -29,7 +29,7 @@
  function cursorValue(p,line,stamp){
    if(!p||!Number.isFinite(p.number))return "—";
    if(line.paired)return M.pretty(p.number,3)+" "+p.unit+" · парний пакет";
-   if(line.common)return M.pretty(p.number,3)+" кВт · середнє за інтервал";
+   if(line.common)return M.pretty(p.number,3)+" "+p.unit+" · середнє за інтервал";
    const lag=Math.max(0,Math.round((Date.parse(stamp)-Date.parse(p.timestamp))/1000));
    return M.pretty(p.number,3)+" "+(p.unit||(line.id==="soc"?"%":"кВт"))+(root.RakursChart?.lagLabel?root.RakursChart.lagLabel(p,stamp):(p.timestamp!==stamp?" · −"+lag+" с":""));
  }
@@ -458,7 +458,7 @@
   const time=h("div","rv7-history-time"),control=h("div","rv7-time-control");
   card.appendChild(chartbox);card.appendChild(legend);
   card.appendChild(time);card.appendChild(control);
-  const historyNote=h("p","rv7-note","MySQL · Будинок, АКБ і мережа — розрахункові середні за інтервал до 5 хв обох Deye; PV і SOC — окремі вимірювання. Архівний кадр читається окремо.");
+  const historyNote=h("p","rv7-note","MySQL · Усі графіки на спільній осі; середні за інтервал до 5 хв. SOC — Deye №1. Архівний кадр читається окремо.");
   card.appendChild(historyNote);
   container.appendChild(card);
   let series=[],revision=0,explicitSelection=!!config.sharedCursor||hasRange&&endTime!==latest,timer=null,availableTimes=[];
@@ -584,7 +584,7 @@
     if(typeof config.frameLoader==="function"){
      loadExactFrame(selectedStamp).then(result=>{
       if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
-      const exact=series.filter(l=>!l.common).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points};});
+      const exact=series.filter(l=>l.device).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
       onFrame(selectedStamp,[...exact,...outputs]);
       present.forEach((line,i)=>{if(line.common||line.paired)return;const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link){link.hidden=!r;if(r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);}});
@@ -710,10 +710,10 @@
    if(pairedMode){try{paired=await M.loadPairedHistory(config.pairedHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision);}catch(_error){pairedFailed=true;}}
    if(scope.cancelled||current!==revision)return;
    const usePaired=pairedMode&&(pairedFailed||!paired?.empty);
-   historyNote.textContent=usePaired?"MySQL · Спільна координата фізичного пакета. Будинок, АКБ і мережа — розрахункова сума; SOC — Deye №1. Архівний кадр читається окремо.":"MySQL · Будинок, АКБ і мережа — розрахункові середні за інтервал до 5 хв обох Deye; PV і SOC — окремі вимірювання. Архівний кадр читається окремо.";
+   historyNote.textContent=usePaired?"MySQL · Спільна координата фізичного пакета. Будинок, АКБ і мережа — розрахункова сума; SOC — Deye №1. Архівний кадр читається окремо.":"MySQL · Усі графіки на спільній осі; середні за інтервал до 5 хв. SOC — Deye №1. Архівний кадр читається окремо.";
    const commonRequest=usePaired?null:Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
-    return M.loadCommonHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision,(done,total)=>{if(!scope.cancelled&&current===revision&&chartbox.firstElementChild)chartbox.firstElementChild.textContent="Завантаження архіву… "+done+" / "+total;});
+    return M.loadAlignedHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision,(done,total)=>{if(!scope.cancelled&&current===revision&&chartbox.firstElementChild)chartbox.firstElementChild.textContent="Завантаження архіву… "+done+" / "+total;});
    });
    const got=await Promise.allSettled(planned.map(async item=>{
     if(usePaired){
@@ -721,7 +721,7 @@
      if(item.frameOnly)return {points:[],truncated:false};
      return {points:paired.series[item.id]||[],truncated:false,resolution:"physical_batch_v1"};
     }
-    if(item.common)return {points:(await commonRequest)[item.id],truncated:false,resolution:"common_bucket_mean"};
+    if(hasRange&&!item.frameOnly)return {points:(await commonRequest)[item.id],truncated:false,resolution:"common_bucket_mean"};
     if(item.frameOnly||!item.device?.device_key)return {points:[],truncated:false};
     const r=hasRange?await config.historyRangeLoader(item.device.device_key,item.key,new Date(startTime).toISOString(),new Date(endTime).toISOString().replace(/Z$/,"999Z")):await config.historyLoader(item.device.device_key,item.key,hours);
     const unit=M.read(item.device.values,item.key,item.device).unit||(item.id==="soc"?"%":"кВт");
@@ -737,7 +737,7 @@
    if(got.some(item=>item.status==="fulfilled"&&item.value.truncated))historyError.textContent+=(historyError.textContent?" · ":"")+"Ліміт записів. Для повної деталізації виберіть коротший період.";
    if(got.some(item=>item.status==="fulfilled"&&item.value.resolution==="extrema"))historyError.textContent+=(historyError.textContent?" · ":"")+"Огляд піків за весь період. Для точних записів відкрийте архів.";
    series=planned.map((item,i)=>({...item,
-    common:!usePaired&&item.common,paired:usePaired&&!item.frameOnly,
+    common:!usePaired&&hasRange&&!item.frameOnly,paired:usePaired&&!item.frameOnly,
     points:got[i].status==="fulfilled"?got[i].value.points:[],resolution:got[i].status==="fulfilled"?got[i].value.resolution:null}));
    baseTimes=Array.from(new Set(series.filter(line=>!line.diagnostic).flatMap(line=>line.points.map(p=>p.timestamp)))).sort();
    // A typed archive minute is a lookup of observed records, not of the

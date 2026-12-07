@@ -112,7 +112,7 @@
    const lines=[],markers=[],isolated=[];
    for(const l of present){
     const i=l.id==="soc"?1:0,xi=combined?0:i,clr=resolve(l.color);
-    let prepared=pointCache.get(l.points);if(!prepared||prepared.origin!==origin||prepared.id!==l.id){prepared={origin,id:l.id,...lineData(l.points,origin,l.id,l.paired?25000000:null),byStamp:new Map(l.points.map(p=>[p.timestamp,p]))};pointCache.set(l.points,prepared);}
+    let prepared=pointCache.get(l.points);if(!prepared||prepared.origin!==origin||prepared.id!==l.id){prepared={origin,id:l.id,...lineData(l.points,origin,l.id,l.paired?25000000:l.common?300000000:null),byStamp:new Map(l.points.map(p=>[p.timestamp,p]))};pointCache.set(l.points,prepared);}
     const {data,isolated:single}=prepared;
     lines.push({id:l.id,name:l.label,type:"line",xAxisIndex:xi,yAxisIndex:i,data,connectNulls:false,showSymbol:false,smooth:false,animation:false,lineStyle:{color:clr,width:l.id==="soc"?2:2.4,type:l.id==="soc"?"dashed":"solid"},itemStyle:{color:clr},emphasis:{disabled:true},...(l.id==="pv1"||l.id==="pv2"?{areaStyle:{color:new root.echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:clr+"25"},{offset:1,color:clr+"00"}])}}:{})});
     if(single.length)isolated.push({id:l.id+"-isolated",type:"scatter",xAxisIndex:xi,yAxisIndex:i,data:single,symbolSize:5,itemStyle:{color:clr},silent:true,tooltip:{show:false}});

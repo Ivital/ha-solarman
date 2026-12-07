@@ -711,7 +711,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
         frameLoader:at=>api("/parallel/frame?mode=prior&at="+encodeURIComponent(at)),
         pairedHistoryLoader:loadPairedHistoryReport,
-        commonHistoryLoader:(start,end)=>api("/history/range?net=1&key=load_power&start="+
+        commonHistoryLoader:(start,end)=>api("/history/range?net=1&method=aligned-v1&key=load_power&start="+
           encodeURIComponent(start)+"&end="+encodeURIComponent(end)),
         historyRangeLoader:(device,key,start,end)=>api("/history/range?device="+encodeURIComponent(device)+
           "&key="+encodeURIComponent(key)+"&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)+"&resolution=auto")
@@ -798,14 +798,14 @@ function loadPairedHistoryReport(start,end){return api("/history/range?net=1&met
 async function readSystemHistory(range,cancelled=()=>false){
   const model=window.RakursV7Model;
   if(!model?.loadCommonHistory||!model?.commonHistoryRows)throw Error("Common history unavailable");
-  return model.loadCommonHistory((start,end)=>api("/history/range?net=1&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled);
+  return model.loadAlignedHistory((start,end)=>api("/history/range?net=1&method=aligned-v1&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled);
 }
 async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedKey=null) {
   const root = element("section", compact ? "trend-section" : "trend-section full-trends");
   const heading = element("div", "trend-section-head");
   const title = element("div", "");
   add(title, element("h2", "", compact ? "Динаміка показників" : "Графіки енергосистеми"),
-    element("p", "", compact?"Історичні записи MySQL · усі години за Києвом":"MySQL · спільні потужності — середні за інтервал до 5 хв; SOC — опорний звіт. Час за Києвом."));
+    element("p", "", compact?"Історичні записи MySQL · усі години за Києвом":"MySQL · Усі графіки на спільній осі, середні за інтервал до 5 хв; SOC — Deye №1. Час за Києвом."));
   heading.appendChild(title);
   const ranges = element("div", "range-control");
   ranges.setAttribute("role", "group");
@@ -879,21 +879,17 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     const index = ++requestIndex;
     bodies.forEach(body => body.replaceChildren(element("p", "subtle", "Завантаження графіка…")));
     const range=!compact&&analysisRange?{...analysisRange}:null;
-    const commonKeys=new Set(["pv_power","load_power","grid_power","battery_power"]);
+
     let paired=null,pairedFailed=false;
     if(range&&range.end-range.start<=600000){try{paired=await window.RakursV7Model.loadPairedHistory(loadPairedHistoryReport,range.start,range.end,()=>!current(cycle)||index!==requestIndex);}catch(_error){pairedFailed=true;}}
     if(!current(cycle)||index!==requestIndex)return;
     const usePaired=pairedFailed||!!(paired&&!paired.empty);
     const commonRequest=range&&!usePaired?readSystemHistory(range,()=>!current(cycle)||index!==requestIndex):null;
     const description=title.querySelector("p");
-    if(!compact&&description)description.textContent=usePaired?"MySQL · Парні пакети; спільні потужності — розрахункова сума; SOC — Deye №1. Час за Києвом.":"MySQL · спільні потужності — середні за інтервал до 5 хв; SOC — опорний звіт. Час за Києвом.";
+    if(!compact&&description)description.textContent=usePaired?"MySQL · Парні пакети; спільні потужності — розрахункова сума; SOC — Deye №1. Час за Києвом.":"MySQL · Усі графіки на спільній осі, середні за інтервал до 5 хв; SOC — Deye №1. Час за Києвом.";
     const results=await Promise.allSettled(series.map(async([key])=>{
       if(usePaired){if(pairedFailed)throw Error("Paired history unavailable");return window.RakursV7Model.pairedHistoryRows(paired,key);}
-      if(range&&commonKeys.has(key))return window.RakursV7Model.commonHistoryRows(await commonRequest,key);
-      if(range){
-        if(!sharedKey)throw Error("Reference SOC source unavailable");
-        return api("/history/range?key="+encodeURIComponent(key)+"&"+rangeQuery(range)+"&resolution=auto&device="+encodeURIComponent(sharedKey));
-      }
+      if(range)return window.RakursV7Model.commonHistoryRows(await commonRequest,key);
       if(!compact)throw Error("Common range unavailable");
       return api("/history?key="+encodeURIComponent(key)+"&hours="+hours+"&anchor=latest&resolution=auto");
     }));

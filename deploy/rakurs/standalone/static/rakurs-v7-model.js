@@ -295,11 +295,12 @@
     const ms=Math.floor(us/1000);
     return new Date(ms).toISOString().replace(/Z$/,String(us-ms*1000).padStart(3,"0")+"Z");
   }
-  async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{}){
+  async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{},aligned=false){
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>31*86400000)
       throw Error("Common history supports up to 31 days");
     let signature=null;
     const buckets=[];
+    const extra=["pv1","pv2","soc","soc-other"],channels=aligned?[...COMMON_CHANNELS,...extra]:COMMON_CHANNELS;
     for(let left=start;left<end;){
       if(cancelled())throw Error("Cancelled history");
       const right=Math.min(end,left+86400000);
@@ -311,6 +312,7 @@
          !/^[0-9a-f]{64}$/.test(report.source_signature||"")||!Array.isArray(report.buckets)||
          !["estimated","unavailable"].includes(report.state)||!report.buckets.length)
         throw Error("Common history unavailable");
+      if(aligned&&(report.aligned_axis!=="interval_midpoint_utc_v1"||report.soc_method!=="bounded_interval_mean"||!Array.isArray(report.aligned_channels)||channels.some(ch=>!report.aligned_channels.includes(ch))))throw Error("Aligned history unavailable");
       if(signature!==null&&signature!==report.source_signature)throw Error("Mixed history provenance");
       signature=report.source_signature;
       // A live endpoint may clamp the final request to its observed cutoff.
@@ -338,6 +340,15 @@
             values[ch]=null;
           }
         }
+        if(aligned){
+          for(const ch of extra){
+            const raw=b.aligned_values?.[ch],n=NUM(raw),soc=ch.startsWith("soc");
+            if(raw!==null&&(n===null||n<0||(soc&&n>100)||(!soc&&b.state!=="full")))throw Error("Invalid aligned value");
+            if(!soc&&b.state==="full"&&n===null)throw Error("Missing PV branch");
+            values[ch]=n;
+          }
+          if(b.state==="full"&&Math.abs(values.pv-values.pv1-values.pv2)>1e-7)throw Error("PV branch mismatch");
+        }
         buckets.push({lo,hi,values});
         cursor=hi;
       }
@@ -345,22 +356,23 @@
       left=right;
       progress(Math.ceil((left-start)/86400000),Math.ceil((end-start)/86400000));
     }
-    return Object.fromEntries(COMMON_CHANNELS.map(ch=>[ch,buckets.map(b=>({
+    return Object.fromEntries(channels.map(ch=>[ch,buckets.map(b=>({
       timestamp:microsStamp(b.lo+Math.floor((b.hi-b.lo)/2)),
-      number:b.values[ch],unit:"кВт",quality:"estimated",
+      number:b.values[ch],unit:ch.startsWith("soc")?"%":"кВт",quality:aligned&&b.values[ch]===null?"missing":"estimated",
       intervalStart:b.lo,intervalEnd:b.hi
     }))]));
   }
+  function loadAlignedHistory(loader,start,end,cancelled,progress){return loadCommonHistory(loader,start,end,cancelled,progress,true);}
   // Product charts consume archive-shaped rows, with explicit interval
   // provenance. These are estimates, not original device records.
   function commonHistoryRows(all,key){
-    if(!["pv_power","load_power","grid_power","battery_power"].includes(key))
+    if(!["pv_power","load_power","grid_power","battery_power","battery_soc"].includes(key))
       throw Error("Not a common power channel");
-    const points=all?.[key.slice(0,-6)];
+    const points=all?.[key==="battery_soc"?"soc":key.slice(0,-6)];
     if(!Array.isArray(points))throw Error("Common channel missing");
     return {resolution:"common_bucket_mean",points:points.map(p=>({
-      observed_at_utc:p.timestamp,value_decimal:p.number,unit:"кВт",
-      quality:"estimated",source_kind:"common_interval_mean",
+      observed_at_utc:p.timestamp,value_decimal:p.number,unit:p.unit,
+      quality:p.quality,source_kind:"common_interval_mean",
       interval_start_utc:microsStamp(p.intervalStart),
       interval_end_utc:microsStamp(p.intervalEnd)
     }))};
@@ -640,6 +652,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({loadCommonHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({loadCommonHistory,loadAlignedHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
