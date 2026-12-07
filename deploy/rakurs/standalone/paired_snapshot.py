@@ -17,7 +17,19 @@ ORDER = tuple((did, address, count) for address, count in SPANS for did in (1, 2
 MAX_AGE = 120
 MAX_PAIR_SKEW = 2
 MAX_BATCH_SKEW = 5
-UID = re.compile(r"v96p_[0-9a-f]{32}_(0[1-8])")
+UID = re.compile(r"(?:v96p_[0-9a-f]{32}_(0[1-8])|v100p_[0-9a-f]{32}_(0[1-4]))")
+WIDE_SPANS = ((584,125),(210,8))
+WIDE_ORDER = tuple((did,address,count) for address,count in WIDE_SPANS for did in (1,2))
+
+
+def batch_layout(batch):
+    if not isinstance(batch,str):
+        return None
+    if re.fullmatch(r"v96p_[0-9a-f]{32}",batch):
+        return SPANS,ORDER
+    if re.fullmatch(r"v100p_[0-9a-f]{32}",batch):
+        return WIDE_SPANS,WIDE_ORDER
+    return None
 SOURCE = "rakurs_full_scan"
 DECODER = "rakurs_verified_decoder"
 FIELD_LAYOUT = {
@@ -134,24 +146,28 @@ def build_report(devices, batch, frames, raw, evidence, now):
     pair=physical_pair(devices)
     if pair is None:
         return unavailable("unverified_pair",batch)
-    if not isinstance(batch,str) or not re.fullmatch(r"v96p_[0-9a-f]{32}",batch):
+    layout=batch_layout(batch)
+    if layout is None:
         return unavailable("invalid_batch",batch)
-    if len(frames)!=8:
+    spans,order=layout
+    nframes=len(order)
+    wide=spans==WIDE_SPANS
+    if len(frames)!=nframes:
         return unavailable("incomplete_batch",batch)
     frames=sorted(frames,key=lambda f:f["poll_uid"])
-    if [f["poll_uid"] for f in frames] != [f"{batch}_{n:02d}" for n in range(1,9)]:
+    if [f["poll_uid"] for f in frames] != [f"{batch}_{n:02d}" for n in range(1,nframes+1)]:
         return unavailable("invalid_batch_identity",batch)
-    if [(f["device_id"],f["start_address"],f["requested_count"]) for f in frames]!=list(ORDER):
+    if [(f["device_id"],f["start_address"],f["requested_count"]) for f in frames]!=list(order):
         return unavailable("invalid_batch_layout",batch)
-    if len({f["frame_id"] for f in frames})!=8 or len({f["poll_id"] for f in frames})!=8:
+    if len({f["frame_id"] for f in frames})!=nframes or len({f["poll_id"] for f in frames})!=nframes:
         return unavailable("duplicate_frame",batch)
     stamps=[f["captured_at_utc"] for f in frames]
     if any(not isinstance(t,datetime) for t in stamps):
         return unavailable("invalid_time",batch)
     if stamps!=sorted(stamps) or stamps[-1]>now or now-stamps[0]>timedelta(seconds=MAX_AGE):
         return unavailable("stale_or_invalid_time",batch)
-    skews={name:(stamps[i+1]-stamps[i]).total_seconds()
-           for name,i in (("battery",0),("bms",2),("ac",4),("load",6))}
+    skew_slots=(("battery",0),("bms",2),("ac",0),("load",0)) if wide else (("battery",0),("bms",2),("ac",4),("load",6))
+    skews={name:(stamps[i+1]-stamps[i]).total_seconds() for name,i in skew_slots}
     duration=(stamps[-1]-stamps[0]).total_seconds()
     bms_skew=(stamps[2]-stamps[0]).total_seconds()
     if max(skews.values())>MAX_PAIR_SKEW or duration>MAX_BATCH_SKEW or bms_skew>5:
@@ -187,7 +203,10 @@ def build_report(devices, batch, frames, raw, evidence, now):
         f=by_id.get(item["frame_id"])
         key=item["field_key"]
         layout=FIELD_LAYOUT.get(key)
-        if f is None or layout is None or layout[0]!=f["start_address"]:
+        if f is None or layout is None:
+            continue
+        expected_address=584 if wide and layout[0]!=210 else layout[0]
+        if expected_address!=f["start_address"]:
             continue
         did=f["device_id"]
         value=numeric(item["value_decimal"])
@@ -204,6 +223,8 @@ def build_report(devices, batch, frames, raw, evidence, now):
                           "mapping_revision":item["mapping_revision"],"signal_key":item["signal_key"]}
     return {"state":"available","batch_id":batch,"device_keys":[pair[n]["device_key"] for n in (1,2)],
             "first_at":stamps[0],"at":stamps[-1],"span_seconds":duration,
+            "capture_layout":"wide_v100" if wide else "legacy_v96",
+            "core_span_seconds":(stamps[1]-stamps[0]).total_seconds() if wide else duration,
             "pair_skew_seconds":skews,"battery_bms_skew_seconds":bms_skew,
             "frame_ids":[f["frame_id"] for f in frames],"wire_verified":True,
             "aggregation_verified":False,"physical_loss_verified":False,
@@ -217,7 +238,7 @@ def load_paired_snapshot(query, devices, now):
     if physical_pair(devices) is None:
         return unavailable("unverified_pair")
     latest=query("SELECT poll_uid FROM rakurs_modbus_poll_runs WHERE observed_at_utc BETWEEN %s AND %s "
-                 "AND LEFT(poll_uid,5)='v96p_' ORDER BY id DESC LIMIT 1",
+                 "AND (LEFT(poll_uid,5)='v96p_' OR LEFT(poll_uid,6)='v100p_') ORDER BY id DESC LIMIT 1",
                  (now-timedelta(seconds=MAX_AGE),now))
     if not latest:
         return unavailable("no_fresh_batch")
@@ -225,23 +246,26 @@ def load_paired_snapshot(query, devices, now):
     if not isinstance(uid,str) or not UID.fullmatch(uid):
         return unavailable("invalid_batch_identity")
     batch=uid.rsplit("_",1)[0]
-    uids=tuple(f"{batch}_{n:02d}" for n in range(1,9))
-    marks=",".join(["%s"]*8)
+    spans,order=batch_layout(batch)
+    nframes=len(order)
+    nwords=2*sum(count for _,count in spans)
+    uids=tuple(f"{batch}_{n:02d}" for n in range(1,nframes+1))
+    marks=",".join(["%s"]*nframes)
     frames=query("SELECT p.poll_uid,f.id AS frame_id,p.id AS poll_id,p.device_id,d.serial_number,"
                  "p.slave_id,p.transport,p.quality,p.ingest_source,f.captured_at_utc,f.function_code,"
                  "f.start_address,f.requested_count,f.status,f.request_bytes,f.response_bytes "
                  "FROM rakurs_modbus_frames f JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
                  "JOIN rakurs_devices d ON d.id=p.device_id "
                  "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
-                 "WHERE p.poll_uid IN ("+marks+") ORDER BY p.poll_uid LIMIT 9",uids)
-    if len(frames)!=8:
+                 "WHERE p.poll_uid IN ("+marks+") ORDER BY p.poll_uid LIMIT "+str(nframes+1),uids)
+    if len(frames)!=nframes:
         return unavailable("incomplete_batch",batch)
     ids=tuple(f["frame_id"] for f in frames)
     raw=query("SELECT frame_id,poll_id,device_id,register_address,raw_uint16,observed_at_utc,"
               "function_code,quality,ingest_source FROM rakurs_modbus_register_samples "
-              "WHERE frame_id IN ("+marks+") ORDER BY frame_id,register_address LIMIT 263",ids)
-    # A complete batch contains exactly 262 words. The extra row detects overflow.
-    if len(raw)!=262:
+              "WHERE frame_id IN ("+marks+") ORDER BY frame_id,register_address LIMIT "+str(nwords+1),ids)
+    # Layout-specific exact word coverage; extra row detects overflow.
+    if len(raw)!=nwords:
         return unavailable("raw_coverage_mismatch",batch)
     evidence=query("SELECT e.frame_id,e.poll_id,e.device_id,e.observed_at_utc,e.mapping_revision,"
                    "f.field_key,f.unit,s.value_decimal,s.quality,s.ingest_source,sg.signal_key "
