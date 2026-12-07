@@ -273,13 +273,33 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.reply({"values": {**device_values(1),"battery_soc":dict(reading(72,"%",datetime.utcnow().isoformat()+"Z"),quality="good",ingest_source="rakurs_verified_decoder"),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
         elif path == "/api/v1/load/profile":
+            if args.get("net")!=["1"] or "device" in args:
+                self.reply({"error":"Expected common two-inverter profile"},400)
+                return
+            from zoneinfo import ZoneInfo
             day=datetime.fromisoformat(args["day"][0])
-            start=day-timedelta(hours=2)
-            stamps=[(start+timedelta(hours=h)).isoformat()+"Z" for h in (4,5,6)]
-            self.reply({"start":start.isoformat()+"Z","end":(start+timedelta(days=1)).isoformat()+"Z",
-                        "days":[(day-timedelta(days=n)).date().isoformat() for n in range(6,-1,-1)],
-                        "hours":[{"day":args["day"][0],"hour":5,"peak":9}],"band":[],
-                        "frames":[{"t":t,"v":[v,*ph]} for t,v,ph in zip(stamps,[4,9,2],[[1,2,1],[6,None,3],[1,1,0]])]})
+            zone=ZoneInfo("Europe/Kyiv")
+            start=day.replace(tzinfo=zone).astimezone(timezone.utc)
+            end=(day+timedelta(days=1)).replace(tzinfo=zone).astimezone(timezone.utc)
+            def utc(t):
+                return t.isoformat().replace("+00:00","Z")
+            frames=[]
+            # Only one fully covered hour; an adjacent missing interval is null.
+            for i in range(13):
+                lo=start+timedelta(hours=5,minutes=i*5)
+                hi=lo+timedelta(minutes=5)
+                value=None if i==12 else 9 if i==5 else 4
+                frames.append({"t":utc(lo+timedelta(minutes=2,seconds=30)),
+                    "interval_start":utc(lo),"interval_end":utc(hi),
+                    "state":"missing" if value is None else "full",
+                    "v":[value,None,None,None]})
+            self.reply({"method":"common_full_5min_means_complete_hour_v1",
+                "scope":"common_eight_stream_estimate","estimated":True,
+                "aggregation_verified":False,"state":"available",
+                "start":utc(start),"end":utc(end),
+                "days":[(day-timedelta(days=n)).date().isoformat() for n in range(6,-1,-1)],
+                "hours":[{"day":args["day"][0],"hour":5,"peak":9}],
+                "band":[],"frames":frames})
         elif path == "/api/v1/grid/day":
             date=args["day"][0]
             frames=[{"t":date+"T"+hour+":00:00Z","v":[231,v,230,50,6.4,1.3],"breaks":([0,1,2] if i==3 else [])}
@@ -1017,8 +1037,13 @@ def run():
                             assert "10,4 кВт·год" in page.locator(".product-battery-estimate").inner_text()
                         if route=="load":
                             panel=page.locator(".load-profile")
-                            panel.get_by_role("button",name="Пік",exact=False).click()
-                            assert panel.locator(".load-phase b").all_text_contents()==["6 кВт","—","3 кВт"]
+                            peak=panel.get_by_role("button",name="Макс. 5-хв середнє",exact=False)
+                            peak.click()
+                            assert "9 кВт" in peak.inner_text()
+                            assert panel.locator(".load-phase b").all_text_contents()==["—","—","—"]
+                            assert "фази не підтверджені" in panel.inner_text()
+                            assert panel.get_by_role("button",name="Відкрити в архіві").is_disabled()
+                            assert panel.locator(".load-hour:enabled").count()==1
                             assert panel.locator(".load-hour").count()==168
                             panel.locator(".load-hour:enabled").click()
                             panel.get_by_role("button",name="Уся доба",exact=False).click()
