@@ -8,15 +8,17 @@ from datetime import timedelta
 from decimal import Decimal
 
 MAX_PAIR_SKEW_SECONDS = 2
+TEMPERATURE_PAIR_SKEW_SECONDS = 30
 MAX_COUNTER_GAP_SECONDS = 120
 COUNTER_UNITS = frozenset(("кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"))
 ZERO = Decimal(0)
 
 
-def mutual_pairs(left, right, max_skew_seconds=MAX_PAIR_SKEW_SECONDS):
+def mutual_pairs(left, right, max_skew_seconds=MAX_PAIR_SKEW_SECONDS, *, slow_temperature=False):
     """Sorted unique (timestamp,value) series. Reject ties and non-mutual
     candidates. O(n log n), no duplicate matches or interpolation."""
-    if not 0 <= max_skew_seconds <= MAX_PAIR_SKEW_SECONDS:
+    cap=TEMPERATURE_PAIR_SKEW_SECONDS if slow_temperature else MAX_PAIR_SKEW_SECONDS
+    if not 0 <= max_skew_seconds <= cap:
         raise ValueError("Pair tolerance outside supported bounds")
     a=list(left); b=list(right)
     for seq in (a,b):
@@ -44,7 +46,8 @@ def paired_signal_frames(ordered_frames,key):
     for stamp,frame in ordered_frames:
         if (1,key) in frame:left.append((stamp,frame[1,key]))
         if (2,key) in frame:right.append((stamp,frame[2,key]))
-    return mutual_pairs(left,right)
+    slow=key=="inverter_temperature"
+    return mutual_pairs(left,right,TEMPERATURE_PAIR_SKEW_SECONDS if slow else MAX_PAIR_SKEW_SECONDS,slow_temperature=slow)
 
 
 def microseconds(delta):
