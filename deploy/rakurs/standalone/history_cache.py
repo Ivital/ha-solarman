@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
 from time import monotonic
+import os
 from . import history_materialized as m
 from .common_power_history import load_history
 from .energy_common_window import COVERAGE_METHOD
@@ -238,7 +239,7 @@ def main():
             print(m.canonical_json({**info,"refresh_seconds":round(monotonic()-t,3)}),flush=True)
             if args.benchmark:
                 hi=m.floor_grid(now)
-                lo=hi-timedelta(hours=23)
+                lo=hi-timedelta(hours=24)
                 t=monotonic()
                 report=cached_report(args.sqlite,loader,lo,hi,now)
                 elapsed=monotonic()-t
@@ -247,10 +248,36 @@ def main():
                 ref_lo=hi-timedelta(hours=1)
                 reference=loader(ref_lo,hi)
                 assert report["buckets"][-12:]==reference["buckets"],"Independent hour mismatch"
-                assert len(report["buckets"])==276
+                assert len(report["buckets"])==288
                 print("CACHE_INTEGRATION_SECONDS",round(elapsed,3))
                 print("CACHE_MATERIALIZED_BUCKETS",report["materialized_buckets"])
                 print("REFERENCE_EXACT_1H=PASS")
+                # Exercise the candidate's actual Flask handler, not just
+                # the SQLite reader. No network/auth configuration changes.
+                from .app import history_range,serialize
+                os.environ["RAKURS_HISTORY_CACHE_FILE"]=str(args.sqlite)
+                def api(a,b):
+                    with app.test_request_context("/api/v1/history/range",query_string={
+                            "net":"1","method":"aligned-v1","key":"load_power",
+                            "start":serialize(a),"end":serialize(b)}):
+                        t=monotonic()
+                        response=history_range()
+                        elapsed=monotonic()-t
+                        assert response.status_code==200
+                        return response.get_json(),elapsed
+                result,api_seconds=api(lo,hi)
+                assert result.get("history_origin")=="materialized_with_live_tail"
+                assert len(result["buckets"])==288
+                assert result["buckets"][-12:]==serialize(reference["buckets"])
+                assert result["source_signature"]==report["source_signature"]
+                custom_lo=ref_lo+timedelta(seconds=13)
+                custom,custom_seconds=api(custom_lo,hi)
+                assert custom.get("history_origin")!="materialized_with_live_tail"
+                assert custom["first"]==serialize(custom_lo)
+                assert custom["last"]==serialize(hi)
+                print("API_CACHE_SECONDS",round(api_seconds,3))
+                print("API_OFF_GRID_SECONDS",round(custom_seconds,3))
+                print("API_EXACT_RANGE_FALLBACK=PASS")
                 print("RAKURS_V103_1_CACHE=PASS")
             print("MYSQL_WRITES=0")
         finally:
