@@ -244,10 +244,14 @@
     if(!snap?.paired_mode||snap.data_state!=="live"||snap.devices.length!==2||
       snap.devices.some(d=>d.telemetry_error))return missing;
     const p=snap.paired_snapshot,b=p?.provisional_balance;
+    const wide=/^v100p_[0-9a-f]{32}$/.test(p?.batch_id||"");
+    const legacy=/^v96p_[0-9a-f]{32}$/.test(p?.batch_id||"");
+    const frameCount=wide?4:8;
     if(p?.state!=="available"||p.wire_verified!==true||p.aggregation_verified!==false||
-      p.physical_loss_verified!==false||!/^v96p_[0-9a-f]{32}$/.test(p.batch_id||"")||
-      !Array.isArray(p.frame_ids)||p.frame_ids.length!==8||
-      new Set(p.frame_ids).size!==8||p.frame_ids.some(n=>!Number.isSafeInteger(n)||n<=0)||
+      p.physical_loss_verified!==false||(!wide&&!legacy)||
+      (wide?p.capture_layout!=="wide_v100":p.capture_layout!=null&&p.capture_layout!=="legacy_v96")||
+      !Array.isArray(p.frame_ids)||p.frame_ids.length!==frameCount||
+      new Set(p.frame_ids).size!==frameCount||p.frame_ids.some(n=>!Number.isSafeInteger(n)||n<=0)||
       !Array.isArray(p.device_keys)||p.device_keys.length!==2||
       p.device_keys.some((k,i)=>k!==snap.devices[i].device_key))return missing;
     if(b?.state!=="available"||b.estimated!==true||b.physical_verified!==false||
@@ -256,10 +260,13 @@
     const lo=Date.parse(p.first_at),hi=Date.parse(p.at),now=snap.now_utc_ms;
     const span=NUM(p.span_seconds),bspan=NUM(b.span_seconds),bb=NUM(p.battery_bms_skew_seconds);
     const skews=["battery","bms","ac","load"].map(k=>NUM(p.pair_skew_seconds?.[k]));
-    if(![lo,hi,now].every(Number.isFinite)||hi<lo||hi>now||now-lo>120000||
+    const core=wide?NUM(p.core_span_seconds):span,coreEnd=Date.parse(b.at);
+    if(![lo,hi,now,coreEnd].every(Number.isFinite)||hi<lo||hi>now||now-lo>120000||
       span===null||span<0||span>5||Math.abs((hi-lo)/1000-span)>.002||
-      bspan!==span||b.first_at!==p.first_at||b.at!==p.at||bb===null||bb<0||bb>5||
-      skews.some(v=>v===null||v<0||v>2))return {...missing,state:"unaligned"};
+      core===null||core<0||core>span||coreEnd<lo||coreEnd>hi||Math.abs((coreEnd-lo)/1000-core)>.002||
+      bspan!==core||b.first_at!==p.first_at||(!wide&&b.at!==p.at)||bb===null||bb<0||bb>5||
+      skews.some(v=>v===null||v<0||v>2)||
+      (wide&&(core>2||skews[0]!==core||skews[2]!==core||skews[3]!==core||bb<core||Math.abs(bb+skews[1]-span)>.002)))return {...missing,state:"unaligned"};
     const totals=Object.fromEntries(POWER_KEYS.map(k=>[k,NUM(b.totals?.[k])]));
     if(Object.values(totals).some(v=>v===null||Math.abs(v)>240)||
       totals.pv_power<0||totals.load_power<0)return {...missing,state:"invalid"};
@@ -269,8 +276,8 @@
     const residual=incoming-outgoing,threshold=Math.max(.2,.05*Math.max(incoming,outgoing));
     if([[incoming,b.incoming],[outgoing,b.outgoing],[residual,b.residual],[threshold,b.threshold]]
        .some(([v,w])=>NUM(w)===null||Math.abs(v-NUM(w))>1e-7))return {...missing,state:"invalid"};
-    return {...missing,state:"available",batch_id:p.batch_id,first_at:p.first_at,at:p.at,
-      span_seconds:span,totals,incoming,outgoing,residual,threshold,review:Math.abs(residual)>threshold};
+    return {...missing,state:"available",batch_id:p.batch_id,first_at:p.first_at,at:b.at,
+      span_seconds:core,totals,incoming,outgoing,residual,threshold,review:Math.abs(residual)>threshold};
   }
   function normalizeHistory(points){
     if(!Array.isArray(points))return [];
@@ -641,14 +648,14 @@
     const selected=Array.isArray(p.series)?unique(p.series,OVERVIEW_SERIES):null;
     // V104: repair the historical default that silently hid grid and battery.
     // Preserve other explicit selections and honor all future legend choices.
-    const legacyDefault=p.seriesVersion!==2&&selected?.length===4&&["pv1","pv2","load","soc"].every(k=>selected.includes(k));
+    const legacyDefault=p.seriesVersion!==3&&selected?.length===4&&["pv1","pv2","load","soc"].every(k=>selected.includes(k));
     const visible=selected===null||legacyDefault?[...OVERVIEW_SERIES]:selected;
     return {
       hours:[24,72,168].includes(p.hours)?p.hours:24,
       motion:typeof p.motion==="boolean"?p.motion:true,
       scene:["standard","holo"].includes(p.scene)?p.scene:"standard",
       overlaySoc:p.overlaySoc===true,chartFirst:p.chartFirst===true,mobileKpis:p.mobileKpis===true,
-      seriesVersion:2,series:visible,
+      seriesVersion:3,series:visible,
       kpiOrder:[...order,...OVERVIEW_KPIS.filter(k=>!order.includes(k))],
       hiddenKpis:Array.isArray(p.hiddenKpis)?unique(p.hiddenKpis,OVERVIEW_KPIS):[],
       chartDensity:["compact","normal","large"].includes(p.chartDensity)?p.chartDensity:"normal",

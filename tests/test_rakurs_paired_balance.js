@@ -51,3 +51,17 @@ assert.equal(view.paired_snapshot,null);
 view=M.snapshot({devices:devices.map(({paired_snapshot,...d})=>d),now});
 assert.equal(view.paired_mode,false);
 console.log("V96.6 paired balance validation and archive isolation PASS");
+
+// V100 four-frame batch: core power has a different timestamp than BMS tail.
+function wideFixture(){
+ const p=fixture(),core="2026-12-06T11:24:09.718238Z";
+ return {...p,batch_id:"v100p_"+"b".repeat(32),capture_layout:"wide_v100",frame_ids:[1,2,3,4],
+  core_span_seconds:.5,battery_bms_skew_seconds:2.5,pair_skew_seconds:{battery:.5,ac:.5,load:.5,bms:.291022},
+  provisional_balance:{...p.provisional_balance,at:core,span_seconds:.5}};
+}
+const wide=wideFixture(),w=M.pairedBalance(snap(wide));
+assert.equal(w.state,"available");assert.equal(w.at,wide.provisional_balance.at);assert.equal(w.span_seconds,.5);
+for(const edit of [p=>p.frame_ids.push(5),p=>p.capture_layout="legacy_v96",p=>p.core_span_seconds=2.1,p=>p.provisional_balance.at=p.at,p=>p.pair_skew_seconds.load=.6,p=>p.battery_bms_skew_seconds=.1,p=>p.wire_verified=false,p=>p.provisional_balance.totals.grid_power=null]){
+ const p=wideFixture();edit(p);assert.notEqual(M.pairedBalance(snap(p)).state,"available");
+}
+console.log("RAKURS_V105_WIDE_LIVE_VALIDATION=PASS");

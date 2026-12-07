@@ -9,9 +9,9 @@
  let mode="overview",hours=prefs.hours,chosenTime=null,motionEnabled=prefs.motion,sceneMode=prefs.scene,flowPhase=0,overlaySoc=prefs.overlaySoc,chartFirst=prefs.chartFirst;
  let kpiOrder=prefs.kpiOrder,hiddenKpis=new Set(prefs.hiddenKpis),chartDensity=prefs.chartDensity,playbackSpeed=prefs.playbackSpeed,mobileKpis=prefs.mobileKpis;
  const views=new Set(prefs.series);
- function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,seriesVersion:2,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed,mobileKpis}));}catch(_error){}}
+ function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,seriesVersion:3,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed,mobileKpis}));}catch(_error){}}
  // Persist a one-time migration before a profile/legend selection is made.
- if(stored&&stored.seriesVersion!==2)savePreferences();
+ if(stored&&stored.seriesVersion!==3)savePreferences();
  const handlers=new WeakMap(),activeScopes=new Set();
  // Reuse document-lifetime media queries. Creating a new native MediaQueryList
  // for every render is unnecessary and can extend detached view lifetimes.
@@ -439,12 +439,12 @@
   const periodLabel=h("span","rv7-period-label");
   if(hasRange){day.max=kyivDay(latest);day.value=kyivDay(endTime);put(calendar,h("label","","До дати"),day,periodLabel);card.appendChild(calendar);}
   day.addEventListener("change",()=>{const selected=kyivDayEnd(day.value);if(!Number.isFinite(selected)){day.value=kyivDay(endTime);return;}endTime=Math.min(latest,selected);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=endTime!==latest;if(!explicitSelection)onRestore?.();fetchSeries();});
-  const profiles=[["load","Сонце й навантаження",["pv1","pv2","load","soc"]],["grid","Мережа",["grid","load","soc"]],["battery","АКБ",["battery","soc"]]];
+  const profiles=[["load","Усі показники",[...defaultViews]],["grid","Мережа",["grid","load","soc"]],["battery","АКБ",["battery","soc"]]];
   const profileBar=h("div","rv7-profiles");
-  const applyProfile=id=>{
+  const applyProfile=(id,persist=true)=>{
    const profile=profiles.find(row=>row[0]===id);
    if(!profile)return;
-   views.clear();profile[2].forEach(key=>views.add(key));savePreferences();
+   views.clear();profile[2].forEach(key=>views.add(key));if(persist)savePreferences();
    legend.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(views.has(b.dataset.series))));
    if(series.length)chart();
   };
@@ -563,7 +563,11 @@
     if(explicitSelection&&hasRange)onFrame?.(new Date(endTime).toISOString(),[]);
     return;
    }
-   if(!chosenTime||!timestamps.includes(chosenTime))chosenTime=timestamps.at(-1);
+   if(!chosenTime||!timestamps.includes(chosenTime)){
+    // Select the most recent fully populated visible interval for initial
+    // display only. Explicit cursor/slider selection still exposes gaps.
+    chosenTime=!explicitSelection&&present.length?timestamps.findLast(stamp=>present.every(line=>Number.isFinite(exactPoint(line.points,stamp)?.number)))||timestamps.at(-1):timestamps.at(-1);
+   }
    const active=present.map(line=>{
     const v=M.historyPoint(line,chosenTime,(points,stamp)=>exactPoint(points,stamp)||priorPoint(points,stamp));
     const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
@@ -679,7 +683,7 @@
    put(row,h("span","","Час архіву"),
     h("span","",timestamps.length+" позицій"));
    const restore=h("button","rv7-latest","Останній запис");restore.type="button";
-   restore.addEventListener("click",()=>{stopPlayback();explicitSelection=false;config.onCursor?.(null);onRestore?.();if(hasRange&&endTime!==latest){endTime=latest;startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(latest);chosenTime=null;fetchSeries();}else{chosenTime=availableTimes.at(-1);chart();}});
+   restore.addEventListener("click",()=>{stopPlayback();explicitSelection=false;config.onCursor?.(null);onRestore?.();if(hasRange&&endTime!==latest){endTime=latest;startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(latest);chosenTime=null;fetchSeries();}else{chosenTime=null;chart();}});
    if(!control.contains(slider))control.replaceChildren(row,slider,put(h("div","rv7-playback-actions"),play,restore));
    else control.querySelector("label").replaceChildren(...Array.from(row.childNodes));
   }
@@ -861,7 +865,7 @@
    function applyKpis(){kpis.dataset.mobileKpis=String(mobileKpis);for(const key of kpiOrder){const node=Array.from(kpis.children).find(el=>el.dataset.kpi===key);if(node){node.hidden=hiddenKpis.has(key);kpis.appendChild(node);}}}
    const show=(id,trigger)=>{
     if(["grid","battery","load"].includes(id)){
-     scope.selectProfile?.(id);inspector.hidden=false;inspector.textContent="Деталі · "+labels[id];
+     inspector.hidden=false;inspector.textContent="Деталі · "+labels[id];
      inspector.onclick=()=>modal(app,displayed,id,inspector,scope);
     }else modal(app,displayed,id,trigger,scope);
    };

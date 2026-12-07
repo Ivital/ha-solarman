@@ -190,6 +190,10 @@ class Handler(BaseHTTPRequestHandler):
                     frame_ids=list(range(1,9)),first_at=first,at=last,span_seconds=3,
                     battery_bms_skew_seconds=.8,pair_skew_seconds=dict(battery=.5,bms=.25,ac=.48,load=.25),
                     provisional_balance=balance)
+                if scenario=="paired-live":
+                    core=(now-timedelta(seconds=3.5)).isoformat().replace("+00:00","Z")
+                    paired.update(batch_id="v100p_"+"a"*32,capture_layout="wide_v100",frame_ids=[1,2,3,4],core_span_seconds=.5,battery_bms_skew_seconds=2.5,pair_skew_seconds=dict(battery=.5,bms=.5,ac=.5,load=.5))
+                    balance.update(at=core,span_seconds=.5)
                 if scenario=="paired-invalid":
                     paired={"state":"incomplete_batch","provisional_balance":{"state":"unavailable"}}
                 data={"snapshot_api":1,"aggregation_verified":False,"devices":[
@@ -716,7 +720,7 @@ def run():
                 cached=browser.new_context(viewport={"width":1366,"height":768})
                 try:
                     page=cached.new_page()
-                    page.add_init_script("""localStorage.setItem(\'rakurs.overview.preferences\',JSON.stringify({series:[\'pv1\',\'pv2\',\'load\',\'soc\']}));""")
+                    page.add_init_script("""localStorage.setItem(\'rakurs.overview.preferences\',JSON.stringify({series:[\'pv1\',\'pv2\',\'load\',\'soc\'],seriesVersion:2}));""")
                     page.goto(base+"/",wait_until="load")
                     wait_rendered(page)
                     ranges=[parse_qs(urlsplit(path).query) for verb,path in server.calls
@@ -726,7 +730,7 @@ def run():
                     assert common[0]["start"]==["2026-11-24T00:16:18.000Z"],common
                     assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===289)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
-                    assert page.evaluate("""()=>JSON.parse(localStorage.getItem(\'rakurs.overview.preferences\')).seriesVersion===2""")
+                    assert page.evaluate("""()=>JSON.parse(localStorage.getItem(\'rakurs.overview.preferences\')).seriesVersion===3""")
                     assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                     print("RAKURS_V104_LEGACY_GRID_VISIBILITY_MIGRATION=PASS")
                     print("RAKURS_V103_3_UTC_GRID_EXACT_RANGE=PASS")
@@ -923,7 +927,9 @@ def run():
                 grid.scroll_into_view_if_needed()
                 scroll_before=motion_page.evaluate("window.scrollY")
                 grid.tap()
-                assert motion_page.locator('[data-profile="grid"]').get_attribute("aria-pressed")=="true"
+                assert motion_page.locator('[data-profile="load"]').get_attribute("aria-pressed")=="true"
+                assert motion_page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
+                assert motion_page.locator(".rv7-series-button[data-series=battery]").get_attribute("aria-pressed")=="true"
                 motion_page.get_by_role("button",name="Деталі · Мережа").tap()
                 sheet=motion_page.locator(".rv7-panel")
                 sheet.wait_for(state="visible")
