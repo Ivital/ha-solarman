@@ -113,6 +113,9 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
         options={"paired_credit":paired_credit} if paired_credit is not None and permit is None and state=="complete" else {}
         if checkpoint is not None and permit is None:
             options["checkpoint"]=checkpoint
+        if (permit is None and state=="complete"
+                and os.getenv("RAKURS_WIDE_COUNTERS_APPROVED")=="YES"):
+            options["counter_wide"]=True
         supplemental = capture_supplemental(db, device, deadline=deadline,
                                             permit=still_allowed, heartbeat=heartbeat, **options)
     return {"state": state, "cycle_id": cycle_id, "planned_groups": len(plan),

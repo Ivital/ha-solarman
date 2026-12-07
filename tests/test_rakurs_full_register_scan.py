@@ -116,6 +116,96 @@ class FullRegisterScanTests(unittest.TestCase):
                     worker.poll_probe(dict(config,slave_id=slave))
                 connect.assert_not_called()
 
+    def test_counter_allowlist_is_separate_and_exact(self):
+        import struct
+        from standalone import poll_worker as worker
+        from standalone.modbus_wire import verify_read, crc16
+        self.assertEqual(worker.COUNTER_SNAPSHOT_SPAN,(500,43))
+        self.assertEqual(worker.POWER_SNAPSHOT_SPANS,frozenset(scan.POWER_PRIORITY))
+        self.assertEqual(worker.WIDE_PAIRED_SPANS,frozenset({(584,125)}))
+        for slave in (1,2):
+            req=worker.make_read("rtu_tcp",slave,3,500,43,counter_snapshot=True)
+            words=list(range(43))
+            raw=bytes([slave,3,86])+struct.pack(">"+"H"*43,*words)
+            verify_read(transport="gateway",wire_format="rtu",slave=slave,fc=3,
+                        address=500,count=43,status="ok",request=req,
+                        response=raw+crc16(raw).to_bytes(2,"little"),words=words,bits=[])
+        for transport,fc,a,n,flags in (
+            ("rtu_tcp",3,500,43,{}),
+            ("rtu_tcp",3,500,43,{"wide_snapshot":True}),
+            ("rtu_tcp",3,500,43,{"power_snapshot":True}),
+            ("rtu_tcp",3,500,42,{"counter_snapshot":True}),
+            ("rtu_tcp",3,514,22,{"counter_snapshot":True}),
+            ("rtu_tcp",4,500,43,{"counter_snapshot":True}),
+            ("rtu_tcp",6,500,43,{"counter_snapshot":True}),
+            ("modbus_tcp",3,500,43,{"counter_snapshot":True}),
+            ("rtu_tcp",3,500,43,{"counter_snapshot":True,"wide_snapshot":True}),
+        ):
+            with self.assertRaises(ValueError):
+                worker.make_read(transport,1,fc,a,n,**flags)
+        cfg=dict(device_key="deye_inverter_1",gateway_ip="192.168.89.106",
+                 gateway_port=50006,transport="rtu_tcp",slave_id=1,timeout_ms=2500,
+                 function_code=3,register_address=500,register_count=43,counter_snapshot=True)
+        for approval,enabled,slave in (("NO",True,1),("YES",False,1),("YES",True,3)):
+            with patch.dict(os.environ,{"RAKURS_ALLOWED_GATEWAY_IPS":"192.168.89.106",
+                                       "RAKURS_WIDE_COUNTERS_APPROVED":approval}), \
+                    patch.object(worker.persistent_rtu,"enabled",enabled), \
+                    patch.object(worker.socket,"create_connection") as connect:
+                with self.assertRaises(PermissionError):
+                    worker.poll_probe(dict(cfg,slave_id=slave))
+                connect.assert_not_called()
+
+    def test_wide_counter_credit_only_after_good_archive(self):
+        from collections import deque
+        device=dict(id=1,device_key="deye_inverter_1",gateway_ip="192.168.89.106",
+                    gateway_port=50006,transport="rtu_tcp",slave_id=1,timeout_ms=2500)
+        priorities=[(500,1),(529,7),(536,6),(540,8),(552,7)]
+        for opt_in,approval,status,receipt in (
+            (True,"YES","ok","saved"),
+            (True,"YES","exception","saved"),
+            (True,"YES","ok","duplicate"),
+            (False,"YES","ok","saved"),
+            (True,"NO","ok","saved"),
+        ):
+            with self.subTest(opt_in=opt_in,approval=approval,status=status,receipt=receipt):
+                state=scan.Sweep()
+                state.queue.clear()
+                def probe(cfg):
+                    a,n=cfg["register_address"],cfg["register_count"]
+                    wide=(a,n)==(500,43)
+                    self.assertEqual(cfg.get("counter_snapshot",False),wide)
+                    good=not wide or status=="ok"
+                    return dict(device_key=device["device_key"],slave_id=1,
+                                quality="good" if good else "partial",
+                                frames=[dict(status="ok" if good else status,
+                                    function_code=3,start_address=a,requested_count=n)],
+                                fields=[],signals=[])
+                def persist(db,payload):
+                    f=payload["frames"][0]
+                    return {"status":receipt if (f["start_address"],f["requested_count"])==(500,43) else "saved"}
+                with patch.dict(os.environ,{"RAKURS_FULL_REGISTER_SCAN_APPROVED":"YES",
+                        "RAKURS_POLL_COMMISSIONED":"YES","RAKURS_RAW_GROUP_CAPTURE_APPROVED":"YES",
+                        "RAKURS_RAW_REGISTER_EVENTS_APPROVED":"NO","RAKURS_WIDE_COUNTERS_APPROVED":approval}), \
+                     patch.object(scan.persistent_rtu,"enabled",True), \
+                     patch.object(scan.persistent_rtu,"quarantined",return_value=False), \
+                     patch.object(scan,"_STATES",{scan.identity(device):state}), \
+                     patch.object(state,"priority_cycle",return_value=deque(priorities)), \
+                     patch.object(scan,"ready_devices",return_value=[device]), \
+                     patch.object(scan,"monotonic",return_value=100.0), \
+                     patch.object(scan,"poll_probe",side_effect=probe) as calls, \
+                     patch.object(scan,"persist",side_effect=persist):
+                    report=scan.capture_supplemental(None,device,deadline=130,permit=lambda:True,
+                                                     counter_wide=opt_in)
+                actual=[(c.args[0]["register_address"],c.args[0]["register_count"]) for c in calls.call_args_list]
+                allowed=opt_in and approval=="YES"
+                successful=allowed and status=="ok" and receipt=="saved"
+                expected=([(500,43)] if allowed else [])+(priorities[3:] if successful else priorities)
+                self.assertEqual(actual,expected)
+                self.assertEqual(report["wide_counter_saved"],successful)
+                self.assertEqual(report["counter_priority_skipped"],3 if successful else 0)
+                if allowed and not successful:
+                    self.assertEqual(state.priority_after[(500,43)],400.0)
+
     def test_power_snapshot_probe_rtu_and_tcp(self):
         import struct
         from standalone import poll_worker as worker

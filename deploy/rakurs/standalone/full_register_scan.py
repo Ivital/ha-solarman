@@ -10,7 +10,8 @@ import os
 import logging
 import pymysql
 
-from .poll_worker import poll_probe, ready_devices, POWER_SNAPSHOT_SPANS
+from .poll_worker import (poll_probe, ready_devices, POWER_SNAPSHOT_SPANS,
+                          COUNTER_SNAPSHOT_SPAN, counter_snapshot_approved)
 from .modbus_archive import persist, normalize
 from .register_decoder import plan_candidate_reads
 from . import persistent_rtu
@@ -383,7 +384,7 @@ def credited_priorities(device, credit, now):
     return PAIRED_PRIORITY_SPANS
 
 
-def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired_credit=None, checkpoint=None):
+def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired_credit=None, checkpoint=None, counter_wide=False):
     if (os.getenv("RAKURS_POLL_COMMISSIONED") != "YES" or
             os.getenv("RAKURS_RAW_GROUP_CAPTURE_APPROVED") != "YES" or
             os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") != "YES"):
@@ -400,6 +401,19 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
     covered=credited_priorities(device, paired_credit, monotonic())
     skipped=sum(g in covered for g in urgent)
     urgent=deque(g for g in urgent if g not in covered)
+    counter_saved=False
+    counter_skipped=0
+    # Preserve legacy priorities until this exact wide reply is archived.
+    # Only scheduled invocations opt in; a failed wide read cools down for
+    # five minutes so the existing narrow fallback keeps a chance to run.
+    if (counter_wide and counter_snapshot_approved(device)
+            and state.priority_after.get(COUNTER_SNAPSHOT_SPAN,0)<=monotonic()):
+        position=0
+        for g in urgent:
+            if g not in FAST:
+                break
+            position+=1
+        urgent.insert(position,COUNTER_SNAPSHOT_SPAN)
     ordinary_attempted=0
     extended_attempted=0
     allow_extended=not persistent_rtu.extended_deferred(device['transport'])
@@ -481,9 +495,14 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
                 if not priority:
                     state.queue.appendleft((address, count, 0.0))
                 break
+            is_counter=priority and group==COUNTER_SNAPSHOT_SPAN
+            if is_counter and not (counter_wide and counter_snapshot_approved(fresh)):
+                attempted -= 1
+                continue
+            options={"counter_snapshot":True} if is_counter else {}
             payload = poll_probe(dict(fresh, function_code=3,
                 register_address=address, register_count=count,
-                power_snapshot=priority and group in POWER_SNAPSHOT_SPANS))
+                power_snapshot=priority and group in POWER_SNAPSHOT_SPANS,**options))
             frame = payload["frames"][0]
             if (payload["device_key"] != fresh["device_key"] or
                     payload["slave_id"] != int(fresh["slave_id"]) or
@@ -518,7 +537,16 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
                 # retried as a priority after a bounded cooldown.
                 # Configuration and slow telemetry are scheduled by rotation,
                 # not a fixed head of the queue; fast readings recur each cycle.
-                state.priority_after[group]=monotonic()+(0 if status=="ok" else 60)
+                if is_counter:
+                    counter_saved=status=="ok" and payload["quality"]=="good"
+                    state.priority_after[group]=monotonic()+(0 if counter_saved else 300)
+                    if counter_saved:
+                        lo,n=COUNTER_SNAPSHOT_SPAN
+                        retained=deque(g for g in urgent if not (lo<=g[0] and g[0]+g[1]<=lo+n))
+                        counter_skipped+=len(urgent)-len(retained)
+                        urgent=retained
+                else:
+                    state.priority_after[group]=monotonic()+(0 if status=="ok" else 60)
             else:
                 state.result(address, count, status, frame.get("exception_code"), monotonic())
             if address>=10000:
@@ -541,7 +569,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
         except (OSError, ValueError, RuntimeError) as exc:
             # Do not treat an invalid wire reply as an unsupported address.
             if priority:
-                state.priority_after[group]=monotonic()+60
+                state.priority_after[group]=monotonic()+(300 if group==COUNTER_SNAPSHOT_SPAN else 60)
             else:
                 state.queue.append((address, count, monotonic() + RETRY_SECONDS))
             if address>=10000:
@@ -554,6 +582,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
     report = {"attempted_groups": attempted, "saved_groups": saved,
               "failed_groups": failures, "ordinary_groups": ordinary_attempted, "extended_groups": extended_attempted,
               "paired_priority_skipped": skipped,
+              "wide_counter_saved":counter_saved,
+              "counter_priority_skipped":counter_skipped,
               "extended_discovery_deferred": not allow_extended,
               "extended_history_ready": state.extended_history_ready,
               "extended_scheduling_seen_addresses": len(state.extended_seen),
