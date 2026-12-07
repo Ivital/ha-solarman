@@ -732,7 +732,10 @@
     const observed=series.filter(line=>!line.diagnostic&&!line.common).flatMap(line=>line.points)
       .filter(p=>Number.isFinite(p.number)&&Date.parse(p.timestamp)<=endTime)
       .map(p=>p.timestamp).sort();
-    chosenTime=observed.at(-1)||null;
+    chosenTime=observed.at(-1)||M.historyStamp(new Date(endTime).toISOString());
+    // With no observed record, keep the requested instant as a cursor only.
+    // Do not silently move it to an estimated bucket midpoint.
+    if(!baseTimes.includes(chosenTime))baseTimes=[...baseTimes,chosenTime].sort();
    }
    for(const line of series.filter(item=>!item.diagnostic)){
     const button=h("button","rv7-series-button");button.type="button";button.dataset.series=line.id;button.style.setProperty("--series-color",line.color);
@@ -937,7 +940,7 @@
       const {paired_snapshot: _liveBatch,...archivedDevice}=d;
       return {...archivedDevice,values:archive};
     });
-    config.onArchiveDay?.(kyivDay(timestamp),timestamp,series.some(row=>exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp)));
+    config.onArchiveDay?.(kyivDay(timestamp),timestamp,series.some(row=>Number.isFinite((exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp))?.number)));
     statusDate.textContent=M.ukTime(timestamp);
     statuses.firstChild.className="rv7-pill is-archive";
     displayed=M.snapshot({...config,devices:deviceRows,
