@@ -34,7 +34,9 @@ SCHEMA="rakurs"
 LOG=logging.getLogger(__name__)
 TRANSIENT_DB_CODES=frozenset({2002,2003,2006,2013,2055})
 # Exact FC03 spans only: paired low/high words in one physical response.
-POWER_SNAPSHOT_SPANS=frozenset({(650,10),(604,105),(584,125),(500,43)})
+POWER_SNAPSHOT_SPANS=frozenset({(650,10),(604,105)})
+# Separate from the legacy supplemental-scan priority contract.
+WIDE_PAIRED_SPANS=frozenset({(584,125)})
 
 
 def secret():
@@ -83,14 +85,17 @@ def recv_exact(sock,size,deadline=None):
     return data
 
 
-def make_read(transport,slave,fc,address,count,tx=1,*,power_snapshot=False):
+def make_read(transport,slave,fc,address,count,tx=1,*,power_snapshot=False,wide_snapshot=False):
     if transport not in ("modbus_tcp","rtu_tcp") or type(slave) is not int or not 1<=slave<=247:
         raise ValueError("Unverified transport/slave")
     if fc not in (3,4) or type(address) is not int or type(count) is not int:
         raise ValueError("Only bounded FC03/FC04 reads")
     if power_snapshot and (fc!=3 or (address,count) not in POWER_SNAPSHOT_SPANS):
         raise ValueError("Unapproved power snapshot span")
-    maximum=125 if power_snapshot else 8
+    if wide_snapshot and (power_snapshot or transport!="rtu_tcp" or fc!=3
+                          or (address,count) not in WIDE_PAIRED_SPANS):
+        raise ValueError("Unapproved wide paired snapshot span")
+    maximum=125 if power_snapshot or wide_snapshot else 8
     if not 0<=address<=65535 or not 1<=count<=maximum or address+count>65536:
         raise ValueError("Out-of-range Modbus probe")
     pdu=struct.pack(">BHH",fc,address,count)
@@ -119,9 +124,14 @@ def poll_probe(config):
     timeout=int(config["timeout_ms"])/1000
     if not .2<=timeout<=5:
         raise ValueError("Invalid Modbus timeout")
+    wide_snapshot=config.get("wide_snapshot") is True
+    if wide_snapshot and (os.getenv("RAKURS_WIDE_PAIRED_APPROVED")!="YES"
+                          or not persistent_rtu.enabled or slave not in (1,2)):
+        raise PermissionError("Wide paired capture not approved")
     request=make_read(transport,slave,fc,addr,count,
                       tx=secrets.randbelow(65535)+1,
-                      power_snapshot=config.get("power_snapshot") is True)
+                      power_snapshot=config.get("power_snapshot") is True,
+                      wide_snapshot=wide_snapshot)
     persistent_rtu.admit(transport,addr,count)
     captured=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
     raw_reply=None

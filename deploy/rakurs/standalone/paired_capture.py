@@ -10,7 +10,7 @@ import os
 import secrets
 from time import monotonic
 
-from .poll_worker import poll_probe, ready_devices, POWER_SNAPSHOT_SPANS
+from .poll_worker import poll_probe, ready_devices, POWER_SNAPSHOT_SPANS, WIDE_PAIRED_SPANS
 from . import persistent_rtu
 from .modbus_archive import normalize, persist
 from .full_register_scan import identity, SOURCE
@@ -110,7 +110,8 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None):
             try:
                 payload = poll_probe(dict(device, function_code=3,
                     register_address=address, register_count=count,
-                    power_snapshot=(address, count) in POWER_SNAPSHOT_SPANS))
+                    power_snapshot=(address, count) in POWER_SNAPSHOT_SPANS,
+                    wide_snapshot=wide and (address,count) in WIDE_PAIRED_SPANS))
                 payload = dict(payload, ingest_source=SOURCE,
                                poll_uid=f'{batch}_{report["attempted"]:02d}')
                 item = normalize(payload)

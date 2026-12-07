@@ -74,6 +74,48 @@ class FullRegisterScanTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 make_read("rtu_tcp",1,fc,start,count,power_snapshot=True)
 
+    def test_wide_paired_allowlist_is_separate_and_exact(self):
+        import struct
+        from standalone import poll_worker as worker
+        from standalone.modbus_wire import verify_read, crc16
+        self.assertEqual(worker.WIDE_PAIRED_SPANS, frozenset({(584,125)}))
+        self.assertEqual(worker.POWER_SNAPSHOT_SPANS, frozenset(scan.POWER_PRIORITY))
+        for slave in (1,2):
+            request=worker.make_read("rtu_tcp",slave,3,584,125,wide_snapshot=True)
+            words=list(range(125))
+            body=bytes([slave,3,250])+struct.pack(">"+"H"*125,*words)
+            verify_read(transport="gateway",wire_format="rtu",slave=slave,fc=3,
+                        address=584,count=125,status="ok",request=request,
+                        response=body+crc16(body).to_bytes(2,"little"),words=words,bits=[])
+        for transport,fc,address,count,flags in (
+            ("rtu_tcp",3,584,125,{}),
+            ("rtu_tcp",3,584,125,{"power_snapshot":True}),
+            ("rtu_tcp",3,584,125,{"power_snapshot":True,"wide_snapshot":True}),
+            ("rtu_tcp",3,587,122,{"wide_snapshot":True}),
+            ("rtu_tcp",3,500,43,{"wide_snapshot":True}),
+            ("rtu_tcp",3,584,126,{"wide_snapshot":True}),
+            ("rtu_tcp",4,584,125,{"wide_snapshot":True}),
+            ("rtu_tcp",6,584,125,{"wide_snapshot":True}),
+            ("modbus_tcp",3,584,125,{"wide_snapshot":True}),
+        ):
+            with self.subTest(transport=transport,fc=fc,address=address,count=count,flags=flags):
+                with self.assertRaises(ValueError):
+                    worker.make_read(transport,1,fc,address,count,**flags)
+
+    def test_wide_poll_requires_explicit_approval_and_persistent_transport(self):
+        from standalone import poll_worker as worker
+        config=dict(device_key="deye_inverter_1",gateway_ip="192.168.89.106",
+                    gateway_port=50006,transport="rtu_tcp",slave_id=1,timeout_ms=2500,
+                    function_code=3,register_address=584,register_count=125,wide_snapshot=True)
+        for approved,enabled,slave in (("NO",True,1),("YES",False,1),("YES",True,3)):
+            with patch.dict(os.environ,{"RAKURS_ALLOWED_GATEWAY_IPS":"192.168.89.106",
+                                       "RAKURS_WIDE_PAIRED_APPROVED":approved}), \
+                    patch.object(worker.persistent_rtu,"enabled",enabled), \
+                    patch.object(worker.socket,"create_connection") as connect:
+                with self.assertRaises(PermissionError):
+                    worker.poll_probe(dict(config,slave_id=slave))
+                connect.assert_not_called()
+
     def test_power_snapshot_probe_rtu_and_tcp(self):
         import struct
         from standalone import poll_worker as worker
