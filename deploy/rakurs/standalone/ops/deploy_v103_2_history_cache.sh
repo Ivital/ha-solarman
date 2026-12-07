@@ -131,8 +131,17 @@ echo '=== REGRESSION ==='
 for f in test_rakurs_v103_materialized_history.py test_rakurs_v103_history_cache.py test_rakurs_v101_aligned_history.py; do
     runuser -u rakurs -- "$PYTHON" -B "$TESTROOT/tests/$f"
 done
-runuser -u rakurs -- node --test "$TESTROOT/tests/test_rakurs_common_overview_history.js"
-for f in "${PRIMARY[@]}"; do runuser -u rakurs -- node --check "$CANDIDATE/standalone/static/$f"; done
+# The operator's repository may be below a home directory inaccessible
+# to rakurs. Inherit a working directory the service UID can traverse.
+# This node:test file runs all tests and exits nonzero on failure even when
+# invoked directly; avoid the extra child-process spawn of node --test.
+(
+    cd "$TESTROOT"
+    runuser -u rakurs -- /usr/bin/node "$TESTROOT/tests/test_rakurs_common_overview_history.js"
+    for f in "${PRIMARY[@]}"; do
+        runuser -u rakurs -- /usr/bin/node --check "$CANDIDATE/standalone/static/$f"
+    done
+)
 envrun(){
     runuser -u rakurs -- env PYTHONPATH="$1" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 RAKURS_MYSQL_REQUIRE_TLS=1 RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem RAKURS_DB_USER=rakurs_web RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret RAKURS_HISTORY_CACHE_FILE="$2" timeout 60s "$PYTHON" -B -P -m standalone.history_cache --sqlite "$2" --days 7 --benchmark
 }
