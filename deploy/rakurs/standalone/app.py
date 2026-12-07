@@ -3029,6 +3029,20 @@ def history_range():
     seconds = (end-start).total_seconds()
     if seconds <= 0 or seconds > 31*86400:
         abort(400, description="Діапазон має бути 1 секунда — 31 доба")
+    if request.args.get("net")=="1" and request.args.get("method")=="paired-v1":
+        from .paired_history import load_history as load_paired_history, MAX_WINDOW
+        if key not in ("pv_power","battery_power","grid_power","load_power","battery_soc"):
+            abort(400,description="Непідтримуваний парний показник")
+        if end-start>MAX_WINDOW or any(request.args.get(k) for k in ("device","around","before")):
+            abort(400,description="Парний архів: до 10 хвилин, без вибору пристрою")
+        try:
+            report=load_paired_history(open_db,parallel_registered_devices(),start,end)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            LOGGER.warning("Paired history unavailable")
+            report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
+                    "points":[],"aggregation_verified":False,"physical_loss_verified":False}
+        return jsonify(serialize({"data_source":"mysql","signal_key":key,
+                                  "scope":"physical_paired_history",**report}))
     if request.args.get("net")=="1":
         from .common_power_history import load_history, MAX_WINDOW
         if key not in ("pv_power","battery_power","grid_power","load_power"):
