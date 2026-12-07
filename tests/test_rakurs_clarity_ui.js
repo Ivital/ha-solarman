@@ -143,6 +143,27 @@ function prepare(mode = "seeded") {
     if ((mode === "partial" || mode === "partial-seeded") &&
         url.includes("/latest?") && !url.includes("/parallel/"))
       return {ok:true, json:async () => ({values: {pv_power:latest.pv_power}})};
+    const query=new URLSearchParams(url.split("?")[1]);
+    if(url.includes("/history/range?")&&query.get("net")==="1"){
+      assert(!query.has("device"),"Common history must not use a device selector");
+      const lo=Date.parse(query.get("start")),hi=Date.parse(query.get("end"));
+      assert(Number.isFinite(lo)&&hi>lo&&hi-lo<=86400000,"Bounded common history window");
+      const buckets=[];
+      const missing=mode==="no-recent-history";
+      for(let t=lo;t<hi;t+=300000){
+        const end=Math.min(t+300000,hi),seconds=(end-t)/1000;
+        buckets.push({start:new Date(t).toISOString(),end:new Date(end).toISOString(),
+          state:missing?"missing":"full",covered_seconds:missing?0:seconds,expected_seconds:seconds,
+          channels:Object.fromEntries(Object.entries({pv:5.1,load:6.4,battery:1.3,grid:0})
+            .map(([k,v])=>[k,{mean_kw:missing?null:v}]))});
+      }
+      return {ok:true,json:async()=>({scope:"common_eight_stream_history",
+        method:"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
+        estimated:true,aggregation_verified:false,physical_loss_verified:false,
+        resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"a".repeat(64),
+        state:missing?"unavailable":"estimated",first:new Date(lo).toISOString(),
+        last:new Date(hi).toISOString(),buckets})};
+    }
     const data =
       url.includes("/catalog") ?
         {groups:{pv:[{key:"pv_power",label:"PV power"}]},all_metric_count:316}
@@ -204,6 +225,7 @@ function prepare(mode = "seeded") {
     encodeURIComponent,console:{warn(){}},setTimeout:()=>0
   };
   vm.runInNewContext(energyBoardJs,{window:sandbox.window},{filename:"rakurs-energy-board-20261126.js"});
+  vm.runInNewContext(fs.readFileSync(path.join(root,"static/rakurs-v7-model.js"),"utf8"),sandbox,{filename:"rakurs-v7-model.js"});
   const requestedModules=[];
   doc.head={appendChild(script){
     requestedModules.push(script.src);
@@ -732,9 +754,18 @@ async function run() {
     "Network plot content must occupy its own full-width tile");
   const ranges=byClass(app.main,"range-control")[0].childNodes;
   assert.equal(ranges.length,3);
+  const from=app.fetchCalls.length;
   ranges[2].listeners.click();
   await settle();
-  assert(app.fetchCalls.some(x=>{const q=new URLSearchParams(x.split("?")[1]);return x.includes("/history/range?") && Date.parse(q.get("end"))-Date.parse(q.get("start"))===168*3600000;}));
+  const requests=app.fetchCalls.slice(from).filter(x=>x.includes("/history/range?")).map(x=>new URLSearchParams(x.split("?")[1]));
+  const common=requests.filter(q=>q.get("net")==="1");
+  assert.equal(common.length,7,"Seven daily chunks for seven-day common history");
+  for(const [i,q] of common.entries()){
+    assert.equal(Date.parse(q.get("end"))-Date.parse(q.get("start")),86400000);
+    assert(!q.has("device"));
+    if(i)assert.equal(q.get("start"),common[i-1].get("end"));
+  }
+  assert(requests.some(q=>q.get("key")==="battery_soc"&&Date.parse(q.get("end"))-Date.parse(q.get("start"))===168*3600000));
   console.log("CLARITY_TRENDS_24_72_168=PASS");
 
   app.loc.hash="#/modbus";

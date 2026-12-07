@@ -53,7 +53,7 @@ body[data-theme="dark"]{background:#0b1625}
  if(scenario==="idle-all"){for(const d of [d1,d2])for(const key of ["pv_power","grid_power","load_power","battery_power"])d.values[key]=r(0);}
 
  const start=Date.parse("2026-11-24T00:00:00Z");
- const loader=async(device,key,hours)=>{
+ const loader=async(device,key,hours,from=start)=>{
   if(scenario==="empty")return {points:[]};
   const n=hours>=168?44:hours>=72?32:24;
   const points=Array.from({length:n},(_,i)=>{
@@ -65,13 +65,31 @@ body[data-theme="dark"]{background:#0b1625}
     key==="battery_soc"?72+5*Math.sin(i*.1):
     key==="grid_power"?.45*Math.sin(i*.3):null;
    return {value_decimal:v,unit:key==="battery_soc"?"%":"кВт",
-    observed_at_utc:new Date(start+hour*3600000).toISOString()};
+    observed_at_utc:new Date(from+hour*3600000).toISOString()};
   });
   return {points};
+ };
+ const commonLoader=async(start,end)=>{
+  const lo=Date.parse(start),hi=Date.parse(end),buckets=[];
+  for(let t=lo;t<hi;t+=300000){
+   const finish=Math.min(t+300000,hi),seconds=(finish-t)/1000;
+   const phase=(t-lo)/86400000*Math.PI*4.2;
+   const missing=scenario==="empty",sun=Math.max(0,Math.sin(phase));
+   const values={pv:10.53*sun,load:5.4+3.8*Math.sin(phase),battery:-2.4+Math.sin(phase),grid:.45*Math.sin(phase)};
+   buckets.push({start:new Date(t).toISOString(),end:new Date(finish).toISOString(),
+    state:missing?"missing":"full",covered_seconds:missing?0:seconds,expected_seconds:seconds,
+    channels:Object.fromEntries(Object.entries(values).map(([k,v])=>[k,{mean_kw:missing?null:v}]))});
+  }
+  return {scope:"common_eight_stream_history",method:"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
+   estimated:true,aggregation_verified:false,physical_loss_verified:false,
+   resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"b".repeat(64),
+   state:scenario==="empty"?"unavailable":"estimated",first:start,last:end,buckets};
  };
  const settings={devices:[d1,d2],selectedDeviceKey:d1.device_key,
   selectedSlotNo:1,status:{collector_active:false,physical_topology_verified:false,
    register_semantics_verified:false},historyLoader:loader,
+  historyRangeLoader:(device,key,lo,hi)=>loader(device,key,(Date.parse(hi)-Date.parse(lo))/3600000,Date.parse(lo)),
+  commonHistoryLoader:commonLoader,
   now:Date.parse("2026-11-26T00:00:00Z")};
  window.__v7Fixture={settings};
  window.RakursV7.render(document.getElementById("test-stage"),settings);
