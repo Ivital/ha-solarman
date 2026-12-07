@@ -1,0 +1,261 @@
+"""V103.1: persistent derived history, bounded refresh, no MySQL writes.
+
+Canonical UTC buckets only. Every cached bucket is tagged with its mapping
+signature and calculation time. A refresh atomically updates the tail and a
+bounded historical range; a mapping change replaces the incompatible snapshot.
+The API may use a cache only with fresh coverage and a live matching signature.
+Off-grid and unavailable ranges retain the original calculation.
+"""
+import argparse
+import json
+import sqlite3
+from datetime import datetime, timedelta
+from decimal import Decimal as D
+from pathlib import Path
+from time import monotonic
+from . import history_materialized as m
+from .common_power_history import load_history
+from .energy_common_window import COVERAGE_METHOD
+
+SCHEMA="rakurs-history-cache-v103-1"
+STEP=m.STEP
+S=300
+MAX_DAYS=7
+MAX_AGE=timedelta(hours=3)
+TAIL=timedelta(minutes=30)
+RECHECK=timedelta(hours=6)
+MAX_LIVE_TAIL=timedelta(minutes=20)
+DEFAULT_PATH=Path("/var/cache/rakurs-history/history.sqlite3")
+
+
+def connect(path,readonly=False):
+    path=Path(path)
+    db=sqlite3.connect(path.resolve().as_uri()+"?mode=ro" if readonly else str(path),
+                       uri=readonly,timeout=2)
+    if not readonly:
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS cache_meta (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                schema_id TEXT NOT NULL, signature TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS cache_bucket (
+                tick INTEGER PRIMARY KEY, refreshed INTEGER NOT NULL, payload TEXT NOT NULL
+            );
+            """)
+        except BaseException:
+            db.close()
+            raise
+    return db
+
+
+def epoch(t):
+    return int((t-m.EPOCH)//timedelta(seconds=1))
+
+
+def metadata(db):
+    row=db.execute("SELECT schema_id,signature FROM cache_meta WHERE id=1").fetchone()
+    if row and row[0]!=SCHEMA:
+        raise ValueError("Incompatible cache schema")
+    return row[1] if row else None
+
+
+def ranges(lo,hi,step=RECHECK):
+    while lo<hi:
+        end=min(hi,lo+step)
+        yield lo,end
+        lo=end
+
+
+def refresh(db,loader,now,days=MAX_DAYS):
+    if not 1<=days<=MAX_DAYS:
+        raise ValueError("Invalid retention")
+    hi=m.floor_grid(now-timedelta(minutes=3))
+    lo=hi-timedelta(days=days)
+    existing=metadata(db)
+    old=db.execute("SELECT MIN(tick),MAX(tick) FROM cache_bucket").fetchone()
+    # Bootstrap the last 24 hours; extend backwards in bounded six-hour
+    # steps on subsequent invocations. Refresh one oldest block every run.
+    tail_start=max(lo,hi-TAIL)
+    if old[1] is not None:
+        tail_start=max(lo,min(tail_start,m.EPOCH+timedelta(seconds=old[1]+S)))
+        # Long downtime cannot trigger an unbounded read on one timer run.
+        tail_start=max(tail_start,hi-timedelta(days=1))
+    else:
+        tail_start=max(lo,hi-timedelta(days=1))
+    def build(a,b):
+        report=loader(a,b)
+        return m.checked_rows(report,a,b)
+    sig,tail=build(max(tail_start,hi-TAIL),hi)
+    pending=list(tail)
+    # On mapping changes never mix old and new derived measurements.
+    replace=existing!=sig or old[1] is None
+    if replace:
+        tail_start=max(lo,hi-timedelta(days=1))
+    for a,b in ranges(tail_start,max(tail_start,hi-TAIL)):
+        s,rows=build(a,b)
+        if s!=sig: raise ValueError("Mapping changed during refresh")
+        pending.extend(rows)
+    if not replace:
+        first=m.EPOCH+timedelta(seconds=old[0])
+        if first>lo:
+            a=max(lo,first-RECHECK)
+            s,rows=build(a,first)
+            if s!=sig: raise ValueError("Mapping changed during backfill")
+            pending.extend(rows)
+        # Revalidate oldest historical buckets, even after backfill completes.
+        # Late decoder writes are picked up on this bounded rotating scan.
+        item=db.execute("SELECT tick FROM cache_bucket WHERE tick>=? AND tick<? "
+                        "ORDER BY refreshed,tick LIMIT 1",
+                        (m.tick(lo),m.tick(tail_start))).fetchone()
+        if item:
+            a=m.EPOCH+timedelta(seconds=item[0])
+            b=min(tail_start,a+RECHECK)
+            s,rows=build(a,b)
+            if s!=sig: raise ValueError("Mapping changed during recheck")
+            pending.extend(rows)
+    # All source reads have succeeded before any visible update.
+    with db:
+        if replace:
+            db.execute("DELETE FROM cache_bucket")
+        db.execute("INSERT OR REPLACE INTO cache_meta VALUES (1,?,?)",(SCHEMA,sig))
+        db.executemany("INSERT OR REPLACE INTO cache_bucket VALUES (?,?,?)",
+                       [(key,epoch(now),payload) for key,payload in pending])
+        db.execute("DELETE FROM cache_bucket WHERE tick<? OR tick>=?",(m.tick(lo),m.tick(hi)))
+    count=db.execute("SELECT COUNT(*) FROM cache_bucket").fetchone()[0]
+    return {"signature":sig,"first":lo,"last":hi,"stored_buckets":count,
+            "refreshed_buckets":len({key for key,_ in pending}),"mapping_rebuilt":replace}
+
+
+def read_fresh(db,lo,hi,signature,now):
+    first,last=m.tick(lo),m.tick(hi)
+    if not first<last or last-first>MAX_DAYS*86400:
+        raise ValueError("Invalid cache range")
+    db.execute("BEGIN")
+    try:
+        if metadata(db)!=signature:
+            raise ValueError("Cache mapping mismatch")
+        rows=db.execute("SELECT tick,refreshed,payload FROM cache_bucket "
+                        "WHERE tick>=? AND tick<? ORDER BY tick",(first,last)).fetchall()
+        expected=range(first,last,S)
+        cutoff=epoch(now-MAX_AGE)
+        if len(rows)!=len(expected) or any(r[0]!=key or not cutoff<=r[1]<=epoch(now)
+                                           for r,key in zip(rows,expected)):
+            raise ValueError("Missing or expired cache coverage")
+        return [json.loads(r[2]) for r in rows], min(r[1] for r in rows)
+    finally:
+        db.rollback()
+
+
+def as_decimal(v):
+    return D(str(v))
+
+
+def restored_bucket(row):
+    # Preserve the original Decimal representation for app.serialize.
+    b=dict(row)
+    for k in ("start","end"):
+        b[k]=datetime.fromisoformat(b[k].replace("Z","+00:00")).replace(tzinfo=None)
+    for k in ("covered_seconds","expected_seconds"):
+        b[k]=as_decimal(b[k])
+    b["channels"]={k:{n:as_decimal(v) if v is not None else None for n,v in ch.items()}
+                   for k,ch in b["channels"].items()}
+    b["aligned_values"]={k:as_decimal(v) if v is not None else None
+                         for k,v in b["aligned_values"].items()}
+    return b
+
+
+def cached_report(path,loader,lo,hi,now):
+    """Return None for cache miss; never round operator-selected bounds.
+
+    The caller supplies a live bounded loader, so the source mapping is checked
+    against current MySQL evidence and the final few minutes are not cached.
+    """
+    try:
+        m.tick(lo)
+    except ValueError:
+        return None
+    hi=min(hi,now)
+    if not lo<hi or hi-lo<=MAX_LIVE_TAIL:
+        return None
+    try:
+        db=connect(path,readonly=True)
+        try:
+            latest=db.execute("SELECT MAX(tick) FROM cache_bucket").fetchone()[0]
+            if latest is None: return None
+            split=min(m.floor_grid(hi-STEP),m.EPOCH+timedelta(seconds=latest+S))
+            if not lo<split<hi or hi-split>MAX_LIVE_TAIL:
+                return None
+            # A short current source query validates mapping and fills tail.
+            tail=loader(split,hi)
+            if tail["first"]!=split or tail["last"]!=hi:
+                return None
+            rows,oldest=read_fresh(db,lo,split,tail["source_signature"],now)
+        finally:
+            db.close()
+        buckets=[restored_bucket(b) for b in rows]+tail["buckets"]
+        covered=sum((b["covered_seconds"] for b in buckets),D(0))
+        duration=sum((b["expected_seconds"] for b in buckets),D(0))
+        out={**tail,"first":lo,"last":hi,"buckets":buckets,
+             "covered_seconds":covered,"excluded_seconds":duration-covered,
+             "coverage_pct":covered*100/duration,
+             "state":"estimated" if covered else "unavailable",
+             "history_origin":"materialized_with_live_tail",
+             "materialized_buckets":len(rows),
+             "materialized_oldest_refresh_utc":m.EPOCH+timedelta(seconds=oldest)}
+        # Source row counts from the tail alone are not whole-range counts.
+        out.pop("streams",None)
+        out.pop("soc_sources",None)
+        out.pop("performance",None)
+        return out
+    except (sqlite3.Error,ValueError,KeyError,TypeError,ArithmeticError):
+        return None
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--sqlite",type=Path,default=DEFAULT_PATH)
+    p.add_argument("--days",type=int,default=MAX_DAYS)
+    p.add_argument("--benchmark",action="store_true")
+    args=p.parse_args()
+    from .app import app,open_db,parallel_registered_devices
+    with app.app_context():
+        db=open_db()
+        try:
+            with db.cursor() as cur:
+                cur.execute("SELECT UTC_TIMESTAMP(6) AS utc")
+                now=cur.fetchone()["utc"]
+        finally:
+            db.close()
+        devices=parallel_registered_devices()
+        def loader(a,b):
+            return load_history(open_db,devices,a,b,aligned=True)
+        cache=connect(args.sqlite)
+        try:
+            t=monotonic()
+            info=refresh(cache,loader,now,args.days)
+            print(m.canonical_json({**info,"refresh_seconds":round(monotonic()-t,3)}),flush=True)
+            if args.benchmark:
+                hi=m.floor_grid(now)
+                lo=hi-timedelta(hours=23)
+                t=monotonic()
+                report=cached_report(args.sqlite,loader,lo,hi,now)
+                elapsed=monotonic()-t
+                if report is None:
+                    raise ValueError("Cache integration miss")
+                ref_lo=hi-timedelta(hours=1)
+                reference=loader(ref_lo,hi)
+                assert report["buckets"][-12:]==reference["buckets"],"Independent hour mismatch"
+                assert len(report["buckets"])==276
+                print("CACHE_INTEGRATION_SECONDS",round(elapsed,3))
+                print("CACHE_MATERIALIZED_BUCKETS",report["materialized_buckets"])
+                print("REFERENCE_EXACT_1H=PASS")
+                print("RAKURS_V103_1_CACHE=PASS")
+            print("MYSQL_WRITES=0")
+        finally:
+            cache.close()
+
+
+if __name__=="__main__":
+    main()
