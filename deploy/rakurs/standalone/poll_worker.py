@@ -27,6 +27,7 @@ from .config_api import validate_ip
 from .modbus_archive import persist
 from .modbus_wire import crc16, verify_read
 from .mysql_transport import mysql_tls_options, VerifiedTLSConnection
+from . import persistent_rtu
 
 DB_HOST="192.168.5.30"
 SCHEMA="rakurs"
@@ -129,7 +130,10 @@ def poll_probe(config):
     stage="CONNECT"
     error_code=None
     try:
-        with socket.create_connection((host,port),timeout=remaining_timeout(deadline)) as sock:
+        scope = (persistent_rtu.socket_scope(transport,(host,port),deadline,socket.create_connection)
+                 if persistent_rtu.enabled else
+                 socket.create_connection((host,port),timeout=remaining_timeout(deadline)))
+        with scope as sock:
             stage="SEND"
             sock.settimeout(remaining_timeout(deadline))
             sock.sendall(request)
@@ -303,7 +307,16 @@ def main():
     if args.raw_groups:
         from .candidate_capture import capture_candidate_groups
         capture_groups=capture_candidate_groups
-    return run_with_reconnect(capture_groups)
+    mode = os.getenv("RAKURS_PERSISTENT_RTU_APPROVED", "NO")
+    if mode not in ("YES", "NO"):
+        raise ValueError("Invalid persistent RTU approval")
+    if mode == "YES":
+        persistent_rtu.activate()
+        LOG.info("Persistent RTU transport enabled")
+    try:
+        return run_with_reconnect(capture_groups)
+    finally:
+        persistent_rtu.reset()
 
 
 def run_with_reconnect(capture_groups):
@@ -334,6 +347,7 @@ def run_with_reconnect(capture_groups):
             LOG.warning("Collector DB transport interrupted (type=%s code=%s); retry in %ss",
                         type(exc).__name__,code,delay)
         finally:
+            persistent_rtu.reset()
             if db is not None:
                 try:
                     db.close()
@@ -473,6 +487,7 @@ def run_connected(db,capture_groups):
         if not cfg:
             raise RuntimeError("Polling configuration schema unavailable")
         if not bool(cfg["enabled"]):
+            persistent_rtu.reset()
             runtime(db,"disabled")
             last_run=0.0
             fast.next_due=0.0
@@ -480,6 +495,7 @@ def run_connected(db,capture_groups):
             devices=ready_devices(db)
             fast_credits=fast.tick(db) if devices else {}
             if not devices:
+                persistent_rtu.reset()
                 runtime(db,"blocked",error="NO_VERIFIED_GATEWAY")
             elif time.monotonic()-last_run >= int(cfg["interval_seconds"]):
                 last_run=time.monotonic()
@@ -541,6 +557,7 @@ def run_connected(db,capture_groups):
                         runtime(db,"error",device=device["id"],
                                 error=type(error).__name__[:96])
                 if interrupted:
+                    persistent_rtu.reset()
                     runtime(db,"disabled")
                 elif failures or completed!=len(devices):
                     runtime(db,"error",error="INCOMPLETE_POLL_CYCLE")
