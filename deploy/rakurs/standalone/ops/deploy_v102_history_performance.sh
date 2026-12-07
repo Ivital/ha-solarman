@@ -6,7 +6,7 @@ MODE=${1:---check}
 case "$MODE" in --check|--apply) ;; *) echo 'Usage: --check or --apply' >&2; exit 2;; esac
 cd /home/ivital/deye-monitoring-src
 BASE=8153a67d0bde3ed02e4fb154589662663b5afba5
-EXPECTED=a4817d7e768b0bdcd7183cae15738692db3a2b22
+EXPECTED=ab337a57761c4a88b18685f469146c9c6e2268ba
 BRANCH=feature/rakurs-v100-acquisition
 REPORT="$HOME/RAKURS-V102-DEPLOY-$(date +%Y%m%d-%H%M%S).log"
 exec > >(tee -a "$REPORT") 2>&1
@@ -201,9 +201,22 @@ with a.app.app_context():
         t=monotonic()
         old=old_common.build_history(*record["args"],**record["kwargs"])
         elapsed=monotonic()-t
-        assert old==record["result"],"V102 changed numerical results, coverage or interval coordinates"
-        print("EXACT_V101_EQUIVALENCE=PASS",file=sys.stderr,flush=True)
         print("CPU_SECONDS_OLD",round(elapsed,3),"CPU_SECONDS_NEW",round(record["new"],3),file=sys.stderr,flush=True)
+        if old != record["result"]:
+            def differences(a,b,path="report"):
+                if a==b: return
+                if isinstance(a,dict) and isinstance(b,dict) and a.keys()==b.keys():
+                    for k in a: yield from differences(a[k],b[k],path+"."+str(k))
+                elif isinstance(a,list) and isinstance(b,list) and len(a)==len(b):
+                    for i,(x,y) in enumerate(zip(a,b)):
+                        yield from differences(x,y,path+"["+str(i)+"]")
+                else:
+                    yield path,repr(a),repr(b)
+            from itertools import islice
+            for path,a,b in islice(differences(old,record["result"]),20):
+                print("EQUIVALENCE_DIFF",path,a,b,file=sys.stderr,flush=True)
+            raise AssertionError("V102 changed numerical results, coverage or interval coordinates")
+        print("EXACT_V101_EQUIVALENCE=PASS",file=sys.stderr,flush=True)
         assert record["new"]<elapsed,"No measured calculation speedup"
     print(json.dumps(a.serialize({"start":iso(start),"end":iso(end),"method":method,"report":report})))
 PY
