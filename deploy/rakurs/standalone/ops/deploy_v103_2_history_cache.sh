@@ -3,11 +3,11 @@ set -Eeuo pipefail
 umask 077
 cd /home/ivital/deye-monitoring-src
 BASE=8153a67d0bde3ed02e4fb154589662663b5afba5
-EXPECTED=1e166e42f4e91e837cb4937c12697a42042f846d
+EXPECTED=67cb5a2bc517a50aa438210333684016e7150090
 BRANCH=feature/rakurs-v103-materialized-history
 MODE=${1:---check}
 case "$MODE" in --check|--apply) ;; *) exit 2;; esac
-REPORT="$HOME/RAKURS-V103-2-$(date +%Y%m%d-%H%M%S).log"
+REPORT="$HOME/RAKURS-V103-3-$(date +%Y%m%d-%H%M%S).log"
 exec > >(tee -a "$REPORT") 2>&1
 sudo -v
 git fetch origin "$BRANCH"
@@ -32,8 +32,8 @@ SYSTEM=/etc/systemd/system
 DROP="$SYSTEM/$UNIT.d/90-history-cache.conf"
 CACHE=/var/cache/rakurs-history
 PYTHON=/var/lib/rakurs/.venv/bin/python
-ASSETS=(rakurs-v7.js app-parallel-twin-20261125.js app.js app-stable-20261124.js rakurs-trend-routes.js)
-PRIMARY=(rakurs-v7.js app-parallel-twin-20261125.js rakurs-trend-routes.js)
+ASSETS=(rakurs-v7-model.js app-parallel-twin-20261125.js app.js app-stable-20261124.js)
+PRIMARY=(rakurs-v7-model.js app-parallel-twin-20261125.js)
 BACKEND=(app.py templates/index.html)
 NEW=(history_materialized.py history_cache.py)
 WORK=$(mktemp -d /tmp/rakurs-v103-deploy.XXXXXXXX)
@@ -140,8 +140,10 @@ echo '=== REAL API PREFLIGHT ==='
 envrun "$CANDIDATE" "$TESTROOT/history.sqlite3" | tee "$WORK/preflight.log"
 awk '/^API_CACHE_SECONDS / {found=1;if ($2>0.5) exit 1} END {if(!found) exit 1}' "$WORK/preflight.log"
 grep -qx 'RAKURS_V103_1_CACHE=PASS' "$WORK/preflight.log"
+grep -qx 'API_UTC_GRID_EXACT_EDGES=PASS' "$WORK/preflight.log"
+awk '/^API_UTC_GRID_CLIPPED_SECONDS / {found=1;if ($2>0.5) exit 1} END {if(!found) exit 1}' "$WORK/preflight.log"
 if [[ "$MODE" == --check ]]; then
-    echo RAKURS_V103_2_PREFLIGHT=PASS
+    echo RAKURS_V103_3_PREFLIGHT=PASS
     echo DEPLOYMENT_CHANGES=0
     exit 0
 fi
@@ -204,7 +206,7 @@ Environment=RAKURS_HISTORY_CACHE_FILE=/var/cache/rakurs-history/history.sqlite3
 UNITFILE
 systemd-analyze verify "$WORK/$BUILDER" "$WORK/$TIMER"
 echo '=== BACKUP ==='
-BACKUP=$(mktemp -d /var/backups/rakurs-v103-2-XXXXXXXX)
+BACKUP=$(mktemp -d /var/backups/rakurs-v103-3-XXXXXXXX)
 mkdir -p "$BACKUP/web/static" "$BACKUP/web/templates" "$BACKUP/public"
 W=(); P=()
 for f in "${ASSETS[@]}"; do W+=("$WEB/static/$f"); P+=("$PUBLIC/$f"); done
@@ -256,6 +258,8 @@ echo '=== INSTALLED API ACCEPTANCE ==='
 envrun /opt/rakurs "$CACHE/history.sqlite3" | tee "$WORK/post.log"
 awk '/^API_CACHE_SECONDS / {found=1;if ($2>0.5) exit 1} END {if(!found) exit 1}' "$WORK/post.log"
 grep -qx 'RAKURS_V103_1_CACHE=PASS' "$WORK/post.log"
+grep -qx 'API_UTC_GRID_EXACT_EDGES=PASS' "$WORK/post.log"
+awk '/^API_UTC_GRID_CLIPPED_SECONDS / {found=1;if ($2>0.5) exit 1} END {if(!found) exit 1}' "$WORK/post.log"
 systemctl start "$BUILDER"
 systemctl enable --now "$TIMER"
 systemctl is-active "$TIMER"
@@ -272,7 +276,7 @@ echo 'NGINX_RESTARTED=NO'
 echo 'MYSQL_SCHEMA_CHANGES=0'
 echo 'CSS_CHANGES=0'
 echo "RELEASE_ACCEPTED_SHA=$EXPECTED"
-echo 'RAKURS_V103_2_CACHE_DEPLOY=PASS'
+echo 'RAKURS_V103_3_CACHE_DEPLOY=PASS'
 echo "RECOVERY_DIRECTORY=$BACKUP"
 ROOT
 echo "REPORT=$REPORT"
