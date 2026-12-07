@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from statistics import median
 from time import monotonic
+import argparse
 import json
 import re
 
@@ -130,6 +131,13 @@ def summarize(cur,label,lo,hi):
     return result
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pre-end-utc",type=datetime.fromisoformat,default=PRE_END)
+    parser.add_argument("--post-start-utc",type=datetime.fromisoformat,default=POST_START)
+    args=parser.parse_args()
+    pre_end,post_start=args.pre_end_utc,args.post_start_utc
+    if pre_end.tzinfo is not None or post_start.tzinfo is not None or pre_end>=post_start:
+        parser.error("Use naive UTC timestamps with pre-end before post-start")
     started=monotonic()
     db=open_db()
     try:
@@ -138,12 +146,12 @@ def main():
             cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
             cur.execute("SELECT UTC_TIMESTAMP(6) AS now")
             hi=cur.fetchone()["now"]-timedelta(seconds=30)
-            seconds=min(300,int((hi-POST_START).total_seconds()))
+            seconds=min(300,int((hi-post_start).total_seconds()))
             if seconds<60:
                 emit("LATENCY_COMPARISON",{"state":"insufficient_post_deploy_history","eligible_seconds":max(0,seconds)})
                 return
             duration=timedelta(seconds=seconds)
-            a=summarize(cur,"before",PRE_END-duration,PRE_END)
+            a=summarize(cur,"before",pre_end-duration,pre_end)
             b=summarize(cur,"after",hi-duration,hi)
             comparisons={}
             for k in ("batch_span_s","field_insert_lag_s","last_field_per_frame_lag_s",
