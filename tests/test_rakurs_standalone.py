@@ -1039,8 +1039,9 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertIn("m.device_id=7",rendered)
             self.assertIn("m.device_id=8",rendered)
             self.assertNotIn("ORDER BY",rendered)
-            self.assertEqual(rendered.count("LIMIT 100001"),3)
-            self.assertEqual(args,(7,lo,hi,"pv_power",100001,8,lo,hi,"pv_power",100001,100001))
+            self.assertEqual(module.INVERTER_ANALYTICS_LIMIT,200000)
+            self.assertEqual(rendered.count("LIMIT 200001"),3)
+            self.assertEqual(args,(7,lo,hi,"pv_power",200001,8,lo,hi,"pv_power",200001,200001))
         with patch.object(module,"rows",return_value=[{"t":hi},{"t":lo}]):
             self.assertEqual(module.analytics_sample_rows(devices,["pv_power"],lo,hi),[{"t":lo},{"t":hi}])
 
@@ -1611,16 +1612,17 @@ class StandaloneMySqlTests(unittest.TestCase):
             "raw_value": 2500, "quality": "simulated",
             "observed_at_utc": datetime(2026, 11, 24, 14, 30),
         }
-        self.data_one = lambda sql, _: (
-            {"id": 5} if "SELECT d.id AS id" in sql else val
-        )
+        self.data_one = lambda sql, _: {"id": 5} if "SELECT d.id AS id" in sql else None
+        self.data_rows = lambda sql, _: [val] if "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY)" in sql else []
         res = self.client.get("/api/v1/latest?keys=pv_power")
         self.assertEqual(res.status_code, 200)
         obj = res.get_json()["values"]["pv_power"]
         self.assertEqual(obj["value_decimal"], "2.500000000")
         self.assertEqual(obj["observed_at_utc"], "2026-11-24T14:30:00Z")
-        query = self.data_calls[-1][1]
-        self.assertIn("m.device_id=%s", query)
+        _, query, params = next(row for row in self.data_calls if "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY)" in row[1])
+        self.assertEqual(params,(5,5,"pv_power"))
+        self.assertIn("m.device_id=%s AND m.signal_id=s.id", query)
+        self.assertIn("NOT (m.ingest_source <=> 'rakurs_verified_decoder') OR EXISTS", query)
         self.assertNotIn("m.quality=", query)
 
     def test_full_modbus_fields_api_displays_all_stored_values(self):
@@ -1711,8 +1713,8 @@ class StandaloneMySqlTests(unittest.TestCase):
     def test_energy_counter_observed_window_and_reset(self):
         self.data_one = lambda sql, params: ({"id": 7} if "SELECT d.id AS id" in sql else {"stamp": datetime(2026, 11, 25, 2, 30)} if "MAX(observed_at_utc)" in sql else None)
         self.data_rows = lambda sql, params: [
-            {"signal_key":"pv_energy_total","unit":"кВт·год","samples":4,"first_at":datetime(2026,11,25,0,0),"last_at":datetime(2026,11,25,2,30),"opening_value":Decimal("10.5"),"closing_value":Decimal("13.7"),"decreases":0},
-            {"signal_key":"grid_import_total","unit":"кВт·год","samples":4,"first_at":datetime(2026,11,25,0,0),"last_at":datetime(2026,11,25,2,30),"opening_value":Decimal("2"),"closing_value":Decimal("4"),"decreases":1}]
+            {"signal_key":"pv_energy_total","unit":"кВт·год","samples":4,"valid_samples":4,"first_at":datetime(2026,11,25,0,0),"last_at":datetime(2026,11,25,2,30),"opening_value":Decimal("10.5"),"closing_value":Decimal("13.7"),"decreases":0},
+            {"signal_key":"grid_import_total","unit":"кВт·год","samples":4,"valid_samples":4,"first_at":datetime(2026,11,25,0,0),"last_at":datetime(2026,11,25,2,30),"opening_value":Decimal("2"),"closing_value":Decimal("4"),"decreases":1}]
         result=self.client.get("/api/v1/energy?period=month")
         self.assertEqual(result.status_code,200)
         payload=result.get_json()

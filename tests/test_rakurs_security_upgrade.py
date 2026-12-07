@@ -165,10 +165,24 @@ class LiveArchiveApiTests(unittest.TestCase):
         self.assertIn("samples = parallel_latest_batch([selected])", code)
         self.assertNotIn("mx.id", code)
         self.assertNotIn("m.id", code)
-        self.assertIn("ORDER BY s.signal_key LIMIT 32", code)
-        # The homepage must be bounded too, not just the per-inverter view.
-        homepage = code.split('@app.get("/")', 1)[1].split("def _display_decimal", 1)[0]
-        self.assertIn("ORDER BY s.signal_key LIMIT 32", homepage)
+        # The homepage now passes a fixed set of keys into the indexed reader.
+        keys=tuple(key for key,_,_ in app_module.HOME_METRICS)
+        self.assertEqual(len(keys),8)
+        self.assertEqual(len(keys),len(set(keys)))
+        self.assertLessEqual(len(keys),32)
+        with patch.object(app_module,"rows",return_value=[]) as read:
+            app_module.current_selected_signal_rows(21,keys)
+        sql,params=read.call_args.args
+        self.assertEqual(params,(21,21,*keys))
+        self.assertIn("m.device_id=%s AND m.signal_id=s.id",sql)
+        self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=s.id",sql)
+        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
+        self.assertIn("AND s.signal_key IN ("+",".join(["%s"]*len(keys))+")",sql)
+        self.assertIn("LIMIT 500",sql)
+        with patch.object(app_module,"selected_overview_device_id",return_value=21), \
+             patch.object(app_module,"current_selected_signal_rows",return_value=[]) as selected:
+            self.assertEqual(self.client.get("/").status_code,200)
+        selected.assert_called_once_with(21,keys)
         self.assertIn("AND pg.group_key=%s", code)
 
 

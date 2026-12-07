@@ -91,7 +91,12 @@ class PublicPresentationTests(unittest.TestCase):
                 self.assertNotIn(invalid, code)
         self.assertIn("FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id", code)
         self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", code)
-        self.assertIn("m.signal_id=s.id AND m.observed_at_utc=", code)
+        selected = code.split("def current_selected_signal_rows(",1)[1].split('@app.get("/")',1)[0]
+        self.assertIn("m.device_id=%s AND m.signal_id=s.id", selected)
+        self.assertIn("AND m.observed_at_utc=(SELECT mx.observed_at_utc", selected)
+        self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=s.id", selected)
+        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", selected)
+        self.assertIn("FORCE INDEX (PRIMARY)", selected)
         self.assertIn("FROM rakurs_modbus_field_samples x ", code)
         self.assertIn("WHERE x.device_id=%s AND x.field_id=f.id ORDER BY x.observed_at_utc DESC LIMIT 1", code)
         self.assertIn("m.device_id=%s AND m.field_id=f.id", code)

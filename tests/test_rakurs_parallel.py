@@ -400,6 +400,7 @@ class ParallelApiTests(unittest.TestCase):
             return None
 
         def mixed_rows(sql, params=()):
+            observed.append((sql, params))
             return [{"signal_key":"pv_power","unit":"кВт","quality":"simulated",
                      "value_decimal":Decimal("5.1")}] if "m.value_decimal" in sql else []
 
@@ -418,9 +419,13 @@ class ParallelApiTests(unittest.TestCase):
             home = self.client.get("/")
             self.assertEqual(home.status_code, 200)
             self.assertIn(">5.1<", home.get_data(as_text=True))
-            latest_sql = next(q for q, _ in observed if "m.value_decimal" in q)
-            self.assertIn("m.device_id=%s", latest_sql)
-            self.assertNotIn("quality='good'", latest_sql)
+            latest_sql, latest_params = next((q,p) for q,p in observed if "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY)" in q)
+            self.assertIn("m.device_id=%s AND m.signal_id=s.id", latest_sql)
+            self.assertIn("mx.device_id=%s AND mx.signal_id=s.id", latest_sql)
+            self.assertEqual(latest_params, (21,21,"pv_power"))
+            self.assertIn("NOT (m.ingest_source <=> 'rakurs_verified_decoder') OR EXISTS", latest_sql)
+            self.assertIn("e.mapping_revision=b.mapping_revision", latest_sql)
+            self.assertNotIn("m.quality='good'", latest_sql)
 
     def test_overview_uses_parallel_first_slot_not_old_single_device(self):
         observed = []
