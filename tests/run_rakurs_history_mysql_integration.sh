@@ -384,7 +384,7 @@ def query(sql, params=()):
                 row[key] = None
             elif key in {"stamp", "t", "first_at", "last_at", "observed_at_utc", "received_at_utc"}:
                 row[key] = datetime.fromisoformat(value)
-            elif key in {"samples", "decreases"}:
+            elif key in {"samples", "valid_samples", "decreases"}:
                 row[key] = int(value)
             elif key in {"opening_value", "closing_value", "value_decimal"}:
                 row[key] = Decimal(value)
@@ -477,6 +477,7 @@ with patch.object(module, "selected_overview_device_id", return_value=2), patch.
     with module.app.test_request_context("/api/v1/energy?period=day"):
         data = module.energy().get_json()
         items = {r["key"]: r for r in data["counters"]}
+        assert items["pv_energy_total"]["value"] is not None, (data,items)
         assert Decimal(items["pv_energy_total"]["value"]) == Decimal("3.2"), items
         assert items["grid_import_total"]["value"] is None, items
         assert items["grid_import_total"]["decreases"] == 1
