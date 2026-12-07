@@ -941,16 +941,28 @@ def run():
                             assert page.locator(".product-counter-report .product-comparison-grid > article").first.get_by_role("heading",name="Зведення енергосистеми").count()==1
                             assert page.locator(".period-column").count()==2
                             assert "Зменшення лічильника" not in page.locator(".product-energy-row").first.inner_text()
+                            # Independent comparison retains both raw device reports,
+                            # whereas the system trend is a derived common interval.
+                            comparison_calls=len(server.calls)
                             page.get_by_label("Показник порівняння").select_option("load_power")
-                            page.wait_for_function("(()=>{const e=document.querySelector('.product-comparison-card .product-echarts-canvas');return e&&echarts.getInstanceByDom(e)?.getOption().series.filter(s=>s.id.startsWith('line-')).length===1})()")
-                            series=page.locator(".trend-card .product-timeseries").first
+                            page.wait_for_function("(()=>{const e=document.querySelector('.product-device-comparison .product-echarts-canvas');return e&&echarts.getInstanceByDom(e)?.getOption().series.filter(s=>s.id.startsWith('line-')).length===2})()")
+                            requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[comparison_calls:] if urlsplit(p).path=="/api/v1/history/range"]
+                            assert {q["device"][0] for q in requests if q.get("key")==["load_power"] and q.get("device")}=={D1,D2}
+                            solar=page.locator(".trend-card.trend-solar")
+                            series=solar.locator(".product-timeseries")
                             series.focus()
                             page.keyboard.press("Home")
                             assert "Навантаження" in page.locator(".period-tooltip").inner_text()
+                            assert "середнє за інтервал" in page.locator(".period-tooltip").inner_text()
+                            assert solar.get_by_role("button",name="Відкрити в архіві").is_disabled()
+                            soc=page.locator(".trend-card").filter(has=page.get_by_role("heading",name="Заряд акумулятора",exact=True))
+                            series=soc.locator(".product-timeseries")
+                            series.focus()
+                            page.keyboard.press("Home")
                             chosen=series.get_attribute("data-stamp")
-                            page.locator(".trend-card").first.get_by_text("Відкрити в архіві").click()
+                            soc.get_by_role("button",name="Відкрити в архіві").click()
                             page.wait_for_selector(".history-workspace .period-reading")
-                            assert page.get_by_label("Показник",exact=True).input_value()=="pv_power"
+                            assert page.get_by_label("Показник",exact=True).input_value()=="battery_soc"
                             assert len(page.locator(".history-workspace optgroup").all())>0
                             assert datetime.fromisoformat(chosen.replace("Z","+00:00")).minute==int(page.locator("input[type=datetime-local]").last.input_value()[-2:])
                             page.go_back()
