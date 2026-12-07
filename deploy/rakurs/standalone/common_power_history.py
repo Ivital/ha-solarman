@@ -7,16 +7,18 @@ from bisect import bisect_left, bisect_right
 from datetime import timedelta
 from decimal import Decimal as D
 from time import monotonic
+import hashlib
+import json
 
 from .energy_common_window import CHANNELS, KEYS, COVERAGE_METHOD, estimate_window
-from .energy_integral_audit import seconds, select_bindings, query_common_points
+from .energy_integral_audit import seconds, select_bindings, query_common_points, integrate
 from .energy_period_rollup import source_signature
 
 BUCKET_SECONDS=300
 MAX_WINDOW=timedelta(hours=25)
 
 
-def build_history(streams,lo,hi):
+def build_history(streams,lo,hi,*,soc_streams=None):
     if not lo<hi<=lo+MAX_WINDOW:
         raise ValueError("Expected bounded common history window")
     if set(streams)!=set(KEYS):
@@ -24,6 +26,10 @@ def build_history(streams,lo,hi):
     times={k:[t for t,v in streams[k]] for k in KEYS}
     if any(any(b<=a for a,b in zip(ts,ts[1:])) for ts in times.values()):
         raise ValueError("Duplicate or unordered source samples")
+    aligned=soc_streams is not None
+    soc_times={did:[t for t,v in points] for did,points in (soc_streams or {}).items()}
+    if any(any(b<=a for a,b in zip(ts,ts[1:])) for ts in soc_times.values()):
+        raise ValueError('Duplicate or unordered SOC evidence')
     buckets=[]
     covered=D(0)
     left=lo
@@ -46,10 +52,25 @@ def build_history(streams,lo,hi):
             neg=item["negative_kwh"] if item is not None else None
             channels[ch]={"positive_kwh":pos,"negative_kwh":neg,
                           "mean_kw":(pos-neg)*3600/duration if complete else None}
-        buckets.append({"start":left,"end":right,"covered_seconds":coverage,
+        bucket={"start":left,"end":right,"covered_seconds":coverage,
                         "expected_seconds":duration,
                         "state":"full" if complete else "partial" if coverage else "missing",
-                        "channels":channels})
+                        "channels":channels}
+        if aligned:
+            # Branch means use the same coverage as the combined power.
+            # SOC has independent coverage but the identical time axis.
+            values={}
+            for did in (1,2):
+                item=r["branches"][str(did)]["pv"] if complete else None
+                values["pv"+str(did)]=(item["positive_kwh"]-item["negative_kwh"])*3600/duration if item is not None else None
+                ts=soc_times.get(did,[])
+                i=max(0,bisect_right(ts,left)-1)
+                j=min(len(ts),bisect_left(ts,right)+1)
+                points=soc_streams.get(did,[])[i:j]
+                area=integrate(points,left,right,nonnegative=True) if points and all(v.is_finite() and 0<=v<=100 for _,v in points) else None
+                values["soc" if did==1 else "soc-other"]=(area["positive"]-area["negative"])*3600/duration if area is not None else None
+            bucket["aligned_values"]=values
+        buckets.append(bucket)
         left=right
     duration=seconds(hi-lo)
     return {"state":"estimated" if covered else "unavailable",
@@ -61,7 +82,7 @@ def build_history(streams,lo,hi):
             "estimated":True,"grid_source":"native_grid_report","buckets":buckets}
 
 
-def load_history(open_db,devices,lo,hi):
+def load_history(open_db,devices,lo,hi,*,aligned=False):
     if not lo<hi<=lo+MAX_WINDOW:
         raise ValueError("Expected bounded common history window")
     started=monotonic()
@@ -92,9 +113,33 @@ def load_history(open_db,devices,lo,hi):
                      "mapping_revision":b["mapping_revision"]}
                     for (did,ch),b in sorted(selected.items())]
         signature=source_signature(devices,provenance)
+        soc_bindings={}
+        if aligned:
+            from .paired_snapshot import physical_pair
+            pair=physical_pair(devices)
+            for b in query(
+                "SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,"
+                "b.serial_number AS source_serial,f.field_key,f.unit "
+                "FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id "
+                "AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id "
+                "WHERE b.enabled=1 AND b.function_code=3 AND b.device_id IN (1,2) "
+                "AND f.field_key='p3_0155' AND f.unit='%' ORDER BY b.device_id"):
+                did=b["device_id"]
+                if did not in pair or did in soc_bindings or b["source_serial"]!=pair[did]["serial_number"] or not b["mapping_revision"]:
+                    raise ValueError("Invalid SOC mapping")
+                soc_bindings[did]=b
+            signature=hashlib.sha256(json.dumps(
+                ["aligned-v1",signature,[[did,b["field_key"],b["mapping_revision"],b["signal_id"]] for did,b in sorted(soc_bindings.items())]],
+                sort_keys=True,separators=(",",":")).encode()).hexdigest()
         streams={k:query_common_points(query,b,lo,hi,now)
                  for k,b in selected.items()}
-        result=build_history(streams,lo,hi)
+        soc_streams={did:query_common_points(query,b,lo,hi,now) for did,b in soc_bindings.items()} if aligned else None
+        result=build_history(streams,lo,hi,soc_streams=soc_streams)
+        if aligned:
+            result.update(aligned_axis="interval_midpoint_utc_v1",soc_method="bounded_interval_mean",
+                          aligned_channels=["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
+                          soc_sources=[{"device_id":did,"field_key":b["field_key"],"mapping_revision":b["mapping_revision"],
+                                        "rows":len(soc_streams[did])} for did,b in sorted(soc_bindings.items())])
         result.update(source_signature=signature,source_cutoff_utc=now,
                       streams=[{**s,"rows":len(streams[s["device_id"],s["channel"]])} for s in provenance],
                       performance={"select_calls":calls,"elapsed_ms":round((monotonic()-started)*1000,2)})

@@ -3050,7 +3050,10 @@ def history_range():
         if end-start>MAX_WINDOW or any(request.args.get(k) for k in ("device","around","before")):
             abort(400,description="Спільний архів: до 25 годин, без вибору окремого пристрою")
         try:
-            report=load_history(open_db,parallel_registered_devices(),start,end)
+            if request.args.get("method")=="aligned-v1":
+                report=load_history(open_db,parallel_registered_devices(),start,end,aligned=True)
+            else:
+                report=load_history(open_db,parallel_registered_devices(),start,end)
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
             LOGGER.warning("Common power history unavailable")
             report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
