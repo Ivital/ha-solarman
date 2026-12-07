@@ -2,6 +2,8 @@
 # V102: real data equivalence and performance gate, web-only rollback.
 set -Eeuo pipefail
 umask 077
+MODE=${1:---check}
+case "$MODE" in --check|--apply) ;; *) echo 'Usage: --check or --apply' >&2; exit 2;; esac
 cd /home/ivital/deye-monitoring-src
 BASE=8153a67d0bde3ed02e4fb154589662663b5afba5
 EXPECTED=a4817d7e768b0bdcd7183cae15738692db3a2b22
@@ -12,13 +14,14 @@ sudo -v
 git fetch origin "$BRANCH"
 test "$(git rev-parse FETCH_HEAD)" = "$EXPECTED"
 git merge-base --is-ancestor "$BASE" "$EXPECTED"
-sudo flock -n /run/lock/rakurs-release/deploy.lock bash -s -- "$PWD" "$(id -un)" "$BASE" "$EXPECTED" <<'ROOT'
+sudo flock -n /run/lock/rakurs-release/deploy.lock bash -s -- "$PWD" "$(id -un)" "$BASE" "$EXPECTED" "$MODE" <<'ROOT'
 set -Eeuo pipefail
 umask 077
 REPO=$1
 OPERATOR=$2
 BASE=$3
 EXPECTED=$4
+MODE=$5
 PREFIX=deploy/rakurs/standalone
 WEB=/opt/rakurs/standalone
 PUBLIC=/var/www/rakurs-static
@@ -264,6 +267,11 @@ wait "$P1" || RC=1
 wait "$P2" || RC=1
 test "$RC" = 0
 echo 'CONCURRENT_ARCHIVE_READS=PASS'
+if [[ "$MODE" == --check ]]; then
+    echo 'RAKURS_V102_PERFORMANCE_PREFLIGHT=PASS'
+    echo 'DEPLOYMENT_CHANGES=0'
+    exit 0
+fi
 echo '=== BACKUP ==='
 BACKUP=$(mktemp -d /var/backups/rakurs-v102-XXXXXXXX)
 mkdir -p "$BACKUP/web/static" "$BACKUP/web/templates" "$BACKUP/public"
