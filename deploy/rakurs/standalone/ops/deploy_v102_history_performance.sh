@@ -153,7 +153,11 @@ if benchmark:
     def measured(*args,**kwargs):
         t=monotonic()
         result=new_build(*args,**kwargs)
-        record.update(args=args,kwargs=kwargs,result=result,new=monotonic()-t)
+        elapsed=monotonic()-t
+        # load_history enriches the returned dictionary in place after this
+        # call. Compare a detached snapshot of the actual build output only.
+        from copy import deepcopy
+        record.update(args=args,kwargs=kwargs,result=deepcopy(result),new=elapsed)
         return result
     common.build_history=measured
 def iso(t):
@@ -205,8 +209,11 @@ with a.app.app_context():
         if old != record["result"]:
             def differences(a,b,path="report"):
                 if a==b: return
-                if isinstance(a,dict) and isinstance(b,dict) and a.keys()==b.keys():
-                    for k in a: yield from differences(a[k],b[k],path+"."+str(k))
+                if isinstance(a,dict) and isinstance(b,dict):
+                    if a.keys()!=b.keys():
+                        yield path+".keys",repr(sorted(a.keys()-b.keys())),repr(sorted(b.keys()-a.keys()))
+                    for k in a.keys() & b.keys():
+                        yield from differences(a[k],b[k],path+"."+str(k))
                 elif isinstance(a,list) and isinstance(b,list) and len(a)==len(b):
                     for i,(x,y) in enumerate(zip(a,b)):
                         yield from differences(x,y,path+"["+str(i)+"]")
