@@ -22,10 +22,13 @@ UNIT = "rakurs-poller.service"
 ROOT = "/opt/rakurs-poller"
 ACCOUNT = "rakurs-poller"
 SPANS = ((604,105),(587,122),(584,125),(500,43),(514,22))
+EXPECTED_READER_SHA256 = "2fa26feacf40dbfa04f8a39e166b89f8d1889b912bdeb12314dfbba05844dde6"
+EXPECTED_TRANSPORT_SHA256 = "d5f0773b8fe8a801e5836393a6d3704a80115949a82814e7d1d490bcc25323ca"
 ENV_KEYS = (
     "RAKURS_POLL_COMMISSIONED", "RAKURS_ALLOWED_GATEWAY_IPS",
     "RAKURS_INGEST_DB_USER", "RAKURS_INGEST_PASSWORD_FILE",
     "RAKURS_MYSQL_REQUIRE_TLS", "RAKURS_MYSQL_CA_FILE",
+    "RAKURS_PERSISTENT_RTU_APPROVED",
 )
 MAX_PROBE_SECONDS = 35
 
@@ -51,6 +54,11 @@ def load_reader():
     from standalone import poll_worker as pw
     require(Path(pw.__file__).resolve().is_relative_to(Path(ROOT)), "Wrong installed poller module")
     require({(650,10),(604,105)} <= set(pw.POWER_SNAPSHOT_SPANS), "Unknown reader allowlist")
+    require(hashlib.sha256(Path(pw.__file__).read_bytes()).hexdigest()==EXPECTED_READER_SHA256,
+            "Installed poller is not accepted V100.1a")
+    require(hashlib.sha256(Path(pw.persistent_rtu.__file__).read_bytes()).hexdigest()==EXPECTED_TRANSPORT_SHA256,
+            "Installed transport is not accepted V100.1a")
+    require(os.environ.get("RAKURS_PERSISTENT_RTU_APPROVED")=="YES","Persistent mode not commissioned")
     # Extend the exact allowlist in this isolated diagnostic process only.
     pw.POWER_SNAPSHOT_SPANS = frozenset(set(pw.POWER_SNAPSHOT_SPANS) | set(SPANS))
     return pw
@@ -105,29 +113,45 @@ def devices(pw):
         db.close()
 
 
-def no_local_client(pair):
+def no_local_client(pair, own_socket=None):
     require(systemctl("show",UNIT,"-p","MainPID","--value")=="0",
             "Poller process still running")
     require(systemctl("show",UNIT,"-p","ActiveState","--value")=="inactive",
             "Poller not inactive")
     endpoint = str(pair[0]["gateway_ip"])+":"+str(pair[0]["gateway_port"])
+    own = None
+    if own_socket is not None:
+        local = own_socket.getsockname()
+        remote = own_socket.getpeername()
+        require(f"{remote[0]}:{remote[1]}"==endpoint,"Diagnostic socket endpoint mismatch")
+        own = f"{local[0]}:{local[1]}"
     for line in subprocess.check_output(["ss","-Htn"],text=True,timeout=3).splitlines():
         parts=line.split()
         if len(parts)>=5 and parts[0]!="TIME-WAIT" and parts[4] in (
                 endpoint,"[::ffff:"+str(pair[0]["gateway_ip"])+"]:"+str(pair[0]["gateway_port"])):
+            if parts[0]=="ESTAB" and parts[3]==own:
+                continue
             raise RuntimeError("Another local gateway TCP connection exists")
 
 
 def benchmark(pw, pair):
     deadline = time.monotonic()+MAX_PROBE_SECONDS
     records=[]
+    transport=pw.persistent_rtu
+    transport.activate()
+    def identity(items):
+        keys=("id","device_key","gateway_ip","gateway_port","transport","slave_id","timeout_ms")
+        return [tuple(d[k] for k in keys) for d in items]
+    original=identity(pair)
     def measure(address,count,round_no):
         result=[]
         for d in pair:
             if time.monotonic()+int(d["timeout_ms"])/1000+0.5>deadline:
                 emit("BUDGET_EXHAUSTED",{"address":address,"count":count})
                 break
-            no_local_client(pair)
+            fresh=devices(pw)
+            require(identity(fresh)==original,"Commissioned device settings changed")
+            no_local_client(pair,transport.collector_session.sock)
             start=time.monotonic()
             started=utc()
             status="error"
@@ -149,13 +173,17 @@ def benchmark(pw, pair):
                 status="rejected"
                 error=type(exc).__name__
             end=time.monotonic()
-            row={"round":round_no,"slave":int(d["slave_id"]),"address":address,
+            sock=transport.collector_session.sock
+            local_port=sock.getsockname()[1] if sock is not None else None
+            row={"local_tcp_port":local_port,"round":round_no,"slave":int(d["slave_id"]),"address":address,
                  "count":count,"status":status,"error":error,"words":words,
                  "started_utc":started,"finished_utc":utc(),
                  "elapsed_ms":round((end-start)*1000,2)}
             emit("SPAN_READ",row)
             records.append(row)
             result.append((row,start,end))
+            if status!="ok":
+                break
             time.sleep(0.08)
         ok=len(result)==2 and all(r[0]["status"]=="ok" and r[0]["words"]==count for r in result)
         emit("SPAN_PAIR",{"round":round_no,"address":address,"count":count,
@@ -164,14 +192,17 @@ def benchmark(pw, pair):
             "pair_duration_ms":round((result[-1][2]-result[0][1])*1000,2) if result else None})
         return ok
     require(measure(604,105,1),"Baseline failed; stop exploratory reads")
-    wide=measure(587,122,1)
-    if wide:
-        wide=measure(587,122,2)
-    limit=measure(584,125,1)
-    counters=measure(500,43,1)
-    fallback=None if counters else measure(514,22,1)
-    emit("BENCHMARK",{"122_two_rounds_pass":wide,"125_pair_pass":limit,
-                       "43_counter_pair_pass":counters,"22_counter_pair_pass":fallback,
+    wide=all(measure(587,122,n) for n in (1,2,3))
+    # Fail closed on the first unsuccessful pair. No further exploratory
+    # requests on a stream with an uncertain response or after an exception.
+    limit=measure(584,125,1) if wide else None
+    counters=measure(500,43,1) if limit else None
+    compact=measure(514,22,1) if counters else None
+    final_control=measure(604,105,2) if compact else None
+    emit("BENCHMARK",{"122_three_rounds_pass":wide,"125_pair_pass":limit,
+                       "43_counter_pair_pass":counters,"22_counter_pair_pass":compact,
+                       "final_control_pass":final_control,
+                       "distinct_successful_tcp_ports":sorted({r["local_tcp_port"] for r in records if r["status"]=="ok"}),
                        "requests":len(records),"ok":sum(r["status"]=="ok" for r in records),
                        "database_writes_by_test":0})
     print("V100_SPAN_BENCHMARK=COMPLETE",flush=True)
@@ -188,7 +219,10 @@ def child(mode):
         return
     pair=devices(pw)
     no_local_client(pair)
-    benchmark(pw,pair)
+    try:
+        benchmark(pw,pair)
+    finally:
+        pw.persistent_rtu.reset()
 
 
 def supervisor(execute):
@@ -205,6 +239,7 @@ def supervisor(execute):
     executable=os.fsdecode(argv[0])
     require(os.path.isabs(executable) and Path(executable).is_file(),"Unexpected Python executable")
     require(env.get("PYTHONPATH")==ROOT,"Unexpected active Python path")
+    require(env.get("RAKURS_PERSISTENT_RTU_APPROVED")=="YES","Accepted persistent poller required")
     account=pwd.getpwnam(ACCOUNT)
     child_env={"PATH":"/usr/bin:/bin","PYTHONPATH":ROOT,"PYTHONNOUSERSITE":"1",
                "PYTHONDONTWRITEBYTECODE":"1","HOME":account.pw_dir}
@@ -223,12 +258,14 @@ def supervisor(execute):
     try:
         systemctl("stop",UNIT,timeout=20)
         print("NORMAL_POLLER_STOPPED",flush=True)
+        time.sleep(5)
         run("probe",45)
     finally:
         # Restore the normal acquisition service on every normal error/exit.
         # Do not interrupt recovery with a second SIGINT/SIGTERM.
         signal.signal(signal.SIGINT,signal.SIG_IGN)
         signal.signal(signal.SIGTERM,signal.SIG_IGN)
+        time.sleep(5)
         systemctl("start",UNIT,timeout=25)
         require(systemctl("is-active",UNIT)=="active","Poller failed to restart")
         emit("POLLER_RESTORED",{"pid":systemctl("show",UNIT,"-p","MainPID","--value"),
