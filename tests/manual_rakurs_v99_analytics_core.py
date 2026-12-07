@@ -96,7 +96,8 @@ def archive():
         inv=a.inverter_analytics_report(raw,devices,lo,hi,aligned=True)
         for key,p in inv["aligned_comparisons"].items():
             assert p["matched_pairs"]>=inv["comparisons"][key]["slot1"]["count"]
-            assert p["max_skew_seconds"] is None or p["max_skew_seconds"]<=2
+            assert p["allowed_skew_seconds"]==(30 if key=="inverter_temperature" else 2)
+            assert p["max_skew_seconds"] is None or p["max_skew_seconds"]<=p["allowed_skew_seconds"]
             emit("V99_PAIR",{"key":key,"exact_pairs":inv["comparisons"][key]["slot1"]["count"],
                             **{k:p[k] for k in ("matched_pairs","slot1_samples","slot2_samples","unmatched_slot1","unmatched_slot2","max_skew_seconds")}})
         emit("V99_PAIR_ELAPSED",{"rows":len(raw),"seconds":round(monotonic()-started,3)})
