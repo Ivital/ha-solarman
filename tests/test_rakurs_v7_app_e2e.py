@@ -316,13 +316,13 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"start":date+"T00:00:00Z","end":(datetime.fromisoformat(date)+timedelta(days=1)).isoformat()+"Z",
                         "frames":frames,"plot":[0,1,2,3],"gaps":[[2,3]],"peak":1})
         elif path == "/api/v1/energy/heatmap":
-            if args.get("method")!=["bounded-v1"] or args.get("format",["full"])!=["full"]:
+            if args.get("method")!=["branch-bounded-v1"] or args.get("format",["full"])!=["full"]:
                 self.reply({"error":"Expected bounded full heatmap contract"},400)
                 return
             from zoneinfo import ZoneInfo
             month=args["month"][0]
             metric=args["metric"][0]
-            assert metric=="pv", metric
+            assert metric in ("pv","load"), metric
             local=datetime.fromisoformat(month+"-01").replace(tzinfo=ZoneInfo("Europe/Kyiv"))
             cells=[]
             for i,state in enumerate(("exact","partial","estimated","missing")):
@@ -344,11 +344,18 @@ class Handler(BaseHTTPRequestHandler):
                 cells.append({"start":a,"end":b,"day":label.date().isoformat(),
                     "hour":label.hour,"fold":label.fold,"offset":label.strftime("%z"),
                     "state":state,"value":value,"readings":readings})
+            if metric=="load":
+                cells[2]["readings"][0].update(key="load_energy_total",value=1)
+                cells[2]["readings"][1].update(key="load_energy_total",value=3)
+                cells[2]["value"]=4
+                for c in cells:
+                    for r in c["readings"]:r["key"]="load_energy_total"
             self.reply({"month":month,"metric":metric,"unit":"kWh",
+                "counter_scope":"branch_gross_sum","physical_scope_verified":False,"source_slots":[1,2],
                 "method":"bounded_linear_counter_boundary_v1","aggregation_verified":False,
                 "state":"available","cutoff_utc":cells[-1]["end"],
                 "summary":{"expected_hours":4,"counts":{"exact":1,"partial":1,"estimated":1,"missing":1},
-                    "exact_total_kwh":0,"estimated_total_kwh":2,"complete_total_kwh":2,"complete_max_kwh":2},
+                    "exact_total_kwh":0,"estimated_total_kwh":4 if metric=="load" else 2,"complete_total_kwh":4 if metric=="load" else 2,"complete_max_kwh":4 if metric=="load" else 2},
                 "cells":cells})
         elif path == "/api/v1/battery/profile":
             self.reply({"state":"configured","profile":{"manufacturer":"Deye","model":"SE-G5.1 Pro-B","module_count":6,"nominal_kwh":30.72,"actual_capacity_verified":False,"physical_topology_verified":False}})
@@ -1239,6 +1246,13 @@ def run():
                             assert heatmap.locator(".energy-heat-cell.zero").get_attribute("aria-pressed")=="true"
                             assert heatmap.locator(".energy-heat-cell[tabindex='0']").count()==1
                             heatmap.screenshot(path=str(OUT/f"energy-heatmap-{width}-{theme}.png"))
+                            heatmap.get_by_label("Показник теплової карти").select_option("load")
+                            heatmap.get_by_role("button",name="Побудувати карту").click()
+                            heatmap.get_by_text("Будинок · 1 точних",exact=False).wait_for()
+                            heatmap.locator(".energy-heat-cell.full").filter(has_text="≈").click()
+                            assert "4 кВт·год" in heatmap.locator(".energy-heat-detail").inner_text()
+                            assert "Deye №1" in heatmap.locator(".energy-heat-detail").inner_text()
+                            assert "Deye №2" in heatmap.locator(".energy-heat-detail").inner_text()
                             assert page.locator(".product-mppt").count()==1
                             assert page.locator(".product-mppt .product-phase-card").count()==2
                             assert page.locator(".solar-pane:visible").count()==1

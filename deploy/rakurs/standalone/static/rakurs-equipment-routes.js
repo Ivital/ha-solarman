@@ -1111,23 +1111,25 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
         const devices=preloadedDevices||await fetchParallelDevices(cycle).catch(()=>[]);
         if(!current(cycle)||token!==rev||!box.open)return;
         initialMonth=false;
-        const sources=metric.value==="pv"?[[1,"pv_energy_total"],[2,"pv_energy_total"]]:metric.value==="pv1"?[[1,"pv_energy_total"]]:metric.value==="pv2"?[[2,"pv_energy_total"]]:[[1,({load:"load_energy_total",import:"grid_import_total",export:"grid_export_total",charge:"battery_charge_total",discharge:"battery_discharge_total"})[metric.value]]];
+        const key=({pv:"pv_energy_total",pv1:"pv_energy_total",pv2:"pv_energy_total",load:"load_energy_total",import:"grid_import_total",export:"grid_export_total",charge:"battery_charge_total",discharge:"battery_discharge_total"})[metric.value];
+        const sources=(metric.value==="pv1"?[1]:metric.value==="pv2"?[2]:[1,2]).map(slot=>[slot,key]);
         const stamps=sources.map(([slot,key])=>Date.parse(devices?.find(d=>Number(d.slot_no)===slot)?.values?.[key]?.observed_at_utc)).filter(Number.isFinite);
         if(stamps.length)month.value=sharedDay(Math.min(...stamps)).slice(0,7);
       }
-      const data=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value,method:"bounded-v1"}));
+      const data=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value,method:"branch-bounded-v1"}));
       if(!current(cycle)||token!==rev||!box.open)return;
-      if(data.method!=="bounded_linear_counter_boundary_v1"||data.state==="unavailable"||data.state==="sample_limit"){
+      const expectedSlots=metric.value==="pv1"?[1]:metric.value==="pv2"?[2]:[1,2];
+      if(data.method!=="bounded_linear_counter_boundary_v1"||data.state==="unavailable"||data.state==="sample_limit"||data.metric!==metric.value||data.counter_scope!==(expectedSlots.length===2?"branch_gross_sum":"single_branch")||data.physical_scope_verified!==false||JSON.stringify(data.source_slots)!==JSON.stringify(expectedSlots)){
         out.replaceChildren(createEmpty("Карта недоступна","Не вдалося отримати повну контрольовану вибірку лічильників."));return;
       }
       const s=data.summary,cells=data.cells;
-      if(!s||!Array.isArray(cells)||cells.length!==s.expected_hours||cells.some(c=>!Object.hasOwn(states,c.state)||!Array.isArray(c.readings)||(complete(c)?c.value==null||!Number.isFinite(Number(c.value))||Number(c.value)<0:c.value!=null)))throw Error("Invalid bounded heatmap");
+      if(!s||!Array.isArray(cells)||cells.length!==s.expected_hours||cells.some(c=>!Object.hasOwn(states,c.state)||!Array.isArray(c.readings)||JSON.stringify(c.readings.map(r=>r.slot))!==JSON.stringify(expectedSlots)||(complete(c)?c.value==null||!Number.isFinite(Number(c.value))||Number(c.value)<0:c.value!=null)))throw Error("Invalid bounded heatmap");
       const counts=s.counts||{},peak=Number(s.complete_max_kwh??0);
       out.replaceChildren(element("p","subtle",labels[data.metric]+" · "+(counts.exact||0)+" точних · "+(counts.estimated||0)+" оцінених · "+(counts.partial||0)+" часткових · "+(counts.missing||0)+" без даних · "+((counts.invalid||0)+(counts.reset||0))+" відхилених · "+(counts.future||0)+" майбутніх із "+s.expected_hours+" годин."));
       add(out,element("p","subtle","Підсумок точних: "+fmt(s.exact_total_kwh)+" · оцінених: "+fmt(s.estimated_total_kwh)+" · разом лише повністю покриті: "+fmt(s.complete_total_kwh)+" кВт·год."));
       const legend=element("div","energy-heat-legend");
       for(const [cls,label] of [["zero","0"],["low","Точні межі"],["high","≈ Оцінені межі"],["partial","Часткові"],["missing","Немає даних"],["invalid","Некоректні / зменшення"],["missing","– Майбутні"]]){const item=element("span","");add(item,element("i","energy-heat-swatch "+cls),element("span","",label));legend.appendChild(item);}
-      add(out,legend,element("p","subtle","Оцінка меж за сусідніми показами (до 120 с); пропуски не екстраполюються. Шкала до "+fmt(s.complete_max_kwh)+" кВт·год. Спільні лічильники — звіт Deye №1, фізичний підсумок не підтверджено."));
+      add(out,legend,element("p","subtle","Оцінка меж за сусідніми показами (до 120 с); пропуски не екстраполюються. Шкала до "+fmt(s.complete_max_kwh)+" кВт·год. Для спільних каналів — валова сума приростів обох гілок; для PV1/PV2 — відповідна гілка. Це не нетто-облік у спільній точці."));
       const lookup=new Map(cells.map(c=>[c.day+"/"+c.hour+"/"+c.fold,c])),days=[...new Set(cells.map(c=>c.day))],folds=new Set(cells.filter(c=>c.fold===1).map(c=>c.hour));
       const cols=Array.from({length:24},(_,h)=>folds.has(h)?[[h,0],[h,1]]:[[h,0]]).flat();
       const scroll=element("div","weather-table-scroll energy-heat-scroll"),table=element("table","energy-heat-table"),head=element("thead",""),tr=element("tr",""),body=element("tbody",""),detail=element("div","energy-heat-detail");

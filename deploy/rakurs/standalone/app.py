@@ -2456,13 +2456,18 @@ def energy_heatmap():
         abort(400,description="Некоректний місяць або показник")
     buckets=heatmap_month_bounds(month)
     devices=timed_stage("inventory",parallel_registered_devices)
-    if request.args.get("method")=="bounded-v1":
+    method=request.args.get("method")
+    if method in ("bounded-v1","branch-bounded-v1"):
         if wire_format!="full":abort(400,description="Оцінки меж: використовуйте повний формат")
         from . import counter_estimates as ce
-        members=HEATMAP_METRICS[metric]
+        branch=method=="branch-bounded-v1"
+        members=ce.branch_heatmap_members(metric) if branch else HEATMAP_METRICS[metric]
         try:
             cutoff,result,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,members,buckets)
             report=ce.heatmap(devices,buckets,cutoff,result,errors,metric,members)
+            if branch:
+                report.update(counter_scope="branch_gross_sum" if len(members)==2 else "single_branch",
+                              physical_scope_verified=False,source_slots=[slot for slot,_ in members])
             return jsonify(serialize({"month":month,**report}))
         except (TimeoutError,pymysql.MySQLError):
             LOGGER.warning("Bounded counter heatmap unavailable")

@@ -156,6 +156,16 @@ def balance(report):
             "shared_comparison":shared,"buckets":out}
 
 
+def branch_heatmap_members(metric):
+    """Explicit scope for the two-inverter branch-counter heatmap."""
+    keys={"pv":"pv_energy_total","pv1":"pv_energy_total","pv2":"pv_energy_total",
+          "load":"load_energy_total","import":"grid_import_total","export":"grid_export_total",
+          "charge":"battery_charge_total","discharge":"battery_discharge_total"}
+    if metric not in keys:raise ValueError("Unsupported heatmap metric")
+    slots=(1,) if metric=="pv1" else (2,) if metric=="pv2" else (1,2)
+    return tuple((slot,keys[metric]) for slot in slots)
+
+
 def heatmap(devices,buckets,cutoff,results,errors,metric,members):
     from datetime import timezone
     from zoneinfo import ZoneInfo
