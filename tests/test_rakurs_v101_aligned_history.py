@@ -50,6 +50,23 @@ class AlignedHistoryTest(unittest.TestCase):
         self.assertEqual(result["buckets"][0]["aligned_values"]["soc"],D(71))
         self.assertEqual(result["buckets"][0]["aligned_values"]["soc-other"],D(71))
         self.assertEqual(len(result["soc_sources"]),2)
+    def test_constant_segment_preserves_decimal_context_rounding(self):
+        from decimal import localcontext
+        from standalone.energy_common_window import _SegmentCursor
+        from standalone.energy_integral_audit import seconds
+        lo=datetime(2026,12,7)
+        hi=lo+timedelta(seconds=10,microseconds=123)
+        left=lo+timedelta(seconds=2,microseconds=19)
+        right=lo+timedelta(seconds=7,microseconds=21)
+        value=D("1.234567890123456789")
+        points=[(lo,value),(hi,value)]
+        with localcontext() as ctx:
+            ctx.prec=12
+            cursor=_SegmentCursor(points,[lo,hi],True)
+            expected=tuple(value+(value-value)*seconds(t-lo)/seconds(hi-lo)
+                           for t in (left,right))
+            self.assertEqual(cursor.pair(left,right),expected)
+            self.assertNotEqual(expected[0],value)
     def test_slim_history_matches_full_decimal_integrals(self):
         from standalone.energy_common_window import estimate_window
         lo=datetime(2026,12,7)
