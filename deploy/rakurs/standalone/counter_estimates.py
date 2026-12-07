@@ -1,0 +1,188 @@
+"""Opt-in V99 counter analytics. Do not replace exact counter reports.
+
+Read each registered stream in an indexed, capped range under a consistent
+snapshot. Full estimates require uninterrupted, valid, nondecreasing
+segments with maximum 120s gap. No interpolation over resets or bad samples.
+"""
+from datetime import timedelta
+from decimal import Decimal
+from time import monotonic
+
+from .temporal_alignment import counter_intervals, counter_value, MAX_COUNTER_GAP_SECONDS
+
+METHOD="bounded_linear_counter_boundary_v1"
+MAX_STREAM_POINTS=120000
+MAX_STREAMS=12
+BUDGET_SECONDS=8
+COUNTERS=("pv_energy_total","load_energy_total","grid_import_total","grid_export_total",
+          "battery_charge_total","battery_discharge_total")
+BALANCE_KEYS=("pv1","pv2",*COUNTERS[1:])
+
+
+def missing_intervals(buckets,cutoff,reason):
+    return [{**r,"reasons":[reason] if r["state"]!="future" else []}
+            for r in counter_intervals([],buckets,cutoff)]
+
+
+def load_estimates(open_db, evidence_sql, devices, requests, buckets):
+    if not buckets or len(buckets)>745:raise ValueError("Invalid bucket count")
+    slots={int(d["slot_no"]):d for d in devices}
+    requests=tuple(dict.fromkeys(requests))
+    if len(requests)>MAX_STREAMS or any(slot not in (1,2) or key not in COUNTERS for slot,key in requests):
+        raise ValueError("Invalid counter selection")
+    db=open_db()
+    started=monotonic()
+    try:
+        with db.cursor() as cur:
+            cur.execute("SET SESSION MAX_EXECUTION_TIME=1500")
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            cur.execute("SELECT UTC_TIMESTAMP(6) AS cutoff")
+            cutoff=cur.fetchone()["cutoff"]
+            lo=buckets[0][0]-timedelta(seconds=MAX_COUNTER_GAP_SECONDS)
+            hi=min(cutoff,buckets[-1][1]+timedelta(seconds=MAX_COUNTER_GAP_SECONDS))
+            results={}
+            errors={}
+            for slot,key in requests:
+                d=slots.get(slot)
+                if not d or lo>hi:
+                    results[slot,key]=missing_intervals(buckets,cutoff,"device_missing" if not d else "future")
+                    continue
+                if monotonic()-started>BUDGET_SECONDS:
+                    raise TimeoutError("Counter estimate read budget exhausted")
+                # Preserve rejected rows as barriers. The outer evidence check
+                # uses the archived revision rather than today's mapping.
+                sql=("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.value_decimal,"
+                     "m.quality,m.observed_at_utc,m.ingest_source "
+                     "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) "
+                     "ON m.device_id=%s AND m.signal_id=s.id "
+                     "AND m.observed_at_utc BETWEEN %s AND %s "
+                     "WHERE s.signal_key=%s LIMIT %s")
+                cur.execute(evidence_sql(sql)+" ORDER BY observed_at_utc",
+                            (d["id"],lo,hi,key,MAX_STREAM_POINTS+1))
+                raw=cur.fetchall()
+                if len(raw)>MAX_STREAM_POINTS:
+                    errors[slot,key]="sample_limit"
+                    results[slot,key]=missing_intervals(buckets,cutoff,"sample_limit")
+                    continue
+                points=[(r["observed_at_utc"],counter_value(r["value_decimal"],r["unit"])
+                         if r["quality"]=="good" and r["archive_evidence_state"]=="recorded" else None)
+                        for r in raw]
+                results[slot,key]=counter_intervals(points,buckets,cutoff)
+                del raw,points
+                if monotonic()-started>BUDGET_SECONDS:
+                    raise TimeoutError("Counter estimate processing budget exhausted")
+            return cutoff,results,errors
+    finally:
+        try:db.rollback()
+        finally:db.close()
+
+
+def profile(devices,buckets,cutoff,results,errors,period,day,compare=False):
+    channels={"pv1":(1,"pv_energy_total"),"pv2":(2,"pv_energy_total"),
+              **{key:(1,key) for key in COUNTERS[1:]}}
+    slots={int(d["slot_no"]):d for d in devices}
+    missing=missing_intervals(buckets,cutoff,"device_missing")
+    output=[]
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        row={"start":lo,"end":hi,"label":label,"local_key":local_key,
+             "channels":{k:results.get(source,missing)[i] for k,source in channels.items()}}
+        if compare:
+            row["secondary_shared"]={k:results.get((2,k),missing)[i] for k in COUNTERS[1:]}
+        output.append(row)
+    return {"state":"sample_limit" if errors else "available",
+            "method":METHOD,"period":period,"date":day,"cutoff_utc":cutoff,
+            "aggregation_verified":False,"physical_loss_verified":False,
+            "scope":"separate_pv_primary_slot_shared_counter_estimate",
+            "max_gap_seconds":MAX_COUNTER_GAP_SECONDS,
+            "sources":{k:{"slot":slot,"device":slots[slot]["device_key"] if slot in slots else None,"key":key}
+                       for k,(slot,key) in channels.items()},
+            "errors":[{"slot":s,"key":k,"reason":v} for (s,k),v in errors.items()],"buckets":output}
+
+
+def complete(r):
+    return r.get("state") in ("exact","estimated") and r.get("value") is not None
+
+
+def balance(report):
+    """Same calendar intervals only. Shared counter reports never summed."""
+    totals={k:Decimal(0) for k in BALANCE_KEYS}
+    exact_count=estimated_count=0
+    seconds=0
+    out=[]
+    shared={k:{"equal":0,"different":0,"unavailable":0} for k in COUNTERS[1:]}
+    for b in report["buckets"]:
+        row={**b,"balance":None,"shared_comparison":{}}
+        ch=b["channels"]
+        for k in COUNTERS[1:]:
+            a,c=ch[k],b.get("secondary_shared",{}).get(k,{})
+            if complete(a) and complete(c):
+                delta=c["value"]-a["value"]
+                state="different" if delta else "equal"
+                row["shared_comparison"][k]={"state":state,"delta":delta,
+                    "estimated":a["state"]=="estimated" or c["state"]=="estimated"}
+            else:
+                state="unavailable"
+                row["shared_comparison"][k]={"state":state,"delta":None}
+            shared[k][state]+=1
+        if all(complete(ch[k]) for k in BALANCE_KEYS):
+            v={k:ch[k]["value"] for k in BALANCE_KEYS}
+            incoming=v["pv1"]+v["pv2"]+v["grid_import_total"]+v["battery_discharge_total"]
+            outgoing=v["load_energy_total"]+v["grid_export_total"]+v["battery_charge_total"]
+            row["state"]="exact" if all(ch[k]["state"]=="exact" for k in BALANCE_KEYS) else "estimated"
+            exact_count+=int(row["state"]=="exact")
+            estimated_count+=int(row["state"]=="estimated")
+            duration=(b["end"]-b["start"]).total_seconds()
+            seconds+=duration
+            row["balance"]={"incoming_kwh":incoming,"outgoing_kwh":outgoing,
+                            "residual_kwh":incoming-outgoing,"seconds":duration}
+            for k in totals:totals[k]+=v[k]
+        else:
+            row["state"]="future" if all(r["state"]=="future" for r in ch.values()) else "incomplete"
+        out.append(row)
+    count=exact_count+estimated_count
+    expected=sum((b["end"]-b["start"]).total_seconds() for b in out)
+    incoming=totals["pv1"]+totals["pv2"]+totals["grid_import_total"]+totals["battery_discharge_total"] if count else None
+    outgoing=totals["load_energy_total"]+totals["grid_export_total"]+totals["battery_charge_total"] if count else None
+    return {**report,"state":"sample_limit" if report["errors"] else "available" if count else "no_matched_intervals",
+            "summary":{"exact_intervals":exact_count,"estimated_intervals":estimated_count,
+                       "matched_intervals":count,"expected_intervals":len(out),"matched_seconds":seconds,
+                       "expected_seconds":expected,"coverage_pct":round(100*seconds/expected,4) if expected else 0,
+                       "channels":totals if count else None,"incoming_kwh":incoming,"outgoing_kwh":outgoing,
+                       "residual_kwh":incoming-outgoing if count else None},
+            "shared_comparison":shared,"buckets":out}
+
+
+def heatmap(devices,buckets,cutoff,results,errors,metric,members):
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    zone=ZoneInfo("Europe/Kyiv")
+    missing=missing_intervals(buckets,cutoff,"device_missing")
+    slots={int(d["slot_no"]):d for d in devices}
+    cells=[]
+    counts={}
+    totals={"exact":Decimal(0),"estimated":Decimal(0)}
+    peak=None
+    for i,(lo,hi,*_) in enumerate(buckets):
+        local=lo.replace(tzinfo=timezone.utc).astimezone(zone)
+        readings=[{"slot":slot,"key":key,"device":slots.get(slot,{}).get("device_key"),
+                   **results.get((slot,key),missing)[i]} for slot,key in members]
+        if all(complete(r) for r in readings):
+            state="exact" if all(r["state"]=="exact" for r in readings) else "estimated"
+            value=sum((r["value"] for r in readings),Decimal(0))
+            totals[state]+=value
+            peak=value if peak is None else max(peak,value)
+        else:
+            states={r["state"] for r in readings}
+            state="future" if states=={"future"} else "invalid" if "invalid" in states else "reset" if "reset" in states else "partial" if any(r["covered_seconds"] for r in readings) else "missing"
+            value=None
+        counts[state]=counts.get(state,0)+1
+        cells.append({"start":lo,"end":hi,"day":local.date().isoformat(),"hour":local.hour,
+                      "fold":local.fold,"offset":local.strftime("%z"),"state":state,
+                      "value":value,"readings":readings})
+    return {"method":METHOD,"metric":metric,"unit":"kWh","aggregation_verified":False,"cutoff_utc":cutoff,
+            "state":"sample_limit" if errors else "available",
+            "summary":{"expected_hours":len(cells),"counts":counts,
+                       "exact_total_kwh":totals["exact"] if counts.get("exact") else None,
+                       "estimated_total_kwh":totals["estimated"] if counts.get("estimated") else None,
+                       "complete_total_kwh":sum(totals.values()) if counts.get("exact") or counts.get("estimated") else None,
+                       "complete_max_kwh":peak},"cells":cells}
