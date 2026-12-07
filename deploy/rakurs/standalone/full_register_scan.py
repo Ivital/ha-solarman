@@ -13,6 +13,7 @@ import pymysql
 from .poll_worker import poll_probe, ready_devices, POWER_SNAPSHOT_SPANS
 from .modbus_archive import persist, normalize
 from .register_decoder import plan_candidate_reads
+from . import persistent_rtu
 
 LOG = logging.getLogger(__name__)
 CATALOG_RANGES = (
@@ -401,11 +402,14 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
     urgent=deque(g for g in urgent if g not in covered)
     ordinary_attempted=0
     extended_attempted=0
+    allow_extended=not persistent_rtu.extended_deferred(device['transport'])
     while attempted < MAX_REQUESTS and consecutive < 3:
         # Yield only between transactions, before fresh admission and before
         # removing a group from the rotating queue. Keep the original budget.
         if checkpoint is not None:
             checkpoint()
+        if persistent_rtu.quarantined(device['transport']):
+            break
         if not permit():
             break
         fresh = next((d for d in ready_devices(db) if d["id"] == device["id"]), None)
@@ -419,7 +423,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
             break
         # Seed only when an optional probe is eligible and ordinary work has
         # already received its quota. SQL transport errors must propagate.
-        if (ordinary_attempted>=MAIN_SWEEP_QUOTA and extended_attempted==0
+        if (allow_extended and ordinary_attempted>=MAIN_SWEEP_QUOTA and extended_attempted==0
                 and state.extended_after<=monotonic()
                 and not state.extended_history_ready
                 and os.getenv('RAKURS_EXTENDED_HISTORY_FAIRNESS')=='YES'):
@@ -451,7 +455,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
         if attempted>=7 and ordinary_attempted<MAIN_SWEEP_QUOTA and (attempted-7)%2==0:
             group=state.next(monotonic(),extended=False)
             if group is not None:priority=False
-        if (group is None and attempted>=14 and ordinary_attempted>=MAIN_SWEEP_QUOTA
+        if (allow_extended and group is None and attempted>=14 and ordinary_attempted>=MAIN_SWEEP_QUOTA
                 and extended_attempted==0 and state.extended_after<=monotonic()):
             group=state.next(monotonic(),extended=True)
             if group is not None:priority=False
@@ -461,7 +465,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
             priority=False
             if ordinary_attempted<MAIN_SWEEP_QUOTA:
                 group=state.next(monotonic(),extended=False)
-            if group is None and extended_attempted==0 and state.extended_after<=monotonic():
+            if allow_extended and group is None and extended_attempted==0 and state.extended_after<=monotonic():
                 group=state.next(monotonic(),extended=True)
             if group is None:group=state.next(monotonic(),extended=False)
         if group is None:break
@@ -525,6 +529,15 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
             else:
                 failures += 1
                 consecutive += 1
+        except persistent_rtu.ProbeDeferred:
+            attempted -= 1
+            if not priority:
+                state.queue.appendleft((address,count,0.0))
+                if address>=10000:
+                    extended_attempted -= 1
+                else:
+                    ordinary_attempted -= 1
+            break
         except (OSError, ValueError, RuntimeError) as exc:
             # Do not treat an invalid wire reply as an unsupported address.
             if priority:
@@ -541,6 +554,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
     report = {"attempted_groups": attempted, "saved_groups": saved,
               "failed_groups": failures, "ordinary_groups": ordinary_attempted, "extended_groups": extended_attempted,
               "paired_priority_skipped": skipped,
+              "extended_discovery_deferred": not allow_extended,
               "extended_history_ready": state.extended_history_ready,
               "extended_scheduling_seen_addresses": len(state.extended_seen),
               "extended_consecutive_failures": state.extended_failures,
