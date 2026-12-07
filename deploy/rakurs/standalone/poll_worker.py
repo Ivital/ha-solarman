@@ -122,6 +122,7 @@ def poll_probe(config):
     request=make_read(transport,slave,fc,addr,count,
                       tx=secrets.randbelow(65535)+1,
                       power_snapshot=config.get("power_snapshot") is True)
+    persistent_rtu.admit(transport,addr,count)
     captured=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
     raw_reply=None
     status="ok"
@@ -442,7 +443,7 @@ class FastPairedScheduler:
         self.next_due=0.0
 
     def tick(self, db):
-        if not self.interval or time.monotonic()<self.next_due:
+        if not self.interval or time.monotonic()<self.next_due or persistent_rtu.quarantined():
             return {}
         from .paired_capture import approved, capture_paired_snapshot, pair_identity
         started=time.monotonic()
@@ -497,6 +498,8 @@ def run_connected(db,capture_groups):
             if not devices:
                 persistent_rtu.reset()
                 runtime(db,"blocked",error="NO_VERIFIED_GATEWAY")
+            elif persistent_rtu.quarantined():
+                runtime(db,None)
             elif time.monotonic()-last_run >= int(cfg["interval_seconds"]):
                 last_run=time.monotonic()
                 failures=0
