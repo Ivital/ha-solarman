@@ -414,6 +414,37 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"error":"counter report gate timeout"},503)
                 return
             self.reply({"period":args.get("period",["day"])[0],"start":"2026-11-24T22:00:00Z","anchor":MEASURED,"daily":[{"day":"2026-11-24","value":"12.5"}],"counters":[{"key":"pv_energy_total","unit":"кВт·год","value":"12.5","samples":8,"first_at":"2026-11-24T22:00:00Z","last_at":MEASURED,"decreases":"0"}],"aggregate_verified":False})
+        elif path == "/api/v1/history/range" and args.get("net")==["1"]:
+            # Exercise the production common-history wire contract independently
+            # of raw per-device measurements. Missing means must remain null.
+            key=args.get("key",[""])[0]
+            start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00"))
+            end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
+            if (any(k in args for k in ("device","around","before")) or
+                    key not in {"pv_power","load_power","battery_power","grid_power"} or
+                    not timedelta(0)<end-start<=timedelta(hours=25)):
+                self.reply({"error":"invalid common history request"},400)
+                return
+            def utc(t):
+                return t.isoformat(timespec="microseconds").replace("+00:00","Z")
+            buckets=[]
+            t=start
+            while t<end:
+                finish=min(end,t+timedelta(minutes=5))
+                seconds=(finish-t).total_seconds()
+                missing=scenario in {"empty","dense","d2-down","both-down","twin-down"}
+                values={"pv":10.532,"load":13.216,"battery":-2.685,"grid":0}
+                buckets.append({"start":utc(t),"end":utc(finish),
+                    "state":"missing" if missing else "full",
+                    "covered_seconds":0 if missing else seconds,"expected_seconds":seconds,
+                    "channels":{k:{"mean_kw":None if missing else v} for k,v in values.items()}})
+                t=finish
+            self.reply({"signal_key":key,"scope":"common_eight_stream_history",
+                "method":"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
+                "estimated":True,"aggregation_verified":False,"physical_loss_verified":False,
+                "resolution":"common_bucket_mean","bucket_seconds":300,"source_signature":"a"*64,
+                "state":"unavailable" if all(b["state"]=="missing" for b in buckets) else "estimated",
+                "first":utc(start),"last":utc(end),"buckets":buckets})
         elif path == "/api/v1/history/range" and args.get("device") and "start" in args:
             key=args.get("key",[""])[0]
             device=args["device"][0]
@@ -588,9 +619,15 @@ def run():
                     assert page.get_by_role("button", name="Останній запис").count() == 1
                     assert page.get_by_label("Кінцева дата архіву").input_value()=="2026-11-25"
                     ranges=[parse_qs(urlsplit(path).query) for verb,path in server.calls if urlsplit(path).path=="/api/v1/history/range"]
-                    assert len(ranges)>=6 and all(q.get("end")==["2026-11-25T00:16:18.000999Z"] for q in ranges)
-                    assert {q["device"][0] for q in ranges}=={D1,D2}
-                    assert all(any(q.get("device")==[device] and q.get("key")==[key] for q in ranges) for device in [D1,D2] for key in ["pv_power","load_power","battery_power","battery_soc","grid_power"])
+                    common=[q for q in ranges if q.get("net")==["1"]]
+                    raw=[q for q in ranges if q.get("net")!=["1"]]
+                    assert len(common)==1 and "device" not in common[0],common
+                    assert datetime.fromisoformat(common[0]["end"][0])-datetime.fromisoformat(common[0]["start"][0])==timedelta(hours=24),common
+                    assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
+                    assert len(raw)>=4 and all(q.get("end")==["2026-11-25T00:16:18.000999Z"] for q in raw),raw
+                    assert {q["device"][0] for q in raw}=={D1,D2},raw
+                    assert all(any(q.get("device")==[device] and q.get("key")==[key] for q in raw) for device in [D1,D2] for key in ["pv_power","battery_soc"]),raw
+                    assert not any(q.get("key",[""])[0] in {"load_power","battery_power","grid_power"} for q in raw),raw
                     assert page.locator(".rv7-chart-date").text_content()==page.locator(".rv7-status-date").text_content()
                     assert "5,1 кВт" in page.locator(".rv7-chart-stat").first.text_content()
                     picker = page.get_by_label("Обраний інвертор")
