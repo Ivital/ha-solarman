@@ -542,8 +542,11 @@ class Handler(BaseHTTPRequestHandler):
                 return t.isoformat(timespec="microseconds").replace("+00:00","Z")
             buckets=[]
             t=start
+            grid=getattr(self.server,"utc_history_grid",False) and args.get("grid")==["utc5"]
             while t<end:
-                finish=min(end,t+timedelta(minutes=5))
+                boundary=(t.replace(second=0,microsecond=0,minute=t.minute//5*5)+timedelta(minutes=5)
+                          if grid else t+timedelta(minutes=5))
+                finish=min(end,boundary)
                 seconds=(finish-t).total_seconds()
                 missing=scenario in {"empty","dense","d2-down","both-down","twin-down"}
                 values={"pv":10.53,"load":13.216,"battery":-2.685,"grid":0}
@@ -561,7 +564,8 @@ class Handler(BaseHTTPRequestHandler):
                 "aligned_axis":"interval_midpoint_utc_v1","soc_method":"bounded_interval_mean",
                 "aligned_channels":["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
                 "state":"unavailable" if all(b["state"]=="missing" for b in buckets) else "estimated",
-                "first":utc(start),"last":utc(end),"buckets":buckets})
+                "first":utc(start),"last":utc(end),"buckets":buckets,
+                **({"history_grid":"utc5_clipped_v1"} if grid else {})})
         elif path == "/api/v1/history/range" and args.get("device") and "start" in args:
             key=args.get("key",[""])[0]
             device=args["device"][0]
@@ -705,6 +709,26 @@ def run():
                 finally:
                     server.scenario="normal"
                     detail.close()
+                # The cache path must retain the exact latest timestamp and
+                # 24-hour duration even when neither bound is on the UTC grid.
+                server.utc_history_grid=True
+                server.calls=[]
+                cached=browser.new_context(viewport={"width":1366,"height":768})
+                try:
+                    page=cached.new_page()
+                    page.goto(base+"/",wait_until="load")
+                    wait_rendered(page)
+                    ranges=[parse_qs(urlsplit(path).query) for verb,path in server.calls
+                            if urlsplit(path).path=="/api/v1/history/range"]
+                    common=[q for q in ranges if q.get("net")==["1"]]
+                    assert len(common)==1 and common[0]["grid"]==["utc5"],common
+                    assert common[0]["start"]==["2026-11-24T00:16:18.000Z"],common
+                    assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','soc'].includes(s.id));return lines.length===4&&lines.every(s=>s.data.length===289)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    print("RAKURS_V103_3_UTC_GRID_EXACT_RANGE=PASS")
+                finally:
+                    server.utc_history_grid=False
+                    cached.close()
                 for width, height, theme in [(360, 780, "light"), (390, 844, "light"),
                                              (412, 915, "dark"), (430, 932, "light"), (768, 1024, "light"),
                                              (1366, 768, "dark"), (1920, 1080, "light")]:
