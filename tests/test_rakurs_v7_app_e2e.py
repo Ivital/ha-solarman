@@ -287,8 +287,40 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"start":date+"T00:00:00Z","end":(datetime.fromisoformat(date)+timedelta(days=1)).isoformat()+"Z",
                         "frames":frames,"plot":[0,1,2,3],"gaps":[[2,3]],"peak":1})
         elif path == "/api/v1/energy/heatmap":
-            assert args.get("format")==["compact-v1"]
-            self.reply({"metric":"pv","format":"compact-v1","start":"2025-01-01T00:00:00Z","members":[{"slot":1,"device":D1,"key":"pv_energy_total"}],"summary":{"expected_hours":3,"full_hours":1,"partial_hours":1,"excluded_hours":1,"full_total_kwh":0,"full_max_kwh":0},"cells":[["2025-01-01",2,0,"+0200","full",0,[["full",0,"2025-01-01T00:00:00Z","2025-01-01T01:00:00Z",2,3600]]],["2025-01-01",3,0,"+0200","partial",1,[["partial",1]]],["2025-01-01",4,0,"+0200","missing",None,[["missing",None]]]]})
+            if args.get("method")!=["bounded-v1"] or args.get("format",["full"])!=["full"]:
+                self.reply({"error":"Expected bounded full heatmap contract"},400)
+                return
+            from zoneinfo import ZoneInfo
+            month=args["month"][0]
+            metric=args["metric"][0]
+            assert metric=="pv", metric
+            local=datetime.fromisoformat(month+"-01").replace(tzinfo=ZoneInfo("Europe/Kyiv"))
+            cells=[]
+            for i,state in enumerate(("exact","partial","estimated","missing")):
+                start=local.astimezone(timezone.utc)+timedelta(hours=i+2)
+                end=start+timedelta(hours=1)
+                label=start.astimezone(ZoneInfo("Europe/Kyiv"))
+                seconds={"exact":3600,"partial":1800,"estimated":3600,"missing":0}[state]
+                value={"exact":0,"estimated":2}.get(state)
+                a,b=[t.isoformat().replace("+00:00","Z") for t in (start,end)]
+                readings=[{"slot":slot,"device":device,"key":"pv_energy_total","state":state,
+                    "value":None if value is None else value/2,
+                    "covered_seconds":seconds,"coverage_pct":100*seconds/3600,
+                    "covered_kwh":None if not seconds else (0 if state=="exact" else 1),
+                    "first_at":a if seconds else None,
+                    "last_at":(start+timedelta(seconds=seconds)).isoformat().replace("+00:00","Z") if seconds else None,
+                    "max_gap_seconds":60 if seconds else None,
+                    "reasons":["gap"] if state=="partial" else []}
+                    for slot,device in ((1,D1),(2,D2))]
+                cells.append({"start":a,"end":b,"day":label.date().isoformat(),
+                    "hour":label.hour,"fold":label.fold,"offset":label.strftime("%z"),
+                    "state":state,"value":value,"readings":readings})
+            self.reply({"month":month,"metric":metric,"unit":"kWh",
+                "method":"bounded_linear_counter_boundary_v1","aggregation_verified":False,
+                "state":"available","cutoff_utc":cells[-1]["end"],
+                "summary":{"expected_hours":4,"counts":{"exact":1,"partial":1,"estimated":1,"missing":1},
+                    "exact_total_kwh":0,"estimated_total_kwh":2,"complete_total_kwh":2,"complete_max_kwh":2},
+                "cells":cells})
         elif path == "/api/v1/battery/profile":
             self.reply({"state":"configured","profile":{"manufacturer":"Deye","model":"SE-G5.1 Pro-B","module_count":6,"nominal_kwh":30.72,"actual_capacity_verified":False,"physical_topology_verified":False}})
         elif path == "/api/v1/battery/night-plan":
@@ -1027,6 +1059,9 @@ def run():
                             heatmap.locator(".energy-heat-cell.zero").wait_for()
                             assert heatmap.locator(".energy-heat-cell.partial").count()==1
                             assert heatmap.locator(".energy-heat-cell.missing").count()==1
+                            assert heatmap.locator(".energy-heat-cell.full").count()==2
+                            assert heatmap.locator(".energy-heat-cell.full").filter(has_text="≈").count()==1
+                            assert "1 точних · 1 оцінених · 1 часткових" in heatmap.inner_text()
                             assert heatmap.locator(".energy-heat-table thead th").first.inner_text()=="Дата"
                             assert heatmap.locator(".energy-heat-table thead th").last.inner_text()=="23"
                             assert heatmap.locator(".energy-heat-table thead th").last.evaluate("(el)=>getComputedStyle(el).position==='static'")
