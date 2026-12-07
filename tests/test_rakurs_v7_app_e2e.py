@@ -405,10 +405,35 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/weather/history":
             self.reply({"state":"available","imported_at_utc":MEASURED,"summary":{"expected_hours":24,"ghi_wh_m2":1200,"clear_wh_m2":2000,"coverage":{"ghi_wh_m2":24,"clear_wh_m2":24}},"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}},{"start":"2026-11-24T23:00:00Z","end":"2026-11-25T00:00:00Z","label":"01:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}}]})
         elif path == "/api/v1/parallel/anomalies":
-            self.reply({"state":"available","full_balance_hours":1,"expected_hours":24,"valid_frame_count":2,"sample_state":"available","history_days":7,"thresholds":{"mppt_power_residual":{"absolute":.2,"relative":.1,"unit":"kW"}},"evaluated":{"mppt_power_residual":2},"events":[{"category":"consistency","rule":"mppt_power_residual","slot":1,"signal_key":"pv1_power","device_key":D1,"local_key":"02:00+0200","peak_at":MEASURED,"count":2,"value":3,"threshold":.6}]})
+            if args.get("alignment")!=["bounded-v1"]:
+                self.reply({"error":"Expected bounded temporal alignment"},400)
+                return
+            self.reply({"state":"available","full_balance_hours":1,"expected_hours":24,"valid_frame_count":2,
+                "sample_state":"available","history_days":7,"comparison_method":"mutual_nearest_unique_2s_unweighted",
+                "sample_alignment":{k:{"matched_within_hour":1,"slot1_samples":2,"slot2_samples":2,
+                    "crossed_hour_excluded":1} for k in ("pv_power","battery_soc")},
+                "thresholds":{"mppt_power_residual":{"absolute":.2,"relative":.1,"unit":"kW"}},
+                "evaluated":{"mppt_power_residual":2},
+                "events":[{"category":"consistency","rule":"mppt_power_residual","slot":1,"signal_key":"pv1_power",
+                    "device_key":D1,"local_key":"02:00+0200","peak_at":MEASURED,"count":2,"value":3,"threshold":.6}]})
         elif path == "/api/v1/parallel/inverter-analytics":
+            if args.get("alignment")!=["bounded-v1"]:
+                self.reply({"error":"Expected bounded temporal alignment"},400)
+                return
             stat={"count":2,"mean":3,"min":2,"max":4,"max_at":MEASURED}
-            self.reply({"state":"available","frame_count":2,"active_power_floor_kw":.1,"inverters":[{"slot":slot,"device_key":D1 if slot==1 else D2,"pv":stat,"ac_output":stat,"temperature":stat,"simultaneous_pv_ac_samples":2,"pv_minus_mppt_sum_kw":stat,"trackers":[{"mppt":n,"power":stat,"voltage":stat,"current":stat,"aligned_triplets":2,"active_triplets":1,"active_absolute_residual_kw":stat} for n in (1,2)]} for slot in (1,2)],"comparisons":{k:{"slot1":stat,"slot2":stat,"absolute_difference":stat} for k in ("pv_power","output_power","inverter_temperature","pv1_power","pv2_power")}})
+            paired={"count":1,"mean":3,"min":3,"max":3,"max_at":MEASURED}
+            diff={"count":1,"mean":0,"min":0,"max":0,"max_at":MEASURED}
+            self.reply({"state":"available","frame_count":2,"active_power_floor_kw":.1,
+                "comparison_method":"mutual_nearest_unique_signal_tolerance_unweighted_v2",
+                "comparison_physical_simultaneity_verified":False,
+                "inverters":[{"slot":slot,"device_key":D1 if slot==1 else D2,"pv":stat,"ac_output":stat,
+                    "temperature":stat,"simultaneous_pv_ac_samples":2,"pv_minus_mppt_sum_kw":stat,
+                    "trackers":[{"mppt":n,"power":stat,"voltage":stat,"current":stat,"aligned_triplets":2,
+                        "active_triplets":1,"active_absolute_residual_kw":stat} for n in (1,2)]} for slot in (1,2)],
+                "aligned_comparisons":{k:{"slot1":paired,"slot2":paired,"absolute_difference":diff,
+                    "matched_pairs":1,"slot1_samples":2,"slot2_samples":2,"unmatched_slot1":1,"unmatched_slot2":1,
+                    "max_skew_seconds":1,"allowed_skew_seconds":30 if k=="inverter_temperature" else 2}
+                    for k in ("pv_power","output_power","inverter_temperature","pv1_power","pv2_power")}})
         elif path == "/api/v1/energy/balance":
             self.reply({"period":args.get("period",["day"])[0],"date":args.get("date",["2026-11-25"])[0],"consumption":{"mean_load_kw":5,"peak_interval_load":{"average_kw":5,"first_at":"2025-01-01T00:00:00Z","last_at":"2025-01-01T01:00:00Z"},"net_grid_import_kwh":1,"pv_to_load_energy_ratio_pct":140},"summary":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2,"matched_buckets":1,"expected_buckets":24,"full_buckets":1,"matched_seconds":3600,"expected_seconds":86400,"coverage_pct":4.1667,"channels":{"pv1":3,"pv2":4,"load_energy_total":5,"grid_import_total":2,"grid_export_total":1,"battery_charge_total":3,"battery_discharge_total":2}},"shared_comparison":{"load_energy_total":{"aligned":0,"different":1,"unaligned":0,"unavailable":23}},"buckets":[{"local_key":"02:00+0200","state":"full","balance":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2}}]})
         elif path == "/api/v1/weather/pv-profile":
@@ -1467,12 +1492,18 @@ def run():
                             inv.get_by_text("Чотири MPPT",exact=True).wait_for()
                             assert inv.locator("table").nth(1).locator("tbody tr").count()==4
                             assert "не дають ККД" in inv.inner_text()
+                            assert inv.get_by_text("Порівняння за узгодженими часовими парами",exact=True).is_visible()
+                            pairs=inv.locator("table").nth(2).locator("tbody tr")
+                            assert pairs.count()==5
+                            assert all(r.locator("td").nth(1).inner_text()=="1" for r in pairs.all())
+                            assert "не доказ одночасного фізичного вимірювання" in inv.inner_text()
                             inv.screenshot(path=str(OUT/f"inverter-analytics-{width}-{theme}.png"))
                             anomalies=page.locator(".parallel-anomalies")
                             anomalies.locator("summary").first.click()
                             anomalies.locator(".anomaly-events").get_by_text("MPPT: P − UI",exact=True).wait_for()
                             anomalies.get_by_label("Категорія аномалій").select_option("observation")
-                            assert "відхилень не виявлено за доступними вимірюваннями" in anomalies.inner_text()
+                            assert "нуль перевірок не підтверджує норму" in anomalies.inner_text()
+                            assert "на межі години виключено: 1" in anomalies.inner_text()
                             anomalies.get_by_label("Категорія аномалій").select_option("all")
                             anomalies.screenshot(path=str(OUT/f"anomalies-{width}-{theme}.png"))
                             assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2
