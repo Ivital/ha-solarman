@@ -22,6 +22,25 @@ BATCH=64
 RETRY_CODES=frozenset({1205,1213,2002,2003,2006,2013,2055})
 RETRY_DELAYS=(1,2,4,8)
 MIN_RETRY_BATCH=8
+ACTIVE_WAIT_SECONDS=1
+MAX_IDLE_WAIT_SECONDS=5
+
+
+def next_wait(read, idle_wait):
+    """Bound idle SQL polling; drain full batches without intentional delay.
+
+    Reset backoff on any archived work, even when no field is eligible.
+    This is scheduling only: retry, transaction and checkpoint are unchanged.
+    """
+    if type(read) is not int or not 0<=read<=BATCH:
+        raise ValueError("Invalid decoder read count")
+    if idle_wait not in (1,2,4,5):
+        raise ValueError("Invalid decoder idle interval")
+    if read==BATCH:
+        return 0,ACTIVE_WAIT_SECONDS
+    if read:
+        return ACTIVE_WAIT_SECONDS,ACTIVE_WAIT_SECONDS
+    return idle_wait,min(MAX_IDLE_WAIT_SECONDS,idle_wait*2)
 
 
 def connect():
@@ -205,14 +224,16 @@ def main():
     if os.getenv("RAKURS_DECODER_APPROVED")!="YES":
         raise PermissionError("Explicit decoder approval required")
     logging.basicConfig(level=logging.INFO)
+    idle_wait=ACTIVE_WAIT_SECONDS
     while True:
         started=time.monotonic()
         read,written=run_batch()
         LOG.info("Decoder archived polls examined=%s fields written=%s elapsed_ms=%d",read,written,round((time.monotonic()-started)*1000))
         if args.once:
             return
-        if read<BATCH:
-            time.sleep(5)
+        delay,idle_wait=next_wait(read,idle_wait)
+        if delay:
+            time.sleep(delay)
 
 
 if __name__=="__main__":
