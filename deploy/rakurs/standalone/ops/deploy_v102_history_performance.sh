@@ -4,7 +4,7 @@ set -Eeuo pipefail
 umask 077
 cd /home/ivital/deye-monitoring-src
 BASE=8153a67d0bde3ed02e4fb154589662663b5afba5
-EXPECTED=cb63185744f3d970c739fc28f3ecb48500cd5817
+EXPECTED=a4817d7e768b0bdcd7183cae15738692db3a2b22
 BRANCH=feature/rakurs-v100-acquisition
 REPORT="$HOME/RAKURS-V102-DEPLOY-$(date +%Y%m%d-%H%M%S).log"
 exec > >(tee -a "$REPORT") 2>&1
