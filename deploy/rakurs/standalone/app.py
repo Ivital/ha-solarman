@@ -3051,7 +3051,17 @@ def history_range():
             abort(400,description="Спільний архів: до 25 годин, без вибору окремого пристрою")
         try:
             if request.args.get("method")=="aligned-v1":
-                report=load_history(open_db,parallel_registered_devices(),start,end,aligned=True)
+                devices=parallel_registered_devices()
+                def live(lo,hi):
+                    return load_history(open_db,devices,lo,hi,aligned=True)
+                report=None
+                cache_file=os.environ.get("RAKURS_HISTORY_CACHE_FILE")
+                if cache_file:
+                    from .history_cache import cached_report
+                    report=cached_report(cache_file,live,start,end,
+                                         one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"])
+                if report is None:
+                    report=live(start,end)
             else:
                 report=load_history(open_db,parallel_registered_devices(),start,end)
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
