@@ -52,10 +52,12 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets):
                 # Preserve rejected rows as barriers. The outer evidence check
                 # uses the archived revision rather than today's mapping.
                 sql=("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.value_decimal,"
-                     "m.quality,m.observed_at_utc,m.ingest_source "
+                     "m.quality,m.observed_at_utc,m.ingest_source,e.mapping_revision "
                      "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) "
                      "ON m.device_id=%s AND m.signal_id=s.id "
                      "AND m.observed_at_utc BETWEEN %s AND %s "
+                     "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id "
+                     "AND e.signal_id=m.signal_id AND e.observed_at_utc=m.observed_at_utc "
                      "WHERE s.signal_key=%s LIMIT %s")
                 cur.execute(evidence_sql(sql)+" ORDER BY observed_at_utc",
                             (d["id"],lo,hi,key,MAX_STREAM_POINTS+1))
@@ -65,7 +67,8 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets):
                     results[slot,key]=missing_intervals(buckets,cutoff,"sample_limit")
                     continue
                 points=[(r["observed_at_utc"],counter_value(r["value_decimal"],r["unit"])
-                         if r["quality"]=="good" and r["archive_evidence_state"]=="recorded" else None)
+                         if r["quality"]=="good" and r["archive_evidence_state"]=="recorded"
+                         and r["mapping_revision"] is not None else None,r["mapping_revision"])
                         for r in raw]
                 results[slot,key]=counter_intervals(points,buckets,cutoff)
                 del raw,points
