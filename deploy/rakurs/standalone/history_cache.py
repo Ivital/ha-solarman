@@ -34,7 +34,9 @@ def connect(path,readonly=False):
                        uri=readonly,timeout=2)
     if not readonly:
         try:
-            db.execute("PRAGMA journal_mode=WAL")
+            # The web service has a read-only filesystem sandbox. A rollback
+            # journal avoids requiring the reader to create WAL sidecars.
+            db.execute("PRAGMA journal_mode=DELETE")
             db.executescript("""
             CREATE TABLE IF NOT EXISTS cache_meta (
                 id INTEGER PRIMARY KEY CHECK(id=1),
