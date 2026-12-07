@@ -1444,8 +1444,9 @@ def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=F
 def energy_profile():
     day,period=energy_profile_request()
     method=request.args.get("method")
-    if method in ("bounded-v1","calendar-v1"):
-        try:return jsonify(serialize(bounded_counter_profile(day,period,calendar=method=="calendar-v1")))
+    if method in ("bounded-v1","calendar-v1","branch-calendar-v1"):
+        branch=method=="branch-calendar-v1"
+        try:return jsonify(serialize(bounded_counter_profile(day,period,compare=branch,calendar=method!="bounded-v1",branch_sum=branch)))
         except (TimeoutError,pymysql.MySQLError):
             LOGGER.warning("Bounded counter profile unavailable")
             return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
@@ -2498,6 +2499,15 @@ def hourly_balance():
     start, end = midnight(day), midnight(day+timedelta(days=1))
     prior = midnight(day-timedelta(days=1))
     compare = request.args.get("compare") == "1"
+    if request.args.get("method")=="branch-calendar-v1":
+        from .counter_calendar import hourly_branch_report
+        try:
+            report=bounded_counter_profile(day,"day",compare=True,calendar=True,branch_sum=True)
+            previous=bounded_counter_profile(day-timedelta(days=1),"day",compare=True,calendar=True,branch_sum=True) if compare else None
+            return jsonify(serialize(hourly_branch_report(report,previous)))
+        except (TimeoutError,pymysql.MySQLError):
+            LOGGER.warning("Branch hourly balance unavailable")
+            return jsonify({"state":"unavailable","hours":[],"aggregation_verified":False})
     devices = parallel_registered_devices()
     channels = {"pv1":None,"pv2":None}
     for d in devices:

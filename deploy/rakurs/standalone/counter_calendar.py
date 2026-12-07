@@ -34,7 +34,7 @@ def subtotal(readings):
     expected=len(readings)
     state=("exact" if exact==expected else "estimated" if count==expected else
            "future" if all(r["state"]=="future" for r in readings) else
-           "partial" if count or any(r["covered_seconds"] for r in readings) else
+           "partial" if count or any(r["covered_seconds"] or r["state"]=="partial" for r in readings) else
            "invalid" if any(r["state"]=="invalid" for r in readings) else
            "reset" if any(r["state"]=="reset" for r in readings) else "missing")
     return {"state":state,"value":available if count==expected else None,
@@ -62,7 +62,8 @@ def branch_sum_reading(a,b):
                 "value":a["value"]+b["value"],"covered_seconds":3600}
     states={a.get("state"),b.get("state")}
     return {"state":"future" if states=={"future"} else "invalid" if "invalid" in states else
-            "reset" if "reset" in states else "missing","value":None,"covered_seconds":0}
+            "reset" if "reset" in states else "partial" if any(r.get("covered_seconds",0) for r in (a,b)) else "missing",
+            "value":None,"covered_seconds":0}
 
 
 def branch_hourly(hourly):
@@ -106,7 +107,7 @@ def calendar_report(hourly,calendar,*,branch_sum=False):
         rows=report["buckets"][offset:offset+n]
         offset+=n
         channels={k:subtotal([r["channels"][k] for r in rows]) for k in BALANCE_KEYS}
-        channels["pv"]=subtotal([joint_pv(r) for r in rows])
+        channels["pv"]=subtotal([branch_sum_reading(r["channels"]["pv1"],r["channels"]["pv2"]) if branch_sum else joint_pv(r) for r in rows])
         matched=[r for r in rows if r["balance"] is not None]
         count=len(matched)
         common={k:sum((r["channels"][k]["value"] for r in matched),ZERO) for k in BALANCE_KEYS} if count else None
@@ -128,6 +129,7 @@ def calendar_report(hourly,calendar,*,branch_sum=False):
         if rows and "secondary_shared" in rows[0]:
             item["secondary_shared"]={k:subtotal([r["secondary_shared"][k] for r in rows]) for k in COUNTERS[1:]}
         if branch_sum:
+            item["counter_scope"]="branch_gross_sum"
             item["primary_branch"]={k:subtotal([r["primary_branch"][k] for r in rows]) for k in COUNTERS[1:]}
         grouped.append(item)
     s=report["summary"]
@@ -148,3 +150,34 @@ def calendar_report(hourly,calendar,*,branch_sum=False):
             "allocation_bounds_exact_method_available":not branch_sum,
             **({"counter_scope":"branch_gross_sum","physical_scope_verified":False,
                 "shared_comparison_semantics":"independent_branch_deltas_not_duplicate_reports"} if branch_sum else {})}
+
+
+def hourly_branch_report(current,previous=None):
+    """Use the same calendar ledger for hourly graphs, with no invented meter readings.
+
+    Comparisons use fully matched hours in both days, and match local hour
+    plus UTC offset to avoid ambiguous DST folds.
+    """
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    zone=ZoneInfo("Europe/Kyiv")
+    if current.get("counter_scope")!="branch_gross_sum" or current.get("state") in ("sample_limit","unavailable"):
+        return {"state":"unavailable","hours":[],"counter_scope":"branch_gross_sum"}
+    if previous is not None and (previous.get("counter_scope")!="branch_gross_sum" or previous.get("state") in ("sample_limit","unavailable")):
+        return {"state":"unavailable","hours":[],"counter_scope":"branch_gross_sum"}
+    prior={b["local_key"]:b for b in previous["buckets"]} if previous is not None else {}
+    hours=[]
+    keys=("pv",*COUNTERS[1:])
+    for b in current["buckets"]:
+        local=b["start"].replace(tzinfo=timezone.utc).astimezone(zone)
+        match=prior.get(b["local_key"])
+        comparisons={}
+        if b["common"]["matched_hours"]==1 and match and match["common"]["matched_hours"]==1:
+            for k in keys:
+                comparisons[k]={"current":b["common"]["channels"][k],"previous":match["common"]["channels"][k],
+                                "seconds":3600,"first_at":b["start"],"last_at":b["end"],
+                                "prior_first":match["start"],"prior_last":match["end"]}
+        hours.append({**b,"offset":local.strftime("%z"),"comparison":comparisons})
+    return {"hours":hours,"summary":current["summary"],"state":current["state"],
+            "counter_scope":"branch_gross_sum","physical_scope_verified":False,
+            "aggregation_verified":False,"prior_day":previous["date"] if previous is not None else None}

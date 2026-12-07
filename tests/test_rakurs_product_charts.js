@@ -85,3 +85,18 @@ assert.deepEqual(A.legendPreferences({[prefKey]:["АКБ","unknown"]},prefKey,["
 assert.deepEqual(A.legendPreferences({[prefKey]:"АКБ"},prefKey,["PV","АКБ"]),{});
 assert.equal(A.legendKey(["PV"]),null);
 console.log("RAKURS_V73_CSV_EXACT_AND_LEGEND_VALIDATION=PASS");
+
+const calKeys=["pv","pv1","pv2","battery_discharge_total","grid_import_total","load_energy_total","battery_charge_total","grid_export_total"];
+const partialCal={counter_scope:"branch_gross_sum",start:"2026-12-07T00:00:00Z",end:"2026-12-08T00:00:00Z",expected_hours:24,
+ channels:Object.fromEntries(calKeys.map(k=>[k,{state:"partial",value:null,available_kwh:12,complete_hours:12,expected_hours:24}])),
+ common:{matched_hours:6,channels:Object.fromEntries(calKeys.map(k=>[k,6]))}};
+assert.equal(A.energyReading(partialCal,"load_energy_total").value,12);
+assert.equal(A.energyReading(partialCal,"load_energy_total").status,"partial");
+assert.equal(A.energyReading(partialCal,"load_energy_total").first_at,null);
+assert.equal(A.energySummary([partialCal]).totals.load_energy_total,6);
+assert.equal(A.energySummary([partialCal]).hours,6);
+assert.equal(A.energySummary([partialCal]).seconds,21600);
+assert.equal(A.energySummary([{...partialCal,common:{matched_hours:0,channels:null}}]).totals.pv,null);
+assert.equal(A.energyReading({...partialCal,channels:{load_energy_total:{state:"estimated",value:0,complete_hours:24,expected_hours:24}}},"load_energy_total").value,0);
+assert.equal(A.energyReading({...partialCal,channels:{load_energy_total:{state:"estimated",value:9,complete_hours:23,expected_hours:24}}},"load_energy_total").value,null);
+console.log("RAKURS_V108_BRANCH_PROFILE_COMMON_HOURS=PASS");

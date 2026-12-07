@@ -178,10 +178,10 @@
   return "\ufeff"+out.join("\r\n")+"\r\n";
  }
  function energyCSV(buckets){
-  const out=["start_utc,end_utc,signal_key,series,unit,value,status,first_at_utc,last_at_utc"];
+  const out=["start_utc,end_utc,signal_key,series,unit,value,status,first_at_utc,last_at_utc,counter_scope,state,complete_hours,expected_hours"];
   for(const b of buckets||[])for(const [key,name] of energyMetrics){
    const r=energyReading(b,key);
-   out.push([csvCell(canonical(b.start)),csvCell(canonical(b.end)),csvCell(key),csvCell(name),csvCell("kWh"),csvCell(r.value,true),csvCell(r.status),csvCell(canonical(r.first_at)),csvCell(canonical(r.last_at))].join(","));
+   out.push([csvCell(canonical(b.start)),csvCell(canonical(b.end)),csvCell(key),csvCell(name),csvCell("kWh"),csvCell(r.value,true),csvCell(r.status),csvCell(canonical(r.first_at)),csvCell(canonical(r.last_at)),csvCell(b.counter_scope),csvCell(r.state),csvCell(r.complete_hours,true),csvCell(r.expected_hours,true)].join(","));
   }
   return "\ufeff"+out.join("\r\n")+"\r\n";
  }
@@ -236,7 +236,16 @@
   ["battery_charge_total","Заряд АКБ","battery",-1],
   ["grid_export_total","Експорт","grid",-1]
  ];
+ function calendarReading(r){
+  const n=validNumber(r?.value),available=validNumber(r?.available_kwh),complete=r?.complete_hours,expected=r?.expected_hours;
+  if(!Number.isInteger(complete)||!Number.isInteger(expected)||expected<=0||complete<0||complete>expected)return {value:null,status:"invalid"};
+  const full=complete===expected&&["exact","estimated"].includes(r.state)&&n!==null&&n>=0;
+  const partial=r.state==="partial"&&complete>0&&complete<expected&&available!==null&&available>=0;
+  return {...r,value:full?n:partial?available:null,status:full?"full":partial?"partial":r.state==="partial"?"partial":["reset","invalid","future","missing"].includes(r.state)?r.state:"missing",
+          first_at:null,last_at:null};
+ }
  function energyReading(bucket,key){
+  if(bucket.counter_scope==="branch_gross_sum")return calendarReading(bucket.channels?.[key]);
   const valid=r=>r&&["full","partial"].includes(r.status)&&validNumber(r.value)!==null&&Number(r.value)>=0;
   if(key!=="pv"){const r=bucket.channels?.[key];return valid(r)?{...r,value:Number(r.value)}:{...r,value:null,status:r?.status||"missing"};}
   const a=bucket.channels?.pv1,b=bucket.channels?.pv2;
@@ -244,6 +253,12 @@
   return {...a,value:Number(a.value)+Number(b.value),status:a.status==="full"&&b.status==="full"?"full":"partial"};
  }
  function energySummary(buckets){
+  if((buckets||[]).some(b=>b.counter_scope==="branch_gross_sum")){
+   const rows=buckets.filter(b=>b.counter_scope==="branch_gross_sum"&&Number.isInteger(b.common?.matched_hours)&&b.common.matched_hours>0&&b.common.matched_hours<=b.expected_hours&&energyMetrics.every(([k])=>validNumber(b.common?.channels?.[k])!==null&&Number(b.common.channels[k])>=0));
+   const hours=rows.reduce((s,b)=>s+b.common.matched_hours,0);
+   return {covered:rows.length,total:buckets.length,hours,expectedHours:buckets.reduce((s,b)=>s+(b.expected_hours||0),0),seconds:hours*3600,
+      totals:Object.fromEntries(energyMetrics.map(([k])=>[k,rows.length?rows.reduce((s,b)=>s+Number(b.common.channels[k]),0):null]))};
+  }
   const covered=(buckets||[]).filter(b=>energyMetrics.every(([k])=>energyReading(b,k).status==="full"&&energyReading(b,k).value!==null));
   const totals=Object.fromEntries(energyMetrics.map(([k])=>[k,covered.length?covered.reduce((sum,b)=>sum+energyReading(b,k).value,0):null]));
   return {covered:covered.length,total:(buckets||[]).length,seconds:covered.reduce((s,b)=>s+(Date.parse(b.end)-Date.parse(b.start))/1000,0),totals};
@@ -357,7 +372,7 @@
     })
    }));
    series[0].markLine={silent:true,symbol:"none",label:{show:false},lineStyle:{color:ink,width:1.5,type:"dashed"},data:[{xAxis:String(selected)}]};
-   chart.setOption({animation:false,legend:{show:false,data:energyMetrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";return [b.label,...energyMetrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год"+(r.status==="partial"?" · частково":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
+   chart.setOption({animation:false,legend:{show:false,data:energyMetrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";return [b.label,...energyMetrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год"+(r.status==="partial"?" · частково":r.state==="estimated"?" · оцінені межі":"")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
    host.dataset.engine="echarts";
   }
   function mount(){

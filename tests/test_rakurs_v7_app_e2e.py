@@ -484,7 +484,21 @@ class Handler(BaseHTTPRequestHandler):
                 if scenario in ("empty","energy-empty"):
                     values={k:{"value":None,"status":"missing"} for k in channels}
                 buckets.append({"start":a,"end":b,"label":lo.strftime("%m" if mode=="year" else "%d" if mode=="month" else "%H:%M"),"local_key":lo.date().isoformat() if mode!="day" else lo.strftime("%H:%M%z"),"channels":values})
-            self.reply({"period":mode,"date":day.date().isoformat(),"buckets":buckets,"aggregation_verified":False})
+            if args.get("method")==["branch-calendar-v1"]:
+                for b in buckets:
+                    n=int((datetime.fromisoformat(b["end"].replace("Z","+00:00"))-datetime.fromisoformat(b["start"].replace("Z","+00:00"))).total_seconds()/3600)
+                    values=b["channels"]
+                    for r in values.values():
+                        valid=r["status"]=="full" and r["value"] is not None
+                        r.update(state="estimated" if valid else r["status"],complete_hours=n if valid else 0,expected_hours=n,available_kwh=r["value"] if valid else None,value=r["value"] if valid else None)
+                    a,c=values["pv1"],values["pv2"]
+                    pv=a["complete_hours"]==c["complete_hours"]==n
+                    values["pv"]={"state":"estimated" if pv else "missing","value":str(float(a["value"])+float(c["value"])) if pv else None,"complete_hours":n if pv else 0,"expected_hours":n}
+                    matched=all(r["complete_hours"]==n for r in values.values())
+                    b.update(counter_scope="branch_gross_sum",expected_hours=n,common={"matched_hours":n if matched else 0,"channels":{k:r["value"] for k,r in values.items()} if matched else None})
+                self.reply({"period":mode,"date":day.date().isoformat(),"buckets":buckets,"counter_scope":"branch_gross_sum","physical_scope_verified":False,"aggregation_verified":False})
+            else:
+                self.reply({"period":mode,"date":day.date().isoformat(),"buckets":buckets,"aggregation_verified":False})
         elif path == "/api/v1/energy/hourly":
             day=datetime.fromisoformat(args["day"][0])
             keys=["pv1","pv2","grid_import_total","battery_discharge_total","load_energy_total","battery_charge_total","grid_export_total"]
@@ -502,7 +516,22 @@ class Handler(BaseHTTPRequestHandler):
                     channels["pv1"].update(value="bad",status="full")
                 matches={key:{"current":2,"previous":1,"seconds":3600,"first_at":a,"last_at":b,"prior_first":a,"prior_last":b} for key in ["pv"]+keys[2:]}
                 hours.append({"start":a,"end":b,"label":f"{h:02}:00","offset":"+0200","channels":channels,"comparison":matches if args.get("compare")==["1"] else {}})
-            self.reply({"hours":hours,"prior_day":(day-timedelta(days=1)).date().isoformat(),"sources":{key:{"key":"pv_energy_total" if key.startswith("pv") else key,"device":D2 if key=="pv2" else D1} for key in keys}})
+            assert args.get("method")==["branch-calendar-v1"]
+            for h in hours:
+                values=h["channels"]
+                for r in values.values():
+                    valid=r["status"]=="full" and isinstance(r["value"],(int,float))
+                    state="estimated" if valid else "invalid" if r["status"]=="full" else r["status"]
+                    r.update(state=state,complete_hours=int(valid),expected_hours=1,value=r["value"] if valid else None)
+                a,c=values["pv1"],values["pv2"]
+                pv=a["complete_hours"]==c["complete_hours"]==1
+                values["pv"]={"state":"estimated" if pv else a["state"],"value":a["value"]+c["value"] if pv else None,"complete_hours":int(pv),"expected_hours":1}
+                matched=all(r["complete_hours"]==1 for r in values.values())
+                h.update(counter_scope="branch_gross_sum",expected_hours=1,common={"matched_hours":int(matched),"channels":{k:r["value"] for k,r in values.items()} if matched else None},
+                         balance={"residual_kwh":sum(values[k]["value"] for k in ("pv","grid_import_total","battery_discharge_total"))-sum(values[k]["value"] for k in ("load_energy_total","grid_export_total","battery_charge_total"))} if matched else None,
+                         primary_branch={k:dict(values[k]) for k in keys[2:]},secondary_shared={k:dict(values[k]) for k in keys[2:]})
+                if not matched:h["comparison"]={}
+            self.reply({"hours":hours,"prior_day":(day-timedelta(days=1)).date().isoformat(),"counter_scope":"branch_gross_sum","physical_scope_verified":False})
         elif path == "/api/v1/energy":
             if not self.server.counter_report_gate.wait(timeout=45):
                 self.reply({"error":"counter report gate timeout"},503)
@@ -1037,6 +1066,8 @@ def run():
                             assert "—" in hourly.locator(".balance-values > div").first.inner_text()
                             hourly.get_by_role("button",name="Енергобаланс 13:00–14:00").click()
                             assert "3 кВт·год" in hourly.locator(".balance-values").inner_text()
+                            assert "оцінені межі" in hourly.locator(".balance-values").inner_text()
+                            assert "Валова сума приростів обох гілок" in hourly.inner_text()
                             assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]
                             hourly.screenshot(path=str(OUT/f"hourly-balance-{width}-{theme}.png"))
 

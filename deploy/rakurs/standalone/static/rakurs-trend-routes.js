@@ -13,39 +13,27 @@ function renderHourlyBalance(host,cycle,range){
   const fmt=v=>v==null?"—":pretty(Number(v),3);
   const fmtTime=t=>localValue(new Date(t)).slice(-5);
   function counterReading(raw){
-    if(!raw)return {value:null,status:"missing"};
-    if(raw.value==null)return {...raw,value:null};
-    const v=raw.value,a=Date.parse(raw.first_at),b=Date.parse(raw.last_at);
-    if(!["full","partial"].includes(raw.status)||!["number","string"].includes(typeof v)||String(v).trim()===""||
-       !Number.isFinite(Number(v))||Number(v)<0||!Number.isFinite(a)||!Number.isFinite(b)||a>=b)return {...raw,value:null,status:"invalid"};
-    return {...raw,value:Number(v)};
+    const n=raw?.value;
+    const valid=raw?.complete_hours===1&&raw.expected_hours===1&&["exact","estimated"].includes(raw.state)&&["number","string"].includes(typeof n)&&String(n).trim()!==""&&Number.isFinite(Number(n))&&Number(n)>=0;
+    return {...raw,value:valid?Number(n):null,status:valid?raw.state:raw?.state==="exact"||raw?.state==="estimated"?"invalid":raw?.state||"missing"};
   }
-  function pv(h){
-    const a=counterReading(h.channels?.pv1),b=counterReading(h.channels?.pv2);
-    if(a.value===null||b.value===null){
-      const status=[a.status,b.status].includes("invalid")?"invalid":[a.status,b.status].includes("reset")?"reset":"missing";
-      return {value:null,status};
-    }
-    if(a.first_at!==b.first_at||a.last_at!==b.last_at)return {value:null,status:"missing"};
-    return {...a,status:a.status==="full"&&b.status==="full"?"full":"partial",value:a.value+b.value};
-  }
-  function reading(h,key){return key==="pv"?pv(h):counterReading(h.channels?.[key]);}
+  function reading(h,key){return counterReading(h.channels?.[key]);}
   function balance(h){
-    const rows=metrics.map(([k])=>reading(h,k));
-    if(rows.some(r=>r.value===null||r.first_at!==rows[0].first_at||r.last_at!==rows[0].last_at))return null;
-    return {v:rows.reduce((sum,r,i)=>sum+(i<3?1:-1)*r.value,0),from:rows[0].first_at,to:rows[0].last_at};
+    const v=h.balance?.residual_kwh;
+    if(h.common?.matched_hours!==1||v==null||!Number.isFinite(Number(v)))return null;
+    return {v:Number(v),from:h.start,to:h.end};
   }
-  const statuses={missing:"Недостатньо показів",reset:"Лічильник зменшився",invalid:"Некоректний показ або одиниця",partial:"Неповний інтервал",full:"Повна година"};
+  const statuses={missing:"Недостатньо показів",reset:"Лічильник зменшився",invalid:"Некоректний показ або одиниця",partial:"Неповний інтервал",exact:"Повна година · точні межі",estimated:"Повна година · оцінені межі",future:"Майбутня година"};
   let rev=0;
   async function refresh(){
     const token=++rev;
     body.textContent="Читання лічильників…";
     const compare=toggle.checked;
     let data;
-    try{data=await api("/energy/hourly?day="+encodeURIComponent(date.value)+"&compare="+(compare?"1":"0"));}
+    try{data=await api("/energy/hourly?day="+encodeURIComponent(date.value)+"&compare="+(compare?"1":"0")+"&method=branch-calendar-v1");}
     catch(error){if(current(cycle)&&token===rev)body.textContent="Не вдалося завантажити погодинні покази.";return;}
     if(!current(cycle)||token!==rev)return;
-    const hours=data.hours||[];
+    const hours=data.counter_scope==="branch_gross_sum"&&data.physical_scope_verified===false?data.hours||[]:[];
     if(!hours.length){body.textContent="За вибрану добу немає показів.";return;}
     body.replaceChildren();
     const keys=element("div","balance-key");
@@ -98,15 +86,12 @@ function renderHourlyBalance(host,cycle,range){
         const residual=balance(h);
         info.appendChild(element("p","subtle",residual?"Різниця: "+fmt(residual.v)+" кВт·год · "+time(residual.from)+" — "+time(residual.to):"Різниця недоступна: потрібні спільні межові покази всіх лічильників."));
         const details=element("details",""),wrap=element("div","balance-scroll"),table=element("table","data-table"),hr=element("tr","");
-        details.appendChild(element("summary","","Покази лічильників"));
-        for(const col of ["Лічильник","Початок · кВт·год","Кінець · кВт·год","Приріст","Покриття"])cell(hr,"th",col);table.appendChild(hr);
-        for(const [k,r] of Object.entries(h.channels)){
-          const tr=element("tr","");cell(tr,"th",k==="pv1"?"PV · Deye №1":k==="pv2"?"PV · Deye №2":labels[k]);
-          for(const [t,v] of [[r.first_at,r.opening],[r.last_at,r.closing]]){
-            const td=element("td",""),source=data.sources[k];
-            if(t&&source&&v!=null)td.appendChild(makeButton(time(t)+" · "+v,()=>openArchivePoint(source.key,t,source.device)));else td.textContent="—";tr.appendChild(td);
-          }
-          cell(tr,"td",fmt(r.value));cell(tr,"td",statuses[r.status]);table.appendChild(tr);
+        details.appendChild(element("summary","","Прирости лічильників гілок"));
+        for(const col of ["Лічильник","Deye №1 · кВт·год","Deye №2 · кВт·год","Разом","Покриття"])cell(hr,"th",col);table.appendChild(hr);
+        for(const [k,label] of metrics){
+          const r=reading(h,k),tr=element("tr","");
+          const a=counterReading(k==="pv"?h.channels?.pv1:h.primary_branch?.[k]),b=counterReading(k==="pv"?h.channels?.pv2:h.secondary_shared?.[k]);
+          cell(tr,"th",label);cell(tr,"td",fmt(a.value));cell(tr,"td",fmt(b.value));cell(tr,"td",fmt(r.value));cell(tr,"td",statuses[r.status]);table.appendChild(tr);
         }
         wrap.appendChild(table);details.appendChild(wrap);info.appendChild(details);
       }
@@ -120,7 +105,7 @@ function renderHourlyBalance(host,cycle,range){
           const r=reading(h,k);if(r.value==null)continue;
           const bar=element("i","");bar.style.height=(100*Number(r.value)/peak)+"%";bar.style.backgroundColor=color;half.appendChild(bar);
         }
-        if(metrics.slice(offset,offset+3).some(([k])=>reading(h,k).status!=="full"))half.classList.add("balance-partial");
+        if(metrics.slice(offset,offset+3).some(([k])=>!["exact","estimated"].includes(reading(h,k).status)))half.classList.add("balance-partial");
         b.appendChild(half);
       }
       b.onclick=()=>select(i);chart.appendChild(b);buttons.push(b);
@@ -128,7 +113,7 @@ function renderHourlyBalance(host,cycle,range){
     const ticks=element("div","balance-ticks");
     for(const i of [0,Math.floor(hours.length/4),Math.floor(hours.length/2),Math.floor(hours.length*3/4),hours.length-1])ticks.appendChild(element("small","",hours[i].label));
     add(frame,axis,chart);
-    add(body,keys,element("small","subtle","Надходження · кВт·год"),frame,ticks,element("small","subtle","Використання · кВт·год · Штрихування — неповний облік"),info,compareBox);select(null);
+    add(body,element("p","subtle","Валова сума приростів обох гілок; точні або оцінені календарні межі. Нев’язка не є виміряними втратами."),keys,element("small","subtle","Надходження · кВт·год"),frame,ticks,element("small","subtle","Використання · кВт·год · Штрихування — неповний облік"),info,compareBox);select(null);
   }
   toggle.onchange=()=>{hourlyCompare=toggle.checked;refresh();};
   date.onchange=()=>{
