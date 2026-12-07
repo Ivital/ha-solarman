@@ -19,7 +19,7 @@ def _identity(device):
             int(device["timeout_ms"]))
 
 
-def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, permit=None, paired_credit=None, checkpoint=None):
+def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, permit=None, paired_credit=None, checkpoint=None, counter_credit=None):
     """One explicitly approved read-only cycle; archive each valid raw reply.
 
     Revalidate switch, identity and allowlist before every group. Do not
@@ -116,6 +116,8 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
         if (permit is None and state=="complete"
                 and os.getenv("RAKURS_WIDE_COUNTERS_APPROVED")=="YES"):
             options["counter_wide"]=True
+            if counter_credit is not None:
+                options["counter_credit"]=counter_credit
         supplemental = capture_supplemental(db, device, deadline=deadline,
                                             permit=still_allowed, heartbeat=heartbeat, **options)
     return {"state": state, "cycle_id": cycle_id, "planned_groups": len(plan),

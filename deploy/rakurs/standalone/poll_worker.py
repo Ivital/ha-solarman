@@ -464,6 +464,37 @@ class FastPairedScheduler:
     def __init__(self, interval):
         self.interval=interval
         self.next_due=0.0
+        self.counter_next_due=0.0
+        self.counter_credits={}
+
+    def counter_credit(self, device_id):
+        return self.counter_credits.get(device_id)
+
+    def reset_counters(self):
+        self.counter_credits={}
+        self.counter_next_due=0.0
+
+    def tick_counters(self, db, devices):
+        from .paired_capture import counter_pair_approved, capture_paired_snapshot, pair_identity
+        if not self.interval or not counter_pair_approved(devices):
+            self.reset_counters()
+            return
+        now=time.monotonic()
+        if now<self.counter_next_due or persistent_rtu.quarantined():
+            return
+        self.counter_credits={}
+        self.counter_next_due=now+30
+        pair=pair_identity(devices)
+        if pair is None:
+            return
+        report=capture_paired_snapshot(db,devices,counters=True,heartbeat=lambda did: runtime(
+            db,"probing",device=did,attempt=True))
+        if (report.get("layout")=="counters_v100" and report["state"]=="complete"
+                and report["attempted"]==report["saved"]==report["good"]==2):
+            self.counter_credits={ident[0]:(ident,now+30) for ident in pair}
+        else:
+            # Fall back to the established per-device schedule; do not burst retry.
+            self.counter_next_due=time.monotonic()+30
 
     def tick(self, db):
         if not self.interval or time.monotonic()<self.next_due or persistent_rtu.quarantined():
@@ -484,6 +515,8 @@ class FastPairedScheduler:
             # Even a slow or failed batch leaves a background opportunity.
             self.next_due=max(self.next_due,time.monotonic()+2)
         if complete_report(report):
+            if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
+                self.tick_counters(db,devices)
             return {ident[0]:(ident,started+self.interval) for ident in expected}
         return {}
 
@@ -514,11 +547,13 @@ def run_connected(db,capture_groups):
             runtime(db,"disabled")
             last_run=0.0
             fast.next_due=0.0
+            fast.reset_counters()
         else:
             devices=ready_devices(db)
             fast_credits=fast.tick(db) if devices else {}
             if not devices:
                 persistent_rtu.reset()
+                fast.reset_counters()
                 runtime(db,"blocked",error="NO_VERIFIED_GATEWAY")
             elif persistent_rtu.quarantined():
                 runtime(db,None)
@@ -560,6 +595,8 @@ def run_connected(db,capture_groups):
                             options={"paired_credit":credit} if credit is not None else {}
                             if fast.interval:
                                 options["checkpoint"]=lambda: fast.tick(db)
+                                if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
+                                    options["counter_credit"]=lambda did=fresh["id"]: fast.counter_credit(did)
                             result=capture_groups(db,fresh,heartbeat=lambda: runtime(
                                 db,"probing",device=fresh["id"],attempt=True),**options)
                             if result["state"]=="disabled":

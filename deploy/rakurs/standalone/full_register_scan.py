@@ -384,7 +384,17 @@ def credited_priorities(device, credit, now):
     return PAIRED_PRIORITY_SPANS
 
 
-def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired_credit=None, checkpoint=None, counter_wide=False):
+def counter_credit_valid(device, credit, now):
+    if (credit is None or os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")!="YES"
+            or os.getenv("RAKURS_WIDE_PAIRED_APPROVED")!="YES"
+            or os.getenv("RAKURS_PAIRED_SNAPSHOT_APPROVED")!="YES"
+            or not counter_snapshot_approved(device) or persistent_rtu.quarantined(device["transport"])):
+        return False
+    ident,expires=credit
+    return ident==identity(device) and now<expires
+
+
+def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired_credit=None, checkpoint=None, counter_wide=False, counter_credit=None):
     if (os.getenv("RAKURS_POLL_COMMISSIONED") != "YES" or
             os.getenv("RAKURS_RAW_GROUP_CAPTURE_APPROVED") != "YES" or
             os.getenv("RAKURS_FULL_REGISTER_SCAN_APPROVED") != "YES"):
@@ -403,6 +413,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
     urgent=deque(g for g in urgent if g not in covered)
     counter_saved=False
     counter_skipped=0
+    paired_counter_skipped=0
     # Preserve legacy priorities until this exact wide reply is archived.
     # Only scheduled invocations opt in; a failed wide read cools down for
     # five minutes so the existing narrow fallback keeps a chance to run.
@@ -487,6 +498,15 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
             if group[0]>=10000:extended_attempted+=1
             else:ordinary_attempted+=1
         address, count = group
+        # Only skip a fully contained priority request when a fresh, complete
+        # paired counter capture exists. Ordinary discovery and manual scans
+        # retain their own coverage. Recheck credit after each checkpoint.
+        if priority and counter_credit is not None:
+            lo,n=COUNTER_SNAPSHOT_SPAN
+            if (lo<=address and address+count<=lo+n
+                    and counter_credit_valid(fresh,counter_credit(),monotonic())):
+                paired_counter_skipped+=1
+                continue
         attempted += 1
         try:
             if heartbeat is not None:
@@ -584,6 +604,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
               "paired_priority_skipped": skipped,
               "wide_counter_saved":counter_saved,
               "counter_priority_skipped":counter_skipped,
+              "paired_counter_priority_skipped":paired_counter_skipped,
               "extended_discovery_deferred": not allow_extended,
               "extended_history_ready": state.extended_history_ready,
               "extended_scheduling_seen_addresses": len(state.extended_seen),

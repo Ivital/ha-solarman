@@ -10,7 +10,8 @@ import os
 import secrets
 from time import monotonic
 
-from .poll_worker import poll_probe, ready_devices, POWER_SNAPSHOT_SPANS, WIDE_PAIRED_SPANS
+from .poll_worker import (poll_probe, ready_devices, POWER_SNAPSHOT_SPANS, WIDE_PAIRED_SPANS,
+                          COUNTER_SNAPSHOT_SPAN, counter_snapshot_approved)
 from . import persistent_rtu
 from .modbus_archive import normalize, persist
 from .full_register_scan import identity, SOURCE
@@ -31,6 +32,12 @@ def wide_approved(devices):
     return (os.getenv("RAKURS_WIDE_PAIRED_APPROVED")=="YES"
             and persistent_rtu.enabled
             and all(d["transport"]=="rtu_tcp" for d in devices))
+
+
+def counter_pair_approved(devices):
+    return (approved() and os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES"
+            and wide_approved(devices) and len(devices)==2
+            and all(counter_snapshot_approved(d) for d in devices))
 
 
 def complete_report(report):
@@ -54,7 +61,7 @@ def pair_identity(devices):
     return tuple(identity(d) for d in pair)
 
 
-def capture_paired_snapshot(db, devices, *, heartbeat=None):
+def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False):
     """One bounded best-effort batch; abort on any failed read or admission.
 
     Persist every physical response (including a real timeout) individually.
@@ -68,10 +75,12 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None):
     if expected is None:
         return {"state": "not_a_pair", "attempted": 0, "saved": 0, "good": 0}
     wide=wide_approved(devices)
-    spans=WIDE_SPANS if wide else SPANS
-    batch = ("v100p_" if wide else "v96p_") + secrets.token_hex(16)
+    if counters and not counter_pair_approved(devices):
+        return {"state":"not_approved","attempted":0,"saved":0,"good":0,"layout":"counters_v100"}
+    spans=(COUNTER_SNAPSHOT_SPAN,) if counters else WIDE_SPANS if wide else SPANS
+    batch = ("v100c_" if counters else "v100p_" if wide else "v96p_") + secrets.token_hex(16)
     report = {"batch": batch, "state": "complete", "attempted": 0, "saved": 0, "good": 0,
-              "layout":"wide_v100" if wide else "legacy_v96"}
+              "layout":"counters_v100" if counters else "wide_v100" if wide else "legacy_v96"}
     deadline = monotonic() + MAX_SECONDS
 
     def current_pair():
@@ -83,6 +92,8 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None):
         fresh = ready_devices(db)
         if pair_identity(fresh) != expected or wide_approved(fresh)!=wide:
             return None, "configuration_changed"
+        if counters and not counter_pair_approved(fresh):
+            return None, "approval_revoked"
         return {d["id"]: d for d in fresh}, None
 
     def finish(state):
@@ -108,10 +119,11 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None):
                 return finish("transport_deferred")
             report["attempted"] += 1
             try:
+                options={"counter_snapshot":True} if counters else {}
                 payload = poll_probe(dict(device, function_code=3,
                     register_address=address, register_count=count,
                     power_snapshot=(address, count) in POWER_SNAPSHOT_SPANS,
-                    wide_snapshot=wide and (address,count) in WIDE_PAIRED_SPANS))
+                    wide_snapshot=wide and (address,count) in WIDE_PAIRED_SPANS,**options))
                 payload = dict(payload, ingest_source=SOURCE,
                                poll_uid=f'{batch}_{report["attempted"]:02d}')
                 item = normalize(payload)
