@@ -16,6 +16,10 @@ QUIET_SECONDS = 5.0
 MAX_IDLE_SECONDS = 120.0
 
 
+class ProbeDeferred(RuntimeError):
+    """Local admission refusal: no Modbus request was sent."""
+
+
 class PersistentRTU:
     def __init__(self, *, clock=time.monotonic, readable=None):
         self.clock = clock
@@ -41,7 +45,9 @@ class PersistentRTU:
             except OSError:
                 LOG.warning("RTU socket close failed")
 
-    def fault(self):
+    def fault(self, exc):
+        LOG.warning("Persistent RTU session invalidated: %s; quiet period %.1fs",
+                    type(exc).__name__, QUIET_SECONDS)
         self.close()
         self.quiet_until = max(self.quiet_until, self.clock() + QUIET_SECONDS)
 
@@ -51,7 +57,7 @@ class PersistentRTU:
             raise RuntimeError("Concurrent RTU transaction prohibited")
         try:
             if self.clock() < self.quiet_until:
-                raise ConnectionError("RTU post-fault quiet period")
+                raise ProbeDeferred("RTU post-fault quiet period")
             try:
                 if self.sock is not None and (
                     self.endpoint != endpoint or self.clock() - self.last_used >= MAX_IDLE_SECONDS
@@ -76,8 +82,8 @@ class PersistentRTU:
                     LOG.info("Persistent RTU session opened")
                 yield self.sock
                 self.last_used = self.clock()
-            except BaseException:
-                self.fault()
+            except BaseException as exc:
+                self.fault(exc)
                 raise
         finally:
             self.lock.release()
@@ -96,6 +102,24 @@ def activate():
 
 def reset():
     collector_session.close()
+
+
+def quarantined(transport="rtu_tcp"):
+    return enabled and transport=="rtu_tcp" and collector_session.clock()<collector_session.quiet_until
+
+
+def extended_deferred(transport):
+    # Commissioning guard: optional >=10000 probes have no confirmed good
+    # responses in the physical audit. Retain inventory and legacy mode;
+    # re-enable discovery only in a separately admitted maintenance window.
+    return enabled and transport=="rtu_tcp"
+
+
+def admit(transport, address, count):
+    if extended_deferred(transport) and address+count>10000:
+        raise ProbeDeferred("Extended RTU discovery deferred during persistent capture")
+    if quarantined(transport):
+        raise ProbeDeferred("RTU post-fault quiet period")
 
 
 @contextmanager
