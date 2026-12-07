@@ -13,9 +13,9 @@ function report(start,end,missing=-1,partial=-1){
   const state=i===missing?"missing":i===partial?"partial":"full";
   const covered=state==="full"?expected:state==="partial"?expected/2:0;
   const channels=Object.fromEntries(Object.entries({pv:4,load:6,battery:-2,grid:3}).map(([k,v])=>[k,{mean_kw:state==="full"?String(v):null}]));
-  buckets.push({start:new Date(t).toISOString(),end:new Date(e).toISOString(),state,covered_seconds:String(covered),expected_seconds:String(expected),channels});
+  buckets.push({start:new Date(t).toISOString(),end:new Date(e).toISOString(),state,covered_seconds:String(covered),expected_seconds:String(expected),channels,aligned_values:{pv1:state==="full"?1.5:null,pv2:state==="full"?2.5:null,soc:state==="full"?71:null,"soc-other":state==="full"?72:null}});
  }
- return {scope:"common_eight_stream_history",method,estimated:true,aggregation_verified:false,physical_loss_verified:false,resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"a".repeat(64),state:"estimated",first:start,last:end,buckets};
+ return {scope:"common_eight_stream_history",method,estimated:true,aggregation_verified:false,physical_loss_verified:false,resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"a".repeat(64),state:"estimated",first:start,last:end,buckets,aligned_axis:"interval_midpoint_utc_v1",soc_method:"bounded_interval_mean",aligned_channels:["pv1","pv2","pv","load","battery","grid","soc","soc-other"]};
 }
 test("one common request for all channels and explicit gaps",async()=>{
  let calls=0;
@@ -115,7 +115,12 @@ test("system chart rows retain signed means, gap and interval provenance",async(
  assert.equal(result.points[0].source_kind,"common_interval_mean");
  assert.equal(M.commonHistoryRows(all,"pv_power").points[0].value_decimal,4);
  assert.equal(M.commonHistoryRows(all,"grid_power").points[0].value_decimal,3);
- assert.throws(()=>M.commonHistoryRows(all,"battery_soc"),/Not a common/);
+ assert.throws(()=>M.commonHistoryRows(all,"battery_soc"),/Common channel missing/);
+ const aligned=await M.loadAlignedHistory(async(a,b)=>report(a,b,1,2),T,T+1200000);
+ const soc=M.commonHistoryRows(aligned,"battery_soc");
+ assert.deepEqual(soc.points.map(p=>p.value_decimal),[71,null,null,71]);
+ assert.ok(soc.points.every(p=>p.unit==="%"));
+ assert.deepEqual(soc.points.map(p=>p.observed_at_utc),result.points.map(p=>p.observed_at_utc));
  assert.equal(M.historyStamp("2026-12-06T00:00:00.000123Z"),"2026-12-06T00:00:00.000123Z");
  assert.equal(M.historyStamp("bad"),null);
  const plot=Product.points(result.points,Product.micros(result.points[0].observed_at_utc),300000);
@@ -135,7 +140,7 @@ test("actual system history request helper uses one net request per day",async()
  const calls=[];
  const context={window:{RakursV7Model:M},encodeURIComponent,api:async url=>{
    calls.push(url);const q=new URLSearchParams(url.split("?")[1]);
-   assert.equal(q.get("net"),"1");assert.equal(q.has("device"),false);
+   assert.equal(q.get("net"),"1");assert.equal(q.get("method"),"aligned-v1");assert.equal(q.has("device"),false);
    return report(q.get("start"),q.get("end"));
  }};
  const read=vm.runInNewContext(source.slice(a,b)+"\nreadSystemHistory",context);
@@ -143,6 +148,8 @@ test("actual system history request helper uses one net request per day",async()
  assert.equal(calls.length,2);
  assert.equal(all.load.length,576);
  assert.equal(all.pv[0].number,4);
+ assert.equal(all.soc[0].number,71);
+ for(const k of Object.keys(all))assert.deepEqual(all[k].map(p=>p.timestamp),all.pv.map(p=>p.timestamp));
  await assert.rejects(read({start:T,end:T+DAY},()=>true),/Cancelled/);
  assert.equal(calls.length,2);
 });
