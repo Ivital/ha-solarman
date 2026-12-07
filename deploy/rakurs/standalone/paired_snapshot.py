@@ -230,7 +230,7 @@ def build_report(devices, batch, frames, raw, evidence, now):
             "aggregation_verified":False,"physical_loss_verified":False,
             "devices":[{"device_id":n,"fields":values[n]} for n in (1,2)],
             "battery":battery_summary(values),
-            "provisional_balance":provisional_balance(values,stamps[0],stamps[-1])}
+            "provisional_balance":provisional_balance(values,stamps[0],stamps[1] if wide else stamps[-1])}
 
 
 def load_paired_snapshot(query, devices, now):
