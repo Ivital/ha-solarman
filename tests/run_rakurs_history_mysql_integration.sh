@@ -538,7 +538,7 @@ with patch.object(module,"rows",side_effect=query),module.app.test_request_conte
     assert any(int(r["decreases"])==1 for r in new),"V71 reset fixture missing"
     invalid=[r for r in new if r["first_at"]==datetime(2026,10,25,4,10)]
     assert len(invalid)==3 and all(int(r["valid_n"])==0 and r["opening"] is None and r["closing"] is None for r in invalid),("Generated counters accepted",invalid)
-    assert all(int(r["valid_n"])==2 and int(r["opening"])<int(r["closing"]) for r in pair),("Valid counter pair not recognized",pair)
+    assert all(int(r["valid_n"])==2 and Decimal(r["opening"])<Decimal(r["closing"]) for r in pair),("Valid counter pair not recognized",pair)
     assert all(int(r["decreases"])<=1 for r in new),"V71 cross-hour false reset"
     assert {int(r["device_id"]) for r in new}=={2,3}
     previous=module.profile_bounds(datetime(2026,10,24),"day")
