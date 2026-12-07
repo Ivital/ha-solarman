@@ -543,16 +543,20 @@ class Handler(BaseHTTPRequestHandler):
                 finish=min(end,t+timedelta(minutes=5))
                 seconds=(finish-t).total_seconds()
                 missing=scenario in {"empty","dense","d2-down","both-down","twin-down"}
-                values={"pv":10.532,"load":13.216,"battery":-2.685,"grid":0}
+                values={"pv":10.53,"load":13.216,"battery":-2.685,"grid":0}
                 buckets.append({"start":utc(t),"end":utc(finish),
                     "state":"missing" if missing else "full",
                     "covered_seconds":0 if missing else seconds,"expected_seconds":seconds,
-                    "channels":{k:{"mean_kw":None if missing else v} for k,v in values.items()}})
+                    "channels":{k:{"mean_kw":None if missing else v} for k,v in values.items()},
+                    "aligned_values":{"pv1":None if missing else 5.1,"pv2":None if missing else 5.43,
+                                      "soc":None if scenario=="empty" else 71,"soc-other":None if scenario=="empty" else 72}})
                 t=finish
             self.reply({"signal_key":key,"scope":"common_eight_stream_history",
                 "method":"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
                 "estimated":True,"aggregation_verified":False,"physical_loss_verified":False,
                 "resolution":"common_bucket_mean","bucket_seconds":300,"source_signature":"a"*64,
+                "aligned_axis":"interval_midpoint_utc_v1","soc_method":"bounded_interval_mean",
+                "aligned_channels":["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
                 "state":"unavailable" if all(b["state"]=="missing" for b in buckets) else "estimated",
                 "first":utc(start),"last":utc(end),"buckets":buckets})
         elif path == "/api/v1/history/range" and args.get("device") and "start" in args:
@@ -753,11 +757,10 @@ def run():
                     assert len(common)==1 and "device" not in common[0],common
                     assert datetime.fromisoformat(common[0]["end"][0])-datetime.fromisoformat(common[0]["start"][0])==timedelta(hours=24),common
                     assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
-                    assert len(raw)>=4 and all(q.get("end")==["2026-11-25T00:16:18.000999Z"] for q in raw),raw
-                    assert {q["device"][0] for q in raw}=={D1,D2},raw
-                    assert all(any(q.get("device")==[device] and q.get("key")==[key] for q in raw) for device in [D1,D2] for key in ["pv_power","battery_soc"]),raw
-                    assert not any(q.get("key",[""])[0] in {"load_power","battery_power","grid_power"} for q in raw),raw
-                    assert page.locator(".rv7-chart-date").text_content()==page.locator(".rv7-status-date").text_content()
+                    assert not raw,raw
+                    assert common[0]["method"]==["aligned-v1"]
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','soc'].includes(s.id));return lines.length===4&&lines.every(s=>s.data.length===288)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    print("RAKURS_DAILY_SHARED_AXIS_ALL_SERIES=PASS")
                     assert "5,1 кВт" in page.locator(".rv7-chart-stat").first.text_content()
                     picker = page.get_by_label("Обраний інвертор")
                     overview_state = page.locator(".rv7-chart-stat, .rv7-chart-date").all_text_contents()
@@ -1011,14 +1014,10 @@ def run():
                             series=soc.locator(".product-timeseries")
                             series.focus()
                             page.keyboard.press("Home")
-                            chosen=series.get_attribute("data-stamp")
-                            soc.get_by_role("button",name="Відкрити в архіві").click()
-                            page.wait_for_selector(".history-workspace .period-reading")
-                            assert page.get_by_label("Показник",exact=True).input_value()=="battery_soc"
-                            assert len(page.locator(".history-workspace optgroup").all())>0
-                            assert datetime.fromisoformat(chosen.replace("Z","+00:00")).minute==int(page.locator("input[type=datetime-local]").last.input_value()[-2:])
-                            page.go_back()
-                            page.wait_for_selector(".period-column")
+                            assert soc.get_by_role("button",name="Відкрити в архіві").is_disabled()
+                            assert "середнє за інтервал" in page.locator(".period-tooltip").inner_text()
+                            assert page.locator(".full-trends .product-echarts-canvas").evaluate_all("""els=>{const sets=els.map(el=>echarts.getInstanceByDom(el).getOption().series.find(s=>s.id.startsWith('line-'))?.data.map(p=>p[0]).join(','));return sets.length===5&&sets.every(s=>s&&s===sets[0]);}""")
+                            print("RAKURS_TREND_SHARED_AXIS_ALL_SERIES=PASS")
                             page.get_by_label("Період енергетичного звіту").select_option("month")
                             page.wait_for_selector(".product-energy-row")
                             assert any("/energy?" in path and "period=month" in path for _,path in server.calls)
@@ -2144,7 +2143,7 @@ def run():
                 assert payload["frame_mode"]=="prior" and payload["aggregate_verified"] is False
                 assert payload["devices"][1]["values"]["pv_power"]["cursor_lag_us"]==7000000
                 page.wait_for_function("document.querySelector(\".rv7-mobile [data-node=pv1] .rv7-node-value\").textContent.includes(\"5,1 кВт\")")
-                page.wait_for_function("Array.from(document.querySelectorAll('.rv7-chart-stat')).some(e=>e.textContent.includes('PV 2')&&e.textContent.includes('−7 с'))")
+                assert page.locator(".rv7-chart-stat").filter(has_text="PV 2").locator("strong").text_content()=="—"
                 load=page.locator(".rv7-chart-stat").filter(has_text="Будинок")
                 assert load.locator("strong").text_content()=="—"
                 dense.close();print("RAKURS_ADAPTIVE_CHART_PRIOR_FRAME_LAG_AND_MISSING=PASS")
