@@ -1425,11 +1425,17 @@ def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=Tru
 
 
 
-def bounded_counter_profile(day,period,compare=False):
+def bounded_counter_profile(day,period,compare=False,calendar=False):
     from . import counter_estimates as ce
     devices=parallel_registered_devices()
     buckets=profile_bounds(day,period)
     requests=[(1,k) for k in ce.COUNTERS]+[(2,k) for k in (ce.COUNTERS if compare else ("pv_energy_total",))]
+    if calendar:
+        from .counter_calendar import hourly_windows,calendar_report
+        hours=hourly_windows(buckets)
+        cutoff,result,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,requests,hours)
+        hourly=ce.profile(devices,hours,cutoff,result,errors,period,day.date().isoformat(),compare)
+        return calendar_report(hourly,buckets)
     cutoff,result,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,requests,buckets)
     return ce.profile(devices,buckets,cutoff,result,errors,period,day.date().isoformat(),compare)
 
@@ -1437,8 +1443,9 @@ def bounded_counter_profile(day,period,compare=False):
 @app.get("/api/v1/energy/profile")
 def energy_profile():
     day,period=energy_profile_request()
-    if request.args.get("method")=="bounded-v1":
-        try:return jsonify(serialize(bounded_counter_profile(day,period)))
+    method=request.args.get("method")
+    if method in ("bounded-v1","calendar-v1"):
+        try:return jsonify(serialize(bounded_counter_profile(day,period,calendar=method=="calendar-v1")))
         except (TimeoutError,pymysql.MySQLError):
             LOGGER.warning("Bounded counter profile unavailable")
             return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
@@ -1631,9 +1638,12 @@ def balance_report(profile):
 @app.get("/api/v1/energy/balance")
 def energy_balance():
     day,period=energy_profile_request()
-    if request.args.get("method")=="bounded-v1":
+    method=request.args.get("method")
+    if method in ("bounded-v1","calendar-v1"):
         from .counter_estimates import balance
-        try:return jsonify(serialize(balance(bounded_counter_profile(day,period,compare=True))))
+        try:
+            report=bounded_counter_profile(day,period,compare=True,calendar=method=="calendar-v1")
+            return jsonify(serialize(report if method=="calendar-v1" else balance(report)))
         except (TimeoutError,pymysql.MySQLError):
             LOGGER.warning("Bounded counter balance unavailable")
             return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
