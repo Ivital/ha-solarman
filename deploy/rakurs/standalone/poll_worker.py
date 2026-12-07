@@ -27,7 +27,7 @@ from .config_api import validate_ip
 from .modbus_archive import persist
 from .modbus_wire import crc16, verify_read
 from .mysql_transport import mysql_tls_options, VerifiedTLSConnection
-from . import persistent_rtu
+from . import persistent_rtu, capture_outbox
 
 DB_HOST="192.168.5.30"
 SCHEMA="rakurs"
@@ -261,7 +261,7 @@ def ready_devices(db):
             "c.gateway_port,c.slave_id,c.function_code,c.register_address,"
             "c.register_count,c.timeout_ms,pm.modbus_address,"
             "c.enabled,c.verified_connection,pm.member_kind,"
-            "pm.member_verified,pm.transport_verified "
+            "pm.member_verified,pm.transport_verified,d.serial_number "
             "FROM rakurs_device_settings AS c "
             "JOIN rakurs_devices AS d ON d.id=c.device_id "
             "JOIN rakurs_parallel_members AS pm ON pm.device_id=d.id "
@@ -338,7 +338,8 @@ def main():
         persistent_rtu.activate()
         LOG.info("Persistent RTU transport enabled")
     try:
-        return run_with_reconnect(capture_groups)
+        with capture_outbox.session():
+            return run_with_reconnect(capture_groups)
     finally:
         persistent_rtu.reset()
 
@@ -346,8 +347,9 @@ def main():
 def run_with_reconnect(capture_groups):
     """Reconnect only on classified transient SQL transport failures.
 
-    Never ping/reconnect inside a transaction or replay a possibly committed
-    payload. Resume from fresh config after backoff; authentication and TLS
+    Never ping/reconnect inside a transaction or replay a Modbus request.
+    If approved, recover the exact durable payload by UID and fingerprint
+    before admitting new reads. Authentication and TLS
     failures, schema errors and integrity errors remain fatal.
     """
     delay=2
@@ -355,6 +357,8 @@ def run_with_reconnect(capture_groups):
         db=None
         try:
             db=connect()
+            if capture_outbox.active is not None:
+                capture_outbox.active.replay(db,ready_devices,persist)
             run_connected(db,capture_groups)
             return
         except (pymysql.err.OperationalError,pymysql.err.InterfaceError) as exc:
@@ -656,7 +660,8 @@ def run_connected(db,capture_groups):
                             ok=result["state"]=="complete"
                         else:
                             payload=poll_probe(fresh)
-                            result=persist(db,payload)
+                            result=(capture_outbox.active.archive(db,payload,fresh,persist)
+                                    if capture_outbox.active is not None else persist(db,payload))
                             ok=result["status"]=="saved" and payload["quality"]=="good"
                         if ok:
                             completed+=1

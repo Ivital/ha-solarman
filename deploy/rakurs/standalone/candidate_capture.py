@@ -6,7 +6,7 @@ FC03/04 probe and raw archive are used. Candidate decoding stays offline.
 from time import monotonic
 from .config_api import validate_ip
 from .poll_worker import poll_probe, ready_devices
-from . import persistent_rtu
+from . import persistent_rtu, capture_outbox
 from .modbus_archive import normalize, persist
 from .register_decoder import plan_candidate_reads
 import os
@@ -98,7 +98,8 @@ def capture_candidate_groups(db, device, *, maximum_seconds=60, heartbeat=None, 
             payload = dict(payload, poll_uid=f"{cycle_id}_{ordinal:02d}")
             # Archive each independently verified raw reply before the next
             # request; no partial group is relabeled as successful telemetry.
-            receipt = persist(db, payload)
+            receipt = (capture_outbox.active.archive(db,payload,fresh,persist)
+                       if capture_outbox.active is not None else persist(db,payload))
             receipts.append({"group": group, "poll_id": receipt["poll_id"],
                              "archive_status": receipt["status"],
                              "frame_status": frame["status"]})

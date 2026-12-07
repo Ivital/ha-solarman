@@ -12,7 +12,7 @@ from time import monotonic
 
 from .poll_worker import (poll_probe, ready_devices, POWER_SNAPSHOT_SPANS, WIDE_PAIRED_SPANS,
                           COUNTER_SNAPSHOT_SPAN, counter_snapshot_approved)
-from . import persistent_rtu
+from . import persistent_rtu, capture_outbox
 from .modbus_archive import normalize, persist
 from .full_register_scan import identity, SOURCE
 
@@ -141,7 +141,10 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False):
                 LOG.warning("Paired read rejected device=%s address=%d error=%s",
                             did, address, type(exc).__name__)
                 return finish("read_rejected")
-            if os.getenv("RAKURS_RAW_REGISTER_EVENTS_APPROVED") == "YES":
+            if capture_outbox.active is not None:
+                receipt=capture_outbox.active.archive(db,payload,device,persist,
+                    events=os.getenv("RAKURS_RAW_REGISTER_EVENTS_APPROVED")=="YES")
+            elif os.getenv("RAKURS_RAW_REGISTER_EVENTS_APPROVED") == "YES":
                 from .raw_register_events import persist_changes
                 db.begin()
                 try:

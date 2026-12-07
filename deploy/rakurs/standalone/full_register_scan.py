@@ -14,7 +14,7 @@ from .poll_worker import (poll_probe, ready_devices, POWER_SNAPSHOT_SPANS,
                           COUNTER_SNAPSHOT_SPAN, counter_snapshot_approved)
 from .modbus_archive import persist, normalize
 from .register_decoder import plan_candidate_reads
-from . import persistent_rtu
+from . import persistent_rtu, capture_outbox
 
 LOG = logging.getLogger(__name__)
 CATALOG_RANGES = (
@@ -573,7 +573,10 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
                 raise ValueError("Unexpected supplemental frame identity")
             # Keep real failure frames as diagnostics; never synthesize samples.
             payload = dict(payload, ingest_source=SOURCE)
-            if os.getenv("RAKURS_RAW_REGISTER_EVENTS_APPROVED")=="YES":
+            if capture_outbox.active is not None:
+                receipt=capture_outbox.active.archive(db,payload,fresh,persist,
+                    events=os.getenv("RAKURS_RAW_REGISTER_EVENTS_APPROVED")=="YES")
+            elif os.getenv("RAKURS_RAW_REGISTER_EVENTS_APPROVED")=="YES":
                 from .raw_register_events import persist_changes
                 db.begin()
                 try:
