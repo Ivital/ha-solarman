@@ -423,11 +423,15 @@
   heading.appendChild(h("strong","rv7-card-title","Потужність, кВт"));
   const ranges=h("div","rv7-ranges");
   heading.appendChild(ranges);card.appendChild(heading);
-  const latest=Date.parse(snap.updated_at_utc),hasRange=Number.isFinite(latest)&&typeof config.historyRangeLoader==="function";
+  const actualLatest=Date.parse(snap.updated_at_utc),hasRange=Number.isFinite(actualLatest)&&typeof config.historyRangeLoader==="function";
+  // Standard long periods use the completed UTC five-minute grid. A typed
+  // range and a physical-batch lookup keep their exact selected timestamps.
+  const gridEnd=t=>config.historyGrid&&hours>=1?Math.floor(t/300000)*300000:t;
+  let latest=gridEnd(actualLatest);
   let endTime=config.range?.end??(hasRange?latest:null);
   let startTime=config.range?.start??(endTime-hours*3600000);
   if(hasRange)config.rememberRange?.(startTime,endTime);
-  if(config.range)hours=(endTime-startTime)/3600000;
+  if(config.range){hours=(endTime-startTime)/3600000;latest=gridEnd(actualLatest);}
   const editor=hasRange && config.rangeEditor?config.rangeEditor({start:startTime,end:endTime},()=>root.dispatchEvent(new Event("hashchange"))):null;
   if(editor){
    const custom=h("details","rv7-custom-period");custom.appendChild(h("summary","","Вибрати дату й час"));
@@ -436,7 +440,7 @@
   const calendar=h("div","rv7-calendar"),day=h("input","rv7-date");day.type="date";day.setAttribute("aria-label","Кінцева дата архіву");
   const periodLabel=h("span","rv7-period-label");
   if(hasRange){day.max=kyivDay(latest);day.value=kyivDay(endTime);put(calendar,h("label","","До дати"),day,periodLabel);card.appendChild(calendar);}
-  day.addEventListener("change",()=>{const selected=kyivDayEnd(day.value);if(!Number.isFinite(selected)){day.value=kyivDay(endTime);return;}endTime=Math.min(latest,selected);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=endTime!==latest;if(!explicitSelection)onRestore?.();fetchSeries();});
+  day.addEventListener("change",()=>{const selected=kyivDayEnd(day.value);if(!Number.isFinite(selected)){day.value=kyivDay(endTime);return;}endTime=selected>=actualLatest?latest:selected;startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=endTime!==latest;if(!explicitSelection)onRestore?.();fetchSeries();});
   const profiles=[["load","Сонце й навантаження",["pv1","pv2","load","soc"]],["grid","Мережа",["grid","load","soc"]],["battery","АКБ",["battery","soc"]]];
   const profileBar=h("div","rv7-profiles");
   const applyProfile=id=>{
@@ -777,14 +781,14 @@
    }
    chart();
   }
-  scope.seekMinute=at=>{if(!hasRange||!Number.isFinite(at)||at>latest+59999)return false;stopPlayback();endTime=Math.min(at,latest);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);config.onCursor?.(null);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=true;fetchSeries(true);return true;};
+  scope.seekMinute=at=>{if(!hasRange||!Number.isFinite(at)||at>actualLatest+59999)return false;stopPlayback();endTime=Math.min(at,actualLatest);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);config.onCursor?.(null);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=true;fetchSeries(true);return true;};
   function drawRanges(){
    ranges.replaceChildren();
    for(const [value,label] of [[24,"24 год"],[72,"3 дні"],[168,"7 днів"]]){
     const button=h("button","rv7-range",label);
     button.type="button";button.setAttribute("aria-pressed",String(hours===value));
     button.addEventListener("click",()=>{
-     hours=value;startTime=endTime-hours*3600000;if(hasRange)config.setRange?.(startTime,endTime);savePreferences();chosenTime=null;explicitSelection=hasRange&&endTime!==latest;
+     const wasLatest=endTime===latest;hours=value;latest=gridEnd(actualLatest);if(wasLatest)endTime=latest;startTime=endTime-hours*3600000;if(hasRange)config.setRange?.(startTime,endTime);savePreferences();chosenTime=null;explicitSelection=hasRange&&endTime!==latest;
      if(!explicitSelection&&typeof onRestore==="function")onRestore();
      drawRanges();fetchSeries();
     });

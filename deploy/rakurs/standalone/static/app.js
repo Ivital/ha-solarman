@@ -710,6 +710,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         range:analysisRange,setRange,rangeEditor,openArchivePoint,sharedCursor:productCharts()?.getCursor(),onCursor:sharedCursor,onArchiveDay:notifyArchiveDay,
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
         frameLoader:at=>api("/parallel/frame?mode=prior&at="+encodeURIComponent(at)),
+        historyGrid:true,
         pairedHistoryLoader:loadPairedHistoryReport,
         commonHistoryLoader:(start,end)=>api("/history/range?net=1&method=aligned-v1&key=load_power&start="+
           encodeURIComponent(start)+"&end="+encodeURIComponent(end)),
