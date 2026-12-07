@@ -16,7 +16,6 @@ from time import monotonic
 import os
 from . import history_materialized as m
 from .common_power_history import load_history
-from .energy_common_window import COVERAGE_METHOD
 
 SCHEMA="rakurs-history-cache-v103-1"
 STEP=m.STEP
@@ -105,6 +104,19 @@ def refresh(db,loader,now,days=MAX_DAYS):
             s,rows=build(a,first)
             if s!=sig: raise ValueError("Mapping changed during backfill")
             pending.extend(rows)
+        # Repair a bounded interior hole after an interrupted refresh or
+        # extended downtime, before normal rotating revalidation.
+        existing_ticks=[row[0] for row in db.execute(
+            "SELECT tick FROM cache_bucket WHERE tick>=? AND tick<? ORDER BY tick",
+            (m.tick(lo),m.tick(tail_start)))]
+        gap=next(((a+S,b) for a,b in zip(existing_ticks,existing_ticks[1:])
+                  if b>a+S),None)
+        if gap:
+            a=m.EPOCH+timedelta(seconds=gap[0])
+            b=min(a+RECHECK,m.EPOCH+timedelta(seconds=gap[1]))
+            s,rows=build(a,b)
+            if s!=sig: raise ValueError("Mapping changed during repair")
+            pending.extend(rows)
         # Revalidate oldest historical buckets, even after backfill completes.
         # Late decoder writes are picked up on this bounded rotating scan.
         item=db.execute("SELECT tick FROM cache_bucket WHERE tick>=? AND tick<? "
@@ -124,8 +136,10 @@ def refresh(db,loader,now,days=MAX_DAYS):
         db.executemany("INSERT OR REPLACE INTO cache_bucket VALUES (?,?,?)",
                        [(key,epoch(now),payload) for key,payload in pending])
         db.execute("DELETE FROM cache_bucket WHERE tick<? OR tick>=?",(m.tick(lo),m.tick(hi)))
-    count=db.execute("SELECT COUNT(*) FROM cache_bucket").fetchone()[0]
-    return {"signature":sig,"first":lo,"last":hi,"stored_buckets":count,
+    first_tick,last_tick,count=db.execute(
+        "SELECT MIN(tick),MAX(tick),COUNT(*) FROM cache_bucket").fetchone()
+    return {"signature":sig,"first":m.EPOCH+timedelta(seconds=first_tick),
+            "last":m.EPOCH+timedelta(seconds=last_tick+S),"target_first":lo,"stored_buckets":count,
             "refreshed_buckets":len({key for key,_ in pending}),"mapping_rebuilt":replace}
 
 
@@ -238,7 +252,7 @@ def main():
             info=refresh(cache,loader,now,args.days)
             print(m.canonical_json({**info,"refresh_seconds":round(monotonic()-t,3)}),flush=True)
             if args.benchmark:
-                hi=m.floor_grid(now)
+                hi=m.floor_grid(now-timedelta(minutes=3))
                 lo=hi-timedelta(hours=24)
                 t=monotonic()
                 report=cached_report(args.sqlite,loader,lo,hi,now)
