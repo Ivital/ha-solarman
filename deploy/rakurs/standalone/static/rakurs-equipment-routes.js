@@ -190,7 +190,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
       timer=setTimeout(async()=>{
         if(!current(cycle)||frame!==frameRevision)return;
         try{
-          const data=await api("/parallel/frame?group=mppt&at="+encodeURIComponent(stamp));
+          const data=await api("/parallel/frame?group=mppt&mode=prior&at="+encodeURIComponent(stamp));
           if(!current(cycle)||frame!==frameRevision)return;
           trackers.replaceChildren(element("strong","solar-frame-time","MPPT · "+time(stamp)));
           for(const d of devices){
@@ -199,7 +199,11 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
             for(const n of [1,2]){
               const row=element("div","solar-tracker-row");row.appendChild(element("strong","","MPPT "+n));
               for(const [key,unit] of [["power","кВт"],["voltage","В"],["current","А"]]){
-                const r=values["pv"+n+"_"+key];row.appendChild(element("span","",r?.value_decimal!=null?pretty(Number(r.value_decimal),2)+" "+(r.unit||unit):"— "+unit));
+                const r=values["pv"+n+"_"+key],lag=r?.cursor_lag_us;
+                const valid=r?.value_decimal!=null&&r.value_decimal!==""&&Number.isFinite(Number(r.value_decimal))&&r.quality==="good"&&Number.isSafeInteger(lag)&&lag>=0&&lag<=90000000&&Number.isFinite(Date.parse(r.observed_at_utc));
+                const cell=element("span","",valid?pretty(Number(r.value_decimal),2)+" "+(r.unit||unit):"— "+unit);
+                if(valid){cell.title="Вимірювання · "+time(r.observed_at_utc)+" · Δt "+pretty(lag/1000000,3)+" с";cell.dataset.observedAt=r.observed_at_utc;cell.dataset.cursorLagUs=String(lag);if(lag>0)cell.appendChild(element("small","subtle"," · Δt "+pretty(lag/1000000,3)+" с"));}
+                row.appendChild(cell);
               }
               card.appendChild(row);
             }

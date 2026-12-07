@@ -226,7 +226,9 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"days":{"2026-11-24":{"1":{"kwh":"8","hours":24},"2":{"kwh":"10","hours":20}},**({"2026-11-25":{"1":{"kwh":None,"hours":24},"2":{"kwh":"0","hours":24}},"2026-11-26":{"1":{"kwh":"0","hours":24},"2":{"kwh":"0","hours":24}}} if scenario=="calendar-invalid" else {})},"kwp":{}})
         elif path == "/api/v1/parallel/frame" and args.get("group")==["mppt"]:
             at=args["at"][0]
-            self.reply({"devices":[{"device_key":d,"values":{"pv1_voltage":reading(322,"В",at)}} for d in (D1,D2)]})
+            prior=args.get("mode")==["prior"]
+            stamp=(datetime.fromisoformat(at.replace("Z","+00:00"))-timedelta(microseconds=543921)).isoformat().replace("+00:00","Z")
+            self.reply({"devices":[{"device_key":D1,"values":{"pv1_voltage":dict(reading(322,"В",stamp),quality="good",cursor_lag_us=543921)} if prior else {}},{"device_key":D2,"values":{"pv1_voltage":dict(reading(321,"В",at),quality="good",cursor_lag_us=0)}}]})
         elif path == "/api/v1/parallel/frame":
             at=args.get("at",[""])[0]
             mode=args.get("mode",["exact"])[0]
@@ -1203,6 +1205,8 @@ def run():
                             page.wait_for_selector(".solar-pane-technical .product-metric-catalog .metric")
                             assert page.locator(".solar-tracker-row").count()==4
                             assert "322 В" in page.locator(".solar-trackers").inner_text()
+                            assert page.locator(".solar-trackers [data-cursor-lag-us=\"543921\"]").count()==1
+                            assert "321 В" in page.locator(".solar-trackers").inner_text()
                             page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                             panel.locator(".product-echarts[data-engine=echarts]").first.wait_for()
                             assert panel.locator(".product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
