@@ -12,7 +12,7 @@ import json
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-PROFILE = ROOT / "custom_components/solarman/inverter_definitions/deye_p3.yaml"
+PROFILE = ROOT / "deploy/rakurs/reference/deye_p3.yaml"
 CATALOG = ROOT / "deploy/rakurs/modbus_full_catalog.json"
 REFERENCE = ROOT / "deploy/rakurs/standalone/static/register-reference-v1053.json"
 NUMERIC = {1, 2, 3, 4}

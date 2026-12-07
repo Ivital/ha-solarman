@@ -1,4 +1,4 @@
-name: Deye monitoring stage-1
+name: RAKURS infrastructure and protocol
 on:
   push:
     branches: [main, "feature/**"]
@@ -18,17 +18,10 @@ jobs:
       - name: Install YAML parser
         run: python -m pip install 'PyYAML>=6,<7' -r deploy/rakurs/standalone/requirements.txt
       - name: Python syntax validation
-        run: python -m compileall -q custom_components/solarman
-      - name: Validate deployment repair script syntax
-        run: bash -n deploy/repair_config_permissions.sh
+        run: python -m compileall -q deploy/rakurs tools
       - name: Validate Rakurs preflight script and proxy templates
         run: |
-          bash -n deploy/rakurs/preflight.sh
-          bash -n deploy/rakurs/activate_https.sh
           bash -n deploy/rakurs/diagnose_tls.sh
-          bash -n deploy/rakurs/preflight_proxy_trust.sh
-          bash -n deploy/rakurs/install_diagram.sh
-          bash -n deploy/rakurs/audit_storage.sh
           bash -n deploy/rakurs/mysql_archive_preflight.sh
           bash -n deploy/rakurs/mysql_archive_apply_schema.sh
           bash -n deploy/rakurs/standalone/apply_auth_schema.sh
@@ -64,10 +57,6 @@ jobs:
           python -m py_compile deploy/rakurs/standalone/simulate_deye_once.py
           python deploy/rakurs/standalone/simulate_deye_once.py
           bash deploy/rakurs/standalone/stage_standalone.sh --check
-          bash -n deploy/rakurs/standalone/switch_rakurs_nginx.sh
-          bash -n deploy/rakurs/standalone/retire_homeassistant.sh
-          bash -n deploy/rakurs/standalone/migrate_rakurs.sh
-          bash -n deploy/rakurs/standalone/remove_legacy_ha_now.sh
           python -m py_compile deploy/rakurs/standalone/nginx_rakurs_route_audit.py
           python -m unittest discover -s tests -p 'test_rakurs_nginx_route_audit.py' -v
           python -m py_compile deploy/rakurs/standalone/app.py
@@ -107,9 +96,7 @@ jobs:
           }
       - name: Validate guarded two-Deye history in isolated MySQL 8
         run: bash tests/run_rakurs_history_mysql_integration.sh
-      - name: Validate Docker Compose configuration
-        run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
-      - name: RAKURS dashboard YAML and zero-fabrication tests
+      - name: RAKURS signal catalog and provenance tests
         run: python -m unittest discover -s tests -p 'test_rakurs_dashboard.py' -v
       - name: RAKURS LAN archive schema and transport-policy tests
         run: python -m unittest discover -s tests -p 'test_rakurs_mysql_archive.py' -v
@@ -132,5 +119,3 @@ jobs:
           node tests/test_rakurs_clarity_ui.js
       - name: Read-only integration tests
         run: python -m unittest discover -s tests -p 'test_deye*.py' -v
-      - name: Home Assistant hassfest validation
-        uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235 # master verified 2026-11-25

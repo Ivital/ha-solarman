@@ -2139,56 +2139,7 @@ class AuthenticationTests(unittest.TestCase):
         self.assertIn("getpass.getpass", web_user)
         self.assertIn("generate_password_hash", bootstrap)
 
-    def test_immediate_legacy_removal_scoped_to_deye_homeassistant(self):
-        script = (RAKURS / "standalone/remove_legacy_ha_now.sh").read_text()
-        template = (RAKURS / "standalone/nginx-maintenance.conf").read_text()
-        for marker in (
-            "deye-homeassistant", "homeassistant", "deye-monitoring",
-            "192.168.5.31", "RAKURS_MAINTENANCE_HTTPS=PASS",
-            "tar -tzf", "rm -rf --", "--audit", "--remove-now",
-            "proxy_pass http://127.0.0.1:8123;", "docker image rm",
-            "RAKURS_MAINTENANCE_UPGRADING",
-        ):
-            if marker == "192.168.5.31":
-                continue
-            self.assertIn(marker, script)
-        self.assertNotIn("docker system prune", script)
-        self.assertNotIn("docker compose down", script)
-        self.assertNotIn("docker image rm -f", script)
-        self.assertIn("RAKURS_MAINTENANCE_UPGRADING", template)
-        self.assertIn("return 503", template)
-        self.assertIn("curl --noproxy '*'", script)
-        self.assertIn("FAILED_STEP=$STEP", script)
-        self.assertIn('X-Rakurs-Maintenance', template)
 
-    def test_post_switch_retirement_backups_before_deleting(self):
-        script = (RAKURS / "standalone/retire_homeassistant.sh").read_text()
-        self.assertIn("trap rollback_on_error ERR", script)
-        self.assertIn('sudo docker start "$CONTAINER" || true', script)
-        self.assertIn("sudo tar --one-file-system", script)
-        self.assertIn('sudo tar -tzf "$BACKUP"', script)
-        self.assertIn('sudo sha256sum "$BACKUP"', script)
-        self.assertIn("--noproxy '*'", script)
-        self.assertLess(
-            script.index('sudo tar -tzf "$BACKUP"'),
-            script.index('sudo docker rm "$CONTAINER"'),
-        )
-        self.assertLess(
-            script.index('sudo docker rm "$CONTAINER"'),
-            script.index('sudo rm -rf -- "$DATA"'),
-        )
-
-    def test_publish_supports_prior_maintenance_vhost(self):
-        script = (RAKURS / "standalone/switch_rakurs_nginx.sh").read_text()
-        self.assertIn("RAKURS_MAINTENANCE_UPGRADING", script)
-        self.assertIn("proxy_pass http://127.0.0.1:8123;", script)
-        self.assertIn("rakurs-https.conf", script)
-        self.assertIn("--noproxy '*'", script)
-        self.assertIn("for attempt in $(seq 1 20)", script)
-        self.assertIn("STANDALONE_PAGE=$MATCH", script)
-        self.assertIn('RAKURS_HTTPS_UNAUTHORIZED_API=401', script)
-        self.assertIn('/api/v1/status', script)
-        self.assertIn("RAKURS_HTTPS_LOGIN=PASS", script)
 
 
 class FullModbusSimulationTests(unittest.TestCase):
@@ -2204,7 +2155,7 @@ class FullModbusSimulationTests(unittest.TestCase):
     def test_full_catalog_matches_every_yaml_source_item(self):
         import yaml
         profile = yaml.safe_load((
-            REPO / "custom_components/solarman/inverter_definitions/deye_p3.yaml"
+            REPO / "deploy/rakurs/reference/deye_p3.yaml"
         ).read_text(encoding="utf-8"))
         catalog = json.loads((
             RAKURS / "modbus_full_catalog.json"

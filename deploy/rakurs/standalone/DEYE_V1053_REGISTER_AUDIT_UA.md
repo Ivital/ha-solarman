@@ -3,7 +3,7 @@
 ## Джерела
 
 1. Наданий власником DOCX: `MODBUS RTU三相储能通信规约V105.3-20240710-Lee_Dobson.docx`, зміни V105 від 10.07.2024, 63 сторінки.
-2. Наявний кодовий профіль `custom_components/solarman/inverter_definitions/deye_p3.yaml` і сформований `deploy/rakurs/modbus_full_catalog.json`, який прямо обмежений сімейством SG04LP3/SG01HP3; точну сумісність із SG05LP3 не встановлено.
+2. Наявний кодовий профіль `deploy/rakurs/reference/deye_p3.yaml` і сформований `deploy/rakurs/modbus_full_catalog.json`, який прямо обмежений сімейством SG04LP3/SG01HP3; точну сумісність із SG05LP3 не встановлено.
 3. Посібник інвертора SUN-14/20K-SG05LP3-EU-SM2 (для топології та роз’ємів, **не** доказ взаємної відповідності всіх регістрів).
 
 ## Підсумок перевірки всіх явно перелічених адрес
