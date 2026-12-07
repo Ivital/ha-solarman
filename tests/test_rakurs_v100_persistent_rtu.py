@@ -42,7 +42,7 @@ class PersistentTransportTest(unittest.TestCase):
             with self.session.session(self.endpoint, self.now+2.5, self.factory):
                 raise socket.timeout("fixture")
         first.close.assert_called_once()
-        with self.assertRaises(ConnectionError):
+        with self.assertRaises(rtu.ProbeDeferred):
             self.run_one()
         self.factory.assert_called_once()
         self.now += rtu.QUIET_SECONDS
@@ -90,9 +90,33 @@ class PersistentTransportTest(unittest.TestCase):
             self.run_one()
         self.factory.assert_called_once()
         self.assertIsNone(self.session.sock)
-        with self.assertRaises(ConnectionError):
+        with self.assertRaises(rtu.ProbeDeferred):
             self.run_one()
         self.factory.assert_called_once()
+
+    def test_admission_is_opt_in_and_defers_extended_without_wire_io(self):
+        old_enabled, old_session = rtu.enabled, rtu.collector_session
+        try:
+            rtu.enabled = False
+            rtu.collector_session = self.session
+            rtu.admit("rtu_tcp", 10358, 8)
+            rtu.activate()
+            rtu.admit("rtu_tcp", 604, 105)
+            with self.assertRaises(rtu.ProbeDeferred):
+                rtu.admit("rtu_tcp", 10358, 8)
+            with self.assertRaises(rtu.ProbeDeferred):
+                rtu.admit("rtu_tcp", 9999, 2)
+            rtu.admit("modbus_tcp", 10358, 8)
+            self.session.quiet_until = self.now + 5
+            self.assertTrue(rtu.quarantined())
+            with self.assertRaises(rtu.ProbeDeferred):
+                rtu.admit("rtu_tcp", 587, 8)
+            self.factory.assert_not_called()
+            self.now += 5
+            self.assertFalse(rtu.quarantined())
+            rtu.admit("rtu_tcp", 587, 8)
+        finally:
+            rtu.enabled, rtu.collector_session = old_enabled, old_session
 
     def test_explicit_close(self):
         first = self.run_one()
