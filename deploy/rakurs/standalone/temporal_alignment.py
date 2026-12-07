@@ -75,20 +75,24 @@ def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECO
         raise ValueError("Expected contiguous buckets")
     # Duplicate/conflicting timestamps are barriers, not silently dropped.
     unique=[]
-    for t,v in points:
+    for point in points:
+        if len(point)==2:t,v=point;revision=None
+        elif len(point)==3:t,v,revision=point
+        else:raise ValueError("Invalid counter sample shape")
         if t>cutoff:raise ValueError("Counter point beyond snapshot cutoff")
         if unique and t<unique[-1][0]:raise ValueError("Unsorted counter series")
         if unique and t==unique[-1][0]:
-            unique[-1]=(t,None)
-        else:unique.append((t,v))
+            unique[-1]=(t,None,None)
+        else:unique.append((t,v,revision))
     acc=[{"covered_us":0,"covered_kwh":ZERO,"interpolated":False,
           "segments":0,"max_gap_seconds":None,"reasons":set()} for _ in buckets]
     j=0
     gap_us=int(max_gap_seconds*1000000)
-    for (t0,v0),(t1,v1) in zip(unique,unique[1:]):
+    for (t0,v0,rev0),(t1,v1,rev1) in zip(unique,unique[1:]):
         dt=microseconds(t1-t0)
         if dt<=0:raise ValueError("Nonpositive segment")
         reason=("invalid" if v0 is None or v1 is None else
+                "mapping_change" if rev0!=rev1 else
                 "reset" if v1<v0 else "gap" if dt>gap_us else None)
         while j<len(buckets) and buckets[j][1]<=t0:j+=1
         k=j
