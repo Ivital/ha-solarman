@@ -44,3 +44,13 @@ assert.equal(reference([custom[1],{slot_no:1,device_key:"other"}]),null);
 assert.equal(reference([custom[1],{slot_no:2,device_key:custom[1].device_key}]),null);
 assert.equal(reference([{slot_no:1,device_key:""}]),null);
 console.log("SHARED_LIVE_REPORTS=PASS");
+
+// Current production V100 format. All three shared equipment cards must
+// use the same verified core, not the later BMS frame or one Deye alone.
+d=pair();const wide=d[0].paired_snapshot,core=new Date(now-3500).toISOString();
+Object.assign(wide,{batch_id:"v100p_"+"c".repeat(32),capture_layout:"wide_v100",frame_ids:[1,2,3,4],core_span_seconds:.5,battery_bms_skew_seconds:2.5,pair_skew_seconds:{battery:.5,bms:.5,ac:.5,load:.5}});
+Object.assign(wide.provisional_balance,{at:core,span_seconds:.5});
+r=get(d);assert.equal(r.battery_power.value_decimal,2.5);assert.equal(r.battery_current.value_decimal,48);assert.equal(r.grid_power.value_decimal,0);assert.equal(r.load_power.value_decimal,2.4);
+for(const key of ["battery_power","grid_power","load_power","battery_current"])assert.equal(r[key].observed_at_utc,core);
+wide.frame_ids.pop();assert.equal(Object.keys(get(d)).length,0);
+console.log("RAKURS_V105_WIDE_EQUIPMENT_CARDS=PASS");
