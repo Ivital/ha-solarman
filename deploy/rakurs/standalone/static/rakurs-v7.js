@@ -680,7 +680,7 @@
    if(!control.contains(slider))control.replaceChildren(row,slider,put(h("div","rv7-playback-actions"),play,restore));
    else control.querySelector("label").replaceChildren(...Array.from(row.childNodes));
   }
-  async function fetchSeries(){
+  async function fetchSeries(seekObserved=false){
    const current=++revision;frameRevision++;scope.historyBusy=true;
    stopPlayback();disposeChart();
    chartbox.replaceChildren(h("div","rv7-chart-status","Завантаження архіву…"));
@@ -726,6 +726,14 @@
    series=planned.map((item,i)=>({...item,
     points:got[i].status==="fulfilled"?got[i].value.points:[],resolution:got[i].status==="fulfilled"?got[i].value.resolution:null}));
    baseTimes=Array.from(new Set(series.filter(line=>!line.diagnostic).flatMap(line=>line.points.map(p=>p.timestamp)))).sort();
+   // A typed archive minute is a lookup of observed records, not of the
+   // synthetic midpoints used to plot common power interval estimates.
+   if(seekObserved){
+    const observed=series.filter(line=>!line.diagnostic&&!line.common).flatMap(line=>line.points)
+      .filter(p=>Number.isFinite(p.number)&&Date.parse(p.timestamp)<=endTime)
+      .map(p=>p.timestamp).sort();
+    chosenTime=observed.at(-1)||null;
+   }
    for(const line of series.filter(item=>!item.diagnostic)){
     const button=h("button","rv7-series-button");button.type="button";button.dataset.series=line.id;button.style.setProperty("--series-color",line.color);
     button.setAttribute("aria-pressed",String(views.has(line.id)));
@@ -741,7 +749,7 @@
    }
    chart();
   }
-  scope.seekMinute=at=>{if(!hasRange||!Number.isFinite(at)||at>latest+59999)return false;stopPlayback();endTime=Math.min(at,latest);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);config.onCursor?.(null);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=true;fetchSeries();return true;};
+  scope.seekMinute=at=>{if(!hasRange||!Number.isFinite(at)||at>latest+59999)return false;stopPlayback();endTime=Math.min(at,latest);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);config.onCursor?.(null);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=true;fetchSeries(true);return true;};
   function drawRanges(){
    ranges.replaceChildren();
    for(const [value,label] of [[24,"24 год"],[72,"3 дні"],[168,"7 днів"]]){
