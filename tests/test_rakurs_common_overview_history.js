@@ -153,3 +153,20 @@ test("actual system history request helper uses one net request per day",async()
  await assert.rejects(read({start:T,end:T+DAY},()=>true),/Cancelled/);
  assert.equal(calls.length,2);
 });
+
+test("aligned multi-day loading runs at most two reads and preserves chronological order",async()=>{
+ let running=0,peak=0,calls=0;
+ const all=await M.loadAlignedHistory(async(a,b)=>{
+   calls++;running++;peak=Math.max(peak,running);
+   await new Promise(resolve=>setTimeout(resolve,Date.parse(a)===T?25:5));
+   running--;return report(a,b);
+ },T,T+3*DAY);
+ assert.equal(calls,3);assert.equal(peak,2);
+ assert.equal(all.pv.length,864);
+ assert.ok(all.pv.every((p,i)=>i===0||p.timestamp>all.pv[i-1].timestamp));
+ let stopped=false,started=0;
+ await assert.rejects(M.loadAlignedHistory(async(a,b)=>{
+   started++;stopped=true;return report(a,b);
+ },T,T+7*DAY,()=>stopped),/Cancelled/);
+ assert.equal(started,1);
+});
