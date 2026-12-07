@@ -31,7 +31,13 @@ class _SegmentCursor:
         self.last_value=None
 
     def pair(self,left,right):
-        i=bisect_right(self.times,left)-1
+        # The cursor only moves forward during a sorted knot walk.
+        i=self.index
+        if i<0 or i>=len(self.times) or left<self.times[i]:
+            i=bisect_right(self.times,left)-1
+        else:
+            while i+1<len(self.times) and self.times[i+1]<=left:
+                i+=1
         if i!=self.index:
             self.index=i
             self.segment=None
@@ -49,6 +55,10 @@ class _SegmentCursor:
         t,u,a,delta,dt=self.segment
         if right>u:
             return None
+        if not delta:
+            self.last_time=right
+            self.last_value=a
+            return a,a
         aa=(self.last_value if self.last_time==left else
             a+delta*seconds(left-t)/dt)
         bb=a+delta*seconds(right-t)/dt
@@ -57,7 +67,7 @@ class _SegmentCursor:
         return aa,bb
 
 
-def estimate_window(streams,lo,hi):
+def estimate_window(streams,lo,hi,*,branch_channels=CHANNELS):
     if hi<=lo:
         raise ValueError("Invalid interval")
     points={k:streams.get(k,[]) for k in KEYS}
@@ -67,7 +77,8 @@ def estimate_window(streams,lo,hi):
     knots=sorted({lo,hi}|{t for ts in times.values() for t in ts if lo<t<hi})
     covered=D(0)
     n=0
-    branch={k:[D(0),D(0)] for k in KEYS}
+    branch_keys=tuple(k for k in KEYS if k[1] in branch_channels)
+    branch={k:[D(0),D(0)] for k in branch_keys}
     net={ch:[D(0),D(0)] for ch in CHANNELS}
     cursors={k:_SegmentCursor(points[k],times[k],k[1] in ("pv","load"))
              for k in KEYS}
@@ -83,7 +94,8 @@ def estimate_window(streams,lo,hi):
         duration=seconds(right-left)
         covered+=duration
         n+=1
-        for k,(a,b) in pairs.items():
+        for k in branch_keys:
+            a,b=pairs[k]
             pos,neg=signed_area(a,b,duration)
             branch[k][0]+=pos
             branch[k][1]+=neg
@@ -104,11 +116,13 @@ def estimate_window(streams,lo,hi):
         return result
     def directional(v):
         return {"positive_kwh":v[0],"negative_kwh":v[1]}
-    result["branches"]={str(did):{ch:directional(branch[did,ch]) for ch in CHANNELS}
+    result["branches"]={str(did):{ch:directional(branch[did,ch]) for ch in branch_channels}
                         for did in (1,2)}
     result["net"]={ch:directional(net[ch]) for ch in CHANNELS}
     result["directional_cancellation"]={}
     for ch in ("battery","grid"):
+        if ch not in branch_channels:
+            continue
         gross_pos=branch[1,ch][0]+branch[2,ch][0]
         gross_neg=branch[1,ch][1]+branch[2,ch][1]
         result["directional_cancellation"][ch]={
