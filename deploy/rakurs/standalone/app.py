@@ -635,7 +635,7 @@ def inverter_analytics_report(samples,devices,start,end,aligned=False):
                           "absolute_difference":inverter_sample_statistics([(t,abs(a-b)) for t,a,b in pairs])}
     aligned_comparisons={}
     if aligned:
-        from .temporal_alignment import paired_signal_frames,MAX_PAIR_SKEW_SECONDS
+        from .temporal_alignment import paired_signal_frames,MAX_PAIR_SKEW_SECONDS,TEMPERATURE_PAIR_SKEW_SECONDS
         for key in INVERTER_ANALYTICS_KEYS:
             pairs=paired_signal_frames(ordered_frames,key)
             n1=sum((1,key) in f for _,f in ordered_frames)
@@ -647,7 +647,7 @@ def inverter_analytics_report(samples,devices,start,end,aligned=False):
                 "matched_pairs":len(pairs),"slot1_samples":n1,"slot2_samples":n2,
                 "unmatched_slot1":n1-len(pairs),"unmatched_slot2":n2-len(pairs),
                 "max_skew_seconds":max((abs((t-u).total_seconds()) for t,a,u,b in pairs),default=None),
-                "allowed_skew_seconds":MAX_PAIR_SKEW_SECONDS}
+                "allowed_skew_seconds":TEMPERATURE_PAIR_SKEW_SECONDS if key=="inverter_temperature" else MAX_PAIR_SKEW_SECONDS}
     inverters=[]
     for d in sorted(devices,key=lambda d:d["slot_no"]):
         slot=int(d["slot_no"])
@@ -682,7 +682,7 @@ def inverter_analytics_report(samples,devices,start,end,aligned=False):
             "active_power_floor_kw":Decimal("0.1"),"method":"exact_timestamp_unweighted_sample_statistics",
             "efficiency_verified":False,"physical_topology_verified":False,
             **({"aligned_comparisons":aligned_comparisons,
-                "comparison_method":"mutual_nearest_unique_2s_unweighted",
+                "comparison_method":"mutual_nearest_unique_signal_tolerance_unweighted_v2",
                 "comparison_physical_simultaneity_verified":False} if aligned else {})}
 
 
