@@ -40,6 +40,7 @@ WORK=$(mktemp -d /tmp/rakurs-v103-deploy.XXXXXXXX)
 TESTROOT=$(runuser -u rakurs -- mktemp -d /tmp/rakurs-v103-check.XXXXXXXX)
 CANDIDATE="$TESTROOT/deploy/rakurs"
 ARMED=0
+CACHE_CREATED=0
 BACKUP=
 pid(){ systemctl show "$1" -p MainPID --value; }
 ready(){
@@ -73,7 +74,11 @@ restore(){
     cp -a "$BACKUP/public/." "$PUBLIC/" || return 1
     for f in "${BACKEND[@]}"; do cp -a "$BACKUP/web/$f" "$WEB/$f" || return 1; done
     for f in "${NEW[@]}"; do rm -f "$WEB/$f" || return 1; done
-    # Retain the derived cache for diagnosis; it is no longer enabled.
+    # Preserve only the newly created derived cache for diagnosis, and make
+    # a retry possible. Never overwrite an existing unrelated cache.
+    if [[ "$CACHE_CREATED" == 1 && -e "$CACHE/history.sqlite3" ]]; then
+        mv "$CACHE/history.sqlite3" "$BACKUP/history-cache.failed.sqlite3" || return 1
+    fi
     systemctl daemon-reload || return 1
     systemctl start "$UNIT" || return 1
     ready && verify_http "$WORK/base" || return 1
@@ -109,7 +114,7 @@ for f in common_power_history.py energy_common_window.py; do
 done
 for f in "${ASSETS[@]}"; do cmp "$WORK/base/static/$f" "$PUBLIC/$f"; done
 for f in "${NEW[@]}"; do test ! -e "$WEB/$f"; done
-for f in "$DROP" "$SYSTEM/$BUILDER" "$SYSTEM/$TIMER"; do test ! -e "$f"; done
+for f in "$DROP" "$SYSTEM/$BUILDER" "$SYSTEM/$TIMER" "$CACHE/history.sqlite3"; do test ! -e "$f"; done
 for f in app.js app-stable-20261124.js; do
     test "$(readlink "$WEB/static/$f")" = app-parallel-twin-20261125.js
     test "$PUBLIC/$f" -ef "$PUBLIC/app-parallel-twin-20261125.js"
@@ -234,6 +239,7 @@ for f in app.js app-stable-20261124.js; do
 done
 install -d -o rakurs -g rakurs -m 0700 "$CACHE"
 test ! -e "$CACHE/history.sqlite3"
+CACHE_CREATED=1
 install -o rakurs -g rakurs -m 0600 "$TESTROOT/history.sqlite3" "$CACHE/history.sqlite3"
 install -d -m 0755 "$(dirname "$DROP")"
 install -m 0644 "$WORK/history.conf" "$DROP"
