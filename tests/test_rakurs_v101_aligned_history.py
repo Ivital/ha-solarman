@@ -10,6 +10,46 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
 from standalone.common_power_history import build_history, KEYS
 
 class AlignedHistoryTest(unittest.TestCase):
+    def test_aligned_loader_parameterizes_percent_unit(self):
+        from unittest.mock import patch
+        from standalone import common_power_history as m
+        lo=datetime(2026,12,7)
+        hi=lo+timedelta(minutes=5)
+        devices=[dict(id=i,slot_no=i,modbus_address=i,kind="inverter",
+                      member_verified=1,transport_verified=1,
+                      serial_number=str(i),device_key="d"+str(i)) for i in (1,2)]
+        bindings={k:dict(field_key=k[1],mapping_revision="r1") for k in KEYS}
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self,*args): pass
+            def execute(self,sql,args=None):
+                # PyMySQL applies percent formatting even for an empty tuple.
+                rendered=sql if args is None else sql % tuple(repr(v) for v in args)
+                if "UTC_TIMESTAMP" in rendered:
+                    self.rows=[{"utc":hi+timedelta(seconds=25)}]
+                elif "rakurs_decoder_bindings" in rendered:
+                    if args!=("p3_0155","%"):
+                        raise AssertionError("SOC field and unit must be bound parameters")
+                    self.rows=[dict(device_id=i,field_id=155,mapping_revision="r1",
+                                    signal_id=i,source_serial=str(i),
+                                    field_key="p3_0155",unit="%") for i in (1,2)]
+                else:
+                    self.rows=[]
+            def fetchall(self): return self.rows
+        class DB:
+            def cursor(self): return Cursor()
+            def rollback(self): pass
+            def close(self): pass
+        def points(query,b,lo,hi,now):
+            value=D(71) if b.get("unit")=="%" else D(2)
+            return [(lo+timedelta(seconds=i),value) for i in range(0,301,30)]
+        with patch.object(m,"select_bindings",return_value=bindings), \
+             patch.object(m,"query_common_points",side_effect=points):
+            result=m.load_history(DB,devices,lo,hi,aligned=True)
+        self.assertEqual(result["state"],"estimated")
+        self.assertEqual(result["buckets"][0]["aligned_values"]["soc"],D(71))
+        self.assertEqual(result["buckets"][0]["aligned_values"]["soc-other"],D(71))
+        self.assertEqual(len(result["soc_sources"]),2)
     def test_power_soc_same_intervals(self):
         lo=datetime(2026,12,7)
         hi=lo+timedelta(minutes=15)
