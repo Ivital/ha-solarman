@@ -65,3 +65,48 @@ for(const edit of [p=>p.frame_ids.push(5),p=>p.capture_layout="legacy_v96",p=>p.
  const p=wideFixture();edit(p);assert.notEqual(M.pairedBalance(snap(p)).state,"available");
 }
 console.log("RAKURS_V105_WIDE_LIVE_VALIDATION=PASS");
+
+function fullWideFixture(){
+ const p=wideFixture(),b=p.provisional_balance;
+ const vals=[{pv_power:1500,load_power:1400,battery_power:-50,grid_power:50,battery_soc:80},
+ {pv_power:1686,load_power:1474,battery_power:-56,grid_power:48,battery_soc:81}];
+ const map={pv_power:"p3_0220",load_power:"p3_0211",battery_power:"p3_0156",grid_power:"p3_0168",battery_soc:"p3_0155"};
+ p.devices=vals.map((row,i)=>({device_id:i+1,fields:Object.fromEntries(Object.entries(row).map(([k,value])=>[map[k],{value,unit:k==="battery_soc"?"%":"W",signal_key:k,observed_at_utc:i?b.at:p.first_at,frame_id:i+1,mapping_revision:"a".repeat(64)}]))}));
+ return p;
+}
+function liveView(p=fullWideFixture(),clock=now,active=true){
+ const devices=[1,2].map(n=>({device_key:"deye_inverter_"+n,slot_no:n,kind:"inverter",paired_snapshot:p,
+  values:Object.fromEntries(["pv_power","load_power","battery_power","grid_power","battery_soc"].map(k=>[k,{value_decimal:k==="battery_soc"?77:9,unit:k==="battery_soc"?"%":"кВт",observed_at_utc:last,quality:"good",ingest_source:"rakurs_verified_decoder",register_verified:true,report_only:k!=="pv_power"&&k!=="battery_soc"}]))}));
+ return M.snapshot({devices,status:{collector_active:active},now:clock});
+}
+const live=liveView();
+assert.ok(live.live_pair);
+assert.equal(live.data_state,"live");
+assert.equal(live.system_verified,false);
+assert.equal(live.warnings.length,0);
+assert.equal(live.latest_devices[0].values.load_power.value_decimal,9);
+assert.equal(live.reports.load_power.reports[0].number,1.4);
+assert.equal(live.sources[1].reading.number,1.686);
+assert.equal(live.reports.battery_soc.reading.number,80);
+assert.equal(live.reports.battery_soc.reports[1].number,81);
+for(const key of ["load_power","battery_power","grid_power"]){
+ const r=M.overviewReading(live,key);
+ assert.equal(r.number,M.pairedBalance(live).totals[key]);
+ assert.equal(r.scope,"paired_live_estimate");
+ assert.equal(r.observed_at_utc,null);
+ assert.equal(r.register_verified,false);
+ assert.equal(r.estimated,true);
+ assert.equal(live.reports[key].comparison.status,"paired");
+ assert.deepEqual(r.sample_times_utc,[first,fullWideFixture().provisional_balance.at]);
+}
+assert.equal(M.overviewFlow(live,"battery_power").direction,"forward");
+assert.equal(M.overviewFlow(live,"grid_power").direction,"reverse");
+assert.equal(M.overviewFlow(live,"load_power").direction,"forward");
+for(const edit of [p=>delete p.devices[0].fields.p3_0155,p=>p.devices[1].fields.p3_0211.value=999,p=>p.devices[0].fields.p3_0220.frame_id=2,p=>p.devices[0].fields.p3_0168.mapping_revision="bad",p=>p.devices[1].fields.p3_0155.value=101,p=>p.state="incomplete_batch"]){
+ const p=fullWideFixture();edit(p);const invalid=liveView(p);
+ assert.equal(invalid.live_pair,null);
+ assert.notEqual(M.overviewReading(invalid,"load_power").scope,"paired_live_estimate");
+}
+assert.equal(liveView(fullWideFixture(),Date.parse(first)+120002).live_pair,null);
+assert.equal(liveView(fullWideFixture(),now,false).live_pair,null);
+console.log("RAKURS_V114_LIVE_PAIR_OVERVIEW=PASS");

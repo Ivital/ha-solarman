@@ -99,12 +99,20 @@
   }
   function snapshot(config={}){
     const now=Number.isFinite(config.now)?config.now:Date.now();
-    const devices=(Array.isArray(config.devices)?config.devices:[])
+    let devices=(Array.isArray(config.devices)?config.devices:[])
       .filter(d=>d&&[1,2].includes(Number(d.slot_no)))
       .sort((a,b)=>Number(a.slot_no)-Number(b.slot_no));
+    const latestDevices=devices;
     const bySlot=new Map(devices.map(d=>[Number(d.slot_no),d]));
     const archivePair=config.archivePair&&verifiedArchivePairs.has(config.archivePair)&&devices.length===2&&
       devices.every((d,i)=>Number(d.slot_no)===i+1&&ARCHIVE_PAIR_KEYS.every(k=>d.values?.[k]===config.archivePair.devices[i][k]))?config.archivePair:null;
+    const livePair=!archivePair&&config.status?.collector_active===true&&devices.length===2&&
+      devices.every(d=>d.paired_snapshot===devices[0].paired_snapshot)?
+      livePairProjection({devices,paired_mode:true,paired_snapshot:devices[0].paired_snapshot,data_state:"live",now_utc_ms:now}):null;
+    if(livePair){
+      devices=devices.map((d,i)=>({...d,values:{...d.values,...livePair.devices[i]}}));
+      for(const d of devices)bySlot.set(Number(d.slot_no),d);
+    }
     // One archive channel for the common bus, independent of the detail-page picker.
     const sharedDevice=devices[0]||null;
     const fallbackUnscoped=!sharedDevice&&Object.keys(config.fallbackValues||{}).length>0;
@@ -116,7 +124,7 @@
     for(const key of SHARED_KEYS){
       const byDevice=devices.map(device=>read(device.values,key,device));
       const primary=byDevice[0]||read(config.fallbackValues||{},key,null);
-      const comparison=archivePair?{status:"paired",delta:Math.abs(byDevice[0].number-byDevice[1].number),unit:byDevice[0].unit}:reportDifference(byDevice);
+      const comparison=archivePair||livePair?{status:"paired",delta:Math.abs(byDevice[0].number-byDevice[1].number),unit:byDevice[0].unit}:reportDifference(byDevice);
       reports[key]={
         key,reading:primary,
         reports:byDevice,conflict:comparison.status==="aligned"&&differing(byDevice.find(r=>Number(r.slot_no)===1),byDevice.find(r=>Number(r.slot_no)===2)),
@@ -178,7 +186,7 @@
       paired_mode:config.status?.collector_active!==false&&devices.some(d=>Object.prototype.hasOwnProperty.call(d,"paired_snapshot")),
       paired_snapshot:devices.length===2&&devices.every(d=>d.paired_snapshot===devices[0].paired_snapshot)
         ?devices[0].paired_snapshot:null,
-      archive_pair:archivePair,archive_pair_requested:config.archivePairRequested===true,
+      archive_pair:archivePair,archive_pair_requested:config.archivePairRequested===true,live_pair:livePair,latest_devices:latestDevices,
       devices,sharedDevice,source:"MySQL",data_state:isLive?"live":validReadings.length?"archive":"missing",
       updated_at_utc:last,now_utc_ms:now,generated,system_verified:systemVerified,
       show_aggregate_pv:alignedPv&&devices.length===2&&devices[0].device_key!==devices[1].device_key&&devices.every(d=>!d.telemetry_error)&&sources.every(x=>freshPhysical(x.reading)&&x.reading.number>=0&&["кВт","kW"].includes(x.reading.unit)),
@@ -282,6 +290,43 @@
        .some(([v,w])=>NUM(w)===null||Math.abs(v-NUM(w))>1e-7))return {...missing,state:"invalid"};
     return {...missing,state:"available",batch_id:p.batch_id,first_at:p.first_at,at:b.at,
       span_seconds:core,totals,incoming,outgoing,residual,threshold,review:Math.abs(residual)>threshold};
+  }
+  // The server's complete, wire-verified native-grid batch must also
+  // contain the exact per-device field evidence used by the plotted sums.
+  // Never reuse a latest-per-field sample to complete a rejected packet.
+  function livePairProjection(snap){
+    const b=pairedBalance(snap),p=snap.paired_snapshot;
+    if(b.state!=="available"||p.provisional_balance.grid_source!=="native_grid_report"||
+      !Array.isArray(p.devices)||p.devices.length!==2||snap.devices.some((d,i)=>Number(d.slot_no)!==i+1))return null;
+    const wide=p.capture_layout==="wide_v100",lo=historyMicros(p.first_at),hi=historyMicros(b.at);
+    if(!Number.isSafeInteger(lo)||!Number.isSafeInteger(hi))return null;
+    const nativeKeys=["p3_0168","p3_0179","p3_0184","p3_0194","p3_0200","p3_0219","p3_0220","p3_0221","p3_0222","p3_0223","p3_0224"];
+    const values=[];
+    for(let i=0;i<2;i++){
+      const dev=p.devices[i],fields=dev?.fields;
+      if(dev?.device_id!==i+1||!fields||typeof fields!=="object")return null;
+      const native=nativeKeys.filter(k=>fields[k]?.signal_key==="grid_power"&&fields[k]?.unit==="W");
+      if(native.length!==1)return null;
+      const mapping={pv_power:"p3_0220",load_power:"p3_0211",battery_power:"p3_0156",battery_soc:"p3_0155",grid_power:native[0]};
+      const row={};
+      for(const key of ARCHIVE_PAIR_KEYS){
+        const f=fields[mapping[key]],value=NUM(f?.value),stamp=historyMicros(f?.observed_at_utc);
+        const frame=i+(wide?0:key==="load_power"?6:key==="pv_power"||key==="grid_power"?4:0);
+        if(value===null||!Number.isSafeInteger(stamp)||stamp<lo||stamp>hi||
+          f.frame_id!==p.frame_ids[frame]||!/^[0-9a-f]{64}$/.test(f.mapping_revision||"")||
+          f.unit!==(key==="battery_soc"?"%":"W")||
+          (key==="battery_soc"?(value<0||value>100):Math.abs(value)>120000)||
+          (["pv_power","load_power"].includes(key)&&value<0))return null;
+        row[key]=Object.freeze({value_decimal:value/(key==="battery_soc"?1:1000),unit:key==="battery_soc"?"%":"кВт",
+          observed_at_utc:microsStamp(stamp),quality:"good",ingest_source:"rakurs_verified_decoder",
+          register_verified:true,sign_verified:false,report_only:SHARED_KEYS.includes(key)&&key!=="battery_soc"});
+      }
+      if(wide&&ARCHIVE_PAIR_KEYS.some(k=>row[k].observed_at_utc!==microsStamp(i===0?lo:hi)))return null;
+      values.push(Object.freeze(row));
+    }
+    if(POWER_KEYS.some(k=>Math.abs(values[0][k].value_decimal+values[1][k].value_decimal-b.totals[k])>1e-8))return null;
+    return Object.freeze({batchId:b.batch_id,at:microsStamp(lo),lastAt:microsStamp(hi),
+      devices:Object.freeze(values),totals:Object.freeze(b.totals)});
   }
   function normalizeHistory(points){
     if(!Array.isArray(points))return [];
@@ -598,11 +643,11 @@
   // archived batch. Independent reports remain in snap.reports, including
   // both measured times. A derived sum is NOT an observed register value.
   function overviewReading(snap,key){
-    const pair=snap?.archive_pair;
-    if(!verifiedArchivePairs.has(pair)||!["load_power","grid_power","battery_power"].includes(key))
+    const archive=verifiedArchivePairs.has(snap?.archive_pair),pair=archive?snap.archive_pair:snap?.live_pair;
+    if(!pair||(!archive&&pairedBalance(snap).state!=="available")||!["load_power","grid_power","battery_power"].includes(key))
       return snap?.reports?.[key]?.reading??null;
     return Object.freeze({key,number:pair.totals[key],unit:"кВт",valid:true,
-      scope:"paired_archive_estimate",quality:"archive",reported_quality:"estimated",
+      scope:archive?"paired_archive_estimate":"paired_live_estimate",quality:archive?"archive":"live",reported_quality:"estimated",
       coordinate_at_utc:pair.at,observed_at_utc:null,
       sample_times_utc:Object.freeze(pair.devices.map(d=>d[key].observed_at_utc)),
       batch_id:pair.batchId,estimated:true,register_verified:false,
@@ -610,13 +655,14 @@
   }
   function overviewFlow(snap,key){
     const r=overviewReading(snap,key);
-    if(r?.scope!=="paired_archive_estimate")return reportedFlow(snap,key);
-    // The label describes the algebraic sign; it does not commission a site
-    // meter or authorize animation of an unverified shared physical flow.
+    if(!["paired_archive_estimate","paired_live_estimate"].includes(r?.scope))return reportedFlow(snap,key);
+    // Live arrows depict the signed estimate, not a commissioned site meter.
+    // Historical estimates retain the existing conservative animation policy.
     const label=Math.abs(r.number)<REPORT_DEADBAND_KW?"Мала потужність":
       key==="load_power"?"Споживання":key==="battery_power"?
       (r.number>0?"Розряд":"Заряд"):(r.number>0?"Імпорт":"Експорт");
-    return {direction:Math.abs(r.number)<REPORT_DEADBAND_KW?"none":"unknown",label:label+" · сума звітів"};
+    const direction=Math.abs(r.number)<REPORT_DEADBAND_KW?"none":r.scope==="paired_live_estimate"?(key==="load_power"?"forward":r.number>0?"reverse":"forward"):"unknown";
+    return {direction,label:label+" · сума звітів"};
   }
   function reportedInverterFlows(snap){
     const strict=inverterFlows(snap);
