@@ -2302,11 +2302,16 @@ def run():
                 payload=response.json()
                 assert payload["frame_mode"]=="prior" and payload["aggregate_verified"] is False
                 assert payload["devices"][1]["values"]["pv_power"]["cursor_lag_us"]==7000000
-                page.wait_for_function("document.querySelector(\".rv7-mobile [data-node=pv1] .rv7-node-value\").textContent.includes(\"5,1 кВт\")")
+                # The raw prior frame remains available for diagnostics, but
+                # an empty paired report must not populate the shared diagram.
+                page.wait_for_function("""()=>document.querySelector(".rv7-pill.is-archive")&&[1,2].every(i=>document.querySelector('.rv7-mobile [data-node=pv'+i+'] .rv7-node-value')?.textContent.trim()==="—")""")
+                assert page.locator(".rv7-mobile [data-node=pv1] .rv7-node-value").text_content().strip()=="—"
+                assert page.locator(".rv7-mobile [data-node=pv2] .rv7-node-value").text_content().strip()=="—"
                 assert page.locator(".rv7-chart-stat").filter(has_text="PV 2").locator("strong").text_content()=="—"
                 load=page.locator(".rv7-chart-stat").filter(has_text="Будинок")
                 assert load.locator("strong").text_content()=="—"
                 dense.close();print("RAKURS_ADAPTIVE_CHART_PRIOR_FRAME_LAG_AND_MISSING=PASS")
+                print("RAKURS_V133_UNPAIRED_PRIOR_FRAME_NOT_PUBLISHED=PASS")
                 for scenario in ["d2-down", "empty", "legacy-down"]:
                     server.scenario = scenario
                     context = browser.new_context(viewport={"width": 390, "height": 844})
