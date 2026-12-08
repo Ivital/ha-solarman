@@ -1781,7 +1781,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   host.appendChild(box);
 }
 function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,anchor=null){
-  const preferred={pv:["pv_power","pv1_power","pv2_power","pv1_voltage","pv2_voltage","pv1_current","pv2_current"],battery:["battery_soc","battery_soh","battery_power","battery_temperature","bms_max_charge_current","bms_max_discharge_current"],grid:["grid_power","grid_frequency","grid_l1_voltage","grid_l2_voltage","grid_l3_voltage"],load:["load_power","load_l1_power","load_l2_power","load_l3_power"],inverter:["inverter_temperature","output_power","output_l1_current","output_l2_current","output_l3_current"]};
+  const preferred={pv:["pv_power","pv1_power","pv2_power","pv1_voltage","pv2_voltage","pv1_current","pv2_current"],battery:["battery_soc","battery_soh","battery_power","battery_voltage","battery_temperature","bms_soc","bms_voltage","bms_temperature","bms_current","bms_charge_voltage","bms_charge_current","bms_discharge_current","bms_max_charge_current","bms_max_discharge_current"],grid:["grid_power","grid_frequency","grid_l1_voltage","grid_l2_voltage","grid_l3_voltage"],load:["load_power","load_l1_power","load_l2_power","load_l3_power"],inverter:["inverter_temperature","output_power","output_l1_current","output_l2_current","output_l3_current","generator_total_hours","generator_day_hours"],generator:["generator_total_hours","generator_day_hours"]};
   const options=(preferred[groups[0]]||[]).map(key=>items.find(i=>i.key===key)).filter(i=>i&&known.has(i.key));if(!options.length)return;
   const panel=element("details","product-analytics product-equipment-history");panel.appendChild(element("summary","","Динаміка параметрів"));
   const select=element("select","");select.setAttribute("aria-label","Показник обладнання");for(const i of options){const opt=element("option","",i.label);opt.value=i.key;select.appendChild(opt);}select.value=options[0].key;
@@ -1810,10 +1810,11 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,
         r=await api((active?"/history/range?key="+encodeURIComponent(key)+"&"+rangeQuery(active):"/history?key="+encodeURIComponent(key)+"&hours="+period.value+"&anchor=latest")+"&resolution=auto"+(sharedDevice?"&device="+encodeURIComponent(sharedDevice):""));
       }
       if(current(cycle)&&token===revision&&panel.open){
-        const label=common?(options.find(x=>x.key===key)?.label||key)+" · середнє за інтервал обох Deye":undefined;
-        const chart=interactiveChart(r.points||[],common?"кВт":r.signal?.unit||options.find(x=>x.key===key)?.unit||"",{key,...(common?{...range,label,maxGap:300000}:active||{})});
+        const label=common?(options.find(x=>x.key===key)?.label||key)+" · середнє за інтервал обох Deye":r.history_source==="verified_modbus_fields"?options.find(x=>x.key===key)?.label:undefined;
+        const chart=interactiveChart(r.points||[],common?"кВт":r.signal?.unit||options.find(x=>x.key===key)?.unit||"",{key,...(common?{...range,label,maxGap:300000}:active||{}),...(r.history_source==="verified_modbus_fields"?{label,...(r.resolution==="raw"?{maxGap:120000}:{})}:{})});
         body.replaceChildren(chart);
         if(common)body.appendChild(element("p","subtle","Розрахункова сума звітів · неповні інтервали не показано."));
+        if(r.history_source==="verified_modbus_fields")body.appendChild(element("p","subtle","Архів підтверджених звітів Modbus · чинна ревізія декодера · первинний час вимірювання"+(key==="bms_current"?" · напрямок струму не підтверджено":"")+(r.resolution==="extrema"?" · фактичні піки та мінімуми":"")+"."));
       }
     }catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Історія недоступна","Повторіть запит."));}
   }
@@ -1955,7 +1956,12 @@ async function renderGroup(groups, title, cycle) {
   }
   if(!solar)renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null,batteryPassport);
   if(solar)technical.appendChild(element("h2","","Останні параметри · Deye №"+state.selectedSlotNo));
-  if(!sharedRoute||sharedDevice)renderEquipmentHistory(groups,items,known,cycle,sharedDevice,technical,sharedAnchor);
+  const historyKnown=new Set(known);
+  if(projectedValues){
+    if(projectedSlot===1&&battery){historyKnown.add("bms_current");historyKnown.add("bms_temperature");}
+    if(groups.includes("generator")){historyKnown.add("generator_total_hours");historyKnown.add("generator_day_hours");}
+  }
+  if(!sharedRoute||sharedDevice)renderEquipmentHistory(groups,items,historyKnown,cycle,sharedDevice,technical,sharedAnchor);
   technical.appendChild(controls);
   const list = element("div", "metric-list product-metric-catalog");
   const entries = [];

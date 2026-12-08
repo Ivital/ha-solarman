@@ -1228,6 +1228,113 @@ def chart_payload(device_id,key,start,end):
     return timed_stage("chartpack",compact_chart_points,report) if wire_format=="compact-v1" else report
 
 
+# Explicit field-backed history aliases. Do not merge these with legacy
+# registered signals or silently mix different decoder mapping revisions.
+FIELD_HISTORY_KEYS={
+    "bms_current":"p3_0119",
+    "bms_temperature":"v1053_0217",
+    "generator_total_hours":"v1053_0512",
+    "generator_day_hours":"v1053_0539",
+}
+
+
+def field_history_device():
+    key=request.args.get("device","")
+    if key:
+        return parallel_selected_device()
+    return next((d for d in parallel_registered_devices() if d.get("slot_no")==1),None)
+
+
+def field_history_payload(device,key,start,end,*,auto=False,before=None,around=None):
+    field=FIELD_HISTORY_KEYS[key]
+    _,label,source_unit,unit=LIVE_FIELD_REPORTS[field]
+    meta={"points":[],"truncated":False,"sample_count":0,"resolution":"raw",
+          "bucket_seconds":None,"start":serialize(start),"end":serialize(end),
+          "signal_key":key,"signal":{"signal_key":key,"label_uk":label,"unit":unit},
+          "field_key":field,"history_source":"verified_modbus_fields",
+          "mapping_scope":"current_revision","aggregation_verified":False,
+          "report_only":True,"sign_verified":False,
+          "primary_device_id":device.get("id") if device else None,
+          "device_key":device.get("device_key") if device else None}
+    wire_format=request.args.get("format","full")
+    if auto and wire_format not in ("full","compact-v1"):
+        abort(400,description="Некоректний формат графіка")
+    def finish(report):
+        return compact_chart_points(report) if auto and around is None and wire_format=="compact-v1" else report
+    slot=device.get("slot_no") if device else None
+    if (not device or slot not in (1,2) or device.get("kind")!="inverter"
+        or device.get("member_verified")!=1 or device.get("transport_verified")!=1
+        or device.get("device_key")!=f"deye_inverter_{slot}"):
+        return finish(dict(meta,state="unavailable",reason="unverified_device"))
+    if key.startswith("bms_") and slot!=1:
+        return finish(dict(meta,state="not_applicable",reason="bms_can_slot_1_only"))
+    if key.startswith("bms_"):
+        meta.update(source_slot=1,source_scope="shared_bms")
+    if start is None or end is None or end<start:
+        return finish(meta)
+    where=(" FROM rakurs_modbus_fields k "
+           "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.field_id=k.id AND b.device_id=%s "
+           "AND b.enabled=1 AND b.signal_id IS NULL "
+           "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
+           "STRAIGHT_JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) "
+           "ON m.device_id=b.device_id AND m.field_id=b.field_id "
+           "WHERE k.field_key=%s AND k.unit=%s "
+           "AND m.observed_at_utc BETWEEN %s AND %s "
+           "AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
+           "AND m.value_decimal IS NOT NULL AND EXISTS ("
+           "SELECT 1 FROM rakurs_decoded_evidence e "
+           "STRAIGHT_JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
+           "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
+           "AND f.status='ok' AND f.function_code IN (3,4) "
+           "STRAIGHT_JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
+           "AND p.quality='good' AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
+           "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+           "WHERE e.device_id=m.device_id AND e.field_id=m.field_id "
+           "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
+           "AND e.signal_id <=> b.signal_id)")
+    params=(device["id"],field,source_unit,start,end)
+    if key=="bms_current":
+        where+=" AND m.value_decimal NOT IN (0,-1) AND ABS(m.value_decimal)<=1000 AND m.value_decimal=TRUNCATE(m.value_decimal,0)"
+    select=("SELECT m.observed_at_utc,m.value_decimal,CAST(m.raw_registers_json AS CHAR) AS raw_value,"
+            "m.quality,%s AS unit")
+    if around is not None:
+        prior=rows(select+where+" AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 4",
+                   (unit,)+params+(around,))
+        later=rows(select+where+" AND m.observed_at_utc>%s ORDER BY m.observed_at_utc ASC LIMIT 3",
+                   (unit,)+params+(around,))
+        points=list(reversed(prior))+later
+        return dict(meta,points=serialize(points),sample_count=len(points))
+    if not auto:
+        extra=" AND m.observed_at_utc<%s" if before is not None else ""
+        data=rows(select+where+extra+" ORDER BY m.observed_at_utc DESC LIMIT %s",
+                  (unit,)+params+((before,) if before is not None else ())+(MAX_HISTORY+1,))
+        truncated=len(data)>MAX_HISTORY
+        points=list(reversed(data[:MAX_HISTORY]))
+        return dict(meta,points=serialize(points),sample_count=len(points),truncated=truncated,
+                    next_before=serialize(points[0]["observed_at_utc"]) if truncated and points else None)
+    count=one("SELECT COUNT(*) AS n"+where,params)
+    n=int(count["n"]) if count else 0
+    if n<=MAX_HISTORY:
+        points=rows(select+where+" ORDER BY m.observed_at_utc ASC LIMIT %s",
+                    (unit,)+params+(MAX_HISTORY,))
+        return finish(dict(meta,points=serialize(points),sample_count=n))
+    # Keep real first/last/min/max per bucket, no averaging or invented times.
+    span=end-start
+    span_us=(span.days*86400+span.seconds)*1000000+span.microseconds
+    bucket_us=max(1,(span_us+240)//240)
+    sql=("WITH samples AS ("+select+",FLOOR(TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc)/%s) AS bucket_id"+where+
+         "), ranked AS (SELECT samples.*,"
+         "ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY observed_at_utc) AS first_rank,"
+         "ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY observed_at_utc DESC) AS last_rank,"
+         "ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY value_decimal,observed_at_utc) AS min_rank,"
+         "ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY value_decimal DESC,observed_at_utc) AS max_rank "
+         "FROM samples) SELECT observed_at_utc,value_decimal,raw_value,quality,unit,bucket_id "
+         "FROM ranked WHERE first_rank=1 OR last_rank=1 OR min_rank=1 OR max_rank=1 ORDER BY observed_at_utc")
+    points=rows(sql,(unit,start,bucket_us)+params)
+    return finish(dict(meta,points=serialize(points),sample_count=n,resolution="extrema",
+                       bucket_seconds=bucket_us/1000000))
+
+
 @app.get("/api/v1/history")
 def history():
     key = checked_key()
@@ -1240,6 +1347,12 @@ def history():
     anchor = request.args.get("anchor", "now")
     if anchor not in {"now", "latest"}:
         abort(400, description="Некоректна прив'язка періоду")
+    if key in FIELD_HISTORY_KEYS:
+        device=field_history_device()
+        end=device_archive_end(device["id"]) if device and anchor=="latest" else datetime.now(timezone.utc).replace(tzinfo=None)
+        return jsonify({"data_source":"mysql","hours":hours,
+                        **field_history_payload(device,key,end-timedelta(hours=hours) if end else None,end,
+                                                auto=request.args.get("resolution")=="auto")})
     device_id = selected_overview_device_id()
     if device_id is None:
         return jsonify({"data_source": "mysql", "signal": None,
@@ -3179,6 +3292,14 @@ def history_range():
                     "physical_loss_verified":False}
         return jsonify(serialize({"data_source":"mysql","signal_key":key,
                                   "scope":"common_eight_stream_history",**report}))
+    if key in FIELD_HISTORY_KEYS:
+        around=checked_utc("around") if request.args.get("around") else None
+        before=checked_utc("before") if request.args.get("before") else None
+        if before is not None and not start<before<=end:
+            abort(400,description="Некоректний курсор архіву")
+        return jsonify({"data_source":"mysql",**field_history_payload(
+            field_history_device(),key,start,end,auto=request.args.get("resolution")=="auto" and before is None,
+            before=before,around=around)})
     selected = selected_overview_device_id()
     if selected is None:
         return jsonify({"data_source":"mysql","signal_key":key,
@@ -3631,7 +3752,7 @@ def parallel_device_events():
 def parallel_device_history():
     selected = parallel_selected_device()
     key = checked_key()
-    if key not in PARALLEL_SIGNAL_KEYS:
+    if key not in PARALLEL_SIGNAL_KEYS and key not in FIELD_HISTORY_KEYS:
         abort(400, description="Непідтверджений сигнал профілю")
     try:
         hours = int(request.args.get("hours", "24"))
@@ -3642,6 +3763,11 @@ def parallel_device_history():
     anchor = request.args.get("anchor","now")
     if anchor not in {"now","latest"}:
         abort(400,description="Некоректний період")
+    if key in FIELD_HISTORY_KEYS:
+        end=device_archive_end(selected["id"]) if anchor=="latest" else datetime.now(timezone.utc).replace(tzinfo=None)
+        return jsonify({"data_source":"mysql","hours":hours,
+                        **field_history_payload(selected,key,end-timedelta(hours=hours) if end else None,end,
+                                                auto=request.args.get("resolution")=="auto")})
     if request.args.get("resolution") == "auto":
         end = device_archive_end(selected["id"]) if anchor == "latest" else datetime.now(timezone.utc).replace(tzinfo=None)
         return jsonify({"data_source":"mysql","device_key":selected["device_key"],"signal_key":key,
