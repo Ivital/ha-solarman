@@ -767,6 +767,22 @@ def analytics_sample_rows(devices,keys,start,end,legacy=False,v74=False,packed=F
     return result
 
 
+def materialized_daily_report(kind,day,devices=None):
+    """Optional bounded derived report cache; live DB identity is mandatory."""
+    if app.testing or request.args.get("fresh")=="1":
+        return None
+    from . import daily_report_cache as cache
+    path=cache.configured_path()
+    if path is None or not path.is_file():
+        return None
+    if devices is None:
+        devices=parallel_registered_devices()
+    report=cache.read_report(path,kind,day,devices,profile_bounds(day,"day"))
+    if report is not None:
+        g.read_cache_state="materialized_daily_report"
+    return report
+
+
 @app.get("/api/v1/parallel/inverter-analytics")
 def inverter_analytics():
     day=request.args.get("date","")
@@ -782,6 +798,9 @@ def inverter_analytics():
     devices=parallel_registered_devices()
     aligned=request.args.get("alignment")=="bounded-v1"
     if not devices:return jsonify(serialize(inverter_analytics_report([],[],start,end,aligned=aligned)))
+    if aligned:
+        cached=materialized_daily_report("inverter",selected,devices)
+        if cached is not None:return jsonify(cached)
     samples=timed_stage("samples",analytics_sample_rows,devices,INVERTER_ANALYTICS_KEYS,start,end,False,False,True)
     if len(samples)>INVERTER_ANALYTICS_LIMIT:
         return jsonify({"state":"sample_limit","limit":INVERTER_ANALYTICS_LIMIT,"inverters":[],"comparisons":{}})
@@ -1480,7 +1499,11 @@ def energy_profile():
     method=request.args.get("method")
     if method in ("bounded-v1","calendar-v1","branch-calendar-v1"):
         branch=method=="branch-calendar-v1"
-        try:return jsonify(serialize(bounded_counter_profile(day,period,compare=branch,calendar=method!="bounded-v1",branch_sum=branch)))
+        try:
+            if branch and period=="day":
+                cached=materialized_daily_report("energy",day)
+                if cached is not None:return jsonify(cached)
+            return jsonify(serialize(bounded_counter_profile(day,period,compare=branch,calendar=method!="bounded-v1",branch_sum=branch)))
         except (TimeoutError,pymysql.MySQLError):
             LOGGER.warning("Bounded counter profile unavailable")
             return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
@@ -1678,6 +1701,9 @@ def energy_balance():
         from .counter_estimates import balance
         try:
             calendar=method in ("calendar-v1","branch-calendar-v1")
+            if method=="branch-calendar-v1" and period=="day":
+                cached=materialized_daily_report("energy",day)
+                if cached is not None:return jsonify(cached)
             report=bounded_counter_profile(day,period,compare=True,calendar=calendar,branch_sum=method=="branch-calendar-v1")
             return jsonify(serialize(report if calendar else balance(report)))
         except (TimeoutError,pymysql.MySQLError):
