@@ -471,6 +471,8 @@ class FastPairedScheduler:
         self.counter_next_due=0.0
         self.counter_credits={}
         self.power_credits={}
+        from .paired_capture import IdentityRefreshScheduler
+        self.identity_refresh=IdentityRefreshScheduler()
 
     def power_credit(self, device_id):
         return self.power_credits.get(device_id)
@@ -508,6 +510,10 @@ class FastPairedScheduler:
     def tick(self, db):
         # Keep the coupled behavior unless explicitly commissioned.
         independent=os.getenv("RAKURS_INDEPENDENT_COUNTER_CLOCK_APPROVED")=="YES"
+        if self.interval and os.getenv("RAKURS_IDENTITY_REFRESH_APPROVED")=="YES":
+            self.identity_refresh.tick(db,heartbeat=lambda did:runtime(db,"probing",device=did,attempt=True))
+        else:
+            self.identity_refresh.reset()
         credits=self.tick_power(db,independent=independent)
         if (not independent or not self.interval
                 or os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")!="YES"
@@ -595,6 +601,7 @@ def run_connected(db,capture_groups):
             runtime(db,"disabled")
             last_run=0.0
             fast.next_due=0.0
+            fast.identity_refresh.reset()
             fast.reset_counters()
             fast.power_credits={}
             background_cycle=0
@@ -603,6 +610,7 @@ def run_connected(db,capture_groups):
             fast_credits=fast.tick(db) if devices else {}
             if not devices:
                 persistent_rtu.reset()
+                fast.identity_refresh.reset()
                 fast.reset_counters()
                 fast.power_credits={}
                 runtime(db,"blocked",error="NO_VERIFIED_GATEWAY")
