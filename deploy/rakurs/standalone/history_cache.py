@@ -180,6 +180,8 @@ def restored_bucket(row):
                    for k,ch in b["channels"].items()}
     b["aligned_values"]={k:as_decimal(v) if v is not None else None
                          for k,v in b["aligned_values"].items()}
+    if "branch_values" in b:
+        b["branch_values"]={k:as_decimal(v) if v is not None else None for k,v in b["branch_values"].items()}
     return b
 
 
