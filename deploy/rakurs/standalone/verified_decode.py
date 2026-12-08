@@ -99,6 +99,24 @@ def decode_words(words, rule):
         if abs(current)>1000:
             return None,None,"out_of_range"
         return Decimal(current),None,"good"
+    if mode=="deye_bms_temperature":
+        # V105.3 p22: same-frame 214 SOC, 215 centivolts, 217 temperature.
+        # Never interpret missing BMS data as -100 C.
+        if len(words)!=3 or order!=[0,1,2]:
+            raise DecodeError("Deye BMS temperature requires SOC, voltage, temperature")
+        soc,voltage,temperature=arranged
+        if not 0<=soc<=100 or not 4000<=voltage<=8000:
+            return None,None,"invalid_bms_context"
+        value=Decimal(temperature)/10-100
+        if not -40<=value<=100:
+            return None,None,"out_of_range"
+        return value,None,"good"
+    if mode=="deye_switch_status":
+        # V105.3 p39: only the low four bits describe on/off.
+        if len(words)!=1:
+            raise DecodeError("Deye switch status requires one word")
+        code=arranged[0]&15
+        return (None,{0:"Power off",1:"Power on"}[code],"good") if code in (0,1) else (None,None,"unknown_enum")
     if mode=="deye_clock":
         # Binary YY/MM, DD/HH, MM/SS; local wall clock, not archive UTC.
         if len(words)!=3 or order!=[0,1,2]:

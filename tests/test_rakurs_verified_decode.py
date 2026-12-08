@@ -57,6 +57,32 @@ class VerifiedDecoderTests(unittest.TestCase):
         self.assertIsNone(decode_binding(binding,dict(frame,words=frame["words"][:6]),identity))
         self.assertIsNone(decode_binding(binding,dict(frame,device_id=2),identity))
 
+    def test_v126_guarded_bms_temperature_and_switch_status(self):
+        rule={"mode":"deye_bms_temperature","word_offsets":[0,1,3]}
+        for words,expected in (([71,5330,1210],Decimal("21")),
+
+                               ([0,5300,1000],Decimal("0")),
+                               ([100,5800,800],Decimal("-20"))):
+            self.assertEqual(decode_words(words,rule),(expected,None,"good"))
+        for words in ([0,0,0],[101,5330,1210],[71,65535,1210]):
+            self.assertEqual(decode_words(words,rule)[2],"invalid_bms_context")
+        for words in ([71,5330,0],[71,5330,65535]):
+            self.assertEqual(decode_words(words,rule)[2],"out_of_range")
+        identity={str(i):i for i in (3,4,5,6,7,11)}
+        binding=dict(device_id=1,serial_number="TEST",function_code=3,start_address=214,
+                     word_count=3,rule_json=rule,identity_words_json=identity,
+                     mapping_revision=rule_revision(rule,identity,"TEST",3,214,3))
+        frame=dict(device_id=1,serial_number="TEST",status="ok",quality="good",
+                   ingest_source="rakurs_poll_worker",function_code=3,start_address=210,
+                   words=[5840,0,370,600,71,5330,65400,1210])
+        self.assertEqual(decode_binding(binding,frame,identity)["value_decimal"],Decimal(21))
+        self.assertIsNone(decode_binding(binding,dict(frame,words=frame["words"][:-1]),identity))
+        self.assertIsNone(decode_binding(binding,dict(frame,device_id=2),identity))
+        switch={"mode":"deye_switch_status"}
+        self.assertEqual(decode_words([17],switch),(None,"Power on","good"))
+        self.assertEqual(decode_words([16],switch),(None,"Power off","good"))
+        self.assertEqual(decode_words([65535],switch)[2],"unknown_enum")
+
     def test_deye_clock(self):
         rule={"mode":"deye_clock"}
         self.assertEqual(decode_words([0x1a0c,0x050c,0x030e],rule),
