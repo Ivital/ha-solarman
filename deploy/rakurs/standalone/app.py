@@ -3365,27 +3365,33 @@ LIVE_FIELD_REPORTS={
 
 
 def physical_field_reports(devices):
-    ids=tuple(d["id"] for d in devices if d.get("member_verified")==1 and d.get("transport_verified")==1 and d.get("kind")=="inverter")
+    ids=tuple(dict.fromkeys(d["id"] for d in devices if d.get("member_verified")==1 and d.get("transport_verified")==1 and d.get("kind")=="inverter"))
     if not ids:
         return []
+    # One constant-key index seek per physical field. Choose latest good
+    # decoder row BEFORE testing its evidence, exactly as before.
+    pairs=[(did,key) for did in ids for key in LIVE_FIELD_REPORTS]
+    branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.quality,"
+            "x.observed_at_utc,x.ingest_source FROM rakurs_modbus_fields k "
+            "STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
+            "ON x.device_id=%s AND x.field_id=k.id "
+            "WHERE k.field_key=%s AND x.quality='good' "
+            "AND x.ingest_source='rakurs_verified_decoder' "
+            "ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_field")
     reports=rows(
         "SELECT d.device_key,f.field_key,f.unit,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source "
-        "FROM rakurs_modbus_fields f STRAIGHT_JOIN rakurs_devices d ON d.id IN ("+
-        ",".join(["%s"]*len(ids))+") "
+        "FROM ("+" UNION ALL ".join(branch for _ in pairs)+") AS m "
+        "STRAIGHT_JOIN rakurs_devices d ON d.id=m.device_id "
+        "STRAIGHT_JOIN rakurs_modbus_fields f ON f.id=m.field_id "
         "STRAIGHT_JOIN rakurs_parallel_members pm ON pm.device_id=d.id AND pm.member_kind='physical' "
         "AND pm.member_verified=1 AND pm.transport_verified=1 "
         "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=f.id "
         "AND b.enabled=1 AND b.serial_number=d.serial_number "
-        "STRAIGHT_JOIN rakurs_modbus_field_samples m ON m.device_id=d.id AND m.field_id=f.id "
-        "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
-        "WHERE x.device_id=d.id AND x.field_id=f.id AND x.quality='good' "
-        "AND x.ingest_source='rakurs_verified_decoder' ORDER BY x.observed_at_utc DESC LIMIT 1) "
         "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
         "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
         "AND e.signal_id <=> b.signal_id "
-        "WHERE d.kind='inverter' AND f.field_key IN ("+",".join(["%s"]*len(LIVE_FIELD_REPORTS))+") "
-        "AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder'",
-        ids+tuple(LIVE_FIELD_REPORTS))
+        "WHERE d.kind='inverter' AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder'",
+        tuple(v for pair in pairs for v in pair))
     result=[]
     for item in reports:
         key,label,source_unit,target_unit=LIVE_FIELD_REPORTS[item["field_key"]]
@@ -3399,25 +3405,27 @@ def physical_field_reports(devices):
 
 
 def parallel_latest_batch(devices):
-    """Drive the latest-record lookup from registered device/signal pairs.
-    The composite (device_id, signal_id, observed_at_utc) key supports
-    a backward index lookup for each pair, then an exact-row join.
-    No filters on quality or value: a latest NULL is still a real record.
+    """Bounded constant-key latest seeks, followed by current evidence checks.
+
+    Latest NULL, bad quality and legacy rows are not replaced by older
+    samples. Each branch is independent, with one round trip for all signals.
     """
     if not devices:
         return []
-    ids = tuple(d["id"] for d in devices)
-    signals = rows(
+    ids=tuple(dict.fromkeys(d["id"] for d in devices))
+    pairs=[(did,key) for did in ids for key in PARALLEL_SIGNAL_KEYS]
+    branch=("SELECT * FROM (SELECT mx.device_id,mx.signal_id,mx.value_decimal,mx.quality,"
+            "mx.observed_at_utc,mx.ingest_source FROM rakurs_signals k "
+            "STRAIGHT_JOIN rakurs_samples AS mx FORCE INDEX (PRIMARY) "
+            "ON mx.device_id=%s AND mx.signal_id=k.id WHERE k.signal_key=%s "
+            "ORDER BY mx.observed_at_utc DESC LIMIT 1) AS latest_signal")
+    signals=rows(
         "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.quality,"
         "m.observed_at_utc,d.device_key,m.ingest_source "
-        "FROM rakurs_signals AS s "
-        "STRAIGHT_JOIN rakurs_devices AS d ON d.id IN ("+
-        ",".join(["%s"]*len(ids))+") "
-        "STRAIGHT_JOIN rakurs_samples AS m ON m.device_id=d.id AND m.signal_id=s.id "
-        "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples AS mx FORCE INDEX (PRIMARY) "
-        "WHERE mx.device_id=d.id AND mx.signal_id=s.id "
-        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
-        "WHERE s.signal_key IN ("+",".join(["%s"]*len(PARALLEL_SIGNAL_KEYS))+") "
+        "FROM ("+" UNION ALL ".join(branch for _ in pairs)+") AS m "
+        "STRAIGHT_JOIN rakurs_signals s ON s.id=m.signal_id "
+        "STRAIGHT_JOIN rakurs_devices d ON d.id=m.device_id "
+        "WHERE 1=1 "
         "AND (NOT (m.ingest_source <=> 'rakurs_verified_decoder') OR EXISTS ("
         "SELECT 1 FROM rakurs_decoder_bindings b FORCE INDEX (uq_decoder_signal) "
         "STRAIGHT_JOIN rakurs_parallel_members pm ON pm.device_id=b.device_id "
@@ -3430,7 +3438,7 @@ def parallel_latest_batch(devices):
         "WHERE b.device_id=d.id AND b.signal_id=s.id AND b.enabled=1 "
         "AND b.serial_number=d.serial_number AND d.kind='inverter')) "
         "ORDER BY d.id,s.signal_key",
-        ids+PARALLEL_SIGNAL_KEYS)
+        tuple(v for pair in pairs for v in pair))
     # Physical report projections take precedence over old imported signal rows.
     reports=physical_field_reports(devices)
     # A commissioned native grid total takes precedence over the external CT

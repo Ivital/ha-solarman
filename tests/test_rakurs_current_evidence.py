@@ -189,10 +189,32 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertIn("rakurs_samples AS mx FORCE INDEX (PRIMARY)",captured[0])
         self.assertIn("rakurs_decoder_bindings b FORCE INDEX (uq_decoder_signal)",captured[0])
         self.assertIn("rakurs_modbus_field_samples x FORCE INDEX (PRIMARY)",captured[1])
+        self.assertIn("ON mx.device_id=%s AND mx.signal_id=k.id WHERE k.signal_key=%s",captured[0])
+        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1) AS latest_signal",captured[0])
+        self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_field",captured[1])
         self.assertIn("STRAIGHT_JOIN rakurs_decoded_evidence e",captured[1])
         sql=self.ns["archive_signal_evidence"]("SELECT * FROM rakurs_samples")
         self.assertIn("rakurs_decoded_evidence e FORCE INDEX (ix_decoder_evidence_signal)",sql)
         self.assertIn("STRAIGHT_JOIN rakurs_modbus_frames f",sql)
+
+    def test_v117_latest_union_preserves_null_and_physical_source_precedence(self):
+        self.db.execute("INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,value_decimal,quality,ingest_source) VALUES(1,7,'2026-12-06T11:00:00',NULL,'unknown','legacy_import')")
+        self.db.execute("INSERT INTO rakurs_modbus_field_samples VALUES(1,1,'2026-12-06T11:00:00',9999,NULL,'bad','rakurs_verified_decoder')")
+        self.assertEqual(self.projected()[0]["value_decimal"],Decimal("1.234"))
+        self.assertEqual(self.batch()[0]["value_decimal"],Decimal("1.234"))
+        self.db.execute("DELETE FROM rakurs_decoder_bindings")
+        self.assertIsNone(self.batch()[0]["value_decimal"])
+        self.assertEqual(self.batch()[0]["observed_at_utc"],"2026-12-06T11:00:00")
+
+    def test_v117_missing_stream_and_second_device_are_independent(self):
+        self.db.execute("INSERT INTO rakurs_devices VALUES(2,'deye_inverter_2','SERIAL2','inverter')")
+        self.db.execute("INSERT INTO rakurs_signals VALUES(8,'pv_power','PV','кВт')")
+        self.db.execute("INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,value_decimal,quality,ingest_source) VALUES(2,8,'2026-12-06T11:00:00',2,'good','legacy_import')")
+        self.ns["PARALLEL_SIGNAL_KEYS"]=("load_power","pv_power","missing")
+        self.devices.append({"id":2,"kind":"inverter","member_verified":1,"transport_verified":1})
+        result=self.batch()
+        self.assertEqual({(r["device_key"],r["signal_key"]) for r in result},
+                         {("deye_inverter_1","load_power"),("deye_inverter_2","pv_power")})
 
     def test_archive_evidence_survives_revision_change(self):
         self.db.execute("UPDATE rakurs_decoder_bindings SET mapping_revision='new',enabled=0")

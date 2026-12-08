@@ -142,7 +142,7 @@ class ParallelApiTests(unittest.TestCase):
             if "FROM rakurs_devices AS d" in sql:
                 return [dict(item, slot_no=item.get("slot_no", i + 1))
                         for i, item in enumerate(self.fake_devices)]
-            if "FROM rakurs_samples AS m" in sql or "STRAIGHT_JOIN rakurs_samples AS m" in sql:
+            if "FROM rakurs_samples AS m" in sql or "AS latest_signal" in sql:
                 return [{
                     "signal_key": "pv_power", "label_uk": "Генерація PV",
                     "unit": "кВт", "value_decimal": Decimal("5.1"),
@@ -205,8 +205,8 @@ class ParallelApiTests(unittest.TestCase):
         self.assertIsNone(payload["shared_battery_soc"])
         self.assertIsNone(payload["total_values"])
         query = next((q for q, params in self.db_calls
-                      if "STRAIGHT_JOIN rakurs_samples AS m" in q), "")
-        self.assertIn("mx.device_id=d.id", query)
+                      if "AS latest_signal" in q), "")
+        self.assertIn("mx.device_id=%s AND mx.signal_id=k.id", query)
         self.assertNotIn("m.quality=", query)
         self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", query)
         self.assertFalse(any("INSERT " in sql or "UPDATE " in sql
@@ -219,9 +219,11 @@ class ParallelApiTests(unittest.TestCase):
         second=datetime(2026,11,25,0,16,18,786)
         original=module.rows.side_effect
         def query(sql,params=()):
-            if "STRAIGHT_JOIN rakurs_samples AS m" in sql:
-                self.assertEqual(params[:2],(21,22))
-                self.assertEqual(params[2:],module.PARALLEL_SIGNAL_KEYS)
+            if "AS latest_signal" in sql:
+                pairs=[(did,key) for did in (21,22) for key in module.PARALLEL_SIGNAL_KEYS]
+                self.assertEqual(params,tuple(v for pair in pairs for v in pair))
+                self.assertEqual(sql.count("AS latest_signal"),len(pairs))
+                self.assertEqual(sql.count("UNION ALL"),len(pairs)-1)
                 self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
                 return [{"device_key":"inverter_1","signal_key":"pv_power","value_decimal":Decimal("5.1"),"unit":"кВт","observed_at_utc":first,"quality":"good"},
                         {"device_key":"inverter_2","signal_key":"pv_power","value_decimal":None,"unit":"кВт","observed_at_utc":second,"quality":"unknown"},
