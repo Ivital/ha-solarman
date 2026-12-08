@@ -1174,6 +1174,7 @@ def run():
                             assert page.locator(".battery-module-matrix").count()==1
                             assert page.locator(".battery-module").first.get_attribute("open") is not None
                             assert page.locator(".battery-plots .product-echarts").count()==2
+                            assert page.locator(".battery-plots").evaluate("""el=>{const charts=[...el.querySelectorAll('.product-echarts-canvas')].map(n=>echarts.getInstanceByDom(n)?.getOption().series.find(s=>s.id==='line-0')?.data);return charts.length===2&&charts.every(a=>a?.length>0)&&charts[0].map(p=>p[0]).join(',')===charts[1].map(p=>p[0]).join(',');}"""),"Battery SOC and power must share interval coordinates"
                             assert page.locator(".battery-cell").count()==2
                             page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}-{theme}.png"))
                             assert page.locator(".battery-pane:visible").count()==1
@@ -1312,10 +1313,10 @@ def run():
                             assert "321 В" in page.locator(".solar-trackers").inner_text()
                             page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                             panel.locator(".product-echarts[data-engine=echarts]").first.wait_for()
-                            assert panel.locator(".product-echarts-canvas").first.evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
+                            assert panel.locator(".product-echarts-canvas").first.evaluate("""el=>{const lines=echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-'));return lines.length===2&&lines.every(s=>s.data.length>0)&&lines[0].data.map(p=>p[0]).join(',')===lines[1].data.map(p=>p[0]).join(',');}"""),"PV branches must share interval coordinates"
                             panel.locator(".product-timeseries").first.focus()
                             page.keyboard.press("Home")
-                            page.wait_for_function("document.querySelector('.solar-frame-time')?.textContent.includes('02:00')")
+                            page.wait_for_function("document.querySelector('.solar-frame-time')?.textContent.includes('00:02:30')")
                             panel.screenshot(path=str(OUT/f"solar-analysis-{width}-{theme}.png"))
                             heatmap=page.locator(".energy-month-heatmap")
                             heatmap.locator("summary").first.click()
