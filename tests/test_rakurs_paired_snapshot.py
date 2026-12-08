@@ -157,19 +157,50 @@ class PairedSnapshotTests(unittest.TestCase):
 
     def test_existing_endpoint_opt_in(self):
         from standalone import app as web
+        from test_rakurs_v132_coherent_snapshot import report
+        old_stamp=NOW-timedelta(seconds=12)
+        old=[dict(device_key=d["device_key"],signal_key=key,
+                  observed_at_utc=old_stamp,value_decimal=Decimal("999"),
+                  quality="good",ingest_source=ps.DECODER)
+             for d in self.devices for key in ps.CORE_KEYS]
+        valid=report()
         with patch.object(web,"parallel_registered_devices",return_value=self.devices), \
              patch.object(web,"describe_topology",return_value={"devices":self.devices}), \
-             patch.object(web,"parallel_latest_batch",return_value=[]), \
+             patch.object(web,"parallel_latest_batch",return_value=old), \
              patch.object(web,"cached_read",side_effect=lambda _k,_t,load:load()), \
-             patch.object(ps,"load_paired_snapshot",return_value={"state":"available"}) as loader:
+             patch.object(ps,"load_paired_snapshot",return_value=valid) as loader:
             with web.app.test_request_context("/api/v1/parallel/snapshot"):
                 result=web.parallel_snapshot().get_json()
                 self.assertNotIn("paired_snapshot",result)
+                self.assertEqual(result["devices"][0]["values"]["battery_soc"]["value_decimal"],"999")
                 loader.assert_not_called()
             with web.app.test_request_context("/api/v1/parallel/snapshot?paired=1"):
                 result=web.parallel_snapshot().get_json()
-                self.assertEqual(result["paired_snapshot"],{"state":"available"})
+                pair=result["paired_snapshot"]
+                self.assertEqual(pair["state"],"available")
+                self.assertEqual(pair["core_state"],"available")
+                self.assertEqual(pair["batch_id"],valid["batch_id"])
                 loader.assert_called_once()
+                for i,d in enumerate(result["devices"]):
+                    self.assertEqual(set(d["values"]),set(ps.CORE_KEYS))
+                    self.assertEqual(d["values"]["battery_soc"]["value_decimal"],"73")
+                    self.assertEqual(d["independent_core"]["battery_soc"]["value_decimal"],"999")
+                    self.assertEqual({v["frame_id"] for v in d["values"].values()},{10+i})
+                    self.assertEqual({v["paired_batch_id"] for v in d["values"].values()},{pair["batch_id"]})
+                    self.assertEqual(len({v["observed_at_utc"] for v in d["values"].values()}),1)
+
+            loader.reset_mock()
+            loader.return_value=ps.unavailable("incomplete_batch",valid["batch_id"])
+            with patch("time.sleep") as pause:
+                with web.app.test_request_context("/api/v1/parallel/snapshot?paired=1"):
+                    result=web.parallel_snapshot().get_json()
+                self.assertEqual(result["paired_snapshot"]["state"],"incomplete_batch")
+                self.assertEqual(result["paired_snapshot"]["core_state"],"unavailable")
+                self.assertEqual(loader.call_count,6)
+                self.assertEqual(pause.call_count,5)
+                for d in result["devices"]:
+                    self.assertFalse(set(d["values"]) & set(ps.CORE_KEYS))
+                    self.assertEqual(set(d["independent_core"]),set(ps.CORE_KEYS))
 
 
 if __name__=="__main__":
