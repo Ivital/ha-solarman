@@ -61,6 +61,38 @@ class CommonHistoryTests(unittest.TestCase):
                 total=sum((b["channels"][ch][direction] or D(0) for b in r["buckets"]),D(0))
                 self.assertAlmostEqual(total,e["net"][ch][direction],places=20)
 
+    def test_utc_grid_clipped_edges_and_legacy_relative_grid(self):
+        s=streams()
+        soc={did:[(at(t),D(71)) for t in range(0,601,60)] for did in (1,2)}
+        lo,hi=at(3),at(597)
+        r=build_history(s,lo,hi,soc_streams=soc,utc_grid=True)
+        self.assertEqual(r["history_grid"],"utc5_clipped_v1")
+        self.assertEqual([(b["start"],b["end"]) for b in r["buckets"]],
+                         [(lo,at(300)),(at(300),hi)])
+        self.assertEqual(r["covered_seconds"],594)
+        for b in r["buckets"]:
+            self.assertEqual(b["state"],"full")
+            self.assertEqual(b["aligned_values"]["soc"],D(71))
+            self.assertEqual(b["aligned_values"]["pv1"],D(2))
+        legacy=build_history(s,lo,hi,soc_streams=soc)
+        self.assertNotIn("history_grid",legacy)
+        self.assertEqual(legacy["buckets"][0]["end"],at(303))
+        # Explicit gaps remain missing, not zero, after grid clipping.
+        s[2,"grid"]=[]
+        gap=build_history(s,lo,hi,soc_streams=soc,utc_grid=True)
+        self.assertTrue(all(b["channels"]["grid"]["mean_kw"] is None for b in gap["buckets"]))
+        self.assertTrue(all(b["aligned_values"]["soc"]==D(71) for b in gap["buckets"]))
+
+    def test_utc_grid_direct_api_fallback(self):
+        import os
+        url="/api/v1/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start=2026-12-06T12:00:03Z&end=2026-12-06T12:09:57Z"
+        report={"state":"estimated","history_grid":"utc5_clipped_v1","buckets":[]}
+        for cache_file in ("","/tmp/test-rakurs-cache.sqlite"):
+            with self.subTest(cache=bool(cache_file)), web.app.test_request_context(url),patch.dict(os.environ,{"RAKURS_HISTORY_CACHE_FILE":cache_file}),patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(web,"one",return_value={"utc":at(600)}),patch("standalone.history_cache.cached_report",return_value=None),patch("standalone.common_power_history.load_history",return_value=report) as load:
+                r=web.history_range().get_json()
+                self.assertEqual(r["history_grid"],"utc5_clipped_v1")
+                load.assert_called_once_with(web.open_db,[],at(3),at(597),aligned=True,utc_grid=True)
+
     def test_invalid_window_or_duplicate(self):
         s=streams()
         with self.assertRaises(ValueError):
