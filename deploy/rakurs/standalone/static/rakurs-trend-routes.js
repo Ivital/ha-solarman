@@ -220,7 +220,7 @@ async function renderComparativeAnalytics(cycle,devices,energy){
         for(const p of primary.points)if(valid(p)&&other.has(p.observed_at_utc)){
           maximum=Math.max(maximum,Math.abs(Number(p.value_decimal)-other.get(p.observed_at_utc)));paired++;
         }
-        if(paired)card.appendChild(element("p","subtle",(mode==="physical_batch_v1"?"Розбіжність у фізичних пакетах · ":mode==="common_bucket_mean"?"Розбіжність середніх за інтервал · ":"Розбіжність записів з однаковою міткою · ")+paired+" пар · максимум +pretty(maximum,3)+" "+(units[0]||metric[2])+". Це не максимум усього сирого архіву."));
+        if(paired)card.appendChild(element("p","subtle",(mode==="physical_batch_v1"?"Розбіжність у фізичних пакетах · ":mode==="common_bucket_mean"?"Розбіжність середніх за інтервал · ":"Розбіжність записів з однаковою міткою · ")+paired+" пар · максимум "+pretty(maximum,3)+" "+(units[0]||metric[2])+". Це не максимум усього сирого архіву."));
       }
     }
     if(lines.some(l=>l.failed))card.appendChild(element("p","subtle","Частина архіву недоступна."));
