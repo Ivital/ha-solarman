@@ -74,7 +74,7 @@ class DailyReportCacheTests(unittest.TestCase):
         self.assertIsNone(self.read())
 
     def test_fresh_bypass_and_shared_energy_endpoint(self):
-        with patch.object(web.app,"testing",False),patch.object(c,"configured_path",return_value=self.path),patch.object(web,"parallel_registered_devices",return_value=self.devices):
+        with patch.dict(web.app.config,{"TESTING":False}),patch.object(c,"configured_path",return_value=self.path),patch.object(web,"parallel_registered_devices",return_value=self.devices):
             self.write()
             with patch.object(c,"read_report",return_value={"state":"available","report_cache":{}}) as read:
                 for handler,route in ((web.energy_profile,"/api/v1/energy/profile"),(web.energy_balance,"/api/v1/energy/balance")):
