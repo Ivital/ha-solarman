@@ -71,14 +71,15 @@ def marks(n):
 def load_points(query,devices,lo,hi):
     if not lo<hi<=lo+MAX_WINDOW:
         raise ValueError("Expected bounded paired history window")
-    if ps.physical_pair(devices) is None:
+    pair=ps.physical_pair(devices)
+    if pair is None:
         return {"state":"unavailable","reason":"unverified_pair","points":[]}
     # Discover every matching physical poll, including incomplete batches.
     limit=MAX_BATCHES*8
-    candidates=query("SELECT poll_uid,observed_at_utc FROM rakurs_modbus_poll_runs "
-                     "WHERE observed_at_utc BETWEEN %s AND %s "
+    candidates=query("SELECT poll_uid,observed_at_utc FROM rakurs_modbus_poll_runs FORCE INDEX (ix_modbus_poll_device_time) "
+                     "WHERE device_id IN (%s,%s) AND observed_at_utc BETWEEN %s AND %s "
                      "AND (LEFT(poll_uid,5)='v96p_' OR LEFT(poll_uid,6)='v100p_') "
-                     "ORDER BY observed_at_utc,id LIMIT "+str(limit+1),(lo,hi))
+                     "ORDER BY observed_at_utc,id LIMIT "+str(limit+1),(*pair,lo,hi))
     if len(candidates)>limit:
         raise ValueError("Paired history discovery overflow")
     batches={}
@@ -127,12 +128,12 @@ def load_points(query,devices,lo,hi):
                 raw_by_batch[frame_batch[r["frame_id"]]].append(r)
             evidence=query("SELECT e.frame_id,e.poll_id,e.device_id,e.observed_at_utc,e.mapping_revision,"
                        "f.field_key,f.unit,s.value_decimal,s.quality,s.ingest_source,sg.signal_key "
-                       "FROM rakurs_decoded_evidence e "
-                       "JOIN rakurs_decoder_bindings b ON b.device_id=e.device_id AND b.field_id=e.field_id "
+                       "FROM rakurs_decoded_evidence e FORCE INDEX (fk_decoder_evidence_frame) "
+                       "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.device_id=e.device_id AND b.field_id=e.field_id "
                        "AND b.enabled=1 AND b.mapping_revision=e.mapping_revision AND b.signal_id <=> e.signal_id "
-                       "JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
-                       "JOIN rakurs_modbus_fields f ON f.id=e.field_id "
-                       "JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id AND s.field_id=e.field_id "
+                       "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
+                       "STRAIGHT_JOIN rakurs_modbus_fields f ON f.id=e.field_id "
+                       "STRAIGHT_JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id AND s.field_id=e.field_id "
                        "AND s.observed_at_utc=e.observed_at_utc "
                        "LEFT JOIN rakurs_signals sg ON sg.id=b.signal_id "
                        "WHERE e.frame_id IN ("+marks(len(ids))+") AND f.field_key IN ("+

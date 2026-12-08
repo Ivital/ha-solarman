@@ -49,13 +49,17 @@ class PairedHistoryTest(unittest.TestCase):
         replies=iter([discovered,f+[partial],r,e])
         calls=[]
         def query(sql,args):
-            calls.append(sql)
+            calls.append((sql,args))
             return next(replies)
         result=ph.load_points(query,d,now-timedelta(minutes=10),now)
         self.assertEqual(result["complete_points"],1)
         self.assertEqual(result["excluded_batches"],1)
         self.assertEqual([p["state"] for p in result["points"]],["available","incomplete_batch"])
         self.assertEqual(len(calls),4)
+        self.assertIn("FORCE INDEX (ix_modbus_poll_device_time)",calls[0][0])
+        self.assertEqual(calls[0][1][:2],(1,2))
+        self.assertIn("FORCE INDEX (fk_decoder_evidence_frame)",calls[3][0])
+        self.assertIn("STRAIGHT_JOIN rakurs_decoder_bindings",calls[3][0])
 
     def test_empty_and_oversized_windows(self):
         d,b,f,r,e,now=fixture(True)
