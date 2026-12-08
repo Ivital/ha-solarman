@@ -4,6 +4,7 @@ The profile uses the existing eight-stream provisional power model. A
 complete UTC hour requires twelve complete five-minute means. Missing hours
 are not zeros. Historical references use only compatible daily rollups.
 """
+import os
 from datetime import timedelta, timezone
 from decimal import Decimal as D
 from statistics import quantiles
@@ -102,12 +103,38 @@ def references(day,history,records):
             "band":band,"historical_profile_days":len(dates)}
 
 
-def load_profile(open_db,devices,day):
+def profile_history(open_db,devices,lo,hi,cache_file=None):
+    """Reuse the exact UTC5 aligned cache, with its existing freshness gate.
+
+    Only the original power signature identifies daily load rollups. The
+    aligned signature additionally includes SOC and must never replace it.
+    """
     from .common_power_history import load_history
+    if cache_file:
+        from .history_cache import cached_report
+        db=open_db()
+        try:
+            with db.cursor() as cur:
+                cur.execute("SELECT UTC_TIMESTAMP(6) AS utc")
+                now=cur.fetchone()["utc"]
+        finally:
+            db.close()
+        def live(a,b):
+            return load_history(open_db,devices,a,b,aligned=True)
+        report=cached_report(cache_file,live,lo,hi,now)
+        if report is not None:
+            signature=report.get("power_source_signature")
+            if (isinstance(signature,str) and len(signature)==64
+                    and all(c in "0123456789abcdef" for c in signature)):
+                return {**report,"source_signature":signature}
+    return load_history(open_db,devices,lo,hi)
+
+
+def load_profile(open_db,devices,day):
     from .energy_period_rollup import utc_midnight
     from .energy_rollup_store import read_records
     lo,hi=utc_midnight(day),utc_midnight(day+timedelta(days=1))
-    history=load_history(open_db,devices,lo,hi)
+    history=profile_history(open_db,devices,lo,hi,os.environ.get("RAKURS_HISTORY_CACHE_FILE"))
     signature=history.get("source_signature")
     records=[]
     if signature:
@@ -135,6 +162,9 @@ def load_profile(open_db,devices,day):
             "aggregation_verified":False,"estimated":True,
             "covered_seconds":history.get("covered_seconds"),
             "coverage_pct":history.get("coverage_pct"),
+            "history_origin":history.get("history_origin","direct_mysql"),
+            "materialized_buckets":history.get("materialized_buckets",0),
+            "materialized_oldest_refresh_utc":history.get("materialized_oldest_refresh_utc"),
             "frames":[{"t":b["start"]+(b["end"]-b["start"])/2,
                        "interval_start":b["start"],"interval_end":b["end"],"state":b["state"],
                        "v":[b["channels"]["load"]["mean_kw"],None,None,None]}

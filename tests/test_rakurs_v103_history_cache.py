@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime,timedelta
 from decimal import Decimal as D
 from pathlib import Path
+from unittest.mock import MagicMock,patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
 from standalone import history_cache as c
 
@@ -81,6 +82,42 @@ class Cache(unittest.TestCase):
         lo=T-timedelta(hours=23)
         self.assertIsNone(c.cached_report(self.path,lambda a,b:report(a,b,"b"*64),lo,T,T))
         self.assertIsNone(c.cached_report(self.path,self.loader,lo,T,T+timedelta(hours=4)))
+
+    def test_v120_load_profile_reuses_cache_and_original_power_signature(self):
+        from standalone.common_load_profile import profile_history,hourly_profile
+        power_sig="b"*64
+        lo=T-timedelta(hours=23)
+        hi=T
+        db=MagicMock()
+        db.cursor.return_value.__enter__.return_value.fetchone.return_value={"utc":T}
+        open_db=MagicMock(return_value=db)
+        calls=[]
+        def live(open_db,devices,a,b,*,aligned=False):
+            calls.append((a,b,aligned))
+            return {**report(a,b), "power_source_signature":power_sig,
+                    "source_signature":SIG if aligned else power_sig}
+        with patch("standalone.common_power_history.load_history",side_effect=live):
+            result=profile_history(open_db,[],lo,hi,self.path)
+            self.assertEqual(result["source_signature"],power_sig)
+            self.assertEqual(result["history_origin"],"materialized_with_live_tail")
+            self.assertEqual(result["buckets"],report(lo,hi)["buckets"])
+            self.assertEqual(hourly_profile(result),hourly_profile(report(lo,hi)))
+            self.assertTrue(all(aligned and b-a<=c.MAX_LIVE_TAIL for a,b,aligned in calls))
+            calls.clear()
+            result=profile_history(open_db,[],lo,hi,None)
+            self.assertEqual(calls,[(lo,hi,False)])
+            self.assertEqual(result["source_signature"],power_sig)
+
+    def test_v120_missing_power_signature_falls_back_to_direct(self):
+        from standalone.common_load_profile import profile_history
+        db=MagicMock()
+        db.cursor.return_value.__enter__.return_value.fetchone.return_value={"utc":T}
+        lo=T-timedelta(hours=23)
+        with patch("standalone.common_power_history.load_history",side_effect=lambda db,d,a,b,**kw:report(a,b)) as read:
+            result=profile_history(lambda:db,[],lo,T,self.path)
+            self.assertNotIn("history_origin",result)
+            self.assertEqual(read.call_args.args[2:],(lo,T))
+            self.assertEqual(read.call_args.kwargs,{})
 
     def test_signature_change_rebuilds_without_mixing(self):
         info=c.refresh(self.db,lambda a,b:report(a,b,"b"*64),T+timedelta(minutes=5),days=2)

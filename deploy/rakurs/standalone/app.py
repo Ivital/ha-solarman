@@ -3973,8 +3973,8 @@ def latest_modbus_fields(device_id):
         "LEFT JOIN rakurs_devices d ON d.id=%s AND d.kind='inverter' "
         "LEFT JOIN rakurs_parallel_members p ON p.device_id=d.id "
         "LEFT JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=f.id "
-        "LEFT JOIN rakurs_modbus_field_samples m ON m.device_id=%s AND m.field_id=f.id "
-        "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x "
+        "LEFT JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) ON m.device_id=%s AND m.field_id=f.id "
+        "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
         "WHERE x.device_id=%s AND x.field_id=f.id ORDER BY x.observed_at_utc DESC LIMIT 1) "
         "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
         "AND e.observed_at_utc=m.observed_at_utc ORDER BY f.id LIMIT 700",

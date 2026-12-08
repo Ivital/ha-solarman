@@ -113,6 +113,7 @@ def load_history(open_db,devices,lo,hi,*,aligned=False):
                      "mapping_revision":b["mapping_revision"]}
                     for (did,ch),b in sorted(selected.items())]
         signature=source_signature(devices,provenance)
+        power_signature=signature
         soc_bindings={}
         if aligned:
             from .paired_snapshot import physical_pair
@@ -141,6 +142,8 @@ def load_history(open_db,devices,lo,hi,*,aligned=False):
                           aligned_channels=["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
                           soc_sources=[{"device_id":did,"field_key":b["field_key"],"mapping_revision":b["mapping_revision"],
                                         "rows":len(soc_streams[did])} for did,b in sorted(soc_bindings.items())])
+        if aligned:
+            result["power_source_signature"]=power_signature
         result.update(source_signature=signature,source_cutoff_utc=now,
                       streams=[{**s,"rows":len(streams[s["device_id"],s["channel"]])} for s in provenance],
                       performance={"select_calls":calls,"elapsed_ms":round((monotonic()-started)*1000,2)})

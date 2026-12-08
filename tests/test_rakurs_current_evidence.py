@@ -216,6 +216,17 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertEqual({(r["device_key"],r["signal_key"]) for r in result},
                          {("deye_inverter_1","load_power"),("deye_inverter_2","pv_power")})
 
+    def test_v120_modbus_exact_latest_primary_index(self):
+        captured=[]
+        self.ns["rows"]=lambda sql,args: captured.append((sql,args)) or []
+        self.ns["latest_modbus_fields"](1)
+        sql,args=captured[0]
+        self.assertIn("rakurs_modbus_field_samples m FORCE INDEX (PRIMARY)",sql)
+        self.assertIn("rakurs_modbus_field_samples x FORCE INDEX (PRIMARY)",sql)
+        self.assertEqual(args,(1,1,1))
+        self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1",sql)
+        self.assertIn("e.mapping_revision=b.mapping_revision",sql)
+
     def test_v118_counter_joined_evidence_matches_reference(self):
         source=ast.parse((APP.parent/"counter_estimates.py").read_text(encoding="utf-8"))
         node=next(n for n in source.body if isinstance(n,ast.FunctionDef)
