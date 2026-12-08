@@ -780,6 +780,20 @@ def run():
                     assert "Неповних пакетів: 1" in page.locator(".rv7-history-error").inner_text()
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();const lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===3&&s.data[1][1]===null)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
                     print("RAKURS_V100_9A_PHYSICAL_BATCH_CHART_AXIS=PASS")
+                    # A physically empty short interval must not silently
+                    # become an interval average or independent device history.
+                    server.scenario="normal"
+                    before_empty=len(server.calls)
+                    page.locator(".rv7-custom-period").evaluate("(el)=>{el.open=true}")
+                    period=page.locator(".rv7-custom-period .settings-fields")
+                    period.locator("input[type=datetime-local]").first.fill("2026-11-25T02:05")
+                    period.locator("input[type=datetime-local]").last.fill("2026-11-25T02:10")
+                    period.get_by_role("button",name="Застосувати період").click()
+                    page.wait_for_function("""()=>document.querySelector(".rv7-note")?.textContent.includes("Спільна координата фізичного пакета")&&document.querySelector(".rv7-chart-status")?.textContent.includes("За цей період немає архівних вимірювань")""",timeout=20000)
+                    detail_requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[before_empty:] if urlsplit(p).path=="/api/v1/history/range"]
+                    assert any(q.get("method")==["paired-v1"] for q in detail_requests),detail_requests
+                    assert not any(q.get("method")==["aligned-v1"] or q.get("device") for q in detail_requests),detail_requests
+                    print("RAKURS_V133_EMPTY_PAIRED_WINDOW_NO_FALLBACK=PASS")
                 finally:
                     server.scenario="normal"
                     detail.close()
