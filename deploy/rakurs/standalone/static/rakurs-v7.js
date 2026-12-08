@@ -724,7 +724,7 @@
    let paired=null,pairedFailed=false;
    if(pairedMode){try{paired=await M.loadPairedHistory(config.pairedHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision);}catch(_error){pairedFailed=true;}}
    if(scope.cancelled||current!==revision)return;
-   const usePaired=pairedMode&&(pairedFailed||!paired?.empty);
+   const usePaired=pairedMode;
    activePaired=usePaired;activePairReport=paired;
    historyNote.textContent=usePaired?"MySQL · Спільна координата фізичного пакета. Будинок, АКБ і мережа — розрахункова сума; SOC — Deye №1. Архівний кадр читається окремо.":"MySQL · Усі графіки на спільній осі; середні за інтервал до 5 хв. SOC — Deye №1. Архівний кадр читається окремо.";
    const commonRequest=usePaired?null:Promise.resolve().then(()=>{
@@ -739,6 +739,7 @@
     }
     if(hasRange&&!item.frameOnly)return {points:(await commonRequest)[item.id],truncated:false,resolution:"common_bucket_mean"};
     if(item.frameOnly||!item.device?.device_key)return {points:[],truncated:false};
+    if(typeof config.commonHistoryLoader==="function")throw Error("Shared history range unavailable");
     const r=hasRange?await config.historyRangeLoader(item.device.device_key,item.key,new Date(startTime).toISOString(),new Date(endTime).toISOString().replace(/Z$/,"999Z")):await config.historyLoader(item.device.device_key,item.key,hours);
     const unit=M.read(item.device.values,item.key,item.device).unit||(item.id==="soc"?"%":"кВт");
     return {points:M.normalizeHistory((r?.points||[]).map(p=>({...p,unit:p.unit||unit}))),truncated:!!r?.truncated,resolution:r?.resolution,sampleCount:r?.sample_count};
@@ -980,7 +981,7 @@
       }
       // A rejected physical batch must not borrow power/SOC from another cycle.
       const pairedValues=M.archivePairValues(pairContext.pair,d.slot_no);
-      if(pairContext.strict||pairedValues)for(const key of ["pv_power","load_power","grid_power","battery_power","battery_soc"])delete archive[key];
+      if(pairContext.requested||pairContext.strict||pairedValues)for(const key of ["pv_power","load_power","grid_power","battery_power","battery_soc"])delete archive[key];
       if(pairedValues)Object.assign(archive,pairedValues);
       const {paired_snapshot: _liveBatch,...archivedDevice}=d;
       return {...archivedDevice,values:archive};
