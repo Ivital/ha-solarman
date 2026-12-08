@@ -70,6 +70,36 @@
       micros(p.interval_start_utc)<=target&&target<micros(p.interval_end_utc));
   return p&&validNumber(p.value_decimal)!==null?p:null;
  }
+ // Nearby raw measurements are context, never a simultaneous or paired sample.
+ // Limit to 2 seconds; keep explicit gaps, ambiguous ties and aggregate points unfilled.
+ const RAW_CURSOR_MAX_OFFSET_US=2000000;
+ function rawCursorPoint(p){
+  return !!p&&p.quality==="good"&&!p.breakBefore&&
+   (!p.source_kind||p.source_kind==="archive_series")&&
+   !Object.hasOwn(p,"bucket_id")&&validNumber(p.value_decimal)!==null;
+ }
+ function cursorIndex(rows){
+  const indexed=(rows||[]).map(p=>({p,stamp:canonical(p.observed_at_utc),t:micros(p.observed_at_utc)}))
+   .filter(x=>x.stamp&&Number.isFinite(x.t)).sort((a,b)=>a.t-b.t);
+  return {indexed,byStamp:new Map(indexed.map(x=>[x.stamp,x.p]))};
+ }
+ function cursorReading(index,stamp,allowNearby=false){
+  const key=canonical(stamp),target=micros(stamp);
+  if(!key||!Number.isFinite(target))return null;
+  if(index.byStamp.has(key))return {point:index.byStamp.get(key),offsetUs:0};
+  if(!allowNearby||!index.indexed.length)return null;
+  const rows=index.indexed;
+  let lo=0,hi=rows.length;
+  while(lo<hi){const mid=(lo+hi)>>1;if(rows[mid].t<target)lo=mid+1;else hi=mid;}
+  const a=rows[lo-1],b=rows[lo],da=a?target-a.t:Infinity,db=b?b.t-target:Infinity;
+  if(da===db)return null;
+  const chosen=da<db?a:b,offset=chosen.t-target;
+  if(Math.abs(offset)>RAW_CURSOR_MAX_OFFSET_US||!rawCursorPoint(chosen.p))return null;
+  // A duplicate candidate or explicit break is not trustworthy for contextual matching.
+  const i=da<db?lo-1:lo;
+  if(rows[i-1]?.t===chosen.t||rows[i+1]?.t===chosen.t||b?.p.breakBefore)return null;
+  return {point:chosen.p,offsetUs:offset};
+ }
  function nearest(values,target){let lo=0,hi=values.length-1;if(!values.length||!Number.isFinite(target))return -1;while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}return lo&&target-values[lo-1]<=values[lo]-target?lo-1:lo;}
  function available(){return !!(root.echarts?.version==="6.1.0"&&root.document&&typeof root.MutationObserver==="function"&&typeof root.ResizeObserver==="function");}
  function schedule(){if(scheduled)return;scheduled=root.requestAnimationFrame(scan);}
@@ -394,7 +424,7 @@
   const caption=document.createElement("div");caption.className="product-chart-label";
   const canvas=document.createElement("div");canvas.className="product-echarts-canvas";
   host.append(caption,canvas);
-  const prepared=(config.lines||[]).map(l=>({...l,points:l.points||[],byStamp:new Map((l.points||[]).map(p=>[canonical(p.observed_at_utc),p]))}));
+  const prepared=(config.lines||[]).map(l=>({...l,points:l.points||[],cursorIndex:cursorIndex(l.points||[])}));
   const measured=prepared.some(l=>!l.forecast&&l.points.some(p=>validNumber(p.value_decimal)!==null));
   const stamps=[...new Map(prepared.filter(l=>!measured||!l.forecast).flatMap(l=>l.points.filter(p=>validNumber(p.value_decimal)!==null).map(p=>[canonical(p.observed_at_utc),p.observed_at_utc])).filter(x=>x[0])).entries()].sort((a,b)=>a[0].localeCompare(b[0]));
   if(!stamps.length)return null;
@@ -449,7 +479,13 @@
    const tooltip=params=>{
     const idx=pointerIndex(Number(params?.[0]?.axisValue));if(idx<0)return config.intervalSelection?"Немає повного інтервалу":"";
     const stamp=stamps[idx][0];
-    return [timeText(stamp),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{const p=l.byStamp.get(stamp);const v=validNumber(p?.value_decimal);return (l.label||"Показник")+": "+(v===null?"—":new Intl.NumberFormat("uk-UA",{maximumFractionDigits:config.unit==="%"?1:Math.min(8,Math.max(3,v!==0?Math.ceil(-Math.log10(Math.abs(v)))+1:0)),useGrouping:false}).format(v)+" "+config.unit+(p?.source_kind==="common_interval_mean"?" · середнє за інтервал":p?.source_kind==="physical_batch_coordinate"?" · парний пакет":""));})].join("\n");
+    const nearby=prepared.length>1&&!config.intervalSelection&&prepared.some(l=>!l.forecast&&rawCursorPoint(l.cursorIndex.byStamp.get(stamp)));
+    return [timeText(stamp),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{
+     const r=cursorReading(l.cursorIndex,stamp,nearby&&!l.forecast),p=r?.point,v=validNumber(p?.value_decimal);
+     const kind=p?.source_kind==="common_interval_mean"?" · середнє за інтервал":p?.source_kind==="physical_batch_coordinate"?" · парний пакет":"";
+     const context=r?.offsetUs?" · сусідній вимір "+timeText(canonical(p.observed_at_utc))+" · Δt "+(r.offsetUs>0?"+":"")+(r.offsetUs/1000000).toFixed(6)+" с":"";
+     return (l.label||"Показник")+": "+(v===null?"—":new Intl.NumberFormat("uk-UA",{maximumFractionDigits:config.unit==="%"?1:Math.min(8,Math.max(3,v!==0?Math.ceil(-Math.log10(Math.abs(v)))+1:0)),useGrouping:false}).format(v)+" "+config.unit+kind+context);
+    })].join("\n");
    };
    const ticks=[1,5,10,15,30,60,120,180,360,720,1440,2880,4320,10080].map(m=>m*60000000);
    const interval=ticks.find(t=>t>=max/(canvas.clientWidth<500?3:7))||ticks.at(-1);
@@ -490,5 +526,5 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,intervalSample,chartDomain,zoomWindow,csvCell,seriesCSV,energyCSV,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
+ return Object.freeze({canonical,micros,points,intervalSample,cursorIndex,cursorReading,chartDomain,zoomWindow,csvCell,seriesCSV,energyCSV,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });

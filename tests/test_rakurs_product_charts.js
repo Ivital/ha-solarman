@@ -100,3 +100,26 @@ assert.equal(A.energySummary([{...partialCal,common:{matched_hours:0,channels:nu
 assert.equal(A.energyReading({...partialCal,channels:{load_energy_total:{state:"estimated",value:0,complete_hours:24,expected_hours:24}}},"load_energy_total").value,0);
 assert.equal(A.energyReading({...partialCal,channels:{load_energy_total:{state:"estimated",value:9,complete_hours:23,expected_hours:24}}},"load_energy_total").value,null);
 console.log("RAKURS_V108_BRANCH_PROFILE_COMMON_HOURS=PASS");
+
+
+ // V111: physical measurements remain distinct. Nearby readings are labelled context only.
+ const t1="2026-12-08T08:22:42.412004Z",t2="2026-12-08T08:22:42.900894Z";
+ const raw=(t,v,extra={})=>({observed_at_utc:t,value_decimal:v,quality:"good",...extra});
+ const lookup=(rows,t,near=true)=>A.cursorReading(A.cursorIndex(rows),t,near);
+ const peer=raw(t2,1242);
+ assert.equal(lookup([peer],t1,false),null);
+ assert.deepEqual(lookup([peer],t1),{point:peer,offsetUs:488890});
+ assert.deepEqual(lookup([raw(t1,1304)],t2),{point:raw(t1,1304),offsetUs:-488890});
+ assert.deepEqual(lookup([raw(t1,null),peer],t1),{point:raw(t1,null),offsetUs:0});
+ assert.equal(lookup([raw(t2,null)],t1),null);
+ assert.equal(lookup([raw(t2,1242,{quality:"partial"})],t1),null);
+ assert.equal(lookup([raw(t2,1242,{source_kind:"physical_batch_coordinate"})],t1),null);
+ assert.equal(lookup([raw(t2,1242,{source_kind:"common_interval_mean"})],t1),null);
+ assert.equal(lookup([raw(t2,1242,{bucket_id:1})],t1),null);
+ assert.equal(lookup([raw(t2,1242,{breakBefore:true})],t1),null);
+ assert.equal(lookup([raw("2026-12-08T08:22:44.412005Z",1)],t1),null);
+ assert.equal(lookup([raw("2026-12-08T08:22:44.412004Z",0)],t1).point.value_decimal,0);
+ assert.equal(lookup([raw("2026-12-08T08:22:41.412004Z",1),raw("2026-12-08T08:22:43.412004Z",2)],t1),null);
+ assert.equal(lookup([peer,raw(t2,999)],t1),null);
+ assert.deepEqual(lookup([raw(t1,0),peer],t1),{point:raw(t1,0),offsetUs:0});
+ console.log("RAKURS_V111_CURSOR_CONTEXT=PASS");
