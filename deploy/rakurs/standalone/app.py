@@ -3686,12 +3686,14 @@ def parallel_snapshot():
     # Opt-in on the existing authenticated endpoint, so existing consumers
     # and independent latest readings are not changed by this release.
     if request.args.get("paired")=="1":
-        from .paired_snapshot import load_paired_snapshot, unavailable
+        from .paired_snapshot import load_live_paired_snapshot, apply_coherent_core, unavailable
         try:
-            response["paired_snapshot"]=load_paired_snapshot(rows,devices,now)
+            response["paired_snapshot"]=load_live_paired_snapshot(rows,devices)
         except pymysql.MySQLError:
             LOGGER.warning("Paired snapshot read unavailable")
             response["paired_snapshot"]=unavailable("database_read_unavailable")
+        apply_coherent_core(response["devices"], response["paired_snapshot"],
+                            annotate_freshness, datetime.now(timezone.utc).replace(tzinfo=None))
     return jsonify(serialize(response))
 
 
