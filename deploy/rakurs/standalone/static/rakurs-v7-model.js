@@ -594,6 +594,30 @@
     return {direction:r.number>0?"reverse":"forward",
       label:(key==="grid_power"?(r.number>0?"Імпорт":"Експорт"):(r.number>0?"Розряд":"Заряд"))+" · за знаком звіту"};
   }
+  // The overview and chart use the same signed estimate for a verified
+  // archived batch. Independent reports remain in snap.reports, including
+  // both measured times. A derived sum is NOT an observed register value.
+  function overviewReading(snap,key){
+    const pair=snap?.archive_pair;
+    if(!verifiedArchivePairs.has(pair)||!["load_power","grid_power","battery_power"].includes(key))
+      return snap?.reports?.[key]?.reading??null;
+    return Object.freeze({key,number:pair.totals[key],unit:"кВт",valid:true,
+      scope:"paired_archive_estimate",quality:"archive",reported_quality:"estimated",
+      coordinate_at_utc:pair.at,observed_at_utc:null,
+      sample_times_utc:Object.freeze(pair.devices.map(d=>d[key].observed_at_utc)),
+      batch_id:pair.batchId,estimated:true,register_verified:false,
+      physical_source:false,sign_verified:false,report_only:false});
+  }
+  function overviewFlow(snap,key){
+    const r=overviewReading(snap,key);
+    if(r?.scope!=="paired_archive_estimate")return reportedFlow(snap,key);
+    // The label describes the algebraic sign; it does not commission a site
+    // meter or authorize animation of an unverified shared physical flow.
+    const label=Math.abs(r.number)<REPORT_DEADBAND_KW?"Мала потужність":
+      key==="load_power"?"Споживання":key==="battery_power"?
+      (r.number>0?"Розряд":"Заряд"):(r.number>0?"Імпорт":"Експорт");
+    return {direction:Math.abs(r.number)<REPORT_DEADBAND_KW?"none":"unknown",label:label+" · сума звітів"};
+  }
   function reportedInverterFlows(snap){
     const strict=inverterFlows(snap);
     return [1,2].map((slot,i)=>{
@@ -714,6 +738,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({loadCommonHistory,loadAlignedHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({loadCommonHistory,loadAlignedHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

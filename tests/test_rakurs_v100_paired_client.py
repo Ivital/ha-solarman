@@ -49,6 +49,28 @@ const report={scope:"physical_paired_history",method:"physical_batch_v1",time_ax
  assert.equal(snapshot.reports.load_power.reading.report_only,true);
  assert.equal(snapshot.reports.load_power.conflict,false);
  assert.equal(snapshot.warnings.length,0);
+ // The diagram and KPI reading use exactly the signed chart total, but
+ // independent branch reports and original measured timestamps survive.
+ for(const key of ["load_power","battery_power","grid_power"]){
+  const reading=M.overviewReading(snapshot,key),rows=M.pairedHistoryRows(r,key);
+  assert.equal(reading.number,rows.points[0].value_decimal);
+  assert.equal(reading.scope,"paired_archive_estimate");
+  assert.equal(reading.observed_at_utc,null);
+  assert.equal(reading.coordinate_at_utc,pair.at);
+  assert.equal(reading.register_verified,false);
+  assert.equal(reading.physical_source,false);
+  assert.equal(reading.estimated,true);
+  assert.deepEqual(reading.sample_times_utc,[M.historyStamp(stamp(100)),M.historyStamp(stamp(200))]);
+  assert.equal(snapshot.reports[key].reading.number,point.devices[0].channels[key].value/1000);
+  assert.equal(M.overviewFlow(snapshot,key).direction,"unknown");
+  assert.match(M.overviewFlow(snapshot,key).label,/сума звітів/);
+ }
+ assert.equal(M.overviewReading(snapshot,"grid_power").number,-1.5);
+ assert.equal(M.overviewReading(snapshot,"battery_soc").number,71);
+ const unpaired=M.snapshot({devices,now:start});
+ assert.strictEqual(M.overviewReading(unpaired,"grid_power"),unpaired.reports.grid_power.reading);
+ assert.equal(M.overviewReading(unpaired,"grid_power").number,-.5);
+ assert.equal(M.overviewFlow(unpaired,"grid_power").label,M.reportedFlow(unpaired,"grid_power").label);
  const mixed=M.snapshot({devices:[devices[0],{...devices[1],values:{...devices[1].values,pv_power:{...devices[1].values.pv_power}}}],archivePair:pair,now:start});
  assert.equal(mixed.archive_pair,null);assert.equal(mixed.reports.load_power.comparison.status,"unaligned");
  const read=await M.loadArchivePair(async(a,b)=>({...report,start:a,end:b,points:[point],complete_points:1,excluded_batches:0}),stamp(900));
