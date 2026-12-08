@@ -113,7 +113,7 @@ def checked_rows(report, lo, hi):
                     if a is not None or c is not None:
                         raise ValueError("Invalid partial branch means")
                 elif (a is None or c is None or not Decimal(str(a)).is_finite() or not Decimal(str(c)).is_finite()
-                      or (ch=="load" and min(a,c)<0)
+                      or (ch=="load" and min(Decimal(str(a)),Decimal(str(c)))<0)
                       or abs(Decimal(str(a))+Decimal(str(c))-Decimal(str(b["channels"][ch]["mean_kw"])))>Decimal("0.0000001")):
                     raise ValueError("Invalid full branch means")
         rows.append((key,canonical_json(b)))
