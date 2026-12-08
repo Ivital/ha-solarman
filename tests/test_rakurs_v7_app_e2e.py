@@ -369,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
                 data.update(counter_scope="branch_gross_sum",physical_scope_verified=False,aggregation_verified=False,branch_totals=[{"slot":1,"charge_kwh":4,"discharge_kwh":2,"matched_hours":1},{"slot":2,"charge_kwh":3,"discharge_kwh":1,"matched_hours":1}])
                 data["summary"].update(charge_kwh=7,discharge_kwh=3,throughput_kwh=10,net_charge_kwh=4,exact_intervals=0,estimated_intervals=1)
                 data["buckets"][0]["energy"].update(charge_kwh=7,discharge_kwh=3)
-            if args.get("compare")==["1"]:
+            if args.get("compare")==["1"] and args.get("method")!=["branch-calendar-v1"]:
                 data["counter_comparison"]={"state":"independent_reports","aggregation_verified":False,
                     "primary":{"source":D1,"source_slot":1,"charge_kwh":4,"discharge_kwh":2,"matched_intervals":1},
                     "secondary":{"source":D2,"source_slot":2,"charge_kwh":3,"discharge_kwh":1,"matched_intervals":1},
@@ -383,7 +383,14 @@ class Handler(BaseHTTPRequestHandler):
                     data["common_energy_estimate"].update(source="stored_daily_rollups",
                         available_days=2,elapsed_days=6,missing_days=4,cutoff_lag_seconds=120,
                         coverage_pct=28.4)
-            data.update(counter_scope="single_device_report",aggregation_verified=False,system_equivalent_full_cycles=None)
+            data.update(aggregation_verified=False,system_equivalent_full_cycles=None)
+            if args.get("method")!=["branch-calendar-v1"]:
+                data["counter_scope"]="single_device_report"
+            else:
+                assert data["counter_scope"]=="branch_gross_sum"
+                assert data["physical_scope_verified"] is False
+                data["statistics_source_slot"]=1
+                data["operation"].update(mean_charge_kw=7,mean_discharge_kw=3,mean_throughput_kw=10)
             self.reply(data)
         elif path == "/api/v1/bms/history":
             if "at" in args:
@@ -1145,7 +1152,8 @@ def run():
                             assert "7 кВт·год" in battery_analytics.inner_text()
                             assert "10 кВт·год" in battery_analytics.inner_text()
                             assert any(urlsplit(path).path=="/api/v1/battery/analytics" and
-                                       parse_qs(urlsplit(path).query).get("compare")==["1"] for verb,path in server.calls)
+                                       parse_qs(urlsplit(path).query).get("compare")==["1"] and
+                                       parse_qs(urlsplit(path).query).get("method")==["branch-calendar-v1"] for verb,path in server.calls)
                             assert "Потрібна корисна ємність" in battery_analytics.inner_text()
                             assert "1 / 24" in battery_analytics.inner_text()
                             assert "Режими роботи АКБ за лічильниками" in battery_analytics.inner_text()
