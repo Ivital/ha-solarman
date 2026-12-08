@@ -729,7 +729,7 @@ class StandaloneMySqlTests(unittest.TestCase):
 
     def test_inverter_analytics_date_and_sample_limit(self):
         with patch.object(module,"parallel_registered_devices",return_value=[{"id":1,"slot_no":1,"device_key":"a"}]),patch.object(module,"INVERTER_ANALYTICS_LIMIT",1):
-            self.data_rows=lambda sql,params: [{},{}]
+            self.data_rows=lambda sql,params: [{"sample_count":2}] if "JSON_ARRAYAGG" in sql else []
             self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=2026-01-01").get_json()["state"],"sample_limit")
             self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=bad").status_code,400)
 
@@ -1044,6 +1044,39 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertEqual(args,(7,lo,hi,"pv_power",200001,8,lo,hi,"pv_power",200001,200001))
         with patch.object(module,"rows",return_value=[{"t":hi},{"t":lo}]):
             self.assertEqual(module.analytics_sample_rows(devices,["pv_power"],lo,hi),[{"t":lo},{"t":hi}])
+
+    def test_v121_packed_analytics_is_lossless(self):
+        lo=datetime(2026,12,7)
+        hi=lo+timedelta(days=1)
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        stamp=lo+timedelta(microseconds=123456)
+        other=stamp+timedelta(microseconds=1)
+        payload=[
+            {"device_id":1,"signal_key":"pv_power","unit":"kW","sample_count":2,
+             "samples_json":json.dumps([[other.isoformat(" "),None],[stamp.isoformat(" "),"1.234567890"]])},
+            {"device_id":2,"signal_key":"pv_power","unit":"kW","sample_count":1,
+             "samples_json":json.dumps([[other.isoformat(" "),"2.000000000"]])}]
+        expected=[{"device_id":1,"signal_key":"pv_power","unit":"kW","t":stamp,"v":Decimal("1.234567890")},
+                  {"device_id":1,"signal_key":"pv_power","unit":"kW","t":other,"v":None},
+                  {"device_id":2,"signal_key":"pv_power","unit":"kW","t":other,"v":Decimal("2.000000000")}]
+        with patch.object(module,"rows",return_value=payload) as read:
+            result=module.analytics_sample_rows(devices,["pv_power"],lo,hi,packed=True)
+            self.assertEqual(result,expected)
+            self.assertEqual(str(result[0]["v"]),"1.234567890")
+            sql,args=read.call_args.args
+            self.assertIn("CAST(v AS CHAR)",sql)
+            self.assertIn("CASE WHEN m.quality='good' THEN m.value_decimal ELSE NULL END",sql)
+            self.assertIn("LIMIT %s) AS bounded GROUP BY",sql)
+            self.assertEqual(args,(1,2,"pv_power",lo,hi,module.INVERTER_ANALYTICS_LIMIT+1))
+        r=module.inverter_analytics_report(result,devices,lo,hi,aligned=True)
+        self.assertEqual(r["invalid_samples"],1)
+        self.assertEqual(r["aligned_comparisons"]["pv_power"]["matched_pairs"],1)
+        self.assertEqual(r["aligned_comparisons"]["pv_power"]["absolute_difference"]["max"],Decimal("0.765432110"))
+        with patch.object(module,"rows",return_value=[dict(payload[0],sample_count=3)]):
+            with self.assertRaises(ValueError):
+                module.analytics_sample_rows(devices,["pv_power"],lo,hi,packed=True)
+        with patch.object(module,"INVERTER_ANALYTICS_LIMIT",1),patch.object(module,"rows",return_value=payload):
+            self.assertEqual(len(module.analytics_sample_rows(devices,["pv_power"],lo,hi,packed=True)),2)
 
     def test_v75_analytics_single_bounded_query(self):
         lo=datetime(2026,10,25)

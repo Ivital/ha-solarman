@@ -627,19 +627,28 @@ def inverter_analytics_report(samples,devices,start,end,aligned=False):
         else:
             insert_exact_sample(frames,conflicts,stamp,slot,key,value)
     ordered_frames=sorted(frames.items())
+    # Index each channel once after conflict resolution. Preserve ascending
+    # time order, including first maximum tie and Decimal summation order.
+    series={}
+    for t,frame in ordered_frames:
+        for channel,value in frame.items():
+            series.setdefault(channel,[]).append((t,value))
+    def channel_points(slot,key):
+        return series.get((slot,key),[])
     comparisons={}
     for key in INVERTER_ANALYTICS_KEYS:
-        pairs=[(t,f[(1,key)],f[(2,key)]) for t,f in ordered_frames if (1,key) in f and (2,key) in f]
+        pairs=[(t,a,frames[t][(2,key)]) for t,a in channel_points(1,key) if (2,key) in frames[t]]
         comparisons[key]={"slot1":inverter_sample_statistics([(t,a) for t,a,b in pairs]),
                           "slot2":inverter_sample_statistics([(t,b) for t,a,b in pairs]),
                           "absolute_difference":inverter_sample_statistics([(t,abs(a-b)) for t,a,b in pairs])}
     aligned_comparisons={}
     if aligned:
-        from .temporal_alignment import paired_signal_frames,MAX_PAIR_SKEW_SECONDS,TEMPERATURE_PAIR_SKEW_SECONDS
+        from .temporal_alignment import mutual_pairs,MAX_PAIR_SKEW_SECONDS,TEMPERATURE_PAIR_SKEW_SECONDS
         for key in INVERTER_ANALYTICS_KEYS:
-            pairs=paired_signal_frames(ordered_frames,key)
-            n1=sum((1,key) in f for _,f in ordered_frames)
-            n2=sum((2,key) in f for _,f in ordered_frames)
+            left,right=channel_points(1,key),channel_points(2,key)
+            slow=key=="inverter_temperature"
+            pairs=mutual_pairs(left,right,TEMPERATURE_PAIR_SKEW_SECONDS if slow else MAX_PAIR_SKEW_SECONDS,slow_temperature=slow)
+            n1,n2=len(left),len(right)
             aligned_comparisons[key]={
                 "slot1":inverter_sample_statistics([(t,a) for t,a,u,b in pairs]),
                 "slot2":inverter_sample_statistics([(u,b) for t,a,u,b in pairs]),
@@ -652,12 +661,13 @@ def inverter_analytics_report(samples,devices,start,end,aligned=False):
     for d in sorted(devices,key=lambda d:d["slot_no"]):
         slot=int(d["slot_no"])
         def points(key):
-            return [(t,f[(slot,key)]) for t,f in ordered_frames if (slot,key) in f]
+            return channel_points(slot,key)
         trackers=[]
         for n in (1,2):
             prefix=f"pv{n}_"
-            triplets=[(t,f[(slot,prefix+"power")],f[(slot,prefix+"voltage")],f[(slot,prefix+"current")])
-                      for t,f in ordered_frames if all((slot,prefix+k) in f for k in ("power","voltage","current"))]
+            voltage_key,current_key=(slot,prefix+"voltage"),(slot,prefix+"current")
+            triplets=[(t,p,frames[t][voltage_key],frames[t][current_key])
+                      for t,p in points(prefix+"power") if voltage_key in frames[t] and current_key in frames[t]]
             residual=[(t,p-v*i/1000) for t,p,v,i in triplets]
             active=[(t,p-v*i/1000) for t,p,v,i in triplets if p>=Decimal("0.1") and v>0 and i>0]
             trackers.append({"mppt":n,"power":inverter_sample_statistics(points(prefix+"power")),
@@ -666,16 +676,15 @@ def inverter_analytics_report(samples,devices,start,end,aligned=False):
                 "zero_power_samples":sum(v==0 for _,v in points(prefix+"power")),
                 "power_minus_vi_kw":inverter_sample_statistics(residual),
                 "active_absolute_residual_kw":inverter_sample_statistics([(t,abs(v)) for t,v in active])})
-        pv_parts=[(t,f[(slot,"pv_power")]-f[(slot,"pv1_power")]-f[(slot,"pv2_power")]) for t,f in ordered_frames
-                  if all((slot,k) in f for k in ("pv_power","pv1_power","pv2_power"))]
-        simultaneous=[(t,f[(slot,"pv_power")],f[(slot,"output_power")]) for t,f in ordered_frames
-                      if (slot,"pv_power") in f and (slot,"output_power") in f]
+        pv_parts=[(t,p-frames[t][(slot,"pv1_power")]-frames[t][(slot,"pv2_power")]) for t,p in points("pv_power")
+                  if (slot,"pv1_power") in frames[t] and (slot,"pv2_power") in frames[t]]
+        simultaneous=sum((slot,"output_power") in frames[t] for t,_ in points("pv_power"))
         inverters.append({"slot":slot,"device_key":d["device_key"],"trackers":trackers,
                           "pv":inverter_sample_statistics(points("pv_power")),
                           "ac_output":inverter_sample_statistics(points("output_power")),
                           "temperature":inverter_sample_statistics(points("inverter_temperature")),
                           "pv_minus_mppt_sum_kw":inverter_sample_statistics(pv_parts),
-                          "simultaneous_pv_ac_samples":len(simultaneous)})
+                          "simultaneous_pv_ac_samples":simultaneous})
     return {"state":"available" if frames else "no_data","start":start,"end":end,
             "frame_count":len(frames),"invalid_samples":invalid,"conflicting_samples":len(conflicts),
             "inverters":inverters,"comparisons":comparisons,
@@ -686,7 +695,7 @@ def inverter_analytics_report(samples,devices,start,end,aligned=False):
                 "comparison_physical_simultaneity_verified":False} if aligned else {})}
 
 
-def analytics_sample_rows(devices,keys,start,end,legacy=False,v74=False):
+def analytics_sample_rows(devices,keys,start,end,legacy=False,v74=False,packed=False):
     """Bounded exact samples, no lossy downsampling or cross-device merging."""
     if not devices:return []
     ids=tuple(d["id"] for d in devices)
@@ -705,6 +714,31 @@ def analytics_sample_rows(devices,keys,start,end,legacy=False,v74=False):
                     "WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
                     "AND s.signal_key IN ("+marks+") AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
                     "ORDER BY m.observed_at_utc LIMIT %s",ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+    if packed and not v74:
+        # Lossless transport: bounded source rows, decimal text and original
+        # UTC microseconds. No GROUP BY of sample timestamps or arithmetic.
+        groups=rows(
+            "SELECT device_id,signal_key,unit,COUNT(*) AS sample_count,"
+            "JSON_ARRAYAGG(JSON_ARRAY(CAST(t AS CHAR),CAST(v AS CHAR))) AS samples_json "
+            "FROM ("+fields+"FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) "
+            "ON m.signal_id=s.id WHERE m.device_id IN ("+",".join(["%s"]*len(ids))+") "
+            "AND s.signal_key IN ("+marks+") AND m.observed_at_utc>=%s AND m.observed_at_utc<%s LIMIT %s"
+            ") AS bounded GROUP BY device_id,signal_key,unit",
+            ids+keys+(start,end,INVERTER_ANALYTICS_LIMIT+1))
+        count=sum(r["sample_count"] for r in groups)
+        if count>INVERTER_ANALYTICS_LIMIT:
+            return [None]*(INVERTER_ANALYTICS_LIMIT+1)
+        result=[]
+        for group in groups:
+            values=json.loads(group["samples_json"])
+            if len(values)!=group["sample_count"]:
+                raise ValueError("Packed analytics sample count mismatch")
+            for stamp,value in values:
+                result.append({"device_id":group["device_id"],"signal_key":group["signal_key"],
+                               "unit":group["unit"],"t":datetime.fromisoformat(stamp),
+                               "v":Decimal(value) if value is not None else None})
+        result.sort(key=lambda r:r["t"])
+        return result
     # V75: a single bounded IN query avoids UNION materialization and SQL
     # sorting. A limit+1 response remains a sentinel, never a partial report.
     if not v74:
@@ -748,7 +782,7 @@ def inverter_analytics():
     devices=parallel_registered_devices()
     aligned=request.args.get("alignment")=="bounded-v1"
     if not devices:return jsonify(serialize(inverter_analytics_report([],[],start,end,aligned=aligned)))
-    samples=timed_stage("samples",analytics_sample_rows,devices,INVERTER_ANALYTICS_KEYS,start,end)
+    samples=timed_stage("samples",analytics_sample_rows,devices,INVERTER_ANALYTICS_KEYS,start,end,False,False,True)
     if len(samples)>INVERTER_ANALYTICS_LIMIT:
         return jsonify({"state":"sample_limit","limit":INVERTER_ANALYTICS_LIMIT,"inverters":[],"comparisons":{}})
     report=timed_stage("report",inverter_analytics_report,samples,devices,start,end,aligned=aligned)
@@ -3973,12 +4007,14 @@ def latest_modbus_fields(device_id):
         "LEFT JOIN rakurs_devices d ON d.id=%s AND d.kind='inverter' "
         "LEFT JOIN rakurs_parallel_members p ON p.device_id=d.id "
         "LEFT JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=f.id "
-        "LEFT JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) ON m.device_id=%s AND m.field_id=f.id "
-        "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
-        "WHERE x.device_id=%s AND x.field_id=f.id ORDER BY x.observed_at_utc DESC LIMIT 1) "
+        "LEFT JOIN (SELECT device_id,field_id,MAX(observed_at_utc) AS latest_at "
+        "FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY) WHERE device_id=%s "
+        "GROUP BY device_id,field_id) AS newest ON newest.field_id=f.id "
+        "LEFT JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) ON m.device_id=newest.device_id "
+        "AND m.field_id=newest.field_id AND m.observed_at_utc=newest.latest_at "
         "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
         "AND e.observed_at_utc=m.observed_at_utc ORDER BY f.id LIMIT 700",
-        (device_id,device_id,device_id))
+        (device_id,device_id))
 
 
 def modbus_coverage(data):

@@ -216,16 +216,30 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertEqual({(r["device_key"],r["signal_key"]) for r in result},
                          {("deye_inverter_1","load_power"),("deye_inverter_2","pv_power")})
 
-    def test_v120_modbus_exact_latest_primary_index(self):
+    def test_v121_modbus_exact_latest_primary_index(self):
         captured=[]
         self.ns["rows"]=lambda sql,args: captured.append((sql,args)) or []
         self.ns["latest_modbus_fields"](1)
         sql,args=captured[0]
         self.assertIn("rakurs_modbus_field_samples m FORCE INDEX (PRIMARY)",sql)
-        self.assertIn("rakurs_modbus_field_samples x FORCE INDEX (PRIMARY)",sql)
-        self.assertEqual(args,(1,1,1))
-        self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1",sql)
+        self.assertIn("FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY)",sql)
+        self.assertEqual(args,(1,1))
+        self.assertIn("MAX(observed_at_utc) AS latest_at",sql)
+        self.assertIn("GROUP BY device_id,field_id",sql)
+        self.assertIn("m.observed_at_utc=newest.latest_at",sql)
         self.assertIn("e.mapping_revision=b.mapping_revision",sql)
+
+    def test_v121_modbus_keeps_missing_and_latest_bad_rows(self):
+        self.db.execute("INSERT INTO rakurs_modbus_fields VALUES(2,'missing','G','M','sensor','W','[]',0,0)")
+        self.db.execute("INSERT INTO rakurs_modbus_field_samples VALUES(1,1,'2026-12-06T11:00:00',NULL,NULL,'bad','legacy_import')")
+        self.db.execute("INSERT INTO rakurs_modbus_field_samples VALUES(2,1,'2026-12-06T12:00:00',9999,NULL,'good','legacy_import')")
+        current,missing=self.ns["latest_modbus_fields"](1)
+        self.assertEqual(current["observed_at_utc"],"2026-12-06T11:00:00")
+        self.assertIsNone(current["value_decimal"])
+        self.assertEqual(current["quality"],"bad")
+        self.assertEqual(current["physical_verified"],0)
+        self.assertIsNone(missing["observed_at_utc"])
+        self.assertEqual(missing["field_key"],"missing")
 
     def test_v118_counter_joined_evidence_matches_reference(self):
         source=ast.parse((APP.parent/"counter_estimates.py").read_text(encoding="utf-8"))
