@@ -181,3 +181,88 @@ def hourly_branch_report(current,previous=None):
     return {"hours":hours,"summary":current["summary"],"state":current["state"],
             "counter_scope":"branch_gross_sum","physical_scope_verified":False,
             "aggregation_verified":False,"prior_day":previous["date"] if previous is not None else None}
+
+
+def battery_branch_calendar(calendar,results,errors,capacity=None):
+    """Gross battery counter energy on the intersection of four streams.
+
+    Do not require unrelated PV or load streams; do not infer net battery
+    throughput or physical cycles from gross branch throughput.
+    """
+    keys=("battery_charge_total","battery_discharge_total")
+    hours=hourly_windows(calendar)
+    empty={"state":"missing","value":None,"covered_seconds":0}
+    streams={(slot,k):results.get((slot,k),[empty]*len(hours)) for slot in (1,2) for k in keys}
+    if any(len(v)!=len(hours) for v in streams.values()):raise ValueError("Invalid battery hour inventory")
+    totals={k:ZERO for k in keys}
+    branches={slot:{k:ZERO for k in keys} for slot in (1,2)}
+    activity={"charge_only":0,"discharge_only":0,"both":0,"idle":0}
+    matched=exact=offset=0
+    out=[]
+    for lo,hi,label,local_key in calendar:
+        n=int((hi-lo).total_seconds()//3600)
+        joint=[]
+        for i in range(offset,offset+n):
+            raw={sk:stream[i] for sk,stream in streams.items()}
+            if errors or not all(complete(r) and r["covered_seconds"]==3600 for r in raw.values()):continue
+            values={k:raw[1,k]["value"]+raw[2,k]["value"] for k in keys}
+            for k,v in values.items():totals[k]+=v
+            for (slot,k),r in raw.items():branches[slot][k]+=r["value"]
+            a,b=(values[k] for k in keys)
+            activity["both" if a>0 and b>0 else "charge_only" if a>0 else "discharge_only" if b>0 else "idle"]+=1
+            is_exact=all(r["state"]=="exact" for r in raw.values())
+            joint.append((a,b,is_exact))
+        offset+=n
+        count=len(joint)
+        e=sum(r[2] for r in joint)
+        exact+=e;matched+=count
+        energy=None
+        if count:
+            charge=sum((r[0] for r in joint),ZERO);discharge=sum((r[1] for r in joint),ZERO)
+            energy={"charge_kwh":charge,"discharge_kwh":discharge,"throughput_kwh":charge+discharge,
+                    "net_charge_kwh":charge-discharge,"seconds":count*3600}
+        out.append({"start":lo,"end":hi,"label":label,"local_key":local_key,
+                    "state":"exact" if e==n else "estimated" if count==n else "partial" if count else "incomplete",
+                    "matched_hours":count,"expected_hours":n,"exact_hours":e,"estimated_hours":count-e,
+                    "energy":energy})
+    a,b=(totals[k] for k in keys)
+    summary={"matched_intervals":matched,"full_intervals":matched,"expected_intervals":len(hours),
+             "matched_seconds":matched*3600,"expected_seconds":len(hours)*3600,
+             "exact_intervals":exact,"estimated_intervals":matched-exact,
+             "coverage_pct":round(100*matched/len(hours),4) if hours else 0,
+             "charge_kwh":a if matched else None,"discharge_kwh":b if matched else None,
+             "throughput_kwh":a+b if matched else None,"net_charge_kwh":a-b if matched else None,
+             "equivalent_full_cycles":(a+b)/(2*capacity) if matched and capacity is not None else None,
+             "discharge_to_charge_pct":100*b/a if matched and a>0 else None}
+    return {"state":"sample_limit" if errors else "available" if matched else "no_data",
+            "counter_scope":"branch_gross_sum","aggregation_verified":False,"physical_scope_verified":False,
+            "physical_efficiency_verified":False,"physical_capacity_verified":False,
+            "system_equivalent_full_cycles":None,"capacity_kwh":capacity,
+            "method":"branch_calendar_battery_counter_v1","summary":summary,"buckets":out,
+            "branch_totals":[{"slot":slot,"charge_kwh":v[keys[0]] if matched else None,
+                              "discharge_kwh":v[keys[1]] if matched else None,
+                              "matched_hours":matched} for slot,v in branches.items()],
+            "operation":{"interval_counts":activity,"excluded":{"missing_or_invalid":len(hours)-matched,"unaligned":0},
+                         "mean_charge_kw":a/matched if matched else None,
+                         "mean_discharge_kw":b/matched if matched else None,
+                         "mean_throughput_kw":(a+b)/matched if matched else None}}
+
+
+def branch_night_history(history,target,results,errors,minimum=3):
+    """Median of two-branch load sums, never sum independent medians."""
+    from statistics import median
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    zone=ZoneInfo("Europe/Kyiv")
+    def key(t):
+        local=t.replace(tzinfo=timezone.utc).astimezone(zone)
+        return local.hour,local.fold
+    groups={}
+    a,b=(results.get((slot,"load_energy_total"),[]) for slot in (1,2))
+    if not errors and len(a)==len(b)==len(history):
+        for i,(lo,hi,*_) in enumerate(history):
+            r=branch_sum_reading(a[i],b[i])
+            if complete(r):groups.setdefault(key(lo),[]).append(r["value"])
+    return [{"start":lo,"end":hi,"label":label,"local_key":local_key,
+             "history_samples":len(values),"load_kwh":float(median(values)) if len(values)>=minimum else None}
+            for lo,hi,label,local_key in target for values in [groups.get(key(lo),[])]]

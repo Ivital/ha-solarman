@@ -360,10 +360,15 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/battery/profile":
             self.reply({"state":"configured","profile":{"manufacturer":"Deye","model":"SE-G5.1 Pro-B","module_count":6,"nominal_kwh":30.72,"actual_capacity_verified":False,"physical_topology_verified":False}})
         elif path == "/api/v1/battery/night-plan":
-            self.reply({"state":"feasible_scenario","parameters":{"pv_mode":"zero"},"summary":{"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":4,"pv_kwh":0,"excess_pv_kwh":0,"end_soc":20},"hours":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","history_samples":7,"scenario_load_kwh":4,"pv_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0}]})
+            assert args.get("method")==["branch-calendar-v1"]
+            self.reply({"counter_scope":"branch_gross_sum","physical_scope_verified":False,"state":"feasible_scenario","parameters":{"pv_mode":"zero"},"summary":{"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":4,"pv_kwh":0,"excess_pv_kwh":0,"end_soc":20},"hours":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","history_samples":7,"scenario_load_kwh":4,"pv_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0}]})
         elif path == "/api/v1/battery/analytics":
             stat={"samples":3,"valid_samples":3,"mean":60,"min":50,"max":70}
             data={"state":"available","capacity_kwh":None,"operation":{"interval_counts":{"charge_only":0,"discharge_only":0,"both":1,"idle":0},"excluded":{"missing_or_invalid":23,"unaligned":0},"mean_charge_kw":4,"mean_discharge_kw":2,"mean_throughput_kw":6},"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]}
+            if args.get("method")==["branch-calendar-v1"]:
+                data.update(counter_scope="branch_gross_sum",physical_scope_verified=False,aggregation_verified=False,branch_totals=[{"slot":1,"charge_kwh":4,"discharge_kwh":2,"matched_hours":1},{"slot":2,"charge_kwh":3,"discharge_kwh":1,"matched_hours":1}])
+                data["summary"].update(charge_kwh=7,discharge_kwh=3,throughput_kwh=10,net_charge_kwh=4,exact_intervals=0,estimated_intervals=1)
+                data["buckets"][0]["energy"].update(charge_kwh=7,discharge_kwh=3)
             if args.get("compare")==["1"]:
                 data["counter_comparison"]={"state":"independent_reports","aggregation_verified":False,
                     "primary":{"source":D1,"source_slot":1,"charge_kwh":4,"discharge_kwh":2,"matched_intervals":1},
@@ -1132,12 +1137,13 @@ def run():
                             page.locator(".battery-tabs").get_by_role("button",name="Енергетика",exact=True).click()
                             battery_analytics=page.locator(".battery-energy-analytics")
                             battery_analytics.locator("summary").first.click()
-                            battery_analytics.get_by_text("Умовний еквівалент циклів Deye №1",exact=True).wait_for()
-                            assert "не підсумок спільної АКБ" in battery_analytics.inner_text()
+                            battery_analytics.get_by_text("Умовний еквівалент валового обороту",exact=True).wait_for()
+                            assert "валова сума приростів обох гілок" in battery_analytics.inner_text()
                             assert "Фізична агрегація та ККД не підтверджені" in battery_analytics.inner_text()
                             assert "Deye №2: заряд 3" in battery_analytics.inner_text()
                             assert "розряд 1" in battery_analytics.inner_text()
-                            assert "показники не додано" in battery_analytics.inner_text()
+                            assert "7 кВт·год" in battery_analytics.inner_text()
+                            assert "10 кВт·год" in battery_analytics.inner_text()
                             assert any(urlsplit(path).path=="/api/v1/battery/analytics" and
                                        parse_qs(urlsplit(path).query).get("compare")==["1"] for verb,path in server.calls)
                             assert "Потрібна корисна ємність" in battery_analytics.inner_text()

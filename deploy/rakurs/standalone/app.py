@@ -1818,13 +1818,30 @@ def battery_analytics():
     primary=next((d for d in devices if d["slot_no"]==1),None)
     counters={}
     samples={}
+    branch=request.args.get("method")=="branch-calendar-v1"
     counter_read=hourly_counter_rows if period=="day" else profile_counter_rows
     if primary:
         sample_read=hourly_battery_sample_rows if period=="day" else battery_sample_rows
-        counters={(int(r["bucket"]),r["signal_key"]):r for r in counter_read(primary["id"],BATTERY_COUNTERS,buckets)}
+        if not branch:counters={(int(r["bucket"]),r["signal_key"]):r for r in counter_read(primary["id"],BATTERY_COUNTERS,buckets)}
         samples={(int(r["bucket"]),r["signal_key"]):r for r in sample_read(primary["id"],buckets)}
     report=battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None)
-    if request.args.get("compare")=="1":
+    if branch:
+        from . import counter_estimates as ce
+        from .counter_calendar import hourly_windows,battery_branch_calendar
+        try:
+            hours=hourly_windows(buckets)
+            cutoff,estimates,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,
+                [(slot,k) for slot in (1,2) for k in BATTERY_COUNTERS],hours)
+            gross=battery_branch_calendar(buckets,estimates,errors,capacity)
+            gross["summary"]["statistics"]=report["summary"]["statistics"]
+            gross["statistics_source_slot"]=1
+            gross["statistics_source"]=report["source"]
+            for b,stats in zip(gross["buckets"],report["buckets"]):b["statistics"]=stats["statistics"]
+            report=gross
+        except (TimeoutError,pymysql.MySQLError):
+            LOGGER.warning("Branch battery counter report unavailable")
+            return jsonify({"state":"unavailable","counter_scope":"branch_gross_sum","buckets":[],"aggregation_verified":False})
+    elif request.args.get("compare")=="1":
         secondary=next((d for d in devices if d["slot_no"]==2 and primary
                         and d["id"]!=primary["id"]),None)
         other=None
@@ -1985,8 +2002,21 @@ def battery_night_plan():
     except (ValueError,TypeError,OverflowError):
         abort(400,description="Некоректні параметри нічного заряджання")
     now=datetime.now(timezone.utc)
-    primary=next((d for d in parallel_registered_devices() if d["slot_no"]==1),None)
-    hours=night_history_profile(day,buckets,primary,now.astimezone(zone).date())
+    devices=parallel_registered_devices()
+    primary=next((d for d in devices if d["slot_no"]==1),None)
+    branch=request.args.get("method")=="branch-calendar-v1"
+    if branch:
+        from . import counter_estimates as ce
+        from .counter_calendar import branch_night_history
+        history=night_history_bounds(day,now.astimezone(zone).date())
+        try:
+            cutoff,estimates,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,
+                [(slot,"load_energy_total") for slot in (1,2)],history)
+        except (TimeoutError,pymysql.MySQLError):
+            estimates,errors={},{"archive":"unavailable"}
+        hours=branch_night_history(history,buckets,estimates,errors,NIGHT_MIN_HISTORY)
+    else:
+        hours=night_history_profile(day,buckets,primary,now.astimezone(zone).date())
     updated=None
     if mode=="cached":
         forecast=peek_forecast(now.timestamp())
@@ -2001,7 +2031,8 @@ def battery_night_plan():
     else:
         for h in hours:h["pv_kwh"]=0.
     return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
-            "source":primary["device_key"] if primary else None,**night_plan(hours,params)}))
+            "source":None if branch else primary["device_key"] if primary else None,
+            **({"counter_scope":"branch_gross_sum","physical_scope_verified":False,"aggregation_verified":False,"source_slots":[1,2]} if branch else {}),**night_plan(hours,params)}))
 
 
 
