@@ -1,6 +1,27 @@
 "use strict";
 /* Route-local engineering views. Dependencies are injected by the dashboard; no boot side effects. */
 (function(root){
+  const reasonLabels={
+    extended_battery_unavailable:"Батарейний протокол недоступний",not_applicable_mppt:"PV5–PV8 не застосовуються",
+    not_applicable_can:"CAN BMS лише на Deye №1",source_unavailable:"Джерело недоступне",
+    derived_not_commissioned:"Розрахункове поле",loss_calculation_unverified:"Втрати не підтверджені",
+    alternative_mapping_unverified:"Альтернативна прив’язка",sentinel_observed:"Службове значення",
+    mapping_conflict:"Конфлікт прив’язки",source_unverified:"Джерело не підтверджено",
+    active_without_record:"Активне правило без запису",uncommissioned:"Не введено"
+  };
+  function matchesCoverage(field,filter){
+    if(!filter)return true;
+    if(filter==="verified")return field.physical_verified===1||field.physical_verified===true;
+    if(filter==="active")return field.binding_active===1||field.binding_active===true;
+    if(filter.startsWith("reason:"))return field.coverage_state==="missing"&&field.missing_reason===filter.slice(7);
+    return field.coverage_state===filter;
+  }
+  function addressList(field){
+    try{
+      const a=typeof field.registers_json==="string"?JSON.parse(field.registers_json):field.registers_json;
+      return Array.isArray(a)?a.filter(n=>Number.isInteger(n)&&n>=0&&n<=65535):[];
+    }catch(_){return [];}
+  }
   function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty}){
 const groupLabels={"Info":"Ідентифікація","Control":"Керування","Settings":"Налаштування","Grid Parameters":"Параметри мережі","Work Mode":"Режим роботи"};
 function groupLabel(name){return groupLabels[name]||name||"Інше";}
@@ -47,7 +68,7 @@ function fieldQuality(f){
   if(f.coverage_state==="fresh")return "Фізичні дані · актуальні";
   if(f.coverage_state==="archived")return "Фізичні дані · архів";
   if(f.coverage_state==="unverified")return "Непідтверджений запис";
-  if(f.coverage_state==="missing")return f.binding_active?"Активовано · немає запису":"Не декодовано";
+  if(f.coverage_state==="missing")return f.missing_reason_uk||(f.binding_active?"Активовано · немає запису":"Не декодовано");
   if(f.value_decimal==null&&f.value_text==null)return "Немає запису";
   if(["generated","simulated","demo","synthetic"].includes(f.quality))return "Запис не з обладнання";
   return f.quality==="good"?"Вимірювання":f.quality==="valid"?"Валідний запис":f.quality?"Якість: "+f.quality:"Якість не вказана";
@@ -84,9 +105,12 @@ async function renderModbus(cycle) {
     const fields = response.fields || [];
     root.appendChild(element("div", "modbus-stats",
       fields.length + " параметрів · " +
-      (response.register_count || 0) + " адрес регістрів"));
+      new Set(fields.flatMap(addressList)).size + " адрес у каталозі (не кількість зчитаних адрес)"));
     const coverage=response.coverage;
     if(coverage)root.appendChild(element("p","subtle","Активних правил: "+coverage.active+" · підтверджених: "+coverage.verified+" · до 120 с: "+coverage.fresh+" · архів: "+coverage.archived+" · непідтверджених: "+coverage.unverified+" · без запису: "+coverage.missing));
+    const reasons=response.missing_reasons||{};
+    const breakdown=Object.entries(reasons).filter(([key,n])=>Number.isInteger(n)&&n>0&&reasonLabels[key]);
+    if(breakdown.length)root.appendChild(element("p","subtle",breakdown.map(([key,n])=>reasonLabels[key]+": "+n).join(" · ")));
     const toolbar = element("div", "modbus-toolbar");
     const search = element("input", "search-field");
     search.type = "search";
@@ -100,7 +124,7 @@ async function renderModbus(cycle) {
     root.appendChild(element("p","subtle","Значення адреси у полі регістра належить архівному запису. Налаштований Unit ID каналу наведено в «Керуванні»."));
     const groups = [...new Set(fields.map(f => f.group_name || "Інше"))].sort((a,b)=>a.localeCompare(b,"uk",{numeric:true}));
     for (const name of groups) {
-      const option = element("option", "", groupLabel(name));
+      const option = element("option", "", fields.find(f=>f.group_name===name)?.group_name_uk||groupLabel(name));
       option.value = name;
       group.appendChild(option);
     }
@@ -110,6 +134,10 @@ async function renderModbus(cycle) {
     coverageFilter.setAttribute("aria-label","Стан декодування");
     for(const [key,label] of [["","Усі стани"],["verified","Підтверджені"],["fresh","Актуальні (120 с)"],["archived","Архівні"],["unverified","Непідтверджені"],["missing","Без запису"],["active","Активні правила"]]){
       const option=element("option","",label);option.value=key;coverageFilter.appendChild(option);
+    }
+    for(const [key,n] of breakdown){
+      const option=element("option","",reasonLabels[key]+" ("+n+")");
+      option.value="reason:"+key;coverageFilter.appendChild(option);
     }
     toolbar.appendChild(coverageFilter);
     root.appendChild(toolbar);
@@ -127,20 +155,12 @@ async function renderModbus(cycle) {
     root.appendChild(wrapper);
 
     const prepared = fields.map(f => {
-      let addresses = f.registers_json || "[]", decimalAddresses="";
-      try {
-        const parsed=JSON.parse(addresses);
-        decimalAddresses=parsed.map(n=>String(n)).join(", ");
-        addresses = parsed.map(n =>
-          "0x" + Number(n).toString(16).toUpperCase().padStart(4, "0")).join(", ");
-      } catch (_error) {
-        addresses = String(addresses);
-      }
-      return {
-        field: f, addresses, decimalAddresses,
-        search: ((f.field_name || "") + " " + (f.field_key || "") + " " +
-          (f.group_name || "") + " " + groupLabel(f.group_name) + " " + fieldLabel(f.field_name) + " " + addresses + " " + decimalAddresses).toLocaleLowerCase("uk")
-      };
+      const parsed=addressList(f),decimalAddresses=parsed.join(", ");
+      const addresses=parsed.map(n=>"0x"+n.toString(16).toUpperCase().padStart(4,"0")).join(", ");
+      const localized=f.field_name_uk||fieldLabel(f.field_name)||f.field_key;
+      const localizedGroup=f.group_name_uk||groupLabel(f.group_name);
+      return {field:f,addresses,decimalAddresses,localized,localizedGroup,
+        search:[f.field_name,f.field_key,f.group_name,localizedGroup,localized,addresses,decimalAddresses,f.missing_reason_uk].filter(Boolean).join(" ").toLocaleLowerCase("uk")};
     });
     let matches = prepared;
     function drawRows(start, end) {
@@ -149,9 +169,9 @@ async function renderModbus(cycle) {
         const f = item.field;
         const row = element("tr", "");
         const value = f.value_text !== null && f.value_text !== undefined ?
-          String(f.value_text) : f.value_decimal == null || f.value_decimal === "" ?
+          ({"Switch enabled":"Дозволено","Switch disabled":"Заборонено","Power on":"Увімкнено","Power off":"Вимкнено"})[f.value_text]||String(f.value_text) : f.value_decimal == null || f.value_decimal === "" ?
           "—" : pretty(Number(f.value_decimal), 3);
-        [groupLabel(f.group_name), fieldLabel(f.field_name)!==f.field_name&&f.field_name ? fieldLabel(f.field_name)+" · "+f.field_name : f.field_name || f.field_key,
+        [item.localizedGroup, item.localized!==f.field_name&&f.field_name&&f.field_name!=="(unnamed switch)" ? item.localized+" · "+f.field_name : item.localized,
          item.addresses ? item.addresses+(item.decimalAddresses?" ("+item.decimalAddresses+")":"") : "Без адреси", value, f.unit || "—", fieldQuality(f),
          f.observed_at_utc ? time(f.observed_at_utc) : "—"].forEach(x =>
           row.appendChild(element("td", "", x)));
@@ -165,7 +185,7 @@ async function renderModbus(cycle) {
       const selected = group.value;
       matches = prepared.filter(item => (!selected ||
         (item.field.group_name || "Інше") === selected) &&
-        item.search.includes(q) && (!coverageFilter.value || (coverageFilter.value==="verified"?item.field.physical_verified===1:coverageFilter.value==="active"?item.field.binding_active===1:item.field.coverage_state===coverageFilter.value)));
+        item.search.includes(q) && matchesCoverage(item.field,coverageFilter.value));
       pager.reset(matches.length);
     }
     search.addEventListener("input", filter);
@@ -268,5 +288,5 @@ async function renderRegisterReference(cycle) {
 }
     return Object.freeze({renderModbus,renderRegisterReference});
   }
-  root.RakursRegisterRoutes=Object.freeze({create});
+  root.RakursRegisterRoutes=Object.freeze({create,matchesCoverage,addressList});
 })(window);

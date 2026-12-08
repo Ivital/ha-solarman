@@ -48,6 +48,20 @@ def device_values(slot):
     }
 
 
+def projected_values(slot):
+    values=device_values(slot)
+    now=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
+    def report(value,unit,**extra):
+        return dict(reading(value,unit,now),quality="good",register_verified=True,
+                    ingest_source="rakurs_verified_decoder",report_only=True,**extra)
+    values["generator_total_hours"]=report(0.5 if slot==1 else 5161.8,"год")
+    values["generator_day_hours"]=report(0,"год")
+    if slot==1:
+        for key,value,unit in (("bms_temperature",22,"°C"),("bms_voltage",53.4,"В"),("bms_charge_current",0,"А")):
+            values[key]=report(value,unit,source_slot=1,source_scope="shared_bms",last_accepted_report=True)
+    return values
+
+
 def coherent_values(slot):
     return {"pv_power": reading(4), "output_power": reading(3),
             "load_power": reading(6), "battery_power": reading(-2),
@@ -211,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.reply({"snapshot_api":1,"aggregation_verified":False,"devices":[
                     {"device_key":d,"slot_no":i,"model":"Deye 20 kW","telemetry_error":False,
-                     "values":{} if scenario=="empty" else coherent_values(i) if scenario=="coherent" else device_values(i)}
+                     "values":{} if scenario=="empty" else coherent_values(i) if scenario=="coherent" else projected_values(i)}
                     for i,d in enumerate((D1,D2),1)]})
         elif path == "/api/v1/parallel/latest":
             key = args.get("device", [""])[0]
@@ -650,7 +664,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path in {"/api/v1/history", "/api/v1/history/range"}:
             self.reply({"signal":{"unit":"кВт"},"points":[reading(1,"кВт","2026-11-24T10:00:00Z"),reading(4,"кВт","2026-11-24T11:00:00Z"),reading(2,"кВт","2026-11-24T12:00:00Z")],"truncated":False})
         elif path in {"/api/v1/modbus-fields","/api/v1/parallel/modbus-fields"}:
-            self.reply({"fields":[{"field_key":"pv_power","field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED}],"register_count":1})
+            self.reply({"fields":[
+                {"field_key":"pv_power","field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED},
+                {"field_key":"p3_0016","field_name":"(unnamed switch)","field_name_uk":"Дозвіл увімкнення інвертора","group_name":"Control","registers_json":"[80]","value_text":"Switch enabled","coverage_state":"fresh","physical_verified":1},
+                {"field_key":"p3_0246","field_name":"Battery 1 Voltage","field_name_uk":"Модуль 1 · Напруга","group_name":"Battery 1","group_name_uk":"Батарейний модуль 1","registers_json":"[10040]","value_decimal":None,"value_text":None,"coverage_state":"missing","missing_reason":"extended_battery_unavailable","missing_reason_uk":"Розширений батарейний протокол недоступний"}],
+                "missing_reasons":{"extended_battery_unavailable":1}})
         elif path == "/api/v1/parallel/raw-latest":
             self.reply({"total":2,"catalog_addresses":1280,"observed_addresses":2,
                         "raw_registers":[{"register_address":672,"function_code":3,"raw_uint16":510,"observed_at_utc":MEASURED},
@@ -1200,6 +1218,10 @@ def run():
                             night.screenshot(path=str(OUT/f"battery-night-plan-{width}-{theme}.png"))
                             page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
                             assert page.locator(".bms-summary").count()==1
+                            temp=page.locator(".bms-summary .product-phase-card").filter(has=page.get_by_text("Температура BMS",exact=True))
+                            assert "22 °C" in temp.inner_text()
+                            limit=page.locator(".bms-summary .product-phase-card").filter(has=page.get_by_text("Ліміт заряджання BMS",exact=True))
+                            assert "0 А" in limit.inner_text()
                             assert "За фото: 6 модулів" in page.locator(".bms-summary").inner_text()
                             assert page.locator(".product-bms-gauge").count()==1
                             assert "Немає актуального звіту" in page.locator(".bms-summary").inner_text()
@@ -1221,6 +1243,16 @@ def run():
                             assert inputs.nth(0).input_value()=="30.72"
                             inputs.nth(0).fill("20");inputs.nth(1).fill("20")
                             assert "10,4 кВт·год" in page.locator(".product-battery-estimate").inner_text()
+                        if route=="modbus":
+                            page.get_by_label("Стан декодування").select_option("reason:extended_battery_unavailable")
+                            assert page.locator(".modbus-table tbody tr").count()==1
+                            assert "Модуль 1 · Напруга" in page.locator(".modbus-table tbody").inner_text()
+                            assert "Розширений батарейний протокол недоступний" in page.locator(".modbus-table tbody").inner_text()
+                            page.get_by_label("Стан декодування").select_option("")
+                            assert "Дозвіл увімкнення інвертора" in page.locator(".modbus-table tbody").inner_text()
+                        if route=="inverter":
+                            hours=page.locator(".product-metric-catalog .metric").filter(has_text="generator_total_hours")
+                            assert hours.count()==1 and "0,5 год" in hours.inner_text().replace("\n"," ")
                         if route=="load":
                             panel=page.locator(".load-profile")
                             peak=panel.get_by_role("button",name="Макс. 5-хв середнє",exact=False)
