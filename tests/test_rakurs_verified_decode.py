@@ -83,6 +83,28 @@ class VerifiedDecoderTests(unittest.TestCase):
         self.assertEqual(decode_words([16],switch),(None,"Power off","good"))
         self.assertEqual(decode_words([65535],switch)[2],"unknown_enum")
 
+    def test_v126_generator_hours_profile(self):
+        from standalone.commission_v126_document_fields import FIELDS,NEW_METADATA,EXPECTED_NEW_BINDINGS
+        fields={f[0]:f for f in FIELDS}
+        self.assertEqual(EXPECTED_NEW_BINDINGS,sum(len(f[5]) for f in FIELDS))
+        self.assertEqual(EXPECTED_NEW_BINDINGS,9)
+        self.assertEqual(len(NEW_METADATA),3)
+        self.assertEqual(fields["v1053_0217"][5],(1,))
+        total=fields["v1053_0512"]
+        daily=fields["v1053_0539"]
+        self.assertEqual(total[3],[512,513])
+        self.assertEqual(daily[3],[539])
+        self.assertEqual(total[5],(1,2))
+        self.assertEqual(daily[5],(1,2))
+        self.assertEqual(decode_words([5,0],total[4]),(Decimal("0.5"),None,"good"))
+        self.assertEqual(decode_words([51618,0],total[4]),(Decimal("5161.8"),None,"good"))
+        self.assertEqual(decode_words([0,1],total[4]),(Decimal("6553.6"),None,"good"))
+        self.assertEqual(decode_words([65535,65535],total[4])[2],"sentinel")
+        self.assertEqual(decode_words([0],daily[4]),(Decimal("0"),None,"good"))
+        self.assertEqual(decode_words([240],daily[4]),(Decimal("24"),None,"good"))
+        self.assertEqual(decode_words([241],daily[4])[2],"out_of_range")
+        self.assertEqual(decode_words([65535],daily[4])[2],"sentinel")
+
     def test_deye_clock(self):
         rule={"mode":"deye_clock"}
         self.assertEqual(decode_words([0x1a0c,0x050c,0x030e],rule),
