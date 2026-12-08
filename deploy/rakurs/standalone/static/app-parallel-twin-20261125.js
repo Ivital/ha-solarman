@@ -1160,7 +1160,7 @@ function legacyMultiDeviceChart(lines,unit,first,last,onSelect=null){
   const host=element("div","product-chart-interactive product-overlay-chart"),plot=element("div","product-zoom-plot");
   const legend=element("div","product-chart-legend"),controls=element("div","product-zoom-controls");
   const colors=["#2e9b83","#4788e6","#ba7b26"];
-  const series=lines.map((line,i)=>({...line,color:line.color||colors[i%colors.length],data:line.points.map(p=>({stamp:p.observed_at_utc,t:Date.parse(p.observed_at_utc),v:p.value_decimal==null||p.value_decimal===""?NaN:Number(p.value_decimal)})).filter(p=>Number.isFinite(p.t)&&Number.isFinite(p.v)).sort((a,b)=>a.t-b.t)}));
+  const series=lines.map((line,i)=>({...line,color:line.color||colors[i%colors.length],data:line.points.map(p=>({stamp:p.observed_at_utc,t:Date.parse(p.observed_at_utc),v:p.value_decimal==null||p.value_decimal===""?NaN:Number(p.value_decimal),breakBefore:!!p.breakBefore})).filter(p=>Number.isFinite(p.t)).sort((a,b)=>a.t-b.t).map((p,i,all)=>({...p,breakBefore:p.breakBefore||i>0&&!Number.isFinite(all[i-1].v)})).filter(p=>Number.isFinite(p.v))}));
   for(const l of series){const item=element("span","");add(item,element("strong","",l.label),element("small","",l.failed?"Недоступно":l.data.length+" точок"));item.setAttribute("data-series",String(series.indexOf(l)));legend.appendChild(item);}
   let from=first,to=last,selectedStamp=null;
   for(const line of lines.filter(l=>l.archive)){
@@ -1182,11 +1182,11 @@ function legacyMultiDeviceChart(lines,unit,first,last,onSelect=null){
     for(let n=0;n<4;n++){const yy=top+(bottom-top)*n/3;add(svg,node("line",{x1:left,x2:right,y1:yy,y2:yy,class:"product-gridline"}),node("text",{x:left-6,y:yy+4,"text-anchor":"end",class:"product-axis"},pretty(max-(max-min)*n/3,2)));}
     for(let n=0;n<4;n++){const stamp=from+(to-from)*n/3;svg.appendChild(node("text",{x:x(stamp),y:232,"text-anchor":n===0?"start":n===3?"end":"middle",class:"product-axis"},new Date(stamp).toLocaleString("uk-UA",{timeZone:"Europe/Kyiv",...(to-from>86400000?{day:"2-digit",month:"2-digit"}:{hour:"2-digit",minute:"2-digit"})})));}
     for(const l of visible){const steps=l.data.slice(1).map((p,i)=>p.t-l.data[i].t).filter(n=>n>0).sort((a,b)=>a-b),gap=Math.max(1200000,(steps[Math.floor(steps.length/2)]||0)*3);let d="";
-      for(const [i,p] of l.data.entries()){d+=(i&&p.t-l.data[i-1].t<=gap?" L":" M")+x(p.t)+" "+y(p.v);}
+      for(const [i,p] of l.data.entries()){d+=(i&&!p.breakBefore&&p.t-l.data[i-1].t<=gap?" L":" M")+x(p.t)+" "+y(p.v);}
       if(d)svg.appendChild(node("path",{d,fill:"none",stroke:l.color,"stroke-width":2.6,"stroke-dasharray":l.forecast||l.dashed?"6 4":"none",class:"product-overlay-line","data-device":l.label}));
       for(const [i,p] of l.data.entries()){
-        const before=i===0||p.t-l.data[i-1].t>gap;
-        const after=i===l.data.length-1||l.data[i+1].t-p.t>gap;
+        const before=i===0||p.breakBefore||p.t-l.data[i-1].t>gap;
+        const after=i===l.data.length-1||l.data[i+1].breakBefore||l.data[i+1].t-p.t>gap;
         if(before&&after)svg.appendChild(node("circle",{cx:x(p.t),cy:y(p.v),r:3.5,fill:l.color}));
       }
     }
@@ -1511,7 +1511,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-e433ab081219e6a5":key==="trends"?"git-914ac3a1e687497a":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-82e079c20d517910":key==="parallel"?"git-c57fc8fda12c2495":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-e433ab081219e6a5":key==="trends"?"git-914ac3a1e687497a":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-89df6657abc1a49c":key==="parallel"?"git-c57fc8fda12c2495":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
