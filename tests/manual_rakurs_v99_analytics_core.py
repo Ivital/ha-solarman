@@ -110,7 +110,7 @@ def archive():
         del raw,inv,anomalies
         started=monotonic()
         requests=[(slot,k) for slot in (1,2) for k in ce.COUNTERS]
-        cutoff,result,errors=ce.load_estimates(a.open_db,a.archive_signal_evidence,devices,requests,buckets)
+        cutoff,result,errors=ce.load_estimates(a.open_db,None,devices,requests,buckets)
         for (slot,k),values in result.items():
             from collections import Counter
             emit("V99_COUNTER",{"slot":slot,"key":k,"states":dict(Counter(r["state"] for r in values)),
@@ -128,7 +128,7 @@ def archive():
         started=monotonic()
         month=a.heatmap_month_bounds("2026-12")
         members=a.HEATMAP_METRICS["pv"]
-        cutoff,result,errors=ce.load_estimates(a.open_db,a.archive_signal_evidence,devices,members,month)
+        cutoff,result,errors=ce.load_estimates(a.open_db,None,devices,members,month)
         heat=ce.heatmap(devices,month,cutoff,result,errors,"pv",members)
         assert len(heat["cells"])==744
         assert sum(heat["summary"]["counts"].values())==744

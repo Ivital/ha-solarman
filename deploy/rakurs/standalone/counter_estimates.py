@@ -24,7 +24,38 @@ def missing_intervals(buckets,cutoff,reason):
             for r in counter_intervals([],buckets,cutoff)]
 
 
+def joined_counter_rows_sql():
+    """Reuse the evidence row already joined to each counter sample.
+
+    The related tables have unique matching keys. No sample is filtered.
+    Multiple evidence rows at a timestamp remain duplicate barriers in
+    counter_intervals, irrespective of which of those rows passes evidence.
+    """
+    return (
+        "SELECT m.observed_at_utc,m.value_decimal,s.unit,m.quality,e.mapping_revision,"
+        "CASE WHEN m.ingest_source='rakurs_verified_decoder' THEN "
+        "CASE WHEN m.quality='good' AND m.value_decimal IS NOT NULL "
+        "AND e.mapping_revision IS NOT NULL AND fs.device_id IS NOT NULL "
+        "AND fp.poll_id IS NOT NULL THEN 'recorded' ELSE 'missing_or_mismatched' END "
+        "ELSE 'legacy_or_other' END AS archive_evidence_state "
+        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) "
+        "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc BETWEEN %s AND %s "
+        "LEFT JOIN rakurs_decoded_evidence e FORCE INDEX (ix_decoder_evidence_signal) "
+        "ON e.device_id=m.device_id AND e.signal_id=m.signal_id AND e.observed_at_utc=m.observed_at_utc "
+        "LEFT JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id "
+        "AND fs.field_id=e.field_id AND fs.observed_at_utc=e.observed_at_utc "
+        "AND fs.quality='good' AND fs.ingest_source='rakurs_verified_decoder' AND fs.value_decimal IS NOT NULL "
+        "LEFT JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
+        "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
+        "AND f.status='ok' AND f.function_code IN (3,4) "
+        "LEFT JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
+        "AND p.quality='good' AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
+        "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+        "WHERE s.signal_key=%s ORDER BY m.observed_at_utc LIMIT %s")
+
+
 def load_estimates(open_db, evidence_sql, devices, requests, buckets):
+    """None selects the joined production query; an explicit wrapper is the reference path."""
     if not buckets or len(buckets)>8784:raise ValueError("Invalid bucket count")
     slots={int(d["slot_no"]):d for d in devices}
     requests=tuple(dict.fromkeys(requests))
@@ -59,8 +90,11 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets):
                      "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id "
                      "AND e.signal_id=m.signal_id AND e.observed_at_utc=m.observed_at_utc "
                      "WHERE s.signal_key=%s LIMIT %s")
-                cur.execute(evidence_sql(sql)+" ORDER BY observed_at_utc",
-                            (d["id"],lo,hi,key,MAX_STREAM_POINTS+1))
+                if evidence_sql is None:
+                    sql=joined_counter_rows_sql()
+                else:
+                    sql=evidence_sql(sql)+" ORDER BY observed_at_utc"
+                cur.execute(sql,(d["id"],lo,hi,key,MAX_STREAM_POINTS+1))
                 raw=cur.fetchall()
                 if len(raw)>MAX_STREAM_POINTS:
                     errors[slot,key]="sample_limit"

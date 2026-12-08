@@ -1,6 +1,8 @@
 """Physical historical batch coordinates and explicit gaps."""
 from datetime import timedelta
 import copy
+import json
+from collections import defaultdict
 from pathlib import Path
 import sys
 import unittest
@@ -8,7 +10,39 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
 from standalone import paired_history as ph
 from test_rakurs_v100_wide_snapshot import fixture
 
+def pack_raw(rows):
+    groups=defaultdict(list)
+    for row in rows:
+        groups[row["frame_id"]].append([
+            row[k].isoformat(" ") if k=="observed_at_utc" and row[k] is not None else row[k]
+            for k in ph.RAW_COLUMNS])
+    return [{"frame_id":fid,"word_count":len(words),"words_json":json.dumps(words)}
+            for fid,words in groups.items()]
+
+
 class PairedHistoryTest(unittest.TestCase):
+    def test_v118_packed_transport_is_lossless(self):
+        for wide in (False,True):
+            d,b,f,r,e,now=fixture(wide)
+            ids={x["frame_id"] for x in f}
+            decoded=ph.unpack_raw_groups(pack_raw(r),ids,len(r))
+            sort=lambda rows:sorted(rows,key=lambda x:(x["frame_id"],x["register_address"]))
+            self.assertEqual(sort(decoded),sort(r))
+            self.assertEqual(ph.project(d,b,f,decoded,e,now-timedelta(minutes=1),now),
+                             ph.project(d,b,f,r,e,now-timedelta(minutes=1),now))
+            broken=copy.deepcopy(r)
+            broken[0]["poll_id"]+=100
+            decoded=ph.unpack_raw_groups(pack_raw(broken),ids,len(r))
+            self.assertEqual(ph.project(d,b,f,decoded,e,now-timedelta(minutes=1),now)["state"],
+                             "wire_verification_failed")
+            with self.assertRaises(ValueError):
+                ph.unpack_raw_groups(pack_raw(r+[r[0]]),ids,len(r))
+            self.assertEqual(len(ph.unpack_raw_groups(pack_raw(r[1:]),ids,len(r))),len(r)-1)
+            bad=pack_raw(r)
+            bad[0]["word_count"]+=1
+            with self.assertRaises(ValueError):
+                ph.unpack_raw_groups(bad,ids,len(r)+1)
+
     def test_both_layouts_historical_times_preserved(self):
         for wide in (False,True):
             d,b,f,r,e,now=fixture(wide)
@@ -46,7 +80,7 @@ class PairedHistoryTest(unittest.TestCase):
         partial=dict(f[0],poll_uid=incomplete+"_01",frame_id=99,poll_id=99,
                      captured_at_utc=now-timedelta(milliseconds=100))
         discovered=[dict(poll_uid=x["poll_uid"],observed_at_utc=x["captured_at_utc"]) for x in f+[partial]]
-        replies=iter([discovered,f+[partial],r,e])
+        replies=iter([discovered,f+[partial],pack_raw(r),e])
         calls=[]
         def query(sql,args):
             calls.append((sql,args))
@@ -58,6 +92,8 @@ class PairedHistoryTest(unittest.TestCase):
         self.assertEqual(len(calls),4)
         self.assertIn("FORCE INDEX (ix_modbus_poll_device_time)",calls[0][0])
         self.assertEqual(calls[0][1][:2],(1,2))
+        self.assertIn("JSON_ARRAYAGG(JSON_ARRAY(",calls[2][0])
+        self.assertIn("AS raw_words GROUP BY frame_id",calls[2][0])
         self.assertIn("FORCE INDEX (fk_decoder_evidence_frame)",calls[3][0])
         self.assertIn("STRAIGHT_JOIN rakurs_decoder_bindings",calls[3][0])
 

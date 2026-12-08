@@ -5,6 +5,7 @@ The plot coordinate is the first request time, not a simultaneous reading.
 No historical fallback, interpolation, or topology certification.
 """
 from collections import defaultdict
+import json
 from datetime import datetime, timedelta
 from time import monotonic
 
@@ -68,6 +69,35 @@ def marks(n):
     return ",".join(["%s"]*n)
 
 
+RAW_COLUMNS=("poll_id","device_id","register_address","raw_uint16",
+             "observed_at_utc","function_code","quality","ingest_source")
+
+
+def unpack_raw_groups(groups,frame_ids,nwords):
+    """Lossless transport only. The unchanged wire verifier checks every word."""
+    seen=set()
+    result=[]
+    for group in groups:
+        fid=group["frame_id"]
+        count=group["word_count"]
+        if fid not in frame_ids or fid in seen or type(count) is not int or count<1:
+            raise ValueError("Invalid raw frame group")
+        seen.add(fid)
+        if len(result)+count>nwords:
+            raise ValueError("Paired history raw overflow")
+        words=json.loads(group["words_json"])
+        if not isinstance(words,list) or len(words)!=count:
+            raise ValueError("Invalid raw group coverage")
+        for word in words:
+            if not isinstance(word,list) or len(word)!=len(RAW_COLUMNS):
+                raise ValueError("Invalid raw group shape")
+            item=dict(zip(RAW_COLUMNS,word),frame_id=fid)
+            if item["observed_at_utc"] is not None:
+                item["observed_at_utc"]=datetime.fromisoformat(item["observed_at_utc"])
+            result.append(item)
+    return result
+
+
 def load_points(query,devices,lo,hi):
     if not lo<hi<=lo+MAX_WINDOW:
         raise ValueError("Expected bounded paired history window")
@@ -119,11 +149,17 @@ def load_points(query,devices,lo,hi):
         evidence_by_batch=defaultdict(list)
         ids=tuple(frame_batch)
         if ids:
-            raw=query("SELECT frame_id,poll_id,device_id,register_address,raw_uint16,observed_at_utc,"
-                      "function_code,quality,ingest_source FROM rakurs_modbus_register_samples "
-                      "WHERE frame_id IN ("+marks(len(ids))+") ORDER BY frame_id,register_address LIMIT "+str(nwords+1),ids)
-            if len(raw)>nwords:
-                raise ValueError("Paired history raw overflow")
+            # A bounded inner read includes every raw row (even corrupt
+            # metadata or duplicate addresses). No truncation by frame.
+            # JSON preserves exact integers, text and microsecond timestamps;
+            # the same Python verifier sorts and validates all raw words.
+            groups=query("SELECT frame_id,COUNT(*) AS word_count,"
+                         "JSON_ARRAYAGG(JSON_ARRAY(poll_id,device_id,register_address,raw_uint16,"
+                         "CAST(observed_at_utc AS CHAR),function_code,quality,ingest_source)) AS words_json "
+                         "FROM (SELECT frame_id,poll_id,device_id,register_address,raw_uint16,observed_at_utc,"
+                         "function_code,quality,ingest_source FROM rakurs_modbus_register_samples "
+                         "WHERE frame_id IN ("+marks(len(ids))+") LIMIT "+str(nwords+1)+") AS raw_words GROUP BY frame_id",ids)
+            raw=unpack_raw_groups(groups,frame_batch,nwords)
             for r in raw:
                 raw_by_batch[frame_batch[r["frame_id"]]].append(r)
             evidence=query("SELECT e.frame_id,e.poll_id,e.device_id,e.observed_at_utc,e.mapping_revision,"

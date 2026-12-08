@@ -1433,10 +1433,10 @@ def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=F
     if calendar:
         from .counter_calendar import hourly_windows,calendar_report
         hours=hourly_windows(buckets)
-        cutoff,result,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,requests,hours)
+        cutoff,result,errors=ce.load_estimates(open_db,None,devices,requests,hours)
         hourly=ce.profile(devices,hours,cutoff,result,errors,period,day.date().isoformat(),compare)
         return calendar_report(hourly,buckets,branch_sum=branch_sum)
-    cutoff,result,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,requests,buckets)
+    cutoff,result,errors=ce.load_estimates(open_db,None,devices,requests,buckets)
     return ce.profile(devices,buckets,cutoff,result,errors,period,day.date().isoformat(),compare)
 
 
@@ -1830,7 +1830,7 @@ def battery_analytics():
         from .counter_calendar import hourly_windows,battery_branch_calendar
         try:
             hours=hourly_windows(buckets)
-            cutoff,estimates,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,
+            cutoff,estimates,errors=ce.load_estimates(open_db,None,devices,
                 [(slot,k) for slot in (1,2) for k in BATTERY_COUNTERS],hours)
             gross=battery_branch_calendar(buckets,estimates,errors,capacity)
             gross["summary"]["statistics"]=report["summary"]["statistics"]
@@ -2010,7 +2010,7 @@ def battery_night_plan():
         from .counter_calendar import branch_night_history
         history=night_history_bounds(day,now.astimezone(zone).date())
         try:
-            cutoff,estimates,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,
+            cutoff,estimates,errors=ce.load_estimates(open_db,None,devices,
                 [(slot,"load_energy_total") for slot in (1,2)],history)
         except (TimeoutError,pymysql.MySQLError):
             estimates,errors={},{"archive":"unavailable"}
@@ -2495,7 +2495,7 @@ def energy_heatmap():
         branch=method=="branch-bounded-v1"
         members=ce.branch_heatmap_members(metric) if branch else HEATMAP_METRICS[metric]
         try:
-            cutoff,result,errors=ce.load_estimates(open_db,archive_signal_evidence,devices,members,buckets)
+            cutoff,result,errors=ce.load_estimates(open_db,None,devices,members,buckets)
             report=ce.heatmap(devices,buckets,cutoff,result,errors,metric,members)
             if branch:
                 report.update(counter_scope="branch_gross_sum" if len(members)==2 else "single_branch",

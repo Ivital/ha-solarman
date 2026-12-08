@@ -216,6 +216,50 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertEqual({(r["device_key"],r["signal_key"]) for r in result},
                          {("deye_inverter_1","load_power"),("deye_inverter_2","pv_power")})
 
+    def test_v118_counter_joined_evidence_matches_reference(self):
+        source=ast.parse((APP.parent/"counter_estimates.py").read_text(encoding="utf-8"))
+        node=next(n for n in source.body if isinstance(n,ast.FunctionDef)
+                  and n.name=="joined_counter_rows_sql")
+        ns={}
+        exec(compile(ast.Module(body=[node],type_ignores=[]),"counter_estimates.py","exec"),ns)
+        joined=ns["joined_counter_rows_sql"]()
+        args=(1,"2026-12-06T00:00:00","2026-12-07T00:00:00","load_power",10)
+        base=("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.value_decimal,"
+              "m.quality,m.observed_at_utc,m.ingest_source,e.mapping_revision "
+              "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) "
+              "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc BETWEEN %s AND %s "
+              "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id "
+              "AND e.signal_id=m.signal_id AND e.observed_at_utc=m.observed_at_utc "
+              "WHERE s.signal_key=%s LIMIT %s")
+        old=self.ns["archive_signal_evidence"](base)+" ORDER BY observed_at_utc"
+        def check():
+            reference=self.rows(old,args)
+            actual=self.rows(joined,args)
+            self.assertEqual(actual,[{k:r[k] for k in actual[0]} for r in reference])
+        check()
+        self.db.execute("UPDATE rakurs_decoder_bindings SET enabled=0,mapping_revision='changed'")
+        check()
+        self.db.execute("UPDATE rakurs_modbus_frames SET status='error'")
+        check()
+        self.db.execute("UPDATE rakurs_modbus_frames SET status='ok'")
+        self.db.execute("UPDATE rakurs_samples SET quality='bad'")
+        check()
+        self.db.execute("UPDATE rakurs_samples SET quality='good',value_decimal=NULL")
+        check()
+        self.db.execute("UPDATE rakurs_samples SET value_decimal=1.234,ingest_source='legacy_import'")
+        check()
+        self.db.execute("UPDATE rakurs_samples SET ingest_source='rakurs_verified_decoder'")
+        self.db.execute("INSERT INTO rakurs_decoded_evidence VALUES(1,2,7,'2026-12-06T10:00:00','other',9,11)")
+        actual=self.rows(joined,args)
+        self.assertEqual(len(actual),len(self.rows(old,args)))
+        self.assertEqual(len(actual),2)
+        self.assertEqual(len({r["observed_at_utc"] for r in actual}),1)
+        self.assertEqual({r["archive_evidence_state"] for r in actual},{"recorded","missing_or_mismatched"})
+        self.db.execute("DELETE FROM rakurs_modbus_poll_fingerprints")
+        check()
+        self.db.execute("DELETE FROM rakurs_decoded_evidence")
+        check()
+
     def test_archive_evidence_survives_revision_change(self):
         self.db.execute("UPDATE rakurs_decoder_bindings SET mapping_revision='new',enabled=0")
         self.assertEqual(self.selected(),[])
