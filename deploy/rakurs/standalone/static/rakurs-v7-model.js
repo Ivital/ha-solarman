@@ -341,6 +341,7 @@
   // Common power is an interval estimate, never a device measurement.
   const COMMON_HISTORY_METHOD="common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2";
   const COMMON_CHANNELS=["load","battery","grid","pv"];
+  const BRANCH_CHANNELS=["load1","load2","battery1","battery2","grid1","grid2"];
   function historyMicros(stamp){
     if(typeof stamp!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(stamp))return NaN;
     const ms=Date.parse(stamp),fraction=(stamp.match(/\.(\d+)Z$/)?.[1]||"").padEnd(6,"0");
@@ -351,12 +352,12 @@
     const ms=Math.floor(us/1000);
     return new Date(ms).toISOString().replace(/Z$/,String(us-ms*1000).padStart(3,"0")+"Z");
   }
-  async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{},aligned=false){
+  async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{},aligned=false,branch=false){
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>31*86400000)
       throw Error("Common history supports up to 31 days");
     let signature=null;
     const buckets=[];
-    const extra=["pv1","pv2","soc","soc-other"],channels=aligned?[...COMMON_CHANNELS,...extra]:COMMON_CHANNELS;
+    const extra=["pv1","pv2","soc","soc-other"],channels=aligned?[...COMMON_CHANNELS,...extra,...(branch?BRANCH_CHANNELS:[])]:COMMON_CHANNELS;
     for(let left=start;left<end;){
       if(cancelled())throw Error("Cancelled history");
       const right=Math.min(end,left+86400000);
@@ -368,7 +369,8 @@
          !/^[0-9a-f]{64}$/.test(report.source_signature||"")||!Array.isArray(report.buckets)||
          !["estimated","unavailable"].includes(report.state)||!report.buckets.length)
         throw Error("Common history unavailable");
-      if(aligned&&(report.aligned_axis!=="interval_midpoint_utc_v1"||report.soc_method!=="bounded_interval_mean"||!Array.isArray(report.aligned_channels)||channels.some(ch=>!report.aligned_channels.includes(ch))))throw Error("Aligned history unavailable");
+      if(aligned&&(report.aligned_axis!=="interval_midpoint_utc_v1"||report.soc_method!=="bounded_interval_mean"||!Array.isArray(report.aligned_channels)||[...COMMON_CHANNELS,...extra].some(ch=>!report.aligned_channels.includes(ch))))throw Error("Aligned history unavailable");
+      if(branch&&(report.branch_history!=="common_signed_mean_v1"||!Array.isArray(report.branch_channels)||report.branch_channels.length!==BRANCH_CHANNELS.length||BRANCH_CHANNELS.some(ch=>!report.branch_channels.includes(ch))))throw Error("Branch history unavailable");
       if(signature!==null&&signature!==report.source_signature)throw Error("Mixed history provenance");
       signature=report.source_signature;
       // A live endpoint may clamp the final request to its observed cutoff.
@@ -408,6 +410,18 @@
           }
           if(b.state==="full"&&Math.abs(values.pv-values.pv1-values.pv2)>1e-7)throw Error("PV branch mismatch");
         }
+        if(branch){
+          for(const ch of BRANCH_CHANNELS){
+            const raw=b.branch_values?.[ch],n=NUM(raw);
+            if(b.state==="full"){
+              if(n===null||(ch.startsWith("load")&&n<0))throw Error("Invalid branch mean");
+            }else if(raw!==null)throw Error("Incomplete branch bucket contains a mean");
+            values[ch]=n;
+          }
+          if(b.state==="full")for(const ch of ["load","battery","grid"]){
+            if(Math.abs(values[ch]-values[ch+"1"]-values[ch+"2"])>1e-7)throw Error("Branch sum mismatch");
+          }
+        }
         buckets.push({lo,hi,values});
         cursor=hi;
       }
@@ -422,6 +436,7 @@
     }))]));
   }
   function loadAlignedHistory(loader,start,end,cancelled,progress){return loadCommonHistory(loader,start,end,cancelled,progress,true);}
+  function loadBranchHistory(loader,start,end,cancelled,progress){return loadCommonHistory(loader,start,end,cancelled,progress,true,true);}
   // Product charts consume archive-shaped rows, with explicit interval
   // provenance. These are estimates, not original device records.
   function commonHistoryRows(all,key){
@@ -784,6 +799,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({loadCommonHistory,loadAlignedHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({loadCommonHistory,loadAlignedHistory,loadBranchHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
