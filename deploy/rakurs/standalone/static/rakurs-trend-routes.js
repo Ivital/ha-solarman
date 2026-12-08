@@ -173,7 +173,28 @@ async function renderComparativeAnalytics(cycle,devices,energy){
     const dates=devices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
     if(!dates.length){body.replaceChildren(createEmpty("Немає часу запису","Неможливо визначити спільний період."));return;}
     const {start,end}=ranges.analysis;
-    const history=Promise.allSettled(devices.map(d=>api("/history/range?device="+encodeURIComponent(d.device_key)+"&key="+metric[0]+"&start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString().replace(/Z$/,"999Z"))+"&resolution=auto")));
+    const core=["pv_power","load_power","grid_power","battery_power","battery_soc"].includes(metric[0]);
+    const paired=core&&end-start<=600000,aligned=!paired&&["pv_power","battery_soc"].includes(metric[0]);
+    const mode=paired?"physical_batch_v1":aligned?"common_bucket_mean":"independent_archive";
+    const cancelled=()=>!current(cycle)||token!==requestNo;
+    const M=root.RakursV7Model;
+    async function common(){
+      if(paired){
+        const report=await M.loadPairedHistory((a,b)=>api("/history/range?net=1&method=paired-v1&key=load_power&start="+encodeURIComponent(a)+"&end="+encodeURIComponent(b)),start,end,cancelled);
+        return devices.map(d=>({resolution:mode,points:report.series.pv.map(p=>{
+          const pair=M.archivePairAt(report,p.timestamp);
+          const field=M.archivePairValues(pair,Number(d.slot_no))?.[metric[0]];
+          return {observed_at_utc:p.timestamp,value_decimal:field?.value_decimal??null,unit:metric[2],quality:field?"estimated":"missing",source_kind:"physical_batch_coordinate",batch_id:p.batchId,sample_times_utc:field?[field.observed_at_utc]:[],breakBefore:p.breakBefore};
+        })}));
+      }
+      const report=await M.loadAlignedHistory((a,b)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(a)+"&end="+encodeURIComponent(b)),start,end,cancelled);
+      return devices.map(d=>{
+        const slot=Number(d.slot_no);
+        if(![1,2].includes(slot))throw Error("Invalid comparison slot");
+        return metric[0]==="pv_power"?M.commonHistoryRows({pv:report["pv"+slot]},"pv_power"):M.commonHistoryRows({soc:report[slot===1?"soc":"soc-other"]},"battery_soc");
+      });
+    }
+    const history=paired||aligned?common().then(rows=>rows.map(value=>({status:"fulfilled",value})),reason=>devices.map(()=>({status:"rejected",reason}))):Promise.allSettled(devices.map(d=>api("/history/range?device="+encodeURIComponent(d.device_key)+"&key="+metric[0]+"&start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString().replace(/Z$/,"999Z"))+"&resolution=auto")));
     const forecastRequest=metric[0]==="pv_power" && end>=Date.now()-3600000 && start<Date.now()+72*3600000
       ?api("/solar-forecast").catch(()=>null):Promise.resolve(null);
     const [results,data]=await Promise.all([history,forecastRequest]);
@@ -182,6 +203,8 @@ async function renderComparativeAnalytics(cycle,devices,energy){
     if(!current(cycle)||token!==requestNo)return;
     clear(body);
     const card=element("article","product-comparison-card product-comparison-full");
+    card.dataset.historyMode=mode;
+    card.appendChild(element("p","subtle",paired?"Фізичні парні пакети · спільна координата початку опитування; фактичний час кожного виміру збережено.":aligned?"Спільна UTC-сітка · середні за інтервал до 5 хв.":"Незалежні первинні звіти · часові мітки можуть відрізнятися; не синхронізовані вимірювання."));
     const lines=devices.map((d,i)=>({label:deviceLabel(d,i),key:metric[0],slot:Number(d.slot_no),points:results[i].status==="fulfilled"?(results[i].value.points||[]):[],failed:results[i].status!=="fulfilled"}));
     const units=[...new Set(lines.flatMap(l=>l.points.map(p=>p.unit).filter(Boolean)))];
     if(units.length>1)card.appendChild(createEmpty("Різні одиниці вимірювання","Порівняння потребує однакових одиниць."));
@@ -189,7 +212,7 @@ async function renderComparativeAnalytics(cycle,devices,energy){
       const shared=["load_power","grid_power","battery_power","battery_soc"].includes(metric[0]);
       const primary=lines[0];
       const shown=lines;
-      card.appendChild(multiDeviceChart(shown.map((line,i)=>({...line,archive:{key:metric[0],device:devices[i].device_key}})).concat(forecast),units[0]||metric[2],start,end));
+      card.appendChild(multiDeviceChart(shown.map((line,i)=>({...line,...(!paired&&!aligned?{archive:{key:metric[0],device:devices[i].device_key}}:{})})).concat(forecast),units[0]||metric[2],start,end));
       if(shared && lines[1]){
         const valid=p=>p.value_decimal!=null&&p.value_decimal!==""&&Number.isFinite(Number(p.value_decimal));
         const other=new Map(lines[1].points.filter(valid).map(p=>[p.observed_at_utc,Number(p.value_decimal)]));
@@ -197,7 +220,7 @@ async function renderComparativeAnalytics(cycle,devices,energy){
         for(const p of primary.points)if(valid(p)&&other.has(p.observed_at_utc)){
           maximum=Math.max(maximum,Math.abs(Number(p.value_decimal)-other.get(p.observed_at_utc)));paired++;
         }
-        if(paired)card.appendChild(element("p","subtle","Розбіжність у завантаженій вибірці · "+paired+" синхронних пар · максимум "+pretty(maximum,3)+" "+(units[0]||metric[2])+". Це не максимум усього сирого архіву."));
+        if(paired)card.appendChild(element("p","subtle",(mode==="physical_batch_v1"?"Розбіжність у фізичних пакетах · ":mode==="common_bucket_mean"?"Розбіжність середніх за інтервал · ":"Розбіжність записів з однаковою міткою · ")+paired+" пар · максимум +pretty(maximum,3)+" "+(units[0]||metric[2])+". Це не максимум усього сирого архіву."));
       }
     }
     if(lines.some(l=>l.failed))card.appendChild(element("p","subtle","Частина архіву недоступна."));
