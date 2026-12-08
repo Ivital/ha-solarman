@@ -681,7 +681,15 @@ async function run() {
   assert.equal(byClass(app.nav,"nav-group-label").length,3);
   assert.equal(app.elements["mode-indicator"].textContent,"Архів MySQL");
   assert.equal(app.elements["mode-indicator"].className,"mode-indicator mode-archive");
-  assert(app.fetchCalls.some(x=>x.includes("/api/v1/history?key=pv_power")));
+  const compactRequests=app.fetchCalls.slice(prevRequests).filter(x=>x.includes("/history/range?")).map(x=>new URLSearchParams(x.split("?")[1]));
+  const compactCommon=compactRequests.filter(q=>q.get("net")==="1"&&q.get("method")==="aligned-v1");
+  assert.equal(compactCommon.length,1,"Compact overview reads exactly one shared daily report");
+  assert.equal(Date.parse(compactCommon[0].get("end"))-Date.parse(compactCommon[0].get("start")),86400000);
+  assert.equal(compactCommon[0].get("grid"),"utc5");
+  assert(!compactCommon[0].has("device"));
+  assert(!app.fetchCalls.slice(prevRequests).some(x=>x.includes("/api/v1/history?key=")),"No independent compact history");
+  assert.equal(byClass(app.main,"trend-grid")[0].hidden,false,"Shared history must render");
+  assert.equal(byClass(app.main,"trend-latest").length,4,"All compact series contain data");
   const selectors = byClass(app.main, "parallel-open-link")
     .filter(item => item.tagName === "button");
   assert.equal(selectors.length, 2);
@@ -884,9 +892,19 @@ async function run() {
   assert.equal(byClass(emptyTrends.main,"trend-grid")[0].hidden,true);
   const next=byClass(summary,"trend-empty-button")[0];
   assert(next && next.textContent==="Показати 3 доби");
+  const emptyFrom=emptyTrends.fetchCalls.length;
   next.listeners.click();
   await settle();
-  assert(emptyTrends.fetchCalls.some(url=>url.includes("/history?key=pv_power")&&url.includes("hours=72")));
+  const extended=emptyTrends.fetchCalls.slice(emptyFrom).filter(x=>x.includes("/history/range?")).map(x=>new URLSearchParams(x.split("?")[1]));
+  assert.equal(extended.length,3,"Three daily chunks for 72-hour compact history");
+  for(const [i,q] of extended.entries()){
+    assert.equal(q.get("method"),"aligned-v1");
+    assert.equal(q.get("net"),"1");
+    assert(!q.has("device"));
+    assert.equal(Date.parse(q.get("end"))-Date.parse(q.get("start")),86400000);
+    if(i)assert.equal(q.get("start"),extended[i-1].get("end"));
+  }
+  assert(!emptyTrends.fetchCalls.slice(emptyFrom).some(x=>x.includes("/api/v1/history?key=")));
   console.log("CLARITY_EMPTY_TRENDS_COMPACT_AND_72H=PASS");
 
   const onePoint=prepare("single");
