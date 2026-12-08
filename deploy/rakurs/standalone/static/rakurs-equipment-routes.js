@@ -223,9 +223,16 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
     title.textContent="Потужність за добу · "+day.split("-").reverse().join(".");
     showYield();chart.textContent="Завантаження графіка…";trackers.replaceChildren();
     const [start,end]=bounds(day);
-    const result=await Promise.allSettled(devices.map(d=>api("/history/range?"+new URLSearchParams({device:d.device_key,key:"pv_power",start:new Date(start).toISOString(),end:new Date(end-1).toISOString().replace(/Z$/,"999Z"),resolution:"auto"}))));
+    const cutoff=Math.min(end,stamps.length?Math.max(...stamps):Date.now());
+    let aligned=null,failed=false;
+    if(cutoff>start){
+      try{aligned=await readSystemHistory({start,end:cutoff},()=>!current(cycle)||rev!==dayRevision);}
+      catch(_error){failed=true;}
+    }
     if(!current(cycle)||rev!==dayRevision)return;
-    const lines=devices.map((d,i)=>({label:"Deye №"+d.slot_no,key:"pv_power",slot:Number(d.slot_no),color:solarColor(Number(d.slot_no)===1?"deye1":"deye2"),dashed:Number(d.slot_no)===2,points:result[i].value?.points||[],failed:result[i].status==="rejected"}));
+    // PV branches use the same complete-coverage intervals as system power.
+    // The separate MPPT inspector continues to read original archived frames.
+    const lines=devices.map(d=>({label:"Deye №"+d.slot_no,key:"pv_power",slot:Number(d.slot_no),color:solarColor(Number(d.slot_no)===1?"deye1":"deye2"),dashed:Number(d.slot_no)===2,points:aligned?root.RakursV7Model.commonHistoryRows({pv:aligned["pv"+Number(d.slot_no)]},"pv_power").points:[],failed}));
     function select(stamp){
       const frame=++frameRevision;clearTimeout(timer);
       if(!stamp){trackers.textContent="MPPT · немає вибраної координати в цьому періоді.";return;}
@@ -255,7 +262,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
         }catch(error){if(current(cycle)&&frame===frameRevision)trackers.textContent="Покази MPPT за цей час недоступні.";}
       },140);
     }
-    chart.replaceChildren(multiDeviceChart(lines,"кВт",start,end-1,select));
+    chart.replaceChildren(element("p","subtle","PV1 і PV2 · середні за спільні інтервали до 5 хв; неповне покриття — пропуск. MPPT — окремий первинний кадр."),multiDeviceChart(lines,"кВт",start,end-1,select));
   }
   await Promise.all([loadMonth(),loadDay()]);
 }
@@ -1504,19 +1511,17 @@ async function renderBatteryHistory(host,cycle,devices,liveReports={}){
       best=data.peak;peak.disabled=!best;
       peakInfo.textContent=best?"Модуль "+best.module+" · "+pretty(Number(best.spread),2)+" мВ":"За добу немає одночасних показів для розрахунку.";
     }).catch(()=>{if(current(cycle)&&token===rangeToken)peakInfo.textContent="Розрахунок розкиду недоступний.";});
-    const all=await Promise.allSettled([
-      api("/history/range?key=battery_soc&device="+encodeURIComponent(device.device_key)+"&resolution=auto&"+query),
-      readSystemHistory({start,end:Math.min(end+1,Math.max(start,anchor))},()=>!current(cycle)||token!==rangeToken)
-        .then(all=>root.RakursV7Model.commonHistoryRows(all,"battery_power"))
-    ]);
+    const cutoff=Math.min(end+1,anchor);
+    const common=cutoff>start?readSystemHistory({start,end:cutoff},()=>!current(cycle)||token!==rangeToken):Promise.resolve(null);
+    const all=await Promise.allSettled(["battery_soc","battery_power"].map(key=>common.then(report=>report?root.RakursV7Model.commonHistoryRows(report,key):{points:[]})));
     if(!current(cycle)||token!==rangeToken)return;
     let newest=null;
     all.forEach((result,i)=>{
       const points=result.value?.points||[],key=i?"battery_power":"battery_soc";
-      plots.appendChild(element("h3","",i?"Потужність АКБ · середні за інтервал обох Deye":"Рівень заряду · опорний звіт"));
+      plots.appendChild(element("h3","",i?"Потужність АКБ · середні за інтервал обох Deye":"Рівень заряду · середні за інтервал Deye №1"));
       if(result.status==="rejected"){plots.appendChild(element("p","subtle","Історія недоступна."));return;}
       const limit=Math.max(.1,...points.map(p=>Math.abs(Number(p.value_decimal))||0));
-      const graph=svgChart(points,i?"кВт":"%",{key,start,end,bounds:i?[-limit,limit]:[0,100],batteryFlow:!!i,...(i?{label:"Спільна АКБ · середнє за інтервал",maxGap:300000}:{}),onSelect:(_,stamp)=>select(stamp)});
+      const graph=svgChart(points,i?"кВт":"%",{key,start,end,bounds:i?[-limit,limit]:[0,100],batteryFlow:!!i,label:i?"Спільна АКБ · середнє за інтервал":"SOC Deye №1 · середнє за інтервал",maxGap:300000,onSelect:(_,stamp)=>select(stamp)});
       graph.dataset.signal=key;charts.push(graph);plots.appendChild(graph);
       if(!i)for(const p of points)if(p.value_decimal!=null&&(!newest||Date.parse(p.observed_at_utc)>Date.parse(newest)))newest=p.observed_at_utc;
     });
