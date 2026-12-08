@@ -83,6 +83,32 @@ class CommonHistoryTests(unittest.TestCase):
         self.assertTrue(all(b["channels"]["grid"]["mean_kw"] is None for b in gap["buckets"]))
         self.assertTrue(all(b["aligned_values"]["soc"]==D(71) for b in gap["buckets"]))
 
+    def test_signed_branch_means_and_cache_roundtrip(self):
+        import json
+        from standalone.history_materialized import checked_rows, CHANNELS
+        from standalone.history_cache import restored_bucket
+        s=streams()
+        values={(1,"load"):D("2.4"),(2,"load"):D("3.6"),(1,"battery"):D("-1.5"),(2,"battery"):D("0.5"),(1,"grid"):D("3"),(2,"grid"):D("-3")}
+        for k,v in values.items():
+            s[k]=[(t,v) for t,_ in s[k]]
+        r=build_history(s,T,at(600),soc_streams={})
+        r.update(source_signature="a"*64,aligned_axis="interval_midpoint_utc_v1",aligned_channels=list(CHANNELS))
+        self.assertEqual(r["branch_history"],"common_signed_mean_v1")
+        for b in r["buckets"]:
+            for (did,ch),v in values.items():
+                self.assertEqual(b["branch_values"][ch+str(did)],v)
+            for ch in ("load","battery","grid"):
+                self.assertAlmostEqual(b["branch_values"][ch+"1"]+b["branch_values"][ch+"2"],b["channels"][ch]["mean_kw"])
+        self.assertEqual(r["buckets"][0]["channels"]["grid"]["mean_kw"],0)
+        _,rows=checked_rows(r,T,at(600))
+        self.assertEqual(restored_bucket(json.loads(rows[0][1])),r["buckets"][0])
+        r["buckets"][0]["branch_values"]["grid1"]=D(4)
+        with self.assertRaises(ValueError):
+            checked_rows(r,T,at(600))
+        s[2,"grid"]=[]
+        gap=build_history(s,T,at(600),soc_streams={})
+        self.assertTrue(all(v is None for b in gap["buckets"] for v in b["branch_values"].values()))
+
     def test_utc_grid_direct_api_fallback(self):
         import os
         url="/api/v1/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start=2026-12-06T12:00:03Z&end=2026-12-06T12:09:57Z"
