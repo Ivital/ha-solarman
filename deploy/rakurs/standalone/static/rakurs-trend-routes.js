@@ -174,7 +174,7 @@ async function renderComparativeAnalytics(cycle,devices,energy){
     if(!dates.length){body.replaceChildren(createEmpty("Немає часу запису","Неможливо визначити спільний період."));return;}
     const {start,end}=ranges.analysis;
     const core=["pv_power","load_power","grid_power","battery_power","battery_soc"].includes(metric[0]);
-    const paired=core&&end-start<=600000,aligned=!paired&&["pv_power","battery_soc"].includes(metric[0]);
+    const paired=core&&end-start<=600000,aligned=core&&!paired;
     const mode=paired?"physical_batch_v1":aligned?"common_bucket_mean":"independent_archive";
     const cancelled=()=>!current(cycle)||token!==requestNo;
     const M=root.RakursV7Model;
@@ -187,11 +187,14 @@ async function renderComparativeAnalytics(cycle,devices,energy){
           return {observed_at_utc:p.timestamp,value_decimal:field?.value_decimal??null,unit:metric[2],quality:field?"estimated":"missing",source_kind:"physical_batch_coordinate",batch_id:p.batchId,sample_times_utc:field?[field.observed_at_utc]:[],breakBefore:p.breakBefore};
         })}));
       }
-      const report=await M.loadAlignedHistory((a,b)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(a)+"&end="+encodeURIComponent(b)),start,end,cancelled);
+      const load=["pv_power","battery_soc"].includes(metric[0])?M.loadAlignedHistory:M.loadBranchHistory;
+      const report=await load((a,b)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(a)+"&end="+encodeURIComponent(b)),start,end,cancelled);
       return devices.map(d=>{
         const slot=Number(d.slot_no);
         if(![1,2].includes(slot))throw Error("Invalid comparison slot");
-        return metric[0]==="pv_power"?M.commonHistoryRows({pv:report["pv"+slot]},"pv_power"):M.commonHistoryRows({soc:report[slot===1?"soc":"soc-other"]},"battery_soc");
+        const ch=metric[0]==="battery_soc"?"soc":metric[0].slice(0,-6);
+        const source=ch==="soc"?(slot===1?"soc":"soc-other"):ch+slot;
+        return M.commonHistoryRows({[ch]:report[source]},metric[0]);
       });
     }
     const history=paired||aligned?common().then(rows=>rows.map(value=>({status:"fulfilled",value})),reason=>devices.map(()=>({status:"rejected",reason}))):Promise.allSettled(devices.map(d=>api("/history/range?device="+encodeURIComponent(d.device_key)+"&key="+metric[0]+"&start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString().replace(/Z$/,"999Z"))+"&resolution=auto")));
