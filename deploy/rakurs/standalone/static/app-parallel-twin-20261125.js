@@ -783,7 +783,8 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   extras.appendChild(detailMetric("Температура інвертора", "inverter_temperature", values, "♨"));
   main.appendChild(extras);
 
-  await renderTrendDeck(cycle, 24, true);
+  const compactTimes=boardDevices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
+  await renderTrendDeck(cycle, 24, true,null,compactTimes.length?Math.max(...compactTimes):Date.now());
   if (!current(cycle)) return;
   const footer = element("div", "overview-footer");
   const statusText = state.status ?
@@ -800,12 +801,12 @@ async function readSystemHistory(range,cancelled=()=>false){
   if(!model?.loadCommonHistory||!model?.commonHistoryRows)throw Error("Common history unavailable");
   return model.loadAlignedHistory((start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled);
 }
-async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedKey=null) {
+async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedKey=null,compactEnd=Date.now()) {
   const root = element("section", compact ? "trend-section" : "trend-section full-trends");
   const heading = element("div", "trend-section-head");
   const title = element("div", "");
   add(title, element("h2", "", compact ? "Динаміка показників" : "Графіки енергосистеми"),
-    element("p", "", compact?"Історичні записи MySQL · усі години за Києвом":"MySQL · Усі графіки на спільній осі, середні за інтервал до 5 хв; SOC — Deye №1. Час за Києвом."));
+    element("p", "", compact?"MySQL · Спільні інтервали до 5 хв · SOC — Deye №1 · час за Києвом":"MySQL · Усі графіки на спільній осі, середні за інтервал до 5 хв; SOC — Deye №1. Час за Києвом."));
   heading.appendChild(title);
   const ranges = element("div", "range-control");
   ranges.setAttribute("role", "group");
@@ -820,7 +821,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     ranges.appendChild(btn);
     return btn;
   });
-  heading.appendChild(element("span","subtle",compact?"Deye №"+state.selectedSlotNo:"Два Deye · розрахункова сума"));
+  heading.appendChild(element("span","subtle","Два Deye · розрахункова сума"));
   heading.appendChild(ranges);
   root.appendChild(heading);
   const tooltip=element("div","period-tooltip");
@@ -878,20 +879,20 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
   async function refresh() {
     const index = ++requestIndex;
     bodies.forEach(body => body.replaceChildren(element("p", "subtle", "Завантаження графіка…")));
-    const range=!compact&&analysisRange?{...analysisRange}:null;
+    const range=compact?{start:compactEnd-hours*3600000,end:compactEnd}:analysisRange?{...analysisRange}:null;
 
     let paired=null,pairedFailed=false;
-    if(range&&range.end-range.start<=600000){try{paired=await window.RakursV7Model.loadPairedHistory(loadPairedHistoryReport,range.start,range.end,()=>!current(cycle)||index!==requestIndex);}catch(_error){pairedFailed=true;}}
+    const pairedMode=!!range&&range.end-range.start<=600000;
+    if(pairedMode){try{paired=await window.RakursV7Model.loadPairedHistory(loadPairedHistoryReport,range.start,range.end,()=>!current(cycle)||index!==requestIndex);}catch(_error){pairedFailed=true;}}
     if(!current(cycle)||index!==requestIndex)return;
-    const usePaired=pairedFailed||!!(paired&&!paired.empty);
+    const usePaired=pairedMode;
     const commonRequest=range&&!usePaired?readSystemHistory(range,()=>!current(cycle)||index!==requestIndex):null;
     const description=title.querySelector("p");
     if(!compact&&description)description.textContent=usePaired?"MySQL · Парні пакети; спільні потужності — розрахункова сума; SOC — Deye №1. Час за Києвом.":"MySQL · Усі графіки на спільній осі, середні за інтервал до 5 хв; SOC — Deye №1. Час за Києвом.";
     const results=await Promise.allSettled(series.map(async([key])=>{
       if(usePaired){if(pairedFailed)throw Error("Paired history unavailable");return window.RakursV7Model.pairedHistoryRows(paired,key);}
       if(range)return window.RakursV7Model.commonHistoryRows(await commonRequest,key);
-      if(!compact)throw Error("Common range unavailable");
-      return api("/history?key="+encodeURIComponent(key)+"&hours="+hours+"&anchor=latest&resolution=auto");
+      throw Error("Common range unavailable");
     }));
     if (!current(cycle) || index !== requestIndex) return;
     const allEmpty = results.every(result => result.status === "fulfilled" &&
@@ -963,7 +964,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
           tooltip.appendChild(entry);
           if(readout)readout.textContent=time(new Date(stamp).toISOString())+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]+suffix:"—");
         }
-      }}:{};
+      }}:{...range,key,maxGap:300000,label:series[i][1]+" · середнє за інтервал",onSelect:(stamp,exact)=>{for(const graph of grid.querySelectorAll(".product-timeseries"))graph.showStamp?.(stamp,key,exact);}};
       const graph=interactiveChart(points,series[i][2],domain);
       body.appendChild(graph);
       if(!compact){
