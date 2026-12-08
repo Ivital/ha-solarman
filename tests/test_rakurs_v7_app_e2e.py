@@ -625,7 +625,8 @@ class Handler(BaseHTTPRequestHandler):
                     "covered_seconds":0 if missing else seconds,"expected_seconds":seconds,
                     "channels":{k:{"mean_kw":None if missing else v} for k,v in values.items()},
                     "aligned_values":{"pv1":None if missing else 5.1,"pv2":None if missing else 5.43,
-                                      "soc":None if scenario=="empty" else 71,"soc-other":None if scenario=="empty" else 72}})
+                                      "soc":None if scenario=="empty" else 71,"soc-other":None if scenario=="empty" else 72},
+                    "branch_values":{k:None if missing else v for k,v in {"load1":6.1,"load2":7.116,"battery1":-1.2,"battery2":-1.485,"grid1":0.5,"grid2":values["grid"]-0.5}.items()}})
                 t=finish
             self.reply({"signal_key":key,"scope":"common_eight_stream_history",
                 "method":"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
@@ -633,6 +634,7 @@ class Handler(BaseHTTPRequestHandler):
                 "resolution":"common_bucket_mean","bucket_seconds":300,"source_signature":"a"*64,
                 "aligned_axis":"interval_midpoint_utc_v1","soc_method":"bounded_interval_mean",
                 "aligned_channels":["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
+                "branch_history":"common_signed_mean_v1","branch_channels":["load1","load2","battery1","battery2","grid1","grid2"],
                 "state":"unavailable" if all(b["state"]=="missing" for b in buckets) else "estimated",
                 "first":utc(start),"last":utc(end),"buckets":buckets,
                 **({"history_grid":"utc5_clipped_v1"} if grid else {})})
@@ -1137,13 +1139,22 @@ def run():
                             assert page.locator(".product-counter-report .product-comparison-grid > article").first.get_by_role("heading",name="Зведення енергосистеми").count()==1
                             assert page.locator(".period-column").count()==2
                             assert "Зменшення лічильника" not in page.locator(".product-energy-row").first.inner_text()
-                            # Independent comparison retains both raw device reports,
-                            # whereas the system trend is a derived common interval.
+                            # The three additional power channels now share
+                            # one UTC axis, preserving distinct signed means.
+                            for key in ("load_power","battery_power","grid_power"):
+                                comparison_calls=len(server.calls)
+                                page.get_by_label("Показник порівняння").select_option(key)
+                                page.wait_for_function("(()=>{const e=document.querySelector('.product-device-comparison .product-echarts-canvas');return e&&echarts.getInstanceByDom(e)?.getOption().series.filter(s=>s.id.startsWith('line-')).length===2})()")
+                                assert comparison.locator("[data-history-mode=common_bucket_mean]").count()==1
+                                assert comparison.locator(".product-echarts-canvas").evaluate(same_axis)
+                                requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[comparison_calls:] if urlsplit(p).path=="/api/v1/history/range"]
+                                assert not any(q.get("device") and q.get("key")==[key] for q in requests)
+                            # Engineering-only measurements retain original timestamps.
                             comparison_calls=len(server.calls)
-                            page.get_by_label("Показник порівняння").select_option("load_power")
-                            page.wait_for_function("(()=>{const e=document.querySelector('.product-device-comparison .product-echarts-canvas');return e&&echarts.getInstanceByDom(e)?.getOption().series.filter(s=>s.id.startsWith('line-')).length===2})()")
+                            page.get_by_label("Показник порівняння").select_option("output_power")
+                            comparison.locator("[data-history-mode=independent_archive]").wait_for()
                             requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[comparison_calls:] if urlsplit(p).path=="/api/v1/history/range"]
-                            assert {q["device"][0] for q in requests if q.get("key")==["load_power"] and q.get("device")}=={D1,D2}
+                            assert {q["device"][0] for q in requests if q.get("key")==["output_power"] and q.get("device")}=={D1,D2}
                             solar=page.locator(".trend-card.trend-solar")
                             series=solar.locator(".product-timeseries")
                             series.focus()
