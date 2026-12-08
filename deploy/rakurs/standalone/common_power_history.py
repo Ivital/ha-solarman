@@ -16,6 +16,8 @@ from .energy_period_rollup import source_signature
 
 BUCKET_SECONDS=300
 MAX_WINDOW=timedelta(hours=25)
+BRANCH_HISTORY_VERSION="common_signed_mean_v1"
+BRANCH_CHANNELS=tuple(ch+str(did) for ch in ("load","battery","grid") for did in (1,2))
 
 
 def build_history(streams,lo,hi,*,soc_streams=None,utc_grid=False):
@@ -73,6 +75,14 @@ def build_history(streams,lo,hi,*,soc_streams=None,utc_grid=False):
                 area=integrate(points,left,right,nonnegative=True) if points and all(v.is_finite() and 0<=v<=100 for _,v in points) else None
                 values["soc" if did==1 else "soc-other"]=(area["positive"]-area["negative"])*3600/duration if area is not None else None
             bucket["aligned_values"]={k:v.quantize(D("0.000000001")) if v is not None else None for k,v in values.items()}
+            # Preserve signed means for each actual inverter report on the
+            # same complete eight-stream coverage, not an allocated total.
+            branch_values={}
+            for ch in ("load","battery","grid"):
+                for did in (1,2):
+                    item=r["branches"][str(did)][ch] if complete else None
+                    branch_values[ch+str(did)]=((item["positive_kwh"]-item["negative_kwh"])*3600/duration).quantize(D("0.000000001")) if item is not None else None
+            bucket["branch_values"]=branch_values
         buckets.append(bucket)
         left=right
     duration=seconds(hi-lo)
@@ -83,7 +93,8 @@ def build_history(streams,lo,hi,*,soc_streams=None,utc_grid=False):
             "excluded_seconds":duration-covered,"coverage_pct":covered*100/duration,
             "aggregation_verified":False,"physical_loss_verified":False,
             "estimated":True,"grid_source":"native_grid_report","buckets":buckets,
-            **({"history_grid":"utc5_clipped_v1"} if utc_grid else {})}
+            **({"history_grid":"utc5_clipped_v1"} if utc_grid else {}),
+            **({"branch_history":BRANCH_HISTORY_VERSION,"branch_channels":list(BRANCH_CHANNELS)} if aligned else {})}
 
 
 def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
@@ -135,7 +146,7 @@ def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
                     raise ValueError("Invalid SOC mapping")
                 soc_bindings[did]=b
             signature=hashlib.sha256(json.dumps(
-                ["aligned-v1",signature,[[did,b["field_key"],b["mapping_revision"],b["signal_id"]] for did,b in sorted(soc_bindings.items())]],
+                ["aligned-v2-branch",signature,[[did,b["field_key"],b["mapping_revision"],b["signal_id"]] for did,b in sorted(soc_bindings.items())]],
                 sort_keys=True,separators=(",",":")).encode()).hexdigest()
         streams={k:query_common_points(query,b,lo,hi,now)
                  for k,b in selected.items()}
