@@ -56,6 +56,77 @@ def latest_raw_inventory(did,inventory,now,slot):
     return [found.get((r["function_code"],r["address"]),{**r,"frame_id":None,
             "raw_uint16":None,"observed_at_utc":None}) for r in inventory]
 
+SIGNAL_BATCH=32
+SIGNAL_POINT_SQL=(
+    "(SELECT m.signal_id,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source "
+    "FROM rakurs_samples m FORCE INDEX (PRIMARY) WHERE m.device_id=%s AND m.signal_id=%s "
+    "ORDER BY m.observed_at_utc DESC LIMIT 1)"
+)
+EVIDENCE_POINT_SQL=(
+    "(SELECT e.signal_id,e.mapping_revision AS evidence_revision,fs.quality AS field_quality,"
+    "fs.value_decimal AS field_value,fs.ingest_source AS field_source "
+    "FROM rakurs_decoded_evidence e FORCE INDEX (PRIMARY) "
+    "JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
+    "AND fs.observed_at_utc=e.observed_at_utc "
+    "WHERE e.device_id=%s AND e.field_id=%s AND e.observed_at_utc=%s AND e.signal_id=%s)"
+)
+
+def point_batches(sql,params,slot,label):
+    def fetch(batch):
+        if not batch:return []
+        try:
+            return rows(" UNION ALL ".join([sql]*len(batch)),tuple(v for p in batch for v in p))
+        except pymysql.MySQLError as exc:
+            if not exc.args or exc.args[0]!=3024 or len(batch)==1:raise
+            mid=len(batch)//2
+            return fetch(batch[:mid])+fetch(batch[mid:])
+    t=monotonic()
+    result=[]
+    for i in range(0,len(params),SIGNAL_BATCH):
+        result.extend(fetch(params[i:i+SIGNAL_BATCH]))
+    emit(label,{"slot":slot,"checked":len(params),"found":len(result),"seconds":round(monotonic()-t,3)})
+    return result
+
+def latest_signal_inventory(did,slot):
+    catalog=rows("SELECT s.id AS signal_id,s.signal_key,s.unit,b.enabled,b.field_id,"
+                 "b.serial_number AS binding_serial,b.mapping_revision AS binding_revision "
+                 "FROM rakurs_signals s LEFT JOIN rakurs_decoder_bindings b "
+                 "ON b.device_id=%s AND b.signal_id=s.id ORDER BY s.id",(did,))
+    samples=point_batches(SIGNAL_POINT_SQL,[(did,s["signal_id"]) for s in catalog],slot,"SIGNAL_LOOKUP")
+    by_id={r["signal_id"]:r for r in samples}
+    assert len(by_id)==len(samples)
+    requests=[(did,s["field_id"],by_id[s["signal_id"]]["observed_at_utc"],s["signal_id"])
+              for s in catalog if s["field_id"] is not None and s["signal_id"] in by_id]
+    evidence=point_batches(EVIDENCE_POINT_SQL,requests,slot,"SIGNAL_EVIDENCE_LOOKUP")
+    by_evidence={r["signal_id"]:r for r in evidence}
+    assert len(by_evidence)==len(evidence)
+    return [{**s,"value_decimal":None,"quality":None,"observed_at_utc":None,"ingest_source":None,
+             "evidence_revision":None,"field_quality":None,"field_value":None,"field_source":None,
+             **by_id.get(s["signal_id"],{}),**by_evidence.get(s["signal_id"],{})} for s in catalog]
+
+def extended_attempts(did,slot,now):
+    """Bounded sample of recent archived polls; not a direct hardware probe."""
+    polls=rows("SELECT id,observed_at_utc FROM rakurs_modbus_poll_runs "
+               "FORCE INDEX (ix_modbus_poll_device_time) WHERE device_id=%s AND observed_at_utc<=%s "
+               "ORDER BY observed_at_utc DESC LIMIT 2048",(did,now))
+    counts=Counter()
+    examples={}
+    for i in range(0,len(polls),128):
+        ids=[p["id"] for p in polls[i:i+128]]
+        frames=rows("SELECT start_address,requested_count,status,exception_code,error_code,captured_at_utc "
+                    "FROM rakurs_modbus_frames FORCE INDEX (uq_modbus_frame_sequence) "
+                    "WHERE poll_id IN ("+",".join(["%s"]*len(ids))+") AND device_id=%s "
+                    "AND function_code=3 AND start_address>=10000",(*ids,did))
+        for f in frames:
+            key=(f["status"],f["exception_code"],f["error_code"])
+            counts[str(key)]+=1
+            old=examples.get(str(key))
+            if old is None or old["captured_at_utc"]<f["captured_at_utc"]:examples[str(key)]=f
+    emit("EXTENDED_ATTEMPT_SAMPLE",{"slot":slot,"polls_examined":len(polls),
+         "from_utc":min((p["observed_at_utc"] for p in polls),default=None),
+         "to_utc":max((p["observed_at_utc"] for p in polls),default=None),
+         "counts":counts,"latest_examples":examples})
+
 def audit_slot(d,inventory,now,field_count):
     did=d["id"]
     slot=d["slot_no"]
@@ -78,6 +149,7 @@ def audit_slot(d,inventory,now,field_count):
         raw_map[key]=r
         if state=="older":stale.append(key)
     emit("RAW_COVERAGE",{"slot":slot,"inventory":len(inventory),"observed":len(raw_map),**counts})
+    emit("RAW_BASE_EXTENDED",{"slot":slot,"base_planned":sum(r["address"]<10000 for r in inventory),"base_observed":sum(a<10000 for _,a in raw_map),"extended_planned":sum(r["address"]>=10000 for r in inventory),"extended_observed":sum(a>=10000 for _,a in raw_map)})
     emit("RAW_MISSING",{"slot":slot,"fc_address":missing})
     emit("RAW_OLDER_THAN_HOUR",{"slot":slot,"fc_address":stale})
     data=latest_modbus_fields(did)
@@ -91,6 +163,7 @@ def audit_slot(d,inventory,now,field_count):
     groups=defaultdict(Counter)
     gap=defaultdict(list)
     battery=[]
+    base_gaps=[]
     for f in data:
         k=f["field_key"]
         b=mapped.get(k)
@@ -104,7 +177,10 @@ def audit_slot(d,inventory,now,field_count):
             reason=state
         if reason not in ("fresh","archived"):
             gap[reason].append(k)
-        if any(w in (f["group_name"]+" "+f["field_name"]).lower() for w in ("battery","bms","cell","soh")):
+        module_group=f["group_name"].startswith("Battery ") and f["group_name"][8:].isdigit()
+        if reason not in ("fresh","archived") and not module_group:
+            base_gaps.append({x:f[x] for x in ("field_key","field_name","group_name","registers_json","derived")} | {"reason":reason})
+        if (not module_group or b or f["physical_verified"]) and any(w in (f["group_name"]+" "+f["field_name"]).lower() for w in ("battery","bms","cell","soh")):
             item={x:f[x] for x in ("field_key","field_name","group_name","unit","derived","quality","observed_at_utc","age_seconds","binding_active","physical_verified","coverage_state","value_decimal","value_text","registers_json")}
             if b:
                 addresses=[b["start_address"]+n for n in binding_offsets(b)]
@@ -114,21 +190,11 @@ def audit_slot(d,inventory,now,field_count):
                 # Latest words may come from different frames; do not decode them together.
                 item["latest_words_one_frame"]=all(r.get("frame_id") is not None for r in item["latest_raw"]) and len({r.get("frame_id") for r in item["latest_raw"]})==1
             battery.append(item)
+    emit("BASE_FIELD_GAPS",{"slot":slot,"fields":base_gaps})
     emit("FIELD_GROUPS",{"slot":slot,"groups":groups})
     emit("FIELD_GAPS",{"slot":slot,"reasons":gap})
     emit("BINDINGS",{"slot":slot,"total":len(bindings),"enabled":sum(bool(b["enabled"]) for b in bindings),"signal_mapped":sum(b["signal_id"] is not None for b in bindings)})
-    # Direct archive query includes signals omitted by the small parallel snapshot.
-    signals=rows("SELECT s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source,"
-                 "b.enabled,b.field_id,b.serial_number AS binding_serial,e.mapping_revision AS evidence_revision,b.mapping_revision AS binding_revision,"
-                 "fs.quality AS field_quality,fs.value_decimal AS field_value,fs.ingest_source AS field_source "
-                 "FROM rakurs_signals s LEFT JOIN rakurs_decoder_bindings b ON b.device_id=%s AND b.signal_id=s.id "
-                 "LEFT JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
-                 "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_samples x "
-                 "WHERE x.device_id=%s AND x.signal_id=s.id ORDER BY x.observed_at_utc DESC LIMIT 1) "
-                 "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.signal_id=s.id AND e.field_id=b.field_id "
-                 "AND e.observed_at_utc=m.observed_at_utc "
-                 "LEFT JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
-                 "AND fs.observed_at_utc=e.observed_at_utc ORDER BY s.signal_key",(did,did,did))
+    signals=latest_signal_inventory(did,slot)
     signal_counts=Counter()
     relevant=[]
     for s in signals:
@@ -142,6 +208,11 @@ def audit_slot(d,inventory,now,field_count):
     emit("SIGNAL_COVERAGE",{"slot":slot,"catalog":len(signals),**signal_counts})
     emit("BATTERY_SIGNALS",{"slot":slot,"signals":relevant})
     emit("BATTERY_FIELDS",{"slot":slot,"fields":battery})
+    try:
+        extended_attempts(did,slot,now)
+    except pymysql.MySQLError as exc:
+        if not exc.args or exc.args[0] not in (3024,1142,1176):raise
+        emit("EXTENDED_ATTEMPT_SAMPLE",{"slot":slot,"state":"unavailable","mysql_code":exc.args[0]})
     emit("BMS_RAW_EXTENDED",{"slot":slot,"planned":sum(r["address"]>=10000 for r in inventory),"observed":sum(a>=10000 for _,a in raw_map),"last_hour":sum(a>=10000 and (now-r["observed_at_utc"]).total_seconds()<=3600 for (_,a),r in raw_map.items())})
 
 def main():
