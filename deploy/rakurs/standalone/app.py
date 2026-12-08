@@ -4027,12 +4027,107 @@ def parallel_live_frames():
                     "total":total["n"] if total else 0,"frames":serialize(records)})
 
 
+# Site-specific explanations, not new decoder rules. Coverage remains an
+# evidence partition; applicability is a separate, non-destructive annotation.
+MODBUS_GROUP_UK={
+    "Info":"Ідентифікація","Control":"Керування","Settings":"Налаштування",
+    "Grid Parameters":"Параметри мережі","Work Mode":"Режим роботи",
+    "BMS":"BMS","Meter":"Лічильники","State":"Стан","Battery":"АКБ",
+    "Grid":"Мережа","Output":"Вихід","UPS":"Резервний вихід","Load":"Навантаження",
+    "Generator/SmartLoad/Microinverter":"Генератор / SmartLoad / мікроінвертор",
+    "Generator":"Генератор","PV":"Фотомодулі",
+}
+MODBUS_FIELD_UK={
+    "p3_0016":"Дозвіл увімкнення інвертора",
+    "p3_0147":"Стан увімкнення інвертора",
+    "p3_0113":"Напруга заряджання BMS","p3_0114":"Напруга розряджання BMS",
+    "p3_0115":"Ліміт струму заряджання BMS","p3_0116":"Ліміт струму розряджання BMS",
+    "p3_0117":"SOC BMS","p3_0118":"Напруга BMS","p3_0119":"Струм BMS (останній прийнятий звіт)",
+    "p3_0120":"Максимальний струм заряджання BMS","p3_0121":"Максимальний струм розряджання BMS",
+    "p3_0122":"Попередження АКБ (код BMS)","p3_0123":"Несправність АКБ (код BMS)",
+    "p3_0124":"Службовий код BMS","p3_0125":"Тип BMS (код)",
+    "p3_0153":"Температура АКБ (звіт інвертора)","p3_0154":"Напруга АКБ (звіт інвертора)",
+    "p3_0157":"Стан здоров'я АКБ (SOH)",
+    "v1053_0217":"Температура BMS","v1053_0512":"Загальне напрацювання генератора",
+    "v1053_0539":"Добове напрацювання генератора",
+}
+MODBUS_MODULE_LABELS={
+    "Serial Number":"Серійний номер","Voltage":"Напруга","Current":"Струм",
+    "Max Cell Temperature":"Максимальна температура комірки",
+    "Min Cell Temperature":"Мінімальна температура комірки",
+    "MOS Temperature":"Температура MOS","Temperature":"Температура",
+    "":"SOC","SOH":"SOH","Capacity":"Ємність","Imbalance":"Розбалансування",
+    "Max Cell Voltage":"Максимальна напруга комірки","Min Cell Voltage":"Мінімальна напруга комірки",
+    "Cycles":"Цикли","MOS":"Стан MOS","Alarm":"Попередження","Fault":"Несправність",
+    "Software Version":"Версія ПЗ","Hardware Version":"Версія обладнання",
+}
+
+
+def annotate_modbus_availability(data,device):
+    """Keep historical missing count intact; explain each absent catalog row.
+
+    Only the verified registered site pair receives site-specific explanations.
+    No current poll, synthetic values, or assumptions about module count.
+    """
+    site=device.get("model")=="SUN-20K-SG05LP3-EU-SM2" and device.get("member_verified")==1 and device.get("transport_verified")==1 and device.get("kind")=="inverter"
+    slot=device.get("slot_no")
+    site=site and slot in (1,2) and device.get("device_key")==f"deye_inverter_{slot}"
+    counts={}
+    for row in data:
+        key=row.get("field_key","")
+        group=row.get("group_name","")
+        name=row.get("field_name","")
+        module=re.fullmatch(r"Battery ([1-9]|1[0-9]|20)",group or "")
+        if key in MODBUS_FIELD_UK:
+            row["field_name_uk"]=MODBUS_FIELD_UK[key]
+        if module:
+            prefix=group
+            suffix=name[len(prefix):].strip() if isinstance(name,str) and (name==prefix or name.startswith(prefix+" ")) else None
+            row["group_name_uk"]="Батарейний модуль "+module[1]
+            if suffix in MODBUS_MODULE_LABELS:
+                row["field_name_uk"]="Модуль "+module[1]+" · "+MODBUS_MODULE_LABELS[suffix]
+        elif group in MODBUS_GROUP_UK:
+            row["group_name_uk"]=MODBUS_GROUP_UK[group]
+        if row.get("coverage_state")!="missing":
+            continue
+        if row.get("binding_active"):
+            code,label="active_without_record","Активне правило · немає вимірювання"
+        elif site and module:
+            code,label="extended_battery_unavailable","Розширений батарейний протокол недоступний через перевірений канал; кількість модулів не встановлена"
+        elif site and key in {f"p3_{i:04d}" for i in range(233,245)}:
+            code,label="not_applicable_mppt","Не застосовується: PV5–PV8 поза підтвердженим профілем MPPT"
+        elif site and slot==2 and (key in {f"p3_{i:04d}" for i in range(113,126)} or key=="v1053_0217"):
+            code,label="not_applicable_can","BMS CAN підключено лише до Deye №1"
+        elif site and slot==2 and key=="p3_0153":
+            code,label="source_unavailable","Температура від Deye №2 не підтверджена; BMS CAN на Deye №1"
+        elif row.get("derived"):
+            code,label="derived_not_commissioned","Розрахункове поле · правило не введено"
+        elif site and key in {"p3_0142","p3_0143","p3_0195"}:
+            code,label="loss_calculation_unverified","Розрахунок втрат потребує підтвердження фізичної моделі"
+        elif site and key in {"p3_0204","p3_0205","p3_0206","p3_0207"}:
+            code,label="alternative_mapping_unverified","Альтернативна адреса навантаження · не підтверджена"
+        elif site and key=="p3_0014":
+            code,label="sentinel_observed","Раніше отримано 0xFFFF; значення не підтверджене"
+        elif site and key=="p3_0030":
+            code,label="mapping_conflict","Перетин з чинним правилом регістра 129"
+        elif site and key=="p3_0114":
+            code,label="source_unverified","Напруга розряджання BMS не підтверджена"
+        else:
+            code,label="uncommissioned","Немає підтвердженого правила або вимірювання"
+        row["missing_reason"]=code
+        row["missing_reason_uk"]=label
+        counts[code]=counts.get(code,0)+1
+    return counts
+
+
 @app.get("/api/v1/parallel/modbus-fields")
 def parallel_device_modbus():
     selected = parallel_selected_device()
     data = latest_modbus_fields(selected["id"])
     coverage=modbus_coverage(data)
+    reasons=annotate_modbus_availability(data,selected)
     return jsonify({
+        "missing_reasons": reasons,
         "data_source": "mysql", "device_key": selected["device_key"],
         "fields": serialize(data), "count": len(data),
         "coverage": coverage,

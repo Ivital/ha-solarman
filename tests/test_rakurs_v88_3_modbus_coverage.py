@@ -18,6 +18,35 @@ class CoverageTests(unittest.TestCase):
             verified=2,fresh=1,archived=1,unverified=2,missing=2,active_without_evidence=2))
         self.assertEqual([r["coverage_state"] for r in data],
             ["fresh","archived","unverified","missing","unverified","missing"])
+    def test_v129_missing_reasons_are_separate_from_coverage(self):
+        device=dict(model="SUN-20K-SG05LP3-EU-SM2",slot_no=2,
+                    device_key="deye_inverter_2",kind="inverter",
+                    member_verified=1,transport_verified=1)
+        def row(key,group="BMS",name="",**kwargs):
+            return dict(field_key=key,group_name=group,field_name=name,**kwargs)
+        data=[row("p3_0117"),row("v1053_0217"),row("p3_0233","PV"),
+              row("p3_0246","Battery 1","Battery 1 Voltage"),
+              row("p3_0157","Battery",derived=1),
+              row("p3_0016","Control","(unnamed switch)",binding_active=1,physical_verified=1,value_text="Switch enabled",age_seconds=4),
+              row("p3_0120",binding_active=1),
+              row("p3_0118",value_decimal=0)]
+        coverage=m.modbus_coverage(data)
+        reasons=m.annotate_modbus_availability(data,device)
+        self.assertEqual(sum(reasons.values()),coverage["missing"])
+        self.assertEqual(reasons,{"not_applicable_can":2,"not_applicable_mppt":1,
+                                  "extended_battery_unavailable":1,"derived_not_commissioned":1,
+                                  "active_without_record":1})
+        self.assertEqual(data[3]["field_name_uk"],"Модуль 1 · Напруга")
+        self.assertEqual(data[5]["field_name_uk"],"Дозвіл увімкнення інвертора")
+        self.assertNotIn("missing_reason",data[5])
+        self.assertNotIn("missing_reason",data[7])
+        self.assertEqual(m.modbus_coverage(data),coverage)
+
+    def test_v129_unknown_topology_does_not_claim_inapplicability(self):
+        data=[dict(field_key="p3_0117",group_name="BMS",coverage_state="missing"),
+              dict(field_key="p3_0233",group_name="PV",coverage_state="missing")]
+        self.assertEqual(m.annotate_modbus_availability(data,{}),{"uncommissioned":2})
+
     def test_future_timestamp_never_fresh(self):
         row=dict(binding_active=1,physical_verified=1,value_decimal=1,age_seconds=-1)
         self.assertEqual(m.modbus_coverage([row])["fresh"],0)
