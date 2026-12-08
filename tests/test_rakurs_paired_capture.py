@@ -121,6 +121,51 @@ class PairedCaptureTests(unittest.TestCase):
         self.probe.assert_called_once()
 
 
+class IdentityRefreshTests(unittest.TestCase):
+    def setUp(self):
+        PairedCaptureTests.setUp(self)
+        patch.object(paired.persistent_rtu,"enabled",True).start()
+        patch.object(paired.persistent_rtu,"quarantined",return_value=False).start()
+        patch.dict(os.environ,{"RAKURS_WIDE_PAIRED_APPROVED":"YES"}).start()
+
+    # Reuse the fixture, not the legacy paired-batch assertions.
+    def test_identity_capture_and_timeout(self):
+        self.assertEqual(paired.capture_identity_span(self.db,self.devices,2,11,8),"saved")
+        config=self.probe.call_args.args[0]
+        self.assertEqual((config["slave_id"],config["register_address"],config["register_count"]),(2,11,8))
+        payload=self.persist.call_args.args[1]
+        self.assertEqual(payload["ingest_source"],"rakurs_full_scan")
+        self.assertEqual(payload["poll_uid"],"fixture_test")
+        self.probe.side_effect=lambda config:reply(config,timeout=True)
+        self.assertEqual(paired.capture_identity_span(self.db,self.devices,1,19,4),"partial")
+        self.assertEqual(self.persist.call_args.args[1]["frames"][0]["status"],"timeout")
+
+    def test_identity_disable_and_admission(self):
+        self.cur.fetchone.side_effect=[{"enabled":1},{"enabled":0}]
+        self.assertEqual(paired.capture_identity_span(self.db,self.devices,1,0,8,heartbeat=MagicMock()),"admission_changed")
+        self.probe.assert_not_called()
+        with self.assertRaises(ValueError):
+            paired.capture_identity_span(self.db,self.devices,1,584,125)
+
+    def test_identity_fairness_and_spacing(self):
+        scheduler=paired.IdentityRefreshScheduler()
+        with patch.object(paired,"capture_identity_span",side_effect=["partial"]+["saved"]*20) as capture:
+            for now in range(100,176,15):
+                self.clock.return_value=now
+                scheduler.tick(self.db)
+                scheduler.tick(self.db)
+            self.assertEqual([c.args[2:] for c in capture.call_args_list],list(paired.IDENTITY_ORDER))
+            self.assertEqual(scheduler.due[(1,0,8)],130)
+            self.clock.return_value=190
+            scheduler.tick(self.db)
+            self.assertEqual(capture.call_args.args[2:],(1,0,8))
+            self.assertEqual(scheduler.due[(1,0,8)],310)
+            self.clock.return_value=205
+            paired.persistent_rtu.quarantined.return_value=True
+            scheduler.tick(self.db)
+            self.assertEqual(capture.call_count,7)
+
+
 class PairedPriorityCreditTests(unittest.TestCase):
     def test_credit_exact_device_and_expiry(self):
         from standalone import full_register_scan as scan
