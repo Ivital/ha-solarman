@@ -12,17 +12,54 @@ from standalone.verified_decode import binding_offsets
 def emit(label,data):
     print(label,json.dumps(data,default=str,ensure_ascii=False,separators=(",",":")),flush=True)
 
+RAW_BATCH=64
+RAW_POINT_SQL=(
+    "(SELECT x.register_address AS address,x.function_code,x.frame_id,"
+    "x.raw_uint16,x.observed_at_utc "
+    "FROM rakurs_modbus_register_samples x FORCE INDEX (ix_raw_register_device_time) "
+    "WHERE x.device_id=%s AND x.function_code=%s AND x.register_address=%s "
+    "AND x.observed_at_utc<=%s AND x.quality='good' "
+    "AND x.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
+    "ORDER BY x.observed_at_utc DESC LIMIT 1)"
+)
+
+def latest_raw_inventory(did,inventory,now,slot):
+    """Bound each lookup to one index prefix; avoid a correlated global sort.
+
+    A same-timestamp tie is immaterial to presence/age coverage. The raw word
+    is illustrative only, never used here to decode or approve a mapping.
+    """
+    found={}
+    def fetch(batch):
+        if not batch:return
+        params=tuple(v for r in batch for v in (did,r["function_code"],r["address"],now))
+        try:
+            result=rows(" UNION ALL ".join([RAW_POINT_SQL]*len(batch)),params)
+        except pymysql.MySQLError as exc:
+            if not exc.args or exc.args[0]!=3024:raise
+            if len(batch)==1:
+                emit("RAW_LOOKUP_TIMEOUT",{"slot":slot,"address":batch[0]["address"],"function_code":batch[0]["function_code"]})
+                raise
+            mid=len(batch)//2
+            fetch(batch[:mid])
+            fetch(batch[mid:])
+            return
+        for r in result:
+            key=(r["function_code"],r["address"])
+            if key in found:raise RuntimeError("Duplicate raw lookup result")
+            found[key]=r
+    t=monotonic()
+    for i in range(0,len(inventory),RAW_BATCH):
+        fetch(inventory[i:i+RAW_BATCH])
+        if (i+RAW_BATCH)%320==0 or i+RAW_BATCH>=len(inventory):
+            emit("RAW_LOOKUP_PROGRESS",{"slot":slot,"checked":min(i+RAW_BATCH,len(inventory)),"total":len(inventory),"observed":len(found),"seconds":round(monotonic()-t,3)})
+    return [found.get((r["function_code"],r["address"]),{**r,"frame_id":None,
+            "raw_uint16":None,"observed_at_utc":None}) for r in inventory]
+
 def audit_slot(d,inventory,now,field_count):
     did=d["id"]
     slot=d["slot_no"]
-    # Use the actual production SQL inventory, not the historical count 815.
-    raw=rows("SELECT i.address,i.function_code,r.frame_id,r.raw_uint16,r.observed_at_utc "
-             "FROM rakurs_modbus_register_inventory i LEFT JOIN LATERAL "
-             "(SELECT x.frame_id,x.raw_uint16,x.observed_at_utc FROM rakurs_modbus_register_samples x "
-             "WHERE x.device_id=%s AND x.function_code=i.function_code AND x.register_address=i.address "
-             "AND x.quality='good' AND x.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
-             "AND x.observed_at_utc<=%s ORDER BY x.observed_at_utc DESC,x.poll_id DESC,x.frame_id DESC LIMIT 1) r ON TRUE "
-             "ORDER BY i.address",(did,now))
+    raw=latest_raw_inventory(did,inventory,now,slot)
     assert len(raw)==len(inventory)
     counts=Counter()
     raw_map={}
