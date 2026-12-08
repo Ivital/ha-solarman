@@ -8,6 +8,7 @@
 })(typeof window!=="undefined"?window:undefined,function(){
   const POWER_KEYS=["pv_power","load_power","battery_power","grid_power"];
   const SHARED_KEYS=["load_power","battery_power","grid_power","battery_soc"];
+  const ARCHIVE_PAIR_KEYS=[...POWER_KEYS,"battery_soc"],verifiedArchivePairs=new WeakSet();
   const LABELS={pv_power:"Генерація",load_power:"Будинок",
     battery_power:"Акумулятор",grid_power:"Мережа",battery_soc:"Рівень заряду"};
   const NUM=v=>{
@@ -102,6 +103,8 @@
       .filter(d=>d&&[1,2].includes(Number(d.slot_no)))
       .sort((a,b)=>Number(a.slot_no)-Number(b.slot_no));
     const bySlot=new Map(devices.map(d=>[Number(d.slot_no),d]));
+    const archivePair=config.archivePair&&verifiedArchivePairs.has(config.archivePair)&&devices.length===2&&
+      devices.every((d,i)=>Number(d.slot_no)===i+1&&ARCHIVE_PAIR_KEYS.every(k=>d.values?.[k]===config.archivePair.devices[i][k]))?config.archivePair:null;
     // One archive channel for the common bus, independent of the detail-page picker.
     const sharedDevice=devices[0]||null;
     const fallbackUnscoped=!sharedDevice&&Object.keys(config.fallbackValues||{}).length>0;
@@ -113,7 +116,7 @@
     for(const key of SHARED_KEYS){
       const byDevice=devices.map(device=>read(device.values,key,device));
       const primary=byDevice[0]||read(config.fallbackValues||{},key,null);
-      const comparison=reportDifference(byDevice);
+      const comparison=archivePair?{status:"paired",delta:Math.abs(byDevice[0].number-byDevice[1].number),unit:byDevice[0].unit}:reportDifference(byDevice);
       reports[key]={
         key,reading:primary,
         reports:byDevice,conflict:comparison.status==="aligned"&&differing(byDevice.find(r=>Number(r.slot_no)===1),byDevice.find(r=>Number(r.slot_no)===2)),
@@ -175,6 +178,7 @@
       paired_mode:config.status?.collector_active!==false&&devices.some(d=>Object.prototype.hasOwnProperty.call(d,"paired_snapshot")),
       paired_snapshot:devices.length===2&&devices.every(d=>d.paired_snapshot===devices[0].paired_snapshot)
         ?devices[0].paired_snapshot:null,
+      archive_pair:archivePair,archive_pair_requested:config.archivePairRequested===true,
       devices,sharedDevice,source:"MySQL",data_state:isLive?"live":validReadings.length?"archive":"missing",
       updated_at_utc:last,now_utc_ms:now,generated,system_verified:systemVerified,
       show_aggregate_pv:alignedPv&&devices.length===2&&devices[0].device_key!==devices[1].device_key&&devices.every(d=>!d.telemetry_error)&&sources.every(x=>freshPhysical(x.reading)&&x.reading.number>=0&&["кВт","kW"].includes(x.reading.unit)),
@@ -405,7 +409,7 @@
     const keys=["pv1","pv2","load","battery","grid","soc","soc-other","pv"];
     const series=Object.fromEntries(keys.map(k=>[k,[]]));
     let previous=-Infinity,complete=0;
-    const ids=new Set();
+    const ids=new Set(),archivePairs=[];
     for(const p of report.points){
       const t=historyMicros(p.at),last=historyMicros(p.last_at);
       if(!/^(?:v100p_|v96p_)[0-9a-f]{32}$/.test(p.batch_id||"")||
@@ -432,6 +436,7 @@
       if(p.state!=="available"){
         if(p.totals!==null||!Array.isArray(p.devices)||p.devices.length)throw Error("Invalid paired gap");
         for(const k of keys)put(k,null,k.startsWith("soc")?"%":"кВт",[]);
+        archivePairs.push(Object.freeze({at:microsStamp(t),state:p.state}));
         continue;
       }
       if(!p.wire_verified||!p.estimated||!Number.isSafeInteger(last)||last<t||
@@ -459,11 +464,53 @@
       }
       for(const [i,k] of [[0,"pv1"],[1,"pv2"]])put(k,fields[i].pv_power.value/1000,"кВт",[fields[i].pv_power.time]);
       for(const [i,k] of [[0,"soc"],[1,"soc-other"]])put(k,fields[i].battery_soc.value,"%",[fields[i].battery_soc.time]);
+      // Preserve both device reports, not just the plotted branch sum. These
+      // immutable values are created only after the entire batch is verified.
+      const pairDevices=fields.map(f=>Object.freeze(Object.fromEntries(ARCHIVE_PAIR_KEYS.map(k=>[k,Object.freeze({
+        value_decimal:f[k].value/(k==="battery_soc"?1:1000),unit:k==="battery_soc"?"%":"кВт",
+        observed_at_utc:f[k].time,quality:"good",ingest_source:"rakurs_verified_decoder",
+        register_verified:true,sign_verified:false,report_only:SHARED_KEYS.includes(k)&&k!=="battery_soc"
+      })]))));
+      const pair=Object.freeze({state:"available",batchId:p.batch_id,at:microsStamp(t),lastAt:microsStamp(last),
+        devices:Object.freeze(pairDevices),totals:Object.freeze(Object.fromEntries(POWER_KEYS.map(k=>[k,NUM(p.totals[k])])))});
+      verifiedArchivePairs.add(pair);archivePairs.push(pair);
       complete++;
     }
     if(complete!==report.complete_points||report.points.length-complete!==report.excluded_batches||
        (complete>0)!==(report.state==="available"))throw Error("Invalid paired history counts");
-    return {series,complete,excluded:report.excluded_batches,empty:report.points.length===0};
+    return {series,complete,excluded:report.excluded_batches,empty:report.points.length===0,archivePairs:Object.freeze(archivePairs)};
+  }
+  // Exact plot coordinate selects its own completed physical batch. A
+  // wall-clock cursor may use only the most recent completed batch <= cursor,
+  // at most 15 s old, never an earlier fallback across a rejected batch.
+  function archivePairAt(report,stamp,mode="coordinate"){
+    const t=historyMicros(stamp);
+    if(!Number.isSafeInteger(t)||!["coordinate","prior"].includes(mode)||!Array.isArray(report?.archivePairs))return null;
+    const pair=mode==="coordinate"?report.archivePairs.find(p=>historyMicros(p.at)===t):
+      report.archivePairs.findLast(p=>historyMicros(p.at)<=t);
+    if(!pair||!verifiedArchivePairs.has(pair))return null;
+    if(mode==="prior"&&(historyMicros(pair.lastAt)>t||t-historyMicros(pair.at)>15000000))return null;
+    return pair;
+  }
+  async function loadArchivePair(loader,stamp,cancelled=()=>false){
+    const t=historyMicros(stamp);
+    if(typeof loader!=="function"||!Number.isSafeInteger(t)||cancelled())return null;
+    const end=Math.ceil(t/1000),start=Math.floor(t/1000)-20000;
+    const report=await loadPairedHistory(loader,start,end,cancelled);
+    return archivePairAt(report,stamp,"prior");
+  }
+  function archivePairValues(pair,slot){
+    return verifiedArchivePairs.has(pair)&&[1,2].includes(Number(slot))?pair.devices[Number(slot)-1]:null;
+  }
+  function archivePairBalance(pair){
+    const missing={state:"missing",estimated:true,physical_verified:false,paired:true,archive:true};
+    if(!verifiedArchivePairs.has(pair))return missing;
+    const totals=pair.totals,{pv_power:pv,load_power:load,battery_power:bat,grid_power:grid}=totals;
+    const incoming=pv+Math.max(0,bat)+Math.max(0,grid),outgoing=load+Math.max(0,-bat)+Math.max(0,-grid);
+    const residual=incoming-outgoing,threshold=Math.max(.2,.05*Math.max(incoming,outgoing));
+    const stamps=pair.devices.flatMap(d=>POWER_KEYS.map(k=>historyMicros(d[k].observed_at_utc)));
+    return {...missing,state:"available",batch_id:pair.batchId,first_at:pair.at,at:pair.lastAt,
+      span_seconds:(Math.max(...stamps)-Math.min(...stamps))/1000000,totals,incoming,outgoing,residual,threshold,review:Math.abs(residual)>threshold};
   }
   function pairedHistoryRows(report,key){
     const name=key==="battery_soc"?"soc":key.slice(0,-6),points=report?.series?.[name];
@@ -667,6 +714,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({loadCommonHistory,loadAlignedHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({loadCommonHistory,loadAlignedHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

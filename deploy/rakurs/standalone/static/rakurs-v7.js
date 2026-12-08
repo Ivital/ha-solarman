@@ -207,7 +207,7 @@
       group.appendChild(h("div","","Deye №"+slot+": "+M.fmt(row)+" · "+M.ukTime(row?.observed_at_utc)));
      }
      const c=report.comparison;
-     const delta=c?.status==="aligned"?M.pretty(c.delta)+" "+(reportKey==="battery_soc"&&c.unit==="%"?"в. п.":c.unit):c?.status==="unaligned"?"Різні часові мітки":c?.status==="unit_mismatch"?"Різні одиниці":"Недостатньо даних";
+     const delta=["aligned","paired"].includes(c?.status)?M.pretty(c.delta)+" "+(reportKey==="battery_soc"&&c.unit==="%"?"в. п.":c.unit)+(c.status==="paired"?" · парний пакет":""):c?.status==="unaligned"?"Різні часові мітки":c?.status==="unit_mismatch"?"Різні одиниці":"Недостатньо даних";
      group.appendChild(h("strong","","Різниця: "+delta));
      sheet.appendChild(group);
     }
@@ -465,7 +465,7 @@
   container.appendChild(card);
   let series=[],revision=0,explicitSelection=!!config.sharedCursor||hasRange&&endTime!==latest,timer=null,availableTimes=[];
   if(config.sharedCursor)chosenTime=config.sharedCursor;
-  let failedHistoryRequests=0,frameRevision=0,baseTimes=[];
+  let failedHistoryRequests=0,frameRevision=0,baseTimes=[],activePaired=false,activePairReport=null;
   // Bounded per-view archive cache; coalesce concurrent requests for one timestamp.
   const exactFrames=new Map(),pendingFrames=new Map();
   function loadExactFrame(stamp){
@@ -584,17 +584,23 @@
    time.replaceChildren(h("div","rv7-chart-date",M.ukTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
    const frameToken=++frameRevision,selectedStamp=chosenTime;
    if(explicitSelection&&typeof onFrame==="function"){
-    onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired),typeof config.frameLoader==="function");
+    const pairContext={requested:typeof config.pairedHistoryLoader==="function",strict:activePaired,
+      pair:activePaired?M.archivePairAt(activePairReport,selectedStamp):null};
+    onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired),typeof config.frameLoader==="function",pairContext);
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
     if(typeof config.frameLoader==="function"){
-     loadExactFrame(selectedStamp).then(result=>{
-      if(scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime)return;
+     const cancelled=()=>scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime;
+     const pairRequest=pairContext.requested&&!pairContext.strict?M.loadArchivePair(config.pairedHistoryLoader,selectedStamp,cancelled).catch(()=>null):Promise.resolve(pairContext.pair);
+     Promise.all([loadExactFrame(selectedStamp).catch(()=>null),pairRequest]).then(([result,pair])=>{
+      if(cancelled())return;
+      const context={...pairContext,pair};
+      if(!result){onFrame(selectedStamp,[],false,context);historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";return;}
       const exact=series.filter(l=>l.device).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
-      onFrame(selectedStamp,[...exact,...outputs]);
+      onFrame(selectedStamp,[...exact,...outputs],false,context);
       present.forEach((line,i)=>{if(line.common||line.paired)return;const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link){link.hidden=!r;if(r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);}});
-     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision){onFrame(selectedStamp,[]);historyError.textContent="Архівний кадр недоступний. Показано лише точки графіка.";}});
+     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision){onFrame(selectedStamp,[],false,pairContext);historyError.textContent="Архівний кадр недоступний. Показано лише точки графіка.";}});
     }
    }else if(!explicitSelection)onRestore?.();
    function select(index){
@@ -688,7 +694,7 @@
    else control.querySelector("label").replaceChildren(...Array.from(row.childNodes));
   }
   async function fetchSeries(seekObserved=false){
-   const current=++revision;frameRevision++;scope.historyBusy=true;
+   const current=++revision;frameRevision++;scope.historyBusy=true;activePaired=false;activePairReport=null;
    stopPlayback();disposeChart();
    chartbox.replaceChildren(h("div","rv7-chart-status","Завантаження архіву…"));
    failedHistoryRequests=0;historyError.textContent="";
@@ -716,6 +722,7 @@
    if(pairedMode){try{paired=await M.loadPairedHistory(config.pairedHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision);}catch(_error){pairedFailed=true;}}
    if(scope.cancelled||current!==revision)return;
    const usePaired=pairedMode&&(pairedFailed||!paired?.empty);
+   activePaired=usePaired;activePairReport=paired;
    historyNote.textContent=usePaired?"MySQL · Спільна координата фізичного пакета. Будинок, АКБ і мережа — розрахункова сума; SOC — Deye №1. Архівний кадр читається окремо.":"MySQL · Усі графіки на спільній осі; середні за інтервал до 5 хв. SOC — Deye №1. Архівний кадр читається окремо.";
    const commonRequest=usePaired?null:Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
@@ -877,7 +884,7 @@
     if(scope.cancelled)return;
     const exactBalance=M.frameBalance(displayed);
     const provisional=M.provisionalBalance(displayed);
-    const balance=displayed.paired_mode?M.pairedBalance({...displayed,now_utc_ms:Date.now()}):
+    const balance=displayed.archive_pair_requested?M.archivePairBalance(displayed.archive_pair):displayed.paired_mode?M.pairedBalance({...displayed,now_utc_ms:Date.now()}):
       exactBalance.state==="available"?exactBalance:provisional.state==="available"?provisional:exactBalance;
     frameQuality.dataset.state=balance.state;
     frameQuality.dataset.estimated=String(balance.estimated===true);
@@ -888,7 +895,7 @@
     put(summary,label,note,link);
     frameQuality.replaceChildren(summary);
     if(balance.state==="available"){
-      note.textContent=balance.estimated?((balance.paired?"Узгоджена сума звітів":"Сума звітів")+" · Δt "+M.pretty(balance.span_seconds,1)+" с · не підтверджений підсумок"):(balance.review?"Потрібна перевірка":"У межах сценарного порога")+" · "+M.ukTime(balance.at);
+      note.textContent=balance.estimated?((balance.archive?"Архівний парний пакет":balance.paired?"Узгоджена сума звітів":"Сума звітів")+" · Δt "+M.pretty(balance.span_seconds,1)+" с · не підтверджений підсумок"):(balance.review?"Потрібна перевірка":"У межах сценарного порога")+" · "+M.ukTime(balance.at);
       const readings=h("div","rv7-frame-values");
       for(const [name,v] of [["Надходження",balance.incoming],["Витрати",balance.outgoing],["Нев’язка",balance.residual]]){
         put(readings,put(h("div","rv7-frame-value"),h("small","",name),h("strong","",M.pretty(v,3)+" кВт")));
@@ -896,11 +903,11 @@
       frameQuality.appendChild(readings);
       frameQuality.title=(balance.estimated?"Оцінка суми звітів двох Deye. PV "+M.pretty(balance.totals.pv_power,3)+" кВт; будинок "+M.pretty(balance.totals.load_power,3)+" кВт; АКБ "+M.pretty(balance.totals.battery_power,3)+" кВт; мережа "+M.pretty(balance.totals.grid_power,3)+" кВт. Нев’язка не є виміряними втратами. ":"Нев’язка збережених потужностей, не виміряні втрати. ")+"Поріг: "+M.pretty(balance.threshold,3)+" кВт.";
     }else{
-      note.textContent=balance.paired?"Немає свіжого повного узгодженого набору":reasons[balance.state]||"Немає узгодженого кадру";
-      frameQuality.title=balance.paired?"Баланс не розраховано без свіжого повного парного набору.":"Баланс не розраховано без точного спільного кадру або повної вибірки свіжих фізичних звітів у межах 30 с.";
+      note.textContent=balance.archive?"Немає повного архівного парного пакета":balance.paired?"Немає свіжого повного узгодженого набору":reasons[balance.state]||"Немає узгодженого кадру";
+      frameQuality.title=balance.archive?"Немає підтвердженого пакета для вибраної координати або попереднього завершеного пакета в межах 15 с.":balance.paired?"Баланс не розраховано без свіжого повного парного набору.":"Баланс не розраховано без точного спільного кадру або повної вибірки свіжих фізичних звітів у межах 30 с.";
     }
     // Expire even when the next network refresh fails. No archive substitution.
-    if(balance.paired&&balance.state==="available"){
+    if(balance.paired&&!balance.archive&&balance.state==="available"){
       const remaining=Date.parse(balance.first_at)+120001-Date.now();
       scope.balanceTimer=root.setTimeout(()=>{scope.balanceTimer=null;paintBalance();},Math.max(1,remaining));
     }
@@ -910,12 +917,12 @@
     paintedSnapshot=displayed;paintedScene=sceneMode;
     const mobile=diagram(displayed,show,true);
     const pv=displayed.sources.map(item=>item.reading);
-    const sum=pv.length===2&&(displayed.show_aggregate_pv||pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit))?M.fmt({...pv[0],number:pv[0].number+pv[1].number}):"—";
+    const sum=pv.length===2&&(displayed.archive_pair||displayed.show_aggregate_pv||pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit))?M.fmt({...pv[0],number:pv[0].number+pv[1].number}):"—";
     solarTotal.textContent="Сонце разом · "+sum;
     const bat=displayed.reports.battery_power,grid=displayed.reports.grid_power,gridReading=grid.reading;
     const batteryMagnitude=bat.reading.valid?M.fmt({...bat.reading,number:bat.reading.report_only?bat.reading.number:Math.abs(bat.reading.number)}):"—";
     const rows=[
-      ["pv","Генерація PV",sum,displayed.show_aggregate_pv?"Сума свіжих показів":"Сума синхронних показів"],
+      ["pv","Генерація PV",sum,displayed.archive_pair?"Сума парного пакета":displayed.show_aggregate_pv?"Сума свіжих показів":"Сума синхронних показів"],
       ["load","Споживання",M.fmt(displayed.reports.load_power.reading),displayed.reports.load_power.reading.report_only?M.reportedFlow(displayed,"load_power").label:reportIssue([displayed.reports.load_power])?.label||"Спільне навантаження"],
       ["battery","Заряд АКБ",M.fmt(displayed.reports.battery_soc.reading),M.reportedFlow(displayed,"battery_power").label+" · "+batteryMagnitude],
       ["grid","Мережа",M.fmt(gridReading.valid&&!gridReading.report_only?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),M.reportedFlow(displayed,"grid_power").label]
@@ -957,7 +964,7 @@
    diagramCard.appendChild(frameQuality);
    leftColumn.appendChild(diagramCard);
    shell.appendChild(leftColumn);
-   paintHistory(shell,snap,config,scope,(timestamp,series,pending=false)=>{
+   paintHistory(shell,snap,config,scope,(timestamp,series,pending=false,pairContext={})=>{
     // Only explicit operator selection enters historical mode. Bounded earlier
     // readings retain their own time; no synthetic synchronized frame.
     const deviceRows=(snap.devices||[]).map(d=>{
@@ -968,14 +975,18 @@
           unit:p.unit||M.read(d.values,row.key,d).unit,
           observed_at_utc:p.timestamp,quality:p.quality,sign_verified:false,register_verified:false,report_only:["load_power","grid_power","battery_power"].includes(row.key)};
       }
+      // A rejected physical batch must not borrow power/SOC from another cycle.
+      const pairedValues=M.archivePairValues(pairContext.pair,d.slot_no);
+      if(pairContext.strict||pairedValues)for(const key of ["pv_power","load_power","grid_power","battery_power","battery_soc"])delete archive[key];
+      if(pairedValues)Object.assign(archive,pairedValues);
       const {paired_snapshot: _liveBatch,...archivedDevice}=d;
       return {...archivedDevice,values:archive};
     });
-    if(!pending)config.onArchiveDay?.(kyivDay(timestamp),timestamp,series.some(row=>Number.isFinite((exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp))?.number)));
+    if(!pending)config.onArchiveDay?.(kyivDay(timestamp),timestamp,!!pairContext.pair||series.some(row=>Number.isFinite((exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp))?.number)));
     statusDate.textContent=M.ukTime(timestamp);
     statuses.firstChild.className="rv7-pill is-archive";
     displayed=M.snapshot({...config,devices:deviceRows,
-      fallbackValues:{},status:{},now:Date.parse(timestamp)});
+      fallbackValues:{},status:{},now:Date.parse(timestamp),archivePair:pairContext.pair,archivePairRequested:pairContext.requested});
     statuses.firstChild.textContent="◷ Архів";
     paint();
     diagramCard.querySelector(".rv7-card-meta").textContent=
