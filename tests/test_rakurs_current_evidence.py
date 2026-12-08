@@ -1,6 +1,6 @@
 """Exercise actual API SELECT predicates without MySQL credentials or Modbus.
 
-SQLite adapter changes only MySQL join hints, parameter syntax and null-safe
+SQLite adapter changes only MySQL optimizer hints, parameter syntax and null-safe
 equality. Production MySQL execution is covered by the read-only preflight.
 """
 import ast
@@ -49,13 +49,17 @@ class CurrentEvidenceTests(unittest.TestCase):
         INSERT INTO rakurs_modbus_poll_fingerprints VALUES(11);
         """)
         def rows(sql, params=()):
-            sql = sql.replace(" FORCE INDEX (PRIMARY)", "")
+            # SQLite executes the same predicates; only the known MySQL
+            # optimizer directives are translated. Unknown hints still fail.
+            for index in ("PRIMARY", "uq_decoder_signal", "ix_decoder_evidence_signal"):
+                sql = sql.replace(" FORCE INDEX (" + index + ")", "")
             sql = sql.replace("STRAIGHT_JOIN", "JOIN").replace("%s", "?").replace(" <=> ", " IS ")
             sql = sql.replace("TIMESTAMPDIFF(SECOND,m.observed_at_utc,UTC_TIMESTAMP(6))", "0")
             return [dict(r) for r in self.db.execute(sql, params)]
         source = ast.parse(APP.read_text(encoding="utf-8"))
         nodes = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in FUNCTIONS]
         self.assertEqual(len(nodes), len(FUNCTIONS))
+        self.rows = rows
         self.ns = {"rows": rows, "Decimal": Decimal,
                    "LIVE_FIELD_REPORTS": {"p3_0211":("load_power","Load","W","кВт")},
                    "PARALLEL_SIGNAL_KEYS":("load_power",), "json":json, "re":re,
@@ -151,7 +155,7 @@ class CurrentEvidenceTests(unittest.TestCase):
     def archive(self):
         sql=self.ns["archive_signal_evidence"](
             "SELECT * FROM rakurs_samples WHERE device_id=1")
-        return dict(self.db.execute(sql).fetchone())
+        return self.rows(sql)[0]
 
     def test_selected_current_single_multi_and_all(self):
         self.assertEqual(len(self.selected()),1)
@@ -176,6 +180,19 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.db.execute("UPDATE rakurs_samples SET ingest_source='legacy_import'")
         self.db.execute("DELETE FROM rakurs_decoded_evidence")
         self.assertEqual(self.selected()[0]["ingest_source"],"legacy_import")
+
+    def test_v116_mysql_optimizer_contract(self):
+        captured=[]
+        self.ns["rows"]=lambda sql,args: captured.append(sql) or []
+        self.batch()
+        self.assertEqual(len(captured),2)
+        self.assertIn("rakurs_samples AS mx FORCE INDEX (PRIMARY)",captured[0])
+        self.assertIn("rakurs_decoder_bindings b FORCE INDEX (uq_decoder_signal)",captured[0])
+        self.assertIn("rakurs_modbus_field_samples x FORCE INDEX (PRIMARY)",captured[1])
+        self.assertIn("STRAIGHT_JOIN rakurs_decoded_evidence e",captured[1])
+        sql=self.ns["archive_signal_evidence"]("SELECT * FROM rakurs_samples")
+        self.assertIn("rakurs_decoded_evidence e FORCE INDEX (ix_decoder_evidence_signal)",sql)
+        self.assertIn("STRAIGHT_JOIN rakurs_modbus_frames f",sql)
 
     def test_archive_evidence_survives_revision_change(self):
         self.db.execute("UPDATE rakurs_decoder_bindings SET mapping_revision='new',enabled=0")
