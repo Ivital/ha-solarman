@@ -134,7 +134,7 @@ def process(db,fid,*,apply=False,core_only=True):
         # remain enabled. Never change a binding or replace existing evidence.
         for b,v in good:
             cur.execute("SELECT mapping_revision,enabled,signal_id FROM rakurs_decoder_bindings "
-                        "WHERE device_id=%s AND field_id=%s FOR UPDATE",
+                        "WHERE device_id=%s AND field_id=%s FOR SHARE",
                         (b["device_id"],b["field_id"]))
             rows=cur.fetchall()
             if len(rows)!=1 or rows[0]["enabled"]!=1 or rows[0]["mapping_revision"]!=b["mapping_revision"] or rows[0]["signal_id"]!=b["signal_id"]:
