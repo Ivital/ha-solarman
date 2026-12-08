@@ -3421,6 +3421,19 @@ LIVE_FIELD_REPORTS={
     "p3_0179":("grid_power","Зовнішні CT · звіт","W","кВт"),
     "p3_0156":("battery_power","АКБ · звіт","W","кВт"),
     "p3_0160":("battery_current","Струм АКБ · звіт","A","А"),
+    "p3_0154":("battery_voltage","Напруга АКБ · звіт інвертора","V","В"),
+    "p3_0153":("battery_temperature","Температура АКБ · звіт інвертора","°C","°C"),
+    "p3_0113":("bms_charge_voltage","Напруга заряджання BMS","V","В"),
+    "p3_0115":("bms_charge_current","Струм заряджання BMS · ліміт","A","А"),
+    "p3_0116":("bms_discharge_current","Струм розряджання BMS · ліміт","A","А"),
+    "p3_0117":("bms_soc","SOC BMS","%","%"),
+    "p3_0118":("bms_voltage","Напруга BMS","V","В"),
+    "p3_0119":("bms_current","Струм BMS · останній прийнятий звіт","A","А"),
+    "p3_0120":("bms_max_charge_current","Максимальний струм заряджання BMS","A","А"),
+    "p3_0121":("bms_max_discharge_current","Максимальний струм розряджання BMS","A","А"),
+    "v1053_0217":("bms_temperature","Температура BMS","°C","°C"),
+    "v1053_0512":("generator_total_hours","Загальне напрацювання генератора","h","год"),
+    "v1053_0539":("generator_day_hours","Добове напрацювання генератора","h","год"),
 }
 
 
@@ -3430,7 +3443,13 @@ def physical_field_reports(devices):
         return []
     # One constant-key index seek per physical field. Choose latest good
     # decoder row BEFORE testing its evidence, exactly as before.
-    pairs=[(did,key) for did in ids for key in LIVE_FIELD_REPORTS]
+    # Site operator confirmed CAN BMS is connected only to physical slot 1.
+    # Never project secondary BMS rows or duplicate shared battery reports.
+    primary={d["id"] for d in devices if d["id"] in ids and d.get("slot_no")==1
+             and d.get("device_key")=="deye_inverter_1"}
+    primary_keys={d["device_key"] for d in devices if d["id"] in primary}
+    pairs=[(did,key) for did in ids for key,definition in LIVE_FIELD_REPORTS.items()
+           if not definition[0].startswith("bms_") or did in primary]
     branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.quality,"
             "x.observed_at_utc,x.ingest_source FROM rakurs_modbus_fields k "
             "STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
@@ -3458,9 +3477,18 @@ def physical_field_reports(devices):
         value=item["value_decimal"]
         if item["unit"]!=source_unit or value is None or not Decimal(str(value)).is_finite():
             continue
+        number=Decimal(str(value))
+        is_bms=key.startswith("bms_")
+        if is_bms and item["device_key"] not in primary_keys:
+            continue
+        if key=="bms_current" and (number in (0,-1) or abs(number)>1000 or number!=number.to_integral_value()):
+            continue
         result.append(dict(item,signal_key=key,label_uk=label,unit=target_unit,
-                           value_decimal=Decimal(str(value))/(1000 if source_unit=="W" else 1),
-                           report_only=True,sign_verified=False))
+                           value_decimal=number/(1000 if source_unit=="W" else 1),
+                           report_only=True,sign_verified=False,
+                           **({"source_slot":1,"source_scope":"shared_bms",
+                               "aggregation_verified":False,
+                               "last_accepted_report":True} if is_bms else {})))
     return result
 
 

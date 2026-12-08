@@ -31,6 +31,37 @@ class ParallelPureTests(unittest.TestCase):
             self.assertEqual(module.physical_field_reports(devices[1:]),[])
             read.assert_not_called()
 
+    def test_v128_battery_and_generator_reports_respect_can_source(self):
+        devices=[dict(id=i,slot_no=i,device_key=f"deye_inverter_{i}",
+                      kind="inverter",member_verified=1,transport_verified=1) for i in (1,2)]
+        stamp=datetime(2026,12,8,14,50)
+        def row(slot,field,value,unit):
+            return dict(device_key=f"deye_inverter_{slot}",field_key=field,
+                        value_decimal=Decimal(value),unit=unit,quality="good",
+                        observed_at_utc=stamp,ingest_source="rakurs_verified_decoder")
+        source=[row(1,"v1053_0217","23","°C"),row(2,"v1053_0217","23","°C"),
+                row(1,"p3_0119","-1","A"),row(1,"p3_0118","53.3","V"),
+                row(2,"p3_0154","54.2","V"),row(1,"v1053_0512","0.5","h"),
+                row(2,"v1053_0512","5161.8","h"),row(1,"v1053_0539","0","h")]
+        with patch.object(module,"rows",return_value=source) as read:
+            result=module.physical_field_reports(devices)
+        params=read.call_args.args[1]
+        pairs=set(zip(params[::2],params[1::2]))
+        self.assertIn((1,"v1053_0217"),pairs)
+        self.assertNotIn((2,"v1053_0217"),pairs)
+        values={(r["device_key"],r["signal_key"]):r for r in result}
+        self.assertEqual(len(values),6)
+        self.assertNotIn(("deye_inverter_2","bms_temperature"),values)
+        self.assertNotIn(("deye_inverter_1","bms_current"),values)
+        bms=values[("deye_inverter_1","bms_temperature")]
+        self.assertEqual(bms["value_decimal"],Decimal(23))
+        self.assertEqual(bms["observed_at_utc"],stamp)
+        self.assertEqual(bms["source_slot"],1)
+        self.assertTrue(bms["last_accepted_report"])
+        self.assertFalse(bms["aggregation_verified"])
+        self.assertEqual(values[("deye_inverter_2","generator_total_hours")]["value_decimal"],Decimal("5161.8"))
+        self.assertEqual(values[("deye_inverter_1","generator_day_hours")]["value_decimal"],Decimal(0))
+
     def test_empty_topology_does_not_invent_devices(self):
         p = describe_topology([])
         self.assertEqual(p["expected_inverters"], 2)
