@@ -43,7 +43,29 @@
   return slot===2?(dark?"#ff9878":"#c44d25"):(dark?"#70b7ff":"#246bb5");
  }
  function setRange(start,end){if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end||end-start>31*86400000)return false;range={start,end};return true;}
- function select(stamp,source){const next=canonical(stamp);if(next===cursor)return;cursor=next;for(const e of entries)if(e!==source&&e.host.isConnected&&e.sync)e.show(cursor);}
+ function select(stamp,source){
+  const next=canonical(stamp);if(next===cursor)return;cursor=next;
+  for(const e of entries){
+   if(cursor!==next)break;
+   if(e!==source&&e.host.isConnected&&e.sync){e.show(next);e.onLinkedSelect?.(next);}
+  }
+ }
+ // Navigation requires a genuine, unique record at the selected UTC
+ // coordinate. Contextual neighbours and interval estimates are not records.
+ function cursorInRange(stamp,start,end){
+  const t=micros(stamp);
+  return Number.isFinite(t)&&Number.isFinite(start)&&Number.isFinite(end)&&start<=end&&
+    t>=start*1000&&t<=end*1000+(end-start>=31*86400000?0:999);
+ }
+ function archivePointAt(rows,stamp){
+  const key=canonical(stamp);
+  if(!key)return null;
+  const matches=(rows||[]).filter(p=>canonical(p.observed_at_utc)===key);
+  if(matches.length!==1)return null;
+  const p=matches[0];
+  return validNumber(p.value_decimal)!==null&&
+    !["common_interval_mean","physical_batch_coordinate"].includes(p.source_kind)?p:null;
+ }
  // Use the requested time window, not the last available sample of each
  // signal. Different microseconds in the same final millisecond are valid.
  function chartDomain(stamps,start,end){
@@ -431,10 +453,10 @@
   const {origin,end}=chartDomain(stamps.map(([s])=>s),config.start,config.end);
   const max=Math.max(1,end-origin),coords=stamps.map(([s])=>micros(s)-origin);
   const preparedData=prepared.map(l=>points(l.points,origin,config.maxGap));
-  let selected=config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
+  let selected=config.preserveEmptySelection?canonical(config.initialStamp):config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
   const names=prepared.map(l=>l.label||config.unit||"Показник"),prefKey=legendKey(names);
   let chart=null,disposed=false,zoom=null,hoverStamp=null,paintedCursor=undefined,legendSelection=loadLegend(prefKey,names);
-  const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover,domain:origin+"|"+end,applyZoom:applyLinkedZoom};
+  const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover,domain:origin+"|"+end,applyZoom:applyLinkedZoom,onLinkedSelect:config.onLinkedSelect};
   function show(stamp){
    selected=canonical(stamp);
    host.dataset.stamp=selected||"";
@@ -504,7 +526,7 @@
   }
   function dispose(){if(disposed)return;disposed=true;cancelHover(e);resizer?.unobserve(canvas);if(chart)chart.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
   function fallback(){dispose();const legacy=config.fallback?.();if(legacy&&host.isConnected)host.replaceWith(legacy);else{canvas.textContent="Графік тимчасово недоступний";host.dataset.engine="error";}}
-  host.showStamp=(ms,active,exact)=>show(exact||new Date(ms).toISOString());
+  host.showStamp=(ms,active,exact)=>show(exact||(Number.isFinite(ms)?new Date(ms).toISOString():null));
   host.addEventListener("keydown",ev=>{
    if(ev.target!==host||!["Home","End","ArrowLeft","ArrowRight"].includes(ev.key))return;
    ev.preventDefault();const index=nearest(coords,micros(selected)-origin);
@@ -526,5 +548,5 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,intervalSample,cursorIndex,cursorReading,chartDomain,zoomWindow,csvCell,seriesCSV,energyCSV,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
+ return Object.freeze({canonical,micros,points,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,csvCell,seriesCSV,energyCSV,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });

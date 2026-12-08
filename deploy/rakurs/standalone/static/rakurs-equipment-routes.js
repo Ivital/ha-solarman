@@ -186,6 +186,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
     const lines=devices.map((d,i)=>({label:"Deye №"+d.slot_no,key:"pv_power",slot:Number(d.slot_no),color:solarColor(Number(d.slot_no)===1?"deye1":"deye2"),dashed:Number(d.slot_no)===2,points:result[i].value?.points||[],failed:result[i].status==="rejected"}));
     function select(stamp){
       const frame=++frameRevision;clearTimeout(timer);
+      if(!stamp){trackers.textContent="MPPT · немає вибраної координати в цьому періоді.";return;}
       trackers.textContent="MPPT · "+time(stamp)+" · завантаження…";
       timer=setTimeout(async()=>{
         if(!current(cycle)||frame!==frameRevision)return;

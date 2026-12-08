@@ -1129,21 +1129,25 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
 function multiDeviceChart(lines,unit,first,last,onSelect=null){
   if(!productCharts()?.available())return legacyMultiDeviceChart(lines,unit,first,last,onSelect);
   const host=element("div","product-chart-interactive product-overlay-chart"),plot=element("div","product-zoom-plot"),legend=element("div","product-chart-legend"),controls=element("div","product-zoom-controls");
-  const measured=lines.some(l=>!l.forecast&&l.points.length),all=lines.filter(l=>!measured||!l.forecast).flatMap(l=>l.points.filter(p=>p.value_decimal!=null&&p.value_decimal!=="").map(p=>p.observed_at_utc)).filter(s=>Number.isFinite(Date.parse(s))).sort();
+  const A=productCharts();
+  const numeric=p=>p.value_decimal!=null&&String(p.value_decimal).trim()!==""&&Number.isFinite(Number(p.value_decimal));
+  const measured=lines.some(l=>!l.forecast&&l.points.some(numeric)),all=lines.filter(l=>!measured||!l.forecast).flatMap(l=>l.points.filter(numeric).map(p=>A.canonical(p.observed_at_utc))).filter(Boolean).sort();
   if(!all.length)return legacyMultiDeviceChart(lines,unit,first,last,onSelect);
-  let selected=measured?productCharts().getCursor():null;if(!selected||Date.parse(selected)<first||Date.parse(selected)>last)selected=all.at(-1);
+  let selected=(measured?A.getCursor():null)||all.at(-1);
   let from=first,to=last;
   const archiveButtons=[];
   for(const l of lines){
     const count=l.points.filter(p=>p.value_decimal!=null&&p.value_decimal!==""&&Number.isFinite(Number(p.value_decimal))).length;
     if(l.failed||count!==l.points.length||!count){const item=element("span","");item.textContent=l.label+" · "+(l.failed?"недоступно":count+" / "+l.points.length+" значень");legend.appendChild(item);}
-    if(l.archive){const b=element("button","","Архів · "+l.label);b.type="button";b.onclick=()=>{const p=l.points.find(p=>productCharts().canonical(p.observed_at_utc)===productCharts().canonical(selected));if(p)openArchivePoint(l.archive.key,p.observed_at_utc,l.archive.device);};archiveButtons.push([l,b]);controls.appendChild(b);}
+    if(l.archive&&!l.forecast){const b=element("button","","Архів · "+l.label);b.type="button";b.onclick=()=>{const p=archivePoint(l);if(p)openArchivePoint(l.archive.key,p.observed_at_utc,l.archive.device);};archiveButtons.push([l,b]);controls.appendChild(b);}
   }
-  function pick(stamp){selected=stamp;for(const [l,b] of archiveButtons)b.disabled=!l.points.some(p=>productCharts().canonical(p.observed_at_utc)===productCharts().canonical(stamp)&&p.value_decimal!=null);onSelect?.(stamp);}
+  function archivePoint(line){return A.cursorInRange(selected,from,to)?A.archivePointAt(line.points,selected):null;}
+  function refreshButtons(){for(const [line,b] of archiveButtons)b.disabled=!archivePoint(line);}
+  function pick(stamp){selected=A.canonical(stamp);refreshButtons();onSelect?.(A.cursorInRange(selected,first,last)?selected:null);}
   function draw(){
     const visible=lines.map(l=>({...l,points:l.points.filter(p=>Date.parse(p.observed_at_utc)>=from&&Date.parse(p.observed_at_utc)<=to)}));
-    const graph=makeProductChart({lines:visible,unit,start:from,end:to,initialStamp:selected,zoom:true,zoomButtons:false,onSelect:pick,sync:!lines.every(l=>l.forecast),fallback:()=>legacyMultiDeviceChart(visible,unit,from,to,onSelect)});
-    plot.replaceChildren(graph||createEmpty("Немає точок","За вибраний період немає числових записів."));
+    const graph=makeProductChart({lines:visible,unit,start:from,end:to,initialStamp:selected,preserveEmptySelection:true,zoom:true,zoomButtons:false,onSelect:pick,onLinkedSelect:pick,sync:measured,fallback:()=>legacyMultiDeviceChart(visible,unit,from,to,onSelect)});
+    plot.replaceChildren(graph||createEmpty("Немає точок","За вибраний період немає числових записів."));refreshButtons();
   }
   function zoom(f){const width=Math.min(last-first,Math.max(Math.min(last-first,60000),(to-from)*f)),middle=(to+from)/2;from=Math.max(first,Math.min(last-width,middle-width/2));to=from+width;draw();}
   for(const [label,name,action] of [["+","Збільшити масштаб порівняння",()=>zoom(.5)],["−","Зменшити масштаб порівняння",()=>zoom(2)],["Увесь","Скинути масштаб порівняння",()=>{from=first;to=last;draw();}]]){
@@ -1506,7 +1510,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-d033de6a8733d62f":key==="trends"?"git-914ac3a1e687497a":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-597a24e1e8e47368":key==="parallel"?"git-c57fc8fda12c2495":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-d033de6a8733d62f":key==="trends"?"git-914ac3a1e687497a":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-e164aa3eb39a46c0":key==="parallel"?"git-c57fc8fda12c2495":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

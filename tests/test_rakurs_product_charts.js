@@ -123,3 +123,43 @@ console.log("RAKURS_V108_BRANCH_PROFILE_COMMON_HOURS=PASS");
  assert.equal(lookup([peer,raw(t2,999)],t1),null);
  assert.deepEqual(lookup([raw(t1,0),peer],t1),{point:raw(t1,0),offsetUs:0});
  console.log("RAKURS_V111_CURSOR_CONTEXT=PASS");
+
+{
+ // V115: the shared selection updates actions and details, not just a marker.
+ const fs=require("node:fs"),path=require("node:path");
+ const appSource=fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/app-parallel-twin-20261125.js"),"utf8");
+ const wrapper=appSource.slice(appSource.indexOf("function multiDeviceChart("),appSource.indexOf("function legacyMultiDeviceChart("));
+ const left="2026-12-08T10:10:13.938570Z",right="2026-12-08T10:10:14.517292Z";
+ const missing="2026-12-08T10:10:15.000001Z";
+ const lo=Date.parse(left)-1000,hi=Date.parse(missing)+1000;
+ const makePoint=(stamp,value,extra={})=>({observed_at_utc:stamp,value_decimal:value,...extra});
+ const a1=makePoint(left,0),a2=makePoint(right,2),gap=makePoint(missing,null);
+ assert.equal(A.archivePointAt([a1,a2,gap],left),a1);
+ assert.equal(A.archivePointAt([a1,a1],left),null);
+ assert.equal(A.archivePointAt([gap],missing),null);
+ assert.equal(A.archivePointAt([a2],left),null);
+ assert.equal(A.archivePointAt([makePoint(left,1,{source_kind:"physical_batch_coordinate"})],left),null);
+ assert.equal(A.archivePointAt([makePoint(left,1,{source_kind:"common_interval_mean"})],left),null);
+ assert.equal(A.cursorInRange(right,lo,Date.parse(right)),true);
+ assert.equal(A.cursorInRange(null,lo,hi),false);
+ assert.equal(A.cursorInRange(left,Date.parse(right),hi),false);
+ let options,opened=[],details=[];
+ function element(tag,cls="",txt=""){return {tag,cls,textContent:txt,childNodes:[],appendChild(n){this.childNodes.push(n);return n;},replaceChildren(...n){this.childNodes=n;},setAttribute(){}};}
+ const add=(host,...nodes)=>{nodes.forEach(n=>host.appendChild(n));return host;};
+ const api={...A,available:()=>true,getCursor:()=>left};
+ const fn=new Function("productCharts","element","add","makeProductChart","openArchivePoint","createEmpty","legacyMultiDeviceChart",wrapper+";return multiDeviceChart;")(
+  ()=>api,element,add,o=>{options=o;return element("graph");},(...args)=>opened.push(args),()=>element("empty"),()=>{throw Error("Unexpected fallback");});
+ const lines=[{label:"Deye 1",key:"pv_power",points:[a1,gap],archive:{key:"pv_power",device:"deye1"}},{label:"Deye 2",key:"pv_power",points:[a2],archive:{key:"pv_power",device:"deye2"}}];
+ const host=fn(lines,"кВт",lo,hi,stamp=>details.push(stamp));
+ const controls=host.childNodes.at(-1),[b1,b2]=controls.childNodes;
+ assert.equal(options.sync,true);assert.equal(b1.disabled,false);assert.equal(b2.disabled,true);
+ options.onLinkedSelect(right);
+ assert.equal(b1.disabled,true);assert.equal(b2.disabled,false);assert.equal(details.at(-1),right);
+ b1.onclick();b2.onclick();assert.deepEqual(opened,[["pv_power",right,"deye2"]]);
+ options.onLinkedSelect(missing);assert.equal(b1.disabled,true);assert.equal(b2.disabled,true);
+ options.onLinkedSelect(null);assert.equal(details.at(-1),null);assert.equal(b1.disabled,true);assert.equal(b2.disabled,true);
+ controls.childNodes.at(-1).onclick();assert.equal(options.initialStamp,null);assert.equal(options.preserveEmptySelection,true);
+ options.onLinkedSelect("2026-12-09T00:00:00Z");assert.equal(details.at(-1),null);assert.equal(b1.disabled,true);assert.equal(b2.disabled,true);
+ assert.ok(appSource.includes("onLinkedSelect:pick"));
+ console.log("RAKURS_V115_LINKED_CURSOR_ACTIONS=PASS");
+}
