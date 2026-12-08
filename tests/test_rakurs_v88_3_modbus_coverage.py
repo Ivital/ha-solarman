@@ -25,8 +25,11 @@ class CoverageTests(unittest.TestCase):
         with patch.object(m,"rows",return_value=[]) as q:
             self.assertEqual(m.latest_modbus_fields(2),[])
         sql,params=q.call_args.args
-        self.assertEqual(params,(2,2,2))
-        self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1",sql)
+        self.assertEqual(params,(2,2))
+        self.assertIn("MAX(observed_at_utc) AS latest_at",sql)
+        self.assertIn("WHERE device_id=%s GROUP BY device_id,field_id",sql)
+        self.assertIn("m.device_id=newest.device_id",sql)
+        self.assertIn("m.field_id=newest.field_id AND m.observed_at_utc=newest.latest_at",sql)
         self.assertIn("e.mapping_revision=b.mapping_revision",sql)
         self.assertIn("d.serial_number=b.serial_number",sql)
         self.assertIn("p.member_verified=1",sql)

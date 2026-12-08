@@ -98,9 +98,14 @@ class PublicPresentationTests(unittest.TestCase):
         self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", selected)
         self.assertIn("FORCE INDEX (PRIMARY)", selected)
         self.assertIn("FROM rakurs_modbus_field_samples x ", code)
-        self.assertIn("WHERE x.device_id=%s AND x.field_id=f.id ORDER BY x.observed_at_utc DESC LIMIT 1", code)
-        self.assertIn("m.device_id=%s AND m.field_id=f.id", code)
-        self.assertIn("e.mapping_revision=b.mapping_revision", code)
+        fields = code.split("def latest_modbus_fields(",1)[1].split("def modbus_coverage(",1)[0]
+        self.assertIn("MAX(observed_at_utc) AS latest_at", fields)
+        self.assertIn("FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY) WHERE device_id=%s", fields)
+        self.assertIn("GROUP BY device_id,field_id", fields)
+        self.assertIn("AS newest ON newest.field_id=f.id", fields)
+        self.assertIn("m.device_id=newest.device_id", fields)
+        self.assertIn("m.field_id=newest.field_id AND m.observed_at_utc=newest.latest_at", fields)
+        self.assertIn("e.mapping_revision=b.mapping_revision", fields)
 
 if __name__ == "__main__":
     unittest.main()

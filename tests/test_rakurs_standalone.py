@@ -1680,9 +1680,12 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(payload["coverage"]["unverified"], 1)
         self.assertEqual(payload["coverage"]["verified"], 0)
         self.assertNotIn("simulation", payload)
-        sql = next(q for action, q, _ in self.data_calls
-                   if action == "rows" and "rakurs_modbus_fields" in q)
-        self.assertIn("m.device_id=%s", sql)
+        sql, params = next((q,p) for action, q, p in self.data_calls
+                           if action == "rows" and "rakurs_modbus_fields" in q)
+        self.assertEqual(params,(5,5))
+        self.assertIn("WHERE device_id=%s GROUP BY device_id,field_id", sql)
+        self.assertIn("m.device_id=newest.device_id", sql)
+        self.assertIn("m.field_id=newest.field_id AND m.observed_at_utc=newest.latest_at", sql)
         self.assertIn("m.quality=\'good\'", sql)
         self.assertIn("THEN 1 ELSE 0 END AS physical_verified", sql)
         self.assertNotIn("WHERE m.quality", sql)
@@ -1857,10 +1860,13 @@ class AuthenticationTests(unittest.TestCase):
             self.assertNotIn("/static/app.js", modbus_html)
             self.assertEqual(query.call_count, 2)
             for call in query.call_args_list:
-                self.assertIn("m.device_id=%s", call.args[0])
                 self.assertNotIn("WHERE m.quality", call.args[0])
+            self.assertIn("m.device_id=%s", query.call_args_list[0].args[0])
             modbus_sql, params = query.call_args_list[1].args
-            self.assertEqual(params, (7,7,7))
+            self.assertEqual(params, (7,7))
+            self.assertIn("WHERE device_id=%s GROUP BY device_id,field_id", modbus_sql)
+            self.assertIn("m.device_id=newest.device_id", modbus_sql)
+            self.assertIn("m.field_id=newest.field_id AND m.observed_at_utc=newest.latest_at", modbus_sql)
             self.assertIn("THEN 1 ELSE 0 END AS physical_verified", modbus_sql)
             self.assertIn("e.mapping_revision=b.mapping_revision", modbus_sql)
 
