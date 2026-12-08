@@ -178,8 +178,8 @@ def main():
             try:db.close()
             except Exception:pass
         replay.emit("HISTORICAL_IDENTITY_FRAME",row)
-        totals.update({"frames":1,"missing":row["missing"],"eligible":row["eligible"],
-                       "written":row["written"],row["state"]:1})
+        totals.update({"frames":1,"missing_fields":row["missing"],"eligible_fields":row["eligible"],
+                       "written_fields":row["written"],"state_"+row["state"]:1})
         time.sleep(.10)
     replay.emit("HISTORICAL_IDENTITY_SUMMARY",{"policy":POLICY,"mode":"apply" if args.apply else "plan",
                                              "stats":dict(totals)})
