@@ -165,3 +165,121 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False):
                 return finish("partial")
             report["good"] += 1
     return finish("complete")
+
+# Existing short, commissioned FC03 reads cover all thirteen identity words.
+# Keep these outside physical power batch UIDs; they are distinct observations.
+IDENTITY_SPANS = ((0,8),(11,8),(19,4))
+IDENTITY_ORDER = tuple((did,a,n) for a,n in IDENTITY_SPANS for did in (1,2))
+
+
+def capture_identity_span(db, devices, slot, address, count, *, heartbeat=None):
+    """One archived read on the existing owner socket, with fresh admission."""
+    if (slot,address,count) not in IDENTITY_ORDER:
+        raise ValueError("Invalid identity refresh span")
+    expected=pair_identity(devices)
+    if expected is None or not approved() or not wide_approved(devices):
+        return "not_approved"
+
+    def current():
+        with db.cursor() as cur:
+            cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
+            switch=cur.fetchone()
+        if not switch or not switch["enabled"] or not approved():
+            return None
+        fresh=ready_devices(db)
+        if pair_identity(fresh)!=expected or not wide_approved(fresh):
+            return None
+        return next(d for d in fresh if d["id"]==slot)
+
+    device=current()
+    if device is None:
+        return "admission_changed"
+    if heartbeat is not None:
+        heartbeat(slot)
+    device=current()
+    if device is None:
+        return "admission_changed"
+    if persistent_rtu.quarantined(device["transport"]):
+        return "transport_deferred"
+    try:
+        payload=poll_probe(dict(device,function_code=3,register_address=address,
+                                register_count=count))
+        payload=dict(payload,ingest_source=SOURCE)
+        item=normalize(payload)
+        if (item["device_key"]!=device["device_key"] or item["slave_id"]!=int(device["slave_id"])
+                or len(item["frames"])!=1 or item["fields"] or item["signals"]):
+            raise ValueError("Unexpected identity refresh source")
+        frame=item["frames"][0]
+        if (frame["function_code"],frame["start_address"],frame["requested_count"])!=(3,address,count):
+            raise ValueError("Unexpected identity refresh span")
+    except persistent_rtu.ProbeDeferred:
+        return "transport_deferred"
+    except (OSError,ValueError,RuntimeError) as exc:
+        LOG.warning("Identity refresh rejected slot=%s address=%s error=%s",slot,address,type(exc).__name__)
+        return "read_rejected"
+    if capture_outbox.active is not None:
+        receipt=capture_outbox.active.archive(db,payload,device,persist,
+            events=os.getenv("RAKURS_RAW_REGISTER_EVENTS_APPROVED")=="YES")
+    elif os.getenv("RAKURS_RAW_REGISTER_EVENTS_APPROVED")=="YES":
+        from .raw_register_events import persist_changes
+        db.begin()
+        try:
+            receipt=persist(db,payload,manage_transaction=False)
+            if receipt["status"]!="saved":
+                raise ValueError("Identity capture not saved")
+            persist_changes(db,slot,item,receipt["poll_id"])
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+    else:
+        receipt=persist(db,payload)
+    if receipt["status"]!="saved":
+        return "archive_not_saved"
+    return "saved" if frame["status"]=="ok" and item["quality"]=="good" else "partial"
+
+
+class IdentityRefreshScheduler:
+    """Independent fair lane: one read per opportunity, no burst or replay.
+
+    Target each span every 120 seconds, retry failures after 30 seconds.
+    The global 15 second spacing preserves power/background opportunities.
+    No freshness credit is granted before successful archival.
+    """
+    def __init__(self):
+        self.pair=None
+        self.due={}
+        self.next_due=0.0
+        self.cursor=0
+
+    def reset(self):
+        self.pair=None
+        self.due={}
+        self.next_due=0.0
+        self.cursor=0
+
+    def tick(self,db,*,heartbeat=None):
+        now=monotonic()
+        if now<self.next_due or not approved() or not persistent_rtu.enabled or persistent_rtu.quarantined():
+            return
+        devices=ready_devices(db)
+        pair=pair_identity(devices)
+        if pair is None or not wide_approved(devices):
+            self.reset()
+            return
+        if pair!=self.pair:
+            self.reset()
+            self.pair=pair
+        for offset in range(len(IDENTITY_ORDER)):
+            index=(self.cursor+offset)%len(IDENTITY_ORDER)
+            key=IDENTITY_ORDER[index]
+            if now<self.due.get(key,0):
+                continue
+            self.cursor=(index+1)%len(IDENTITY_ORDER)
+            # Advance even on failure, so a failing first slave cannot
+            # monopolize identity refresh for the other slave.
+            self.next_due=now+15
+            state=capture_identity_span(db,devices,*key,heartbeat=heartbeat)
+            self.due[key]=now+(120 if state=="saved" else 30)
+            LOG.info("Identity refresh slot=%s address=%s count=%s state=%s",*key,state)
+            return
