@@ -79,6 +79,7 @@ SSR = [
 class TestServer(ThreadingHTTPServer):
     daemon_threads = True
     scenario = "normal"
+    projected_reports = False
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
@@ -225,7 +226,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.reply({"snapshot_api":1,"aggregation_verified":False,"devices":[
                     {"device_key":d,"slot_no":i,"model":"Deye 20 kW","telemetry_error":False,
-                     "values":{} if scenario=="empty" else coherent_values(i) if scenario=="coherent" else projected_values(i)}
+                     "values":{} if scenario=="empty" else coherent_values(i) if scenario=="coherent" else projected_values(i) if self.server.projected_reports else device_values(i)}
                     for i,d in enumerate((D1,D2),1)]})
         elif path == "/api/v1/parallel/latest":
             key = args.get("device", [""])[0]
@@ -1041,6 +1042,9 @@ def run():
                     errors = []
                     page.on("pageerror",lambda error:errors.append(str(error)))
                     for route,selector in route_targets.items():
+                        # Current BMS fixtures must not move the deterministic archive clock
+                        # of the independent historical graph regression to today.
+                        server.projected_reports = route in {"battery","inverter"}
                         page.goto(base + "/#/" + route, wait_until="load")
                         page.reload(wait_until="load")
                         page.wait_for_function("(route) => document.body.dataset.route === route", arg=route)
@@ -1740,6 +1744,7 @@ def run():
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
                 # Undated BMS samples are not a synchronized measurement.
+                server.projected_reports=False
                 server.scenario="bms-undated"
                 context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
                 page=context.new_page()
