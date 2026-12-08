@@ -1120,7 +1120,17 @@ def run():
                             hourly.screenshot(path=str(OUT/f"hourly-balance-{width}-{theme}.png"))
 
                             page.wait_for_selector(".product-comparison-card .product-echarts[data-engine=echarts]")
-                            assert page.locator(".product-comparison-card .product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-')).length")==2
+                            comparison=page.locator(".product-device-comparison")
+                            assert comparison.locator("[data-history-mode=common_bucket_mean]").count()==1
+                            same_axis="""el=>{const lines=echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-'));return lines.length===2&&lines.every(s=>s.data.length>0)&&lines[0].data.map(p=>p[0]).join(',')===lines[1].data.map(p=>p[0]).join(',');}"""
+                            assert comparison.locator(".product-echarts-canvas").evaluate(same_axis)
+                            soc_calls=len(server.calls)
+                            page.get_by_label("Показник порівняння").select_option("battery_soc")
+                            page.wait_for_function("""()=>{const e=document.querySelector('.product-device-comparison .product-echarts-canvas');return e&&echarts.getInstanceByDom(e)?.getOption().series.filter(s=>s.id.startsWith('line-')).length===2;}""")
+                            assert comparison.locator("[data-history-mode=common_bucket_mean]").count()==1
+                            assert comparison.locator(".product-echarts-canvas").evaluate(same_axis)
+                            requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[soc_calls:] if urlsplit(p).path=="/api/v1/history/range"]
+                            assert not any(q.get("device") and q.get("key")==["battery_soc"] for q in requests)
                             page.wait_for_selector(".product-energy-row")
                             assert page.locator(".product-energy-row").count()==12
                             assert page.evaluate("""()=>{const sections=['.full-trends','.product-device-comparison','.hourly-balance','.rakurs-energy-section','.product-counter-report'].map(s=>document.querySelector('#content '+s));return sections.every(Boolean)&&sections.slice(1).every((node,i)=>!!(sections[i].compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING));}""")
