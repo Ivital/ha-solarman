@@ -1335,6 +1335,13 @@ def run():
                             assert page.locator(".product-weather-history .weather-stat").count()>=6
                             assert "NASA POWER" in page.locator(".product-weather-history").inner_text()
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
+                            weather_history=page.locator(".product-weather-history")
+                            weather_history.locator("select").first.select_option("day")
+                            weather_history.locator("input[type=date]").fill("2026-11-25")
+                            weather_history.get_by_role("button",name="Показати",exact=True).click()
+                            weather_history.get_by_text("Спільні повністю покриті інтервали: 2 / 2 · 2 год.",exact=False).wait_for()
+                            assert "Інтервали з оціненими приростами: 2 год." in weather_history.inner_text()
+                            assert any("/api/v1/energy/profile?" in path and parse_qs(urlsplit(path).query).get("method")==["branch-calendar-v1"] and parse_qs(urlsplit(path).query).get("date")==["2026-11-25"] for verb,path in server.calls)
                             page.locator(".solar-tabs").get_by_role("button",name="Сонячний ресурс",exact=True).click()
                             assert page.locator(".product-cams-history input[type=date]").input_value().startswith("2026-11-")
                             page.locator(".product-cams-history > summary").click()

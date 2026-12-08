@@ -448,15 +448,29 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
       const credit=element("a","","Дані NASA POWER");credit.href="https://power.larc.nasa.gov/";credit.target="_blank";credit.rel="noopener noreferrer";body.appendChild(credit);
       // Counter comparison is strictly interval-aligned; no PV efficiency inferred.
       try{
-        const energy=await api("/energy/profile?"+query);
+        const energyQuery=new URLSearchParams(query);
+        energyQuery.set("method","branch-calendar-v1");
+        const energy=await api("/energy/profile?"+energyQuery);
         if(!current(cycle)||token!==revision)return;
+        if(energy.counter_scope!=="branch_gross_sum"||energy.physical_scope_verified!==false||energy.aggregation_verified!==false)throw Error("Unexpected energy scope");
         const map=new Map((energy.buckets||[]).map(b=>[Date.parse(b.start)+"|"+Date.parse(b.end),b]));
-        const pairs=buckets.flatMap(b=>{const e=map.get(Date.parse(b.start)+"|"+Date.parse(b.end)),r=e&&productCharts()?.energyReading(e,"pv");return b.ghi_wh_m2!=null&&r?.status==="full"&&r.value!=null?[{b,pv:r.value}]:[];});
+        const pairs=buckets.flatMap(b=>{
+          const lo=Date.parse(b.start),hi=Date.parse(b.end),hours=(hi-lo)/3600000;
+          const e=map.get(lo+"|"+hi);
+          const r=e?.counter_scope==="branch_gross_sum"?productCharts()?.energyReading(e,"pv"):null;
+          const ghi=b.ghi_wh_m2==null?null:Number(b.ghi_wh_m2);
+          return Number.isInteger(hours)&&hours>0&&b.expected_hours===hours&&b.coverage?.ghi_wh_m2===hours&&
+            ghi!==null&&Number.isFinite(ghi)&&ghi>=0&&r?.status==="full"&&r.complete_hours===hours&&
+            r.expected_hours===hours&&Number.isFinite(r.value)&&r.value>=0&&["exact","estimated"].includes(r.state)
+            ?[{b,pv:r.value,ghi,hours,state:r.state}]:[];
+        });
+        const matchedHours=pairs.reduce((sum,p)=>sum+p.hours,0);
+        const estimatedHours=pairs.filter(p=>p.state==="estimated").reduce((sum,p)=>sum+p.hours,0);
         const compare=element("section","weather-comparison");compare.appendChild(element("h3","","Опромінення та збережена генерація"));
-        compare.appendChild(element("p","subtle","Спільні повні інтервали: "+pairs.length+" / "+buckets.length+". Порівняння генерації з сонячним ресурсом не є вимірюванням ККД."));
+        compare.appendChild(element("p","subtle","Спільні повністю покриті інтервали: "+pairs.length+" / "+buckets.length+" · "+matchedHours+" год. Інтервали з оціненими приростами: "+estimatedHours+" год. Неповні інтервали виключено. Порівняння генерації з сонячним ресурсом не є вимірюванням ККД."));
         if(pairs.length){
           const paired=element("div","weather-stats");
-          for(const [label,value] of [["Опромінення",pretty(pairs.reduce((s,p)=>s+p.b.ghi_wh_m2,0)/1000,2)+" кВт·год/м²"],["Генерація двох Deye",pretty(pairs.reduce((s,p)=>s+p.pv,0),2)+" кВт·год"]]){const item=element("div","weather-stat");add(item,element("small","",label),element("strong","",value));paired.appendChild(item);}
+          for(const [label,value] of [["Опромінення",pretty(pairs.reduce((s,p)=>s+p.ghi,0)/1000,2)+" кВт·год/м²"],["Генерація двох Deye",pretty(pairs.reduce((s,p)=>s+p.pv,0),2)+" кВт·год"]]){const item=element("div","weather-stat");add(item,element("small","",label),element("strong","",value));paired.appendChild(item);}
           compare.appendChild(paired);
           compare.appendChild(multiDeviceChart([{label:"PV обидва Deye",key:"pv_power",slot:1,points:pairs.map(p=>({observed_at_utc:p.b.start,value_decimal:p.pv}))}],"кВт·год",first,last));
         }
