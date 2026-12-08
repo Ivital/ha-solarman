@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Read-only inventory and latest physical-evidence audit; no direct Modbus traffic."""
 from collections import Counter,defaultdict
-from datetime import datetime
 import json
 from time import monotonic
 import pymysql
 from flask import g
 from standalone.app import app,open_db,rows,one,parallel_registered_devices,latest_modbus_fields,modbus_coverage
 from standalone.full_register_scan import catalog_addresses
-from standalone.verified_decode import binding_offsets,parse_json
+from standalone.verified_decode import binding_offsets
 
 def emit(label,data):
     print(label,json.dumps(data,default=str,ensure_ascii=False,separators=(",",":")),flush=True)
@@ -83,7 +82,7 @@ def audit_slot(d,inventory,now,field_count):
     emit("BINDINGS",{"slot":slot,"total":len(bindings),"enabled":sum(bool(b["enabled"]) for b in bindings),"signal_mapped":sum(b["signal_id"] is not None for b in bindings)})
     # Direct archive query includes signals omitted by the small parallel snapshot.
     signals=rows("SELECT s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source,"
-                 "b.enabled,b.field_id,e.mapping_revision AS evidence_revision,b.mapping_revision AS binding_revision,"
+                 "b.enabled,b.field_id,b.serial_number AS binding_serial,e.mapping_revision AS evidence_revision,b.mapping_revision AS binding_revision,"
                  "fs.quality AS field_quality,fs.value_decimal AS field_value,fs.ingest_source AS field_source "
                  "FROM rakurs_signals s LEFT JOIN rakurs_decoder_bindings b ON b.device_id=%s AND b.signal_id=s.id "
                  "LEFT JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
@@ -98,8 +97,8 @@ def audit_slot(d,inventory,now,field_count):
     for s in signals:
         stamp=s["observed_at_utc"]
         age=(now-stamp).total_seconds() if stamp else None
-        verified=bool(d["kind"]=="inverter" and d["member_verified"] and d["transport_verified"] and s["enabled"] and s["quality"]=="good" and s["ingest_source"]=="rakurs_verified_decoder" and s["value_decimal"] is not None and s["evidence_revision"] and s["evidence_revision"]==s["binding_revision"] and s["field_quality"]=="good" and s["field_source"]=="rakurs_verified_decoder" and s["field_value"] is not None)
-        state=("fresh" if age is not None and 0<=age<=120 else "archived") if verified else "unverified" if stamp is not None else "missing"
+        verified=bool(d["kind"]=="inverter" and d["member_verified"] and d["transport_verified"] and s["enabled"] and s["binding_serial"]==d["serial_number"] and s["quality"]=="good" and s["ingest_source"]=="rakurs_verified_decoder" and s["value_decimal"] is not None and s["evidence_revision"] and s["evidence_revision"]==s["binding_revision"] and s["field_quality"]=="good" and s["field_source"]=="rakurs_verified_decoder" and s["field_value"] is not None)
+        state=("invalid_time" if age is None or age<0 else "fresh" if age<=120 else "archived") if verified else "unverified" if stamp is not None else "missing"
         signal_counts[state]+=1
         if s["signal_key"].startswith(("battery_","bms_")):
             relevant.append({k:s[k] for k in ("signal_key","unit","value_decimal","quality","observed_at_utc","ingest_source","enabled")} | {"evidence_state":state,"age_seconds":age})
