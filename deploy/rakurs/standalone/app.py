@@ -3282,7 +3282,9 @@ def history_range():
                                          one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"],
                                          utc_grid=request.args.get("grid")=="utc5")
                 if report is None:
-                    report=live(start,end)
+                    # A cache miss must preserve the requested UTC grid, too.
+                    report=(load_history(open_db,devices,start,end,aligned=True,utc_grid=True)
+                            if request.args.get("grid")=="utc5" else live(start,end))
             else:
                 report=load_history(open_db,parallel_registered_devices(),start,end)
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
