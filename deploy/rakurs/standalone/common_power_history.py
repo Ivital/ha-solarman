@@ -18,7 +18,7 @@ BUCKET_SECONDS=300
 MAX_WINDOW=timedelta(hours=25)
 
 
-def build_history(streams,lo,hi,*,soc_streams=None):
+def build_history(streams,lo,hi,*,soc_streams=None,utc_grid=False):
     if not lo<hi<=lo+MAX_WINDOW:
         raise ValueError("Expected bounded common history window")
     if set(streams)!=set(KEYS):
@@ -34,7 +34,10 @@ def build_history(streams,lo,hi,*,soc_streams=None):
     covered=D(0)
     left=lo
     while left<hi:
-        right=min(left+timedelta(seconds=BUCKET_SECONDS),hi)
+        # UTC-aligned edges are independent of cache availability. Keep
+        # operator-selected endpoints exact, including fractional seconds.
+        boundary=left.replace(minute=(left.minute//5)*5,second=0,microsecond=0) if utc_grid else left
+        right=min(boundary+timedelta(seconds=BUCKET_SECONDS),hi)
         sliced={}
         for k,ts in times.items():
             i=max(0,bisect_right(ts,left)-1)
@@ -79,10 +82,11 @@ def build_history(streams,lo,hi,*,soc_streams=None):
             "first":lo,"last":hi,"covered_seconds":covered,
             "excluded_seconds":duration-covered,"coverage_pct":covered*100/duration,
             "aggregation_verified":False,"physical_loss_verified":False,
-            "estimated":True,"grid_source":"native_grid_report","buckets":buckets}
+            "estimated":True,"grid_source":"native_grid_report","buckets":buckets,
+            **({"history_grid":"utc5_clipped_v1"} if utc_grid else {})}
 
 
-def load_history(open_db,devices,lo,hi,*,aligned=False):
+def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
     if not lo<hi<=lo+MAX_WINDOW:
         raise ValueError("Expected bounded common history window")
     started=monotonic()
@@ -136,7 +140,7 @@ def load_history(open_db,devices,lo,hi,*,aligned=False):
         streams={k:query_common_points(query,b,lo,hi,now)
                  for k,b in selected.items()}
         soc_streams={did:query_common_points(query,b,lo,hi,now) for did,b in soc_bindings.items()} if aligned else None
-        result=build_history(streams,lo,hi,soc_streams=soc_streams)
+        result=build_history(streams,lo,hi,soc_streams=soc_streams,utc_grid=utc_grid)
         if aligned:
             result.update(aligned_axis="interval_midpoint_utc_v1",soc_method="bounded_interval_mean",
                           aligned_channels=["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
