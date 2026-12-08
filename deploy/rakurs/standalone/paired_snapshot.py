@@ -287,3 +287,115 @@ def load_paired_snapshot(query, devices, now):
     if len(evidence)>128:
         return unavailable("evidence_overflow",batch)
     return build_report(devices,batch,frames,raw,evidence,now)
+
+
+# Live publication is stricter than the historical wire report: all five
+# values per device must belong to its exact wide core frame. Never fill
+# missing fields from independently selected latest readings.
+CORE_KEYS = ("pv_power", "load_power", "grid_power", "battery_power", "battery_soc")
+
+
+def coherent_core(report):
+    if (report.get("state") != "available" or report.get("wire_verified") is not True
+            or report.get("capture_layout") != "wide_v100"):
+        return None
+    frame_ids = report.get("frame_ids", ())
+    keys = report.get("device_keys", ())
+    devices = report.get("devices", ())
+    if len(frame_ids) != 4 or len(keys) != 2 or len(devices) != 2:
+        return None
+    if tuple(keys) != ("deye_inverter_1", "deye_inverter_2"):
+        return None
+    result = {}
+    for index, device in enumerate(devices):
+        if device.get("device_id") != index + 1:
+            return None
+        fields = device.get("fields", {})
+        grid = [key for key, item in fields.items()
+                if item.get("signal_key") == "grid_power"
+                and FIELD_LAYOUT.get(key) == (604, "W")]
+        # This commissioned pair uses the native grid report. Never substitute
+        # external CT values while its native evidence is still being decoded.
+        if len(grid) != 1:
+            return None
+        definitions = (
+            ("pv_power", "p3_0220", "Генерація PV", "W", "кВт"),
+            ("load_power", "p3_0211", "Навантаження · звіт", "W", "кВт"),
+            ("grid_power", grid[0], "Мережа · звіт", "W", "кВт"),
+            ("battery_power", "p3_0156", "АКБ · звіт", "W", "кВт"),
+            ("battery_soc", "p3_0155", "SOC АКБ", "%", "%"),
+        )
+        values = {}
+        stamps = set()
+        for signal, field, label, source_unit, unit in definitions:
+            item = fields.get(field, {})
+            value = numeric(item.get("value"))
+            stamp = item.get("observed_at_utc")
+            if (value is None or item.get("unit") != source_unit
+                    or item.get("frame_id") != frame_ids[index]
+                    or not isinstance(stamp, datetime)):
+                return None
+            stamps.add(stamp)
+            row = dict(signal_key=signal, field_key=field, label_uk=label,
+                       device_key=keys[index], unit=unit, quality="good",
+                       ingest_source=DECODER, register_verified=True,
+                       value_decimal=value / (1000 if source_unit == "W" else 1),
+                       observed_at_utc=stamp, frame_id=frame_ids[index],
+                       mapping_revision=item.get("mapping_revision"),
+                       paired_batch_id=report.get("batch_id"),
+                       source_scope="paired_core")
+            if signal in ("load_power", "grid_power", "battery_power"):
+                row.update(report_only=True, sign_verified=False)
+            values[signal] = row
+        if len(stamps) != 1:
+            return None
+        result[keys[index]] = values
+    return result
+
+
+def load_live_paired_snapshot(query, devices, *, clock=None, pause=None,
+                              attempts=6):
+    """Bounded retries of the newest batch; no fallback to an older batch.
+
+    Capture and decoding proceed independently. A verified wire report is
+    not yet a publishable live snapshot until its exact core evidence exists.
+    Other physical validation errors are never retried or suppressed.
+    """
+    from datetime import timezone
+    from time import sleep
+    clock = clock or (lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    pause = pause or sleep
+    if not 1 <= attempts <= 6:
+        raise ValueError("invalid live snapshot retry budget")
+    for attempt in range(attempts):
+        report = load_paired_snapshot(query, devices, clock())
+        state = report.get("state")
+        core = coherent_core(report)
+        if core is not None:
+            return dict(report, core=core, core_state="available",
+                        read_attempts=attempt + 1)
+        if state == "available":
+            if report.get("capture_layout") != "wide_v100":
+                return dict(unavailable("unaligned_core", report.get("batch_id")),
+                            core_state="unavailable", read_attempts=attempt + 1)
+            report = unavailable("awaiting_core_evidence", report.get("batch_id"))
+            state = report["state"]
+        if state not in ("incomplete_batch", "awaiting_core_evidence"):
+            break
+        if attempt + 1 < attempts:
+            pause(0.4)
+    return dict(report, core_state="unavailable", read_attempts=attempt + 1)
+
+
+def apply_coherent_core(devices, report, annotate, now):
+    """Independent latest measurements remain separate, never masquerade as core."""
+    core = report.get("core") or {}
+    for device in devices:
+        values = device["values"]
+        independent = {key: values.pop(key) for key in CORE_KEYS if key in values}
+        device["independent_core"] = independent
+        device["paired_core_state"] = report.get("core_state", "unavailable")
+        for key, sample in core.get(device["device_key"], {}).items():
+            row = dict(sample)
+            annotate(row, now)
+            values[key] = row
