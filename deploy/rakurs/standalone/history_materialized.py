@@ -15,7 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from time import monotonic
 
-from .common_power_history import load_history, BUCKET_SECONDS
+from .common_power_history import load_history, BUCKET_SECONDS, BRANCH_HISTORY_VERSION, BRANCH_CHANNELS
 
 SCHEMA = "rakurs-history-materialized-v103-shadow-1"
 STEP = timedelta(seconds=BUCKET_SECONDS)
@@ -83,6 +83,9 @@ def checked_rows(report, lo, hi):
             or report.get("aggregation_verified") is not False
             or report.get("physical_loss_verified") is not False):
         raise ValueError("Invalid aligned report")
+    branch=report.get("branch_history")
+    if branch is not None and (branch!=BRANCH_HISTORY_VERSION or set(report.get("branch_channels",[]))!=set(BRANCH_CHANNELS)):
+        raise ValueError("Invalid branch history contract")
     buckets=report["buckets"]
     if len(buckets)!=(last-first)//BUCKET_SECONDS:
         raise ValueError("Invalid bucket count")
@@ -100,6 +103,19 @@ def checked_rows(report, lo, hi):
         if b["state"]!="full" and (any(v["mean_kw"] is not None for v in b["channels"].values())
                 or any(b["aligned_values"][k] is not None for k in ("pv1","pv2"))):
             raise ValueError("Invalid partial power bucket")
+        if branch is not None:
+            values=b.get("branch_values",{})
+            if set(values)!=set(BRANCH_CHANNELS):
+                raise ValueError("Missing branch means")
+            for ch in ("load","battery","grid"):
+                a,c=values[ch+"1"],values[ch+"2"]
+                if b["state"]!="full":
+                    if a is not None or c is not None:
+                        raise ValueError("Invalid partial branch means")
+                elif (a is None or c is None or not Decimal(str(a)).is_finite() or not Decimal(str(c)).is_finite()
+                      or (ch=="load" and min(a,c)<0)
+                      or abs(Decimal(str(a))+Decimal(str(c))-Decimal(str(b["channels"][ch]["mean_kw"])))>Decimal("0.0000001")):
+                    raise ValueError("Invalid full branch means")
         rows.append((key,canonical_json(b)))
     return signature, rows
 
