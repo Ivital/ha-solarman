@@ -13,3 +13,6 @@ Remaining: #03 contrast, #08 export context, #10/11 temperature pairing and inde
 
 ## V158 candidate
 Explicit missing/unavailable PV passport notice on solar overview. Main diagram and chart labels identify electrical inverter totals, not geometry planes. Existing physical profile and forecast settings not changed. Chromium regressions enforce distinct labels and missing/invalid/unavailable states.
+
+## V159 candidate
+Four distinct MPPT channels on both desktop/mobile main energy-flow SVGs, detailed voltage/current/power cards on overview and Solar. Read existing bounded MPPT frame API at current/archive coordinate; retain original measurement timestamp and lag; no fabricated zero, per-string current or geometry attribution. Unconnected D2 MPPT2 remains visible, as per published passport. CI/live acceptance pending.

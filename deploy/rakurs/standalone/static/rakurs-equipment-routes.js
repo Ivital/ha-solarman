@@ -1919,6 +1919,12 @@ async function renderGroup(groups, title, cycle) {
     const profile=await api("/weather/pv-profile").catch(()=>null);
     if(!current(cycle))return;
     renderPvTopology(panes.overview,profile);
+    if(root.RakursV7?.renderMpptCards){
+      const panel=element("section","product-analytics rakurs-mppt-panel");panes.overview.prepend(panel);
+      const at=devices.flatMap(d=>Object.values(d.values||{}).map(r=>r.observed_at_utc)).filter(s=>Number.isFinite(Date.parse(s))).sort().at(-1)||null;
+      root.RakursV7.renderMpptCards(panel,null,profile,at,!!at);
+      if(at)api("/parallel/frame?group=mppt&mode=prior&at="+encodeURIComponent(at)).then(frame=>{if(current(cycle))root.RakursV7.renderMpptCards(panel,frame,profile,at);}).catch(()=>{if(current(cycle))root.RakursV7.renderMpptCards(panel,null,profile,at);});
+    }
     renderPoaScenario(cycle,panes.optimize,profile,archiveDay);
   }
   let sharedDevice=null,firstEquipmentPanel=null,batteryPassport=null,liveReports={},sharedAnchor=null,projectedValues=null,projectedSlot=null;

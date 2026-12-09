@@ -2216,3 +2216,21 @@ body[data-theme] .modbus-stats{color:var(--ux-ink);background:var(--ux-subtle);b
 .balance-chart-scroll{min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
 .balance-chart-track{min-width:0}
 @media(max-width:760px){.balance-chart-track{min-width:calc(2.5rem + var(--balance-hour-count,24)*45px)}.balance-hour{min-width:44px}}
+
+/* V159 — individual MPPT channels, no changes to common-node flow geometry. */
+.rv7-mppt-mini-bg{fill:var(--v7-card-alt);stroke:var(--v7-line);stroke-width:1}
+.rv7-mppt-mini-label{fill:var(--v7-muted);font-size:12px;font-weight:650}
+.rv7-mppt-mini-value{fill:var(--v7-ink);font-size:12px;font-weight:750}
+.rakurs-mppt-panel{padding:12px;min-width:0}
+.rakurs-mppt-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.rakurs-mppt-head h3,.rakurs-mppt-inverter h4{margin:0;font-size:14px}
+.rakurs-mppt-grid,.rakurs-mppt-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rakurs-mppt-inverter{min-width:0}
+.rakurs-mppt-inverter h4{margin:6px 0}
+.rakurs-mppt-card{display:grid;gap:5px;min-width:0;padding:8px;border:1px solid var(--v7-line,var(--ux-line,currentColor));border-radius:8px;background:var(--v7-card-alt,var(--ux-subtle,transparent))}
+.rakurs-mppt-card[data-connection=disconnected]{border-style:dashed}
+.rakurs-mppt-label{font-size:13px}
+.rakurs-mppt-note{font-size:11px;color:var(--v7-muted,var(--ux-muted,currentColor));margin:3px 0;overflow-wrap:anywhere}
+.rakurs-mppt-value{display:flex;gap:4px;justify-content:space-between;align-items:baseline;font-size:12px;flex-wrap:wrap}
+.rakurs-mppt-value strong{font-variant-numeric:tabular-nums}
+@media(max-width:760px){.rakurs-mppt-grid{grid-template-columns:minmax(0,1fr)}}

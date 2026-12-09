@@ -767,6 +767,10 @@ def check_pv_topology(browser, base, server):
                     if label in ("configured", "restored"):
                         topology.wait_for(state="visible")
                         assert topology.count() == 1
+                        mppt=page.locator(".rakurs-mppt-panel")
+                        assert mppt.locator("[data-mppt-id]").count()==4
+                        assert mppt.locator("[data-mppt-id=d2-mppt2]").get_attribute("data-connection")=="disconnected"
+                        assert "Струм MPPT сумарний" in mppt.locator("[data-mppt-id=d2-mppt1]").inner_text()
                         assert topology.locator("[data-pv-string]").evaluate_all(
                             "els=>els.map(el=>el.dataset.pvString)") == expected_ids
                         assert topology.locator(".product-phase-card").count() == 2
@@ -1013,6 +1017,15 @@ def run():
                     assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №2").count()==1
                     assert "Сонячний масив 1" not in page.locator(".rv7").inner_text()
                     assert "Сонячний масив 2" not in page.locator(".rv7").inner_text()
+                    mppt=page.locator(".rakurs-mppt-panel[data-mppt-overview=true]")
+                    assert mppt.locator("[data-mppt-id]").count()==4
+                    assert page.locator(".rv7-desktop [data-mppt-node]").count()==4
+                    assert page.locator(".rv7-mobile [data-mppt-node]").count()==4
+                    page.wait_for_function("document.querySelector('[data-mppt-id=d1-mppt1] [data-mppt-metric=voltage]')?.dataset.observedAt")
+                    assert "322" in mppt.locator("[data-mppt-id=d1-mppt1] [data-mppt-metric=voltage]").inner_text()
+                    assert "321" in mppt.locator("[data-mppt-id=d2-mppt1] [data-mppt-metric=voltage]").inner_text()
+                    assert "—" in mppt.locator("[data-mppt-id=d2-mppt2] [data-mppt-metric=power]").inner_text()
+                    print("RAKURS_V159_FOUR_MPPT_OVERVIEW=PASS")
                     print("RAKURS_V158_OVERVIEW_PV_IDENTITY=PASS")
                     print("RAKURS_V157_OVERVIEW_PNG=PASS")
                     print("RAKURS_DAILY_SHARED_AXIS_ALL_SERIES=PASS")

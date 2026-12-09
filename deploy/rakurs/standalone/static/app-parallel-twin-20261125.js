@@ -700,6 +700,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     if(minuteInput&&stamp){const actual=localValue(new Date(stamp));if(requestedMinute&&minuteResult){minuteResult.textContent=!available?"За вибраний період немає записів":actual===requestedMinute?"":"Запис: "+actual.replace("T"," ")+" (найближчий попередній)";requestedMinute=null;}if(document.activeElement!==minuteInput)minuteInput.value=actual;}
     if(day===boardDay&&stamp===boardStamp)return;boardDay=day;boardStamp=stamp;followEnergyDay?.(day,stamp);
   }
+  let pvProfilePromise=null;
   function showBoard(devices,loading) {
     if (!current(cycle)) return;
     if (v7) {
@@ -713,6 +714,8 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         range:analysisRange,setRange,rangeEditor,openArchivePoint,sharedCursor:productCharts()?.getCursor(),onCursor:sharedCursor,onArchiveDay:notifyArchiveDay,
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
         frameLoader:at=>api("/parallel/frame?mode=prior&at="+encodeURIComponent(at)),
+        mpptLoader:at=>api("/parallel/frame?group=mppt&mode=prior&at="+encodeURIComponent(at)),
+        pvProfileLoader:()=>pvProfilePromise||(pvProfilePromise=api("/weather/pv-profile").catch(()=>null)),
         pairedHistoryLoader:loadPairedHistoryReport,
         commonHistoryLoader:(start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+
           encodeURIComponent(start)+"&end="+encodeURIComponent(end)),
@@ -1514,7 +1517,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-15cc681670b14a0e":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-4b9eaff962936fbb":key==="archive"?"git-381038513a458357":key==="equipment"?"git-4e9cd561b538b931":key==="parallel"?"git-7069f30e2c6550cd":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-15cc681670b14a0e":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-4b9eaff962936fbb":key==="archive"?"git-381038513a458357":key==="equipment"?"git-792daea938a14f38":key==="parallel"?"git-7069f30e2c6550cd":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
