@@ -694,6 +694,8 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   main.appendChild(boardHost);
   const twinPromise = preparedDevices !== null ? Promise.resolve(preparedDevices) :
     fetchParallelDevices(cycle).catch(() => null);
+  const pvTopologyPromise=v7?api("/weather/pv-profile").then(p=>p?.topology?.state==="configured"?p.topology:null).catch(()=>null):Promise.resolve(null);
+  let pvTopology=null;
   let boardDevices = [], boardDay=null, boardStamp=null, followEnergyDay=null, requestedMinute=null;
   const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input"),minuteResult=minuteForm?.querySelector?.("output");
   function notifyArchiveDay(day,stamp,available=true){
@@ -706,7 +708,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
       window.RakursV7.render(boardHost,{
         devices:devices||[],fallbackValues:values,
         selectedDeviceKey:state.selectedDeviceKey,selectedSlotNo:state.selectedSlotNo,
-        status:state.status,loading,
+        status:state.status,loading,pvTopology,
         historyLoader:(device,key,frame)=>api("/parallel/history?device="+
           encodeURIComponent(device)+"&key="+encodeURIComponent(key)+
           "&hours="+encodeURIComponent(frame)+"&anchor=latest&resolution=auto"),
@@ -746,7 +748,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     });
   }
   if (!v7 || preparedDevices === null) showBoard([],true);
-  const resolvedDevices=await twinPromise;
+  const [resolvedDevices,topology]=await Promise.all([twinPromise,pvTopologyPromise]);pvTopology=topology;
   if(!current(cycle))return;
   boardDevices=resolvedDevices||[];
   showBoard(boardDevices,false);
@@ -1514,7 +1516,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-15cc681670b14a0e":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-4b9eaff962936fbb":key==="archive"?"git-381038513a458357":key==="equipment"?"git-4e9cd561b538b931":key==="parallel"?"git-7069f30e2c6550cd":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-15cc681670b14a0e":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-4b9eaff962936fbb":key==="archive"?"git-381038513a458357":key==="equipment"?"git-d0019d75169d14a6":key==="parallel"?"git-7069f30e2c6550cd":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

@@ -793,6 +793,9 @@ def check_pv_topology(browser, base, server):
                                       "Струм MPPT сумарний", "гіпотеза V151.1"):
                             assert value in content, (width, theme, value)
                         assert topology.locator("[data-pv-string]").count() == 4
+                        assert topology.locator("[data-pv-tracker]").count()==4
+                        assert topology.locator(".pv-module-icon").count()==36
+                        assert topology.locator("[data-pv-tracker][data-connected=false]").count()==1
                         assert all(x["telemetry_scope"] == "mppt_aggregate"
                                    for x in payload["topology"]["physical_strings"])
                         assert page.locator(".product-poa-history").get_by_text(
@@ -807,6 +810,23 @@ def check_pv_topology(browser, base, server):
                         else:
                             assert page.get_by_text("Паспорт PV недоступний", exact=True).is_visible()
                     assert not errors, (label, width, theme, errors)
+                server.pv_profile_override=(200,configured)
+                page.goto(base+"/",wait_until="load")
+                diagram=page.locator(".rv7-mobile" if width<600 else ".rv7-desktop")
+                diagram.locator("[data-pv-tracker]").first.wait_for(state="visible")
+                assert diagram.locator("[data-pv-tracker]").count()==4
+                assert diagram.locator("[data-tracker-branch]").count()==4
+                assert diagram.locator("[data-tracker-branch][data-connected=false]").count()==1
+                assert diagram.locator("[data-node=inv1], [data-node=inv2]").count()==2
+                assert diagram.locator("[data-node=load], [data-node=battery], [data-node=grid]").count()==3
+                diagram.locator("[data-node=pv1]").click()
+                assert page.locator("[data-mppt-detail]").count()==2
+                page.keyboard.press("Escape")
+                page.get_by_role("button",name="Голограма",exact=True).click()
+                assert diagram.locator("[data-pv-tracker]").count()==4
+                assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth+2")
+                assert not errors, errors
+                print(f"RAKURS_V159_MPPT_DIAGRAM_{width}_{theme}=PASS")
                 print(f"RAKURS_V153_2_PV_TOPOLOGY_{width}_{theme}=PASS")
             finally:
                 context.close()

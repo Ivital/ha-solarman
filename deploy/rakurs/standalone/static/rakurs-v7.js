@@ -220,7 +220,19 @@
    for(const key of [...metrics,"output_power"]){const row=h("div","rv7-panel-item");put(row,h("small","",key==="output_power"?"Вихідна потужність":key),h("strong","",M.fmt(M.read(dev?.values,key,dev))));sheet.appendChild(row);}
   }else sheet.appendChild(h("p","rv7-panel-meta",
    "Два PV окремо. АКБ, мережа й навантаження — фізично спільні. Неперевірені звіти не сумуються."));
-  const link=h("a","rv7-link","Інвертори");link.href="#/parallel";
+  if(/^pv[12]$/.test(id)){
+   const slot=Number(id.slice(-1));
+   for(const n of [1,2]){
+    const tr=scope?.config?.pvTopology?.trackers?.find(t=>t.slot===slot&&t.mppt===n);
+    const row=h("div","rv7-panel-item");row.dataset.mpptDetail=slot+"-"+n;
+    put(row,h("strong","","MPPT "+n),h("small","",tr?(tr.strings?tr.strings+" × "+tr.panels_per_string+" · "+M.pretty(tr.kwp)+" кВтₚ":"Не підключено"):"Паспорт не доступний"));
+    for(const [field,label] of [["power","Потужність"],["voltage","Напруга"],["current","Струм"]]){
+     const r=trackerReading(snap,slot,n,field);
+     row.appendChild(h("div","",label+": "+M.fmt(r)+(r.valid?" · "+M.ukTime(r.observed_at_utc):"")));
+    }sheet.appendChild(row);
+   }
+  }
+  const link=h("a","rv7-link",/^pv[12]$/.test(id)?"Сонце · MPPT":"Інвертори");link.href=/^pv[12]$/.test(id)?"#/pv":"#/parallel";
   const actions=h("div","rv7-panel-actions");actions.appendChild(link);sheet.appendChild(actions);
   const dismiss=()=>{
    portal.remove();document.documentElement.classList.remove("rv7-dialog-open");
@@ -249,9 +261,16 @@
   if(reports.some(r=>r?.comparison?.status==="unaligned"))return {code:"unaligned",label:"Різні часові мітки"};
   return null;
  }
- function diagram(snap,onDetails,mobile,style=sceneMode){
+ function trackerReading(snap,slot,mppt,field="power"){
+  const d=snap.sources[slot-1]?.device,key="pv"+mppt+"_"+field,r=M.read(d?.values,key,d);
+  const age=snap.now_utc_ms-Date.parse(r.observed_at_utc);
+  const valid=!d?.telemetry_error&&r.valid&&r.reported_quality==="good"&&Number.isFinite(age)&&age>=-1000&&age<=120000&&(r.register_verified||r.physical_source);
+  return {...r,valid};
+ }
+ function diagram(snap,onDetails,mobile,style=sceneMode,topology=null){
   const g=geometry(mobile,style),holo=style==="holo";
-  const svg=s("svg",{viewBox:"0 0 "+g.w+" "+g.h,class:"rv7-diagram rv7-monitor "+(mobile?"rv7-mobile":"rv7-desktop")+(holo?" rv7-holo":""),role:"group","aria-label":"Два PV, два Deye, спільні АКБ, будинок і мережа"});
+  const split=topology?.state==="configured"&&Array.isArray(topology.trackers)&&topology.trackers.length===4;
+  const svg=s("svg",{viewBox:"0 0 "+g.w+" "+g.h,class:"rv7-diagram rv7-monitor "+(mobile?"rv7-mobile":"rv7-desktop")+(holo?" rv7-holo":""),role:"group","aria-label":split?"Чотири MPPT, два Deye, спільні АКБ, будинок і мережа":"Два PV, два Deye, спільні АКБ, будинок і мережа"});
   const uid="rv7-scene-"+(++sceneSerial),defs=s("defs");
   for(const [name,colors] of [["metal",["#fafcff","#e3e9ef","#a6b7c7"]],["solar",["#3b6d98","#24476b","#132b4b"]],["side",["#9bafc2","#8194aa","#53677c"]],["glass",["#25586c","#103a4e","#0b2736"]]]){
    const gradient=s("linearGradient",{id:uid+"-"+name,x1:"0%",y1:"0%",x2:"100%",y2:"100%"});
@@ -264,25 +283,31 @@
    for(const radius of (mobile?[26,39]:[49,61,84]))svg.appendChild(s("circle",{cx:hx,cy:hy,r:radius,class:"rv7-holo-ring",fill:"none","stroke-dasharray":radius===61?"2 8":"none","aria-hidden":"true"}));
   }
   const outputs=M.reportedInverterFlows(snap);
-  for(const [id,path] of g.paths){
+  const paths=g.paths.flatMap(([id,path])=>split&&/^pv[12]$/.test(id)?[1,2].map(n=>[id+"-mppt"+n,path,Number(id.slice(-1)),n]):[[id,path]]);
+  for(const [id,path,slot,mppt] of paths){
+   const branch=mppt!=null,installed=branch?topology.trackers.find(t=>t.slot===slot&&t.mppt===mppt):null;
+   const shift=branch?(mppt===1?-18:18)*g.scale:0;
+   const target=branch?s("g",{transform:"translate(0 "+shift+")","data-tracker-branch":slot+"-"+mppt,"data-connected":String(!!installed?.strings)}):svg;
+   if(branch)svg.appendChild(target);
    const inv=id.startsWith("inv"),output=inv?outputs[Number(id.slice(-1))-1]:null;
    // Use explicitly verified reported AC output for the inverter branch.
-   const reading=inv?(output?.valid?output:null):id==="battery"?M.overviewReading(snap,"battery_power"):source(snap,id);
+   const reading=branch?trackerReading(snap,slot,mppt):inv?(output?.valid?output:null):id==="battery"?M.overviewReading(snap,"battery_power"):source(snap,id);
    const direction=inv?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):id==="battery"?M.overviewFlow(snap,"battery_power").direction:id==="grid"?M.overviewFlow(snap,"grid_power").direction:id==="load"&&(reading?.report_only||pairedEstimate(reading))?M.overviewFlow(snap,"load_power").direction:M.pvFlow(snap,reading);
-   const appearance=M.flowAppearance(reading,direction),tone=id.startsWith("pv")?"pv":inv?(appearance?"output":"neutral"):id;
+   const appearance=branch&&!installed?.strings?null:M.flowAppearance(reading,direction),tone=id.startsWith("pv")?"pv":inv?(appearance?"output":"neutral"):id;
    const wire=s("path",{d:path,"data-flow":id,...(reading?.valid?{"data-flow-kw":reading.number}:{}),class:"rv7-monitor-wire flow-"+tone+(appearance?" is-active":" is-idle")});
    if(inv&&reading?.valid)wire.appendChild(s("title",{},"AC-вихід: "+M.fmt(reading)+(reading.report_direction?" · напрямок за знаком звіту":"")));
    if(pairedEstimate(reading))wire.appendChild(s("title",{},"Розрахункова сума звітів двох Deye · не підтверджений системний підсумок"));
    if(reading?.report_only)wire.appendChild(s("title",{},"Напрямок за звітом Deye №"+reading.slot_no+" · не системна сума"));
-   svg.appendChild(wire);
+   if(branch&&!installed?.strings){wire.setAttribute("stroke-dasharray","4 6");wire.setAttribute("opacity",".35");}
+   target.appendChild(wire);
    if(!appearance)continue;
    wire.setAttribute("stroke-width",appearance.width+5);
-   svg.appendChild(s("path",{d:path,class:"rv7-stream-halo flow-"+tone,"stroke-width":appearance.width+8,"aria-hidden":"true"}));
+   target.appendChild(s("path",{d:path,class:"rv7-stream-halo flow-"+tone,"stroke-width":appearance.width+8,"aria-hidden":"true"}));
    const track=s("path",{d:path,class:"rv7-monitor-track flow-"+tone,"stroke-width":appearance.width,"data-motion":id,"data-direction":direction});
-   svg.appendChild(track);
-   svg.appendChild(s("path",{d:path,class:"rv7-stream-core flow-"+tone,"stroke-width":Math.max(1,appearance.width*.35),"aria-hidden":"true"}));
+   target.appendChild(track);
+   target.appendChild(s("path",{d:path,class:"rv7-stream-core flow-"+tone,"stroke-width":Math.max(1,appearance.width*.35),"aria-hidden":"true"}));
    const dots=s("g",{class:"rv7-monitor-comets flow-"+tone,"aria-hidden":"true","pointer-events":"none"});
-   svg.appendChild(dots);
+   target.appendChild(dots);
    // Arc length is cached; every repaint reuses the same clock, not invented telemetry.
    streams.push({track,dots,appearance,direction,particles:null,path});
    // Static contrast-outlined chevrons remain visible when motion is paused.
@@ -295,7 +320,7 @@
     const angle=Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI+(direction==="reverse"?180:0);
     arrows.appendChild(s("path",{d:"M-7 -6 L1 -6 L8 0 L1 6 L-7 6 L0 0 Z",transform:"translate("+p.x+" "+p.y+") rotate("+angle+")",class:"rv7-monitor-arrow","data-position":fraction}));
    }
-   svg.appendChild(arrows);
+   target.appendChild(arrows);
   }
   const hub=s("g",{"data-node":"bus",role:"button",tabindex:"0","aria-label":labels.bus});
   hub.appendChild(s("circle",{cx:hx,cy:hy,r:hubRadius,class:"rv7-monitor-hub"}));
@@ -307,7 +332,18 @@
    const reading=source(snap,id),inv=id.startsWith("inv"),dev=inv?snap.sources[Number(id.slice(-1))-1].device:null;
    const group=s("g",{"data-node":id,role:"button",tabindex:"0",transform:"translate("+x+" "+y+") scale("+g.scale+")","aria-label":labels[id]+(reading?": "+M.fmt(reading):"")});
    group.appendChild(s("rect",{x:-74,y:-45,width:148,height:142,rx:12,class:"rv7-node-bg"}));
-   equipment(group,id,holo,id==="battery"&&reading?.valid?reading.number:null,uid);
+   if(split&&/^pv[12]$/.test(id)){
+    const slot=Number(id.slice(-1));
+    for(const n of [1,2]){
+     const tr=topology.trackers.find(t=>t.slot===slot&&t.mppt===n),r=trackerReading(snap,slot,n),connected=!!tr?.strings;
+     const yy=n===1?-42:0,mini=s("g",{"data-pv-tracker":slot+"-"+n,"data-connected":String(connected)});
+     mini.appendChild(s("rect",{x:-68,y:yy,width:136,height:39,rx:5,class:"rv7-mppt-tile"+(connected?"":" is-disconnected")}));
+     mini.appendChild(s("text",{x:-59,y:yy+13,class:"rv7-mppt-label"},"MPPT "+n+" · "+(connected?tr.strings+"×"+tr.panels_per_string:"не підкл.")));
+     mini.appendChild(s("text",{x:-59,y:yy+30,class:"rv7-mppt-value"},r.valid?M.fmt(r):"—"));
+     mini.appendChild(s("title",{},"Deye №"+slot+" / MPPT "+n+" · "+(connected?M.pretty(tr.kwp)+" кВтₚ":"Не підключено")+" · "+(r.valid?M.ukTime(r.observed_at_utc):"Немає підтвердженого вимірювання")));
+     group.appendChild(mini);
+    }
+   }else equipment(group,id,holo,id==="battery"&&reading?.valid?reading.number:null,uid);
    const title=inv?"Гібридний інвертор":id==="pv1"?"PV · Deye №1":id==="pv2"?"PV · Deye №2":labels[id];
    group.appendChild(s("text",{y:52,"text-anchor":"middle",class:"rv7-monitor-label"},title));
    const magnitude=id==="grid"&&reading?.valid&&!reading.report_only&&!pairedEstimate(reading)?{...reading,number:Math.abs(reading.number)}:reading;
@@ -928,7 +964,7 @@
    function paint(){
     if(paintedSnapshot===displayed&&paintedScene===sceneMode)return;
     paintedSnapshot=displayed;paintedScene=sceneMode;
-    const mobile=diagram(displayed,show,true);
+    const mobile=diagram(displayed,show,true,sceneMode,config.pvTopology);
     const pv=displayed.sources.map(item=>item.reading);
     const sum=pv.length===2&&(displayed.archive_pair||displayed.live_pair||displayed.show_aggregate_pv||pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit))?overviewFmt(displayed,{...pv[0],number:pv[0].number+pv[1].number}):"—";
     solarTotal.textContent="Сонце разом · "+sum;
@@ -942,7 +978,7 @@
     ];
     kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),h("span","",sub));node.dataset.kpi=tone;return node;}));applyKpis();
     paintBalance();
-    wrapped.replaceChildren(diagram(displayed,show,false),mobile);
+    wrapped.replaceChildren(diagram(displayed,show,false,sceneMode,config.pvTopology),mobile);
     notifyMotion?.();
    }
    paint();

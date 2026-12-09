@@ -16,6 +16,8 @@ context.renderPvTopology(host,{topology});
 function flat(n){return [n,...n.children.flatMap(flat)];}
 const nodes=flat(host),all=nodes.map(n=>n.text).join("\n");
 assert.equal(nodes.filter(n=>n.dataset.pvString).length,4);
+assert.equal(nodes.filter(n=>n.dataset.pvTracker).length,4);
+assert.equal(nodes.filter(n=>n.cls==="pv-module-icon").length,36);
 assert.deepEqual(nodes.filter(n=>n.dataset.pvString).map(n=>n.dataset.pvString),["d1-mppt1-s1","d1-mppt2-s1","d2-mppt1-s1","d2-mppt1-s2"]);
 for(const text of ["23.76","10.56","13.20","18.48","5.28","Не підключено (штатний стан)","Струм MPPT сумарний","гіпотеза V151.1"])assert.ok(all.includes(text),text);
 for(const [profile,expected] of [[null,"Паспорт PV недоступний"],[{},"Паспорт PV не опубліковано"],[{state:"configuration_error"},"Паспорт PV недоступний"],[{topology:{state:"configuration_error"}},"Паспорт PV недоступний"]]){
