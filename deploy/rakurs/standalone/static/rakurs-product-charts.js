@@ -64,7 +64,7 @@
   if(matches.length!==1)return null;
   const p=matches[0];
   return validNumber(p.value_decimal)!==null&&
-    !["common_interval_mean","physical_batch_coordinate","mppt_interval_sample","gen_interval_sample"].includes(p.source_kind)?p:null;
+    !["common_interval_mean","physical_batch_coordinate","mppt_interval_sample","gen_interval_sample","gen_interval_sum"].includes(p.source_kind)?p:null;
  }
  // Use the requested time window, not the last available sample of each
  // signal. Different microseconds in the same final millisecond are valid.
@@ -248,11 +248,12 @@
  function seriesCSV(lines,unit){
   const intervals=(lines||[]).some(l=>(l.points||[]).some(p=>p.source_kind==="common_interval_mean"));
   const paired=(lines||[]).some(l=>(l.points||[]).some(p=>p.source_kind==="physical_batch_coordinate"));
-  const mppt=(lines||[]).some(l=>(l.points||[]).some(p=>["mppt_interval_sample","gen_interval_sample"].includes(p.source_kind)));
-  const out=[[paired||mppt?"coordinate_utc":"observed_at_utc","series","signal_key","unit","value","quality","source_kind",...(intervals||mppt?["interval_start_utc","interval_end_utc"]:[]),...(paired?["batch_id","sample_times_utc"]:[]),...(mppt?["sample_at_utc"]:[]),"device_key"].join(",")];
+  const mppt=(lines||[]).some(l=>(l.points||[]).some(p=>["mppt_interval_sample","gen_interval_sample","gen_interval_sum"].includes(p.source_kind)));
+  const genSum=(lines||[]).some(l=>(l.points||[]).some(p=>p.source_kind==="gen_interval_sum"));
+  const out=[[paired||mppt?"coordinate_utc":"observed_at_utc","series","signal_key","unit","value","quality","source_kind",...(intervals||mppt?["interval_start_utc","interval_end_utc"]:[]),...(paired?["batch_id","sample_times_utc"]:[]),...(mppt?["sample_at_utc"]:[]),...(genSum?["counter_sample_times_utc"]:[]),"device_key"].join(",")];
   for(const l of lines||[])for(const p of l.points||[]){
    const stamp=canonical(p.observed_at_utc);if(!stamp)continue;
-   out.push([csvCell(stamp),csvCell(l.label),csvCell(l.key||""),csvCell(p.unit||l.unit||unit),csvCell(p.source_kind==="common_interval_mean"&&validNumber(p.value_decimal)===null?null:p.value_decimal,true),csvCell(exportQuality(p)),csvCell(l.forecast?"forecast":p.source_kind==="common_interval_mean"?"common_interval_mean":p.source_kind==="physical_batch_coordinate"?"physical_batch_coordinate":["mppt_interval_sample","gen_interval_sample"].includes(p.source_kind)?p.source_kind:"archive_series"),...(intervals||mppt?[csvCell(p.interval_start_utc),csvCell(p.interval_end_utc)]:[]),...(paired?[csvCell(p.batch_id),csvCell(Array.isArray(p.sample_times_utc)?p.sample_times_utc.join(";"):"")]:[]),...(mppt?[csvCell(p.sample_at_utc)]:[]),csvCell(p.device_key||l.device_key||"")].join(","));
+   out.push([csvCell(stamp),csvCell(l.label),csvCell(l.key||""),csvCell(p.unit||l.unit||unit),csvCell(p.source_kind==="common_interval_mean"&&validNumber(p.value_decimal)===null?null:p.value_decimal,true),csvCell(exportQuality(p)),csvCell(l.forecast?"forecast":p.source_kind==="common_interval_mean"?"common_interval_mean":p.source_kind==="physical_batch_coordinate"?"physical_batch_coordinate":["mppt_interval_sample","gen_interval_sample","gen_interval_sum"].includes(p.source_kind)?p.source_kind:"archive_series"),...(intervals||mppt?[csvCell(p.interval_start_utc),csvCell(p.interval_end_utc)]:[]),...(paired?[csvCell(p.batch_id),csvCell(Array.isArray(p.sample_times_utc)?p.sample_times_utc.join(";"):"")]:[]),...(mppt?[csvCell(p.sample_at_utc)]:[]),...(genSum?[csvCell(Array.isArray(p.sample_times_utc)?p.sample_times_utc.join(";"):"")]:[]),csvCell(p.device_key||l.device_key||"")].join(","));
   }
   return "\ufeff"+out.join("\r\n")+"\r\n";
  }
@@ -585,7 +586,7 @@
     const nearby=prepared.length>1&&!config.intervalSelection&&prepared.some(l=>!l.forecast&&rawCursorPoint(l.cursorIndex.byStamp.get(stamp)));
     return [timeText(stamp),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{
      const r=cursorReading(l.cursorIndex,stamp,nearby&&!l.forecast),p=r?.point,v=validNumber(p?.value_decimal);
-     const kind=p?.source_kind==="common_interval_mean"?" · середнє за інтервал":p?.source_kind==="physical_batch_coordinate"?" · парний пакет":["mppt_interval_sample","gen_interval_sample"].includes(p?.source_kind)&&p.sample_at_utc?" · вимір "+timeText(p.sample_at_utc):"";
+     const kind=p?.source_kind==="common_interval_mean"?" · середнє за інтервал":p?.source_kind==="physical_batch_coordinate"?" · парний пакет":["mppt_interval_sample","gen_interval_sample","gen_interval_sum"].includes(p?.source_kind)&&p.sample_at_utc?" · вимір "+timeText(p.sample_at_utc):"";
      const context=r?.offsetUs?" · сусідній вимір "+timeText(canonical(p.observed_at_utc))+" · Δt "+(r.offsetUs>0?"+":"")+(r.offsetUs/1000000).toFixed(6)+" с":"";
      return (l.label||"Показник")+": "+(v===null?"—":new Intl.NumberFormat("uk-UA",{maximumFractionDigits:config.unit==="%"?1:Math.min(8,Math.max(3,v!==0?Math.ceil(-Math.log10(Math.abs(v)))+1:0)),useGrouping:false}).format(v)+" "+config.unit+kind+context);
     })].join("\n");

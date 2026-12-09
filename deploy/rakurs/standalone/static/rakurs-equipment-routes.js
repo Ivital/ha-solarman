@@ -1939,7 +1939,7 @@ function renderGeneratorHistory(cycle,host){
   for(const [key,label] of [["1","1 година"],["6","6 годин"],["24","24 години"],["25","25 годин"],["shared","Спільний інтервал"]]){const opt=element("option","",label);opt.value=key;period.appendChild(opt);}
   const activeRange=ranges.analysis||ranges.overview;
   period.value=activeRange&&activeRange.end>activeRange.start&&activeRange.end-activeRange.start<=25*3600000?"shared":"24";
-  add(controls,select,period);add(panel,element("h2","","Історія Generator Input"),element("p","subtle","Окремі звіти двох Deye. Останній запис показника в інтервалі до 5 хв; не середнє та не повний архів. Не підсумовуються. Біт GEN не підтверджує роботу двигуна, напрямок потужності не підтверджено."),controls,body);host.appendChild(panel);
+  add(controls,select,period);add(panel,element("h2","","Історія Generator Input"),element("p","subtle","Поточні параметри — Deye №1; лічильники енергії та напрацювання — сума обох Deye (лише за наявності двох підтверджених записів). Останні записи в інтервалі до 5 хв; не середнє та не повний архів. Біт GEN не підтверджує роботу двигуна, напрямок потужності не підтверджено."),controls,body);host.appendChild(panel);
   let revision=0;
   async function refresh(){
     const token=++revision,key=select.value,range=ranges.analysis||ranges.overview;
@@ -1957,13 +1957,16 @@ function renderGeneratorHistory(cycle,host){
         const b=coords.get(A?.canonical(stamp)||stamp);
         inspector.replaceChildren(element("strong","solar-frame-time",b?"Інтервал · "+time(b.start)+" — "+time(b.end):"Виберіть інтервал"));
         if(!b)return;
+        const total=element("article","product-phase-card"),v=b.value;
+        add(total,element("h4","",data.source_policy==="sum_counters"?"Сума Deye №1 + №2":"MASTER · Deye №1"),element("strong","",v?.value_decimal!=null?pretty(Number(v.value_decimal),3)+" "+data.unit:"—"));inspector.appendChild(total);
         for(const d of data.devices){
           const r=b.reports[String(d.slot)],card=element("article","product-phase-card");
           add(card,element("h4","","Deye №"+d.slot),element("strong","",r?.value_decimal!=null?pretty(Number(r.value_decimal),3)+" "+data.unit:"—"),element("small","subtle",r?.sample_at_utc?"Вимірювання · "+time(r.sample_at_utc):"Немає підтвердженого запису"));inspector.appendChild(card);
         }
       }
-      const initial=data.buckets.filter(b=>Object.values(b.reports).some(r=>r.state==="recorded")).at(-1)?.coordinate||null;
-      const lines=data.devices.map((d,i)=>({label:"Deye №"+d.slot+" · "+(metrics.find(x=>x[0]===key)?.[1]||key),key,slot:d.slot,device_key:d.device_key,color:["#4788e6","#199d8d"][i],points:data.buckets.map(b=>{const r=b.reports[String(d.slot)];return {observed_at_utc:b.coordinate,interval_start_utc:b.start,interval_end_utc:b.end,sample_at_utc:r?.sample_at_utc||null,value_decimal:r?.value_decimal??null,quality:r?.state==="recorded"?"good":"missing",source_kind:"gen_interval_sample",unit:data.unit};})}));
+      const initial=data.buckets.filter(b=>b.value?.state==="recorded").at(-1)?.coordinate||null;
+      const summed=data.source_policy==="sum_counters",label=(summed?"Сума Deye №1 + №2":"MASTER · Deye №1")+" · "+(metrics.find(x=>x[0]===key)?.[1]||key);
+      const lines=[{label,key,device_key:summed?"":"deye_inverter_1",color:"#4788e6",points:data.buckets.map(b=>{const r=b.value;return {observed_at_utc:b.coordinate,interval_start_utc:b.start,interval_end_utc:b.end,sample_at_utc:r?.sample_at_utc||null,sample_times_utc:r?.sample_times_utc||[],value_decimal:r?.value_decimal??null,quality:r?.state==="recorded"?"good":"missing",source_kind:summed?"gen_interval_sum":"gen_interval_sample",unit:data.unit};})}];
       inspect(initial);add(body,inspector,element("p","subtle",lines.map(l=>l.label+": "+l.points.filter(p=>p.value_decimal!=null).length+"/"+l.points.length).join(" · ")));
       const graph=makeProductChart({lines,unit:data.unit,start,end,initialStamp:initial,preserveEmptySelection:true,zoom:true,sync:true,onSelect:inspect,onLinkedSelect:inspect,maxGap:301000});
       body.appendChild(graph||createEmpty("Немає вимірювань","Виберіть інший період."));

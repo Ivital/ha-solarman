@@ -191,7 +191,10 @@
   const reading=source(snap,id);
   sheet.appendChild(h("div","rv7-panel-big",id==="generator"?generatorSummary(snap):id==="bus"?"Логічна енергетична шина":id.startsWith("inv")?labels[id]:overviewFmt(snap,reading)));
   if(id==="generator"){
-   sheet.appendChild(h("p","rv7-panel-meta","Generator Input — режим підтверджено оператором цього об’єкта. Фізична прив’язка генератора до GEN-входів ще не встановлена; звіти Deye не сумуються. Напрацювання — звіт регістра інвертора, а не перевірений моторесурс генератора."));
+   sheet.appendChild(h("p","rv7-panel-meta","Generator Input — поточні параметри Deye №1. Енергія та напрацювання — сума лічильників обох Deye за правилом оператора. Напрацювання не є незалежно перевіреним моторесурсом двигуна."));
+   const combined=h("div","rv7-panel-item");combined.appendChild(h("strong","","Генератор · підсумок"));
+   for(const [key,label,units] of GEN_FIELDS){const r=generatorTotal(snap,key,units);combined.appendChild(h("div","",label+": "+M.fmt(r)));}
+   sheet.appendChild(combined);
    for(const slot of [1,2]){
     const row=h("div","rv7-panel-item");row.dataset.generatorDetail=String(slot);row.appendChild(h("strong","","Deye №"+slot));
     for(const [key,label,units] of GEN_FIELDS){const r=generatorReading(snap,slot,key,units);row.appendChild(h("div","",label+": "+M.fmt(r)+(r.valid?" · "+M.ukTime(r.observed_at_utc):"")));}
@@ -285,9 +288,18 @@
   const d=snap.sources[slot-1]?.device,r=M.read(d?.values,key,d),age=snap.now_utc_ms-Date.parse(r.observed_at_utc);
   return {...r,valid:!d?.telemetry_error&&r.valid&&r.physical_source&&r.register_verified&&r.reported_quality==="good"&&Number.isFinite(age)&&age>=-1000&&age<=120000&&units.includes(r.unit)};
  }
+ const GEN_COUNTERS=new Set(["generator_energy_today","generator_energy_total","generator_total_hours","generator_day_hours"]);
+ function generatorTotal(snap,key,units){
+  const a=generatorReading(snap,1,key,units);
+  if(!GEN_COUNTERS.has(key))return a;
+  const b=generatorReading(snap,2,key,units);
+  const skew=Math.abs(Date.parse(a.observed_at_utc)-Date.parse(b.observed_at_utc));
+  const day=t=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(t));
+  const valid=a.valid&&b.valid&&a.number>=0&&b.number>=0&&skew<=120000&&(!["generator_energy_today","generator_day_hours"].includes(key)||day(a.observed_at_utc)===day(b.observed_at_utc));
+  return {...a,valid,number:valid?a.number+b.number:null,observed_at_utc:null};
+ }
  function generatorSummary(snap){
-  const r=[1,2].map(slot=>generatorReading(snap,slot,"generator_power",["кВт","kW"]));
-  return r.every(x=>x.valid&&x.number===0)?"0 кВт":r.some(x=>x.valid)?"Окремі звіти":"—";
+  return M.fmt(generatorTotal(snap,"generator_power",["кВт","kW"]));
  }
  // Render each installed module at a legible size while preserving string count.
  function panelArtwork(group,tr,uid,holo,mobile){
@@ -418,7 +430,7 @@
    if(inv){const temp=M.read(dev?.values,"inverter_temperature",dev);sub=!dev?"Немає даних":dev.telemetry_error?"Помилка API":reading?.valid?["AC: "+M.fmt(reading),temp.valid?M.fmt(temp):""].filter(Boolean).join(" · "):temp.valid?M.fmt(temp):"";}
    if(id==="battery"){const power=M.overviewReading(snap,"battery_power");sub=M.overviewFlow(snap,"battery_power").label+(power.valid?" · "+overviewFmt(snap,pairedEstimate(power)?power:{...power,number:Math.abs(power.number)}):"");}
    if(id==="grid")sub=M.overviewFlow(snap,"grid_power").label;
-   if(id==="generator"){const reports=[1,2].map(slot=>generatorReading(snap,slot,"generator_power",["кВт","kW"]));group.setAttribute("aria-label","Генератор · Generator Input · "+reports.map((r,i)=>"Deye №"+(i+1)+": "+M.fmt(r)).join(" · "));sub=reports.some(r=>r.valid)?reports.map((r,i)=>"#"+(i+1)+": "+M.fmt(r)).join(" · "):"Немає підтверджених даних";group.appendChild(s("title",{},"Generator Input — підтверджено оператором. Потужності наведено за кожним Deye, не як системну суму. Фізичне підключення GEN-входів ще не підтверджено."));}
+   if(id==="generator"){const r=generatorReading(snap,1,"generator_power",["кВт","kW"]);group.setAttribute("aria-label","Генератор · Generator Input · Deye №1: "+M.fmt(r));sub=r.valid?"MASTER · Deye №1":"Немає підтверджених даних MASTER";group.appendChild(s("title",{},"Generator Input — поточна потужність MASTER. Лічильники енергії та напрацювання сумуються."));}
    if(id==="load"&&(reading?.report_only||pairedEstimate(reading)))sub=M.overviewFlow(snap,"load_power").label;
    if(sub)group.appendChild(s("text",{y:91,"text-anchor":"middle",class:"rv7-monitor-sub"+(id==="battery"?" rv7-battery-power":""),...(id==="battery"?{"data-battery-state":M.overviewFlow(snap,"battery_power").direction}:{})},sub));
    const issue=(snap.archive_pair||snap.live_pair)&&["battery","load","grid"].includes(id)?{code:"report_only",label:"Сума звітів · оцінка"}:reportIssue(id==="battery"?[snap.reports.battery_power,snap.reports.battery_soc]:id==="load"?[snap.reports.load_power]:id==="grid"?[snap.reports.grid_power]:[]);
@@ -1001,7 +1013,7 @@
    function paintBalance(){
     if(scope.balanceTimer!=null){root.clearTimeout(scope.balanceTimer);scope.balanceTimer=null;}
     if(scope.cancelled)return;
-    const genReports=[1,2].map(slot=>generatorReading(displayed,slot,"generator_power",["кВт","kW"]));
+    const genReports=[generatorReading(displayed,1,"generator_power",["кВт","kW"])];
     const exactBalance=M.frameBalance(displayed);
     const provisional=M.provisionalBalance(displayed);
     const balance=displayed.archive_pair_requested?M.archivePairBalance(displayed.archive_pair):displayed.paired_mode?M.pairedBalance({...displayed,now_utc_ms:Date.now()}):
