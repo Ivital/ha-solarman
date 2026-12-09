@@ -822,18 +822,22 @@ def check_pv_topology(browser, base, server):
                             power={(1,1):1.25,(1,2):0.75,(2,1):2.5,(2,2):0}[(slot,n)]
                             for field,value,unit in (("power",power,"кВт"),("voltage",320 if power else 0,"В"),("current",4 if power else 0,"А")):
                                 d["values"][f"pv{n}_{field}"]=dict(reading(value,unit,stamp),quality="good",ingest_source="rakurs_verified_decoder",register_verified=True)
+                        d["values"]["generator_power"]=dict(reading(1.5 if slot==1 else 0,"кВт",stamp),quality="good",ingest_source="rakurs_verified_decoder",register_verified=True)
                     route.fulfill(response=response,json=data)
                 page.route("**/api/v1/parallel/snapshot?*",with_mppt)
                 page.goto(base+"/",wait_until="load")
                 diagram=page.locator(".rv7-mobile" if width<600 else ".rv7-desktop")
                 diagram.locator("[data-pv-tracker]").first.wait_for(state="visible")
-                assert diagram.locator("[data-pv-tracker]").count()==4
-                assert diagram.locator("[data-tracker-branch]").count()==4
-                assert diagram.locator("[data-tracker-branch][data-connected=false]").count()==1
-                assert diagram.locator("[data-tracker-branch] [data-flow-kw]").count()==4
-                for branch,expected in [("1-1","1.25"),("1-2","0.75"),("2-1","2.5"),("2-2","0")]:
+                assert diagram.locator("[data-pv-tracker]").count()==3
+                assert diagram.locator("[data-pv-art]").count()==4
+                assert diagram.locator("[data-tracker-branch]").count()==3
+                assert diagram.locator("[data-tracker-branch][data-connected=false]").count()==0
+                assert diagram.locator("[data-tracker-branch] [data-flow-kw]").count()==3
+                for branch,expected in [("1-1","1.25"),("1-2","0.75"),("2-1","2.5")]:
                     assert diagram.locator(f'[data-tracker-branch="{branch}"] [data-flow-kw]').get_attribute("data-flow-kw")==expected
-                assert diagram.locator('[data-tracker-branch="2-2"] [data-motion]').count()==0
+                assert diagram.locator('[data-tracker-branch="2-2"]').count()==0
+                assert diagram.locator("[data-node=generator]").count()==1
+                assert diagram.locator("[data-flow=generator]").count()==0
                 assert diagram.locator("[data-node=inv1], [data-node=inv2]").count()==2
                 assert diagram.locator("[data-node=load], [data-node=battery], [data-node=grid]").count()==3
                 diagram.locator("[data-node=pv1]").click()
@@ -841,8 +845,15 @@ def check_pv_topology(browser, base, server):
                 assert "320 В" in page.locator('[data-mppt-detail="1-1"]').inner_text()
                 assert "4 А" in page.locator('[data-mppt-detail="1-1"]').inner_text()
                 page.keyboard.press("Escape")
+                assert "Баланс потребує уточнення GEN" in page.locator(".rv7-frame-balance").inner_text()
+                diagram.locator("[data-node=generator]").click()
+                assert page.locator("[data-generator-detail]").count()==2
+                assert "1,5 кВт" in page.locator('[data-generator-detail="1"]').inner_text()
+                assert "0 кВт" in page.locator('[data-generator-detail="2"]').inner_text()
+                page.keyboard.press("Escape")
                 page.get_by_role("button",name="Голограма",exact=True).click()
-                assert diagram.locator("[data-pv-tracker]").count()==4
+                assert diagram.locator("[data-pv-tracker]").count()==3
+                assert diagram.locator("[data-node=generator]").count()==1
                 assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth+2")
                 assert not errors, errors
                 print(f"RAKURS_V159_MPPT_DIAGRAM_{width}_{theme}=PASS")

@@ -16,3 +16,6 @@ Explicit missing/unavailable PV passport notice on solar overview. Main diagram 
 
 ## V159 candidate
 Four tracker-specific branches in both overview SVG layouts using configured passport, with independent physical readings and no synthetic splitting. Existing aggregate inverter node remains accessible, including two MPPT details; no new per-string measurements. Solar passport renders individual tracker cards and module illustrations. Archive tracker readout remains absent if there is no verified tracker record in the selected frame. Chromium checks all four nodes and branches, shared nodes, both themes and layouts.
+
+## V160 candidate
+Overview displays only installed trackers as photovoltaic artwork; unused Deye 2 MPPT 2 remains in passport and details. GEN node displays distinct inverter reports using current verified decoder evidence, with no invented feeder or sum. Nonzero GEN suppresses the incomplete instantaneous balance. Generator port role and connection still require commissioning; historical GEN replay and frequency/current not asserted.
