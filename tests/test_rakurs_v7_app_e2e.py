@@ -176,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
                         "displayed_signals": 10, "has_real_samples": True,
                         "has_stored_samples": True, "stored_signal_count": 10,
                         "stored_samples_provenance_verified": False, "live_telemetry_ready": False,
-                        "collector_active": scenario in {"paired-live","paired-invalid"},
+                        "collector_active": scenario in {"paired-live","paired-invalid","paired-gen-missing"},
                         "physical_topology_verified": False,
                         "register_semantics_verified": False})
         elif path == "/api/v1/signals":
@@ -197,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "transport_verified":False,"raw_capture":{"state":"not_observed","cycle_id":None}}
                                    for i,d in enumerate((D1,D2),1)]})
         elif path == "/api/v1/parallel/snapshot":
-            if scenario in {"paired-live","paired-invalid"}:
+            if scenario in {"paired-live","paired-invalid","paired-gen-missing"}:
                 now=datetime.now(timezone.utc)
                 first=(now-timedelta(seconds=4)).isoformat().replace("+00:00","Z")
                 last=(now-timedelta(seconds=1)).isoformat().replace("+00:00","Z")
@@ -211,10 +211,39 @@ class Handler(BaseHTTPRequestHandler):
                     frame_ids=list(range(1,9)),first_at=first,at=last,span_seconds=3,
                     battery_bms_skew_seconds=.8,pair_skew_seconds=dict(battery=.5,bms=.25,ac=.48,load=.25),
                     provisional_balance=balance)
-                if scenario=="paired-live":
+                if scenario in {"paired-live","paired-gen-missing"}:
                     core=(now-timedelta(seconds=3.5)).isoformat().replace("+00:00","Z")
                     paired.update(batch_id="v100p_"+"a"*32,capture_layout="wide_v100",frame_ids=[1,2,3,4],core_span_seconds=.5,battery_bms_skew_seconds=2.5,pair_skew_seconds=dict(battery=.5,bms=.5,ac=.5,load=.5))
                     balance.update(at=core,span_seconds=.5)
+                    # Supply the same exact per-device evidence as the V164.6 API.
+                    # Independent latest values below deliberately remain different.
+                    paired["devices"]=[]
+                    layout={"pv_power":"p3_0220","load_power":"p3_0211",
+                            "battery_power":"p3_0156","grid_power":"p3_0184",
+                            "battery_soc":"p3_0155","generator_power":"p3_0219"}
+                    reports=[dict(pv_power=1500,load_power=1400,battery_power=-50,
+                                  grid_power=50,battery_soc=80,generator_power=1000),
+                             dict(pv_power=1686,load_power=1474,battery_power=-56,
+                                  grid_power=48,battery_soc=81,generator_power=9000)]
+                    for i,values in enumerate(reports,1):
+                        fields={layout[k]:dict(value=v,unit="%" if k=="battery_soc" else "W",
+                                 signal_key=k if k!="generator_power" else None,
+                                 observed_at_utc=first if i==1 else core,frame_id=i,
+                                 mapping_revision="a"*64)
+                                for k,v in values.items()}
+                        paired["devices"].append(dict(device_id=i,fields=fields))
+                    paired["topology_balance"]=dict(state="available",estimated=True,
+                        physical_verified=False,sign_verified=False,
+                        method="paired_master_gen_grid_hypotheses_v1",generator_source="master_only",
+                        first_at=first,at=core,span_seconds=.5,scenarios={"native":dict(
+                            state="available",grid_source="native_branch_sum",
+                            totals=dict(balance["totals"],generator_power="1"),
+                            incoming="4.284",outgoing="2.980",residual="1.304",
+                            threshold="0.2142",review=True)})
+                    if scenario=="paired-gen-missing":
+                        del paired["devices"][0]["fields"]["p3_0219"]
+                        paired["topology_balance"].update(state="unavailable",
+                            reason="missing_or_invalid_master_gen")
                 if scenario=="paired-invalid":
                     paired={"state":"incomplete_batch","provisional_balance":{"state":"unavailable"}}
                 data={"snapshot_api":1,"aggregation_verified":False,"devices":[
@@ -1182,15 +1211,22 @@ def run():
                 page.locator('.rv7-frame-balance[data-state="available"][data-estimated="true"]').wait_for(timeout=20000)
                 frame_balance=page.locator(".rv7-frame-balance")
                 assert "Узгоджена сума звітів" in frame_balance.inner_text()
-                assert "0,304 кВт" in frame_balance.inner_text()
+                assert "1,304 кВт" in frame_balance.inner_text()
+                assert "GEN MASTER: 1,000 кВт" in frame_balance.inner_text()
+                assert frame_balance.locator(".rv7-frame-value").count()==3
                 assert frame_balance.get_attribute("data-review")=="true"
                 assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and
                            parse_qs(urlsplit(path).query).get("paired")==["1"] for verb,path in server.calls)
+                server.scenario="paired-gen-missing"
+                page.reload(wait_until="load")
+                page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
+                assert page.locator(".rv7-frame-value").count()==0
+                assert "GEN MASTER" in page.locator(".rv7-frame-balance").inner_text()
                 server.scenario="paired-invalid"
                 page.reload(wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
                 assert page.locator(".rv7-frame-value").count()==0
-                assert "Немає свіжого повного узгодженого набору" in page.locator(".rv7-frame-balance").inner_text()
+                assert "Немає свіжого повного парного набору з GEN MASTER" in page.locator(".rv7-frame-balance").inner_text()
                 context.close();server.scenario="normal"
                 print("RAKURS_V96_6_LIVE_PAIRED_RENDER_AND_NO_FALLBACK=PASS")
 
