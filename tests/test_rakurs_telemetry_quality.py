@@ -39,6 +39,15 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(s["field","p3_0150"][1],120)
         self.assertEqual(s["field","p3_0219"][1],30)
         self.assertEqual(s["field","p3_0139"][1],90)
+    def test_shared_bms_current_is_master_only(self):
+        master,slave=specs(1),specs(2)
+        self.assertEqual(len(master),26)
+        self.assertEqual(len(slave),25)
+        self.assertEqual(set(master)-set(slave),{("field","p3_0119")})
+        self.assertFalse(set(slave)-set(master))
+        self.assertIn(("field","p3_0160"),master)
+        self.assertIn(("field","p3_0160"),slave)
+
     def test_duplicate_evidence_fails_closed(self):
         with self.assertRaises(ValueError):
             summarize(self.points(10,10),self.lo,self.hi,30)

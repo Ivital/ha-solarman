@@ -23,6 +23,10 @@ COUNTER_SIGNALS=("pv_energy_total","load_energy_total","battery_charge_total",
 
 def specs(slot):
     result={("field",k):(label,limit,"core") for k,(label,limit) in CORE.items()}
+    # V94 commissions the shared BMS current report only on MASTER.
+    # SLAVE still has its own inverter battery-current measurement p3_0160.
+    if slot==2:
+        del result["field","p3_0119"]
     result["signal","grid_power"]=("Мережа · native",30,"core")
     for signal in COUNTER_SIGNALS:
         result["signal",signal]=(signal,90,"counters")
