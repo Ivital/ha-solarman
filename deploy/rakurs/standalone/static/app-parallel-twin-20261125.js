@@ -714,7 +714,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
           "&hours="+encodeURIComponent(frame)+"&anchor=latest&resolution=auto"),
         range:analysisRange,setRange,rangeEditor,openArchivePoint,sharedCursor:productCharts()?.getCursor(),onCursor:sharedCursor,onArchiveDay:notifyArchiveDay,
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
-        frameLoader:at=>api("/parallel/frame?mode=prior&at="+encodeURIComponent(at)),
+        frameLoader:at=>api("/parallel/frame?mode=prior"+(pvTopology?"&group=overview":"")+"&at="+encodeURIComponent(at)),
         pairedHistoryLoader:loadPairedHistoryReport,
         commonHistoryLoader:(start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+
           encodeURIComponent(start)+"&end="+encodeURIComponent(end)),
@@ -1413,7 +1413,7 @@ async function fetchParallelDevices(cycle,pairedRequested=state.route==="overvie
   // A snapshot is a single fresh read, not a client-side telemetry cache.
   if(snapshotSupported){
     try{
-      const snap=await api("/parallel/snapshot"+(pairedRequested?"?paired=1":""));
+      const snap=await api("/parallel/snapshot"+(pairedRequested?"?paired=1&mppt=1":""));
       if(!current(cycle))return null;
       if(snap.snapshot_api!==1||!Array.isArray(snap.devices))throw Error("Invalid snapshot");
       return normalizedTwinDevices(snap.devices).map(d=>({...d,values:d.values||{},
@@ -1428,7 +1428,7 @@ async function fetchParallelDevices(cycle,pairedRequested=state.route==="overvie
   if (!current(cycle)) return null;
   const devices = normalizedTwinDevices(profile.devices);
   const responses = await Promise.allSettled(devices.map(d =>
-    api("/parallel/latest?device=" + encodeURIComponent(d.device_key))));
+    api("/parallel/latest?device=" + encodeURIComponent(d.device_key)+(pairedRequested?"&mppt=1":""))));
   if (!current(cycle)) return null;
   return devices.map((d, i) => ({
     ...d, slot_no: d.slot_no,

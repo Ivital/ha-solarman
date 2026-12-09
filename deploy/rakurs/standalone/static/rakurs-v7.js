@@ -264,7 +264,7 @@
  function trackerReading(snap,slot,mppt,field="power"){
   const d=snap.sources[slot-1]?.device,key="pv"+mppt+"_"+field,r=M.read(d?.values,key,d);
   const age=snap.now_utc_ms-Date.parse(r.observed_at_utc);
-  const valid=!d?.telemetry_error&&r.valid&&r.reported_quality==="good"&&Number.isFinite(age)&&age>=-1000&&age<=120000&&(r.register_verified||r.physical_source);
+  const valid=!d?.telemetry_error&&r.valid&&r.reported_quality==="good"&&Number.isFinite(age)&&age>=-1000&&age<=120000&&r.register_verified&&r.physical_source&&r.number>=0&&({power:["кВт","kW"],voltage:["В","V"],current:["А","A"]}[field]||[]).includes(r.unit);
   return {...r,valid};
  }
  function diagram(snap,onDetails,mobile,style=sceneMode,topology=null){
@@ -644,7 +644,7 @@
       if(cancelled())return;
       const context={...pairContext,pair};
       if(!result){onFrame(selectedStamp,[],false,context);historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";return;}
-      const exact=series.filter(l=>l.device).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];return {...l,points:result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points};});
+      const exact=series.filter(l=>l.device).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];const tracker=/^pv[12]_(power|voltage|current)$/.test(l.key);const points=result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points;return {...l,points:tracker?points.map(p=>({...p,tracker_verified:r?.archive_evidence_state==="recorded"&&r?.ingest_source==="rakurs_verified_decoder"&&r?.quality==="good"&&Number.isSafeInteger(r.cursor_lag_us)&&r.cursor_lag_us>=0&&r.cursor_lag_us<=90000000})):points};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
       onFrame(selectedStamp,[...exact,...outputs],false,context);
       present.forEach((line,i)=>{if(line.common||line.paired)return;const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link){link.hidden=!r;if(r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);}});
@@ -759,6 +759,7 @@
    // Raw branch measurements enter only the independent archive frame.
    for(const d of snap.devices)for(const [id,label,key,,color] of metadata.filter(item=>commonIds.has(item[0])))
      planned.push({id:id+"-raw-"+d.device_key,label,key,color,device:d,diagnostic:true,frameOnly:true});
+   if(config.pvTopology)for(const d of snap.devices)for(const n of [1,2])for(const field of ["power","voltage","current"]){const key="pv"+n+"_"+field;planned.push({id:key+"-"+d.device_key,label:key,key,device:d,diagnostic:true,frameOnly:true});}
    const other=snap.devices.find(d=>d.device_key!==snap.sharedDevice?.device_key);
    if(other)planned.push({id:"soc-other",label:"SOC",key:"battery_soc",color:"var(--v7-soc)",device:other,diagnostic:true});
    if(hasRange){
@@ -1022,7 +1023,7 @@
         const p=exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp);
         if(p)archive[row.key]={value_decimal:p.number,
           unit:p.unit||M.read(d.values,row.key,d).unit,
-          observed_at_utc:p.timestamp,quality:p.quality,sign_verified:false,register_verified:false,report_only:["load_power","grid_power","battery_power"].includes(row.key)};
+          observed_at_utc:p.timestamp,quality:p.quality,sign_verified:false,register_verified:p.tracker_verified===true,...(p.tracker_verified===true?{ingest_source:"rakurs_verified_decoder"}:{}),report_only:["load_power","grid_power","battery_power"].includes(row.key)};
       }
       // A rejected physical batch must not borrow power/SOC from another cycle.
       const pairedValues=M.archivePairValues(pairContext.pair,d.slot_no);
