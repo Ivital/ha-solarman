@@ -188,7 +188,51 @@ def plan(db,group):
             db.rollback()
 
 
-def apply_frame(db,item):
+def partition_occupied(cur,frame,strict,bracket):
+    """Quarantine occupied evidence keys; never rewrite or claim equivalence.
+
+    Exact current evidence was already checked by the caller. A historical
+    revision may be valid but is NOT evidence of the current mapping.
+    All occupied keys remain unresolved in the current-revision accounting.
+    """
+    good=strict+bracket
+    ids=tuple(b["field_id"] for b,v in good)
+    if not ids:
+        return strict,bracket,[]
+    cur.execute("SELECT e.field_id,e.frame_id,e.poll_id,e.mapping_revision,e.signal_id,"
+                "s.quality,s.ingest_source FROM rakurs_decoded_evidence e "
+                "LEFT JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id "
+                "AND s.field_id=e.field_id AND s.observed_at_utc=e.observed_at_utc "
+                "WHERE e.device_id=%s AND e.observed_at_utc=%s AND e.field_id IN ("+
+                replay.marks(ids)+")",
+                (frame["device_id"],frame["captured_at_utc"],*ids))
+    rows=cur.fetchall()
+    occupied={r["field_id"]:r for r in rows}
+    if len(occupied)!=len(rows) or not set(occupied)<=set(ids):
+        raise ValueError("Duplicate or unexpected occupied evidence")
+    protected=[]
+    for b,v in good:
+        old=occupied.get(b["field_id"])
+        if old is None:
+            continue
+        differences=[k for k in ("frame_id","poll_id") if old[k]!=frame[k]]
+        differences.extend(k for k in ("mapping_revision","signal_id") if old[k]!=b[k])
+        sample_verified=(old["quality"]=="good" and old["ingest_source"]=="rakurs_verified_decoder")
+        kind=("previous_revision" if differences==["mapping_revision"] and sample_verified
+              else "other_occupied_evidence")
+        protected.append({"field_id":b["field_id"],"field_key":b["field_key"],
+                          "kind":kind,"differences":differences,
+                          "existing":old,"proposed_revision":b["mapping_revision"],
+                          "proposed_frame_id":frame["frame_id"],"proposed_poll_id":frame["poll_id"],
+                          "proposed_signal_id":b["signal_id"],"proposed_raw_words":v["words"],
+                          "proposed_value_decimal":v["value_decimal"],
+                          "proposed_value_text":v["value_text"],
+                          "equivalence_verified":False})
+    return ([x for x in strict if x[0]["field_id"] not in occupied],
+            [x for x in bracket if x[0]["field_id"] not in occupied],protected)
+
+
+def apply_frame(db,item,protected=None):
     frame,missing,strict,bracket,proof,reason=item
     good=strict+bracket
     if not good:
@@ -220,6 +264,15 @@ def apply_frame(db,item):
             still_missing=replay.candidates(current,frame,existing,False)
             if {b["field_id"] for b in still_missing}!=set(ids):
                 raise ValueError("Evidence changed after plan; retry from fresh snapshot")
+            strict,bracket,blocked=partition_occupied(cur,frame,strict,bracket)
+            if blocked and protected is None:
+                raise ValueError("Occupied evidence requires explicit quarantine reporting")
+            good=strict+bracket
+            if not good:
+                db.rollback()
+                if protected is not None:
+                    protected.extend(blocked)
+                return 0,0
             written=write_decoded_frame(db,frame,good)
             if written!=len(good):
                 raise ValueError("Conflicting decoded evidence")
@@ -236,6 +289,8 @@ def apply_frame(db,item):
                     if cur.rowcount!=len(chunk):
                         raise ValueError("Historical provenance insert mismatch")
         db.commit()
+        if protected is not None:
+            protected.extend(blocked)
         return len(strict),len(bracket)
     except BaseException:
         db.rollback()
@@ -287,18 +342,29 @@ def main():
                 if monotonic()-start>=args.max_seconds:
                     break
                 f,missing,strict,bracket,proof,reason=item
-                a,b=apply_frame(db,item) if args.apply else (0,0)
-                eligible=len(strict)+len(bracket)
+                protected=[]
+                a,b=apply_frame(db,item,protected) if args.apply else (0,0)
+                strict_eligible=a if args.apply else len(strict)
+                retro_eligible=b if args.apply else len(bracket)
+                eligible=strict_eligible+retro_eligible
+                remaining=len(missing)-(a+b if args.apply else eligible)
+                if protected:
+                    state="protected_existing_evidence"
+                elif remaining==0:
+                    state="restored" if eligible else "already_present"
+                else:
+                    state=reason
                 detail={"frame_id":f["frame_id"],"device_id":f["device_id"],
                         "at":f["captured_at_utc"],"missing":len(missing),
-                        "strict_eligible":len(strict),"retro_eligible":len(bracket),
+                        "strict_eligible":strict_eligible,"retro_eligible":retro_eligible,
                         "strict_written":a,"retro_written":b,
-                        "remaining":len(missing)-(a+b if args.apply else eligible),
-                        "state":reason}
+                        "remaining":remaining,"protected_fields":protected,
+                        "state":state,"decode_state":reason}
                 replay.emit("BULK_FRAME",detail)
                 last=f["frame_id"]
                 totals.update({"frames":1,"missing":len(missing),"eligible":eligible,
-                               "written":a+b,"remaining":detail["remaining"]})
+                               "written":a+b,"remaining":detail["remaining"],
+                               "protected_fields":len(protected)})
                 sleep(.01)
     finally:
         db.close()
