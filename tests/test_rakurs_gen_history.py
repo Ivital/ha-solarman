@@ -4,7 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
-from standalone.gen_history import point,FIELDS
+from standalone.gen_history import point,FIELDS,combine
 
 class GeneratorHistoryTests(unittest.TestCase):
     def setUp(self):
@@ -24,6 +24,19 @@ class GeneratorHistoryTests(unittest.TestCase):
         r=self.row("29.1","V")
         for change in ({"evidence_verified":0},{"unit":"W"},{"quality":"bad"},{"observed_at_utc":self.hi},{"value_decimal":None}):
             self.assertIsNone(point("generator_l1_voltage",dict(r,**change),self.lo,self.hi)["value_decimal"])
+    def test_source_policy(self):
+        a=point("generator_power",self.row("2000","W"),self.lo,self.hi)
+        b=point("generator_power",self.row("8000","W"),self.lo,self.hi)
+        self.assertEqual(combine("generator_power",{"1":a,"2":b})["value_decimal"],Decimal(2))
+        self.assertIsNone(combine("generator_power",{"2":b})["value_decimal"])
+        a=point("generator_energy_total",self.row("5.5","kWh"),self.lo,self.hi)
+        b=point("generator_energy_total",self.row("57.5","kWh"),self.lo,self.hi)
+        result=combine("generator_energy_total",{"1":a,"2":b})
+        self.assertEqual(result["value_decimal"],Decimal(63))
+        self.assertIsNone(result["sample_at_utc"])
+        self.assertEqual(len(result["sample_times_utc"]),2)
+        self.assertIsNone(combine("generator_energy_total",{"1":a})["value_decimal"])
+        self.assertIsNone(combine("generator_energy_total",{"1":a,"2":dict(b,sample_at_utc=self.lo+timedelta(seconds=121))})["value_decimal"])
     def test_catalog(self):
         self.assertEqual(len(FIELDS),12)
 

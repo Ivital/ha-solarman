@@ -1,7 +1,9 @@
-"""Read-only independent GEN history; retain real sample time, not system totals."""
+"""Read-only GEN history: master operational reports, sum of two counter reports."""
 from datetime import timedelta
 from decimal import Decimal
 from time import monotonic
+from zoneinfo import ZoneInfo
+from datetime import timezone
 from .mppt_history import grid_start, STEP, MAX_WINDOW
 
 FIELDS = {
@@ -18,6 +20,30 @@ FIELDS = {
     "generator_total_hours": ("v1053_0512", "h", "год"),
     "generator_day_hours": ("v1053_0539", "h", "год"),
 }
+
+
+COUNTERS = frozenset(("generator_energy_today","generator_energy_total","generator_total_hours","generator_day_hours"))
+DAILY = frozenset(("generator_energy_today","generator_day_hours"))
+MAX_COUNTER_SKEW_SECONDS = 120
+
+
+def combine(key, reports):
+    first = reports.get("1", {})
+    if key not in COUNTERS:
+        return dict(first) if first.get("state") == "recorded" else {"state":"missing","value_decimal":None,"sample_at_utc":None}
+    second = reports.get("2", {})
+    missing = {"state":"missing","value_decimal":None,"sample_at_utc":None,"sample_times_utc":[]}
+    if any(r.get("state") != "recorded" for r in (first,second)):
+        return missing
+    times = [r["sample_at_utc"] for r in (first,second)]
+    if abs((times[1]-times[0]).total_seconds()) > MAX_COUNTER_SKEW_SECONDS:
+        return missing
+    if key in DAILY:
+        days = [t.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Kyiv")).date() for t in times]
+        if days[0] != days[1]:
+            return missing
+    return {"state":"recorded","value_decimal":first["value_decimal"]+second["value_decimal"],
+            "sample_at_utc":None,"sample_times_utc":times}
 
 
 def point(key, row, left, right):
@@ -46,7 +72,8 @@ def load_history(open_db, devices, key, lo, hi):
                and d.get("member_verified") == 1 and d.get("transport_verified") == 1
                and d.get("slot_no") in (1,2)
                and d.get("device_key") == f'deye_inverter_{d["slot_no"]}'}
-    if set(by_slot) != {1,2}:
+    slots = (1,2) if key in COUNTERS else (1,)
+    if not set(slots).issubset(by_slot):
         return {"state":"unavailable","reason":"physical_registration_missing","devices":[],"buckets":[]}
     field, source_unit, unit = FIELDS[key]
     started = monotonic()
@@ -70,7 +97,8 @@ def load_history(open_db, devices, key, lo, hi):
             return {"state":"unavailable","reason":"future_window","devices":[],"buckets":[]}
         origin = grid_start(lo)
         found = {}
-        for slot,d in sorted(by_slot.items()):
+        for slot in slots:
+            d=by_slot[slot]
             sql = (
                 "SELECT m.observed_at_utc,m.value_decimal,m.quality,m.ingest_source,k.unit,b.bucket_no,"
                 "EXISTS (SELECT 1 FROM rakurs_decoder_bindings z "
@@ -106,15 +134,16 @@ def load_history(open_db, devices, key, lo, hi):
             edge = grid_start(left)
             right = min(edge+STEP,hi)
             index = (edge-origin)//STEP
+            reports={str(slot):point(key,found[slot].get(index),left,right) for slot in slots}
             buckets.append({"start":left,"end":right,"coordinate":left+(right-left)/2,
-                            "reports":{str(slot):point(key,found[slot].get(index),left,right) for slot in (1,2)}})
+                            "reports":reports,"value":combine(key,reports)})
             left = right
         if monotonic()-started > 8:
             raise TimeoutError("GEN history budget")
-        return {"state":"available" if any(r["state"]=="recorded" for b in buckets for r in b["reports"].values()) else "unavailable",
-                "method":"gen_interval_last_v1","key":key,"unit":unit,"bucket_seconds":300,
+        return {"state":"available" if any(b["value"]["state"]=="recorded" for b in buckets) else "unavailable",
+                "method":"gen_interval_last_v2","source_policy":"sum_counters" if key in COUNTERS else "master_only","max_counter_skew_seconds":MAX_COUNTER_SKEW_SECONDS,"key":key,"unit":unit,"bucket_seconds":300,
                 "report_only":True,"aggregation_verified":False,"sign_verified":False,
-                "devices":[{"slot":slot,"device_key":by_slot[slot]["device_key"]} for slot in (1,2)],
+                "devices":[{"slot":slot,"device_key":by_slot[slot]["device_key"]} for slot in slots],
                 "buckets":buckets,"source_cutoff_utc":now,
                 "performance":{"select_calls":calls,"elapsed_ms":round((monotonic()-started)*1000,2)}}
     finally:
