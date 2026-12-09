@@ -3640,7 +3640,17 @@ LIVE_FIELD_REPORTS={
 }
 
 
-def physical_field_reports(devices):
+GEN_FIELD_REPORTS={
+    "p3_0216":("generator_l1_power","GEN L1 · звіт","W","кВт"),
+    "p3_0217":("generator_l2_power","GEN L2 · звіт","W","кВт"),
+    "p3_0218":("generator_l3_power","GEN L3 · звіт","W","кВт"),
+    "p3_0219":("generator_power","GEN · звіт","W","кВт"),
+    "p3_0150":("generator_status","Стан GEN · біт звіту",None,"біт"),
+}
+
+
+def physical_field_reports(devices, include_generator=False):
+    definitions={**LIVE_FIELD_REPORTS,**GEN_FIELD_REPORTS} if include_generator else LIVE_FIELD_REPORTS
     ids=tuple(dict.fromkeys(d["id"] for d in devices if d.get("member_verified")==1 and d.get("transport_verified")==1 and d.get("kind")=="inverter"))
     if not ids:
         return []
@@ -3651,7 +3661,7 @@ def physical_field_reports(devices):
     primary={d["id"] for d in devices if d["id"] in ids and d.get("slot_no")==1
              and d.get("device_key")=="deye_inverter_1"}
     primary_keys={d["device_key"] for d in devices if d["id"] in primary}
-    pairs=[(did,key) for did in ids for key,definition in LIVE_FIELD_REPORTS.items()
+    pairs=[(did,key) for did in ids for key,definition in definitions.items()
            if not definition[0].startswith("bms_") or did in primary]
     branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.quality,"
             "x.observed_at_utc,x.ingest_source FROM rakurs_modbus_fields k "
@@ -3676,11 +3686,13 @@ def physical_field_reports(devices):
         tuple(v for pair in pairs for v in pair))
     result=[]
     for item in reports:
-        key,label,source_unit,target_unit=LIVE_FIELD_REPORTS[item["field_key"]]
+        key,label,source_unit,target_unit=definitions[item["field_key"]]
         value=item["value_decimal"]
         if item["unit"]!=source_unit or value is None or not Decimal(str(value)).is_finite():
             continue
         number=Decimal(str(value))
+        if key=="generator_status" and number not in (0,1):
+            continue
         is_bms=key.startswith("bms_")
         if is_bms and item["device_key"] not in primary_keys:
             continue
@@ -3739,7 +3751,7 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
         "ORDER BY d.id,s.signal_key",
         tuple(v for pair in pairs for v in pair))
     # Physical report projections take precedence over old imported signal rows.
-    reports=physical_field_reports(devices)
+    reports=physical_field_reports(devices, include_generator=True) if include_generator else physical_field_reports(devices)
     # A commissioned native grid total takes precedence over the external CT
     # fallback. All shared-node values remain device reports.
     direct_grid={(r["device_key"],r["signal_key"]) for r in signals if r["signal_key"]=="grid_power"

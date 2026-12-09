@@ -19,3 +19,5 @@ Four tracker-specific branches in both overview SVG layouts using configured pas
 
 ## V160 candidate
 Three physically connected MPPT panel groups on overview, 36 module glyphs, no idle unconnected branch. GEN equipment node reports per-inverter verified GEN port measurements, with no invented connection or aggregate. GEN/SmartLoad/Microinverter operating mode and wiring remain unconfirmed; balance flags nonzero GEN. Existing PV passport retains all four trackers. Optional snapshot extension and archive projection, no data writes.
+
+V160.1: commissioned V88.4 GEN signed power reports are Modbus-only; opt-in projection uses existing evidence-bound field query, preserves signed readings and zero, exposes decoded status bit without interpreting it as engine running. Archive power remains unavailable until field evidence projection is implemented. Progress text can only update a loading placeholder, not a mounted chart.
