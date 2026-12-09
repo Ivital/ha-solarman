@@ -3571,8 +3571,11 @@ def parallel_archive_frame():
     devices = parallel_registered_devices()
     output = [{"device_key":d["device_key"],"slot_no":d["slot_no"],"values":{}} for d in devices]
     keys = PARALLEL_SIGNAL_KEYS
+    mppt_keys = tuple(f"pv{n}_{field}" for n in (1, 2) for field in ("power", "voltage", "current"))
     if request.args.get("group") == "mppt":
-        keys = tuple(f"pv{n}_{field}" for n in (1, 2) for field in ("power", "voltage", "current"))
+        keys = mppt_keys
+    elif request.args.get("group") == "overview":
+        keys = (*keys, *mppt_keys)
     if devices:
         ids = tuple(d["id"] for d in devices)
         if mode=="prior":
@@ -3692,7 +3695,7 @@ def physical_field_reports(devices):
     return result
 
 
-def parallel_latest_batch(devices):
+def parallel_latest_batch(devices, include_mppt=False):
     """Bounded constant-key latest seeks, followed by current evidence checks.
 
     Latest NULL, bad quality and legacy rows are not replaced by older
@@ -3701,7 +3704,8 @@ def parallel_latest_batch(devices):
     if not devices:
         return []
     ids=tuple(dict.fromkeys(d["id"] for d in devices))
-    pairs=[(did,key) for did in ids for key in PARALLEL_SIGNAL_KEYS]
+    keys = (*PARALLEL_SIGNAL_KEYS, *(f"pv{n}_{field}" for n in (1, 2) for field in ("power", "voltage", "current"))) if include_mppt else PARALLEL_SIGNAL_KEYS
+    pairs=[(did,key) for did in ids for key in keys]
     branch=("SELECT * FROM (SELECT mx.device_id,mx.signal_id,mx.value_decimal,mx.quality,"
             "mx.observed_at_utc,mx.ingest_source FROM rakurs_signals k "
             "STRAIGHT_JOIN rakurs_samples AS mx FORCE INDEX (PRIMARY) "
@@ -3751,8 +3755,11 @@ def parallel_snapshot():
     # Registry membership is resolved fresh. Snapshot caching is opt-in;
     # cache unannotated rows and recalculate freshness on every response.
     snapshot_key = ("parallel_snapshot", tuple((d["id"], d["device_key"]) for d in devices))
+    include_mppt = request.args.get("mppt") == "1"
+    if include_mppt:
+        snapshot_key = (*snapshot_key, "mppt")
     samples = cached_read(snapshot_key, read_cache_ttl("RAKURS_SNAPSHOT_CACHE_SECONDS", 0),
-                          lambda: parallel_latest_batch(devices))
+                          lambda: parallel_latest_batch(devices, include_mppt=True) if include_mppt else parallel_latest_batch(devices))
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     for sample in samples:
         device = by_key.get(sample["device_key"])
@@ -3795,7 +3802,7 @@ def annotate_freshness(sample, now_utc):
 @app.get("/api/v1/parallel/latest")
 def parallel_device_latest():
     selected = parallel_selected_device()
-    samples = parallel_latest_batch([selected])
+    samples = parallel_latest_batch([selected], include_mppt=True) if request.args.get("mppt")=="1" else parallel_latest_batch([selected])
     latest = {}
     for sample in samples:
         latest.setdefault(sample["signal_key"], sample)

@@ -793,6 +793,9 @@ def check_pv_topology(browser, base, server):
                                       "Струм MPPT сумарний", "гіпотеза V151.1"):
                             assert value in content, (width, theme, value)
                         assert topology.locator("[data-pv-string]").count() == 4
+                        assert topology.locator("[data-pv-tracker]").count()==4
+                        assert topology.locator(".pv-module-icon").count()==36
+                        assert topology.locator("[data-pv-tracker][data-connected=false]").count()==1
                         assert all(x["telemetry_scope"] == "mppt_aggregate"
                                    for x in payload["topology"]["physical_strings"])
                         assert page.locator(".product-poa-history").get_by_text(
@@ -801,9 +804,48 @@ def check_pv_topology(browser, base, server):
                     else:
                         assert topology.count() == 0, (label, "stale inventory")
                         assert page.locator("[data-pv-string]").count() == 0
-                        if label == "invalid":
+                        assert page.locator(".pv-topology-notice").is_visible()
+                        if label == "missing":
+                            assert page.get_by_text("Паспорт PV не опубліковано", exact=True).is_visible()
+                        else:
                             assert page.get_by_text("Паспорт PV недоступний", exact=True).is_visible()
                     assert not errors, (label, width, theme, errors)
+                server.pv_profile_override=(200,configured)
+                def with_mppt(route):
+                    response=route.fetch()
+                    data=response.json()
+                    stamp=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
+                    assert parse_qs(urlsplit(route.request.url).query).get("mppt")==["1"]
+                    for d in data["devices"]:
+                        slot=int(d["slot_no"])
+                        for n in (1,2):
+                            power={(1,1):1.25,(1,2):0.75,(2,1):2.5,(2,2):0}[(slot,n)]
+                            for field,value,unit in (("power",power,"кВт"),("voltage",320 if power else 0,"В"),("current",4 if power else 0,"А")):
+                                d["values"][f"pv{n}_{field}"]=dict(reading(value,unit,stamp),quality="good",ingest_source="rakurs_verified_decoder",register_verified=True)
+                    route.fulfill(response=response,json=data)
+                page.route("**/api/v1/parallel/snapshot?*",with_mppt)
+                page.goto(base+"/",wait_until="load")
+                diagram=page.locator(".rv7-mobile" if width<600 else ".rv7-desktop")
+                diagram.locator("[data-pv-tracker]").first.wait_for(state="visible")
+                assert diagram.locator("[data-pv-tracker]").count()==4
+                assert diagram.locator("[data-tracker-branch]").count()==4
+                assert diagram.locator("[data-tracker-branch][data-connected=false]").count()==1
+                assert diagram.locator("[data-tracker-branch] [data-flow-kw]").count()==4
+                for branch,expected in [("1-1","1.25"),("1-2","0.75"),("2-1","2.5"),("2-2","0")]:
+                    assert diagram.locator(f'[data-tracker-branch="{branch}"] [data-flow-kw]').get_attribute("data-flow-kw")==expected
+                assert diagram.locator('[data-tracker-branch="2-2"] [data-motion]').count()==0
+                assert diagram.locator("[data-node=inv1], [data-node=inv2]").count()==2
+                assert diagram.locator("[data-node=load], [data-node=battery], [data-node=grid]").count()==3
+                diagram.locator("[data-node=pv1]").click()
+                assert page.locator("[data-mppt-detail]").count()==2
+                assert "320 В" in page.locator('[data-mppt-detail="1-1"]').inner_text()
+                assert "4 А" in page.locator('[data-mppt-detail="1-1"]').inner_text()
+                page.keyboard.press("Escape")
+                page.get_by_role("button",name="Голограма",exact=True).click()
+                assert diagram.locator("[data-pv-tracker]").count()==4
+                assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth+2")
+                assert not errors, errors
+                print(f"RAKURS_V159_MPPT_DIAGRAM_{width}_{theme}=PASS")
                 print(f"RAKURS_V153_2_PV_TOPOLOGY_{width}_{theme}=PASS")
             finally:
                 context.close()
@@ -990,6 +1032,28 @@ def run():
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const s=echarts.getInstanceByDom(el).getOption().series.find(s=>s.id===\'grid\');return s&&[-1.25,0,2.5].every(v=>s.data.some(p=>p[1]===v));}""")
                     assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                     assert page.locator(".rv7-series-button[data-series=battery]").get_attribute("aria-pressed")=="true"
+                    # V157: actual downloaded overview PNG must include a contextual
+                    # filename and a rendered header, not just the chart canvas.
+                    chartbox=page.locator(".rv7-chart-box")
+                    original_height=page.locator(".rv7-echarts").evaluate(
+                        "el=>echarts.getInstanceByDom(el).getHeight()*2")
+                    with page.expect_download() as overview_export:
+                        chartbox.get_by_role("button",name="PNG",exact=True).click()
+                    exported=overview_export.value
+                    assert exported.suggested_filename.startswith("rakurs-overview-")
+                    assert "2026-11-24" in exported.suggested_filename
+                    import struct
+                    png_data=Path(exported.path()).read_bytes()
+                    assert png_data[:8]==bytes.fromhex("89504e470d0a1a0a")
+                    assert png_data[12:16]==b"IHDR"
+                    png_w,png_h=struct.unpack(">II",png_data[16:24])
+                    assert png_w>=360 and png_h>=original_height+60
+                    assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №1").count()==1
+                    assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №2").count()==1
+                    assert "Сонячний масив 1" not in page.locator(".rv7").inner_text()
+                    assert "Сонячний масив 2" not in page.locator(".rv7").inner_text()
+                    print("RAKURS_V158_OVERVIEW_PV_IDENTITY=PASS")
+                    print("RAKURS_V157_OVERVIEW_PNG=PASS")
                     print("RAKURS_DAILY_SHARED_AXIS_ALL_SERIES=PASS")
                     assert "5,1 кВт" in page.locator(".rv7-chart-stat").first.text_content()
                     picker = page.get_by_label("Обраний інвертор")
@@ -2443,7 +2507,7 @@ def run():
                 page.wait_for_function("""()=>document.querySelector(".rv7-pill.is-archive")&&[1,2].every(i=>document.querySelector('.rv7-mobile [data-node=pv'+i+'] .rv7-node-value')?.textContent.trim()==="—")""")
                 assert page.locator(".rv7-mobile [data-node=pv1] .rv7-node-value").text_content().strip()=="—"
                 assert page.locator(".rv7-mobile [data-node=pv2] .rv7-node-value").text_content().strip()=="—"
-                assert page.locator(".rv7-chart-stat").filter(has_text="PV 2").locator("strong").text_content()=="—"
+                assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №2").locator("strong").text_content()=="—"
                 load=page.locator(".rv7-chart-stat").filter(has_text="Будинок")
                 assert load.locator("strong").text_content()=="—"
                 dense.close();print("RAKURS_ADAPTIVE_CHART_PRIOR_FRAME_LAG_AND_MISSING=PASS")

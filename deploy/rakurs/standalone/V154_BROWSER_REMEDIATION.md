@@ -7,3 +7,12 @@ Remaining: #03 contrast, #08 export context, #10/11 temperature pairing and inde
 
 ## V156 candidate
 #08 contextual filenames and PNG header; #12 explicit source key for grid CSV; #13 missing interval quality normalized at shared CSV boundary; #16 bounded true-time full-domain preview, native zoom retained; #17 single-series duplicate legend removed; #22 local horizontal scrolling with 44 px hour targets. All 23 have source-level remediation candidates; not accepted until CI, deploy and repeat live V148 verification. Scope: no telemetry writes or redesign.
+
+## V157 candidate
+#08 follow-up: overview's independent chart adapter uses current selected series, actual period and source labels for contextual PNG naming/header. Real Chromium download checks PNG signature, dimensions and contextual filename. Pending CI and live verification.
+
+## V158 candidate
+Explicit missing/unavailable PV passport notice on solar overview. Main diagram and chart labels identify electrical inverter totals, not geometry planes. Existing physical profile and forecast settings not changed. Chromium regressions enforce distinct labels and missing/invalid/unavailable states.
+
+## V159 candidate
+Four tracker-specific branches in both overview SVG layouts using configured passport, with independent physical readings and no synthetic splitting. Existing aggregate inverter node remains accessible, including two MPPT details; no new per-string measurements. Solar passport renders individual tracker cards and module illustrations. Archive tracker readout remains absent if there is no verified tracker record in the selected frame. Chromium checks all four nodes and branches, shared nodes, both themes and layouts.

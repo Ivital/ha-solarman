@@ -162,7 +162,29 @@ class LiveArchiveApiTests(unittest.TestCase):
         code = (BASE / "app.py").read_text()
         self.assertNotIn("SELECT MAX(mx.observed_at_utc) FROM rakurs_samples AS mx", code)
         self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", code)
-        self.assertIn("samples = parallel_latest_batch([selected])", code)
+        # Verify both endpoint call paths with actual device selection.
+        device={"id":21,"slot_no":1,"device_key":"real_1","kind":"inverter",
+                "model":app_module.PARALLEL_MODEL}
+        for suffix,kwargs in [("",{}),("&mppt=1",{"include_mppt":True})]:
+            with patch.object(app_module,"parallel_selected_device",return_value=device), \
+                 patch.object(app_module,"parallel_latest_batch",return_value=[]) as batch:
+                response=self.client.get("/api/v1/parallel/latest?device=real_1"+suffix)
+                self.assertEqual(response.status_code,200)
+                self.assertEqual(response.get_json()["device_key"],"real_1")
+                batch.assert_called_once_with([device],**kwargs)
+        # The opt-in expands a fixed list of six keys per registered device,
+        # without widening any device scope or removing indexed LIMIT 1.
+        mppt=tuple(f"pv{n}_{field}" for n in (1,2) for field in ("power","voltage","current"))
+        for include in (False,True):
+            with patch.object(app_module,"rows",return_value=[]) as read, \
+                 patch.object(app_module,"physical_field_reports",return_value=[]):
+                app_module.parallel_latest_batch([device],include_mppt=include)
+            sql,params=read.call_args.args
+            expected=(*app_module.PARALLEL_SIGNAL_KEYS,*mppt) if include else app_module.PARALLEL_SIGNAL_KEYS
+            self.assertEqual(params,tuple(v for key in expected for v in (21,key)))
+            self.assertEqual(sql.count("ORDER BY mx.observed_at_utc DESC LIMIT 1"),len(expected))
+            self.assertIn("FORCE INDEX (PRIMARY)",sql)
+            self.assertIn("e.mapping_revision=b.mapping_revision",sql)
         self.assertNotIn("mx.id", code)
         self.assertNotIn("m.id", code)
         # The homepage now passes a fixed set of keys into the indexed reader.

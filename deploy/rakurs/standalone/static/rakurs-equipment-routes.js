@@ -1006,7 +1006,9 @@ function arrayGeometryPreview(controls,profile){
 function renderPvTopology(host,profile){
   const t=profile?.topology;
   if(t?.state!=="configured"){
-    if(t?.state==="configuration_error")host.appendChild(createEmpty("Паспорт PV недоступний","Перевірте конфігурацію топології."));
+    const title=!profile||t?.state==="configuration_error"||profile.state==="configuration_error"?"Паспорт PV недоступний":"Паспорт PV не опубліковано";
+    const note=title==="Паспорт PV не опубліковано"?"Адміністратор має опублікувати фізичну топологію. Генерація Deye не є вимірюванням окремих геометричних масивів.":"Перевірте конфігурацію топології або доступність API.";
+    const notice=createEmpty(title,note);notice.classList.add("pv-topology-notice");host.prepend(notice);
     return;
   }
   const box=element("section","product-analytics pv-topology"),stats=element("div","weather-stats");
@@ -1020,12 +1022,15 @@ function renderPvTopology(host,profile){
     const card=element("article","product-phase-card");
     add(card,element("h3","","Deye №"+inv.slot+" · "+(inv.slot===1?"MASTER":"SLAVE")),element("p","subtle",inv.panels+" панелей · "+pretty(inv.kwp,2)+" кВтₚ · "+inv.strings+" стрінги"));
     for(const tr of t.trackers.filter(x=>x.slot===inv.slot)){
-      const detail=element("section",""),heading=element("h4","","MPPT "+tr.mppt);
+      const detail=element("section","pv-tracker-card"),heading=element("h4","","MPPT "+tr.mppt);detail.dataset.pvTracker=tr.slot+"-"+tr.mppt;detail.dataset.connected=String(tr.strings>0);
       add(detail,heading,element("p","subtle",tr.strings?tr.strings+" × "+tr.panels_per_string+" панелей · "+pretty(tr.kwp,2)+" кВтₚ":"Не підключено (штатний стан)"));
       if(tr.strings){
         for(const string of t.physical_strings.filter(s=>s.slot===tr.slot&&s.mppt===tr.mppt)){
           const row=element("div","product-phase-row");row.dataset.pvString=string.id;
           add(row,element("span","","Стрінг "+string.number+" · "+string.panels+" послідовно"),element("strong","",pretty(string.kwp,2)+" кВтₚ"));detail.appendChild(row);
+          const modules=element("div","pv-string-modules");modules.dataset.plane=String(tr.plane);modules.dataset.panels=String(string.panels);
+          for(let i=0;i<string.panels;i++)modules.appendChild(element("span","pv-module-icon"));
+          detail.appendChild(modules);
         }
         detail.appendChild(element("p","subtle","STC · Vmpp "+pretty(tr.vmpp_v,1)+" В · Voc "+pretty(tr.voc_v,1)+" В · Impp "+pretty(tr.impp_a,2)+" А · Isc "+pretty(tr.isc_a,2)+" А"));
         detail.appendChild(element("p","subtle","Геометричний масив "+tr.plane+(t.orientation_state==="provisional"?" · гіпотеза":"")));

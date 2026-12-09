@@ -3,7 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
 const source=fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/rakurs-equipment-routes.js"),"utf8");
 const start=source.indexOf("function renderPvTopology("),end=source.indexOf("function renderPoaScenario(",start);
 assert.ok(start>=0&&end>start);
-function element(tag,cls,text=""){return {tag,cls,text,children:[],dataset:{},appendChild(x){this.children.push(x);},prepend(x){this.children.unshift(x);}};}
+function element(tag,cls,text=""){const node={tag,cls,text,children:[],dataset:{},appendChild(x){this.children.push(x);},prepend(x){this.children.unshift(x);}};node.classList={add(x){node.cls=[node.cls,x].filter(Boolean).join(" ");}};return node;}
 const add=(n,...items)=>items.forEach(x=>n.appendChild(x));
 const context={element,add,pretty:(n,d)=>Number(n).toFixed(d),createEmpty:(a,b)=>element("p","",a+" "+b)};
 vm.createContext(context);vm.runInContext(source.slice(start,end),context);
@@ -16,7 +16,15 @@ context.renderPvTopology(host,{topology});
 function flat(n){return [n,...n.children.flatMap(flat)];}
 const nodes=flat(host),all=nodes.map(n=>n.text).join("\n");
 assert.equal(nodes.filter(n=>n.dataset.pvString).length,4);
+assert.equal(nodes.filter(n=>n.dataset.pvTracker).length,4);
+assert.equal(nodes.filter(n=>n.cls==="pv-module-icon").length,36);
 assert.deepEqual(nodes.filter(n=>n.dataset.pvString).map(n=>n.dataset.pvString),["d1-mppt1-s1","d1-mppt2-s1","d2-mppt1-s1","d2-mppt1-s2"]);
 for(const text of ["23.76","10.56","13.20","18.48","5.28","Не підключено (штатний стан)","Струм MPPT сумарний","гіпотеза V151.1"])assert.ok(all.includes(text),text);
-const empty=element("div","");context.renderPvTopology(empty,null);assert.equal(empty.children.length,0);
+for(const [profile,expected] of [[null,"Паспорт PV недоступний"],[{},"Паспорт PV не опубліковано"],[{state:"configuration_error"},"Паспорт PV недоступний"],[{topology:{state:"configuration_error"}},"Паспорт PV недоступний"]]){
+ const empty=element("div","");context.renderPvTopology(empty,profile);
+ assert.equal(empty.children.length,1);
+ assert.ok(empty.children[0].cls.split(" ").includes("pv-topology-notice"));
+ assert.ok(empty.children[0].text.includes(expected));
+ assert.equal(flat(empty).filter(n=>n.dataset.pvString).length,0);
+}
 console.log("PV topology DOM contract PASS");
