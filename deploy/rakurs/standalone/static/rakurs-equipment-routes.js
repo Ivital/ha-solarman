@@ -138,6 +138,45 @@ function technicalBars(label,entries){
   const modern=productCharts()?.bars({label,unit,entries:entries.map(x=>({name:x.name,value:valid.includes(x)&&x.r.value_decimal!=null?Number(x.r.value_decimal):null})),fallback:()=>svg});
   box.appendChild(modern||svg);return box;
 }
+async function loadMpptHistory(host,start,end,active){
+  const title=element("h3","","Історія підключених MPPT"),body=element("div","");
+  add(host,title,element("p","subtle","Останній підтверджений комплект P/U/I в кожному інтервалі до 5 хв. Три показники одного MPPT мають однаковий первинний час. Координата графіка спільна; інвертори можуть мати різні моменти вимірювання. Це вибірка, не середнє та не повний архів."),body);
+  if(end<=start){body.textContent="Немає завершеного періоду.";return;}
+  body.textContent="Завантаження MPPT…";
+  const data=await api("/parallel/mppt-history?start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString()));
+  if(!active())return;
+  body.replaceChildren();
+  if(!data.trackers?.length||!data.buckets?.length){body.textContent="Немає підтвердженої історії MPPT.";return;}
+  const inspector=element("div","solar-trackers");inspector.dataset.mpptHistoryCursor="true";
+  const labels={power:"Потужність",voltage:"Напруга",current:"Струм"},units={power:"кВт",voltage:"В",current:"А"};
+  const color=["#bf841a","#199d8d","#4788e6"];
+  const validBuckets=data.buckets.filter(b=>Object.values(b.trackers||{}).some(t=>t.state==="recorded"));
+  const A=productCharts();
+  const coords=new Map(data.buckets.map(b=>[A?.canonical(b.coordinate)||b.coordinate,b]));
+  function inspect(stamp){
+    const b=coords.get(A?.canonical(stamp)||stamp);
+    inspector.replaceChildren(element("strong","solar-frame-time",b?"Інтервал · "+time(b.start)+" — "+time(b.end):"Виберіть інтервал на графіку"));
+    if(!b)return;
+    for(const tr of data.trackers){
+      const t=b.trackers[tr.id],row=element("article","product-phase-card");row.dataset.mpptHistoryTracker=tr.id;
+      add(row,element("h4","","Deye №"+tr.slot+" / MPPT "+tr.mppt),element("small","subtle",t?.sample_at_utc?"Вимірювання · "+time(t.sample_at_utc):"Немає синхронного комплекту"));
+      for(const key of Object.keys(labels))row.appendChild(element("div","",labels[key]+": "+(t?.values?.[key]!=null?pretty(Number(t.values[key]),3)+" "+units[key]:"—")));
+      inspector.appendChild(row);
+    }
+  }
+  const initial=validBuckets.at(-1)?.coordinate||null;
+  inspect(initial);body.appendChild(inspector);
+  for(const key of Object.keys(labels)){
+    const lines=data.trackers.map((tr,i)=>({label:"Deye №"+tr.slot+" / MPPT "+tr.mppt,key:"pv"+tr.mppt+"_"+key,slot:tr.slot,device_key:tr.device_key,color:color[i%color.length],points:data.buckets.map(b=>{
+      const t=b.trackers[tr.id];return {observed_at_utc:b.coordinate,interval_start_utc:b.start,interval_end_utc:b.end,sample_at_utc:t?.sample_at_utc||null,value_decimal:t?.values?.[key]??null,quality:t?.state==="recorded"?"good":"missing",source_kind:"mppt_interval_sample",unit:units[key]};
+    })}));
+    const box=element("section","");box.dataset.mpptHistoryMetric=key;
+    const note=lines.map(l=>l.label+": "+l.points.filter(p=>p.value_decimal!=null).length+"/"+l.points.length).join(" · ");
+    add(box,element("h4","",labels[key]+", "+units[key]),element("p","subtle",note));
+    const graph=makeProductChart({lines,unit:units[key],start,end,initialStamp:initial,preserveEmptySelection:true,zoom:true,sync:true,onSelect:inspect,onLinkedSelect:inspect,maxGap:301000});
+    box.appendChild(graph||createEmpty("Немає вимірювань","У цьому періоді немає повного комплекту P/U/I."));body.appendChild(box);
+  }
+}
 async function renderSolarAnalysis(cycle,host,trackerHost,devices){
   if(!current(cycle))return;
   if(!devices?.length){host.textContent="Інвертори недоступні";return;}
@@ -162,7 +201,8 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
   normalize.type="button";normalize.hidden=true;
   normalize.setAttribute("aria-pressed","false");
   normalize.onclick=()=>{normalize.setAttribute("aria-pressed",String(normalize.getAttribute("aria-pressed")!=="true"));showYield();};
-  add(detail,title,normalize,yieldLine,chart);host.replaceChildren(calendarBox,detail);
+  const mpptHistory=element("section","product-analytics solar-mppt-history");mpptHistory.dataset.mpptHistory="true";
+  add(detail,title,normalize,yieldLine,chart,mpptHistory);host.replaceChildren(calendarBox,detail);
   add(trackerHost,element("h2","","MPPT обох інверторів"),element("p","subtle","Показники за точкою, вибраною на графіку вкладки «Огляд»."),trackers);
   function bounds(key){
     const next=new Date(key+"T12:00:00Z");next.setUTCDate(next.getUTCDate()+1);
@@ -221,9 +261,10 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
   async function loadDay(){
     const rev=++dayRevision;frameRevision++;clearTimeout(timer);
     title.textContent="Потужність за добу · "+day.split("-").reverse().join(".");
-    showYield();chart.textContent="Завантаження графіка…";trackers.replaceChildren();
+    showYield();chart.textContent="Завантаження графіка…";trackers.replaceChildren();mpptHistory.replaceChildren();
     const [start,end]=bounds(day);
     const cutoff=Math.min(end,stamps.length?Math.max(...stamps):Date.now());
+    loadMpptHistory(mpptHistory,start,cutoff,()=>current(cycle)&&rev===dayRevision).catch(()=>{if(current(cycle)&&rev===dayRevision)mpptHistory.textContent="Історія MPPT недоступна.";});
     let aligned=null,failed=false;
     if(cutoff>start){
       try{aligned=await readSystemHistory({start,end:cutoff},()=>!current(cycle)||rev!==dayRevision);}

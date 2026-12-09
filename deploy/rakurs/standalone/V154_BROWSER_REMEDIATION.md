@@ -24,3 +24,6 @@ V160.1: commissioned V88.4 GEN signed power reports are Modbus-only; opt-in proj
 
 ## V161 visual correction
 Increase visible PV module artwork and correct mobile PV wire geometry (independent paths instead of translated overlapping lanes). Show Generator Input as operator-confirmed for this site; display 0 kW only when both verified reports are zero, retain separate reports for all other states. Do not infer wiring or sum GEN counters. Browser hover and selected archive cursor remain distinct interactions; do not equate hover with clicked selection.
+
+## V162 MPPT history
+Read-only 25-hour endpoint, indexed bounded latest candidates in UTC five-minute intervals. Exact timestamp equality and retained evidence required for all three measurements per installed tracker. Plots share a coordinate, not falsely identical raw timestamps. CSV preserves original sample time and interval bounds. No interpolation, no unconnected tracker on charts; sample coverage is not time coverage. Live performance acceptance pending.

@@ -3561,6 +3561,24 @@ def archive_signal_evidence(rows_sql):
         "ELSE 'legacy_or_other' END AS archive_evidence_state FROM ("+rows_sql+") AS c")
 
 
+@app.get("/api/v1/parallel/mppt-history")
+def parallel_mppt_history():
+    from .mppt_history import load_history, MAX_WINDOW
+    from .pv_profile import public_profile
+    start, end = checked_utc("start"), checked_utc("end")
+    if not start < end <= start + MAX_WINDOW:
+        abort(400, description="MPPT: період до 25 годин")
+    try:
+        topology = public_profile()["topology"]
+        if topology.get("state") != "configured":
+            return jsonify({"data_source":"mysql","state":"unavailable","reason":"pv_topology_missing","trackers":[],"buckets":[]})
+        report = load_history(open_db, parallel_registered_devices(), topology, start, end, archive_signal_evidence)
+    except (pymysql.MySQLError, ValueError, TimeoutError, ArithmeticError, KeyError, TypeError, OSError):
+        LOGGER.warning("MPPT history unavailable")
+        report = {"state":"unavailable","reason":"archive_read_or_budget_unavailable","trackers":[],"buckets":[]}
+    return jsonify(serialize({"data_source":"mysql",**report}))
+
+
 @app.get("/api/v1/parallel/frame")
 def parallel_archive_frame():
     """Exact by default; opt-in bounded prior samples retain measured timestamps."""
