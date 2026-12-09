@@ -764,8 +764,25 @@ def check_pv_topology(browser, base, server):
                             "els=>els.map(el=>el.dataset.pvString)") == expected_ids
                         assert topology.locator(".product-phase-card").count() == 2
                         content = topology.inner_text().replace(",", ".")
-                        for value in ("23.76", "10.56", "13.20", "18.48", "5.28",
-                                      "Не підключено (штатний стан)",
+                        # Production pretty() uses minimumFractionDigits=0.
+                        # Compare numeric text in its own semantic card, not a
+                        # fixed-width string or an unrelated card's capacity.
+                        cards = topology.locator(".product-phase-card")
+                        for slot, capacity, panels in [(1, 10.56, 16), (2, 13.2, 20)]:
+                            card = cards.filter(has=page.get_by_role("heading", name=f"Deye №{slot} · {'MASTER' if slot == 1 else 'SLAVE'}", exact=True))
+                            assert card.count() == 1
+                            passport = card.locator("p").first.inner_text()
+                            shown_panels, shown_capacity, _ = passport.split(" · ")
+                            assert shown_panels == f"{panels} панелей"
+                            assert float(shown_capacity.split()[0].replace(",", ".")) == capacity
+                        for label_text, capacity in [("Встановлена DC потужність", 23.76),
+                                                     ("Геометричний масив 1", 18.48),
+                                                     ("Геометричний масив 2", 5.28)]:
+                            tile = topology.locator(".weather-stat").filter(
+                                has=page.get_by_text(label_text, exact=True))
+                            assert tile.count() == 1, label_text
+                            assert float(tile.locator("strong").inner_text().split()[0].replace(",", ".")) == capacity
+                        for value in ("Не підключено (штатний стан)",
                                       "Струм MPPT сумарний", "гіпотеза V151.1"):
                             assert value in content, (width, theme, value)
                         assert topology.locator("[data-pv-string]").count() == 4
