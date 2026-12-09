@@ -1,0 +1,124 @@
+"""Read-only independent GEN history; retain real sample time, not system totals."""
+from datetime import timedelta
+from decimal import Decimal
+from time import monotonic
+from .mppt_history import grid_start, STEP, MAX_WINDOW
+
+FIELDS = {
+    "generator_power": ("p3_0219", "W", "кВт"),
+    "generator_l1_power": ("p3_0216", "W", "кВт"),
+    "generator_l2_power": ("p3_0217", "W", "кВт"),
+    "generator_l3_power": ("p3_0218", "W", "кВт"),
+    "generator_l1_voltage": ("p3_0213", "V", "В"),
+    "generator_l2_voltage": ("p3_0214", "V", "В"),
+    "generator_l3_voltage": ("p3_0215", "V", "В"),
+    "generator_energy_today": ("p3_0138", "kWh", "кВт·год"),
+    "generator_energy_total": ("p3_0139", "kWh", "кВт·год"),
+    "generator_status": ("p3_0150", None, "біт"),
+    "generator_total_hours": ("v1053_0512", "h", "год"),
+    "generator_day_hours": ("v1053_0539", "h", "год"),
+}
+
+
+def point(key, row, left, right):
+    missing = {"state":"missing","sample_at_utc":None,"value_decimal":None}
+    if not row or not row.get("evidence_verified") or row.get("quality") != "good":
+        return missing
+    if row.get("ingest_source") != "rakurs_verified_decoder":
+        return missing
+    _, source_unit, _ = FIELDS[key]
+    stamp, value = row.get("observed_at_utc"), row.get("value_decimal")
+    if row.get("unit") != source_unit or value is None or stamp is None or not left <= stamp < right:
+        return missing
+    value = Decimal(str(value))
+    if not value.is_finite() or (source_unit != "W" and value < 0):
+        return missing
+    if key == "generator_status" and value not in (0,1):
+        return missing
+    return {"state":"recorded","sample_at_utc":stamp,
+            "value_decimal":value / 1000 if source_unit == "W" else value}
+
+
+def load_history(open_db, devices, key, lo, hi):
+    if key not in FIELDS or not lo < hi <= lo + MAX_WINDOW:
+        raise ValueError("Invalid GEN history window or key")
+    by_slot = {d["slot_no"]:d for d in devices if d.get("kind") == "inverter"
+               and d.get("member_verified") == 1 and d.get("transport_verified") == 1
+               and d.get("slot_no") in (1,2)
+               and d.get("device_key") == f'deye_inverter_{d["slot_no"]}'}
+    if set(by_slot) != {1,2}:
+        return {"state":"unavailable","reason":"physical_registration_missing","devices":[],"buckets":[]}
+    field, source_unit, unit = FIELDS[key]
+    started = monotonic()
+    db = open_db()
+    calls = 0
+    try:
+        with db.cursor() as cur:
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        def query(sql, params=()):
+            nonlocal calls
+            remaining = 8 - (monotonic()-started)
+            if remaining <= 0 or not sql.startswith("SELECT "):
+                raise TimeoutError("GEN history budget")
+            with db.cursor() as cur:
+                cur.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(min(1500,max(1,int(remaining*1000))))+") */ "+sql[7:],params)
+                calls += 1
+                return list(cur.fetchall())
+        now = query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
+        hi = min(hi,now)
+        if hi <= lo:
+            return {"state":"unavailable","reason":"future_window","devices":[],"buckets":[]}
+        origin = grid_start(lo)
+        found = {}
+        for slot,d in sorted(by_slot.items()):
+            sql = (
+                "SELECT m.observed_at_utc,m.value_decimal,m.quality,m.ingest_source,k.unit,b.bucket_no,"
+                "EXISTS (SELECT 1 FROM rakurs_decoder_bindings z "
+                "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=z.device_id AND e.field_id=z.field_id "
+                "AND e.mapping_revision=z.mapping_revision AND e.signal_id <=> z.signal_id "
+                "AND e.observed_at_utc=m.observed_at_utc "
+                "STRAIGHT_JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
+                "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
+                "AND f.status='ok' AND f.function_code IN (3,4) "
+                "STRAIGHT_JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
+                "AND p.quality='good' AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
+                "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+                "WHERE z.device_id=m.device_id AND z.field_id=m.field_id AND z.enabled=1 "
+                "AND z.serial_number=%s) AS evidence_verified "
+                "FROM (SELECT k.id AS field_id,TIMESTAMPDIFF(MICROSECOND,%s,x.observed_at_utc) DIV 300000000 AS bucket_no,"
+                "MAX(x.observed_at_utc) AS stamp FROM rakurs_modbus_fields k "
+                "STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
+                "ON x.device_id=%s AND x.field_id=k.id "
+                "WHERE k.field_key=%s AND k.unit <=> %s AND x.observed_at_utc >= %s AND x.observed_at_utc < %s "
+                "GROUP BY k.id,bucket_no) b "
+                "JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) "
+                "ON m.device_id=%s AND m.field_id=b.field_id AND m.observed_at_utc=b.stamp "
+                "JOIN rakurs_modbus_fields k ON k.id=m.field_id")
+            found[slot] = {}
+            for row in query(sql,(d["serial_number"],origin,d["id"],field,source_unit,lo,hi,d["id"])):
+                index = int(row["bucket_no"])
+                if index in found[slot]:
+                    raise ValueError("Duplicate GEN interval")
+                found[slot][index] = row
+        buckets = []
+        left = lo
+        while left < hi:
+            edge = grid_start(left)
+            right = min(edge+STEP,hi)
+            index = (edge-origin)//STEP
+            buckets.append({"start":left,"end":right,"coordinate":left+(right-left)/2,
+                            "reports":{str(slot):point(key,found[slot].get(index),left,right) for slot in (1,2)}})
+            left = right
+        if monotonic()-started > 8:
+            raise TimeoutError("GEN history budget")
+        return {"state":"available" if any(r["state"]=="recorded" for b in buckets for r in b["reports"].values()) else "unavailable",
+                "method":"gen_interval_last_v1","key":key,"unit":unit,"bucket_seconds":300,
+                "report_only":True,"aggregation_verified":False,"sign_verified":False,
+                "devices":[{"slot":slot,"device_key":by_slot[slot]["device_key"]} for slot in (1,2)],
+                "buckets":buckets,"source_cutoff_utc":now,
+                "performance":{"select_calls":calls,"elapsed_ms":round((monotonic()-started)*1000,2)}}
+    finally:
+        try:
+            db.rollback()
+        finally:
+            db.close()

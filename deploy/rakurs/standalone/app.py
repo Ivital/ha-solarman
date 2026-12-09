@@ -3561,6 +3561,21 @@ def archive_signal_evidence(rows_sql):
         "ELSE 'legacy_or_other' END AS archive_evidence_state FROM ("+rows_sql+") AS c")
 
 
+@app.get("/api/v1/parallel/gen-history")
+def parallel_gen_history():
+    from .gen_history import load_history, FIELDS, MAX_WINDOW
+    key=checked_key()
+    start,end=checked_utc("start"),checked_utc("end")
+    if key not in FIELDS or not start < end <= start+MAX_WINDOW:
+        abort(400,description="GEN: показник та період до 25 годин")
+    try:
+        report=load_history(open_db,parallel_registered_devices(),key,start,end)
+    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError,OSError):
+        LOGGER.warning("GEN history unavailable")
+        report={"state":"unavailable","reason":"archive_read_or_budget_unavailable","devices":[],"buckets":[]}
+    return jsonify(serialize({"data_source":"mysql",**report}))
+
+
 @app.get("/api/v1/parallel/mppt-history")
 def parallel_mppt_history():
     from .mppt_history import load_history, MAX_WINDOW
