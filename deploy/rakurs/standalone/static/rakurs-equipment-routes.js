@@ -1929,6 +1929,48 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,
   }
   panel.addEventListener("toggle",refresh);select.addEventListener("change",refresh);period.addEventListener("change",()=>{if(period.value==="custom")return;const active=ranges.analysis||ranges.overview;if(active&&Number.isFinite(active.end)){setRange(active.end-Number(period.value)*3600000,active.end);sharedCursor(null);}refresh();});
 }
+function renderGeneratorHistory(cycle,host){
+  const metrics=[["generator_power","Загальна потужність"],["generator_l1_power","Потужність L1"],["generator_l2_power","Потужність L2"],["generator_l3_power","Потужність L3"],["generator_l1_voltage","Напруга L1"],["generator_l2_voltage","Напруга L2"],["generator_l3_voltage","Напруга L3"],["generator_energy_today","Енергія за добу"],["generator_energy_total","Накопичена енергія"],["generator_status","Біт стану GEN"],["generator_total_hours","Лічильник загального напрацювання"],["generator_day_hours","Лічильник добового напрацювання"]];
+  const panel=element("section","product-analytics"),controls=element("div","product-analytics-controls"),body=element("div","");
+  panel.dataset.genHistory="true";
+  const select=element("select",""),period=element("select","");
+  select.setAttribute("aria-label","Показник GEN");period.setAttribute("aria-label","Період GEN");
+  for(const [key,label] of metrics){const opt=element("option","",label);opt.value=key;select.appendChild(opt);}
+  for(const [key,label] of [["1","1 година"],["6","6 годин"],["24","24 години"],["25","25 годин"],["shared","Спільний інтервал"]]){const opt=element("option","",label);opt.value=key;period.appendChild(opt);}
+  const activeRange=ranges.analysis||ranges.overview;
+  period.value=activeRange&&activeRange.end>activeRange.start&&activeRange.end-activeRange.start<=25*3600000?"shared":"24";
+  add(controls,select,period);add(panel,element("h2","","Історія Generator Input"),element("p","subtle","Окремі звіти двох Deye. Останній запис показника в інтервалі до 5 хв; не середнє та не повний архів. Не підсумовуються. Біт GEN не підтверджує роботу двигуна, напрямок потужності не підтверджено."),controls,body);host.appendChild(panel);
+  let revision=0;
+  async function refresh(){
+    const token=++revision,key=select.value,range=ranges.analysis||ranges.overview;
+    const end=Math.min(Date.now(),range?.end??Date.now()),start=period.value==="shared"?range?.start:end-Number(period.value)*3600000;
+    if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>25*3600000){body.textContent="Виберіть інтервал до 25 годин.";return;}
+    body.textContent="Читання історії GEN…";
+    try{
+      const data=await api("/parallel/gen-history?key="+encodeURIComponent(key)+"&start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString()));
+      if(!current(cycle)||token!==revision)return;
+      body.replaceChildren();
+      if(!data.devices?.length||!data.buckets?.length){body.appendChild(createEmpty("Історія GEN недоступна","Немає підтверджених даних або перевищено бюджет вибірки."));return;}
+      const A=productCharts(),coords=new Map(data.buckets.map(b=>[A?.canonical(b.coordinate)||b.coordinate,b]));
+      const inspector=element("div","solar-trackers");
+      function inspect(stamp){
+        const b=coords.get(A?.canonical(stamp)||stamp);
+        inspector.replaceChildren(element("strong","solar-frame-time",b?"Інтервал · "+time(b.start)+" — "+time(b.end):"Виберіть інтервал"));
+        if(!b)return;
+        for(const d of data.devices){
+          const r=b.reports[String(d.slot)],card=element("article","product-phase-card");
+          add(card,element("h4","","Deye №"+d.slot),element("strong","",r?.value_decimal!=null?pretty(Number(r.value_decimal),3)+" "+data.unit:"—"),element("small","subtle",r?.sample_at_utc?"Вимірювання · "+time(r.sample_at_utc):"Немає підтвердженого запису"));inspector.appendChild(card);
+        }
+      }
+      const initial=data.buckets.filter(b=>Object.values(b.reports).some(r=>r.state==="recorded")).at(-1)?.coordinate||null;
+      const lines=data.devices.map((d,i)=>({label:"Deye №"+d.slot+" · "+(metrics.find(x=>x[0]===key)?.[1]||key),key,slot:d.slot,device_key:d.device_key,color:["#4788e6","#199d8d"][i],points:data.buckets.map(b=>{const r=b.reports[String(d.slot)];return {observed_at_utc:b.coordinate,interval_start_utc:b.start,interval_end_utc:b.end,sample_at_utc:r?.sample_at_utc||null,value_decimal:r?.value_decimal??null,quality:r?.state==="recorded"?"good":"missing",source_kind:"gen_interval_sample",unit:data.unit};})}));
+      inspect(initial);add(body,inspector,element("p","subtle",lines.map(l=>l.label+": "+l.points.filter(p=>p.value_decimal!=null).length+"/"+l.points.length).join(" · ")));
+      const graph=makeProductChart({lines,unit:data.unit,start,end,initialStamp:initial,preserveEmptySelection:true,zoom:true,sync:true,onSelect:inspect,onLinkedSelect:inspect,maxGap:301000});
+      body.appendChild(graph||createEmpty("Немає вимірювань","Виберіть інший період."));
+    }catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Історія GEN недоступна","Повторіть запит."));}
+  }
+  select.addEventListener("change",refresh);period.addEventListener("change",refresh);refresh();
+}
 function storedQuality(record){
   if(!record||(record.value_decimal==null||record.value_decimal==="")&&!(record.metadata_report&&record.raw_value))return "Немає запису";
   if(record.paired_estimate)return "Узгоджена сума звітів · не підтверджений підсумок";
@@ -2065,6 +2107,7 @@ async function renderGroup(groups, title, cycle) {
     if(battery)panes.overview.prepend(overview);else if(firstEquipmentPanel)main.insertBefore(overview,firstEquipmentPanel);else technical.appendChild(overview);
   }
   if(!solar)renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null,batteryPassport);
+  if(groups.includes("generator"))renderGeneratorHistory(cycle,technical);
   if(solar)technical.appendChild(element("h2","","Останні параметри · Deye №"+state.selectedSlotNo));
   const historyKnown=new Set(known);
   if(projectedValues){
