@@ -1002,7 +1002,7 @@ def run():
                     assert "2026-11-24" in exported.suggested_filename
                     import struct
                     png_data=Path(exported.path()).read_bytes()
-                    assert png_data[:8]==b"\\x89PNG\\r\\n\\x1a\\n"
+                    assert png_data[:8]==bytes.fromhex("89504e470d0a1a0a")
                     assert png_data[12:16]==b"IHDR"
                     png_w,png_h=struct.unpack(">II",png_data[16:24])
                     assert png_w>=360 and png_h>=original_height+60
