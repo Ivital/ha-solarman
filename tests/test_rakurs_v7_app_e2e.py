@@ -245,6 +245,28 @@ class Handler(BaseHTTPRequestHandler):
                             "values": {} if scenario == "empty" else device_values(1 if key == D1 else 2)})
         elif path == "/api/v1/solar/calendar":
             self.reply({"days":{"2026-11-24":{"1":{"kwh":"8","hours":24},"2":{"kwh":"10","hours":20}},**({"2026-11-25":{"1":{"kwh":None,"hours":24},"2":{"kwh":"0","hours":24}},"2026-11-26":{"1":{"kwh":"0","hours":24},"2":{"kwh":"0","hours":24}}} if scenario=="calendar-invalid" else {})},"kwp":{}})
+        elif path == "/api/v1/parallel/mppt-history":
+            profile=self.server.pv_profile_override
+            if not profile or profile[0]!=200 or profile[1].get("topology",{}).get("state")!="configured":
+                self.reply({"state":"unavailable","trackers":[],"buckets":[]})
+            else:
+                start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00"))
+                end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
+                trackers=[{"id":f"{slot}-{mppt}","slot":slot,"mppt":mppt,"device_key":D1 if slot==1 else D2}
+                          for slot,mppt in [(1,1),(1,2),(2,1)]]
+                buckets=[]
+                for i in range(3):
+                    lo=start+timedelta(minutes=5*i)
+                    hi=min(lo+timedelta(minutes=5),end)
+                    if hi<=lo:break
+                    vals={}
+                    for j,tr in enumerate(trackers):
+                        valid=i!=1
+                        vals[tr["id"]]={"state":"recorded" if valid else "missing",
+                            "sample_at_utc":(lo+timedelta(seconds=j+1)).isoformat() if valid else None,
+                            "values":{"power":j if valid else None,"voltage":320+j if valid else None,"current":j if valid else None}}
+                    buckets.append({"start":lo.isoformat(),"end":hi.isoformat(),"coordinate":(lo+(hi-lo)/2).isoformat(),"trackers":vals})
+                self.reply({"state":"available","method":"mppt_interval_last_v1","trackers":trackers,"buckets":buckets})
         elif path == "/api/v1/parallel/frame" and args.get("group")==["mppt"]:
             at=args["at"][0]
             prior=args.get("mode")==["prior"]
@@ -795,6 +817,12 @@ def check_pv_topology(browser, base, server):
                         assert topology.locator("[data-pv-string]").count() == 4
                         assert topology.locator("[data-pv-tracker]").count()==4
                         assert topology.locator(".pv-module-icon").count()==36
+                        history=page.locator("[data-mppt-history=true]")
+                        history.locator("[data-mppt-history-metric=power]").wait_for(state="visible")
+                        assert history.locator("[data-mppt-history-metric]").count()==3
+                        assert history.locator("[data-mppt-history-tracker]").evaluate_all("els=>els.map(e=>e.dataset.mpptHistoryTracker)")==["1-1","1-2","2-1"]
+                        assert "Вимірювання" in history.locator("[data-mppt-history-cursor]").inner_text()
+                        assert history.get_by_role("button",name="CSV · завантажені дані графіка").count()==3
                         assert topology.locator("[data-pv-tracker][data-connected=false]").count()==1
                         assert all(x["telemetry_scope"] == "mppt_aggregate"
                                    for x in payload["topology"]["physical_strings"])

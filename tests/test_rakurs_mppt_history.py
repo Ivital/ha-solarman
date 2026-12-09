@@ -1,7 +1,10 @@
 import unittest
 from datetime import datetime, timedelta
 from decimal import Decimal
-from deploy.rakurs.standalone.mppt_history import build_samples, FIELDS
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy" / "rakurs"))
+from standalone.mppt_history import build_samples, FIELDS
 
 class MPPTIntervalTests(unittest.TestCase):
     def setUp(self):
