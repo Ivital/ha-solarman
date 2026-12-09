@@ -319,8 +319,8 @@
   }
   if(resetZoom)button("Скинути масштаб",()=>{if(getChart())resetZoom();});
   button("PNG",async()=>{
-   try{const chart=getChart();if(!chart){status.textContent="Графік ще не готовий до експорту.";return;}const a=document.createElement("a");a.download=filename+".png";
-    a.href=await contextualPNG(chart,context||{title:"RAKURS · "+filename});a.click();}
+   try{const chart=getChart();if(!chart){status.textContent="Графік ще не готовий до експорту.";return;}const info=typeof context==="function"?context():context;const a=document.createElement("a");a.download=(info?.filename||filename)+".png";
+    a.href=await contextualPNG(chart,info||{title:"RAKURS · "+filename});a.click();}
    catch(_error){status.textContent="Не вдалося експортувати графік.";}
   });
   if(csv){

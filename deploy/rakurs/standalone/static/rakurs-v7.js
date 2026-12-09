@@ -493,7 +493,7 @@
    play.textContent="▶ Відтворити архів";
    card.classList.remove("is-playing");
   }
-  let chartAdapter=null,chartHost=null,zoomReset=null,chartTools=null;
+  let chartAdapter=null,chartHost=null,zoomReset=null,chartTools=null,exportInfo=null;
   function disposeChart(){chartAdapter?.dispose();chartAdapter=null;chartHost=null;zoomReset?.remove();zoomReset=null;chartTools?.remove();chartTools=null;}
   function renderInteractive(present,timestamps){
    if(!root.RakursChart||!root.echarts)return false;
@@ -509,7 +509,16 @@
      zoomReset=h("button","rv7-range rv7-reset-zoom","Скинути масштаб");zoomReset.type="button";
      zoomReset.addEventListener("click",()=>chartAdapter?.resetZoom());
      ranges.appendChild(zoomReset);
-     if(root.RakursProductCharts?.chartActions){chartTools=root.RakursProductCharts.chartActions(chartbox,()=>chartAdapter?.instance(),"rakurs-power");chartbox.appendChild(chartTools);}
+     if(root.RakursProductCharts?.chartActions){chartTools=root.RakursProductCharts.chartActions(chartbox,()=>chartAdapter?.instance(),"rakurs-power",null,null,null,null,()=>exportInfo);chartbox.appendChild(chartTools);}
+    }
+    if(root.RakursProductCharts?.exportContext){
+     const lines=present.map(line=>{
+      const scopeLabel=line.id==="soc"?"Deye №1":line.id==="pv1"?"Deye №1":line.id==="pv2"?"Deye №2":line.paired?"спільна сума фізичного пакета":line.common?"спільний інтервал":line.device?.device_key||"джерело не підтверджено";
+      return {key:line.id+"-"+line.key,label:line.label+" · "+scopeLabel,device_key:line.id==="soc"||line.id==="pv1"||line.id==="pv2"?line.device?.device_key||scopeLabel:undefined};
+     });
+     const lo=hasRange?startTime:Date.parse(timestamps[0]),hi=hasRange?endTime:Date.parse(timestamps.at(-1));
+     const units=[...(present.some(l=>l.id!=="soc")?["кВт"]:[]),...(present.some(l=>l.id==="soc")?["%"]:[])].join(" / ");
+     exportInfo=root.RakursProductCharts.exportContext(lines,units,lo*1000,hi*1000,"overview");
     }
     chartHost.classList.toggle("has-soc",present.some(l=>l.id==="soc")&&!overlaySoc);
     chartAdapter.update(present,timestamps,chosenTime);

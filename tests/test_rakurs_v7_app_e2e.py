@@ -990,6 +990,23 @@ def run():
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const s=echarts.getInstanceByDom(el).getOption().series.find(s=>s.id===\'grid\');return s&&[-1.25,0,2.5].every(v=>s.data.some(p=>p[1]===v));}""")
                     assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                     assert page.locator(".rv7-series-button[data-series=battery]").get_attribute("aria-pressed")=="true"
+                    # V157: actual downloaded overview PNG must include a contextual
+                    # filename and a rendered header, not just the chart canvas.
+                    chartbox=page.locator(".rv7-chart-box")
+                    original_height=page.locator(".rv7-echarts").evaluate(
+                        "el=>echarts.getInstanceByDom(el).getHeight()*2")
+                    with page.expect_download() as overview_export:
+                        chartbox.get_by_role("button",name="PNG",exact=True).click()
+                    exported=overview_export.value
+                    assert exported.suggested_filename.startswith("rakurs-overview-")
+                    assert "2026-11-24" in exported.suggested_filename
+                    import struct
+                    png_data=Path(exported.path()).read_bytes()
+                    assert png_data[:8]==b"\\x89PNG\\r\\n\\x1a\\n"
+                    assert png_data[12:16]==b"IHDR"
+                    png_w,png_h=struct.unpack(">II",png_data[16:24])
+                    assert png_w>=360 and png_h>=original_height+60
+                    print("RAKURS_V157_OVERVIEW_PNG=PASS")
                     print("RAKURS_DAILY_SHARED_AXIS_ALL_SERIES=PASS")
                     assert "5,1 кВт" in page.locator(".rv7-chart-stat").first.text_content()
                     picker = page.get_by_label("Обраний інвертор")
