@@ -2222,3 +2222,6 @@ body[data-theme] .modbus-stats{color:var(--ux-ink);background:var(--ux-subtle);b
 
 /* V160: actual photovoltaic module groups in the overview; no disconnected branch. */
 .rv7-pv-panels{pointer-events:none}.rv7-mppt-label{font-size:12px;font-weight:700;fill:var(--v7-ink)}.rv7-mppt-value{font-size:14px;font-weight:750;fill:var(--v7-ink)}.rv7-monitor [data-node=generator] .rv7-monitor-value{font-size:16px}.rv7-monitor [data-node=generator] .rv7-monitor-sub{font-size:10px}
+
+/* V161: improve the PV artwork contrast and keep labels legible. */
+.rv7-monitor .rv7-pv-panels{filter:drop-shadow(0 2px 2px #0003)}.rv7-monitor .rv7-mppt-label{font-size:11px;letter-spacing:0}.rv7-monitor .rv7-mppt-value{font-size:13px;letter-spacing:-.025em}
