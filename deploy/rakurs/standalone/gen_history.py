@@ -151,3 +151,51 @@ def load_history(open_db, devices, key, lo, hi):
             db.rollback()
         finally:
             db.close()
+
+
+def archive_frame(rows, devices, at, mode):
+    """Exact or bounded-prior original field reports for the shared cursor."""
+    lower=at if mode=="exact" else at-timedelta(seconds=90)
+    registered={d["id"]:d for d in devices if d.get("kind")=="inverter"
+                and d.get("member_verified")==1 and d.get("transport_verified")==1
+                and d.get("slot_no") in (1,2)}
+    pairs=[(did,field) for did in registered for field,_,_ in FIELDS.values()]
+    if not pairs:
+        return {}
+    branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.quality,"
+            "x.observed_at_utc,x.ingest_source FROM rakurs_modbus_fields k "
+            "STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
+            "ON x.device_id=%s AND x.field_id=k.id WHERE k.field_key=%s "
+            "AND x.observed_at_utc BETWEEN %s AND %s "
+            "ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_field")
+    sql=("SELECT /*+ MAX_EXECUTION_TIME(1500) */ m.*,k.field_key,k.unit,1 AS evidence_verified "
+         "FROM ("+" UNION ALL ".join(branch for _ in pairs)+") m "
+         "STRAIGHT_JOIN rakurs_modbus_fields k ON k.id=m.field_id "
+         "STRAIGHT_JOIN rakurs_devices d ON d.id=m.device_id "
+         "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=k.id "
+         "AND b.enabled=1 AND b.serial_number=d.serial_number "
+         "WHERE EXISTS (SELECT 1 FROM rakurs_decoded_evidence e "
+         "STRAIGHT_JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
+         "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
+         "AND f.status='ok' AND f.function_code IN (3,4) "
+         "STRAIGHT_JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
+         "AND p.quality='good' AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
+         "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+         "WHERE e.device_id=m.device_id AND e.field_id=m.field_id "
+         "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
+         "AND e.signal_id <=> b.signal_id)")
+    keys={f:key for key,(f,_,_) in FIELDS.items()}
+    output={}
+    for row in rows(sql,tuple(v for did,field in pairs for v in (did,field,lower,at))):
+        key=keys[row["field_key"]]
+        accepted=point(key,row,lower,at+timedelta(microseconds=1))
+        if accepted["state"]!="recorded":
+            continue
+        slot=registered[row["device_id"]]["slot_no"]
+        stamp=accepted["sample_at_utc"]
+        output.setdefault(slot,{})[key]={"signal_key":key,"value_decimal":accepted["value_decimal"],
+            "unit":FIELDS[key][2],"observed_at_utc":stamp,"quality":"good",
+            "ingest_source":"rakurs_verified_decoder","archive_evidence_state":"recorded",
+            "register_verified":True,"report_only":True,"sign_verified":False,
+            "cursor_lag_us":(at-stamp)//timedelta(microseconds=1)}
+    return output

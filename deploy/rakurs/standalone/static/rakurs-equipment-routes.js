@@ -14,9 +14,34 @@
     bms_max_charge_current:["bms","Максимальний струм заряджання BMS","А"],
     bms_max_discharge_current:["bms","Максимальний струм розряджання BMS","А"],
     bms_temperature:["bms","Температура BMS","°C"],
+    generator_power:["generator","Потужність GEN","кВт"],
+    ...Object.fromEntries([1,2,3].flatMap(n=>[["generator_l"+n+"_voltage",["generator","Напруга GEN L"+n,"В"]],["generator_l"+n+"_power",["generator","Потужність GEN L"+n,"кВт"]]])),
+    generator_status:["generator","Біт стану GEN","біт"],
+    generator_energy_today:["generator","Енергія GEN за добу","кВт·год"],
+    generator_energy_total:["generator","Загальна енергія GEN","кВт·год"],
     generator_total_hours:["generator","Загальне напрацювання генератора","год"],
     generator_day_hours:["generator","Добове напрацювання генератора","год"]
   };
+  const GEN_COUNTERS=new Set(["generator_energy_today","generator_energy_total","generator_total_hours","generator_day_hours"]);
+  function generatorCatalog(devices,now=Date.now()){
+    const out={},bySlot=new Map((devices||[]).map(d=>[Number(d.slot_no),d]));
+    const day=t=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(t));
+    for(const [key,[group,,unit]] of Object.entries(projectedMetrics)){
+      if(group!=="generator")continue;
+      const get=slot=>{
+        const d=bySlot.get(slot),r=d?.values?.[key],v=Number(r?.value_decimal),stamp=Date.parse(r?.observed_at_utc);
+        const units=unit==="кВт"?["кВт","kW"]:unit==="В"?["В","V"]:unit==="год"?["год","h"]:unit==="кВт·год"?["кВт·год","кВт⋅год","kWh"]:[unit];
+        return !d?.telemetry_error&&r?.register_verified===true&&r.ingest_source==="rakurs_verified_decoder"&&r.quality==="good"&&r.value_decimal!=null&&r.value_decimal!==""&&typeof r.value_decimal!=="boolean"&&Number.isFinite(v)&&units.includes(r.unit)&&stamp<=now+1000&&now-stamp<=120000&&(unit==="кВт"||v>=0)&&(key!=="generator_status"||v===0||v===1)?{...r,unit,value_decimal:v}:null;
+      };
+      const a=get(1);
+      if(!a)continue;
+      if(!GEN_COUNTERS.has(key)){out[key]=a;continue;}
+      const b=get(2);
+      if(!b||Math.abs(Date.parse(a.observed_at_utc)-Date.parse(b.observed_at_utc))>120000||(["generator_energy_today","generator_day_hours"].includes(key)&&day(a.observed_at_utc)!==day(b.observed_at_utc)))continue;
+      out[key]={...a,value_decimal:a.value_decimal+b.value_decimal,observed_at_utc:null,gen_counter_sum:true,sample_times_utc:[a.observed_at_utc,b.observed_at_utc]};
+    }
+    return out;
+  }
   function mergeProjectedReports(values,source,groups,slot){
     for(const [key,[group,,unit]] of Object.entries(projectedMetrics)){
       if(!groups.includes(group))continue;
@@ -1891,7 +1916,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
 }
 function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,anchor=null){
   const preferred={pv:["pv_power","pv1_power","pv2_power","pv1_voltage","pv2_voltage","pv1_current","pv2_current"],battery:["battery_soc","battery_soh","battery_power","battery_voltage","battery_temperature","bms_soc","bms_voltage","bms_temperature","bms_current","bms_charge_voltage","bms_charge_current","bms_discharge_current","bms_max_charge_current","bms_max_discharge_current"],grid:["grid_power","grid_frequency","grid_l1_voltage","grid_l2_voltage","grid_l3_voltage"],load:["load_power","load_l1_power","load_l2_power","load_l3_power"],inverter:["inverter_temperature","output_power","output_l1_current","output_l2_current","output_l3_current","generator_total_hours","generator_day_hours"],generator:["generator_total_hours","generator_day_hours"]};
-  const options=(preferred[groups[0]]||[]).map(key=>items.find(i=>i.key===key)).filter(i=>i&&known.has(i.key));if(!options.length)return;
+  const options=(preferred[groups[0]]||[]).filter(key=>!key.startsWith("generator_")).map(key=>items.find(i=>i.key===key)).filter(i=>i&&known.has(i.key));if(!options.length)return;
   const panel=element("details","product-analytics product-equipment-history");panel.appendChild(element("summary","","Динаміка параметрів"));
   const select=element("select","");select.setAttribute("aria-label","Показник обладнання");for(const i of options){const opt=element("option","",i.label);opt.value=i.key;select.appendChild(opt);}select.value=options[0].key;
   const period=element("select","");period.setAttribute("aria-label","Період обладнання");for(const [v,label] of [[24,"24 години"],[72,"3 доби"],[168,"7 діб"]]){const opt=element("option","",label);opt.value=String(v);period.appendChild(opt);}const custom=element("option","","Спільний інтервал");custom.value="custom";period.appendChild(custom);
@@ -1976,6 +2001,7 @@ function renderGeneratorHistory(cycle,host){
 }
 function storedQuality(record){
   if(!record||(record.value_decimal==null||record.value_decimal==="")&&!(record.metadata_report&&record.raw_value))return "Немає запису";
+  if(record.gen_counter_sum)return "Сума лічильників Deye №1 + №2";
   if(record.paired_estimate)return "Узгоджена сума звітів · не підтверджений підсумок";
   if(record.last_accepted_report)return (record.signal_key==="bms_current"||record.source_field==="p3_0119"?"Останній прийнятий звіт · напрямок не підтверджено":"Останній прийнятий звіт BMS")+(record.freshness_state&&record.freshness_state!=="online"?" · не актуальний":"");
   if(record.metadata_report)return "Фізичний звіт · код/значення";
@@ -2033,11 +2059,11 @@ async function renderGroup(groups, title, cycle) {
     }
     (load?renderLoadProfile:grid?renderGridDay:renderBatteryHistory)(host,cycle,sharedDevice?[...devices].sort((a,b)=>a.slot_no-b.slot_no):[],liveReports).catch(()=>{if(current(cycle))host.textContent="Історія недоступна.";});
   }
+  let genValues=null;
   if(groups.includes("generator")){
-    const devices=await fetchParallelDevices(cycle).catch(()=>[]);
+    const devices=await fetchParallelDevices(cycle,true).catch(()=>[]);
     if(!current(cycle))return;
-    const selected=devices?.find(d=>Number(d.slot_no)===Number(state.selectedSlotNo)&&(!state.selectedDeviceKey||d.device_key===state.selectedDeviceKey));
-    if(selected&&!selected.telemetry_error){projectedValues=selected.values;projectedSlot=Number(selected.slot_no);}
+    genValues=generatorCatalog(devices);
   }
   const known = verifiedKeys();
   const keys = items.filter(i => known.has(i.key)||(battery&&i.key==="bms_current")).map(i => i.key);
@@ -2067,6 +2093,7 @@ async function renderGroup(groups, title, cycle) {
   // The dedicated BMS response retains precedence over generic cell readings.
   if(cellValues)Object.assign(values,cellValues);
   if(projectedValues)mergeProjectedReports(values,projectedValues,groups,projectedSlot);
+  if(genValues){for(const key of Object.keys(projectedMetrics))if(key.startsWith("generator_"))delete values[key];Object.assign(values,genValues);}
   if(latestFailed)message("Частина показників недоступна","Останні значення з MySQL не вдалося отримати повністю.",true);
   if(cellsFailed)message("Комірки АКБ","Покоміркові записи недоступні.",true);
   if (!current(cycle)) return;
@@ -2132,14 +2159,14 @@ async function renderGroup(groups, title, cycle) {
     add(info, element("strong", "", safeLabel),
       element("small", "", metric.key),
       element("time","subtle metric-timestamp",
-        record && record.observed_at_utc ?
+        record?.gen_counter_sum ? record.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · ") : record && record.observed_at_utc ?
           time(record.observed_at_utc) : "Час відсутній"),
       element("small","stored-quality",storedQuality(record)));
     const val = element("div", "metric-reading");
     add(val, element("span", "number" + (hasValue ? "" : " unknown"),
         numericValue ? pretty(Number(record.value_decimal), 3) : textValue ? record.raw_value : "—"),
       element("small", "", hasValue ? record.unit || "" : "Немає значення"));
-    row.title = hasValue ? "Запис MySQL · " + time(record.observed_at_utc) :
+    row.title = record?.gen_counter_sum ? "Сума двох записів MySQL" : hasValue ? "Запис MySQL · " + time(record.observed_at_utc) :
       "Параметр поки не має збереженого вимірювання";
     add(row, info, val);
     entries.push({row, group:itemGroups.get(metric.key), text: (metric.label + " " + metric.key).toLocaleLowerCase("uk")});
@@ -2170,5 +2197,5 @@ async function renderGroup(groups, title, cycle) {
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
   }
-  root.RakursEquipmentRoutes=Object.freeze({create,currentBatteryReport,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems});
+  root.RakursEquipmentRoutes=Object.freeze({create,currentBatteryReport,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog});
 })(window);

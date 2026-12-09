@@ -1514,7 +1514,8 @@ def run():
                             assert "Дозвіл увімкнення інвертора" in page.locator(".modbus-table tbody").inner_text()
                         if route=="inverter":
                             hours=page.locator(".product-metric-catalog .metric").filter(has_text="generator_total_hours")
-                            assert hours.count()==1 and "0,5 год" in hours.inner_text().replace("\n"," ")
+                            assert hours.count()==1 and "5162,3год" in "".join(hours.inner_text().split())
+                            assert "Сума лічильників Deye №1 + №2" in hours.inner_text()
                         if route=="load":
                             panel=page.locator(".load-profile")
                             peak=panel.get_by_role("button",name="Макс. 5-хв середнє",exact=False)

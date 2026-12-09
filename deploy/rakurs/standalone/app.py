@@ -3646,6 +3646,19 @@ def parallel_archive_frame():
                     sample["cursor_lag_us"]=(at-stamp)//timedelta(microseconds=1)
                 sample.pop("signal_id",None)
                 item["values"][sample["signal_key"]] = sample
+    if request.args.get("group") == "overview":
+        from .gen_history import archive_frame, FIELDS
+        # Do not fall back to unverified signal rows for GEN, including
+        # field-only channels with no registered signal ID.
+        for item in output:
+            for key in FIELDS:
+                item["values"].pop(key,None)
+        try:
+            reports=archive_frame(rows,devices,at,mode)
+            for item in output:
+                item["values"].update(reports.get(item["slot_no"],{}))
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError,OSError):
+            LOGGER.warning("GEN archive frame unavailable")
     return jsonify(serialize({"data_source":"mysql","at":at,"devices":output,
                               "aggregate_verified":False,"frame_mode":mode}))
 

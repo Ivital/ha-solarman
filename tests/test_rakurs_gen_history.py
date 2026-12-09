@@ -4,7 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
-from standalone.gen_history import point,FIELDS,combine
+from standalone.gen_history import point,FIELDS,combine,archive_frame
 
 class GeneratorHistoryTests(unittest.TestCase):
     def setUp(self):
@@ -37,6 +37,17 @@ class GeneratorHistoryTests(unittest.TestCase):
         self.assertEqual(len(result["sample_times_utc"]),2)
         self.assertIsNone(combine("generator_energy_total",{"1":a})["value_decimal"])
         self.assertIsNone(combine("generator_energy_total",{"1":a,"2":dict(b,sample_at_utc=self.lo+timedelta(seconds=121))})["value_decimal"])
+    def test_archive_field_only_power(self):
+        devices=[{"id":1,"kind":"inverter","slot_no":1,"member_verified":1,"transport_verified":1}]
+        row=dict(self.row("1234","W"),device_id=1,field_key="p3_0219")
+        def read_rows(sql,params):
+            self.assertIn("rakurs_modbus_field_samples",sql)
+            self.assertIn("rakurs_modbus_poll_fingerprints",sql)
+            return [row]
+        result=archive_frame(read_rows,devices,self.lo,"exact")[1]["generator_power"]
+        self.assertEqual(result["value_decimal"],Decimal("1.234"))
+        self.assertEqual(result["cursor_lag_us"],0)
+        self.assertEqual(result["archive_evidence_state"],"recorded")
     def test_catalog(self):
         self.assertEqual(len(FIELDS),12)
 
