@@ -107,6 +107,10 @@ def provisional_balance(values, first, last):
         selected[did] = dict(pv_power=pv, battery_power=bat, load_power=load, grid_power=grid)
     if len(set(grid_sources)) != 1:
         return dict(fail, reason="mixed_grid_sources")
+    # External CT belongs to MASTER only, not two independent branches.
+    # Do not publish a double-counted legacy estimate.
+    if grid_sources[0]=="external_ct_report":
+        return dict(fail,reason="external_ct_requires_master_policy")
     totals = {key: sum(selected[did][key] for did in (1,2)) / Decimal(1000)
               for key in selected[1]}
     pv, load, bat, grid = (totals[k] for k in
@@ -121,6 +125,60 @@ def provisional_balance(values, first, last):
             "span_seconds":(last-first).total_seconds(),
             "totals":totals, "incoming":incoming, "outgoing":outgoing,
             "residual":residual, "threshold":threshold, "review":abs(residual)>threshold}
+
+
+def topology_balance(values, first, last):
+    """Explicit, uncommissioned site-boundary hypotheses from the same batch.
+
+    GEN is the operator-selected MASTER report; CT is MASTER only. Native
+    grid sums are a separate hypothesis, never silently substituted for CT.
+    Signs and electrical boundary still require physical commissioning.
+    """
+    fail={"state":"unavailable","estimated":True,"physical_verified":False,
+          "sign_verified":False,"method":"paired_master_gen_grid_hypotheses_v1"}
+    def value(slot,key):
+        return numeric(values.get(slot,{}).get(key,{}).get("value"))
+    gen=value(1,"p3_0219")
+    if gen is None or abs(gen)>120000:
+        return dict(fail,reason="missing_or_invalid_master_gen")
+    totals={}
+    for key,field in (("pv_power","p3_0220"),("load_power","p3_0211"),("battery_power","p3_0156")):
+        readings=[value(i,field) for i in (1,2)]
+        if any(v is None or abs(v)>120000 for v in readings):
+            return dict(fail,reason="missing_or_invalid_branch_power")
+        if key!="battery_power" and any(v<0 for v in readings):
+            return dict(fail,reason="invalid_branch_direction")
+        totals[key]=sum(readings)/Decimal(1000)
+    totals["generator_power"]=gen/Decimal(1000)
+    def scenario(grid,source):
+        if grid is None:
+            return {"state":"unavailable","grid_source":source,"reason":"missing_or_ambiguous_grid"}
+        t=dict(totals,grid_power=grid/Decimal(1000))
+        pv,load,bat,g,generator=(t[k] for k in ("pv_power","load_power","battery_power","grid_power","generator_power"))
+        incoming=pv+max(0,bat)+max(0,g)+max(0,generator)
+        outgoing=load+max(0,-bat)+max(0,-g)+max(0,-generator)
+        residual=incoming-outgoing
+        threshold=max(Decimal("0.2"),Decimal("0.05")*max(incoming,outgoing))
+        return {"state":"available","grid_source":source,"totals":t,"incoming":incoming,
+                "outgoing":outgoing,"residual":residual,"threshold":threshold,"review":abs(residual)>threshold}
+    native=[]
+    for slot in (1,2):
+        matches=[numeric(item.get("value")) for key,item in values.get(slot,{}).items()
+                 if item.get("signal_key")=="grid_power" and FIELD_LAYOUT.get(key)==(604,"W")]
+        if len(matches)!=1 or matches[0] is None or abs(matches[0])>120000:
+            native=[]
+            break
+        native.append(matches[0])
+    ct=value(1,"p3_0179")
+    if ct is not None and abs(ct)>120000:
+        ct=None
+    scenarios={"native":scenario(sum(native) if len(native)==2 else None,"native_branch_sum"),
+               "master_ct":scenario(ct,"master_external_ct")}
+    return dict(fail,state="available" if any(s["state"]=="available" for s in scenarios.values()) else "unavailable",
+                first_at=first,at=last,span_seconds=(last-first).total_seconds(),
+                generator_source="master_only",generator_sign_hypothesis="positive_input",
+                grid_sign_hypothesis="positive_import",battery_sign_hypothesis="positive_discharge",
+                branch_aggregation_verified=False,scenarios=scenarios)
 
 
 def battery_summary(values):
@@ -230,7 +288,8 @@ def build_report(devices, batch, frames, raw, evidence, now):
             "aggregation_verified":False,"physical_loss_verified":False,
             "devices":[{"device_id":n,"fields":values[n]} for n in (1,2)],
             "battery":battery_summary(values),
-            "provisional_balance":provisional_balance(values,stamps[0],stamps[1] if wide else stamps[-1])}
+            "provisional_balance":provisional_balance(values,stamps[0],stamps[1] if wide else stamps[-1]),
+            "topology_balance":topology_balance(values,stamps[0],stamps[1] if wide else stamps[-1])}
 
 
 def load_paired_snapshot(query, devices, now):

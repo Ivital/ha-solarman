@@ -86,6 +86,38 @@ class PairedSnapshotTests(unittest.TestCase):
         self.assertEqual(b["residual"],Decimal(".46"))
         self.assertTrue(b["review"])
 
+    def test_topology_balance_master_gen_and_master_ct_only(self):
+        fields={1:{},2:{}}
+        for slot in (1,2):
+            for key,v in (("p3_0220",2000),("p3_0211",3500),("p3_0156",500)):
+                fields[slot][key]={"value":Decimal(v)}
+            fields[slot]["p3_0184"]={"value":Decimal(500),"signal_key":"grid_power"}
+        fields[1]["p3_0219"]={"value":Decimal(1000)}
+        fields[2]["p3_0219"]={"value":Decimal(9000)}
+        fields[1]["p3_0179"]={"value":Decimal(1000)}
+        fields[2]["p3_0179"]={"value":Decimal(8000)}
+        r=ps.topology_balance(fields,NOW,NOW)
+        self.assertFalse(r["physical_verified"])
+        self.assertFalse(r["sign_verified"])
+        for mode in ("native","master_ct"):
+            s=r["scenarios"][mode]
+            self.assertEqual(s["totals"]["generator_power"],1)
+            self.assertEqual(s["totals"]["grid_power"],1)
+            self.assertEqual(s["incoming"],7)
+            self.assertEqual(s["residual"],0)
+        fields[1]["p3_0219"]["value"]=Decimal(-1000)
+        self.assertEqual(ps.topology_balance(fields,NOW,NOW)["scenarios"]["master_ct"]["outgoing"],8)
+        del fields[1]["p3_0219"]
+        self.assertEqual(ps.topology_balance(fields,NOW,NOW)["reason"],"missing_or_invalid_master_gen")
+
+    def test_ct_only_legacy_sum_rejected_and_no_slave_fallback(self):
+        fields={i:{k:{"value":Decimal(0)} for k in ("p3_0220","p3_0211","p3_0156","p3_0179","p3_0219")} for i in (1,2)}
+        self.assertEqual(ps.provisional_balance(fields,NOW,NOW)["reason"],"external_ct_requires_master_policy")
+        del fields[1]["p3_0179"]
+        r=ps.topology_balance(fields,NOW,NOW)
+        self.assertEqual(r["scenarios"]["master_ct"]["state"],"unavailable")
+        self.assertEqual(r["scenarios"]["native"]["state"],"unavailable")
+
     def test_partial_wrong_sequence_or_wrong_device_rejected(self):
         self.frames.pop()
         self.assertEqual(self.build()["state"],"incomplete_batch")
