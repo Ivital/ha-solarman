@@ -4,3 +4,6 @@ Remaining: #03 contrast, #08 export context, #10/11 temperature pairing and inde
 
 ## V155 candidate
 #02: both pages use the same dynamic SQL-backed field/address count, with a lightweight summary request. #10: maximum temperature difference from full-resolution mutually nearest unique pairs within 30 s; original times, values and skew exposed. #11: independent per-channel minute extrema; no unrelated null records in plotted series. #03: matching contrast tokens. #20/#21: intrinsic action sizes. Integrated green V153.2 Chromium topology test and added asynchronous comparison regression. Pending CI and live acceptance; #08, #16, #17, #22 and cross-route #13 validation still open.
+
+## V156 candidate
+#08 contextual filenames and PNG header; #12 explicit source key for grid CSV; #13 missing interval quality normalized at shared CSV boundary; #16 bounded true-time full-domain preview, native zoom retained; #17 single-series duplicate legend removed; #22 local horizontal scrolling with 44 px hour targets. All 23 have source-level remediation candidates; not accepted until CI, deploy and repeat live V148 verification. Scope: no telemetry writes or redesign.

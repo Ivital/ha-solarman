@@ -1224,7 +1224,12 @@ def run():
                             assert "3 кВт·год" in hourly.locator(".balance-values").inner_text()
                             assert "оцінені межі" in hourly.locator(".balance-values").inner_text()
                             assert "Валова сума приростів обох гілок" in hourly.inner_text()
-                            assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]
+                            assert hourly.locator(".balance-chart-scroll").bounding_box()["width"] <= hourly.bounding_box()["width"]
+                            if width<=760:
+                                assert hourly.locator(".balance-hour").first.bounding_box()["width"]>=44
+                                assert hourly.locator(".balance-chart-scroll").evaluate("el=>el.scrollWidth>el.clientWidth")
+                            else:
+                                assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]
                             hourly.screenshot(path=str(OUT/f"hourly-balance-{width}-{theme}.png"))
 
                             page.wait_for_selector(".product-comparison-card .product-echarts[data-engine=echarts]")

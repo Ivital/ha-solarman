@@ -1164,3 +1164,9 @@ body[data-theme] #content :is(.settings-fields>.settings-save,.trend-card>.setti
 /* V148 #03, #21: use theme-matched surface and intrinsic action width. */
 body[data-theme] .modbus-stats{color:var(--ux-ink);background:var(--ux-subtle);border-color:var(--ux-line)}
 .rakurs-energy-open-power{justify-self:start;max-width:100%;white-space:normal}
+
+/* V148 #16/#22: actual-time preview, local scroll for touch-sized hours. */
+.product-time-preview{display:block;width:calc(100% - 65px);height:28px;margin:0 14px 4px 51px;cursor:crosshair;border:1px solid var(--ux-line);border-radius:3px;background:var(--ux-subtle)}
+.balance-chart-scroll{min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
+.balance-chart-track{min-width:0}
+@media(max-width:760px){.balance-chart-track{min-width:calc(2.5rem + var(--balance-hour-count,24)*45px)}.balance-hour{min-width:44px}}

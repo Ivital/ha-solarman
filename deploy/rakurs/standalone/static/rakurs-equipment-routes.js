@@ -1442,7 +1442,7 @@ async function renderGridDay(host,cycle,devices){
       svg.appendChild(node("path",{d:path,stroke:colors[k],fill:"none","stroke-width":2.3,"stroke-dasharray":["none","7 3","2 3"][k]}));
     }
     const cursor=node("line",{y1:top,y2:bottom,class:"product-cursor"});svg.appendChild(cursor);
-    const modern=makeProductChart({lines:names.map((label,k)=>({label:"Deye №"+slot+" · "+label,key:"grid_l"+(k+1)+"_voltage",slot,color:colors[k],dashed:k>0,points:samples.map(f=>({observed_at_utc:f.t,value_decimal:f.v[k],unit:"В",quality:f.v[k]==null?"missing":"good",breakBefore:(f.breaks||[]).includes(k)}))})),unit:"В",start,end,bounds:[lo,hi],zoom:true,onSelect:stamp=>select(samples.findIndex(f=>f.t===stamp)),fallback:()=>svg});
+    const modern=makeProductChart({lines:names.map((label,k)=>({label:"Deye №"+slot+" · "+label,key:"grid_l"+(k+1)+"_voltage",device_key:data.device_key||devices.find(d=>Number(d.slot_no)===slot)?.device_key||"",slot,color:colors[k],dashed:k>0,points:samples.map(f=>({observed_at_utc:f.t,value_decimal:f.v[k],unit:"В",quality:f.v[k]==null?"missing":"good",breakBefore:(f.breaks||[]).includes(k)}))})),unit:"В",start,end,bounds:[lo,hi],zoom:true,onSelect:stamp=>select(samples.findIndex(f=>f.t===stamp)),fallback:()=>svg});
     plot.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
     let active=-1;
     function select(i){
