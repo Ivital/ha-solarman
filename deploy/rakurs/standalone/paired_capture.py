@@ -176,6 +176,17 @@ def capture_identity_span(db, devices, slot, address, count, *, heartbeat=None):
     """One archived read on the existing owner socket, with fresh admission."""
     if (slot,address,count) not in IDENTITY_ORDER:
         raise ValueError("Invalid identity refresh span")
+    return _capture_single_span(db,devices,slot,address,count,heartbeat=heartbeat)
+
+
+def capture_recovery_span(db,devices,slot,*,heartbeat=None):
+    """One independent wide power read, never a paired batch or credit."""
+    if slot not in (1,2):
+        raise ValueError("Invalid recovery slot")
+    return _capture_single_span(db,devices,slot,584,125,heartbeat=heartbeat,recovery=True)
+
+
+def _capture_single_span(db,devices,slot,address,count,*,heartbeat=None,recovery=False):
     expected=pair_identity(devices)
     if expected is None or not approved() or not wide_approved(devices):
         return "not_approved"
@@ -202,8 +213,9 @@ def capture_identity_span(db, devices, slot, address, count, *, heartbeat=None):
     if persistent_rtu.quarantined(device["transport"]):
         return "transport_deferred"
     try:
+        options={"wide_snapshot":True} if recovery else {}
         payload=poll_probe(dict(device,function_code=3,register_address=address,
-                                register_count=count))
+                                register_count=count,**options))
         payload=dict(payload,ingest_source=SOURCE)
         item=normalize(payload)
         if (item["device_key"]!=device["device_key"] or item["slave_id"]!=int(device["slave_id"])
@@ -215,7 +227,7 @@ def capture_identity_span(db, devices, slot, address, count, *, heartbeat=None):
     except persistent_rtu.ProbeDeferred:
         return "transport_deferred"
     except (OSError,ValueError,RuntimeError) as exc:
-        LOG.warning("Identity refresh rejected slot=%s address=%s error=%s",slot,address,type(exc).__name__)
+        LOG.warning("%s read rejected slot=%s address=%s error=%s","Recovery" if recovery else "Identity refresh",slot,address,type(exc).__name__)
         return "read_rejected"
     if capture_outbox.active is not None:
         receipt=capture_outbox.active.archive(db,payload,device,persist,

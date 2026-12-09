@@ -140,6 +140,20 @@ class IdentityRefreshTests(unittest.TestCase):
         self.assertEqual(paired.capture_identity_span(self.db,self.devices,1,19,4),"partial")
         self.assertEqual(self.persist.call_args.args[1]["frames"][0]["status"],"timeout")
 
+    def test_independent_recovery_preserves_archive_contract(self):
+        self.assertEqual(paired.capture_recovery_span(self.db,self.devices,2),"saved")
+        config=self.probe.call_args.args[0]
+        self.assertEqual((config["slave_id"],config["register_address"],config["register_count"]),(2,584,125))
+        self.assertTrue(config["wide_snapshot"])
+        payload=self.persist.call_args.args[1]
+        self.assertEqual(payload["poll_uid"],"fixture_test")
+        self.assertEqual(payload["ingest_source"],"rakurs_full_scan")
+        self.assertFalse(payload["fields"] or payload["signals"])
+        self.probe.reset_mock()
+        self.cur.fetchone.side_effect=[{"enabled":1},{"enabled":0}]
+        self.assertEqual(paired.capture_recovery_span(self.db,self.devices,1,heartbeat=MagicMock()),"admission_changed")
+        self.probe.assert_not_called()
+
     def test_identity_disable_and_admission(self):
         self.cur.fetchone.side_effect=[{"enabled":1},{"enabled":0}]
         self.assertEqual(paired.capture_identity_span(self.db,self.devices,1,0,8,heartbeat=MagicMock()),"admission_changed")

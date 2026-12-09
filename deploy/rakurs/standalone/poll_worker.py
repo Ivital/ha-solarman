@@ -471,6 +471,7 @@ class FastPairedScheduler:
         self.counter_next_due=0.0
         self.counter_credits={}
         self.power_credits={}
+        self.recovery_pending=None
         from .paired_capture import IdentityRefreshScheduler
         self.identity_refresh=IdentityRefreshScheduler()
 
@@ -507,7 +508,30 @@ class FastPairedScheduler:
             # Fall back to the established per-device schedule; do not burst retry.
             self.counter_next_due=time.monotonic()+30
 
+    def tick_recovery(self, db):
+        """Consume at most one independent read opportunity after a failed pair."""
+        from .paired_capture import approved, wide_approved, pair_identity, capture_recovery_span
+        expected,slot=self.recovery_pending
+        if not self.interval or not approved() or not persistent_rtu.enabled:
+            self.recovery_pending=None
+            return
+        if persistent_rtu.quarantined():
+            return
+        devices=ready_devices(db)
+        self.recovery_pending=None
+        if pair_identity(devices)!=expected or not wide_approved(devices):
+            return
+        try:
+            result=capture_recovery_span(db,devices,slot,heartbeat=lambda did:runtime(
+                db,"probing",device=did,attempt=True))
+            LOG.info("Independent power recovery slot=%s state=%s",slot,result)
+        finally:
+            self.next_due=max(self.next_due,time.monotonic()+2)
+
     def tick(self, db):
+        if self.recovery_pending is not None:
+            self.tick_recovery(db)
+            return {}
         # Keep the coupled behavior unless explicitly commissioned.
         independent=os.getenv("RAKURS_INDEPENDENT_COUNTER_CLOCK_APPROVED")=="YES"
         if self.interval and os.getenv("RAKURS_IDENTITY_REFRESH_APPROVED")=="YES":
@@ -559,6 +583,14 @@ class FastPairedScheduler:
             if not independent and os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
                 self.tick_counters(db,devices)
             return {ident[0]:(ident,started+self.interval) for ident in expected}
+        # The commissioned wide pair retains its canonical order. Only an
+        # actual failed read that quarantined the socket earns one independent
+        # opportunity for the other member, after the existing quiet period.
+        if (report.get("layout")=="wide_v100" and report["state"] in ("partial","read_rejected")
+                and report["attempted"]>0 and 0<=report["good"]<4
+                and persistent_rtu.quarantined()):
+            self.counter_credits={}
+            self.recovery_pending=(expected,2 if report["good"]%2==0 else 1)
         return {}
 
 
@@ -604,6 +636,7 @@ def run_connected(db,capture_groups):
             fast.identity_refresh.reset()
             fast.reset_counters()
             fast.power_credits={}
+            fast.recovery_pending=None
             background_cycle=0
         else:
             devices=ready_devices(db)
@@ -613,6 +646,7 @@ def run_connected(db,capture_groups):
                 fast.identity_refresh.reset()
                 fast.reset_counters()
                 fast.power_credits={}
+                fast.recovery_pending=None
                 runtime(db,"blocked",error="NO_VERIFIED_GATEWAY")
             elif persistent_rtu.quarantined():
                 runtime(db,None)

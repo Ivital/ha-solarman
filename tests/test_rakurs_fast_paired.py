@@ -59,6 +59,53 @@ class FastPairedTests(unittest.TestCase):
             scheduler.tick(self.db)
             capture.assert_called_once()
 
+    def test_recovery_other_slot_after_quiet_without_paired_credit(self):
+        for good,slot in ((0,2),(1,1),(2,2),(3,1)):
+            scheduler=worker.FastPairedScheduler(15)
+            self.now=100
+            quiet=[False]
+            def fail(*args,**kwargs):
+                quiet[0]=True
+                return dict(layout="wide_v100",state="partial",attempted=good+1,saved=good+1,good=good)
+            with (
+                patch.dict(os.environ,{"RAKURS_WIDE_PAIRED_APPROVED":"YES","RAKURS_IDENTITY_REFRESH_APPROVED":"NO"}),
+                patch.object(worker.time,"monotonic",side_effect=lambda:self.now),
+                patch.object(worker,"ready_devices",return_value=self.devices),
+                patch.object(worker.persistent_rtu,"enabled",True),
+                patch.object(worker.persistent_rtu,"quarantined",side_effect=lambda *args:quiet[0]),
+                patch.object(paired,"capture_paired_snapshot",side_effect=fail) as batch,
+                patch.object(paired,"capture_recovery_span",return_value="saved") as recovery,
+            ):
+                self.assertEqual(scheduler.tick(self.db),{})
+                self.assertEqual(scheduler.recovery_pending[1],slot)
+                self.now=104
+                self.assertEqual(scheduler.tick(self.db),{})
+                recovery.assert_not_called()
+                quiet[0]=False
+                self.now=106
+                self.assertEqual(scheduler.tick(self.db),{})
+                self.assertEqual(recovery.call_args.args[2],slot)
+                self.assertIsNone(scheduler.recovery_pending)
+                self.assertEqual(scheduler.power_credits,{})
+                scheduler.tick(self.db)
+                recovery.assert_called_once()
+                batch.assert_called_once()
+
+    def test_recovery_cancels_on_configuration_change(self):
+        scheduler=worker.FastPairedScheduler(15)
+        scheduler.recovery_pending=(paired.pair_identity(self.devices),2)
+        changed=[dict(d,gateway_port=50005) for d in self.devices]
+        with (
+            patch.object(worker,"ready_devices",return_value=changed),
+            patch.object(worker.persistent_rtu,"enabled",True),
+            patch.object(worker.persistent_rtu,"quarantined",return_value=False),
+            patch.dict(os.environ,{"RAKURS_WIDE_PAIRED_APPROVED":"YES"}),
+            patch.object(paired,"capture_recovery_span") as recovery,
+        ):
+            self.assertEqual(scheduler.tick(self.db),{})
+            self.assertIsNone(scheduler.recovery_pending)
+            recovery.assert_not_called()
+
     def test_approval_and_pair_required(self):
         scheduler=worker.FastPairedScheduler(15)
         with (
