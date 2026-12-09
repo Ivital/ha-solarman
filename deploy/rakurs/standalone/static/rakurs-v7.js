@@ -727,7 +727,7 @@
    const usePaired=pairedMode;
    activePaired=usePaired;activePairReport=paired;
    historyNote.textContent=usePaired?"MySQL · Спільна координата фізичного пакета. Будинок, АКБ і мережа — розрахункова сума; SOC — Deye №1. Архівний кадр читається окремо.":"MySQL · Усі графіки на спільній осі; середні за інтервал до 5 хв. SOC — Deye №1. Архівний кадр читається окремо.";
-   const commonRequest=usePaired?null:Promise.resolve().then(()=>{
+   const commonRequest=usePaired||!hasRange||!planned.some(item=>!item.frameOnly)?null:Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
     return M.loadAlignedHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision,(done,total)=>{if(!scope.cancelled&&current===revision&&chartbox.firstElementChild)chartbox.firstElementChild.textContent="Завантаження архіву… "+done+" / "+total;});
    });

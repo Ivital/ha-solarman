@@ -454,6 +454,71 @@ def collector_health():
 
 
 
+def telemetry_observation_state(now, raw, decoded):
+    """Fresh observations are not a claim about process health or all fields."""
+    def age(stamp):
+        if not isinstance(stamp, datetime):
+            return None
+        if stamp.tzinfo is not None:
+            stamp=stamp.astimezone(timezone.utc).replace(tzinfo=None)
+        return (now-stamp).total_seconds()
+    r,d=age(raw),age(decoded)
+    raw_fresh=r is not None and 0<=r<=120
+    decoded_fresh=d is not None and 0<=d<=120
+    state=("fresh" if raw_fresh and decoded_fresh else
+           "raw_only" if raw_fresh else "decoded_only" if decoded_fresh else
+           "invalid_time" if any(v is not None and v<0 for v in (r,d)) else
+           "stale" if r is not None or d is not None else "no_data")
+    return {"state":state,"raw_fresh":raw_fresh,"decoded_fresh":decoded_fresh,
+            "last_raw_utc":raw,"last_decoded_utc":decoded,"threshold_seconds":120}
+
+
+def telemetry_observations():
+    """Bounded physical-slot probes: recent successful wire read and current PV binding.
+    PV is a continuously polled sentinel, including a measured zero at night.
+    Missing or mismatched evidence must not be replaced by a legacy sample.
+    """
+    now=datetime.now(timezone.utc).replace(tzinfo=None)
+    result=[]
+    try:
+        devices=parallel_registered_devices()
+        for d in devices:
+            if not (d.get("member_verified") and d.get("transport_verified")):
+                continue
+            raw=one("SELECT /*+ MAX_EXECUTION_TIME(700) */ p.observed_at_utc "
+                    "FROM rakurs_modbus_poll_runs p "
+                    "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+                    "WHERE p.device_id=%s AND p.slave_id=%s AND p.ingest_source='rakurs_poll_worker' "
+                    "AND p.transport IN ('gateway','modbus-tcp') AND p.status='complete' AND p.quality='good' "
+                    "AND p.request_count=p.response_count AND p.response_count>0 AND p.exception_count=0 "
+                    "AND p.observed_at_utc >= %s "
+                    "ORDER BY p.observed_at_utc DESC,p.id DESC LIMIT 1",
+                    (d["id"],d.get("modbus_address"),now-timedelta(minutes=10)))
+            decoded=one("SELECT /*+ MAX_EXECUTION_TIME(700) */ m.observed_at_utc FROM rakurs_signals s "
+                "STRAIGHT_JOIN rakurs_samples m FORCE INDEX(PRIMARY) ON m.device_id=%s AND m.signal_id=s.id "
+                "STRAIGHT_JOIN rakurs_decoder_bindings b FORCE INDEX(uq_decoder_signal) ON b.device_id=m.device_id AND b.signal_id=s.id "
+                "AND b.enabled=1 AND b.serial_number=%s "
+                "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=b.device_id AND e.field_id=b.field_id "
+                "AND e.observed_at_utc=m.observed_at_utc AND e.signal_id=s.id AND e.mapping_revision=b.mapping_revision "
+                "STRAIGHT_JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
+                "AND fs.observed_at_utc=e.observed_at_utc AND fs.quality='good' "
+                "AND fs.ingest_source='rakurs_verified_decoder' AND fs.value_decimal IS NOT NULL "
+                "WHERE s.signal_key='pv_power' AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
+                "AND m.value_decimal IS NOT NULL AND m.observed_at_utc >= %s "
+                "ORDER BY m.observed_at_utc DESC LIMIT 1",(d["id"],d.get("serial_number"),now-timedelta(minutes=10)))
+            result.append({"slot_no":d["slot_no"],"device_key":d["device_key"],
+                **telemetry_observation_state(datetime.now(timezone.utc).replace(tzinfo=None),(raw or {}).get("observed_at_utc"),(decoded or {}).get("observed_at_utc"))})
+    except (pymysql.MySQLError, KeyError, TypeError):
+        LOGGER.warning("Telemetry observation probe unavailable",exc_info=True)
+        return {"state":"unavailable","devices":[],"decoder_ready":False,"live_ready":False}
+    slots={d["slot_no"] for d in result if d["state"]=="fresh"}
+    decoded_slots={d["slot_no"] for d in result if d["decoded_fresh"]}
+    return {"state":"fresh" if slots=={1,2} else "partial" if slots or decoded_slots else
+            "raw_only" if any(d["raw_fresh"] for d in result) else "stale_or_unknown",
+            "devices":result,"decoder_ready":decoded_slots=={1,2},"live_ready":slots=={1,2},
+            "sentinel":"pv_power","lookback_seconds":600}
+
+
 def status_inventory():
     devices = one("SELECT COUNT(*) AS n FROM rakurs_devices")
     signals = one(
@@ -471,6 +536,8 @@ def status():
     total_signals = signals["n"] if signals else 0
     # Always check live collector health, even on an inventory cache hit.
     collector = collector_health()
+    observation = telemetry_observations()
+    collector["telemetry_decoder_ready"]=observation["decoder_ready"]
     return jsonify({
         "data_source": "mysql", "mode": "real", "database": SCHEMA,
         "mysql_host": HOST,
@@ -483,7 +550,8 @@ def status():
         "stored_signal_count": total_signals,
         # The current archive mixes unverified sources; raw probes are not decoded ingest.
         "stored_samples_provenance_verified": False,
-        "live_telemetry_ready": False,
+        "live_telemetry_ready": observation["live_ready"],
+        "telemetry_observation":serialize(observation),
         "collector_active": collector["collector_active"],
         "collector": serialize(collector), "physical_topology_verified": False,
         "register_semantics_verified": False,
@@ -534,34 +602,19 @@ def parallel_comparison():
     samples = rows("SELECT m.observed_at_utc AS t,m.device_id,s.signal_key,m.value_decimal AS v" +
                    filters + "AND m.observed_at_utc BETWEEN %s AND %s ORDER BY m.observed_at_utc",
                    args + (start, end))
-    slots = {d["id"]: d["slot_no"]-1 for d in devices}
-    aligned = {}
+    slots = {d["id"]: int(d["slot_no"]) for d in devices}
+    frames, conflicts = {}, set()
     for row in samples:
-        values = aligned.setdefault(row["t"], [None]*6)
-        values[keys.index(row["signal_key"])*2+slots[row["device_id"]]] = row["v"]
-    # Retain actual frames including per-channel extrema, transitions to missing
-    # and the largest simultaneous temperature difference before thinning.
-    selected, buckets = set(), {}
-    peak, largest, previous = None, None, None
-    for stamp, values in aligned.items():
-        if None not in values[:2]:
-            delta = abs(values[0]-values[1])
-            if largest is None or delta > largest:
-                peak, largest = stamp, delta
-        if previous is not None and any((a is None)!=(b is None) for a,b in zip(aligned[previous],values)):
-            selected.update((previous,stamp))
-        buckets.setdefault(stamp.replace(second=0,microsecond=0), []).append(stamp)
-        previous = stamp
-    for group in buckets.values():
-        selected.update((group[0],group[-1]))
-        for i in range(6):
-            valid = [s for s in group if aligned[s][i] is not None]
-            if valid:
-                selected.update((min(valid,key=lambda s:aligned[s][i]),max(valid,key=lambda s:aligned[s][i])))
-    if peak is not None:
-        selected.add(peak)
-    return jsonify(serialize({"start":start,"end":end,"peak":peak,
-                              "frames":[{"t":s,"v":aligned[s]} for s in sorted(selected)]}))
+        slot=slots.get(row["device_id"])
+        key=row["signal_key"]
+        if slot not in (1,2) or key not in keys:
+            continue
+        value=inverter_sample_value(key,"°C" if key=="inverter_temperature" else "кВт",row["v"])
+        if value is not None:
+            insert_exact_sample(frames,conflicts,row["t"],slot,key,value)
+    from .temporal_alignment import inverter_comparison_preview
+    preview=inverter_comparison_preview(frames,keys)
+    return jsonify(serialize({"start":start,"end":end,**preview}))
 
 
 
@@ -903,8 +956,13 @@ def grid_day():
     start, end = (d.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
                   for d in (day, day+timedelta(days=1)))
     devices = parallel_registered_devices()
-    result = {"start":start, "end":end, "frames":[], "plot":[], "gaps":[], "peak":None}
-    if not devices:
+    slot=request.args.get("slot","1")
+    if slot not in ("1","2"):
+        abort(400,description="Некоректне джерело напруги")
+    device=next((d for d in devices if str(d["slot_no"])==slot),None)
+    result = {"start":start, "end":end, "frames":[], "plot":[], "gaps":[], "peak":None,
+              "slot_no":int(slot),"device_key":device["device_key"] if device else None}
+    if not device:
         return jsonify(serialize(result))
     # A row is one exact UTC timestamp. Each value keeps its physical unit.
     columns = ",".join("MAX(CASE WHEN s.signal_key=%s AND s.unit IN (%s,%s) "
@@ -916,7 +974,7 @@ def grid_day():
                   "AND s.signal_key IN (%s,%s,%s,%s,%s,%s) AND m.quality='good' AND m.value_decimal IS NOT NULL "
                   "GROUP BY m.observed_at_utc HAVING v0 IS NOT NULL OR v1 IS NOT NULL OR v2 IS NOT NULL "
                   "ORDER BY m.observed_at_utc",
-                  tuple(v for entry in GRID_ANALYSIS_SIGNALS for v in entry)+(devices[0]["id"],start,end)+keys)
+                  tuple(v for entry in GRID_ANALYSIS_SIGNALS for v in entry)+(device["id"],start,end)+keys)
     if not frames:
         return jsonify(serialize(result))
     intervals = sorted((b["t"]-a["t"]).total_seconds() for a,b in zip(frames,frames[1:]))
@@ -4334,8 +4392,23 @@ def modbus_coverage(data):
     return result
 
 
+def modbus_catalog_counts(fields):
+    addresses=set()
+    for field in fields:
+        value=field.get("registers_json")
+        if isinstance(value,str):
+            try:value=json.loads(value)
+            except (ValueError,TypeError):continue
+        if isinstance(value,list):
+            addresses.update(n for n in value if type(n) is int and 0<=n<=65535)
+    return {"field_count":len(fields),"unique_field_addresses":len(addresses)}
+
+
 @app.get("/api/v1/modbus-fields")
 def modbus_fields():
+    if request.args.get("summary")=="1":
+        fields=rows("SELECT registers_json FROM rakurs_modbus_fields")
+        return jsonify({"data_source":"mysql","catalog":modbus_catalog_counts(fields)})
     selected = selected_overview_device_id()
     data=latest_modbus_fields(selected if selected is not None else -1)
     coverage=modbus_coverage(data)
@@ -4343,7 +4416,7 @@ def modbus_fields():
     return jsonify({
         "data_source":"mysql","count":len(data),
         "register_count":found["n"] if found else 0,
-        "fields":serialize(data),"coverage":coverage,"primary_device_id":selected,
+        "fields":serialize(data),"catalog":modbus_catalog_counts(data),"coverage":coverage,"primary_device_id":selected,
         "aggregate_verified":False,
     })
 

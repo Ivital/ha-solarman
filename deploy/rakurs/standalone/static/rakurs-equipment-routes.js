@@ -1365,7 +1365,7 @@ async function renderLoadProfile(host,cycle,devices){
         }));
         // No single-inverter archive action for a derived interval.
       }
-      const points=frames.map(f=>({observed_at_utc:f.t,value_decimal:f.state==="full"?f.v[0]:null,unit:"кВт",quality:"estimated",source_kind:"common_interval_mean",interval_start_utc:f.interval_start,interval_end_utc:f.interval_end}));
+      const points=frames.map(f=>({observed_at_utc:f.t,value_decimal:f.state==="full"?f.v[0]:null,unit:"кВт",quality:f.state==="full"&&f.v[0]!=null?"estimated":"missing",source_kind:"common_interval_mean",interval_start_utc:f.interval_start,interval_end_utc:f.interval_end}));
       const start=hour===null?Date.parse(data.start):Date.parse(frames[0].interval_start);
       const end=hour===null?Date.parse(data.end):Date.parse(frames.at(-1).interval_end);
       const chart=makeProductChart({lines:[{label:"Спільне навантаження · середнє",key:"load_power",points}],unit:"кВт",start,end,band,maxGap:301000,area:true,zoom:true,intervalSelection:true,onSelect:(stamp,ms)=>inspect(ms,stamp)});
@@ -1384,11 +1384,12 @@ async function renderLoadProfile(host,cycle,devices){
 }
 
 async function renderGridDay(host,cycle,devices){
-  const device=devices?.[0];
+  const device=devices?.find(d=>Number(d.slot_no)===1)||devices?.[0];
   if(!device){host.textContent="Немає зареєстрованого інвертора.";return;}
   const dates=Object.values(device.values||{}).map(r=>Date.parse(r.observed_at_utc)).filter(Number.isFinite);
   const head=element("div","grid-day-head"),controls=element("div","grid-day-controls");
   const day=settingsField(controls,"Доба за Києвом",sharedDay(dates.length?Math.max(...dates):Date.now()),"date");
+  const source=settingsField(controls,"Джерело фазної напруги",String(device.slot_no),"select",devices.map(d=>[String(d.slot_no),"Deye №"+d.slot_no]));
   const peak=element("button","rv7-range","Найбільша різниця між фазами");peak.type="button";peak.disabled=true;
   const body=element("div","grid-day-body");
   controls.appendChild(peak);add(head,element("h2","","Напруга трьох фаз"),controls);add(host,head,body);
@@ -1398,9 +1399,11 @@ async function renderGridDay(host,cycle,devices){
     body.textContent="Читання архіву…";
     if(!day.value){body.textContent="Оберіть добу.";return;}
     let data;
-    try{data=await api("/grid/day?day="+encodeURIComponent(day.value));}
+    const slot=Number(source.value);
+    try{data=await api("/grid/day?"+new URLSearchParams({day:day.value,slot:String(slot)}));}
     catch(error){if(current(cycle)&&token===rev)body.textContent="Архів напруги недоступний.";return;}
     if(!current(cycle)||token!==rev)return;
+    if(data.slot_no!=null&&Number(data.slot_no)!==slot){body.textContent="Джерело архіву не відповідає вибору.";return;}
     const frames=data.frames||[],indices=data.plot||[];
     if(!indices.length){body.textContent="За цю добу немає вимірювань фазної напруги.";return;}
     const start=Date.parse(data.start),end=Date.parse(data.end);
@@ -1410,7 +1413,7 @@ async function renderGridDay(host,cycle,devices){
     const stats=element("div","grid-day-stats"),plot=element("div",""),inspection=element("div","grid-inspect");
     const gapBox=element("div","grid-day-coverage"),strip=element("div","grid-gap-strip"),gapInfo=element("p","subtle");
     add(gapBox,element("strong","","Записи фазної напруги"),strip,gapInfo);
-    body.replaceChildren(stats,plot,gapBox,inspection);
+    body.replaceChildren(element("p","subtle","Джерело фазної напруги, таблиці та прогалин: Deye №"+slot),stats,plot,gapBox,inspection);
     const names=["L1","L2","L3"],colors=["#3279db","#b86d0c","#148275"];
     const samples=indices.map(i=>frames[i]),ts=samples.map(f=>Date.parse(f.t));
     const voltage=samples.flatMap(f=>f.v.slice(0,3).filter(v=>v!=null).map(Number));
@@ -1439,7 +1442,7 @@ async function renderGridDay(host,cycle,devices){
       svg.appendChild(node("path",{d:path,stroke:colors[k],fill:"none","stroke-width":2.3,"stroke-dasharray":["none","7 3","2 3"][k]}));
     }
     const cursor=node("line",{y1:top,y2:bottom,class:"product-cursor"});svg.appendChild(cursor);
-    const modern=makeProductChart({lines:names.map((label,k)=>({label,color:colors[k],dashed:k>0,points:samples.map(f=>({observed_at_utc:f.t,value_decimal:f.v[k],breakBefore:(f.breaks||[]).includes(k)}))})),unit:"В",start,end,bounds:[lo,hi],zoom:true,onSelect:stamp=>select(samples.findIndex(f=>f.t===stamp)),fallback:()=>svg});
+    const modern=makeProductChart({lines:names.map((label,k)=>({label:"Deye №"+slot+" · "+label,key:"grid_l"+(k+1)+"_voltage",device_key:data.device_key||devices.find(d=>Number(d.slot_no)===slot)?.device_key||"",slot,color:colors[k],dashed:k>0,points:samples.map(f=>({observed_at_utc:f.t,value_decimal:f.v[k],unit:"В",quality:f.v[k]==null?"missing":"good",breakBefore:(f.breaks||[]).includes(k)}))})),unit:"В",start,end,bounds:[lo,hi],zoom:true,onSelect:stamp=>select(samples.findIndex(f=>f.t===stamp)),fallback:()=>svg});
     plot.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
     let active=-1;
     function select(i){
@@ -1496,6 +1499,7 @@ async function renderGridDay(host,cycle,devices){
     peak.disabled=peakIndex<0;peak.onclick=()=>{sharedCursor(samples[peakIndex].t);select(peakIndex);gapInfo.textContent="Найбільша різниця за добу · "+fmt(spread(samples[peakIndex]),"В")+" · "+time(samples[peakIndex].t);};
     select(samples.length-1);
   }
+  source.addEventListener("change",refresh);
   day.addEventListener("change",()=>{chooseDay(day.value);refresh();});await refresh();
 }
 
@@ -1893,7 +1897,7 @@ async function renderGroup(groups, title, cycle) {
   const items = extendItems(groupItems(groups),groups);
   const solar=groups[0]==="pv";
   section(solar||["battery","grid","load"].includes(groups[0])?title:title + " · Deye №" + state.selectedSlotNo,
-    solar?"Два інвертори · архів генерації та сонячний ресурс":items.length + " параметрів · останні збережені показники");
+    solar?"Два інвертори · архів генерації та сонячний ресурс":"Параметри: "+items.length+" · останні збережені показники");
   if (!items.length) {
     main.appendChild(createEmpty("Каталог недоступний", "Не вдалося прочитати реєстр."));
     return;

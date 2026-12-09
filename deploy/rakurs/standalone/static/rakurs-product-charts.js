@@ -219,13 +219,39 @@
   if(!numeric&&/^[\s\u0000-\u001f]*[=+@-]|^[\t\r\n]/.test(s))s="'"+s;
   return '"'+s.replace(/"/g,'""')+'"';
  }
+ // Stable, self-describing exports: no invented device attribution.
+ function exportContext(lines,unit,origin,end,route=""){
+  const slug=s=>String(s||"").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu,"-").replace(/^-+|-+$/g,"");
+  const section=slug(String(route).split("?")[0].replace(/^#?\//,""))||"overview";
+  const label={overview:"Огляд",grid:"Мережа",pv:"Сонячна генерація",parallel:"Паралельна система",archive:"Архів",history:"Історія",trends:"Графіки",battery:"АКБ",load:"Навантаження",inverter:"Інвертор"}[section]||section;
+  const names=(lines||[]).map(l=>l.label||l.key||"Показник");
+  const identities=(lines||[]).map(l=>slug([l.key,l.device_key||l.label].filter(Boolean).join("-"))).filter(Boolean);
+  const iso=u=>Number.isFinite(u)?new Date(Math.floor(u/1000)).toISOString().replace(/\.\d{3}Z$/,"Z"):"unknown";
+  const from=iso(origin),to=iso(end),span=(from+"_"+to).replace(/:/g,"-");
+  return {filename:"rakurs-"+section+"-"+(identities.join("_").slice(0,104)||"series")+"-"+span,
+          title:"RAKURS · "+label,series:names,unit:unit||"",from,to};
+ }
+ function exportQuality(p){
+  return p.source_kind==="common_interval_mean"&&validNumber(p.value_decimal)===null&&
+      (!p.quality||["estimated","good","valid"].includes(p.quality))?"missing":p.quality;
+ }
+ // Bounded full-domain envelope: each column represents real time, not row index.
+ function previewColumns(data,domain,width=480){
+  const bins=new Map();
+  for(const [x,y] of data||[]){
+   if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>domain||!(domain>0))continue;
+   const c=Math.min(width-1,Math.floor(x/domain*width)),v=bins.get(c);
+   if(v){v.min=Math.min(v.min,y);v.max=Math.max(v.max,y);}else bins.set(c,{x:c,min:y,max:y});
+  }
+  return [...bins.values()].sort((a,b)=>a.x-b.x);
+ }
  function seriesCSV(lines,unit){
   const intervals=(lines||[]).some(l=>(l.points||[]).some(p=>p.source_kind==="common_interval_mean"));
   const paired=(lines||[]).some(l=>(l.points||[]).some(p=>p.source_kind==="physical_batch_coordinate"));
-  const out=[[paired?"coordinate_utc":"observed_at_utc","series","signal_key","unit","value","quality","source_kind",...(intervals?["interval_start_utc","interval_end_utc"]:[]),...(paired?["batch_id","sample_times_utc"]:[])].join(",")];
+  const out=[[paired?"coordinate_utc":"observed_at_utc","series","signal_key","unit","value","quality","source_kind",...(intervals?["interval_start_utc","interval_end_utc"]:[]),...(paired?["batch_id","sample_times_utc"]:[]),"device_key"].join(",")];
   for(const l of lines||[])for(const p of l.points||[]){
    const stamp=canonical(p.observed_at_utc);if(!stamp)continue;
-   out.push([csvCell(stamp),csvCell(l.label),csvCell(l.key||""),csvCell(p.unit||l.unit||unit),csvCell(p.value_decimal,true),csvCell(p.quality),csvCell(l.forecast?"forecast":p.source_kind==="common_interval_mean"?"common_interval_mean":p.source_kind==="physical_batch_coordinate"?"physical_batch_coordinate":"archive_series"),...(intervals?[csvCell(p.interval_start_utc),csvCell(p.interval_end_utc)]:[]),...(paired?[csvCell(p.batch_id),csvCell(Array.isArray(p.sample_times_utc)?p.sample_times_utc.join(";"):"")]:[])].join(","));
+   out.push([csvCell(stamp),csvCell(l.label),csvCell(l.key||""),csvCell(p.unit||l.unit||unit),csvCell(p.source_kind==="common_interval_mean"&&validNumber(p.value_decimal)===null?null:p.value_decimal,true),csvCell(exportQuality(p)),csvCell(l.forecast?"forecast":p.source_kind==="common_interval_mean"?"common_interval_mean":p.source_kind==="physical_batch_coordinate"?"physical_batch_coordinate":"archive_series"),...(intervals?[csvCell(p.interval_start_utc),csvCell(p.interval_end_utc)]:[]),...(paired?[csvCell(p.batch_id),csvCell(Array.isArray(p.sample_times_utc)?p.sample_times_utc.join(";"):"")]:[]),csvCell(p.device_key||l.device_key||"")].join(","));
   }
   return "\ufeff"+out.join("\r\n")+"\r\n";
  }
@@ -243,7 +269,32 @@
   try{a.click();}finally{root.setTimeout(()=>root.URL.revokeObjectURL(url),1000);}
  }
  // Shared controls for the actual visible chart. No external export service.
- function chartActions(host,getChart,filename="rakurs-chart",resetZoom=null,zoomBy=null,csv=null,resetLegend=null){
+ async function contextualPNG(chart,context){
+  const dark=document.body.dataset.theme==="dark",background=dark?"#14293e":"#ffffff",ink=dark?"#e8f2fd":"#1b304c";
+  const image=new Image();image.src=chart.getDataURL({type:"png",pixelRatio:2,backgroundColor:background});await image.decode();
+  const canvas=document.createElement("canvas");canvas.width=Math.max(360,image.naturalWidth);
+  const ctx=canvas.getContext("2d");if(!ctx)throw Error("PNG canvas unavailable");
+  const lines=[];ctx.font="24px system-ui,sans-serif";
+  function wrap(value){
+   let line="";
+   for(const word of String(value).split(/\s+/)){
+    if(line&&ctx.measureText(line+" "+word).width>canvas.width-40){lines.push(line);line="";}
+    line+=(line?" ":"")+word;
+   }
+   if(line)lines.push(line);
+  }
+  wrap(context.title);
+  if(context.series?.length)wrap("Показники та джерела: "+context.series.join(" · "));
+  if(context.unit)wrap("Одиниця: "+context.unit);
+  if(context.from&&context.to)wrap("Період завантажених даних (UTC): "+context.from+" — "+context.to);
+  wrap("Шкала часу графіка: Europe/Kyiv · PNG відображає поточний масштаб і легенду");
+  const h=lines.length*34+30;canvas.height=h+image.naturalHeight;
+  ctx.fillStyle=background;ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle=ink;ctx.font="24px system-ui,sans-serif";
+  lines.forEach((line,i)=>ctx.fillText(line,20,30+i*34,canvas.width-40));
+  ctx.drawImage(image,0,h);
+  return canvas.toDataURL("image/png");
+ }
+ function chartActions(host,getChart,filename="rakurs-chart",resetZoom=null,zoomBy=null,csv=null,resetLegend=null,context=null){
   const row=document.createElement("div");row.className="rakurs-chart-actions";
   const button=(label,action)=>{const b=document.createElement("button");b.type="button";b.className="rv7-range rakurs-chart-action";b.textContent=label;b.onclick=action;row.appendChild(b);return b;};
   const status=document.createElement("span");status.setAttribute("role","status");status.className="subtle";
@@ -267,9 +318,9 @@
    button("−",()=>{if(getChart())zoomBy(2);}).setAttribute("aria-label","Зменшити масштаб");
   }
   if(resetZoom)button("Скинути масштаб",()=>{if(getChart())resetZoom();});
-  button("PNG",()=>{
+  button("PNG",async()=>{
    try{const chart=getChart();if(!chart){status.textContent="Графік ще не готовий до експорту.";return;}const a=document.createElement("a");a.download=filename+".png";
-    a.href=chart.getDataURL({type:"png",pixelRatio:2,backgroundColor:document.body.dataset.theme==="dark"?"#14293e":"#ffffff"});a.click();}
+    a.href=await contextualPNG(chart,context||{title:"RAKURS · "+filename});a.click();}
    catch(_error){status.textContent="Не вдалося експортувати графік.";}
   });
   if(csv){
@@ -409,7 +460,8 @@
    const z=chart?.getOption().dataZoom?.[0];if(!z)return;
    chart.dispatchAction({type:"dataZoom",...zoomWindow(z.start,z.end,factor,100/config.buckets.length)});
   };
-  host.appendChild(chartActions(host,()=>chart,"rakurs-energy-"+config.date,()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});},zoomBy,()=>energyCSV(config.buckets),resetLegend));
+  const exportInfo=exportContext(energyMetrics.map(([key,label])=>({key,label})), "кВт·год",Date.parse(config.buckets[0].start)*1000,Date.parse(config.buckets.at(-1).end)*1000,"energy-profile");
+  host.appendChild(chartActions(host,()=>chart,exportInfo.filename,()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});},zoomBy,()=>energyCSV(config.buckets),resetLegend,exportInfo));
   function redraw(){
    if(!chart)return;
    const dark=document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
@@ -461,6 +513,7 @@
    selected=canonical(stamp);
    host.dataset.stamp=selected||"";
    caption.textContent=timeText(selected)+(selected&&(micros(selected)<origin||micros(selected)>end)?" · поза періодом":"");
+   paintPreviewCursor();
    if(!chart||paintedCursor===selected)return;
    paintedCursor=selected;
    const x=micros(selected)-origin;
@@ -479,6 +532,33 @@
    return p?stamps.findIndex(([s])=>s===canonical(p.observed_at_utc)):-1;
   }
   const pointerIndex=x=>config.intervalSelection?intervalIndex(x):nearest(coords,x);
+  let preview=null,previewCursor=null;
+  const makeSvg=(tag,attrs)=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs||{}))n.setAttribute(k,v);return n;};
+  if(config.zoom){
+   preview=makeSvg("svg",{class:"product-time-preview",viewBox:"0 0 480 28",preserveAspectRatio:"none","aria-label":"Огляд повного часового періоду; виберіть час","role":"img"});
+   preview.dataset.domainUs=String(max);
+   preview.addEventListener("click",ev=>{const r=preview.getBoundingClientRect();if(r.width>0){const x=Math.max(0,Math.min(1,(ev.clientX-r.left)/r.width))*max;const i=pointerIndex(x);if(i>=0)pick(i);}});
+   host.appendChild(preview);
+  }
+  function drawPreview(dark){
+   if(!preview)return;
+   preview.replaceChildren();
+   const columns=preparedData.map(p=>previewColumns(p.data,max));
+   const valid=columns.flatMap(a=>a.flatMap(v=>[v.min,v.max]));
+   if(valid.length){
+    const lo=valid.reduce((a,b)=>Math.min(a,b)),hi=valid.reduce((a,b)=>Math.max(a,b)),span=Math.max(1e-12,hi-lo);
+    const y=v=>hi===lo?14:25-(v-lo)/span*22;
+    columns.forEach((bins,i)=>{if(!bins.length)return;const c=prepared[i].color||color(prepared[i].key||config.key,prepared[i].slot||1,dark);
+     const path=bins.map(b=>"M"+(b.x+.5)+" "+y(b.min).toFixed(2)+"L"+(b.x+.5)+" "+y(b.max).toFixed(2)).join(" ");
+     preview.appendChild(makeSvg("path",{d:path,fill:"none",stroke:c,"stroke-width":1.5,"stroke-linecap":"round","data-preview-series":String(i)}));});
+   }
+   previewCursor=makeSvg("line",{y1:0,y2:28,stroke:"currentColor","stroke-width":1,"stroke-dasharray":"2 2"});
+   preview.appendChild(previewCursor);paintPreviewCursor();
+  }
+  function paintPreviewCursor(){
+   if(!previewCursor)return;const x=micros(selected)-origin;previewCursor.setAttribute("visibility",Number.isFinite(x)&&x>=0&&x<=max?"visible":"hidden");
+   if(Number.isFinite(x)){previewCursor.setAttribute("x1",String(x/max*480));previewCursor.setAttribute("x2",String(x/max*480));}
+  }
   function applyLinkedZoom(next){if(!config.zoom)return;zoom={...next};if(chart)chart.dispatchAction({type:"dataZoom",...zoom},{silent:true});}
   function redraw(){
    if(!chart||disposed)return;
@@ -511,8 +591,8 @@
    };
    const ticks=[1,5,10,15,30,60,120,180,360,720,1440,2880,4320,10080].map(m=>m*60000000);
    const interval=ticks.find(t=>t>=max/(canvas.clientWidth<500?3:7))||ticks.at(-1);
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1?{top:0,left:8,right:8,type:"scroll",data:prepared.map(l=>l.label||config.unit||"Показник"),textStyle:{color:ink,fontSize:11},itemWidth:14,itemHeight:8,selectedMode:true,selected:legendSelection}:undefined,grid:{left:51,right:14,top:prepared.length>1?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,interval,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted,formatter:v=>new Intl.NumberFormat("uk-UA",{maximumSignificantDigits:5,useGrouping:false}).format(v)},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,...zoom}]}:{}),series},{notMerge:true});
-   host.dataset.engine="echarts";hoverStamp=null;paintedCursor=selected;
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1?{top:0,left:8,right:8,type:"scroll",data:prepared.map(l=>l.label||config.unit||"Показник"),textStyle:{color:ink,fontSize:11},itemWidth:14,itemHeight:8,selectedMode:true,selected:legendSelection}:undefined,grid:{left:51,right:14,top:prepared.length>1?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,interval,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted,formatter:v=>new Intl.NumberFormat("uk-UA",{maximumSignificantDigits:5,useGrouping:false}).format(v)},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,showDataShadow:false,...zoom}]}:{}),series},{notMerge:true});
+   drawPreview(dark);host.dataset.engine="echarts";hoverStamp=null;paintedCursor=selected;
   }
   function mount(){
    chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;
@@ -544,9 +624,10 @@
    chart.dispatchAction({type:"dataZoom",...next});
   };
   const resetLegend=prefKey?()=>{legendSelection={};saveLegend(prefKey,names,legendSelection);for(const name of names)chart?.dispatchAction({type:"legendSelect",name});}:null;
-  host.appendChild(chartActions(host,()=>chart,"rakurs-"+(config.key||"history"),config.zoom?host.resetZoom:null,config.zoom&&config.zoomButtons!==false?zoomBy:null,()=>seriesCSV(prepared,config.unit),resetLegend));
+  const exportInfo=exportContext(prepared,config.unit,origin,end,root.location?.hash||"");
+  host.appendChild(chartActions(host,()=>chart,exportInfo.filename,config.zoom?host.resetZoom:null,config.zoom&&config.zoomButtons!==false?zoomBy:null,()=>seriesCSV(prepared,config.unit),resetLegend,exportInfo));
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,csvCell,seriesCSV,energyCSV,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
+ return Object.freeze({canonical,micros,points,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,csvCell,seriesCSV,energyCSV,exportContext,previewColumns,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });

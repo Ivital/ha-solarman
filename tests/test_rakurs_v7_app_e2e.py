@@ -80,6 +80,7 @@ class TestServer(ThreadingHTTPServer):
     daemon_threads = True
     scenario = "normal"
     projected_reports = False
+    pv_profile_override = None
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
@@ -106,8 +107,13 @@ class Handler(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=="/static/rakurs-sw.js":
             self.send_header("Service-Worker-Allowed","/")
         self.send_header("Content-Length", str(len(content)))
-        self.end_headers()
-        self.wfile.write(content)
+        try:
+            self.end_headers()
+            self.wfile.write(content)
+        except (BrokenPipeError, ConnectionResetError):
+            # Browser navigation may cancel an in-flight fixture response.
+            # Keep every other exception visible to the regression runner.
+            self.close_connection = True
 
     def reply(self, obj, status=200):
         parts=urlsplit(self.path)
@@ -268,9 +274,13 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/parallel/comparison":
             self.reply({"start":"2026-11-24T00:16:18Z","end":MEASURED,
                         "peak":"2026-11-24T12:16:18.000115Z",
+                        "peak_pair":{"slot1_at":"2026-11-24T12:16:17.000115Z","slot2_at":"2026-11-24T12:16:18.000115Z","slot1_value":34,"slot2_value":38,"delta_c":4,"skew_seconds":1},
+                        "temperature_pairs":2,"temperature_pair_tolerance_seconds":30,
                         "frames":[{"t":t,"v":v} for t,v in [
                             ("2026-11-24T00:16:18Z",[35,None,2,None,3,None]),
-                            ("2026-11-24T12:16:18.000115Z",[34,38,3,4,5,6]),
+                            ("2026-11-24T12:16:17.000115Z",[34,None,None,None,None,None]),
+                            ("2026-11-24T12:16:17.500115Z",[None,None,3,4,None,None]),
+                            ("2026-11-24T12:16:18.000115Z",[None,38,3,4,5,6]),
                             (MEASURED,[37,38,None,None,4,5])]]})
         elif path == "/api/v1/parallel/history":
             key = args.get("key", [""])[0]
@@ -295,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             if scenario == "legacy-down":
                 self.reply({"error": "API offline"}, 503)
             else:
-                self.reply({"values": {**device_values(1),"battery_soc":dict(reading(72,"%",datetime.utcnow().isoformat()+"Z"),quality="good",ingest_source="rakurs_verified_decoder"),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
+                self.reply({"values": {**device_values(1),"battery_soc":dict(reading(72,"%",datetime.now(timezone.utc).isoformat().replace("+00:00","Z")),quality="good",ingest_source="rakurs_verified_decoder"),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
         elif path == "/api/v1/load/profile":
             if args.get("net")!=["1"] or "device" in args:
                 self.reply({"error":"Expected common two-inverter profile"},400)
@@ -481,6 +491,10 @@ class Handler(BaseHTTPRequestHandler):
             assert args.get("method")==["branch-calendar-v1"],args
             self.reply({"counter_scope":"branch_gross_sum","period":args.get("period",["day"])[0],"date":args.get("date",["2026-11-25"])[0],"consumption":{"mean_load_kw":5,"peak_interval_load":{"average_kw":5,"first_at":"2025-01-01T00:00:00Z","last_at":"2025-01-01T01:00:00Z"},"net_grid_import_kwh":1,"pv_to_load_energy_ratio_pct":140},"summary":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2,"matched_buckets":1,"expected_buckets":24,"full_buckets":1,"exact_intervals":0,"estimated_intervals":1,"matched_seconds":3600,"expected_seconds":86400,"coverage_pct":4.1667,"channels":{"pv1":3,"pv2":4,"load_energy_total":5,"grid_import_total":2,"grid_export_total":1,"battery_charge_total":3,"battery_discharge_total":2}},"shared_comparison":{"load_energy_total":{"equal":0,"different":1,"unavailable":23}},"buckets":[{"local_key":"02:00+0200","state":"full","balance":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2}}]})
         elif path == "/api/v1/weather/pv-profile":
+            if self.server.pv_profile_override is not None:
+                status, payload = self.server.pv_profile_override
+                self.reply(payload, status)
+                return
             self.reply({"state":"configured","profile":{"arrays":[{"slot":1,"confirmed":["azimuth"]},{"slot":2,"confirmed":["azimuth"]}]},"parameters":{"tilt1":60,"tilt2":60,"azimuth1":220,"azimuth2":220,"kwp1":None,"kwp2":None,"pr1":.8,"pr2":.8,"albedo":.2,"noct":45,"gamma":-.0035,"ac1":None,"ac2":None}})
         elif path == "/api/v1/weather/pv-forecast":
             hours=[{"start_utc":"2025-01-01T01:00:00Z","end_utc":"2025-01-01T02:00:00Z","gti_w_m2":0,"specific_kwh_kwp":0,"kw":None},{"start_utc":"2025-01-01T02:00:00Z","end_utc":"2025-01-01T03:00:00Z","gti_w_m2":500,"specific_kwh_kwp":.4,"kw":None}]
@@ -667,7 +681,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path in {"/api/v1/history", "/api/v1/history/range"}:
             self.reply({"signal":{"unit":"кВт"},"points":[reading(1,"кВт","2026-11-24T10:00:00Z"),reading(4,"кВт","2026-11-24T11:00:00Z"),reading(2,"кВт","2026-11-24T12:00:00Z")],"truncated":False})
         elif path in {"/api/v1/modbus-fields","/api/v1/parallel/modbus-fields"}:
-            self.reply({"fields":[
+            if args.get("summary")==["1"]:
+                self.reply({"catalog":{"field_count":3,"unique_field_addresses":3}})
+                return
+            self.reply({"catalog":{"field_count":3,"unique_field_addresses":3},"fields":[
                 {"field_key":"pv_power","field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED},
                 {"field_key":"p3_0016","field_name":"(unnamed switch)","field_name_uk":"Дозвіл увімкнення інвертора","group_name":"Control","registers_json":"[80]","value_text":"Switch enabled","coverage_state":"fresh","physical_verified":1},
                 {"field_key":"p3_0246","field_name":"Battery 1 Voltage","field_name_uk":"Модуль 1 · Напруга","group_name":"Battery 1","group_name_uk":"Батарейний модуль 1","registers_json":"[10040]","value_decimal":None,"value_text":None,"coverage_state":"missing","missing_reason":"extended_battery_unavailable","missing_reason_uk":"Розширений батарейний протокол недоступний"}],
@@ -703,6 +720,94 @@ def wait_rendered(page):
 
 def has_real_ssr(page):
     return page.locator('[aria-label="Показники Deye з бази даних"]').count() == 1
+
+
+def check_pv_topology(browser, base, server):
+    """Exercise production profile serialization and real Chromium DOM via local HTTP."""
+    import sys
+    from unittest.mock import patch
+    sys.path.insert(0, str(ROOT / "deploy/rakurs"))
+    from standalone import pv_profile as pv
+
+    raw = json.loads((ROOT / "deploy/rakurs/standalone/pv_topology.example.json").read_text(encoding="utf-8"))
+    # The production loader requires a root-owned file. Mock only the file
+    # loading boundary; do not reimplement topology calculations in the fixture.
+    with patch.object(pv, "load", return_value=None), patch.object(pv, "load_scenario", return_value=None):
+        with patch.object(pv, "load_topology", return_value=pv.validate_topology(raw)):
+            configured = pv.public_profile()
+        with patch.object(pv, "load_topology", return_value=None):
+            missing = pv.public_profile()
+        with patch.object(pv, "load_topology", side_effect=ValueError("invalid fixture")):
+            invalid = pv.public_profile()
+    expected_ids = ["d1-mppt1-s1", "d1-mppt2-s1", "d2-mppt1-s1", "d2-mppt1-s2"]
+    for width, height in [(390, 844), (1440, 900)]:
+        for theme in ("light", "dark"):
+            context = browser.new_context(viewport={"width": width, "height": height},
+                                          locale="uk-UA", reduced_motion="reduce", service_workers="block")
+            context.add_init_script(script=f"localStorage.setItem('rakurs_theme','{theme}')")
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                for label, status, payload in [
+                    ("configured", 200, configured),
+                    ("missing", 200, missing),
+                    ("invalid", 200, invalid),
+                    ("unavailable", 503, {"error": "TEST_UNAVAILABLE"}),
+                    ("restored", 200, configured),
+                ]:
+                    server.pv_profile_override = (status, payload)
+                    with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v1/weather/pv-profile") as event:
+                        page.goto(base + "/#/pv", wait_until="load") if label == "configured" else page.reload(wait_until="load")
+                    response = event.value
+                    assert response.status == status, (label, response.status)
+                    assert response.json() == payload, label
+                    page.locator(".product-poa-history").wait_for(state="attached")
+                    topology = page.locator(".pv-topology")
+                    if label in ("configured", "restored"):
+                        topology.wait_for(state="visible")
+                        assert topology.count() == 1
+                        assert topology.locator("[data-pv-string]").evaluate_all(
+                            "els=>els.map(el=>el.dataset.pvString)") == expected_ids
+                        assert topology.locator(".product-phase-card").count() == 2
+                        content = topology.inner_text().replace(",", ".")
+                        # Production pretty() uses minimumFractionDigits=0.
+                        # Compare numeric text in its own semantic card, not a
+                        # fixed-width string or an unrelated card's capacity.
+                        cards = topology.locator(".product-phase-card")
+                        for slot, capacity, panels in [(1, 10.56, 16), (2, 13.2, 20)]:
+                            card = cards.filter(has=page.get_by_role("heading", name=f"Deye №{slot} · {'MASTER' if slot == 1 else 'SLAVE'}", exact=True))
+                            assert card.count() == 1
+                            passport = card.locator("p").first.inner_text()
+                            shown_panels, shown_capacity, _ = passport.split(" · ")
+                            assert shown_panels == f"{panels} панелей"
+                            assert float(shown_capacity.split()[0].replace(",", ".")) == capacity
+                        for label_text, capacity in [("Встановлена DC потужність", 23.76),
+                                                     ("Геометричний масив 1", 18.48),
+                                                     ("Геометричний масив 2", 5.28)]:
+                            tile = topology.locator(".weather-stat").filter(
+                                has=page.get_by_text(label_text, exact=True))
+                            assert tile.count() == 1, label_text
+                            assert float(tile.locator("strong").inner_text().split()[0].replace(",", ".")) == capacity
+                        for value in ("Не підключено (штатний стан)",
+                                      "Струм MPPT сумарний", "гіпотеза V151.1"):
+                            assert value in content, (width, theme, value)
+                        assert topology.locator("[data-pv-string]").count() == 4
+                        assert all(x["telemetry_scope"] == "mppt_aggregate"
+                                   for x in payload["topology"]["physical_strings"])
+                        assert page.locator(".product-poa-history").get_by_text(
+                            "Геометричні масиви 1/2 не є Deye №1/2.", exact=False).count() == 1
+                        assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth+2")
+                    else:
+                        assert topology.count() == 0, (label, "stale inventory")
+                        assert page.locator("[data-pv-string]").count() == 0
+                        if label == "invalid":
+                            assert page.get_by_text("Паспорт PV недоступний", exact=True).is_visible()
+                    assert not errors, (label, width, theme, errors)
+                print(f"RAKURS_V153_2_PV_TOPOLOGY_{width}_{theme}=PASS")
+            finally:
+                context.close()
+                server.pv_profile_override = None
 
 
 def run():
@@ -752,6 +857,7 @@ def run():
                         assert not has_real_ssr(page)
                     ctx.close()
                 print("RAKURS_STARTUP_NO_LEGACY_CARD_FLASH=PASS")
+                check_pv_topology(browser, base, server)
                 pwa=browser.new_context(viewport={"width":390,"height":844})
                 page=pwa.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                 page.wait_for_function("navigator.serviceWorker.controller !== null",timeout=15000)
@@ -1118,7 +1224,12 @@ def run():
                             assert "3 кВт·год" in hourly.locator(".balance-values").inner_text()
                             assert "оцінені межі" in hourly.locator(".balance-values").inner_text()
                             assert "Валова сума приростів обох гілок" in hourly.inner_text()
-                            assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]
+                            assert hourly.locator(".balance-chart-scroll").bounding_box()["width"] <= hourly.bounding_box()["width"]
+                            if width<=760:
+                                assert hourly.locator(".balance-hour").first.bounding_box()["width"]>=44
+                                assert hourly.locator(".balance-chart-scroll").evaluate("el=>el.scrollWidth>el.clientWidth")
+                            else:
+                                assert hourly.locator(".balance-frame").bounding_box()["width"] <= hourly.bounding_box()["width"]
                             hourly.screenshot(path=str(OUT/f"hourly-balance-{width}-{theme}.png"))
 
                             page.wait_for_selector(".product-comparison-card .product-echarts[data-engine=echarts]")
@@ -1754,6 +1865,9 @@ def run():
                             panel=page.locator(".pair-comparison")
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
                             assert "4 °C" in panel.locator(".pair-detail > strong").inner_text()
+                            evidence=panel.locator(".pair-temperature-evidence")
+                            assert "Δt 1 с" in evidence.inner_text()
+                            assert "не доказ одночасного вимірювання" in evidence.inner_text()
                             assert len(set(panel.locator(".product-chart-label").all_text_contents()))==1
                             panel.get_by_label("Показник потужності").select_option("4")
                             assert "5 кВт" in panel.locator(".pair-detail-row").first.inner_text()

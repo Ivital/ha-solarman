@@ -152,6 +152,7 @@ async function renderArchive(cycle) {
   if(!devices?.length||!signals.length){root.appendChild(createEmpty("Архів недоступний","Немає зареєстрованого джерела або показників."));return;}
   const shared=k=>/^(battery_|bms_|grid_|load_)/.test(k);
   const sharedTitle=k=>/^(battery_|bms_)/.test(k)?"Спільна АКБ":k.startsWith("grid_")?"Мережа":"Навантаження";
+  const reference=devices.find(d=>Number(d.slot_no)===1);
   const primary=devices.find(d=>d.device_key===state.selectedDeviceKey)||devices[0];
   const focus=ranges.takeFocus();
   const params=new URLSearchParams(location.hash.split("?")[1]||"");
@@ -177,6 +178,9 @@ async function renderArchive(cycle) {
   const begin=settingsField(fields,"Від (час Києва)",localValue(new Date(range.start)),"datetime-local");
   const end=settingsField(fields,"До (час Києва)",localValue(new Date(range.end)),"datetime-local");
   const action=(label,fn)=>{const b=element("button","rv7-range",label);b.type="button";b.onclick=fn;return b;};
+  let preferredDevice=device.value;
+  function sourceFor(key,dk){return shared(key)?reference:devices.find(d=>d.device_key===dk);}
+  function syncSource(){const d=sourceFor(picker.value,preferredDevice);device.value=d?.device_key||"";device.disabled=shared(picker.value)||!picker.value;}
   function filter(wanted){
     picker.replaceChildren();const groups=new Map();
     for(const s of signals){
@@ -187,25 +191,28 @@ async function renderArchive(cycle) {
     }
     for(const group of ["Основні","Сонце","АКБ","Мережа","Навантаження","Інвертор та інші"])if(groups.has(group))picker.appendChild(groups.get(group));
     if([...picker.options].some(o=>o.value===wanted))picker.value=wanted;
-    device.disabled=shared(picker.value);
+    syncSource();
   }
   function addSeries(key,dk){
-    const sig=signals.find(s=>s.signal_key===key),d=shared(key)?devices[0]:devices.find(x=>x.device_key===dk);
+    const sig=signals.find(s=>s.signal_key===key),d=sourceFor(key,dk);
     if(!sig||!d||series.some(s=>s.key===key&&s.d===d.device_key))return false;
-    series.push({key,d:d.device_key,unit:sig.unit||"",label:(shared(key)?sharedTitle(key):deviceLabel(d))+" · "+sig.label_uk});return true;
+    series.push({key,d:d.device_key,unit:sig.unit||"",label:(shared(key)?sharedTitle(key)+" · звіт "+deviceLabel(d):deviceLabel(d))+" · "+sig.label_uk});return true;
   }
   for(const v of params.getAll("s")){const [dk,k]=v.split("/");if(k)addSeries(k,dk);}
   if(!series.length)addSeries(focus?.key||"pv_power",focus?.device||primary.device_key);
   if(!series.length)addSeries(signals[0].signal_key,primary.device_key);
-  filter(series[0].key);device.value=series[0].d;
-  search.oninput=()=>filter(picker.value);picker.onchange=()=>{device.disabled=shared(picker.value);};
+  preferredDevice=series[0].d;filter(series[0].key);
+  search.oninput=()=>{filter(picker.value);updateActions();};picker.onchange=()=>{syncSource();updateActions();};
+  device.onchange=()=>{preferredDevice=device.value;updateActions();};
   function inputs(){begin.value=localValue(new Date(range.start));end.value=localValue(new Date(range.end));}
   const apply=action("Знайти в архіві",()=>{
     const a=+parseKyiv(begin.value,false),b=+parseKyiv(end.value,true);
     if(!picker.value||!validRange(a,b)){status.textContent="Оберіть показник і період до 31 доби.";return;}
     range={start:a,end:b};whole={...range};setRange(a,b);selected=null;series=[];addSeries(picker.value,device.value);refresh();
   });
-  const addLine=action("Додати показник поруч",()=>{if(addSeries(picker.value,device.value))refresh();else status.textContent="Цей показник уже вибрано.";});
+  const addLine=action("Додати показник поруч",()=>{if(!picker.value){status.textContent="Показників не знайдено.";return;}if(!sourceFor(picker.value,device.value)){status.textContent="Джерело недоступне.";return;}if(addSeries(picker.value,device.value))refresh();else status.textContent="Цей показник уже вибрано.";});
+  function updateActions(){const available=!!picker.value&&!!sourceFor(picker.value,device.value);addLine.disabled=!available;apply.disabled=!available;if(!available)status.textContent=picker.value?"Джерело недоступне.":"Показників не знайдено.";}
+  updateActions();
   function shiftPeriod(direction){
     const duration=whole.end-whole.start;
     const a=whole.start+direction*duration,b=whole.end+direction*duration;
@@ -216,7 +223,7 @@ async function renderArchive(cycle) {
   const prevPeriod=action("Попередній період",()=>shiftPeriod(-1));
   const nextPeriod=action("Наступний період",()=>shiftPeriod(1));
   const reset=action("Увесь період",()=>{range={...whole};inputs();refresh();});
-  const zoom=action("Година навколо точки",()=>{if(!selected)return;const t=Date.parse(selected);range={start:Math.max(whole.start,t-1800000),end:Math.min(whole.end,t+1800000)};inputs();refresh();});
+  const zoom=action("Година навколо точки",()=>{if(!selected)return;const t=Date.parse(selected);const duration=Math.min(3600000,whole.end-whole.start),start=Math.max(whole.start,Math.min(t-duration/2,whole.end-duration));range={start,end:start+duration};inputs();refresh();});
   const urlFor=()=>{const p=new URLSearchParams({a:new Date(range.start).toISOString(),b:new Date(range.end).toISOString()});for(const s of series)p.append("s",s.d+"/"+s.key);if(selected)p.set("t",selected);return location.origin+location.pathname+"#/archive?"+p;};
   const share=action("Скопіювати посилання",async()=>{const url=urlFor();try{await navigator.clipboard.writeText(url);status.textContent="Посилання на вибірку скопійовано.";}catch(_){const a=element("a","","Посилання на вибірку");a.href=url;status.replaceChildren(a);}});
   const query=s=>"/history/range?"+new URLSearchParams({device:s.d,key:s.key,start:new Date(range.start).toISOString(),end:new Date(range.end).toISOString().replace(/Z$/,range.end-range.start===31*86400000?"Z":"999Z")});
@@ -245,7 +252,7 @@ async function renderArchive(cycle) {
       const out=[head.map(v=>cell(v)).join(",")];
       for(const t of [...data.keys()].sort()){const r=data.get(t);out.push([cell(t),...lines.flatMap((s,i)=>[cell(r[i]?.value_decimal,true),cell(r[i]?.quality)])].join(","));}
       const url=URL.createObjectURL(new Blob(["\ufeff"+out.join("\r\n")],{type:"text/csv;charset=utf-8"}));
-      const a=element("a","");a.href=url;a.download="rakurs-archive-"+begin.value.slice(0,10)+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      const a=element("a","");a.href=url;a.download=(productCharts()?.exportContext?.(lines.map(s=>({key:s.key,label:s.label,device_key:s.d})),null,range.start*1000,range.end*1000,"archive")?.filename||"rakurs-archive-"+begin.value.slice(0,10))+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }catch(e){if(current(cycle)&&token===revision)status.textContent=e.message;}finally{if(token===revision)download.disabled=false;}
   });
   const chooser=element("details","archive-chooser"),chooseActions=element("div","archive-actions");
@@ -297,7 +304,7 @@ async function renderArchive(cycle) {
     const groups=new Map();series.forEach((s,i)=>{if(!groups.has(s.unit))groups.set(s.unit,[]);groups.get(s.unit).push(i);});
     const svgNode=(tag,attrs={},txt)=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(txt!==undefined)n.textContent=txt;return n;};
     for(const [unit,ids] of groups){
-      const legend=element("div","archive-legend");for(const i of ids){const label=element("strong","",series[i].label);label.style.borderColor=palette[i%palette.length];legend.appendChild(label);}plot.appendChild(legend);
+      const legend=element("div","archive-legend");for(const i of ids){const label=element("strong","",series[i].label);label.style.borderColor=palette[i%palette.length];legend.appendChild(label);}if(series.length>1)plot.appendChild(legend);
       const values=ids.flatMap(i=>display[i].points.map(p=>numericValue(p.value_decimal)).filter(v=>v!==null));
       if(!values.length){plot.appendChild(element("p","subtle","Немає числових вимірювань за цей період."));continue;}
       const min=values.reduce((a,b)=>Math.min(a,b)),max=values.reduce((a,b)=>Math.max(a,b)),pad=Math.max(.01,(max-min)*.08);
@@ -328,7 +335,7 @@ async function renderArchive(cycle) {
         if(moved&&Math.abs(point(f)-point(g))>=1){range={start:point(Math.min(f,g)),end:point(Math.max(f,g))};inputs();refresh();}
         else {const target=point(f);select(times.reduce((a,b)=>Math.abs(Date.parse(a)-target)<=Math.abs(Date.parse(b)-target)?a:b));}};
       svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();if(e.key==="Home"||e.key==="End")select(e.key==="Home"?times[0]:times.at(-1));else inspect.querySelectorAll("button")[e.key==="ArrowLeft"?0:1]?.click();}};
-      const modern=makeProductChart({lines:ids.map(i=>({label:series[i].label,key:series[i].key,slot:Number(devices.find(d=>d.device_key===series[i].d)?.slot_no||1),dashed:i%2===1,points:display[i].points.map(p=>numericValue(p.value_decimal)===null?{...p,value_decimal:null}:p)})),unit,start:range.start,end:range.end,zoom:true,initialStamp:selected,onSelect:stamp=>select(stamp),fallback:()=>svg});
+      const modern=makeProductChart({lines:ids.map(i=>({label:series[i].label,key:series[i].key,device_key:series[i].d,slot:Number(devices.find(d=>d.device_key===series[i].d)?.slot_no||1),dashed:i%2===1,points:display[i].points.map(p=>numericValue(p.value_decimal)===null?{...p,value_decimal:null}:p)})),unit,start:range.start,end:range.end,zoom:true,initialStamp:selected,onSelect:stamp=>select(stamp),fallback:()=>svg});
       if(modern)cursors.push(t=>modern.showStamp(Date.parse(t),null,t));
       plot.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
     }
@@ -336,7 +343,7 @@ async function renderArchive(cycle) {
   async function refresh(){
     const token=++revision;++detailRevision;
     plot.replaceChildren();inspect.replaceChildren();chips.replaceChildren();coverage.replaceChildren();status.textContent="Читання архіву…";download.disabled=true;
-    for(const s of series){const chip=action(s.label+" ×",()=>{series=series.filter(v=>v!==s);refresh();});chip.disabled=series.length===1;chip.setAttribute("aria-label","Прибрати "+s.label);chips.appendChild(chip);}
+    for(const s of (series.length>1?series:[])){const chip=action(s.label+" ×",()=>{series=series.filter(v=>v!==s);refresh();});chip.disabled=series.length===1;chip.setAttribute("aria-label","Прибрати "+s.label);chips.appendChild(chip);}
     try{
       const loaded=await Promise.all(series.map(s=>api(query(s)+"&resolution=auto")));
       if(!current(cycle)||token!==revision)return;

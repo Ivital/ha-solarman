@@ -93,6 +93,7 @@ function setupColorTheme() {
   function apply(value) {
     document.body.setAttribute("data-theme", value);
     button.textContent = value === "light" ? "☾ Темна тема" : "☀ Світла тема";
+    button.setAttribute("aria-label","Темна тема");
     button.setAttribute("aria-pressed", value === "dark" ? "true" : "false");
   }
   apply(theme);
@@ -249,7 +250,9 @@ function buildNav() {
       item.href="#/"+name;
       if(state.route===name)item.setAttribute("aria-current","page");
       item.title=view[1];
-      add(item,element("span","symbol",view[2]),element("span","",view[1]));
+      item.setAttribute("aria-label",view[1]);
+      const symbol=element("span","symbol",view[2]);symbol.setAttribute("aria-hidden","true");
+      add(item,symbol,element("span","",view[1]));
       navigation.appendChild(item);
     }
   }
@@ -1081,7 +1084,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       const previous=element("button","rv7-range rakurs-energy-previous",mode==="day"?"Попередня доба":mode==="month"?"Попередній місяць":"Попередній рік");previous.type="button";
       previous.onclick=()=>{date.value=priorDate(value,mode);refresh();};empty.appendChild(previous);body.appendChild(empty);
     }
-    const openPower=element("button","rv7-range",mode==="year"?"Деталізація вибраного місяця":"Показати потужність за вибраний інтервал");openPower.type="button";
+    const openPower=element("button","rv7-range rakurs-energy-open-power",mode==="year"?"Деталізація вибраного місяця":"Показати потужність за вибраний інтервал");openPower.type="button";
     openPower.onclick=()=>{const b=buckets[selected];if(!b)return;if(mode==="year"){periodSelect.value="month";date.value=b.local_key;refresh();return;}if(setRange(Date.parse(b.start),Date.parse(b.end)-1)){sharedCursor(null);if(state.route==="overview")render();else location.hash="#/overview";}};
     if(measured.length)body.appendChild(openPower);
     const shares=proportions(buckets);
@@ -1511,7 +1514,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-e433ab081219e6a5":key==="trends"?"git-9ec6fdfef04eb1e2":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-9b72a4328b85aae1":key==="parallel"?"git-c57fc8fda12c2495":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-15cc681670b14a0e":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-4b9eaff962936fbb":key==="archive"?"git-381038513a458357":key==="equipment"?"git-aa3dcfd4bd0391e7":key==="parallel"?"git-7069f30e2c6550cd":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

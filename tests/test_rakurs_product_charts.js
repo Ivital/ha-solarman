@@ -163,3 +163,14 @@ console.log("RAKURS_V108_BRANCH_PROFILE_COMMON_HOURS=PASS");
  assert.ok(appSource.includes("onLinkedSelect:pick"));
  console.log("RAKURS_V115_LINKED_CURSOR_ACTIONS=PASS");
 }
+
+// V156: domain-relative preview and attributable exports, with missing != zero.
+const vc=A.exportContext([{key:"grid_l1_voltage",label:"Deye №2 · L1",device_key:"deye_inverter_2"}],"В",A.micros(a),A.micros(b),"#/grid");
+assert(vc.filename.includes("rakurs-grid-grid-l1-voltage-deye-inverter-2-"));
+assert(vc.filename.includes("2026-")||vc.filename.includes("2025-"));
+assert.equal(vc.series[0],"Deye №2 · L1");
+assert.deepEqual(A.previewColumns([[0,1],[47,8],[47.1,9],[70,null],[100,2]],100,100),[{x:0,min:1,max:1},{x:47,min:8,max:9},{x:99,min:2,max:2}]);
+const intervalExport=A.seriesCSV([{label:"Load",key:"load_power",points:[{...p(a,null),quality:"estimated",source_kind:"common_interval_mean"},{...p(b,0),quality:"estimated",source_kind:"common_interval_mean"}]}],"кВт");
+assert(intervalExport.includes(',"","missing","common_interval_mean"'));
+assert(intervalExport.includes(',"0","estimated","common_interval_mean"'));
+console.log("RAKURS_V156_EXPORT_PREVIEW_CONTRACT=PASS");

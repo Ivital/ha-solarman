@@ -54,10 +54,11 @@ function renderSharedRs485Guide(cfg) {
     const d=physical.find(item=>Number(item.slot_no)===slot);
     const card=element("div","shared-bus-inverter");
     card.appendChild(element("strong","","Deye №"+slot));
-    card.appendChild(element("span","",d?(d.display_name||d.device_key):
-      "Фізичний інвертор не зареєстрований"));
+    const name=d?.display_name;
+    if(!d)card.appendChild(element("span","","Фізичний інвертор не зареєстрований"));
+    else if(name&&name!=="Deye №"+slot&&name!==d.device_key)card.appendChild(element("span","",name));
     card.appendChild(element("span","",
-      "Modbus ID: "+(d?.slave_id??"не вказано")+" · "+(d?.parallel_role||"роль невідома")));
+      "Modbus ID: "+(d?.slave_id??"не вказано")+" · "+(d?.parallel_role==="unverified"?"Паралельну роль не підтверджено":d?.parallel_role||"роль невідома")));
     card.appendChild(element("small","",d?.member_verified && d?.transport_verified &&
       d?.verified_connection ? "Конфігурацію каналу підтверджено" :
       "Канал не введено в експлуатацію"));
@@ -296,7 +297,14 @@ function renderCaptureReview(health,cycle) {
   const root=panel("Інженерне приймання Modbus",
     "Перевірка збережених групових кадрів · 41 параметр профілю V64 · лише читання");
   root.className+=" settings-panel capture-review";
-  root.appendChild(element("p","subtle","Перевірка декодування сирих кадрів Modbus. Довідник: 624 поля."));
+  const catalog=element("p","subtle modbus-catalog-summary","Чинний каталог Modbus: завантаження…");
+  root.appendChild(catalog);
+  api("/modbus-fields?summary=1").then(result=>{
+    if(!current(cycle))return;
+    const c=result.catalog;
+    catalog.textContent=Number.isInteger(c?.field_count)&&Number.isInteger(c?.unique_field_addresses)?"Чинний каталог: параметри "+c.field_count+" · адреси "+c.unique_field_addresses+" (не кількість зчитаних адрес).":"Чинний каталог: кількість недоступна.";
+  }).catch(()=>{if(current(cycle))catalog.textContent="Чинний каталог: кількість недоступна.";});
+  root.appendChild(element("p","subtle","Перевірка декодування сирих кадрів Modbus; 41 параметр — історичний профіль V64."));
   const devices=(health?.devices||[]).filter(d=>d.member_verified&&d.transport_verified);
   if(!devices.length){
     root.appendChild(createEmpty("Немає доступних циклів",
@@ -401,11 +409,13 @@ async function renderSystem(cycle) {
   const diagnostic=element("section","product-analytics product-health");diagnostic.appendChild(element("h2","","Оперативний стан"));
   const healthGrid=element("div","product-comparison-grid system-service-grid");
   const collector=status?.collector;
-  for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",collector?.worker_online?"Працює":polling?.worker_online?"Працює":"Офлайн",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",collector?.collector_active?"Є успішне читання":polling?.enabled===true?"Очікування читання":polling?.enabled===false?"Вимкнено":"Невідомо",collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",collector?.telemetry_decoder_ready?"Готове":"Не активовано","Не ототожнюється з доступністю RS485"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
+  for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",collector?.worker_online?"Працює":polling?.worker_online?"Працює":"Офлайн",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",collector?.collector_active?"Є успішне читання":polling?.enabled===true?"Очікування читання":polling?.enabled===false?"Вимкнено":"Невідомо",collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",status?.telemetry_observation?.decoder_ready===true?"Свіжі підтверджені записи обох Deye":status?.telemetry_observation?.devices?.some(d=>d.decoded_fresh)?"Частково":"Не підтверджено свіжими записами","Контрольний сигнал PV; не стан процесу"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
   const telemetry=element("article","product-phase-card");
-  add(telemetry,element("small","","Телеметрія в реальному часі"),element("strong","",status?.live_telemetry_ready===true?"Активна":"Очікування вимірювань"),element("p","subtle","Декодовані показники з інверторів."));
+  add(telemetry,element("small","","Телеметрія в реальному часі"),element("strong","",status?.live_telemetry_ready===true?"Обидва Deye":status?.telemetry_observation?.state==="partial"?"Частково":status?.telemetry_observation?.state==="raw_only"?"Кадри є, декодування застаріло":status?.telemetry_observation?"Немає підтвердження свіжості":"Очікування вимірювань"),element("p","subtle","Декодовані показники з інверторів."));
   healthGrid.appendChild(telemetry);
   diagnostic.appendChild(healthGrid);
+  const observations=status?.telemetry_observation;
+  for(const d of observations?.devices||[]){const card=element("article","product-phase-card");const labels={fresh:"Свіжий кадр і PV",raw_only:"Кадри є, свіжого PV немає",decoded_only:"Свіжий PV, кадр не підтверджено",stale:"Застарілі записи",invalid_time:"Некоректний час",no_data:"Немає підтверджених записів за 10 хв"};add(card,element("small","","Deye №"+d.slot_no+" · контроль телеметрії"),element("strong","",labels[d.state]||"Невідомо"),element("p","subtle","Кадр: "+(d.last_raw_utc?time(d.last_raw_utc):"—")+" · PV: "+(d.last_decoded_utc?time(d.last_decoded_utc):"—")+" · поріг 120 с"));healthGrid.appendChild(card);}
   diagnostic.appendChild(element("h3","system-device-heading","Фізичні джерела Modbus"));
   const deviceGrid=element("div","product-comparison-grid system-device-grid");
   for(const d of health?.devices||[]){
