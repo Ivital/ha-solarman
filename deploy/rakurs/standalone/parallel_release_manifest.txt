@@ -22,6 +22,7 @@ cams_refresh.py
 weather_status.py
 weather_run.py
 pv_forecast.py
+pv_topology_forecast.py
 pv_profile.py
 battery_profile.py
 alert_monitor.py
