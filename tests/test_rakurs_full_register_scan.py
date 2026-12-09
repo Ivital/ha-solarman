@@ -252,6 +252,16 @@ class FullRegisterScanTests(unittest.TestCase):
         self.assertEqual(state.next(10+scan.RETRY_SECONDS),(100,1))
         state.result(100,1,"ok",None,4000)
         self.assertIn(100,state.observed)
+    def test_gen_status_has_first_supplemental_opportunity(self):
+        state=scan.Sweep()
+        self.assertEqual(state.priority_cycle(100)[0],(552,7))
+        # A failed group must respect the existing cooldown and must not
+        # prevent other telemetry from progressing during that cooldown.
+        state.priority_after[(552,7)]=160
+        self.assertNotIn((552,7),state.priority_cycle(159))
+        self.assertEqual(state.priority_cycle(160)[0],(552,7))
+        self.assertNotIn((552,7),scan.SLOW)
+
     def test_fair_priority_and_configuration_coverage(self):
         state=scan.Sweep()
         configs=set()
@@ -267,7 +277,7 @@ class FullRegisterScanTests(unittest.TestCase):
             if int(field["field_key"].split("_")[1])<=112:
                 self.assertTrue(any(a<=min(field["addresses"]) and max(field["addresses"])<a+n for a,n in spans),field["field_key"])
         self.assertTrue(any(a<=20 and a+n>=22 for a,n in scan.FAST))
-        self.assertEqual(scan.FAST,((0,8),(11,8),(19,4),(604,105),(650,10),(587,8)))
+        self.assertEqual(scan.FAST,((552,7),(0,8),(11,8),(19,4),(604,105),(650,10),(587,8)))
         self.assertTrue(set(range(587,595))<=scan.catalog_addresses())
         self.assertIn((586,2),scan.PRIORITY)
         self.assertIn((590,5),scan.PRIORITY)
