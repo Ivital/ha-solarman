@@ -262,7 +262,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
         }catch(error){if(current(cycle)&&frame===frameRevision)trackers.textContent="Покази MPPT за цей час недоступні.";}
       },140);
     }
-    chart.replaceChildren(element("p","subtle","PV1 і PV2 · середні за спільні інтервали до 5 хв; неповне покриття — пропуск. MPPT — окремий первинний кадр."),multiDeviceChart(lines,"кВт",start,end-1,select));
+    chart.replaceChildren(element("p","subtle","Deye №1 та №2 · сумарна DC генерація кожного інвертора, середні за спільні інтервали до 5 хв; неповне покриття — пропуск. MPPT — окремий первинний кадр."),multiDeviceChart(lines,"кВт",start,end-1,select));
   }
   await Promise.all([loadMonth(),loadDay()]);
 }
@@ -865,7 +865,10 @@ function renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period,g
     if(!date.value||Object.entries(controls).some(([k,v])=>(!k.startsWith("kwp")&&!v.value.trim())||v.validity?.valid===false)||Object.values(ac).some(v=>v.validity?.valid===false)){out.replaceChildren(createEmpty("Некоректні параметри","Перевірте сценарій."));return;}
     const token=++rev,query=new URLSearchParams({date:date.value,period:period.value,thermal:thermal.value});
     for(const [k,v] of Object.entries({...controls,...ac}))query.set(k,v.value);
-    if(geometry)query.set("basis","geometry_plane");
+    if(geometry){
+      if([1,2].some(s=>ac["ac"+s].value.trim()!=="")){out.replaceChildren(createEmpty("Порівняння недоступне","Очистіть AC-ліміти геометричних масивів: це не ліміти фізичних інверторів."));return;}
+      query.set("basis","geometry_plane");
+    }
     run.disabled=true;out.replaceChildren(element("p","subtle","Зіставлення CAMS та архівних лічильників…"));
     try{
       const data=await api("/weather/pv-comparison?"+query);
@@ -1020,9 +1023,9 @@ function renderPvTopology(host,profile){
       const detail=element("section",""),heading=element("h4","","MPPT "+tr.mppt);
       add(detail,heading,element("p","subtle",tr.strings?tr.strings+" × "+tr.panels_per_string+" панелей · "+pretty(tr.kwp,2)+" кВтₚ":"Не підключено (штатний стан)"));
       if(tr.strings){
-        for(let n=1;n<=tr.strings;n++){
-          const row=element("div","product-phase-row");
-          add(row,element("span","","Стрінг "+n+" · "+tr.panels_per_string+" послідовно"),element("strong","",pretty(tr.panels_per_string*t.module.wp/1000,2)+" кВтₚ"));detail.appendChild(row);
+        for(const string of t.physical_strings.filter(s=>s.slot===tr.slot&&s.mppt===tr.mppt)){
+          const row=element("div","product-phase-row");row.dataset.pvString=string.id;
+          add(row,element("span","","Стрінг "+string.number+" · "+string.panels+" послідовно"),element("strong","",pretty(string.kwp,2)+" кВтₚ"));detail.appendChild(row);
         }
         detail.appendChild(element("p","subtle","STC · Vmpp "+pretty(tr.vmpp_v,1)+" В · Voc "+pretty(tr.voc_v,1)+" В · Impp "+pretty(tr.impp_a,2)+" А · Isc "+pretty(tr.isc_a,2)+" А"));
         detail.appendChild(element("p","subtle","Геометричний масив "+tr.plane+(t.orientation_state==="provisional"?" · гіпотеза":"")));
@@ -1131,7 +1134,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
     const field=settingsField(optTools,"PV"+slot+" · "+label,String(profile?.parameters?.[key]??value),"number");field.min=String(min);field.max=String(max);field.step=String(step);ac[key+slot]=field;
   }
   for(const slot of [1,2]){
-    const field=settingsField(optTools,modelLabel(slot)+" · сценарний AC ліміт, кВт",String(profile?.parameters?.["ac"+slot]??""),"number");
+    const field=settingsField(optTools,geometry?modelLabel(slot)+" · сценарний AC ліміт, кВт":"Deye "+slot+" · AC ліміт, кВт",String(profile?.parameters?.["ac"+slot]??""),"number");
     field.min=".01";field.max="1000";field.step=".01";ac["ac"+slot]=field;
   }
   const optimize=element("button","rv7-range","Порівняти 19 кутів");optimize.type="button";optTools.appendChild(optimize);

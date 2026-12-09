@@ -152,7 +152,11 @@ def topology_summary(raw):
                 "kwp":round(sum(t["kwp"] for t in members),6)}
     inverters=[{"slot":s,**group("slot",s)} for s in (1,2)]
     planes=[{**p,**group("plane",p["plane"]),"trackers":[{"slot":t["slot"],"mppt":t["mppt"]} for t in trackers if t["plane"]==p["plane"]]} for p in value["planes"]]
-    return {"state":"configured","module":m,"orientation_state":value["orientation_state"],"trackers":trackers,
+    physical_strings=[{"id":f"d{t['slot']}-mppt{t['mppt']}-s{n}","slot":t["slot"],"mppt":t["mppt"],"number":n,
+                       "plane":t["plane"],"panels":t["panels_per_string"],"kwp":round(t["panels_per_string"]*m["wp"]/1000,6),
+                       "telemetry_scope":"mppt_aggregate"}
+                      for t in trackers for n in range(1,t["strings"]+1)]
+    return {"state":"configured","module":m,"orientation_state":value["orientation_state"],"trackers":trackers,"physical_strings":physical_strings,
             "inverters":inverters,"planes":planes,"total_panels":sum(t["panels"] for t in trackers),
             "total_strings":sum(t["strings"] for t in trackers),"total_kwp":round(sum(t["kwp"] for t in trackers),6)}
 
