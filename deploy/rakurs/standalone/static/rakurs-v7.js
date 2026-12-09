@@ -1013,10 +1013,9 @@
    function paintBalance(){
     if(scope.balanceTimer!=null){root.clearTimeout(scope.balanceTimer);scope.balanceTimer=null;}
     if(scope.cancelled)return;
-    const genReports=[generatorReading(displayed,1,"generator_power",["кВт","kW"])];
     const exactBalance=M.frameBalance(displayed);
     const provisional=M.provisionalBalance(displayed);
-    const balance=displayed.archive_pair_requested?M.archivePairBalance(displayed.archive_pair):displayed.paired_mode?M.pairedBalance({...displayed,now_utc_ms:Date.now()}):
+    const balance=displayed.archive_pair_requested?M.archiveTopologyBalance(displayed.archive_pair):displayed.paired_mode?M.topologyBalance({...displayed,now_utc_ms:Date.now()}):
       exactBalance.state==="available"?exactBalance:provisional.state==="available"?provisional:exactBalance;
     frameQuality.dataset.state=balance.state;
     frameQuality.dataset.estimated=String(balance.estimated===true);
@@ -1026,7 +1025,11 @@
     const link=h("a","rv7-link","Аналітика інверторів");link.href="#/parallel";
     put(summary,label,note,link);
     frameQuality.replaceChildren(summary);
-    if(genReports.some(r=>r.valid&&Math.abs(r.number)>=.05))frameQuality.appendChild(h("p","rv7-frame-note","GEN має ненульовий звіт. Баланс нижче не враховує підтверджений окремий внесок генератора; топологію GEN потрібно встановити."));
+    if(balance.state==="available"&&balance.generator_source==="master_only"){
+      frameQuality.appendChild(h("p","rv7-frame-note","GEN MASTER: "+M.pretty(balance.totals.generator_power,3)+" кВт · напрямок та фізичний підсумок не підтверджені"));
+    }else if(balance.state==="available"){
+      frameQuality.appendChild(h("p","rv7-frame-note","Частковий баланс без GEN: немає спільного парного підтвердження."));
+    }
     if(balance.state==="available"){
       note.textContent=balance.estimated?((balance.archive?"Архівний парний пакет":balance.paired?"Узгоджена сума звітів":"Сума звітів")+" · Δt "+M.pretty(balance.span_seconds,1)+" с · не підтверджений підсумок"):(balance.review?"Потрібна перевірка":"У межах сценарного порога")+" · "+M.ukTime(balance.at);
       const readings=h("div","rv7-frame-values");
@@ -1036,7 +1039,7 @@
       frameQuality.appendChild(readings);
       frameQuality.title=(balance.estimated?"Оцінка суми звітів двох Deye. PV "+M.pretty(balance.totals.pv_power,3)+" кВт; будинок "+M.pretty(balance.totals.load_power,3)+" кВт; АКБ "+M.pretty(balance.totals.battery_power,3)+" кВт; мережа "+M.pretty(balance.totals.grid_power,3)+" кВт. Нев’язка не є виміряними втратами. ":"Нев’язка збережених потужностей, не виміряні втрати. ")+"Поріг: "+M.pretty(balance.threshold,3)+" кВт.";
     }else{
-      note.textContent=balance.archive?"Немає повного архівного парного пакета":balance.paired?"Немає свіжого повного узгодженого набору":reasons[balance.state]||"Немає узгодженого кадру";
+      note.textContent=balance.archive?"Немає повного архівного пакета з GEN MASTER":balance.paired?"Немає свіжого повного парного набору з GEN MASTER":reasons[balance.state]||"Немає узгодженого кадру";
       frameQuality.title=balance.archive?"Немає підтвердженого пакета для вибраної координати або попереднього завершеного пакета в межах 15 с.":balance.paired?"Баланс не розраховано без свіжого повного парного набору.":"Баланс не розраховано без точного спільного кадру або повної вибірки свіжих фізичних звітів у межах 30 с.";
     }
     // Expire even when the next network refresh fails. No archive substitution.

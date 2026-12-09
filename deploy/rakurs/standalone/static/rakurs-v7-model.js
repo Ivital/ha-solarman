@@ -328,6 +328,43 @@
     return Object.freeze({batchId:b.batch_id,at:microsStamp(lo),lastAt:microsStamp(hi),
       devices:Object.freeze(values),totals:Object.freeze(b.totals)});
   }
+  // The full balance is independent of the four-channel projection.
+  // GEN must come from the exact MASTER frame, not the latest field or SLAVE.
+  function masterGenerator(f,frame,lo,hi,exact){
+    const value=NUM(f?.value),stamp=historyMicros(f?.observed_at_utc);
+    if(value===null||Math.abs(value)>120000||f.unit!=="W"||f.frame_id!==frame||
+      !/^[0-9a-f]{64}$/.test(f.mapping_revision||"")||!Number.isSafeInteger(stamp)||
+      stamp<lo||stamp>hi||(exact&&stamp!==lo))return null;
+    return Object.freeze({number:value/1000,observed_at_utc:microsStamp(stamp),frame_id:frame});
+  }
+  function addGeneratorBalance(base,generator){
+    const missing={state:"missing",estimated:true,physical_verified:false,paired:true,archive:base.archive===true};
+    if(base.state!=="available"||!generator)return missing;
+    const gen=generator.number,totals={...base.totals,generator_power:gen};
+    const incoming=base.incoming+Math.max(0,gen),outgoing=base.outgoing+Math.max(0,-gen);
+    const residual=incoming-outgoing,threshold=Math.max(.2,.05*Math.max(incoming,outgoing));
+    return {...base,totals,incoming,outgoing,residual,threshold,review:Math.abs(residual)>threshold,
+      generator_source:"master_only",generator_at:generator.observed_at_utc,sign_verified:false};
+  }
+  function topologyBalance(snap){
+    const base=pairedBalance(snap),p=snap?.paired_snapshot;
+    const missing={state:"missing",estimated:true,physical_verified:false,paired:true};
+    if(base.state!=="available"||!livePairProjection(snap))return missing;
+    const wide=p.capture_layout==="wide_v100",lo=historyMicros(base.first_at),hi=historyMicros(base.at);
+    const generator=masterGenerator(p.devices?.[0]?.fields?.p3_0219,p.frame_ids[wide?0:4],lo,hi,wide);
+    const result=addGeneratorBalance(base,generator),b=p.topology_balance,s=b?.scenarios?.native;
+    if(result.state!=="available"||b?.state!=="available"||b.method!=="paired_master_gen_grid_hypotheses_v1"||
+      b.estimated!==true||b.physical_verified!==false||b.sign_verified!==false||b.generator_source!=="master_only"||
+      b.first_at!==base.first_at||b.at!==base.at||NUM(b.span_seconds)!==base.span_seconds||
+      s?.state!=="available"||s.grid_source!=="native_branch_sum")return missing;
+    const same=(v,w)=>NUM(w)!==null&&Math.abs(v-NUM(w))<=1e-7;
+    if(Object.entries(result.totals).some(([k,v])=>!same(v,s.totals?.[k]))||
+      ["incoming","outgoing","residual","threshold"].some(k=>!same(result[k],s[k])))return missing;
+    return result;
+  }
+  function archiveTopologyBalance(pair){
+    return addGeneratorBalance(archivePairBalance(pair),verifiedArchivePairs.has(pair)?pair.generator:null);
+  }
   function normalizeHistory(points){
     if(!Array.isArray(points))return [];
     return points.map(point=>{
@@ -531,8 +568,10 @@
         observed_at_utc:f[k].time,quality:"good",ingest_source:"rakurs_verified_decoder",
         register_verified:true,sign_verified:false,report_only:SHARED_KEYS.includes(k)&&k!=="battery_soc"
       })]))));
+      const wide=p.capture_layout==="wide_v100";
+      const generator=masterGenerator(p.generator_power_master,p.frame_ids[wide?0:4],t,last,wide);
       const pair=Object.freeze({state:"available",batchId:p.batch_id,at:microsStamp(t),lastAt:microsStamp(last),
-        devices:Object.freeze(pairDevices),totals:Object.freeze(Object.fromEntries(POWER_KEYS.map(k=>[k,NUM(p.totals[k])])))});
+        generator,devices:Object.freeze(pairDevices),totals:Object.freeze(Object.fromEntries(POWER_KEYS.map(k=>[k,NUM(p.totals[k])])))});
       verifiedArchivePairs.add(pair);archivePairs.push(pair);
       complete++;
     }
@@ -799,6 +838,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({loadCommonHistory,loadAlignedHistory,loadBranchHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({loadCommonHistory,loadAlignedHistory,loadBranchHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

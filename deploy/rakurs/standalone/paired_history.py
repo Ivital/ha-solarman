@@ -62,6 +62,7 @@ def project(devices,batch,frames,raw,evidence,lo,hi):
             "core_span_seconds":r["core_span_seconds"],"frame_ids":r["frame_ids"],
             "devices":result,"totals":balance["totals"],
             "bms_current":r["devices"][0]["fields"].get("p3_0119"),
+            "generator_power_master":r["devices"][0]["fields"].get("p3_0219"),
             "aggregation_verified":False,"estimated":True}
 
 

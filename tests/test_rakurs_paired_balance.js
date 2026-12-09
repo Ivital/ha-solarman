@@ -110,3 +110,42 @@ for(const edit of [p=>delete p.devices[0].fields.p3_0155,p=>p.devices[1].fields.
 assert.equal(liveView(fullWideFixture(),Date.parse(first)+120002).live_pair,null);
 assert.equal(liveView(fullWideFixture(),now,false).live_pair,null);
 console.log("RAKURS_V114_LIVE_PAIR_OVERVIEW=PASS");
+
+function genFixture(){
+ const p=fullWideFixture(),b=p.provisional_balance;
+ const gen={value:1000,unit:"W",frame_id:1,observed_at_utc:first,mapping_revision:"a".repeat(64)};
+ p.devices[0].fields.p3_0219=gen;
+ p.devices[1].fields.p3_0219={...gen,value:9000,frame_id:2,observed_at_utc:b.at};
+ p.topology_balance={state:"available",method:"paired_master_gen_grid_hypotheses_v1",estimated:true,
+  physical_verified:false,sign_verified:false,generator_source:"master_only",first_at:first,at:b.at,span_seconds:b.span_seconds,
+  scenarios:{native:{state:"available",grid_source:"native_branch_sum",totals:{...b.totals,generator_power:1},
+   incoming:4.284,outgoing:2.98,residual:1.304,threshold:.2142}}};
+ return p;
+}
+const genLive=genFixture();
+assert.equal(M.topologyBalance(snap(genLive)).state,"available");
+assert.equal(M.topologyBalance(snap(genLive)).totals.generator_power,1);
+for(const edit of [p=>delete p.devices[0].fields.p3_0219,p=>p.devices[0].fields.p3_0219.frame_id=2,
+ p=>p.devices[0].fields.p3_0219.observed_at_utc=p.provisional_balance.at,p=>p.topology_balance.scenarios.native.incoming=99,
+ p=>p.topology_balance.scenarios.native.totals.generator_power=9,p=>delete p.topology_balance]){
+ const p=genFixture();edit(p);
+ assert.equal(M.topologyBalance(snap(p)).state,"missing");
+ assert.equal(M.pairedBalance(snap(p)).state,"available");
+}
+(async()=>{
+ const p=genFixture(),lo=Date.parse(first)-1000,hi=Date.parse(last)+1000;
+ const channels=p.devices.map(d=>({device_id:d.device_id,channels:Object.fromEntries(
+  Object.values(d.fields).filter(f=>["pv_power","load_power","grid_power","battery_power","battery_soc"].includes(f.signal_key)).map(f=>[f.signal_key,f]))}));
+ const report={scope:"physical_paired_history",method:"physical_batch_v1",time_axis:"first_request_utc",
+ aggregation_verified:false,physical_loss_verified:false,estimated:true,state:"available",start:new Date(lo).toISOString(),
+ end:new Date(hi).toISOString(),complete_points:1,excluded_batches:0,points:[{batch_id:p.batch_id,at:first,last_at:last,
+ state:"available",capture_layout:p.capture_layout,wire_verified:true,estimated:true,aggregation_verified:false,
+ devices:channels,frame_ids:p.frame_ids,totals:p.provisional_balance.totals,generator_power_master:p.devices[0].fields.p3_0219}]};
+ let parsed=await M.loadPairedHistory(async()=>report,lo,hi);
+ assert.equal(M.archiveTopologyBalance(parsed.archivePairs[0]).totals.generator_power,1);
+ delete report.points[0].generator_power_master;
+ parsed=await M.loadPairedHistory(async()=>report,lo,hi);
+ assert.equal(M.archivePairBalance(parsed.archivePairs[0]).state,"available");
+ assert.equal(M.archiveTopologyBalance(parsed.archivePairs[0]).state,"missing");
+ console.log("RAKURS_V164_7_MASTER_GEN_BALANCE=PASS");
+})().catch(e=>{console.error(e);process.exitCode=1});

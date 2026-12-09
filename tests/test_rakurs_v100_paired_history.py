@@ -56,6 +56,25 @@ class PairedHistoryTest(unittest.TestCase):
             self.assertEqual(point["totals"]["pv_power"],3)
             self.assertEqual(point["bms_current"]["value"],40)
 
+    def test_master_gen_optional_without_losing_core_history(self):
+        for wide in (False,True):
+            d,b,f,r,e,now=fixture(wide)
+            lo=now-timedelta(minutes=1)
+            master=f[0 if wide else 4]
+            slave=f[1 if wide else 5]
+            for frame,val in ((master,1234),(slave,9999)):
+                e.append(dict(frame_id=frame["frame_id"],poll_id=frame["poll_id"],
+                              device_id=frame["device_id"],observed_at_utc=frame["captured_at_utc"],
+                              mapping_revision="b"*64,field_key="p3_0219",unit="W",
+                              value_decimal=val,quality="good",ingest_source=ph.ps.DECODER,signal_key=None))
+            p=ph.project(d,b,f,r,e,lo,now)
+            self.assertEqual(p["generator_power_master"]["value"],1234)
+            self.assertEqual(p["generator_power_master"]["frame_id"],master["frame_id"])
+            missing=[x for x in e if not (x["field_key"]=="p3_0219" and x["device_id"]==1)]
+            p=ph.project(d,b,f,r,missing,lo,now)
+            self.assertEqual(p["state"],"available")
+            self.assertIsNone(p["generator_power_master"])
+
     def test_boundary_and_missing_evidence_are_explicit_gaps(self):
         d,b,f,r,e,now=fixture(True)
         self.assertEqual(ph.project(d,b,f,r,e,f[1]["captured_at_utc"],now)["state"],"boundary_incomplete")
