@@ -834,6 +834,10 @@ def check_pv_topology(browser, base, server):
                 assert diagram.locator("[data-tracker-branch][data-connected=false]").count()==0
                 assert diagram.locator("[data-pv-module]").count()==36
                 assert diagram.locator("[data-tracker-branch] [data-flow-kw]").count()==3
+                paths=diagram.locator("[data-tracker-branch] [data-flow-kw]").evaluate_all("els=>els.map(el=>el.getAttribute('d'))")
+                assert len(set(paths))==3
+                assert diagram.locator(".rv7-pv-panels").evaluate_all("els=>els.every(el=>el.getBBox().width>=82)")
+                assert diagram.locator("[data-tracker-branch][transform]").count()==0
                 for branch,expected in [("1-1","1.25"),("1-2","0.75"),("2-1","2.5")]:
                     assert diagram.locator(f'[data-tracker-branch="{branch}"] [data-flow-kw]').get_attribute("data-flow-kw")==expected
                 assert diagram.locator('[data-tracker-branch="2-2"]').count()==0
@@ -841,6 +845,7 @@ def check_pv_topology(browser, base, server):
                 assert diagram.locator("[data-flow=generator]").count()==0
                 diagram.locator("[data-node=generator]").click()
                 assert page.locator("[data-generator-detail]").count()==2
+                assert "Generator Input" in page.get_by_role("dialog").inner_text()
                 assert "1,5 кВт" in page.locator('[data-generator-detail="1"]').inner_text()
                 assert "0 кВт" in page.locator('[data-generator-detail="2"]').inner_text()
                 page.keyboard.press("Escape")
@@ -855,6 +860,8 @@ def check_pv_topology(browser, base, server):
                 assert diagram.locator("[data-pv-tracker]").count()==3
                 assert diagram.locator("[data-pv-module]").count()==36
                 assert diagram.locator("[data-node=generator]").count()==1
+                assert diagram.locator("[data-tracker-branch][transform]").count()==0
+                assert len(set(diagram.locator("[data-tracker-branch] [data-flow-kw]").evaluate_all("els=>els.map(el=>el.getAttribute('d'))")))==3
                 assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth+2")
                 assert not errors, errors
                 print(f"RAKURS_V159_MPPT_DIAGRAM_{width}_{theme}=PASS")
