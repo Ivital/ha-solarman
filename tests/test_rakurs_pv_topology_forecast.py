@@ -58,4 +58,48 @@ class TopologyForecastTests(unittest.TestCase):
         self.profile["arrays"][0]["tilt"]=5
         self.assertEqual(before,self.run_model([self.row])["estimated_kwh"])
 
+    def test_provider_hour_end_and_temperature_endpoints(self):
+        from standalone import pv_forecast as pf
+        raw={"enabled":True,"provider":"open_meteo_noncommercial","terms_accepted":True,
+             "external_location_sharing_approved":True,"noncommercial_use_confirmed":True,
+             "model_basis":"physical_topology","accept_provisional_orientation":True}
+        site={"latitude":47.9,"longitude":33.35}
+        now=self.t-3600
+        config=pf.topology_config(raw,self.profile,site,self.top)
+        self.assertEqual([a["kwp"] for a in config["arrays"]],[10.56,13.2])
+        with self.assertRaises(ValueError):
+            pf.topology_config(dict(raw,accept_provisional_orientation=False),self.profile,site,self.top)
+        self.assertEqual(pf.provisioned_config(raw,self.profile,site,self.top),raw)
+        payload={"hourly_units":dict(f.PROVIDER_UNITS),"hourly":{"time":[self.t,self.t+3600,self.t+7200],
+                   "shortwave_radiation":[0,700,0],"direct_radiation":[0,500,0],"diffuse_radiation":[0,200,0],
+                   "direct_normal_irradiance":[0,650,0],"temperature_2m":[20,30,30]}}
+        r=pf.model([payload],config,now)
+        self.assertEqual(r["common_hours"],2)
+        self.assertAlmostEqual(r["estimated_kwh"],self.run_model([self.row])["estimated_kwh"])
+        self.assertEqual(r["arrays"][0]["hours"][0]["start_utc"],f.iso(self.t))
+        self.assertIsNone(r["arrays"][0]["hours"][2]["kw"])
+        self.assertEqual(r["arrays"][1]["hours"][1]["kw"],0)
+        self.assertIsNone(r["arrays"][0]["tilt"])
+        self.assertEqual(r["model_basis"],"physical_topology")
+        bad=copy.deepcopy(payload);bad["hourly_units"]["direct_radiation"]="kW/m²"
+        with self.assertRaises(ValueError):pf.model([bad],config,now)
+        bad=copy.deepcopy(payload);bad["hourly"]["temperature_2m"][0]=None
+        self.assertIsNone(pf.model([bad],config,now)["arrays"][0]["hours"][0]["kw"])
+        import tempfile
+        from unittest.mock import Mock,patch
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"forecast.json";fetch=Mock(return_value=payload)
+            with patch.object(pf.time,"time",return_value=now):
+                first=pf.cached_forecast(config,now,path,fetch)
+                self.assertEqual(first["common_hours"],2)
+                self.assertEqual(pf.cached_forecast(config,now,path,fetch),first)
+                fetch.assert_called_once_with(config,None)
+            self.assertNotIn("latitude",path.read_text())
+            self.assertNotIn("api_key",path.read_text())
+            with patch.object(pf,"load_config",return_value=config):
+                self.assertEqual(pf.peek_forecast(now,path)["common_hours"],2)
+            with patch.object(pf,"load_config",return_value=config),patch.object(pf,"cached_forecast") as fetch:
+                self.assertEqual(pf.scheduled_refresh(check=True),{"state":"ready"})
+                fetch.assert_not_called()
+
 if __name__=="__main__":unittest.main()

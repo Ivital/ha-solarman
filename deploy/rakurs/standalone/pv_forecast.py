@@ -16,6 +16,7 @@ from urllib.error import HTTPError
 
 from . import solar_forecast as weather
 from . import pv_profile
+from . import pv_topology_forecast as topology_forecast
 
 CONFIG=Path("/etc/rakurs/pv-forecast.json")
 CACHE=Path("/var/cache/rakurs-weather/pv-forecast.json")
@@ -26,7 +27,7 @@ MAX_CACHE_BYTES=2_000_000
 LEAD_BANDS={"all":(3,48),"3-6":(3,6),"6-12":(6,12),"12-24":(12,24),"24-48":(24,48)}
 MIN_EVALUATION_LEAD=10800
 
-def validate(value,site):
+def approved_provider(value,site):
     if not isinstance(value,dict):raise ValueError("Invalid PV config")
     if value.get("enabled") is not True:return None
     provider=value.get("provider")
@@ -37,6 +38,11 @@ def validate(value,site):
     key=value.get("api_key") if provider=="open_meteo_customer" else None
     if provider=="open_meteo_customer" and (not isinstance(key,str) or not 1<=len(key)<=256 or any(ord(c)<33 or ord(c)>126 for c in key)):
         raise ValueError("Customer key required")
+    return {"provider":provider,"api_key":key,"latitude":weather.bounded(site["latitude"],-90,90),"longitude":weather.bounded(site["longitude"],-180,180)}
+
+def validate(value,site):
+    approved=approved_provider(value,site)
+    if approved is None:return None
     arrays=value.get("arrays")
     if not isinstance(arrays,list) or len(arrays)!=2 or any(not isinstance(a,dict) or type(a.get("slot")) is not int for a in arrays) or {a["slot"] for a in arrays}!={1,2}:
         raise ValueError("Two arrays required")
@@ -49,7 +55,21 @@ def validate(value,site):
         if cap is not None and kwp is None:raise ValueError("AC limit requires DC capacity")
         out.append({"slot":a["slot"],"tilt":b(a.get("tilt"),0,90),"azimuth":az,
                     "kwp":kwp,"ac_limit_kw":cap,"performance_ratio":b(a.get("performance_ratio"),.1,1)})
-    return {"provider":provider,"api_key":key,"latitude":site["latitude"],"longitude":site["longitude"],"arrays":out}
+    return {**approved,"arrays":out}
+
+
+def topology_config(value,profile,site,topology):
+    approved=approved_provider(value,site)
+    if approved is None:return None
+    if profile is None or topology is None:raise ValueError("Physical topology and engineering profile required")
+    topology=pv_profile.validate_topology(topology)
+    profile=pv_profile.validate(profile)
+    summary=pv_profile.topology_summary(topology)
+    if summary["orientation_state"]!="confirmed" and value.get("accept_provisional_orientation") is not True:
+        raise ValueError("Explicit acceptance of provisional geometry required")
+    if any(a["kwp"]<=0 for a in summary["inverters"]):raise ValueError("Both physical inverter capacities required")
+    return {**approved,"model_basis":"physical_topology","topology":topology,"profile":profile,
+            "arrays":[{"slot":a["slot"],"kwp":a["kwp"]} for a in summary["inverters"]]}
 
 def read_raw_config(path=None):
     try:
@@ -68,6 +88,9 @@ def load_config(path=None):
     value=read_raw_config(path)
     if value is None or value.get("enabled") is not True:return None
     profile=pv_profile.load()
+    if value.get("model_basis")=="physical_topology":
+        return topology_config(value,profile,weather.load_config(),pv_profile.load_topology())
+    if value.get("model_basis") not in (None,"legacy_gti"):raise ValueError("Unknown forecast basis")
     if profile is not None:
         value={**value,"arrays":[{k:v for k,v in a.items() if k!="confirmed"} for a in profile["arrays"]]}
     return validate(value,weather.load_config())
@@ -95,18 +118,35 @@ def forecast_readiness():
         if load_config() is not None:result["forecast_state"]="configured"
     except (OSError,ValueError,TypeError,KeyError,AttributeError):
         result["forecast_state"]="configuration_error"
+    try:
+        topology=pv_profile.load_topology()
+        if topology is not None:
+            summary=pv_profile.topology_summary(topology)
+            result["physical_topology"]={"state":"configured","orientation_state":summary["orientation_state"],
+                "total_kwp":summary["total_kwp"],"inverters":summary["inverters"],
+                "active_mppt":sum(t["strings"]>0 for t in summary["trackers"]),
+                "local_tilt_supported":True,"requires_provisional_acceptance":summary["orientation_state"]!="confirmed",
+                "ready_to_configure":result["site_state"]=="configured" and result["profile_state"]=="configured" and all(a["kwp"]>0 for a in summary["inverters"])}
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        result["physical_topology"]={"state":"configuration_error"}
     result["ready_to_configure"]=result["site_state"]=="configured" and result["profile_state"]=="configured" and all(not a["missing_fields"] and a.get("provider_tilt_supported",False) for a in result["slots"])
     return result
 
 
-def provisioned_config(raw,profile,site):
+def provisioned_config(raw,profile,site,topology=None):
     """Build a root-provisioned configuration; no default approvals or hardware."""
     if not isinstance(raw,dict) or type(raw.get("enabled")) is not bool:raise ValueError("Explicit enabled required")
     if raw["enabled"] is False:
         if set(raw)!={"enabled"}:raise ValueError("Disable requires only enabled=false")
         return {"enabled":False}
-    allowed={"enabled","provider","terms_accepted","external_location_sharing_approved","noncommercial_use_confirmed","api_key"}
+    allowed={"enabled","provider","terms_accepted","external_location_sharing_approved","noncommercial_use_confirmed","api_key","model_basis","accept_provisional_orientation"}
     if set(raw)-allowed:raise ValueError("Unexpected forecast configuration fields")
+    if raw.get("model_basis")=="physical_topology":
+        if raw.get("provider")=="open_meteo_customer" and "noncommercial_use_confirmed" in raw:raise ValueError("Conflicting provider declarations")
+        if raw.get("provider")=="open_meteo_noncommercial" and "api_key" in raw:raise ValueError("Unexpected API key")
+        topology_config(raw,profile,site,topology)
+        return dict(raw)
+    if raw.get("model_basis") not in (None,"legacy_gti") or "accept_provisional_orientation" in raw:raise ValueError("Invalid forecast basis")
     if profile is None:raise ValueError("PV engineering profile required")
     profile=pv_profile.validate(profile)
     if any(not {"tilt","azimuth","kwp"}<=set(a["confirmed"]) for a in profile["arrays"]):
@@ -161,7 +201,7 @@ def scheduled_refresh(check=False):
             return {"state":"not_configured"}
         profile=pv_profile.load()
         required={"tilt","azimuth","kwp"}
-        if profile is None or any(not required<=set(a["confirmed"]) for a in profile["arrays"]) or any(a["kwp"] is None for a in config["arrays"]):
+        if config.get("model_basis")!="physical_topology" and (profile is None or any(not required<=set(a["confirmed"]) for a in profile["arrays"]) or any(a["kwp"] is None for a in config["arrays"])):
             return {"state":"profile_not_confirmed"}
         if check:return {"state":"ready"}
         result=cached_forecast(config,time.time())
@@ -198,7 +238,8 @@ def main():
         if len(raw)>8192:raise ValueError("Input too large")
         value=json.loads(raw)
         disabled=isinstance(value,dict) and value.get("enabled") is False
-        config=provisioned_config(value,None if disabled else pv_profile.load(),None if disabled else weather.load_config())
+        topology=pv_profile.load_topology() if not disabled and isinstance(value,dict) and value.get("model_basis")=="physical_topology" else None
+        config=provisioned_config(value,None if disabled else pv_profile.load(),None if disabled else weather.load_config(),topology)
         if args.apply:print("PV_FORECAST_CONFIG="+("UPDATED" if publish_config(config) else "UNCHANGED"))
         else:print("PV_FORECAST_CONFIG_CHECK=PASS")
     except (OSError,ValueError,TypeError,KeyError,AttributeError):
@@ -210,6 +251,9 @@ def iso(t):
     return datetime.fromtimestamp(t,timezone.utc).isoformat().replace("+00:00","Z")
 
 def model(payloads,config,now):
+    if config.get("model_basis")=="physical_topology":
+        if len(payloads)!=1:raise ValueError("Expected single resource payload")
+        return topology_forecast.provider_model(payloads[0],config,now)
     first=(int(now)//3600+1)*3600
     expected=list(range(first,first+48*3600,3600))
     arrays=[]
@@ -367,7 +411,8 @@ def read_forecast_history(now=None,path=None):
 
 def cached_forecast(config,now,path=None,fetch=None):
     path=path or CACHE
-    fetch=fetch or weather.retrieve
+    topology_mode=config.get("model_basis")=="physical_topology"
+    fetch=fetch or (topology_forecast.retrieve if topology_mode else weather.retrieve)
     identity=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
     # One throttle across workers, including failed requests and geometry changes.
     with open(str(path)+".lock","a",encoding="utf-8") as lock:
@@ -388,7 +433,9 @@ def cached_forecast(config,now,path=None,fetch=None):
             save(path,cached)
             try:
                 payloads=[]
-                for a in config["arrays"]:
+                if topology_mode:
+                    payloads.append(topology_forecast.provider_payload(fetch(config,None)))
+                for a in ([] if topology_mode else config["arrays"]):
                     # Convert north-clockwise azimuth to Open-Meteo south-zero.
                     remote={**a,"azimuth":a["azimuth"]-180}
                     payload=fetch(config,remote)

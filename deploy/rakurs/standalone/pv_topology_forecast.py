@@ -84,3 +84,70 @@ def model(topology,profile,latitude,longitude,rows,lo,hi):
             "ac_clipping_modeled":False,"shading_modeled":False,"curtailment_modeled":False,
             "total_kwp":summary["total_kwp"],"expected_hours":len(hours),"common_hours":len(valid),
             "complete":len(valid)==len(hours),"estimated_kwh":sum(valid) if valid else None,"hours":hours}
+
+
+# Provider radiation averages refer to the hour END. Temperatures are
+# instantaneous; average the two adjacent endpoint values as an approximation.
+PROVIDER_FIELDS={"shortwave_radiation":"ghi_wh_m2","direct_radiation":"bhi_wh_m2",
+                 "diffuse_radiation":"dhi_wh_m2","direct_normal_irradiance":"bni_wh_m2"}
+PROVIDER_UNITS={**{k:"W/m²" for k in PROVIDER_FIELDS},"temperature_2m":"°C"}
+
+def provider_payload(payload):
+    h=payload["hourly"];u=payload["hourly_units"]
+    stamps=h["time"]
+    if (not isinstance(stamps,list) or not 1<=len(stamps)<=80 or
+        any(type(t) is not int or t%3600 for t in stamps) or
+        any(a>=b for a,b in zip(stamps,stamps[1:]))):
+        raise ValueError("Invalid provider time axis")
+    for k,unit in PROVIDER_UNITS.items():
+        if u.get(k)!=unit or not isinstance(h[k],list) or len(h[k])!=len(stamps):
+            raise ValueError("Invalid provider units or column length")
+    return {"hourly":{"time":stamps,**{k:h[k] for k in PROVIDER_UNITS}},
+            "hourly_units":dict(PROVIDER_UNITS)}
+
+def provider_model(payload,config,now):
+    p=provider_payload(payload)["hourly"]
+    lo=(int(now)//3600+1)*3600;hi=lo+48*3600
+    temp=dict(zip(p["time"],p["temperature_2m"]))
+    rows=[]
+    for i,end in enumerate(p["time"]):
+        start=end-3600
+        if not lo<=start<hi:continue
+        a=finite(temp.get(start),-90,65);b=finite(temp.get(end),-90,65)
+        rows.append({"stamp":start,**{name:p[key][i] for key,name in PROVIDER_FIELDS.items()},
+                     "temperature_c":(a+b)/2 if a is not None and b is not None else None})
+    report=model(config["topology"],config["profile"],config["latitude"],config["longitude"],rows,lo,hi)
+    arrays=[]
+    for inv in config["arrays"]:
+        s=inv["slot"];kwp=inv["kwp"];hours=[]
+        for h in report["hours"]:
+            v=next(a["estimated_kwh"] for a in h["inverters"] if a["slot"]==s)
+            planes={a["plane"]:a["poa_wh_m2"] for a in h["planes"]}
+            members=[t for t in h["trackers"] if t["slot"]==s]
+            poa=sum(planes[t["plane"]]*t["kwp"] for t in members)/kwp if v is not None else None
+            hours.append({"start_utc":h["start_utc"],"end_utc":h["end_utc"],"kw":v,
+                          "gti_w_m2":poa,"specific_kwh_kwp":v/kwp if v is not None else None})
+        valid=[h["kw"] for h in hours if h["kw"] is not None]
+        arrays.append({"slot":s,"kwp":kwp,"tilt":None,"azimuth":None,"ac_limit_kw":None,
+                       "performance_ratio":None,"basis":"physical_inverter",
+                       "coverage_hours":len(valid),"hours":hours,
+                       "estimated_kwh":sum(valid) if valid else None,
+                       "specific_kwh_kwp":sum(valid)/kwp if valid else None})
+    return {**report,"provider":"Open-Meteo","arrays":arrays,"model_basis":"physical_topology",
+            "temperature_source":"mean_of_adjacent_instantaneous_endpoints",
+            "time_axis":"preceding_hour_radiation","provider_requests_per_refresh":1}
+
+def retrieve(config,_unused=None):
+    from . import solar_forecast as weather
+    host="customer-api.open-meteo.com" if config["provider"]=="open_meteo_customer" else "api.open-meteo.com"
+    args={"latitude":config["latitude"],"longitude":config["longitude"],
+          "hourly":",".join(PROVIDER_UNITS),"temperature_unit":"celsius","timeformat":"unixtime",
+          "timezone":"UTC","forecast_hours":74}
+    if config["api_key"]:args["apikey"]=config["api_key"]
+    req=weather.Request("https://"+host+"/v1/forecast?"+weather.urlencode(args),
+                        headers={"User-Agent":"RAKURS forecast/1"})
+    with weather.build_opener(weather.NoRedirect(),weather.ProxyHandler({})).open(req,timeout=4) as response:
+        raw=response.read(100001)
+    if len(raw)>100000:raise ValueError("Forecast payload too large")
+    import json
+    return provider_payload(json.loads(raw))
