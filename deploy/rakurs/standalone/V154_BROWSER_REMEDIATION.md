@@ -10,3 +10,6 @@ Remaining: #03 contrast, #08 export context, #10/11 temperature pairing and inde
 
 ## V157 candidate
 #08 follow-up: overview's independent chart adapter uses current selected series, actual period and source labels for contextual PNG naming/header. Real Chromium download checks PNG signature, dimensions and contextual filename. Pending CI and live verification.
+
+## V158 candidate
+Explicit missing/unavailable PV passport notice on solar overview. Main diagram and chart labels identify electrical inverter totals, not geometry planes. Existing physical profile and forecast settings not changed. Chromium regressions enforce distinct labels and missing/invalid/unavailable states.

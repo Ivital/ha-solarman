@@ -1006,7 +1006,9 @@ function arrayGeometryPreview(controls,profile){
 function renderPvTopology(host,profile){
   const t=profile?.topology;
   if(t?.state!=="configured"){
-    if(t?.state==="configuration_error")host.appendChild(createEmpty("Паспорт PV недоступний","Перевірте конфігурацію топології."));
+    const title=!profile||t?.state==="configuration_error"||profile.state==="configuration_error"?"Паспорт PV недоступний":"Паспорт PV не опубліковано";
+    const note=title==="Паспорт PV не опубліковано"?"Адміністратор має опублікувати фізичну топологію. Генерація Deye не є вимірюванням окремих геометричних масивів.":"Перевірте конфігурацію топології або доступність API.";
+    const notice=createEmpty(title,note);notice.classList.add("pv-topology-notice");host.prepend(notice);
     return;
   }
   const box=element("section","product-analytics pv-topology"),stats=element("div","weather-stats");

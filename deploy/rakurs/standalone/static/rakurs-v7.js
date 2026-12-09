@@ -308,7 +308,7 @@
    const group=s("g",{"data-node":id,role:"button",tabindex:"0",transform:"translate("+x+" "+y+") scale("+g.scale+")","aria-label":labels[id]+(reading?": "+M.fmt(reading):"")});
    group.appendChild(s("rect",{x:-74,y:-45,width:148,height:142,rx:12,class:"rv7-node-bg"}));
    equipment(group,id,holo,id==="battery"&&reading?.valid?reading.number:null,uid);
-   const title=inv?"Гібридний інвертор":id==="pv1"?"Сонячний масив 1":id==="pv2"?"Сонячний масив 2":labels[id];
+   const title=inv?"Гібридний інвертор":id==="pv1"?"PV · Deye №1":id==="pv2"?"PV · Deye №2":labels[id];
    group.appendChild(s("text",{y:52,"text-anchor":"middle",class:"rv7-monitor-label"},title));
    const magnitude=id==="grid"&&reading?.valid&&!reading.report_only&&!pairedEstimate(reading)?{...reading,number:Math.abs(reading.number)}:reading;
    group.appendChild(s("text",{y:75,"text-anchor":"middle",class:"rv7-monitor-value rv7-node-value"},inv?labels[id]:overviewFmt(snap,magnitude)));
@@ -546,8 +546,8 @@
    },playbackSpeed);
   });
   const metadata=[
-   ["pv1","PV 1","pv_power",1,"var(--v7-pv)"],
-   ["pv2","PV 2","pv_power",2,"var(--v7-pv2)"],
+   ["pv1","PV · Deye №1","pv_power",1,"var(--v7-pv)"],
+   ["pv2","PV · Deye №2","pv_power",2,"var(--v7-pv2)"],
    ["load","Будинок","load_power",0,"var(--v7-load)"],
    ["battery","АКБ","battery_power",0,"var(--v7-battery)"],
    ["grid","Мережа","grid_power",0,"var(--v7-grid)"],

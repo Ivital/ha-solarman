@@ -801,7 +801,10 @@ def check_pv_topology(browser, base, server):
                     else:
                         assert topology.count() == 0, (label, "stale inventory")
                         assert page.locator("[data-pv-string]").count() == 0
-                        if label == "invalid":
+                        assert page.locator(".pv-topology-notice").is_visible()
+                        if label == "missing":
+                            assert page.get_by_text("Паспорт PV не опубліковано", exact=True).is_visible()
+                        else:
                             assert page.get_by_text("Паспорт PV недоступний", exact=True).is_visible()
                     assert not errors, (label, width, theme, errors)
                 print(f"RAKURS_V153_2_PV_TOPOLOGY_{width}_{theme}=PASS")
@@ -1006,6 +1009,11 @@ def run():
                     assert png_data[12:16]==b"IHDR"
                     png_w,png_h=struct.unpack(">II",png_data[16:24])
                     assert png_w>=360 and png_h>=original_height+60
+                    assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №1").count()==1
+                    assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №2").count()==1
+                    assert "Сонячний масив 1" not in page.locator(".rv7").inner_text()
+                    assert "Сонячний масив 2" not in page.locator(".rv7").inner_text()
+                    print("RAKURS_V158_OVERVIEW_PV_IDENTITY=PASS")
                     print("RAKURS_V157_OVERVIEW_PNG=PASS")
                     print("RAKURS_DAILY_SHARED_AXIS_ALL_SERIES=PASS")
                     assert "5,1 кВт" in page.locator(".rv7-chart-stat").first.text_content()
@@ -2460,7 +2468,7 @@ def run():
                 page.wait_for_function("""()=>document.querySelector(".rv7-pill.is-archive")&&[1,2].every(i=>document.querySelector('.rv7-mobile [data-node=pv'+i+'] .rv7-node-value')?.textContent.trim()==="—")""")
                 assert page.locator(".rv7-mobile [data-node=pv1] .rv7-node-value").text_content().strip()=="—"
                 assert page.locator(".rv7-mobile [data-node=pv2] .rv7-node-value").text_content().strip()=="—"
-                assert page.locator(".rv7-chart-stat").filter(has_text="PV 2").locator("strong").text_content()=="—"
+                assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №2").locator("strong").text_content()=="—"
                 load=page.locator(".rv7-chart-stat").filter(has_text="Будинок")
                 assert load.locator("strong").text_content()=="—"
                 dense.close();print("RAKURS_ADAPTIVE_CHART_PRIOR_FRAME_LAG_AND_MISSING=PASS")
