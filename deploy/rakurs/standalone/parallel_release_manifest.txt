@@ -1,4 +1,6 @@
 app.py
+mppt_history.py
+gen_history.py
 auth.py
 mfa.py
 config_api.py
