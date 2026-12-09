@@ -1212,7 +1212,8 @@ def run():
                 frame_balance=page.locator(".rv7-frame-balance")
                 assert "Узгоджена сума звітів" in frame_balance.inner_text()
                 assert "1,304 кВт" in frame_balance.inner_text()
-                assert "GEN MASTER: 1,000 кВт" in frame_balance.inner_text()
+                # pretty() uses maximumFractionDigits, not fixed decimals.
+                assert "GEN MASTER: 1 кВт" in frame_balance.inner_text(), frame_balance.inner_text()
                 assert frame_balance.locator(".rv7-frame-value").count()==3
                 assert frame_balance.get_attribute("data-review")=="true"
                 assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and
