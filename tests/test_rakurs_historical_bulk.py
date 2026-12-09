@@ -83,5 +83,80 @@ class BulkTests(unittest.TestCase):
         db.rollback.assert_called_once()
         db.commit.assert_not_called()
 
+
+    def test_previous_revision_is_protected(self):
+        cur=MagicMock()
+        f={"frame_id":12642,"poll_id":12400,"device_id":2,"captured_at_utc":STAMP}
+        b={"field_id":180,"field_key":"p3_0180","mapping_revision":"new","signal_id":None}
+        other=dict(b,field_id=181,field_key="p3_0181")
+        v={"words":[1000],"value_decimal":100,"value_text":None}
+        old={"field_id":180,"frame_id":12642,"poll_id":12400,"mapping_revision":"old",
+             "signal_id":None,"quality":"good","ingest_source":"rakurs_verified_decoder"}
+        cur.fetchall.return_value=[old]
+        strict,bracket,protected=bulk.partition_occupied(cur,f,[(b,v),(other,v)],[])
+        self.assertEqual(strict,[(other,v)])
+        self.assertEqual(bracket,[])
+        self.assertEqual(protected[0]["kind"],"previous_revision")
+        self.assertEqual(protected[0]["differences"],["mapping_revision"])
+        self.assertFalse(protected[0]["equivalence_verified"])
+        self.assertEqual(protected[0]["existing"],old)
+        self.assertTrue(cur.execute.call_args.args[0].startswith("SELECT "))
+
+    def test_other_origin_is_not_equivalent(self):
+        cur=MagicMock()
+        f={"frame_id":9,"poll_id":8,"device_id":2,"captured_at_utc":STAMP}
+        b={"field_id":180,"field_key":"p3_0180","mapping_revision":"new","signal_id":None}
+        v={"words":[1000],"value_decimal":100,"value_text":None}
+        cur.fetchall.return_value=[{"field_id":180,"frame_id":7,"poll_id":6,
+            "mapping_revision":"new","signal_id":None,"quality":None,"ingest_source":None}]
+        strict,bracket,protected=bulk.partition_occupied(cur,f,[],[(b,v)])
+        self.assertEqual((strict,bracket),([],[]))
+        self.assertEqual(protected[0]["kind"],"other_occupied_evidence")
+        self.assertFalse(protected[0]["equivalence_verified"])
+
+    def test_partial_write_keeps_conflict_unmodified(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value={"last_poll_id":100}
+        f={"frame_id":9,"poll_id":8,"device_id":2,"captured_at_utc":STAMP}
+        b={"field_id":180,"field_key":"p3_0180","mapping_revision":"new","signal_id":None,"enabled":1}
+        other=dict(b,field_id=181,field_key="p3_0181")
+        v={"words":[1000],"value_decimal":100,"value_text":None}
+        old={"field_id":180,"frame_id":9,"poll_id":8,"mapping_revision":"old",
+             "signal_id":None,"quality":"good","ingest_source":"rakurs_verified_decoder"}
+        cur.fetchall.side_effect=[[b,other],[b,other],[old]]
+        protected=[]
+        with patch.object(bulk.replay,"existing_evidence",return_value=set()), \
+             patch.object(bulk.replay,"candidates",return_value=[b,other]), \
+             patch.object(bulk,"write_decoded_frame",return_value=1) as writer:
+            result=bulk.apply_frame(db,(f,[b,other],[(b,v),(other,v)],[],None,""),protected)
+        self.assertEqual(result,(1,0))
+        writer.assert_called_once_with(db,f,[(other,v)])
+        self.assertEqual(len(protected),1)
+        db.commit.assert_called_once()
+        db.rollback.assert_not_called()
+
+    def test_all_occupied_rolls_back_without_writing(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value={"last_poll_id":100}
+        f={"frame_id":9,"poll_id":8,"device_id":2,"captured_at_utc":STAMP}
+        b={"field_id":180,"field_key":"p3_0180","mapping_revision":"new","signal_id":None,"enabled":1}
+        v={"words":[1000],"value_decimal":100,"value_text":None}
+        old={"field_id":180,"frame_id":9,"poll_id":8,"mapping_revision":"old",
+             "signal_id":None,"quality":"good","ingest_source":"rakurs_verified_decoder"}
+        cur.fetchall.side_effect=[[b],[b],[old]]
+        protected=[]
+        with patch.object(bulk.replay,"existing_evidence",return_value=set()), \
+             patch.object(bulk.replay,"candidates",return_value=[b]), \
+             patch.object(bulk,"write_decoded_frame") as writer:
+            result=bulk.apply_frame(db,(f,[b],[(b,v)],[],None,""),protected)
+        self.assertEqual(result,(0,0))
+        writer.assert_not_called()
+        self.assertEqual(len(protected),1)
+        db.rollback.assert_called_once()
+        db.commit.assert_not_called()
+
+
 if __name__=="__main__":
     unittest.main()
