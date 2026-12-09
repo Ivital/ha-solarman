@@ -192,6 +192,9 @@ def run_once():
         transition(state,"configuration","Конфігурація діагностики",True,now,0,180,"config-v1")
     active_keys={"configuration","mysql","worker","slot_1","slot_2"}|{"signal_"+key for key in rules}
     observations=[]
+    enabled_slots=set()
+    telemetry={"state":"unavailable","reason":"database_unavailable","series":[]}
+    from . import telemetry_quality
     try:
         with module.app.app_context():
             module.one("SELECT 1 AS n")
@@ -204,6 +207,7 @@ def run_once():
                 if health["enabled"] and d and d.get("member_verified") and d.get("transport_verified"):
                     cfg=module.one("SELECT enabled,verified_connection FROM rakurs_device_settings WHERE device_id=%s",(d["id"],))
                     if cfg and cfg.get("enabled") and cfg.get("verified_connection"):
+                        enabled_slots.add(slot)
                         poll=module.one("SELECT observed_at_utc,status,quality,response_count,exception_count "
                             "FROM rakurs_modbus_poll_runs WHERE device_id=%s "
                             "ORDER BY observed_at_utc DESC,id DESC LIMIT 1",(d["id"],))
@@ -217,6 +221,11 @@ def run_once():
                 label="Deye №"+str(rule["slot"])+" · "+rule["signal"]
                 condition,stamp=condition_for(rule,reading,now)
                 observations.append(("signal_"+key,label,condition,stamp,rule["delay"],rule["gap"],rule))
+            try:
+                telemetry=telemetry_quality.load(module.open_db,list(devices.values()),enabled_slots)
+            except Exception as exc:
+                telemetry={"state":"unavailable","reason":"cadence_query_failed","series":[]}
+                print("RAKURS_TELEMETRY_QUALITY",type(exc).__name__,flush=True)
         transition(state,"mysql","Доступність даних MySQL",False,now,120,180,"mysql-v1")
         for observation in observations:
             transition(state,*observation)
@@ -227,6 +236,14 @@ def run_once():
             transition(state,"slot_"+str(slot),"Канал читання Deye №"+str(slot),None,now,120,180,"slot-v1")
         for key,rule in rules.items():
             transition(state,"signal_"+key,"Deye №"+str(rule["slot"])+" · "+rule["signal"],None,now,rule["delay"],rule["gap"],rule)
+    state["telemetry_quality"]=telemetry
+    for slot,group,fresh_bad,cadence_bad in telemetry_quality.group_conditions(telemetry):
+        label={"core":"Основні вимірювання","gen":"GEN (діагностика)" if slot==2 else "GEN","counters":"Лічильники"}[group]
+        for suffix,condition in (("freshness",fresh_bad),("cadence",cadence_bad)):
+            key=f"telemetry_{slot}_{group}_{suffix}"
+            active_keys.add(key)
+            transition(state,key,f"Deye №{slot} · {label} · "+("актуальність" if suffix=="freshness" else "періодичність"),
+                       condition,now,0,180,"telemetry-v1")
     for key in list(state["rules"]):
         if key not in active_keys:
             old=state["rules"].pop(key)
@@ -249,7 +266,8 @@ def public_status():
         return {"state":"running" if recent else "stale" if at else "not_installed",
                 "checked_at_utc":at,"rules":[{"key":key,"label":item["label"],"phase":item["phase"],
                 "start":item.get("start"),"last":item.get("last")} for key,item in value["rules"].items()],
-                "events":value["events"][-100:]}
+                "events":value["events"][-100:],
+                "telemetry_quality":value.get("telemetry_quality",{"state":"not_installed","series":[]}) if recent else {"state":"stale","series":[]}}
     except (ValueError,OSError,TypeError,KeyError):
         return {"state":"unavailable","rules":[],"events":[]}
 

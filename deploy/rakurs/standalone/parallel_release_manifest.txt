@@ -25,6 +25,8 @@ pv_forecast.py
 pv_profile.py
 battery_profile.py
 alert_monitor.py
+telemetry_quality.py
+energy_integral_audit.py
 templates/index.html
 templates/login.html
 templates/deye_server.html
