@@ -3575,7 +3575,7 @@ def parallel_archive_frame():
     if request.args.get("group") == "mppt":
         keys = mppt_keys
     elif request.args.get("group") == "overview":
-        keys = (*keys, *mppt_keys)
+        keys = (*keys, *mppt_keys, *GEN_OVERVIEW_KEYS)
     if devices:
         ids = tuple(d["id"] for d in devices)
         if mode=="prior":
@@ -3640,7 +3640,17 @@ LIVE_FIELD_REPORTS={
 }
 
 
-def physical_field_reports(devices):
+GEN_FIELD_REPORTS={
+    "p3_0216":("generator_l1_power","GEN L1 · звіт","W","кВт"),
+    "p3_0217":("generator_l2_power","GEN L2 · звіт","W","кВт"),
+    "p3_0218":("generator_l3_power","GEN L3 · звіт","W","кВт"),
+    "p3_0219":("generator_power","GEN · звіт","W","кВт"),
+    "p3_0150":("generator_status","Стан GEN · біт звіту",None,"біт"),
+}
+
+
+def physical_field_reports(devices, include_generator=False):
+    definitions={**LIVE_FIELD_REPORTS,**GEN_FIELD_REPORTS} if include_generator else LIVE_FIELD_REPORTS
     ids=tuple(dict.fromkeys(d["id"] for d in devices if d.get("member_verified")==1 and d.get("transport_verified")==1 and d.get("kind")=="inverter"))
     if not ids:
         return []
@@ -3651,7 +3661,7 @@ def physical_field_reports(devices):
     primary={d["id"] for d in devices if d["id"] in ids and d.get("slot_no")==1
              and d.get("device_key")=="deye_inverter_1"}
     primary_keys={d["device_key"] for d in devices if d["id"] in primary}
-    pairs=[(did,key) for did in ids for key,definition in LIVE_FIELD_REPORTS.items()
+    pairs=[(did,key) for did in ids for key,definition in definitions.items()
            if not definition[0].startswith("bms_") or did in primary]
     branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.quality,"
             "x.observed_at_utc,x.ingest_source FROM rakurs_modbus_fields k "
@@ -3676,11 +3686,13 @@ def physical_field_reports(devices):
         tuple(v for pair in pairs for v in pair))
     result=[]
     for item in reports:
-        key,label,source_unit,target_unit=LIVE_FIELD_REPORTS[item["field_key"]]
+        key,label,source_unit,target_unit=definitions[item["field_key"]]
         value=item["value_decimal"]
         if item["unit"]!=source_unit or value is None or not Decimal(str(value)).is_finite():
             continue
         number=Decimal(str(value))
+        if key=="generator_status" and number not in (0,1):
+            continue
         is_bms=key.startswith("bms_")
         if is_bms and item["device_key"] not in primary_keys:
             continue
@@ -3695,7 +3707,12 @@ def physical_field_reports(devices):
     return result
 
 
-def parallel_latest_batch(devices, include_mppt=False):
+GEN_OVERVIEW_KEYS = ("generator_power", "generator_l1_voltage", "generator_l2_voltage", "generator_l3_voltage",
+                     "generator_l1_power", "generator_l2_power", "generator_l3_power",
+                     "generator_energy_today", "generator_energy_total")
+
+
+def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
     """Bounded constant-key latest seeks, followed by current evidence checks.
 
     Latest NULL, bad quality and legacy rows are not replaced by older
@@ -3705,6 +3722,8 @@ def parallel_latest_batch(devices, include_mppt=False):
         return []
     ids=tuple(dict.fromkeys(d["id"] for d in devices))
     keys = (*PARALLEL_SIGNAL_KEYS, *(f"pv{n}_{field}" for n in (1, 2) for field in ("power", "voltage", "current"))) if include_mppt else PARALLEL_SIGNAL_KEYS
+    if include_generator:
+        keys = (*keys, *GEN_OVERVIEW_KEYS)
     pairs=[(did,key) for did in ids for key in keys]
     branch=("SELECT * FROM (SELECT mx.device_id,mx.signal_id,mx.value_decimal,mx.quality,"
             "mx.observed_at_utc,mx.ingest_source FROM rakurs_signals k "
@@ -3732,7 +3751,7 @@ def parallel_latest_batch(devices, include_mppt=False):
         "ORDER BY d.id,s.signal_key",
         tuple(v for pair in pairs for v in pair))
     # Physical report projections take precedence over old imported signal rows.
-    reports=physical_field_reports(devices)
+    reports=physical_field_reports(devices, include_generator=True) if include_generator else physical_field_reports(devices)
     # A commissioned native grid total takes precedence over the external CT
     # fallback. All shared-node values remain device reports.
     direct_grid={(r["device_key"],r["signal_key"]) for r in signals if r["signal_key"]=="grid_power"
@@ -3756,10 +3775,12 @@ def parallel_snapshot():
     # cache unannotated rows and recalculate freshness on every response.
     snapshot_key = ("parallel_snapshot", tuple((d["id"], d["device_key"]) for d in devices))
     include_mppt = request.args.get("mppt") == "1"
-    if include_mppt:
-        snapshot_key = (*snapshot_key, "mppt")
+    include_generator = request.args.get("generator") == "1"
+    options = {**({"include_mppt": True} if include_mppt else {}), **({"include_generator": True} if include_generator else {})}
+    if options:
+        snapshot_key = (*snapshot_key, tuple(options))
     samples = cached_read(snapshot_key, read_cache_ttl("RAKURS_SNAPSHOT_CACHE_SECONDS", 0),
-                          lambda: parallel_latest_batch(devices, include_mppt=True) if include_mppt else parallel_latest_batch(devices))
+                          lambda: parallel_latest_batch(devices, **options))
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     for sample in samples:
         device = by_key.get(sample["device_key"])
@@ -3802,7 +3823,8 @@ def annotate_freshness(sample, now_utc):
 @app.get("/api/v1/parallel/latest")
 def parallel_device_latest():
     selected = parallel_selected_device()
-    samples = parallel_latest_batch([selected], include_mppt=True) if request.args.get("mppt")=="1" else parallel_latest_batch([selected])
+    options = {**({"include_mppt": True} if request.args.get("mppt")=="1" else {}), **({"include_generator": True} if request.args.get("generator")=="1" else {})}
+    samples = parallel_latest_batch([selected], **options)
     latest = {}
     for sample in samples:
         latest.setdefault(sample["signal_key"], sample)

@@ -185,6 +185,23 @@ class LiveArchiveApiTests(unittest.TestCase):
             self.assertEqual(sql.count("ORDER BY mx.observed_at_utc DESC LIMIT 1"),len(expected))
             self.assertIn("FORCE INDEX (PRIMARY)",sql)
             self.assertIn("e.mapping_revision=b.mapping_revision",sql)
+        # GEN signed power is Modbus-only in V88.4: use existing evidence-bound
+        # field projection, preserve sign/zero and do not sum the two devices.
+        dev={**device,"member_verified":1,"transport_verified":1}
+        stamp=datetime.now(timezone.utc)
+        records=[{"device_key":"real_1","field_key":k,"unit":u,
+                  "value_decimal":value,"quality":"good","observed_at_utc":stamp,
+                  "ingest_source":"rakurs_verified_decoder"}
+                 for k,u,value in [("p3_0219","W",-1250),("p3_0216","W",0),("p3_0150",None,1)]]
+        with patch.object(app_module,"rows",return_value=records) as read:
+            gen=app_module.physical_field_reports([dev],include_generator=True)
+        self.assertEqual({r["signal_key"]:float(r["value_decimal"]) for r in gen},
+                         {"generator_power":-1.25,"generator_l1_power":0,"generator_status":1})
+        self.assertTrue(all(r["report_only"] and not r["sign_verified"] for r in gen))
+        sql,params=read.call_args.args
+        self.assertIn("p3_0219",params)
+        self.assertIn("e.mapping_revision=b.mapping_revision",sql)
+        self.assertTrue(all(x==21 for x in params[::2]))
         self.assertNotIn("mx.id", code)
         self.assertNotIn("m.id", code)
         # The homepage now passes a fixed set of keys into the indexed reader.
