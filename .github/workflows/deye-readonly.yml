@@ -1,15 +1,19 @@
 name: RAKURS infrastructure and protocol
 on:
   push:
-    branches: [main, "feature/**", "fix/rakurs-*"]
+    branches: [main, "feature/rakurs-*", "fix/rakurs-*"]
   pull_request:
-    branches: [main, "feature/**", "fix/rakurs-*"]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: rakurs-infrastructure-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   readonly-and-config:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -58,7 +62,6 @@ jobs:
           python deploy/rakurs/standalone/simulate_deye_once.py
           bash deploy/rakurs/standalone/stage_standalone.sh --check
           python -m py_compile deploy/rakurs/standalone/nginx_rakurs_route_audit.py
-          python -m unittest discover -s tests -p 'test_rakurs_nginx_route_audit.py' -v
           python -m py_compile deploy/rakurs/standalone/app.py
           python -m py_compile deploy/rakurs/standalone/auth.py
           python -m py_compile deploy/rakurs/standalone/bootstrap_admin.py
@@ -66,11 +69,6 @@ jobs:
           bash deploy/rakurs/mysql_archive_apply_schema.sh --check
           python -m py_compile deploy/rakurs/mysql_archive_tls_diagnose.py
           sh -n deploy/rakurs/renewal-nginx-reload.sh
-          python -m unittest discover -s tests -p 'test_rakurs_proxy.py' -v
-          python -m unittest discover -s tests -p 'test_rakurs_production_archive.py' -v
-          python -m unittest discover -s tests -p 'test_rakurs_manual_poll.py' -v
-          python -m unittest discover -s tests -p 'test_rakurs_full_register_scan.py' -v
-          python -m unittest discover -s tests -p 'test_rakurs_verified_decode.py' -v
           bash -n deploy/rakurs/standalone/deploy_production_capture.sh
           python -m py_compile deploy/rakurs/standalone/production_migrate.py deploy/rakurs/standalone/commission_production_pair.py
       - name: Validate Windows MySQL retirement script syntax (no execution)
@@ -96,26 +94,4 @@ jobs:
           }
       - name: Validate guarded two-Deye history in isolated MySQL 8
         run: bash tests/run_rakurs_history_mysql_integration.sh
-      - name: RAKURS signal catalog and provenance tests
-        run: python -m unittest discover -s tests -p 'test_rakurs_dashboard.py' -v
-      - name: RAKURS LAN archive schema and transport-policy tests
-        run: python -m unittest discover -s tests -p 'test_rakurs_mysql_archive.py' -v
-      - name: Rakurs standalone MySQL-only application tests
-        run: |
-          python -m unittest discover -s tests -p 'test_rakurs_standalone.py' -v
-          python -m unittest discover -s tests -p 'test_rakurs_history_72h.py' -v
-          python -m unittest discover -s tests -p 'test_rakurs_parallel.py' -v
-          python -m unittest discover -s tests -p 'test_rakurs_modbus_full_archive.py' -v
-          python -m unittest discover -s tests -p 'test_rakurs_modbus_wire.py' -v
-          python -m unittest discover -s tests -p 'test_rakurs_security_upgrade.py' -v
-          # Include newly added and future regression files in every CI run.
-          python -m unittest discover -s tests -p 'test_*.py' -v
-          node --check deploy/rakurs/standalone/static/app.js
-          node tests/test_rakurs_ssr_guard.js
-          node --check deploy/rakurs/standalone/static/app-clarity-20261124.js
-          node --check deploy/rakurs/standalone/static/app-parallel-20261124.js
-          node --check deploy/rakurs/standalone/static/app-parallel-archive-20261124.js
-          node --check deploy/rakurs/standalone/static/app-parallel-twin-20261125.js
-          node tests/test_rakurs_clarity_ui.js
-      - name: Read-only integration tests
-        run: python -m unittest discover -s tests -p 'test_deye*.py' -v
+      # Full Python and JavaScript regressions run once in RAKURS release gate.

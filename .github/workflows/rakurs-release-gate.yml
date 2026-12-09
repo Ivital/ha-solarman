@@ -8,6 +8,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: rakurs-release-gate-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   regression:
     runs-on: ubuntu-24.04
@@ -31,6 +34,7 @@ jobs:
   browser:
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         test: [test_rakurs_v7_visual.py, test_rakurs_v7_app_e2e.py, test_rakurs_v86_10_live_refresh.py, test_rakurs_v87_flow_directions.py]
     runs-on: ubuntu-24.04
