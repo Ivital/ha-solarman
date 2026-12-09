@@ -168,6 +168,41 @@ def geometry_scenario(topology,profile):
             "planes":summary["planes"],"parameters":values}
 
 
+def inverter_potential(topology,params,potential):
+    """Map independent plane-specific yield to physical MPPT capacities, then inverters.
+
+    A comparison against actual inverter counters must use installed capacities.
+    Explicit edited geometry/PR/thermal parameters remain scenarios, not inventory.
+    Plane-level AC clipping cannot be physically attributed to mixed inverters.
+    """
+    summary=topology_summary(topology)
+    planes={a["slot"]:a for a in params["arrays"]}
+    for p in summary["planes"]:
+        a=planes[p["plane"]]
+        if a["kwp"] is None or abs(a["kwp"]-p["kwp"])>1e-6:
+            raise ValueError("Physical comparison requires installed plane capacities")
+        if a.get("ac_kw") is not None:
+            raise ValueError("Plane AC cap is not an inverter AC cap")
+    mapped={}
+    for stamp,values in potential.items():
+        hourly={}
+        for inv in summary["inverters"]:
+            slot=inv["slot"]
+            trackers=[t for t in summary["trackers"] if t["slot"]==slot and t["strings"]]
+            if not trackers or any(t["plane"] not in values for t in trackers):
+                continue
+            kwp=inv["kwp"]
+            if kwp<=0:continue
+            poa=sum(values[t["plane"]]["poa_wh_m2"]*t["kwp"] for t in trackers)/kwp
+            energy=sum(values[t["plane"]]["specific_kwh_kwp"]*t["kwp"] for t in trackers)
+            hourly[slot]={"poa_wh_m2":poa,"specific_kwh_kwp":energy/kwp,"scenario_kwh":energy}
+        mapped[stamp]=hourly
+    physical={**params,"arrays":[{"slot":i["slot"],"kwp":i["kwp"]} for i in summary["inverters"]],
+              "basis":"physical_inverter","geometry_arrays":params["arrays"],
+              "orientation_state":summary["orientation_state"],"trackers":summary["trackers"]}
+    return physical,mapped
+
+
 def parameters(profile):
     out={"albedo":profile["albedo"],"noct":profile["noct_c"],"gamma":profile["gamma_per_c"]}
     for a in profile["arrays"]:

@@ -56,6 +56,23 @@ class PVTopologyTests(unittest.TestCase):
             self.assertIsNone(params["arrays"][0]["ac_kw"])
             self.assertEqual(params["arrays"][1]["tilt"],95)
 
+    def test_geometry_mapping_preserves_energy_and_physical_capacity(self):
+        scenario=pv.geometry_scenario(self.raw,pv.default_profile())
+        params=sr.optimization_parameters({**scenario["parameters"],"thermal":"0"})
+        values={1:{"poa_wh_m2":800,"specific_kwh_kwp":.8},2:{"poa_wh_m2":300,"specific_kwh_kwp":.3}}
+        physical,potential=pv.inverter_potential(self.raw,params,{1:values,2:{1:values[1]}})
+        self.assertEqual([a["kwp"] for a in physical["arrays"]],[10.56,13.2])
+        self.assertAlmostEqual(potential[1][1]["scenario_kwh"],5.28*.8+5.28*.3)
+        self.assertAlmostEqual(potential[1][2]["scenario_kwh"],13.2*.8)
+        self.assertAlmostEqual(potential[1][1]["poa_wh_m2"],550)
+        self.assertNotIn(1,potential[2])
+        self.assertIn(2,potential[2])
+        params["arrays"][0]["kwp"]=19.6
+        with self.assertRaises(ValueError):pv.inverter_potential(self.raw,params,{})
+        params["arrays"][0]["kwp"]=18.48
+        params["arrays"][0]["ac_kw"]=20
+        with self.assertRaises(ValueError):pv.inverter_potential(self.raw,params,{})
+
     def test_optional_inventory(self):
         with patch.object(pv,"load",return_value=None),patch.object(pv,"load_scenario",return_value=None),patch.object(pv,"load_topology",return_value=None):
             self.assertNotIn("topology",pv.public_profile())

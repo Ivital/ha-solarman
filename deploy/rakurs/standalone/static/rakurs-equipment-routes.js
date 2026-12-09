@@ -562,7 +562,7 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
   }
   box.addEventListener("toggle",refresh);period.onchange=refresh;date.onchange=refresh;sync.onclick=()=>{date.value=archiveDay();refresh();};
 }
-function tiltYieldChart(arrays){
+function tiltYieldChart(arrays,geometry=false){
   const ns="http://www.w3.org/2000/svg",wrap=element("div","solar-tilt-chart"),svg=document.createElementNS(ns,"svg");
   svg.setAttribute("viewBox","0 0 640 210");svg.setAttribute("role","img");svg.setAttribute("aria-label","Питомий виробіток залежно від кута нахилу");
   function draw(tag,attrs,label){const node=document.createElementNS(ns,tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,String(value));if(label!=null)node.textContent=label;svg.appendChild(node);return node;}
@@ -574,9 +574,9 @@ function tiltYieldChart(arrays){
   for(const a of arrays){
     const color=solarColor(a.slot===1?"deye1":"deye2"),cs=a.candidates.filter(c=>c.specific_kwh_kwp!=null);
     draw("polyline",{points:cs.map(c=>x(c.tilt)+","+y(c.specific_kwh_kwp)).join(" "),fill:"none",stroke:color,"stroke-width":2.8,"stroke-dasharray":a.slot===2?"6 4":"none"});
-    for(const c of cs){const dot=draw("circle",{cx:x(c.tilt),cy:y(c.specific_kwh_kwp),r:a.best_tilts.includes(c.tilt)?4:2,fill:color});const tip=document.createElementNS(ns,"title");tip.textContent="Deye №"+a.slot+" · "+c.tilt+"° · "+pretty(c.specific_kwh_kwp,2)+" кВт·год/кВтₚ";dot.appendChild(tip);}
+    for(const c of cs){const dot=draw("circle",{cx:x(c.tilt),cy:y(c.specific_kwh_kwp),r:a.best_tilts.includes(c.tilt)?4:2,fill:color});const tip=document.createElementNS(ns,"title");tip.textContent=(geometry?"Масив ":"Deye №")+a.slot+" · "+c.tilt+"° · "+pretty(c.specific_kwh_kwp,2)+" кВт·год/кВтₚ";dot.appendChild(tip);}
   }
-  add(wrap,element("h3","","Виробіток залежно від нахилу"),svg,element("p","subtle","Deye №1 — суцільна охриста; Deye №2 — штрихова синя. Точні значення в таблицях нижче."));return wrap;
+  add(wrap,element("h3","","Виробіток залежно від нахилу"),svg,element("p","subtle",geometry?"Масив 1 — суцільна охриста; масив 2 — штрихова синя.":"Deye №1 — суцільна охриста; Deye №2 — штрихова синя. Точні значення в таблицях нижче."));return wrap;
 }
 // Present the exact server-selected recurring schedule; do not optimize in the browser.
 function seasonalCalendar(slot,plans,months,scenario){
@@ -612,12 +612,12 @@ function seasonalCalendar(slot,plans,months,scenario){
   };
   choice.addEventListener("change",draw);draw();return box;
 }
-function annualTiltStrategies(data){
+function annualTiltStrategies(data,geometry=false){
   const box=element("section","solar-strategies"),months=["Січ","Лют","Бер","Кві","Тра","Чер","Лип","Сер","Вер","Жов","Лис","Гру"];
   add(box,element("h3","","Річні стратегії регулювання"),element("p","subtle","Перемикання на межі місяців; зміна між груднем та січнем також врахована. Це історична оптимізація, а не прогноз чи підтвердження можливості механічного регулювання. "+(data.complete?"Повне покриття.":"Неповне покриття; лише доступні години.")));
   if(!data.strategies?.length)box.appendChild(element("p","subtle","Річні графіки регулювання доступні лише за повного покриття кожного з 12 місяців та позитивного виробітку."));
   for(const slot of [1,2]){
-    box.appendChild(element("h4","","Deye №"+slot));
+    box.appendChild(element("h4","",(geometry?"Масив ":"Deye №")+slot));
     const plans=data.strategies?.find(a=>a.slot===slot)?.plans||[];
     if(plans.length&&data.annual_eligible===true){
       box.appendChild(seasonalCalendar(slot,plans,months,data.scenario?.arrays?.find(a=>a.slot===slot)));
@@ -772,7 +772,7 @@ function solarExportButton(data,name){
   }
   group.appendChild(error);return group;
 }
-function renderMultiyearOptimization(cycle,host,controls,thermal,ac){
+function renderMultiyearOptimization(cycle,host,controls,thermal,ac,geometry=false){
   const box=element("details","product-analytics solar-multiyear"),form=element("div","product-analytics-controls"),out=element("div","");
   const currentYear=Math.max(2026,Math.min(2100,Number(sharedDay(Date.now()).slice(0,4))||2026));
   const years=settingsField(form,"Роки (через кому)","2025,"+currentYear,"text");
@@ -799,19 +799,19 @@ function renderMultiyearOptimization(cycle,host,controls,thermal,ac){
       if(data.state!=="available"){out.appendChild(createEmpty("Немає спільних годин","Перевірте архіви вибраних років."));return;}
       add(out,element("h3","",data.years.join(" / ")+" · "+data.hours+" / "+data.expected_hours+" спільних годин"),element("p","subtle",data.annual_eligible?"Річні стратегії за наявними спільними годинами; повнота не екстраполюється.":"Недостатнє покриття для річної стратегії. Доступні лише місячні результати з достатнім покриттям."),solarExportButton(data,"multiyear-optimization"));
       const table=element("table",""),head=element("thead",""),row=element("tr",""),body=element("tbody","");
-      for(const label of ["Місяць","Години",...data.arrays.map(a=>"Deye "+a.slot+" · оптимум")])row.appendChild(element("th","",label));
+      for(const label of ["Місяць","Години",...data.arrays.map(a=>(geometry?"Масив ":"Deye ")+a.slot+" · оптимум")])row.appendChild(element("th","",label));
       head.appendChild(row);
       for(const m of data.monthly){const tr=element("tr","");for(const v of [String(m.month),m.hours+" / "+m.expected_hours,...data.arrays.map(a=>{const t=a.monthly[m.month-1].best_tilts;return t.length?t.join("°, ")+"°":"—";})])tr.appendChild(element("td","",v));body.appendChild(tr);}
       add(table,head,body);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);out.appendChild(scroll);
       if(data.annual_eligible)for(const a of data.arrays){
-        add(out,element("h3","","Deye "+a.slot+" · "+a.best_tilts.join("°, ")+"°"),element("p","subtle","Базовий нахил "+a.baseline.tilt+"° · "+fmt(a.baseline.specific_kwh_kwp)+" кВт·год/кВтₚ"));
+        add(out,element("h3","",(geometry?"Масив ":"Deye ")+a.slot+" · "+a.best_tilts.join("°, ")+"°"),element("p","subtle","Базовий нахил "+a.baseline.tilt+"° · "+fmt(a.baseline.specific_kwh_kwp)+" кВт·год/кВтₚ"));
         for(const p of a.plans){const line=element("div","weather-stat");add(line,element("strong","",p.changes+" змін · "+fmt(p.specific_kwh_kwp)+" кВт·год/кВтₚ"),element("small","",p.tilts.map(v=>v+"°").join(" / ")),element("small","subtle",p.year_values.map(v=>v.year+": "+fmt(v.specific_kwh_kwp)).join(" · ")+" · приріст "+fmt(p.gain_pct)+"%"));out.appendChild(line);}
       }
     }catch(_){if(current(cycle)&&token===revision&&box.open)out.replaceChildren(createEmpty("Розрахунок недоступний","Перевірте параметри та повторіть запит."));}
     finally{if(token===revision)run.disabled=false;}
   };
 }
-function renderYearComparison(cycle,host,controls,thermal,ac){
+function renderYearComparison(cycle,host,controls,thermal,ac,geometry=false){
   const box=element("details","product-analytics solar-year-comparison"),form=element("div","product-analytics-controls"),out=element("div","");
   box.appendChild(element("summary","","Міжрічне порівняння · однакові години UTC"));
   const yearNow=Number(sharedDay(Date.now()).slice(0,4)),last=Math.max(2026,Math.min(2100,yearNow||2026)),options=Array.from({length:last-2024},(_,i)=>[String(2025+i),String(2025+i)]);
@@ -840,10 +840,10 @@ function renderYearComparison(cycle,host,controls,thermal,ac){
       const s=data.summary,fmt=v=>v==null?"—":pretty(v,2);
       add(out,element("h3","","Покриття: "+s.hours+" / "+s.expected_hours+" спільних годин"),solarExportButton(data,"year-comparison"));
       const stats=element("div","weather-stats");
-      for(const a of s.arrays){const tile=element("div","weather-stat");add(tile,element("small","","Deye №"+a.slot+" · "+data.years.join(" / ")),element("strong","",a.values.map(v=>fmt(v.specific_kwh_kwp)).join(" / ")+" кВт·год/кВтₚ"),element("small","subtle","Зміна: "+(a.delta_pct==null?"—":fmt(a.delta_pct)+"%")));stats.appendChild(tile);}
+      for(const a of s.arrays){const tile=element("div","weather-stat");add(tile,element("small","",(geometry?"Масив ":"Deye №")+a.slot+" · "+data.years.join(" / ")),element("strong","",a.values.map(v=>fmt(v.specific_kwh_kwp)).join(" / ")+" кВт·год/кВтₚ"),element("small","subtle","Зміна: "+(a.delta_pct==null?"—":fmt(a.delta_pct)+"%")));stats.appendChild(tile);}
       out.appendChild(stats);
       const table=element("table",""),head=element("thead",""),body=element("tbody",""),row=element("tr","");
-      for(const title of ["Місяць","Спільні години",...s.arrays.flatMap(a=>data.years.map(y=>"Deye "+a.slot+" · "+y))])row.appendChild(element("th","",title));
+      for(const title of ["Місяць","Спільні години",...s.arrays.flatMap(a=>data.years.map(y=>(geometry?"Масив ":"Deye ")+a.slot+" · "+y))])row.appendChild(element("th","",title));
       head.appendChild(row);const labels=["Січ","Лют","Бер","Кві","Тра","Чер","Лип","Сер","Вер","Жов","Лис","Гру"];
       for(const m of data.monthly){const r=element("tr","");for(const v of [labels[m.month-1],m.hours+" / "+m.expected_hours,...m.arrays.flatMap(a=>a.values.map(v=>fmt(v.specific_kwh_kwp)))])r.appendChild(element("td","",v));body.appendChild(r);}
       add(table,head,body);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);add(out,element("p","subtle","Питомий сценарний виробіток, кВт·год/кВтₚ. Порівняння не є виміряною генерацією."),scroll);
@@ -851,7 +851,7 @@ function renderYearComparison(cycle,host,controls,thermal,ac){
     finally{if(token===revision)run.disabled=false;}
   };
 }
-function renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period){
+function renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period,geometry=false){
   const box=element("details","product-analytics solar-pv-comparison"),out=element("div",""),run=element("button","rv7-range","Порівняти виробіток");
   run.type="button";
   add(box,element("summary","","Архівний виробіток та сонячний потенціал"),element("p","subtle","Використовуються дата, період, геометрія, PR, температурна модель й AC-ліміт з інженерного сценарію вище. Доба — години, місяць — доби, рік — місяці. Враховуються лише повністю покриті інтервали."),run,out);host.appendChild(box);
@@ -865,12 +865,13 @@ function renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period){
     if(!date.value||Object.entries(controls).some(([k,v])=>(!k.startsWith("kwp")&&!v.value.trim())||v.validity?.valid===false)||Object.values(ac).some(v=>v.validity?.valid===false)){out.replaceChildren(createEmpty("Некоректні параметри","Перевірте сценарій."));return;}
     const token=++rev,query=new URLSearchParams({date:date.value,period:period.value,thermal:thermal.value});
     for(const [k,v] of Object.entries({...controls,...ac}))query.set(k,v.value);
+    if(geometry)query.set("basis","geometry_plane");
     run.disabled=true;out.replaceChildren(element("p","subtle","Зіставлення CAMS та архівних лічильників…"));
     try{
       const data=await api("/weather/pv-comparison?"+query);
       if(!current(cycle)||token!==rev||!box.open)return;
       if(!data.arrays){out.replaceChildren(createEmpty("Порівняння недоступне","Перевірте архів сонячного ресурсу."));return;}
-      out.replaceChildren(element("p","subtle","Порівняння збереженого та очікуваного виробітку. Очікуваний виробіток залежить від DC, PR та погодних умов; різниця не дорівнює втратам."));
+      out.replaceChildren(element("p","subtle",geometry?"Модель площин агрегована за фізичними MPPT кожного Deye; POA — середнє, зважене за встановленою DC потужністю. Прив’язка геометрії може бути попередньою.":"Порівняння збереженого та очікуваного виробітку. Очікуваний виробіток залежить від DC, PR та погодних умов; різниця не дорівнює втратам."));
       const stats=element("div","weather-stats");
       for(const a of data.arrays){
         const s=a.matched,tile=element("div","weather-stat");
@@ -962,7 +963,7 @@ function arrayGeometryPreview(controls,profile){
     const color=solarColor(slot===1?"deye1":"deye2");
     card.style.border="1px solid currentColor";card.style.borderRadius="12px";card.style.padding="12px";card.style.minWidth="0";
     status.setAttribute("aria-live","polite");svg.setAttribute("viewBox","0 0 320 168");svg.setAttribute("width","100%");svg.setAttribute("role","img");
-    const saved=profile?.state==="configured"?profile.profile?.arrays?.find(a=>a.slot===slot):null;
+    const saved=profile?.geometry_scenario?null:profile?.state==="configured"?profile.profile?.arrays?.find(a=>a.slot===slot):null;
     const estimate=profile?.scenario?.state==="estimated"?profile.scenario.arrays.find(a=>a.slot===slot):null;
     const node=(tag,attrs,txt)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(txt!=null)n.textContent=txt;svg.appendChild(n);return n;};
     const render=()=>{
@@ -999,7 +1000,56 @@ function arrayGeometryPreview(controls,profile){
   }
   return wrap;
 }
+function renderPvTopology(host,profile){
+  const t=profile?.topology;
+  if(t?.state!=="configured"){
+    if(t?.state==="configuration_error")host.appendChild(createEmpty("Паспорт PV недоступний","Перевірте конфігурацію топології."));
+    return;
+  }
+  const box=element("section","product-analytics pv-topology"),stats=element("div","weather-stats");
+  add(box,element("h2","","Фізична конфігурація СЕС"),element("p","subtle",t.module.model+" · "+pretty(t.module.wp,0)+" Вт · паспорт, не поточна генерація"));
+  for(const [label,value] of [["Встановлена DC потужність",pretty(t.total_kwp,2)+" кВтₚ"],["Фотомодулі",String(t.total_panels)],["Фізичні стрінги",String(t.total_strings)],["Активні за монтажем MPPT",t.trackers.filter(x=>x.strings>0).length+" / "+t.trackers.length]]){
+    const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",value));stats.appendChild(tile);
+  }
+  box.appendChild(stats);
+  const grid=element("div","weather-stats");
+  for(const inv of t.inverters){
+    const card=element("article","product-phase-card");
+    add(card,element("h3","","Deye №"+inv.slot+" · "+(inv.slot===1?"MASTER":"SLAVE")),element("p","subtle",inv.panels+" панелей · "+pretty(inv.kwp,2)+" кВтₚ · "+inv.strings+" стрінги"));
+    for(const tr of t.trackers.filter(x=>x.slot===inv.slot)){
+      const detail=element("section",""),heading=element("h4","","MPPT "+tr.mppt);
+      add(detail,heading,element("p","subtle",tr.strings?tr.strings+" × "+tr.panels_per_string+" панелей · "+pretty(tr.kwp,2)+" кВтₚ":"Не підключено (штатний стан)"));
+      if(tr.strings){
+        for(let n=1;n<=tr.strings;n++){
+          const row=element("div","product-phase-row");
+          add(row,element("span","","Стрінг "+n+" · "+tr.panels_per_string+" послідовно"),element("strong","",pretty(tr.panels_per_string*t.module.wp/1000,2)+" кВтₚ"));detail.appendChild(row);
+        }
+        detail.appendChild(element("p","subtle","STC · Vmpp "+pretty(tr.vmpp_v,1)+" В · Voc "+pretty(tr.voc_v,1)+" В · Impp "+pretty(tr.impp_a,2)+" А · Isc "+pretty(tr.isc_a,2)+" А"));
+        detail.appendChild(element("p","subtle","Геометричний масив "+tr.plane+(t.orientation_state==="provisional"?" · гіпотеза":"")));
+        if(tr.strings>1)detail.appendChild(element("p","subtle","Струм MPPT сумарний; окремі струми стрінгів не вимірюються."));
+      }
+      card.appendChild(detail);
+    }
+    grid.appendChild(card);
+  }
+  box.appendChild(grid);
+  const planes=element("div","weather-stats");
+  for(const p of t.planes){
+    const tile=element("div","weather-stat");
+    add(tile,element("small","","Геометричний масив "+p.plane),element("strong","",pretty(p.kwp,2)+" кВтₚ"),
+      element("small","subtle",p.panels+" панелей · "+p.azimuth+"° / "+p.tilt+"°"),
+      element("small","subtle",p.trackers.map(x=>"Deye №"+x.slot+" / MPPT "+x.mppt).join(" + ")));planes.appendChild(tile);
+  }
+  add(box,element("h3","","Геометричні масиви (не інвертори)"),planes,element("p","subtle",t.orientation_state==="provisional"?"Прив’язка орієнтації — попередня гіпотеза V151.1; фізичні стрінги підтверджені монтажниками.":"Прив’язка геометрії підтверджена в паспорті."));
+  host.prepend(box);
+}
 function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay(Date.now())){
+  const geometry=profile?.geometry_scenario?.basis==="geometry_plane";
+  if(geometry){
+    const g=profile.geometry_scenario;
+    profile={...profile,parameters:g.parameters,scenario:{state:"estimated",arrays:g.planes.map(p=>({slot:p.plane,panel_count:p.panels,module_wp:profile.topology.module.wp,kwp:p.kwp}))}};
+  }
+  const modelLabel=slot=>geometry?"Масив "+slot:"Deye "+slot;
   const box=element("details","product-analytics product-poa-history"),tools=element("div","product-analytics-controls"),body=element("div","");
   box.appendChild(element("summary","","Опромінення площини панелей · сценарний розрахунок"));
   const period=settingsField(tools,"Період","month","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
@@ -1008,7 +1058,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
   for(const [key,label,value,min,max,step] of [["tilt1","Deye 1 · нахил, °","60",0,180,1],["azimuth1","Deye 1 · азимут, °","220",0,360,1],["kwp1","Deye 1 · DC кВтп","",.01,1000,.01],["pr1","Deye 1 · PR","0.8",.1,1,.01],["tilt2","Deye 2 · нахил, °","60",0,180,1],["azimuth2","Deye 2 · азимут, °","220",0,360,1],["kwp2","Deye 2 · DC кВтп","",.01,1000,.01],["pr2","Deye 2 · PR","0.8",.1,1,.01],["albedo","Альбедо","0.2",0,1,.01],["beam_transmission1","PV1 · пропускання прямого, 0–1","1",0,1,.01],["diffuse_transmission1","PV1 · пропускання розсіяного, 0–1","1",0,1,.01],["beam_transmission2","PV2 · пропускання прямого, 0–1","1",0,1,.01],["diffuse_transmission2","PV2 · пропускання розсіяного, 0–1","1",0,1,.01]]){
     const estimate=key.startsWith("kwp")&&profile?.scenario?.state==="estimated"?profile.scenario.arrays.find(a=>a.slot===Number(key.slice(3))):null;
     const preset=profile?.parameters?.[key]??estimate?.kwp;
-    const field=settingsField(tools,label,profile?.parameters&&key in profile.parameters?String(preset??""):value,"number");field.min=String(min);field.max=String(max);field.step=String(step);controls[key]=field;
+    const field=settingsField(tools,geometry?label.replace(/Deye ([12])/g,"Масив $1"):label,profile?.parameters&&key in profile.parameters?String(preset??""):value,"number");field.min=String(min);field.max=String(max);field.step=String(step);controls[key]=field;
   }
   for(const slot of [1,2]){
     const field=settingsField(tools,"PV"+slot+" · горизонт, 12 кутів (°)","0,0,0,0,0,0,0,0,0,0,0,0","text");
@@ -1020,6 +1070,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
   add(box,element("p","subtle","Редаговані параметри інженерного сценарію. Азимут від півночі за годинниковою стрілкою. Оцінені потужності з окремого сценарію використовуються лише тут, не як паспортні дані. Пропускання 1 = без додаткового затінення, 0 = повне блокування відповідної складової. Горизонт: 12 кутових висот перешкод через 30° азимуту (0°, 30° … 330°), через кому, десяткова крапка. Нулі — без додаткової перешкоди. Пряме сонце нижче інтерпольованого горизонту блокується. Сталі коефіцієнти та горизонт — сценарні, не виміряна тінь. Розсіяне коригується лише окремим коефіцієнтом, відбите не змінюється. Сніг, локальні тіні на окремих модулях та електричний mismatch не моделюються. Температурні втрати й AC ліміт доступні в оптимізаторі."),tools);host.appendChild(box);
   const profileNote=element("p","subtle",profile?.state==="configured"?"Завантажено збережений інженерний профіль. Зміни полів діють лише в поточному сценарії.":profile?.state==="configuration_error"?"Помилка профілю: використано лише явні сценарні значення.":"Профіль не збережено: використовуються сценарні припущення.");
   box.appendChild(profileNote);
+  if(geometry)box.appendChild(element("p","subtle","Геометричні масиви 1/2 не є Deye №1/2. Потужності 660 Вт із паспорта; прив’язка орієнтації — "+(profile.topology.orientation_state==="provisional"?"гіпотеза":"підтверджена")+". AC-ліміти площин не є лімітами інверторів."));
   box.appendChild(element("p","subtle","Базовий стан об’єкта: PV1 не має затінення (за інформацією власника); горизонт 0° та оптичні коефіцієнти затінення 1. Для PV2 затінення не уточнено. Редагування цих параметрів є лише моделюванням альтернативного сценарію."));
   box.appendChild(arrayGeometryPreview(controls,profile));
 
@@ -1028,7 +1079,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
       box.appendChild(element("p","subtle","PV"+a.slot+" · сценарна оцінка: "+a.panel_count+" × "+a.module_wp+" Вт = "+pretty(a.kwp,3)+" кВтп. Не паспортна потужність; не активує прогноз."));
     }
   }else if(profile?.scenario?.state==="configuration_error")box.appendChild(element("p","subtle","Помилка окремого сценарію: оцінені потужності не підставлено."));
-  if(profile?.state==="configured")for(const a of profile.profile.arrays)box.appendChild(element("p","subtle","Deye №"+a.slot+" · підтверджено: "+(a.confirmed.map(k=>({tilt:"нахил",azimuth:"азимут",kwp:"DC потужність",ac_limit_kw:"AC ліміт"}[k]||k)).join(", ")||"жодного фізичного параметра")+"; PR — модельний коефіцієнт."));
+  if(!geometry&&profile?.state==="configured")for(const a of profile.profile.arrays)box.appendChild(element("p","subtle","Deye №"+a.slot+" · підтверджено: "+(a.confirmed.map(k=>({tilt:"нахил",azimuth:"азимут",kwp:"DC потужність",ac_limit_kw:"AC ліміт"}[k]||k)).join(", ")||"жодного фізичного параметра")+"; PR — модельний коефіцієнт."));
   let rev=0;
   const fmt=(x,f=1)=>x==null?"—":pretty(Number(x)*f,2);
   async function refresh(){
@@ -1049,21 +1100,21 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
       function tile(label,value,note){const item=element("div","weather-stat");add(item,element("small","",label),element("strong","",value),element("small","subtle",note));stats.appendChild(item);}
       for(const a of s.arrays){
         const v=a.available_values,p=data.scenario.arrays.find(x=>x.slot===a.slot),coverage=a.hours+" / "+a.expected_hours+" год"+(a.hours===a.expected_hours?"":" · частково");
-        tile("Deye "+a.slot+" · POA",fmt(v.poa_wh_m2,.001)+" кВт·год/м²",coverage+" · "+p.tilt+"° / "+p.azimuth+"°");
-        tile("Deye "+a.slot+" · питомий виробіток",fmt(v.specific_kwh_kwp)+" кВт·год/кВтп",coverage+" · сценарій");
-        tile("Deye "+a.slot+" · виробіток",v.scenario_kwh==null?"—":fmt(v.scenario_kwh)+" кВт·год",p.kwp==null?"Потрібна DC потужність":coverage+" · без обмеження AC");
+        tile(modelLabel(a.slot)+" · POA",fmt(v.poa_wh_m2,.001)+" кВт·год/м²",coverage+" · "+p.tilt+"° / "+p.azimuth+"°");
+        tile(modelLabel(a.slot)+" · питомий виробіток",fmt(v.specific_kwh_kwp)+" кВт·год/кВтп",coverage+" · сценарій");
+        tile(modelLabel(a.slot)+" · виробіток",v.scenario_kwh==null?"—":fmt(v.scenario_kwh)+" кВт·год",p.kwp==null?"Потрібна DC потужність":coverage+" · без обмеження AC");
       }
-      tile("Два Deye · сценарний виробіток",s.available_total_kwh==null?"—":fmt(s.available_total_kwh)+" кВт·год",s.common_hours+" / "+s.expected_hours+" спільних год");
+      tile((geometry?"Два масиви · сценарний виробіток":"Два Deye · сценарний виробіток"),s.available_total_kwh==null?"—":fmt(s.available_total_kwh)+" кВт·год",s.common_hours+" / "+s.expected_hours+" спільних год");
       add(body,stats,solarExportButton(data,"poa-scenario"));
       const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
       const graphOptions=[];
       for(const [key,label,unit,factor] of [["poa_wh_m2","Опромінення площин","кВт·год/м²",.001],["specific_kwh_kwp","Питомий виробіток","кВт·год/кВтп",1],["scenario_kwh","Сценарний виробіток","кВт·год",1]]){
-        const lines=[1,2].map(slot=>({label:"Deye №"+slot,key:"pv_power",slot,color:solarColor(slot===1?"deye1":"deye2"),dashed:slot===2,points:b.map(x=>{const v=x.arrays.find(a=>a.slot===slot)[key];return {observed_at_utc:x.start,value_decimal:v==null?null:v*factor};})}));
+        const lines=[1,2].map(slot=>({label:modelLabel(slot),key:"pv_power",slot,color:solarColor(slot===1?"deye1":"deye2"),dashed:slot===2,points:b.map(x=>{const v=x.arrays.find(a=>a.slot===slot)[key];return {observed_at_utc:x.start,value_decimal:v==null?null:v*factor};})}));
         if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))graphOptions.push([label,unit,lines]);
       }
       for(const slot of [1,2]){
         const lines=[["beam_wh_m2","Пряме"],["diffuse_wh_m2","Розсіяне"],["reflected_wh_m2","Відбите"]].map(([key,label],i)=>({label,key:"pv_power",slot:i+1,color:solarColor(["beam","diffuse","reflected"][i]),dashed:i===2,points:b.map(x=>{const v=x.arrays.find(a=>a.slot===slot)[key];return {observed_at_utc:x.start,value_decimal:v==null?null:v/1000};})}));
-        if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))graphOptions.push(["Deye "+slot+" · компоненти POA","кВт·год/м²",lines]);
+        if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))graphOptions.push([modelLabel(slot)+" · компоненти POA","кВт·год/м²",lines]);
       }
       if(graphOptions.length){const picker=settingsField(body,"Графік сонячного сценарію","0","select",graphOptions.map(([label],i)=>[String(i),label]));const graph=element("div","solar-scenario-plot");body.appendChild(graph);function draw(){const selected=graphOptions[Number(picker.value)];if(!selected)return;const [label,unit,lines]=selected;graph.replaceChildren(element("h3","",label),multiDeviceChart(lines,unit,first,last));}picker.addEventListener("change",draw);draw();}
       body.appendChild(element("p","subtle","CAMS Radiation Service v4.6 · геометрія NOAA, ізотропна модель неба, погодинна енергія DNI розподілена рівномірно протягом сонячної частини години. Неповні інтервали на графіках залишено порожніми."));
@@ -1080,7 +1131,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
     const field=settingsField(optTools,"PV"+slot+" · "+label,String(profile?.parameters?.[key]??value),"number");field.min=String(min);field.max=String(max);field.step=String(step);ac[key+slot]=field;
   }
   for(const slot of [1,2]){
-    const field=settingsField(optTools,"Deye "+slot+" · AC ліміт, кВт",String(profile?.parameters?.["ac"+slot]??""),"number");
+    const field=settingsField(optTools,modelLabel(slot)+" · сценарний AC ліміт, кВт",String(profile?.parameters?.["ac"+slot]??""),"number");
     field.min=".01";field.max="1000";field.step=".01";ac["ac"+slot]=field;
   }
   const optimize=element("button","rv7-range","Порівняти 19 кутів");optimize.type="button";optTools.appendChild(optimize);
@@ -1110,11 +1161,11 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
       add(optBody,element("p","subtle",data.hours+" / "+data.expected_hours+" спільних годин · "+(data.complete?"повний період":"неповний період, лише наявні години")));
       optBody.appendChild(solarExportButton(data,"tilt-optimization"));
       const resultSummary=element("div","weather-stats");optBody.appendChild(resultSummary);
-      for(const a of data.arrays){const tile=element("div","weather-stat");add(tile,element("small","","Deye "+a.slot+" · найкращий серед перевірених кутів"),element("strong","",a.best_tilts.length?a.best_tilts.join("°, ")+"°":"—"),element("small","subtle","Зміна питомого виробітку: "+(a.gain_pct==null?"—":fmt(a.gain_pct)+"%")));resultSummary.appendChild(tile);}
-      optBody.appendChild(tiltYieldChart(data.arrays));
-      if(data.monthly?.length===12)optBody.appendChild(annualTiltStrategies(data));
+      for(const a of data.arrays){const tile=element("div","weather-stat");add(tile,element("small","",modelLabel(a.slot)+" · найкращий серед перевірених кутів"),element("strong","",a.best_tilts.length?a.best_tilts.join("°, ")+"°":"—"),element("small","subtle","Зміна питомого виробітку: "+(a.gain_pct==null?"—":fmt(a.gain_pct)+"%")));resultSummary.appendChild(tile);}
+      optBody.appendChild(tiltYieldChart(data.arrays,geometry));
+      if(data.monthly?.length===12)optBody.appendChild(annualTiltStrategies(data,geometry));
       for(const a of data.arrays){
-        add(optBody,element("h3","","Deye "+a.slot+" · "+(a.best_tilts.length?"найкращий серед перевірених: "+a.best_tilts.join("°, ")+"°":"немає позитивного виробітку")),element("p","subtle","Базовий нахил "+a.baseline.tilt+"° · зміна питомого виробітку: "+(a.gain_pct==null?"—":fmt(a.gain_pct)+"%")));
+        add(optBody,element("h3","",modelLabel(a.slot)+" · "+(a.best_tilts.length?"найкращий серед перевірених: "+a.best_tilts.join("°, ")+"°":"немає позитивного виробітку")),element("p","subtle","Базовий нахил "+a.baseline.tilt+"° · зміна питомого виробітку: "+(a.gain_pct==null?"—":fmt(a.gain_pct)+"%")));
         const wrap=element("div",""),table=element("table","");wrap.style.overflowX="auto";
         const head=element("thead",""),tr=element("tr","");
         for(const label of ["Нахил","POA, кВт·год/м²","кВт·год/кВтп","кВт·год"])tr.appendChild(element("th","",label));
@@ -1125,7 +1176,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
           for(const val of [c.tilt+"°"+(a.best_tilts.includes(c.tilt)?" ★":""),fmt(c.poa_wh_m2,.001),fmt(c.specific_kwh_kwp),fmt(c.scenario_kwh)])r.appendChild(element("td","",val));
           rows.appendChild(r);
         }
-        table.appendChild(rows);wrap.appendChild(table);const detail=element("details","solar-candidate-details");add(detail,element("summary","","Deye "+a.slot+" · таблиця перевірених кутів"),wrap);optBody.appendChild(detail);
+        table.appendChild(rows);wrap.appendChild(table);const detail=element("details","solar-candidate-details");add(detail,element("summary","",modelLabel(a.slot)+" · таблиця перевірених кутів"),wrap);optBody.appendChild(detail);
       }
     }catch(_error){if(current(cycle)&&token===optRev&&box.open)optBody.replaceChildren(createEmpty("Оптимізація недоступна","Перевірте, зокрема, DC потужність при заданому AC ліміті."));}
     finally{if(token===optRev)optimize.disabled=false;}
@@ -1134,9 +1185,9 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
     optRev++;optimize.disabled=false;optBody.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));
   });
   box.addEventListener("toggle",()=>{if(!box.open){optRev++;optimize.disabled=false;}});
-  renderYearComparison(cycle,host,controls,thermal,ac);
-  renderMultiyearOptimization(cycle,host,controls,thermal,ac);
-  renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period);
+  renderYearComparison(cycle,host,controls,thermal,ac,geometry);
+  renderMultiyearOptimization(cycle,host,controls,thermal,ac,geometry);
+  renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period,geometry);
   renderForecastAccuracy(cycle,host,archiveDay);
 }
 function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
@@ -1858,6 +1909,7 @@ async function renderGroup(groups, title, cycle) {
     renderCamsAnalysis(cycle,panes.resource,archiveDay);
     const profile=await api("/weather/pv-profile").catch(()=>null);
     if(!current(cycle))return;
+    renderPvTopology(panes.overview,profile);
     renderPoaScenario(cycle,panes.optimize,profile,archiveDay);
   }
   let sharedDevice=null,firstEquipmentPanel=null,batteryPassport=null,liveReports={},sharedAnchor=null,projectedValues=null,projectedSlot=null;

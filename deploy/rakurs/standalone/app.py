@@ -2942,6 +2942,13 @@ def solar_calendar():
         profile = None
     kwp = {str(a["slot"]):a["kwp"] for a in (profile or {}).get("arrays", [])
            if "kwp" in a["confirmed"] and a["kwp"] is not None}
+    from .pv_profile import load_topology,topology_summary
+    try:
+        topology=load_topology()
+        if topology is not None:
+            kwp={str(i["slot"]):i["kwp"] for i in topology_summary(topology)["inverters"] if i["kwp"]>0}
+    except (OSError,ValueError,TypeError,KeyError):
+        kwp={}
     return jsonify(serialize({"days":days, "kwp":kwp}))
 
 
@@ -3117,6 +3124,18 @@ def solar_pv_comparison():
     try:potential=hourly_potential(lo,hi,params)
     except (OSError,ValueError,sqlite3.Error,KeyError):
         return jsonify({"state":"unavailable","buckets":[]})
+    # Geometry plane IDs are not physical device IDs.
+    from .pv_profile import load_topology,inverter_potential
+    try:
+        topology=load_topology()
+        if topology is not None:
+            if request.args.get("basis")!="geometry_plane":
+                abort(400,description="Потрібна явна геометрична модель PV")
+            params,potential=inverter_potential(topology,params,potential)
+        elif request.args.get("basis")=="geometry_plane":
+            abort(400,description="Фізична топологія PV не налаштована")
+    except (OSError,ValueError,TypeError,KeyError):
+        abort(400,description="Для порівняння потрібні паспортні DC потужності площин без AC-лімітів площин")
     devices=parallel_registered_devices()
     counters={}
     read=hourly_counter_rows if period=="day" else profile_counter_rows
