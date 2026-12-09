@@ -104,7 +104,7 @@ async function renderModbus(cycle) {
     if (!current(cycle)) return;
     const fields = response.fields || [];
     root.appendChild(element("div", "modbus-stats",
-      fields.length + " параметрів · " +
+      "Параметри: "+fields.length+" · "+
       new Set(fields.flatMap(addressList)).size + " адрес у каталозі (не кількість зчитаних адрес)"));
     const coverage=response.coverage;
     if(coverage)root.appendChild(element("p","subtle","Активних правил: "+coverage.active+" · підтверджених: "+coverage.verified+" · до 120 с: "+coverage.fresh+" · архів: "+coverage.archived+" · непідтверджених: "+coverage.unverified+" · без запису: "+coverage.missing));
@@ -177,7 +177,7 @@ async function renderModbus(cycle) {
           row.appendChild(element("td", "", x)));
         tbody.appendChild(row);
       }
-      indicator.textContent = "Знайдено " + matches.length + " параметрів";
+      indicator.textContent = "Знайдено параметрів: "+matches.length;
     }
     const pager=pageControls(root,drawRows);
     function filter() {
@@ -264,8 +264,8 @@ async function renderRegisterReference(cycle) {
           element("td","",entry.units.length?entry.units.join(", "):"—"));
         body.appendChild(row);
       }
-      indicator.textContent="Знайдено "+matched.length+
-        " адрес · у документі 777 рядків, включно з повторними адресами";
+      indicator.textContent="Знайдено адрес: "+matched.length+
+        " · у документі 777 рядків, включно з повторними адресами";
     }
     const pager=pageControls(root,draw);
     function filter(){

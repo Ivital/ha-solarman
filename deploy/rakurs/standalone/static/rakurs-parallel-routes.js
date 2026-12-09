@@ -327,7 +327,7 @@ async function renderParallel(cycle) {
   const strip=element("section","product-analytics pair-strip");
   const model=window.RakursV7Model;
   const snapshot=model?.snapshot({devices}),reports=snapshot?.reports;
-  const provenance=element("p","subtle pair-provenance","Останні збережені звіти · "+(snapshot?.updated_at_utc?time(snapshot.updated_at_utc):"час відсутній"));
+  const provenance=element("p","subtle pair-provenance","Останнє оновлення показників енергосхеми · "+(snapshot?.updated_at_utc?time(snapshot.updated_at_utc):"час відсутній"));
   main.appendChild(provenance);
   const freshness=element("div","weather-stats");
   for(const d of devices){
@@ -335,7 +335,7 @@ async function renderParallel(cycle) {
     const last=stamps.length?Math.max(...stamps):null,age=last===null?null:(Date.now()-last)/1000;
     const status=d.telemetry_error?"Помилка читання":age===null?"Немає записів":age< -60?"Некоректний час":age<=120?"Свіжі записи":age<=600?"Затримка":"Архівні записи";
     const tile=element("div","weather-stat");
-    add(tile,element("small","","Deye №"+d.slot_no+" · "+status),element("strong","",last===null?"—":time(new Date(last).toISOString())),element("small","subtle",age!==null&&age>=0?"Давність: "+pretty(age/3600,2)+" год":"Останній збережений час"));
+    add(tile,element("small","","Deye №"+d.slot_no+" · "+status),element("strong","",last===null?"—":time(new Date(last).toISOString())),element("small","subtle",age!==null&&age>=0?"Останній запис інвертора · давність: "+pretty(age/3600,2)+" год":"Останній запис інвертора"));
     freshness.appendChild(tile);
   }
   main.appendChild(freshness);

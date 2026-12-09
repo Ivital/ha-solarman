@@ -93,6 +93,7 @@ function setupColorTheme() {
   function apply(value) {
     document.body.setAttribute("data-theme", value);
     button.textContent = value === "light" ? "☾ Темна тема" : "☀ Світла тема";
+    button.setAttribute("aria-label","Темна тема");
     button.setAttribute("aria-pressed", value === "dark" ? "true" : "false");
   }
   apply(theme);
@@ -249,7 +250,9 @@ function buildNav() {
       item.href="#/"+name;
       if(state.route===name)item.setAttribute("aria-current","page");
       item.title=view[1];
-      add(item,element("span","symbol",view[2]),element("span","",view[1]));
+      item.setAttribute("aria-label",view[1]);
+      const symbol=element("span","symbol",view[2]);symbol.setAttribute("aria-hidden","true");
+      add(item,symbol,element("span","",view[1]));
       navigation.appendChild(item);
     }
   }
@@ -1511,7 +1514,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-e433ab081219e6a5":key==="trends"?"git-9ec6fdfef04eb1e2":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-a6656ba71c584453":key==="archive"?"git-356724a99c6a949e":key==="equipment"?"git-9b72a4328b85aae1":key==="parallel"?"git-c57fc8fda12c2495":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-af4d0e3ba89852a8":key==="trends"?"git-9ec6fdfef04eb1e2":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-1aeefc79103d1e79":key==="archive"?"git-a6b58570495a8b0f":key==="equipment"?"git-ae77a50def5b4f2a":key==="parallel"?"git-a6d0a5b684581c43":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
