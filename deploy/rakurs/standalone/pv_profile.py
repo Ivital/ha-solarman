@@ -85,6 +85,89 @@ def validate_scenario(raw):
 def load_scenario(path=None):
     return _load(path or scenario_path(),validate_scenario)
 
+def topology_path():
+    return CONFIG.with_name("pv-topology.json")
+
+
+def validate_topology(raw):
+    """Physical inventory is independent of the legacy two-plane PV profile."""
+    if not isinstance(raw,dict) or set(raw)!={"version","module","trackers","planes","orientation_state"} or type(raw["version"]) is not int or raw["version"]!=1:
+        raise ValueError("Invalid PV topology schema")
+    module=raw["module"]
+    if not isinstance(module,dict) or set(module)!={"model","wp","vmpp_v","voc_v","impp_a","isc_a","gamma_per_c","voc_per_c"}:
+        raise ValueError("Invalid module passport")
+    model=module["model"]
+    if not isinstance(model,str) or not 1<=len(model)<=100 or any(ord(c)<32 for c in model):
+        raise ValueError("Invalid module model")
+    m={"model":model}
+    for k,lo,hi in (("wp",1,2000),("vmpp_v",1,200),("voc_v",1,200),("impp_a",.01,100),("isc_a",.01,100),("gamma_per_c",-.02,0),("voc_per_c",-.02,0)):
+        m[k]=number(module[k],lo,hi)
+    if m["voc_v"]<=m["vmpp_v"] or m["isc_a"]<m["impp_a"] or abs(m["wp"]-m["vmpp_v"]*m["impp_a"])>m["wp"]*.05:
+        raise ValueError("Inconsistent module passport")
+    state=raw["orientation_state"]
+    if state not in ("provisional","confirmed"):
+        raise ValueError("Orientation evidence state required")
+    planes=raw["planes"]
+    if not isinstance(planes,list) or len(planes)!=2 or any(not isinstance(p,dict) or set(p)!={"plane","tilt","azimuth"} or type(p["plane"]) is not int for p in planes) or {p["plane"] for p in planes}!={1,2}:
+        raise ValueError("Exactly two geometric planes required")
+    planes=[{"plane":p["plane"],"tilt":number(p["tilt"],0,180),"azimuth":number(p["azimuth"],0,360)%360} for p in sorted(planes,key=lambda p:p["plane"])]
+    trackers=raw["trackers"]
+    if not isinstance(trackers,list) or len(trackers)!=4:
+        raise ValueError("Exactly four tracker records required")
+    seen=set()
+    result=[]
+    for t in trackers:
+        if not isinstance(t,dict) or set(t)!={"slot","mppt","strings","panels_per_string","plane"}:
+            raise ValueError("Invalid tracker record")
+        s,k,n,p,g=(t[x] for x in ("slot","mppt","strings","panels_per_string","plane"))
+        if any(type(v) is not int for v in (s,k,n,p)) or s not in (1,2) or k not in (1,2) or (s,k) in seen or not 0<=n<=2:
+            raise ValueError("Invalid tracker identity or string count")
+        if n==0:
+            if p!=0 or g is not None:raise ValueError("Inactive tracker must have zero panels and no plane")
+        elif not 1<=p<=100 or type(g) is not int or g not in (1,2):
+            raise ValueError("Active tracker requires string length and plane")
+        seen.add((s,k))
+        result.append(dict(t))
+    if not any(t["strings"] for t in result) or {t["plane"] for t in result if t["strings"]}!={1,2}:
+        raise ValueError("Both modeled planes require active trackers")
+    return {"version":1,"module":m,"orientation_state":state,"planes":planes,"trackers":sorted(result,key=lambda t:(t["slot"],t["mppt"]))}
+
+
+def load_topology(path=None):
+    return _load(path or topology_path(),validate_topology)
+
+
+def topology_summary(raw):
+    value=validate_topology(raw)
+    m=value["module"]
+    trackers=[]
+    for t in value["trackers"]:
+        n,p=t["strings"],t["panels_per_string"]
+        trackers.append({**t,"panels":n*p,"kwp":round(n*p*m["wp"]/1000,6),
+                         "vmpp_v":round(p*m["vmpp_v"],3),"voc_v":round(p*m["voc_v"],3),
+                         "impp_a":round(n*m["impp_a"],3),"isc_a":round(n*m["isc_a"],3)})
+    def group(key,k):
+        members=[t for t in trackers if t[key]==k]
+        return {"panels":sum(t["panels"] for t in members),"strings":sum(t["strings"] for t in members),
+                "kwp":round(sum(t["kwp"] for t in members),6)}
+    inverters=[{"slot":s,**group("slot",s)} for s in (1,2)]
+    planes=[{**p,**group("plane",p["plane"]),"trackers":[{"slot":t["slot"],"mppt":t["mppt"]} for t in trackers if t["plane"]==p["plane"]]} for p in value["planes"]]
+    return {"state":"configured","module":m,"orientation_state":value["orientation_state"],"trackers":trackers,
+            "inverters":inverters,"planes":planes,"total_panels":sum(t["panels"] for t in trackers),
+            "total_strings":sum(t["strings"] for t in trackers),"total_kwp":round(sum(t["kwp"] for t in trackers),6)}
+
+
+def geometry_scenario(topology,profile):
+    """Explicit scenario only: plane IDs must not be interpreted as inverter slots."""
+    summary=topology_summary(topology)
+    values={"albedo":profile["albedo"],"noct":profile["noct_c"],"gamma":summary["module"]["gamma_per_c"]}
+    for p in summary["planes"]:
+        s=str(p["plane"])
+        values.update({"tilt"+s:p["tilt"],"azimuth"+s:p["azimuth"],"kwp"+s:p["kwp"],"pr"+s:profile["arrays"][p["plane"]-1]["performance_ratio"],"ac"+s:None})
+    return {"state":"estimated","basis":"geometry_plane","orientation_state":summary["orientation_state"],
+            "planes":summary["planes"],"parameters":values}
+
+
 def parameters(profile):
     out={"albedo":profile["albedo"],"noct":profile["noct_c"],"gamma":profile["gamma_per_c"]}
     for a in profile["arrays"]:
@@ -105,6 +188,17 @@ def public_profile():
             result["scenario"]={"state":"estimated","arrays":[{**a,"kwp":a["panel_count"]*a["module_wp"]/1000} for a in scenario["arrays"]]}
     except (OSError,ValueError,TypeError,KeyError,OverflowError):
         result["scenario"]={"state":"configuration_error"}
+    try:
+        topology=load_topology()
+        if topology is not None:
+            result["topology"]=topology_summary(topology)
+            result["geometry_scenario"]=geometry_scenario(topology,result["profile"])
+            old=result.get("scenario",{}).get("arrays",[])
+            if old:
+                expected=[p["panels"]*result["topology"]["module"]["wp"]/1000 for p in result["topology"]["planes"]]
+                result["legacy_scenario_conflict"]=any(abs(a["kwp"]-v)>1e-6 for a,v in zip(old,expected))
+    except (OSError,ValueError,TypeError,KeyError,OverflowError):
+        result["topology"]={"state":"configuration_error"}
     return result
 
 def arguments(args):
@@ -157,6 +251,10 @@ def publish_scenario(value,path=None):
     return _publish(value,path or scenario_path(),validate_scenario,load_scenario)
 
 
+def publish_topology(value,path=None):
+    return _publish(value,path or topology_path(),validate_topology,load_topology)
+
+
 def main():
     parser=argparse.ArgumentParser(description="Validate or explicitly publish a PV engineering profile from stdin")
     mode=parser.add_mutually_exclusive_group(required=True)
@@ -165,6 +263,8 @@ def main():
     mode.add_argument("--show",action="store_true")
     mode.add_argument("--scenario-check",action="store_true")
     mode.add_argument("--scenario-apply",action="store_true")
+    mode.add_argument("--topology-check",action="store_true")
+    mode.add_argument("--topology-apply",action="store_true")
     args=parser.parse_args()
     if args.show:
         value=public_profile()
@@ -174,6 +274,13 @@ def main():
     raw=sys.stdin.read(8193)
     if len(raw)>8192:raise SystemExit("PV_PROFILE_TOO_LARGE")
     try:
+        if args.topology_check or args.topology_apply:
+            value=validate_topology(json.loads(raw))
+            if args.topology_apply:print("PV_TOPOLOGY="+("UPDATED" if publish_topology(value) else "UNCHANGED"))
+            else:print("PV_TOPOLOGY_CHECK=PASS")
+            print(json.dumps(topology_summary(value),ensure_ascii=False,sort_keys=True))
+            print("MYSQL_WRITES=0 MODBUS_COMMANDS=0")
+            return
         if args.scenario_check or args.scenario_apply:
             value=validate_scenario(json.loads(raw))
             if args.scenario_apply:print("PV_SCENARIO="+("UPDATED" if publish_scenario(value) else "UNCHANGED"))

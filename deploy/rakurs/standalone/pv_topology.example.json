@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "module": {
+    "model": "AIKO A660-MDE72Dw",
+    "wp": 660,
+    "vmpp_v": 44.9,
+    "voc_v": 55.1,
+    "impp_a": 14.68,
+    "isc_a": 15.39,
+    "gamma_per_c": -0.0026,
+    "voc_per_c": -0.0022
+  },
+  "orientation_state": "provisional",
+  "planes": [
+    {
+      "plane": 1,
+      "tilt": 60,
+      "azimuth": 220
+    },
+    {
+      "plane": 2,
+      "tilt": 95,
+      "azimuth": 130
+    }
+  ],
+  "trackers": [
+    {
+      "slot": 1,
+      "mppt": 1,
+      "strings": 1,
+      "panels_per_string": 8,
+      "plane": 1
+    },
+    {
+      "slot": 1,
+      "mppt": 2,
+      "strings": 1,
+      "panels_per_string": 8,
+      "plane": 2
+    },
+    {
+      "slot": 2,
+      "mppt": 1,
+      "strings": 2,
+      "panels_per_string": 10,
+      "plane": 1
+    },
+    {
+      "slot": 2,
+      "mppt": 2,
+      "strings": 0,
+      "panels_per_string": 0,
+      "plane": null
+    }
+  ]
+}
