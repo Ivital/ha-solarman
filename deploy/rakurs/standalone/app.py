@@ -507,7 +507,7 @@ def telemetry_observations():
                 "AND m.value_decimal IS NOT NULL AND m.observed_at_utc >= %s "
                 "ORDER BY m.observed_at_utc DESC LIMIT 1",(d["id"],d.get("serial_number"),now-timedelta(minutes=10)))
             result.append({"slot_no":d["slot_no"],"device_key":d["device_key"],
-                **telemetry_observation_state(now,(raw or {}).get("observed_at_utc"),(decoded or {}).get("observed_at_utc"))})
+                **telemetry_observation_state(datetime.now(timezone.utc).replace(tzinfo=None),(raw or {}).get("observed_at_utc"),(decoded or {}).get("observed_at_utc"))})
     except (pymysql.MySQLError, KeyError, TypeError):
         LOGGER.warning("Telemetry observation probe unavailable",exc_info=True)
         return {"state":"unavailable","devices":[],"decoder_ready":False,"live_ready":False}
