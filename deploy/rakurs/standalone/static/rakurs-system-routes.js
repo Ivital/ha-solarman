@@ -297,7 +297,14 @@ function renderCaptureReview(health,cycle) {
   const root=panel("Інженерне приймання Modbus",
     "Перевірка збережених групових кадрів · 41 параметр профілю V64 · лише читання");
   root.className+=" settings-panel capture-review";
-  root.appendChild(element("p","subtle","Перевірка декодування сирих кадрів Modbus. Кількість параметрів та адрес чинного каталогу наведено в розділі Modbus; 41 параметр — історичний профіль V64."));
+  const catalog=element("p","subtle modbus-catalog-summary","Чинний каталог Modbus: завантаження…");
+  root.appendChild(catalog);
+  api("/modbus-fields?summary=1").then(result=>{
+    if(!current(cycle))return;
+    const c=result.catalog;
+    catalog.textContent=Number.isInteger(c?.field_count)&&Number.isInteger(c?.unique_field_addresses)?"Чинний каталог: параметри "+c.field_count+" · адреси "+c.unique_field_addresses+" (не кількість зчитаних адрес).":"Чинний каталог: кількість недоступна.";
+  }).catch(()=>{if(current(cycle))catalog.textContent="Чинний каталог: кількість недоступна.";});
+  root.appendChild(element("p","subtle","Перевірка декодування сирих кадрів Modbus; 41 параметр — історичний профіль V64."));
   const devices=(health?.devices||[]).filter(d=>d.member_verified&&d.transport_verified);
   if(!devices.length){
     root.appendChild(createEmpty("Немає доступних циклів",

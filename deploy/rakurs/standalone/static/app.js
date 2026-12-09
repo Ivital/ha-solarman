@@ -1084,7 +1084,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       const previous=element("button","rv7-range rakurs-energy-previous",mode==="day"?"Попередня доба":mode==="month"?"Попередній місяць":"Попередній рік");previous.type="button";
       previous.onclick=()=>{date.value=priorDate(value,mode);refresh();};empty.appendChild(previous);body.appendChild(empty);
     }
-    const openPower=element("button","rv7-range",mode==="year"?"Деталізація вибраного місяця":"Показати потужність за вибраний інтервал");openPower.type="button";
+    const openPower=element("button","rv7-range rakurs-energy-open-power",mode==="year"?"Деталізація вибраного місяця":"Показати потужність за вибраний інтервал");openPower.type="button";
     openPower.onclick=()=>{const b=buckets[selected];if(!b)return;if(mode==="year"){periodSelect.value="month";date.value=b.local_key;refresh();return;}if(setRange(Date.parse(b.start),Date.parse(b.end)-1)){sharedCursor(null);if(state.route==="overview")render();else location.hash="#/overview";}};
     if(measured.length)body.appendChild(openPower);
     const shares=proportions(buckets);
@@ -1514,7 +1514,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-af4d0e3ba89852a8":key==="trends"?"git-9ec6fdfef04eb1e2":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-9a0c7542168875d4":key==="archive"?"git-a6b58570495a8b0f":key==="equipment"?"git-ae77a50def5b4f2a":key==="parallel"?"git-a6d0a5b684581c43":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-9ec6fdfef04eb1e2":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-4b9eaff962936fbb":key==="archive"?"git-a6b58570495a8b0f":key==="equipment"?"git-ae77a50def5b4f2a":key==="parallel"?"git-7069f30e2c6550cd":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

@@ -1162,7 +1162,7 @@ body[data-theme=dark] .rv7,.rv7[data-theme=dark]{
 .rv7-time-control{padding:4px 15px 12px}
 .rv7-time-control label{display:flex;justify-content:space-between;gap:6px;color:var(--v7-muted);font-size:11px}
 .rv7-time-control input{width:100%;accent-color:var(--v7-primary);min-height:30px;margin:0}
-.rv7-playback-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.rv7-playback-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:7px}
 .rv7-play[aria-pressed=true]{background:var(--v7-accent-bg);border-color:var(--v7-primary)}
 .rv7-note{font-size:11px;color:var(--v7-muted);padding:8px 15px;margin:0;border-top:1px solid var(--v7-line)}
 .rv7-history-error{margin:5px 15px 8px;color:var(--v7-load);font-size:12px}
@@ -2206,3 +2206,7 @@ body[data-theme][data-route="system"] #content :is(.kv strong,.kv small,.product
 /* V83 defect repair only: constrain oversized action buttons; preserve V82 grids and layout. */
 body[data-theme] #content :is(.settings-fields>.settings-save,.trend-card>.settings-save){width:fit-content;max-width:100%;justify-self:start;white-space:normal;overflow-wrap:anywhere}
 @media(min-width:951px) and (pointer:fine){body[data-theme] #content .settings-fields>.settings-save{align-self:end}}
+
+/* V148 #03, #21: use theme-matched surface and intrinsic action width. */
+body[data-theme] .modbus-stats{color:var(--ux-ink);background:var(--ux-subtle);border-color:var(--ux-line)}
+.rakurs-energy-open-power{justify-self:start;max-width:100%;white-space:normal}

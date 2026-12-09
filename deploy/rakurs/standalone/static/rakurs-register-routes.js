@@ -104,8 +104,8 @@ async function renderModbus(cycle) {
     if (!current(cycle)) return;
     const fields = response.fields || [];
     root.appendChild(element("div", "modbus-stats",
-      "Параметри: "+fields.length+" · "+
-      new Set(fields.flatMap(addressList)).size + " адрес у каталозі (не кількість зчитаних адрес)"));
+      "Параметри: "+(response.catalog?.field_count??fields.length)+" · "+
+      (response.catalog?.unique_field_addresses??new Set(fields.flatMap(addressList)).size) + " адрес у каталозі (не кількість зчитаних адрес)"));
     const coverage=response.coverage;
     if(coverage)root.appendChild(element("p","subtle","Активних правил: "+coverage.active+" · підтверджених: "+coverage.verified+" · до 120 с: "+coverage.fresh+" · архів: "+coverage.archived+" · непідтверджених: "+coverage.unverified+" · без запису: "+coverage.missing));
     const reasons=response.missing_reasons||{};

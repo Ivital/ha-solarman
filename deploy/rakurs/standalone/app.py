@@ -602,34 +602,19 @@ def parallel_comparison():
     samples = rows("SELECT m.observed_at_utc AS t,m.device_id,s.signal_key,m.value_decimal AS v" +
                    filters + "AND m.observed_at_utc BETWEEN %s AND %s ORDER BY m.observed_at_utc",
                    args + (start, end))
-    slots = {d["id"]: d["slot_no"]-1 for d in devices}
-    aligned = {}
+    slots = {d["id"]: int(d["slot_no"]) for d in devices}
+    frames, conflicts = {}, set()
     for row in samples:
-        values = aligned.setdefault(row["t"], [None]*6)
-        values[keys.index(row["signal_key"])*2+slots[row["device_id"]]] = row["v"]
-    # Retain actual frames including per-channel extrema, transitions to missing
-    # and the largest simultaneous temperature difference before thinning.
-    selected, buckets = set(), {}
-    peak, largest, previous = None, None, None
-    for stamp, values in aligned.items():
-        if None not in values[:2]:
-            delta = abs(values[0]-values[1])
-            if largest is None or delta > largest:
-                peak, largest = stamp, delta
-        if previous is not None and any((a is None)!=(b is None) for a,b in zip(aligned[previous],values)):
-            selected.update((previous,stamp))
-        buckets.setdefault(stamp.replace(second=0,microsecond=0), []).append(stamp)
-        previous = stamp
-    for group in buckets.values():
-        selected.update((group[0],group[-1]))
-        for i in range(6):
-            valid = [s for s in group if aligned[s][i] is not None]
-            if valid:
-                selected.update((min(valid,key=lambda s:aligned[s][i]),max(valid,key=lambda s:aligned[s][i])))
-    if peak is not None:
-        selected.add(peak)
-    return jsonify(serialize({"start":start,"end":end,"peak":peak,
-                              "frames":[{"t":s,"v":aligned[s]} for s in sorted(selected)]}))
+        slot=slots.get(row["device_id"])
+        key=row["signal_key"]
+        if slot not in (1,2) or key not in keys:
+            continue
+        value=inverter_sample_value(key,"°C" if key=="inverter_temperature" else "кВт",row["v"])
+        if value is not None:
+            insert_exact_sample(frames,conflicts,row["t"],slot,key,value)
+    from .temporal_alignment import inverter_comparison_preview
+    preview=inverter_comparison_preview(frames,keys)
+    return jsonify(serialize({"start":start,"end":end,**preview}))
 
 
 
@@ -4407,8 +4392,23 @@ def modbus_coverage(data):
     return result
 
 
+def modbus_catalog_counts(fields):
+    addresses=set()
+    for field in fields:
+        value=field.get("registers_json")
+        if isinstance(value,str):
+            try:value=json.loads(value)
+            except (ValueError,TypeError):continue
+        if isinstance(value,list):
+            addresses.update(n for n in value if type(n) is int and 0<=n<=65535)
+    return {"field_count":len(fields),"unique_field_addresses":len(addresses)}
+
+
 @app.get("/api/v1/modbus-fields")
 def modbus_fields():
+    if request.args.get("summary")=="1":
+        fields=rows("SELECT registers_json FROM rakurs_modbus_fields")
+        return jsonify({"data_source":"mysql","catalog":modbus_catalog_counts(fields)})
     selected = selected_overview_device_id()
     data=latest_modbus_fields(selected if selected is not None else -1)
     coverage=modbus_coverage(data)
@@ -4416,7 +4416,7 @@ def modbus_fields():
     return jsonify({
         "data_source":"mysql","count":len(data),
         "register_count":found["n"] if found else 0,
-        "fields":serialize(data),"coverage":coverage,"primary_device_id":selected,
+        "fields":serialize(data),"catalog":modbus_catalog_counts(data),"coverage":coverage,"primary_device_id":selected,
         "aggregate_verified":False,
     })
 

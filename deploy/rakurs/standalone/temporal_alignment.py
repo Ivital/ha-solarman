@@ -142,3 +142,39 @@ def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECO
                     "boundary_interpolated":row["interpolated"],"segments":row["segments"],
                     "max_gap_seconds":row["max_gap_seconds"],"first_at":row["first_at"],"last_at":row["last_at"],"reasons":sorted(row["reasons"])})
     return out
+
+def inverter_comparison_preview(frames, keys):
+    """Independent minute extrema plus a full-resolution statistical temperature peak.
+    Never synthesize a common timestamp or use power events as temperature samples.
+    """
+    series={}
+    for stamp,frame in sorted(frames.items()):
+        for (slot,key),value in frame.items():
+            if slot in (1,2) and key in keys:
+                series.setdefault((slot,key),[]).append((stamp,value))
+    selected=set()
+    for points in series.values():
+        buckets={}
+        for stamp,value in points:
+            buckets.setdefault(stamp.replace(second=0,microsecond=0),[]).append((stamp,value))
+        for group in buckets.values():
+            selected.update((group[0][0],group[-1][0],
+                             min(group,key=lambda p:p[1])[0],max(group,key=lambda p:p[1])[0]))
+        # Preserve both boundaries of actual gaps even after minute thinning.
+        for (lo,_),(hi,_) in zip(points,points[1:]):
+            if (hi-lo).total_seconds()>180:
+                selected.update((lo,hi))
+    left,right=series.get((1,"inverter_temperature"),[]),series.get((2,"inverter_temperature"),[])
+    pairs=mutual_pairs(left,right,TEMPERATURE_PAIR_SKEW_SECONDS,slow_temperature=True)
+    peak=None
+    if pairs:
+        t,a,u,b=max(pairs,key=lambda p:abs(p[1]-p[3]))
+        selected.update((t,u))
+        peak={"slot1_at":t,"slot2_at":u,"slot1_value":a,"slot2_value":b,
+              "delta_c":abs(a-b),"skew_seconds":abs((t-u).total_seconds())}
+    return {"frames":[{"t":stamp,"v":[frames[stamp].get((slot,key)) for key in keys for slot in (1,2)]}
+                      for stamp in sorted(selected)],
+            "peak":max(peak["slot1_at"],peak["slot2_at"]) if peak else None,
+            "peak_pair":peak,"temperature_pairs":len(pairs),
+            "temperature_pair_tolerance_seconds":TEMPERATURE_PAIR_SKEW_SECONDS}
+

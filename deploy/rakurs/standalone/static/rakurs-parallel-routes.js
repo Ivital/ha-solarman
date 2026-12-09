@@ -32,8 +32,11 @@ async function renderPairComparison(host,devices,cycle){
     active=i;const f=frames[i],offset=Number(power.value);
     for(const update of markers)update(i);
     const shown=v=>v==null?"—":pretty(Number(v),2);
-    const diff=f.v[0]!=null&&f.v[1]!=null?pretty(Math.abs(Number(f.v[0])-Number(f.v[1])),2)+" °C":"—";
-    detail.replaceChildren(element("strong","",time(f.t)+" · Різниця температур "+diff));
+    const pair=f.t===data.peak?data.peak_pair:null;
+    const diff=pair?pretty(Number(pair.delta_c),2)+" °C":f.v[0]!=null&&f.v[1]!=null?pretty(Math.abs(Number(f.v[0])-Number(f.v[1])),2)+" °C":"—";
+    detail.replaceChildren(element("strong","",time(f.t)+" · "+(pair?"Зіставлена різниця температур ":"Різниця температур ")+diff));
+    if(pair)detail.appendChild(element("p","subtle pair-temperature-evidence","Deye №1: "+shown(pair.slot1_value)+" °C · "+time(pair.slot1_at)+"; Deye №2: "+shown(pair.slot2_value)+" °C · "+time(pair.slot2_at)+"; Δt "+pretty(Number(pair.skew_seconds),6)+" с · взаємно найближча пара, не доказ одночасного вимірювання."));
+
     for(const d of devices){
       const slot=Number(d.slot_no)-1, row=element("div","pair-detail-row");
       add(row,element("strong","",deviceLabel(d)),element("span","",shown(f.v[slot])+" °C"),element("span","",shown(f.v[offset+slot])+" кВт"));
@@ -47,8 +50,8 @@ async function renderPairComparison(host,devices,cycle){
   function draw(){
     plots.replaceChildren();markers=[];
     const indices=frames.map((_,i)=>i).filter(i=>ts[i]>=from&&ts[i]<=to);
-    const steps=ts.slice(1).map((t,i)=>t-ts[i]).filter(v=>v>0).sort((a,b)=>a-b);
-    const gap=3*(steps[Math.floor((steps.length-1)/2)]||Infinity);
+    // Each channel retains its own cadence; unrelated sample timestamps are not gaps.
+    const gap=180000;
     const node=(tag,attrs={},txt)=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(txt!==undefined)n.textContent=txt;return n;};
     for(const [offset,title,unit] of [[0,"Температура інверторів","°C"],[Number(power.value),power.selectedOptions[0].textContent,"кВт"]]){
       const titlebar=element("div","grid-day-head"),legend=element("div","pair-legend");
@@ -67,7 +70,7 @@ async function renderPairComparison(host,devices,cycle){
         const slot=Number(d.slot_no)-1,color=slot?"#d47a13":"#387de0",col=offset+slot;
         let path="",last=null;
         for(const i of indices){
-          const val=frames[i].v[col];if(val==null){last=null;continue;}
+          const val=frames[i].v[col];if(val==null)continue;
           const begin=last===null||ts[i]-last>gap;
           path+=(begin?" M":" L")+x(ts[i])+" "+y(Number(val));last=ts[i];
           if(begin)svg.appendChild(node("circle",{cx:x(ts[i]),cy:y(Number(val)),r:2,fill:color}));
@@ -85,7 +88,7 @@ async function renderPairComparison(host,devices,cycle){
       }
       svg.onclick=pick;svg.onpointermove=e=>{if(e.pointerType==="mouse")pick(e);};
       svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();const n=indices.indexOf(active);inspect(indices[e.key==="Home"?0:e.key==="End"?indices.length-1:Math.max(0,Math.min(indices.length-1,n+(e.key==="ArrowLeft"?-1:1)))]);}};
-      const modern=makeProductChart({lines:devices.map(d=>{const slot=Number(d.slot_no)-1;return {label:deviceLabel(d),slot:slot+1,key:offset===0?"inverter_temperature":offset===4?"pv_power":"output_power",dashed:slot===1,points:indices.map(i=>({observed_at_utc:frames[i].t,value_decimal:frames[i].v[offset+slot]}))};}),unit,start:from,end:to,zoom:true,initialStamp:frames[active].t,onSelect:stamp=>{const idx=frames.findIndex(f=>f.t===stamp);if(idx>=0)inspect(idx);},fallback:()=>svg});
+      const modern=makeProductChart({lines:devices.map(d=>{const slot=Number(d.slot_no)-1;return {label:deviceLabel(d),slot:slot+1,key:offset===0?"inverter_temperature":offset===4?"pv_power":"output_power",dashed:slot===1,points:indices.filter(i=>frames[i].v[offset+slot]!=null).map(i=>({observed_at_utc:frames[i].t,value_decimal:frames[i].v[offset+slot]}))};}),unit,start:from,end:to,maxGap:gap,zoom:true,initialStamp:frames[active].t,onSelect:stamp=>{const idx=frames.findIndex(f=>f.t===stamp);if(idx>=0)inspect(idx);},fallback:()=>svg});
       if(modern)markers.push(i=>modern.showStamp(ts[i],null,frames[i].t));
       if(!modern)titlebar.appendChild(legend);
       plots.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
