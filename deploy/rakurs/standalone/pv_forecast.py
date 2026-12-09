@@ -484,6 +484,39 @@ def peek_forecast(now=None,path=None):
         return {"state":"unavailable"}
 
 
+def planning_energy(report):
+    """Only complete hourly forecasts from both inverter branches.
+
+    Reject duplicate times, noncanonical UTC intervals and invalid numbers.
+    Missing forecasts are not a zero-production scenario.
+    """
+    if not isinstance(report,dict) or report.get("state")!="available":return {}
+    arrays=report.get("arrays")
+    if (not isinstance(arrays,list) or len(arrays)!=2 or
+        any(not isinstance(a,dict) or type(a.get("slot")) is not int for a in arrays) or
+        {a["slot"] for a in arrays}!={1,2}):return {}
+    by_slot={}
+    for a in arrays:
+        values={}
+        hours=a.get("hours")
+        if not isinstance(hours,list) or len(hours)>48:return {}
+        for h in hours:
+            if not isinstance(h,dict):return {}
+            stamp=h.get("start_utc")
+            if not isinstance(stamp,str) or stamp in values:return {}
+            try:
+                start=datetime.fromisoformat(stamp.replace("Z","+00:00"))
+                end=datetime.fromisoformat(h["end_utc"].replace("Z","+00:00"))
+                if start.utcoffset() is None or end.utcoffset() is None or start.timestamp()%3600 or end.timestamp()-start.timestamp()!=3600:
+                    return {}
+                if iso(start.timestamp())!=stamp:return {}
+            except (ValueError,TypeError,KeyError,AttributeError,OverflowError,OSError):return {}
+            v=h.get("kw")
+            values[stamp]=float(v) if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and 0<=v<=2000 else None
+        by_slot[a["slot"]]=values
+    return {t:x+by_slot[2][t] for t,x in by_slot[1].items() if x is not None and by_slot[2].get(t) is not None}
+
+
 def forecast():
     try:config=load_config()
     except (OSError,ValueError,TypeError,KeyError):return {"state":"configuration_error","arrays":[],"readiness":forecast_readiness()}

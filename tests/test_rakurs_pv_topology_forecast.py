@@ -102,4 +102,26 @@ class TopologyForecastTests(unittest.TestCase):
                 self.assertEqual(pf.scheduled_refresh(check=True),{"state":"ready"})
                 fetch.assert_not_called()
 
+    def test_planning_uses_exact_complete_inverter_hours(self):
+        from standalone import pv_forecast as pf
+        h={"start_utc":f.iso(self.t),"end_utc":f.iso(self.t+3600),"kw":2.5}
+        next_hour={"start_utc":f.iso(self.t+3600),"end_utc":f.iso(self.t+7200),"kw":0}
+        report={"state":"available","arrays":[{"slot":1,"hours":[h,next_hour]},
+                {"slot":2,"hours":[dict(h,kw=3),dict(next_hour,kw=0)]}]}
+        self.assertEqual(pf.planning_energy(report),{h["start_utc"]:5.5,next_hour["start_utc"]:0})
+        bad=copy.deepcopy(report)
+        bad["arrays"][1]["hours"][0]["kw"]=None
+        self.assertEqual(pf.planning_energy(bad),{next_hour["start_utc"]:0})
+        bad=copy.deepcopy(report)
+        bad["arrays"][1]["hours"][0]["kw"]=True
+        self.assertNotIn(h["start_utc"],pf.planning_energy(bad))
+        bad=copy.deepcopy(report)
+        bad["arrays"][1]["hours"].append(dict(h))
+        self.assertEqual(pf.planning_energy(bad),{})
+        bad=copy.deepcopy(report)
+        bad["arrays"][0]["hours"][0]["end_utc"]=f.iso(self.t+7200)
+        self.assertEqual(pf.planning_energy(bad),{})
+        self.assertEqual(pf.planning_energy(dict(report,state="unavailable")),{})
+        self.assertEqual(pf.planning_energy({"state":"not_configured"}),{})
+
 if __name__=="__main__":unittest.main()

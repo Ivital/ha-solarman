@@ -2202,7 +2202,7 @@ def night_plan(hours,params):
 @app.get("/api/v1/battery/night-plan")
 def battery_night_plan():
     import math
-    from .pv_forecast import peek_forecast
+    from .pv_forecast import peek_forecast, planning_energy
     day,period=energy_profile_request()
     def number(key,lo,hi,default=None):
         v=float(request.args.get(key,default))
@@ -2249,19 +2249,21 @@ def battery_night_plan():
     else:
         hours=night_history_profile(day,buckets,primary,now.astimezone(zone).date())
     updated=None
+    forecast={}
     if mode=="cached":
         forecast=peek_forecast(now.timestamp())
         updated=forecast.get("updated_at_utc")
-        by_slot={a["slot"]:{h["start_utc"]:h.get("kw") for h in a["hours"]} for a in forecast.get("arrays",[])}
+        predictions=planning_energy(forecast)
         for h in hours:
             stamp=h["start"].replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
-            values=[by_slot.get(s,{}).get(stamp) for s in (1,2)]
-            h["pv_kwh"]=sum(values) if all(v is not None and math.isfinite(v) and v>=0 for v in values) else None
+            h["pv_kwh"]=predictions.get(stamp)
     elif mode=="manual":
         for h in hours:h["pv_kwh"]=params["manual_pv_kwh"]/len(solar_hours) if h["start"] in solar_hours else 0.
     else:
         for h in hours:h["pv_kwh"]=0.
     return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
+            "forecast_model_basis":forecast.get("model_basis"),"forecast_power_scope":forecast.get("power_scope"),
+            "forecast_orientation_state":forecast.get("orientation_state"),
             "source":None if branch else primary["device_key"] if primary else None,
             **({"counter_scope":"branch_gross_sum","physical_scope_verified":False,"aggregation_verified":False,"source_slots":[1,2]} if branch else {}),**night_plan(hours,params)}))
 
