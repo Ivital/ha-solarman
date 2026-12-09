@@ -248,10 +248,10 @@
  function seriesCSV(lines,unit){
   const intervals=(lines||[]).some(l=>(l.points||[]).some(p=>p.source_kind==="common_interval_mean"));
   const paired=(lines||[]).some(l=>(l.points||[]).some(p=>p.source_kind==="physical_batch_coordinate"));
-  const out=[[paired?"coordinate_utc":"observed_at_utc","series","signal_key","unit","value","quality","source_kind","device_key",...(intervals?["interval_start_utc","interval_end_utc"]:[]),...(paired?["batch_id","sample_times_utc"]:[])].join(",")];
+  const out=[[paired?"coordinate_utc":"observed_at_utc","series","signal_key","unit","value","quality","source_kind",...(intervals?["interval_start_utc","interval_end_utc"]:[]),...(paired?["batch_id","sample_times_utc"]:[]),"device_key"].join(",")];
   for(const l of lines||[])for(const p of l.points||[]){
    const stamp=canonical(p.observed_at_utc);if(!stamp)continue;
-   out.push([csvCell(stamp),csvCell(l.label),csvCell(l.key||""),csvCell(p.unit||l.unit||unit),csvCell(p.source_kind==="common_interval_mean"&&validNumber(p.value_decimal)===null?null:p.value_decimal,true),csvCell(exportQuality(p)),csvCell(l.forecast?"forecast":p.source_kind==="common_interval_mean"?"common_interval_mean":p.source_kind==="physical_batch_coordinate"?"physical_batch_coordinate":"archive_series"),csvCell(p.device_key||l.device_key||""),...(intervals?[csvCell(p.interval_start_utc),csvCell(p.interval_end_utc)]:[]),...(paired?[csvCell(p.batch_id),csvCell(Array.isArray(p.sample_times_utc)?p.sample_times_utc.join(";"):"")]:[])].join(","));
+   out.push([csvCell(stamp),csvCell(l.label),csvCell(l.key||""),csvCell(p.unit||l.unit||unit),csvCell(p.source_kind==="common_interval_mean"&&validNumber(p.value_decimal)===null?null:p.value_decimal,true),csvCell(exportQuality(p)),csvCell(l.forecast?"forecast":p.source_kind==="common_interval_mean"?"common_interval_mean":p.source_kind==="physical_batch_coordinate"?"physical_batch_coordinate":"archive_series"),...(intervals?[csvCell(p.interval_start_utc),csvCell(p.interval_end_utc)]:[]),...(paired?[csvCell(p.batch_id),csvCell(Array.isArray(p.sample_times_utc)?p.sample_times_utc.join(";"):"")]:[]),csvCell(p.device_key||l.device_key||"")].join(","));
   }
   return "\ufeff"+out.join("\r\n")+"\r\n";
  }
