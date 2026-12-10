@@ -304,7 +304,7 @@ def build_report(devices, batch, frames, raw, evidence, now, *, site_fields=Fals
         values[did][key]={"value":value,"unit":item["unit"],"frame_id":f["frame_id"],
                           "observed_at_utc":f["captured_at_utc"],
                           "mapping_revision":item["mapping_revision"],"signal_key":item["signal_key"]}
-    return {"state":"available","batch_id":batch,"device_keys":[pair[n]["device_key"] for n in (1,2)],
+    report={"state":"available","batch_id":batch,"device_keys":[pair[n]["device_key"] for n in (1,2)],
             "first_at":stamps[0],"at":stamps[-1],"span_seconds":duration,
             "capture_layout":"wide_v100" if wide else "legacy_v96",
             "core_span_seconds":(stamps[1]-stamps[0]).total_seconds() if wide else duration,
@@ -315,6 +315,19 @@ def build_report(devices, batch, frames, raw, evidence, now, *, site_fields=Fals
             "battery":battery_summary(values),
             "provisional_balance":provisional_balance(values,stamps[0],stamps[1] if wide else stamps[-1]),
             "topology_balance":topology_balance(values,stamps[0],stamps[1] if wide else stamps[-1])}
+    if site_fields:
+        from .site_measurement import GROUPS
+        addresses={a for _,_,primary,alternate in GROUPS.values() for a in (*primary,*alternate)}
+        addresses.update(range(598,601))
+        addresses.update(range(609,616))
+        addresses.update((621,661,662,663))
+        addresses.update(range(672,684))
+        report["raw_diagnostics"]=[{"device_id":r["device_id"],"frame_id":r["frame_id"],
+            "poll_id":r["poll_id"],"observed_at_utc":r["observed_at_utc"],
+            "address":r["register_address"],"uint16":r["raw_uint16"],
+            "int16_candidate":r["raw_uint16"]-65536 if r["raw_uint16"]>=32768 else r["raw_uint16"]}
+            for r in raw if r["register_address"] in addresses]
+    return report
 
 
 def load_paired_snapshot(query, devices, now, *, site_fields=False):
