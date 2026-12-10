@@ -1,7 +1,7 @@
 "use strict";
 /* Route-local analytics, with shared range and API ownership in the core. */
 (function(root){
-  function create({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges}){
+  function create({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges,readSiteHistory}){
 let hourlyCompare=false;
 function renderHourlyBalance(host,cycle,range){
   const metrics=[["pv","Генерація PV","#e5ad26"],["grid_import_total","Імпорт","#4382d2"],["battery_discharge_total","Розряд АКБ","#198b80"],["load_energy_total","Навантаження","#67778f"],["battery_charge_total","Заряд АКБ","#44b7ac"],["grid_export_total","Експорт","#9c78bc"]];
@@ -125,6 +125,53 @@ function renderHourlyBalance(host,cycle,range){
   refresh();
 }
 
+// V2 consumes the same validated range snapshot for the graph, hourly
+// ledger and range total; it never calls the old shared-counter reducer.
+const siteScope=()=>["native_branch_sum","master_external_ct"].includes(state.trendHistoryScope)?state.trendHistoryScope:null;
+const scopeText=s=>s==="native_branch_sum"?"сума нативних гілок мережі":"зовнішній CT MASTER";
+function siteSummaryCard(host,summary,scope,range){
+  const M=root.RakursV7Model,fmt=v=>v==null?"—":pretty(Number(v),3)+" кВт·год";
+  add(host,element("p","subtle","V2 · "+scopeText(scope)+" · GEN MASTER · "+time(new Date(range.start).toISOString())+" — "+time(new Date(range.end).toISOString())),
+    element("p","subtle","Покриття: "+(summary.coverage==null?"—":pretty(summary.coverage,2)+"%")+" · "+pretty(summary.covered/3600,3)+" із "+pretty(summary.elapsed/3600,3)+" год. Енергія лише за покритими відрізками."));
+  for(const [i,[,,name]] of M.SITE_ENERGY_KEYS.entries()){const row=element("div","product-phase-row");add(row,element("span","",name),element("strong","",fmt(summary.values[i])));host.appendChild(row);}
+  for(const [name,v] of [["Надходження",summary.incoming],["Використання",summary.outgoing],["Нев'язка",summary.residual]]){const row=element("div","product-phase-row");add(row,element("span","",name),element("strong","",fmt(v)));host.appendChild(row);}
+  host.appendChild(element("p","subtle","Фізична межа і напрямки не підтверджені. Нев'язка не є виміряними втратами. Часткове покриття не масштабується."));
+}
+function renderSiteHourly(host,cycle,range,scope){
+  const body=element("div","balance-body");
+  add(host,element("h2","","Погодинний енергобаланс"),element("p","subtle","V2 · вибраний проміжок графіків, години Києва, включно з неповними крайніми годинами. "+scopeText(scope)),body);
+  body.appendChild(element("p","subtle","Очікування спільного набору графіків V2…"));
+  readSiteHistory(range,scope,cycle).then(site=>{
+    if(!current(cycle)||!host.isConnected)return;
+    const M=root.RakursV7Model,hours=M.siteHourly(site);
+    const colors=["#e5ad26","#4382d2","#198b80","#a777d5","#67778f","#9c78bc","#44b7ac","#b78945"];
+    const names=M.SITE_ENERGY_KEYS.map(x=>x[2]),keys=element("div","balance-key");
+    names.forEach((name,i)=>{const swatch=element("i","");swatch.style.backgroundColor=colors[i];const item=element("span","");add(item,swatch,document.createTextNode(name));keys.appendChild(item);});
+    const peak=Math.max(.01,...hours.flatMap(h=>[h.incoming??0,h.outgoing??0]));
+    const axis=element("div","balance-y"),chart=element("div","balance-bars"),frame=element("div","balance-frame"),ticks=element("div","balance-ticks"),info=element("div","balance-info"),buttons=[];
+    for(const v of [peak,0,peak])axis.appendChild(element("small","",pretty(v,2)));
+    function pick(i){
+      buttons.forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
+      info.replaceChildren();
+      if(i===null){siteSummaryCard(info,M.siteEnergySummary(site.scenario.buckets),scope,range);return;}
+      const h=hours[i];siteSummaryCard(info,h,scope,{start:Date.parse(h.start),end:Date.parse(h.end)});
+      const reset=element("button","rv7-range","За вибраний період");reset.type="button";reset.onclick=()=>pick(null);info.appendChild(reset);
+    }
+    hours.forEach((h,i)=>{
+      const btn=element("button","balance-hour");btn.type="button";btn.title=time(h.start)+" — "+time(h.end)+" · "+pretty(h.coverage??0,2)+"%";btn.setAttribute("aria-label",btn.title);
+      for(const offset of [0,4]){
+        const half=element("span",offset?"balance-out":"balance-in");
+        h.values.slice(offset,offset+4).forEach((value,j)=>{if(value===null)return;const bar=element("i","");bar.style.height=(100*value/peak)+"%";bar.style.backgroundColor=colors[offset+j];half.appendChild(bar);});
+        if(h.covered<h.elapsed)half.classList.add("balance-partial");
+        btn.appendChild(half);
+      }
+      btn.onclick=()=>pick(i);chart.appendChild(btn);buttons.push(btn);
+    });
+    for(const i of [...new Set([0,Math.floor(hours.length/4),Math.floor(hours.length/2),Math.floor(hours.length*3/4),hours.length-1])])ticks.appendChild(element("small","",localValue(new Date(hours[i].start)).slice(-5)));
+    const scroll=element("div","balance-chart-scroll"),track=element("div","balance-chart-track");track.style.setProperty("--balance-hour-count",String(hours.length));add(frame,axis,chart);add(track,frame,ticks);scroll.appendChild(track);
+    body.replaceChildren();add(body,keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповне покриття"),info);pick(null);
+  }).catch(error=>{if(current(cycle)&&host.isConnected)body.replaceChildren(createEmpty("Погодинний баланс V2 недоступний",String(error.message||"Повторіть запит.")));});
+}
 async function renderTrends(cycle) {
   addStatusMessage();
   const devices=await fetchParallelDevices(cycle);
@@ -140,7 +187,8 @@ async function renderTrends(cycle) {
   const energy=element("section","product-analytics product-counter-report");
   const comparison=renderComparativeAnalytics(cycle,devices,energy);
   const balance=element("section","product-analytics hourly-balance");main.appendChild(balance);
-  renderHourlyBalance(balance,cycle,ranges.analysis);
+  const scope=siteScope();
+  if(scope)renderSiteHourly(balance,cycle,ranges.analysis,scope);else renderHourlyBalance(balance,cycle,ranges.analysis);
   // Mount independent sections synchronously; keep profile network loading
   // intersection-driven. A slow counter report cannot hide other controls.
   const energyProfile=element("section","product-analytics rakurs-energy-section");
@@ -268,11 +316,35 @@ async function renderComparativeAnalytics(cycle,devices,energy){
       }
       totals.appendChild(card);
     });
-    if(window.RakursV7Model?.pairEnergy){
+    const scope=siteScope();
+    if(scope){
+      const selectedPeriod=period.value,range={...ranges.analysis};
+      const summary=element("article","product-comparison-card product-comparison-full product-balance");
+      summary.appendChild(element("h3","","Зведення енергосистеми"));totals.prepend(summary);
+      summary.appendChild(element("p","subtle","Очікування звіту V2…"));
+      try{
+        if(selectedPeriod==="range"){
+          const site=await readSiteHistory(range,scope,cycle);
+          if(!current(cycle)||token!==energyNo)return;
+          summary.replaceChildren(element("h3","","Зведення енергосистеми"));
+          siteSummaryCard(summary,root.RakursV7Model.siteEnergySummary(site.scenario.buckets),scope,range);
+        }else if(["day","month","year"].includes(selectedPeriod)){
+          const day=localValue(new Date(range.end)).slice(0,10),data=await api("/parallel/site-rollup?"+new URLSearchParams({date:day,period:selectedPeriod}));
+          if(!current(cycle)||token!==energyNo)return;
+          const x=data.scenarios?.[scope];
+          if(data.cache!=="persisted_v2"||!x)throw Error("Rollup V2 недоступний");
+          const values=root.RakursV7Model.SITE_ENERGY_KEYS.map(([ch,key])=>x.totals?.[ch]?.[key]??null);
+          summary.replaceChildren(element("h3","","Зведення енергосистеми"));
+          siteSummaryCard(summary,{coverage:x.coverage_pct,covered:Number(x.covered_seconds),elapsed:Number(data.elapsed_seconds),values,incoming:x.incoming_kwh,outgoing:x.outgoing_kwh,residual:x.residual_kwh},scope,{start:Date.parse(data.first),end:Date.parse(data.last)});
+        }else{
+          summary.replaceChildren(element("h3","","Зведення енергосистеми"),element("p","subtle","V2 не підсумовує весь архів без підтвердженого покриття. Виберіть календарний період."));
+        }
+      }catch(error){if(current(cycle)&&token===energyNo)summary.replaceChildren(element("h3","","Зведення енергосистеми"),createEmpty("Зведення V2 недоступне",String(error.message||"Повторіть запит.")));}
+    }else if(window.RakursV7Model?.pairEnergy){
       const r=window.RakursV7Model.pairEnergy(results.map(x=>x.status==="fulfilled"?x.value:null));
       const summary=element("article","product-comparison-card product-comparison-full product-balance");
       summary.appendChild(element("h3","","Зведення енергосистеми"));
-      summary.appendChild(element("p","subtle","Підсумок записів: два PV, спільні вузли враховано один раз."));
+      summary.appendChild(element("p","subtle","V1 · історична модель рівності звітів. Для інтегрального підсумку з GEN виберіть V2. Розбіжні звіти не усереднюються."));
       for(const [key,label] of Object.entries(energyLabels)){const item=r.values[key],row=element("div","product-phase-row");add(row,element("span","",label),element("strong","",item?number(item.number)+" кВт·год":"—"));if(item)row.title=time(item.first_at)+" — "+time(item.last_at);summary.appendChild(row);}
       if(r.complete){add(summary,element("p","subtle",time(r.window[0])+" — "+time(r.window[1])),element("strong","","Нерозподілена різниця: "+number(r.residual)+" кВт·год"),element("p","subtle","Різниця не є підтвердженими втратами перетворення."));
         const load=r.values.load_energy_total.number,imp=r.values.grid_import_total.number;

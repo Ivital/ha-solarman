@@ -629,6 +629,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"error":"counter report gate timeout"},503)
                 return
             self.reply({"period":args.get("period",["day"])[0],"start":"2026-11-24T22:00:00Z","anchor":MEASURED,"daily":[{"day":"2026-11-24","value":"12.5"}],"counters":[{"key":"pv_energy_total","unit":"кВт·год","value":"12.5","samples":8,"first_at":"2026-11-24T22:00:00Z","last_at":MEASURED,"decreases":"0"}],"aggregate_verified":False})
+        elif path == "/api/v1/parallel/site-history":
+            start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00"))
+            end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
+            assert timedelta(0)<end-start<=timedelta(hours=6)
+            def utc(t):return t.isoformat(timespec="microseconds").replace("+00:00","Z")
+            buckets=[]
+            t=start
+            while t<end:
+                finish=min(end,t.replace(minute=t.minute//5*5,second=0,microsecond=0)+timedelta(minutes=5))
+                elapsed=(finish-t).total_seconds()
+                vals={"pv":1,"load":2,"battery":0,"grid":1,"generator":0}
+                channels={ch:{"mean_kw":str(v) if v else "0E-19","covered_min_kw":str(v),"covered_max_kw":str(v),"positive_kwh":str(v*elapsed/3600),"negative_kwh":"0"} for ch,v in vals.items()}
+                buckets.append({"start":utc(t),"end":utc(finish),"state":"full","expected_seconds":str(elapsed),"covered_seconds":str(elapsed),"channels":channels,"incoming_kwh":str(2*elapsed/3600),"outgoing_kwh":str(2*elapsed/3600),"residual_kwh":"0"})
+                t=finish
+            self.reply({"method":"site_common_utc5_barrier_v2","timezone":"UTC","interval":"half_open","bucket_seconds":300,"power_unit":"kW","energy_unit":"kWh","generator_source":"master_only","sign_verified":False,"aggregation_verified":False,"source_signature":"a"*64,"start":utc(start),"end":utc(end),"scenarios":{scope:{"grid_source":scope,"buckets":buckets} for scope in ("native_branch_sum","master_external_ct")}})
         elif path == "/api/v1/history/range" and args.get("net")==["1"] and args.get("method")==["paired-v1"]:
             start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00"))
             end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
@@ -1443,6 +1458,25 @@ def run():
                             chart.get_by_role("button",name="Збільшити масштаб",exact=True).click()
                             reset_window.click()
                             assert chart.locator(":scope > .subtle").inner_text()==full_window
+                            if width==1440 and theme=="dark":
+                                server.utc_history_grid=True
+                                try:
+                                    page.locator(".full-trends .range-control button").first.click()
+                                    page.get_by_label("Джерело історії потужності").wait_for()
+                                    call_start=len(server.calls)
+                                    page.get_by_label("Джерело історії потужності").select_option("native_branch_sum")
+                                    page.locator(".trend-card.trend-generator .product-timeseries").wait_for(timeout=20000)
+                                    page.wait_for_function("()=>!document.querySelector('.full-trends button[disabled]') || [...document.querySelectorAll('.full-trends button')].some(b=>b.textContent==='CSV потужностей V2'&&!b.disabled)")
+                                    page.locator(".hourly-balance .balance-hour").first.wait_for()
+                                    page.locator(".product-counter-report .product-balance").get_by_text("GEN · вхід",exact=True).wait_for()
+                                    req=[parse_qs(urlsplit(p).query) for _,p in server.calls[call_start:] if urlsplit(p).path=="/api/v1/parallel/site-history"]
+                                    assert 4<=len(req)<=5 and len({(q["start"][0],q["end"][0]) for q in req})==len(req),req
+                                    assert page.get_by_role("button",name="CSV потужностей V2").is_enabled()
+                                    assert "0 кВт" in page.locator(".trend-card.trend-generator").inner_text()
+                                    page.get_by_label("Джерело історії потужності").select_option("legacy")
+                                    page.locator(".trend-card.trend-solar .product-timeseries").wait_for()
+                                    print("RAKURS_V172_2_V2_GRAPH_LEDGER_SUMMARY_SHARED_READ=PASS")
+                                finally:server.utc_history_grid=False
                         if route in {"grid","load","inverter"}:
                             assert page.locator(".product-phase-grid .product-phase-card").count()==3
                         if route=="battery":
