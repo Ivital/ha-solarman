@@ -2278,6 +2278,8 @@ def battery_night_plan():
                 battery_charge_limit_kw=number("battery_charge_limit_kw",0,40),
                 battery_discharge_limit_kw=number("battery_discharge_limit_kw",0,40),
                 pv_dc_to_ac_efficiency=number("pv_dc_to_ac_efficiency",.5,1,.95))
+            if "missing_load_kw" in request.args:
+                params["missing_load_kw"]=number("missing_load_kw",0.01,40)
             if not buckets:raise ValueError("Empty local start hour")
             for n in (1,2,3):
                 if len(buckets)>=horizon:break
@@ -2310,6 +2312,12 @@ def battery_night_plan():
         hours=branch_night_history(history,buckets,estimates,errors,NIGHT_MIN_HISTORY)
     else:
         hours=night_history_profile(day,buckets,primary,now.astimezone(zone).date())
+    if site:
+        for h in hours:
+            h["load_source"]="joint_counter_history" if h["load_kwh"] is not None else "missing_history"
+            if h["load_kwh"] is None and "missing_load_kw" in params:
+                h["load_kwh"]=params["missing_load_kw"]
+                h["load_source"]="explicit_manual_assumption"
     updated=None
     forecast={}
     if mode=="cached":
@@ -2330,7 +2338,15 @@ def battery_night_plan():
         from .battery_planning import plan
         params["pv_input_scope"]={"zero":"zero","manual":"manual_ac_equivalent","cached":"dc_pv_potential"}[mode]
         report=plan(hours,params)
+        forecast_state=forecast.get("state") if mode=="cached" else "not_requested"
+        if mode=="cached" and forecast_state=="available" and forecast.get("power_scope")!="dc_pv_potential":
+            forecast_state="incompatible_power_scope"
         return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
+            "forecast_state":forecast_state,
+            "input_coverage":{"history_hours":sum(h["load_source"]=="joint_counter_history" for h in hours),
+                              "manual_load_hours":sum(h["load_source"]=="explicit_manual_assumption" for h in hours),
+                              "missing_load_hours":sum(h["load_kwh"] is None for h in hours),
+                              "missing_pv_hours":sum(h["pv_kwh"] is None for h in hours)},
             "forecast_model_basis":forecast.get("model_basis"),"forecast_power_scope":forecast.get("power_scope"),
             "forecast_orientation_state":forecast.get("orientation_state"),"history_days":params["history_days"],
             "minimum_history_samples":NIGHT_MIN_HISTORY,"counter_scope":"branch_gross_sum_hypothesis",
