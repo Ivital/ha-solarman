@@ -167,12 +167,14 @@ def load(open_db,devices,lo,hi,*,budget_seconds=8,use_materialized=False):
         for a,b,item in parts:
             if item is None:
                 partial,_,_=raw(a,b)
-                for scope in SCOPES:assembled[scope].extend(partial["scenarios"][scope]["buckets"])
+                for scope in SCOPES:
+                    assembled[scope].extend(dict(bucket,history_origin="raw",snapshot_cutoff_utc=cutoff) for bucket in partial["scenarios"][scope]["buckets"])
                 raw_parts+=1
             else:
                 pair,snapshot=item
                 snapshots.append(snapshot)
-                for scope in SCOPES:assembled[scope].append(pair[scope])
+                for scope in SCOPES:
+                    assembled[scope].append(dict(pair[scope],history_origin="materialized",snapshot_cutoff_utc=snapshot))
         # Rebuild totals from the identical selected bucket objects, never
         # from averages, and label the separate materialized cutoffs.
         report=report_contract(lo,hi,{scope:summarize(scope,assembled[scope],lo,hi) for scope in SCOPES})
@@ -195,7 +197,8 @@ def csv_rows(report):
     writer=csv.writer(stream,lineterminator="\r\n")
     header=["method","source_signature","grid_scope","generator_scope","start_utc","end_utc",
             "state","covered_seconds","expected_seconds","channel","mean_kw",
-            "covered_min_kw","covered_max_kw","positive_kwh","negative_kwh"]
+            "covered_min_kw","covered_max_kw","positive_kwh","negative_kwh",
+            "history_origin","snapshot_cutoff_utc"]
     writer.writerow(header)
     for scope in SCOPES:
         for b in report.get("scenarios",{}).get(scope,{}).get("buckets",[]):
@@ -203,5 +206,6 @@ def csv_rows(report):
                 c=b["channels"][ch]
                 writer.writerow([METHOD,report.get("source_signature",""),scope,"master_only",
                     stamp(b["start"]),stamp(b["end"]),b["state"],b["covered_seconds"],b["expected_seconds"],ch,
-                    c["mean_kw"],c["covered_min_kw"],c["covered_max_kw"],c["positive_kwh"],c["negative_kwh"]])
+                    c["mean_kw"],c["covered_min_kw"],c["covered_max_kw"],c["positive_kwh"],c["negative_kwh"],
+                    b.get("history_origin","raw"),stamp(b.get("snapshot_cutoff_utc",report["source_cutoff_utc"])) if report.get("source_cutoff_utc") else ""])
     return stream.getvalue()
