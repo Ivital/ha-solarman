@@ -49,7 +49,8 @@ if __name__ == "__main__":
               });
             }""")
             page.wait_for_function("RakursV7.canAutoRefresh()")
-            assert "Онлайн" in page.locator(".rv7-status .rv7-pill").first.inner_text()
+            assert "Свіжі окремі звіти · немає повного пакета" == page.locator(".rv7-status .rv7-pill").first.inner_text()
+            assert page.locator(".rv7-collector-state").inner_text()=="Опитування активне"
             assert page.locator('[data-kpi=load] strong').inner_text()=="1,25 кВт"
             assert page.evaluate("frameCalls")==0
             assert page.evaluate("""()=>RakursV7.updateDevices(document.querySelector('#host'),
