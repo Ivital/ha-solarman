@@ -65,8 +65,24 @@
     const formatted=formatter.format(number);
     return formatted==="-0"?"0":formatted;
   }
+  function formatNumber(value,decimals=2){return pretty(NUM(value),decimals);}
   function fmt(item){
     return item&&item.valid?pretty(item.number)+(item.unit?" "+item.unit:""):"—";
+  }
+  function pairedMetricText(item){
+    return item?.valid?formatNumber(item.number,item.unit==="%"?2:3)+(item.unit?" "+item.unit:""):"—";
+  }
+  const preciseKyivFormat=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+  function displayTime(value){
+    const stamp=date(value);if(!stamp)return value?"Некоректна дата":"Немає часу вимірювання";
+    const fraction=stamp.slice(20,26);
+    return preciseKyivFormat.format(new Date(stamp))+(fraction!=="000000"?"."+fraction:"");
+  }
+  function readingFreshness(item,now){
+    const stamps=Array.isArray(item?.sample_times_utc)?item.sample_times_utc:[item?.observed_at_utc];
+    const ages=stamps.map(t=>{const normalized=date(t);return normalized?(now-Date.parse(normalized))/1000:null;});
+    const state=!item?.valid||!stamps.length||ages.some(a=>a===null)?"missing":ages.some(a=>a<0)?"invalid_time":ages.every(a=>a<=120)?"fresh":"stale";
+    return {state,ages,stamps:stamps.map(t=>date(t)),oldest_seconds:state==="missing"||state==="invalid_time"?null:Math.max(...ages)};
   }
   const kyivTimeFormat=new Intl.DateTimeFormat("uk-UA",{
     timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",
@@ -590,6 +606,43 @@
     ["pv","positive_kwh","PV"],["grid","positive_kwh","Імпорт"],["battery","positive_kwh","Розряд АКБ"],["generator","positive_kwh","GEN · вхід"],
     ["load","positive_kwh","Будинок"],["grid","negative_kwh","Експорт"],["battery","negative_kwh","Заряд АКБ"],["generator","negative_kwh","GEN · зворотний потік"]
   ]);
+  // V2 period export and comparison reuse exactly the response rendered on
+  // screen; never fetch a second report or substitute V1 counters.
+  function siteRollupView(report,scope){
+    const r=report,s=r?.scenarios?.[scope],validScopes=["native_branch_sum","master_external_ct"];
+    if(!validScopes.includes(scope)||r?.schema!=="rakurs-site-daily-rollup-v2"||r.cache!=="persisted_v2"||
+      r.method!==SITE_METHOD||!["day","month","year"].includes(r.period)||!/^\d{4}-\d{2}-\d{2}$/.test(r.date||"")||
+      !/^[a-f0-9]{64}$/.test(r.source_signature||"")||!s||r.sign_verified!==false||r.aggregation_verified!==false||r.physical_loss_verified!==false)throw Error("Invalid V2 rollup contract");
+    const first=historyMicros(r.first),last=historyMicros(r.last),end=historyMicros(r.period_end);
+    const elapsed=NUM(r.elapsed_seconds),covered=NUM(s.covered_seconds),excluded=NUM(s.excluded_seconds);
+    if(![first,last,end].every(Number.isSafeInteger)||first>last||last>end||elapsed!==(last-first)/1e6||
+      covered===null||excluded===null||covered<0||covered>elapsed||Math.abs(covered+excluded-elapsed)>1e-6)throw Error("Invalid V2 rollup bounds");
+    const rows=SITE_ENERGY_KEYS.map(([ch,key,label])=>({key:ch+"."+key,label,raw:s.totals?.[ch]?.[key]??null}));
+    rows.push(...[["incoming_kwh","Надходження"],["outgoing_kwh","Витрати"],["residual_kwh","Нев’язка"]].map(([key,label])=>({key,label,raw:s[key]??null})));
+    if(covered===0?rows.some(x=>x.raw!==null):rows.some((x,i)=>NUM(x.raw)===null||(i<10&&NUM(x.raw)<0)))throw Error("Invalid V2 rollup values");
+    const values=rows.map(x=>NUM(x.raw));
+    if(covered>0&&([values.slice(0,4).reduce((a,b)=>a+b,0)-values[8],values.slice(4,8).reduce((a,b)=>a+b,0)-values[9],values[8]-values[9]-values[10]].some(v=>Math.abs(v)>1e-6)))throw Error("Invalid V2 rollup balance");
+    const days=s.days||[];
+    if(!Array.isArray(days)||days.some(d=>!/^\d{4}-\d{2}-\d{2}$/.test(d.date||"")||!["estimated","unavailable","missing","needs_rebuild","replay_rebuild_required"].includes(d.state)||NUM(d.covered_seconds)===null||NUM(d.elapsed_seconds)===null||NUM(d.covered_seconds)<0||NUM(d.covered_seconds)>NUM(d.elapsed_seconds)))throw Error("Invalid V2 day coverage");
+    if(Math.abs(days.reduce((a,d)=>a+NUM(d.covered_seconds),0)-covered)>1e-6||Math.abs(days.reduce((a,d)=>a+NUM(d.elapsed_seconds),0)-elapsed)>1e-6)throw Error("Invalid V2 daily sum");
+    return {scope,report:r,rows,days,elapsed,covered,complete:last===end&&elapsed>0&&covered===elapsed};
+  }
+  function siteRollupComparison(a,b){
+    const comparable=a.complete&&b.complete&&a.scope===b.scope&&a.report.period===b.report.period&&a.report.source_signature===b.report.source_signature&&a.elapsed===b.elapsed;
+    return {comparable,rows:a.rows.map((row,i)=>{
+      const v=NUM(row.raw),previous=NUM(b.rows[i].raw),delta=comparable&&v!==null&&previous!==null?v-previous:null;
+      return {...row,previous:b.rows[i].raw,delta,percent:delta!==null&&previous!==0?100*delta/Math.abs(previous):null};
+    })};
+  }
+  function siteRollupCsv(view){
+    const r=view.report,esc=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
+    const header=["type","method","source_signature","grid_scope","generator_scope","period","date","start_utc","end_utc","covered_seconds","elapsed_seconds","channel","value_kwh","day_state","data_end_utc","snapshot_utc"];
+    const rows=[header.join(",")];
+    const prefix=[r.method,r.source_signature,view.scope,"master_only",r.period];
+    for(const x of view.rows)rows.push(["total",...prefix,r.date,historyStamp(r.first),historyStamp(r.last),r.scenarios[view.scope].covered_seconds,r.elapsed_seconds,x.key,x.raw,"","",""].map(esc).join(","));
+    for(const d of view.days)rows.push(["coverage",...prefix,d.date,"","",d.covered_seconds,d.elapsed_seconds,"","",d.state,d.data_end_utc?historyStamp(d.data_end_utc):"",d.snapshot_utc?historyStamp(d.snapshot_utc):""].map(esc).join(","));
+    return "\ufeff"+rows.join("\r\n")+"\r\n";
+  }
   function siteEnergySummary(buckets){
     let covered=0,elapsed=0,incoming=0,outgoing=0;
     const values=SITE_ENERGY_KEYS.map(()=>0);
@@ -1052,6 +1105,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
