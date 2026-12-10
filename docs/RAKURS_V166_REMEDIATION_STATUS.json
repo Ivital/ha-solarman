@@ -5,7 +5,7 @@
     "audit": "Причини відсутнього запису, V166, 146 pages"
   },
   "baseline": "f8196ba3aa3fea206b1f3ccad7806f90549e577c",
-  "installed": "1235bbe6032943f282d97b75010fbd7c4e642b3f",
+  "installed": "417d14ce0aa7cc4969197f0867f2ae86702550ea",
   "source_counts": {
     "RECOVERED_VERBATIM": 250,
     "SOURCE_MISSING": 104,
@@ -35,15 +35,15 @@
     },
     "G6": {
       "status": "PARTIAL",
-      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI."
+      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI.; 417d14ce contextual diagnostics deployed. Candidate adds V2 comparisons and export, common formatting and key-field freshness."
     },
     "G7": {
       "status": "PARTIAL",
-      "evidence": "1235bbe6 full CI PASS: release gate 48652295163 and infrastructure 48652295046. New candidate pending."
+      "evidence": "417d14ce full CI PASS: release gate 48655870889 and infrastructure 48655870927. Current candidate pending."
     },
     "G8": {
       "status": "PARTIAL",
-      "evidence": "1235bbe6 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-canonical.2l8rc6j1, all seven units active, HTTPS asset equality, no collector/schema/Modbus changes or deployment DB writes. Physical acceptance pending."
+      "evidence": "417d14ce deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-diagnostics.XKOe3LGg; seven units active, HTTPS asset equality, no schema/Modbus/deployment database writes. Physical acceptance pending."
     }
   },
   "items": [
@@ -118,7 +118,7 @@
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Candidate context-v1 excludes raw PV difference as a fault threshold, filters P/UI screening to configured connected MPPT. Remaining false-alarm sources and physical checks open."
+      "evidence": "417d14ce installed; contextual diagnostic thresholds exclude unsupported raw PV difference. Physical fault acceptance remains open."
     },
     {
       "id": 9,
@@ -127,7 +127,7 @@
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Common formatting reused; full numerical display audit remains open."
+      "evidence": "Candidate shares strict numerical formatter and 3-decimal paired power display between overview and parallel. Full all-metric unit/precision audit open."
     },
     {
       "id": 10,
@@ -135,8 +135,8 @@
       "priority": "Середній",
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "FIXED_IN_CANDIDATE",
-      "evidence": "Overview aligned-history coverage distinguishes valid returned intervals, missing returned intervals and unreturned tail; null is not zero. Other routes and live acceptance pending."
+      "status": "PARTIAL",
+      "evidence": "417d14ce installed: overview interval gaps separated from unreturned archive tail; full range/route acceptance open."
     },
     {
       "id": 11,
@@ -171,7 +171,7 @@
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
       "note": "Related implementation exists in V170–V174 or current G5/G6 candidate; exact requirement remains open until source-to-test and runtime evidence are reviewed.",
-      "evidence": "Candidate comparison charts canonicalize linked cursor stamps, share fallback click/keyboard selection. Exact live cursor and linked range acceptance pending."
+      "evidence": "417d14ce installed canonical linked comparison cursor; complete shared zoom/range acceptance open."
     },
     {
       "id": 15,
@@ -206,8 +206,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "FIXED_IN_CANDIDATE",
-      "evidence": "Context-v1 includes bounded current verified raw/decode PV sentinel observations with per-slot timestamps, explicitly not historical day coverage."
+      "status": "PARTIAL",
+      "evidence": "417d14ce installed contextual telemetry diagnostics; real data and historical coverage acceptance open."
     },
     {
       "id": 19,
@@ -216,7 +216,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Candidate counts closed, ongoing and future hours separately in diagnostics; does not test incomplete-hour counters or future samples. Other calendar views remain open."
+      "evidence": "417d14ce installed closed/ongoing/future diagnostic hours; all calendar views remain open."
     },
     {
       "id": 20,
@@ -225,7 +225,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Canonical coordinate and individual source timestamps on parallel and equipment; dynamic freshness on all routes still open."
+      "evidence": "Candidate adds freshness evidence table for nine key channels in parallel: actual sample timestamps and oldest age, missing/future/stale distinct; snapshot-time freshness, not continuous all-route refresh."
     },
     {
       "id": 21,
@@ -233,7 +233,8 @@
       "priority": "Середній",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate core route time formatter preserves microseconds in Kyiv timezone; strict numeric parser, shared formatting. All routes/units remain to audit."
     },
     {
       "id": 22,
@@ -251,7 +252,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "1235bbe6 GEN instantaneous balance installed; full GEN analytics/export acceptance remains open."
+      "evidence": "Candidate V2 period comparison and CSV include signed GEN directions with exact returned totals and source provenance. Per-device GEN counter independence remains unverified."
     },
     {
       "id": 24,
@@ -259,7 +260,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate V2 export uses rendered validated report, comparisons require full closed equal-duration periods and same mapping/scope; all graph and export variants still require acceptance."
     },
     {
       "id": 25,
