@@ -482,6 +482,18 @@
       intervalStart:b.lo,intervalEnd:b.hi
     }))]));
   }
+  function intervalCoverage(points,start,end){
+    if(!Array.isArray(points)||!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return null;
+    let cursor=start*1000,valid=0,missing=0;
+    for(const p of points){
+      const lo=p.intervalStart,hi=p.intervalEnd;
+      if(!Number.isSafeInteger(lo)||!Number.isSafeInteger(hi)||lo!==cursor||hi<=lo||hi>end*1000)return null;
+      if(Number.isFinite(p.number))valid+=hi-lo;else missing+=hi-lo;
+      cursor=hi;
+    }
+    if(!points.length)return null;
+    return {valid_seconds:valid/1e6,missing_seconds:missing/1e6,returned_seconds:(valid+missing)/1e6,unreturned_seconds:(end*1000-cursor)/1e6};
+  }
   function loadAlignedHistory(loader,start,end,cancelled,progress){return loadCommonHistory(loader,start,end,cancelled,progress,true);}
   function loadBranchHistory(loader,start,end,cancelled,progress){return loadCommonHistory(loader,start,end,cancelled,progress,true,true);}
   // Product charts consume archive-shaped rows, with explicit interval
@@ -1040,6 +1052,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
