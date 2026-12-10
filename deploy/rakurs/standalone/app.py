@@ -4429,17 +4429,17 @@ def annotate_modbus_availability(data,device):
         if row.get("binding_active"):
             code,label="active_without_record","Активне правило · немає вимірювання"
         elif site and module:
-            code,label="extended_battery_unavailable","Розширений батарейний протокол недоступний через перевірений канал; кількість модулів не встановлена"
+            code,label="extended_battery_unavailable","Немає підтверджених даних розширеного батарейного протоколу через цей інвертор"
         elif site and key in {f"p3_{i:04d}" for i in range(233,245)}:
             code,label="not_applicable_mppt","Не застосовується: PV5–PV8 поза підтвердженим профілем MPPT"
         elif site and slot==2 and (key in {f"p3_{i:04d}" for i in range(113,126)} or key=="v1053_0217"):
             code,label="not_applicable_can","BMS CAN підключено лише до Deye №1"
         elif site and slot==2 and key=="p3_0153":
             code,label="source_unavailable","Температура від Deye №2 не підтверджена; BMS CAN на Deye №1"
-        elif row.get("derived"):
-            code,label="derived_not_commissioned","Розрахункове поле · правило не введено"
         elif site and key in {"p3_0142","p3_0143","p3_0195"}:
             code,label="loss_calculation_unverified","Розрахунок втрат потребує підтвердження фізичної моделі"
+        elif row.get("derived"):
+            code,label="derived_not_commissioned","Розрахункове поле · правило не введено"
         elif site and key in {"p3_0204","p3_0205","p3_0206","p3_0207"}:
             code,label="alternative_mapping_unverified","Альтернативна адреса навантаження · не підтверджена"
         elif site and key=="p3_0014":
@@ -4475,19 +4475,32 @@ def latest_modbus_fields(device_id):
     """Indexed exact latest-row lookup; preserve legacy records but label provenance.
 
     A catalog flag or good quality alone is not physical decoder evidence.
-    Current revision and verified physical membership must match.
+    Current revision, physical membership and exact archived poll/frame must match.
+    The latest row remains visible even if its provenance fails.
     """
     return rows(
         "SELECT f.field_key,f.group_name,f.field_name,f.platform,f.unit,f.registers_json,"
         "f.derived,f.verified,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,"
+        "e.poll_id AS evidence_poll_id,e.frame_id AS evidence_frame_id,e.mapping_revision AS evidence_mapping_revision,"
+        "rp.ingest_source AS evidence_raw_source,"
         "CASE WHEN b.enabled=1 AND d.serial_number=b.serial_number AND p.member_kind='physical' "
         "AND p.member_verified=1 AND p.transport_verified=1 THEN 1 ELSE 0 END AS binding_active,"
         "CASE WHEN b.enabled=1 AND d.serial_number=b.serial_number AND p.member_kind='physical' "
         "AND p.member_verified=1 AND p.transport_verified=1 AND m.quality='good' "
         "AND m.ingest_source='rakurs_verified_decoder' AND e.mapping_revision=b.mapping_revision "
         "AND e.signal_id <=> b.signal_id "
+        "AND rp.slave_id=p.modbus_address AND rp.transport IN ('gateway','modbus-tcp') "
+        "AND rp.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
+        "AND rp.status='complete' AND rp.quality='good' AND rp.request_count=rp.response_count "
+        "AND rp.response_count>0 AND rp.exception_count=0 AND fp.poll_id IS NOT NULL "
+        "AND rf.status='ok' AND rf.function_code=b.function_code AND rf.function_code IN (3,4) "
+        "AND rf.captured_at_utc=m.observed_at_utc AND rf.start_address<=b.start_address "
+        "AND b.start_address+COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(b.rule_json,'$.word_offsets[last]')) AS UNSIGNED)+1,b.word_count) "
+        "<=rf.start_address+rf.requested_count "
+        "AND m.observed_at_utc<=UTC_TIMESTAMP(6) "
         "AND (m.value_decimal IS NOT NULL OR m.value_text IS NOT NULL) THEN 1 ELSE 0 END AS physical_verified,"
-        "TIMESTAMPDIFF(SECOND,m.observed_at_utc,UTC_TIMESTAMP(6)) AS age_seconds "
+        "CASE WHEN m.observed_at_utc>UTC_TIMESTAMP(6) THEN -1 "
+        "ELSE TIMESTAMPDIFF(SECOND,m.observed_at_utc,UTC_TIMESTAMP(6)) END AS age_seconds "
         "FROM rakurs_modbus_fields f "
         "LEFT JOIN rakurs_devices d ON d.id=%s AND d.kind='inverter' "
         "LEFT JOIN rakurs_parallel_members p ON p.device_id=d.id "
@@ -4498,7 +4511,11 @@ def latest_modbus_fields(device_id):
         "LEFT JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) ON m.device_id=newest.device_id "
         "AND m.field_id=newest.field_id AND m.observed_at_utc=newest.latest_at "
         "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
-        "AND e.observed_at_utc=m.observed_at_utc ORDER BY f.id LIMIT 700",
+        "AND e.observed_at_utc=m.observed_at_utc "
+        "LEFT JOIN rakurs_modbus_poll_runs rp ON rp.id=e.poll_id AND rp.device_id=m.device_id "
+        "LEFT JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=rp.id AND rf.device_id=m.device_id "
+        "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id "
+        "ORDER BY f.id LIMIT 700",
         (device_id,device_id))
 
 
