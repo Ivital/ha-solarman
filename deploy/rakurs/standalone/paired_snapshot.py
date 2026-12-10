@@ -221,7 +221,11 @@ def battery_summary(values):
             "local":local,"physical_loss_verified":False}
 
 
-def build_report(devices, batch, frames, raw, evidence, now):
+def build_report(devices, batch, frames, raw, evidence, now, *, site_fields=False):
+    field_layout=FIELD_LAYOUT
+    if site_fields:
+        from .site_measurement import evidence_layout
+        field_layout={**FIELD_LAYOUT,**evidence_layout()}
     pair=physical_pair(devices)
     if pair is None:
         return unavailable("unverified_pair",batch)
@@ -281,7 +285,7 @@ def build_report(devices, batch, frames, raw, evidence, now):
     for item in evidence:
         f=by_id.get(item["frame_id"])
         key=item["field_key"]
-        layout=FIELD_LAYOUT.get(key)
+        layout=field_layout.get(key)
         if f is None or layout is None:
             continue
         expected_address=584 if wide and layout[0]!=210 else layout[0]
@@ -313,7 +317,7 @@ def build_report(devices, batch, frames, raw, evidence, now):
             "topology_balance":topology_balance(values,stamps[0],stamps[1] if wide else stamps[-1])}
 
 
-def load_paired_snapshot(query, devices, now):
+def load_paired_snapshot(query, devices, now, *, site_fields=False):
     """Four bounded SQL reads, using exact UIDs and frame IDs after discovery."""
     pair=physical_pair(devices)
     if pair is None:
@@ -351,6 +355,12 @@ def load_paired_snapshot(query, devices, now):
     # Layout-specific exact word coverage; extra row detects overflow.
     if len(raw)!=nwords:
         return unavailable("raw_coverage_mismatch",batch)
+    field_layout=FIELD_LAYOUT
+    limit=128
+    if site_fields:
+        from .site_measurement import evidence_layout
+        field_layout={**FIELD_LAYOUT,**evidence_layout()}
+        limit=256
     evidence=query("SELECT e.frame_id,e.poll_id,e.device_id,e.observed_at_utc,e.mapping_revision,"
                    "f.field_key,f.unit,s.value_decimal,s.quality,s.ingest_source,sg.signal_key "
                    "FROM rakurs_decoded_evidence e FORCE INDEX (fk_decoder_evidence_frame) "
@@ -362,11 +372,11 @@ def load_paired_snapshot(query, devices, now):
                    "AND s.observed_at_utc=e.observed_at_utc "
                    "LEFT JOIN rakurs_signals sg ON sg.id=b.signal_id "
                    "WHERE e.frame_id IN ("+marks+") AND f.field_key IN ("+
-                   ",".join(["%s"]*len(FIELD_LAYOUT))+") AND s.quality='good' "
-                   "AND s.ingest_source='rakurs_verified_decoder' LIMIT 129",ids+tuple(FIELD_LAYOUT))
-    if len(evidence)>128:
+                   ",".join(["%s"]*len(field_layout))+") AND s.quality='good' "
+                   "AND s.ingest_source='rakurs_verified_decoder' LIMIT "+str(limit+1),ids+tuple(field_layout))
+    if len(evidence)>limit:
         return unavailable("evidence_overflow",batch)
-    return build_report(devices,batch,frames,raw,evidence,now)
+    return build_report(devices,batch,frames,raw,evidence,now,**({"site_fields":True} if site_fields else {}))
 
 
 # Live publication is stricter than the historical wire report: all five
@@ -434,7 +444,7 @@ def coherent_core(report):
 
 
 def load_live_paired_snapshot(query, devices, *, clock=None, pause=None,
-                              attempts=6):
+                              attempts=6,site_fields=False):
     """Bounded retries of the newest batch; no fallback to an older batch.
 
     Capture and decoding proceed independently. A verified wire report is
@@ -448,7 +458,7 @@ def load_live_paired_snapshot(query, devices, *, clock=None, pause=None,
     if not 1 <= attempts <= 6:
         raise ValueError("invalid live snapshot retry budget")
     for attempt in range(attempts):
-        report = load_paired_snapshot(query, devices, clock())
+        report = load_paired_snapshot(query, devices, clock(),**({"site_fields":True} if site_fields else {}))
         state = report.get("state")
         core = coherent_core(report)
         if core is not None:
