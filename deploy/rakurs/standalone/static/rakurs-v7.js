@@ -982,11 +982,11 @@
     snap.data_state==="live"?(snap.system_verified?"● Онлайн":"● Онлайн · частково"):"○ Немає даних"));
   const evidence=M.telemetryState(snap);
   const linkState=h("span","rv7-pill rv7-collector-state",evidence.link);
-  const pairState=h("span","rv7-pill rv7-pair-state",evidence.data);
-  put(statuses,linkState,pairState);
+  statuses.firstChild.textContent=evidence.data;
+  statuses.appendChild(linkState);
   const statusDate=h("span","rv7-pill rv7-status-date",snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"");
   if(snap.updated_at_utc)statuses.appendChild(statusDate);
-  if(config.status?.collector?.enabled===false)statuses.appendChild(h("span","rv7-pill is-polling-off","Опитування вимкнено"));
+  if(config.status?.collector?.enabled===false){linkState.classList.add("is-polling-off");linkState.textContent="Опитування вимкнено";}
   put(top,heading,statuses);app.appendChild(top);
   const tabs=h("div","rv7-tabs");tabs.setAttribute("role","tablist");
   for(const [value,label] of [["overview","Огляд"],["engineer","Інженерний режим"]]){
@@ -1079,6 +1079,8 @@
    function paint(){
     if(paintedSnapshot===displayed&&paintedScene===sceneMode)return;
     paintedSnapshot=displayed;paintedScene=sceneMode;
+    statuses.firstChild.className="rv7-pill is-"+(displayed.archive_pair_requested?"archive":displayed.data_state);
+    statuses.firstChild.textContent=M.telemetryState(displayed).data;
     const mobile=diagram(displayed,show,true,sceneMode,config.pvTopology);
     const pv=displayed.sources.map(item=>item.reading);
     const sum=pv.length===2&&(displayed.archive_pair||displayed.live_pair||displayed.show_aggregate_pv||pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit))?overviewFmt(displayed,{...pv[0],number:pv[0].number+pv[1].number}):"—";
@@ -1151,14 +1153,14 @@
     statuses.firstChild.className="rv7-pill is-archive";
     displayed=M.snapshot({...config,devices:deviceRows,
       fallbackValues:{},status:{},now:Date.parse(timestamp),archivePair:pairContext.pair,archivePairRequested:pairContext.requested});
-    statuses.firstChild.textContent="◷ Архів";
+    statuses.firstChild.textContent=M.telemetryState(displayed).data;
     paint();
     diagramCard.querySelector(".rv7-card-meta").textContent=
       "Архів · "+M.ukTime(timestamp);
    },()=>{
     displayed=snap;if(snap.updated_at_utc)config.onArchiveDay?.(kyivDay(snap.updated_at_utc),snap.updated_at_utc);statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";
     statuses.firstChild.className="rv7-pill is-"+snap.data_state;
-    statuses.firstChild.textContent=snap.data_state==="live"?(snap.system_verified?"● Онлайн":"● Онлайн · частково"):snap.data_state==="archive"?"◷ Архів":"○ Немає даних";paint();
+    statuses.firstChild.textContent=M.telemetryState(snap).data;paint();
     diagramCard.querySelector(".rv7-card-meta").textContent=
       snap.data_state==="live"?"Поточний стан":"Збережений стан";
    });
