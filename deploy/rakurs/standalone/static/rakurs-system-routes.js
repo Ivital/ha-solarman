@@ -97,6 +97,23 @@ function renderSharedRs485Guide(cfg) {
   return root;
 }
 
+// A scheduler heartbeat, the last hardware outcome and an enabled switch
+// are independent observations. Never label normal waiting as an error.
+function pollingState(cfg){
+  if(!cfg||cfg.available===false)return "Невідомо";
+  if(cfg.enabled===false)return "Вимкнено";
+  if(cfg.enabled!==true)return "Невідомо";
+  if(!cfg.worker_online)return "Агент офлайн";
+  const runtime=cfg.runtime||{};
+  if(runtime.state==="error")return "Помилка опитування";
+  if(runtime.state==="blocked")return "Опитування заблоковано";
+  if(runtime.state==="manual")return "Разове опитування";
+  if(runtime.state==="probing")return "Зчитування / перевірка";
+  if(runtime.last_error)return "Останнє читання з помилкою";
+  if(runtime.state==="active")return "Увімкнено · очікування циклу";
+  return "Увімкнено · стан циклу не підтверджено";
+}
+
 async function renderSettings(cycle) {
   section("Керування інверторами та опитуванням",
     "Налаштування зберігаються в MySQL · лише читання FC03/FC04");
@@ -123,7 +140,7 @@ async function renderSettings(cycle) {
   const details=element("p","subtle","");
   add(box,status,summary,details);
   const pollFields=element("div","settings-fields");
-  const interval=settingsField(pollFields,"Інтервал, секунд (15–3600)",cfg.interval_seconds,"number");
+  const interval=settingsField(pollFields,"Фоновий інтервал, секунд (15–3600)",cfg.interval_seconds,"number");
   const target=settingsField(pollFields,"Разове опитування","", "select",
     [["","Обидва інвертори"],...(cfg.devices||[]).filter(d=>d.member_kind==="physical").map(d=>[String(d.id),d.display_name||d.device_key])]);
   box.appendChild(pollFields);
@@ -152,7 +169,7 @@ async function renderSettings(cycle) {
       target.replaceChildren(...desired.map(([value,label])=>{const o=element("option","",label);o.value=value;return o;}));
       target.value=desired.some(o=>o[0]===selected)?selected:"";
     }
-    summary.textContent=cfg.enabled?(cfg.actively_polling?"Автоматичне опитування працює":"Автоматичне опитування дозволено · очікування/помилка"):"Автоматичне опитування вимкнено";
+    summary.textContent="Автоматичне опитування: "+pollingState(cfg);
     details.textContent="Останнє успішне читання: "+(cfg.runtime?.last_success_utc?time(cfg.runtime.last_success_utc):"ще немає")+(cfg.runtime?.last_error?" · "+cfg.runtime.last_error:"");
     const pending=["queued","running"].includes(manual.job?.state);
     const labels={idle:"не запускалося",queued:"у черзі",running:"виконується",complete:"завершено",failed:"помилка",cancelled:"скасовано"};
@@ -246,7 +263,7 @@ async function renderSettings(cycle) {
       [[3,"FC03 Holding Registers"],[4,"FC04 Input Registers"]]);
     inputs.register_address=settingsField(fields,"Початкова адреса регістрів",
       d.register_address??0,"number");
-    inputs.register_count=settingsField(fields,"Кількість регістрів за цикл (1–8)",
+    inputs.register_count=settingsField(fields,"Регістрів базового читання (1–8)",
       d.register_count||1,"number");
     inputs.timeout_ms=settingsField(fields,"Таймаут, мс",
       d.timeout_ms||1500,"number");
@@ -411,7 +428,7 @@ async function renderSystem(cycle) {
   const collector=status?.collector;
   for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",collector?.worker_online?"Працює":polling?.worker_online?"Працює":"Офлайн",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",collector?.collector_active?"Є успішне читання":polling?.enabled===true?"Очікування читання":polling?.enabled===false?"Вимкнено":"Невідомо",collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",status?.telemetry_observation?.decoder_ready===true?"Свіжі підтверджені записи обох Deye":status?.telemetry_observation?.devices?.some(d=>d.decoded_fresh)?"Частково":"Не підтверджено свіжими записами","Контрольний сигнал PV; не стан процесу"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
   const telemetry=element("article","product-phase-card");
-  add(telemetry,element("small","","Телеметрія в реальному часі"),element("strong","",status?.live_telemetry_ready===true?"Обидва Deye":status?.telemetry_observation?.state==="partial"?"Частково":status?.telemetry_observation?.state==="raw_only"?"Кадри є, декодування застаріло":status?.telemetry_observation?"Немає підтвердження свіжості":"Очікування вимірювань"),element("p","subtle","Декодовані показники з інверторів."));
+  add(telemetry,element("small","","Телеметрія в реальному часі"),element("strong","",status?.live_telemetry_ready===true?"Контроль PV обох Deye":status?.telemetry_observation?.state==="partial"?"Частково":status?.telemetry_observation?.state==="raw_only"?"Кадри є, декодування застаріло":status?.telemetry_observation?"Немає підтвердження свіжості":"Очікування вимірювань"),element("p","subtle","Контроль свіжості кадрів і PV; не підтверджує всіх параметрів."));
   healthGrid.appendChild(telemetry);
   diagnostic.appendChild(healthGrid);
   const observations=status?.telemetry_observation;
@@ -420,8 +437,22 @@ async function renderSystem(cycle) {
   const deviceGrid=element("div","product-comparison-grid system-device-grid");
   for(const d of health?.devices||[]){
     const card=element("article","product-phase-card");
+    const physical=d.physical_read;
+    if(physical?.last_poll){
+      const poll=physical.last_poll;
+      const labels={archived_read_success:"Архівне читання успішне",archived_read_failed:"Архівне читання неуспішне",archive_unverified:"Немає fingerprint запису"};
+      const freshness={recent:"Свіжий запис",delayed:"Запис із затримкою",stale:"Застарілий запис",invalid_time:"Некоректний час",no_data:"Час невідомий"};
+      add(card,element("small","",deviceLabel(d)),
+        element("strong","",labels[physical.state]||"Стан невідомий"),
+        element("p","subtle","Час архівного запису: "+(poll.observed_at_utc?time(poll.observed_at_utc):"—")),
+        element("p","subtle","Джерело: "+(poll.ingest_source||"—")+" · Poll ID: "+(poll.poll_id??"—")),
+        element("p","subtle","Відповіді: "+(poll.response_count??"—")+" · Винятки Modbus: "+(poll.exception_count??"—")+" · Запити: "+(poll.request_count??"—")),
+        element("p","subtle",(freshness[physical.freshness_state]||"Стан часу невідомий")+(physical.age_seconds!=null?" · "+physical.age_seconds+" с":"")+" · не доказ поточної доступності"));
+      deviceGrid.appendChild(card);
+      continue;
+    }
     const raw=d.raw_capture;
-    const labels={not_observed:"Очікування читання",probe_success:"Пробне читання успішне",probe_unsuccessful:"Пробне читання неуспішне",cycle_complete:"Груповий цикл завершено",cycle_partial:"Груповий цикл неповний",invalid_cycle:"Некоректний цикл"};
+    const labels={not_observed:"Очікування читання",probe_success:"Історична проба успішна",probe_unsuccessful:"Історична проба неуспішна",cycle_complete:"Груповий цикл завершено",cycle_partial:"Груповий цикл неповний",invalid_cycle:"Некоректний цикл"};
     const title=raw&&raw.state!=="not_observed"?labels[raw.state]||"Стан невідомий":labels.not_observed;
     add(card,element("small","",deviceLabel(d)),element("strong","",title),element("p","subtle",d.last_poll?.observed_at_utc?"Час архівного запису: "+time(d.last_poll.observed_at_utc):"Час відсутній"));
     if(d.last_poll?.ingest_source==="rakurs_poll_worker"&&raw&&raw.state!=="not_observed"){
@@ -446,7 +477,7 @@ async function renderSystem(cycle) {
     ["Пристрої у базі", status ? status.registered_devices : "—"],
     ["Показники у базі", status ? (status.stored_signal_count ?? status.displayed_signals ?? "—") : "—"],
     ["Архів вимірювань", status?.has_stored_samples ? "Є записи" : status ? "Порожній" : "Недоступний"],
-    ["Автоматичне опитування", polling?.actively_polling ? "Виконується" : polling?.enabled===true ? "Увімкнено · очікування циклу" : polling?.enabled===false ? "Вимкнено" : "Невідомо"]
+    ["Автоматичне опитування", pollingState(polling)]
   ].forEach(pair => {
     const item = element("div", "");
     add(item, element("strong", "", pair[1]), element("small", "", pair[0]));
