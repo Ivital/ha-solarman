@@ -545,8 +545,14 @@
       if(signature!==null&&signature!==part.signature)throw Error("Mixed site history provenance");
       signature=part.signature;
       for(const ch of SITE_CHANNELS)series[ch].push(...part.series[ch]);
-      buckets.push(...part.scenario.buckets);
-      chunks.push({start:raw.start,end:raw.end,source_cutoff_utc:raw.source_cutoff_utc,performance:raw.performance});
+      // Keep provenance for the CSV and graph from the same immutable response.
+      for(const bucket of part.scenario.buckets){
+        const origin=bucket.history_origin??"raw",cutoff=bucket.snapshot_cutoff_utc??raw.source_cutoff_utc??null;
+        if(!["raw","materialized"].includes(origin)||(cutoff!==null&&historyMicros(cutoff)===null)||
+          (origin==="materialized"&&(cutoff===null||historyMicros(cutoff)<historyMicros(bucket.end)+120000000)))throw Error("Invalid materialized interval provenance");
+        buckets.push({...bucket,history_origin:origin,snapshot_cutoff_utc:cutoff});
+      }
+      chunks.push({start:raw.start,end:raw.end,source_cutoff_utc:raw.source_cutoff_utc,performance:raw.performance,history_origin:raw.history_origin,materialized_buckets:raw.materialized_buckets??0});
       progress(b-start,end-start);
     }
     while(left<end){
@@ -607,7 +613,7 @@
     return {resolution:"common_bucket_mean",points:site.series[ch]};
   }
   function siteHistoryCsv(site){
-    const header=["method","source_signature","grid_scope","generator_scope","start_utc","end_utc","state","covered_seconds","expected_seconds","channel","mean_kw","covered_min_kw","covered_max_kw","positive_kwh","negative_kwh"];
+    const header=["method","source_signature","grid_scope","generator_scope","start_utc","end_utc","state","covered_seconds","expected_seconds","channel","mean_kw","covered_min_kw","covered_max_kw","positive_kwh","negative_kwh","history_origin","snapshot_cutoff_utc"];
     // Same validated JSON snapshot as the graph. Fixed labels, validated UTC
     // and decimal strings only; no independently refreshed download.
     const numeric=v=>{if(v===null)return "";if(NUM(v)===null)throw Error("Invalid CSV decimal");return String(v);};
@@ -615,7 +621,8 @@
     for(const b of site.scenario.buckets)for(const ch of SITE_CHANNELS){
       const c=b.channels[ch];
       rows.push([SITE_METHOD,site.signature,site.scope,"master_only",historyStamp(b.start),historyStamp(b.end),b.state,
-        numeric(b.covered_seconds),numeric(b.expected_seconds),ch,...["mean_kw","covered_min_kw","covered_max_kw","positive_kwh","negative_kwh"].map(k=>numeric(c[k]))].join(","));
+        numeric(b.covered_seconds),numeric(b.expected_seconds),ch,...["mean_kw","covered_min_kw","covered_max_kw","positive_kwh","negative_kwh"].map(k=>numeric(c[k])),
+        b.history_origin==="materialized"?"materialized":"raw",b.snapshot_cutoff_utc?historyStamp(b.snapshot_cutoff_utc):""].join(","));
     }
     return rows.join("\r\n")+"\r\n";
   }
