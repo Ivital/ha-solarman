@@ -192,3 +192,13 @@ test("GEN shares the aligned UTC axis and missing evidence never becomes zero",a
    return r;
  },T,T+600000),/Invalid GEN interval mean/);
 });
+
+
+test("coverage distinguishes returned missing intervals from unreturned tail",()=>{
+  const start=Date.parse("2026-12-10T10:00:00Z"),end=start+900000;
+  const points=[{intervalStart:start*1000,intervalEnd:(start+300000)*1000,number:0},
+                {intervalStart:(start+300000)*1000,intervalEnd:(start+600000)*1000,number:null}];
+  assert.deepEqual(M.intervalCoverage(points,start,end),{valid_seconds:300,missing_seconds:300,returned_seconds:600,unreturned_seconds:300});
+  assert.equal(M.intervalCoverage([points[1]],start,end),null);
+  assert.equal(M.intervalCoverage([],start,end),null);
+});
