@@ -174,3 +174,21 @@ test("UTC grid preserves exact range, clipped edges and all eight aligned channe
  for(const k of Object.keys(all))assert.deepEqual(all[k].map(p=>p.timestamp),all.load.map(p=>p.timestamp));
  await assert.rejects(M.loadAlignedHistory(async()=>{const r=make();delete r.history_grid;return r},lo,hi),/Invalid common history bucket/);
 });
+
+
+test("GEN shares the aligned UTC axis and missing evidence never becomes zero",async()=>{
+ const all=await M.loadAlignedHistory(async(a,b)=>{
+   const r=report(a,b,2);
+   r.generator_history="verified_master_full_interval_v1";r.generator_source="master_only";
+   r.buckets.forEach((v,i)=>{v.generator_mean_kw=[0,-1,null,null][i]});
+   return r;
+ },T,T+1200000);
+ assert.deepEqual(all.generator.map(p=>p.number),[0,-1,null,null]);
+ assert.deepEqual(all.generator.map(p=>p.timestamp),all.pv1.map(p=>p.timestamp));
+ await assert.rejects(M.loadAlignedHistory(async(a,b)=>{
+   const r=report(a,b,0);
+   r.generator_history="verified_master_full_interval_v1";r.generator_source="master_only";
+   r.buckets.forEach(v=>v.generator_mean_kw=0);
+   return r;
+ },T,T+600000),/Invalid GEN interval mean/);
+});

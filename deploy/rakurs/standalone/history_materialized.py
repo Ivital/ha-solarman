@@ -15,7 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from time import monotonic
 
-from .common_power_history import load_history, BUCKET_SECONDS, BRANCH_HISTORY_VERSION, BRANCH_CHANNELS
+from .common_power_history import load_history, BUCKET_SECONDS, BRANCH_HISTORY_VERSION, BRANCH_CHANNELS, GEN_HISTORY_VERSION
 
 SCHEMA = "rakurs-history-materialized-v103-shadow-1"
 STEP = timedelta(seconds=BUCKET_SECONDS)
@@ -86,6 +86,9 @@ def checked_rows(report, lo, hi):
     branch=report.get("branch_history")
     if branch is not None and (branch!=BRANCH_HISTORY_VERSION or set(report.get("branch_channels",[]))!=set(BRANCH_CHANNELS)):
         raise ValueError("Invalid branch history contract")
+    generator=report.get("generator_history")
+    if generator is not None and (generator!=GEN_HISTORY_VERSION or report.get("generator_source")!="master_only"):
+        raise ValueError("Invalid GEN history contract")
     buckets=report["buckets"]
     if len(buckets)!=(last-first)//BUCKET_SECONDS:
         raise ValueError("Invalid bucket count")
@@ -116,6 +119,12 @@ def checked_rows(report, lo, hi):
                       or (ch=="load" and min(Decimal(str(a)),Decimal(str(c)))<0)
                       or abs(Decimal(str(a))+Decimal(str(c))-Decimal(str(b["channels"][ch]["mean_kw"])))>Decimal("0.0000001")):
                     raise ValueError("Invalid full branch means")
+        if generator is not None:
+            if "generator_mean_kw" not in b:
+                raise ValueError("Missing GEN interval field")
+            value=b["generator_mean_kw"]
+            if value is not None and (b["state"]!="full" or not Decimal(str(value)).is_finite() or abs(Decimal(str(value)))>120):
+                raise ValueError("Invalid GEN interval mean")
         rows.append((key,canonical_json(b)))
     return signature, rows
 

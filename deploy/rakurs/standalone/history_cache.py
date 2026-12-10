@@ -182,6 +182,8 @@ def restored_bucket(row):
                          for k,v in b["aligned_values"].items()}
     if "branch_values" in b:
         b["branch_values"]={k:as_decimal(v) if v is not None else None for k,v in b["branch_values"].items()}
+    if "generator_mean_kw" in b and b["generator_mean_kw"] is not None:
+        b["generator_mean_kw"]=as_decimal(b["generator_mean_kw"])
     return b
 
 

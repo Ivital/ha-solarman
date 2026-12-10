@@ -5,7 +5,7 @@
     "audit": "Причини відсутнього запису, V166, 146 pages"
   },
   "baseline": "f8196ba3aa3fea206b1f3ccad7806f90549e577c",
-  "installed": "a636bd8cfe9b6244b54939e74f45bf3cb0b48c94",
+  "installed": "b17c0b79aaed50e6396f7000e7af0d8434eea384",
   "source_counts": {
     "RECOVERED_VERBATIM": 250,
     "SOURCE_MISSING": 104,
@@ -31,7 +31,7 @@
     },
     "G5": {
       "status": "PARTIAL",
-      "evidence": "V174 fixed 6h raw comparison before 2643.7 ms after 1977.1 ms; matching exact SHA-256. Current candidate adds guarded persisted V2 bucket history; live performance unverified."
+      "evidence": "b17c0b79 installed 2026-12-10: V2_EXACT_REPORT=PASS, V2_MATERIALIZED_EXACT=PASS; raw 1438.78 ms, materialized 355.16 ms (4.051x), 71 cached intervals, 2 derived rows only; coverage 99.44%/99.09%. 24h/3d/7d browser performance and remainder of G5 still open."
     },
     "G6": {
       "status": "PARTIAL",
@@ -39,11 +39,11 @@
     },
     "G7": {
       "status": "PARTIAL",
-      "evidence": "Installed SHA CI success: infrastructure 48635042019, release gate 48635042150. Candidate CI not yet run; full plan acceptance not established."
+      "evidence": "a88ca689 full push CI success: 48643187168 and 48643187332; runtime unchanged from installed b17c0b79. New candidate not accepted. Full live browser plan remains open."
     },
     "G8": {
       "status": "PARTIAL",
-      "evidence": "V174 deployment EXIT_STATUS=0, runtime accepted SHA; no Modbus writes/schema changes. Physical acceptance remains open."
+      "evidence": "b17c0b79 deploy PASS, EXIT_STATUS=0, backup /var/backups/rakurs-g4-g6.hugOUk18, no MySQL schema or Modbus writes, only derived V2 rows updated; physical acceptance open."
     }
   },
   "items": [
@@ -53,8 +53,8 @@
       "priority": "Високий",
       "pdf_page": 13,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "FIXED_IN_CANDIDATE",
-      "evidence": "static/rakurs-v7.js: generatorNodeReading uses the same verified GEN pair as the balance; missing pair remains null, signed flow path uses report sign. Browser assertions updated; not deployed or accepted."
+      "status": "PENDING_PHYSICAL",
+      "evidence": "b17c0b79 deployed; SVG GEN path and same verified MASTER pair tested by full green a88ca689 CI (48643187168). Active physical GEN mode not yet accepted."
     },
     {
       "id": 2,
@@ -62,8 +62,8 @@
       "priority": "Високий",
       "pdf_page": 13,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "FIXED_IN_CANDIDATE",
-      "evidence": "static/rakurs-v7.js: generatorNodeReading uses the same verified GEN pair as the balance; missing pair remains null, signed flow path uses report sign. Browser assertions updated; not deployed or accepted."
+      "status": "PENDING_PHYSICAL",
+      "evidence": "b17c0b79 deployed; SVG GEN path and same verified MASTER pair tested by full green a88ca689 CI (48643187168). Active physical GEN mode not yet accepted."
     },
     {
       "id": 3,
@@ -71,8 +71,9 @@
       "priority": "Високий",
       "pdf_page": 13,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN",
-      "note": "Related implementation exists in V170–V174 or current G5/G6 candidate; exact requirement remains open until source-to-test and runtime evidence are reviewed."
+      "status": "FIXED_IN_CANDIDATE",
+      "note": "Related implementation exists in V170–V174 or current G5/G6 candidate; exact requirement remains open until source-to-test and runtime evidence are reviewed.",
+      "evidence": "Current candidate: GEN on same UTC5 interval and paired archive axis, confirmed MASTER-only source, null on incomplete evidence, cache mapping revision updated."
     },
     {
       "id": 4,
@@ -80,7 +81,8 @@
       "priority": "Високий",
       "pdf_page": 13,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "FIXED_IN_CANDIDATE",
+      "evidence": "Current candidate: overview shows V2 GEN-inclusive balance independent from V1 counter profile, with elapsed-day coverage and materialized archive cutoff. Not installed or physically accepted."
     },
     {
       "id": 5,

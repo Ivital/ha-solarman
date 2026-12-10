@@ -78,6 +78,24 @@ class Cache(unittest.TestCase):
         self.assertTrue(all(b["expected_seconds"]==D(300) for b in buckets[1:-1]))
         self.assertEqual(sum(b["expected_seconds"] for b in buckets),D(23*3600))
 
+    def test_generator_cache_roundtrip_and_old_revision_rebuild(self):
+        from standalone.common_power_history import GEN_HISTORY_VERSION
+        def loader(lo,hi):
+            r=report(lo,hi,"b"*64)
+            r.update(generator_history=GEN_HISTORY_VERSION,generator_source="master_only")
+            for b in r["buckets"]:
+                b["generator_mean_kw"]=D("-1.23456789")
+            return r
+        info=c.refresh(self.db,loader,T,days=2)
+        self.assertTrue(info["mapping_rebuilt"])
+        lo=T-timedelta(hours=6)+timedelta(seconds=13)
+        hi=T-timedelta(minutes=10)+timedelta(seconds=13)
+        got=c.cached_report(self.path,loader,lo,hi,T,utc_grid=True)
+        self.assertIsNotNone(got)
+        self.assertEqual(got["generator_history"],GEN_HISTORY_VERSION)
+        self.assertTrue(all(b["generator_mean_kw"]==D("-1.23456789") for b in got["buckets"]))
+        self.assertEqual(got["first"],lo)
+        self.assertEqual(got["last"],hi)
     def test_mixed_signature_and_stale_fail_closed(self):
         lo=T-timedelta(hours=23)
         self.assertIsNone(c.cached_report(self.path,lambda a,b:report(a,b,"b"*64),lo,T,T))

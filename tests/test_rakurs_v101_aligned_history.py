@@ -28,6 +28,9 @@ class AlignedHistoryTest(unittest.TestCase):
                 if "UTC_TIMESTAMP" in rendered:
                     self.rows=[{"utc":hi+timedelta(seconds=25)}]
                 elif "rakurs_decoder_bindings" in rendered:
+                    if args==("p3_0219","W"):
+                        self.rows=[dict(device_id=1,field_id=219,mapping_revision="r1",signal_id=219,source_serial="1",field_key="p3_0219",unit="W",start_address=219,word_count=1,rule_json="{}")]
+                        return
                     if args!=("p3_0155","%"):
                         raise AssertionError("SOC field and unit must be bound parameters")
                     self.rows=[dict(device_id=i,field_id=155,mapping_revision="r1",
@@ -40,8 +43,10 @@ class AlignedHistoryTest(unittest.TestCase):
             def cursor(self): return Cursor()
             def rollback(self): pass
             def close(self): pass
-        def points(query,b,lo,hi,now):
-            value=D(71) if b.get("unit")=="%" else D(2)
+        def points(query,b,lo,hi,now,**kwargs):
+            if b.get("field_key")=="p3_0219":
+                assert kwargs=={"strict_span":True}
+            value=D(71) if b.get("unit")=="%" else D(-1) if b.get("field_key")=="p3_0219" else D(2)
             return [(lo+timedelta(seconds=i),value) for i in range(0,301,30)]
         with patch.object(m,"select_bindings",return_value=bindings), \
              patch.object(m,"query_common_points",side_effect=points):
@@ -50,6 +55,9 @@ class AlignedHistoryTest(unittest.TestCase):
         self.assertEqual(result["buckets"][0]["aligned_values"]["soc"],D(71))
         self.assertEqual(result["buckets"][0]["aligned_values"]["soc-other"],D(71))
         self.assertEqual(len(result["soc_sources"]),2)
+        self.assertEqual(result["generator_history"],m.GEN_HISTORY_VERSION)
+        self.assertEqual(result["generator_source"],"master_only")
+        self.assertAlmostEqual(result["buckets"][0]["generator_mean_kw"],D(-1),places=9)
     def test_power_soc_same_intervals(self):
         lo=datetime(2026,12,7)
         hi=lo+timedelta(minutes=15)
@@ -62,6 +70,22 @@ class AlignedHistoryTest(unittest.TestCase):
             self.assertEqual(b["start"],lo+timedelta(minutes=5*i))
             self.assertEqual(b["channels"]["pv"]["mean_kw"],D(3))
             self.assertEqual(b["aligned_values"],{"pv1":D(1),"pv2":D(2),"soc":D(71),"soc-other":D(72)})
+    def test_generator_full_support_zero_reverse_and_gap(self):
+        lo=datetime(2026,12,7)
+        hi=lo+timedelta(minutes=5)
+        points=[(lo+timedelta(seconds=i),D(2)) for i in range(0,301,30)]
+        sources={key:points for key in KEYS}
+        for value in (D(0),D(-2),D(3)):
+            r=build_history(sources,lo,hi,soc_streams={},generator_stream=[(t,value) for t,_ in points])
+            self.assertAlmostEqual(r["buckets"][0]["generator_mean_kw"],value,places=9)
+            self.assertAlmostEqual(r["buckets"][0]["channels"]["pv"]["mean_kw"],D(4),places=9)
+        for gen in ([],[(t,D("NaN") if i==4 else D(1)) for i,(t,_) in enumerate(points)],points[:1]+points[-1:]):
+            r=build_history(sources,lo,hi,soc_streams={},generator_stream=gen)
+            self.assertIsNone(r["buckets"][0]["generator_mean_kw"])
+            self.assertEqual(r["buckets"][0]["state"],"full")
+        sources[2,"grid"]=[]
+        r=build_history(sources,lo,hi,soc_streams={},generator_stream=points)
+        self.assertIsNone(r["buckets"][0]["generator_mean_kw"])
     def test_soc_gap_does_not_erase_power(self):
         lo=datetime(2026,12,7)
         hi=lo+timedelta(minutes=5)
