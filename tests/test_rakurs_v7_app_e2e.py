@@ -629,6 +629,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"error":"counter report gate timeout"},503)
                 return
             self.reply({"period":args.get("period",["day"])[0],"start":"2026-11-24T22:00:00Z","anchor":MEASURED,"daily":[{"day":"2026-11-24","value":"12.5"}],"counters":[{"key":"pv_energy_total","unit":"кВт·год","value":"12.5","samples":8,"first_at":"2026-11-24T22:00:00Z","last_at":MEASURED,"decreases":"0"}],"aggregate_verified":False})
+        elif path == "/api/v1/parallel/site-rollup" and scenario=="gen-history":
+            day=args.get("date",["2026-11-25"])[0]
+            opening=datetime.fromisoformat(day+"T00:00:00+02:00")
+            cutoff=opening+timedelta(hours=12)
+            data_end=cutoff-timedelta(minutes=10)
+            totals={k:{"positive_kwh":v,"negative_kwh":0} for k,v in {"pv":4,"load":8,"battery":1,"grid":2,"generator":1}.items()}
+            self.reply({"cache":"persisted_v2","period":"day","date":day,"first":opening.isoformat(),"last":cutoff.isoformat(),
+                        "elapsed_seconds":43200,"scenarios":{"native_branch_sum":{"covered_seconds":39600,"totals":totals,
+                        "incoming_kwh":8,"outgoing_kwh":8,"residual_kwh":0,
+                        "days":[{"date":day,"data_end_utc":data_end.isoformat()}]}}})
         elif path == "/api/v1/parallel/site-history":
             start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00"))
             end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
@@ -1029,6 +1039,12 @@ def run():
                     gen_page.locator(".rv7-echarts[data-engine=echarts]").wait_for(timeout=20000)
                     assert gen_page.locator(".rv7-series-button[data-series=generator]").get_attribute("aria-pressed")=="true"
                     assert gen_page.locator(".rv7-echarts").evaluate("""el=>{const lines=echarts.getInstanceByDom(el).getOption().series;const gen=lines.find(s=>s.id===\'generator\'),pv=lines.find(s=>s.id===\'pv1\');return gen&&gen.data.map(p=>p[0]).join(\',\')===pv.data.map(p=>p[0]).join(\',\')&&gen.data.some(p=>p[1]===0)&&gen.data.some(p=>p[1]===-1.5);}""")
+                    balance=gen_page.locator(".overview-site-balance")
+                    balance.scroll_into_view_if_needed()
+                    balance.get_by_text("Межа готового архіву:",exact=False).wait_for(timeout=20000)
+                    assert "91,67%" in balance.inner_text()
+                    assert "11 із 12 год" in balance.inner_text()
+                    assert "GEN" in balance.inner_text() and "1 кВт·год" in balance.inner_text()
                 finally:
                     server.scenario="normal"
                     gen_context.close()
