@@ -1597,11 +1597,11 @@ async function renderBatteryHistory(host,cycle,devices,liveReports={}){
   const header=element("div","battery-history-head"),latest=element("div",""),tools=element("div","battery-history-tools");
   latest.appendChild(element("h2","","Спільна АКБ"));
   for(const [key,unit] of [["battery_soc","%"],["battery_power","кВт"]]){
-    const r=key==="battery_power"?liveReports[key]:values[key];
-    if(r?.value_decimal==null){if(key==="battery_power")latest.appendChild(element("small","subtle","Потужність АКБ — немає узгодженого пакета"));continue;}
+    const r=liveReports[key];
+    if(r?.value_decimal==null){latest.appendChild(element("small","subtle",(key==="battery_power"?"Потужність АКБ":"SOC MASTER")+" — немає узгодженого пакета"));continue;}
     const v=Number(r.value_decimal),label=key==="battery_power"?"Сума звітів АКБ ":"";
     latest.appendChild(element("strong","battery-latest",label+pretty(r.report_only?v:Math.abs(v),3)+" "+unit));
-    latest.appendChild(element("small","subtle",time(r.observed_at_utc)));
+    latest.appendChild(element("small","subtle","Координата пакета: "+time(r.coordinate_at_utc)+" · "+r.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · ")));
   }
   const day=settingsField(tools,"Доба за Києвом",sharedDay(anchor),"date");
   const peak=element("button","rv7-range","Найбільший розкид за добу");peak.type="button";
