@@ -140,15 +140,50 @@ def summarize(windows):
 def query_points(query,binding,lo,hi,*,max_rows=MAX_ROWS,strict_span=False):
     if type(max_rows) is not int or not 1<=max_rows<=MAX_COMMON_ROWS:
         raise ValueError("Invalid stream row budget")
-    extra=""
-    span_params=()
     if strict_span:
+        # Read the indexed field-sample stream first. Invalid quality, stale
+        # mapping and absent frame/fingerprint are explicit barriers. Do not
+        # inner-join them away before integrating the series.
         from .verified_decode import binding_span
         start=binding["start_address"]
-        extra=("AND p.status='complete' AND p.request_count=p.response_count "
-               "AND p.response_count>0 AND p.exception_count=0 "
-               "AND f.start_address<=%s AND f.start_address+f.requested_count>=%s ")
-        span_params=(start,start+binding_span(binding))
+        data=query(
+            "SELECT s.observed_at_utc AS t,CASE WHEN EXISTS ("
+            "SELECT 1 FROM rakurs_decoded_evidence e "
+            "JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
+            "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
+            "JOIN rakurs_modbus_poll_runs p ON p.id=e.poll_id AND p.device_id=e.device_id "
+            "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+            "WHERE e.device_id=s.device_id AND e.field_id=s.field_id "
+            "AND e.observed_at_utc=s.observed_at_utc AND e.mapping_revision=%s "
+            "AND e.signal_id <=> %s AND f.function_code=3 AND f.status='ok' "
+            "AND p.quality='good' AND p.slave_id=e.device_id "
+            "AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
+            "AND p.transport IN ('gateway','modbus-tcp') "
+            "AND p.status='complete' AND p.request_count=p.response_count "
+            "AND p.response_count>0 AND p.exception_count=0 "
+            "AND f.start_address<=%s AND f.start_address+f.requested_count>=%s "
+            ") AND s.quality='good' AND s.ingest_source='rakurs_verified_decoder' "
+            "THEN s.value_decimal ELSE NULL END AS v "
+            "FROM rakurs_modbus_field_samples s "
+            "WHERE s.device_id=%s AND s.field_id=%s AND s.observed_at_utc BETWEEN %s AND %s "
+            "ORDER BY s.observed_at_utc LIMIT %s",
+            (binding["mapping_revision"],binding["signal_id"],start,start+binding_span(binding),
+             binding["device_id"],binding["field_id"],lo,hi,max_rows+1))
+        if len(data)>max_rows:
+            raise ValueError("Bounded stream row limit exceeded")
+        scale=D(".001") if binding["unit"]=="W" else D(1)
+        points=[]
+        for row in data:
+            v=D("NaN") if row["v"] is None else D(row["v"])*scale
+            if points and row["t"]<points[-1][0]:
+                raise ValueError("Unordered evidence")
+            if points and row["t"]==points[-1][0]:
+                points[-1]=(row["t"],D("NaN"))
+            else:
+                points.append((row["t"],v))
+        return points
+    extra=""
+    span_params=()
     data=query(
         "SELECT e.observed_at_utc AS t,s.value_decimal AS v "
         "FROM rakurs_decoded_evidence e "
