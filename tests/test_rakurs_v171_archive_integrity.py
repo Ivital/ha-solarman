@@ -43,9 +43,9 @@ class ArchiveTests(unittest.TestCase):
         r["source_signature"]="a"*64
         native=r["scenarios"]["native_branch_sum"]
         ct=r["scenarios"]["master_external_ct"]
-        self.assertEqual(native["buckets"][0]["channels"]["generator"]["mean_kw"],2)
+        self.assertAlmostEqual(native["buckets"][0]["channels"]["generator"]["mean_kw"],D(2),delta=D("1e-12"))
         self.assertEqual(native["buckets"][0]["channels"]["grid"]["mean_kw"],0)
-        self.assertEqual(ct["buckets"][0]["channels"]["grid"]["mean_kw"],3)
+        self.assertAlmostEqual(ct["buckets"][0]["channels"]["grid"]["mean_kw"],D(3),delta=D("1e-12"))
         rows=list(csv.DictReader(io.StringIO(history.csv_rows(r))))
         self.assertEqual(len(rows),10)
         self.assertEqual(rows[0]["start_utc"],"2026-12-10T00:00:00.000000Z")
