@@ -525,7 +525,9 @@
   // boundaries. Do not retry malformed reports or mix mapping revisions.
   async function loadSiteHistory(loader,scope,start,end,cancelled=()=>false,progress=()=>{}){
     if(!SITE_SCOPES.includes(scope)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>25*3600000)throw Error("Invalid site range");
-    const step=6*3600000, series=Object.fromEntries(SITE_CHANNELS.map(ch=>[ch,[]])),buckets=[],chunks=[];
+    // Start with 12h aligned windows (at most three calls for a day).
+    // The explicit archive-budget failure below still bisects on UTC5 edges.
+    const step=12*3600000, series=Object.fromEntries(SITE_CHANNELS.map(ch=>[ch,[]])),buckets=[],chunks=[];
     let left=start,signature=null;
     async function read(a,b){
       if(cancelled())throw Error("Cancelled history");
