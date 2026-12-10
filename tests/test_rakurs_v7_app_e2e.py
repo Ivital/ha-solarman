@@ -990,6 +990,34 @@ def run():
                         assert not has_real_ssr(page)
                     ctx.close()
                 print("RAKURS_STARTUP_NO_LEGACY_CARD_FLASH=PASS")
+                # A paired RTU batch can be rejected while the historical
+                # common archive remains available. Missing live values must
+                # not disable the range selector or substitute independent data.
+                server.scenario="normal"
+                isolated=browser.new_context(viewport={"width":1440,"height":900},service_workers="block")
+                try:
+                    page=isolated.new_page()
+                    def missing_live_core(route):
+                        response=route.fetch()
+                        data=response.json()
+                        data["paired_snapshot"]={"state":"unavailable","reason":"incomplete_batch","core_state":"unavailable"}
+                        for device in data["devices"]:
+                            for key in ("pv_power","load_power","grid_power","battery_power","battery_soc"):
+                                device.get("values",{}).pop(key,None)
+                        route.fulfill(response=response,json=data)
+                    page.route("**/api/v1/parallel/snapshot?*",missing_live_core)
+                    before=len(server.calls)
+                    page.goto(base+"/",wait_until="load")
+                    page.locator(".rv7-echarts[data-engine=echarts]").wait_for(timeout=20000)
+                    assert "Немає даних" in page.locator(".rv7-top").text_content()
+                    assert page.locator(".rv7-custom-period").count()==1
+                    assert page.locator(".rv7-history-error").inner_text()==""
+                    calls=[parse_qs(urlsplit(path).query) for _,path in server.calls[before:] if urlsplit(path).path=="/api/v1/history/range"]
+                    assert any(q.get("method")==["aligned-v1"] for q in calls),calls
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const lines=echarts.getInstanceByDom(el).getOption().series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length>0&&s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    print("RAKURS_V173_MISSING_LIVE_CORE_HISTORY_AVAILABLE=PASS")
+                finally:
+                    isolated.close()
                 check_pv_topology(browser, base, server)
                 pwa=browser.new_context(viewport={"width":390,"height":844})
                 page=pwa.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
