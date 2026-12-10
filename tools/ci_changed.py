@@ -36,7 +36,7 @@ def main():
             if path.parent==Path("tests") and path.name.startswith("test_rakurs"):
                 jstests.add(path.name)
             if "static" in path.parts:
-                jstests.update(("test_rakurs_v7_model.js","test_rakurs_common_overview_history.js"))
+                jstests.update(("test_rakurs_v7_model.js","test_rakurs_common_overview_history.js","test_rakurs_clarity_ui.js","test_rakurs_v172_site_history.js"))
         elif ext==".sh":
             run("bash","-n",path)
         elif ext in (".yaml",".yml"):
