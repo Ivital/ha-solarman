@@ -9,9 +9,9 @@
  let mode="overview",hours=prefs.hours,chosenTime=null,motionEnabled=prefs.motion,sceneMode=prefs.scene,flowPhase=0,overlaySoc=prefs.overlaySoc,chartFirst=prefs.chartFirst;
  let kpiOrder=prefs.kpiOrder,hiddenKpis=new Set(prefs.hiddenKpis),chartDensity=prefs.chartDensity,playbackSpeed=prefs.playbackSpeed,mobileKpis=prefs.mobileKpis;
  const views=new Set(prefs.series);
- function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,seriesVersion:3,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed,mobileKpis}));}catch(_error){}}
+ function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,seriesVersion:4,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed,mobileKpis}));}catch(_error){}}
  // Persist a one-time migration before a profile/legend selection is made.
- if(stored&&stored.seriesVersion!==3)savePreferences();
+ if(stored&&stored.seriesVersion!==4)savePreferences();
  const handlers=new WeakMap(),activeScopes=new Set();
  // Reuse document-lifetime media queries. Creating a new native MediaQueryList
  // for every render is unnecessary and can extend detached view lifetimes.
@@ -688,7 +688,8 @@
    ["load","Будинок","load_power",0,"var(--v7-load)"],
    ["battery","АКБ","battery_power",0,"var(--v7-battery)"],
    ["grid","Мережа","grid_power",0,"var(--v7-grid)"],
-   ["soc","SOC","battery_soc",0,"var(--v7-soc)"]
+   ["soc","SOC","battery_soc",0,"var(--v7-soc)"],
+   ["generator","GEN · MASTER","generator_power",1,"#8b5cf6"]
   ];
   function chart(){
    for(const [id,,keys] of profiles)profileBar.querySelector('[data-profile="'+id+'"]').setAttribute("aria-pressed",String(keys.length===views.size&&keys.every(k=>views.has(k))));
@@ -715,7 +716,8 @@
    if(!chosenTime||!timestamps.includes(chosenTime)){
     // Select the most recent fully populated visible interval for initial
     // display only. Explicit cursor/slider selection still exposes gaps.
-    chosenTime=!explicitSelection&&present.length?timestamps.findLast(stamp=>present.every(line=>Number.isFinite(exactPoint(line.points,stamp)?.number)))||timestamps.at(-1):timestamps.at(-1);
+    const available=present.filter(line=>line.points.some(p=>Number.isFinite(p.number)));
+    chosenTime=!explicitSelection&&available.length?timestamps.findLast(stamp=>available.every(line=>Number.isFinite(exactPoint(line.points,stamp)?.number)))||timestamps.at(-1):timestamps.at(-1);
    }
    const active=present.map(line=>{
     const v=M.historyPoint(line,chosenTime,(points,stamp)=>exactPoint(points,stamp)||priorPoint(points,stamp));
@@ -874,7 +876,7 @@
    if(scope.cancelled||current!==revision)return;
    const usePaired=pairedMode;
    activePaired=usePaired;activePairReport=paired;
-   historyNote.textContent=usePaired?"MySQL · Спільна координата фізичного пакета. Будинок, АКБ і мережа — розрахункова сума; SOC — Deye №1. Архівний кадр читається окремо.":"MySQL · Усі графіки на спільній осі; середні за інтервал до 5 хв. SOC — Deye №1. Архівний кадр читається окремо.";
+   historyNote.textContent=usePaired?"MySQL · Спільна координата фізичного пакета. Будинок, АКБ і мережа — розрахункова сума; SOC — Deye №1. GEN — MASTER того самого пакета. Архівний кадр читається окремо.":"MySQL · Спільна UTC-вісь; середні за інтервал до 5 хв. GEN MASTER — лише за повного покриття інтервалу; SOC — Deye №1. Архівний кадр читається окремо.";
    const commonRequest=usePaired||!hasRange||!planned.some(item=>!item.frameOnly)?null:Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
     return M.loadAlignedHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision,(done,total)=>{const progress=chartbox.querySelector(".rv7-chart-status");if(!scope.cancelled&&current===revision&&progress)progress.textContent="Завантаження архіву… "+done+" / "+total;});
@@ -885,7 +887,8 @@
      if(item.frameOnly)return {points:[],truncated:false};
      return {points:paired.series[item.id]||[],truncated:false,resolution:"physical_batch_v1"};
     }
-    if(hasRange&&!item.frameOnly)return {points:(await commonRequest)[item.id],truncated:false,resolution:"common_bucket_mean"};
+    if(hasRange&&!item.frameOnly)return {points:(await commonRequest)[item.id]||[],truncated:false,resolution:"common_bucket_mean"};
+    if(item.id==="generator")return {points:[],truncated:false};
     if(item.frameOnly||!item.device?.device_key)return {points:[],truncated:false};
     if(typeof config.commonHistoryLoader==="function")throw Error("Shared history range unavailable");
     const r=hasRange?await config.historyRangeLoader(item.device.device_key,item.key,new Date(startTime).toISOString(),new Date(endTime).toISOString().replace(/Z$/,"999Z")):await config.historyLoader(item.device.device_key,item.key,hours);
