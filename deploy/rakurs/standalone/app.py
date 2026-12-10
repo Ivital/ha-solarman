@@ -3105,7 +3105,10 @@ def solar_calendar():
 @app.get("/api/v1/weather/status")
 def weather_source_status():
     from .weather_status import report
-    return jsonify(report())
+    from .pv_forecast import forecast_readiness
+    result=report()
+    result["pv_forecast_readiness"]=forecast_readiness()
+    return jsonify(result)
 
 
 @app.get("/api/v1/weather/history")
@@ -3932,13 +3935,22 @@ def parallel_snapshot():
     # and independent latest readings are not changed by this release.
     if request.args.get("paired")=="1":
         from .paired_snapshot import load_live_paired_snapshot, apply_coherent_core, unavailable
+        include_site=request.args.get("site")=="1"
         try:
-            response["paired_snapshot"]=load_live_paired_snapshot(rows,devices)
+            response["paired_snapshot"]=load_live_paired_snapshot(rows,devices,**({"site_fields":True} if include_site else {}))
         except pymysql.MySQLError:
             LOGGER.warning("Paired snapshot read unavailable")
             response["paired_snapshot"]=unavailable("database_read_unavailable")
         apply_coherent_core(response["devices"], response["paired_snapshot"],
                             annotate_freshness, datetime.now(timezone.utc).replace(tzinfo=None))
+        if include_site:
+            from .site_measurement import build
+            from .pv_profile import load_topology
+            try:
+                topology=load_topology()
+            except (OSError,ValueError,TypeError,KeyError):
+                topology=None
+            response["site_measurement"]=build(response["paired_snapshot"],topology)
     return jsonify(serialize(response))
 
 
