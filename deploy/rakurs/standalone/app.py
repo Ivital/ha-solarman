@@ -3674,6 +3674,29 @@ def archive_gap_report():
         return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable","gaps":[],"batches":[]})
 
 
+@app.get("/api/v1/parallel/site-rollup")
+def parallel_site_rollup():
+    from .site_rollup_store import period_report
+    from .site_rollup import SCHEMA
+    day,period=energy_profile_request()
+    if period not in ("month","year"):
+        abort(400,description="Rollup V2: місяць або рік")
+    db=conn()
+    try:
+        with db.cursor() as c:
+            c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        def query(sql,args=()):
+            if not sql.startswith("SELECT "):raise ValueError("Expected SELECT")
+            return rows("SELECT /*+ MAX_EXECUTION_TIME(1500) */ "+sql[7:],args)
+        report=period_report(query,parallel_registered_devices(),day.date(),period)
+        return jsonify(serialize({"data_source":"mysql",**report}))
+    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+        LOGGER.warning("Persisted site rollup unavailable")
+        return jsonify({"state":"unavailable","schema":SCHEMA,"reason":"rollup_unavailable_or_not_provisioned","scenarios":{}})
+    finally:
+        db.rollback()
+
+
 @app.get("/api/v1/parallel/site-history")
 def parallel_site_history():
     from .site_history import load,csv_rows,MAX_WINDOW,METHOD
