@@ -94,8 +94,9 @@ def source_signature(devices,selected):
               [(slot,ch,b["field_key"],b["mapping_revision"]) for (slot,ch),b in sorted(selected.items())]]
     return hashlib.sha256(json.dumps(identity,separators=(",",":"),sort_keys=True).encode()).hexdigest()
 
-def load(open_db,devices,lo,hi):
+def load(open_db,devices,lo,hi,*,budget_seconds=8):
     if not lo<hi<=lo+MAX_WINDOW:raise ValueError("Bounded site history required")
+    if not 8<=budget_seconds<=20:raise ValueError("Invalid history budget")
     pair=physical_pair(devices)
     if pair is None:raise ValueError("Unverified pair")
     started=monotonic()
@@ -106,7 +107,7 @@ def load(open_db,devices,lo,hi):
             cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
         def query(sql,args=()):
             nonlocal queries
-            left=8-(monotonic()-started)
+            left=budget_seconds-(monotonic()-started)
             if left<=0:raise TimeoutError("Site history budget")
             if not sql.startswith("SELECT "):raise ValueError("Expected SELECT")
             queries+=1
@@ -124,7 +125,7 @@ def load(open_db,devices,lo,hi):
                   "rejected_rows":sum(not v.is_finite() for _,v in streams[k])}
                  for k,b in sorted(selected.items())]
         report=build(streams,lo,hi)
-        if monotonic()-started>8:raise TimeoutError("Site history budget")
+        if monotonic()-started>budget_seconds:raise TimeoutError("Site history budget")
         return dict(report,source_cutoff_utc=cutoff,source_signature=signature,sources=sources,
                     performance={"sql_calls":queries,"elapsed_ms":round((monotonic()-started)*1000,2)})
     finally:
