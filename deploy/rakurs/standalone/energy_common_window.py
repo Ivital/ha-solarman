@@ -191,3 +191,77 @@ def site_report(streams,lo,hi,*,include_hours=True):
     return {"method":"common_covered_gen_inclusive_v1","first":lo,"last":hi,
             "generator_source":"master_only","aggregation_verified":False,
             "physical_loss_verified":False,"sign_verified":False,"scenarios":scenarios}
+
+
+def battery_net_report(streams,lo,hi,capacity=None):
+    """Two battery power streams only. Positive discharge, negative charge.
+
+    Split the signed sum at zero; opposite branch flows cancel before
+    integrating. Active durations describe the linear estimate, not BMS
+    switching times. No PV/GEN/grid dependency and no inferred SOH.
+    """
+    if not lo<hi<=lo+timedelta(hours=25):
+        raise ValueError("Expected bounded battery window")
+    if capacity is not None:
+        capacity=D(str(capacity))
+        if not capacity.is_finite() or capacity<=0:
+            raise ValueError("Invalid scenario capacity")
+    keys=((1,"battery"),(2,"battery"))
+    points={k:streams.get(k,[]) for k in keys}
+    times={k:[p[0] for p in v] for k,v in points.items()}
+    if any(any(b<=a for a,b in zip(ts,ts[1:])) for ts in times.values()):
+        raise ValueError("Duplicate or unordered battery samples")
+    knots=sorted({lo,hi}|{t for ts in times.values() for t in ts if lo<t<hi})
+    cursors={k:_SegmentCursor(points[k],times[k],False) for k in keys}
+    covered=charge=discharge=gross_charge=gross_discharge=D(0)
+    durations={"charge":D(0),"discharge":D(0),"idle":D(0)}
+    minimum=maximum=None
+    segments=0
+    for left,right in zip(knots,knots[1:]):
+        pairs=[cursors[k].pair(left,right) for k in keys]
+        if any(p is None for p in pairs):
+            continue
+        dt=seconds(right-left)
+        a=pairs[0][0]+pairs[1][0]
+        b=pairs[0][1]+pairs[1][1]
+        pos,neg=signed_area(a,b,dt)
+        discharge+=pos;charge+=neg
+        for x,y in pairs:
+            p,n=signed_area(x,y,dt)
+            gross_discharge+=p;gross_charge+=n
+        if a==b==0:
+            durations["idle"]+=dt
+        elif min(a,b)>=0:
+            durations["discharge"]+=dt
+        elif max(a,b)<=0:
+            durations["charge"]+=dt
+        else:
+            first=dt*abs(a)/(abs(a)+abs(b))
+            durations["discharge" if a>0 else "charge"]+=first
+            durations["charge" if a>0 else "discharge"]+=dt-first
+        minimum=min(a,b) if minimum is None else min(minimum,a,b)
+        maximum=max(a,b) if maximum is None else max(maximum,a,b)
+        covered+=dt;segments+=1
+    expected=seconds(hi-lo)
+    throughput=charge+discharge
+    gross=gross_charge+gross_discharge
+    return {"method":"battery_two_branch_net_v1","state":"estimated" if segments else "unavailable",
+            "first":lo,"last":hi,"covered_seconds":covered,"excluded_seconds":expected-covered,
+            "coverage_pct":100*covered/expected,"segments":segments,
+            "capacity_kwh":capacity,"capacity_basis":"scenario_nominal_or_user" if capacity else None,
+            "aggregation_verified":False,"physical_capacity_verified":False,
+            "physical_efficiency_verified":False,"sign_verified":False,"soh_pct":None,
+            "net_charge_kwh":charge if segments else None,"net_discharge_kwh":discharge if segments else None,
+            "net_throughput_kwh":throughput if segments else None,
+            "gross_branch_charge_kwh":gross_charge if segments else None,
+            "gross_branch_discharge_kwh":gross_discharge if segments else None,
+            "gross_branch_throughput_kwh":gross if segments else None,
+            "opposing_flow_turnover_kwh":max(D(0),gross-throughput) if segments else None,
+            "net_charge_balance_kwh":charge-discharge if segments else None,
+            "equivalent_cycles_estimate":throughput/(2*capacity) if segments and capacity is not None else None,
+            "discharge_to_charge_pct":100*discharge/charge if segments and charge>0 else None,
+            "active_seconds":durations if segments else None,
+            "mean_active_charge_kw":charge*3600/durations["charge"] if durations["charge"] else None,
+            "mean_active_discharge_kw":discharge*3600/durations["discharge"] if durations["discharge"] else None,
+            "mean_signed_kw":(discharge-charge)*3600/covered if covered else None,
+            "minimum_signed_kw":minimum,"maximum_signed_kw":maximum}
