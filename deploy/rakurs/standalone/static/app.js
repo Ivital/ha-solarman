@@ -813,6 +813,14 @@ function readSiteHistory(range,scope,cycle){
   pending.catch(()=>{if(siteHistoryReads.get(key)===pending)siteHistoryReads.delete(key);});
   return pending;
 }
+const trendAlignedReads=new Map();let trendAlignedCycle=null;
+function readTrendAligned(range,cycle){
+  if(trendAlignedCycle!==cycle){trendAlignedReads.clear();trendAlignedCycle=cycle;}
+  const key=range.start+"|"+range.end;
+  if(trendAlignedReads.has(key))return trendAlignedReads.get(key);
+  const pending=readSystemHistory(range,()=>!current(cycle));trendAlignedReads.set(key,pending);
+  pending.catch(()=>{if(trendAlignedReads.get(key)===pending)trendAlignedReads.delete(key);});return pending;
+}
 async function readSystemHistory(range,cancelled=()=>false){
   const model=window.RakursV7Model;
   if(!model?.loadCommonHistory||!model?.commonHistoryRows)throw Error("Common history unavailable");
@@ -915,7 +923,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     if(pairedMode){try{paired=await window.RakursV7Model.loadPairedHistory(loadPairedHistoryReport,range.start,range.end,()=>!current(cycle)||index!==requestIndex);}catch(_error){pairedFailed=true;}}
     if(!current(cycle)||index!==requestIndex)return;
     const usePaired=pairedMode;
-    const commonRequest=range&&!usePaired?readSystemHistory(range,()=>!current(cycle)||index!==requestIndex):null;
+    const commonRequest=range&&!usePaired?(compact?readSystemHistory(range,()=>!current(cycle)||index!==requestIndex):readTrendAligned(range,cycle)):null;
     const siteRequest=siteScope?readSiteHistory(range,siteScope,cycle):null;
     const socRequest=siteScope?commonRequest.then(r=>window.RakursV7Model.commonHistoryRows(r,"battery_soc").points).catch(()=>[]):null;
     const description=title.querySelector("p");
@@ -927,7 +935,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
       throw Error("Common range unavailable");
     }));
     if (!current(cycle) || index !== requestIndex) return;
-    if(exportSite&&siteRequest){try{const v=await siteRequest, csv=window.RakursV7Model.siteHistoryCsv(v);if(current(cycle)&&index===requestIndex){exportSite.disabled=false;exportSite.onclick=()=>{const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=element("a","");a.href=url;a.download="rakurs-site-"+siteScope+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};}}catch(_){}}
+    if(exportSite&&siteRequest){try{const v=await siteRequest, csv=window.RakursV7Model.siteHistoryCsv(v);const cached=v.chunks?.reduce((n,c)=>n+(c.materialized_buckets||0),0)||0;if(description&&cached)description.textContent+=" · Готовий архів: "+cached+" інтервалів; час знімка кожного інтервалу в CSV.";if(current(cycle)&&index===requestIndex){exportSite.disabled=false;exportSite.onclick=()=>{const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=element("a","");a.href=url;a.download="rakurs-site-"+siteScope+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};}}catch(_){}}
     const allEmpty = results.every(result => result.status === "fulfilled" &&
       !(result.value.points || []).some(point => point.value_decimal !== null &&
         point.value_decimal !== undefined && point.value_decimal !== "" && Number.isFinite(Number(point.value_decimal))));
@@ -1559,7 +1567,7 @@ async function renderTwinSummary(cycle,preloadedDevices=null) {
 const routeModules=new Map();
 const archiveRanges=Object.freeze({get analysis(){return analysisRange;},get overview(){return overviewRange;},takeFocus(){const focus=archiveFocus;archiveFocus=null;return focus;}});
 const routeModuleSpecs=Object.freeze({
-  trends:{file:"rakurs-trend-routes.js",global:"RakursTrendRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges:archiveRanges,readSiteHistory})},
+  trends:{file:"rakurs-trend-routes.js",global:"RakursTrendRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges:archiveRanges,readSiteHistory,readTrendAligned})},
   parallel:{file:"rakurs-parallel-routes.js",global:"RakursParallelRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,time,number,pretty,createEmpty,localValue,productCharts,sharedCursor,makeProductChart,openArchivePoint,deviceLabel,deviceReading,storedDeviceNote,fetchParallelDevices,ranges:archiveRanges})},
   equipment:{file:"rakurs-equipment-routes.js",global:"RakursEquipmentRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,number,createEmpty,message,groupItems,verifiedKeys,reading,fetchParallelDevices,settingsField,localValue,parseKyiv,setRange,rangeQuery,sharedCursor,sharedDay,chooseDay,openArchivePoint,productCharts,makeProductChart,multiDeviceChart,svgChart,interactiveChart,ranges:archiveRanges,readSystemHistory})},
   archive:{file:"rakurs-archive-routes.js",global:"RakursArchiveRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,sharedCursor,productCharts,makeProductChart,interactiveChart,ranges:archiveRanges})},
@@ -1580,7 +1588,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-f0edba6cb99d909c":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-381038513a458357":key==="equipment"?"git-9dddf84713befea1":key==="parallel"?"git-3cc0826ffe48845a":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-5a24b07443e5a095d":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-381038513a458357":key==="equipment"?"git-9dddf84713befea1":key==="parallel"?"git-3cc0826ffe48845a":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
