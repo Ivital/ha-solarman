@@ -1,0 +1,81 @@
+"""V171 regressions for provenance barriers, time support and CSV parity."""
+import csv
+from datetime import datetime,timedelta
+from decimal import Decimal as D
+import io
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import MagicMock,patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
+from standalone import archive_integrity as gaps,site_history as history,energy_integral_audit as audit
+from standalone.energy_common_window import estimate_window
+
+T=datetime(2026,12,10)
+def at(n):return T+timedelta(seconds=n)
+def streams():
+    return {(slot,ch):[(at(n),D(v)) for n in range(0,301,60)]
+            for slot,ch,v in [(1,"pv",1),(2,"pv",2),(1,"load",2),(2,"load",2),
+              (1,"battery",1),(2,"battery",0),(1,"grid",0),(2,"grid",0),
+              (1,"external_ct",0),(1,"generator",0)]}
+class ArchiveTests(unittest.TestCase):
+    def test_invalid_evidence_is_not_filtered_into_false_coverage(self):
+        q=MagicMock(return_value=[{"t":at(0),"v":D(1000)},{"t":at(30),"v":None},{"t":at(60),"v":D(1000)}])
+        b=dict(device_id=1,field_id=2,mapping_revision="a"*64,signal_id=3,unit="W",start_address=590)
+        with patch("standalone.verified_decode.binding_span",return_value=1):
+            result=audit.query_points(q,b,at(0),at(60),strict_span=True)
+        self.assertTrue(result[1][1].is_nan())
+        self.assertIsNone(audit.integrate(result,at(0),at(60)))
+        self.assertIn("ELSE NULL END AS v",q.call_args.args[0])
+        s=streams()
+        s[1,"pv"]=[(at(0),D(1)),(at(30),D("NaN")),*s[1,"pv"][1:]]
+        report=history.build(s,at(0),at(300))
+        b=report["scenarios"]["native_branch_sum"]["buckets"][0]
+        self.assertEqual(b["covered_seconds"],240)
+        self.assertEqual(b["state"],"partial")
+        self.assertIsNone(b["channels"]["pv"]["mean_kw"])
+        self.assertEqual(b["channels"]["pv"]["covered_max_kw"],3)
+    def test_csv_parity_and_distinct_gen_grid_scopes(self):
+        s=streams()
+        s[1,"generator"]=[(at(n),D(2)) for n in range(0,301,60)]
+        s[1,"external_ct"]=[(at(n),D(3)) for n in range(0,301,60)]
+        r=history.build(s,at(0),at(300))
+        r["source_signature"]="a"*64
+        native=r["scenarios"]["native_branch_sum"]
+        ct=r["scenarios"]["master_external_ct"]
+        self.assertEqual(native["buckets"][0]["channels"]["generator"]["mean_kw"],2)
+        self.assertEqual(native["buckets"][0]["channels"]["grid"]["mean_kw"],0)
+        self.assertEqual(ct["buckets"][0]["channels"]["grid"]["mean_kw"],3)
+        rows=list(csv.DictReader(io.StringIO(history.csv_rows(r))))
+        self.assertEqual(len(rows),10)
+        self.assertEqual(rows[0]["start_utc"],"2026-12-10T00:00:00.000000Z")
+        for row in rows:
+            original=r["scenarios"][row["grid_scope"]]["buckets"][0]["channels"][row["channel"]]
+            self.assertEqual(D(row["mean_kw"]),original["mean_kw"])
+        del s[1,"generator"]
+        missing=history.build(s,at(0),at(300))
+        self.assertTrue(all(x["state"]=="unavailable" for x in missing["scenarios"].values()))
+        self.assertTrue(all(x["mean_kw"]=="" for x in csv.DictReader(io.StringIO(history.csv_rows(missing)))))
+    def test_clipped_utc_boundaries(self):
+        self.assertEqual(list(history.bounds(at(10),at(310))),[(at(10),at(300)),(at(300),at(310))])
+    def test_observation_gaps_are_not_energy_coverage(self):
+        points=[{"batch_id":"v100p_"+str(i)*32,"at":at(t),"state":state}
+                for i,t,state in [(1,10,"available"),(2,20,"available"),(3,30,"missing_core_evidence"),(4,40,"available"),(5,90,"available")]]
+        r=gaps.summarize(points,[],at(0),at(100))
+        self.assertEqual(r["supported_observation_seconds"],10)
+        self.assertEqual(r["unsupported_seconds"],90)
+        self.assertEqual(sum(x["seconds"] for x in r["gaps"]),90)
+        self.assertEqual(r["reason_counts"]["decode_missing_or_rejected"],1)
+        self.assertFalse(r["energy_coverage_claimed"])
+    def test_poll_failure_and_absent_persistence_are_distinct(self):
+        p={"batch_id":"v100p_"+"a"*32,"state":"incomplete_batch"}
+        self.assertEqual(gaps.classify(p,[]),"poll_not_observed_or_not_persisted")
+        row={"status":"failed","quality":"bad","response_count":0,"request_count":1,"exception_count":0,"fingerprint_poll_id":1}
+        self.assertEqual(gaps.classify(p,[row]),"archived_poll_failed")
+    def test_extrema_signed_sum_not_sum_of_independent_peaks(self):
+        s=streams()
+        s[1,"battery"]=[(at(n),D(2 if n==0 else 0)) for n in range(0,301,60)]
+        s[2,"battery"]=[(at(n),D(0 if n==0 else 2)) for n in range(0,301,60)]
+        r=estimate_window(s,at(0),at(300),site_grid="native_branch_sum",include_extrema=True)
+        self.assertEqual(r["covered_extrema_kw"]["battery"],{"minimum":D(2),"maximum":D(2)})
+if __name__=="__main__":unittest.main()
