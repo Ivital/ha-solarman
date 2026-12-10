@@ -80,7 +80,7 @@
   }
   function readingFreshness(item,now){
     const stamps=Array.isArray(item?.sample_times_utc)?item.sample_times_utc:[item?.observed_at_utc];
-    const ages=stamps.map(t=>{const normalized=date(t);return normalized?(now-Date.parse(normalized))/1000:null;});
+    const ages=stamps.map(t=>{const us=historyMicros(t);return Number.isSafeInteger(us)&&Number.isFinite(now)?(now*1000-us)/1e6:null;});
     const state=!item?.valid||!stamps.length||ages.some(a=>a===null)?"missing":ages.some(a=>a<0)?"invalid_time":ages.every(a=>a<=120)?"fresh":"stale";
     return {state,ages,stamps:stamps.map(t=>date(t)),oldest_seconds:state==="missing"||state==="invalid_time"?null:Math.max(...ages)};
   }
@@ -617,15 +617,17 @@
     const elapsed=NUM(r.elapsed_seconds),covered=NUM(s.covered_seconds),excluded=NUM(s.excluded_seconds);
     if(![first,last,end].every(Number.isSafeInteger)||first>last||last>end||elapsed!==(last-first)/1e6||
       covered===null||excluded===null||covered<0||covered>elapsed||Math.abs(covered+excluded-elapsed)>1e-6)throw Error("Invalid V2 rollup bounds");
+    const coverage=NUM(s.coverage_pct);
+    if(elapsed>0?(coverage===null||Math.abs(coverage-100*covered/elapsed)>1e-6):s.coverage_pct!==null)throw Error("Invalid V2 coverage");
     const rows=SITE_ENERGY_KEYS.map(([ch,key,label])=>({key:ch+"."+key,label,raw:s.totals?.[ch]?.[key]??null}));
     rows.push(...[["incoming_kwh","Надходження"],["outgoing_kwh","Витрати"],["residual_kwh","Нев’язка"]].map(([key,label])=>({key,label,raw:s[key]??null})));
-    if(covered===0?rows.some(x=>x.raw!==null):rows.some((x,i)=>NUM(x.raw)===null||(i<10&&NUM(x.raw)<0)))throw Error("Invalid V2 rollup values");
+    if(covered===0?(s.state!=="unavailable"||rows.some(x=>x.raw!==null)):(s.state!=="estimated"||rows.some((x,i)=>NUM(x.raw)===null||(i<10&&NUM(x.raw)<0))))throw Error("Invalid V2 rollup values");
     const values=rows.map(x=>NUM(x.raw));
     if(covered>0&&([values.slice(0,4).reduce((a,b)=>a+b,0)-values[8],values.slice(4,8).reduce((a,b)=>a+b,0)-values[9],values[8]-values[9]-values[10]].some(v=>Math.abs(v)>1e-6)))throw Error("Invalid V2 rollup balance");
     const days=s.days||[];
     if(!Array.isArray(days)||days.some(d=>!/^\d{4}-\d{2}-\d{2}$/.test(d.date||"")||!["estimated","unavailable","missing","needs_rebuild","replay_rebuild_required"].includes(d.state)||NUM(d.covered_seconds)===null||NUM(d.elapsed_seconds)===null||NUM(d.covered_seconds)<0||NUM(d.covered_seconds)>NUM(d.elapsed_seconds)))throw Error("Invalid V2 day coverage");
     if(Math.abs(days.reduce((a,d)=>a+NUM(d.covered_seconds),0)-covered)>1e-6||Math.abs(days.reduce((a,d)=>a+NUM(d.elapsed_seconds),0)-elapsed)>1e-6)throw Error("Invalid V2 daily sum");
-    return {scope,report:r,rows,days,elapsed,covered,complete:last===end&&elapsed>0&&covered===elapsed};
+    return {scope,report:r,rows,days,elapsed,covered,coverage,complete:last===end&&elapsed>0&&covered===elapsed};
   }
   function siteRollupComparison(a,b){
     const comparable=a.complete&&b.complete&&a.scope===b.scope&&a.report.period===b.report.period&&a.report.source_signature===b.report.source_signature&&a.elapsed===b.elapsed;
