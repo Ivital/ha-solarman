@@ -48,7 +48,7 @@ def summarize(result,capacity):
     return out
 
 
-def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False,include_load_profile=False):
+def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False,include_load_profile=False,battery_only=False):
     """Isolated read-only consistent snapshot; bounded query and row budgets.
 
     Keep the ordinary battery endpoint's transaction and counters untouched.
@@ -85,12 +85,22 @@ def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False,include_l
         hi=min(hi,source_cutoff)
         if hi<=lo:
             return unavailable("future_or_empty_day")
-        result=audit(query,devices,lo,hi,common_only=True,include_hours=False,
-                     source_cutoff=source_cutoff,include_load_profile=include_load_profile)
+        if battery_only:
+            if include_provenance or include_load_profile:
+                raise ValueError("Battery-only report has separate scope")
+            from .energy_integral_audit import select_bindings,query_common_points
+            from .energy_common_window import battery_net_report
+            selected=select_bindings(query,devices,common_only=True,site_balance=True)
+            streams={k:query_common_points(query,b,lo,hi,source_cutoff,strict_span=True)
+                     for k,b in selected.items() if k[1]=="battery"}
+            result=battery_net_report(streams,lo,hi,capacity)
+        else:
+            result=audit(query,devices,lo,hi,common_only=True,include_hours=False,
+                         source_cutoff=source_cutoff,include_load_profile=include_load_profile)
         finished=monotonic()
         if finished>deadline:
             raise TimeoutError("Daily estimate budget exceeded")
-        report=summarize(result,capacity)
+        report=result if battery_only else summarize(result,capacity)
         if include_load_profile and report["state"]=="estimated":
             report["load_profile"]=result["load_profile"]
         if include_provenance:
