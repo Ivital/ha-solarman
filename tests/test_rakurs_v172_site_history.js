@@ -51,3 +51,25 @@ console.log("V172 site history: scope, axis, gaps, zero GEN, independent SOC, ex
   await assert.rejects(()=>M.loadSiteHistory(async(s,e)=>response(Date.parse(s),Date.parse(e),(mixed++?"b":"a").repeat(64)),"native_branch_sum",a,z),/Mixed/);
   console.log("V172.2 clipped real-shape day, bounded reads, gap, retry, shared hourly sums and CSV PASS");
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+
+function rollupFixture(day,gen="1.000000000000000001",covered=86400,signature="a".repeat(64)){
+ const lo=Date.parse(day+"T00:00:00+02:00"),hi=lo+86400000;
+ const scope="native_branch_sum";
+ const totals={pv:{positive_kwh:"4",negative_kwh:"0"},grid:{positive_kwh:"2",negative_kwh:"0"},battery:{positive_kwh:"1",negative_kwh:"0"},generator:{positive_kwh:gen,negative_kwh:"0"},load:{positive_kwh:"8",negative_kwh:"0"}};
+ const incoming=String(7+Number(gen));
+ return {schema:"rakurs-site-daily-rollup-v2",cache:"persisted_v2",method:"site_common_utc5_barrier_v2",period:"day",date:day,source_signature:signature,first:new Date(lo).toISOString(),last:new Date(hi).toISOString(),period_end:new Date(hi).toISOString(),elapsed_seconds:86400,sign_verified:false,aggregation_verified:false,physical_loss_verified:false,scenarios:{[scope]:{state:covered?"estimated":"unavailable",covered_seconds:covered,excluded_seconds:86400-covered,coverage_pct:covered/864,totals:covered?totals:null,incoming_kwh:covered?incoming:null,outgoing_kwh:covered?"8":null,residual_kwh:covered?String(Number(incoming)-8):null,days:[{date:day,state:covered?"estimated":"missing",covered_seconds:covered,elapsed_seconds:86400,data_end_utc:covered?new Date(hi).toISOString():null,snapshot_utc:covered?new Date(hi+1000).toISOString():null}]}}};
+}
+{
+ const scope="native_branch_sum",a=M.siteRollupView(rollupFixture("2026-12-09"),scope),b=M.siteRollupView(rollupFixture("2026-12-08","2"),scope);
+ assert.equal(a.complete,true);
+ const delta=M.siteRollupComparison(a,b);
+ assert.equal(delta.comparable,true);assert.equal(delta.rows.find(x=>x.key==="generator.positive_kwh").delta,-1);
+ assert.equal(delta.rows.find(x=>x.key==="generator.negative_kwh").percent,null);
+ assert.equal(M.siteRollupComparison(a,M.siteRollupView(rollupFixture("2026-12-08","2",86399),scope)).comparable,false);
+ assert.equal(M.siteRollupComparison(a,M.siteRollupView(rollupFixture("2026-12-08","2",86400,"b".repeat(64)),scope)).comparable,false);
+ assert(M.siteRollupComparison(a,M.siteRollupView(rollupFixture("2026-12-08","2",0),scope)).rows.every(r=>r.delta===null&&r.percent===null));
+ const exported=M.siteRollupCsv(a);assert(exported.includes('"generator.positive_kwh","1.000000000000000001"'));assert(exported.includes('"master_only"'));assert(exported.includes('"coverage"'));assert.equal(exported.trimEnd().split("\r\n").length,13);
+ const bad=rollupFixture("2026-12-09");bad.scenarios[scope].residual_kwh="99";assert.throws(()=>M.siteRollupView(bad,scope),/Invalid V2 rollup balance/);
+}
+console.log("RAKURS_V166_V2_PERIOD_COMPARISON_AND_EXACT_CSV=PASS");

@@ -74,7 +74,7 @@
  }
  function put(parent,...children){for(const child of children)parent.appendChild(child);return parent;}
  function pairedEstimate(r){return ["paired_archive_estimate","paired_live_estimate"].includes(r?.scope);}
- function overviewFmt(snap,r){return (snap.archive_pair||snap.live_pair)&&r?.valid?M.pretty(r.number,3)+(r.unit?" "+r.unit:""):M.fmt(r);}
+ function overviewFmt(snap,r){return (snap.archive_pair||snap.live_pair)?M.pairedMetricText(r):M.fmt(r);}
  function source(snap,id){
   if(id==="pv1")return snap.sources[0].reading;
   if(id==="pv2")return snap.sources[1].reading;

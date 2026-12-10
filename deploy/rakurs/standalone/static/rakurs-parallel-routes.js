@@ -136,7 +136,8 @@ async function renderEnergyBalance(cycle,host,devices){
         if(data.schema!=="rakurs-site-daily-rollup-v2"||data.cache!=="persisted_v2"||data.date!==requestedDate||data.period!==requestedPeriod||!s){
           out.replaceChildren(createEmpty("Rollup V2 недоступний","Дані V1 не підставляються. Перевірте період або стан служби Rollup."));return;
         }
-        const fmt=(v)=>v==null?"—":val(v)+" кВт·год";
+        const M=window.RakursV7Model,view=M.siteRollupView(data,scope);
+        const fmt=(v)=>v==null?"—":M.formatNumber(v,3)+" кВт·год";
         out.replaceChildren(element("p","subtle","П'ять каналів, включно з GEN MASTER. "+(scope==="native_branch_sum"?"Мережа: сума нативних гілок.":"Мережа: зовнішній CT MASTER.")+" Фізичний напрямок та межа обліку ще не підтверджені. Нев'язка не є виміряними втратами."));
         const stats=element("div","weather-stats");
         for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд + GEN"],["Витрати",s.outgoing_kwh,"Будинок + експорт + заряд + зворотний GEN"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
@@ -154,6 +155,34 @@ async function renderEnergyBalance(cycle,host,devices){
         const states={estimated:"Оцінено",unavailable:"Немає сумісних даних",missing:"Не матеріалізовано",needs_rebuild:"Потрібен перерахунок",replay_rebuild_required:"Відновлено записи · потрібен перерахунок"};
         for(const d of s.days||[]){const row=element("tr","");for(const x of [d.date,states[d.state]||"Невідомий стан",val(Number(d.covered_seconds)/3600),val(Number(d.elapsed_seconds)/3600)])row.appendChild(element("td","",x));body.appendChild(row);}
         add(table,head,body);wrap.appendChild(table);detail.appendChild(wrap);out.appendChild(detail);
+        const actions=element("div","product-analytics-controls"),exportButton=element("button","rv7-range","CSV · баланс V2");
+        exportButton.type="button";exportButton.onclick=()=>{
+          const csv=M.siteRollupCsv(view),url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+          const a=element("a","");a.href=url;a.download="rakurs-rollup-v2-"+scope+"-"+data.period+"-"+data.date+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        };
+        actions.appendChild(exportButton);out.appendChild(actions);
+        const compare=element("details","v2-period-comparison"),tools=element("div","product-analytics-controls"),result=element("div","");
+        const reference=element("input","");reference.type="date";reference.value=requestedDate;reference.setAttribute("aria-label","Дата порівняння V2");
+        const btn=element("button","rv7-range","Порівняти V2");btn.type="button";add(tools,reference,btn);add(compare,element("summary","","Порівняння періодів V2 · GEN MASTER"),tools,result);out.appendChild(compare);
+        let comparisonRevision=0;
+        reference.onchange=()=>{comparisonRevision++;btn.disabled=false;result.replaceChildren();};
+        btn.onclick=async()=>{
+          if(!reference.value)return;
+          const id=++comparisonRevision,referenceDate=reference.value;
+          btn.disabled=true;result.replaceChildren(element("p","subtle","Читання періоду порівняння V2…"));
+          try{
+            const previous=await api("/parallel/site-rollup?"+new URLSearchParams({period:requestedPeriod,date:referenceDate}));
+            if(!current(cycle)||token!==revision||id!==comparisonRevision||!box.open||!compare.isConnected)return;
+            if(previous.date!==referenceDate||previous.period!==requestedPeriod)throw Error("Wrong comparison period");
+            const other=M.siteRollupView(previous,scope),comparison=M.siteRollupComparison(view,other);
+            const tableWrap=element("div","weather-table-scroll"),t=element("table",""),h=element("thead",""),row=element("tr",""),b=element("tbody","");
+            for(const name of ["Канал",data.date,previous.date,"Різниця, кВт·год","Зміна, %"])row.appendChild(element("th","",name));h.appendChild(row);
+            for(const r of comparison.rows){const tr=element("tr","");for(const v of [r.label,fmt(r.raw),fmt(r.previous),M.formatNumber(r.delta,3),M.formatNumber(r.percent,2)])tr.appendChild(element("td","",v));b.appendChild(tr);}
+            add(t,h,b);tableWrap.appendChild(t);
+            result.replaceChildren(element("p","subtle","Покриття: "+M.formatNumber(view.coverage,2)+"% / "+M.formatNumber(other.coverage,2)+"%. "+(comparison.comparable?"Порівнювані завершені періоди однакової тривалості та ревізії джерел.":"Різницю не розраховано: потрібні завершені періоди однакової тривалості, повне покриття та однакова ревізія джерел.")),tableWrap);
+          }catch(_){if(current(cycle)&&token===revision&&id===comparisonRevision&&compare.isConnected)result.replaceChildren(createEmpty("Порівняння V2 недоступне","Інші методи обліку не підставляються."));}
+          finally{if(id===comparisonRevision)btn.disabled=false;}
+        };
         return;
       }
       const data=await api("/energy/balance?"+new URLSearchParams({period:period.value,date:date.value,method:"branch-calendar-v1"}));
@@ -418,9 +447,22 @@ async function renderParallel(cycle) {
     const card=element("div","pair-shared"),report=reports?.[key],value=system.values[key];
     const note=value?(key==="battery_soc"?"MASTER · Deye №1":"Узгоджена сума звітів · фізичний підсумок не підтверджений"):"Немає узгодженого пакета";
     const detail=value?value.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · "):report?.reading?.valid?"Окремий звіт Deye №1: "+model.fmt(report.reading)+" · "+time(report.reading.observed_at_utc):"Немає придатного звіту";
-    add(card,element("small","",label),element("strong","",value?model.fmt(value):"—"),element("span","subtle",detail),element("span","pair-report "+(value?"":"pair-report-warning"),note));
+    add(card,element("small","",label),element("strong","",value?model.pairedMetricText(value):"—"),element("span","subtle",detail),element("span","pair-report "+(value?"":"pair-report-warning"),note));
     card.title=note+" · "+detail;strip.appendChild(card);
   }
+  const evidence=element("details","product-analytics pair-field-freshness"),evidenceWrap=element("div","weather-table-scroll"),evidenceTable=element("table",""),evidenceHead=element("thead",""),evidenceRow=element("tr",""),evidenceBody=element("tbody","");
+  add(evidence,element("summary","","Свіжість ключових показників"),element("p","subtle","Стан на момент читання: "+model.displayTime(new Date(snapshot.now_utc_ms).toISOString())+". Поріг 120 с. Давність обчислюється за найстарішим фактичним виміром, а не координатою пакета."));
+  for(const name of ["Показник","Значення","Стан","Фактичні вимірювання · Київ","Давність, с"])evidenceRow.appendChild(element("th","",name));evidenceHead.appendChild(evidenceRow);
+  const fields=[["PV · Deye №1",snapshot.sources[0].reading],["PV · Deye №2",snapshot.sources[1].reading],
+    ...[["pv_power","PV · сума"],["load_power","Будинок"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","SOC MASTER"],["battery_current","Струм АКБ"],["generator_power","GEN MASTER"]].map(([k,label])=>[label,system.values[k]])];
+  const states={fresh:"Свіжий запис",stale:"Застарілий запис",missing:"Немає підтверджених даних",invalid_time:"Некоректний час"};
+  for(const [label,value] of fields){
+    const f=model.readingFreshness(value,snapshot.now_utc_ms),tr=element("tr","");
+    tr.dataset.freshness=f.state;
+    for(const v of [label,model.pairedMetricText(value),states[f.state],f.stamps.filter(Boolean).map(model.displayTime).join(" · ")||"—",model.formatNumber(f.oldest_seconds,3)])tr.appendChild(element("td","",v));
+    evidenceBody.appendChild(tr);
+  }
+  add(evidenceTable,evidenceHead,evidenceBody);evidenceWrap.appendChild(evidenceTable);evidence.appendChild(evidenceWrap);
   const comparison=element("section","product-analytics pair-comparison");
   const grid = element("div", "parallel-devices");
   const liveBalance=element("section","product-analytics pair-live-balance");
@@ -433,7 +475,7 @@ async function renderParallel(cycle) {
     }
     add(liveBalance,tiles,element("p","subtle","Координата пакета: "+time(system.at)+" · Δt "+model.pretty(balance.span_seconds,3)+" с"));
   }
-  add(main,strip,liveBalance,grid,comparison);
+  add(main,strip,liveBalance,evidence,grid,comparison);
   renderEnergyBalance(cycle,main,devices);
   renderInverterAnalytics(cycle,main,devices);
   renderAnomalies(cycle,main,devices);
