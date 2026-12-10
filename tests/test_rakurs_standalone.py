@@ -834,6 +834,40 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(r["sample_state"],"sample_limit")
         self.assertNotIn("mppt_power_residual",r["evaluated"])
 
+        topology={"state":"configured","orientation_state":"provisional",
+            "trackers":[{"slot":slot,"mppt":n,"strings":int((slot,n)!=(1,1))}
+                        for slot in (1,2) for n in (1,2)],
+            "inverters":[{"slot":1,"kwp":20},{"slot":2,"kwp":5}],
+            "planes":[{"plane":1,"azimuth":220,"tilt":60,"kwp":20},
+                      {"plane":2,"azimuth":130,"tilt":95,"kwp":5}]}
+        observation={"state":"partial","devices":[{"slot_no":1,"state":"raw_only"}]}
+        # Cutoff falls inside the first hour; future invalid data must not
+        # inflate checks, and counter comparisons require a closed hour.
+        put(2,"battery_soc",150,"%",lo+timedelta(minutes=45))
+        ctx=module.anomaly_diagnostic_context(topology,observation,lo+timedelta(minutes=30))
+        r=module.anomaly_report(profile,devices,samples,[],aligned=True,context=ctx)
+        self.assertEqual((r["calendar_hours"],r["completed_hours"],r["ongoing_hours"],r["future_hours"]),(1,0,1,0))
+        self.assertEqual(r["completed_full_balance_hours"],0)
+        self.assertEqual(r["invalid_samples"],1)
+        self.assertNotIn("balance_residual",r["evaluated"])
+        self.assertNotIn("mppt_power_residual",r["evaluated"])
+        self.assertNotIn("pv_pair_difference",r["evaluated"])
+        self.assertEqual(r["pv_context"]["normalized_pairs"],1)
+        self.assertEqual(r["pv_context"]["mean_kw_per_kwp"],{"1":Decimal(".25"),"2":Decimal(0)})
+        self.assertEqual(r["telemetry"],observation)
+        self.assertFalse(r["physical_fault_verified"])
+        topology["trackers"][0]["strings"]=1
+        ctx=module.anomaly_diagnostic_context(topology,observation,hi)
+        r=module.anomaly_report(profile,devices,samples,[],aligned=True,context=ctx)
+        self.assertEqual(r["evaluated"]["mppt_power_residual"],2)
+        self.assertEqual(r["completed_hours"],1)
+        self.assertEqual(r["completed_full_balance_hours"],1)
+        ctx=module.anomaly_diagnostic_context({},observation,lo-timedelta(seconds=1))
+        r=module.anomaly_report(profile,devices,samples,[],aligned=True,context=ctx)
+        self.assertEqual((r["completed_hours"],r["ongoing_hours"],r["future_hours"]),(0,0,1))
+        self.assertEqual(r["evaluated"],{})
+        self.assertFalse(r["pv_context"]["configured"])
+
     def test_anomaly_api_validation_and_read_only_limit(self):
         empty={"period":"day","date":"2026-01-01","sources":{},"buckets":[]}
         with patch.object(module,"parallel_registered_devices",return_value=[]),patch.object(module,"build_energy_profile",return_value=empty),patch.object(module,"anomaly_sample_rows",return_value=[{},{}]),patch.object(module,"INVERTER_ANALYTICS_LIMIT",1),patch.object(module,"night_history_profile",return_value=[]):
