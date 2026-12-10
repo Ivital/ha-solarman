@@ -1,6 +1,6 @@
 """V171 regressions for provenance barriers, time support and CSV parity."""
 import csv
-from datetime import datetime,timedelta
+from datetime import date,datetime,timedelta
 from decimal import Decimal as D
 import io
 from pathlib import Path
@@ -78,4 +78,30 @@ class ArchiveTests(unittest.TestCase):
         s[2,"battery"]=[(at(n),D(0 if n==0 else 2)) for n in range(0,301,60)]
         r=estimate_window(s,at(0),at(300),site_grid="native_branch_sum",include_extrema=True)
         self.assertEqual(r["covered_extrema_kw"]["battery"],{"minimum":D(2),"maximum":D(2)})
+    def test_v2_rollup_keeps_scope_and_excludes_historical_partial_day(self):
+        from standalone import site_rollup as roll
+        day=date(2026,12,10)
+        lo=roll.utc_midnight(day)
+        hi=lo+timedelta(minutes=5)
+        s={k:[(lo+(t-T),v) for t,v in points] for k,points in streams().items()}
+        r=history.build(s,lo,hi)
+        r.update(source_signature="a"*64,source_cutoff_utc=hi)
+        row=roll.record(day,r)
+        current=roll.aggregate([row],day,"month",hi,"a"*64)
+        self.assertEqual(current["scenarios"]["native_branch_sum"]["covered_seconds"],300)
+        self.assertEqual(current["scenarios"]["master_external_ct"]["available_days"],1)
+        later=roll.aggregate([row],day,"month",hi+timedelta(days=1),"a"*64)
+        self.assertEqual(later["scenarios"]["native_branch_sum"]["covered_seconds"],0)
+        self.assertEqual(later["scenarios"]["native_branch_sum"]["days"][-2]["state"],"needs_rebuild")
+        with self.assertRaises(ValueError):
+            roll.aggregate([row],day,"month",hi,"b"*64)
+        with self.assertRaises(ValueError):
+            roll.aggregate([row,row],day,"month",hi,"a"*64)
+        row["scenarios"]["native_branch_sum"]["residual_kwh"]=D(42)
+        with self.assertRaises(ValueError):roll.validate(row,day)
+    def test_dst_local_days_are_not_assumed_24_hours(self):
+        from standalone import site_rollup as roll
+        for day,hours in [(date(2026,3,29),23),(date(2026,10,25),25)]:
+            self.assertEqual((roll.utc_midnight(day+timedelta(days=1))-roll.utc_midnight(day)).total_seconds(),hours*3600)
+
 if __name__=="__main__":unittest.main()
