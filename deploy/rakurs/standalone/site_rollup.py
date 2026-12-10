@@ -122,7 +122,9 @@ def aggregate(records,day,period,as_of,signature):
                         incoming+=finite(s["incoming_kwh"]);outgoing+=finite(s["outgoing_kwh"])
                         for ch in CHANNELS:
                             for k in totals[ch]:totals[ch][k]+=finite(s["totals"][ch][k])
-            days.append({"date":d.isoformat(),"state":state,"elapsed_seconds":seconds(hi-lo),"covered_seconds":c})
+            days.append({"date":d.isoformat(),"state":state,"elapsed_seconds":seconds(hi-lo),"covered_seconds":c,
+                         "data_end_utc":utc_value(r["last"]) if r and state!="needs_rebuild" else None,
+                         "snapshot_utc":utc_value(r["source_cutoff_utc"]) if r and state!="needs_rebuild" else None})
             d+=timedelta(days=1)
         scenarios[scope]={"state":"estimated" if covered else "unavailable",
             "covered_seconds":covered,"excluded_seconds":elapsed-covered,
