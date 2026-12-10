@@ -847,18 +847,20 @@
   // both measured times. A derived sum is NOT an observed register value.
   function overviewReading(snap,key){
     const archive=verifiedArchivePairs.has(snap?.archive_pair),pair=archive?snap.archive_pair:snap?.live_pair;
-    if(!pair||(!archive&&pairedBalance(snap).state!=="available")||!["load_power","grid_power","battery_power"].includes(key))
-      return snap?.reports?.[key]?.reading??null;
-    return Object.freeze({key,number:pair.totals[key],unit:"кВт",valid:true,
-      scope:archive?"paired_archive_estimate":"paired_live_estimate",quality:archive?"archive":"live",reported_quality:"estimated",
-      coordinate_at_utc:pair.at,observed_at_utc:null,
-      sample_times_utc:Object.freeze(pair.devices.map(d=>d[key].observed_at_utc)),
-      batch_id:pair.batchId,estimated:true,register_verified:false,
-      physical_source:false,sign_verified:false,report_only:false});
+    if(!pair||!["load_power","grid_power","battery_power"].includes(key))return snap?.reports?.[key]?.reading??null;
+    const r=systemProjection(snap).values[key];
+    return r?Object.freeze({...r,key,scope:archive?"paired_archive_estimate":"paired_live_estimate"}):snap?.reports?.[key]?.reading??null;
   }
   // One canonical operational projection. No independent latest field is
   // permitted to masquerade as a total. Raw reports remain in snap.reports.
+  const systemProjections=new WeakMap();
   function systemProjection(snap){
+    if(snap&&systemProjections.has(snap))return systemProjections.get(snap);
+    const result=buildSystemProjection(snap);
+    if(snap&&Object.isFrozen(snap))systemProjections.set(snap,result);
+    return result;
+  }
+  function buildSystemProjection(snap){
     const archive=verifiedArchivePairs.has(snap?.archive_pair);
     const pair=archive?snap.archive_pair:snap?.live_pair;
     const valid=!!pair&&(archive||pairedBalance(snap).state==="available");
