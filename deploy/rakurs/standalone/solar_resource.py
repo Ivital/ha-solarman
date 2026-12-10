@@ -702,6 +702,31 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
                 result["strategies"].append({"slot":slot,"plans":strategies})
     if params.get("basis")=="geometry_plane":
         result["site_strategy"]=site_strategy_summary(params,result.get("strategies",[]),result["arrays"])
+        # Refine only fixed-angle optimum near the coarse winner; keep seasonal
+        # DP on the bounded 5-degree grid. Same admitted source hours.
+        refined={}
+        for a in arrays:
+            if a["best_tilts"]:
+                center=int(a["best_tilts"][0])
+                refined[a["slot"]]={t:0. for t in range(max(0,center-4),min(95,center+4)+1)}
+        if refined:
+            fine_planes={(a["slot"],t):plane_key(a,t) for a in params["arrays"] for t in refined.get(a["slot"],{})}
+            fine_geom={k:prepared_geometry(*k[:2]) for k in set(fine_planes.values())}
+            for row in records:
+                stamp=row["stamp"];temp=temps.get(stamp)
+                if params["thermal"] and (temp is None or not math.isfinite(temp)):continue
+                daylight=[v for off in range(150,3600,300) if (v:=sun_vector(stamp+off,latitude,longitude))[2]>0] if needs_sun(row,params) else []
+                if needs_sun(row,params) and not daylight:continue
+                projected=prepared_projections(row,daylight,fine_geom,params["albedo"])
+                for a in params["arrays"]:
+                    for t in refined.get(a["slot"],{}):
+                        refined[a["slot"]][t]+=optimization_yield(projected[fine_planes[a["slot"],t]],a,params,temp)
+            for a in arrays:
+                grid=refined.get(a["slot"])
+                if not grid:continue
+                best=max(grid,key=grid.get)
+                a["fixed_refinement"]={"step_degrees":1,"tilt":best,"specific_kwh_kwp":round(grid[best],6),
+                    "candidate_tilts":list(grid),"hours":hours,"local_refinement_only":True}
     return result
 
 
@@ -829,9 +854,12 @@ def multiyear_optimization(years,params,path=DB,nasa_path=nasa.DB):
         arrays.append({"slot":slot,"baseline":{"tilt":a["tilt"],"specific_kwh_kwp":round(baseline,6) if sum(counts) else None},
                        "best_tilts":[t for t in candidates_grid if eligible and avg_total(best)>0 and math.isclose(avg_total(t),avg_total(best),rel_tol=1e-10,abs_tol=1e-8)],
                        "candidates":candidates,"monthly":monthly,"plans":plans})
-    return {**base,"state":"available" if sum(counts) else "no_data","hours":sum(counts),
+    result={**base,"state":"available" if sum(counts) else "no_data","hours":sum(counts),
             "annual_eligible":eligible,"complete":counts==expected,
             "monthly":[{"month":i+1,"hours":c,"expected_hours":e} for i,(c,e) in enumerate(zip(counts,expected))],"arrays":arrays}
+    if params.get("basis")=="geometry_plane":
+        result["site_strategy"]=site_strategy_summary(params,arrays,arrays)
+    return result
 
 
 def matched_year_report(year_a,year_b,params,path=DB,nasa_path=nasa.DB):
