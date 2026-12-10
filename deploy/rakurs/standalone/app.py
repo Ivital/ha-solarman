@@ -1873,10 +1873,34 @@ def balance_report(profile):
             "summary":summary,"sampling":{"method":"maximum_observed_gap_within_matched_windows","continuity_verified":False,"channels":sampling},"shared_comparison":shared_stats,"buckets":output}
 
 
+def bounded_site_counter_balance(day,period):
+    """Separate GEN-inclusive gross counter report, no legacy rollup reuse."""
+    from . import counter_estimates as ce
+    from .counter_calendar import hourly_windows,site_counter_calendar
+    from .paired_snapshot import physical_pair
+    devices=parallel_registered_devices()
+    if physical_pair(devices) is None:
+        return {"state":"unavailable","method":"site_counter_calendar_v1",
+                "reason":"unverified_physical_pair","scenarios":{},"aggregation_verified":False}
+    calendar=profile_bounds(day,period)
+    requests=[(slot,k) for slot in (1,2) for k in ce.SITE_COUNTERS]
+    cutoff,results,errors=ce.load_estimates(open_db,None,devices,requests,
+                                          hourly_windows(calendar),site_counters=True)
+    report=site_counter_calendar(calendar,cutoff,results,errors)
+    return {"period":period,"date":day.date().isoformat(),**report}
+
+
 @app.get("/api/v1/energy/balance")
 def energy_balance():
     day,period=energy_profile_request()
     method=request.args.get("method")
+    if method=="site-counter-v1":
+        try:
+            return jsonify(serialize(bounded_site_counter_balance(day,period)))
+        except (TimeoutError,pymysql.MySQLError):
+            LOGGER.warning("Site counter balance unavailable")
+            return jsonify({"state":"unavailable","method":"site_counter_calendar_v1",
+                            "reason":"archive_read_or_budget_unavailable","scenarios":{},"aggregation_verified":False})
     if method in ("bounded-v1","calendar-v1","branch-calendar-v1"):
         from .counter_estimates import balance
         try:
