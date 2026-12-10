@@ -70,13 +70,15 @@ def store(db,bundle):
         raise
     return counts
 
-def read_records(query,start,end,as_of,signature):
+def read_records(query,start,end,as_of,signature,*,include_history=False):
     if not start<end<=start+timedelta(days=366) or not re.fullmatch("[a-f0-9]{64}",signature):
         raise ValueError("Invalid period or signature")
     # Late retrospective evidence invalidates a day and both adjacent
     # interpolation brackets. Missing access to the provenance table is
     # deliberately an error, not permission to return stale results.
-    data=query("SELECT r.local_day,r.snapshot_utc,r.window_start_utc,r.window_end_utc,r.source_signature,r.report_json,"
+    # Calendar/month/year summaries must not transfer large bucket payloads.
+    payload="r.report_json" if include_history else "JSON_REMOVE(r.report_json, '$.history_buckets') AS report_json"
+    data=query("SELECT r.local_day,r.snapshot_utc,r.window_start_utc,r.window_end_utc,r.source_signature,"+payload+","
                "EXISTS (SELECT 1 FROM "+REPLAY_TABLE+" e WHERE e.device_id IN (1,2) "
                "AND e.observed_at_utc BETWEEN r.window_start_utc - INTERVAL 120 SECOND "
                "AND r.window_end_utc + INTERVAL 120 SECOND AND e.replayed_at_utc>=r.snapshot_utc "
