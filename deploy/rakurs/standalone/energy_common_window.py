@@ -57,7 +57,7 @@ class _SegmentCursor:
         return aa,bb
 
 
-def estimate_window(streams,lo,hi,*,site_grid=None):
+def estimate_window(streams,lo,hi,*,site_grid=None,include_extrema=False):
     """Legacy eight-stream estimate or explicitly selected GEN-inclusive boundary.
 
     A missing master GEN/CT stream excludes its time instead of assuming zero.
@@ -85,6 +85,7 @@ def estimate_window(streams,lo,hi,*,site_grid=None):
     n=0
     branch={k:[D(0),D(0)] for k in keys}
     net={ch:[D(0),D(0)] for ch in groups}
+    extrema={ch:[None,None] for ch in groups} if include_extrema else None
     cursors={k:_SegmentCursor(points[k],times[k],k[1] in ("pv","load"))
              for k in keys}
     for left,right in zip(knots,knots[1:]):
@@ -111,6 +112,9 @@ def estimate_window(streams,lo,hi,*,site_grid=None):
             pos,neg=signed_area(a,b,duration)
             net[ch][0]+=pos
             net[ch][1]+=neg
+            if include_extrema:
+                low,high=extrema[ch]
+                extrema[ch]=[min(a,b) if low is None else min(low,a,b),max(a,b) if high is None else max(high,a,b)]
     expected=seconds(hi-lo)
     result={"first":lo,"last":hi,"covered_seconds":covered,
             "excluded_seconds":expected-covered,"coverage_pct":covered*100/expected,
@@ -125,6 +129,8 @@ def estimate_window(streams,lo,hi,*,site_grid=None):
                       grid_source=site_grid,sign_verified=False,
                       incoming_kwh=None,outgoing_kwh=None,
                       physical_efficiency_verified=False)
+    if include_extrema:
+        result["covered_extrema_kw"]={ch:{"minimum":v[0],"maximum":v[1]} for ch,v in extrema.items()}
     if not n:
         return result
     def directional(v):

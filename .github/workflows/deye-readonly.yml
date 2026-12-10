@@ -1,7 +1,7 @@
 name: RAKURS infrastructure and protocol
 on:
   push:
-    branches: [main, "feature/rakurs-*", "fix/rakurs-*"]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
