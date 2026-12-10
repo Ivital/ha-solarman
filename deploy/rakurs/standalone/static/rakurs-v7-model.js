@@ -189,6 +189,7 @@
       archive_pair:archivePair,archive_pair_requested:config.archivePairRequested===true,live_pair:livePair,latest_devices:latestDevices,
       devices,sharedDevice,source:"MySQL",data_state:isLive?"live":validReadings.length?"archive":"missing",
       updated_at_utc:last,now_utc_ms:now,generated,system_verified:systemVerified,
+      collector_active:config.status?.collector_active===true?true:config.status?.collector_active===false?false:null,
       show_aggregate_pv:alignedPv&&devices.length===2&&devices[0].device_key!==devices[1].device_key&&devices.every(d=>!d.telemetry_error)&&sources.every(x=>freshPhysical(x.reading)&&x.reading.number>=0&&["кВт","kW"].includes(x.reading.unit)),
       pv_time_aligned:alignedPv,
       sources,reports,warnings,read_only:true,
@@ -855,6 +856,50 @@
       batch_id:pair.batchId,estimated:true,register_verified:false,
       physical_source:false,sign_verified:false,report_only:false});
   }
+  // One canonical operational projection. No independent latest field is
+  // permitted to masquerade as a total. Raw reports remain in snap.reports.
+  function systemProjection(snap){
+    const archive=verifiedArchivePairs.has(snap?.archive_pair);
+    const pair=archive?snap.archive_pair:snap?.live_pair;
+    const valid=!!pair&&(archive||pairedBalance(snap).state==="available");
+    const state=valid?(archive?"archive_pair":"live_pair"):"missing_pair";
+    const values={};
+    const make=(number,unit,times,scope="paired_estimate")=>Object.freeze({
+      number,unit,valid:Number.isFinite(number),key:null,scope,
+      quality:archive?"archive":"live",reported_quality:"estimated",
+      coordinate_at_utc:pair.at,observed_at_utc:null,
+      sample_times_utc:Object.freeze(times),batch_id:pair.batchId,
+      estimated:scope==="paired_estimate",physical_source:false,
+      register_verified:false,sign_verified:false,report_only:false});
+    if(valid){
+      for(const key of POWER_KEYS){
+        values[key]=make(pair.totals[key],"кВт",pair.devices.map(d=>d[key].observed_at_utc));
+      }
+      const soc=pair.devices[0].battery_soc;
+      values.battery_soc=make(NUM(soc.value_decimal),"%",[soc.observed_at_utc],"master_report");
+      const balance=archive?archiveTopologyBalance(pair):topologyBalance(snap);
+      if(balance.state==="available"&&balance.generator_source==="master_only")
+        values.generator_power=make(balance.totals.generator_power,"кВт",[balance.generator_at],"master_report");
+      if(!archive){
+        const p=snap.paired_snapshot,local=p.battery?.local;
+        if(p.battery?.state==="available"&&Array.isArray(local)&&local.length===2&&local.every((r,i)=>
+          r.device_id===i+1&&NUM(r.current_a)!==null&&Math.abs(NUM(r.current_a))<=1000)){
+          const current=local.reduce((n,r)=>n+NUM(r.current_a),0);
+          if(NUM(p.battery.current_a)!==null&&Math.abs(current-NUM(p.battery.current_a))<1e-7)
+            values.battery_current=make(current,"А",pair.devices.map(d=>d.battery_power.observed_at_utc));
+        }
+      }
+      return Object.freeze({state,at:pair.at,lastAt:pair.lastAt,batchId:pair.batchId,values:Object.freeze(values),balance});
+    }
+    return Object.freeze({state,at:null,lastAt:null,batchId:null,values:Object.freeze(values),balance:{state:"missing",physical_verified:false}});
+  }
+  function telemetryState(snap){
+    const system=systemProjection(snap);
+    const link=snap.collector_active===true?"Опитування активне":snap.collector_active===false?"Опитування неактивне":"Стан опитування невідомий";
+    const data=system.state==="live_pair"?"Узгоджений пакет":system.state==="archive_pair"?"Архівний пакет":
+      snap.data_state==="live"?"Свіжі окремі звіти · немає повного пакета":snap.data_state==="archive"?"Архівні звіти":"Немає даних";
+    return {link,data,pair:system.state,at:system.at};
+  }
   function overviewFlow(snap,key){
     const r=overviewReading(snap,key);
     if(!["paired_archive_estimate","paired_live_estimate"].includes(r?.scope))return reportedFlow(snap,key);
@@ -987,6 +1032,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
