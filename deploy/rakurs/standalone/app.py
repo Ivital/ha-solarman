@@ -485,16 +485,16 @@ def telemetry_observations():
         for d in devices:
             if not (d.get("member_verified") and d.get("transport_verified")):
                 continue
-            raw=one("SELECT /*+ MAX_EXECUTION_TIME(700) */ p.observed_at_utc "
+            raw=one("SELECT /*+ MAX_EXECUTION_TIME(700) */ p.observed_at_utc,p.id AS poll_id,p.ingest_source "
                     "FROM rakurs_modbus_poll_runs p "
                     "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
-                    "WHERE p.device_id=%s AND p.slave_id=%s AND p.ingest_source='rakurs_poll_worker' "
+                    "WHERE p.device_id=%s AND p.slave_id=%s AND p.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
                     "AND p.transport IN ('gateway','modbus-tcp') AND p.status='complete' AND p.quality='good' "
                     "AND p.request_count=p.response_count AND p.response_count>0 AND p.exception_count=0 "
                     "AND p.observed_at_utc >= %s "
                     "ORDER BY p.observed_at_utc DESC,p.id DESC LIMIT 1",
                     (d["id"],d.get("modbus_address"),now-timedelta(minutes=10)))
-            decoded=one("SELECT /*+ MAX_EXECUTION_TIME(700) */ m.observed_at_utc FROM rakurs_signals s "
+            decoded=one("SELECT /*+ MAX_EXECUTION_TIME(700) */ m.observed_at_utc,e.poll_id,e.frame_id,p.ingest_source FROM rakurs_signals s "
                 "STRAIGHT_JOIN rakurs_samples m FORCE INDEX(PRIMARY) ON m.device_id=%s AND m.signal_id=s.id "
                 "STRAIGHT_JOIN rakurs_decoder_bindings b FORCE INDEX(uq_decoder_signal) ON b.device_id=m.device_id AND b.signal_id=s.id "
                 "AND b.enabled=1 AND b.serial_number=%s "
@@ -503,10 +503,19 @@ def telemetry_observations():
                 "STRAIGHT_JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
                 "AND fs.observed_at_utc=e.observed_at_utc AND fs.quality='good' "
                 "AND fs.ingest_source='rakurs_verified_decoder' AND fs.value_decimal IS NOT NULL "
+                "STRAIGHT_JOIN rakurs_modbus_poll_runs p ON p.id=e.poll_id AND p.device_id=e.device_id "
+                "AND p.slave_id=%s AND p.transport IN ('gateway','modbus-tcp') AND p.quality='good' "
+                "AND p.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
+                "STRAIGHT_JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=p.id AND f.device_id=e.device_id "
+                "AND f.status='ok' AND f.function_code IN (3,4) "
+                "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
                 "WHERE s.signal_key='pv_power' AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
                 "AND m.value_decimal IS NOT NULL AND m.observed_at_utc >= %s "
-                "ORDER BY m.observed_at_utc DESC LIMIT 1",(d["id"],d.get("serial_number"),now-timedelta(minutes=10)))
+                "ORDER BY m.observed_at_utc DESC LIMIT 1",(d["id"],d.get("serial_number"),d.get("modbus_address"),now-timedelta(minutes=10)))
             result.append({"slot_no":d["slot_no"],"device_key":d["device_key"],
+                "raw_poll_id":(raw or {}).get("poll_id"),"raw_source":(raw or {}).get("ingest_source"),
+                "decoded_poll_id":(decoded or {}).get("poll_id"),"decoded_frame_id":(decoded or {}).get("frame_id"),
+                "decoded_raw_source":(decoded or {}).get("ingest_source"),
                 **telemetry_observation_state(datetime.now(timezone.utc).replace(tzinfo=None),(raw or {}).get("observed_at_utc"),(decoded or {}).get("observed_at_utc"))})
     except (pymysql.MySQLError, KeyError, TypeError):
         LOGGER.warning("Telemetry observation probe unavailable",exc_info=True)
@@ -4052,6 +4061,48 @@ def raw_capture_health(device, last):
     return result
 
 
+def latest_physical_read(device, now):
+    """Recent archived attempt from either commissioned source; never a process-health claim.
+
+    Keep the historical V64 candidate-review contract separate. A failed latest
+    attempt must not be replaced by an older successful one.
+    """
+    result = {"state":"not_observed","last_poll":None,"age_seconds":None,
+              "freshness_state":"no_data"}
+    if not (device.get("member_verified") and device.get("transport_verified")
+            and device.get("modbus_address") is not None):
+        return result
+    last = one(
+        "SELECT /*+ MAX_EXECUTION_TIME(700) */ p.id AS poll_id,p.observed_at_utc,"
+        "p.finished_at_utc,p.status,p.quality,p.response_count,p.exception_count,"
+        "p.transport,p.slave_id,p.poll_uid,p.ingest_source,p.request_count,"
+        "fp.poll_id AS fingerprint_poll_id FROM rakurs_modbus_poll_runs p "
+        "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+        "WHERE p.device_id=%s AND p.slave_id=%s "
+        "AND p.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
+        "AND p.transport IN ('gateway','modbus-tcp') AND p.observed_at_utc >= %s "
+        "ORDER BY p.observed_at_utc DESC,p.id DESC LIMIT 1",
+        (device["id"],device["modbus_address"],now-timedelta(minutes=10)))
+    if not last:
+        return result
+    stamp=last.get("observed_at_utc")
+    age=None
+    if isinstance(stamp,datetime):
+        if stamp.tzinfo is not None:
+            stamp=stamp.astimezone(timezone.utc).replace(tzinfo=None)
+        age=(now-stamp).total_seconds()
+    good=(last.get("status")=="complete" and last.get("quality")=="good"
+          and last.get("request_count")==last.get("response_count")
+          and (last.get("response_count") or 0)>0 and last.get("exception_count")==0)
+    state=("archive_unverified" if not last.get("fingerprint_poll_id") else
+           "archived_read_success" if good else "archived_read_failed")
+    freshness=("no_data" if age is None else "invalid_time" if age<0 else
+               "recent" if age<=120 else "delayed" if age<=600 else "stale")
+    return {"state":state,"last_poll":serialize(last),
+            "age_seconds":int(age) if age is not None and age>=0 else None,
+            "freshness_state":freshness}
+
+
 @app.get("/api/v1/parallel/health")
 def parallel_live_health():
     """Observation-only health: no connection/collector activity is inferred.
@@ -4067,7 +4118,7 @@ def parallel_live_health():
             "SELECT observed_at_utc,finished_at_utc,status,quality,"
             "response_count,exception_count,transport,slave_id,poll_uid,ingest_source,request_count "
             "FROM rakurs_modbus_poll_runs "
-            "WHERE device_id=%s AND ingest_source<>'rakurs_full_scan' "
+            "WHERE device_id=%s AND ingest_source='rakurs_poll_worker' "
             "ORDER BY observed_at_utc DESC,id DESC LIMIT 1",
             (device["id"],),
         )
@@ -4090,6 +4141,7 @@ def parallel_live_health():
             "freshness_state": freshness,
             "last_poll": serialize(last),
             "raw_capture": raw_capture_health(device,last),
+            "physical_read": latest_physical_read(device,now),
             "collector_process_confirmed": False,
         })
     return jsonify({
