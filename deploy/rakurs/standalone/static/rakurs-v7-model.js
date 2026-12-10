@@ -392,7 +392,7 @@
   async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{},aligned=false,branch=false){
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>31*86400000)
       throw Error("Common history supports up to 31 days");
-    let signature=null;
+    let signature=null,generatorContract=null;
     const buckets=[];
     const extra=["pv1","pv2","soc","soc-other"],channels=aligned?[...COMMON_CHANNELS,...extra,...(branch?BRANCH_CHANNELS:[])]:COMMON_CHANNELS;
     for(let left=start;left<end;){
@@ -410,6 +410,10 @@
       if(branch&&(report.branch_history!=="common_signed_mean_v1"||!Array.isArray(report.branch_channels)||report.branch_channels.length!==BRANCH_CHANNELS.length||BRANCH_CHANNELS.some(ch=>!report.branch_channels.includes(ch))))throw Error("Branch history unavailable");
       if(signature!==null&&signature!==report.source_signature)throw Error("Mixed history provenance");
       signature=report.source_signature;
+      const gen=aligned&&report.generator_history!==undefined;
+      if(gen&&(report.generator_history!=="verified_master_full_interval_v1"||report.generator_source!=="master_only"))throw Error("Invalid GEN history contract");
+      if(generatorContract!==null&&generatorContract!==gen)throw Error("Mixed GEN history provenance");
+      generatorContract=gen;
       // A live endpoint may clamp the final request to its observed cutoff.
       // A short nonfinal chunk or missing interior bucket is never accepted.
       const first=historyMicros(report.first),last=historyMicros(report.last);
@@ -459,6 +463,11 @@
             if(Math.abs(values[ch]-values[ch+"1"]-values[ch+"2"])>1e-7)throw Error("Branch sum mismatch");
           }
         }
+        if(gen){
+          const raw=b.generator_mean_kw,n=NUM(raw);
+          if(raw!==null&&(n===null||Math.abs(n)>120||b.state!=="full"))throw Error("Invalid GEN interval mean");
+          values.generator=n;
+        }
         buckets.push({lo,hi,values});
         cursor=hi;
       }
@@ -466,7 +475,7 @@
       left=right;
       progress(Math.ceil((left-start)/86400000),Math.ceil((end-start)/86400000));
     }
-    return Object.fromEntries(channels.map(ch=>[ch,buckets.map(b=>({
+    return Object.fromEntries((generatorContract?[...channels,"generator"]:channels).map(ch=>[ch,buckets.map(b=>({
       timestamp:microsStamp(b.lo+Math.floor((b.hi-b.lo)/2)),
       number:b.values[ch],unit:ch.startsWith("soc")?"%":"кВт",quality:aligned&&b.values[ch]===null?"missing":"estimated",
       intervalStart:b.lo,intervalEnd:b.hi
@@ -641,7 +650,7 @@
        historyMicros(report.start)!==start*1000||
        !Number.isSafeInteger(historyMicros(report.end))||historyMicros(report.end)>end*1000||
        historyMicros(report.end)<=start*1000)throw Error("Invalid paired history");
-    const keys=["pv1","pv2","load","battery","grid","soc","soc-other","pv"];
+    const keys=["pv1","pv2","load","battery","grid","soc","soc-other","pv","generator"];
     const series=Object.fromEntries(keys.map(k=>[k,[]]));
     let previous=-Infinity,complete=0;
     const ids=new Set(),archivePairs=[];
@@ -708,6 +717,7 @@
       })]))));
       const wide=p.capture_layout==="wide_v100";
       const generator=masterGenerator(p.generator_power_master,p.frame_ids[wide?0:4],t,last,wide);
+      put("generator",generator?.number??null,"кВт",generator?[generator.observed_at_utc]:[]);
       const pair=Object.freeze({state:"available",batchId:p.batch_id,at:microsStamp(t),lastAt:microsStamp(last),
         generator,devices:Object.freeze(pairDevices),totals:Object.freeze(Object.fromEntries(POWER_KEYS.map(k=>[k,NUM(p.totals[k])])))});
       verifiedArchivePairs.add(pair);archivePairs.push(pair);
@@ -949,7 +959,7 @@
   }
   // Keep layout preference validation independent of the DOM and storage.
   const OVERVIEW_KPIS=Object.freeze(["pv","load","battery","grid"]);
-  const OVERVIEW_SERIES=Object.freeze(["pv1","pv2","load","battery","grid","soc"]);
+  const OVERVIEW_SERIES=Object.freeze(["pv1","pv2","load","battery","grid","soc","generator"]);
   function overviewPreferences(input){
     const p=input&&typeof input==="object"?input:{};
     const unique=(items,allowed)=>[...new Set(items.filter(k=>allowed.includes(k)))];
@@ -957,14 +967,15 @@
     const selected=Array.isArray(p.series)?unique(p.series,OVERVIEW_SERIES):null;
     // V104: repair the historical default that silently hid grid and battery.
     // Preserve other explicit selections and honor all future legend choices.
-    const legacyDefault=p.seriesVersion!==3&&selected?.length===4&&["pv1","pv2","load","soc"].every(k=>selected.includes(k));
-    const visible=selected===null||legacyDefault?[...OVERVIEW_SERIES]:selected;
+    const legacyDefault=(p.seriesVersion??0)<3&&selected?.length===4&&["pv1","pv2","load","soc"].every(k=>selected.includes(k));
+    const priorFull=(p.seriesVersion??0)<4&&selected?.length===6&&OVERVIEW_SERIES.filter(k=>k!=="generator").every(k=>selected.includes(k));
+    const visible=selected===null||legacyDefault||priorFull?[...OVERVIEW_SERIES]:selected;
     return {
       hours:[24,72,168].includes(p.hours)?p.hours:24,
       motion:typeof p.motion==="boolean"?p.motion:true,
       scene:["standard","holo"].includes(p.scene)?p.scene:"standard",
       overlaySoc:p.overlaySoc===true,chartFirst:p.chartFirst===true,mobileKpis:p.mobileKpis===true,
-      seriesVersion:3,series:visible,
+      seriesVersion:4,series:visible,
       kpiOrder:[...order,...OVERVIEW_KPIS.filter(k=>!order.includes(k))],
       hiddenKpis:Array.isArray(p.hiddenKpis)?unique(p.hiddenKpis,OVERVIEW_KPIS):[],
       chartDensity:["compact","normal","large"].includes(p.chartDensity)?p.chartDensity:"normal",
