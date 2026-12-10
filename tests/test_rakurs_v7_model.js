@@ -362,3 +362,17 @@ assert.deepEqual(M.systemProjection(missingPair).values,{});
 assert.equal(M.telemetryState(missingPair).link,"Опитування активне");
 assert.equal(M.telemetryState(missingPair).data,"Немає даних");
 assert.equal(M.telemetryState(M.snapshot({devices:[],status:{collector_active:false}})).link,"Опитування неактивне");
+
+// Shared display and freshness retain signed zero, exact microseconds and missing values.
+assert.equal(M.formatNumber("2.874",3),"2,874");
+assert.equal(M.formatNumber(" ",3),"—");
+assert.equal(M.pairedMetricText({valid:true,number:2.874,unit:"кВт"}),"2,874 кВт");
+assert.equal(M.displayTime("2026-12-10T10:00:00.123456Z").endsWith(".123456"),true);
+const freshnessClock=Date.parse("2026-12-10T10:02:00Z");
+const f1=M.readingFreshness({valid:true,number:0,sample_times_utc:["2026-12-10T10:00:00Z","2026-12-10T10:01:59Z"]},freshnessClock);
+assert.equal(f1.state,"fresh");assert.equal(f1.oldest_seconds,120);
+assert.equal(M.readingFreshness({valid:true,sample_times_utc:["2026-12-10T09:59:59.999999Z"]},freshnessClock).state,"stale");
+assert.equal(M.readingFreshness({valid:true,observed_at_utc:"2026-12-10T10:02:00.000001Z"},freshnessClock).state,"invalid_time");
+assert.equal(M.readingFreshness({valid:true,sample_times_utc:[]},freshnessClock).state,"missing");
+assert.equal(M.readingFreshness({valid:false,number:0},freshnessClock).state,"missing");
+console.log("RAKURS_V166_SHARED_FORMAT_AND_FRESHNESS=PASS");
