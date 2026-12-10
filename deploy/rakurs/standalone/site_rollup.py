@@ -28,6 +28,12 @@ def record(day,report):
     data={"schema":SCHEMA,"date":day.isoformat(),"first":lo,"last":last,
           "source_signature":report["source_signature"],"source_cutoff_utc":report["source_cutoff_utc"],
           "scenarios":{scope:{k:v for k,v in report["scenarios"][scope].items() if k!="buckets"} for scope in SCOPES}}
+    # Optional extension: old readers and summary-only rows remain compatible.
+    from .site_history_materialized import encode,PayloadTooLarge
+    try:
+        data["history_buckets"]=encode(report)
+    except PayloadTooLarge:
+        data["history_buckets_omitted"]="payload_limit"
     validate(data,day)
     return data
 
@@ -68,6 +74,9 @@ def validate(row,day):
         outgoing=v["load"][0]+v["battery"][1]+v["grid"][1]+v["generator"][1]
         if any(abs(finite(s[k])-x)>TOL for k,x in (("incoming_kwh",incoming),("outgoing_kwh",outgoing),("residual_kwh",incoming-outgoing))):
             raise ValueError("Inconsistent residual")
+    if "history_buckets" in row:
+        from .site_history_materialized import decode
+        decode(row)
     return last,sig
 
 def aggregate(records,day,period,as_of,signature):

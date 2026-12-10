@@ -3704,7 +3704,7 @@ def parallel_site_history():
     if fmt not in ("json","csv") or not start<end<=start+MAX_WINDOW:
         abort(400,description="Спільна історія: до 25 годин, JSON або CSV")
     try:
-        report=load(open_db,parallel_registered_devices(),start,end)
+        report=load(open_db,parallel_registered_devices(),start,end,use_materialized=True)
     except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
         LOGGER.warning("Site history unavailable")
         return jsonify({"state":"unavailable","method":METHOD,"reason":"archive_read_or_budget_unavailable","scenarios":{}})

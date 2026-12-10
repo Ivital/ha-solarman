@@ -914,7 +914,8 @@ def check_pv_topology(browser, base, server):
                     assert diagram.locator(f'[data-tracker-branch="{branch}"] [data-flow-kw]').get_attribute("data-flow-kw")==expected
                 assert diagram.locator('[data-tracker-branch="2-2"]').count()==0
                 assert diagram.locator("[data-node=generator]").count()==1
-                assert diagram.locator("[data-flow=generator]").count()==0
+                assert diagram.locator("[data-flow=generator]").count()==1
+                assert diagram.locator("[data-flow=generator]").get_attribute("data-flow-kw") is None
                 diagram.locator("[data-node=generator]").click()
                 assert page.locator("[data-generator-detail]").count()==2
                 assert "Generator Input" in page.get_by_role("dialog").inner_text()
@@ -1257,6 +1258,10 @@ def run():
                 assert "1,304 кВт" in frame_balance.inner_text()
                 # pretty() uses maximumFractionDigits, not fixed decimals.
                 assert "GEN MASTER: 1 кВт" in frame_balance.inner_text(), frame_balance.inner_text()
+                gen=page.locator(".rv7-desktop [data-flow=generator]")
+                assert gen.get_attribute("data-flow-kw")=="1"
+                assert page.locator(".rv7-desktop [data-motion=generator][data-direction=forward]").count()==1
+                assert "1 кВт" in page.locator(".rv7-desktop [data-node=generator]").inner_text()
                 assert frame_balance.locator(".rv7-frame-value").count()==3
                 assert frame_balance.get_attribute("data-review")=="true"
                 assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and
@@ -1266,6 +1271,8 @@ def run():
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
                 assert page.locator(".rv7-frame-value").count()==0
                 assert "GEN MASTER" in page.locator(".rv7-frame-balance").inner_text()
+                assert page.locator(".rv7-desktop [data-flow=generator]").get_attribute("data-flow-kw") is None
+                assert page.locator(".rv7-desktop [data-motion=generator]").count()==0
                 server.scenario="paired-invalid"
                 page.reload(wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)

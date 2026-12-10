@@ -1,7 +1,7 @@
 "use strict";
 /* Route-local analytics, with shared range and API ownership in the core. */
 (function(root){
-  function create({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges,readSiteHistory}){
+  function create({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges,readSiteHistory,readTrendAligned}){
 let hourlyCompare=false;
 function renderHourlyBalance(host,cycle,range){
   const metrics=[["pv","Генерація PV","#e5ad26"],["grid_import_total","Імпорт","#4382d2"],["battery_discharge_total","Розряд АКБ","#198b80"],["load_energy_total","Навантаження","#67778f"],["battery_charge_total","Заряд АКБ","#44b7ac"],["grid_export_total","Експорт","#9c78bc"]];
@@ -185,7 +185,7 @@ async function renderTrends(cycle) {
   // below the energy profile; do not make DOM order depend on API latency.
   const trends=renderTrendDeck(cycle,72,false,devices[0]?.device_key);
   const energy=element("section","product-analytics product-counter-report");
-  const comparison=renderComparativeAnalytics(cycle,devices,energy);
+  const comparison=renderComparativeAnalytics(cycle,devices,energy,trends);
   const balance=element("section","product-analytics hourly-balance");main.appendChild(balance);
   const scope=siteScope();
   if(scope)renderSiteHourly(balance,cycle,ranges.analysis,scope);else renderHourlyBalance(balance,cycle,ranges.analysis);
@@ -198,7 +198,7 @@ async function renderTrends(cycle) {
 }
 
 // Independent report comparison and observed energy counters, on existing Graphs route.
-async function renderComparativeAnalytics(cycle,devices,energy){
+async function renderComparativeAnalytics(cycle,devices,energy,trends){
   const panelRoot=element("section","product-analytics product-device-comparison");
   const head=element("div","product-analytics-head");
   add(head,element("h2","","Порівняння Deye №1 і №2"),element("p","subtle","Спільний часовий інтервал і масштаб; окремі звіти обох Deye, не системні підсумки."));
@@ -236,8 +236,10 @@ async function renderComparativeAnalytics(cycle,devices,energy){
           return {observed_at_utc:p.timestamp,value_decimal:field?.value_decimal??null,unit:metric[2],quality:field?"estimated":"missing",source_kind:"physical_batch_coordinate",batch_id:p.batchId,sample_times_utc:field?[field.observed_at_utc]:[],breakBefore:p.breakBefore};
         })}));
       }
-      const load=["pv_power","battery_soc"].includes(metric[0])?M.loadAlignedHistory:M.loadBranchHistory;
-      const report=await load((a,b)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(a)+"&end="+encodeURIComponent(b)),start,end,cancelled);
+      const report=["pv_power","battery_soc"].includes(metric[0])?
+        await readTrendAligned({start,end},cycle):
+        await M.loadBranchHistory((a,b)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(a)+"&end="+encodeURIComponent(b)),start,end,cancelled);
+      if(cancelled())throw Error("Cancelled history");
       return devices.map(d=>{
         const slot=Number(d.slot_no);
         if(![1,2].includes(slot))throw Error("Invalid comparison slot");
@@ -355,7 +357,10 @@ async function renderComparativeAnalytics(cycle,devices,energy){
     }
   }
   selector.addEventListener("change",compare);period.addEventListener("change",report);
-  await Promise.allSettled([compare(),report()]);
+  // Counter reports must not compete with the first paint of the time series.
+  // Explicit user selection can still start a report immediately.
+  totals.appendChild(element("p","subtle","Очікування завантаження основних графіків…"));
+  await Promise.allSettled([compare(),Promise.resolve(trends).then(()=>{if(current(cycle)&&energyNo===0)return report();})]);
 }
     return Object.freeze({renderTrends});
   }

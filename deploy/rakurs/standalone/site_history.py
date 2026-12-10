@@ -77,6 +77,10 @@ def build(streams,lo,hi):
             "totals":totals if covered else None,"incoming_kwh":incoming if covered else None,
             "outgoing_kwh":outgoing if covered else None,
             "residual_kwh":incoming-outgoing if covered else None}
+    return report_contract(lo,hi,scenarios)
+
+
+def report_contract(lo,hi,scenarios):
     return {"method":METHOD,"start":lo,"end":hi,"timezone":"UTC","interval":"half_open",
         "bucket_seconds":300,"power_unit":"kW","energy_unit":"kWh","generator_source":"master_only",
         "sign_verified":False,"aggregation_verified":False,"physical_loss_verified":False,
@@ -94,7 +98,7 @@ def source_signature(devices,selected):
               [(slot,ch,b["field_key"],b["mapping_revision"]) for (slot,ch),b in sorted(selected.items())]]
     return hashlib.sha256(json.dumps(identity,separators=(",",":"),sort_keys=True).encode()).hexdigest()
 
-def load(open_db,devices,lo,hi,*,budget_seconds=8):
+def load(open_db,devices,lo,hi,*,budget_seconds=8,use_materialized=False):
     if not lo<hi<=lo+MAX_WINDOW:raise ValueError("Bounded site history required")
     if not 8<=budget_seconds<=20:raise ValueError("Invalid history budget")
     pair=physical_pair(devices)
@@ -119,19 +123,70 @@ def load(open_db,devices,lo,hi,*,budget_seconds=8):
         if hi<=lo:return {"state":"future","method":METHOD,"scenarios":{}}
         selected=select_bindings(query,devices,common_only=True,site_balance=True)
         signature=source_signature(devices,selected)
-        streams={k:query_common_points(query,b,lo,hi,cutoff,strict_span=True) for k,b in selected.items()}
-        sources=[{"slot":k[0],"channel":k[1],"field_key":b["field_key"],
-                  "mapping_revision":b["mapping_revision"],"rows":len(streams[k]),
-                  "rejected_rows":sum(not v.is_finite() for _,v in streams[k])}
-                 for k,b in sorted(selected.items())]
-        read_done=monotonic()
-        report=build(streams,lo,hi)
-        build_done=monotonic()
-        if monotonic()-started>budget_seconds:raise TimeoutError("Site history budget")
-        return dict(report,source_cutoff_utc=cutoff,source_signature=signature,sources=sources,
-                    performance={"sql_calls":queries,"elapsed_ms":round((build_done-started)*1000,2),
-                                 "read_ms":round((read_done-started)*1000,2),
-                                 "build_ms":round((build_done-read_done)*1000,2)})
+        def raw(a,b):
+            streams={k:query_common_points(query,binding,a,b,cutoff,strict_span=True) for k,binding in selected.items()}
+            sources=[{"slot":k[0],"channel":k[1],"field_key":binding["field_key"],
+                      "mapping_revision":binding["mapping_revision"],"rows":len(streams[k]),
+                      "rejected_rows":sum(not v.is_finite() for _,v in streams[k])}
+                     for k,binding in sorted(selected.items())]
+            read_done=monotonic()
+            report=build(streams,a,b)
+            return report,sources,read_done
+        # V2 uses the existing isolated daily rollup worker. Keep the
+        # default raw loader unchanged for commissioning and rollup builds.
+        cached={}
+        if use_materialized and hi-lo>=timedelta(minutes=30):
+            from pymysql import MySQLError
+            from .site_rollup_store import read_records
+            from .energy_period_rollup import ZONE
+            from .site_history_materialized import materialized,partition,summarize
+            first=lo.replace(tzinfo=timezone.utc).astimezone(ZONE).date()
+            last=(hi-timedelta(microseconds=1)).replace(tzinfo=timezone.utc).astimezone(ZONE).date()+timedelta(days=1)
+            try:
+                rows,_=read_records(query,first,last,cutoff,signature,include_history=True)
+                cached=materialized(rows,lo,hi,cutoff)
+            except (MySQLError,ValueError,KeyError,TypeError,ArithmeticError):
+                cached={}
+            if cached:
+                parts=partition(bounds(lo,hi),cached)
+                # Many small uncovered pieces would cost more than one raw
+                # read. Avoid fragmented recomputation and preserve budgets.
+                if sum(item is None for _,_,item in parts)>3 or len(cached)<len(list(bounds(lo,hi)))/2:
+                    cached={}
+        if not cached:
+            report,sources,read_done=raw(lo,hi)
+            build_done=monotonic()
+            if build_done-started>budget_seconds:raise TimeoutError("Site history budget")
+            return dict(report,source_cutoff_utc=cutoff,source_signature=signature,sources=sources,
+                        performance={"sql_calls":queries,"elapsed_ms":round((build_done-started)*1000,2),
+                                     "read_ms":round((read_done-started)*1000,2),
+                                     "build_ms":round((build_done-read_done)*1000,2)})
+        assembled={scope:[] for scope in SCOPES}
+        snapshots=[]
+        raw_parts=0
+        for a,b,item in parts:
+            if item is None:
+                partial,_,_=raw(a,b)
+                for scope in SCOPES:
+                    assembled[scope].extend(dict(bucket,history_origin="raw",snapshot_cutoff_utc=cutoff) for bucket in partial["scenarios"][scope]["buckets"])
+                raw_parts+=1
+            else:
+                pair,snapshot=item
+                snapshots.append(snapshot)
+                for scope in SCOPES:
+                    assembled[scope].append(dict(pair[scope],history_origin="materialized",snapshot_cutoff_utc=snapshot))
+        # Rebuild totals from the identical selected bucket objects, never
+        # from averages, and label the separate materialized cutoffs.
+        report=report_contract(lo,hi,{scope:summarize(scope,assembled[scope],lo,hi) for scope in SCOPES})
+        done=monotonic()
+        if done-started>budget_seconds:raise TimeoutError("Site history budget")
+        return dict(report,source_cutoff_utc=cutoff,source_signature=signature,
+                    history_origin="persisted_v2_with_exact_raw_edges",
+                    materialized_buckets=len(snapshots),materialized_oldest_snapshot_utc=min(snapshots),
+                    materialized_newest_snapshot_utc=max(snapshots),
+                    historical_replay_guard="recorded_provenance_and_120s_brackets",
+                    unlogged_late_decode_rechecked_by_rollup=True,
+                    performance={"sql_calls":queries,"elapsed_ms":round((done-started)*1000,2),"raw_parts":raw_parts})
     finally:
         try:db.rollback()
         finally:db.close()
@@ -142,7 +197,8 @@ def csv_rows(report):
     writer=csv.writer(stream,lineterminator="\r\n")
     header=["method","source_signature","grid_scope","generator_scope","start_utc","end_utc",
             "state","covered_seconds","expected_seconds","channel","mean_kw",
-            "covered_min_kw","covered_max_kw","positive_kwh","negative_kwh"]
+            "covered_min_kw","covered_max_kw","positive_kwh","negative_kwh",
+            "history_origin","snapshot_cutoff_utc"]
     writer.writerow(header)
     for scope in SCOPES:
         for b in report.get("scenarios",{}).get(scope,{}).get("buckets",[]):
@@ -150,5 +206,6 @@ def csv_rows(report):
                 c=b["channels"][ch]
                 writer.writerow([METHOD,report.get("source_signature",""),scope,"master_only",
                     stamp(b["start"]),stamp(b["end"]),b["state"],b["covered_seconds"],b["expected_seconds"],ch,
-                    c["mean_kw"],c["covered_min_kw"],c["covered_max_kw"],c["positive_kwh"],c["negative_kwh"]])
+                    c["mean_kw"],c["covered_min_kw"],c["covered_max_kw"],c["positive_kwh"],c["negative_kwh"],
+                    b.get("history_origin","raw"),stamp(b.get("snapshot_cutoff_utc",report["source_cutoff_utc"])) if report.get("source_cutoff_utc") else ""])
     return stream.getvalue()
