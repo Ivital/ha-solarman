@@ -671,7 +671,8 @@ class Handler(BaseHTTPRequestHandler):
                     points.append({"batch_id":batch,"at":utc(t),"last_at":utc(t+timedelta(milliseconds=600)),
                                    "state":"available","capture_layout":"wide_v100","wire_verified":True,
                                    "estimated":True,"aggregation_verified":False,"frame_ids":[1,2,3,4],
-                                   "devices":devices,"totals":{"pv_power":3,"load_power":6,"grid_power":-1.5,"battery_power":.75}})
+                                   "devices":devices,"totals":{"pv_power":3,"load_power":6,"grid_power":-1.5,"battery_power":.75},
+                                   "generator_power_master":{"value":1234,"unit":"W","frame_id":1,"mapping_revision":"a"*64,"observed_at_utc":utc(t)} if i==0 else None})
             complete=sum(p["state"]=="available" for p in points)
             self.reply({"scope":"physical_paired_history","method":"physical_batch_v1","time_axis":"first_request_utc",
                         "start":utc(start),"end":utc(end),"aggregation_verified":False,"physical_loss_verified":False,
@@ -706,7 +707,8 @@ class Handler(BaseHTTPRequestHandler):
                     "channels":{k:{"mean_kw":None if missing else v} for k,v in values.items()},
                     "aligned_values":{"pv1":None if missing else 5.1,"pv2":None if missing else 5.43,
                                       "soc":None if scenario=="empty" else 71,"soc-other":None if scenario=="empty" else 72},
-                    "branch_values":{k:None if missing else v for k,v in {"load1":6.1,"load2":7.116,"battery1":-1.2,"battery2":-1.485,"grid1":0.5,"grid2":values["grid"]-0.5}.items()}})
+                    "branch_values":{k:None if missing else v for k,v in {"load1":6.1,"load2":7.116,"battery1":-1.2,"battery2":-1.485,"grid1":0.5,"grid2":values["grid"]-0.5}.items()},
+                    **({"generator_mean_kw":None if missing else (0,-1.5,2)[len(buckets)%3]} if scenario=="gen-history" else {})})
                 t=finish
             self.reply({"signal_key":key,"scope":"common_eight_stream_history",
                 "method":"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
@@ -717,6 +719,7 @@ class Handler(BaseHTTPRequestHandler):
                 "branch_history":"common_signed_mean_v1","branch_channels":["load1","load2","battery1","battery2","grid1","grid2"],
                 "state":"unavailable" if all(b["state"]=="missing" for b in buckets) else "estimated",
                 "first":utc(start),"last":utc(end),"buckets":buckets,
+                **({"generator_history":"verified_master_full_interval_v1","generator_source":"master_only"} if scenario=="gen-history" else {}),
                 **({"history_grid":"utc5_clipped_v1"} if grid else {})})
         elif path == "/api/v1/history/range" and args.get("device") and "start" in args:
             key=args.get("key",[""])[0]
@@ -1019,6 +1022,16 @@ def run():
                     print("RAKURS_V173_MISSING_LIVE_CORE_HISTORY_AVAILABLE=PASS")
                 finally:
                     isolated.close()
+                gen_context=browser.new_context(viewport={"width":1440,"height":900})
+                try:
+                    server.scenario="gen-history"
+                    gen_page=gen_context.new_page();gen_page.goto(base+"/",wait_until="load")
+                    gen_page.locator(".rv7-echarts[data-engine=echarts]").wait_for(timeout=20000)
+                    assert gen_page.locator(".rv7-series-button[data-series=generator]").get_attribute("aria-pressed")=="true"
+                    assert gen_page.locator(".rv7-echarts").evaluate("""el=>{const lines=echarts.getInstanceByDom(el).getOption().series;const gen=lines.find(s=>s.id===\'generator\'),pv=lines.find(s=>s.id===\'pv1\');return gen&&gen.data.map(p=>p[0]).join(\',\')===pv.data.map(p=>p[0]).join(\',\')&&gen.data.some(p=>p[1]===0)&&gen.data.some(p=>p[1]===-1.5);}""")
+                finally:
+                    server.scenario="normal"
+                    gen_context.close()
                 check_pv_topology(browser, base, server)
                 pwa=browser.new_context(viewport={"width":390,"height":844})
                 page=pwa.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
@@ -1049,6 +1062,7 @@ def run():
                     page.wait_for_function("""()=>document.querySelector(".rv7-note")?.textContent.includes("Спільна координата фізичного пакета")&&document.querySelector(".rv7-echarts[data-engine=echarts]")""",timeout=20000)
                     assert "Неповних пакетів: 1" in page.locator(".rv7-history-error").inner_text()
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();const lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===3&&s.data[1][1]===null)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const lines=echarts.getInstanceByDom(el).getOption().series;const gen=lines.find(s=>s.id===\'generator\'),pv=lines.find(s=>s.id===\'pv1\');return gen&&gen.data.map(p=>p[0]).join(\',\')===pv.data.map(p=>p[0]).join(\',\')&&gen.data[0][1]===1.234&&gen.data[1][1]===null&&gen.data[2][1]===null;}""")
                     print("RAKURS_V100_9A_PHYSICAL_BATCH_CHART_AXIS=PASS")
                     # A physically empty short interval must not silently
                     # become an interval average or independent device history.
@@ -1084,7 +1098,7 @@ def run():
                     assert common[0]["start"]==["2026-11-24T00:16:18.000Z"],common
                     assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===289)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
-                    assert page.evaluate("""()=>JSON.parse(localStorage.getItem(\'rakurs.overview.preferences\')).seriesVersion===3""")
+                    assert page.evaluate("""()=>JSON.parse(localStorage.getItem(\'rakurs.overview.preferences\')).seriesVersion===4""")
                     assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                     print("RAKURS_V104_LEGACY_GRID_VISIBILITY_MIGRATION=PASS")
                     print("RAKURS_V103_3_UTC_GRID_EXACT_RANGE=PASS")
