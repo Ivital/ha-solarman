@@ -548,7 +548,7 @@
       // Keep provenance for the CSV and graph from the same immutable response.
       for(const bucket of part.scenario.buckets){
         const origin=bucket.history_origin??"raw",cutoff=bucket.snapshot_cutoff_utc??raw.source_cutoff_utc??null;
-        if(!["raw","materialized"].includes(origin)||(cutoff!==null&&historyMicros(cutoff)===null)||
+        if(!["raw","materialized"].includes(origin)||(cutoff!==null&&!Number.isSafeInteger(historyMicros(cutoff)))||
           (origin==="materialized"&&(cutoff===null||historyMicros(cutoff)<historyMicros(bucket.end)+120000000)))throw Error("Invalid materialized interval provenance");
         buckets.push({...bucket,history_origin:origin,snapshot_cutoff_utc:cutoff});
       }
