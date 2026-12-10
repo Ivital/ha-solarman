@@ -26,6 +26,10 @@ BRACKET = timedelta(seconds=120)
 TOL = D("0.000000001")
 
 
+class PayloadTooLarge(ValueError):
+    """Optional materialization may be omitted without losing daily totals."""
+
+
 def number(value):
     if isinstance(value, bool) or value is None:
         raise ValueError("Expected finite decimal")
@@ -44,10 +48,10 @@ def encode(report):
                      default=str, sort_keys=True, separators=(",", ":"),
                      allow_nan=False).encode()
     if len(raw) > MAX_PLAIN:
-        raise ValueError("Oversized V2 daily history")
+        raise PayloadTooLarge("Oversized V2 daily history")
     payload = base64.b64encode(zlib.compress(raw, 6)).decode("ascii")
     if len(payload) > MAX_ENCODED:
-        raise ValueError("Oversized compressed V2 daily history")
+        raise PayloadTooLarge("Oversized compressed V2 daily history")
     return {"schema": SCHEMA, "sha256": hashlib.sha256(raw).hexdigest(),
             "payload": payload}
 
