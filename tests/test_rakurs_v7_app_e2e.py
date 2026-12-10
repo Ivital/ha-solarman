@@ -1296,8 +1296,20 @@ def run():
                 assert frame_balance.get_attribute("data-review")=="true"
                 assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and
                            parse_qs(urlsplit(path).query).get("paired")==["1"] for verb,path in server.calls)
-                server.scenario="paired-gen-missing"
+                # Same commissioned pair on the parallel route, not independent latest.
+                page.goto(base+"/#/parallel",wait_until="load")
+                page.locator(".pair-live-balance").wait_for(timeout=20000)
+                assert "1,304 кВт" in page.locator(".pair-live-balance").inner_text()
+                assert "GEN MASTER" in page.locator(".pair-live-balance").inner_text()
+                assert "2,87 кВт" in page.locator(".pair-shared").filter(has_text="Навантаження").inner_text()
+                assert "80 %" in page.locator(".pair-shared").filter(has_text="Заряд АКБ").inner_text()
+                server.scenario="paired-invalid"
                 page.reload(wait_until="load")
+                page.locator(".pair-live-balance").wait_for(timeout=20000)
+                assert all(v=="—" for v in page.locator(".pair-shared > strong").all_text_contents())
+                assert "немає повного пакета" in page.locator(".pair-provenance").inner_text()
+                server.scenario="paired-gen-missing"
+                page.goto(base+"/",wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
                 assert page.locator(".rv7-frame-value").count()==0
                 assert "GEN MASTER" in page.locator(".rv7-frame-balance").inner_text()
