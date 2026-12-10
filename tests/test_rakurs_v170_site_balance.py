@@ -121,7 +121,10 @@ class SiteBalanceTests(unittest.TestCase):
         self.assertIn("p.exception_count=0",sql)
         self.assertIn("f.start_address<=%s",sql)
         self.assertIn("f.start_address+f.requested_count>=%s",sql)
-        self.assertEqual(params[-3:],(664,668,audit.MAX_ROWS+1))
+        self.assertEqual(params[2:4],(664,668))
+        self.assertEqual(params[-1],audit.MAX_ROWS+1)
+        self.assertIn("CASE WHEN EXISTS",sql)
+        self.assertIn("ELSE NULL END AS v",sql)
 
     def test_site_audit_caps_end_and_uses_strict_brackets(self):
         s=fixture()
