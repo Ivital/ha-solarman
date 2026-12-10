@@ -1032,6 +1032,8 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const summary=element("summary","","Таблиця лічильників");
   showTable.appendChild(summary);
   add(head,element("h2","","Профіль енергії"),tools);add(host,head,body);
+  const overviewBalance=state.route==="overview"?element("section","rakurs-energy-shares overview-site-balance"):null;
+  if(overviewBalance)host.appendChild(overviewBalance);
   let revision=0,started=false,selected=null,focusStamp=null,focusGraph=null,lazyObserver=null;
   function stopLazy(){
     const owned=lazyObserver;
@@ -1082,11 +1084,34 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     panel.appendChild(element("p","subtle","Це баланс збережених показів, а не доказ джерела заряджання АКБ. Спільні канали — валова сума приростів обох гілок Deye. Межі можуть бути оцінені; неповні періоди не масштабуються."));
     return panel;
   }
+  async function refreshOverviewBalance(mode,value,token){
+    if(!overviewBalance)return;
+    overviewBalance.replaceChildren(element("h3","","Спільний енергобаланс · GEN MASTER"),element("p","subtle","Читання Rollup V2…"));
+    try{
+      const r=await api("/parallel/site-rollup?"+new URLSearchParams({period:mode,date:value}));
+      if(!current(cycle)||token!==revision||!host.isConnected)return;
+      const s=r?.scenarios?.native_branch_sum,M=window.RakursV7Model;
+      if(r?.cache!=="persisted_v2"||r.period!==mode||r.date!==value||!s||!M?.SITE_ENERGY_KEYS)throw Error("Invalid V2 report");
+      const elapsed=Number(r.elapsed_seconds),covered=Number(s.covered_seconds);
+      if(!Number.isFinite(elapsed)||!Number.isFinite(covered)||covered<0||covered>elapsed)throw Error("Invalid V2 coverage");
+      overviewBalance.replaceChildren(element("h3","","Спільний енергобаланс · GEN MASTER"));
+      const pct=elapsed>0?pretty(100*covered/elapsed,2)+"%":"—";
+      overviewBalance.appendChild(element("p","subtle","Rollup V2 · сума нативних гілок мережі. Покрито "+pretty(covered/3600,3)+" із "+pretty(elapsed/3600,3)+" год ("+pct+") до "+time(r.last)+". Майбутній час не входить до знаменника."));
+      const day=mode==="day"?s.days?.find(d=>d.date===value):null;
+      if(day?.data_end_utc)overviewBalance.appendChild(element("p","subtle","Межа готового архіву: "+time(day.data_end_utc)+". Нові виміри після цієї межі ще не враховані."));
+      if(!s.totals||covered===0){overviewBalance.appendChild(element("p","subtle","Немає придатного спільного покриття. Енергія не дорівнює нулю."));return;}
+      for(const [label,v] of [...M.SITE_ENERGY_KEYS.map(([ch,k,label])=>[label,s.totals?.[ch]?.[k]??null]),["Надходження",s.incoming_kwh],["Використання",s.outgoing_kwh],["Нев’язка",s.residual_kwh]]){
+        const row=element("div","rakurs-energy-share-head");add(row,element("span","",label),element("strong","",fmt(v)));overviewBalance.appendChild(row);
+      }
+      overviewBalance.appendChild(element("p","subtle","Оцінка за спільними покритими відрізками, включно з GEN; не підсумовувати з окремим профілем лічильників. Фізичну межу і знак CT ще не підтверджено; нев’язка не є виміряними втратами."));
+    }catch(_error){if(current(cycle)&&token===revision&&host.isConnected)overviewBalance.replaceChildren(element("h3","","Спільний енергобаланс · GEN MASTER"),createEmpty("Rollup V2 недоступний","Немає придатного звіту за вибраний період. Інший метод не підставляється."));}
+  }
   async function refresh(){
     if(!current(cycle)||!host.isConnected)return;
     started=true;focusGraph=null;const token=++revision,mode=periodSelect.value||"day",value=date.value;
     if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return;
     body.replaceChildren(element("p","subtle","Читання енергетичних лічильників…"));
+    if(overviewBalance)refreshOverviewBalance(mode,value,token);
     const scope=state.route==="trends"&&["native_branch_sum","master_external_ct"].includes(state.trendHistoryScope)?state.trendHistoryScope:null;
     if(scope){
       const query=d=>"/parallel/site-rollup?"+new URLSearchParams({period:mode,date:d});
