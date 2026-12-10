@@ -6,8 +6,8 @@ set -Eeuo pipefail
 umask 077
 
 MODE="${1:---check}"
-[[ "$MODE" == "--check" || "$MODE" == "--apply" ]] || {
-  echo "Usage: deploy_parallel_ui.sh [--check|--apply]" >&2
+[[ "$MODE" == "--check" || "$MODE" == "--check-contract" || "$MODE" == "--apply" ]] || {
+  echo "Usage: deploy_parallel_ui.sh [--check|--check-contract|--apply]" >&2
   exit 2
 }
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -97,9 +97,9 @@ test "$(git hash-object "$HERE/static/vendor/echarts-6.1.0.common.min.js")" = 43
 if command -v node >/dev/null 2>&1; then
   node --check "$HERE/static/rakurs-chart.js"
   node --check "$HERE/static/rakurs-product-charts.js"
-  node tests/test_rakurs_product_charts.js
+  if [[ "$MODE" != "--check-contract" ]]; then node tests/test_rakurs_product_charts.js; fi
   node --check "$HERE/static/vendor/echarts-6.1.0.common.min.js"
-  node tests/test_rakurs_chart.js
+  if [[ "$MODE" != "--check-contract" ]]; then node tests/test_rakurs_chart.js; fi
   node --check "$HERE/static/rakurs-register-routes.js"
   node --check "$HERE/static/rakurs-event-routes.js"
   node --check "$HERE/static/rakurs-system-routes.js"
@@ -115,22 +115,22 @@ if command -v node >/dev/null 2>&1; then
   node --check "$HERE/static/rakurs-mobile-nav-20261126.js"
   node --check "$HERE/static/rakurs-v7-model.js"
   node --check "$HERE/static/rakurs-v7.js"
-  node tests/test_rakurs_v7_model.js
-  node tests/test_rakurs_mobile_nav.js
-  node tests/test_rakurs_clarity_ui.js
+  if [[ "$MODE" != "--check-contract" ]]; then node tests/test_rakurs_v7_model.js; fi
+  if [[ "$MODE" != "--check-contract" ]]; then node tests/test_rakurs_mobile_nav.js; fi
+  if [[ "$MODE" != "--check-contract" ]]; then node tests/test_rakurs_clarity_ui.js; fi
 fi
 bash -n "$HERE/audit_parallel_host_readonly.sh"
 bash -n "$HERE/audit_site_full_readonly.sh"
 python3 -m py_compile "$HERE/app.py" "$HERE/auth.py" "$HERE/mfa.py" "$HERE/parallel_support.py" \
   "$HERE/modbus_archive.py" "$HERE/modbus_wire.py" "$HERE/mysql_transport.py" \
   "$HERE/config_api.py" "$HERE/poll_worker.py" "$HERE/register_decoder.py" "$HERE/candidate_capture.py" "$HERE/solar_forecast.py" "$HERE/weather_history.py" "$HERE/solar_resource.py" "$HERE/alert_monitor.py"
-python3 tests/test_rakurs_weather_analysis.py
-python3 tests/test_rakurs_weather_history.py
+if [[ "$MODE" != "--check-contract" ]]; then python3 tests/test_rakurs_weather_analysis.py; fi
+if [[ "$MODE" != "--check-contract" ]]; then python3 tests/test_rakurs_weather_history.py; fi
 bash -n "$HERE/install_nasa_timers.sh"
 bash "$HERE/install_nasa_timers.sh" --check
-python3 tests/test_rakurs_solar_resource.py
+if [[ "$MODE" != "--check-contract" ]]; then python3 tests/test_rakurs_solar_resource.py; fi
 python3 -m py_compile "$HERE/battery_profile.py"
-python3 tests/test_rakurs_battery_profile.py
+if [[ "$MODE" != "--check-contract" ]]; then python3 tests/test_rakurs_battery_profile.py; fi
 python3 -m py_compile "$HERE/cams_refresh.py" "$HERE/weather_status.py" "$HERE/weather_run.py" "$HERE/pv_forecast.py" "$HERE/pv_profile.py"
 bash -n "$HERE/install_cams_timer.sh"
 bash "$HERE/install_cams_timer.sh" --check
@@ -141,7 +141,7 @@ bash -n "$HERE/install_alert_monitor.sh"
 bash "$HERE/install_alert_monitor.sh" --check
 echo 'PARALLEL_UI_PREFLIGHT=PASS'
 echo 'INVERTER_WRITES=0 MODBUS_COMMANDS=0 MYSQL_WRITES=0'
-if [[ "$MODE" == "--check" ]]; then
+if [[ "$MODE" == "--check" || "$MODE" == "--check-contract" ]]; then
   echo 'DRY_RUN=PASS'
   exit 0
 fi

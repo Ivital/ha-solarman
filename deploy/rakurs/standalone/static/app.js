@@ -860,9 +860,9 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
   });
   let exportSite=null;
   if(!compact){
-    const source=element("select","trend-series-filter");source.setAttribute("aria-label","Джерело історії потужності");
+    const source=element("select","trend-history-source");source.setAttribute("aria-label","Джерело історії потужності");
     for(const [value,label] of [["legacy","Архів V1 · до 31 доби"],["native_branch_sum","V2 · сума гілок мережі · до 25 год"],["master_external_ct","V2 · CT MASTER · до 25 год"]]){const o=element("option","",label);o.value=value;source.appendChild(o);}
-    source.value=siteScope||"legacy";source.onchange=()=>{state.trendHistoryScope=source.value;render();};heading.appendChild(source);
+    source.value=siteScope||"legacy";source.addEventListener("change",()=>{state.trendHistoryScope=source.value;render();});heading.appendChild(source);
     if(siteScope){exportSite=element("button","rv7-range","CSV потужностей V2");exportSite.type="button";exportSite.disabled=true;heading.appendChild(exportSite);}
     const picker=element("select","trend-series-filter");
     picker.setAttribute("aria-label","Вибір графіків енергосистеми");
