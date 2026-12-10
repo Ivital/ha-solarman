@@ -2149,11 +2149,12 @@ def battery_analytics():
 NIGHT_HISTORY_DAYS=7
 NIGHT_MIN_HISTORY=3
 
-def night_history_bounds(day,today):
+def night_history_bounds(day,today,*,days=NIGHT_HISTORY_DAYS):
     # Completed local calendar days only; no look-ahead on historical scenarios.
     cutoff=min(day.date(),today)
     history=[]
-    for n in range(NIGHT_HISTORY_DAYS,0,-1):
+    if days not in (7,14,30):raise ValueError("Invalid history days")
+    for n in range(days,0,-1):
         d=datetime.combine(cutoff-timedelta(days=n),datetime.min.time())
         history.extend(profile_bounds(d,"day"))
     return history
@@ -2250,6 +2251,7 @@ def battery_night_plan():
     import math
     from .pv_forecast import peek_forecast, planning_energy
     day,period=energy_profile_request()
+    site=request.args.get("method")=="site-plan-v1"
     def number(key,lo,hi,default=None):
         v=float(request.args.get(key,default))
         if not math.isfinite(v) or not lo<=v<=hi:raise ValueError(key)
@@ -2260,7 +2262,7 @@ def battery_night_plan():
                 "initial_soc":number("initial_soc",0,100),"reserve_soc":number("reserve_soc",0,100),
                 "charge_efficiency":number("charge_efficiency",.5,1,.95),
                 "discharge_efficiency":number("discharge_efficiency",.5,1,.95),
-                "grid_charge_kw":number("grid_charge_kw",0,1000),"charge_hours":number("charge_hours",0,24),
+                "grid_charge_kw":number("grid_charge_kw",0,40 if site else 1000),"charge_hours":number("charge_hours",0,24),
                 "load_factor":number("load_factor",1,3,1.2),"start_hour":number("start_hour",0,23,6)}
         if params["start_hour"]%1:raise ValueError("start_hour")
         mode=request.args.get("pv_mode","zero")
@@ -2268,6 +2270,19 @@ def battery_night_plan():
         params["pv_mode"]=mode
         zone=ZoneInfo("Europe/Kyiv")
         buckets=[b for b in profile_bounds(day,"day") if b[0].replace(tzinfo=timezone.utc).astimezone(zone).hour>=params["start_hour"]]
+        if site:
+            horizon=number("horizon_hours",1,48,24)
+            history_days=number("history_days",7,30,7)
+            if horizon%1 or history_days not in (7,14,30):raise ValueError("planning window")
+            params.update(horizon_hours=int(horizon),history_days=int(history_days),
+                battery_charge_limit_kw=number("battery_charge_limit_kw",0,40),
+                battery_discharge_limit_kw=number("battery_discharge_limit_kw",0,40),
+                pv_dc_to_ac_efficiency=number("pv_dc_to_ac_efficiency",.5,1,.95))
+            if not buckets:raise ValueError("Empty local start hour")
+            for n in (1,2,3):
+                if len(buckets)>=horizon:break
+                buckets.extend(profile_bounds(day+timedelta(days=n),"day"))
+            buckets=buckets[:int(horizon)]
         if mode=="manual":
             params["manual_pv_kwh"]=number("manual_pv_kwh",0,10000)
             params["pv_first_hour"]=number("pv_first_hour",0,23,8)
@@ -2281,15 +2296,16 @@ def battery_night_plan():
     now=datetime.now(timezone.utc)
     devices=parallel_registered_devices()
     primary=next((d for d in devices if d["slot_no"]==1),None)
-    branch=request.args.get("method")=="branch-calendar-v1"
+    branch=site or request.args.get("method")=="branch-calendar-v1"
     if branch:
         from . import counter_estimates as ce
         from .counter_calendar import branch_night_history
-        history=night_history_bounds(day,now.astimezone(zone).date())
+        history=night_history_bounds(day,now.astimezone(zone).date(),days=params["history_days"]) if site else night_history_bounds(day,now.astimezone(zone).date())
         try:
             cutoff,estimates,errors=ce.load_estimates(open_db,None,devices,
-                [(slot,"load_energy_total") for slot in (1,2)],history)
-        except (TimeoutError,pymysql.MySQLError):
+                [(slot,"load_energy_total") for slot in (1,2)],history,
+                **({"site_counters":True} if site else {}))
+        except (TimeoutError,pymysql.MySQLError,ValueError):
             estimates,errors={},{"archive":"unavailable"}
         hours=branch_night_history(history,buckets,estimates,errors,NIGHT_MIN_HISTORY)
     else:
@@ -2300,6 +2316,9 @@ def battery_night_plan():
         forecast=peek_forecast(now.timestamp())
         updated=forecast.get("updated_at_utc")
         predictions=planning_energy(forecast)
+        # Do not silently treat an unknown model boundary as AC or DC.
+        if site and forecast.get("power_scope")!="dc_pv_potential":
+            predictions={}
         for h in hours:
             stamp=h["start"].replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
             h["pv_kwh"]=predictions.get(stamp)
@@ -2307,6 +2326,15 @@ def battery_night_plan():
         for h in hours:h["pv_kwh"]=params["manual_pv_kwh"]/len(solar_hours) if h["start"] in solar_hours else 0.
     else:
         for h in hours:h["pv_kwh"]=0.
+    if site:
+        from .battery_planning import plan
+        params["pv_input_scope"]={"zero":"zero","manual":"manual_ac_equivalent","cached":"dc_pv_potential"}[mode]
+        report=plan(hours,params)
+        return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
+            "forecast_model_basis":forecast.get("model_basis"),"forecast_power_scope":forecast.get("power_scope"),
+            "forecast_orientation_state":forecast.get("orientation_state"),"history_days":params["history_days"],
+            "minimum_history_samples":NIGHT_MIN_HISTORY,"counter_scope":"branch_gross_sum_hypothesis",
+            "source_slots":[1,2],**report}))
     return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
             "forecast_model_basis":forecast.get("model_basis"),"forecast_power_scope":forecast.get("power_scope"),
             "forecast_orientation_state":forecast.get("orientation_state"),
