@@ -183,7 +183,7 @@ def hourly_branch_report(current,previous=None):
             "aggregation_verified":False,"prior_day":previous["date"] if previous is not None else None}
 
 
-def battery_branch_calendar(calendar,results,errors,capacity=None):
+def battery_branch_calendar(calendar,results,errors,capacity=None,*,cutoff=None):
     """Gross battery counter energy on the intersection of four streams.
 
     Do not require unrelated PV or load streams; do not infer net battery
@@ -204,7 +204,7 @@ def battery_branch_calendar(calendar,results,errors,capacity=None):
         joint=[]
         for i in range(offset,offset+n):
             raw={sk:stream[i] for sk,stream in streams.items()}
-            if errors or not all(complete(r) and r["covered_seconds"]==3600 for r in raw.values()):continue
+            if errors or (cutoff is not None and hours[i][1]>cutoff) or not all(complete(r) and r["covered_seconds"]==3600 for r in raw.values()):continue
             values={k:raw[1,k]["value"]+raw[2,k]["value"] for k in keys}
             for k,v in values.items():totals[k]+=v
             for (slot,k),r in raw.items():branches[slot][k]+=r["value"]
@@ -226,10 +226,14 @@ def battery_branch_calendar(calendar,results,errors,capacity=None):
                     "matched_hours":count,"expected_hours":n,"exact_hours":e,"estimated_hours":count-e,
                     "energy":energy})
     a,b=(totals[k] for k in keys)
-    summary={"matched_intervals":matched,"full_intervals":matched,"expected_intervals":len(hours),
-             "matched_seconds":matched*3600,"expected_seconds":len(hours)*3600,
+    elapsed=len(hours) if cutoff is None else sum(hi<=cutoff for lo,hi,*_ in hours)
+    future=0 if cutoff is None else sum(lo>=cutoff for lo,hi,*_ in hours)
+    ongoing=len(hours)-elapsed-future
+    summary={"matched_intervals":matched,"full_intervals":matched,"expected_intervals":elapsed,
+             "calendar_intervals":len(hours),"future_intervals":future,"ongoing_intervals":ongoing,
+             "matched_seconds":matched*3600,"expected_seconds":elapsed*3600,
              "exact_intervals":exact,"estimated_intervals":matched-exact,
-             "coverage_pct":round(100*matched/len(hours),4) if hours else 0,
+             "coverage_pct":round(100*matched/elapsed,4) if elapsed else 0,
              "charge_kwh":a if matched else None,"discharge_kwh":b if matched else None,
              "throughput_kwh":a+b if matched else None,"net_charge_kwh":a-b if matched else None,
              "equivalent_full_cycles":(a+b)/(2*capacity) if matched and capacity is not None else None,
@@ -242,7 +246,7 @@ def battery_branch_calendar(calendar,results,errors,capacity=None):
             "branch_totals":[{"slot":slot,"charge_kwh":v[keys[0]] if matched else None,
                               "discharge_kwh":v[keys[1]] if matched else None,
                               "matched_hours":matched} for slot,v in branches.items()],
-            "operation":{"interval_counts":activity,"excluded":{"missing_or_invalid":len(hours)-matched,"unaligned":0},
+            "operation":{"interval_counts":activity,"excluded":{"missing_or_invalid":elapsed-matched,"unaligned":0},
                          "mean_charge_kw":a/matched if matched else None,
                          "mean_discharge_kw":b/matched if matched else None,
                          "mean_throughput_kw":(a+b)/matched if matched else None}}
@@ -286,6 +290,9 @@ def site_counter_calendar(calendar,cutoff,results,errors):
     if any(len(v)!=len(hours) for v in streams.values()):
         raise ValueError("Invalid site counter inventory")
     scenarios={}
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    zone=ZoneInfo("Europe/Kyiv")
     for scope in ("master_only","branch_sum"):
         selected=tuple(k for k in keys if k!=(2,"generator_energy_total") or scope=="branch_sum")
         rows=[]
@@ -295,7 +302,9 @@ def site_counter_calendar(calendar,cutoff,results,errors):
         for i,(lo,hi,label,local_key) in enumerate(hours):
             raw={k:streams[k][i] for k in selected}
             state="future" if lo>=cutoff else "ongoing" if hi>cutoff else "incomplete"
-            item={"start":lo,"end":hi,"label":label,"local_key":local_key,
+            local=lo.replace(tzinfo=timezone.utc).astimezone(zone)
+            item={"start":lo,"end":hi,"label":local.strftime("%d.%m %H:%M %z"),
+                  "local_key":local.isoformat(),"offset":local.strftime("%z"),"fold":local.fold,
                   "state":state,"channels":None,"balance":None}
             if not failed and hi<=cutoff and all(
                 complete(r) and r.get("covered_seconds")==3600 and
