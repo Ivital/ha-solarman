@@ -128,7 +128,7 @@ def build(first,last):
     rows=[]
     d=first
     while d<=last:
-        report=load(open_db,devices,utc_midnight(d),utc_midnight(d+timedelta(days=1)))
+        report=load(open_db,devices,utc_midnight(d),utc_midnight(d+timedelta(days=1)),budget_seconds=20)
         rows.append(record(d,report))
         d+=timedelta(days=1)
     bundle={"schema":SCHEMA,"records":rows}
