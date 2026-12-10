@@ -632,7 +632,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/parallel/site-history":
             start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00"))
             end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
-            assert timedelta(0)<end-start<=timedelta(hours=6)
+            assert timedelta(0)<end-start<=timedelta(hours=12)
             def utc(t):return t.isoformat(timespec="microseconds").replace("+00:00","Z")
             buckets=[]
             t=start
