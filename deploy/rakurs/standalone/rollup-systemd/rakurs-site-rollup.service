@@ -1,0 +1,29 @@
+[Unit]
+Description=RAKURS V2 GEN-inclusive daily derived rollups
+After=network-online.target rakurs-rollup.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=rakurs-rollup
+Group=rakurs-rollup
+WorkingDirectory=/opt/rakurs-site-rollup
+Environment=PYTHONPATH=/opt/rakurs-site-rollup/deploy/rakurs:/opt/rakurs-rollup/packages
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -B -S -m standalone.site_rollup_refresh --recent --apply
+TimeoutStartSec=100
+UMask=0077
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LockPersonality=yes

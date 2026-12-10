@@ -27,10 +27,16 @@ def refresh(first,last,*,apply=False,invoke_fn=invoke):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--from",dest="first",type=date.fromisoformat,required=True)
-    p.add_argument("--through",dest="last",type=date.fromisoformat,required=True)
+    p.add_argument("--from",dest="first",type=date.fromisoformat)
+    p.add_argument("--through",dest="last",type=date.fromisoformat)
+    p.add_argument("--recent",action="store_true",help="Refresh yesterday and today in Kyiv time")
     p.add_argument("--apply",action="store_true")
     a=p.parse_args()
+    if a.recent:
+        if a.first is not None or a.last is not None:p.error("Choose recent or an explicit range")
+        a.last=datetime.now(ZONE).date()
+        a.first=a.last-timedelta(days=1)
+    elif a.first is None or a.last is None:p.error("Provide both dates or --recent")
     print(json.dumps(refresh(a.first,a.last,apply=a.apply),default=str))
 
 if __name__=="__main__":main()

@@ -1,0 +1,11 @@
+[Unit]
+Description=RAKURS V2 derived daily rollups (offset from V1)
+
+[Timer]
+OnCalendar=*-*-* *:07,22,37,52:00
+AccuracySec=30s
+Persistent=true
+Unit=rakurs-site-rollup.service
+
+[Install]
+WantedBy=timers.target
