@@ -5,7 +5,7 @@
     "audit": "Причини відсутнього запису, V166, 146 pages"
   },
   "baseline": "f8196ba3aa3fea206b1f3ccad7806f90549e577c",
-  "installed": "b17c0b79aaed50e6396f7000e7af0d8434eea384",
+  "installed": "e9eb2682f94a4e7a02647b24c4b78af2597a6e64",
   "source_counts": {
     "RECOVERED_VERBATIM": 250,
     "SOURCE_MISSING": 104,
@@ -31,19 +31,19 @@
     },
     "G5": {
       "status": "PARTIAL",
-      "evidence": "b17c0b79 installed 2026-12-10: V2_EXACT_REPORT=PASS, V2_MATERIALIZED_EXACT=PASS; raw 1438.78 ms, materialized 355.16 ms (4.051x), 71 cached intervals, 2 derived rows only; coverage 99.44%/99.09%. 24h/3d/7d browser performance and remainder of G5 still open."
+      "evidence": "b17c0b79 installed 2026-12-10: V2_EXACT_REPORT=PASS, V2_MATERIALIZED_EXACT=PASS; raw 1438.78 ms, materialized 355.16 ms (4.051x), 71 cached intervals, 2 derived rows only; coverage 99.44%/99.09%. 24h/3d/7d browser performance and remainder of G5 still open.; e9eb2682 GEN cache exact 12/12 valid, 445.50→235.58 ms (1.89x), 10 materialized."
     },
     "G6": {
       "status": "PARTIAL",
-      "evidence": "Current candidate fixes confirmed overview GEN source/path and shared history reads; all 15 routes and controls not yet accepted."
+      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending."
     },
     "G7": {
       "status": "PARTIAL",
-      "evidence": "a88ca689 full push CI success: 48643187168 and 48643187332; runtime unchanged from installed b17c0b79. New candidate not accepted. Full live browser plan remains open."
+      "evidence": "e9eb2682 full main CI PASS (48645675183,48645675230); current candidate pending CI."
     },
     "G8": {
       "status": "PARTIAL",
-      "evidence": "b17c0b79 deploy PASS, EXIT_STATUS=0, backup /var/backups/rakurs-g4-g6.hugOUk18, no MySQL schema or Modbus writes, only derived V2 rows updated; physical acceptance open."
+      "evidence": "e9eb2682 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-gen-energy.HsWnOgsJ; no collector/schema/Modbus changes. Physical acceptance pending."
     }
   },
   "items": [
@@ -71,9 +71,9 @@
       "priority": "Високий",
       "pdf_page": 13,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "FIXED_IN_CANDIDATE",
+      "status": "RUNTIME_VERIFIED",
       "note": "Related implementation exists in V170–V174 or current G5/G6 candidate; exact requirement remains open until source-to-test and runtime evidence are reviewed.",
-      "evidence": "Current candidate: GEN on same UTC5 interval and paired archive axis, confirmed MASTER-only source, null on incomplete evidence, cache mapping revision updated."
+      "evidence": "e9eb2682 deployed: GEN_ALIGNED_ARCHIVE_EXACT=PASS; 12/12 valid GEN interval means, 10 materialized, identical direct/cache values; live browser and active generator commissioning remain open."
     },
     {
       "id": 4,
@@ -81,8 +81,8 @@
       "priority": "Високий",
       "pdf_page": 13,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "FIXED_IN_CANDIDATE",
-      "evidence": "Current candidate: overview shows V2 GEN-inclusive balance independent from V1 counter profile, with elapsed-day coverage and materialized archive cutoff. Not installed or physically accepted."
+      "status": "PENDING_PHYSICAL",
+      "evidence": "e9eb2682 installed, full main CI PASS; GEN-inclusive day summary present in tested browser fixture; actual physical mode and live UI acceptance remain open."
     },
     {
       "id": 5,
@@ -90,7 +90,8 @@
       "priority": "Високий",
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "One hour aligned archive exact; all-range and all-route timestamp acceptance remains open."
     },
     {
       "id": 6,
@@ -98,7 +99,8 @@
       "priority": "Високий",
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "e9eb2682 installed; elapsed-day denominator and actual Rollup cutoff verified by browser fixture, live acceptance open."
     },
     {
       "id": 7,
@@ -106,7 +108,8 @@
       "priority": "Середній",
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "FIXED_IN_CANDIDATE",
+      "evidence": "Separate collector-active status and pair completeness in canonical model, overview and parallel view."
     },
     {
       "id": 8,
@@ -122,7 +125,8 @@
       "priority": "Середній",
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Common formatting reused; full numerical display audit remains open."
     },
     {
       "id": 10,
@@ -154,7 +158,8 @@
       "priority": "Критичний",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "FIXED_IN_CANDIDATE",
+      "evidence": "Canonical systemProjection: validated native paired power totals, MASTER SOC/GEN, exact current evidence; overview and equipment consume common projection, parallel route requests paired snapshot. Independent reports retained separately."
     },
     {
       "id": 14,
@@ -171,7 +176,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "FIXED_IN_CANDIDATE",
+      "evidence": "Parallel MPPT analytics filters configured connected trackers; unconfigured profile labels technical channels explicitly. Backend anomaly evaluation and other views remain open."
     },
     {
       "id": 16,
@@ -179,7 +185,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate adds normalized matched mean PV power per installed kWp, not daily yield. Remaining normalized energy comparison open."
     },
     {
       "id": 17,
@@ -187,7 +194,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Physical MPPT plane and kWp shown; causal geometry/weather anomaly algorithm not changed."
     },
     {
       "id": 18,
@@ -211,7 +219,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Canonical coordinate and individual source timestamps on parallel and equipment; dynamic freshness on all routes still open."
     },
     {
       "id": 21,
@@ -227,7 +236,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "FIXED_IN_CANDIDATE",
+      "evidence": "Parallel instantaneous GEN-inclusive balance uses same verified projection as overview."
     },
     {
       "id": 23,
@@ -235,7 +245,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "GEN included in parallel instantaneous balance. All analytics/export acceptance remains open."
     },
     {
       "id": 24,
