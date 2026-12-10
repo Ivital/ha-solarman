@@ -1,0 +1,90 @@
+"""V170.5 advisory planning: common AC boundary, power caps, gaps and history."""
+from datetime import datetime,timedelta,date
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
+from standalone.battery_planning import plan
+from standalone import app as web
+from standalone import counter_estimates as ce
+T=datetime(2026,12,10)
+def fixture(load,pv):
+    return [{"start":T+timedelta(hours=i),"end":T+timedelta(hours=i+1),"load_kwh":l,"pv_kwh":v}
+            for i,(l,v) in enumerate(zip(load,pv))]
+def params(**kw):
+    return dict(dict(capacity_kwh=30.72,initial_soc=100,reserve_soc=20,
+        charge_efficiency=.9,discharge_efficiency=.9,pv_dc_to_ac_efficiency=.8,
+        grid_charge_kw=5,battery_charge_limit_kw=5,battery_discharge_limit_kw=5,
+        charge_hours=2,load_factor=1,pv_input_scope="dc_pv_potential"),**kw)
+
+class PlanningTests(unittest.TestCase):
+    def test_dc_conversion_and_manual_ac(self):
+        h=fixture([4],[5])
+        r=plan(h,params())
+        self.assertEqual(r["summary"]["pv_ac_equivalent_kwh"],4)
+        self.assertAlmostEqual(r["summary"]["end_soc"],100)
+        r=plan(h,params(pv_input_scope="manual_ac_equivalent"))
+        self.assertEqual(r["summary"]["pv_ac_equivalent_kwh"],5)
+        self.assertEqual(r["summary"]["excess_pv_kwh"],1)
+
+    def test_discharge_cap_not_solved_by_capacity(self):
+        r=plan(fixture([9],[0]),params(battery_discharge_limit_kw=4))
+        self.assertEqual(r["state"],"grid_support_required")
+        self.assertFalse(r["summary"]["power_feasible"])
+        self.assertAlmostEqual(r["summary"]["grid_support_kwh"],5.4)
+        self.assertEqual(r["summary"]["first_grid_support_at"],T)
+        self.assertEqual(r["hours"][0]["stored_discharge_kwh"],4)
+
+    def test_charge_cap_limits_pv_and_precharge(self):
+        r=plan(fixture([0],[20]),params(initial_soc=30,battery_charge_limit_kw=2))
+        self.assertEqual(r["hours"][0]["stored_charge_kwh"],2)
+        self.assertAlmostEqual(r["summary"]["effective_grid_charge_kw"],2/.9)
+        self.assertAlmostEqual(r["summary"]["excess_pv_kwh"],16-2/.9)
+        r=plan(fixture([4]*4,[0]*4),params(initial_soc=20,battery_charge_limit_kw=2))
+        self.assertFalse(r["summary"]["window_feasible"])
+        self.assertAlmostEqual(r["summary"]["grid_charge_possible_kwh"],4/.9)
+
+    def test_reserve_and_48_hour_horizon(self):
+        r=plan(fixture([2]*48,[0]*48),params())
+        self.assertEqual(r["summary"]["horizon_hours"],48)
+        self.assertFalse(r["summary"]["capacity_feasible"])
+        self.assertAlmostEqual(r["summary"]["end_soc"],20)
+        self.assertGreater(r["summary"]["grid_support_kwh"],0)
+        self.assertFalse(r["control_commands"])
+        self.assertFalse(r["physical_limits_verified"])
+
+    def test_missing_not_zero_and_invalid_inputs(self):
+        r=plan(fixture([None],[0]),params())
+        self.assertEqual(r["state"],"insufficient_data")
+        self.assertIsNone(r["summary"])
+        for h,p in ((fixture([1],[0]),params(grid_charge_kw=1000)),
+                    (fixture([1],[-1]),params()),
+                    (fixture([1],[0]),params(pv_input_scope="unknown"))):
+            with self.assertRaises(ValueError):plan(h,p)
+
+    def test_no_lookahead_and_strict_joint_history_api(self):
+        # Explicit history boundaries, including the requested calendar horizon.
+        h=web.night_history_bounds(T,date(2026,12,10),days=30)
+        self.assertEqual(len(h),720)
+        self.assertEqual(h[-1][1],web.profile_bounds(T,"day")[0][0])
+        def history(_history,target,_results,_errors,_minimum):
+            return [{"start":lo,"end":hi,"load_kwh":1,"history_samples":7}
+                    for lo,hi,*_ in target]
+        from standalone import counter_calendar as cc
+        q=("/api/v1/battery/night-plan?date=2026-12-10&period=day&method=site-plan-v1"
+           "&capacity_kwh=30.72&initial_soc=100&reserve_soc=20&grid_charge_kw=5"
+           "&charge_hours=2&battery_charge_limit_kw=5&battery_discharge_limit_kw=5"
+           "&start_hour=18&horizon_hours=30&history_days=14&pv_mode=zero")
+        with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(ce,"load_estimates",return_value=(T,{},{})) as load,patch.object(cc,"branch_night_history",side_effect=history):
+            with web.app.test_request_context(q):
+                r=web.battery_night_plan().get_json()
+        self.assertTrue(load.call_args.kwargs["site_counters"])
+        self.assertEqual(len(load.call_args.args[4]),336)
+        self.assertEqual(r["summary"]["horizon_hours"],30)
+        self.assertEqual(r["history_days"],14)
+        self.assertEqual(r["parameters"]["pv_input_scope"],"zero")
+        self.assertFalse(r["control_commands"])
+
+if __name__=="__main__":
+    unittest.main()
