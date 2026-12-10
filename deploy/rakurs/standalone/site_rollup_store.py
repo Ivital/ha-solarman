@@ -7,7 +7,7 @@ import sys
 import re
 from pathlib import Path
 
-from .site_rollup import SCHEMA,validate,record,aggregate
+from .site_rollup import SCHEMA,validate,record,aggregate,site_period_dates
 from .site_history import load,source_signature
 from .energy_period_rollup import utc_midnight,utc_value,period_dates,ZONE
 from .energy_integral_audit import select_bindings
@@ -105,7 +105,7 @@ def read_records(query,start,end,as_of,signature):
 def period_report(query,devices,day,period):
     cutoff=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
     signature=source_signature(devices,select_bindings(query,devices,common_only=True,site_balance=True))
-    start,end=period_dates(day,period)
+    start,end=site_period_dates(day,period)
     rows,dirty=read_records(query,start,end,cutoff,signature)
     report=aggregate(rows,day,period,cutoff,signature)
     for s in report["scenarios"].values():

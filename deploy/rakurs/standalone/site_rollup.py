@@ -14,6 +14,9 @@ from .site_history import METHOD,SCOPES,CHANNELS
 SCHEMA="rakurs-site-daily-rollup-v2"
 TOL=D("0.000000001")
 
+def site_period_dates(day,period):
+    return (day,day+timedelta(days=1)) if period=="day" else period_dates(day,period)
+
 def record(day,report):
     lo=utc_midnight(day)
     hi=utc_midnight(day+timedelta(days=1))
@@ -70,7 +73,7 @@ def validate(row,day):
 def aggregate(records,day,period,as_of,signature):
     if not isinstance(signature,str) or not re.fullmatch("[a-f0-9]{64}",signature):
         raise ValueError("Current signature required")
-    start,end=period_dates(day,period)
+    start,end=site_period_dates(day,period)
     opening,closing=utc_midnight(start),utc_midnight(end)
     as_of=utc_value(as_of)
     cutoff=max(opening,min(closing,as_of))

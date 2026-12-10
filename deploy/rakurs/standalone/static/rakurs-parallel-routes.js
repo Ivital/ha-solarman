@@ -110,17 +110,50 @@ async function renderEnergyBalance(cycle,host,devices){
   const fmtDate=t=>{const p=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(t);return ["year","month","day"].map(k=>p.find(x=>x.type===k).value).join("-");};
   date.value=fmtDate(Number.isFinite(anchor)?anchor:Date.now());
   const run=element("button","rv7-range","Розрахувати баланс");run.type="button";
-  add(controls,period,date,run);
+  const source=element("select","");source.setAttribute("aria-label","Джерело енергобалансу");
+  for(const [value,label] of [["branch-calendar-v1","Лічильники гілок · V1"],["native_branch_sum","Інтеграл V2 · мережа: сума гілок"],["master_external_ct","Інтеграл V2 · мережа: CT MASTER"]]){
+    const o=element("option","",label);o.value=value;source.appendChild(o);
+  }
+  add(controls,period,date,source,run);
   add(box,element("summary","","Енергетичний баланс · узгоджені інтервали"),controls,out);host.appendChild(box);
   const labels={pv1:"PV Deye №1",pv2:"PV Deye №2",load_energy_total:"Будинок",grid_import_total:"Імпорт мережі",grid_export_total:"Експорт мережі",battery_charge_total:"Заряд АКБ",battery_discharge_total:"Розряд АКБ"};
   let revision=0;
   const val=v=>v==null?"—":pretty(Number(v),3);
   const invalid=()=>{revision++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Розрахуйте баланс."));};
-  period.onchange=date.onchange=invalid;
+  period.onchange=date.onchange=source.onchange=invalid;
   async function refresh(){
     if(!box.open||!current(cycle)||!date.value)return;
     const token=++revision;run.disabled=true;out.replaceChildren(element("p","subtle","Читання узгоджених лічильників…"));
     try{
+      if(source.value!=="branch-calendar-v1"){
+        const scope=source.value,requestedDate=date.value,requestedPeriod=period.value;
+        out.replaceChildren(element("p","subtle","Читання матеріалізованого Rollup V2…"));
+        const data=await api("/parallel/site-rollup?"+new URLSearchParams({period:requestedPeriod,date:requestedDate}));
+        if(!current(cycle)||token!==revision||!box.open)return;
+        const s=data.scenarios?.[scope];
+        if(data.schema!=="rakurs-site-daily-rollup-v2"||data.cache!=="persisted_v2"||data.date!==requestedDate||data.period!==requestedPeriod||!s){
+          out.replaceChildren(createEmpty("Rollup V2 недоступний","Дані V1 не підставляються. Перевірте період або стан служби Rollup."));return;
+        }
+        const fmt=(v)=>v==null?"—":val(v)+" кВт·год";
+        out.replaceChildren(element("p","subtle","П'ять каналів, включно з GEN MASTER. "+(scope==="native_branch_sum"?"Мережа: сума нативних гілок.":"Мережа: зовнішній CT MASTER.")+" Фізичний напрямок та межа обліку ще не підтверджені. Нев'язка не є виміряними втратами."));
+        const stats=element("div","weather-stats");
+        for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд + GEN"],["Витрати",s.outgoing_kwh,"Будинок + експорт + заряд + зворотний GEN"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
+          const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)),element("small","subtle",note));stats.appendChild(tile);
+        }
+        add(out,stats,element("p","subtle","Покриття: "+val(s.coverage_pct)+"% · "+s.available_days+" / "+s.elapsed_days+" діб із даними · "+val(Number(s.covered_seconds)/3600)+" год покрито · "+val(Number(s.excluded_seconds)/3600)+" год виключено. Підсумок тільки за покритими відрізками, не повний облік за неповного покриття."));
+        const tiles=element("div","weather-stats");
+        for(const [label,ch,dir] of [["PV","pv","positive"],["Будинок","load","positive"],["Імпорт мережі","grid","positive"],["Експорт мережі","grid","negative"],["Заряд АКБ","battery","negative"],["Розряд АКБ","battery","positive"],["GEN · вхід","generator","positive"],["GEN · зворотний потік","generator","negative"]]){
+          const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(s.totals?.[ch]?.[dir+"_kwh"])));tiles.appendChild(tile);
+        }
+        out.appendChild(tiles);
+        const detail=element("details",""),wrap=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
+        detail.appendChild(element("summary","","Покриття календарних діб"));
+        for(const label of ["Доба · Київ","Стан","Покрито, год","Минуло, год"])tr.appendChild(element("th","",label));head.appendChild(tr);
+        const states={estimated:"Оцінено",unavailable:"Немає сумісних даних",missing:"Не матеріалізовано",needs_rebuild:"Потрібен перерахунок",replay_rebuild_required:"Відновлено записи · потрібен перерахунок"};
+        for(const d of s.days||[]){const row=element("tr","");for(const x of [d.date,states[d.state]||"Невідомий стан",val(Number(d.covered_seconds)/3600),val(Number(d.elapsed_seconds)/3600)])row.appendChild(element("td","",x));body.appendChild(row);}
+        add(table,head,body);wrap.appendChild(table);detail.appendChild(wrap);out.appendChild(detail);
+        return;
+      }
       const data=await api("/energy/balance?"+new URLSearchParams({period:period.value,date:date.value,method:"branch-calendar-v1"}));
       if(!current(cycle)||token!==revision||!box.open)return;
       if(!data.summary||data.counter_scope!=="branch_gross_sum"){out.replaceChildren(createEmpty("Баланс недоступний","Немає повного розрахунку обох гілок. Повторіть запит."));return;}

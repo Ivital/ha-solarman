@@ -3,8 +3,6 @@ on:
   push:
     branches:
       - main
-      - 'feature/rakurs-*'
-      - 'fix/rakurs-*'
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -14,23 +12,23 @@ concurrency:
   group: rakurs-release-gate-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  development-syntax:
-    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+  changed-files:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.13'
-      - name: Quick syntax checks only (not release acceptance)
-        run: |
-          set -e
-          python -m compileall -q deploy/rakurs tools tests
-          for script in deploy/rakurs/standalone/deploy_v*.sh deploy/rakurs/standalone/ops/*.sh; do bash -n "$script"; done
-          for file in deploy/rakurs/standalone/static/*.js tests/test_rakurs*.js; do node --check "$file"; done
+      - name: Syntax and targeted changed-component checks
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python tools/ci_changed.py
   regression:
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -50,7 +48,7 @@ jobs:
           python -m compileall -q deploy/rakurs/standalone/ops
           for file in deploy/rakurs/standalone/static/*.js; do node --check "$file"; done
   browser:
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       max-parallel: 2

@@ -3679,8 +3679,6 @@ def parallel_site_rollup():
     from .site_rollup_store import period_report
     from .site_rollup import SCHEMA
     day,period=energy_profile_request()
-    if period not in ("month","year"):
-        abort(400,description="Rollup V2: місяць або рік")
     db=conn()
     try:
         with db.cursor() as c:
