@@ -3661,6 +3661,40 @@ def archive_signal_evidence(rows_sql):
         "ELSE 'legacy_or_other' END AS archive_evidence_state FROM ("+rows_sql+") AS c")
 
 
+@app.get("/api/v1/archive/gaps")
+def archive_gap_report():
+    from .archive_integrity import load, MAX_WINDOW
+    start,end=checked_utc("start"),checked_utc("end")
+    if not start<end<=start+MAX_WINDOW:
+        abort(400,description="Діагностика архіву: до 10 хвилин")
+    try:
+        return jsonify(serialize({"data_source":"mysql",**load(open_db,parallel_registered_devices(),start,end)}))
+    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+        LOGGER.warning("Archive gap diagnostics unavailable")
+        return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable","gaps":[],"batches":[]})
+
+
+@app.get("/api/v1/parallel/site-history")
+def parallel_site_history():
+    from .site_history import load,csv_rows,MAX_WINDOW,METHOD
+    from flask import Response
+    start,end=checked_utc("start"),checked_utc("end")
+    fmt=request.args.get("format","json")
+    if fmt not in ("json","csv") or not start<end<=start+MAX_WINDOW:
+        abort(400,description="Спільна історія: до 25 годин, JSON або CSV")
+    try:
+        report=load(open_db,parallel_registered_devices(),start,end)
+    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+        LOGGER.warning("Site history unavailable")
+        return jsonify({"state":"unavailable","method":METHOD,"reason":"archive_read_or_budget_unavailable","scenarios":{}})
+    if fmt=="csv":
+        if not report.get("scenarios"):
+            return jsonify(serialize(report)),409
+        return Response(csv_rows(report),mimetype="text/csv",
+                        headers={"Content-Disposition":"attachment; filename=rakurs-site-history.csv","Cache-Control":"no-store"})
+    return jsonify(serialize({"data_source":"mysql",**report}))
+
+
 @app.get("/api/v1/parallel/gen-history")
 def parallel_gen_history():
     from .gen_history import load_history, FIELDS, MAX_WINDOW
