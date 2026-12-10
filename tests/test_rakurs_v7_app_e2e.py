@@ -1261,7 +1261,7 @@ def run():
                 gen=page.locator(".rv7-desktop [data-flow=generator]")
                 assert gen.get_attribute("data-flow-kw")=="1"
                 assert page.locator(".rv7-desktop [data-motion=generator][data-direction=forward]").count()==1
-                assert "1 кВт" in page.locator(".rv7-desktop [data-node=generator]").inner_text()
+                assert page.locator(".rv7-desktop [data-node=generator] .rv7-node-value").text_content()=="1 кВт"
                 assert frame_balance.locator(".rv7-frame-value").count()==3
                 assert frame_balance.get_attribute("data-review")=="true"
                 assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and
