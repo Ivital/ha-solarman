@@ -56,7 +56,7 @@ def reading(fields,key,unit):
     return {**r,"field_key":key,"value":numeric(r["value"])}
 
 def same_frame(rows):
-    return bool(rows) and all(r is not None for r in rows) and len({(r.get("frame_id"),r.get("observed_at_utc")) for r in rows})==1
+    return bool(rows) and all(r is not None and r.get("frame_id") is not None and r.get("observed_at_utc") is not None for r in rows) and len({(r["frame_id"],r["observed_at_utc"]) for r in rows})==1
 
 def phase_report(fields,name):
     phases,total,primary,alternate=GROUPS[name]
