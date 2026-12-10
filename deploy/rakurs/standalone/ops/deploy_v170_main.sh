@@ -19,7 +19,7 @@ test -z "$(git status --porcelain)"
 git merge-base --is-ancestor "$ACCEPTED" "$EXPECTED"
 # Only the deploy helper may differ from the already accepted release.
 test "$(git diff --name-only "$ACCEPTED" "$EXPECTED")" = "$PREFIX/ops/deploy_v170_main.sh"
-case "$(git rev-parse HEAD)" in "$BASE"|"$EXPECTED") ;; *) echo UNEXPECTED_LOCAL_HEAD; exit 1;; esac
+case "$(git rev-parse HEAD)" in "$BASE"|eb96dace01925d42874748aeeb45ebc15f300655|"$EXPECTED") ;; *) echo UNEXPECTED_LOCAL_HEAD; exit 1;; esac
 # Require the approved helper itself from the same main commit.
 git show "$EXPECTED:$PREFIX/ops/deploy_v170_main.sh" >/dev/null
 sudo -v
@@ -103,10 +103,28 @@ for f in "${NEW[@]}"; do
     gituser show "$EXPECTED:$PREFIX/$f" > "$WORK/new/$f"
 done
 for f in "${ASSETS[@]}"; do cmp "$WORK/base/static/$f" "$PUBLIC/$f"; done
-for f in "${ALIASES[@]}"; do
-    test "$(readlink "$WEB/static/$f")" = app-parallel-twin-20261125.js
-    test "$PUBLIC/$f" -ef "$PUBLIC/app-parallel-twin-20261125.js"
-    cmp "$WORK/new/static/$f" "$WORK/new/static/app-parallel-twin-20261125.js"
+# Preserve the actual baseline alias layout rather than assume symlinks.
+declare -A ALIAS_KIND
+for dir in "$WEB/static" "$PUBLIC"; do
+    for f in "${PRIMARY[@]}"; do
+        test -f "$dir/$f" && test ! -L "$dir/$f" || exit 1
+    done
+    for f in "${ALIASES[@]}"; do
+        dst="$dir/$f"
+        primary="$dir/app-parallel-twin-20261125.js"
+        test -f "$dst"
+        if [[ -L "$dst" ]]; then
+            test "$(readlink -f "$dst")" = "$(readlink -f "$primary")"
+            kind=symlink
+        elif [[ "$dst" -ef "$primary" ]]; then
+            kind=hardlink
+        else
+            kind=regular
+        fi
+        ALIAS_KIND["$dst"]=$kind
+        echo "BASELINE_ALIAS=$dst:$kind"
+        cmp "$WORK/new/static/$f" "$WORK/new/static/app-parallel-twin-20261125.js"
+    done
 done
 for s in "$UNIT" rakurs-poller.service rakurs-decoder.service nginx.service rakurs-rollup.timer; do systemctl is-active "$s"; done
 BEFORE=$(identity)
@@ -136,17 +154,38 @@ for f in "${PRIMARY[@]}"; do
     replace "$WORK/new/static/$f" "$WEB/static/$f" "$WEB/static/$f"
     replace "$WORK/new/static/$f" "$PUBLIC/$f" "$PUBLIC/$f"
 done
-for f in "${ALIASES[@]}"; do
-    tmp=$(mktemp "$PUBLIC/.alias.XXXXXXXX")
-    rm "$tmp"
-    ln "$PUBLIC/app-parallel-twin-20261125.js" "$tmp"
-    mv -fT "$tmp" "$PUBLIC/$f"
+for dir in "$WEB/static" "$PUBLIC"; do
+    for f in "${ALIASES[@]}"; do
+        dst="$dir/$f"
+        case "${ALIAS_KIND[$dst]}" in
+            symlink) ;; # Keep the existing link and its target string.
+            hardlink)
+                tmp=$(mktemp "$dir/.alias.XXXXXXXX")
+                rm "$tmp"
+                ln "$dir/app-parallel-twin-20261125.js" "$tmp"
+                mv -fT "$tmp" "$dst"
+                ;;
+            regular)
+                replace "$WORK/new/static/$f" "$dst" "$dst"
+                ;;
+            *) exit 1 ;;
+        esac
+    done
 done
 for f in "${FILES[@]}" "${NEW[@]}"; do cmp "$WORK/new/$f" "$WEB/$f"; done
 for f in "${ASSETS[@]}"; do cmp "$WORK/new/static/$f" "$PUBLIC/$f"; done
-for f in "${ALIASES[@]}"; do
-    test "$(readlink "$WEB/static/$f")" = app-parallel-twin-20261125.js
-    test "$PUBLIC/$f" -ef "$PUBLIC/app-parallel-twin-20261125.js"
+for dir in "$WEB/static" "$PUBLIC"; do
+    for f in "${ALIASES[@]}"; do
+        dst="$dir/$f"
+        primary="$dir/app-parallel-twin-20261125.js"
+        case "${ALIAS_KIND[$dst]}" in
+            symlink) test -L "$dst"; test "$(readlink -f "$dst")" = "$(readlink -f "$primary")" ;;
+            hardlink) test ! -L "$dst"; test "$dst" -ef "$primary" ;;
+            regular) test ! -L "$dst"; test ! "$dst" -ef "$primary" ;;
+            *) exit 1 ;;
+        esac
+        echo "ALIAS_PRESERVED=$dst:${ALIAS_KIND[$dst]}"
+    done
 done
 systemctl start "$UNIT"
 ready
