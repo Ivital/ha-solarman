@@ -2376,7 +2376,27 @@ def anomaly_sample_rows(devices,start,end):
     return analytics_sample_rows(devices,ANOMALY_SAMPLE_KEYS,start,end)
 
 
-def anomaly_report(profile,devices,samples,history,aligned=False):
+def anomaly_diagnostic_context(topology, observation, cutoff):
+    """A topology-aware screening context, not a physical fault classifier."""
+    configured=isinstance(topology,dict) and topology.get("state")=="configured"
+    trackers={}
+    kwp={}
+    planes=[]
+    if configured:
+        for t in topology.get("trackers",[]):
+            trackers[(int(t["slot"]),int(t["mppt"]))]=int(t["strings"])>0
+        for inv in topology.get("inverters",[]):
+            value=Decimal(str(inv["kwp"]))
+            if value.is_finite() and value>0:kwp[int(inv["slot"])]=value
+        planes=[{k:p[k] for k in ("plane","tilt","azimuth","kwp") if k in p} for p in topology.get("planes",[])]
+        configured=set(trackers)=={(1,1),(1,2),(2,1),(2,2)} and set(kwp)=={1,2}
+    return {"cutoff":cutoff,"configured":configured,"trackers":trackers if configured else {},
+            "kwp":kwp if configured else {},"planes":planes if configured else [],
+            "orientation_state":topology.get("orientation_state") if configured else None,
+            "telemetry":observation}
+
+
+def anomaly_report(profile,devices,samples,history,aligned=False,context=None):
     """Group observations per rule/channel/hour. Missing tests never imply normality."""
     from bisect import bisect_right
     buckets=profile["buckets"]
@@ -2385,6 +2405,8 @@ def anomaly_report(profile,devices,samples,history,aligned=False):
     by_id={d["id"]:int(d["slot_no"]) for d in devices}
     events={}
     evaluated={}
+    cutoff=context["cutoff"] if context is not None else None
+    normalized=[]
     def tested(rule):
         evaluated[rule]=evaluated.get(rule,0)+1
     def record(rule,category,index,slot,key,stamp,value=None,threshold=None,reference=None):
@@ -2412,6 +2434,8 @@ def anomaly_report(profile,devices,samples,history,aligned=False):
     balance=balance_report(profile)
     baseline={h["start"]:h for h in history}
     for i,(b,computed) in enumerate(zip(buckets,balance["buckets"])):
+        # A complete-hour counter test cannot run against an unfinished hour.
+        if cutoff is not None and b["end"]>cutoff:continue
         for slot,channels in ((1,b["channels"]),(2,b.get("secondary_shared",{}))):
             for key,r in channels.items():
                 if slot==1 and key=="pv2":actual_slot=2
@@ -2447,6 +2471,7 @@ def anomaly_report(profile,devices,samples,history,aligned=False):
     sample_state="sample_limit" if samples is None else "available" if samples else "no_data"
     for row in samples or []:
         stamp=row["t"]
+        if cutoff is not None and stamp>cutoff:continue
         i=bisect_right(starts,stamp)-1
         slot=by_id.get(row["device_id"])
         key=row["signal_key"]
@@ -2469,6 +2494,7 @@ def anomaly_report(profile,devices,samples,history,aligned=False):
         i=bisect_right(starts,stamp)-1
         for slot in slots:
             for n in (1,2):
+                if context is not None and not context["trackers"].get((slot,n),False):continue
                 prefix=f"pv{n}_"
                 p,u,a=(f.get((slot,prefix+k)) for k in ("power","voltage","current"))
                 if None not in (p,u,a) and max(p,u*a/1000)>=Decimal("0.1"):
@@ -2479,7 +2505,7 @@ def anomaly_report(profile,devices,samples,history,aligned=False):
                 check("pv_sum_residual","consistency",i,slot,"pv_power",stamp,pv-p1-p2,max(pv,p1+p2))
         if not aligned:
             a,b=(f.get((slot,"pv_power")) for slot in (1,2))
-            if None not in (a,b) and max(a,b)>=Decimal("1"):
+            if context is None and None not in (a,b) and max(a,b)>=Decimal("1"):
                 check("pv_pair_difference","observation",i,1,"pv_power",stamp,a-b,max(a,b))
             a,b=(f.get((slot,"battery_soc")) for slot in (1,2))
             if None not in (a,b):
@@ -2499,7 +2525,9 @@ def anomaly_report(profile,devices,samples,history,aligned=False):
                     crossed+=1
                     continue
                 matched+=1
-                if key=="pv_power" and max(a,b)>=Decimal("1"):
+                if key=="pv_power" and context is not None and context["configured"]:
+                    normalized.append((a/context["kwp"][1],b/context["kwp"][2]))
+                elif key=="pv_power" and context is None and max(a,b)>=Decimal("1"):
                     check("pv_pair_difference","observation",i,1,key,t,a-b,max(a,b))
                 elif key=="battery_soc":
                     check("soc_pair_difference","consistency",i,2,key,u,b-a,max(a,b))
@@ -2507,11 +2535,31 @@ def anomaly_report(profile,devices,samples,history,aligned=False):
                             "slot1_samples":sum((1,key) in f for _,f in sorted_frames),
                             "slot2_samples":sum((2,key) in f for _,f in sorted_frames)}
     ordered=sorted(events.values(),key=lambda e:(e["start"],e["category"],e["rule"],e["slot"] or 0,e["signal_key"] or ""))
+    diagnostic={}
+    if context is not None:
+        closed=sum(b["end"]<=cutoff for b in buckets)
+        ongoing=sum(b["start"]<cutoff<b["end"] for b in buckets)
+        future=len(buckets)-closed-ongoing
+        full=sum(b["end"]<=cutoff and computed["state"]=="full" for b,computed in zip(buckets,balance["buckets"]))
+        diagnostic={"diagnostics_version":"context-v1","as_of_utc":cutoff,
+            "calendar_hours":len(buckets),"completed_hours":closed,"ongoing_hours":ongoing,"future_hours":future,
+            "completed_full_balance_hours":full,"completed_incomplete_balance_hours":closed-full,
+            "telemetry":context["telemetry"],"telemetry_scope":"current_pv_sentinel_not_historical_coverage",
+            "pv_context":{"configured":context["configured"],"orientation_state":context["orientation_state"],
+                "planes":context["planes"],"installed_kwp":context["kwp"],
+                "connected_mppt":[{"slot":slot,"mppt":n} for (slot,n),connected in sorted(context["trackers"].items()) if connected],
+                "raw_difference_screening":"not_applicable_geometry_and_capacity",
+                "normalized_pairs":len(normalized),
+                "mean_kw_per_kwp":{str(i+1):sum(v[i] for v in normalized)/len(normalized) for i in (0,1)} if normalized else {},
+                "physical_fault_verified":False},
+            "not_evaluated_reasons":{"pv_pair_difference":"Different capacity, orientation, resource and curtailment preclude a raw-power fault threshold",
+                **({"mppt_power_residual":"Physical tracker configuration unavailable"} if not context["configured"] else {})}}
     return {"state":"available" if evaluated else "no_data","date":profile["date"],
             "events":ordered,"evaluated":evaluated,"sample_state":sample_state,"valid_frame_count":len(frames),
             "invalid_samples":invalid,"conflicting_samples":len(conflicts),"thresholds":ANOMALY_RULES,"physical_fault_verified":False,
             "expected_hours":len(buckets),"full_balance_hours":balance["summary"]["full_buckets"],
             "history_days":NIGHT_HISTORY_DAYS,"minimum_history_samples":NIGHT_MIN_HISTORY,
+            **diagnostic,
             **({"sample_alignment":alignment,"comparison_method":"mutual_nearest_unique_2s_unweighted"} if aligned else {})}
 
 
@@ -2552,7 +2600,13 @@ def parallel_anomalies():
     profile,history=timed_stage("counters_baseline",anomaly_counter_inputs,day,buckets,devices,today)
     samples=timed_stage("samples",anomaly_sample_rows,devices,buckets[0][0],buckets[-1][1])
     if len(samples)>INVERTER_ANALYTICS_LIMIT:samples=None
-    report=timed_stage("report",anomaly_report,profile,devices,samples,history,aligned=request.args.get("alignment")=="bounded-v1")
+    context=None
+    if request.args.get("diagnostics")=="context-v1":
+        from .pv_profile import public_profile
+        try:topology=public_profile().get("topology",{})
+        except (OSError,ValueError,KeyError,TypeError):topology={}
+        context=anomaly_diagnostic_context(topology,telemetry_observations(),datetime.now(timezone.utc).replace(tzinfo=None))
+    report=timed_stage("report",anomaly_report,profile,devices,samples,history,aligned=request.args.get("alignment")=="bounded-v1" or context is not None,context=context)
     return timed_stage("encoding",lambda:jsonify(serialize(report)))
 
 
