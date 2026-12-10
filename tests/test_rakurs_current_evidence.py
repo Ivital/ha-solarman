@@ -1,13 +1,14 @@
 """Exercise actual API SELECT predicates without MySQL credentials or Modbus.
 
-SQLite adapter changes only MySQL optimizer hints, parameter syntax and null-safe
-equality. Production MySQL execution is covered by the read-only preflight.
+SQLite adapter translates MySQL optimizer hints, parameter syntax, null-safe
+equality and the few MySQL date/JSON functions used by the queries. Production MySQL execution is covered by the read-only preflight.
 """
 import ast
 import json
 import re
 import sqlite3
 import unittest
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -20,6 +21,12 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.db.row_factory = sqlite3.Row
         self.addCleanup(self.db.close)
+        self.db.create_function("UTC_TIMESTAMP",1,lambda precision:"2026-12-07T00:00:00")
+        self.db.create_function("TIMESTAMPDIFF",3,lambda unit,a,b:
+            int((datetime.fromisoformat(b)-datetime.fromisoformat(a)).total_seconds()) if a and b else None)
+        self.db.create_function("JSON_EXTRACT",2,lambda raw,path:
+            (json.loads(raw).get("word_offsets") or [None])[-1] if raw else None)
+        self.db.create_function("JSON_UNQUOTE",1,lambda value:value)
         self.db.executescript("""
         CREATE TABLE rakurs_devices(id INTEGER, device_key TEXT, serial_number TEXT, kind TEXT);
         CREATE TABLE rakurs_parallel_members(device_id INTEGER, member_kind TEXT, member_verified INTEGER, transport_verified INTEGER, modbus_address INTEGER);
@@ -47,6 +54,22 @@ class CurrentEvidenceTests(unittest.TestCase):
         INSERT INTO rakurs_modbus_frames VALUES(9,11,1,'2026-12-06T10:00:00','ok',3);
         INSERT INTO rakurs_modbus_poll_runs VALUES(11,1,'good','rakurs_full_scan');
         INSERT INTO rakurs_modbus_poll_fingerprints VALUES(11);
+        ALTER TABLE rakurs_decoder_bindings ADD COLUMN function_code INTEGER;
+        ALTER TABLE rakurs_decoder_bindings ADD COLUMN start_address INTEGER;
+        ALTER TABLE rakurs_decoder_bindings ADD COLUMN word_count INTEGER;
+        ALTER TABLE rakurs_decoder_bindings ADD COLUMN rule_json TEXT;
+        UPDATE rakurs_decoder_bindings SET function_code=3,start_address=653,word_count=1,rule_json='{}';
+        ALTER TABLE rakurs_modbus_frames ADD COLUMN start_address INTEGER;
+        ALTER TABLE rakurs_modbus_frames ADD COLUMN requested_count INTEGER;
+        UPDATE rakurs_modbus_frames SET start_address=650,requested_count=4;
+        ALTER TABLE rakurs_modbus_poll_runs ADD COLUMN slave_id INTEGER;
+        ALTER TABLE rakurs_modbus_poll_runs ADD COLUMN transport TEXT;
+        ALTER TABLE rakurs_modbus_poll_runs ADD COLUMN status TEXT;
+        ALTER TABLE rakurs_modbus_poll_runs ADD COLUMN request_count INTEGER;
+        ALTER TABLE rakurs_modbus_poll_runs ADD COLUMN response_count INTEGER;
+        ALTER TABLE rakurs_modbus_poll_runs ADD COLUMN exception_count INTEGER;
+        UPDATE rakurs_modbus_poll_runs SET slave_id=1,transport='gateway',status='complete',
+            request_count=1,response_count=1,exception_count=0;
         """)
         def rows(sql, params=()):
             # SQLite executes the same predicates; only the known MySQL
@@ -54,7 +77,7 @@ class CurrentEvidenceTests(unittest.TestCase):
             for index in ("PRIMARY", "uq_decoder_signal", "ix_decoder_evidence_signal"):
                 sql = sql.replace(" FORCE INDEX (" + index + ")", "")
             sql = sql.replace("STRAIGHT_JOIN", "JOIN").replace("%s", "?").replace(" <=> ", " IS ")
-            sql = sql.replace("TIMESTAMPDIFF(SECOND,m.observed_at_utc,UTC_TIMESTAMP(6))", "0")
+            sql = sql.replace("TIMESTAMPDIFF(SECOND,", "TIMESTAMPDIFF('SECOND',")
             return [dict(r) for r in self.db.execute(sql, params)]
         source = ast.parse(APP.read_text(encoding="utf-8"))
         nodes = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in FUNCTIONS]
