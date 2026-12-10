@@ -46,7 +46,7 @@ def build(streams,lo,hi):
         for a,b in bounds(lo,hi):
             sliced={k:streams[k][max(0,bisect_right(t,a)-1):min(len(t),bisect_left(t,b)+1)]
                     for k,t in ts.items()}
-            r=estimate_window(sliced,a,b,site_grid=scope,include_extrema=True)
+            r=estimate_window(sliced,a,b,site_grid=scope,include_extrema=True,net_only=True)
             duration=seconds(b-a)
             support=r["covered_seconds"]
             covered+=support
@@ -124,10 +124,14 @@ def load(open_db,devices,lo,hi,*,budget_seconds=8):
                   "mapping_revision":b["mapping_revision"],"rows":len(streams[k]),
                   "rejected_rows":sum(not v.is_finite() for _,v in streams[k])}
                  for k,b in sorted(selected.items())]
+        read_done=monotonic()
         report=build(streams,lo,hi)
+        build_done=monotonic()
         if monotonic()-started>budget_seconds:raise TimeoutError("Site history budget")
         return dict(report,source_cutoff_utc=cutoff,source_signature=signature,sources=sources,
-                    performance={"sql_calls":queries,"elapsed_ms":round((monotonic()-started)*1000,2)})
+                    performance={"sql_calls":queries,"elapsed_ms":round((build_done-started)*1000,2),
+                                 "read_ms":round((read_done-started)*1000,2),
+                                 "build_ms":round((build_done-read_done)*1000,2)})
     finally:
         try:db.rollback()
         finally:db.close()
