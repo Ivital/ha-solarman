@@ -907,6 +907,14 @@
    series=planned.map((item,i)=>({...item,
     common:!usePaired&&hasRange&&!item.frameOnly,paired:usePaired&&!item.frameOnly,
     points:got[i].status==="fulfilled"?got[i].value.points:[],resolution:got[i].status==="fulfilled"?got[i].value.resolution:null}));
+   if(hasRange&&!usePaired&&!failedHistoryRequests){
+    const coverage=series.filter(line=>!line.diagnostic).map(line=>({label:line.label,report:M.intervalCoverage(line.points,startTime,endTime)})).filter(x=>x.report);
+    if(coverage.length){
+     const missing=coverage.filter(x=>x.report.missing_seconds>0).map(x=>x.label+": "+M.pretty(x.report.missing_seconds/60,2)+" хв");
+     const tail=Math.max(...coverage.map(x=>x.report.unreturned_seconds));
+     historyNote.textContent+=" · "+(missing.length?"Інтервали без придатних значень: "+missing.join("; "):"У повернутих інтервалах пропусків немає")+(tail>0?" · Не повернуто після межі архіву: "+M.pretty(tail/60,2)+" хв (не зараховано до пропусків).":".");
+    }
+   }
    baseTimes=Array.from(new Set(series.filter(line=>!line.diagnostic).flatMap(line=>line.points.map(p=>p.timestamp)))).sort();
    // A typed archive minute is a lookup of observed records, not of the
    // synthetic midpoints used to plot common power interval estimates.
