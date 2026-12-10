@@ -179,7 +179,7 @@ async function renderEnergyBalance(cycle,host,devices){
             for(const name of ["Канал",data.date,previous.date,"Різниця, кВт·год","Зміна, %"])row.appendChild(element("th","",name));h.appendChild(row);
             for(const r of comparison.rows){const tr=element("tr","");for(const v of [r.label,fmt(r.raw),fmt(r.previous),M.formatNumber(r.delta,3),M.formatNumber(r.percent,2)])tr.appendChild(element("td","",v));b.appendChild(tr);}
             add(t,h,b);tableWrap.appendChild(t);
-            result.replaceChildren(element("p","subtle","Покриття: "+M.formatNumber(view.covered/Math.max(1,view.elapsed)*100,2)+"% / "+M.formatNumber(other.covered/Math.max(1,other.elapsed)*100,2)+"%. "+(comparison.comparable?"Порівнювані завершені періоди однакової тривалості та ревізії джерел.":"Різницю не розраховано: потрібні завершені періоди однакової тривалості, повне покриття та однакова ревізія джерел.")),tableWrap);
+            result.replaceChildren(element("p","subtle","Покриття: "+M.formatNumber(view.coverage,2)+"% / "+M.formatNumber(other.coverage,2)+"%. "+(comparison.comparable?"Порівнювані завершені періоди однакової тривалості та ревізії джерел.":"Різницю не розраховано: потрібні завершені періоди однакової тривалості, повне покриття та однакова ревізія джерел.")),tableWrap);
           }catch(_){if(current(cycle)&&token===revision&&id===comparisonRevision&&compare.isConnected)result.replaceChildren(createEmpty("Порівняння V2 недоступне","Інші методи обліку не підставляються."));}
           finally{if(id===comparisonRevision)btn.disabled=false;}
         };
