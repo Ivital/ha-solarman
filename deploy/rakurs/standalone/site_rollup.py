@@ -29,8 +29,11 @@ def record(day,report):
           "source_signature":report["source_signature"],"source_cutoff_utc":report["source_cutoff_utc"],
           "scenarios":{scope:{k:v for k,v in report["scenarios"][scope].items() if k!="buckets"} for scope in SCOPES}}
     # Optional extension: old readers and summary-only rows remain compatible.
-    from .site_history_materialized import encode
-    data["history_buckets"]=encode(report)
+    from .site_history_materialized import encode,PayloadTooLarge
+    try:
+        data["history_buckets"]=encode(report)
+    except PayloadTooLarge:
+        data["history_buckets_omitted"]="payload_limit"
     validate(data,day)
     return data
 
