@@ -3170,7 +3170,12 @@ def solar_poa():
         if not 2025<=day.year<=2100:
             raise ValueError("Invalid year")
         from .pv_profile import arguments
-        params=scenario_parameters(arguments(request.args))
+        args=arguments(request.args)
+        if args.get("basis")=="geometry_plane":
+            from .solar_resource import optimization_parameters
+            params=optimization_parameters(args)
+        else:
+            params=scenario_parameters(args)
     except (ValueError,TypeError,OverflowError):
         abort(400,description="Некоректні параметри сонячного сценарію")
     try:
