@@ -885,8 +885,14 @@
         if(p.battery?.state==="available"&&Array.isArray(local)&&local.length===2&&local.every((r,i)=>
           r.device_id===i+1&&NUM(r.current_a)!==null&&Math.abs(NUM(r.current_a))<=1000)){
           const current=local.reduce((n,r)=>n+NUM(r.current_a),0);
-          if(NUM(p.battery.current_a)!==null&&Math.abs(current-NUM(p.battery.current_a))<1e-7)
-            values.battery_current=make(current,"А",pair.devices.map(d=>d.battery_power.observed_at_utc));
+          const evidence=p.devices.map((d,i)=>{
+            const r=d.fields?.p3_0160,t=historyMicros(r?.observed_at_utc);
+            return r?.unit==="A"&&NUM(r.value)===NUM(local[i].current_a)&&r.frame_id===p.frame_ids[i]&&
+              /^[0-9a-f]{64}$/.test(r.mapping_revision||"")&&Number.isSafeInteger(t)&&
+              t>=historyMicros(pair.at)&&t<=historyMicros(pair.lastAt)?r.observed_at_utc:null;
+          });
+          if(NUM(p.battery.current_a)!==null&&Math.abs(current-NUM(p.battery.current_a))<1e-7&&evidence.every(Boolean))
+            values.battery_current=make(current,"А",evidence);
         }
       }
       return Object.freeze({state,at:pair.at,lastAt:pair.lastAt,batchId:pair.batchId,values:Object.freeze(values),balance});
