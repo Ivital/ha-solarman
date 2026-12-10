@@ -416,7 +416,7 @@ def poa_summary(rows,expected):
     return {"hours":len(rows),"expected_hours":expected,"available_values":sums,
             **{k:v if len(rows)==expected else None for k,v in sums.items()}}
 
-def scenario_report(day,period,params,path=DB):
+def scenario_report(day,period,params,path=DB,nasa_path=nasa.DB):
     intervals=nasa.bounds(day,period)
     lo,hi=intervals[0][0],intervals[-1][1]
     try:con=nasa.connect_read(path)
@@ -428,12 +428,29 @@ def scenario_report(day,period,params,path=DB):
         records=[dict(r) for r in con.execute("SELECT * FROM solar WHERE stamp>=? AND stamp<? AND reliability>0 ORDER BY stamp",(lo,hi))]
     finally:con.close()
     model={1:{},2:{}}
+    temps={}
+    if params.get("thermal"):
+        try:con=nasa.connect_read(nasa_path)
+        except FileNotFoundError:con=None
+        if con is not None:
+            try:
+                nm=dict(con.execute("SELECT key,value FROM metadata"))
+                if nm.get("site")!=meta.get("site"):raise ValueError("CAMS and NASA site mismatch")
+                temps=dict(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",(lo,hi)))
+            finally:con.close()
     for row in records:
         t=row["stamp"]
+        temp=temps.get(t)
+        if params.get("thermal") and (temp is None or not math.isfinite(temp)):continue
         vectors=[sun_vector(t+offset,latitude,longitude) for offset in range(150,3600,300)]
         for array in params["arrays"]:
             result=poa(row,vectors,array,params["albedo"])
-            if result is not None:model[array["slot"]][t]=result
+            if result is not None:
+                if params.get("thermal") or array.get("ac_kw") is not None:
+                    specific=optimization_yield(result["poa_wh_m2"],array,params,temp)
+                    result["specific_kwh_kwp"]=specific
+                    result["scenario_kwh"]=specific*array["kwp"] if array["kwp"] is not None else None
+                model[array["slot"]][t]=result
     def bucket(a,b):
         expected=(b-a)//3600
         common=set(model[1])&set(model[2])
@@ -443,8 +460,9 @@ def scenario_report(day,period,params,path=DB):
         total=round(sum(values),6) if values and all(v is not None for v in values) else None
         return {"arrays":arrays,"common_hours":len(both),"expected_hours":expected,
                 "available_total_kwh":total,"total_kwh":total if len(both)==expected else None}
-    return {"state":"available" if records else "no_data","source":"CAMS Radiation Service v4.6",
+    return {"state":"available" if any(model.values()) else "no_data","source":"CAMS Radiation Service v4.6",
             "model":"hourly_dni_uniform_daylight_isotropic_v1","scenario":params,
+            "temperature_source":"NASA POWER" if params.get("thermal") else None,
             "summary":bucket(lo,hi),"buckets":[{"start":nasa.iso(a),"end":nasa.iso(b),"label":label,**bucket(a,b)} for a,b,label in intervals]}
 
 
