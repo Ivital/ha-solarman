@@ -1,0 +1,140 @@
+"""GEN-inclusive common UTC history and exact same-contract CSV.
+
+Explicit opt-in version: never read legacy v1 rollup/cache as a v2 result.
+All reported energy is restricted to the common covered segments.
+"""
+from bisect import bisect_left,bisect_right
+import csv
+from datetime import timedelta,timezone
+from decimal import Decimal as D
+import hashlib
+import io
+import json
+from time import monotonic
+
+from .energy_integral_audit import seconds,select_bindings,query_common_points
+from .energy_common_window import estimate_window
+from .paired_snapshot import physical_pair
+
+METHOD="site_common_utc5_barrier_v2"
+SCOPES=("native_branch_sum","master_external_ct")
+CHANNELS=("pv","load","battery","grid","generator")
+MAX_WINDOW=timedelta(hours=25)
+BUCKET=timedelta(minutes=5)
+
+def stamp(t):
+    return t.replace(tzinfo=timezone.utc).isoformat(timespec="microseconds").replace("+00:00","Z")
+
+def bounds(lo,hi):
+    if not lo<hi<=lo+MAX_WINDOW:raise ValueError("Bounded site history required")
+    while lo<hi:
+        edge=lo.replace(minute=lo.minute//5*5,second=0,microsecond=0)+BUCKET
+        end=min(hi,edge)
+        yield lo,end
+        lo=end
+
+def build(streams,lo,hi):
+    ts={k:[t for t,v in points] for k,points in streams.items()}
+    if any(any(b<=a for a,b in zip(t,t[1:])) for t in ts.values()):
+        raise ValueError("Duplicate or unordered timestamps")
+    scenarios={}
+    for scope in SCOPES:
+        rows=[]
+        covered=D(0)
+        totals={ch:{"positive_kwh":D(0),"negative_kwh":D(0)} for ch in CHANNELS}
+        incoming=outgoing=D(0)
+        for a,b in bounds(lo,hi):
+            sliced={k:streams[k][max(0,bisect_right(t,a)-1):min(len(t),bisect_left(t,b)+1)]
+                    for k,t in ts.items()}
+            r=estimate_window(sliced,a,b,site_grid=scope,include_extrema=True)
+            duration=seconds(b-a)
+            support=r["covered_seconds"]
+            covered+=support
+            full=support==duration
+            channels={}
+            for ch in CHANNELS:
+                item=r["net"][ch] if support else None
+                ext=r["covered_extrema_kw"][ch]
+                pos=item["positive_kwh"] if item else None
+                neg=item["negative_kwh"] if item else None
+                channels[ch]={"positive_kwh":pos,"negative_kwh":neg,
+                    "mean_kw":(pos-neg)*3600/duration if full else None,
+                    "covered_min_kw":ext["minimum"],"covered_max_kw":ext["maximum"]}
+                if support:
+                    totals[ch]["positive_kwh"]+=pos
+                    totals[ch]["negative_kwh"]+=neg
+            if support:
+                incoming+=r["incoming_kwh"]
+                outgoing+=r["outgoing_kwh"]
+            rows.append({"start":a,"end":b,"state":"full" if full else "partial" if support else "missing",
+                "covered_seconds":support,"expected_seconds":duration,"channels":channels,
+                "incoming_kwh":r["incoming_kwh"],"outgoing_kwh":r["outgoing_kwh"],
+                "residual_kwh":r["balance_residual_kwh"]})
+        elapsed=seconds(hi-lo)
+        scenarios[scope]={"state":"estimated" if covered else "unavailable","grid_source":scope,
+            "covered_seconds":covered,"excluded_seconds":elapsed-covered,
+            "coverage_pct":100*covered/elapsed,"buckets":rows,
+            "totals":totals if covered else None,"incoming_kwh":incoming if covered else None,
+            "outgoing_kwh":outgoing if covered else None,
+            "residual_kwh":incoming-outgoing if covered else None}
+    return {"method":METHOD,"start":lo,"end":hi,"timezone":"UTC","interval":"half_open",
+        "bucket_seconds":300,"power_unit":"kW","energy_unit":"kWh","generator_source":"master_only",
+        "sign_verified":False,"aggregation_verified":False,"physical_loss_verified":False,
+        "scope":"covered_segments_only","interpolation":"bounded_linear_120s_rejected_sample_barrier",
+        "cache_compatible_v1":False,"scenarios":scenarios}
+
+def load(open_db,devices,lo,hi):
+    if not lo<hi<=lo+MAX_WINDOW:raise ValueError("Bounded site history required")
+    pair=physical_pair(devices)
+    if pair is None:raise ValueError("Unverified pair")
+    started=monotonic()
+    db=open_db()
+    queries=0
+    try:
+        with db.cursor() as cur:
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        def query(sql,args=()):
+            nonlocal queries
+            left=8-(monotonic()-started)
+            if left<=0:raise TimeoutError("Site history budget")
+            if not sql.startswith("SELECT "):raise ValueError("Expected SELECT")
+            queries+=1
+            with db.cursor() as cur:
+                cur.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(min(1500,max(1,int(left*1000))))+") */ "+sql[7:],args)
+                return list(cur.fetchall())
+        cutoff=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
+        hi=min(hi,cutoff)
+        if hi<=lo:return {"state":"future","method":METHOD,"scenarios":{}}
+        selected=select_bindings(query,devices,common_only=True,site_balance=True)
+        streams={k:query_common_points(query,b,lo,hi,cutoff,strict_span=True) for k,b in selected.items()}
+        sources=[{"slot":k[0],"channel":k[1],"field_key":b["field_key"],
+                  "mapping_revision":b["mapping_revision"],"rows":len(streams[k]),
+                  "rejected_rows":sum(not v.is_finite() for _,v in streams[k])}
+                 for k,b in sorted(selected.items())]
+        identity=[METHOD,[(i,pair[i]["device_key"],pair[i]["serial_number"]) for i in (1,2)],
+                  [(s["slot"],s["channel"],s["field_key"],s["mapping_revision"]) for s in sources]]
+        signature=hashlib.sha256(json.dumps(identity,separators=(",",":"),sort_keys=True).encode()).hexdigest()
+        report=build(streams,lo,hi)
+        if monotonic()-started>8:raise TimeoutError("Site history budget")
+        return dict(report,source_cutoff_utc=cutoff,source_signature=signature,sources=sources,
+                    performance={"sql_calls":queries,"elapsed_ms":round((monotonic()-started)*1000,2)})
+    finally:
+        try:db.rollback()
+        finally:db.close()
+
+def csv_rows(report):
+    """Only fixed labels, ISO UTC and finite numeric quantities; no formulas."""
+    stream=io.StringIO(newline="")
+    writer=csv.writer(stream,lineterminator="\r\n")
+    header=["method","source_signature","grid_scope","generator_scope","start_utc","end_utc",
+            "state","covered_seconds","expected_seconds","channel","mean_kw",
+            "covered_min_kw","covered_max_kw","positive_kwh","negative_kwh"]
+    writer.writerow(header)
+    for scope in SCOPES:
+        for b in report.get("scenarios",{}).get(scope,{}).get("buckets",[]):
+            for ch in CHANNELS:
+                c=b["channels"][ch]
+                writer.writerow([METHOD,report.get("source_signature",""),scope,"master_only",
+                    stamp(b["start"]),stamp(b["end"]),b["state"],b["covered_seconds"],b["expected_seconds"],ch,
+                    c["mean_kw"],c["covered_min_kw"],c["covered_max_kw"],c["positive_kwh"],c["negative_kwh"]])
+    return stream.getvalue()
