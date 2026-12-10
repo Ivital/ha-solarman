@@ -348,7 +348,7 @@ async function renderParallel(cycle) {
   howto.href="#/settings";
   main.appendChild(howto);
   let devices;
-  try { devices = await fetchParallelDevices(cycle); }
+  try { devices = await fetchParallelDevices(cycle,true); }
   catch (_error) {
     main.appendChild(createEmpty("Не вдалося прочитати інвертори",
       "Перевірте MySQL і повторіть запит."));
@@ -362,8 +362,9 @@ async function renderParallel(cycle) {
   }
   const strip=element("section","product-analytics pair-strip");
   const model=window.RakursV7Model;
-  const snapshot=model?.snapshot({devices}),reports=snapshot?.reports;
-  const provenance=element("p","subtle pair-provenance","Останнє оновлення показників енергосхеми · "+(snapshot?.updated_at_utc?time(snapshot.updated_at_utc):"час відсутній"));
+  const snapshot=model?.snapshot({devices,status:state.status}),reports=snapshot?.reports;
+  const system=model.systemProjection(snapshot),telemetry=model.telemetryState(snapshot);
+  const provenance=element("p","subtle pair-provenance",telemetry.link+" · "+telemetry.data+" · "+(system.at?time(system.at):"Немає координати спільного пакета"));
   main.appendChild(provenance);
   const freshness=element("div","weather-stats");
   for(const d of devices){
@@ -376,16 +377,25 @@ async function renderParallel(cycle) {
   }
   main.appendChild(freshness);
   for(const [key,label] of [["load_power","Навантаження"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","Заряд АКБ"]]){
-    const card=element("div","pair-shared"),report=reports?.[key];
-    const flow=report&&["grid_power","battery_power"].includes(key)?model.sharedFlow(report,key).label:"";
-    const status=report?.comparison?.status,aligned=status==="aligned"&&!report.conflict;
-    const note=aligned?(report.comparison.delta===0?"Звіти збігаються":"Різниця: "+pretty(report.comparison.delta,3)+" "+report.comparison.unit):report?.conflict?"Розбіжність звітів":status==="unaligned"?"Різний час звітів":status==="unit_mismatch"?"Різні одиниці":"Неповні звіти";
-    add(card,element("small","",label),element("strong","",model?.fmt(report?.reading)||"—"),element("span","subtle",aligned?flow:""),element("span","pair-report "+(aligned?"":"pair-report-warning"),note));
-    card.title=(report?.reading?.observed_at_utc?time(report.reading.observed_at_utc):"Час відсутній")+" · "+note+" · один звіт, без підсумовування";strip.appendChild(card);
+    const card=element("div","pair-shared"),report=reports?.[key],value=system.values[key];
+    const note=value?(key==="battery_soc"?"MASTER · Deye №1":"Узгоджена сума звітів · фізичний підсумок не підтверджений"):"Немає узгодженого пакета";
+    const detail=value?value.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · "):report?.reading?.valid?"Окремий звіт Deye №1: "+model.fmt(report.reading)+" · "+time(report.reading.observed_at_utc):"Немає придатного звіту";
+    add(card,element("small","",label),element("strong","",value?model.fmt(value):"—"),element("span","subtle",detail),element("span","pair-report "+(value?"":"pair-report-warning"),note));
+    card.title=note+" · "+detail;strip.appendChild(card);
   }
   const comparison=element("section","product-analytics pair-comparison");
   const grid = element("div", "parallel-devices");
-  add(main,strip,grid,comparison);
+  const liveBalance=element("section","product-analytics pair-live-balance");
+  const balance=system.balance;
+  add(liveBalance,element("h2","","Миттєвий баланс · GEN MASTER"),element("p","subtle",balance.state==="available"?"Оцінка на тому самому пакеті, що на головній. Фізичний підсумок не підтверджений. Нев’язка не є виміряними втратами.":"Немає повного підтвердженого пакета з GEN MASTER; баланс не розраховано."));
+  if(balance.state==="available"){
+    const tiles=element("div","weather-stats");
+    for(const [label,v] of [["PV",system.values.pv_power?.number],["GEN MASTER",system.values.generator_power?.number],["Надходження",balance.incoming],["Витрати",balance.outgoing],["Нев’язка",balance.residual]]){
+      const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",v==null?"—":model.pretty(v,3)+" кВт"));tiles.appendChild(tile);
+    }
+    add(liveBalance,tiles,element("p","subtle","Координата пакета: "+time(system.at)+" · Δt "+model.pretty(balance.span_seconds,3)+" с"));
+  }
+  add(main,strip,liveBalance,grid,comparison);
   renderEnergyBalance(cycle,main,devices);
   renderInverterAnalytics(cycle,main,devices);
   renderAnomalies(cycle,main,devices);
