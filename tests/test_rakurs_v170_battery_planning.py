@@ -86,5 +86,36 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(r["parameters"]["pv_input_scope"],"zero")
         self.assertFalse(r["control_commands"])
 
+    def test_missing_history_manual_assumption_is_opt_in(self):
+        from standalone import counter_calendar as cc
+        from standalone import pv_forecast as forecast
+        def history(_history,target,_results,_errors,_minimum):
+            return [{"start":lo,"end":hi,"load_kwh":None if i==0 else 2,
+                     "history_samples":1 if i==0 else 4} for i,(lo,hi,*_) in enumerate(target)]
+        q=("/api/v1/battery/night-plan?date=2026-12-10&period=day&method=site-plan-v1"
+           "&capacity_kwh=30.72&initial_soc=75&reserve_soc=20&grid_charge_kw=5"
+           "&charge_hours=4&battery_charge_limit_kw=5&battery_discharge_limit_kw=5"
+           "&start_hour=6&horizon_hours=24&pv_mode=")
+        with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(ce,"load_estimates",return_value=(T,{},{})),patch.object(cc,"branch_night_history",side_effect=history),patch.object(forecast,"peek_forecast",return_value={"state":"not_configured"}):
+            for suffix in ("zero","zero&missing_load_kw=4","cached&missing_load_kw=4"):
+                with web.app.test_request_context(q+suffix):
+                    r=web.battery_night_plan().get_json()
+                self.assertEqual(r["input_coverage"]["history_hours"],23)
+                if suffix=="zero":
+                    self.assertIsNone(r["summary"])
+                    self.assertEqual(r["input_coverage"]["missing_load_hours"],1)
+                else:
+                    self.assertEqual(r["input_coverage"]["manual_load_hours"],1)
+                    self.assertEqual(r["hours"][0]["load_source"],"explicit_manual_assumption")
+                    self.assertEqual(r["hours"][0]["history_samples"],1)
+                    self.assertEqual(r["hours"][0]["load_kwh"],4)
+                    if suffix.startswith("cached"):
+                        self.assertIsNone(r["summary"])
+                        self.assertEqual(r["forecast_state"],"not_configured")
+                        self.assertEqual(r["input_coverage"]["missing_pv_hours"],24)
+                    else:
+                        self.assertIsNotNone(r["summary"])
+
+
 if __name__=="__main__":
     unittest.main()
