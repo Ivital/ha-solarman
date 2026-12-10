@@ -634,7 +634,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"error":"counter report gate timeout"},503)
                 return
             self.reply({"period":args.get("period",["day"])[0],"start":"2026-11-24T22:00:00Z","anchor":MEASURED,"daily":[{"day":"2026-11-24","value":"12.5"}],"counters":[{"key":"pv_energy_total","unit":"кВт·год","value":"12.5","samples":8,"first_at":"2026-11-24T22:00:00Z","last_at":MEASURED,"decreases":"0"}],"aggregate_verified":False})
-        elif path == "/api/v1/parallel/site-rollup" and scenario=="gen-history":
+        elif path == "/api/v1/parallel/site-rollup" and scenario in ("paired-live","gen-history"):
+            if scenario=="paired-live":
+                day=args.get("date",["2026-11-25"])[0]
+                opening=datetime.fromisoformat(day+"T00:00:00+02:00")
+                closing=opening+timedelta(days=1)
+                total=1 if day=="2026-11-25" else 2
+                totals={k:{"positive_kwh":str(v),"negative_kwh":"0"} for k,v in {"pv":4,"load":8,"battery":1,"grid":2,"generator":total}.items()}
+                s={"state":"estimated","covered_seconds":86400,"excluded_seconds":0,"coverage_pct":100,"elapsed_days":1,"available_days":1,"totals":totals,"incoming_kwh":str(7+total),"outgoing_kwh":"8","residual_kwh":str(total-1),"days":[{"date":day,"state":"estimated","covered_seconds":86400,"elapsed_seconds":86400,"data_end_utc":closing.isoformat(),"snapshot_utc":closing.isoformat()}]}
+                self.reply({"schema":"rakurs-site-daily-rollup-v2","cache":"persisted_v2","method":"site_common_utc5_barrier_v2","source_signature":"a"*64,"period":"day","date":day,"first":opening.isoformat(),"last":closing.isoformat(),"period_end":closing.isoformat(),"elapsed_seconds":86400,"sign_verified":False,"aggregation_verified":False,"physical_loss_verified":False,"scenarios":{"native_branch_sum":s}})
+                return
             day=args.get("date",["2026-11-25"])[0]
             opening=datetime.fromisoformat(day+"T00:00:00+02:00")
             cutoff=opening+timedelta(hours=12)
@@ -1306,8 +1315,28 @@ def run():
                 page.locator(".pair-live-balance").wait_for(timeout=20000)
                 assert "1,304 кВт" in page.locator(".pair-live-balance").inner_text()
                 assert "GEN MASTER" in page.locator(".pair-live-balance").inner_text()
-                assert "2,87 кВт" in page.locator(".pair-shared").filter(has_text="Навантаження").inner_text()
+                assert "2,874 кВт" in page.locator(".pair-shared").filter(has_text="Навантаження").inner_text()
                 assert "80 %" in page.locator(".pair-shared").filter(has_text="Заряд АКБ").inner_text()
+                freshness=page.locator(".pair-field-freshness")
+                freshness.locator("summary").click()
+                assert freshness.locator("tbody tr").count()==9
+                assert "GEN MASTER" in freshness.inner_text()
+                assert freshness.locator("tbody tr").filter(has_text="GEN MASTER").get_attribute("data-freshness")=="fresh"
+                rollup=page.locator(".parallel-energy-balance")
+                rollup.locator("summary").first.click()
+                rollup.get_by_label("Джерело енергобалансу").select_option("native_branch_sum")
+                rollup.locator("input[type=date]").first.fill("2026-11-25")
+                rollup.get_by_role("button",name="Розрахувати баланс").click()
+                export=rollup.get_by_role("button",name="CSV · баланс V2")
+                export.wait_for()
+                with page.expect_download() as downloaded:export.click()
+                assert "generator.positive_kwh" in downloaded.value.path().read_text(encoding="utf-8-sig")
+                rollup.get_by_text("Порівняння періодів V2 · GEN MASTER",exact=True).click()
+                rollup.get_by_label("Дата порівняння V2").fill("2026-11-24")
+                rollup.get_by_role("button",name="Порівняти V2").click()
+                rollup.get_by_text("Порівнювані завершені періоди",exact=False).wait_for()
+                assert rollup.locator(".v2-period-comparison tbody tr").count()==11
+                assert rollup.locator(".v2-period-comparison tbody tr").filter(has_text="GEN · вхід").locator("td").nth(3).inner_text()=="-1"
                 server.scenario="paired-invalid"
                 page.reload(wait_until="load")
                 page.locator(".pair-live-balance").wait_for(timeout=20000)
