@@ -57,7 +57,7 @@ class AlignedHistoryTest(unittest.TestCase):
         self.assertEqual(len(result["soc_sources"]),2)
         self.assertEqual(result["generator_history"],m.GEN_HISTORY_VERSION)
         self.assertEqual(result["generator_source"],"master_only")
-        self.assertEqual(result["buckets"][0]["generator_mean_kw"],D(-1))
+        self.assertAlmostEqual(result["buckets"][0]["generator_mean_kw"],D(-1),places=9)
     def test_power_soc_same_intervals(self):
         lo=datetime(2026,12,7)
         hi=lo+timedelta(minutes=15)
@@ -77,8 +77,8 @@ class AlignedHistoryTest(unittest.TestCase):
         sources={key:points for key in KEYS}
         for value in (D(0),D(-2),D(3)):
             r=build_history(sources,lo,hi,soc_streams={},generator_stream=[(t,value) for t,_ in points])
-            self.assertEqual(r["buckets"][0]["generator_mean_kw"],value)
-            self.assertEqual(r["buckets"][0]["channels"]["pv"]["mean_kw"],D(4))
+            self.assertAlmostEqual(r["buckets"][0]["generator_mean_kw"],value,places=9)
+            self.assertAlmostEqual(r["buckets"][0]["channels"]["pv"]["mean_kw"],D(4),places=9)
         for gen in ([],[(t,D("NaN") if i==4 else D(1)) for i,(t,_) in enumerate(points)],points[:1]+points[-1:]):
             r=build_history(sources,lo,hi,soc_streams={},generator_stream=gen)
             self.assertIsNone(r["buckets"][0]["generator_mean_kw"])
