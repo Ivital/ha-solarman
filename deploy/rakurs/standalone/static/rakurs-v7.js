@@ -543,7 +543,13 @@
   heading.appendChild(h("strong","rv7-card-title","Потужність, кВт"));
   const ranges=h("div","rv7-ranges");
   heading.appendChild(ranges);card.appendChild(heading);
-  const latest=Date.parse(snap.updated_at_utc),hasRange=Number.isFinite(latest)&&typeof config.historyRangeLoader==="function";
+  // The archive is independent of the newest physical pair. A missing or
+  // rejected live batch must not disable the historical range or trigger
+  // individual-device fallback. This is a query boundary, not a sample time.
+  const latestObserved=Date.parse(snap.updated_at_utc);
+  const archiveBoundary=typeof config.commonHistoryLoader==="function"&&snap.devices.length===2&&Number.isFinite(snap.now_utc_ms)?snap.now_utc_ms:NaN;
+  const latest=Number.isFinite(latestObserved)?latestObserved:archiveBoundary;
+  const hasRange=Number.isFinite(latest)&&typeof config.historyRangeLoader==="function";
   let endTime=config.range?.end??(hasRange?latest:null);
   let startTime=config.range?.start??(endTime-hours*3600000);
   if(hasRange)config.rememberRange?.(startTime,endTime);
