@@ -2096,7 +2096,7 @@ def battery_analytics():
             hours=hourly_windows(buckets)
             cutoff,estimates,errors=ce.load_estimates(open_db,None,devices,
                 [(slot,k) for slot in (1,2) for k in BATTERY_COUNTERS],hours)
-            gross=battery_branch_calendar(buckets,estimates,errors,capacity)
+            gross=battery_branch_calendar(buckets,estimates,errors,capacity,cutoff=cutoff)
             gross["summary"]["statistics"]=report["summary"]["statistics"]
             gross["statistics_source_slot"]=1
             gross["statistics_source"]=report["source"]
@@ -2115,6 +2115,19 @@ def battery_analytics():
             other=battery_analytics_report(buckets,other_counters,{},None,secondary["device_key"])
             other["source_slot"]=2
         report["counter_comparison"]=battery_counter_comparison(report,other)
+    if request.args.get("net")=="battery-v1":
+        from .energy_net_analytics import load_day
+        try:
+            if period!="day":
+                report["battery_net_estimate"]={"state":"unavailable","reason":"daily_window_required",
+                                               "method":"battery_two_branch_net_v1"}
+            else:
+                report["battery_net_estimate"]=load_day(open_db,devices,buckets[0][0],buckets[-1][1],
+                                                         capacity,battery_only=True)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            LOGGER.warning("Independent battery estimate unavailable")
+            report["battery_net_estimate"]={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
+                                           "method":"battery_two_branch_net_v1"}
     if request.args.get("net")=="1":
         from .energy_net_analytics import load_day, unavailable
         try:
