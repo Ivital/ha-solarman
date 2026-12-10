@@ -137,9 +137,18 @@ def summarize(windows):
             "aggregation_verified":False,"physical_efficiency_verified":False}
 
 
-def query_points(query,binding,lo,hi,*,max_rows=MAX_ROWS):
+def query_points(query,binding,lo,hi,*,max_rows=MAX_ROWS,strict_span=False):
     if type(max_rows) is not int or not 1<=max_rows<=MAX_COMMON_ROWS:
         raise ValueError("Invalid stream row budget")
+    extra=""
+    span_params=()
+    if strict_span:
+        from .verified_decode import binding_span
+        start=binding["start_address"]
+        extra=("AND p.status='complete' AND p.request_count=p.response_count "
+               "AND p.response_count>0 AND p.exception_count=0 "
+               "AND f.start_address<=%s AND f.start_address+f.requested_count>=%s ")
+        span_params=(start,start+binding_span(binding))
     data=query(
         "SELECT e.observed_at_utc AS t,s.value_decimal AS v "
         "FROM rakurs_decoded_evidence e "
@@ -155,9 +164,9 @@ def query_points(query,binding,lo,hi,*,max_rows=MAX_ROWS):
         "AND p.slave_id=e.device_id AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
         "AND p.transport IN ('gateway','modbus-tcp') "
         "AND s.quality='good' AND s.ingest_source='rakurs_verified_decoder' "
-        "AND s.value_decimal IS NOT NULL ORDER BY e.observed_at_utc LIMIT %s",
+        "AND s.value_decimal IS NOT NULL "+extra+"ORDER BY e.observed_at_utc LIMIT %s",
         (binding["device_id"],binding["field_id"],binding["mapping_revision"],
-         binding["signal_id"],lo,hi,max_rows+1))
+         binding["signal_id"],lo,hi,*span_params,max_rows+1))
     if len(data)>max_rows:
         raise ValueError("Bounded stream row limit exceeded")
     scale=D(".001") if binding["unit"]=="W" else D(1)
@@ -167,7 +176,7 @@ def query_points(query,binding,lo,hi,*,max_rows=MAX_ROWS):
     return points
 
 
-def query_common_points(query,binding,lo,hi,source_cutoff):
+def query_common_points(query,binding,lo,hi,source_cutoff,*,strict_span=False):
     """Read both real brackets, never beyond the observed database cutoff.
 
     Integration remains clipped to [lo, hi] and retains MAX_POWER_GAP.
@@ -178,19 +187,24 @@ def query_common_points(query,binding,lo,hi,source_cutoff):
         raise ValueError("Expected bounded common window")
     return query_points(query,binding,lo-timedelta(seconds=MAX_POWER_GAP),
                         min(hi+timedelta(seconds=MAX_POWER_GAP),source_cutoff),
-                        max_rows=MAX_COMMON_ROWS)
+                        max_rows=MAX_COMMON_ROWS,**({"strict_span":True} if strict_span else {}))
 
 
-def select_bindings(query,devices,*,common_only=False):
+def select_bindings(query,devices,*,common_only=False,site_balance=False):
     from .paired_snapshot import physical_pair
     pair=physical_pair(devices)
     if pair is None:
         raise ValueError("Expected verified physical pair")
     keys=("grid_power",) if common_only else tuple(COUNTERS)+("grid_power",)
-    fields=tuple(k for k,v in POWER_FIELDS.items() if not common_only or v!="external_ct")
+    fields=tuple(k for k,v in POWER_FIELDS.items() if not common_only or v!="external_ct" or site_balance)
+    if site_balance:
+        if not common_only:
+            raise ValueError("Site balance requires common windows")
+        fields+=("p3_0219",)
     marks=lambda values:",".join(["%s"]*len(values))
     bindings=query(
         "SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,b.rule_json,b.serial_number AS source_serial,"
+        +("b.start_address,b.word_count," if site_balance else "")+
         "f.field_key,f.unit,sg.signal_key "
         "FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id "
         "AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id "
@@ -210,7 +224,11 @@ def select_bindings(query,devices,*,common_only=False):
         if b["signal_key"] in COUNTERS and b["unit"]=="kWh":
             insert((did,b["signal_key"]),b)
         if b["field_key"] in POWER_FIELDS and b["unit"]=="W":
-            insert((did,POWER_FIELDS[b["field_key"]]),b)
+            channel=POWER_FIELDS[b["field_key"]]
+            if not site_balance or channel!="external_ct" or did==1:
+                insert((did,channel),b)
+        if site_balance and did==1 and b["field_key"]=="p3_0219" and b["unit"]=="W":
+            insert((1,"generator"),b)
         # Select the actual commissioned native grid binding, not an assumed
         # catalog field; keep external CT separate and never substitute it.
         if b["signal_key"]=="grid_power" and b["unit"]=="W":
@@ -267,6 +285,26 @@ def audit(query,devices,lo,hi,*,common_only=False,include_hours=True,source_cuto
                         "unit":b["unit"],"rows":len(streams[did,key])}
                        for (did,key),b in sorted(selected.items())],
             "reports":results}
+
+
+def audit_site(query,devices,lo,hi,*,source_cutoff=None,include_hours=True):
+    """GEN-inclusive evidence audit, separate from legacy persisted rollups."""
+    if not lo<hi<=lo+timedelta(hours=25):
+        raise ValueError("Expected bounded site window")
+    from .energy_common_window import site_report
+    if source_cutoff is None:
+        source_cutoff=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
+    hi=min(hi,source_cutoff)
+    if hi<=lo:
+        raise ValueError("No observed window")
+    selected=select_bindings(query,devices,common_only=True,site_balance=True)
+    streams={key:query_common_points(query,b,lo,hi,source_cutoff,strict_span=True)
+             for key,b in selected.items()}
+    result=site_report(streams,lo,hi,include_hours=include_hours)
+    result["streams"]=[{"device_id":did,"channel":key,"field_key":b["field_key"],
+                        "mapping_revision":b["mapping_revision"],"rows":len(streams[did,key])}
+                       for (did,key),b in sorted(selected.items())]
+    return result
 
 
 def main():

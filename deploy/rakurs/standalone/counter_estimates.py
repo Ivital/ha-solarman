@@ -17,6 +17,7 @@ BUDGET_SECONDS=8
 COUNTERS=("pv_energy_total","load_energy_total","grid_import_total","grid_export_total",
           "battery_charge_total","battery_discharge_total")
 BALANCE_KEYS=("pv1","pv2",*COUNTERS[1:])
+SITE_COUNTERS=(*COUNTERS,"generator_energy_total")
 
 
 def missing_intervals(buckets,cutoff,reason):
@@ -54,13 +55,48 @@ def joined_counter_rows_sql():
         "WHERE s.signal_key=%s ORDER BY m.observed_at_utc LIMIT %s")
 
 
-def load_estimates(open_db, evidence_sql, devices, requests, buckets):
+def site_counter_rows_sql():
+    """Strict current physical evidence, retaining invalid samples as barriers.
+
+    A GEN energy counter reports nonnegative accumulated input, not reverse
+    GEN power. Historical revision changes remain coverage boundaries.
+    """
+    sql=joined_counter_rows_sql()
+    sql=sql.replace("AND fp.poll_id IS NOT NULL THEN 'recorded'",
+        "AND fp.poll_id IS NOT NULL AND b.field_id IS NOT NULL "
+        "AND e.mapping_revision=b.mapping_revision AND b.signal_id=m.signal_id "
+        "AND f.function_code=b.function_code AND f.start_address<=b.start_address "
+        "AND f.start_address+f.requested_count>=b.start_address+"
+        "COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(b.rule_json,'$.word_offsets[last]')) AS UNSIGNED)+1,b.word_count) "
+        "AND fs.value_decimal=m.value_decimal AND cf.unit='kWh' THEN 'recorded'")
+    sql=sql.replace("LEFT JOIN rakurs_modbus_frames f",
+        "LEFT JOIN rakurs_modbus_fields cf ON cf.id=e.field_id "
+        "LEFT JOIN rakurs_devices d ON d.id=m.device_id "
+        "LEFT JOIN rakurs_decoder_bindings b ON b.device_id=e.device_id AND b.field_id=e.field_id "
+        "AND b.enabled=1 AND b.serial_number=d.serial_number "
+        "AND (s.signal_key<>'generator_energy_total' OR cf.field_key='p3_0139') "
+        "LEFT JOIN rakurs_modbus_frames f")
+    sql=sql.replace("AND p.quality='good' AND p.ingest_source",
+        "AND p.quality='good' AND p.status='complete' AND p.slave_id=m.device_id "
+        "AND p.transport IN ('gateway','modbus-tcp') "
+        "AND p.request_count=p.response_count AND p.response_count>0 AND p.exception_count=0 "
+        "AND p.ingest_source")
+    return sql
+
+
+def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_counters=False):
     """None selects the joined production query; an explicit wrapper is the reference path."""
     if not buckets or len(buckets)>8784:raise ValueError("Invalid bucket count")
     slots={int(d["slot_no"]):d for d in devices}
     requests=tuple(dict.fromkeys(requests))
-    if len(requests)>MAX_STREAMS or any(slot not in (1,2) or key not in COUNTERS for slot,key in requests):
+    allowed=SITE_COUNTERS if site_counters else COUNTERS
+    limit=14 if site_counters else MAX_STREAMS
+    if len(requests)>limit or any(slot not in (1,2) or key not in allowed for slot,key in requests):
         raise ValueError("Invalid counter selection")
+    if site_counters:
+        from .paired_snapshot import physical_pair
+        if physical_pair(devices) is None or evidence_sql is not None:
+            raise ValueError("Site counters require verified pair and strict evidence")
     db=open_db()
     started=monotonic()
     try:
@@ -91,7 +127,7 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets):
                      "AND e.signal_id=m.signal_id AND e.observed_at_utc=m.observed_at_utc "
                      "WHERE s.signal_key=%s LIMIT %s")
                 if evidence_sql is None:
-                    sql=joined_counter_rows_sql()
+                    sql=site_counter_rows_sql() if site_counters else joined_counter_rows_sql()
                 else:
                     sql=evidence_sql(sql)+" ORDER BY observed_at_utc"
                 cur.execute(sql,(d["id"],lo,hi,key,MAX_STREAM_POINTS+1))

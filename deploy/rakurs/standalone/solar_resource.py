@@ -416,7 +416,7 @@ def poa_summary(rows,expected):
     return {"hours":len(rows),"expected_hours":expected,"available_values":sums,
             **{k:v if len(rows)==expected else None for k,v in sums.items()}}
 
-def scenario_report(day,period,params,path=DB):
+def scenario_report(day,period,params,path=DB,nasa_path=nasa.DB):
     intervals=nasa.bounds(day,period)
     lo,hi=intervals[0][0],intervals[-1][1]
     try:con=nasa.connect_read(path)
@@ -428,12 +428,29 @@ def scenario_report(day,period,params,path=DB):
         records=[dict(r) for r in con.execute("SELECT * FROM solar WHERE stamp>=? AND stamp<? AND reliability>0 ORDER BY stamp",(lo,hi))]
     finally:con.close()
     model={1:{},2:{}}
+    temps={}
+    if params.get("thermal"):
+        try:con=nasa.connect_read(nasa_path)
+        except FileNotFoundError:con=None
+        if con is not None:
+            try:
+                nm=dict(con.execute("SELECT key,value FROM metadata"))
+                if nm.get("site")!=meta.get("site"):raise ValueError("CAMS and NASA site mismatch")
+                temps=dict(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",(lo,hi)))
+            finally:con.close()
     for row in records:
         t=row["stamp"]
+        temp=temps.get(t)
+        if params.get("thermal") and (temp is None or not math.isfinite(temp)):continue
         vectors=[sun_vector(t+offset,latitude,longitude) for offset in range(150,3600,300)]
         for array in params["arrays"]:
             result=poa(row,vectors,array,params["albedo"])
-            if result is not None:model[array["slot"]][t]=result
+            if result is not None:
+                if params.get("thermal") or array.get("ac_kw") is not None:
+                    specific=optimization_yield(result["poa_wh_m2"],array,params,temp)
+                    result["specific_kwh_kwp"]=specific
+                    result["scenario_kwh"]=specific*array["kwp"] if array["kwp"] is not None else None
+                model[array["slot"]][t]=result
     def bucket(a,b):
         expected=(b-a)//3600
         common=set(model[1])&set(model[2])
@@ -443,8 +460,9 @@ def scenario_report(day,period,params,path=DB):
         total=round(sum(values),6) if values and all(v is not None for v in values) else None
         return {"arrays":arrays,"common_hours":len(both),"expected_hours":expected,
                 "available_total_kwh":total,"total_kwh":total if len(both)==expected else None}
-    return {"state":"available" if records else "no_data","source":"CAMS Radiation Service v4.6",
+    return {"state":"available" if any(model.values()) else "no_data","source":"CAMS Radiation Service v4.6",
             "model":"hourly_dni_uniform_daylight_isotropic_v1","scenario":params,
+            "temperature_source":"NASA POWER" if params.get("thermal") else None,
             "summary":bucket(lo,hi),"buckets":[{"start":nasa.iso(a),"end":nasa.iso(b),"label":label,**bucket(a,b)} for a,b,label in intervals]}
 
 
@@ -462,6 +480,11 @@ def optimization_parameters(args):
     if thermal not in ("0","1"):
         raise ValueError("Invalid thermal mode")
     params["thermal"]=thermal=="1"
+    if args.get("basis")=="geometry_plane":
+        params["basis"]="geometry_plane"
+        params["candidate_tilts"]=list(range(0,96,5))
+        # A calculated candidate range is not mechanical permission.
+        params["mechanical_range_verified"]=False
     params["noct_c"]=number("noct",45,25,75)
     params["gamma_per_c"]=number("gamma",-.0035,-.02,0)
     for a in params["arrays"]:
@@ -506,11 +529,13 @@ def optimization_yield(poa_wh_m2,array,params,temperature=None):
         specific=min(specific,array["ac_kw"]/array["kwp"])
     return specific
 
-def cyclic_tilt_schedule(months,max_changes):
+def cyclic_tilt_schedule(months,max_changes,*,candidate_tilts=None):
     """Maximize energy on a recurring Jan-Dec schedule; count Dec-Jan change."""
     if len(months)!=12 or max_changes not in (0,2,4,12):
         raise ValueError("Invalid annual tilt schedule")
-    tilts=OPTIMIZER_TILTS
+    tilts=OPTIMIZER_TILTS if candidate_tilts is None else tuple(candidate_tilts)
+    if not tilts or len(tilts)>40 or tuple(sorted(set(tilts)))!=tilts:
+        raise ValueError("Invalid tilt grid")
     if any(set(m)!=set(tilts) or any(not math.isfinite(v) or v<0 for v in m.values()) for m in months):
         raise ValueError("Invalid monthly yield grid")
     # Fixed plane is just the best annual sum. Preserve deterministic ties.
@@ -548,7 +573,36 @@ def cyclic_tilt_schedule(months,max_changes):
             "change_months":[i+1 for i in range(12) if schedule[i]!=schedule[i-1]]}
 
 
+def site_strategy_summary(params,strategies,arrays):
+    """Combine independent plane schedules using installed DC capacity.
+    Limits are per-plane, not a global count of mechanical operations.
+    """
+    capacity={a["slot"]:a["kwp"] for a in params["arrays"]}
+    if any(v is None for v in capacity.values()) or set(capacity)!={1,2}:
+        return {"state":"capacity_missing","plans":[]}
+    baseline=[a["baseline"].get("specific_kwh_kwp") for a in arrays]
+    if len(baseline)!=2 or any(v is None for v in baseline):
+        return {"state":"coverage_missing","plans":[]}
+    base=sum(a["baseline"]["specific_kwh_kwp"]*capacity[a["slot"]] for a in arrays)
+    groups={a["slot"]:{p["max_changes"]:p for p in a["plans"]} for a in strategies}
+    result=[]
+    previous=None
+    for limit in (0,2,4,12):
+        if set(groups)!={1,2} or any(limit not in g for g in groups.values()):continue
+        plans=[groups[slot][limit] for slot in (1,2)]
+        total=sum(p["specific_kwh_kwp"]*capacity[slot] for slot,p in zip((1,2),plans))
+        result.append({"max_changes_per_plane":limit,"scenario_kwh":round(total,6),
+            "gain_pct":round(100*(total-base)/base,4) if base>0 else None,
+            "additional_kwh_vs_previous":round(total-previous,6) if previous is not None else None,
+            "mechanical_changes_total":sum(p["changes"] for p in plans),
+            "planes":[{"plane":slot,**p} for slot,p in zip((1,2),plans)]})
+        previous=total
+    return {"state":"available" if result else "annual_coverage_missing","baseline_kwh":round(base,6),
+            "mechanical_range_verified":False,"limit_scope":"per_plane","plans":result}
+
+
 def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
+    candidates=tuple(params.get("candidate_tilts",OPTIMIZER_TILTS))
     lo,hi=optimization_bounds(day,period)
     expected=(hi-lo)//3600
     try:con=nasa.connect_read(path)
@@ -570,12 +624,12 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
                     raise ValueError("CAMS and NASA site mismatch")
                 temps=dict(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",(lo,hi)))
             finally:con.close()
-    sums={a["slot"]:{t:[0.,0.] for t in sorted(set(OPTIMIZER_TILTS)|{a["tilt"]})} for a in params["arrays"]}
+    sums={a["slot"]:{t:[0.,0.] for t in sorted(set(candidates)|{a["tilt"]})} for a in params["arrays"]}
     # Identical array geometries share hourly POA, even with different PR/DC/AC.
     planes={(a["slot"],tilt):plane_key(a,tilt) for a in params["arrays"] for tilt in sums[a["slot"]]}
     geometries={key:prepared_geometry(*key[:2]) for key in set(planes.values())}
     hours=0
-    monthly=({i:{"hours":0,"values":{a["slot"]:{t:0. for t in sorted(set(OPTIMIZER_TILTS)|{a["tilt"]})} for a in params["arrays"]}} for i in range(1,13)} if period=="year" else None)
+    monthly=({i:{"hours":0,"values":{a["slot"]:{t:0. for t in sorted(set(candidates)|{a["tilt"]})} for a in params["arrays"]}} for i in range(1,13)} if period=="year" else None)
     for row in records:
         t=row["stamp"]
         temp=temps.get(t)
@@ -611,10 +665,10 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
             return {"tilt":t,"poa_wh_m2":round(p,6) if hours else None,
                     "specific_kwh_kwp":round(s,6) if hours else None,
                     "scenario_kwh":round(s*a["kwp"],6) if hours and a["kwp"] is not None else None}
-        best=max((data[t][1] for t in OPTIMIZER_TILTS),default=0)
-        winners=[t for t in OPTIMIZER_TILTS if math.isclose(data[t][1],best,rel_tol=1e-10,abs_tol=1e-8)] if hours and best>0 else []
+        best=max((data[t][1] for t in candidates),default=0)
+        winners=[t for t in candidates if math.isclose(data[t][1],best,rel_tol=1e-10,abs_tol=1e-8)] if hours and best>0 else []
         baseline=data[a["tilt"]][1]
-        arrays.append({"slot":a["slot"],"candidates":[candidate(t) for t in OPTIMIZER_TILTS],
+        arrays.append({"slot":a["slot"],"candidates":[candidate(t) for t in candidates],
                        "baseline":candidate(a["tilt"]),"best_tilts":winners,
                        "best_available":candidate(winners[0]) if winners else None,
                        "gain_pct":round(100*(best-baseline)/baseline,4) if winners and baseline>0 else None})
@@ -628,7 +682,7 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
         intervals=nasa.bounds(day,"year")
         baselines={a["slot"]:a["tilt"] for a in params["arrays"]}
         result["monthly"]=[{"month":i,"hours":m["hours"],"expected_hours":(intervals[i-1][1]-intervals[i-1][0])//3600,
-                            "arrays":[{"slot":slot,"baseline":{"tilt":baselines[slot],"specific_kwh_kwp":round(data[baselines[slot]],6) if m["hours"] else None},"candidates":[{"tilt":t,"specific_kwh_kwp":round(data[t],6) if m["hours"] else None} for t in OPTIMIZER_TILTS]} for slot,data in m["values"].items()]} for i,m in monthly.items()]
+                            "arrays":[{"slot":slot,"baseline":{"tilt":baselines[slot],"specific_kwh_kwp":round(data[baselines[slot]],6) if m["hours"] else None},"candidates":[{"tilt":t,"specific_kwh_kwp":round(data[t],6) if m["hours"] else None} for t in candidates]} for slot,data in m["values"].items()]} for i,m in monthly.items()]
         result["strategies"]=[]
         # A recurring schedule must not treat partially observed months as
         # lower-energy months. Retain candidate grids but withhold annual plans.
@@ -636,16 +690,43 @@ def optimization_report(day,period,params,path=DB,nasa_path=nasa.DB):
         if result["annual_eligible"]:
             for a in arrays:
                 slot=a["slot"]
-                grids=[{t:m["values"][slot][t] for t in OPTIMIZER_TILTS} for m in monthly.values()]
+                grids=[{t:m["values"][slot][t] for t in candidates} for m in monthly.values()]
                 baseline=a["baseline"]["specific_kwh_kwp"]
                 strategies=[]
                 if any(v>0 for m in grids for v in m.values()):
                     for limit in (0,2,4,12):
-                        plan=cyclic_tilt_schedule(grids,limit)
+                        plan=cyclic_tilt_schedule(grids,limit,candidate_tilts=candidates)
                         plan["max_changes"]=limit
                         plan["gain_pct"]=round(100*(plan["specific_kwh_kwp"]-baseline)/baseline,4) if baseline and baseline>0 else None
                         strategies.append(plan)
                 result["strategies"].append({"slot":slot,"plans":strategies})
+    if params.get("basis")=="geometry_plane":
+        result["site_strategy"]=site_strategy_summary(params,result.get("strategies",[]),result["arrays"])
+        # Refine only fixed-angle optimum near the coarse winner; keep seasonal
+        # DP on the bounded 5-degree grid. Same admitted source hours.
+        refined={}
+        for a in arrays:
+            if a["best_tilts"]:
+                center=int(a["best_tilts"][0])
+                refined[a["slot"]]={t:0. for t in range(max(0,center-4),min(95,center+4)+1)}
+        if refined:
+            fine_planes={(a["slot"],t):plane_key(a,t) for a in params["arrays"] for t in refined.get(a["slot"],{})}
+            fine_geom={k:prepared_geometry(*k[:2]) for k in set(fine_planes.values())}
+            for row in records:
+                stamp=row["stamp"];temp=temps.get(stamp)
+                if params["thermal"] and (temp is None or not math.isfinite(temp)):continue
+                daylight=[v for off in range(150,3600,300) if (v:=sun_vector(stamp+off,latitude,longitude))[2]>0] if needs_sun(row,params) else []
+                if needs_sun(row,params) and not daylight:continue
+                projected=prepared_projections(row,daylight,fine_geom,params["albedo"])
+                for a in params["arrays"]:
+                    for t in refined.get(a["slot"],{}):
+                        refined[a["slot"]][t]+=optimization_yield(projected[fine_planes[a["slot"],t]],a,params,temp)
+            for a in arrays:
+                grid=refined.get(a["slot"])
+                if not grid:continue
+                best=max(grid,key=grid.get)
+                a["fixed_refinement"]={"step_degrees":1,"tilt":best,"specific_kwh_kwp":round(grid[best],6),
+                    "candidate_tilts":list(grid),"hours":hours,"local_refinement_only":True}
     return result
 
 
@@ -691,6 +772,7 @@ def hourly_potential(lo,hi,params,path=DB,nasa_path=nasa.DB):
 
 def multiyear_optimization(years,params,path=DB,nasa_path=nasa.DB):
     """Common UTC calendar hours, equal year weights, no missing-hour imputation."""
+    candidates_grid=tuple(params.get("candidate_tilts",OPTIMIZER_TILTS))
     years=list(years)
     if not 2<=len(years)<=3 or years!=sorted(set(years)) or not all(2025<=y<=2100 for y in years):
         raise ValueError("Select two or three distinct ordered years")
@@ -725,7 +807,7 @@ def multiyear_optimization(years,params,path=DB,nasa_path=nasa.DB):
                 for y in years:
                     temps.update(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<? AND temperature_c IS NOT NULL",bounds(y)))
             finally:con.close()
-    tilts={a["slot"]:sorted(set(OPTIMIZER_TILTS)|{a["tilt"]}) for a in params["arrays"]}
+    tilts={a["slot"]:sorted(set(candidates_grid)|{a["tilt"]}) for a in params["arrays"]}
     planes={(a["slot"],t):plane_key(a,t) for a in params["arrays"] for t in tilts[a["slot"]]}
     geometries={k:prepared_geometry(*k[:2]) for k in set(planes.values())}
     grids=[{a["slot"]:[{t:0. for t in tilts[a["slot"]]} for _ in range(12)] for a in params["arrays"]} for y in years]
@@ -753,28 +835,31 @@ def multiyear_optimization(years,params,path=DB,nasa_path=nasa.DB):
         average=[{t:sum(g[slot][month][t] for g in grids)/len(years) for t in tilts[slot]} for month in range(12)]
         def avg_total(t):return sum(month[t] for month in average)
         baseline=avg_total(a["tilt"])
-        candidates=[{"tilt":t,"specific_kwh_kwp":round(avg_total(t),6) if sum(counts) else None} for t in OPTIMIZER_TILTS]
-        best=max(OPTIMIZER_TILTS,key=avg_total)
+        candidates=[{"tilt":t,"specific_kwh_kwp":round(avg_total(t),6) if sum(counts) else None} for t in candidates_grid]
+        best=max(candidates_grid,key=avg_total)
         monthly=[]
         for i,values in enumerate(average):
-            usable=counts[i]*100>=95*expected[i] and max(values[t] for t in OPTIMIZER_TILTS)>0
+            usable=counts[i]*100>=95*expected[i] and max(values[t] for t in candidates_grid)>0
             monthly.append({"month":i+1,"hours":counts[i],"expected_hours":expected[i],
-                            "best_tilts":[t for t in OPTIMIZER_TILTS if usable and math.isclose(values[t],max(values[v] for v in OPTIMIZER_TILTS),rel_tol=1e-10,abs_tol=1e-8)],
-                            "candidates":[{"tilt":t,"specific_kwh_kwp":round(values[t],6) if counts[i] else None} for t in OPTIMIZER_TILTS]})
+                            "best_tilts":[t for t in candidates_grid if usable and math.isclose(values[t],max(values[v] for v in candidates_grid),rel_tol=1e-10,abs_tol=1e-8)],
+                            "candidates":[{"tilt":t,"specific_kwh_kwp":round(values[t],6) if counts[i] else None} for t in candidates_grid]})
         plans=[]
         if eligible and avg_total(best)>0:
             for limit in (0,2,4,12):
-                plan=cyclic_tilt_schedule([{t:v[t] for t in OPTIMIZER_TILTS} for v in average],limit)
+                plan=cyclic_tilt_schedule([{t:v[t] for t in candidates_grid} for v in average],limit,candidate_tilts=candidates_grid)
                 plan["max_changes"]=limit
                 plan["gain_pct"]=round(100*(plan["specific_kwh_kwp"]-baseline)/baseline,4) if baseline>0 else None
                 plan["year_values"]=[{"year":y,"specific_kwh_kwp":round(sum(g[slot][i][t] for i,t in enumerate(plan["tilts"])),6)} for y,g in zip(years,grids)]
                 plans.append(plan)
         arrays.append({"slot":slot,"baseline":{"tilt":a["tilt"],"specific_kwh_kwp":round(baseline,6) if sum(counts) else None},
-                       "best_tilts":[t for t in OPTIMIZER_TILTS if eligible and avg_total(best)>0 and math.isclose(avg_total(t),avg_total(best),rel_tol=1e-10,abs_tol=1e-8)],
+                       "best_tilts":[t for t in candidates_grid if eligible and avg_total(best)>0 and math.isclose(avg_total(t),avg_total(best),rel_tol=1e-10,abs_tol=1e-8)],
                        "candidates":candidates,"monthly":monthly,"plans":plans})
-    return {**base,"state":"available" if sum(counts) else "no_data","hours":sum(counts),
+    result={**base,"state":"available" if sum(counts) else "no_data","hours":sum(counts),
             "annual_eligible":eligible,"complete":counts==expected,
             "monthly":[{"month":i+1,"hours":c,"expected_hours":e} for i,(c,e) in enumerate(zip(counts,expected))],"arrays":arrays}
+    if params.get("basis")=="geometry_plane":
+        result["site_strategy"]=site_strategy_summary(params,arrays,arrays)
+    return result
 
 
 def matched_year_report(year_a,year_b,params,path=DB,nasa_path=nasa.DB):

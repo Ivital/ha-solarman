@@ -875,6 +875,7 @@ function renderMultiyearOptimization(cycle,host,controls,thermal,ac,geometry=fal
       out.replaceChildren(createEmpty("Некоректні параметри","Введіть 2–3 різні роки та перевірте сценарій."));return;
     }
     const token=++revision,query=new URLSearchParams({years:selected.sort().join(","),thermal:thermal.value});
+    if(geometry)query.set("basis","geometry_plane");
     for(const [k,v] of Object.entries({...controls,...ac}))query.set(k,v.value);
     run.disabled=true;out.replaceChildren(element("p","subtle","Розрахунок спільних годин кількох років…"));
     const fmt=v=>v==null?"—":pretty(v,2);
@@ -916,6 +917,7 @@ function renderYearComparison(cycle,host,controls,thermal,ac,geometry=false){
       out.replaceChildren(createEmpty("Некоректні параметри","Виберіть різні роки та перевірте параметри панелей."));return;
     }
     const query=new URLSearchParams({year:first.value,compare_year:second.value,thermal:thermal.value});
+    if(geometry)query.set("basis","geometry_plane");
     for(const [k,v] of Object.entries({...controls,...ac}))query.set(k,v.value);
     run.disabled=true;out.replaceChildren(element("p","subtle","Зіставлення погодинних даних…"));
     try{
@@ -1161,7 +1163,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
     controls["horizon"+slot]=field;
   }
   const button=element("button","rv7-range","Розрахувати");button.type="button";tools.appendChild(button);
-  add(box,element("p","subtle","Редаговані параметри інженерного сценарію. Азимут від півночі за годинниковою стрілкою. Оцінені потужності з окремого сценарію використовуються лише тут, не як паспортні дані. Пропускання 1 = без додаткового затінення, 0 = повне блокування відповідної складової. Горизонт: 12 кутових висот перешкод через 30° азимуту (0°, 30° … 330°), через кому, десяткова крапка. Нулі — без додаткової перешкоди. Пряме сонце нижче інтерпольованого горизонту блокується. Сталі коефіцієнти та горизонт — сценарні, не виміряна тінь. Розсіяне коригується лише окремим коефіцієнтом, відбите не змінюється. Сніг, локальні тіні на окремих модулях та електричний mismatch не моделюються. Температурні втрати й AC ліміт доступні в оптимізаторі."),tools);host.appendChild(box);
+  add(box,element("p","subtle","Редаговані параметри інженерного сценарію. Азимут від півночі за годинниковою стрілкою. Оцінені потужності з окремого сценарію використовуються лише тут, не як паспортні дані. Пропускання 1 = без додаткового затінення, 0 = повне блокування відповідної складової. Горизонт: 12 кутових висот перешкод через 30° азимуту (0°, 30° … 330°), через кому, десяткова крапка. Нулі — без додаткової перешкоди. Пряме сонце нижче інтерпольованого горизонту блокується. Сталі коефіцієнти та горизонт — сценарні, не виміряна тінь. Розсіяне коригується лише окремим коефіцієнтом, відбите не змінюється. Сніг, локальні тіні на окремих модулях та електричний mismatch не моделюються. Для фізичних площин історична оцінка враховує NOCT і Gamma з профілю та NASA; AC-ліміт є окремим сценарним параметром оптимізатора."),tools);host.appendChild(box);
   const profileNote=element("p","subtle",profile?.state==="configured"?"Завантажено збережений інженерний профіль. Зміни полів діють лише в поточному сценарії.":profile?.state==="configuration_error"?"Помилка профілю: використано лише явні сценарні значення.":"Профіль не збережено: використовуються сценарні припущення.");
   box.appendChild(profileNote);
   if(geometry)box.appendChild(element("p","subtle","Геометричні масиви 1/2 не є Deye №1/2. Потужності 660 Вт із паспорта; прив’язка орієнтації — "+(profile.topology.orientation_state==="provisional"?"гіпотеза":"підтверджена")+". AC-ліміти площин не є лімітами інверторів."));
@@ -1183,6 +1185,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
       body.replaceChildren(createEmpty("Перевірте параметри","Вкажіть допустимі кути, PR та альбедо."));return;
     }
     const query=new URLSearchParams({period:period.value,date:date.value});
+    if(geometry)query.set("basis","geometry_plane");
     for(const [key,control] of Object.entries(controls))query.set(key,control.value);
     body.replaceChildren(element("p","subtle","Розрахунок за погодинним CAMS…"));
     try{
@@ -1228,8 +1231,8 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
     const field=settingsField(optTools,geometry?modelLabel(slot)+" · сценарний AC ліміт, кВт":"Deye "+slot+" · AC ліміт, кВт",String(profile?.parameters?.["ac"+slot]??""),"number");
     field.min=".01";field.max="1000";field.step=".01";ac["ac"+slot]=field;
   }
-  const optimize=element("button","rv7-range","Порівняти 19 кутів");optimize.type="button";optTools.appendChild(optimize);
-  add(box,element("h3","","Оптимізація нахилу · 0–90°"),element("p","subtle","Однакові години CAMS для 19 кандидатів і фактичного базового кута, навіть якщо він понад 90°. Зима — грудень–лютий. За температурної корекції PR означає решту втрат; NOCT і температурний коефіцієнт задаються окремо для PV1 та PV2; початкові значення однакові, не паспортні. Зміни кута — лише математичні сценарії, зокрема для фасадного масиву. AC ліміт необов’язковий і потребує DC потужності."),optTools,optBody);
+  const optimize=element("button","rv7-range",geometry?"Порівняти 20 кутів":"Порівняти 19 кутів");optimize.type="button";optTools.appendChild(optimize);
+  add(box,element("h3","",geometry?"Оптимізація нахилу · 0–95°":"Оптимізація нахилу · 0–90°"),element("p","subtle","Однакові години CAMS для всіх кандидатів і фактичного базового кута. Межі є розрахунковими, а не дозволом змінювати механічний нахил. Зима — грудень–лютий. За температурної корекції PR означає решту втрат; NOCT і температурний коефіцієнт задаються окремо для PV1 та PV2; початкові значення однакові, не паспортні. Зміни кута — лише математичні сценарії, зокрема для фасадного масиву. AC ліміт необов’язковий і потребує DC потужності."),optTools,optBody);
   const scenarioCharts=element("details","solar-scenario-charts");add(scenarioCharts,element("summary","","Графіки опромінення та сценарного виробітку"),body);box.appendChild(scenarioCharts);
   scenarioCharts.addEventListener("toggle",()=>{if(scenarioCharts.open)refresh();});
   button.onclick=()=>{if(!scenarioCharts.open)scenarioCharts.open=true;else refresh();};
@@ -1244,6 +1247,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
       optBody.replaceChildren(createEmpty("Некоректні параметри","Перевірте дату, кути, PR та потужності."));return;
     }
     const query=new URLSearchParams({date:date.value,period:optPeriod.value,thermal:thermal.value});
+    if(geometry)query.set("basis","geometry_plane");
     for(const [k,v] of Object.entries({...controls,...ac}))query.set(k,v.value);
     optBody.replaceChildren(element("p","subtle","Порівняння погодинної генерації…"));
     optimize.disabled=true;
@@ -1258,6 +1262,11 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
       for(const a of data.arrays){const tile=element("div","weather-stat");add(tile,element("small","",modelLabel(a.slot)+" · найкращий серед перевірених кутів"),element("strong","",a.best_tilts.length?a.best_tilts.join("°, ")+"°":"—"),element("small","subtle","Зміна питомого виробітку: "+(a.gain_pct==null?"—":fmt(a.gain_pct)+"%")));resultSummary.appendChild(tile);}
       optBody.appendChild(tiltYieldChart(data.arrays,geometry));
       if(data.monthly?.length===12)optBody.appendChild(annualTiltStrategies(data,geometry));
+      if(data.site_strategy?.state==="available"){
+        const stats=element("div","weather-stats");
+        for(const p of data.site_strategy.plans){const tile=element("div","weather-stat");add(tile,element("small","","До "+p.max_changes_per_plane+" змін на площину"),element("strong","",fmt(p.scenario_kwh)+" кВт·год"),element("small","subtle","Приріст "+fmt(p.gain_pct)+"% · змін разом "+p.mechanical_changes_total+" · додатково "+fmt(p.additional_kwh_vs_previous)+" кВт·год"));stats.appendChild(tile);}
+        add(optBody,element("h3","","Сумарний сценарій двох площин"),stats);
+      }
       for(const a of data.arrays){
         add(optBody,element("h3","",modelLabel(a.slot)+" · "+(a.best_tilts.length?"найкращий серед перевірених: "+a.best_tilts.join("°, ")+"°":"немає позитивного виробітку")),element("p","subtle","Базовий нахил "+a.baseline.tilt+"° · зміна питомого виробітку: "+(a.gain_pct==null?"—":fmt(a.gain_pct)+"%")));
         const wrap=element("div",""),table=element("table","");wrap.style.overflowX="auto";

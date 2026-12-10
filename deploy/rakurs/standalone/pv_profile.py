@@ -243,8 +243,16 @@ def public_profile():
 def arguments(args):
     profile=load()
     if profile is None:return args
-    # Explicit request values always override defaults, including empty DC/AC.
-    values=parameters(profile)
+    # The explicit geometry-plane request uses installed topology, not
+    # legacy slot capacities. Legacy callers retain their original contract.
+    if args.get("basis")=="geometry_plane":
+        topology=load_topology()
+        if topology is None:raise ValueError("Physical PV topology required")
+        values=geometry_scenario(topology,profile)["parameters"]
+        values["thermal"]="1"
+    else:
+        values=parameters(profile)
+    # Explicit edits remain scenarios, including intentionally empty DC/AC.
     values.update(args)
     # Explicitly cleared DC must not inherit an AC cap.
     for slot in ("1","2"):

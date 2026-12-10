@@ -1873,10 +1873,34 @@ def balance_report(profile):
             "summary":summary,"sampling":{"method":"maximum_observed_gap_within_matched_windows","continuity_verified":False,"channels":sampling},"shared_comparison":shared_stats,"buckets":output}
 
 
+def bounded_site_counter_balance(day,period):
+    """Separate GEN-inclusive gross counter report, no legacy rollup reuse."""
+    from . import counter_estimates as ce
+    from .counter_calendar import hourly_windows,site_counter_calendar
+    from .paired_snapshot import physical_pair
+    devices=parallel_registered_devices()
+    if physical_pair(devices) is None:
+        return {"state":"unavailable","method":"site_counter_calendar_v1",
+                "reason":"unverified_physical_pair","scenarios":{},"aggregation_verified":False}
+    calendar=profile_bounds(day,period)
+    requests=[(slot,k) for slot in (1,2) for k in ce.SITE_COUNTERS]
+    cutoff,results,errors=ce.load_estimates(open_db,None,devices,requests,
+                                          hourly_windows(calendar),site_counters=True)
+    report=site_counter_calendar(calendar,cutoff,results,errors)
+    return {"period":period,"date":day.date().isoformat(),**report}
+
+
 @app.get("/api/v1/energy/balance")
 def energy_balance():
     day,period=energy_profile_request()
     method=request.args.get("method")
+    if method=="site-counter-v1":
+        try:
+            return jsonify(serialize(bounded_site_counter_balance(day,period)))
+        except (TimeoutError,pymysql.MySQLError):
+            LOGGER.warning("Site counter balance unavailable")
+            return jsonify({"state":"unavailable","method":"site_counter_calendar_v1",
+                            "reason":"archive_read_or_budget_unavailable","scenarios":{},"aggregation_verified":False})
     if method in ("bounded-v1","calendar-v1","branch-calendar-v1"):
         from .counter_estimates import balance
         try:
@@ -2072,7 +2096,7 @@ def battery_analytics():
             hours=hourly_windows(buckets)
             cutoff,estimates,errors=ce.load_estimates(open_db,None,devices,
                 [(slot,k) for slot in (1,2) for k in BATTERY_COUNTERS],hours)
-            gross=battery_branch_calendar(buckets,estimates,errors,capacity)
+            gross=battery_branch_calendar(buckets,estimates,errors,capacity,cutoff=cutoff)
             gross["summary"]["statistics"]=report["summary"]["statistics"]
             gross["statistics_source_slot"]=1
             gross["statistics_source"]=report["source"]
@@ -2091,6 +2115,19 @@ def battery_analytics():
             other=battery_analytics_report(buckets,other_counters,{},None,secondary["device_key"])
             other["source_slot"]=2
         report["counter_comparison"]=battery_counter_comparison(report,other)
+    if request.args.get("net")=="battery-v1":
+        from .energy_net_analytics import load_day
+        try:
+            if period!="day":
+                report["battery_net_estimate"]={"state":"unavailable","reason":"daily_window_required",
+                                               "method":"battery_two_branch_net_v1"}
+            else:
+                report["battery_net_estimate"]=load_day(open_db,devices,buckets[0][0],buckets[-1][1],
+                                                         capacity,battery_only=True)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            LOGGER.warning("Independent battery estimate unavailable")
+            report["battery_net_estimate"]={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
+                                           "method":"battery_two_branch_net_v1"}
     if request.args.get("net")=="1":
         from .energy_net_analytics import load_day, unavailable
         try:
@@ -2112,11 +2149,12 @@ def battery_analytics():
 NIGHT_HISTORY_DAYS=7
 NIGHT_MIN_HISTORY=3
 
-def night_history_bounds(day,today):
+def night_history_bounds(day,today,*,days=NIGHT_HISTORY_DAYS):
     # Completed local calendar days only; no look-ahead on historical scenarios.
     cutoff=min(day.date(),today)
     history=[]
-    for n in range(NIGHT_HISTORY_DAYS,0,-1):
+    if days not in (7,14,30):raise ValueError("Invalid history days")
+    for n in range(days,0,-1):
         d=datetime.combine(cutoff-timedelta(days=n),datetime.min.time())
         history.extend(profile_bounds(d,"day"))
     return history
@@ -2213,6 +2251,7 @@ def battery_night_plan():
     import math
     from .pv_forecast import peek_forecast, planning_energy
     day,period=energy_profile_request()
+    site=request.args.get("method")=="site-plan-v1"
     def number(key,lo,hi,default=None):
         v=float(request.args.get(key,default))
         if not math.isfinite(v) or not lo<=v<=hi:raise ValueError(key)
@@ -2223,7 +2262,7 @@ def battery_night_plan():
                 "initial_soc":number("initial_soc",0,100),"reserve_soc":number("reserve_soc",0,100),
                 "charge_efficiency":number("charge_efficiency",.5,1,.95),
                 "discharge_efficiency":number("discharge_efficiency",.5,1,.95),
-                "grid_charge_kw":number("grid_charge_kw",0,1000),"charge_hours":number("charge_hours",0,24),
+                "grid_charge_kw":number("grid_charge_kw",0,40 if site else 1000),"charge_hours":number("charge_hours",0,24),
                 "load_factor":number("load_factor",1,3,1.2),"start_hour":number("start_hour",0,23,6)}
         if params["start_hour"]%1:raise ValueError("start_hour")
         mode=request.args.get("pv_mode","zero")
@@ -2231,6 +2270,21 @@ def battery_night_plan():
         params["pv_mode"]=mode
         zone=ZoneInfo("Europe/Kyiv")
         buckets=[b for b in profile_bounds(day,"day") if b[0].replace(tzinfo=timezone.utc).astimezone(zone).hour>=params["start_hour"]]
+        if site:
+            horizon=number("horizon_hours",1,48,24)
+            history_days=number("history_days",7,30,7)
+            if horizon%1 or history_days not in (7,14,30):raise ValueError("planning window")
+            params.update(horizon_hours=int(horizon),history_days=int(history_days),
+                battery_charge_limit_kw=number("battery_charge_limit_kw",0,40),
+                battery_discharge_limit_kw=number("battery_discharge_limit_kw",0,40),
+                pv_dc_to_ac_efficiency=number("pv_dc_to_ac_efficiency",.5,1,.95))
+            if "missing_load_kw" in request.args:
+                params["missing_load_kw"]=number("missing_load_kw",0.01,40)
+            if not buckets:raise ValueError("Empty local start hour")
+            for n in (1,2,3):
+                if len(buckets)>=horizon:break
+                buckets.extend(profile_bounds(day+timedelta(days=n),"day"))
+            buckets=buckets[:int(horizon)]
         if mode=="manual":
             params["manual_pv_kwh"]=number("manual_pv_kwh",0,10000)
             params["pv_first_hour"]=number("pv_first_hour",0,23,8)
@@ -2244,25 +2298,35 @@ def battery_night_plan():
     now=datetime.now(timezone.utc)
     devices=parallel_registered_devices()
     primary=next((d for d in devices if d["slot_no"]==1),None)
-    branch=request.args.get("method")=="branch-calendar-v1"
+    branch=site or request.args.get("method")=="branch-calendar-v1"
     if branch:
         from . import counter_estimates as ce
         from .counter_calendar import branch_night_history
-        history=night_history_bounds(day,now.astimezone(zone).date())
+        history=night_history_bounds(day,now.astimezone(zone).date(),days=params["history_days"]) if site else night_history_bounds(day,now.astimezone(zone).date())
         try:
             cutoff,estimates,errors=ce.load_estimates(open_db,None,devices,
-                [(slot,"load_energy_total") for slot in (1,2)],history)
-        except (TimeoutError,pymysql.MySQLError):
+                [(slot,"load_energy_total") for slot in (1,2)],history,
+                **({"site_counters":True} if site else {}))
+        except (TimeoutError,pymysql.MySQLError,ValueError):
             estimates,errors={},{"archive":"unavailable"}
         hours=branch_night_history(history,buckets,estimates,errors,NIGHT_MIN_HISTORY)
     else:
         hours=night_history_profile(day,buckets,primary,now.astimezone(zone).date())
+    if site:
+        for h in hours:
+            h["load_source"]="joint_counter_history" if h["load_kwh"] is not None else "missing_history"
+            if h["load_kwh"] is None and "missing_load_kw" in params:
+                h["load_kwh"]=params["missing_load_kw"]
+                h["load_source"]="explicit_manual_assumption"
     updated=None
     forecast={}
     if mode=="cached":
         forecast=peek_forecast(now.timestamp())
         updated=forecast.get("updated_at_utc")
         predictions=planning_energy(forecast)
+        # Do not silently treat an unknown model boundary as AC or DC.
+        if site and forecast.get("power_scope")!="dc_pv_potential":
+            predictions={}
         for h in hours:
             stamp=h["start"].replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
             h["pv_kwh"]=predictions.get(stamp)
@@ -2270,6 +2334,23 @@ def battery_night_plan():
         for h in hours:h["pv_kwh"]=params["manual_pv_kwh"]/len(solar_hours) if h["start"] in solar_hours else 0.
     else:
         for h in hours:h["pv_kwh"]=0.
+    if site:
+        from .battery_planning import plan
+        params["pv_input_scope"]={"zero":"zero","manual":"manual_ac_equivalent","cached":"dc_pv_potential"}[mode]
+        report=plan(hours,params)
+        forecast_state=forecast.get("state") if mode=="cached" else "not_requested"
+        if mode=="cached" and forecast_state=="available" and forecast.get("power_scope")!="dc_pv_potential":
+            forecast_state="incompatible_power_scope"
+        return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
+            "forecast_state":forecast_state,
+            "input_coverage":{"history_hours":sum(h["load_source"]=="joint_counter_history" for h in hours),
+                              "manual_load_hours":sum(h["load_source"]=="explicit_manual_assumption" for h in hours),
+                              "missing_load_hours":sum(h["load_kwh"] is None for h in hours),
+                              "missing_pv_hours":sum(h["pv_kwh"] is None for h in hours)},
+            "forecast_model_basis":forecast.get("model_basis"),"forecast_power_scope":forecast.get("power_scope"),
+            "forecast_orientation_state":forecast.get("orientation_state"),"history_days":params["history_days"],
+            "minimum_history_samples":NIGHT_MIN_HISTORY,"counter_scope":"branch_gross_sum_hypothesis",
+            "source_slots":[1,2],**report}))
     return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
             "forecast_model_basis":forecast.get("model_basis"),"forecast_power_scope":forecast.get("power_scope"),
             "forecast_orientation_state":forecast.get("orientation_state"),
@@ -3024,7 +3105,10 @@ def solar_calendar():
 @app.get("/api/v1/weather/status")
 def weather_source_status():
     from .weather_status import report
-    return jsonify(report())
+    from .pv_forecast import forecast_readiness
+    result=report()
+    result["pv_forecast_readiness"]=forecast_readiness()
+    return jsonify(result)
 
 
 @app.get("/api/v1/weather/history")
@@ -3086,7 +3170,12 @@ def solar_poa():
         if not 2025<=day.year<=2100:
             raise ValueError("Invalid year")
         from .pv_profile import arguments
-        params=scenario_parameters(arguments(request.args))
+        args=arguments(request.args)
+        if args.get("basis")=="geometry_plane":
+            from .solar_resource import optimization_parameters
+            params=optimization_parameters(args)
+        else:
+            params=scenario_parameters(args)
     except (ValueError,TypeError,OverflowError):
         abort(400,description="Некоректні параметри сонячного сценарію")
     try:
@@ -3851,13 +3940,22 @@ def parallel_snapshot():
     # and independent latest readings are not changed by this release.
     if request.args.get("paired")=="1":
         from .paired_snapshot import load_live_paired_snapshot, apply_coherent_core, unavailable
+        include_site=request.args.get("site")=="1"
         try:
-            response["paired_snapshot"]=load_live_paired_snapshot(rows,devices)
+            response["paired_snapshot"]=load_live_paired_snapshot(rows,devices,**({"site_fields":True} if include_site else {}))
         except pymysql.MySQLError:
             LOGGER.warning("Paired snapshot read unavailable")
             response["paired_snapshot"]=unavailable("database_read_unavailable")
         apply_coherent_core(response["devices"], response["paired_snapshot"],
                             annotate_freshness, datetime.now(timezone.utc).replace(tzinfo=None))
+        if include_site:
+            from .site_measurement import build
+            from .pv_profile import load_topology
+            try:
+                topology=load_topology()
+            except (OSError,ValueError,TypeError,KeyError):
+                topology=None
+            response["site_measurement"]=build(response["paired_snapshot"],topology)
     return jsonify(serialize(response))
 
 

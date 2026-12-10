@@ -77,6 +77,32 @@ def numeric(value):
         return None
 
 
+def balance_flows(*, pv, load, battery_discharge, battery_charge,
+                  grid_import, grid_export, generator_input, generator_reverse):
+    """One directional balance in a common unit (kW or kWh).
+
+    All magnitudes are nonnegative; callers explicitly decide source scope.
+    Do not interpret the residual as measured loss or infer wiring/signs.
+    """
+    values=(pv,load,battery_discharge,battery_charge,grid_import,grid_export,
+            generator_input,generator_reverse)
+    if any(numeric(v) is None or numeric(v)<0 for v in values):
+        raise ValueError("Missing or invalid directional magnitude")
+    incoming=pv+battery_discharge+grid_import+generator_input
+    outgoing=load+battery_charge+grid_export+generator_reverse
+    return {"incoming":incoming,"outgoing":outgoing,"residual":incoming-outgoing}
+
+
+def signed_power_balance(pv,load,bat,grid,gen):
+    """Positive battery is discharge, positive grid import, positive GEN input."""
+    flow=balance_flows(pv=pv,load=load,battery_discharge=max(0,bat),
+                       battery_charge=max(0,-bat),grid_import=max(0,grid),
+                       grid_export=max(0,-grid),generator_input=max(0,gen),
+                       generator_reverse=max(0,-gen))
+    threshold=max(Decimal("0.2"),Decimal("0.05")*max(flow["incoming"],flow["outgoing"]))
+    return dict(flow,threshold=threshold,review=abs(flow["residual"])>threshold)
+
+
 def provisional_balance(values, first, last):
     """Same V90 sign hypothesis, but only from one verified batch.
 
@@ -115,16 +141,14 @@ def provisional_balance(values, first, last):
               for key in selected[1]}
     pv, load, bat, grid = (totals[k] for k in
                            ("pv_power","load_power","battery_power","grid_power"))
-    incoming = pv + max(0,bat) + max(0,grid)
-    outgoing = load + max(0,-bat) + max(0,-grid)
-    residual = incoming - outgoing
-    threshold = max(Decimal("0.2"), Decimal("0.05") * max(incoming,outgoing))
+    # Compatibility projection, explicitly not a full five-channel balance.
+    flow=signed_power_balance(pv,load,bat,grid,Decimal(0))
     return {"state":"available", "estimated":True, "physical_verified":False,
             "source_count":2, "method":"paired_physical_branch_sum_hypothesis",
             "grid_source":grid_sources[0], "first_at":first, "at":last,
             "span_seconds":(last-first).total_seconds(),
-            "totals":totals, "incoming":incoming, "outgoing":outgoing,
-            "residual":residual, "threshold":threshold, "review":abs(residual)>threshold}
+            "totals":totals, "generator_included":False,
+            "balance_scope":"four_channel_without_generator", **flow}
 
 
 def topology_balance(values, first, last):
@@ -155,12 +179,9 @@ def topology_balance(values, first, last):
             return {"state":"unavailable","grid_source":source,"reason":"missing_or_ambiguous_grid"}
         t=dict(totals,grid_power=grid/Decimal(1000))
         pv,load,bat,g,generator=(t[k] for k in ("pv_power","load_power","battery_power","grid_power","generator_power"))
-        incoming=pv+max(0,bat)+max(0,g)+max(0,generator)
-        outgoing=load+max(0,-bat)+max(0,-g)+max(0,-generator)
-        residual=incoming-outgoing
-        threshold=max(Decimal("0.2"),Decimal("0.05")*max(incoming,outgoing))
-        return {"state":"available","grid_source":source,"totals":t,"incoming":incoming,
-                "outgoing":outgoing,"residual":residual,"threshold":threshold,"review":abs(residual)>threshold}
+        return {"state":"available","grid_source":source,"totals":t,
+                "generator_included":True,"balance_scope":"five_channel_site_hypothesis",
+                **signed_power_balance(pv,load,bat,g,generator)}
     native=[]
     for slot in (1,2):
         matches=[numeric(item.get("value")) for key,item in values.get(slot,{}).items()
@@ -200,7 +221,11 @@ def battery_summary(values):
             "local":local,"physical_loss_verified":False}
 
 
-def build_report(devices, batch, frames, raw, evidence, now):
+def build_report(devices, batch, frames, raw, evidence, now, *, site_fields=False):
+    field_layout=FIELD_LAYOUT
+    if site_fields:
+        from .site_measurement import evidence_layout
+        field_layout={**FIELD_LAYOUT,**evidence_layout()}
     pair=physical_pair(devices)
     if pair is None:
         return unavailable("unverified_pair",batch)
@@ -260,7 +285,7 @@ def build_report(devices, batch, frames, raw, evidence, now):
     for item in evidence:
         f=by_id.get(item["frame_id"])
         key=item["field_key"]
-        layout=FIELD_LAYOUT.get(key)
+        layout=field_layout.get(key)
         if f is None or layout is None:
             continue
         expected_address=584 if wide and layout[0]!=210 else layout[0]
@@ -279,7 +304,7 @@ def build_report(devices, batch, frames, raw, evidence, now):
         values[did][key]={"value":value,"unit":item["unit"],"frame_id":f["frame_id"],
                           "observed_at_utc":f["captured_at_utc"],
                           "mapping_revision":item["mapping_revision"],"signal_key":item["signal_key"]}
-    return {"state":"available","batch_id":batch,"device_keys":[pair[n]["device_key"] for n in (1,2)],
+    report={"state":"available","batch_id":batch,"device_keys":[pair[n]["device_key"] for n in (1,2)],
             "first_at":stamps[0],"at":stamps[-1],"span_seconds":duration,
             "capture_layout":"wide_v100" if wide else "legacy_v96",
             "core_span_seconds":(stamps[1]-stamps[0]).total_seconds() if wide else duration,
@@ -290,9 +315,22 @@ def build_report(devices, batch, frames, raw, evidence, now):
             "battery":battery_summary(values),
             "provisional_balance":provisional_balance(values,stamps[0],stamps[1] if wide else stamps[-1]),
             "topology_balance":topology_balance(values,stamps[0],stamps[1] if wide else stamps[-1])}
+    if site_fields:
+        from .site_measurement import GROUPS
+        addresses={a for _,_,primary,alternate in GROUPS.values() for a in (*primary,*alternate)}
+        addresses.update(range(598,601))
+        addresses.update(range(609,616))
+        addresses.update((621,661,662,663))
+        addresses.update(range(672,684))
+        report["raw_diagnostics"]=[{"device_id":r["device_id"],"frame_id":r["frame_id"],
+            "poll_id":r["poll_id"],"observed_at_utc":r["observed_at_utc"],
+            "address":r["register_address"],"uint16":r["raw_uint16"],
+            "int16_candidate":r["raw_uint16"]-65536 if r["raw_uint16"]>=32768 else r["raw_uint16"]}
+            for r in raw if r["register_address"] in addresses]
+    return report
 
 
-def load_paired_snapshot(query, devices, now):
+def load_paired_snapshot(query, devices, now, *, site_fields=False):
     """Four bounded SQL reads, using exact UIDs and frame IDs after discovery."""
     pair=physical_pair(devices)
     if pair is None:
@@ -330,6 +368,12 @@ def load_paired_snapshot(query, devices, now):
     # Layout-specific exact word coverage; extra row detects overflow.
     if len(raw)!=nwords:
         return unavailable("raw_coverage_mismatch",batch)
+    field_layout=FIELD_LAYOUT
+    limit=128
+    if site_fields:
+        from .site_measurement import evidence_layout
+        field_layout={**FIELD_LAYOUT,**evidence_layout()}
+        limit=256
     evidence=query("SELECT e.frame_id,e.poll_id,e.device_id,e.observed_at_utc,e.mapping_revision,"
                    "f.field_key,f.unit,s.value_decimal,s.quality,s.ingest_source,sg.signal_key "
                    "FROM rakurs_decoded_evidence e FORCE INDEX (fk_decoder_evidence_frame) "
@@ -341,11 +385,11 @@ def load_paired_snapshot(query, devices, now):
                    "AND s.observed_at_utc=e.observed_at_utc "
                    "LEFT JOIN rakurs_signals sg ON sg.id=b.signal_id "
                    "WHERE e.frame_id IN ("+marks+") AND f.field_key IN ("+
-                   ",".join(["%s"]*len(FIELD_LAYOUT))+") AND s.quality='good' "
-                   "AND s.ingest_source='rakurs_verified_decoder' LIMIT 129",ids+tuple(FIELD_LAYOUT))
-    if len(evidence)>128:
+                   ",".join(["%s"]*len(field_layout))+") AND s.quality='good' "
+                   "AND s.ingest_source='rakurs_verified_decoder' LIMIT "+str(limit+1),ids+tuple(field_layout))
+    if len(evidence)>limit:
         return unavailable("evidence_overflow",batch)
-    return build_report(devices,batch,frames,raw,evidence,now)
+    return build_report(devices,batch,frames,raw,evidence,now,**({"site_fields":True} if site_fields else {}))
 
 
 # Live publication is stricter than the historical wire report: all five
@@ -413,7 +457,7 @@ def coherent_core(report):
 
 
 def load_live_paired_snapshot(query, devices, *, clock=None, pause=None,
-                              attempts=6):
+                              attempts=6,site_fields=False):
     """Bounded retries of the newest batch; no fallback to an older batch.
 
     Capture and decoding proceed independently. A verified wire report is
@@ -427,7 +471,7 @@ def load_live_paired_snapshot(query, devices, *, clock=None, pause=None,
     if not 1 <= attempts <= 6:
         raise ValueError("invalid live snapshot retry budget")
     for attempt in range(attempts):
-        report = load_paired_snapshot(query, devices, clock())
+        report = load_paired_snapshot(query, devices, clock(),**({"site_fields":True} if site_fields else {}))
         state = report.get("state")
         core = coherent_core(report)
         if core is not None:
