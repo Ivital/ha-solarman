@@ -129,6 +129,7 @@ function element(tag, className, content) {
 function add(parent, ...nodes) { for (const node of nodes) parent.appendChild(node); return parent; }
 function clear(node) { node.replaceChildren(); }
 function time(value) {
+  if(window.RakursV7Model?.displayTime)return window.RakursV7Model.displayTime(value);
   if (!value) return "Немає часу вимірювання";
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? "Некоректна дата" :
@@ -136,6 +137,7 @@ function time(value) {
       day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 function number(value) {
+  if(window.RakursV7Model?.formatNumber)return window.RakursV7Model.formatNumber(value,4);
   if (value === null || value === undefined || value === "") return "—";
   const n = Number(value);
   return Number.isFinite(n) ? n.toLocaleString("uk-UA", {maximumFractionDigits: 4}) : "—";
@@ -304,6 +306,7 @@ function reading(values, key) {
     Number(item.value_decimal) : null;
 }
 function pretty(value, decimals = 1) {
+  if(window.RakursV7Model?.pretty)return window.RakursV7Model.pretty(value,decimals);
   if(value === null || !Number.isFinite(value))return "—";
   const formatted=value.toLocaleString("uk-UA", {minimumFractionDigits: 0, maximumFractionDigits: decimals});
   return formatted==="-0"?"0":formatted;
@@ -1613,7 +1616,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-5a24b07443e5a095":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-381038513a458357":key==="equipment"?"git-e3c808b3012e2fac":key==="parallel"?"git-3b16bd06da891927":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-5a24b07443e5a095":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-381038513a458357":key==="equipment"?"git-e3c808b3012e2fac":key==="parallel"?"git-0ccc6fa96a86ee0e":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
