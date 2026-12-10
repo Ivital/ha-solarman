@@ -1516,7 +1516,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-15cc681670b14a0e":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-381038513a458357":key==="equipment"?"git-0e7f716df7ac6450":key==="parallel"?"git-7069f30e2c6550cd":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-15cc681670b14a0e":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-381038513a458357":key==="equipment"?"git-9dddf84713befea1":key==="parallel"?"git-7069f30e2c6550cd":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
