@@ -488,6 +488,68 @@
       interval_end_utc:microsStamp(p.intervalEnd)
     }))};
   }
+  // V2 is a different power contract, never an implicit fallback from V1.
+  const SITE_METHOD="site_common_utc5_barrier_v2",SITE_SCOPES=["native_branch_sum","master_external_ct"];
+  const SITE_CHANNELS=["pv","load","battery","grid","generator"];
+  function siteHistory(report,scope,start,end){
+    if(!SITE_SCOPES.includes(scope)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>25*3600000||
+       report?.method!==SITE_METHOD||report.interval!=="half_open"||report.timezone!=="UTC"||report.bucket_seconds!==300||
+       report.power_unit!=="kW"||report.energy_unit!=="kWh"||report.generator_source!=="master_only"||
+       report.sign_verified!==false||report.aggregation_verified!==false||!(/^[0-9a-f]{64}$/).test(report.source_signature||""))
+      throw Error("Invalid site history contract");
+    const first=historyMicros(report.start),last=historyMicros(report.end);
+    if(first!==start*1000||!Number.isSafeInteger(last)||last<=first||last>end*1000)throw Error("Invalid site range");
+    const scenario=report.scenarios?.[scope],buckets=scenario?.buckets;
+    if(scenario?.grid_source!==scope||!Array.isArray(buckets)||!buckets.length||buckets.length>301)throw Error("Missing site scope");
+    let cursor=first;
+    const series=Object.fromEntries(SITE_CHANNELS.map(ch=>[ch,[]]));
+    for(const b of buckets){
+      const lo=historyMicros(b.start),hi=historyMicros(b.end),covered=NUM(b.covered_seconds),expected=NUM(b.expected_seconds);
+      if(lo!==cursor||hi!==Math.min((Math.floor(lo/300000000)+1)*300000000,last)||hi<=lo||
+         expected!==(hi-lo)/1000000||covered===null||covered<0||covered>expected||
+         !["full","partial","missing"].includes(b.state)||(b.state==="full")!==(covered===expected)||(b.state==="missing")!==(covered===0))
+        throw Error("Invalid site bucket");
+      const timestamp=microsStamp(lo+Math.floor((hi-lo)/2));
+      for(const ch of SITE_CHANNELS){
+        const c=b.channels?.[ch],mean=c?.mean_kw,n=NUM(mean);
+        if(!c||(b.state==="full"?(n===null||(["pv","load"].includes(ch)&&n<0)):mean!==null))throw Error("Invalid site mean");
+        series[ch].push({observed_at_utc:timestamp,value_decimal:mean,unit:"кВт",quality:b.state==="full"?"estimated":"missing",
+          source_kind:SITE_METHOD,interval_start_utc:microsStamp(lo),interval_end_utc:microsStamp(hi)});
+      }
+      cursor=hi;
+    }
+    if(cursor!==last)throw Error("Incomplete site axis");
+    return {scope,signature:report.source_signature,series,scenario,report};
+  }
+  function siteHistoryRows(site,key,soc=null){
+    if(key==="battery_soc"){
+      // SOC is independent, never fabricated from power or shifted to a
+      // neighbouring interval; it must match both UTC interval boundaries.
+      const indexed=new Map((soc||[]).map(p=>[historyStamp(p.interval_start_utc)+"|"+historyStamp(p.interval_end_utc),p]));
+      return {resolution:"common_bucket_mean",points:site.series.pv.map(p=>{
+        const v=indexed.get(p.interval_start_utc+"|"+p.interval_end_utc);
+        const n=NUM(v?.value_decimal);
+        return {...p,unit:"%",source_kind:"independent_soc_master_v1",quality:n!==null&&n>=0&&n<=100?"estimated":"missing",
+          value_decimal:n!==null&&n>=0&&n<=100?v.value_decimal:null};
+      })};
+    }
+    const ch=key.endsWith("_power")?key.slice(0,-6):null;
+    if(!SITE_CHANNELS.includes(ch))throw Error("Unknown site channel");
+    return {resolution:"common_bucket_mean",points:site.series[ch]};
+  }
+  function siteHistoryCsv(site){
+    const header=["method","source_signature","grid_scope","generator_scope","start_utc","end_utc","state","covered_seconds","expected_seconds","channel","mean_kw","covered_min_kw","covered_max_kw","positive_kwh","negative_kwh"];
+    // Same validated JSON snapshot as the graph. Fixed labels, validated UTC
+    // and decimal strings only; no independently refreshed download.
+    const numeric=v=>{if(v===null)return "";if(NUM(v)===null)throw Error("Invalid CSV decimal");return String(v);};
+    const rows=[header.join(",")];
+    for(const b of site.scenario.buckets)for(const ch of SITE_CHANNELS){
+      const c=b.channels[ch];
+      rows.push([SITE_METHOD,site.signature,site.scope,"master_only",historyStamp(b.start),historyStamp(b.end),b.state,
+        numeric(b.covered_seconds),numeric(b.expected_seconds),ch,...["mean_kw","covered_min_kw","covered_max_kw","positive_kwh","negative_kwh"].map(k=>numeric(c[k]))].join(","));
+    }
+    return rows.join("\\r\\n")+"\\r\\n";
+  }
   // A bounded detail view consumes one physical-batch report for every
   // plotted series. Its coordinate is NOT the measurement time of each field.
   async function loadPairedHistory(loader,start,end,cancelled=()=>false){
@@ -838,6 +900,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({loadCommonHistory,loadAlignedHistory,loadBranchHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({siteHistory,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
