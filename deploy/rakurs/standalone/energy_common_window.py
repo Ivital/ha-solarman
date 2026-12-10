@@ -57,12 +57,14 @@ class _SegmentCursor:
         return aa,bb
 
 
-def estimate_window(streams,lo,hi,*,site_grid=None,include_extrema=False):
+def estimate_window(streams,lo,hi,*,site_grid=None,include_extrema=False,net_only=False):
     """Legacy eight-stream estimate or explicitly selected GEN-inclusive boundary.
 
     A missing master GEN/CT stream excludes its time instead of assuming zero.
     Native and external-CT scenarios are never substituted for each other.
     """
+    if net_only and site_grid is None:
+        raise ValueError("Net-only calculation is restricted to site V2")
     if site_grid not in (None,"native_branch_sum","master_external_ct"):
         raise ValueError("Unknown grid boundary")
     groups={ch:((1,ch),(2,ch)) for ch in CHANNELS}
@@ -100,10 +102,13 @@ def estimate_window(streams,lo,hi,*,site_grid=None,include_extrema=False):
         duration=seconds(right-left)
         covered+=duration
         n+=1
-        for k,(a,b) in pairs.items():
-            pos,neg=signed_area(a,b,duration)
-            branch[k][0]+=pos
-            branch[k][1]+=neg
+        # Site V2 publishes net channels only. Preserve every common knot,
+        # interpolation, Decimal operation and direction split of the net.
+        if not net_only:
+            for k,(a,b) in pairs.items():
+                pos,neg=signed_area(a,b,duration)
+                branch[k][0]+=pos
+                branch[k][1]+=neg
         for ch,group in groups.items():
             a,b=pairs[group[0]]
             for k in group[1:]:
@@ -135,17 +140,18 @@ def estimate_window(streams,lo,hi,*,site_grid=None,include_extrema=False):
         return result
     def directional(v):
         return {"positive_kwh":v[0],"negative_kwh":v[1]}
-    result["branches"]={str(did):{ch:directional(v) for (slot,ch),v in branch.items() if slot==did}
-                        for did in (1,2)}
     result["net"]={ch:directional(net[ch]) for ch in groups}
-    result["directional_cancellation"]={}
-    for ch in ("battery","grid"):
-        gross_pos=sum((branch[k][0] for k in groups[ch]),D(0))
-        gross_neg=sum((branch[k][1] for k in groups[ch]),D(0))
-        result["directional_cancellation"][ch]={
-            "gross_positive_kwh":gross_pos,"gross_negative_kwh":gross_neg,
-            "cancelled_positive_kwh":max(D(0),gross_pos-net[ch][0]),
-            "cancelled_negative_kwh":max(D(0),gross_neg-net[ch][1])}
+    if not net_only:
+        result["branches"]={str(did):{ch:directional(v) for (slot,ch),v in branch.items() if slot==did}
+                            for did in (1,2)}
+        result["directional_cancellation"]={}
+        for ch in ("battery","grid"):
+            gross_pos=sum((branch[k][0] for k in groups[ch]),D(0))
+            gross_neg=sum((branch[k][1] for k in groups[ch]),D(0))
+            result["directional_cancellation"][ch]={
+                "gross_positive_kwh":gross_pos,"gross_negative_kwh":gross_neg,
+                "cancelled_positive_kwh":max(D(0),gross_pos-net[ch][0]),
+                "cancelled_negative_kwh":max(D(0),gross_neg-net[ch][1])}
     if site_grid is None:
         # Preserve existing rollup v1 semantics. No GEN claim in this path.
         result["balance_residual_kwh"]=(net["pv"][0]+net["battery"][0]-net["battery"][1]

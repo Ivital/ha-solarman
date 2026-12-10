@@ -36,9 +36,9 @@ console.log("V172 site history: scope, axis, gaps, zero GEN, independent SOC, ex
     }
     return {...report,start:new Date(lo).toISOString(),end:new Date(hi).toISOString(),source_signature:signature,scenarios:{native_branch_sum:{grid_source:"native_branch_sum",buckets}}};
   }
-  const loader=async(s,e)=>{calls++;const lo=Date.parse(s),hi=Date.parse(e);assert(hi-lo<=6*3600000);return response(lo,hi);};
+  const loader=async(s,e)=>{calls++;const lo=Date.parse(s),hi=Date.parse(e);assert(hi-lo<=12*3600000);return response(lo,hi);};
   const v=await M.loadSiteHistory(loader,"native_branch_sum",a,z);
-  assert.equal(calls,5);assert.equal(v.series.pv.length,289);
+  assert.equal(calls,3);assert.equal(v.series.pv.length,289);
   assert.equal(v.series.generator.filter(p=>p.value_decimal===null).length,1);
   const sum=M.siteEnergySummary(v.scenario.buckets);
   assert.equal(sum.elapsed,86400);assert.equal(sum.covered,86100);assert.equal(sum.residual,0);

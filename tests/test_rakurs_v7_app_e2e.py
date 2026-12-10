@@ -1498,7 +1498,8 @@ def run():
                                     page.locator(".hourly-balance .balance-hour").first.wait_for()
                                     page.locator(".product-counter-report .product-balance").get_by_text("GEN · вхід",exact=True).wait_for()
                                     req=[parse_qs(urlsplit(p).query) for _,p in server.calls[call_start:] if urlsplit(p).path=="/api/v1/parallel/site-history"]
-                                    assert 4<=len(req)<=5 and len({(q["start"][0],q["end"][0]) for q in req})==len(req),req
+                                    assert 2<=len(req)<=3 and len({(q["start"][0],q["end"][0]) for q in req})==len(req),req
+                                    assert all(0 < (datetime.fromisoformat(q["end"][0].replace("Z","+00:00"))-datetime.fromisoformat(q["start"][0].replace("Z","+00:00"))).total_seconds() <= 12*3600 for q in req),req
                                     assert page.get_by_role("button",name="CSV потужностей V2").is_enabled()
                                     assert "0 кВт" in page.locator(".trend-card.trend-generator").inner_text()
                                     page.get_by_label("Джерело історії потужності").select_option("legacy")
