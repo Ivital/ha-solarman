@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 umask 077
 BASE=c34f4c28967a52b1c72d8592a33742b6d39bd9c6
-ACCEPTED=9d93349fc8b78335bee00910f150ab8f43781df5
+ACCEPTED=acbe667473dfe79dcc9d300016008cd11a286962
 EXPECTED=${1:?Provide green main SHA}
 [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]]
 cd /home/ivital/deye-monitoring-src
