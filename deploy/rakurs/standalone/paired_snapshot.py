@@ -77,6 +77,32 @@ def numeric(value):
         return None
 
 
+def balance_flows(*, pv, load, battery_discharge, battery_charge,
+                  grid_import, grid_export, generator_input, generator_reverse):
+    """One directional balance in a common unit (kW or kWh).
+
+    All magnitudes are nonnegative; callers explicitly decide source scope.
+    Do not interpret the residual as measured loss or infer wiring/signs.
+    """
+    values=(pv,load,battery_discharge,battery_charge,grid_import,grid_export,
+            generator_input,generator_reverse)
+    if any(numeric(v) is None or numeric(v)<0 for v in values):
+        raise ValueError("Missing or invalid directional magnitude")
+    incoming=pv+battery_discharge+grid_import+generator_input
+    outgoing=load+battery_charge+grid_export+generator_reverse
+    return {"incoming":incoming,"outgoing":outgoing,"residual":incoming-outgoing}
+
+
+def signed_power_balance(pv,load,bat,grid,gen):
+    """Positive battery is discharge, positive grid import, positive GEN input."""
+    flow=balance_flows(pv=pv,load=load,battery_discharge=max(0,bat),
+                       battery_charge=max(0,-bat),grid_import=max(0,grid),
+                       grid_export=max(0,-grid),generator_input=max(0,gen),
+                       generator_reverse=max(0,-gen))
+    threshold=max(Decimal("0.2"),Decimal("0.05")*max(flow["incoming"],flow["outgoing"]))
+    return dict(flow,threshold=threshold,review=abs(flow["residual"])>threshold)
+
+
 def provisional_balance(values, first, last):
     """Same V90 sign hypothesis, but only from one verified batch.
 
@@ -115,16 +141,14 @@ def provisional_balance(values, first, last):
               for key in selected[1]}
     pv, load, bat, grid = (totals[k] for k in
                            ("pv_power","load_power","battery_power","grid_power"))
-    incoming = pv + max(0,bat) + max(0,grid)
-    outgoing = load + max(0,-bat) + max(0,-grid)
-    residual = incoming - outgoing
-    threshold = max(Decimal("0.2"), Decimal("0.05") * max(incoming,outgoing))
+    # Compatibility projection, explicitly not a full five-channel balance.
+    flow=signed_power_balance(pv,load,bat,grid,Decimal(0))
     return {"state":"available", "estimated":True, "physical_verified":False,
             "source_count":2, "method":"paired_physical_branch_sum_hypothesis",
             "grid_source":grid_sources[0], "first_at":first, "at":last,
             "span_seconds":(last-first).total_seconds(),
-            "totals":totals, "incoming":incoming, "outgoing":outgoing,
-            "residual":residual, "threshold":threshold, "review":abs(residual)>threshold}
+            "totals":totals, "generator_included":False,
+            "balance_scope":"four_channel_without_generator", **flow}
 
 
 def topology_balance(values, first, last):
@@ -155,12 +179,9 @@ def topology_balance(values, first, last):
             return {"state":"unavailable","grid_source":source,"reason":"missing_or_ambiguous_grid"}
         t=dict(totals,grid_power=grid/Decimal(1000))
         pv,load,bat,g,generator=(t[k] for k in ("pv_power","load_power","battery_power","grid_power","generator_power"))
-        incoming=pv+max(0,bat)+max(0,g)+max(0,generator)
-        outgoing=load+max(0,-bat)+max(0,-g)+max(0,-generator)
-        residual=incoming-outgoing
-        threshold=max(Decimal("0.2"),Decimal("0.05")*max(incoming,outgoing))
-        return {"state":"available","grid_source":source,"totals":t,"incoming":incoming,
-                "outgoing":outgoing,"residual":residual,"threshold":threshold,"review":abs(residual)>threshold}
+        return {"state":"available","grid_source":source,"totals":t,
+                "generator_included":True,"balance_scope":"five_channel_site_hypothesis",
+                **signed_power_balance(pv,load,bat,g,generator)}
     native=[]
     for slot in (1,2):
         matches=[numeric(item.get("value")) for key,item in values.get(slot,{}).items()
