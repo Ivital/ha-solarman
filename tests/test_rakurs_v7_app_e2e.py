@@ -512,7 +512,12 @@ class Handler(BaseHTTPRequestHandler):
             if args.get("alignment")!=["bounded-v1"]:
                 self.reply({"error":"Expected bounded temporal alignment"},400)
                 return
+            assert args.get("diagnostics")==["context-v1"],args
             self.reply({"state":"available","full_balance_hours":1,"expected_hours":24,"valid_frame_count":2,
+                "diagnostics_version":"context-v1","calendar_hours":24,"completed_hours":10,"ongoing_hours":1,"future_hours":13,
+                "completed_full_balance_hours":1,"completed_incomplete_balance_hours":9,"as_of_utc":MEASURED,
+                "telemetry":{"devices":[{"slot_no":1,"state":"raw_only","last_raw_utc":MEASURED,"last_decoded_utc":None}]},
+                "pv_context":{"configured":True,"orientation_state":"provisional","installed_kwp":{"1":19.6,"2":5.6},"mean_kw_per_kwp":{"1":0.25,"2":0},"normalized_pairs":1,"planes":[]},
                 "sample_state":"available","history_days":7,"comparison_method":"mutual_nearest_unique_2s_unweighted",
                 "sample_alignment":{k:{"matched_within_hour":1,"slot1_samples":2,"slot2_samples":2,
                     "crossed_hour_excluded":1} for k in ("pv_power","battery_soc")},
@@ -2117,6 +2122,9 @@ def run():
                             anomalies=page.locator(".parallel-anomalies")
                             anomalies.locator("summary").first.click()
                             anomalies.locator(".anomaly-events").get_by_text("MPPT: P − UI",exact=True).wait_for()
+                            assert "майбутні: 13 (не пропуски)" in anomalies.locator(".anomaly-coverage").inner_text()
+                            assert "Є сирий кадр, немає свіжого декодування" in anomalies.locator(".anomaly-telemetry").inner_text()
+                            assert "0,25 кВт/кВтₚ" in anomalies.locator(".anomaly-pv-context").inner_text()
                             anomalies.get_by_label("Категорія аномалій").select_option("observation")
                             assert "нуль перевірок не підтверджує норму" in anomalies.inner_text()
                             assert "на межі години виключено: 1" in anomalies.inner_text()

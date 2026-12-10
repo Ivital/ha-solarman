@@ -5,7 +5,7 @@
     "audit": "Причини відсутнього запису, V166, 146 pages"
   },
   "baseline": "f8196ba3aa3fea206b1f3ccad7806f90549e577c",
-  "installed": "e9eb2682f94a4e7a02647b24c4b78af2597a6e64",
+  "installed": "1235bbe6032943f282d97b75010fbd7c4e642b3f",
   "source_counts": {
     "RECOVERED_VERBATIM": 250,
     "SOURCE_MISSING": 104,
@@ -35,15 +35,15 @@
     },
     "G6": {
       "status": "PARTIAL",
-      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending."
+      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI."
     },
     "G7": {
       "status": "PARTIAL",
-      "evidence": "e9eb2682 full main CI PASS (48645675183,48645675230); current candidate pending CI."
+      "evidence": "1235bbe6 full CI PASS: release gate 48652295163 and infrastructure 48652295046. New candidate pending."
     },
     "G8": {
       "status": "PARTIAL",
-      "evidence": "e9eb2682 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-gen-energy.HsWnOgsJ; no collector/schema/Modbus changes. Physical acceptance pending."
+      "evidence": "1235bbe6 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-canonical.2l8rc6j1, all seven units active, HTTPS asset equality, no collector/schema/Modbus changes or deployment DB writes. Physical acceptance pending."
     }
   },
   "items": [
@@ -108,8 +108,8 @@
       "priority": "Середній",
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "FIXED_IN_CANDIDATE",
-      "evidence": "Separate collector-active status and pair completeness in canonical model, overview and parallel view."
+      "status": "RUNTIME_VERIFIED",
+      "evidence": "1235bbe6 deployed, both full CI workflows green. Distinct collector and packet status; live UI acceptance pending."
     },
     {
       "id": 8,
@@ -117,7 +117,8 @@
       "priority": "Середній",
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate context-v1 excludes raw PV difference as a fault threshold, filters P/UI screening to configured connected MPPT. Remaining false-alarm sources and physical checks open."
     },
     {
       "id": 9,
@@ -134,7 +135,8 @@
       "priority": "Середній",
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "FIXED_IN_CANDIDATE",
+      "evidence": "Overview aligned-history coverage distinguishes valid returned intervals, missing returned intervals and unreturned tail; null is not zero. Other routes and live acceptance pending."
     },
     {
       "id": 11,
@@ -158,8 +160,8 @@
       "priority": "Критичний",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "FIXED_IN_CANDIDATE",
-      "evidence": "Canonical systemProjection: validated native paired power totals, MASTER SOC/GEN, exact current evidence; overview and equipment consume common projection, parallel route requests paired snapshot. Independent reports retained separately."
+      "status": "PARTIAL",
+      "evidence": "1235bbe6 installed; full CI and deployment PASS. Operational pair projection shared across overview, parallel and equipment summaries; all routes and physical source acceptance remain open."
     },
     {
       "id": 14,
@@ -167,8 +169,9 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN",
-      "note": "Related implementation exists in V170–V174 or current G5/G6 candidate; exact requirement remains open until source-to-test and runtime evidence are reviewed."
+      "status": "PARTIAL",
+      "note": "Related implementation exists in V170–V174 or current G5/G6 candidate; exact requirement remains open until source-to-test and runtime evidence are reviewed.",
+      "evidence": "Candidate comparison charts canonicalize linked cursor stamps, share fallback click/keyboard selection. Exact live cursor and linked range acceptance pending."
     },
     {
       "id": 15,
@@ -176,8 +179,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "FIXED_IN_CANDIDATE",
-      "evidence": "Parallel MPPT analytics filters configured connected trackers; unconfigured profile labels technical channels explicitly. Backend anomaly evaluation and other views remain open."
+      "status": "PARTIAL",
+      "evidence": "1235bbe6 filters configured analytics trackers; candidate anomaly P/UI screening excludes unconnected and unknown topology. Other MPPT paths remain open."
     },
     {
       "id": 16,
@@ -186,7 +189,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Candidate adds normalized matched mean PV power per installed kWp, not daily yield. Remaining normalized energy comparison open."
+      "evidence": "Candidate contextual diagnostics normalize matched PV power by installed kWp; daily specific yield and common full-hour energy remain open."
     },
     {
       "id": 17,
@@ -195,7 +198,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Physical MPPT plane and kWp shown; causal geometry/weather anomaly algorithm not changed."
+      "evidence": "Candidate shows actual configured planes and orientation evidence state, suppresses unsupported raw PV fault threshold. No irradiance-adjusted causal fault model; physical geometry confirmation pending."
     },
     {
       "id": 18,
@@ -203,7 +206,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "FIXED_IN_CANDIDATE",
+      "evidence": "Context-v1 includes bounded current verified raw/decode PV sentinel observations with per-slot timestamps, explicitly not historical day coverage."
     },
     {
       "id": 19,
@@ -211,7 +215,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate counts closed, ongoing and future hours separately in diagnostics; does not test incomplete-hour counters or future samples. Other calendar views remain open."
     },
     {
       "id": 20,
@@ -236,8 +241,8 @@
       "priority": "Високий",
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "FIXED_IN_CANDIDATE",
-      "evidence": "Parallel instantaneous GEN-inclusive balance uses same verified projection as overview."
+      "status": "RUNTIME_VERIFIED",
+      "evidence": "1235bbe6 installed and full application CI passed; GEN-inclusive instant balance from same model on overview and parallel. Physical acceptance pending."
     },
     {
       "id": 23,
@@ -246,7 +251,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "GEN included in parallel instantaneous balance. All analytics/export acceptance remains open."
+      "evidence": "1235bbe6 GEN instantaneous balance installed; full GEN analytics/export acceptance remains open."
     },
     {
       "id": 24,

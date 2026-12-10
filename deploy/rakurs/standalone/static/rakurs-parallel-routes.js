@@ -83,12 +83,14 @@ async function renderPairComparison(host,devices,cycle){
         const matrix=svg.getScreenCTM();if(!matrix)return;
         const point=svg.createSVGPoint();point.x=e.clientX;point.y=e.clientY;
         const target=from+(point.matrixTransform(matrix.inverse()).x-50)/578*(to-from);
+        if(!indices.length)return;
         const idx=indices.reduce((a,b)=>Math.abs(ts[a]-target)<=Math.abs(ts[b]-target)?a:b);
-        if(active!==idx){inspect(idx);if(e.type==="click")sharedCursor(frames[idx].t);}
+        if(active!==idx)inspect(idx);
+        if(e.type==="click")sharedCursor(frames[idx].t);
       }
       svg.onclick=pick;svg.onpointermove=e=>{if(e.pointerType==="mouse")pick(e);};
-      svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();const n=indices.indexOf(active);inspect(indices[e.key==="Home"?0:e.key==="End"?indices.length-1:Math.max(0,Math.min(indices.length-1,n+(e.key==="ArrowLeft"?-1:1)))]);}};
-      const modern=makeProductChart({lines:devices.map(d=>{const slot=Number(d.slot_no)-1;return {label:deviceLabel(d),slot:slot+1,key:offset===0?"inverter_temperature":offset===4?"pv_power":"output_power",dashed:slot===1,points:indices.filter(i=>frames[i].v[offset+slot]!=null).map(i=>({observed_at_utc:frames[i].t,value_decimal:frames[i].v[offset+slot]}))};}),unit,start:from,end:to,maxGap:gap,zoom:true,initialStamp:frames[active].t,onSelect:stamp=>{const idx=frames.findIndex(f=>f.t===stamp);if(idx>=0)inspect(idx);},fallback:()=>svg});
+      svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();if(!indices.length)return;const n=indices.indexOf(active);inspect(indices[e.key==="Home"?0:e.key==="End"?indices.length-1:Math.max(0,Math.min(indices.length-1,n+(e.key==="ArrowLeft"?-1:1)))]);sharedCursor(frames[active].t);}};
+      const modern=makeProductChart({lines:devices.map(d=>{const slot=Number(d.slot_no)-1;return {label:deviceLabel(d),slot:slot+1,key:offset===0?"inverter_temperature":offset===4?"pv_power":"output_power",dashed:slot===1,points:indices.filter(i=>frames[i].v[offset+slot]!=null).map(i=>({observed_at_utc:frames[i].t,value_decimal:frames[i].v[offset+slot]}))};}),unit,start:from,end:to,maxGap:gap,zoom:true,initialStamp:frames[active].t,onSelect:stamp=>{const idx=frames.findIndex(f=>productCharts().canonical(f.t)===productCharts().canonical(stamp));if(idx>=0)inspect(idx);},onLinkedSelect:stamp=>{const idx=frames.findIndex(f=>productCharts().canonical(f.t)===productCharts().canonical(stamp));if(idx>=0)inspect(idx);},fallback:()=>svg});
       if(modern)markers.push(i=>modern.showStamp(ts[i],null,frames[i].t));
       if(!modern)titlebar.appendChild(legend);
       plots.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
@@ -321,14 +323,35 @@ function renderAnomalies(cycle,host,devices){
     if(!box.open||!current(cycle)||!date.value)return;
     const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Зіставлення архівних записів…"));
     try{
-      const data=await api("/parallel/anomalies?"+new URLSearchParams({date:date.value,alignment:"bounded-v1"}));
+      const data=await api("/parallel/anomalies?"+new URLSearchParams({date:date.value,alignment:"bounded-v1",diagnostics:"context-v1"}));
       if(!current(cycle)||token!==rev||!box.open)return;
       out.replaceChildren(element("p","subtle","Діагностика відхилень за архівом вимірювань. Різна конфігурація панелей, обмеження потужності й неповне покриття можуть пояснювати відхилення."));
       const stats=element("div","weather-stats");
       for(const [key,label] of Object.entries(categories)){
         const tile=element("div","weather-stat"),events=data.events.filter(e=>e.category===key);
         add(tile,element("small","",label),element("strong","",String(events.length)),element("small","subtle","Групи за годинами та каналами"));stats.appendChild(tile);}
-      add(out,stats,element("p","subtle",data.full_balance_hours+" / "+data.expected_hours+" повних годин енергобалансу · "+data.valid_frame_count+" часових міток · "+(data.conflicting_samples??0)+" суперечливих груп виключено. "+(data.sample_state==="sample_limit"?"Ліміт вибірки: перевірки миттєвих показників не виконано.":data.sample_state==="no_data"?"Миттєві записи відсутні.":"PV та SOC: однозначні пари до 2 с у межах години; решта перевірок зберігають свої критерії.")));
+      add(out,stats,element("p","subtle",(data.diagnostics_version==="context-v1"?data.completed_full_balance_hours+" / "+data.completed_hours:data.full_balance_hours+" / "+data.expected_hours)+" повних завершених годин енергобалансу · "+data.valid_frame_count+" часових міток · "+(data.conflicting_samples??0)+" суперечливих груп виключено. "+(data.sample_state==="sample_limit"?"Ліміт вибірки: перевірки миттєвих показників не виконано.":data.sample_state==="no_data"?"Миттєві записи відсутні.":"PV та SOC: однозначні пари до 2 с у межах години; решта перевірок зберігають свої критерії.")));
+      if(data.diagnostics_version==="context-v1"){
+        const coverage=element("p","subtle anomaly-coverage","Завершені години: "+data.completed_hours+" із "+data.calendar_hours+" · повний баланс: "+data.completed_full_balance_hours+" · неповні завершені: "+data.completed_incomplete_balance_hours+" · поточна година: "+data.ongoing_hours+" · майбутні: "+data.future_hours+" (не пропуски). Зріз: "+time(data.as_of_utc));
+        out.appendChild(coverage);
+        const tele=data.telemetry,teleBox=element("section","anomaly-telemetry");
+        add(teleBox,element("h3","","Поточна телеметрія"),element("p","subtle","Контроль останнього фізичного кадру та декодованого PV, включно з виміряним нулем. Не є покриттям вибраної історичної доби."));
+        const states={fresh:"Свіжі дані",raw_only:"Є сирий кадр, немає свіжого декодування",decoded_only:"Є декодоване значення, немає свіжого сирого кадру",invalid_time:"Некоректний час",stale:"Застарілі записи",no_data:"Немає записів"};
+        for(const d of tele?.devices||[])add(teleBox,element("p","subtle","Deye №"+d.slot_no+" · "+(states[d.state]||"Невідомо")+" · сирий кадр: "+(d.last_raw_utc?time(d.last_raw_utc):"—")+" · декодування PV: "+(d.last_decoded_utc?time(d.last_decoded_utc):"—")));
+        if(!tele?.devices?.length)teleBox.appendChild(element("p","subtle","Немає підтверджених даних моніторингу."));
+        out.appendChild(teleBox);
+        const pv=data.pv_context||{},pvBox=element("section","anomaly-pv-context");
+        add(pvBox,element("h3","","Контекст сонячної генерації"),element("p","subtle","Абсолютна різниця PV між Deye не використовується як ознака несправності: різні кВтₚ, геометрія, ресурс та обмеження можуть пояснювати різницю."));
+        if(pv.configured){
+          for(const slot of [1,2]){
+            const mean=pv.mean_kw_per_kwp?.[slot];
+            add(pvBox,element("p","subtle","Deye №"+slot+" · "+val(pv.installed_kwp?.[slot])+" кВтₚ · нормована середня PV: "+(mean==null?"—":val(mean)+" кВт/кВтₚ")));
+          }
+          for(const p of pv.planes||[])add(pvBox,element("p","subtle","Масив "+p.plane+" · азимут "+val(p.azimuth)+"° · нахил "+val(p.tilt)+"° · "+val(p.kwp)+" кВтₚ"));
+          pvBox.appendChild(element("p","subtle","Пар: "+pv.normalized_pairs+" · геометрія: "+(pv.orientation_state==="confirmed"?"підтверджена":"попередня або невідома")+" · не добовий питомий виробіток і не діагноз."));
+        }else pvBox.appendChild(element("p","subtle","Паспорт відсутній; нормалізація та перевірка підключених MPPT не виконані."));
+        out.appendChild(pvBox);
+      }
       for(const [key,label] of [["pv_power","PV"],["battery_soc","SOC"]]){const r=data.sample_alignment?.[key];if(r)add(out,element("p","subtle",label+" · пари в межах години: "+r.matched_within_hour+" · записів №1 / №2: "+r.slot1_samples+" / "+r.slot2_samples+" · на межі години виключено: "+r.crossed_hour_excluded));}
       const filter=element("select","");filter.setAttribute("aria-label","Категорія аномалій");
       for(const [k,label] of [["all","Усі категорії"],...Object.entries(categories)]){const opt=element("option","",label);opt.value=k;filter.appendChild(opt);}
