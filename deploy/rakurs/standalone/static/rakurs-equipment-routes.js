@@ -97,27 +97,13 @@
   function sharedLiveReports(devices,collectorActive,now=Date.now(),model=root.RakursV7Model){
     const out={};
     if(collectorActive!==true||!model?.pairedBalance||!Array.isArray(devices)||devices.length!==2)return out;
-    const ordered=[...devices].sort((a,b)=>Number(a.slot_no)-Number(b.slot_no));
-    if(ordered.some((d,i)=>Number(d.slot_no)!==i+1||d.telemetry_error||!d.device_key)||
-      new Set(ordered.map(d=>d.device_key)).size!==2)return out;
-    const p=ordered[0].paired_snapshot;
-    if(!p||ordered[1].paired_snapshot?.batch_id!==p.batch_id)return out;
-    const b=model.pairedBalance({paired_mode:true,data_state:"live",devices:ordered,paired_snapshot:p,now_utc_ms:now});
-    if(b.state!=="available")return out;
-    const record=(value,unit)=>({value_decimal:value,unit,observed_at_utc:b.at,
-      paired_estimate:true,report_only:true,aggregation_verified:false});
-    for(const key of ["battery_power","grid_power","load_power"]){
-      out[key]=record(b.totals[key],"кВт");
-    }
-    const local=p.battery?.local;
-    if(p.battery?.state==="available"&&Array.isArray(local)&&local.length===2&&
-      local.every((v,i)=>v.device_id===i+1&&v.current_a!==null&&v.current_a!==""&&
-        ["string","number"].includes(typeof v.current_a)&&Number.isFinite(Number(v.current_a))&&Math.abs(Number(v.current_a))<=1000)){
-      const total=local.reduce((sum,v)=>sum+Number(v.current_a),0);
-      const raw=p.battery.current_a;
-      if(raw!==null&&raw!==""&&["string","number"].includes(typeof raw)&&
-        Number.isFinite(Number(raw))&&Math.abs(Number(raw)-total)<1e-7)
-        out.battery_current=record(total,"А");
+    const snap=model.snapshot({devices,status:{collector_active:true},now});
+    const system=model.systemProjection(snap);
+    if(system.state!=="live_pair")return out;
+    for(const [key,r] of Object.entries(system.values)){
+      out[key]={value_decimal:r.number,unit:r.unit,observed_at_utc:null,coordinate_at_utc:r.coordinate_at_utc,
+        sample_times_utc:r.sample_times_utc,paired_estimate:r.estimated,master_pair_report:r.scope==="master_report",
+        report_only:true,aggregation_verified:false};
     }
     return out;
   }
@@ -2032,6 +2018,7 @@ function renderGeneratorHistory(cycle,host){
 function storedQuality(record){
   if(!record||(record.value_decimal==null||record.value_decimal==="")&&!(record.metadata_report&&record.raw_value))return "Немає запису";
   if(record.gen_counter_sum)return "Сума лічильників Deye №1 + №2";
+  if(record.master_pair_report)return "Звіт MASTER · узгоджений пакет";
   if(record.paired_estimate)return "Узгоджена сума звітів · не підтверджений підсумок";
   if(record.last_accepted_report)return (record.signal_key==="bms_current"||record.source_field==="p3_0119"?"Останній прийнятий звіт · напрямок не підтверджено":"Останній прийнятий звіт BMS")+(record.freshness_state&&record.freshness_state!=="online"?" · не актуальний":"");
   if(record.metadata_report)return "Фізичний звіт · код/значення";
@@ -2154,12 +2141,12 @@ async function renderGroup(groups, title, cycle) {
   if(highlight.length){
     const overview=element("section","product-metric-summary");
     for(const metric of highlight){
-      const pairedKey=sharedRoute&&["battery_power","battery_current","grid_power","load_power"].includes(metric.key);
+      const pairedKey=sharedRoute&&["battery_power","battery_current","battery_soc","grid_power","load_power"].includes(metric.key);
       const record=pairedKey?liveReports[metric.key]:values[metric.key],value=record?.value_decimal;
       const tile=element("div","product-metric-highlight");
       add(tile,element("small","",metric.label),
         element("strong","",value==null||value===""?"—":pretty(Number(value),3)+" "+(record.unit||"")),
-        element("span","",record?.observed_at_utc?time(record.observed_at_utc):pairedKey?"Немає узгодженого пакета":"Немає запису"),
+        element("span","",record?.coordinate_at_utc?"Координата: "+time(record.coordinate_at_utc)+" · "+record.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · "):record?.observed_at_utc?time(record.observed_at_utc):pairedKey?"Немає узгодженого пакета":"Немає запису"),
         element("small","stored-quality",storedQuality(record)));
       overview.appendChild(tile);
     }
