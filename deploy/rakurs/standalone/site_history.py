@@ -83,6 +83,17 @@ def build(streams,lo,hi):
         "scope":"covered_segments_only","interpolation":"bounded_linear_120s_rejected_sample_barrier",
         "cache_compatible_v1":False,"scenarios":scenarios}
 
+def source_signature(devices,selected):
+    pair=physical_pair(devices)
+    required={(slot,ch) for slot in (1,2) for ch in ("pv","load","battery","grid")} | {(1,"generator"),(1,"external_ct")}
+    if pair is None or set(selected)!=required:
+        raise ValueError("Incomplete site bindings or unverified pair")
+    if any(not b.get("field_key") or not b.get("mapping_revision") for b in selected.values()):
+        raise ValueError("Incomplete mapping provenance")
+    identity=[METHOD,[(i,pair[i]["device_key"],pair[i]["serial_number"]) for i in (1,2)],
+              [(slot,ch,b["field_key"],b["mapping_revision"]) for (slot,ch),b in sorted(selected.items())]]
+    return hashlib.sha256(json.dumps(identity,separators=(",",":"),sort_keys=True).encode()).hexdigest()
+
 def load(open_db,devices,lo,hi):
     if not lo<hi<=lo+MAX_WINDOW:raise ValueError("Bounded site history required")
     pair=physical_pair(devices)
@@ -106,14 +117,12 @@ def load(open_db,devices,lo,hi):
         hi=min(hi,cutoff)
         if hi<=lo:return {"state":"future","method":METHOD,"scenarios":{}}
         selected=select_bindings(query,devices,common_only=True,site_balance=True)
+        signature=source_signature(devices,selected)
         streams={k:query_common_points(query,b,lo,hi,cutoff,strict_span=True) for k,b in selected.items()}
         sources=[{"slot":k[0],"channel":k[1],"field_key":b["field_key"],
                   "mapping_revision":b["mapping_revision"],"rows":len(streams[k]),
                   "rejected_rows":sum(not v.is_finite() for _,v in streams[k])}
                  for k,b in sorted(selected.items())]
-        identity=[METHOD,[(i,pair[i]["device_key"],pair[i]["serial_number"]) for i in (1,2)],
-                  [(s["slot"],s["channel"],s["field_key"],s["mapping_revision"]) for s in sources]]
-        signature=hashlib.sha256(json.dumps(identity,separators=(",",":"),sort_keys=True).encode()).hexdigest()
         report=build(streams,lo,hi)
         if monotonic()-started>8:raise TimeoutError("Site history budget")
         return dict(report,source_cutoff_utc=cutoff,source_signature=signature,sources=sources,
