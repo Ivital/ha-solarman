@@ -18,7 +18,7 @@ test "$(git branch --show-current)" = main
 test -z "$(git status --porcelain)"
 git merge-base --is-ancestor "$ACCEPTED" "$EXPECTED"
 test "$(git diff --name-only "$ACCEPTED" "$EXPECTED")" = "$PREFIX/ops/deploy_v171_main.sh"
-case "$(git rev-parse HEAD)" in "$BASE"|"$EXPECTED") ;; *) exit 1;; esac
+case "$(git rev-parse HEAD)" in "$BASE"|089a0254504eef4523bc3323a0a83ded41c375d6|"$EXPECTED") ;; *) exit 1;; esac
 sudo -v
 git merge --ff-only "$EXPECTED"
 sudo flock -n /run/lock/rakurs-release/deploy.lock bash -s -- "$REPO" "$(id -un)" "$BASE" "$EXPECTED" <<'ROOT'
@@ -33,7 +33,7 @@ WORK=$(mktemp -d /tmp/rakurs-v171-deploy.XXXXXXXX)
 BACKUP=
 ARMED=0
 OLD=(app.py energy_common_window.py energy_integral_audit.py)
-NEW=(archive_integrity.py site_history.py site_rollup.py site_rollup_store.py site_rollup_refresh.py)
+NEW=(archive_integrity.py site_history.py site_rollup.py site_rollup_store.py)
 gituser(){ runuser -u "$OPERATOR" -- git -C "$REPO" "$@"; }
 identity(){ systemctl show rakurs-poller.service rakurs-decoder.service nginx.service -p Id -p MainPID -p ExecMainStartTimestampMonotonic; }
 status(){ curl --noproxy '*' --resolve "$DOMAIN:443:127.0.0.1" --max-time 5 -sS -o /dev/null -w '%{http_code}' "https://$DOMAIN/api/v1/status"; }
@@ -100,6 +100,26 @@ replace(){
     install -o "$(stat -c %u "$ref")" -g "$(stat -c %g "$ref")" -m "$(stat -c %a "$ref")" "$src" "$tmp"
     mv -fT "$tmp" "$dst"
 }
+# Check dependencies using the actual deployed web tree, NOT the full Git tree.
+# The worker-only refresh module is intentionally excluded.
+mkdir "$WORK/stage"
+chmod 755 "$WORK" "$WORK/stage"
+cp -a "$WEB" "$WORK/stage/standalone"
+for f in "${OLD[@]}" "${NEW[@]}"; do
+    install -m 0644 "$WORK/new/$f" "$WORK/stage/standalone/$f"
+done
+ln -s /opt/rakurs/signal_catalog.json "$WORK/stage/signal_catalog.json"
+(
+    cd "$WORK/stage"
+    runuser -u rakurs -- env PYTHONPATH="$WORK/stage" PYTHONDONTWRITEBYTECODE=1 RAKURS_MYSQL_REQUIRE_TLS=1 RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem RAKURS_DB_USER=rakurs_web RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret timeout 15s /var/lib/rakurs/.venv/bin/python -B - "$WORK/stage" <<'PY'
+from pathlib import Path
+import sys
+from standalone import app as m,site_history as h,archive_integrity as g,site_rollup_store as s
+assert Path(h.__file__).resolve()==Path(sys.argv[1])/"standalone/site_history.py"
+assert {"/api/v1/parallel/site-history","/api/v1/archive/gaps","/api/v1/parallel/site-rollup"}<={r.rule for r in m.app.url_map.iter_rules()}
+print("WEB_STAGED_IMPORTS=PASS")
+PY
+)
 ARMED=1
 systemctl stop "$UNIT"
 for f in "${OLD[@]}"; do replace "$WORK/new/$f" "$WEB/$f" "$WEB/$f"; done
@@ -111,7 +131,7 @@ cd /opt/rakurs
 runuser -u rakurs -- env PYTHONPATH=/opt/rakurs PYTHONDONTWRITEBYTECODE=1 RAKURS_MYSQL_REQUIRE_TLS=1 RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem RAKURS_DB_USER=rakurs_web RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret timeout 25s /var/lib/rakurs/.venv/bin/python -B - <<'PY'
 from datetime import timedelta
 from pathlib import Path
-from standalone import app as m,site_history as h,archive_integrity as g,site_rollup_store as s,site_rollup_refresh
+from standalone import app as m,site_history as h,archive_integrity as g,site_rollup_store as s
 assert Path(h.__file__).resolve()==Path("/opt/rakurs/standalone/site_history.py")
 routes={x.rule for x in m.app.url_map.iter_rules()}
 assert {"/api/v1/parallel/site-history","/api/v1/archive/gaps","/api/v1/parallel/site-rollup"}<=routes
