@@ -17,10 +17,11 @@ from .energy_period_rollup import source_signature
 BUCKET_SECONDS=300
 MAX_WINDOW=timedelta(hours=25)
 BRANCH_HISTORY_VERSION="common_signed_mean_v1"
+GEN_HISTORY_VERSION="verified_master_full_interval_v1"
 BRANCH_CHANNELS=tuple(ch+str(did) for ch in ("load","battery","grid") for did in (1,2))
 
 
-def build_history(streams,lo,hi,*,soc_streams=None,utc_grid=False):
+def build_history(streams,lo,hi,*,soc_streams=None,generator_stream=None,utc_grid=False):
     if not lo<hi<=lo+MAX_WINDOW:
         raise ValueError("Expected bounded common history window")
     if set(streams)!=set(KEYS):
@@ -32,6 +33,9 @@ def build_history(streams,lo,hi,*,soc_streams=None,utc_grid=False):
     soc_times={did:[t for t,v in points] for did,points in (soc_streams or {}).items()}
     if any(any(b<=a for a,b in zip(ts,ts[1:])) for ts in soc_times.values()):
         raise ValueError('Duplicate or unordered SOC evidence')
+    gen_times=[t for t,_ in generator_stream] if generator_stream is not None else []
+    if any(b<=a for a,b in zip(gen_times,gen_times[1:])):
+        raise ValueError("Duplicate or unordered GEN evidence")
     buckets=[]
     covered=D(0)
     left=lo
@@ -83,6 +87,15 @@ def build_history(streams,lo,hi,*,soc_streams=None,utc_grid=False):
                     item=r["branches"][str(did)][ch] if complete else None
                     branch_values[ch+str(did)]=((item["positive_kwh"]-item["negative_kwh"])*3600/duration).quantize(D("0.000000001")) if item is not None else None
             bucket["branch_values"]=branch_values
+        if generator_stream is not None:
+            # Full GEN support on the SAME interval as the four common powers.
+            # No substitution of an absent measurement, no SLAVE sum, and no
+            # implication that the legacy four-channel energy model includes GEN.
+            i=max(0,bisect_right(gen_times,left)-1)
+            j=min(len(gen_times),bisect_left(gen_times,right)+1)
+            points=generator_stream[i:j]
+            area=integrate(points,left,right) if complete and points and all(v.is_finite() and abs(v)<=120 for _,v in points) else None
+            bucket["generator_mean_kw"]=(area["positive"]-area["negative"])*3600/duration if area is not None else None
         buckets.append(bucket)
         left=right
     duration=seconds(hi-lo)
@@ -94,7 +107,8 @@ def build_history(streams,lo,hi,*,soc_streams=None,utc_grid=False):
             "aggregation_verified":False,"physical_loss_verified":False,
             "estimated":True,"grid_source":"native_grid_report","buckets":buckets,
             **({"history_grid":"utc5_clipped_v1"} if utc_grid else {}),
-            **({"branch_history":BRANCH_HISTORY_VERSION,"branch_channels":list(BRANCH_CHANNELS)} if aligned else {})}
+            **({"branch_history":BRANCH_HISTORY_VERSION,"branch_channels":list(BRANCH_CHANNELS)} if aligned else {}),
+            **({"generator_history":GEN_HISTORY_VERSION,"generator_source":"master_only"} if generator_stream is not None else {})}
 
 
 def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
@@ -130,6 +144,7 @@ def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
         signature=source_signature(devices,provenance)
         power_signature=signature
         soc_bindings={}
+        generator_binding=None
         if aligned:
             from .paired_snapshot import physical_pair
             pair=physical_pair(devices)
@@ -145,19 +160,35 @@ def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
                 if did not in pair or did in soc_bindings or b["source_serial"]!=pair[did]["serial_number"] or not b["mapping_revision"]:
                     raise ValueError("Invalid SOC mapping")
                 soc_bindings[did]=b
+            # Use the same read-only MySQL snapshot and commissioned field as V2.
+            gen_bindings=query(
+                "SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,b.rule_json,"
+                "b.start_address,b.word_count,b.serial_number AS source_serial,f.field_key,f.unit "
+                "FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id "
+                "AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id "
+                "WHERE b.enabled=1 AND b.function_code=3 AND b.device_id=1 AND f.field_key=%s AND f.unit=%s",
+                ("p3_0219","W"))
+            if len(gen_bindings)==1:
+                candidate=gen_bindings[0]
+                if (candidate["device_id"]==1 and candidate["source_serial"]==pair[1]["serial_number"]
+                        and candidate["mapping_revision"] and candidate["field_key"]=="p3_0219" and candidate["unit"]=="W"):
+                    generator_binding=candidate
+            gen_identity=[generator_binding[k] for k in ("field_id","field_key","mapping_revision","signal_id")] if generator_binding else None
             signature=hashlib.sha256(json.dumps(
-                ["aligned-v2-branch",signature,[[did,b["field_key"],b["mapping_revision"],b["signal_id"]] for did,b in sorted(soc_bindings.items())]],
+                ["aligned-v3-branch-gen",signature,[[did,b["field_key"],b["mapping_revision"],b["signal_id"]] for did,b in sorted(soc_bindings.items())],gen_identity],
                 sort_keys=True,separators=(",",":")).encode()).hexdigest()
         streams={k:query_common_points(query,b,lo,hi,now)
                  for k,b in selected.items()}
         soc_streams={did:query_common_points(query,b,lo,hi,now) for did,b in soc_bindings.items()} if aligned else None
-        result=build_history(streams,lo,hi,soc_streams=soc_streams,utc_grid=utc_grid)
+        generator_stream=(query_common_points(query,generator_binding,lo,hi,now,strict_span=True) if generator_binding else []) if aligned else None
+        result=build_history(streams,lo,hi,soc_streams=soc_streams,generator_stream=generator_stream,utc_grid=utc_grid)
         if aligned:
             result.update(aligned_axis="interval_midpoint_utc_v1",soc_method="bounded_interval_mean",
                           aligned_channels=["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
                           soc_sources=[{"device_id":did,"field_key":b["field_key"],"mapping_revision":b["mapping_revision"],
                                         "rows":len(soc_streams[did])} for did,b in sorted(soc_bindings.items())])
         if aligned:
+            result["generator_mapping_state"]="verified_binding" if generator_binding else "missing_or_ambiguous_binding"
             result["power_source_signature"]=power_signature
         result.update(source_signature=signature,source_cutoff_utc=now,
                       streams=[{**s,"rows":len(streams[s["device_id"],s["channel"]])} for s in provenance],
