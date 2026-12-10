@@ -807,6 +807,7 @@ async function readSystemHistory(range,cancelled=()=>false){
   return model.loadAlignedHistory((start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled);
 }
 async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedKey=null,compactEnd=Date.now()) {
+  const siteScope=!compact&&["native_branch_sum","master_external_ct"].includes(state.trendHistoryScope)?state.trendHistoryScope:null;
   const root = element("section", compact ? "trend-section" : "trend-section full-trends");
   const heading = element("div", "trend-section-head");
   const title = element("div", "");
@@ -844,6 +845,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     ["grid_power", "Обмін із мережею", "кВт", "network"]
   ];
   if(!compact)series.push(["battery_power","Потужність АКБ","кВт","battery"]);
+  if(siteScope)series.push(["generator_power","Генератор · MASTER","кВт","generator"]);
   const cards=[];
   const bodies = series.map(([key, label, unit, tone]) => {
     const chartCard = element("article", "trend-card trend-" + tone);
@@ -856,11 +858,17 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     cards.push({key,tone,chartCard});
     return container;
   });
+  let exportSite=null;
   if(!compact){
+    const source=element("select","trend-series-filter");source.setAttribute("aria-label","Джерело історії потужності");
+    for(const [value,label] of [["legacy","Архів V1 · до 31 доби"],["native_branch_sum","V2 · сума гілок мережі · до 25 год"],["master_external_ct","V2 · CT MASTER · до 25 год"]]){const o=element("option","",label);o.value=value;source.appendChild(o);}
+    source.value=siteScope||"legacy";source.onchange=()=>{state.trendHistoryScope=source.value;render();};heading.appendChild(source);
+    if(siteScope){exportSite=element("button","rv7-range","CSV потужностей V2");exportSite.type="button";exportSite.disabled=true;heading.appendChild(exportSite);}
     const picker=element("select","trend-series-filter");
     picker.setAttribute("aria-label","Вибір графіків енергосистеми");
     const choices=[["all","Усі графіки"],["solar","Генерація PV"],["load","Навантаження"],["battery","Акумулятор · SOC і потужність"],["network","Електромережа"]];
     for(const [value,label] of choices){const o=element("option","",label);o.value=value;picker.appendChild(o);}
+    if(siteScope){const o=element("option","","Генератор");o.value="generator";picker.appendChild(o);choices.push(["generator","Генератор"]);}
     picker.value=choices.some(x=>x[0]===state.trendSeriesFilter)?state.trendSeriesFilter:"all";
     function showCards(){
       state.trendSeriesFilter=picker.value;
@@ -887,19 +895,27 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     const range=compact?{start:compactEnd-hours*3600000,end:compactEnd}:analysisRange?{...analysisRange}:null;
 
     let paired=null,pairedFailed=false;
-    const pairedMode=!!range&&range.end-range.start<=600000;
+    if(exportSite){exportSite.disabled=true;exportSite.onclick=null;}
+    if(siteScope&&(!range||range.end-range.start>25*3600000)){
+      grid.hidden=true;compactEmpty.hidden=false;compactEmpty.replaceChildren(element("strong","","V2: проміжок до 25 годин"),element("p","","Оберіть 24 години або явно перемкніться на архів V1. Методики не змішуються."));return;
+    }
+    const pairedMode=!siteScope&&!!range&&range.end-range.start<=600000;
     if(pairedMode){try{paired=await window.RakursV7Model.loadPairedHistory(loadPairedHistoryReport,range.start,range.end,()=>!current(cycle)||index!==requestIndex);}catch(_error){pairedFailed=true;}}
     if(!current(cycle)||index!==requestIndex)return;
     const usePaired=pairedMode;
     const commonRequest=range&&!usePaired?readSystemHistory(range,()=>!current(cycle)||index!==requestIndex):null;
+    const siteRequest=siteScope?api("/parallel/site-history?"+new URLSearchParams({start:new Date(range.start).toISOString(),end:new Date(range.end).toISOString()})).then(report=>window.RakursV7Model.siteHistory(report,siteScope,range.start,range.end)):null;
+    const socRequest=siteScope?commonRequest.then(r=>window.RakursV7Model.commonHistoryRows(r,"battery_soc").points).catch(()=>[]):null;
     const description=title.querySelector("p");
-    if(!compact&&description)description.textContent=usePaired?"MySQL · Парні пакети; спільні потужності — розрахункова сума; SOC — Deye №1. Час за Києвом.":"MySQL · Усі графіки на спільній осі, середні за інтервал до 5 хв; SOC — Deye №1. Час за Києвом.";
+    if(!compact&&description)description.textContent=siteScope?"MySQL · V2: п’ять потужностей, спільні 5-хв інтервали; SOC MASTER незалежний на тих самих межах. "+(siteScope==="native_branch_sum"?"Мережа — сума гілок.":"Мережа — зовнішній CT MASTER.")+" Фізичні напрямки не підтверджено. Час Київ.":usePaired?"MySQL · Парні пакети; спільні потужності — розрахункова сума; SOC — Deye №1. Час за Києвом.":"MySQL · Усі графіки на спільній осі, середні за інтервал до 5 хв; SOC — Deye №1. Час за Києвом.";
     const results=await Promise.allSettled(series.map(async([key])=>{
+      if(siteScope)return window.RakursV7Model.siteHistoryRows(await siteRequest,key,key==="battery_soc"?await socRequest:null);
       if(usePaired){if(pairedFailed)throw Error("Paired history unavailable");return window.RakursV7Model.pairedHistoryRows(paired,key);}
       if(range)return window.RakursV7Model.commonHistoryRows(await commonRequest,key);
       throw Error("Common range unavailable");
     }));
     if (!current(cycle) || index !== requestIndex) return;
+    if(exportSite&&siteRequest){try{const v=await siteRequest, csv=window.RakursV7Model.siteHistoryCsv(v);if(current(cycle)&&index===requestIndex){exportSite.disabled=false;exportSite.onclick=()=>{const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=element("a","");a.href=url;a.download="rakurs-site-"+siteScope+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};}}catch(_){}}
     const allEmpty = results.every(result => result.status === "fulfilled" &&
       !(result.value.points || []).some(point => point.value_decimal !== null &&
         point.value_decimal !== undefined && point.value_decimal !== "" && Number.isFinite(Number(point.value_decimal))));
@@ -1516,7 +1532,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-15cc681670b14a0e":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-381038513a458357":key==="equipment"?"git-9dddf84713befea1":key==="parallel"?"git-7069f30e2c6550cd":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-15cc681670b14a0e":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-381038513a458357":key==="equipment"?"git-9dddf84713befea1":key==="parallel"?"git-3cc0826ffe48845a":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

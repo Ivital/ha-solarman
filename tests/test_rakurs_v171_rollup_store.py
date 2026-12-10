@@ -67,6 +67,12 @@ class StoreTests(unittest.TestCase):
         c.fetchone.side_effect=[{"utc":HI+timedelta(minutes=1)},old]
         with self.assertRaises(ValueError):store.store(db,bundle())
         db.rollback.assert_called_once();db.commit.assert_not_called()
+    def test_day_uses_same_persisted_contract(self):
+        report=roll.aggregate([fixture()],DAY,"day",HI+timedelta(minutes=1),SIG)
+        self.assertEqual(report["first"],LO)
+        self.assertEqual(report["last"],HI)
+        self.assertEqual(report["scenarios"]["native_branch_sum"]["coverage_pct"],100)
+        self.assertEqual(report["scenarios"]["master_external_ct"]["available_days"],1)
     def test_check_only_refresh_never_invokes_writer(self):
         from unittest.mock import patch
         with patch("standalone.site_rollup_refresh.datetime") as clock:
