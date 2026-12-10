@@ -548,7 +548,7 @@
       rows.push([SITE_METHOD,site.signature,site.scope,"master_only",historyStamp(b.start),historyStamp(b.end),b.state,
         numeric(b.covered_seconds),numeric(b.expected_seconds),ch,...["mean_kw","covered_min_kw","covered_max_kw","positive_kwh","negative_kwh"].map(k=>numeric(c[k]))].join(","));
     }
-    return rows.join("\\r\\n")+"\\r\\n";
+    return rows.join("\r\n")+"\r\n";
   }
   // A bounded detail view consumes one physical-batch report for every
   // plotted series. Its coordinate is NOT the measurement time of each field.
