@@ -801,6 +801,18 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   main.appendChild(footer);
 }
 function loadPairedHistoryReport(start,end){return api("/history/range?net=1&method=paired-v1&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end));}
+// Range-owned promises keep the chart, ledger, and totals on one V2
+// dataset. Clear on route change, never retain across data refreshes.
+const siteHistoryReads=new Map();let siteHistoryCycle=null;
+function readSiteHistory(range,scope,cycle){
+  if(siteHistoryCycle!==cycle){siteHistoryReads.clear();siteHistoryCycle=cycle;}
+  const key=scope+"|"+range.start+"|"+range.end;
+  if(siteHistoryReads.has(key))return siteHistoryReads.get(key);
+  const pending=window.RakursV7Model.loadSiteHistory((start,end)=>api("/parallel/site-history?"+new URLSearchParams({start,end})),scope,range.start,range.end,()=>!current(cycle));
+  siteHistoryReads.set(key,pending);
+  pending.catch(()=>{if(siteHistoryReads.get(key)===pending)siteHistoryReads.delete(key);});
+  return pending;
+}
 async function readSystemHistory(range,cancelled=()=>false){
   const model=window.RakursV7Model;
   if(!model?.loadCommonHistory||!model?.commonHistoryRows)throw Error("Common history unavailable");
@@ -904,7 +916,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     if(!current(cycle)||index!==requestIndex)return;
     const usePaired=pairedMode;
     const commonRequest=range&&!usePaired?readSystemHistory(range,()=>!current(cycle)||index!==requestIndex):null;
-    const siteRequest=siteScope?api("/parallel/site-history?"+new URLSearchParams({start:new Date(range.start).toISOString(),end:new Date(range.end).toISOString()})).then(report=>window.RakursV7Model.siteHistory(report,siteScope,range.start,range.end)):null;
+    const siteRequest=siteScope?readSiteHistory(range,siteScope,cycle):null;
     const socRequest=siteScope?commonRequest.then(r=>window.RakursV7Model.commonHistoryRows(r,"battery_soc").points).catch(()=>[]):null;
     const description=title.querySelector("p");
     if(!compact&&description)description.textContent=siteScope?"MySQL · V2: п’ять потужностей, спільні 5-хв інтервали; SOC MASTER незалежний на тих самих межах. "+(siteScope==="native_branch_sum"?"Мережа — сума гілок.":"Мережа — зовнішній CT MASTER.")+" Фізичні напрямки не підтверджено. Час Київ.":usePaired?"MySQL · Парні пакети; спільні потужності — розрахункова сума; SOC — Deye №1. Час за Києвом.":"MySQL · Усі графіки на спільній осі, середні за інтервал до 5 хв; SOC — Deye №1. Час за Києвом.";
@@ -928,12 +940,12 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
         element("div","trend-empty-symbol",allFailed ? "!" : "◷"),
         element("strong","",allFailed ? "Графіки зараз недоступні" : "За обраний період вимірювань немає"),
         element("p","",allFailed ?
-          "Дані архіву не змінено. Можна повторити запит." :
+          (siteScope?"V2: "+String(results.find(r=>r.status==="rejected")?.reason?.message||"Запит недоступний")+". Дані архіву не змінено.":"Дані архіву не змінено. Можна повторити запит.") :
           "Це не означає, що архів порожній. Виберіть довший період або відкрийте історію."));
       const actions = element("div","trend-empty-actions");
       if (allFailed) {
         const retry = element("button","trend-empty-button","Повторити");
-        retry.type="button";retry.addEventListener("click",refresh);actions.appendChild(retry);
+        retry.type="button";retry.addEventListener("click",siteScope?()=>render():refresh);actions.appendChild(retry);
       } else if (hours < 168) {
         const target = hours === 24 ? 72 : 168;
         const next = element("button","trend-empty-button",
@@ -1067,6 +1079,42 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     started=true;focusGraph=null;const token=++revision,mode=periodSelect.value||"day",value=date.value;
     if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return;
     body.replaceChildren(element("p","subtle","Читання енергетичних лічильників…"));
+    const scope=state.route==="trends"&&["native_branch_sum","master_external_ct"].includes(state.trendHistoryScope)?state.trendHistoryScope:null;
+    if(scope){
+      const query=d=>"/parallel/site-rollup?"+new URLSearchParams({period:mode,date:d});
+      const before=compare.checked?priorDate(value,mode):null;
+      const reads=await Promise.allSettled([api(query(value)),...(before?[api(query(before))]:[])]);
+      if(!current(cycle)||token!==revision||!host.isConnected)return;
+      const report=reads[0].status==="fulfilled"?reads[0].value:null;
+      const scenario=report?.scenarios?.[scope];
+      if(report?.cache!=="persisted_v2"||report.period!==mode||report.date!==value||!scenario){body.replaceChildren(createEmpty("Профіль V2 недоступний","Немає придатної матеріалізації за вибраний період. V1 не підставляється."));return;}
+      const M=window.RakursV7Model;
+      const coverage=x=>x==null?"—":pretty(Number(x),2)+"%";
+      body.replaceChildren(element("p","subtle","Rollup V2 · "+(scope==="native_branch_sum"?"сума нативних гілок мережі":"зовнішній CT MASTER")+" · GEN MASTER. Покриття "+coverage(scenario.coverage_pct)+" · "+scenario.available_days+" / "+scenario.elapsed_days+" діб із придатними даними. Лише покриті відрізки; не оцінка всього неповного періоду."));
+      const values=x=>M.SITE_ENERGY_KEYS.map(([ch,k])=>x?.totals?.[ch]?.[k]??null);
+      const rows=element("div","rakurs-energy-shares");
+      rows.appendChild(element("h3","","Надходження та використання енергії"));
+      for(const [name,v] of [...M.SITE_ENERGY_KEYS.map((x,i)=>[x[2],values(scenario)[i]]),["Надходження",scenario.incoming_kwh],["Використання",scenario.outgoing_kwh],["Нев’язка енергобалансу",scenario.residual_kwh]]){
+        const row=element("div","rakurs-energy-share-head");add(row,element("span","",name),element("strong","",fmt(v)));rows.appendChild(row);
+      }
+      add(rows,element("p","subtle","Фізична межа та знаки не підтверджені. Нев’язка не є виміряними втратами."));body.appendChild(rows);
+      if(before){
+        const other=reads[1]?.status==="fulfilled"?reads[1].value:null,prev=other?.cache==="persisted_v2"?other.scenarios?.[scope]:null;
+        const comparePanel=element("section","rakurs-energy-shares");comparePanel.appendChild(element("h3","","Порівняння з попереднім періодом"));
+        if(prev){
+          comparePanel.appendChild(element("p","subtle","Покриття "+coverage(scenario.coverage_pct)+" / "+coverage(prev.coverage_pct)+". Різниця лише за двох повністю покритих завершених періодів однакової тривалості."));
+          const comparable=Number(scenario.coverage_pct)===100&&Number(prev.coverage_pct)===100&&report.last===report.period_end&&other.last===other.period_end&&Number(report.elapsed_seconds)===Number(other.elapsed_seconds)&&report.source_signature===other.source_signature;
+          for(const [i,[,,name]] of M.SITE_ENERGY_KEYS.entries()){const a=values(scenario)[i],b=values(prev)[i],row=element("div","rakurs-energy-comparison");add(row,element("span","",name),element("strong","",fmt(a)),element("small","",fmt(b)),element("strong","",comparable&&a!=null&&b!=null?fmt(Number(a)-Number(b)):"—"));comparePanel.appendChild(row);}
+        }else comparePanel.appendChild(element("p","subtle","Попередній Rollup V2 недоступний."));
+        body.appendChild(comparePanel);
+      }
+      const details=element("details","rakurs-energy-table"),wrap=element("div","table-wrap"),table=element("table","data-table"),head=element("tr","");
+      details.appendChild(element("summary","","Покриття календарних діб"));for(const label of ["Доба · Київ","Стан","Покрито, год","Минуло, год"])head.appendChild(element("th","",label));table.appendChild(head);
+      const labels={estimated:"Оцінено",unavailable:"Немає сумісних даних",missing:"Не матеріалізовано",needs_rebuild:"Потрібен перерахунок",replay_rebuild_required:"Потрібен перерахунок після відновлення"};
+      for(const d of scenario.days||[]){const row=element("tr","");for(const v of [d.date,labels[d.state]||"Невідомий стан",pretty(Number(d.covered_seconds)/3600,3),pretty(Number(d.elapsed_seconds)/3600,3)])row.appendChild(element("td","",v));table.appendChild(row);}
+      wrap.appendChild(table);details.appendChild(wrap);body.appendChild(details);
+      return;
+    }
     const query=d=>"/energy/profile?"+new URLSearchParams({period:mode,date:d,method:"branch-calendar-v1"});
     const requests=[api(query(value))];if(compare.checked)requests.push(api(query(priorDate(value,mode))));
     const result=await Promise.allSettled(requests);
@@ -1511,7 +1559,7 @@ async function renderTwinSummary(cycle,preloadedDevices=null) {
 const routeModules=new Map();
 const archiveRanges=Object.freeze({get analysis(){return analysisRange;},get overview(){return overviewRange;},takeFocus(){const focus=archiveFocus;archiveFocus=null;return focus;}});
 const routeModuleSpecs=Object.freeze({
-  trends:{file:"rakurs-trend-routes.js",global:"RakursTrendRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges:archiveRanges})},
+  trends:{file:"rakurs-trend-routes.js",global:"RakursTrendRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,clear,time,number,pretty,createEmpty,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,openArchivePoint,renderTrendDeck,renderEnergyProfile,multiDeviceChart,deviceLabel,fetchParallelDevices,render,ranges:archiveRanges,readSiteHistory})},
   parallel:{file:"rakurs-parallel-routes.js",global:"RakursParallelRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,element,add,time,number,pretty,createEmpty,localValue,productCharts,sharedCursor,makeProductChart,openArchivePoint,deviceLabel,deviceReading,storedDeviceNote,fetchParallelDevices,ranges:archiveRanges})},
   equipment:{file:"rakurs-equipment-routes.js",global:"RakursEquipmentRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,number,createEmpty,message,groupItems,verifiedKeys,reading,fetchParallelDevices,settingsField,localValue,parseKyiv,setRange,rangeQuery,sharedCursor,sharedDay,chooseDay,openArchivePoint,productCharts,makeProductChart,multiDeviceChart,svgChart,interactiveChart,ranges:archiveRanges,readSystemHistory})},
   archive:{file:"rakurs-archive-routes.js",global:"RakursArchiveRoutes",dependencies:()=>({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,sharedCursor,productCharts,makeProductChart,interactiveChart,ranges:archiveRanges})},
@@ -1532,7 +1580,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-15cc681670b14a0e":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-381038513a458357":key==="equipment"?"git-9dddf84713befea1":key==="parallel"?"git-3cc0826ffe48845a":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-f0edba6cb99d909c":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-381038513a458357":key==="equipment"?"git-9dddf84713befea1":key==="parallel"?"git-3cc0826ffe48845a":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

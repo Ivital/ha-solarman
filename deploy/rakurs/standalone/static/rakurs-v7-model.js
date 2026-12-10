@@ -521,6 +521,73 @@
     if(cursor!==last)throw Error("Incomplete site axis");
     return {scope,signature:report.source_signature,series,scenario,report};
   }
+  // One selected history snapshot, assembled from bounded reads on UTC
+  // boundaries. Do not retry malformed reports or mix mapping revisions.
+  async function loadSiteHistory(loader,scope,start,end,cancelled=()=>false,progress=()=>{}){
+    if(!SITE_SCOPES.includes(scope)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>25*3600000)throw Error("Invalid site range");
+    const step=6*3600000, series=Object.fromEntries(SITE_CHANNELS.map(ch=>[ch,[]])),buckets=[],chunks=[];
+    let left=start,signature=null;
+    async function read(a,b){
+      if(cancelled())throw Error("Cancelled history");
+      const raw=await loader(new Date(a).toISOString(),new Date(b).toISOString());
+      if(cancelled())throw Error("Cancelled history");
+      if(raw?.reason==="archive_read_or_budget_unavailable"){
+        // One smaller retry for a busy server, at a real five-minute edge.
+        // This is not a gap: failure of a retry invalidates the report.
+        const mid=Math.floor((a+b)/2/300000)*300000;
+        if(b-a>3600000&&a<mid&&mid<b){await read(a,mid);await read(mid,b);return;}
+        throw Error("Архів V2: сервер не завершив обмежений запит");
+      }
+      const part=siteHistory(raw,scope,a,b),last=historyMicros(raw.end);
+      if(b!==end&&last!==b*1000)throw Error("Incomplete nonfinal site chunk");
+      if(signature!==null&&signature!==part.signature)throw Error("Mixed site history provenance");
+      signature=part.signature;
+      for(const ch of SITE_CHANNELS)series[ch].push(...part.series[ch]);
+      buckets.push(...part.scenario.buckets);
+      chunks.push({start:raw.start,end:raw.end,source_cutoff_utc:raw.source_cutoff_utc,performance:raw.performance});
+      progress(b-start,end-start);
+    }
+    while(left<end){
+      const right=Math.min(end,(Math.floor(left/step)+1)*step);
+      await read(left,right);left=right;
+    }
+    if(!buckets.length)throw Error("Empty site history");
+    return {scope,signature,series,scenario:{grid_source:scope,buckets},chunks};
+  }
+  // Display-only sums of the exact decimal energies already integrated by
+  // the server. No reconstruction from mean power and no missing-as-zero.
+  const SITE_ENERGY_KEYS=Object.freeze([
+    ["pv","positive_kwh","PV"],["grid","positive_kwh","Імпорт"],["battery","positive_kwh","Розряд АКБ"],["generator","positive_kwh","GEN · вхід"],
+    ["load","positive_kwh","Будинок"],["grid","negative_kwh","Експорт"],["battery","negative_kwh","Заряд АКБ"],["generator","negative_kwh","GEN · зворотний потік"]
+  ]);
+  function siteEnergySummary(buckets){
+    let covered=0,elapsed=0,incoming=0,outgoing=0;
+    const values=SITE_ENERGY_KEYS.map(()=>0);
+    for(const b of buckets){
+      const c=NUM(b.covered_seconds),e=NUM(b.expected_seconds);
+      if(c===null||e===null||e<=0||c<0||c>e)throw Error("Invalid site coverage");
+      elapsed+=e;covered+=c;
+      if(!c)continue;
+      SITE_ENERGY_KEYS.forEach(([ch,key],i)=>{
+        const v=NUM(b.channels?.[ch]?.[key]);
+        if(v===null||v<0)throw Error("Invalid site energy");
+        values[i]+=v;
+      });
+      const a=NUM(b.incoming_kwh),z=NUM(b.outgoing_kwh);
+      if(a===null||z===null)throw Error("Invalid site balance");
+      incoming+=a;outgoing+=z;
+    }
+    return {covered,elapsed,coverage:elapsed?100*covered/elapsed:null,values:covered?values:values.map(()=>null),
+      incoming:covered?incoming:null,outgoing:covered?outgoing:null,residual:covered?incoming-outgoing:null};
+  }
+  function siteHourly(site){
+    const groups=new Map();
+    for(const b of site.scenario.buckets){
+      const tick=Math.floor(historyMicros(b.start)/3600000000)*3600000000;
+      const list=groups.get(tick)||[];list.push(b);groups.set(tick,list);
+    }
+    return Array.from(groups.values(),b=>({start:b[0].start,end:b.at(-1).end,...siteEnergySummary(b)}));
+  }
   function siteHistoryRows(site,key,soc=null){
     if(key==="battery_soc"){
       // SOC is independent, never fabricated from power or shifted to a
@@ -900,6 +967,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({siteHistory,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
