@@ -354,3 +354,11 @@ console.log("RAKURS_V74_MOBILE_KPI_PREFERENCE=PASS");
  assert.equal(M.provisionalBalance(snap([a,b],Date.parse(edge)+1000,{})).state,"unavailable");
 }
 console.log("RAKURS_V90_PROVISIONAL_BALANCE_PHYSICAL_PAIR_AND_MICROSECOND_GATE=PASS");
+
+// Collector state must never imply that the physical pair is available.
+const missingPair=M.snapshot({devices:[],status:{collector_active:true}});
+assert.equal(M.systemProjection(missingPair).state,"missing_pair");
+assert.deepEqual(M.systemProjection(missingPair).values,{});
+assert.equal(M.telemetryState(missingPair).link,"Опитування активне");
+assert.equal(M.telemetryState(missingPair).data,"Немає даних");
+assert.equal(M.telemetryState(M.snapshot({devices:[],status:{collector_active:false}})).link,"Опитування неактивне");
