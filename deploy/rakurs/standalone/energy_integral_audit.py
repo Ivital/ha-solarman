@@ -187,7 +187,7 @@ def query_common_points(query,binding,lo,hi,source_cutoff,*,strict_span=False):
         raise ValueError("Expected bounded common window")
     return query_points(query,binding,lo-timedelta(seconds=MAX_POWER_GAP),
                         min(hi+timedelta(seconds=MAX_POWER_GAP),source_cutoff),
-                        max_rows=MAX_COMMON_ROWS,strict_span=strict_span)
+                        max_rows=MAX_COMMON_ROWS,**({"strict_span":True} if strict_span else {}))
 
 
 def select_bindings(query,devices,*,common_only=False,site_balance=False):
