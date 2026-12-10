@@ -100,5 +100,25 @@ class SiteCounterTests(unittest.TestCase):
         self.assertEqual(sql.count("%s"),5)
         self.assertNotIn("rakurs_decoder_bindings",ce.joined_counter_rows_sql())
 
+    def test_opt_in_api_uses_site_counter_report_not_legacy_cache(self):
+        from unittest.mock import patch
+        from standalone import app as m
+        report={"method":"site_counter_calendar_v1","scenarios":{},"aggregation_verified":False}
+        with m.app.test_request_context("/api/v1/energy/balance?period=day&date=2026-12-10&method=site-counter-v1"):
+            with patch.object(m,"bounded_site_counter_balance",return_value=report) as selected:
+                with patch.object(m,"materialized_daily_report",side_effect=AssertionError("legacy cache")):
+                    result=m.energy_balance().get_json()
+        selected.assert_called_once_with(datetime(2026,12,10),"day")
+        self.assertEqual(result,report)
+
+    def test_unverified_pair_fails_before_query(self):
+        from unittest.mock import patch
+        from standalone import app as m
+        with patch.object(m,"parallel_registered_devices",return_value=[]), patch.object(ce,"load_estimates",side_effect=AssertionError("query")):
+            r=m.bounded_site_counter_balance(T,"day")
+        self.assertEqual(r["reason"],"unverified_physical_pair")
+        self.assertEqual(r["scenarios"],{})
+
+
 if __name__=="__main__":
     unittest.main()
