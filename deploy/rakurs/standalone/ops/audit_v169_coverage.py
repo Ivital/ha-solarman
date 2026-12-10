@@ -11,6 +11,8 @@ from datetime import timedelta
 from pathlib import Path
 from time import perf_counter
 
+from standalone.verified_decode import binding_span
+
 SOURCES = {"rakurs_full_scan", "rakurs_poll_worker"}
 CHUNK = 32
 
@@ -57,7 +59,10 @@ def sample_state(row, binding, did):
             and row.get("evidence_revision") == binding["mapping_revision"]
             and row.get("evidence_signal_id") == binding["signal_id"]
             and row.get("function_code") == binding["function_code"]
-            and physical_metadata(row, did)):
+            and physical_metadata(row, did)
+            and row.get("start_address") is not None and row.get("requested_count") is not None
+            and row["start_address"] <= binding["start_address"]
+            and binding["start_address"] + binding_span(binding) <= row["start_address"] + row["requested_count"]):
         return "bound_current_evidence"
     return "bound_unverified_latest"
 
@@ -122,7 +127,7 @@ def field_latest(m, did, field_ids):
             "e.signal_id AS evidence_signal_id,e.poll_id,e.frame_id,p.slave_id,p.transport,"
             "p.ingest_source AS poll_source,p.status AS poll_status,p.quality AS poll_quality,"
             "p.request_count,p.response_count,p.exception_count,fp.poll_id AS fingerprint,"
-            "f.status AS frame_status,f.function_code,f.captured_at_utc "
+            "f.status AS frame_status,f.function_code,f.captured_at_utc,f.start_address,f.requested_count "
             "FROM (" + " UNION ALL ".join(branch for _ in group) + ") x "
             "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=x.device_id AND e.field_id=x.field_id "
             "AND e.observed_at_utc=x.observed_at_utc "
