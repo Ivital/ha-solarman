@@ -757,6 +757,27 @@ class StandaloneMySqlTests(unittest.TestCase):
         r=module.pv_resource_comparison(buckets,devices,counters,potential,params)
         self.assertEqual(r["arrays"][0]["common"]["hours"],0)
         self.assertEqual(r["arrays"][0]["matched"]["hours"],1)
+        # Counter-only coverage survives missing CAMS and excludes future
+        # measurements even when a counter row happens to be present.
+        counters[(2,0)]=counter(3)
+        counters[(2,1)]=counter(1,hi,hi+timedelta(hours=1))
+        r=module.pv_resource_comparison(buckets,devices,counters,{},params,cutoff=hi)
+        self.assertEqual((r["completed_hours"],r["ongoing_interval_hours"],r["future_interval_hours"]),(1,0,1))
+        self.assertEqual(r["arrays"][1]["counter_only"]["archive_kwh"],Decimal(3))
+        self.assertEqual(r["arrays"][1]["common_counter_only"]["archive_specific_kwh_kwp"],Decimal("0.3"))
+        self.assertEqual(r["arrays"][0]["common_counter_only"]["hours"],1)
+        self.assertIsNone(r["arrays"][0]["common_counter_only"]["archive_specific_kwh_kwp"])
+        self.assertIsNone(r["arrays"][1]["matched"]["archive_kwh"])
+        self.assertEqual(r["buckets"][1]["calendar_state"],"future")
+        self.assertIsNone(r["buckets"][1]["counter_archive_kwh"]["2"])
+        r=module.pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=hi+timedelta(minutes=30))
+        self.assertEqual((r["completed_hours"],r["ongoing_interval_hours"],r["future_interval_hours"]),(1,1,0))
+        self.assertEqual(r["arrays"][1]["common"]["completed_coverage_pct"],100)
+        self.assertEqual(r["buckets"][1]["calendar_state"],"ongoing")
+        r=module.pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=lo-timedelta(seconds=1))
+        self.assertEqual(r["completed_hours"],0)
+        self.assertIsNone(r["arrays"][1]["counter_only"]["archive_kwh"])
+        self.assertIsNone(r["arrays"][1]["counter_only"]["completed_coverage_pct"])
 
     def test_pv_comparison_api_no_network(self):
         with patch("standalone.solar_resource.hourly_potential",return_value={}) as model,patch.object(module,"parallel_registered_devices",return_value=[]):

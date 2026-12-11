@@ -287,6 +287,33 @@ function renderInverterAnalytics(cycle,host,devices){
     for(const values of rows){const r=element("tr","");for(const v of values){const c=element("td","");if(typeof v==="object"&&v!==null)c.appendChild(v);else c.textContent=String(v);r.appendChild(c);}body.appendChild(r);}
     add(t,head,body);wrap.appendChild(t);return wrap;
   }
+  function renderResourceComparison(host,profile,requestedDate,token){
+    const geometry=profile?.geometry_scenario;
+    if(geometry?.basis!=="geometry_plane"||!geometry.parameters)return;
+    const details=element("details","parallel-pv-resource"),body=element("div",""),run=element("button","rv7-range","Розрахувати питомий виробіток");
+    run.type="button";
+    add(details,element("summary","","Питомий виробіток та сонячний ресурс"),element("p","subtle","Паспортні кВтₚ фізичних інверторів, геометрія підключених MPPT, сценарний PR, CAMS та NASA. Відхилення від моделі не є виміряними втратами чи доказом несправності. Лічильники аналізуються окремо від наявності метеоданих."),run,body);host.appendChild(details);
+    let revision=0;
+    details.addEventListener("toggle",()=>{if(!details.open){revision++;run.disabled=false;}});
+    run.onclick=async()=>{
+      if(!details.open||!current(cycle)||token!==rev)return;
+      const id=++revision,q=new URLSearchParams({date:requestedDate,period:"day",basis:"geometry_plane",thermal:"1",coverage:"completed-v1"});
+      for(const [k,v] of Object.entries(geometry.parameters))if(v!=null)q.set(k,String(v));
+      run.disabled=true;body.replaceChildren(element("p","subtle","Зіставлення лічильників і сонячного ресурсу…"));
+      try{
+        const d=await api("/weather/pv-comparison?"+q);
+        if(!current(cycle)||token!==rev||id!==revision||!details.open||!details.isConnected)return;
+        if(d.coverage_contract!=="completed_intervals_v1"||d.scenario?.basis!=="physical_inverter"||d.date!==requestedDate||d.period!=="day"||!Array.isArray(d.arrays)||d.arrays.length!==2||!d.arrays.every(a=>a.counter_only&&a.common_counter_only&&a.common))throw Error("Invalid physical comparison");
+        const rows=d.arrays.map(a=>{
+          const cap=d.scenario.arrays.find(i=>i.slot===a.slot)?.kwp,raw=a.counter_only,both=a.common_counter_only,matched=a.common;
+          return ["Deye №"+a.slot,val(cap),val(raw.archive_kwh),val(raw.archive_specific_kwh_kwp),raw.hours+"/"+d.completed_hours,val(both.archive_specific_kwh_kwp),both.hours,val(matched.archive_kwh),val(matched.scenario_kwh),val(matched.archive_to_scenario_pct),matched.hours];
+        });
+        body.replaceChildren(element("p","subtle","Завершені години: "+d.completed_hours+" / "+d.expected_hours+" · майбутні: "+d.future_interval_hours+" · геометрія: "+(d.scenario.orientation_state==="confirmed"?"підтверджена":"попередня або невідома")+". Порівняння з моделлю лише на спільних годинах обох Deye; походження архівних лічильників не верифіковане цим звітом."),
+          table(["Інвертор","DC, кВтₚ","Архів, кВт·год","Питомий, кВт·год/кВтₚ","Години лічильника","Спільний питомий, кВт·год/кВтₚ","Спільні години лічильника","Архів на спільному ресурсі, кВт·год","Модель, кВт·год","Архів/модель, %","Спільні години ресурсу"],rows));
+      }catch(_){if(current(cycle)&&token===rev&&id===revision&&details.isConnected)body.replaceChildren(createEmpty("Порівняння недоступне","Потрібні фізична топологія та сумісний звіт. Значення не підставляються."));}
+      finally{if(id===revision)run.disabled=false;}
+    };
+  }
   function peakLink(stats,key,device){
     const b=element("button","rv7-range",stats?.max_at?time(stats.max_at):"—");b.type="button";b.disabled=!stats?.max_at;
     b.onclick=()=>{if(stats?.max_at)openArchivePoint(key,stats.max_at,device);};return b;
@@ -321,6 +348,7 @@ function renderInverterAnalytics(cycle,host,devices){
           element("p","subtle","Не питомий виробіток за добу: середня потужність за зіставленими записами / паспортна DC потужність. Різний азимут, нахил, затінення, температура й обмеження можуть пояснювати різницю; це не діагноз несправності."));
         const rows2=topology.trackers.filter(t=>Number(t.strings)>0).map(t=>["Deye №"+t.slot+" / MPPT "+t.mppt,val(t.kwp),String(t.plane??"—")]);
         out.appendChild(table(["Фізичний MPPT","DC кВтₚ","Геометричний масив"],rows2));
+        renderResourceComparison(out,profile,date.value,token);
       }
       for(const d of data.inverters)out.appendChild(element("p","subtle","Deye №"+d.slot+" · PV − сума всіх технічних MPPT: середнє "+val(d.pv_minus_mppt_sum_kw.mean)+" кВт · "+d.pv_minus_mppt_sum_kw.count+" спільних записів."));
     }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Аналітика недоступна","Повторіть запит."));}
@@ -451,17 +479,36 @@ async function renderParallel(cycle) {
     card.title=note+" · "+detail;strip.appendChild(card);
   }
   const evidence=element("details","product-analytics pair-field-freshness"),evidenceWrap=element("div","weather-table-scroll"),evidenceTable=element("table",""),evidenceHead=element("thead",""),evidenceRow=element("tr",""),evidenceBody=element("tbody","");
-  add(evidence,element("summary","","Свіжість ключових показників"),element("p","subtle","Стан на момент читання: "+model.displayTime(new Date(snapshot.now_utc_ms).toISOString())+". Поріг 120 с. Давність обчислюється за найстарішим фактичним виміром, а не координатою пакета."));
+  const freshnessNote=element("p","subtle");
+  add(evidence,element("summary","","Свіжість ключових показників"),freshnessNote);
   for(const name of ["Показник","Значення","Стан","Фактичні вимірювання · Київ","Давність, с"])evidenceRow.appendChild(element("th","",name));evidenceHead.appendChild(evidenceRow);
   const fields=[["PV · Deye №1",snapshot.sources[0].reading],["PV · Deye №2",snapshot.sources[1].reading],
     ...[["pv_power","PV · сума"],["load_power","Будинок"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","SOC MASTER"],["battery_current","Струм АКБ"],["generator_power","GEN MASTER"]].map(([k,label])=>[label,system.values[k]])];
   const states={fresh:"Свіжий запис",stale:"Застарілий запис",missing:"Немає підтверджених даних",invalid_time:"Некоректний час"};
-  for(const [label,value] of fields){
-    const f=model.readingFreshness(value,snapshot.now_utc_ms),tr=element("tr","");
-    tr.dataset.freshness=f.state;
-    for(const v of [label,model.pairedMetricText(value),states[f.state],f.stamps.filter(Boolean).map(model.displayTime).join(" · ")||"—",model.formatNumber(f.oldest_seconds,3)])tr.appendChild(element("td","",v));
-    evidenceBody.appendChild(tr);
+  const freshnessRows=fields.map(([label,value])=>{
+    const tr=element("tr","");
+    const cells=[label,model.pairedMetricText(value),"—","—","—"].map(v=>element("td","",v));
+    add(tr,...cells);
+    evidenceBody.appendChild(tr);return {value,tr,cells};
+  });
+  let freshnessTimer=null;
+  function refreshFreshness(){
+    const now=Date.now();
+    freshnessNote.textContent="Знімок: "+model.displayTime(new Date(snapshot.now_utc_ms).toISOString())+" · стан на "+model.displayTime(new Date(now).toISOString())+". Поріг 120 с. Давність за найстарішим фактичним виміром; нові дані не запитуються.";
+    for(const {value,tr,cells} of freshnessRows){
+      const f=model.readingFreshness(value,now);
+      tr.dataset.freshness=f.state;cells[2].textContent=states[f.state];
+      cells[3].textContent=f.stamps.filter(Boolean).map(model.displayTime).join(" · ")||"—";
+      cells[4].textContent=model.formatNumber(f.oldest_seconds,3);
+    }
   }
+  function tickFreshness(){
+    freshnessTimer=null;
+    if(!current(cycle)||!evidence.isConnected||!evidence.open)return;
+    refreshFreshness();freshnessTimer=root.setTimeout(tickFreshness,5000);
+  }
+  refreshFreshness();
+  evidence.addEventListener("toggle",()=>{if(freshnessTimer!==null){root.clearTimeout(freshnessTimer);freshnessTimer=null;}if(evidence.open)tickFreshness();});
   add(evidenceTable,evidenceHead,evidenceBody);evidenceWrap.appendChild(evidenceTable);evidence.appendChild(evidenceWrap);
   const comparison=element("section","product-analytics pair-comparison");
   const grid = element("div", "parallel-devices");

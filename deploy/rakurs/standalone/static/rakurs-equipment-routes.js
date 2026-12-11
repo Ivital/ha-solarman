@@ -945,19 +945,24 @@ function renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period,g
     }
     run.disabled=true;out.replaceChildren(element("p","subtle","Зіставлення CAMS та архівних лічильників…"));
     try{
+      query.set("coverage","completed-v1");
       const data=await api("/weather/pv-comparison?"+query);
       if(!current(cycle)||token!==rev||!box.open)return;
       if(!data.arrays){out.replaceChildren(createEmpty("Порівняння недоступне","Перевірте архів сонячного ресурсу."));return;}
       out.replaceChildren(element("p","subtle",geometry?"Модель площин агрегована за фізичними MPPT кожного Deye; POA — середнє, зважене за встановленою DC потужністю. Прив’язка геометрії може бути попередньою.":"Порівняння збереженого та очікуваного виробітку. Очікуваний виробіток залежить від DC, PR та погодних умов; різниця не дорівнює втратам."));
+      const elapsed=data.coverage_contract==="completed_intervals_v1"?data.completed_hours:data.expected_hours;
+      if(data.coverage_contract==="completed_intervals_v1")out.appendChild(element("p","subtle","Завершені інтервали: "+elapsed+" год із "+data.expected_hours+" · години у незавершених інтервалах: "+data.ongoing_interval_hours+" · майбутні: "+data.future_interval_hours+" (не пропуски)."));
       const stats=element("div","weather-stats");
       for(const a of data.arrays){
         const s=a.matched,tile=element("div","weather-stat");
-        add(tile,element("small","","Deye №"+a.slot+" · "+s.hours+" / "+data.expected_hours+" год"),element("strong","",fmt(s.archive_kwh)+" кВт·год · архів"),
+        add(tile,element("small","","Deye №"+a.slot+" · "+s.hours+" / "+elapsed+" год"),element("strong","",fmt(s.archive_kwh)+" кВт·год · архів"),
           element("small","subtle","POA: "+fmt(s.poa_wh_m2,.001)+" кВт·год/м² · питомий потенціал: "+fmt(s.specific_kwh_kwp)+" кВт·год/кВтₚ"),
           element("small","subtle",s.scenario_kwh==null?"Абсолютний сценарій недоступний без DC або покриття":"Сценарій "+fmt(s.scenario_kwh)+" кВт·год · архів/сценарій "+fmt(s.archive_to_scenario_pct)+"%"),
           element("small","subtle","Питомий архів за заданою DC: "+fmt(s.archive_specific_kwh_kwp)+" кВт·год/кВтₚ"),
           element("small","subtle","Відхилення від сценарію: "+(s.scenario_deviation_pct==null?"—":fmt(s.scenario_deviation_pct)+"%")),
-          element("small","subtle","Спільно з другим Deye: "+a.common.hours+" год · питомий архів "+fmt(a.common.archive_specific_kwh_kwp)+" кВт·год/кВтₚ"));stats.appendChild(tile);
+          element("small","subtle","Спільно з другим Deye: "+a.common.hours+" год · питомий архів "+fmt(a.common.archive_specific_kwh_kwp)+" кВт·год/кВтₚ"));
+        if(a.counter_only)add(tile,element("small","subtle","Лише лічильник: "+fmt(a.counter_only.archive_kwh)+" кВт·год · "+fmt(a.counter_only.archive_specific_kwh_kwp)+" кВт·год/кВтₚ · "+a.counter_only.hours+" / "+elapsed+" год"),element("small","subtle","Спільне покриття лічильників: "+a.common_counter_only.hours+" год · "+fmt(a.common_counter_only.archive_specific_kwh_kwp)+" кВт·год/кВтₚ"));
+        stats.appendChild(tile);
       }
       add(out,stats,solarExportButton(data,"pv-comparison"));
       const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
@@ -969,7 +974,7 @@ function renderPvResourceComparison(cycle,host,controls,thermal,ac,date,period,g
       detail.appendChild(element("summary","","Покриття та результати за інтервалами"));
       for(const label of ["Інтервал · Київ","Deye","Лічильник","Ресурс, год","Архів, кВт·год","Сценарій, кВт·год"])tr.appendChild(element("th","",label));head.appendChild(tr);
       const states={full:"Повний",partial:"Частковий",missing:"Відсутній",invalid:"Некоректний",reset:"Скидання"};
-      for(const x of b)for(const a of x.arrays){const row=element("tr","");for(const v of [x.local_key,String(a.slot),states[a.counter_status]||a.counter_status,a.resource_hours+"/"+a.expected_hours,fmt(a.archive_kwh),fmt(a.scenario_kwh)])row.appendChild(element("td","",v));rows.appendChild(row);}
+      for(const x of b)for(const a of x.arrays){const row=element("tr","");const status=x.calendar_state==="future"?"Майбутній інтервал":x.calendar_state==="ongoing"?"Незавершений інтервал":states[a.counter_status]||a.counter_status;for(const v of [x.local_key,String(a.slot),status,a.resource_hours+"/"+a.expected_hours,fmt(a.archive_kwh),fmt(a.scenario_kwh)])row.appendChild(element("td","",v));rows.appendChild(row);}
       add(table,head,rows);wrap.appendChild(table);detail.appendChild(wrap);out.appendChild(detail);
     }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Порівняння недоступне","Повторіть запит."));}
     finally{if(token===rev)run.disabled=false;}

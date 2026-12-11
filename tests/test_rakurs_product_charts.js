@@ -174,3 +174,13 @@ const intervalExport=A.seriesCSV([{label:"Load",key:"load_power",points:[{...p(a
 assert(intervalExport.includes(',"","missing","common_interval_mean"'));
 assert(intervalExport.includes(',"0","estimated","common_interval_mean"'));
 console.log("RAKURS_V156_EXPORT_PREVIEW_CONTRACT=PASS");
+
+// Linked zoom is absolute UTC, not equal percentages on different domains.
+assert.deepEqual(A.linkedZoom([0,100],[0,100],{start:25,end:75}),{start:25,end:75});
+assert.deepEqual(A.linkedZoom([0,100],[50,150],{start:25,end:75}),{start:0,end:25});
+assert.deepEqual(A.linkedZoom([0,100],[-50,50],{start:25,end:75}),{start:75,end:100});
+assert.equal(A.linkedZoom([0,100],[100,200],{start:25,end:75}),null);
+assert.equal(A.linkedZoom([0,100],[80,150],{start:25,end:75}),null);
+assert.deepEqual(A.linkedZoom([0,100],[50,150],{start:0,end:100}),{start:0,end:100});
+assert.equal(A.linkedZoom([0,100],[0,100],{start:80,end:20}),null);
+console.log("RAKURS_V166_ABSOLUTE_LINKED_ZOOM=PASS");

@@ -483,6 +483,12 @@ class Handler(BaseHTTPRequestHandler):
             pairs=[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","archive_kwh":2,"forecast_kwh":3,"error_kwh":1}]
             self.reply({"state":"available","history_state":"available","history_diagnostics":{"snapshot_count":2,"last_issued_at_utc":MEASURED,"absolute_capacity_slots":[1],"slots":[{"slot":1,"completed_hours":1,"future_hours":2},{"slot":2,"completed_hours":0,"future_hours":0}]},"arrays":[{"slot":1,"completed_hours":24,"forecast_hours":1,"matched_hours":1,"archive_kwh":2,"forecast_kwh":3,"mae_kwh":1,"rmse_kwh":1,"bias_kwh":1,"wape_pct":50,"pairs":pairs},{"slot":2,"completed_hours":24,"forecast_hours":0,"matched_hours":0,"archive_kwh":None,"forecast_kwh":None,"mae_kwh":None,"rmse_kwh":None,"bias_kwh":None,"wape_pct":None,"pairs":[]}]})
         elif path == "/api/v1/weather/pv-comparison":
+            if scenario=="paired-live" and args.get("basis")==["geometry_plane"]:
+                assert args.get("coverage")==["completed-v1"] and args.get("thermal")==["1"],args
+                counter={"hours":2,"archive_kwh":"4","archive_specific_kwh_kwp":"0.2"}
+                matched={"hours":1,"archive_kwh":"2","scenario_kwh":"2.5","archive_to_scenario_pct":80}
+                self.reply({"state":"available","period":"day","date":args["date"][0],"coverage_contract":"completed_intervals_v1","expected_hours":24,"completed_hours":3,"future_interval_hours":20,"ongoing_interval_hours":1,"scenario":{"basis":"physical_inverter","orientation_state":"provisional","arrays":[{"slot":1,"kwp":20},{"slot":2,"kwp":5}]},"arrays":[{"slot":slot,"counter_only":counter,"common_counter_only":counter,"common":matched} for slot in (1,2)]})
+                return
             s={"hours":1,"archive_kwh":2,"poa_wh_m2":500,"specific_kwh_kwp":.4,"scenario_kwh":None,"archive_to_scenario_pct":None}
             self.reply({"state":"available","expected_hours":24,"arrays":[{"slot":slot,"matched":s,"common":s} for slot in (1,2)],"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","arrays":[{"slot":slot,"counter_status":"full","resource_hours":1,"expected_hours":1,"archive_kwh":2,"scenario_kwh":None} for slot in (1,2)]}]})
         elif path == "/api/v1/weather/poa/multiyear":
@@ -1337,6 +1343,20 @@ def run():
                 rollup.get_by_text("Порівнювані завершені періоди",exact=False).wait_for()
                 assert rollup.locator(".v2-period-comparison tbody tr").count()==11
                 assert rollup.locator(".v2-period-comparison tbody tr").filter(has_text="GEN · вхід").locator("td").nth(3).inner_text()=="-1"
+                # Physical profile is read only when inverter analytics is opened.
+                server.pv_profile_override=(200,{"topology":{"state":"configured","inverters":[{"slot":1,"kwp":20},{"slot":2,"kwp":5}],"trackers":[{"slot":slot,"mppt":n,"strings":int(n==1),"kwp":(20 if slot==1 else 5) if n==1 else 0,"plane":slot if n==1 else None} for slot in (1,2) for n in (1,2)]},"geometry_scenario":{"basis":"geometry_plane","parameters":{"tilt1":60,"tilt2":95,"azimuth1":220,"azimuth2":130,"kwp1":20,"kwp2":5,"pr1":.8,"pr2":.8}}})
+                try:
+                    analytics=page.locator(".parallel-inverter-analytics")
+                    analytics.locator("summary").first.click()
+                    resource=analytics.locator(".parallel-pv-resource")
+                    resource.locator("summary").click()
+                    resource.get_by_role("button",name="Розрахувати питомий виробіток").click()
+                    resource.locator("tbody tr").first.wait_for()
+                    assert resource.locator("tbody tr").count()==2
+                    assert "0,2" in resource.inner_text() and "80" in resource.inner_text()
+                    assert "майбутні: 20" in resource.inner_text()
+                finally:
+                    server.pv_profile_override=None
                 server.scenario="paired-invalid"
                 page.reload(wait_until="load")
                 page.locator(".pair-live-balance").wait_for(timeout=20000)
