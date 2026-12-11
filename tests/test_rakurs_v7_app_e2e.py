@@ -29,7 +29,7 @@ PAGE_TEMPLATES = {}
 MEASURED = "2026-11-25T00:16:18.000786Z"
 D1 = "integration_deye_1"
 D2 = "integration_deye_2"
-PAGE_GROUPS = {"pv": [("pv_power","Сонячна генерація")], "battery": [("battery_soc","Заряд"),("battery_power","Потужність АКБ"),("battery_soh","SOH")], "grid": [("grid_power","Мережа"),("grid_l1_voltage","Напруга L1"),("grid_l2_voltage","Напруга L2"),("grid_l3_voltage","Напруга L3")], "load": [("load_power","Споживання"), *[(f"load_consumption_l{n}_power",f"Load L{n}") for n in (1,2,3)]], "inverter": [("inverter_temperature","Температура")], "bms_module_1":[("bms_1_min_cell_voltage","Мін. комірка"),("bms_1_max_cell_voltage","Макс. комірка"),("bms_1_voltage","Модуль 1")]}
+PAGE_GROUPS = {"pv": [("pv_power","Сонячна генерація")], "battery": [("battery_soc","Заряд"),("battery_power","Потужність АКБ"),("battery_soh","SOH")], "grid": [("grid_power","Мережа"),("grid_l1_voltage","Напруга L1"),("grid_l2_voltage","Напруга L2"),("grid_l3_voltage","Напруга L3"), *[(f"grid_l{n}_power",f"Grid L{n}") for n in (1,2,3)], *[(f"ct{n}_power",f"Internal CT{n}") for n in (1,2,3)], *[(f"external_ct{n}_power",f"External CT{n}") for n in (1,2,3)]], "load": [("load_power","Споживання"), *[(f"load_consumption_l{n}_power",f"Load L{n}") for n in (1,2,3)]], "inverter": [("inverter_temperature","Температура")], "bms_module_1":[("bms_1_min_cell_voltage","Мін. комірка"),("bms_1_max_cell_voltage","Макс. комірка"),("bms_1_voltage","Модуль 1")]}
 
 
 def reading(value, unit="кВт", stamp=MEASURED):
@@ -1394,6 +1394,15 @@ def run():
                 assert "звіт 1,5 кВт" in local_diag.inner_text()
                 server.load_phase_fixture=False
                 print("RAKURS_V166_LOCAL_LOAD_TOTAL_SOURCE=PASS")
+                history=live_page.locator(".product-equipment-history")
+                assert history.locator("select").first.locator("option").evaluate_all("els=>els.map(e=>e.value)")==["load_power",*[f"load_consumption_l{n}_power" for n in (1,2,3)]]
+                history.locator("summary").click()
+                assert history.locator("option[value=load_consumption_l1_power]").text_content().endswith(" · Deye №1")
+                with live_page.expect_response(lambda r: urlsplit(r.url).path in {"/api/v1/history","/api/v1/history/range"} and parse_qs(urlsplit(r.url).query).get("key")==["load_consumption_l1_power"],timeout=20000) as local_response:
+                    history.get_by_label("Показник обладнання").select_option("load_consumption_l1_power")
+                local_args=parse_qs(urlsplit(local_response.value.url).query)
+                assert local_response.value.ok and local_args.get("device")==[D1] and "net" not in local_args
+                print("RAKURS_V166_LOAD_PHASE_HISTORY_SOURCE=PASS")
                 print("RAKURS_V166_SHARED_CATALOG_SOURCE_POLICY=PASS")
                 # BMS current cards must expire and recover in place. Archived
                 # module records and user inputs must not be rebuilt.
@@ -1444,6 +1453,16 @@ def run():
                         const stale=phaseEvidence(values,['l1','l2','l3'],'кВт',now+121000);
                         return good.state==='available'&&Math.abs(good.sum-1)<1e-9&&Math.abs(good.residual+.1)<1e-9&&good.values[1]===0&&good.values[2]===-.2&&wrong.state==='unaligned'&&missing.state==='incomplete'&&stale.state==='stale';
                     }""")
+                    grid_history=live_page.locator(".product-equipment-history")
+                    grid_options=grid_history.locator("select").first.locator("option").evaluate_all("els=>els.map(e=>e.value)")
+                    assert all(k in grid_options for k in [*[f"grid_l{n}_power" for n in (1,2,3)],*[f"ct{n}_power" for n in (1,2,3)],*[f"external_ct{n}_power" for n in (1,2,3)]])
+                    grid_history.locator("summary").click()
+                    assert grid_history.locator("option[value=external_ct3_power]").text_content().endswith(" · Deye №1")
+                    with live_page.expect_response(lambda r: urlsplit(r.url).path in {"/api/v1/history","/api/v1/history/range"} and parse_qs(urlsplit(r.url).query).get("key")==["external_ct3_power"],timeout=20000) as ct_response:
+                        grid_history.get_by_label("Показник обладнання").select_option("external_ct3_power")
+                    ct_args=parse_qs(urlsplit(ct_response.value.url).query)
+                    assert ct_response.value.ok and ct_args.get("device")==[D1] and "net" not in ct_args
+                    print("RAKURS_V166_GRID_CT_HISTORY_SOURCE=PASS")
                     print("RAKURS_V166_PHASE_CT_EVIDENCE=PASS")
                 finally:
                     server.projected_reports=saved_projected
