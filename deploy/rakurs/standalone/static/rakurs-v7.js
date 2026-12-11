@@ -30,7 +30,7 @@
  }
  function cursorValue(p,line,stamp){
    if(!p||!Number.isFinite(p.number))return "—";
-   if(line.paired)return M.pretty(p.number,3)+" "+p.unit+" · парний пакет";
+   if(line.paired)return M.pretty(p.number,3)+" "+p.unit;
    if(line.common)return M.pretty(p.number,3)+" "+p.unit;
    const lag=Math.max(0,Math.round((Date.parse(stamp)-Date.parse(p.timestamp))/1000));
    return M.pretty(p.number,3)+" "+(p.unit||(line.id==="soc"?"%":"кВт"))+(root.RakursChart?.lagLabel?root.RakursChart.lagLabel(p,stamp):(p.timestamp!==stamp?" · −"+lag+" с":""));
@@ -876,7 +876,8 @@
    if(scope.cancelled||current!==revision)return;
    const usePaired=pairedMode;
    activePaired=usePaired;activePairReport=paired;
-   historyNote.textContent=usePaired?"Час за Києвом · SOC та GEN — Deye №1":"Час за Києвом · SOC та GEN — Deye №1";
+   historyNote.dataset.historyMode=usePaired?"physical_batch_v1":hasRange?"common_bucket_mean":"independent_archive";
+   historyNote.textContent="Час за Києвом · SOC та GEN — Deye №1";
    const commonRequest=usePaired||!hasRange||!planned.some(item=>!item.frameOnly)?null:Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
     return M.loadAlignedHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision,(done,total)=>{const progress=chartbox.querySelector(".rv7-chart-status");if(!scope.cancelled&&current===revision&&progress)progress.textContent="Завантаження архіву… "+done+" / "+total;});
