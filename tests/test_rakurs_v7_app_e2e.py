@@ -1320,6 +1320,28 @@ def run():
                 assert frame_balance.get_attribute("data-review")=="true"
                 assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and
                            parse_qs(urlsplit(path).query).get("paired")==["1"] for verb,path in server.calls)
+                # Verify in-place refresh using the actual route and a shortened
+                # route-local timer, without accelerating archive timers.
+                live_context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                live_context.add_init_script("""()=>{const native=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>native(fn,fn?.name==='liveTick'&&ms===30000?500:ms,...args);}""")
+                live_page=live_context.new_page()
+                live_page.goto(base+"/#/parallel",wait_until="load")
+                live_page.locator(".pair-live-balance").wait_for(timeout=20000)
+                live_page.locator(".pair-field-freshness summary").click()
+                live_page.evaluate("""()=>{window.savedComparison=document.querySelector('.pair-comparison');window.savedEvidence=document.querySelector('.pair-field-freshness');}""")
+                server.scenario="paired-invalid"
+                live_page.wait_for_function("""()=>{const values=[...document.querySelectorAll('.pair-shared > strong')];return values.length===4&&values.every(v=>v.textContent==='—');}""",timeout=20000)
+                assert live_page.evaluate("""()=>savedComparison===document.querySelector('.pair-comparison')&&savedEvidence===document.querySelector('.pair-field-freshness')&&savedEvidence.open""")
+                server.scenario="paired-live"
+                live_page.wait_for_function("""()=>document.querySelector('.pair-live-balance')?.textContent.includes('1,304 кВт')""",timeout=20000)
+                live_page.goto(base+"/#/load",wait_until="load")
+                live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('2,874 кВт'))""",timeout=20000)
+                live_page.evaluate("""()=>{window.savedCatalog=document.querySelector('.product-metric-catalog');}""")
+                server.scenario="paired-invalid"
+                live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('Немає узгодженого пакета'))""",timeout=20000)
+                assert live_page.evaluate("""()=>savedCatalog!==null&&savedCatalog===document.querySelector('.product-metric-catalog')""")
+                live_context.close();server.scenario="paired-live"
+                print("RAKURS_V166_ROUTE_LIVE_REFRESH_WITHOUT_ARCHIVE_REBUILD=PASS")
                 # Same commissioned pair on the parallel route, not independent latest.
                 page.goto(base+"/#/parallel",wait_until="load")
                 page.locator(".pair-live-balance").wait_for(timeout=20000)

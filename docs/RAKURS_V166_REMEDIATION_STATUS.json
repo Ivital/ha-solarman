@@ -5,7 +5,7 @@
     "audit": "Причини відсутнього запису, V166, 146 pages"
   },
   "baseline": "f8196ba3aa3fea206b1f3ccad7806f90549e577c",
-  "installed": "62ad77d3a297bde382d1d86a67b0d8912044304c",
+  "installed": "b32dd07c5465f504caa1b9fd55940b7c41a0ca37",
   "source_counts": {
     "RECOVERED_VERBATIM": 250,
     "SOURCE_MISSING": 104,
@@ -35,15 +35,15 @@
     },
     "G6": {
       "status": "PARTIAL",
-      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI.; 417d14ce contextual diagnostics deployed. Candidate adds V2 comparisons and export, common formatting and key-field freshness.; 62ad77d3 comparison/export deployed. Candidate adds physical resource comparison with elapsed support, absolute linked zoom and dynamic age of loaded readings.; Shared archive context candidate: History adopts authoritative API bounds even on direct navigation; Archive publishes direct/deep-link/shift/reset/hour query windows and uses common rangeQuery for chart and CSV. Targeted browser regression added; CI and runtime acceptance pending."
+      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI.; 417d14ce contextual diagnostics deployed. Candidate adds V2 comparisons and export, common formatting and key-field freshness.; 62ad77d3 comparison/export deployed. Candidate adds physical resource comparison with elapsed support, absolute linked zoom and dynamic age of loaded readings.; Shared archive context candidate: History adopts authoritative API bounds even on direct navigation; Archive publishes direct/deep-link/shift/reset/hour query windows and uses common rangeQuery for chart and CSV. Targeted browser regression added; CI and runtime acceptance pending.; Candidate: parallel live shared strip, balance, device readings and evidence; equipment priority highlights on PV, battery, grid, load, inverter refresh every 30 seconds without archive re-render. Paired invalid/missing data not promoted to live values; hidden page skips reads. Browser regression added; full technical catalogs and other live panels remain open; CI/runtime pending."
     },
     "G7": {
       "status": "PARTIAL",
-      "evidence": "62ad77d3 full CI PASS: release gate 48740807576 and infrastructure 48740807511. Current candidate pending."
+      "evidence": "62ad77d3 full CI PASS: release gate 48740807576 and infrastructure 48740807511. Current candidate pending.; b32dd07c full main CI PASS: 48756950316 and 48756950293; RAKURS_DIRECT_HISTORY_AND_ARCHIVE_QUERY_CONTEXT=PASS, RAKURS_LINKED_PRODUCT_ZOOM=PASS."
     },
     "G8": {
       "status": "PARTIAL",
-      "evidence": "62ad77d3 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-comparison.Oe2DQk1h, HTTPS equality and seven active units, no schema/Modbus/deployment writes. Physical acceptance pending."
+      "evidence": "62ad77d3 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-comparison.Oe2DQk1h, HTTPS equality and seven active units, no schema/Modbus/deployment writes. Physical acceptance pending.; b32dd07c deployed 2026-12-11, V166_ARCHIVE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets matched, 7 active units, no MySQL/Modbus writes; backup /var/backups/rakurs-resource.NxuppPGc. Live browser data acceptance pending."
     }
   },
   "items": [
@@ -109,7 +109,7 @@
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
       "status": "RUNTIME_VERIFIED",
-      "evidence": "1235bbe6 deployed, both full CI workflows green. Distinct collector and packet status; live UI acceptance pending."
+      "evidence": "1235bbe6 deployed, both full CI workflows green. Distinct collector and packet status; live UI acceptance pending.; Candidate: parallel live shared strip, balance, device readings and evidence; equipment priority highlights on PV, battery, grid, load, inverter refresh every 30 seconds without archive re-render. Paired invalid/missing data not promoted to live values; hidden page skips reads. Browser regression added; full technical catalogs and other live panels remain open; CI/runtime pending."
     },
     {
       "id": 8,
@@ -162,7 +162,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "1235bbe6 installed; full CI and deployment PASS. Operational pair projection shared across overview, parallel and equipment summaries; all routes and physical source acceptance remain open."
+      "evidence": "1235bbe6 installed; full CI and deployment PASS. Operational pair projection shared across overview, parallel and equipment summaries; all routes and physical source acceptance remain open.; Candidate: parallel live shared strip, balance, device readings and evidence; equipment priority highlights on PV, battery, grid, load, inverter refresh every 30 seconds without archive re-render. Paired invalid/missing data not promoted to live values; hidden page skips reads. Browser regression added; full technical catalogs and other live panels remain open; CI/runtime pending."
     },
     {
       "id": 14,
@@ -226,7 +226,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "62ad77d3 installed key-field evidence table; candidate recalculates age every five seconds while expanded with no telemetry reads. Not a live data refresh on all routes."
+      "evidence": "62ad77d3 installed key-field evidence table; candidate recalculates age every five seconds while expanded with no telemetry reads. Not a live data refresh on all routes.; Candidate: parallel live shared strip, balance, device readings and evidence; equipment priority highlights on PV, battery, grid, load, inverter refresh every 30 seconds without archive re-render. Paired invalid/missing data not promoted to live values; hidden page skips reads. Browser regression added; full technical catalogs and other live panels remain open; CI/runtime pending."
     },
     {
       "id": 21,

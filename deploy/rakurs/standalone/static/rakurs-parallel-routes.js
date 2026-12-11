@@ -457,12 +457,15 @@ async function renderParallel(cycle) {
   }
   const strip=element("section","product-analytics pair-strip");
   const model=window.RakursV7Model;
-  const snapshot=model?.snapshot({devices,status:state.status}),reports=snapshot?.reports;
-  const system=model.systemProjection(snapshot),telemetry=model.telemetryState(snapshot);
-  const provenance=element("p","subtle pair-provenance",telemetry.link+" · "+telemetry.data+" · "+(system.at?time(system.at):"Немає координати спільного пакета"));
+  let snapshot=model.snapshot({devices,status:state.status}),system=model.systemProjection(snapshot);
+  const provenance=element("p","subtle pair-provenance");
   main.appendChild(provenance);
   const freshness=element("div","weather-stats");
-  for(const d of devices){
+  function paintLiveSummary(nextDevices){
+  const telemetry=model.telemetryState(snapshot),reports=snapshot.reports;
+  provenance.textContent=telemetry.link+" · "+telemetry.data+" · "+(system.at?time(system.at):"Немає координати спільного пакета");
+  freshness.replaceChildren();strip.replaceChildren();
+  for(const d of nextDevices){
     const stamps=Object.values(d.values||{}).map(v=>Date.parse(v?.observed_at_utc)).filter(Number.isFinite);
     const last=stamps.length?Math.max(...stamps):null,age=last===null?null:(Date.now()-last)/1000;
     const status=d.telemetry_error?"Помилка читання":age===null?"Немає записів":age< -60?"Некоректний час":age<=120?"Свіжі записи":age<=600?"Затримка":"Архівні записи";
@@ -470,7 +473,6 @@ async function renderParallel(cycle) {
     add(tile,element("small","","Deye №"+d.slot_no+" · "+status),element("strong","",last===null?"—":time(new Date(last).toISOString())),element("small","subtle",age!==null&&age>=0?"Останній запис інвертора · давність: "+pretty(age/3600,2)+" год":"Останній запис інвертора"));
     freshness.appendChild(tile);
   }
-  main.appendChild(freshness);
   for(const [key,label] of [["load_power","Навантаження"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","Заряд АКБ"]]){
     const card=element("div","pair-shared"),report=reports?.[key],value=system.values[key];
     const note=value?(key==="battery_soc"?"MASTER · Deye №1":"Узгоджена сума звітів · фізичний підсумок не підтверджений"):"Немає узгодженого пакета";
@@ -478,24 +480,29 @@ async function renderParallel(cycle) {
     add(card,element("small","",label),element("strong","",value?model.pairedMetricText(value):"—"),element("span","subtle",detail),element("span","pair-report "+(value?"":"pair-report-warning"),note));
     card.title=note+" · "+detail;strip.appendChild(card);
   }
+  }
+  main.appendChild(freshness);
+  paintLiveSummary(devices);
   const evidence=element("details","product-analytics pair-field-freshness"),evidenceWrap=element("div","weather-table-scroll"),evidenceTable=element("table",""),evidenceHead=element("thead",""),evidenceRow=element("tr",""),evidenceBody=element("tbody","");
   const freshnessNote=element("p","subtle");
   add(evidence,element("summary","","Свіжість ключових показників"),freshnessNote);
   for(const name of ["Показник","Значення","Стан","Фактичні вимірювання · Київ","Давність, с"])evidenceRow.appendChild(element("th","",name));evidenceHead.appendChild(evidenceRow);
-  const fields=[["PV · Deye №1",snapshot.sources[0].reading],["PV · Deye №2",snapshot.sources[1].reading],
+  const fields=()=>[["PV · Deye №1",snapshot.sources[0]?.reading],["PV · Deye №2",snapshot.sources[1]?.reading],
     ...[["pv_power","PV · сума"],["load_power","Будинок"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","SOC MASTER"],["battery_current","Струм АКБ"],["generator_power","GEN MASTER"]].map(([k,label])=>[label,system.values[k]])];
   const states={fresh:"Свіжий запис",stale:"Застарілий запис",missing:"Немає підтверджених даних",invalid_time:"Некоректний час"};
-  const freshnessRows=fields.map(([label,value])=>{
+  const freshnessRows=fields().map(([label,value])=>{
     const tr=element("tr","");
     const cells=[label,model.pairedMetricText(value),"—","—","—"].map(v=>element("td","",v));
     add(tr,...cells);
-    evidenceBody.appendChild(tr);return {value,tr,cells};
+    evidenceBody.appendChild(tr);return {tr,cells};
   });
   let freshnessTimer=null;
   function refreshFreshness(){
     const now=Date.now();
-    freshnessNote.textContent="Знімок: "+model.displayTime(new Date(snapshot.now_utc_ms).toISOString())+" · стан на "+model.displayTime(new Date(now).toISOString())+". Поріг 120 с. Давність за найстарішим фактичним виміром; нові дані не запитуються.";
-    for(const {value,tr,cells} of freshnessRows){
+    freshnessNote.textContent="Знімок: "+model.displayTime(new Date(snapshot.now_utc_ms).toISOString())+" · стан на "+model.displayTime(new Date(now).toISOString())+". Поріг 120 с. Давність за найстарішим фактичним виміром.";
+    const nextFields=fields();
+    for(const [i,{tr,cells}] of freshnessRows.entries()){
+      const value=nextFields[i][1];cells[1].textContent=model.pairedMetricText(value);
       const f=model.readingFreshness(value,now);
       tr.dataset.freshness=f.state;cells[2].textContent=states[f.state];
       cells[3].textContent=f.stamps.filter(Boolean).map(model.displayTime).join(" · ")||"—";
@@ -513,6 +520,8 @@ async function renderParallel(cycle) {
   const comparison=element("section","product-analytics pair-comparison");
   const grid = element("div", "parallel-devices");
   const liveBalance=element("section","product-analytics pair-live-balance");
+  function paintLiveBalance(){
+  liveBalance.replaceChildren();
   const balance=system.balance;
   add(liveBalance,element("h2","","Миттєвий баланс · GEN MASTER"),element("p","subtle",balance.state==="available"?"Оцінка на тому самому пакеті, що на головній. Фізичний підсумок не підтверджений. Нев’язка не є виміряними втратами.":"Немає повного підтвердженого пакета з GEN MASTER; баланс не розраховано."));
   if(balance.state==="available"){
@@ -522,32 +531,42 @@ async function renderParallel(cycle) {
     }
     add(liveBalance,tiles,element("p","subtle","Координата пакета: "+time(system.at)+" · Δt "+model.pretty(balance.span_seconds,3)+" с"));
   }
+  }
+  paintLiveBalance();
   add(main,strip,liveBalance,evidence,grid,comparison);
   renderEnergyBalance(cycle,main,devices);
   renderInverterAnalytics(cycle,main,devices);
   renderAnomalies(cycle,main,devices);
   renderPairComparison(comparison,devices,cycle).catch(()=>{if(current(cycle))comparison.appendChild(createEmpty("Історія порівняння недоступна","Спробуйте оновити сторінку."));});
+  const liveDevicePainters=new Map();
   await Promise.all(devices.map(async (device,i) => {
     const query = "?device=" + encodeURIComponent(device.device_key);
     const card = element("article", "parallel-device");
     const heading = element("div", "parallel-device-head");
-    add(heading, element("strong", "parallel-device-name", deviceLabel(device, i)),
-      element("span", "parallel-state", device.telemetry_error?"Недоступно":Object.values(device.values||{}).some(r=>r?.value_decimal!=null)?"Є показники":"Очікування показників"));
+    const deviceState=element("span","parallel-state");
+    add(heading,element("strong","parallel-device-name",deviceLabel(device,i)),deviceState);
     card.appendChild(heading);
     card.appendChild(element("p", "parallel-device-model",
       device.model || "SUN-20K-SG05LP3-EU-SM2"));
     const metrics = element("div", "parallel-metric-list");
     const fieldsToShow = [["pv_power","Генерація PV"],["output_power","AC-потужність"],["inverter_temperature","Температура"]];
-    const stamps=new Set(fieldsToShow.map(([key])=>device.values[key]?.observed_at_utc));
-    const sharedTime=stamps.size===1 && device.values.pv_power?.observed_at_utc;
-    if(sharedTime)card.appendChild(element("p","subtle",storedDeviceNote(device.values.pv_power)));
-    for (const [key,label] of fieldsToShow) {
-      const tile = element("div", "parallel-reading");
-      add(tile, element("small", "", label),
-        element("strong", "", deviceReading(device.values, key)));
-      if(!sharedTime)tile.appendChild(element("span","",storedDeviceNote(device.values[key])));
-      metrics.appendChild(tile);
+    const commonStamp=element("p","subtle");
+    card.appendChild(commonStamp);
+    function paintDevice(next){
+      const v=next?.values||{};
+      deviceState.textContent=!next||next.telemetry_error?"Недоступно":Object.values(v).some(r=>r?.value_decimal!=null)?"Є показники":"Очікування показників";
+      const stamps=new Set(fieldsToShow.map(([key])=>v[key]?.observed_at_utc));
+      const sharedTime=stamps.size===1&&v.pv_power?.observed_at_utc;
+      commonStamp.hidden=!sharedTime;commonStamp.textContent=sharedTime?storedDeviceNote(v.pv_power):"";
+      metrics.replaceChildren();
+      for(const [key,label] of fieldsToShow){
+        const tile=element("div","parallel-reading");
+        add(tile,element("small","",label),element("strong","",deviceReading(v,key)));
+        if(!sharedTime)tile.appendChild(element("span","",storedDeviceNote(v[key])));
+        metrics.appendChild(tile);
+      }
     }
+    paintDevice(device);liveDevicePainters.set(device.device_key,paintDevice);
     card.appendChild(metrics);
     grid.appendChild(card);
     const result = await Promise.allSettled([
@@ -688,6 +707,27 @@ async function renderParallel(cycle) {
         "Для цього інвертора немає записів каталогу."));
     }
   }));
+  // One read cycle at a time; never re-render archive controls or charts.
+  async function liveTick(){
+    if(!current(cycle)||!strip.isConnected)return;
+    try{
+      if(!document.hidden){
+        const [pair,status]=await Promise.allSettled([fetchParallelDevices(cycle,true),api("/status")]);
+        if(!current(cycle)||!strip.isConnected)return;
+        const next=pair.status==="fulfilled"&&Array.isArray(pair.value)?pair.value:[];
+        const nextStatus=status.status==="fulfilled"?status.value:null;
+        const safe=next.length===2?next:devices.map(d=>({...d,values:{},paired_snapshot:null,telemetry_error:true}));
+        snapshot=model.snapshot({devices:safe,status:nextStatus});system=model.systemProjection(snapshot);
+        paintLiveSummary(safe);paintLiveBalance();refreshFreshness();
+        for(const [key,paint] of liveDevicePainters)paint(safe.find(d=>d.device_key===key));
+      }
+    }catch(_error){
+      // Preserve the last accepted snapshot if painting fails; do not reject a timer promise.
+    }finally{
+      if(current(cycle)&&strip.isConnected&&typeof root.setTimeout==="function")root.setTimeout(liveTick,30000);
+    }
+  }
+  if(current(cycle)&&strip.isConnected&&typeof root.setTimeout==="function")root.setTimeout(liveTick,30000);
 }
     return Object.freeze({renderParallel});
   }
