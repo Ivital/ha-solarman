@@ -1461,7 +1461,8 @@ async function renderLoadProfile(host,cycle,devices){
     heat.replaceChildren(element("h3","","Максимум 5-хвилинних середніх за годину"));
     const scroll=element("div","load-week-scroll"), grid=element("div","load-heat");
     const lookup=new Map(data.hours.filter(r=>r.peak!=null&&Number.isFinite(Number(r.peak))).map(r=>[r.day+"/"+r.hour,Number(r.peak)]));
-    const max=Math.max(0,...lookup.values());
+    // Fixed comparative display scale, not an electrical limit or rating.
+    const max=40;
     grid.appendChild(element("span",""));
     for(let h=0;h<24;h++)grid.appendChild(element("span","",String(h).padStart(2,"0")));
     for(const d of data.days){
@@ -1472,14 +1473,23 @@ async function renderLoadProfile(host,cycle,devices){
         cell.title=d+" · "+h+":00 · "+(cell.disabled?"Немає вимірювань":pretty(v,2)+" кВт");
         cell.setAttribute("aria-label",cell.title);
         if(!cell.disabled){
-          cell.style.setProperty("--intensity",(16+78*(max?Math.max(0,v)/max:0))+"%");
+          cell.style.setProperty("--intensity",(16+78*Math.min(1,Math.max(0,v)/max))+"%");
           cell.onclick=()=>{day.value=d;chooseDay(d);refresh(d,h);};
         }
         grid.appendChild(cell);
       }
     }
     scroll.appendChild(grid);
-    add(heat,scroll,element("small","subtle","Від 0 до "+pretty(max,2)+" кВт · штрихування — немає повної години"));
+    const coverage=data.week_coverage;
+    if(Array.isArray(coverage)&&coverage.length===7&&coverage.every(r=>data.days.includes(r.day)&&Number.isInteger(r.complete_hours)&&[23,24,25].includes(r.calendar_hours)&&r.complete_hours>=0&&r.complete_hours<=r.calendar_hours)){
+      const complete=coverage.reduce((n,r)=>n+r.complete_hours,0),expected=coverage.reduce((n,r)=>n+r.calendar_hours,0);
+      add(heat,element("p","subtle","Повні години тижня: "+complete+" / "+expected+" ("+pretty(100*complete/expected,1)+"%) · календарне покриття, включно з ще не завершеними годинами."));
+      for(const row of coverage){
+        const label=[...grid.querySelectorAll("strong")].find(e=>e.textContent===row.day.slice(8)+"."+row.day.slice(5,7));
+        if(label)label.title="Повні години: "+row.complete_hours+" / "+row.calendar_hours;
+      }
+    }
+    add(heat,scroll,element("small","subtle","Фіксована шкала 0–"+max+" кВт (вище — насичення кольору; значення не обрізаються) · штрихування — немає повної години."));
   }
   async function refresh(date,hour=null){
     const token=++revision;
@@ -1492,9 +1502,15 @@ async function renderLoadProfile(host,cycle,devices){
       body.replaceChildren();
       if(data.method!=="common_full_5min_means_complete_hour_v1"||data.scope!=="common_eight_stream_estimate"||data.estimated!==true||data.aggregation_verified!==false)throw Error("Common profile contract");
       if(hour===null)drawWeek(data);
+      if(hour===null&&data.selected_day_statistics){
+        const s=data.selected_day_statistics,fmt=v=>v!=null&&Number.isFinite(Number(v))?pretty(Number(v),2)+" кВт":"—";
+        add(body,element("p","subtle","Максимум повних 5-хв середніх: "+fmt(s.peak_5min_kw)+" · "+s.complete_5min+" / "+s.calendar_5min+" інтервалів."),
+          element("p","subtle","Максимум повних годинних середніх: "+fmt(s.peak_hour_mean_kw)+" · "+s.complete_hours+" / "+s.calendar_hours+" год."),
+          element("p","subtle","Нічне базове навантаження (00:00–06:00, медіана повних годинних середніх): "+fmt(s.night_median_hour_mean_kw)+" · "+s.night_complete_hours+" / "+s.night_calendar_hours+" год. Миттєві піки не визначаються з усереднених даних."));
+      }
       const frames=data.frames.filter(f=>hour===null||Number(localValue(new Date(f.t)).slice(11,13))===hour);
       const valid=frames.filter(f=>f.state==="full"&&f.v?.[0]!=null&&Number.isFinite(Number(f.v[0]))&&Number(f.v[0])>=0);
-      if(!valid.length){body.textContent="За вибраний період немає повністю покритих інтервалів.";return;}
+      if(!valid.length){body.appendChild(element("p","subtle","За вибраний період немає повністю покритих інтервалів."));return;}
       const band=data.band.filter(b=>hour===null||Number(localValue(new Date(b.start)).slice(11,13))===hour);
       const peak=valid.reduce((a,b)=>Number(a.v[0])>=Number(b.v[0])?a:b);
       const tools=element("div","grid-day-controls"),peakButton=element("button","rv7-range","Макс. 5-хв середнє · "+pretty(Number(peak.v[0]),2)+" кВт · "+time(peak.t));
@@ -1505,10 +1521,11 @@ async function renderLoadProfile(host,cycle,devices){
       }
       const phases=element("div","load-phases"),stampLabel=element("strong",""),archive=element("button","rv7-range","Відкрити в архіві");
       archive.type="button";archive.disabled=true;archive.title="Розрахунковий інтервал не є сирим кадром одного Deye.";
+      const rawArchive=element("button","rv7-range","Первинні записи · обидва Deye");rawArchive.type="button";rawArchive.disabled=true;rawArchive.title="Відкрити окремі первинні ряди двох інверторів за межами вибраного інтервалу, без підстановки його середньої точки як вимірювання.";
       const stamps=new Map(frames.map(f=>[f.t,f]));
       function inspect(t,stamp){
         const f=stamps.get(stamp);
-        if(!f||f.state!=="full"||f.v[0]==null){stampLabel.textContent="Немає повного інтервалу";return;}
+        if(!f||f.state!=="full"||f.v[0]==null){stampLabel.textContent="Немає повного інтервалу";phases.replaceChildren();rawArchive.disabled=true;rawArchive.onclick=null;return;}
         stampLabel.textContent=time(f.interval_start)+" — "+time(f.interval_end)+" · фази не підтверджені";
         const max=Math.max(.001,...f.v.slice(1).map(v=>Math.abs(Number(v))));
         phases.replaceChildren(...f.v.slice(1).map((v,i)=>{
@@ -1516,7 +1533,18 @@ async function renderLoadProfile(host,cycle,devices){
           bar.style.width=(v==null?0:Math.abs(Number(v))*100/max)+"%";track.appendChild(bar);
           add(row,element("strong","","L"+(i+1)),track,element("b","",v==null?"—":pretty(Number(v),3)+" кВт"));return row;
         }));
-        // No single-inverter archive action for a derived interval.
+        // Navigate to exact interval bounds and two independent source rows.
+        // The mean's midpoint is NOT an observed primary-record timestamp.
+        const lo=Date.parse(f.interval_start),hi=Date.parse(f.interval_end);
+        const sources=[1,2].map(slot=>devices.find(d=>Number(d.slot_no)===slot)?.device_key);
+        rawArchive.disabled=!(Number.isFinite(lo)&&Number.isFinite(hi)&&hi>lo&&sources.every(Boolean)&&new Set(sources).size===2);
+        rawArchive.onclick=rawArchive.disabled?null:()=>{
+          if(!setRange(lo,hi-1))return;
+          sharedCursor(null);
+          const q=new URLSearchParams({a:new Date(lo).toISOString(),b:new Date(hi-1).toISOString()});
+          for(const d of sources)q.append("s",d+"/load_power");
+          root.location.hash="#/archive?"+q.toString();
+        };
       }
       const points=frames.map(f=>({observed_at_utc:f.t,value_decimal:f.state==="full"?f.v[0]:null,unit:"кВт",quality:f.state==="full"&&f.v[0]!=null?"estimated":"missing",source_kind:"common_interval_mean",interval_start_utc:f.interval_start,interval_end_utc:f.interval_end}));
       const start=hour===null?Date.parse(data.start):Date.parse(frames[0].interval_start);
@@ -1527,9 +1555,9 @@ async function renderLoadProfile(host,cycle,devices){
       peakButton.onclick=()=>{sharedCursor(peak.t);selectPeak();};
       add(body,tools,chart);
 
-      if(band.length)body.appendChild(element("small","subtle","Сіра смуга — середні 50 % повних погодинних середніх за попередні 28 днів, окремо для буднів і вихідних."));
+      if(band.length){const counts=band.map(b=>b.reference_days).filter(n=>Number.isInteger(n)&&n>=3);body.appendChild(element("small","subtle","Сіра смуга — середні 50 % повних погодинних середніх за попередні 28 днів, окремо для буднів і вихідних."+(counts.length?" Кількість опорних діб на годину: "+Math.min(...counts)+"–"+Math.max(...counts)+".":"")));}
       else body.appendChild(element("small","subtle","Для історичного коридору ще недостатньо сумісних повних годин."));
-      add(body,stampLabel,phases,archive);
+      add(body,stampLabel,phases,archive,rawArchive);
       selectPeak();
     }catch(error){if(current(cycle)&&revision===token)body.textContent="Профіль навантаження недоступний.";}
   }
