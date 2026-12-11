@@ -94,7 +94,7 @@ test("actual API wrapper never injects selected device into common query",async(
  const end=source.indexOf("async function performRequest(",start);
  assert.ok(start>=0&&end>start);
  const calls=[];
- const context={base:"/api/v1",state:{selectedDeviceKey:"deye_inverter_2",cycle:1},inFlightReads:new Map(),
+ const context={base:"/api/v1",state:{selectedDeviceKey:"deye_inverter_2",cycle:1},inFlightReads:new Map(),readControllers:new Map(),
    performRequest:async url=>{calls.push(url);return {}}};
  const request=vm.runInNewContext(source.slice(start,end)+"\napi",context);
  await request("/history/range?net=1&key=load_power&start=a&end=b");
@@ -201,4 +201,55 @@ test("coverage distinguishes returned missing intervals from unreturned tail",()
   assert.deepEqual(M.intervalCoverage(points,start,end),{valid_seconds:300,missing_seconds:300,returned_seconds:600,unreturned_seconds:300});
   assert.equal(M.intervalCoverage([points[1]],start,end),null);
   assert.equal(M.intervalCoverage([],start,end),null);
+});
+
+test("actual request wrapper aborts obsolete GET but never POST or current-cycle GET",async()=>{
+ const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
+ const source=fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/app-parallel-twin-20261125.js"),"utf8");
+ const start=source.indexOf("const inFlightReads=new Map();"),end=source.indexOf("async function performRequest(",start);
+ assert.ok(start>=0&&end>start);
+ const calls=[],state={selectedDeviceKey:null,cycle:1};
+ const context={base:"/api/v1",state,AbortController,performRequest:(url,options,controller)=>new Promise(resolve=>calls.push({url,options,controller,resolve}))};
+ const {api,abortObsoleteReads}=vm.runInNewContext(source.slice(start,end)+"\n({api,abortObsoleteReads})",context);
+ const old=api("/history/range?key=load_power"),duplicate=api("/history/range?key=load_power"),post=api("/config",{body:{}});
+ assert.equal(calls.length,2);
+ state.cycle=2;
+ const current=api("/history/range?key=load_power");
+ assert.equal(calls.length,3);
+ abortObsoleteReads(2);
+ assert.equal(calls[0].controller.signal.aborted,true);
+ assert.equal(calls[1].controller.signal.aborted,false);
+ assert.equal(calls[2].controller.signal.aborted,false);
+ for(const c of calls)c.resolve({});
+ await Promise.all([old,duplicate,post,current]);
+ const next=api("/history/range?key=load_power");
+ assert.equal(calls.length,4);
+ calls[3].resolve({});await next;
+});
+
+test("actual trend helper shares exact chunks across independently validated branch and system views",async()=>{
+ const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
+ const source=fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/app-parallel-twin-20261125.js"),"utf8");
+ const a=source.indexOf("const trendAlignedReads=new Map()"),b=source.indexOf("async function readSystemHistory(",a);
+ assert.ok(a>=0&&b>a);
+ let cycle=1;const calls=[];
+ const read=vm.runInNewContext(source.slice(a,b)+"\nreadTrendAligned",{window:{RakursV7Model:M},encodeURIComponent,current:n=>n===cycle,api:async url=>{
+  calls.push(url);const q=new URLSearchParams(url.split("?")[1]),r=report(q.get("start"),q.get("end"));
+  r.branch_history="common_signed_mean_v1";
+  r.branch_channels=["load1","load2","battery1","battery2","grid1","grid2"];
+  for(const bucket of r.buckets)bucket.branch_values={load1:2,load2:4,battery1:-1,battery2:-1,grid1:1,grid2:2};
+  return r;
+ }});
+ for(const days of [1,3,7]){
+   const range={start:T,end:T+days*DAY},before=calls.length;
+   const system=await read(range,cycle),branch=await read(range,cycle,true);
+   assert.equal(calls.length-before,days);
+   assert.equal(system.load.length,days*288);
+   assert.equal(branch.load1.length,days*288);
+   assert.equal(branch.load1[0].number,2);
+   assert.equal(branch.battery2[0].number,-1);
+   assert.equal(await read(range,cycle,true),branch);
+   cycle++;
+ }
+ await assert.rejects(read({start:T,end:T+DAY},cycle-1),/Cancelled/);
 });

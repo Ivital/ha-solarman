@@ -5,7 +5,7 @@
     "audit": "Причини відсутнього запису, V166, 146 pages"
   },
   "baseline": "f8196ba3aa3fea206b1f3ccad7806f90549e577c",
-  "installed": "b32dd07c5465f504caa1b9fd55940b7c41a0ca37",
+  "installed": "4c976b26fb78a560389a128193530c46768f8a63",
   "source_counts": {
     "RECOVERED_VERBATIM": 250,
     "SOURCE_MISSING": 104,
@@ -31,7 +31,7 @@
     },
     "G5": {
       "status": "PARTIAL",
-      "evidence": "b17c0b79 installed 2026-12-10: V2_EXACT_REPORT=PASS, V2_MATERIALIZED_EXACT=PASS; raw 1438.78 ms, materialized 355.16 ms (4.051x), 71 cached intervals, 2 derived rows only; coverage 99.44%/99.09%. 24h/3d/7d browser performance and remainder of G5 still open.; e9eb2682 GEN cache exact 12/12 valid, 445.50→235.58 ms (1.89x), 10 materialized."
+      "evidence": "b17c0b79 installed 2026-12-10: V2_EXACT_REPORT=PASS, V2_MATERIALIZED_EXACT=PASS; raw 1438.78 ms, materialized 355.16 ms (4.051x), 71 cached intervals, 2 derived rows only; coverage 99.44%/99.09%. 24h/3d/7d browser performance and remainder of G5 still open.; e9eb2682 GEN cache exact 12/12 valid, 445.50→235.58 ms (1.89x), 10 materialized.; Candidate reuses exact archive chunks for branch/system comparison in one render cycle, retaining independent validation; aborts superseded GETs on route/period change. Actual 24/72/168h runtime benchmark pending."
     },
     "G6": {
       "status": "PARTIAL",
@@ -39,11 +39,11 @@
     },
     "G7": {
       "status": "PARTIAL",
-      "evidence": "62ad77d3 full CI PASS: release gate 48740807576 and infrastructure 48740807511. Current candidate pending.; b32dd07c full main CI PASS: 48756950316 and 48756950293; RAKURS_DIRECT_HISTORY_AND_ARCHIVE_QUERY_CONTEXT=PASS, RAKURS_LINKED_PRODUCT_ZOOM=PASS."
+      "evidence": "62ad77d3 full CI PASS: release gate 48740807576 and infrastructure 48740807511. Current candidate pending.; b32dd07c full main CI PASS: 48756950316 and 48756950293; RAKURS_DIRECT_HISTORY_AND_ARCHIVE_QUERY_CONTEXT=PASS, RAKURS_LINKED_PRODUCT_ZOOM=PASS.; 4c976b26 full main CI PASS 48760370701/48760370542; RAKURS_V166_ROUTE_LIVE_REFRESH_WITHOUT_ARCHIVE_REBUILD=PASS. Candidate request efficiency tests pending."
     },
     "G8": {
       "status": "PARTIAL",
-      "evidence": "62ad77d3 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-comparison.Oe2DQk1h, HTTPS equality and seven active units, no schema/Modbus/deployment writes. Physical acceptance pending.; b32dd07c deployed 2026-12-11, V166_ARCHIVE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets matched, 7 active units, no MySQL/Modbus writes; backup /var/backups/rakurs-resource.NxuppPGc. Live browser data acceptance pending."
+      "evidence": "62ad77d3 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-comparison.Oe2DQk1h, HTTPS equality and seven active units, no schema/Modbus/deployment writes. Physical acceptance pending.; b32dd07c deployed 2026-12-11, V166_ARCHIVE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets matched, 7 active units, no MySQL/Modbus writes; backup /var/backups/rakurs-resource.NxuppPGc. Live browser data acceptance pending.; 4c976b26 deployed 2026-12-11 V166_LIVE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 5 HTTPS assets matched, 7 active units, backup /var/backups/rakurs-resource.lvDAi92o; physical browser acceptance pending."
     }
   },
   "items": [
