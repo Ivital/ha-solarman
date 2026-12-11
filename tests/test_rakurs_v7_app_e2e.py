@@ -1454,6 +1454,25 @@ def run():
                 cancel_context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
                 cancel_page=cancel_context.new_page()
                 cancel_page.goto(base+"/",wait_until="load");wait_rendered(cancel_page)
+                # G5 #229: prove the real overview dispatches two bounded
+                # chunks concurrently, before either HTTP response completes.
+                cancel_page.evaluate("""()=>{const original=window.fetch.bind(window);
+                    window.__historyBatch={active:0,peak:0,count:0,release:null};
+                    const state=window.__historyBatch,gate=new Promise(resolve=>state.release=resolve);
+                    window.__restoreHistoryFetch=()=>{window.fetch=original;};
+                    window.fetch=async(url,opts)=>{
+                        if(!String(url).includes('/history/range?net=1&method=aligned-v1'))return original(url,opts);
+                        const n=++state.count;state.active++;state.peak=Math.max(state.peak,state.active);
+                        try{if(n<=2)await gate;return await original(url,opts);}
+                        finally{state.active--;}
+                    };}""")
+                cancel_page.locator(".rv7-chart-card .rv7-ranges").get_by_role("button",name="7 днів",exact=True).click()
+                cancel_page.wait_for_function("window.__historyBatch.count===2 && window.__historyBatch.active===2",timeout=5000).dispose()
+                cancel_page.evaluate("window.__historyBatch.release()")
+                wait_rendered(cancel_page)
+                assert cancel_page.evaluate("window.__historyBatch.count===7 && window.__historyBatch.peak===2 && window.__historyBatch.active===0")
+                cancel_page.evaluate("window.__restoreHistoryFetch()")
+                print("RAKURS_V166_OVERVIEW_HISTORY_BOUNDED_CONCURRENCY=PASS")
                 cancel_page.evaluate("""()=>{const original=window.fetch.bind(window);
                     window.__heldHistory=false;window.__abortedHistory=false;
                     window.fetch=(url,opts)=>{if(!window.__heldHistory&&String(url).includes('/history/range?net=1&method=aligned-v1')){
