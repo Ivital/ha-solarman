@@ -29,14 +29,14 @@ if __name__ == "__main__":
                 }]))});
               window.fixtureDevices=[make(1,1.25),make(2,2.5)];
               window.fixtureStatus={collector_active:true};
-              window.frameCalls=0;
+              window.frameCalls=0;window.historyCalls=0;
               const delayed=()=>new Promise(resolve=>setTimeout(()=>resolve({points:[{
                 observed_at_utc:old,value_decimal:8,unit:'кВт',quality:'good'
               }]}),250));
               RakursV7.render(document.querySelector('#host'),{
                 devices:fixtureDevices,status:fixtureStatus,historyLoader:delayed,
                 historyRangeLoader:delayed,commonHistoryLoader:async(a,b)=>{
-                  await new Promise(r=>setTimeout(r,250));
+                  historyCalls++;await new Promise(r=>setTimeout(r,250));
                   const buckets=[];
                   for(let t=Date.parse(a);t<Date.parse(b);t+=300000){
                     const end=Math.min(t+300000,Date.parse(b)),seconds=(end-t)/1000;
@@ -53,18 +53,41 @@ if __name__ == "__main__":
             assert page.locator(".rv7-collector-state").inner_text()=="Опитування активне"
             assert page.locator('[data-kpi=load] strong').inner_text()=="1,25 кВт"
             assert page.evaluate("frameCalls")==0
+            page.evaluate("()=>{window.savedChart=document.querySelector('.rv7-chart-card');window.savedCalls=historyCalls;}")
             assert page.evaluate("""()=>RakursV7.updateDevices(document.querySelector('#host'),
               fixtureDevices.map((d,i)=>({...d,values:{...d.values,load_power:{...d.values.load_power,
               value_decimal:i?9:1.35}}})),fixtureStatus)""")
             page.wait_for_function("RakursV7.canAutoRefresh()")
             assert page.locator('[data-kpi=load] strong').inner_text()=="1,35 кВт"
+            assert page.evaluate("savedChart===document.querySelector('.rv7-chart-card') && savedCalls===historyCalls")
+            assert page.evaluate("RakursV7.markUnavailable(document.querySelector('#host'),null)")
+            assert page.locator(".rv7-status .rv7-pill").first.inner_text()=="Архівні звіти · читання недоступне"
+            assert page.locator(".rv7-collector-state").inner_text()=="Стан опитування невідомий"
+            assert page.locator('[data-kpi=load] strong').inner_text()=="1,35 кВт"
+            assert page.evaluate("savedChart===document.querySelector('.rv7-chart-card') && savedCalls===historyCalls")
+            assert page.evaluate("RakursV7.updateDevices(document.querySelector('#host'),fixtureDevices,fixtureStatus)")
+            assert page.locator(".rv7-status .rv7-pill").first.inner_text()=="Свіжі окремі звіти · немає повного пакета"
+            assert page.locator(".rv7-collector-state").inner_text()=="Опитування активне"
             assert page.evaluate("frameCalls")==0
             slider=page.locator('.rv7-time-control input[type=range]')
             slider.evaluate("el=>el.dispatchEvent(new Event('input',{bubbles:true}))")
             page.wait_for_function("frameCalls>0")
             assert "Архів" in page.locator(".rv7-status .rv7-pill").first.inner_text()
             assert not page.evaluate("RakursV7.canAutoRefresh()")
+            # Age out ordinary verified readings without a paired GEN balance,
+            # without an HTTP request and without reconstructing the history card.
+            page.evaluate("""()=>{
+              const stamp=new Date(Date.now()-118000).toISOString();
+              const devices=fixtureDevices.map(d=>({...d,values:Object.fromEntries(Object.entries(d.values).map(([k,v])=>[k,{...v,observed_at_utc:stamp}]))}));
+              RakursV7.render(document.querySelector('#host'),{devices,status:fixtureStatus});
+              window.expiryChart=document.querySelector('.rv7-chart-card');
+            }""")
+            assert page.locator(".rv7-status .rv7-pill").first.inner_text()=="Свіжі окремі звіти · немає повного пакета"
+            page.wait_for_function("document.querySelector('.rv7-status .rv7-pill').textContent==='Архівні звіти'",timeout=6000)
+            assert page.evaluate("expiryChart===document.querySelector('.rv7-chart-card')")
+            assert page.locator(".rv7-collector-state").inner_text()=="Опитування активне"
             assert not errors,errors
+            print("RAKURS_V166_LIVE_UPDATE_NO_HISTORY_RELOAD_AND_EXPIRY=PASS")
             print("RAKURS_V86_10_LIVE_ARCHIVE_ISOLATION=PASS")
         finally:
             browser.close()
