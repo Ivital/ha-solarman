@@ -5,7 +5,7 @@
     "audit": "Причини відсутнього запису, V166, 146 pages"
   },
   "baseline": "f8196ba3aa3fea206b1f3ccad7806f90549e577c",
-  "installed": "62ad77d3a297bde382d1d86a67b0d8912044304c",
+  "installed": "c5308bab015d14641961e1769be9c51c5fe17d47",
   "source_counts": {
     "RECOVERED_VERBATIM": 250,
     "SOURCE_MISSING": 104,
@@ -35,15 +35,15 @@
     },
     "G6": {
       "status": "PARTIAL",
-      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI.; 417d14ce contextual diagnostics deployed. Candidate adds V2 comparisons and export, common formatting and key-field freshness.; 62ad77d3 comparison/export deployed. Candidate adds physical resource comparison with elapsed support, absolute linked zoom and dynamic age of loaded readings."
+      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI.; 417d14ce contextual diagnostics deployed. Candidate adds V2 comparisons and export, common formatting and key-field freshness.; 62ad77d3 comparison/export deployed. Candidate adds physical resource comparison with elapsed support, absolute linked zoom and dynamic age of loaded readings.; c5308bab resource/linked time deployed; live-isolation candidate separates status, latest readings and archive query lifecycle."
     },
     "G7": {
       "status": "PARTIAL",
-      "evidence": "62ad77d3 full CI PASS: release gate 48740807576 and infrastructure 48740807511. Current candidate pending."
+      "evidence": "c5308bab full CI PASS: release gate 48747541176 and infrastructure 48747541173. New candidate pending."
     },
     "G8": {
       "status": "PARTIAL",
-      "evidence": "62ad77d3 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-comparison.Oe2DQk1h, HTTPS equality and seven active units, no schema/Modbus/deployment writes. Physical acceptance pending."
+      "evidence": "c5308bab deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-resource.Hfel8Vrz, all seven units active, HTTPS equality, no schema/Modbus/deployment DB writes. Physical acceptance pending."
     }
   },
   "items": [
@@ -108,8 +108,8 @@
       "priority": "Середній",
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "RUNTIME_VERIFIED",
-      "evidence": "1235bbe6 deployed, both full CI workflows green. Distinct collector and packet status; live UI acceptance pending."
+      "status": "PARTIAL",
+      "evidence": "Candidate separates failed API reads, preserved archive reports and collector status, recovers same-view readings without replacing archive chart; production acceptance open."
     },
     {
       "id": 8,
@@ -153,7 +153,7 @@
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Candidate shared product charts propagate zoom via absolute UTC time across overlapping domains; overview/fallback/archive and live browser range acceptance open."
+      "evidence": "c5308bab absolute UTC overlapping ECharts zoom deployed; candidate preserves chart DOM on ordinary live updates. Legacy and all-route range/zoom acceptance remains open."
     },
     {
       "id": 13,
@@ -172,7 +172,7 @@
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
       "note": "Related implementation exists in V170–V174 or current G5/G6 candidate; exact requirement remains open until source-to-test and runtime evidence are reviewed.",
-      "evidence": "Candidate absolute UTC linked zoom between overlapping ECharts domains; no fake selection on disjoint windows. Cross-route and legacy chart acceptance open."
+      "evidence": "c5308bab installed absolute UTC ECharts zoom. Cross-route and legacy range verification remains open."
     },
     {
       "id": 15,
@@ -190,7 +190,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Candidate adds counter-only and common counter-only specific yield on complete calendar intervals, independently of CAMS/NASA coverage; archive provenance not verified."
+      "evidence": "c5308bab deployed counter-only/common counter yield independently of weather coverage; historical counter provenance still open."
     },
     {
       "id": 17,
@@ -199,7 +199,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Candidate reuses existing MPPT-weighted physical inverter geometry CAMS/NASA comparison on common completed support, exposed in parallel analytics. Orientation evidence and physical fault classification open."
+      "evidence": "c5308bab installed CAMS/NASA MPPT-to-plane physical inverter comparison. Geometry confirmation and physical fault classification open."
     },
     {
       "id": 18,
@@ -217,7 +217,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Candidate completed vs ongoing/future calendar intervals for PV resource comparison; previous diagnostics installed. All calendar views still open."
+      "evidence": "c5308bab deployed completed/future interval separation for PV resource. Other calendar views open."
     },
     {
       "id": 20,
@@ -226,7 +226,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "62ad77d3 installed key-field evidence table; candidate recalculates age every five seconds while expanded with no telemetry reads. Not a live data refresh on all routes."
+      "evidence": "c5308bab deployed snapshot-age timer in parallel view. Candidate independently expires both core branches without requiring GEN and updates overview live schema without rebuilding history each poll. All-route live-data acceptance remains open."
     },
     {
       "id": 21,
@@ -262,7 +262,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "62ad77d3 installed V2 comparison/export; full graph/table/PNG/CSV acceptance open."
+      "evidence": "62ad77d3 V2 export deployed; graph/table/PNG/CSV all-route parity remains open."
     },
     {
       "id": 25,
