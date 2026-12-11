@@ -637,22 +637,22 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/parallel/site-rollup" and scenario in ("paired-live","gen-history"):
             if scenario=="paired-live":
                 day=args.get("date",["2026-11-25"])[0]
-                opening=datetime.fromisoformat(day+"T00:00:00+02:00")
+                opening=datetime.fromisoformat(day+"T00:00:00+02:00").astimezone(timezone.utc)
                 closing=opening+timedelta(days=1)
                 total=1 if day=="2026-11-25" else 2
                 totals={k:{"positive_kwh":str(v),"negative_kwh":"0"} for k,v in {"pv":4,"load":8,"battery":1,"grid":2,"generator":total}.items()}
-                s={"state":"estimated","covered_seconds":86400,"excluded_seconds":0,"coverage_pct":100,"elapsed_days":1,"available_days":1,"totals":totals,"incoming_kwh":str(7+total),"outgoing_kwh":"8","residual_kwh":str(total-1),"days":[{"date":day,"state":"estimated","covered_seconds":86400,"elapsed_seconds":86400,"data_end_utc":closing.isoformat(),"snapshot_utc":closing.isoformat()}]}
-                self.reply({"schema":"rakurs-site-daily-rollup-v2","cache":"persisted_v2","method":"site_common_utc5_barrier_v2","source_signature":"a"*64,"period":"day","date":day,"first":opening.isoformat(),"last":closing.isoformat(),"period_end":closing.isoformat(),"elapsed_seconds":86400,"sign_verified":False,"aggregation_verified":False,"physical_loss_verified":False,"scenarios":{"native_branch_sum":s}})
+                s={"state":"estimated","covered_seconds":86400,"excluded_seconds":0,"coverage_pct":100,"elapsed_days":1,"available_days":1,"totals":totals,"incoming_kwh":str(7+total),"outgoing_kwh":"8","residual_kwh":str(total-1),"days":[{"date":day,"state":"estimated","covered_seconds":86400,"elapsed_seconds":86400,"data_end_utc":closing.isoformat().replace("+00:00","Z"),"snapshot_utc":closing.isoformat().replace("+00:00","Z")}]}
+                self.reply({"schema":"rakurs-site-daily-rollup-v2","cache":"persisted_v2","method":"site_common_utc5_barrier_v2","source_signature":"a"*64,"period":"day","date":day,"first":opening.isoformat().replace("+00:00","Z"),"last":closing.isoformat().replace("+00:00","Z"),"period_end":closing.isoformat().replace("+00:00","Z"),"elapsed_seconds":86400,"sign_verified":False,"aggregation_verified":False,"physical_loss_verified":False,"scenarios":{"native_branch_sum":s}})
                 return
             day=args.get("date",["2026-11-25"])[0]
-            opening=datetime.fromisoformat(day+"T00:00:00+02:00")
+            opening=datetime.fromisoformat(day+"T00:00:00+02:00").astimezone(timezone.utc)
             cutoff=opening+timedelta(hours=12)
             data_end=cutoff-timedelta(minutes=10)
             totals={k:{"positive_kwh":v,"negative_kwh":0} for k,v in {"pv":4,"load":8,"battery":1,"grid":2,"generator":1}.items()}
-            self.reply({"cache":"persisted_v2","period":"day","date":day,"first":opening.isoformat(),"last":cutoff.isoformat(),
+            self.reply({"cache":"persisted_v2","period":"day","date":day,"first":opening.isoformat().replace("+00:00","Z"),"last":cutoff.isoformat().replace("+00:00","Z"),
                         "elapsed_seconds":43200,"scenarios":{"native_branch_sum":{"covered_seconds":39600,"totals":totals,
                         "incoming_kwh":8,"outgoing_kwh":8,"residual_kwh":0,
-                        "days":[{"date":day,"data_end_utc":data_end.isoformat()}]}}})
+                        "days":[{"date":day,"data_end_utc":data_end.isoformat().replace("+00:00","Z")}]}}})
         elif path == "/api/v1/parallel/site-history":
             start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00"))
             end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
