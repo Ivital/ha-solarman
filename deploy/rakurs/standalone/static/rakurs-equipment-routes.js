@@ -2138,7 +2138,7 @@ async function renderGroup(groups, title, cycle) {
     controls.appendChild(metricGroup);
   }
   controls.appendChild(count);
-  if(sharedRoute)main.appendChild(element("p","subtle","Спільна АКБ · дані обох Deye."));
+
   if(groups[0]==="inverter")main.appendChild(element("p","subtle","Адреса Modbus у цьому каталозі — збережене поле інвертора. Налаштований Unit ID каналу наведено в розділі «Керування»."));
   const preferred={pv:["pv_power","pv_energy_today"],battery:["battery_soc","battery_power","battery_voltage","battery_current"],grid:["grid_power","grid_voltage","grid_frequency"],load:["load_power","load_energy_today"],inverter:["inverter_temperature","inverter_power","output_power"]};
   const priority=(preferred[groups[0]]||[]).map(key=>items.find(item=>item.key===key)).filter(Boolean);

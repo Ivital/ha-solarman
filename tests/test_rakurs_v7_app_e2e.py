@@ -1112,7 +1112,7 @@ def run():
                     period.locator("input[type=datetime-local]").first.fill("2026-11-25T02:10")
                     period.locator("input[type=datetime-local]").last.fill("2026-11-25T02:15")
                     period.get_by_role("button",name="Застосувати період").click()
-                    page.wait_for_function("""()=>document.querySelector(".rv7-note")?.textContent.includes("Спільна координата фізичного пакета")&&document.querySelector(".rv7-echarts[data-engine=echarts]")""",timeout=20000)
+                    page.wait_for_function("""()=>document.querySelector(".rv7-note")?.dataset.historyMode==="physical_batch_v1"&&document.querySelector(".rv7-echarts[data-engine=echarts]")""",timeout=20000)
                     assert "Неповних пакетів: 1" in page.locator(".rv7-history-error").inner_text()
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();const lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===3&&s.data[1][1]===null)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const lines=echarts.getInstanceByDom(el).getOption().series;const gen=lines.find(s=>s.id===\'generator\'),pv=lines.find(s=>s.id===\'pv1\');return gen&&gen.data.map(p=>p[0]).join(\',\')===pv.data.map(p=>p[0]).join(\',\')&&gen.data[0][1]===1.234&&gen.data[1][1]===null&&gen.data[2][1]===null;}""")
@@ -1126,7 +1126,7 @@ def run():
                     period.locator("input[type=datetime-local]").first.fill("2026-11-25T02:05")
                     period.locator("input[type=datetime-local]").last.fill("2026-11-25T02:10")
                     period.get_by_role("button",name="Застосувати період").click()
-                    page.wait_for_function("""()=>document.querySelector(".rv7-note")?.textContent.includes("Спільна координата фізичного пакета")&&document.querySelector(".rv7-chart-status")?.textContent.includes("За цей період немає архівних вимірювань")""",timeout=20000)
+                    page.wait_for_function("""()=>document.querySelector(".rv7-note")?.dataset.historyMode==="physical_batch_v1"&&document.querySelector(".rv7-chart-status")?.textContent.includes("За цей період немає архівних вимірювань")""",timeout=20000)
                     detail_requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[before_empty:] if urlsplit(p).path=="/api/v1/history/range"]
                     assert any(q.get("method")==["paired-v1"] for q in detail_requests),detail_requests
                     assert not any(q.get("method")==["aligned-v1"] or q.get("device") for q in detail_requests),detail_requests
@@ -1654,7 +1654,7 @@ def run():
                             page.keyboard.press("Home")
                             assert soc.get_by_role("button",name="Відкрити в архіві").is_disabled()
                             assert "середнє за інтервал" not in page.locator(".period-tooltip").inner_text()
-                            assert "кВт" in page.locator(".period-tooltip").inner_text()
+                            assert "%" in page.locator(".period-tooltip").inner_text()
                             assert page.locator(".full-trends .product-echarts-canvas").evaluate_all("""els=>{const sets=els.map(el=>echarts.getInstanceByDom(el).getOption().series.find(s=>s.id.startsWith('line-'))?.data.map(p=>p[0]).join(','));return sets.length===5&&sets.every(s=>s&&s===sets[0]);}""")
                             assert page.locator(".full-trends .trend-network .product-echarts-canvas").evaluate("""el=>{const s=echarts.getInstanceByDom(el).getOption().series.find(s=>s.id.startsWith(\'line-\'));return s&&[-1.25,0,2.5].every(v=>s.data.some(p=>p[1]===v));}""")
                             print("RAKURS_TREND_SHARED_AXIS_ALL_SERIES=PASS")
