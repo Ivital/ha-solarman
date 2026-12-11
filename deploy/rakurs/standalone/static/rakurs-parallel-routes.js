@@ -118,7 +118,7 @@ async function renderEnergyBalance(cycle,host,devices){
   }
   add(controls,period,date,source,run);
   add(box,element("summary","","Енергетичний баланс · узгоджені інтервали"),controls,out);host.appendChild(box);
-  const labels={pv1:"PV Deye №1",pv2:"PV Deye №2",load_energy_total:"Будинок",grid_import_total:"Імпорт мережі",grid_export_total:"Експорт мережі",battery_charge_total:"Заряд АКБ",battery_discharge_total:"Розряд АКБ"};
+  const labels={pv1:"PV Deye №1",pv2:"PV Deye №2",load_energy_total:"Офіс",grid_import_total:"Імпорт мережі",grid_export_total:"Експорт мережі",battery_charge_total:"Заряд АКБ",battery_discharge_total:"Розряд АКБ"};
   let revision=0;
   const val=v=>v==null?"—":pretty(Number(v),3);
   const invalid=()=>{revision++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Розрахуйте баланс."));};
@@ -140,12 +140,12 @@ async function renderEnergyBalance(cycle,host,devices){
         const fmt=(v)=>v==null?"—":M.formatNumber(v,3)+" кВт·год";
         out.replaceChildren(element("p","subtle","П'ять каналів, включно з GEN MASTER. "+(scope==="native_branch_sum"?"Мережа: сума нативних гілок.":"Мережа: зовнішній CT MASTER.")+" Фізичний напрямок та межа обліку ще не підтверджені. Нев'язка не є виміряними втратами."));
         const stats=element("div","weather-stats");
-        for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд + GEN"],["Витрати",s.outgoing_kwh,"Будинок + експорт + заряд + зворотний GEN"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
+        for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд + GEN"],["Витрати",s.outgoing_kwh,"Офіс + експорт + заряд + зворотний GEN"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
           const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)),element("small","subtle",note));stats.appendChild(tile);
         }
         add(out,stats,element("p","subtle","Покриття: "+val(s.coverage_pct)+"% · "+s.available_days+" / "+s.elapsed_days+" діб із даними · "+val(Number(s.covered_seconds)/3600)+" год покрито · "+val(Number(s.excluded_seconds)/3600)+" год виключено. Підсумок тільки за покритими відрізками, не повний облік за неповного покриття."));
         const tiles=element("div","weather-stats");
-        for(const [label,ch,dir] of [["PV","pv","positive"],["Будинок","load","positive"],["Імпорт мережі","grid","positive"],["Експорт мережі","grid","negative"],["Заряд АКБ","battery","negative"],["Розряд АКБ","battery","positive"],["GEN · вхід","generator","positive"],["GEN · зворотний потік","generator","negative"]]){
+        for(const [label,ch,dir] of [["PV","pv","positive"],["Офіс","load","positive"],["Імпорт мережі","grid","positive"],["Експорт мережі","grid","negative"],["Заряд АКБ","battery","negative"],["Розряд АКБ","battery","positive"],["GEN · вхід","generator","positive"],["GEN · зворотний потік","generator","negative"]]){
           const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(s.totals?.[ch]?.[dir+"_kwh"])));tiles.appendChild(tile);
         }
         out.appendChild(tiles);
@@ -190,7 +190,7 @@ async function renderEnergyBalance(cycle,host,devices){
       if(!data.summary||data.counter_scope!=="branch_gross_sum"){out.replaceChildren(createEmpty("Баланс недоступний","Немає повного розрахунку обох гілок. Повторіть запит."));return;}
       const s=data.summary;out.replaceChildren(element("p","subtle","Баланс за приростами лічильників обох гілок Deye на спільних календарних межах. Імпорт/експорт та заряд/розряд — валова сума гілок, не нетто-облік у спільній точці. Межі можуть бути оцінені. Нев’язка не дорівнює виміряним втратам."));
       const stats=element("div","weather-stats");
-      for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд"],["Витрати",s.outgoing_kwh,"Будинок + експорт + заряд"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
+      for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд"],["Витрати",s.outgoing_kwh,"Офіс + експорт + заряд"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",val(value)+(value==null?"":" кВт·год")),element("small","subtle",note));stats.appendChild(tile);
       }
       add(out,stats,element("p","subtle",s.matched_buckets+" / "+s.expected_buckets+" інтервалів · "+s.exact_intervals+" точних · "+s.estimated_intervals+" оцінених · "+pretty(s.coverage_pct,2)+"% тривалості узгоджених вікон. Підсумки лише за ними."));
@@ -232,10 +232,10 @@ async function renderEnergyBalance(cycle,host,devices){
         const fmtRange=(m,unit)=>m?.lower_pct==null?"—":pretty(Number(m.lower_pct),2)+(Number(m.lower_pct)===Number(m.upper_pct)?"":" – "+pretty(Number(m.upper_pct),2))+unit;
         const bounds=element("div","weather-stats");
         for(const [key,label,note] of [
-          ["pv_to_load","Пряме покриття будинку від PV","Частка навантаження; без приписування розряду АКБ до сонця"],
-          ["pv_retained","Локально залишена PV-енергія","Частка PV, що могла піти в будинок або заряд АКБ"],
+          ["pv_to_load","Пряме покриття офісу від PV","Частка навантаження; без приписування розряду АКБ до сонця"],
+          ["pv_retained","Локально залишена PV-енергія","Частка PV, що могла піти в офіс або заряд АКБ"],
           ["nongrid_to_load","Покриття без прямого імпорту","PV + розряд АКБ; не доказ відновлюваного походження"],
-          ["grid_to_load","Прямий імпорт для будинку","Частка навантаження, яку могла забезпечити мережа"]
+          ["grid_to_load","Прямий імпорт для офісу","Частка навантаження, яку могла забезпечити мережа"]
         ]){
           const m=allocation.metrics?.[key],tile=element("div","weather-stat");
           const energy=m?.lower_kwh==null?"—":val(m.lower_kwh)+" – "+val(m.upper_kwh)+" кВт·год";
@@ -488,7 +488,7 @@ async function renderParallel(cycle) {
   add(evidence,element("summary","","Свіжість ключових показників"),freshnessNote);
   for(const name of ["Показник","Значення","Стан","Фактичні вимірювання · Київ","Давність, с"])evidenceRow.appendChild(element("th","",name));evidenceHead.appendChild(evidenceRow);
   const fields=()=>[["PV · Deye №1",snapshot.sources[0]?.reading],["PV · Deye №2",snapshot.sources[1]?.reading],
-    ...[["pv_power","PV · сума"],["load_power","Будинок"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","SOC MASTER"],["battery_current","Струм АКБ"],["generator_power","GEN MASTER"]].map(([k,label])=>[label,system.values[k]])];
+    ...[["pv_power","PV · сума"],["load_power","Офіс"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","SOC MASTER"],["battery_current","Струм АКБ"],["generator_power","GEN MASTER"]].map(([k,label])=>[label,system.values[k]])];
   const states={fresh:"Свіжий запис",stale:"Застарілий запис",missing:"Немає підтверджених даних",invalid_time:"Некоректний час"};
   const freshnessRows=fields().map(([label,value])=>{
     const tr=element("tr","");
