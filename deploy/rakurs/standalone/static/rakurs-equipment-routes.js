@@ -1863,7 +1863,10 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   if(!isBattery){
     const prefix=type==="inverter"?"output":type,box=element("section","product-analytics phase-summary");
     const phaseKey=(n,suffix)=>type==="load"&&suffix==="power"?"load_consumption_l"+n+"_power":prefix+"_l"+n+"_"+suffix;
-    box.appendChild(element("h2","","Три фази"));
+    const sourceSlot=["grid","load"].includes(type)?1:state.selectedSlotNo;
+    const heading=element("h2","","Три фази");heading.title="Локальні фазні вимірювання · Deye №"+sourceSlot;
+    box.appendChild(heading);box.dataset.sourceSlot=String(sourceSlot);
+    box.appendChild(element("p","subtle","Локальні фазні вимірювання · Deye №"+sourceSlot));
     const grid=element("div","product-phase-grid"),phaseRows=new Map();
     for(let n=1;n<=3;n++){
       const card=element("article","product-phase-card");card.appendChild(element("h3","","L"+n));
