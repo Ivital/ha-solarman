@@ -164,7 +164,7 @@
       config.status?.register_semantics_verified===true&&reportedFresh&&
       SHARED_KEYS.every(key=>reports[key].comparison.status==="aligned"&&!reports[key].conflict));
     const freshPhysical=item=>item.valid&&item.physical_source&&item.register_verified&&item.reported_quality==="good"&&fresh(item.observed_at_utc,now);
-    const partialLive=Boolean(config.status?.collector_active===true&&validReadings.some(freshPhysical));
+    const partialLive=Boolean(config.status?.collector_active===true&&validReadings.some(r=>freshPhysical(r)&&devices.some(d=>d.device_key===r.device_key&&!d.telemetry_error)));
     const isLive=systemVerified||partialLive;
     const ctx={isLive,now};
     for(const pv of sources)pv.reading={...pv.reading,quality:quality(pv.reading,ctx)};
@@ -968,6 +968,17 @@
     }
     return Object.freeze({state,at:null,lastAt:null,batchId:null,values:Object.freeze(values),balance:{state:"missing",physical_verified:false}});
   }
+  // Earliest expiry of any accepted core measurement or physical batch.
+  // A missing GEN reading must not keep the other channels marked live.
+  function nextLiveExpiry(snap,now){
+    if(!snap||snap.archive_pair_requested||snap.archive_pair||!Number.isFinite(now))return null;
+    const times=[...snap.sources.map(x=>x.reading),...Object.values(snap.reports).map(r=>r.reading)]
+      .filter(r=>r.valid&&r.physical_source&&r.register_verified&&r.reported_quality==="good")
+      .map(r=>Date.parse(r.observed_at_utc));
+    if(snap.live_pair)times.push(Date.parse(snap.live_pair.at));
+    const remaining=times.map(t=>t+120001-now).filter(t=>Number.isFinite(t)&&t>0);
+    return remaining.length?Math.min(...remaining):null;
+  }
   function telemetryState(snap){
     const system=systemProjection(snap);
     const link=snap.collector_active===true?"Опитування активне":snap.collector_active===false?"Опитування неактивне":"Стан опитування невідомий";
@@ -1107,6 +1118,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,nextLiveExpiry,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
