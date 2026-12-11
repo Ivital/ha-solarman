@@ -1371,7 +1371,13 @@ def run():
                 cancel_page.wait_for_function("window.__heldHistory",timeout=20000)
                 cancel_page.evaluate("location.hash='#/events'")
                 cancel_page.wait_for_function("window.__abortedHistory",timeout=5000)
-                cancel_page.locator(".event-row").first.wait_for(timeout=20000)
+                # Both event endpoints deliberately return empty arrays in this fixture.
+                # Verify successful completion of the new route, not merely its skeleton.
+                cancel_page.get_by_text("Подій обладнання поки немає",exact=True).wait_for(timeout=20000)
+                cancel_page.get_by_text("Завантаження не зафіксовані",exact=True).wait_for(timeout=20000)
+                assert cancel_page.locator(".event-summary .event-count-card strong").all_text_contents()==["0","0"]
+                assert cancel_page.locator(".full-trends").count()==0
+                assert cancel_page.locator("body").get_attribute("data-route")=="events"
                 cancel_context.close()
                 print("RAKURS_V166_OBSOLETE_ROUTE_READ_ABORT=PASS")
                 # Same commissioned pair on the parallel route, not independent latest.
