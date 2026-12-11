@@ -1562,15 +1562,16 @@ async function fetchRegisteredProfile() {
   bootPair=null;
   return initial||await api("/parallel");
 }
-async function fetchParallelDevices(cycle,pairedRequested=state.route==="overview") {
+async function fetchParallelDevices(cycle,pairedRequested=state.route==="overview",siteRequested=false) {
   // A snapshot is a single fresh read, not a client-side telemetry cache.
   if(snapshotSupported){
     try{
-      const snap=await api("/parallel/snapshot"+(pairedRequested?"?paired=1&mppt=1&generator=1":""));
+      const snap=await api("/parallel/snapshot"+(pairedRequested?"?paired=1&mppt=1&generator=1"+(siteRequested?"&site=1":""):""));
       if(!current(cycle))return null;
       if(snap.snapshot_api!==1||!Array.isArray(snap.devices))throw Error("Invalid snapshot");
       return normalizedTwinDevices(snap.devices).map(d=>({...d,values:d.values||{},
         ...(pairedRequested?{paired_snapshot:snap.paired_snapshot??null}:{}),
+        ...(siteRequested?{site_measurement:snap.paired_snapshot?.state==="available"&&snap.paired_snapshot?.wire_verified===true&&snap.site_measurement?.batch_id===snap.paired_snapshot.batch_id?snap.site_measurement:null}:{}),
         telemetry_error:!!d.telemetry_error}));
     }catch(error){
       if(!current(cycle))return null;
@@ -1669,7 +1670,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-4565d78dbf867882":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-dd4593239a0ea92d":key==="equipment"?"git-383b0de5e34c1a0f":key==="parallel"?"git-daedc19c6b52179f":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-4565d78dbf867882":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-dd4593239a0ea92d":key==="equipment"?"git-64fe53d45978a5c1":key==="parallel"?"git-daedc19c6b52179f":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
