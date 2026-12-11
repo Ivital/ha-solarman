@@ -960,6 +960,7 @@
     const button=h("button","rv7-range",label);
     button.type="button";button.setAttribute("aria-pressed",String(hours===value));
     button.addEventListener("click",()=>{
+     if(hasRange&&!explicitSelection&&followingLiveRange)endTime=latest;
      hours=value;startTime=endTime-hours*3600000;if(hasRange)config.setRange?.(startTime,endTime);savePreferences();chosenTime=null;explicitSelection=hasRange&&endTime!==latest;
      if(!explicitSelection&&typeof onRestore==="function")onRestore();
      drawRanges();fetchSeries();
@@ -972,10 +973,11 @@
   let followingLiveRange=hasRange&&!explicitSelection&&endTime===latest,lastHistoryEnd=endTime;
   scope.updateHistorySnapshot=next=>{
    const observed=Date.parse(next.updated_at_utc);
+   snap=next;
    if(!Number.isFinite(observed)||observed<=latest)return;
    if(endTime!==lastHistoryEnd)followingLiveRange=endTime===latest;
    const follow=hasRange&&!explicitSelection&&followingLiveRange;
-   snap=next;latest=observed;
+   latest=observed;
    if(hasRange)day.max=kyivDay(latest);
    // Do not rebuild a 24-hour query on every poll. The existing graph is
    // kept until a full additional five-minute interval is available.
@@ -1189,7 +1191,7 @@
     diagramCard.querySelector(".rv7-card-meta").textContent=
       "Архів · "+M.ukTime(timestamp);
    },()=>{
-    displayed=snap;if(snap.updated_at_utc)config.onArchiveDay?.(kyivDay(snap.updated_at_utc),snap.updated_at_utc);statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";
+    snap=M.snapshot(config);displayed=snap;if(snap.updated_at_utc)config.onArchiveDay?.(kyivDay(snap.updated_at_utc),snap.updated_at_utc);statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";
     statuses.firstChild.className="rv7-pill is-"+snap.data_state;
     statuses.firstChild.textContent=M.telemetryState(snap).data;paint();
     diagramCard.querySelector(".rv7-card-meta").textContent=
