@@ -17,7 +17,7 @@ test "$(git branch --show-current)" = main
 test -z "$(git status --porcelain)"
 git merge-base --is-ancestor "$BASE" "$EXPECTED"
 # Reject unrelated runtime changes in this narrowly scoped release.
-EXPECTED_DIFF=$(printf '%s\n' "$PREFIX"/{ops/deploy_v166_phase_ct_main.sh,templates/index.html,static/rakurs-equipment-routes.js,static/app-parallel-twin-20261125.js,static/app.js,static/app-stable-20261124.js} | LC_ALL=C sort)
+EXPECTED_DIFF=$(printf '%s\n' "$PREFIX"/{ops/deploy_v166_phase_ct_main.sh,templates/index.html,static/rakurs-equipment-routes.js,static/rakurs-parallel-routes.js,static/rakurs-v7.js,static/rakurs-v7-model.js,static/rakurs-product-charts.js,static/app-parallel-twin-20261125.js,static/app.js,static/app-stable-20261124.js} | LC_ALL=C sort)
 test "$(git diff --name-only "$BASE" "$EXPECTED" -- "$PREFIX" | LC_ALL=C sort)" = "$EXPECTED_DIFF"
 case "$(git rev-parse HEAD)" in "$BASE"|"$EXPECTED") ;; *) echo UNEXPECTED_LOCAL_HEAD; exit 1;; esac
 # Require the approved helper itself from the same main commit.
@@ -39,7 +39,7 @@ BACKUP=
 ARMED=0
 OLD=(templates/index.html)
 NEW=()
-PRIMARY=(rakurs-equipment-routes.js app-parallel-twin-20261125.js)
+PRIMARY=(rakurs-equipment-routes.js rakurs-parallel-routes.js rakurs-v7.js rakurs-v7-model.js rakurs-product-charts.js app-parallel-twin-20261125.js)
 ALIASES=(app.js app-stable-20261124.js)
 ASSETS=("${PRIMARY[@]}" "${ALIASES[@]}")
 gituser(){ runuser -u "$OPERATOR" -- git -C "$REPO" "$@"; }
@@ -157,10 +157,10 @@ def blob(path):
     b=path.read_bytes()
     return "git-"+hashlib.sha1(f"blob {len(b)}\0".encode()+b).hexdigest()[:16]
 html=(root/"templates/index.html").read_text()
-for f in ("app-parallel-twin-20261125.js",):
+for f in ("app-parallel-twin-20261125.js","rakurs-v7.js","rakurs-v7-model.js","rakurs-product-charts.js"):
     assert f'/static/{f}?v={blob(root/"static"/f)}' in html
 app=(root/"static/app-parallel-twin-20261125.js").read_text()
-for route in ("equipment",):
+for route in ("equipment","parallel"):
     assert 'key==="'+route+'"?"'+blob(root/"static"/("rakurs-"+route+"-routes.js"))+'"' in app
 print("STAGED_ASSET_VERSIONS=PASS")
 PY
