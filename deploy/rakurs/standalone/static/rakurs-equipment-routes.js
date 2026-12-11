@@ -1998,10 +1998,12 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   return {keys:[...cards.keys(),"battery_power"],paint:next=>{paintCurrent(next);refreshEstimate?.(next);}};
 }
 function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,anchor=null){
-  const preferred={pv:["pv_power","pv1_power","pv2_power","pv1_voltage","pv2_voltage","pv1_current","pv2_current"],battery:["battery_soc","battery_soh","battery_power","battery_voltage","battery_temperature","bms_soc","bms_voltage","bms_temperature","bms_current","bms_charge_voltage","bms_charge_current","bms_discharge_current","bms_max_charge_current","bms_max_discharge_current"],grid:["grid_power","grid_frequency","grid_l1_voltage","grid_l2_voltage","grid_l3_voltage"],load:["load_power","load_l1_power","load_l2_power","load_l3_power"],inverter:["inverter_temperature","output_power","output_l1_current","output_l2_current","output_l3_current","generator_total_hours","generator_day_hours"],generator:["generator_total_hours","generator_day_hours"]};
+  const preferred={pv:["pv_power","pv1_power","pv2_power","pv1_voltage","pv2_voltage","pv1_current","pv2_current"],battery:["battery_soc","battery_soh","battery_power","battery_voltage","battery_temperature","bms_soc","bms_voltage","bms_temperature","bms_current","bms_charge_voltage","bms_charge_current","bms_discharge_current","bms_max_charge_current","bms_max_discharge_current"],grid:["grid_power","grid_frequency","grid_l1_voltage","grid_l2_voltage","grid_l3_voltage","grid_l1_power","grid_l2_power","grid_l3_power","ct1_power","ct2_power","ct3_power","external_ct1_power","external_ct2_power","external_ct3_power","ct1_current","ct2_current","ct3_current"],load:["load_power","load_consumption_l1_power","load_consumption_l2_power","load_consumption_l3_power","load_l1_voltage","load_l2_voltage","load_l3_voltage"],inverter:["inverter_temperature","output_power","output_l1_current","output_l2_current","output_l3_current","generator_total_hours","generator_day_hours"],generator:["generator_total_hours","generator_day_hours"]};
   const options=(preferred[groups[0]]||[]).filter(key=>!key.startsWith("generator_")).map(key=>items.find(i=>i.key===key)).filter(i=>i&&known.has(i.key));if(!options.length)return;
   const panel=element("details","product-analytics product-equipment-history");panel.appendChild(element("summary","","Динаміка параметрів"));
-  const select=element("select","");select.setAttribute("aria-label","Показник обладнання");for(const i of options){const opt=element("option","",i.label);opt.value=i.key;select.appendChild(opt);}select.value=options[0].key;
+  const localHistory=key=>!!sharedDevice&&["grid","load"].includes(groups[0])&&equipmentSourcePolicy(key,true)==="reference_local";
+  const historyLabel=i=>i.label+(localHistory(i.key)?" · Deye №1":"");
+  const select=element("select","");select.setAttribute("aria-label","Показник обладнання");for(const i of options){const opt=element("option","",historyLabel(i));opt.value=i.key;select.appendChild(opt);}select.value=options[0].key;
   const period=element("select","");period.setAttribute("aria-label","Період обладнання");for(const [v,label] of [[24,"24 години"],[72,"3 доби"],[168,"7 діб"]]){const opt=element("option","",label);opt.value=String(v);period.appendChild(opt);}const custom=element("option","","Спільний інтервал");custom.value="custom";period.appendChild(custom);
   function reflectPeriod(){
     const active=ranges.analysis||ranges.overview;
@@ -2027,8 +2029,9 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,
         r=await api((active?"/history/range?key="+encodeURIComponent(key)+"&"+rangeQuery(active):"/history?key="+encodeURIComponent(key)+"&hours="+period.value+"&anchor=latest")+"&resolution=auto"+(sharedDevice?"&device="+encodeURIComponent(sharedDevice):""));
       }
       if(current(cycle)&&token===revision&&panel.open){
-        const label=common?(options.find(x=>x.key===key)?.label||key):r.history_source==="verified_modbus_fields"?options.find(x=>x.key===key)?.label:undefined;
-        const chart=interactiveChart(r.points||[],common?"кВт":r.signal?.unit||options.find(x=>x.key===key)?.unit||"",{key,...(common?{...range,label,maxGap:300000}:active||{}),...(r.history_source==="verified_modbus_fields"?{label,...(r.resolution==="raw"?{maxGap:120000}:{})}:{})});
+        const metric=options.find(x=>x.key===key);
+        const label=common?(metric?.label||key):localHistory(key)&&metric?historyLabel(metric):r.history_source==="verified_modbus_fields"?metric?.label:undefined;
+        const chart=interactiveChart(r.points||[],common?"кВт":r.signal?.unit||options.find(x=>x.key===key)?.unit||"",{key,...(common?{...range,label,maxGap:300000}:{...(active||{}),...(localHistory(key)?{label}:{})}),...(r.history_source==="verified_modbus_fields"?{label,...(r.resolution==="raw"?{maxGap:120000}:{})}:{})});
         body.replaceChildren(chart);
 
         if(r.history_source==="verified_modbus_fields")body.appendChild(element("p","subtle","Архів підтверджених звітів Modbus · чинна ревізія декодера · первинний час вимірювання"+(key==="bms_current"?" · напрямок струму не підтверджено":"")+(r.resolution==="extrema"?" · фактичні піки та мінімуми":"")+"."));
