@@ -163,6 +163,15 @@ function message(title, detail, warning) {
   main.appendChild(box);
 }
 const inFlightReads=new Map();
+const readControllers=new Map();
+function abortObsoleteReads(cycle){
+  for(const [key,entry] of readControllers){
+    if(entry.cycle!==cycle){
+      readControllers.delete(key);
+      entry.controller.abort();
+    }
+  }
+}
 let snapshotSupported=false,bootPair=null,bootStatus=null;
 function decodeChartPayload(data){
   if(data?.point_format!=="compact-v1")return data;
@@ -189,12 +198,17 @@ async function api(path, options = {}) {
   // Deduplicate concurrent identical reads only, never cache telemetry or POST.
   const key=options.body?null:state.cycle+"|"+url;
   if(key&&inFlightReads.has(key))return inFlightReads.get(key);
-  const pending=performRequest(url,options);
-  if(key)inFlightReads.set(key,pending);
-  try{return await pending;}finally{if(key&&inFlightReads.get(key)===pending)inFlightReads.delete(key);}
-}
-async function performRequest(url, options) {
   const controller=typeof AbortController==="function"?new AbortController():null;
+  const pending=performRequest(url,options,controller);
+  if(key){
+    inFlightReads.set(key,pending);
+    if(controller)readControllers.set(key,{controller,cycle:state.cycle});
+  }
+  try{return await pending;}finally{
+    if(key&&inFlightReads.get(key)===pending){inFlightReads.delete(key);readControllers.delete(key);}
+  }
+}
+async function performRequest(url, options, controller) {
   const timer=controller&&typeof window.setTimeout==="function"?window.setTimeout(()=>controller.abort(),15000):null;
   try {
   const response = await fetch(url, {cache:"no-store",credentials:"same-origin",signal:controller?.signal,
@@ -816,13 +830,29 @@ function readSiteHistory(range,scope,cycle){
   pending.catch(()=>{if(siteHistoryReads.get(key)===pending)siteHistoryReads.delete(key);});
   return pending;
 }
-const trendAlignedReads=new Map();let trendAlignedCycle=null;
-function readTrendAligned(range,cycle){
-  if(trendAlignedCycle!==cycle){trendAlignedReads.clear();trendAlignedCycle=cycle;}
-  const key=range.start+"|"+range.end;
+// The Graphs route's exact, bounded archive chunks are immutable for this
+// render cycle. All consumers validate the same response independently.
+// No sharing with live overview refresh or across periods/navigation.
+const trendAlignedReads=new Map(),trendArchiveChunks=new Map();let trendAlignedCycle=null;
+function readTrendAligned(range,cycle,branch=false){
+  if(!current(cycle))return Promise.reject(Error("Cancelled history"));
+  if(trendAlignedCycle!==cycle){trendAlignedReads.clear();trendArchiveChunks.clear();trendAlignedCycle=cycle;}
+  const key=(branch?"branch|":"system|")+range.start+"|"+range.end;
   if(trendAlignedReads.has(key))return trendAlignedReads.get(key);
-  const pending=readSystemHistory(range,()=>!current(cycle));trendAlignedReads.set(key,pending);
-  pending.catch(()=>{if(trendAlignedReads.get(key)===pending)trendAlignedReads.delete(key);});return pending;
+  function chunk(start,end){
+    if(!current(cycle))return Promise.reject(Error("Cancelled history"));
+    const k=start+"|"+end;
+    if(trendArchiveChunks.has(k))return trendArchiveChunks.get(k);
+    const pending=api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end));
+    trendArchiveChunks.set(k,pending);
+    pending.catch(()=>{if(trendArchiveChunks.get(k)===pending)trendArchiveChunks.delete(k);});
+    return pending;
+  }
+  const model=window.RakursV7Model;
+  const pending=(branch?model.loadBranchHistory:model.loadAlignedHistory)(chunk,range.start,range.end,()=>!current(cycle));
+  trendAlignedReads.set(key,pending);
+  pending.catch(()=>{if(trendAlignedReads.get(key)===pending){trendAlignedReads.delete(key);trendArchiveChunks.clear();}});
+  return pending;
 }
 async function readSystemHistory(range,cancelled=()=>false){
   const model=window.RakursV7Model;
@@ -1616,7 +1646,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-5a24b07443e5a095":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-dd4593239a0ea92d":key==="equipment"?"git-ed45b5aeea80ce2b":key==="parallel"?"git-4e6a036879156ff3":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-37e6fa90c24c0931":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-dd4593239a0ea92d":key==="equipment"?"git-ed45b5aeea80ce2b":key==="parallel"?"git-4e6a036879156ff3":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -1675,6 +1705,7 @@ function settingsField(form, label, value, kind = "text", choices = []) {
 
 async function render() {
   const cycle = ++state.cycle;
+  abortObsoleteReads(cycle);
   state.route = activeRoute();
   const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input");
   if(minuteInput){minuteForm.hidden=true;minuteForm.onsubmit=null;minuteInput.oninput=null;minuteInput.setCustomValidity("");const result=minuteForm.querySelector("output");if(result)result.textContent="";}
