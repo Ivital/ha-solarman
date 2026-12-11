@@ -1578,6 +1578,7 @@ def run():
                             assert comparison.locator(".product-echarts-canvas").evaluate(same_axis)
                             requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[soc_calls:] if urlsplit(p).path=="/api/v1/history/range"]
                             assert not any(q.get("device") and q.get("key")==["battery_soc"] for q in requests)
+                            assert not any(q.get("method")==["aligned-v1"] for q in requests),requests
                             page.wait_for_selector(".product-energy-row")
                             assert page.locator(".product-energy-row").count()==12
                             assert page.evaluate("""()=>{const sections=['.full-trends','.product-device-comparison','.hourly-balance','.rakurs-energy-section','.product-counter-report'].map(s=>document.querySelector('#content '+s));return sections.every(Boolean)&&sections.slice(1).every((node,i)=>!!(sections[i].compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING));}""")
@@ -1594,6 +1595,7 @@ def run():
                                 assert comparison.locator(".product-echarts-canvas").evaluate(same_axis)
                                 requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[comparison_calls:] if urlsplit(p).path=="/api/v1/history/range"]
                                 assert not any(q.get("device") and q.get("key")==[key] for q in requests)
+                                assert not any(q.get("method")==["aligned-v1"] for q in requests),requests
                             # Engineering-only measurements retain original timestamps.
                             comparison_calls=len(server.calls)
                             page.get_by_label("Показник порівняння").select_option("output_power")
