@@ -1898,7 +1898,8 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
       }grid.appendChild(card);
     }box.appendChild(grid);
     const deviation=element("p","subtle"),phaseCharts=element("div","product-phase-charts"),diagnostics=element("div","subtle phase-diagnostics");
-    const totalKey=type==="grid"?"grid_power":type==="load"?"load_consumption_power":"output_power";
+    // p3_0211 is bound to load_power in the commissioned profile; values here are the local /latest records, not sharedLiveReports.
+    const totalKey=type==="grid"?"grid_power":type==="load"?"load_power":"output_power";
     const phaseKeys=[1,2,3].map(n=>phaseKey(n,"power"));
     const evidenceLabel=p=>p.state==="incomplete"?"Підтверджені записи: "+p.count+"/"+p.expected:p.state==="unaligned"?"Різні часові мітки":p.state==="stale"?"Неактуальні записи":"Дані доступні";
     add(box,deviation,phaseCharts,diagnostics);
