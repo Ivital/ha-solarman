@@ -5,7 +5,7 @@
     "audit": "Причини відсутнього запису, V166, 146 pages"
   },
   "baseline": "f8196ba3aa3fea206b1f3ccad7806f90549e577c",
-  "installed": "60ac5442eb240ed51c6c57a499050c00037b86bb",
+  "installed": "842c80a6db5652ed8be021247cdb451e9fbb1892",
   "source_counts": {
     "RECOVERED_VERBATIM": 250,
     "SOURCE_MISSING": 104,
@@ -35,15 +35,15 @@
     },
     "G6": {
       "status": "PARTIAL",
-      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI.; 417d14ce contextual diagnostics deployed. Candidate adds V2 comparisons and export, common formatting and key-field freshness.; 62ad77d3 comparison/export deployed. Candidate adds physical resource comparison with elapsed support, absolute linked zoom and dynamic age of loaded readings.; Shared archive context candidate: History adopts authoritative API bounds even on direct navigation; Archive publishes direct/deep-link/shift/reset/hour query windows and uses common rangeQuery for chart and CSV. Targeted browser regression added; CI and runtime acceptance pending.; Candidate: parallel live shared strip, balance, device readings and evidence; equipment priority highlights on PV, battery, grid, load, inverter refresh every 30 seconds without archive re-render. Paired invalid/missing data not promoted to live values; hidden page skips reads. Browser regression added; full technical catalogs and other live panels remain open; CI/runtime pending.; Candidate BMS live current cards and capacity estimate refresh in existing 30s route tick, preserve module archive DOM and user inputs; no extra cell/history requests. Physical acceptance pending.; BMS live refresh deployed 0b233a4b. Candidate in-place three-phase summary/visible catalog updates on existing 30s timer, up to 24 keys per sequential request, verified generator projections, archive cursor and module records unchanged; browser and live acceptance pending.; Candidate common equipment catalog values from canonical pair projection with no local substitution; explicit local/CT/BMS/GEN source labels; phase readings remain reference-local, not site totals."
+      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI.; 417d14ce contextual diagnostics deployed. Candidate adds V2 comparisons and export, common formatting and key-field freshness.; 62ad77d3 comparison/export deployed. Candidate adds physical resource comparison with elapsed support, absolute linked zoom and dynamic age of loaded readings.; Shared archive context candidate: History adopts authoritative API bounds even on direct navigation; Archive publishes direct/deep-link/shift/reset/hour query windows and uses common rangeQuery for chart and CSV. Targeted browser regression added; CI and runtime acceptance pending.; Candidate: parallel live shared strip, balance, device readings and evidence; equipment priority highlights on PV, battery, grid, load, inverter refresh every 30 seconds without archive re-render. Paired invalid/missing data not promoted to live values; hidden page skips reads. Browser regression added; full technical catalogs and other live panels remain open; CI/runtime pending.; Candidate BMS live current cards and capacity estimate refresh in existing 30s route tick, preserve module archive DOM and user inputs; no extra cell/history requests. Physical acceptance pending.; BMS live refresh deployed 0b233a4b. Candidate in-place three-phase summary/visible catalog updates on existing 30s timer, up to 24 keys per sequential request, verified generator projections, archive cursor and module records unchanged; browser and live acceptance pending.; Candidate common equipment catalog values from canonical pair projection with no local substitution; explicit local/CT/BMS/GEN source labels; phase readings remain reference-local, not site totals.; Candidate explicit internal/external CT readings, exact-time verified fresh three-phase sum, local total residual and voltage deviation, mixed sign flag with no polarity inference. Physical sign, actual availability, and time-series zero-export compliance remain open."
     },
     "G7": {
       "status": "PARTIAL",
-      "evidence": "62ad77d3 full CI PASS: release gate 48740807576 and infrastructure 48740807511. Current candidate pending.; b32dd07c full main CI PASS: 48756950316 and 48756950293; RAKURS_DIRECT_HISTORY_AND_ARCHIVE_QUERY_CONTEXT=PASS, RAKURS_LINKED_PRODUCT_ZOOM=PASS.; 4c976b26 full main CI PASS 48760370701/48760370542; RAKURS_V166_ROUTE_LIVE_REFRESH_WITHOUT_ARCHIVE_REBUILD=PASS. Candidate request efficiency tests pending.; 0ff77c14 full main CI PASS 48764656717/48764656826; RAKURS_V166_OBSOLETE_ROUTE_READ_ABORT=PASS.; 57d1efb6 full main CI PASS 48767009720/48767009810; common history 17/17 unit tests.; 74e45b13 full main CI PASS 48770993172/48770993162; compact history and clean chart labels.; 0b233a4b full main CI PASS 48777273740/48777273914.; 60ac5442 full main CI PASS 48779001226/48779001203."
+      "evidence": "62ad77d3 full CI PASS: release gate 48740807576 and infrastructure 48740807511. Current candidate pending.; b32dd07c full main CI PASS: 48756950316 and 48756950293; RAKURS_DIRECT_HISTORY_AND_ARCHIVE_QUERY_CONTEXT=PASS, RAKURS_LINKED_PRODUCT_ZOOM=PASS.; 4c976b26 full main CI PASS 48760370701/48760370542; RAKURS_V166_ROUTE_LIVE_REFRESH_WITHOUT_ARCHIVE_REBUILD=PASS. Candidate request efficiency tests pending.; 0ff77c14 full main CI PASS 48764656717/48764656826; RAKURS_V166_OBSOLETE_ROUTE_READ_ABORT=PASS.; 57d1efb6 full main CI PASS 48767009720/48767009810; common history 17/17 unit tests.; 74e45b13 full main CI PASS 48770993172/48770993162; compact history and clean chart labels.; 0b233a4b full main CI PASS 48777273740/48777273914.; 60ac5442 full main CI PASS 48779001226/48779001203.; 842c80a6 full main CI PASS 48780321554/48780321601."
     },
     "G8": {
       "status": "PARTIAL",
-      "evidence": "62ad77d3 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-comparison.Oe2DQk1h, HTTPS equality and seven active units, no schema/Modbus/deployment writes. Physical acceptance pending.; b32dd07c deployed 2026-12-11, V166_ARCHIVE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets matched, 7 active units, no MySQL/Modbus writes; backup /var/backups/rakurs-resource.NxuppPGc. Live browser data acceptance pending.; 4c976b26 deployed 2026-12-11 V166_LIVE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 5 HTTPS assets matched, 7 active units, backup /var/backups/rakurs-resource.lvDAi92o; physical browser acceptance pending.; 0ff77c14 deployed V166_HISTORY_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets, 7 active services, backup /var/backups/rakurs-resource.X1sxXm5r; performance report RAKURS-V166-PERFORMANCE-20261211-124058.log.; 57d1efb6 deployed V166_PARALLEL_HISTORY_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets, 7 active services, backup /var/backups/rakurs-resource.6csJqKJm.; 74e45b13 deployed V166_COMPACT_CLEAN_MAIN_DEPLOY=PASS EXIT_STATUS=0, 8 HTTPS assets, 7 active services, backup /var/backups/rakurs-resource.ryuu6jWB, report RAKURS-V166-COMPACT-CLEAN-DEPLOY-20261211-131736.log.; 0b233a4b deployed V166_BMS_LIVE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets, 7 services, backup /var/backups/rakurs-resource.kx2tDEDk, log RAKURS-V166-BMS-LIVE-DEPLOY-20261211-135915.log.; 60ac5442 deployed V166_EQUIPMENT_REFRESH_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets, 7 services, backup /var/backups/rakurs-resource.LUkKSXAu, log RAKURS-V166-EQUIPMENT-REFRESH-DEPLOY-20261211-140827.log."
+      "evidence": "62ad77d3 deployment PASS, EXIT_STATUS=0, backup /var/backups/rakurs-comparison.Oe2DQk1h, HTTPS equality and seven active units, no schema/Modbus/deployment writes. Physical acceptance pending.; b32dd07c deployed 2026-12-11, V166_ARCHIVE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets matched, 7 active units, no MySQL/Modbus writes; backup /var/backups/rakurs-resource.NxuppPGc. Live browser data acceptance pending.; 4c976b26 deployed 2026-12-11 V166_LIVE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 5 HTTPS assets matched, 7 active units, backup /var/backups/rakurs-resource.lvDAi92o; physical browser acceptance pending.; 0ff77c14 deployed V166_HISTORY_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets, 7 active services, backup /var/backups/rakurs-resource.X1sxXm5r; performance report RAKURS-V166-PERFORMANCE-20261211-124058.log.; 57d1efb6 deployed V166_PARALLEL_HISTORY_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets, 7 active services, backup /var/backups/rakurs-resource.6csJqKJm.; 74e45b13 deployed V166_COMPACT_CLEAN_MAIN_DEPLOY=PASS EXIT_STATUS=0, 8 HTTPS assets, 7 active services, backup /var/backups/rakurs-resource.ryuu6jWB, report RAKURS-V166-COMPACT-CLEAN-DEPLOY-20261211-131736.log.; 0b233a4b deployed V166_BMS_LIVE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets, 7 services, backup /var/backups/rakurs-resource.kx2tDEDk, log RAKURS-V166-BMS-LIVE-DEPLOY-20261211-135915.log.; 60ac5442 deployed V166_EQUIPMENT_REFRESH_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets, 7 services, backup /var/backups/rakurs-resource.LUkKSXAu, log RAKURS-V166-EQUIPMENT-REFRESH-DEPLOY-20261211-140827.log.; 842c80a6 deployed V166_SHARED_SOURCE_MAIN_DEPLOY=PASS EXIT_STATUS=0, 4 HTTPS assets, 7 services, backup /var/backups/rakurs-resource.HmEqLlaL, log RAKURS-V166-SHARED-SOURCE-DEPLOY-20261211-141747.log."
     }
   },
   "items": [
@@ -1304,7 +1304,8 @@
       "priority": "Критичний",
       "pdf_page": 71,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 168,
@@ -1312,7 +1313,8 @@
       "priority": "Критичний",
       "pdf_page": 71,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 169,
@@ -1328,7 +1330,8 @@
       "priority": "Високий",
       "pdf_page": 71,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 171,
@@ -1368,7 +1371,8 @@
       "priority": "Високий",
       "pdf_page": 71,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 176,
@@ -1400,7 +1404,8 @@
       "priority": "Високий",
       "pdf_page": 71,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 180,
@@ -1432,7 +1437,8 @@
       "priority": "Високий",
       "pdf_page": 79,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 184,
@@ -1448,7 +1454,8 @@
       "priority": "Високий",
       "pdf_page": 79,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 186,
@@ -1456,7 +1463,8 @@
       "priority": "Високий",
       "pdf_page": 79,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 187,
@@ -2412,7 +2420,8 @@
       "priority": "Критичний",
       "pdf_page": 134,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 313,
@@ -2420,7 +2429,8 @@
       "priority": "Критичний",
       "pdf_page": 134,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 314,
@@ -2468,7 +2478,8 @@
       "priority": "Критичний",
       "pdf_page": 145,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 320,
@@ -2484,7 +2495,8 @@
       "priority": "Високий",
       "pdf_page": 145,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate local phase evidence and internal/external CT distinction, exact timestamps, verified decoder/units/freshness, no sign reversal. Runtime data availability, physical mapping and historical checks remain open."
     },
     {
       "id": 322,
