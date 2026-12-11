@@ -1323,10 +1323,23 @@ def run():
                 # Verify in-place refresh using the actual route and a shortened
                 # route-local timer, without accelerating archive timers.
                 live_context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
-                live_context.add_init_script("""()=>{const native=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>native(fn,fn?.name==='liveTick'&&ms===30000?500:ms,...args);}""")
+                live_context.add_init_script("""(()=>{const native=window.setTimeout.bind(window);
+                    window.__routeLiveTimers=0;
+                    window.setTimeout=(fn,ms,...args)=>{
+                        if(fn?.name==='liveTick'&&ms===30000){
+                            window.__routeLiveTimers++;
+                            return native(fn,500,...args);
+                        }
+                        return native(fn,ms,...args);
+                    };
+                })();""")
                 live_page=live_context.new_page()
                 live_page.goto(base+"/#/parallel",wait_until="load")
                 live_page.locator(".pair-live-balance").wait_for(timeout=20000)
+                live_page.bring_to_front()
+                assert live_page.evaluate("typeof window.__routeLiveTimers === 'number' && !document.hidden")
+                live_page.wait_for_function("window.__routeLiveTimers > 0",timeout=20000)
+                assert "2,874 кВт" in live_page.locator(".pair-shared").filter(has_text="Навантаження").inner_text()
                 live_page.locator(".pair-field-freshness summary").click()
                 live_page.evaluate("""()=>{window.savedComparison=document.querySelector('.pair-comparison');window.savedEvidence=document.querySelector('.pair-field-freshness');}""")
                 server.scenario="paired-invalid"
@@ -1336,6 +1349,7 @@ def run():
                 live_page.wait_for_function("""()=>document.querySelector('.pair-live-balance')?.textContent.includes('1,304 кВт')""",timeout=20000)
                 live_page.goto(base+"/#/load",wait_until="load")
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('2,874 кВт'))""",timeout=20000)
+                live_page.locator(".product-metric-catalog").wait_for(timeout=20000)
                 live_page.evaluate("""()=>{window.savedCatalog=document.querySelector('.product-metric-catalog');}""")
                 server.scenario="paired-invalid"
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('Немає узгодженого пакета'))""",timeout=20000)
