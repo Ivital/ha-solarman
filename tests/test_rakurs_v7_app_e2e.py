@@ -1328,9 +1328,9 @@ def run():
                 for node in ("battery","load","grid"):
                     target=page.locator(f".rv7-desktop [data-node={node}]")
                     assert target.get_attribute("data-report-issue")=="report_only"
-                    assert target.locator(".rv7-node-estimate text").inner_text()=="≈"
+                    assert target.locator(".rv7-node-estimate text").text_content()=="≈"
                     assert target.locator(".rv7-node-conflict").count()==0
-                assert page.locator(".rv7-desktop [data-node=load] .rv7-monitor-label").inner_text()=="Офіс"
+                assert page.locator(".rv7-desktop [data-node=load] .rv7-monitor-label").text_content()=="Офіс"
                 print("RAKURS_V166_OFFICE_AND_ESTIMATE_INDICATORS=PASS")
                 gen=page.locator(".rv7-desktop [data-flow=generator]")
                 assert gen.get_attribute("data-flow-kw")=="1"
