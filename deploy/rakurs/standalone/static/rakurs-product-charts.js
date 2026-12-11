@@ -80,8 +80,21 @@
   const left=Math.max(0,Math.min(100-width,(start+end-width)/2));
   return {start:left,end:left+width};
  }
+ // Translate the selected UTC window rather than copying percentages.
+ // Graphs can have different sample endpoints and requested domains.
+ function linkedZoom(source,target,zoom){
+  const [a,b]=source,[lo,hi]=target;
+  if(![a,b,lo,hi,zoom?.start,zoom?.end].every(Number.isFinite)||a>=b||lo>=hi||zoom.start<0||zoom.end>100||zoom.start>=zoom.end||b<=lo||hi<=a)return null;
+  if(zoom.start===0&&zoom.end===100)return {start:0,end:100};
+  const left=Math.max(lo,a+(b-a)*zoom.start/100),right=Math.min(hi,a+(b-a)*zoom.end/100);
+  if(right<=left)return null;
+  return {start:100*(left-lo)/(hi-lo),end:100*(right-lo)/(hi-lo)};
+ }
  function syncZoom(source,zoom){
-  for(const e of entries)if(e!==source&&e.sync&&e.domain===source.domain&&e.host.isConnected)e.applyZoom?.(zoom);
+  for(const e of entries)if(e!==source&&e.sync&&e.host.isConnected&&source.timeDomain&&e.timeDomain){
+    const next=linkedZoom(source.timeDomain,e.timeDomain,zoom);
+    if(next)e.applyZoom?.(next);
+  }
  }
  function cancelHover(source){if(pendingHover?.source!==source)return;pendingHover=null;if(hoverFrame)root.cancelAnimationFrame(hoverFrame);hoverFrame=0;}
  function hover(stamp,source){pendingHover={stamp,source};if(!hoverFrame)hoverFrame=root.requestAnimationFrame(()=>{hoverFrame=0;const h=pendingHover;pendingHover=null;if(!h||!entries.has(h.source)||!h.source.host.isConnected)return;for(const e of entries)if(e!==h.source&&e.sync&&e.host.isConnected)e.hover?.(h.stamp);});}
@@ -510,7 +523,7 @@
   let selected=config.preserveEmptySelection?canonical(config.initialStamp):config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
   const names=prepared.map(l=>l.label||config.unit||"Показник"),prefKey=legendKey(names);
   let chart=null,disposed=false,zoom=null,hoverStamp=null,paintedCursor=undefined,legendSelection=loadLegend(prefKey,names);
-  const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover,domain:origin+"|"+end,applyZoom:applyLinkedZoom,onLinkedSelect:config.onLinkedSelect};
+  const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover,domain:origin+"|"+end,timeDomain:[origin,end],applyZoom:applyLinkedZoom,onLinkedSelect:config.onLinkedSelect};
   function show(stamp){
    selected=canonical(stamp);
    host.dataset.stamp=selected||"";
@@ -631,5 +644,5 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,csvCell,seriesCSV,energyCSV,exportContext,previewColumns,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
+ return Object.freeze({canonical,micros,points,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,linkedZoom,csvCell,seriesCSV,energyCSV,exportContext,previewColumns,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });
