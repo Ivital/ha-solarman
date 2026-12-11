@@ -174,6 +174,29 @@ function abortObsoleteReads(cycle){
 }
 let snapshotSupported=false,bootPair=null,bootStatus=null;
 function decodeChartPayload(data){
+  if(data?.bucket_format==="common-compact-v1"){
+    const baseFields=["start","end","covered_seconds","expected_seconds","state"];
+    const channels=["load","battery","grid","pv"],energy=["positive_kwh","negative_kwh","mean_kw"];
+    const aligned=["pv1","pv2","soc","soc-other"],branches=["load1","load2","battery1","battery2","grid1","grid2"];
+    const gen=data.generator_history==="verified_master_full_interval_v1";
+    if(data.scope!=="common_eight_stream_history"||!Array.isArray(data.buckets)||!data.buckets.length)
+      throw Error("Некоректний формат спільної історії");
+    const buckets=data.buckets.map(row=>{
+      if(!Array.isArray(row)||row.length!==27+Number(gen))
+        throw Error("Некоректний інтервал спільної історії");
+      let i=0;
+      const take=keys=>Object.fromEntries(keys.map(k=>[k,row[i++]]));
+      const bucket=take(baseFields);
+      bucket.channels=Object.fromEntries(channels.map(ch=>[ch,take(energy)]));
+      bucket.aligned_values=take(aligned);
+      bucket.branch_values=take(branches);
+      if(gen)bucket.generator_mean_kw=row[i++];
+      return bucket;
+    });
+    const {bucket_format:_format,...rest}=data;
+    return {...rest,buckets};
+  }
+  if(data?.bucket_format!==undefined)throw Error("Невідомий формат спільної історії");
   if(data?.point_format!=="compact-v1")return data;
   const columns=["observed_at_utc","value_decimal","raw_value","quality","unit"];
   if(data.resolution==="extrema")columns.push("bucket_id");
@@ -733,7 +756,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
         frameLoader:at=>api("/parallel/frame?mode=prior"+"&group=overview"+"&at="+encodeURIComponent(at)),
         pairedHistoryLoader:loadPairedHistoryReport,
-        commonHistoryLoader:(start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+
+        commonHistoryLoader:(start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&format=common-compact-v1&start="+
           encodeURIComponent(start)+"&end="+encodeURIComponent(end)),
         historyRangeLoader:(device,key,start,end)=>api("/history/range?device="+encodeURIComponent(device)+
           "&key="+encodeURIComponent(key)+"&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)+"&resolution=auto")
@@ -843,7 +866,7 @@ function readTrendAligned(range,cycle,branch=false){
     if(!current(cycle))return Promise.reject(Error("Cancelled history"));
     const k=start+"|"+end;
     if(trendArchiveChunks.has(k))return trendArchiveChunks.get(k);
-    const pending=api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end));
+    const pending=api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&format=common-compact-v1&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end));
     trendArchiveChunks.set(k,pending);
     pending.catch(()=>{if(trendArchiveChunks.get(k)===pending)trendArchiveChunks.delete(k);});
     return pending;
@@ -857,7 +880,7 @@ function readTrendAligned(range,cycle,branch=false){
 async function readSystemHistory(range,cancelled=()=>false){
   const model=window.RakursV7Model;
   if(!model?.loadCommonHistory||!model?.commonHistoryRows)throw Error("Common history unavailable");
-  return model.loadAlignedHistory((start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled);
+  return model.loadAlignedHistory((start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&format=common-compact-v1&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled);
 }
 async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedKey=null,compactEnd=Date.now()) {
   const siteScope=!compact&&["native_branch_sum","master_external_ct"].includes(state.trendHistoryScope)?state.trendHistoryScope:null;
