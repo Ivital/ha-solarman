@@ -1367,7 +1367,29 @@ def run():
                 server.scenario="paired-invalid"
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('Немає узгодженого пакета'))""",timeout=20000)
                 assert live_page.evaluate("""()=>savedCatalog!==null&&savedCatalog===document.querySelector('.product-metric-catalog')""")
-                live_context.close();server.scenario="paired-live"
+                # BMS current cards must expire and recover in place. Archived
+                # module records and user inputs must not be rebuilt.
+                saved_projected=server.projected_reports
+                try:
+                    server.scenario="normal";server.projected_reports=True
+                    live_page.goto(base+"/#/battery",wait_until="load")
+                    live_page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
+                    temp=live_page.locator(".bms-summary .product-phase-card").filter(has=live_page.get_by_text("Температура BMS",exact=True))
+                    temp.get_by_text("22 °C",exact=True).wait_for(timeout=20000)
+                    live_page.locator(".product-bms-records > summary").click()
+                    live_page.evaluate("""()=>{window.savedModules=document.querySelector('.product-bms-records');window.savedBmsSummary=document.querySelector('.bms-summary');window.savedEstimate=document.querySelector('.product-battery-estimate');}""")
+                    server.projected_reports=False
+                    temp.get_by_text("—",exact=True).wait_for(timeout=20000)
+                    assert "Немає актуального звіту" in temp.inner_text()
+                    assert live_page.evaluate("""()=>savedModules===document.querySelector('.product-bms-records')&&savedModules.open&&savedBmsSummary===document.querySelector('.bms-summary')&&savedEstimate===document.querySelector('.product-battery-estimate')""")
+                    server.projected_reports=True
+                    temp.get_by_text("22 °C",exact=True).wait_for(timeout=20000)
+                    limit=live_page.locator(".bms-summary .product-phase-card").filter(has=live_page.get_by_text("Ліміт заряджання BMS",exact=True))
+                    assert "0 А" in limit.inner_text()
+                    print("RAKURS_V166_BMS_LIVE_FRESHNESS=PASS")
+                finally:
+                    server.projected_reports=saved_projected
+                    live_context.close();server.scenario="paired-live"
                 print("RAKURS_V166_ROUTE_LIVE_REFRESH_WITHOUT_ARCHIVE_REBUILD=PASS")
                 # Route changes must abort obsolete read requests, not merely
                 # discard their eventual result. Hold one GET until aborted.
