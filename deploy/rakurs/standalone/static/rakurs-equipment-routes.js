@@ -314,7 +314,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
         }catch(error){if(current(cycle)&&frame===frameRevision)trackers.textContent="Покази MPPT за цей час недоступні.";}
       },140);
     }
-    chart.replaceChildren(element("p","subtle","Deye №1 та №2 · сумарна DC генерація кожного інвертора, середні за спільні інтервали до 5 хв; неповне покриття — пропуск. MPPT — окремий первинний кадр."),multiDeviceChart(lines,"кВт",start,end-1,select));
+    chart.replaceChildren(element("p","subtle","DC генерація Deye №1 та №2"),multiDeviceChart(lines,"кВт",start,end-1,select));
   }
   await Promise.all([loadMonth(),loadDay()]);
 }
@@ -1392,7 +1392,7 @@ async function renderLoadProfile(host,cycle,devices){
   const controls=element("div","grid-day-controls"), body=element("div","load-body"), heat=element("div","load-week");
   const day=settingsField(controls,"Доба за Києвом",sharedDay(latest||Date.now()),"date");
   const heading=element("div","grid-day-head");
-  add(heading,element("h2","","Профіль навантаження · спільна оцінка"),controls);
+  add(heading,element("h2","","Профіль навантаження"),controls);
   add(host,heading,body,heat);
   let revision=0;
   function drawWeek(data){
@@ -1447,7 +1447,7 @@ async function renderLoadProfile(host,cycle,devices){
       function inspect(t,stamp){
         const f=stamps.get(stamp);
         if(!f||f.state!=="full"||f.v[0]==null){stampLabel.textContent="Немає повного інтервалу";return;}
-        stampLabel.textContent="Середнє · "+time(f.interval_start)+" — "+time(f.interval_end)+" · фази не підтверджені";
+        stampLabel.textContent=time(f.interval_start)+" — "+time(f.interval_end)+" · фази не підтверджені";
         const max=Math.max(.001,...f.v.slice(1).map(v=>Math.abs(Number(v))));
         phases.replaceChildren(...f.v.slice(1).map((v,i)=>{
           const row=element("div","load-phase"),track=element("span","load-track"),bar=element("i","");
@@ -1459,12 +1459,12 @@ async function renderLoadProfile(host,cycle,devices){
       const points=frames.map(f=>({observed_at_utc:f.t,value_decimal:f.state==="full"?f.v[0]:null,unit:"кВт",quality:f.state==="full"&&f.v[0]!=null?"estimated":"missing",source_kind:"common_interval_mean",interval_start_utc:f.interval_start,interval_end_utc:f.interval_end}));
       const start=hour===null?Date.parse(data.start):Date.parse(frames[0].interval_start);
       const end=hour===null?Date.parse(data.end):Date.parse(frames.at(-1).interval_end);
-      const chart=makeProductChart({lines:[{label:"Спільне навантаження · середнє",key:"load_power",points}],unit:"кВт",start,end,band,maxGap:301000,area:true,zoom:true,intervalSelection:true,onSelect:(stamp,ms)=>inspect(ms,stamp)});
+      const chart=makeProductChart({lines:[{label:"Спільне навантаження",key:"load_power",points}],unit:"кВт",start,end,band,maxGap:301000,area:true,zoom:true,intervalSelection:true,onSelect:(stamp,ms)=>inspect(ms,stamp)});
       if(!chart){body.textContent="Графік спільних інтервалів недоступний.";return;}
       function selectPeak(){chart.showStamp(Date.parse(peak.t),"load_power",peak.t);inspect(Date.parse(peak.t),peak.t);}
       peakButton.onclick=()=>{sharedCursor(peak.t);selectPeak();};
       add(body,tools,chart);
-      body.appendChild(element("small","subtle","Розрахункова оцінка обох Deye; не фізично підтверджений лічильник. Прогалини не замінюються нулями."));
+
       if(band.length)body.appendChild(element("small","subtle","Сіра смуга — середні 50 % повних погодинних середніх за попередні 28 днів, окремо для буднів і вихідних."));
       else body.appendChild(element("small","subtle","Для історичного коридору ще недостатньо сумісних повних годин."));
       add(body,stampLabel,phases,archive);
@@ -1667,10 +1667,10 @@ async function renderBatteryHistory(host,cycle,devices,liveReports={}){
     let newest=null;
     all.forEach((result,i)=>{
       const points=result.value?.points||[],key=i?"battery_power":"battery_soc";
-      plots.appendChild(element("h3","",i?"Потужність АКБ · середні за інтервал обох Deye":"Рівень заряду · середні за інтервал Deye №1"));
+      plots.appendChild(element("h3","",i?"Потужність АКБ":"Рівень заряду · Deye №1"));
       if(result.status==="rejected"){plots.appendChild(element("p","subtle","Історія недоступна."));return;}
       const limit=Math.max(.1,...points.map(p=>Math.abs(Number(p.value_decimal))||0));
-      const graph=svgChart(points,i?"кВт":"%",{key,start,end,bounds:i?[-limit,limit]:[0,100],batteryFlow:!!i,label:i?"Спільна АКБ · середнє за інтервал":"SOC Deye №1 · середнє за інтервал",maxGap:300000,onSelect:(_,stamp)=>select(stamp)});
+      const graph=svgChart(points,i?"кВт":"%",{key,start,end,bounds:i?[-limit,limit]:[0,100],batteryFlow:!!i,label:i?"Спільна АКБ":"SOC Deye №1",maxGap:300000,onSelect:(_,stamp)=>select(stamp)});
       graph.dataset.signal=key;charts.push(graph);plots.appendChild(graph);
       if(!i)for(const p of points)if(p.value_decimal!=null&&(!newest||Date.parse(p.observed_at_utc)>Date.parse(newest)))newest=p.observed_at_utc;
     });
@@ -1965,10 +1965,10 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,
         r=await api((active?"/history/range?key="+encodeURIComponent(key)+"&"+rangeQuery(active):"/history?key="+encodeURIComponent(key)+"&hours="+period.value+"&anchor=latest")+"&resolution=auto"+(sharedDevice?"&device="+encodeURIComponent(sharedDevice):""));
       }
       if(current(cycle)&&token===revision&&panel.open){
-        const label=common?(options.find(x=>x.key===key)?.label||key)+" · середнє за інтервал обох Deye":r.history_source==="verified_modbus_fields"?options.find(x=>x.key===key)?.label:undefined;
+        const label=common?(options.find(x=>x.key===key)?.label||key):r.history_source==="verified_modbus_fields"?options.find(x=>x.key===key)?.label:undefined;
         const chart=interactiveChart(r.points||[],common?"кВт":r.signal?.unit||options.find(x=>x.key===key)?.unit||"",{key,...(common?{...range,label,maxGap:300000}:active||{}),...(r.history_source==="verified_modbus_fields"?{label,...(r.resolution==="raw"?{maxGap:120000}:{})}:{})});
         body.replaceChildren(chart);
-        if(common)body.appendChild(element("p","subtle","Розрахункова сума звітів · неповні інтервали не показано."));
+
         if(r.history_source==="verified_modbus_fields")body.appendChild(element("p","subtle","Архів підтверджених звітів Modbus · чинна ревізія декодера · первинний час вимірювання"+(key==="bms_current"?" · напрямок струму не підтверджено":"")+(r.resolution==="extrema"?" · фактичні піки та мінімуми":"")+"."));
       }
     }catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Історія недоступна","Повторіть запит."));}
@@ -2138,7 +2138,7 @@ async function renderGroup(groups, title, cycle) {
     controls.appendChild(metricGroup);
   }
   controls.appendChild(count);
-  if(sharedRoute)main.appendChild(element("p","subtle","Поточна потужність та струм спільної АКБ — узгоджені суми звітів. Спільна історична потужність — середні за інтервал; технічні параметри — опорний архів. Фізичний підсумок не підтверджено."));
+  if(sharedRoute)main.appendChild(element("p","subtle","Спільна АКБ · дані обох Deye."));
   if(groups[0]==="inverter")main.appendChild(element("p","subtle","Адреса Modbus у цьому каталозі — збережене поле інвертора. Налаштований Unit ID каналу наведено в розділі «Керування»."));
   const preferred={pv:["pv_power","pv_energy_today"],battery:["battery_soc","battery_power","battery_voltage","battery_current"],grid:["grid_power","grid_voltage","grid_frequency"],load:["load_power","load_energy_today"],inverter:["inverter_temperature","inverter_power","output_power"]};
   const priority=(preferred[groups[0]]||[]).map(key=>items.find(item=>item.key===key)).filter(Boolean);

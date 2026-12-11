@@ -23,7 +23,7 @@ function renderHourlyBalance(host,cycle,range){
     if(h.common?.matched_hours!==1||v==null||!Number.isFinite(Number(v)))return null;
     return {v:Number(v),from:h.start,to:h.end};
   }
-  const statuses={missing:"Недостатньо показів",reset:"Лічильник зменшився",invalid:"Некоректний показ або одиниця",partial:"Неповний інтервал",exact:"Повна година · точні межі",estimated:"Повна година · оцінені межі",future:"Майбутня година"};
+  const statuses={missing:"Недостатньо показів",reset:"Лічильник зменшився",invalid:"Некоректний показ або одиниця",partial:"Неповний інтервал",exact:"Повна година",estimated:"Повна година",future:"Майбутня година"};
   let rev=0;
   async function refresh(){
     const token=++rev;
@@ -114,7 +114,7 @@ function renderHourlyBalance(host,cycle,range){
     for(const i of [0,Math.floor(hours.length/4),Math.floor(hours.length/2),Math.floor(hours.length*3/4),hours.length-1])ticks.appendChild(element("small","",hours[i].label));
     add(frame,axis,chart);
     const scroll=element("div","balance-chart-scroll"),track=element("div","balance-chart-track");track.style.setProperty("--balance-hour-count",String(hours.length));scroll.setAttribute("aria-label","Погодинний енергобаланс, горизонтальне прокручування");add(track,frame,ticks);scroll.appendChild(track);
-    add(body,element("p","subtle","Валова сума приростів обох гілок; точні або оцінені календарні межі. Нев’язка не є виміряними втратами."),keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповний облік"),info,compareBox);select(null);
+    add(body,element("p","subtle","Енергія за лічильниками обох Deye."),keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповний облік"),info,compareBox);select(null);
   }
   toggle.onchange=()=>{hourlyCompare=toggle.checked;refresh();};
   date.onchange=()=>{
@@ -256,7 +256,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
     clear(body);
     const card=element("article","product-comparison-card product-comparison-full");
     card.dataset.historyMode=mode;
-    card.appendChild(element("p","subtle",paired?"Фізичні парні пакети · спільна координата початку опитування; фактичний час кожного виміру збережено.":aligned?"Спільна UTC-сітка · середні за інтервал до 5 хв.":"Незалежні первинні звіти · часові мітки можуть відрізнятися; не синхронізовані вимірювання."));
+    if(!paired&&!aligned)card.appendChild(element("p","subtle","Час вимірювань може відрізнятися."));
     const lines=devices.map((d,i)=>({label:deviceLabel(d,i),key:metric[0],slot:Number(d.slot_no),points:results[i].status==="fulfilled"?(results[i].value.points||[]):[],failed:results[i].status!=="fulfilled"}));
     const units=[...new Set(lines.flatMap(l=>l.points.map(p=>p.unit).filter(Boolean)))];
     if(units.length>1)card.appendChild(createEmpty("Різні одиниці вимірювання","Порівняння потребує однакових одиниць."));
@@ -272,7 +272,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
         for(const p of primary.points)if(valid(p)&&other.has(p.observed_at_utc)){
           maximum=Math.max(maximum,Math.abs(Number(p.value_decimal)-other.get(p.observed_at_utc)));paired++;
         }
-        if(paired)card.appendChild(element("p","subtle",(mode==="physical_batch_v1"?"Розбіжність у фізичних пакетах · ":mode==="common_bucket_mean"?"Розбіжність середніх за інтервал · ":"Розбіжність записів з однаковою міткою · ")+paired+" пар · максимум "+pretty(maximum,3)+" "+(units[0]||metric[2])+". Це не максимум усього сирого архіву."));
+        if(paired)card.appendChild(element("p","subtle","Розбіжність · "+paired+" пар · максимум "+pretty(maximum,3)+" "+(units[0]||metric[2])+" за показаними даними."));
       }
     }
     if(lines.some(l=>l.failed))card.appendChild(element("p","subtle","Частина архіву недоступна."));

@@ -1287,6 +1287,46 @@ def compact_chart_points(report):
             "points":[[point[k] for k in columns] for point in points]}
 
 
+# Lossless wire format for aligned common history. It changes only JSON
+# representation, not cached records, arithmetic or decimal precision.
+COMMON_BUCKET_FIELDS=("start","end","covered_seconds","expected_seconds","state")
+COMMON_WIRE_CHANNELS=("load","battery","grid","pv")
+COMMON_WIRE_ENERGY=("positive_kwh","negative_kwh","mean_kw")
+COMMON_WIRE_ALIGNED=("pv1","pv2","soc","soc-other")
+COMMON_WIRE_BRANCHES=("load1","load2","battery1","battery2","grid1","grid2")
+
+
+def compact_common_history(report):
+    """Pack known aligned buckets; preserve full payload on unknown schemas."""
+    buckets=report.get("buckets")
+    if not isinstance(buckets,list) or not buckets:
+        return report
+    gen=report.get("generator_history")=="verified_master_full_interval_v1"
+    fields=set(COMMON_BUCKET_FIELDS)|{"channels","aligned_values","branch_values"}
+    if gen:
+        fields.add("generator_mean_kw")
+    packed=[]
+    for b in buckets:
+        if (not isinstance(b,dict) or set(b)!=fields
+                or not isinstance(b["channels"],dict)
+                or set(b["channels"])!=set(COMMON_WIRE_CHANNELS)
+                or any(not isinstance(c,dict) or set(c)!=set(COMMON_WIRE_ENERGY)
+                       for c in b["channels"].values())
+                or not isinstance(b["aligned_values"],dict)
+                or set(b["aligned_values"])!=set(COMMON_WIRE_ALIGNED)
+                or not isinstance(b["branch_values"],dict)
+                or set(b["branch_values"])!=set(COMMON_WIRE_BRANCHES)):
+            return report
+        row=[b[k] for k in COMMON_BUCKET_FIELDS]
+        row.extend(b["channels"][ch][k] for ch in COMMON_WIRE_CHANNELS for k in COMMON_WIRE_ENERGY)
+        row.extend(b["aligned_values"][k] for k in COMMON_WIRE_ALIGNED)
+        row.extend(b["branch_values"][k] for k in COMMON_WIRE_BRANCHES)
+        if gen:
+            row.append(b["generator_mean_kw"])
+        packed.append(row)
+    return {**report,"bucket_format":"common-compact-v1","buckets":packed}
+
+
 def chart_payload(device_id,key,start,end):
     wire_format=request.args.get("format","full")
     if wire_format not in ("full","compact-v1"):
@@ -3552,8 +3592,11 @@ def history_range():
             report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
                     "buckets":[],"estimated":True,"aggregation_verified":False,
                     "physical_loss_verified":False}
-        return jsonify(serialize({"data_source":"mysql","signal_key":key,
-                                  "scope":"common_eight_stream_history",**report}))
+        payload=serialize({"data_source":"mysql","signal_key":key,
+                           "scope":"common_eight_stream_history",**report})
+        if request.args.get("method")=="aligned-v1" and request.args.get("format")=="common-compact-v1":
+            payload=timed_stage("commonpack",compact_common_history,payload)
+        return jsonify(payload)
     if key in FIELD_HISTORY_KEYS:
         around=checked_utc("around") if request.args.get("around") else None
         before=checked_utc("before") if request.args.get("before") else None

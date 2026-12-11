@@ -281,3 +281,37 @@ test("cancelled parallel archive batch starts no additional requests",async()=>{
  },T,T+7*DAY,()=>stopped,undefined,2),/Cancelled history/);
  assert.equal(calls,2);
 });
+
+test("compact common history decoder restores exact fields, precision, zero and null",()=>{
+ const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
+ const source=fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/app-parallel-twin-20261125.js"),"utf8");
+ const a=source.indexOf("function decodeChartPayload("),b=source.indexOf("async function api(",a);
+ assert.ok(a>=0&&b>a);
+ const decode=vm.runInNewContext(source.slice(a,b)+"\ndecodeChartPayload",{});
+ for(const gen of [false,true]){
+   const r=report(new Date(T).toISOString(),new Date(T+600000).toISOString(),1);
+   r.branch_history="common_signed_mean_v1";
+   r.branch_channels=["load1","load2","battery1","battery2","grid1","grid2"];
+   if(gen){r.generator_history="verified_master_full_interval_v1";r.generator_source="master_only";}
+   for(const bucket of r.buckets){
+     const valid=bucket.state==="full";
+     for(const ch of ["load","battery","grid","pv"]){
+       bucket.channels[ch].positive_kwh=valid?"0.1234567890123456789":null;
+       bucket.channels[ch].negative_kwh=valid?"0":null;
+     }
+     bucket.branch_values={load1:valid?2:null,load2:valid?4:null,battery1:valid?-1:null,battery2:valid?-1:null,grid1:valid?1:null,grid2:valid?2:null};
+     if(gen)bucket.generator_mean_kw=valid?"0":null;
+   }
+   const packed={...r,bucket_format:"common-compact-v1",buckets:r.buckets.map(x=>[
+     x.start,x.end,x.covered_seconds,x.expected_seconds,x.state,
+     ...["load","battery","grid","pv"].flatMap(ch=>[x.channels[ch].positive_kwh,x.channels[ch].negative_kwh,x.channels[ch].mean_kw]),
+     ...["pv1","pv2","soc","soc-other"].map(k=>x.aligned_values[k]),
+     ...r.branch_channels.map(k=>x.branch_values[k]),...(gen?[x.generator_mean_kw]:[])
+   ])};
+   const restored=JSON.parse(JSON.stringify(decode(packed)));
+   assert.deepEqual(restored,r);
+   assert.equal(decode(r),r);
+   assert.throws(()=>decode({...packed,buckets:[packed.buckets[0].slice(1)]}),/інтервал/);
+   assert.throws(()=>decode({...packed,bucket_format:"unknown"}),/Невідомий/);
+ }
+});

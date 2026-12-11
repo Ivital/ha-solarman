@@ -734,13 +734,16 @@ class Handler(BaseHTTPRequestHandler):
                 buckets.append({"start":utc(t),"end":utc(finish),
                     "state":"missing" if missing else "full",
                     "covered_seconds":0 if missing else seconds,"expected_seconds":seconds,
-                    "channels":{k:{"mean_kw":None if missing else v} for k,v in values.items()},
+                    "channels":{k:{"mean_kw":None if missing else v,
+                                   "positive_kwh":None if missing else max(v,0)*seconds/3600,
+                                   "negative_kwh":None if missing else max(-v,0)*seconds/3600}
+                                for k,v in values.items()},
                     "aligned_values":{"pv1":None if missing else 5.1,"pv2":None if missing else 5.43,
                                       "soc":None if scenario=="empty" else 71,"soc-other":None if scenario=="empty" else 72},
                     "branch_values":{k:None if missing else v for k,v in {"load1":6.1,"load2":7.116,"battery1":-1.2,"battery2":-1.485,"grid1":0.5,"grid2":values["grid"]-0.5}.items()},
                     **({"generator_mean_kw":None if missing else (0,-1.5,2)[len(buckets)%3]} if scenario=="gen-history" else {})})
                 t=finish
-            self.reply({"signal_key":key,"scope":"common_eight_stream_history",
+            payload={"signal_key":key,"scope":"common_eight_stream_history",
                 "method":"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
                 "estimated":True,"aggregation_verified":False,"physical_loss_verified":False,
                 "resolution":"common_bucket_mean","bucket_seconds":300,"source_signature":"a"*64,
@@ -750,7 +753,17 @@ class Handler(BaseHTTPRequestHandler):
                 "state":"unavailable" if all(b["state"]=="missing" for b in buckets) else "estimated",
                 "first":utc(start),"last":utc(end),"buckets":buckets,
                 **({"generator_history":"verified_master_full_interval_v1","generator_source":"master_only"} if scenario=="gen-history" else {}),
-                **({"history_grid":"utc5_clipped_v1"} if grid else {})})
+                **({"history_grid":"utc5_clipped_v1"} if grid else {})}
+            if args.get("format")==["common-compact-v1"]:
+                payload["bucket_format"]="common-compact-v1"
+                payload["buckets"]=[
+                    [b[k] for k in ("start","end","covered_seconds","expected_seconds","state")]
+                    + [b["channels"][ch][k] for ch in ("load","battery","grid","pv") for k in ("positive_kwh","negative_kwh","mean_kw")]
+                    + [b["aligned_values"][k] for k in ("pv1","pv2","soc","soc-other")]
+                    + [b["branch_values"][k] for k in payload["branch_channels"]]
+                    + ([b["generator_mean_kw"]] if "generator_history" in payload else [])
+                    for b in buckets]
+            self.reply(payload)
         elif path == "/api/v1/history/range" and args.get("device") and "start" in args:
             key=args.get("key",[""])[0]
             device=args["device"][0]
@@ -1580,8 +1593,9 @@ def run():
                             assert "—" in hourly.locator(".balance-values > div").first.inner_text()
                             hourly.get_by_role("button",name="Енергобаланс 13:00–14:00").click()
                             assert "3 кВт·год" in hourly.locator(".balance-values").inner_text()
-                            assert "оцінені межі" in hourly.locator(".balance-values").inner_text()
-                            assert "Валова сума приростів обох гілок" in hourly.inner_text()
+                            assert "оцінені межі" not in hourly.locator(".balance-values").inner_text()
+                            assert "Повна година" in hourly.locator(".balance-values").inner_text()
+                            assert "Енергія за лічильниками обох Deye" in hourly.inner_text()
                             assert hourly.locator(".balance-chart-scroll").bounding_box()["width"] <= hourly.bounding_box()["width"]
                             if width<=760:
                                 assert hourly.locator(".balance-hour").first.bounding_box()["width"]>=44
@@ -1631,14 +1645,16 @@ def run():
                             series.focus()
                             page.keyboard.press("Home")
                             assert "Навантаження" in page.locator(".period-tooltip").inner_text()
-                            assert "середнє за інтервал" in page.locator(".period-tooltip").inner_text()
+                            assert "середнє за інтервал" not in page.locator(".period-tooltip").inner_text()
+                            assert "кВт" in page.locator(".period-tooltip").inner_text()
                             assert solar.get_by_role("button",name="Відкрити в архіві").is_disabled()
                             soc=page.locator(".trend-card").filter(has=page.get_by_role("heading",name="Заряд акумулятора",exact=True))
                             series=soc.locator(".product-timeseries")
                             series.focus()
                             page.keyboard.press("Home")
                             assert soc.get_by_role("button",name="Відкрити в архіві").is_disabled()
-                            assert "середнє за інтервал" in page.locator(".period-tooltip").inner_text()
+                            assert "середнє за інтервал" not in page.locator(".period-tooltip").inner_text()
+                            assert "кВт" in page.locator(".period-tooltip").inner_text()
                             assert page.locator(".full-trends .product-echarts-canvas").evaluate_all("""els=>{const sets=els.map(el=>echarts.getInstanceByDom(el).getOption().series.find(s=>s.id.startsWith('line-'))?.data.map(p=>p[0]).join(','));return sets.length===5&&sets.every(s=>s&&s===sets[0]);}""")
                             assert page.locator(".full-trends .trend-network .product-echarts-canvas").evaluate("""el=>{const s=echarts.getInstanceByDom(el).getOption().series.find(s=>s.id.startsWith(\'line-\'));return s&&[-1.25,0,2.5].every(v=>s.data.some(p=>p[1]===v));}""")
                             print("RAKURS_TREND_SHARED_AXIS_ALL_SERIES=PASS")
