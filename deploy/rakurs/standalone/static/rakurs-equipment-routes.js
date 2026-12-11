@@ -2143,16 +2143,25 @@ async function renderGroup(groups, title, cycle) {
   const preferred={pv:["pv_power","pv_energy_today"],battery:["battery_soc","battery_power","battery_voltage","battery_current"],grid:["grid_power","grid_voltage","grid_frequency"],load:["load_power","load_energy_today"],inverter:["inverter_temperature","inverter_power","output_power"]};
   const priority=(preferred[groups[0]]||[]).map(key=>items.find(item=>item.key===key)).filter(Boolean);
   const highlight=priority.length?priority:items.filter(item=>values[item.key]?.value_decimal!=null).slice(0,3);
+  const liveTiles=new Map();
+  const pairedHighlight=key=>sharedRoute&&["battery_power","battery_current","battery_soc","grid_power","load_power"].includes(key);
+  function paintHighlight(metric,tile,record){
+    const value=record?.value_decimal,valid=value!=null&&value!==""&&typeof value!=="boolean"&&Number.isFinite(Number(value));
+    const observed=record?.observed_at_utc,stamp=Date.parse(observed);
+    const age=Date.now()-stamp;
+    const stale=Number.isFinite(stamp)&&(age>120000||age< -1000);
+    tile.replaceChildren();
+    add(tile,element("small","",metric.label),
+      element("strong","",valid?pretty(Number(value),3)+" "+(record.unit||""):"—"),
+      element("span","",record?.coordinate_at_utc?"Координата: "+time(record.coordinate_at_utc)+" · "+record.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · "):observed?time(observed):pairedHighlight(metric.key)?"Немає узгодженого пакета":"Немає запису"),
+      element("small","stored-quality",storedQuality(record)+(stale?" · Неактуальний запис":"")));
+  }
   if(highlight.length){
     const overview=element("section","product-metric-summary");
     for(const metric of highlight){
-      const pairedKey=sharedRoute&&["battery_power","battery_current","battery_soc","grid_power","load_power"].includes(metric.key);
-      const record=pairedKey?liveReports[metric.key]:values[metric.key],value=record?.value_decimal;
+      const record=pairedHighlight(metric.key)?liveReports[metric.key]:values[metric.key];
       const tile=element("div","product-metric-highlight");
-      add(tile,element("small","",metric.label),
-        element("strong","",value==null||value===""?"—":pretty(Number(value),3)+" "+(record.unit||"")),
-        element("span","",record?.coordinate_at_utc?"Координата: "+time(record.coordinate_at_utc)+" · "+record.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · "):record?.observed_at_utc?time(record.observed_at_utc):pairedKey?"Немає узгодженого пакета":"Немає запису"),
-        element("small","stored-quality",storedQuality(record)));
+      paintHighlight(metric,tile,record);liveTiles.set(metric.key,{metric,tile});
       overview.appendChild(tile);
     }
     if(solar)overview.setAttribute("aria-label","Останні показники Deye №"+state.selectedSlotNo);
@@ -2216,6 +2225,40 @@ async function renderGroup(groups, title, cycle) {
   next.addEventListener("click",()=>{if(!next.disabled){page++;draw();}});
   search.addEventListener("input",filter);metricGroup.addEventListener("change",filter);
   filter();
+  // Only the existing current-value highlights are refreshed. Do not rerun
+  // history, weather, technical catalog pagination or selected archive cursors.
+  async function liveTick(){
+    if(!current(cycle)||!list.isConnected)return;
+    try{
+      if(!root.document.hidden){
+        let next={},paired={};
+        const localKeys=[...liveTiles.keys()].filter(k=>!pairedHighlight(k));
+        if(sharedRoute){
+          const [pair,status]=await Promise.allSettled([fetchParallelDevices(cycle,true),api("/status")]);
+          if(!current(cycle)||!list.isConnected)return;
+          const devices=pair.status==="fulfilled"&&Array.isArray(pair.value)?pair.value:[];
+          paired=sharedLiveReports(devices,status.status==="fulfilled"&&status.value?.collector_active===true);
+          const reference=sharedReferenceDevice(devices);
+          // Keep source identity: never read a different inverter for a shared node.
+          if(reference&&!reference.telemetry_error&&reference.device_key===sharedDevice&&localKeys.length){
+            try{
+              next=(await api("/latest?keys="+localKeys.join(",")+"&device="+encodeURIComponent(sharedDevice))).values||{};
+              if(battery)mergeProjectedReports(next,reference.values,groups,1);
+            }catch(_error){next={};}
+          }
+        }else if(localKeys.length){
+          try{next=(await api("/latest?keys="+localKeys.join(","))).values||{};}catch(_error){next={};}
+        }
+        if(!current(cycle)||!list.isConnected)return;
+        for(const [key,{metric,tile}] of liveTiles)paintHighlight(metric,tile,pairedHighlight(key)?paired[key]:next[key]);
+      }
+    }catch(_error){
+      if(current(cycle)&&list.isConnected)for(const {metric,tile} of liveTiles.values())paintHighlight(metric,tile,null);
+    }finally{
+      if(current(cycle)&&list.isConnected)root.setTimeout(liveTick,30000);
+    }
+  }
+  if(liveTiles.size&&current(cycle))root.setTimeout(liveTick,30000);
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
   }
