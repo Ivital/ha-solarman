@@ -778,7 +778,11 @@ class Handler(BaseHTTPRequestHandler):
                 points=[reading(1,"кВт","2026-11-24T10:00:00Z"),reading(2,"кВт","2026-11-24T11:00:00Z")]
             self.reply({"points":[] if scenario=="empty" else points,"truncated":False,"resolution":"extrema" if scenario=="dense" else "raw"})
         elif path in {"/api/v1/history", "/api/v1/history/range"}:
-            self.reply({"signal":{"unit":"кВт"},"points":[reading(1,"кВт","2026-11-24T10:00:00Z"),reading(4,"кВт","2026-11-24T11:00:00Z"),reading(2,"кВт","2026-11-24T12:00:00Z")],"truncated":False})
+            end=datetime(2026,11,24,12,tzinfo=timezone.utc)
+            start=end-timedelta(hours=int(args.get("hours",["72"])[0]))
+            self.reply({"signal":{"unit":"кВт"},"start":args.get("start",[start.isoformat()])[0],
+                        "end":args.get("end",[end.isoformat()])[0],
+                        "points":[reading(1,"кВт","2026-11-24T10:00:00Z"),reading(4,"кВт","2026-11-24T11:00:00Z"),reading(2,"кВт","2026-11-24T12:00:00Z")],"truncated":False})
         elif path in {"/api/v1/modbus-fields","/api/v1/parallel/modbus-fields"}:
             if args.get("summary")==["1"]:
                 self.reply({"catalog":{"field_count":3,"unique_field_addresses":3}})
@@ -2549,6 +2553,23 @@ def run():
                     assert section.locator(".rakurs-energy-empty").count()==0
                     context.close()
                 print("RAKURS_SIGNED_ENERGY_PROFILE_OVERLAY_SOC_EXPORT_LAYOUT=PASS")
+                # Direct History navigation must establish the API's entire query
+                # window even when the available samples cover only two hours.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page();page.goto(base+"/#/history",wait_until="load")
+                page.wait_for_function("""()=>{const r=RakursProductCharts.getRange();return r?.start===Date.parse('2026-11-21T12:00:00Z')&&r?.end===Date.parse('2026-11-24T12:00:00Z')}""")
+                assert page.get_by_label("Період історії").input_value()=="72"
+                assert page.get_by_role("button",name="Застосувати період",exact=True).count()==1
+                page.get_by_label("Період історії").select_option("6")
+                page.wait_for_function("""()=>{const r=RakursProductCharts.getRange();return r?.start===Date.parse('2026-11-24T06:00:00Z')&&r?.end===Date.parse('2026-11-24T12:00:00Z')}""")
+                page.evaluate("""()=>{location.hash='#/archive?a=2026-11-24T09%3A00%3A00Z&b=2026-11-24T13%3A00%3A00Z'}""")
+                page.wait_for_function("""()=>{const r=RakursProductCharts.getRange();return r?.start===Date.parse('2026-11-24T09:00:00Z')&&r?.end===Date.parse('2026-11-24T13:00:00Z')}""")
+                page.evaluate("location.hash='#/history'")
+                page.wait_for_selector(".history-workspace")
+                assert page.evaluate("RakursProductCharts.getRange().start")==int(datetime(2026,11,24,9,tzinfo=timezone.utc).timestamp()*1000)
+                assert page.get_by_label("Період історії").input_value()=="custom"
+                context.close()
+                print("RAKURS_DIRECT_HISTORY_AND_ARCHIVE_QUERY_CONTEXT=PASS")
                 # One cursor and period must follow the operator across workspaces.
                 context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
                 page=context.new_page();page.goto(base+"/#/trends",wait_until="load")

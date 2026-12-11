@@ -35,7 +35,7 @@
     },
     "G6": {
       "status": "PARTIAL",
-      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI.; 417d14ce contextual diagnostics deployed. Candidate adds V2 comparisons and export, common formatting and key-field freshness.; 62ad77d3 comparison/export deployed. Candidate adds physical resource comparison with elapsed support, absolute linked zoom and dynamic age of loaded readings."
+      "evidence": "e9eb2682 installed: GEN graph and daily V2 summary; current candidate centralizes operational system model across overview, parallel, battery/grid/load highlights and topology-filtered MPPT analytics. All-route acceptance pending.; 1235bbe6 canonical projection deployed; diagnostics and coverage candidate pending CI.; 417d14ce contextual diagnostics deployed. Candidate adds V2 comparisons and export, common formatting and key-field freshness.; 62ad77d3 comparison/export deployed. Candidate adds physical resource comparison with elapsed support, absolute linked zoom and dynamic age of loaded readings.; Shared archive context candidate: History adopts authoritative API bounds even on direct navigation; Archive publishes direct/deep-link/shift/reset/hour query windows and uses common rangeQuery for chart and CSV. Targeted browser regression added; CI and runtime acceptance pending."
     },
     "G7": {
       "status": "PARTIAL",
@@ -91,7 +91,7 @@
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "One hour aligned archive exact; all-range and all-route timestamp acceptance remains open."
+      "evidence": "One hour aligned archive exact; all-range and all-route timestamp acceptance remains open.; Shared archive context candidate: History adopts authoritative API bounds even on direct navigation; Archive publishes direct/deep-link/shift/reset/hour query windows and uses common rangeQuery for chart and CSV. Targeted browser regression added; CI and runtime acceptance pending."
     },
     {
       "id": 6,
@@ -153,7 +153,7 @@
       "pdf_page": 14,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "Candidate shared product charts propagate zoom via absolute UTC time across overlapping domains; overview/fallback/archive and live browser range acceptance open."
+      "evidence": "Candidate shared product charts propagate zoom via absolute UTC time across overlapping domains; overview/fallback/archive and live browser range acceptance open.; Shared archive context candidate: History adopts authoritative API bounds even on direct navigation; Archive publishes direct/deep-link/shift/reset/hour query windows and uses common rangeQuery for chart and CSV. Targeted browser regression added; CI and runtime acceptance pending."
     },
     {
       "id": 13,
@@ -262,7 +262,7 @@
       "pdf_page": 18,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "62ad77d3 installed V2 comparison/export; full graph/table/PNG/CSV acceptance open."
+      "evidence": "62ad77d3 installed V2 comparison/export; full graph/table/PNG/CSV acceptance open.; Shared archive context candidate: History adopts authoritative API bounds even on direct navigation; Archive publishes direct/deep-link/shift/reset/hour query windows and uses common rangeQuery for chart and CSV. Targeted browser regression added; CI and runtime acceptance pending."
     },
     {
       "id": 25,
@@ -1688,7 +1688,8 @@
       "priority": "Високий",
       "pdf_page": 89,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Shared archive context candidate: History adopts authoritative API bounds even on direct navigation; Archive publishes direct/deep-link/shift/reset/hour query windows and uses common rangeQuery for chart and CSV. Targeted browser regression added; CI and runtime acceptance pending."
     },
     {
       "id": 220,
@@ -1696,8 +1697,9 @@
       "priority": "Високий",
       "pdf_page": 89,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN",
-      "note": "Related implementation exists in V170–V174 or current G5/G6 candidate; exact requirement remains open until source-to-test and runtime evidence are reviewed."
+      "status": "PARTIAL",
+      "note": "Related implementation exists in V170–V174 or current G5/G6 candidate; exact requirement remains open until source-to-test and runtime evidence are reviewed.",
+      "evidence": "Shared archive context candidate: History adopts authoritative API bounds even on direct navigation; Archive publishes direct/deep-link/shift/reset/hour query windows and uses common rangeQuery for chart and CSV. Targeted browser regression added; CI and runtime acceptance pending."
     },
     {
       "id": 221,
