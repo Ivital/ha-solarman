@@ -236,9 +236,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
           return {observed_at_utc:p.timestamp,value_decimal:field?.value_decimal??null,unit:metric[2],quality:field?"estimated":"missing",source_kind:"physical_batch_coordinate",batch_id:p.batchId,sample_times_utc:field?[field.observed_at_utc]:[],breakBefore:p.breakBefore};
         })}));
       }
-      const report=["pv_power","battery_soc"].includes(metric[0])?
-        await readTrendAligned({start,end},cycle):
-        await M.loadBranchHistory((a,b)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&start="+encodeURIComponent(a)+"&end="+encodeURIComponent(b)),start,end,cancelled);
+      const report=await readTrendAligned({start,end},cycle,!["pv_power","battery_soc"].includes(metric[0]));
       if(cancelled())throw Error("Cancelled history");
       return devices.map(d=>{
         const slot=Number(d.slot_no);
