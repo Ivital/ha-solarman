@@ -7,7 +7,7 @@ are not zeros. Historical references use only compatible daily rollups.
 import os
 from datetime import timedelta, timezone
 from decimal import Decimal as D
-from statistics import quantiles
+from statistics import median, quantiles
 from time import monotonic
 from zoneinfo import ZoneInfo
 
@@ -64,6 +64,7 @@ def references(day,history,records):
     from .energy_period_rollup import utc_midnight,utc_value
     days=[(day-timedelta(days=i)).isoformat() for i in range(6,-1,-1)]
     week={}
+    week_coverage={d:0 for d in days}
     baseline={}
     dates=set()
     for record in records:
@@ -78,6 +79,8 @@ def references(day,history,records):
         hours=validated_hours(report["load_profile"],lo,hi)
         if hours:
             dates.add(d.isoformat())
+        if d.isoformat() in week_coverage:
+            week_coverage[d.isoformat()]=len(hours)
         for row in hours:
             local=row["start"].replace(tzinfo=timezone.utc).astimezone(ZONE)
             h=local.hour
@@ -86,7 +89,9 @@ def references(day,history,records):
                 week[key]=max(week.get(key,D(0)),row["peak_5min_kw"])
             if (d.weekday()<5)==(day.weekday()<5):
                 baseline.setdefault(h,{}).setdefault(d,[]).append(row["mean_kw"])
-    for row in hourly_profile(history)["hours"]:
+    selected_hours=hourly_profile(history)["hours"]
+    week_coverage[day.isoformat()]=len(selected_hours)
+    for row in selected_hours:
         local=row["start"].replace(tzinfo=timezone.utc).astimezone(ZONE)
         key=(day.isoformat(),local.hour)
         week[key]=max(week.get(key,D(0)),row["peak_5min_kw"])
@@ -99,8 +104,46 @@ def references(day,history,records):
             q1,_,q3=quantiles(values,method="inclusive")
             band.append({"start":t,"end":t+HOUR,"low":q1,"high":q3,"reference_days":len(values)})
         t+=HOUR
+    # Count real UTC hours (23/24/25 in Kyiv), not heatmap display cells.
+    # A repeated local hour may share a display cell, but counts twice here.
+    from datetime import date
+    coverage=[]
+    for key in days:
+        d=date.fromisoformat(key)
+        expected=(utc_midnight(d+timedelta(days=1))-utc_midnight(d))//HOUR
+        coverage.append({"day":key,"complete_hours":week_coverage[key],"calendar_hours":expected})
     return {"days":days,"hours":[{"day":d,"hour":h,"peak":v} for (d,h),v in sorted(week.items())],
-            "band":band,"historical_profile_days":len(dates)}
+            "band":band,"historical_profile_days":len(dates),"week_coverage":coverage,
+            "selected_day_statistics":load_statistics(day,history,selected_hours)}
+
+
+def load_statistics(day,history,hours):
+    """Separate five-minute maxima from hourly means and night baseline.
+    
+    A complete zero is valid. Partial hours cannot contribute to hourly
+    maxima or the night baseline. No claim of instantaneous peak capture.
+    """
+    from .energy_period_rollup import utc_midnight
+    lo,hi=utc_midnight(day),utc_midnight(day+timedelta(days=1))
+    values=[]
+    for b in history["buckets"]:
+        if b["state"]!="full" or b["end"]-b["start"]!=STEP or not lo<=b["start"]<b["end"]<=hi:
+            continue
+        v=b["channels"]["load"]["mean_kw"]
+        if v is not None:
+            v=D(str(v))
+            if v.is_finite() and v>=0:
+                values.append(v)
+    night=lambda t: t.replace(tzinfo=timezone.utc).astimezone(ZONE).hour<6
+    night_values=[r["mean_kw"] for r in hours if night(r["start"])]
+    expected_night=sum(night(lo+i*HOUR) for i in range((hi-lo)//HOUR))
+    return {"peak_5min_kw":max(values,default=None),
+            "complete_5min":len(values),"calendar_5min":(hi-lo)//STEP,
+            "peak_hour_mean_kw":max((r["mean_kw"] for r in hours),default=None),
+            "complete_hours":len(hours),"calendar_hours":(hi-lo)//HOUR,
+            "night_median_hour_mean_kw":median(night_values) if night_values else None,
+            "night_complete_hours":len(night_values),"night_calendar_hours":expected_night,
+            "night_window_local":"00:00–06:00","instantaneous_peak_verified":False}
 
 
 def profile_history(open_db,devices,lo,hi,cache_file=None):
