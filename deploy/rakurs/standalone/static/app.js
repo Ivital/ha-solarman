@@ -1795,7 +1795,7 @@ function overviewSignature(devices,status){
   const model=window.RakursV7Model;
   const snap=model?.snapshot?.({devices:devices||[],status});
   const dataState=snap?.data_state??null;
-  const paired=snap?.paired_mode?model.pairedBalance(snap):null;
+  const paired=snap?.paired_mode?model.systemProjection(snap):null;
   return JSON.stringify([dataState,paired,status?.collector?.enabled,status?.collector_active,status?.physical_topology_verified,status?.register_semantics_verified,(devices||[]).map(d=>[d.device_key,d.slot_no,d.telemetry_error,Object.entries(d.values||{}).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,v.value_decimal,v.unit,v.observed_at_utc,v.quality,v.sign_verified,v.register_verified])])]);
 }
 async function refreshOverviewInPlace(){
@@ -1808,7 +1808,12 @@ async function refreshOverviewInPlace(){
     const devices=results[0].status==="fulfilled"?results[0].value:null;
     const nextStatus=results[1].status==="fulfilled"?results[1].value:null;
     state.status=nextStatus;updateConnection(nextStatus!==null);
-    if(!devices?.length||devices.some(d=>d.telemetry_error)||!window.RakursV7.canAutoRefresh())return;
+    if(!window.RakursV7.canAutoRefresh())return;
+    if(!devices?.length||devices.some(d=>d.telemetry_error)||nextStatus===null){
+      const host=main.querySelector(".v7-host");
+      if(host&&window.RakursV7.markUnavailable?.(host,nextStatus))state.overviewSignature=null;
+      return;
+    }
     const signature=overviewSignature(devices,nextStatus);
     if(signature!==state.overviewSignature){
       // Commit the signature only after the view has actually accepted the update.
@@ -1816,7 +1821,7 @@ async function refreshOverviewInPlace(){
       const host=main.querySelector(".v7-host");
       if(host&&window.RakursV7.updateDevices(host,devices,nextStatus))state.overviewSignature=signature;
     }
-  }catch(_error){/* Keep last successfully displayed readings. */}
+  }catch(_error){if(current(cycle)){const host=main.querySelector(".v7-host");if(host&&window.RakursV7.markUnavailable?.(host,null))state.overviewSignature=null;}}
   finally{state.autoBusy=false;}
 }
 async function refreshSystemMetadata(){
