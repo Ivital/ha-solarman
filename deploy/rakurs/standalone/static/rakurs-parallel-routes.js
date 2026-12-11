@@ -479,17 +479,35 @@ async function renderParallel(cycle) {
     card.title=note+" · "+detail;strip.appendChild(card);
   }
   const evidence=element("details","product-analytics pair-field-freshness"),evidenceWrap=element("div","weather-table-scroll"),evidenceTable=element("table",""),evidenceHead=element("thead",""),evidenceRow=element("tr",""),evidenceBody=element("tbody","");
-  add(evidence,element("summary","","Свіжість ключових показників"),element("p","subtle","Стан на момент читання: "+model.displayTime(new Date(snapshot.now_utc_ms).toISOString())+". Поріг 120 с. Давність обчислюється за найстарішим фактичним виміром, а не координатою пакета."));
+  const freshnessNote=element("p","subtle");
+  add(evidence,element("summary","","Свіжість ключових показників"),freshnessNote);
   for(const name of ["Показник","Значення","Стан","Фактичні вимірювання · Київ","Давність, с"])evidenceRow.appendChild(element("th","",name));evidenceHead.appendChild(evidenceRow);
   const fields=[["PV · Deye №1",snapshot.sources[0].reading],["PV · Deye №2",snapshot.sources[1].reading],
     ...[["pv_power","PV · сума"],["load_power","Будинок"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","SOC MASTER"],["battery_current","Струм АКБ"],["generator_power","GEN MASTER"]].map(([k,label])=>[label,system.values[k]])];
   const states={fresh:"Свіжий запис",stale:"Застарілий запис",missing:"Немає підтверджених даних",invalid_time:"Некоректний час"};
-  for(const [label,value] of fields){
-    const f=model.readingFreshness(value,snapshot.now_utc_ms),tr=element("tr","");
-    tr.dataset.freshness=f.state;
-    for(const v of [label,model.pairedMetricText(value),states[f.state],f.stamps.filter(Boolean).map(model.displayTime).join(" · ")||"—",model.formatNumber(f.oldest_seconds,3)])tr.appendChild(element("td","",v));
-    evidenceBody.appendChild(tr);
+  const freshnessRows=fields.map(([label,value])=>{
+    const tr=element("tr","");
+    for(const v of [label,model.pairedMetricText(value),"—","—","—"])tr.appendChild(element("td","",v));
+    evidenceBody.appendChild(tr);return {value,tr};
+  });
+  let freshnessTimer=null;
+  function refreshFreshness(){
+    const now=Date.now();
+    freshnessNote.textContent="Знімок: "+model.displayTime(new Date(snapshot.now_utc_ms).toISOString())+" · стан на "+model.displayTime(new Date(now).toISOString())+". Поріг 120 с. Давність за найстарішим фактичним виміром; нові дані не запитуються.";
+    for(const {value,tr} of freshnessRows){
+      const f=model.readingFreshness(value,now);
+      tr.dataset.freshness=f.state;tr.children[2].textContent=states[f.state];
+      tr.children[3].textContent=f.stamps.filter(Boolean).map(model.displayTime).join(" · ")||"—";
+      tr.children[4].textContent=model.formatNumber(f.oldest_seconds,3);
+    }
   }
+  function tickFreshness(){
+    freshnessTimer=null;
+    if(!current(cycle)||!evidence.isConnected||!evidence.open)return;
+    refreshFreshness();freshnessTimer=root.setTimeout(tickFreshness,5000);
+  }
+  refreshFreshness();
+  evidence.addEventListener("toggle",()=>{if(freshnessTimer!==null){root.clearTimeout(freshnessTimer);freshnessTimer=null;}if(evidence.open)tickFreshness();});
   add(evidenceTable,evidenceHead,evidenceBody);evidenceWrap.appendChild(evidenceTable);evidence.appendChild(evidenceWrap);
   const comparison=element("section","product-analytics pair-comparison");
   const grid = element("div", "parallel-devices");
