@@ -29,7 +29,7 @@ PAGE_TEMPLATES = {}
 MEASURED = "2026-11-25T00:16:18.000786Z"
 D1 = "integration_deye_1"
 D2 = "integration_deye_2"
-PAGE_GROUPS = {"pv": [("pv_power","Сонячна генерація")], "battery": [("battery_soc","Заряд"),("battery_power","Потужність АКБ"),("battery_soh","SOH")], "grid": [("grid_power","Мережа"),("grid_l1_voltage","Напруга L1"),("grid_l2_voltage","Напруга L2"),("grid_l3_voltage","Напруга L3")], "load": [("load_power","Споживання")], "inverter": [("inverter_temperature","Температура")], "bms_module_1":[("bms_1_min_cell_voltage","Мін. комірка"),("bms_1_max_cell_voltage","Макс. комірка"),("bms_1_voltage","Модуль 1")]}
+PAGE_GROUPS = {"pv": [("pv_power","Сонячна генерація")], "battery": [("battery_soc","Заряд"),("battery_power","Потужність АКБ"),("battery_soh","SOH")], "grid": [("grid_power","Мережа"),("grid_l1_voltage","Напруга L1"),("grid_l2_voltage","Напруга L2"),("grid_l3_voltage","Напруга L3")], "load": [("load_power","Споживання"), *[(f"load_consumption_l{n}_power",f"Load L{n}") for n in (1,2,3)]], "inverter": [("inverter_temperature","Температура")], "bms_module_1":[("bms_1_min_cell_voltage","Мін. комірка"),("bms_1_max_cell_voltage","Макс. комірка"),("bms_1_voltage","Модуль 1")]}
 
 
 def reading(value, unit="кВт", stamp=MEASURED):
@@ -80,6 +80,7 @@ class TestServer(ThreadingHTTPServer):
     daemon_threads = True
     scenario = "normal"
     projected_reports = False
+    load_phase_fixture = False
     pv_profile_override = None
 
     def __init__(self):
@@ -353,7 +354,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"points": [] if scenario == "empty" else values,
                         "device_key": device, "signal_key": key, "hours": hours})
         elif path == "/api/v1/latest":
-            if scenario == "legacy-down":
+            requested=set(args.get("keys",[""])[0].split(","))
+            if self.server.load_phase_fixture and requested.intersection({"load_power",*(f"load_consumption_l{n}_power" for n in (1,2,3))}):
+                stamp=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
+                def local(value):
+                    return dict(reading(value,"кВт",stamp),quality="good",register_verified=True,ingest_source="rakurs_verified_decoder")
+                reports={"load_power":local(1.5),**{f"load_consumption_l{n}_power":local(v) for n,v in enumerate((1.2,0.2,0.1),1)}}
+                self.reply({"values":{k:v for k,v in reports.items() if k in requested}})
+            elif scenario == "legacy-down":
                 self.reply({"error": "API offline"}, 503)
             else:
                 self.reply({"values": {**device_values(1),"battery_soc":dict(reading(72,"%",datetime.now(timezone.utc).isoformat().replace("+00:00","Z")),quality="good",ingest_source="rakurs_verified_decoder"),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(237 if scenario=="phase-live" else 230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
@@ -1367,6 +1375,7 @@ def run():
                 assert live_page.evaluate("""()=>savedComparison===document.querySelector('.pair-comparison')&&savedEvidence===document.querySelector('.pair-field-freshness')&&savedEvidence.open""")
                 server.scenario="paired-live"
                 live_page.wait_for_function("""()=>document.querySelector('.pair-live-balance')?.textContent.includes('1,304 кВт')""",timeout=20000)
+                server.load_phase_fixture=True
                 live_page.goto(base+"/#/load",wait_until="load")
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('2,874 кВт'))""",timeout=20000)
                 live_page.locator(".product-metric-catalog").wait_for(timeout=20000)
@@ -1374,11 +1383,17 @@ def run():
                 shared_row=live_page.locator('.product-metric-catalog [data-signal-key=load_power]')
                 assert shared_row.get_attribute("data-source-policy")=="system_pair"
                 shared_row.get_by_text("2,874",exact=True).wait_for(timeout=20000)
+                local_diag=live_page.locator('.phase-diagnostics[data-phase-residual-state="available"]')
+                local_diag.wait_for(timeout=20000)
+                assert "звіт 1,5 кВт" in local_diag.inner_text()
                 server.scenario="paired-invalid"
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('Немає узгодженого пакета'))""",timeout=20000)
                 assert live_page.evaluate("""()=>savedCatalog!==null&&savedCatalog===document.querySelector('.product-metric-catalog')""")
                 shared_row.get_by_text("—",exact=True).wait_for(timeout=20000)
                 assert "Немає узгодженого пакета" in shared_row.inner_text()
+                assert "звіт 1,5 кВт" in local_diag.inner_text()
+                server.load_phase_fixture=False
+                print("RAKURS_V166_LOCAL_LOAD_TOTAL_SOURCE=PASS")
                 print("RAKURS_V166_SHARED_CATALOG_SOURCE_POLICY=PASS")
                 # BMS current cards must expire and recover in place. Archived
                 # module records and user inputs must not be rebuilt.
