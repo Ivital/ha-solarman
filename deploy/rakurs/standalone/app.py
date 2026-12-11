@@ -302,7 +302,7 @@ def current_selected_signal_rows(device_id, keys=None):
             return []
         where = "AND s.signal_key IN (" + ",".join(["%s"]*len(keys)) + ") "
         params += keys
-    return rows(
+    result = rows(
         "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.raw_value,"
         "m.quality,m.observed_at_utc,m.ingest_source FROM rakurs_signals s "
         "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) ON m.device_id=%s AND m.signal_id=s.id "
@@ -324,6 +324,17 @@ def current_selected_signal_rows(device_id, keys=None):
         "WHERE b.device_id=m.device_id AND b.signal_id=s.id AND b.enabled=1)) "
         + where + "ORDER BY s.label_uk,s.signal_key LIMIT 500",
         params)
+    # The SELECT above admits decoder rows only with matching current binding,
+    # physical membership, decoded evidence and a good field sample. Expose
+    # this evidence as a JSON boolean; legacy/imported and bad/null rows are
+    # not verified. No extra SQL, no inferred wiring or aggregation proof.
+    for item in result:
+        item["register_verified"] = (
+            item["ingest_source"] == "rakurs_verified_decoder"
+            and item["quality"] == "good"
+            and item["value_decimal"] is not None
+        )
+    return result
 
 
 @app.get("/")
