@@ -142,6 +142,21 @@
     const values=records.slice(0,3).map(r=>Number(r.value)/1000),total=Number(records[3].value)/1000,sum=values.reduce((a,b)=>a+b,0);
     return {state:"available",count,expected:4,at,values,sum,total,residual:sum-total};
   }
+  function siteCurrentEvidence(site,slot,name,now=Date.now()){
+    const fail={state:"incomplete",count:0,expected:3};
+    if(site?.state!=="available"||site.contract_version!==1||!site.batch_id||!["internal_ct_current","external_ct_current"].includes(name))return fail;
+    const devices=(site.devices||[]).filter(d=>d.slot===slot);
+    if(devices.length!==1)return fail;
+    const records=devices[0][name];
+    if(!Array.isArray(records)||records.length!==3)return fail;
+    const valid=r=>r?.unit==="A"&&r.value!=null&&r.value!==""&&typeof r.value!=="boolean"&&Number.isFinite(Number(r.value))&&r.frame_id!=null&&Number.isFinite(Date.parse(r.observed_at_utc));
+    const count=records.filter(valid).length;
+    if(count!==3)return {...fail,count};
+    const at=records[0].observed_at_utc,t=Date.parse(at);
+    if(records.some(r=>r.frame_id!==records[0].frame_id||r.observed_at_utc!==at))return {...fail,count,state:"unaligned"};
+    if(t>now+1000||now-t>120000)return {...fail,count,state:"stale"};
+    return {state:"available",count,expected:3,at,values:records.map(r=>Number(r.value))};
+  }
   function phaseMagnitudeDeviation(values){
     if(!Array.isArray(values)||values.length!==3||values.some(v=>!Number.isFinite(v)))return null;
     const magnitudes=values.map(Math.abs),mean=magnitudes.reduce((a,b)=>a+b,0)/3;
@@ -1954,6 +1969,10 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     if(type==="grid"){
       const internal=sitePhaseEvidence(siteReport,sourceSlot,"internal_ct"),external=sitePhaseEvidence(siteReport,sourceSlot,"external_ct");
       for(const [label,p] of [["Внутрішні CT",internal],["Зовнішні CT · Deye №1",external]])diagnostics.appendChild(element("p","",label+": "+(p.state==="available"?"Σ "+number(p.sum)+" кВт · звіт "+number(p.total)+" кВт · різниця "+number(p.residual)+" кВт · "+time(p.at):evidenceLabel(p))));
+      for(const [label,key] of [["Струм внутрішніх CT","internal_ct_current"],["Струм зовнішніх CT · Deye №1","external_ct_current"]]){
+        const p=siteCurrentEvidence(siteReport,sourceSlot,key);
+        diagnostics.appendChild(element("p","",label+": "+(p.state==="available"?p.values.map((v,i)=>"L"+(i+1)+" "+number(v)+" А").join(" · ")+" · "+time(p.at):evidenceLabel(p))));
+      }
       const mixed=external.state==="available"&&external.values.some(v=>v>0)&&external.values.some(v=>v<0);
       diagnostics.dataset.externalCtState=external.state;
       diagnostics.dataset.externalCtMixedSigns=String(mixed);
@@ -2385,5 +2404,5 @@ async function renderGroup(groups, title, cycle) {
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
   }
-  root.RakursEquipmentRoutes=Object.freeze({create,currentBatteryReport,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog,equipmentSourcePolicy,phaseEvidence,phaseResidual,sitePhaseEvidence,phaseMagnitudeDeviation});
+  root.RakursEquipmentRoutes=Object.freeze({create,currentBatteryReport,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog,equipmentSourcePolicy,phaseEvidence,phaseResidual,sitePhaseEvidence,siteCurrentEvidence,phaseMagnitudeDeviation});
 })(window);
