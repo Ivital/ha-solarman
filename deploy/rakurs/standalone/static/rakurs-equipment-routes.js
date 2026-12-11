@@ -107,6 +107,24 @@
     }
     return out;
   }
+  // Do not infer wiring, CT polarity or export compliance from register names.
+  // Compare only a single local report, using exact source timestamps.
+  function phaseEvidence(values,keys,unit,now=Date.now()){
+    const records=keys.map(k=>values?.[k]);
+    const valid=r=>r?.register_verified===true&&r.ingest_source==="rakurs_verified_decoder"&&r.quality==="good"&&r.unit===unit&&r.value_decimal!=null&&r.value_decimal!==""&&typeof r.value_decimal!=="boolean"&&Number.isFinite(Number(r.value_decimal))&&Number.isFinite(Date.parse(r.observed_at_utc));
+    const count=records.filter(valid).length;
+    if(count!==keys.length)return {state:"incomplete",count,expected:keys.length};
+    const stamp=records[0].observed_at_utc,t=Date.parse(stamp);
+    if(records.some(r=>r.observed_at_utc!==stamp))return {state:"unaligned",count,expected:keys.length};
+    if(t>now+1000||now-t>120000)return {state:"stale",count,expected:keys.length};
+    return {state:"available",count,expected:keys.length,at:stamp,values:records.map(r=>Number(r.value_decimal))};
+  }
+  function phaseResidual(values,phaseKeys,totalKey,now=Date.now()){
+    const proof=phaseEvidence(values,[...phaseKeys,totalKey],"кВт",now);
+    if(proof.state!=="available")return proof;
+    const phases=proof.values.slice(0,3),total=proof.values[3],sum=phases.reduce((a,b)=>a+b,0);
+    return {...proof,sum,total,residual:sum-total};
+  }
   const SHARED_LIVE_KEYS=new Set(["battery_power","battery_current","battery_soc","grid_power","load_power"]);
   function equipmentSourcePolicy(key,sharedRoute){
     if(key.startsWith("generator_"))return GEN_COUNTERS.has(key)?"sum_counters":"master_gen";
@@ -1870,22 +1888,27 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     const grid=element("div","product-phase-grid"),phaseRows=new Map();
     for(let n=1;n<=3;n++){
       const card=element("article","product-phase-card");card.appendChild(element("h3","","L"+n));
-      for(const [key,label] of [[prefix+"_l"+n+"_voltage","Напруга"],[phaseKey(n,"power"),"Потужність"],[type==="grid"?"ct"+n+"_current":prefix+"_l"+n+"_current","Струм"]]){
+      const fields=[[prefix+"_l"+n+"_voltage","Напруга"],[phaseKey(n,"power"),type==="grid"?"Потужність Grid":type==="load"?"Потужність Load Consumption":"Потужність"],[type==="grid"?"ct"+n+"_current":prefix+"_l"+n+"_current",type==="grid"?"Струм внутрішнього CT":"Струм"]];
+      if(type==="grid")fields.push(["ct"+n+"_power","Потужність внутрішнього CT"],["external_ct"+n+"_power","Потужність зовнішнього CT"]);
+      for(const [key,label] of fields){
         const row=element("div","product-phase-row"),value=element("strong","","—");
         add(row,element("span","",label),value);phaseRows.set(key,{row,value});
         if(type==="grid"&&key.startsWith("ct"))row.appendChild(element("small","subtle","CT"));
         card.appendChild(row);
       }grid.appendChild(card);
     }box.appendChild(grid);
-    const deviation=element("p","subtle"),phaseCharts=element("div","product-phase-charts");
-    add(box,deviation,phaseCharts);
+    const deviation=element("p","subtle"),phaseCharts=element("div","product-phase-charts"),diagnostics=element("div","subtle phase-diagnostics");
+    const totalKey=type==="grid"?"grid_power":type==="load"?"load_consumption_power":"output_power";
+    const phaseKeys=[1,2,3].map(n=>phaseKey(n,"power"));
+    const evidenceLabel=p=>p.state==="incomplete"?"Підтверджені записи: "+p.count+"/"+p.expected:p.state==="unaligned"?"Різні часові мітки":p.state==="stale"?"Неактуальні записи":"Дані доступні";
+    add(box,deviation,phaseCharts,diagnostics);
     function paintPhase(next){
     phaseValues=next;
     for(const [key,{row,value}] of phaseRows){const r=read(key);value.textContent=show(key);row.title=r?.observed_at_utc?time(r.observed_at_utc)+" · "+storedQuality(r):"Немає запису";}
     deviation.hidden=true;deviation.textContent="";
-    const voltages=[1,2,3].map(n=>read(prefix+"_l"+n+"_voltage"));
-    if(voltages.every(r=>r&&r.unit==="В"&&r.observed_at_utc&&r.observed_at_utc===voltages[0].observed_at_utc)){
-      const vals=voltages.map(r=>Number(r.value_decimal)),avg=vals.reduce((s,v)=>s+v,0)/3;
+    const voltages=phaseEvidence(next,[1,2,3].map(n=>prefix+"_l"+n+"_voltage"),"В");
+    if(voltages.state==="available"){
+      const vals=voltages.values,avg=vals.reduce((s,v)=>s+v,0)/3;
       if(avg>0){deviation.hidden=false;deviation.textContent="Максимальне відхилення фазної напруги від середньої: "+number(100*Math.max(...vals.map(v=>Math.abs(v-avg)))/avg)+"%";}
     }
     phaseCharts.replaceChildren();
@@ -1894,8 +1917,21 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
       if(entries.some(x=>x.r))phaseCharts.appendChild(technicalBars(label,entries));
     }
     phaseCharts.hidden=!phaseCharts.childElementCount;
+    diagnostics.replaceChildren();
+    const residual=phaseResidual(next,phaseKeys,totalKey);
+    diagnostics.dataset.phaseResidualState=residual.state;
+    diagnostics.appendChild(element("p","","Локальний контроль ΣL1–L3: "+(residual.state==="available"?"сума "+number(residual.sum)+" кВт · звіт "+number(residual.total)+" кВт · різниця "+number(residual.residual)+" кВт · "+time(residual.at):evidenceLabel(residual))));
+    if(type==="grid"){
+      const internal=phaseEvidence(next,[1,2,3].map(n=>"ct"+n+"_power"),"кВт"),external=phaseEvidence(next,[1,2,3].map(n=>"external_ct"+n+"_power"),"кВт");
+      for(const [label,p] of [["Внутрішні CT",internal],["Зовнішні CT · Deye №1",external]])diagnostics.appendChild(element("p","",label+": "+(p.state==="available"?"Σ "+number(p.values.reduce((a,b)=>a+b,0))+" кВт · "+time(p.at):evidenceLabel(p))));
+      const mixed=external.state==="available"&&external.values.some(v=>v>0)&&external.values.some(v=>v<0);
+      diagnostics.dataset.externalCtState=external.state;
+      diagnostics.dataset.externalCtMixedSigns=String(mixed);
+      if(mixed)diagnostics.appendChild(element("p","","Зовнішні CT: різні знаки фаз. Це не доводить неправильне чергування фаз чи напрямок трансформаторів струму."));
+      diagnostics.appendChild(element("p","","Zero Export To CT: знаки та фізичний напрямок не підтверджені; виконання режиму не визначається за одним знімком. Знак вимірювань не змінюється."));
     }
-    paintPhase(values);host.appendChild(box);return {keys:[...phaseRows.keys()],paint:paintPhase};
+    }
+    paintPhase(values);host.appendChild(box);return {keys:[...phaseRows.keys(),totalKey],paint:paintPhase};
   }
   const box=element("section","product-analytics bms-summary");
   add(box,element("h2","","Діагностика BMS"),element("p","subtle","CAN BMS підключено лише до Deye №1. Актуальні звіти до 120 с; SOC і температура інвертора наведені окремо від BMS. Звіти BMS не підтверджують стан кожного модуля. Старі записи наведено окремо."));
@@ -2177,7 +2213,8 @@ async function renderGroup(groups, title, cycle) {
     if(policy==="sum_counters")return "Лічильники обох Deye";
     if(policy==="master_gen")return "GEN · Deye №1";
     if(policy==="master_bms")return "BMS · Deye №1";
-    if(/^ct[123]_/.test(key))return "CT · "+localSource;
+    if(/^ct[123]_/.test(key))return "Внутрішній CT · "+localSource;
+    if(/^external_ct[123]_/.test(key))return "Зовнішній CT · "+localSource;
     return "Локальний звіт · "+localSource;
   }
   function sourceTime(record){
@@ -2274,7 +2311,7 @@ async function renderGroup(groups, title, cycle) {
         let next={},paired={};
         const visible=(!panes||!technical.hidden)?entries.filter(e=>!e.row.hidden&&!e.group?.startsWith("bms_module_")&&!/^bms_\d+_/.test(e.metric.key)):[];
         const wantsGen=visible.some(e=>e.metric.key.startsWith("generator_"));
-        const localKeys=[...new Set([...liveTiles.keys()].filter(k=>!pairedHighlight(k)).concat(summaryLive?.keys||[],visible.map(e=>e.metric.key)).filter(k=>(!pairedHighlight(k)||(battery&&summaryLive?.keys.includes(k)))&&(known.has(k)||(battery&&k==="bms_current"))&&!(groups.includes("generator")&&k.startsWith("generator_"))))];
+        const localKeys=[...new Set([...liveTiles.keys()].filter(k=>!pairedHighlight(k)).concat(summaryLive?.keys||[],visible.map(e=>e.metric.key)).filter(k=>(!pairedHighlight(k)||summaryLive?.keys.includes(k))&&(known.has(k)||(battery&&k==="bms_current"))&&!(groups.includes("generator")&&k.startsWith("generator_"))))];
         const requested=new Set();
         async function readLatest(suffix){
           for(let i=0;i<localKeys.length;i+=24){
@@ -2313,5 +2350,5 @@ async function renderGroup(groups, title, cycle) {
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
   }
-  root.RakursEquipmentRoutes=Object.freeze({create,currentBatteryReport,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog,equipmentSourcePolicy});
+  root.RakursEquipmentRoutes=Object.freeze({create,currentBatteryReport,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog,equipmentSourcePolicy,phaseEvidence,phaseResidual});
 })(window);
