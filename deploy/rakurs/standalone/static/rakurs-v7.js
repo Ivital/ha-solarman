@@ -61,7 +61,7 @@
  }
  const classes={pv1:"pv",pv2:"pv",inv1:"bus",inv2:"bus",bus:"bus",load:"load",battery:"battery",grid:"grid"};
  const labels={pv1:"PV · Deye №1",pv2:"PV · Deye №2",bus:"Спільні енергетичні вузли",inv1:"Deye №1",inv2:"Deye №2",
-  load:"Будинок",battery:"Акумулятор",grid:"Мережа",generator:"Генератор"};
+  load:"Офіс",battery:"Акумулятор",grid:"Мережа",generator:"Генератор"};
  const metrics=["pv_power","load_power","battery_power","grid_power","battery_soc"];
  function h(name,cls,value){
   const e=document.createElement(name);if(cls)e.className=cls;
@@ -272,10 +272,10 @@
  }
  let sceneSerial=0;
  function reportIssue(reports){
-  if(reports.some(r=>r?.reading?.report_only))return {code:"report_only",label:"Звіт · не сума"};
   if(reports.some(r=>r?.comparison?.status==="unit_mismatch"))return {code:"unit_mismatch",label:"Різні одиниці виміру"};
   if(reports.some(r=>r?.conflict))return {code:"conflict",label:"Розбіжність синхронних звітів"};
   if(reports.some(r=>r?.comparison?.status==="unaligned"))return {code:"unaligned",label:"Різні часові мітки"};
+  if(reports.some(r=>r?.reading?.report_only))return {code:"report_only",label:"Звіт · не сума"};
   return null;
  }
  function trackerReading(snap,slot,mppt,field="power"){
@@ -358,7 +358,7 @@
    const genPath=mobile?"M146 452H127V306Q127 290 143 290H173":holo?"M100 242V218Q100 207 112 207H477Q504 207 523 181":"M570 225V204Q570 195 576 186";
    g.paths.push(["generator",genPath]);
   }
-  const svg=s("svg",{viewBox:"0 0 "+g.w+" "+g.h,class:"rv7-diagram rv7-monitor "+(mobile?"rv7-mobile":"rv7-desktop")+(holo?" rv7-holo":""),role:"group","aria-label":(split?"Підключені MPPT, два Deye":"Два PV, два Deye")+", спільні АКБ, будинок і мережа"+(showGenerator?", генератор (звіт GEN)":"")});
+  const svg=s("svg",{viewBox:"0 0 "+g.w+" "+g.h,class:"rv7-diagram rv7-monitor "+(mobile?"rv7-mobile":"rv7-desktop")+(holo?" rv7-holo":""),role:"group","aria-label":(split?"Підключені MPPT, два Deye":"Два PV, два Deye")+", спільні АКБ, офіс і мережа"+(showGenerator?", генератор (звіт GEN)":"")});
   const uid="rv7-scene-"+(++sceneSerial),defs=s("defs");
   for(const [name,colors] of [["metal",["#fafcff","#e3e9ef","#a6b7c7"]],["solar",["#3b6d98","#24476b","#132b4b"]],["side",["#9bafc2","#8194aa","#53677c"]],["glass",["#25586c","#103a4e","#0b2736"]]]){
    const gradient=s("linearGradient",{id:uid+"-"+name,x1:"0%",y1:"0%",x2:"100%",y2:"100%"});
@@ -453,10 +453,11 @@
     group.setAttribute("data-report-issue",issue.code);
     if(issue.code==="conflict")group.setAttribute("data-conflict","true");
     group.setAttribute("aria-label",group.getAttribute("aria-label")+". "+issue.label);
-    const warning=s("g",{class:"rv7-node-conflict","aria-hidden":"true"});
+    const informational=issue.code==="report_only"||issue.code==="unaligned";
+    const warning=s("g",{class:informational?"rv7-node-estimate":"rv7-node-conflict","aria-hidden":"true"});
     warning.appendChild(s("title",{},issue.label));
-    warning.appendChild(s("circle",{cx:49,cy:-29,r:9}));
-    warning.appendChild(s("text",{x:49,y:-25,"text-anchor":"middle"},issue.code==="unaligned"?"≈":"!"));
+    if(!informational)warning.appendChild(s("circle",{cx:49,cy:-29,r:9}));
+    warning.appendChild(s("text",{x:49,y:-25,"text-anchor":"middle",...(informational?{fill:"currentColor","font-size":15,"font-weight":700}:{})},informational?"≈":"!"));
     group.appendChild(warning);
    }
    activate(group,id);svg.appendChild(group);
@@ -520,7 +521,7 @@
    tr.appendChild(h("th","",text));
   const thead=h("thead");thead.appendChild(tr);table.appendChild(thead);
   const tbody=h("tbody");
-  for(const [key,name] of [["pv_power","PV"],["load_power","Будинок"],
+  for(const [key,name] of [["pv_power","PV"],["load_power","Офіс"],
    ["battery_power","Потужність АКБ"],["battery_soc","SOC"],["grid_power","Мережа"]]){
    const row=h("tr");row.appendChild(h("td","",name));
    const readings=snap.devices.map(dev=>M.read(dev.values,key,dev));
@@ -685,7 +686,7 @@
   const metadata=[
    ["pv1","PV · Deye №1","pv_power",1,"var(--v7-pv)"],
    ["pv2","PV · Deye №2","pv_power",2,"var(--v7-pv2)"],
-   ["load","Будинок","load_power",0,"var(--v7-load)"],
+   ["load","Офіс","load_power",0,"var(--v7-load)"],
    ["battery","АКБ","battery_power",0,"var(--v7-battery)"],
    ["grid","Мережа","grid_power",0,"var(--v7-grid)"],
    ["soc","SOC","battery_soc",0,"var(--v7-soc)"],
@@ -1074,7 +1075,7 @@
         put(readings,put(h("div","rv7-frame-value"),h("small","",name),h("strong","",M.pretty(v,3)+" кВт")));
       }
       frameQuality.appendChild(readings);
-      frameQuality.title=(balance.estimated?"Оцінка суми звітів двох Deye. PV "+M.pretty(balance.totals.pv_power,3)+" кВт; будинок "+M.pretty(balance.totals.load_power,3)+" кВт; АКБ "+M.pretty(balance.totals.battery_power,3)+" кВт; мережа "+M.pretty(balance.totals.grid_power,3)+" кВт. Нев’язка не є виміряними втратами. ":"Нев’язка збережених потужностей, не виміряні втрати. ")+"Поріг: "+M.pretty(balance.threshold,3)+" кВт.";
+      frameQuality.title=(balance.estimated?"Оцінка суми звітів двох Deye. PV "+M.pretty(balance.totals.pv_power,3)+" кВт; офіс "+M.pretty(balance.totals.load_power,3)+" кВт; АКБ "+M.pretty(balance.totals.battery_power,3)+" кВт; мережа "+M.pretty(balance.totals.grid_power,3)+" кВт. Нев’язка не є виміряними втратами. ":"Нев’язка збережених потужностей, не виміряні втрати. ")+"Поріг: "+M.pretty(balance.threshold,3)+" кВт.";
     }else{
       note.textContent=balance.archive?"Немає повного архівного пакета з GEN MASTER":balance.paired?"Немає свіжого повного парного набору з GEN MASTER":reasons[balance.state]||"Немає узгодженого кадру";
       frameQuality.title=balance.archive?"Немає підтвердженого пакета для вибраної координати або попереднього завершеного пакета в межах 15 с.":balance.paired?"Баланс не розраховано без свіжого повного парного набору.":"Баланс не розраховано без точного спільного кадру або повної вибірки свіжих фізичних звітів у межах 30 с.";
