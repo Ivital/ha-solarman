@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure deployed history handler, without refreshing the cache or writing MySQL.
 
-Run as the RAKURS web account with its normal DB and history-cache environment.
+Run with the RAKURS virtualenv; root bootstrap copies only approved active\nservice environment variables and drops privileges before importing RAKURS.
 Not a browser or HTTP/network benchmark; gzip sizes are local estimates.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +10,46 @@ from gzip import compress
 from time import perf_counter
 import json
 import os
+import pwd
+import subprocess
+import sys
+
+
+def bootstrap():
+    account = pwd.getpwnam("rakurs")
+    if os.geteuid() == 0:
+        pid = int(subprocess.check_output(
+            ["systemctl", "show", "rakurs-standalone.service",
+             "-p", "MainPID", "--value"], text=True).strip())
+        if pid <= 0 or os.stat(f"/proc/{pid}").st_uid != account.pw_uid:
+            raise RuntimeError("Expected active RAKURS web process")
+        allowed = {"RAKURS_DB_USER", "RAKURS_DB_PASSWORD_FILE",
+                   "RAKURS_MYSQL_REQUIRE_TLS", "RAKURS_MYSQL_CA_FILE",
+                   "RAKURS_HISTORY_CACHE_FILE"}
+        env = {}
+        with open(f"/proc/{pid}/environ", "rb") as stream:
+            for item in stream.read().split(b"\0"):
+                key, sep, value = item.partition(b"=")
+                if sep and key.decode() in allowed:
+                    env[key.decode()] = value.decode()
+        if not all(env.get(k) for k in ("RAKURS_DB_USER", "RAKURS_DB_PASSWORD_FILE",
+                                         "RAKURS_HISTORY_CACHE_FILE")):
+            raise RuntimeError("Active service environment incomplete")
+        for key in allowed:
+            os.environ.pop(key, None)
+        os.environ.update(env)
+        os.environ["HOME"] = account.pw_dir
+        os.initgroups(account.pw_name, account.pw_gid)
+        os.setgid(account.pw_gid)
+        os.setuid(account.pw_uid)
+    if os.geteuid() != account.pw_uid:
+        raise RuntimeError("Expected RAKURS web account")
+    sys.path.insert(0, "/opt/rakurs")
+    sys.dont_write_bytecode = True
+
+
+if __name__ == "__main__":
+    bootstrap()
 
 from standalone.app import app, one, history_range, serialize
 
