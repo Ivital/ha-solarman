@@ -1356,6 +1356,24 @@ def run():
                 assert live_page.evaluate("""()=>savedCatalog!==null&&savedCatalog===document.querySelector('.product-metric-catalog')""")
                 live_context.close();server.scenario="paired-live"
                 print("RAKURS_V166_ROUTE_LIVE_REFRESH_WITHOUT_ARCHIVE_REBUILD=PASS")
+                # Route changes must abort obsolete read requests, not merely
+                # discard their eventual result. Hold one GET until aborted.
+                cancel_context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                cancel_page=cancel_context.new_page()
+                cancel_page.goto(base+"/",wait_until="load");wait_rendered(cancel_page)
+                cancel_page.evaluate("""()=>{const original=window.fetch.bind(window);
+                    window.__heldHistory=false;window.__abortedHistory=false;
+                    window.fetch=(url,opts)=>{if(!window.__heldHistory&&String(url).includes('/history/range?net=1&method=aligned-v1')){
+                        window.__heldHistory=true;
+                        return new Promise((resolve,reject)=>{opts.signal.addEventListener('abort',()=>{window.__abortedHistory=true;reject(new DOMException('Aborted','AbortError'));},{once:true});});
+                    }return original(url,opts);};}""")
+                cancel_page.evaluate("location.hash='#/trends'")
+                cancel_page.wait_for_function("window.__heldHistory",timeout=20000)
+                cancel_page.evaluate("location.hash='#/events'")
+                cancel_page.wait_for_function("window.__abortedHistory",timeout=5000)
+                cancel_page.locator(".event-row").first.wait_for(timeout=20000)
+                cancel_context.close()
+                print("RAKURS_V166_OBSOLETE_ROUTE_READ_ABORT=PASS")
                 # Same commissioned pair on the parallel route, not independent latest.
                 page.goto(base+"/#/parallel",wait_until="load")
                 page.locator(".pair-live-balance").wait_for(timeout=20000)
