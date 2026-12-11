@@ -31,7 +31,7 @@
  function cursorValue(p,line,stamp){
    if(!p||!Number.isFinite(p.number))return "—";
    if(line.paired)return M.pretty(p.number,3)+" "+p.unit+" · парний пакет";
-   if(line.common)return M.pretty(p.number,3)+" "+p.unit+" · середнє за інтервал";
+   if(line.common)return M.pretty(p.number,3)+" "+p.unit;
    const lag=Math.max(0,Math.round((Date.parse(stamp)-Date.parse(p.timestamp))/1000));
    return M.pretty(p.number,3)+" "+(p.unit||(line.id==="soc"?"%":"кВт"))+(root.RakursChart?.lagLabel?root.RakursChart.lagLabel(p,stamp):(p.timestamp!==stamp?" · −"+lag+" с":""));
  }
@@ -599,7 +599,7 @@
   const time=h("div","rv7-history-time"),control=h("div","rv7-time-control");
   card.appendChild(chartbox);card.appendChild(legend);
   card.appendChild(time);card.appendChild(control);
-  const historyNote=h("p","rv7-note","MySQL · Усі графіки на спільній осі; середні за інтервал до 5 хв. SOC — Deye №1. Архівний кадр читається окремо.");
+  const historyNote=h("p","rv7-note","Час за Києвом · SOC — Deye №1");
   card.appendChild(historyNote);
   container.appendChild(card);
   let series=[],revision=0,explicitSelection=!!config.sharedCursor||hasRange&&endTime!==latest,timer=null,availableTimes=[];
@@ -876,7 +876,7 @@
    if(scope.cancelled||current!==revision)return;
    const usePaired=pairedMode;
    activePaired=usePaired;activePairReport=paired;
-   historyNote.textContent=usePaired?"MySQL · Спільна координата фізичного пакета. Будинок, АКБ і мережа — розрахункова сума; SOC — Deye №1. GEN — MASTER того самого пакета. Архівний кадр читається окремо.":"MySQL · Спільна UTC-вісь; середні за інтервал до 5 хв. GEN MASTER — лише за повного покриття інтервалу; SOC — Deye №1. Архівний кадр читається окремо.";
+   historyNote.textContent=usePaired?"Час за Києвом · SOC та GEN — Deye №1":"Час за Києвом · SOC та GEN — Deye №1";
    const commonRequest=usePaired||!hasRange||!planned.some(item=>!item.frameOnly)?null:Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
     return M.loadAlignedHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision,(done,total)=>{const progress=chartbox.querySelector(".rv7-chart-status");if(!scope.cancelled&&current===revision&&progress)progress.textContent="Завантаження архіву… "+done+" / "+total;});
