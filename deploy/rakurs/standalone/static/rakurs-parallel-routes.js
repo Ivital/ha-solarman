@@ -487,18 +487,19 @@ async function renderParallel(cycle) {
   const states={fresh:"Свіжий запис",stale:"Застарілий запис",missing:"Немає підтверджених даних",invalid_time:"Некоректний час"};
   const freshnessRows=fields.map(([label,value])=>{
     const tr=element("tr","");
-    for(const v of [label,model.pairedMetricText(value),"—","—","—"])tr.appendChild(element("td","",v));
-    evidenceBody.appendChild(tr);return {value,tr};
+    const cells=[label,model.pairedMetricText(value),"—","—","—"].map(v=>element("td","",v));
+    add(tr,...cells);
+    evidenceBody.appendChild(tr);return {value,tr,cells};
   });
   let freshnessTimer=null;
   function refreshFreshness(){
     const now=Date.now();
     freshnessNote.textContent="Знімок: "+model.displayTime(new Date(snapshot.now_utc_ms).toISOString())+" · стан на "+model.displayTime(new Date(now).toISOString())+". Поріг 120 с. Давність за найстарішим фактичним виміром; нові дані не запитуються.";
-    for(const {value,tr} of freshnessRows){
+    for(const {value,tr,cells} of freshnessRows){
       const f=model.readingFreshness(value,now);
-      tr.dataset.freshness=f.state;tr.children[2].textContent=states[f.state];
-      tr.children[3].textContent=f.stamps.filter(Boolean).map(model.displayTime).join(" · ")||"—";
-      tr.children[4].textContent=model.formatNumber(f.oldest_seconds,3);
+      tr.dataset.freshness=f.state;cells[2].textContent=states[f.state];
+      cells[3].textContent=f.stamps.filter(Boolean).map(model.displayTime).join(" · ")||"—";
+      cells[4].textContent=model.formatNumber(f.oldest_seconds,3);
     }
   }
   function tickFreshness(){
