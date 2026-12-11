@@ -2230,7 +2230,7 @@ async function renderGroup(groups, title, cycle) {
   async function liveTick(){
     if(!current(cycle)||!list.isConnected)return;
     try{
-      if(!root.document.hidden){
+      if(!document.hidden){
         let next={},paired={};
         const localKeys=[...liveTiles.keys()].filter(k=>!pairedHighlight(k));
         if(sharedRoute){
@@ -2258,7 +2258,7 @@ async function renderGroup(groups, title, cycle) {
       if(current(cycle)&&list.isConnected)root.setTimeout(liveTick,30000);
     }
   }
-  if(liveTiles.size&&current(cycle))root.setTimeout(liveTick,30000);
+  if(liveTiles.size&&current(cycle)&&typeof root.setTimeout==="function")root.setTimeout(liveTick,30000);
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
   }
