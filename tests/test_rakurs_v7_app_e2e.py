@@ -392,7 +392,9 @@ class Handler(BaseHTTPRequestHandler):
                 "start":utc(start),"end":utc(end),
                 "days":[(day-timedelta(days=n)).date().isoformat() for n in range(6,-1,-1)],
                 "hours":[{"day":args["day"][0],"hour":5,"peak":9}],
-                "band":[],"frames":frames})
+                "band":[],"frames":frames,
+                "week_coverage":[{"day":(day-timedelta(days=n)).date().isoformat(),"complete_hours":0 if n else 1,"calendar_hours":24} for n in range(6,-1,-1)],
+                "selected_day_statistics":{"peak_5min_kw":9,"complete_5min":12,"calendar_5min":288,"peak_hour_mean_kw":53/12,"complete_hours":1,"calendar_hours":24,"night_median_hour_mean_kw":53/12,"night_complete_hours":1,"night_calendar_hours":6,"instantaneous_peak_verified":False}})
         elif path == "/api/v1/grid/day":
             date=args["day"][0]
             frames=[{"t":date+"T"+hour+":00:00Z","v":[231,v,230,50,6.4,1.3],"breaks":([0,1,2] if i==3 else [])}
@@ -1955,7 +1957,18 @@ def run():
                             panel.locator(".load-hour:enabled").click()
                             panel.get_by_role("button",name="Уся доба",exact=False).click()
                             panel.locator(".load-phase").first.wait_for()
+                            assert "Фіксована шкала 0–40 кВт" in panel.inner_text()
+                            assert "Повні години тижня: 1 / 168" in panel.inner_text()
+                            assert "Нічне базове навантаження" in panel.inner_text()
+                            raw=panel.get_by_role("button",name="Первинні записи · обидва Deye")
+                            assert raw.is_enabled()
                             panel.screenshot(path=str(OUT/f"load-profile-{width}-{theme}.png"))
+                            with page.expect_request(lambda r: urlsplit(r.url).path=="/api/v1/history/range" and parse_qs(urlsplit(r.url).query).get("key")==["load_power"],timeout=20000):
+                                raw.click()
+                            params=parse_qs(urlsplit(page.url).fragment.partition("?")[2])
+                            assert params["s"]==[D1+"/load_power",D2+"/load_power"] and "t" not in params
+                            assert timedelta(minutes=4,seconds=59)<datetime.fromisoformat(params["b"][0].replace("Z","+00:00"))-datetime.fromisoformat(params["a"][0].replace("Z","+00:00"))<timedelta(minutes=5)
+                            print("RAKURS_V166_LOAD_SOURCE_INTERVAL_ARCHIVE=PASS")
                         if route=="grid":
                             grid=page.locator(".grid-day")
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
