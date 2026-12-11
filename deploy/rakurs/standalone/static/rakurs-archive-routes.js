@@ -88,6 +88,12 @@ async function renderHistory(cycle, archived) {
     try {
       const result = await api(ranges.analysis?"/history/range?key="+encodeURIComponent(picker.value)+"&"+rangeQuery(ranges.analysis)+"&resolution=auto":"/history?key="+encodeURIComponent(picker.value)+"&hours="+range.value+"&anchor=latest&resolution=auto");
       if (!current(cycle) || id !== requestId) return;
+      // Use the API query bounds, not the first/last available sample.
+      // A direct visit to History must establish the same shared period as Trends.
+      if(!ranges.analysis){
+        const start=Date.parse(result.start),end=Date.parse(result.end);
+        if(setRange(start,end))syncHistoryRange();
+      }
       clear(plot);
       const points = result.points || [];
       if (!points.length) {
@@ -208,7 +214,7 @@ async function renderArchive(cycle) {
   const apply=action("Знайти в архіві",()=>{
     const a=+parseKyiv(begin.value,false),b=+parseKyiv(end.value,true);
     if(!picker.value||!validRange(a,b)){status.textContent="Оберіть показник і період до 31 доби.";return;}
-    range={start:a,end:b};whole={...range};setRange(a,b);selected=null;series=[];addSeries(picker.value,device.value);refresh();
+    range={start:a,end:b};whole={...range};selected=null;sharedCursor(null);series=[];addSeries(picker.value,device.value);refresh();
   });
   const addLine=action("Додати показник поруч",()=>{if(!picker.value){status.textContent="Показників не знайдено.";return;}if(!sourceFor(picker.value,device.value)){status.textContent="Джерело недоступне.";return;}if(addSeries(picker.value,device.value))refresh();else status.textContent="Цей показник уже вибрано.";});
   function updateActions(){const available=!!picker.value&&!!sourceFor(picker.value,device.value);addLine.disabled=!available;apply.disabled=!available;if(!available)status.textContent=picker.value?"Джерело недоступне.":"Показників не знайдено.";}
@@ -218,7 +224,7 @@ async function renderArchive(cycle) {
     const a=whole.start+direction*duration,b=whole.end+direction*duration;
     if(!validRange(a,b))return;
     whole={start:a,end:b};range={...whole};selected=null;
-    setRange(a,b);sharedCursor(null);inputs();refresh();
+    sharedCursor(null);inputs();refresh();
   }
   const prevPeriod=action("Попередній період",()=>shiftPeriod(-1));
   const nextPeriod=action("Наступний період",()=>shiftPeriod(1));
@@ -226,7 +232,7 @@ async function renderArchive(cycle) {
   const zoom=action("Година навколо точки",()=>{if(!selected)return;const t=Date.parse(selected);const duration=Math.min(3600000,whole.end-whole.start),start=Math.max(whole.start,Math.min(t-duration/2,whole.end-duration));range={start,end:start+duration};inputs();refresh();});
   const urlFor=()=>{const p=new URLSearchParams({a:new Date(range.start).toISOString(),b:new Date(range.end).toISOString()});for(const s of series)p.append("s",s.d+"/"+s.key);if(selected)p.set("t",selected);return location.origin+location.pathname+"#/archive?"+p;};
   const share=action("Скопіювати посилання",async()=>{const url=urlFor();try{await navigator.clipboard.writeText(url);status.textContent="Посилання на вибірку скопійовано.";}catch(_){const a=element("a","","Посилання на вибірку");a.href=url;status.replaceChildren(a);}});
-  const query=s=>"/history/range?"+new URLSearchParams({device:s.d,key:s.key,start:new Date(range.start).toISOString(),end:new Date(range.end).toISOString().replace(/Z$/,range.end-range.start===31*86400000?"Z":"999Z")});
+  const query=s=>"/history/range?"+new URLSearchParams({device:s.d,key:s.key})+"&"+rangeQuery(range);
   const download=action("Експорт CSV",async()=>{
     const token=revision,lines=[...series];download.disabled=true;
     try{
@@ -341,6 +347,10 @@ async function renderArchive(cycle) {
     }
   }
   async function refresh(){
+    if(!current(cycle)||!setRange(range.start,range.end))return;
+    // Deep links, initial visits, reset and hour zoom all change the query
+    // interval; publish it before fetching graph/table/export data.
+    if(selected&&(Date.parse(selected)<range.start||Date.parse(selected)>range.end))selected=null;
     const token=++revision;++detailRevision;
     plot.replaceChildren();inspect.replaceChildren();chips.replaceChildren();coverage.replaceChildren();status.textContent="Читання архіву…";download.disabled=true;
     for(const s of (series.length>1?series:[])){const chip=action(s.label+" ×",()=>{series=series.filter(v=>v!==s);refresh();});chip.disabled=series.length===1;chip.setAttribute("aria-label","Прибрати "+s.label);chips.appendChild(chip);}
