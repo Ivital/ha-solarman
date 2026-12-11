@@ -3357,9 +3357,13 @@ def solar_pv_comparison():
     buckets=profile_bounds(day,period)
     lo=int(buckets[0][0].replace(tzinfo=timezone.utc).timestamp())
     hi=int(buckets[-1][1].replace(tzinfo=timezone.utc).timestamp())
+    cutoff=datetime.now(timezone.utc).replace(tzinfo=None) if request.args.get("coverage")=="completed-v1" else None
+    resource_state="available"
     try:potential=hourly_potential(lo,hi,params)
     except (OSError,ValueError,sqlite3.Error,KeyError):
-        return jsonify({"state":"unavailable","buckets":[]})
+        if cutoff is None:return jsonify({"state":"unavailable","buckets":[]})
+        potential={}
+        resource_state="unavailable"
     # Geometry plane IDs are not physical device IDs.
     from .pv_profile import load_topology,inverter_potential
     try:
@@ -3379,7 +3383,8 @@ def solar_pv_comparison():
         for r in read(d["id"],["pv_energy_total"],buckets):
             counters[(d["id"],int(r["bucket"]))]=r
     return jsonify(serialize({"period":period,"date":day.date().isoformat(),
-        **pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=datetime.now(timezone.utc).replace(tzinfo=None) if request.args.get("coverage")=="completed-v1" else None)}))
+        **({"resource_state":resource_state} if cutoff is not None else {}),
+        **pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=cutoff)}))
 
 
 @app.get("/api/v1/weather/poa/multiyear")
