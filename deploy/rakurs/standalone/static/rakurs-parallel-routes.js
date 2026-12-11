@@ -711,7 +711,7 @@ async function renderParallel(cycle) {
   async function liveTick(){
     if(!current(cycle)||!strip.isConnected)return;
     try{
-      if(!root.document.hidden){
+      if(!document.hidden){
         const [pair,status]=await Promise.allSettled([fetchParallelDevices(cycle,true),api("/status")]);
         if(!current(cycle)||!strip.isConnected)return;
         const next=pair.status==="fulfilled"&&Array.isArray(pair.value)?pair.value:[];
@@ -721,11 +721,13 @@ async function renderParallel(cycle) {
         paintLiveSummary(safe);paintLiveBalance();refreshFreshness();
         for(const [key,paint] of liveDevicePainters)paint(safe.find(d=>d.device_key===key));
       }
+    }catch(_error){
+      // Preserve the last accepted snapshot if painting fails; do not reject a timer promise.
     }finally{
-      if(current(cycle)&&strip.isConnected)root.setTimeout(liveTick,30000);
+      if(current(cycle)&&strip.isConnected&&typeof root.setTimeout==="function")root.setTimeout(liveTick,30000);
     }
   }
-  if(current(cycle)&&strip.isConnected)root.setTimeout(liveTick,30000);
+  if(current(cycle)&&strip.isConnected&&typeof root.setTimeout==="function")root.setTimeout(liveTick,30000);
 }
     return Object.freeze({renderParallel});
   }
