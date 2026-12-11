@@ -972,7 +972,7 @@
   // A missing GEN reading must not keep the other channels marked live.
   function nextLiveExpiry(snap,now){
     if(!snap||snap.archive_pair_requested||snap.archive_pair||!Number.isFinite(now))return null;
-    const times=[...snap.sources.map(x=>x.reading),...Object.values(snap.reports).map(r=>r.reading)]
+    const times=[...snap.sources.map(x=>x.reading),...Object.values(snap.reports).flatMap(r=>r.reports)]
       .filter(r=>r.valid&&r.physical_source&&r.register_verified&&r.reported_quality==="good")
       .map(r=>Date.parse(r.observed_at_utc));
     if(snap.live_pair)times.push(Date.parse(snap.live_pair.at));
@@ -983,7 +983,7 @@
     const system=systemProjection(snap);
     const link=snap.collector_active===true?"Опитування активне":snap.collector_active===false?"Опитування неактивне":"Стан опитування невідомий";
     const data=system.state==="live_pair"?"Узгоджений пакет":system.state==="archive_pair"?"Архівний пакет":
-      snap.data_state==="live"?"Свіжі окремі звіти · немає повного пакета":snap.data_state==="archive"?"Архівні звіти":"Немає даних";
+      snap.data_state==="live"?"Свіжі окремі звіти · немає повного пакета":snap.data_state==="archive"?(snap.devices.some(d=>d.telemetry_error)?"Архівні звіти · читання недоступне":"Архівні звіти"):"Немає даних";
     return {link,data,pair:system.state,at:system.at};
   }
   function overviewFlow(snap,key){
