@@ -376,3 +376,21 @@ assert.equal(M.readingFreshness({valid:true,observed_at_utc:"2026-12-10T10:02:00
 assert.equal(M.readingFreshness({valid:true,sample_times_utc:[]},freshnessClock).state,"missing");
 assert.equal(M.readingFreshness({valid:false,number:0},freshnessClock).state,"missing");
 console.log("RAKURS_V166_SHARED_FORMAT_AND_FRESHNESS=PASS");
+
+{
+ const now=Date.parse("2026-12-11T10:00:00Z");
+ const make=(slot,age,error=false)=>({slot_no:slot,device_key:"freshness_"+slot,telemetry_error:error,values:Object.fromEntries(["pv_power","load_power","grid_power","battery_power","battery_soc"].map(k=>[k,{value_decimal:0,unit:k==="battery_soc"?"%":"кВт",observed_at_utc:new Date(now-age).toISOString(),quality:"good",ingest_source:"rakurs_verified_decoder",register_verified:true,report_only:k!=="pv_power"}]))});
+ const devices=[make(1,1000),make(2,119000)];
+ const status={collector_active:true};
+ const snap=M.snapshot({devices,status,now});
+ assert.equal(M.nextLiveExpiry(snap,now),1001);
+ assert.equal(snap.data_state,"live");
+ const expired=M.snapshot({devices,status,now:now+119002});
+ assert.equal(M.nextLiveExpiry(expired,now+119002),null);
+ assert.equal(expired.data_state,"archive");
+ const failed=M.snapshot({devices:devices.map(d=>({...d,telemetry_error:true})),status,now});
+ assert.equal(failed.data_state,"archive");
+ assert.equal(M.telemetryState(failed).data,"Архівні звіти · читання недоступне");
+ assert.equal(M.telemetryState(failed).link,"Опитування активне");
+}
+console.log("RAKURS_V166_INDEPENDENT_CORE_EXPIRY=PASS");
