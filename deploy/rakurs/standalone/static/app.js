@@ -880,7 +880,7 @@ function readTrendAligned(range,cycle,branch=false){
 async function readSystemHistory(range,cancelled=()=>false){
   const model=window.RakursV7Model;
   if(!model?.loadCommonHistory||!model?.commonHistoryRows)throw Error("Common history unavailable");
-  return model.loadAlignedHistory((start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&format=common-compact-v1&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled);
+  return model.loadAlignedHistory((start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&format=common-compact-v1&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)),range.start,range.end,cancelled,undefined,2);
 }
 async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedKey=null,compactEnd=Date.now()) {
   const siteScope=!compact&&["native_branch_sum","master_external_ct"].includes(state.trendHistoryScope)?state.trendHistoryScope:null;
