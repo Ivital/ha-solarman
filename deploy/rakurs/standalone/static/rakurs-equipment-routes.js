@@ -1843,8 +1843,9 @@ function renderBatteryEstimate(box,values,passport){
 }
 function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passport=null){
   const type=groups[0],isBattery=type==="battery";
+  let phaseValues=values;
   if(!["pv","grid","load","inverter","battery"].includes(type))return;
-  const read=key=>{const r=values[key];return r&&r.value_decimal!=null&&r.value_decimal!==""&&Number.isFinite(Number(r.value_decimal))?r:null;};
+  const read=key=>{const r=phaseValues[key];return r&&r.value_decimal!=null&&r.value_decimal!==""&&typeof r.value_decimal!=="boolean"&&Number.isFinite(Number(r.value_decimal))?r:null;};
   const show=key=>{const r=read(key);return r?number(r.value_decimal)+" "+(r.unit||""):"—";};
   if(type==="pv"){
     const box=element("section","product-analytics product-mppt");box.appendChild(element("h2","","Сонячні трекери MPPT"));
@@ -1856,29 +1857,35 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     const prefix=type==="inverter"?"output":type,box=element("section","product-analytics phase-summary");
     const phaseKey=(n,suffix)=>type==="load"&&suffix==="power"?"load_consumption_l"+n+"_power":prefix+"_l"+n+"_"+suffix;
     box.appendChild(element("h2","","Три фази"));
-    const grid=element("div","product-phase-grid");
+    const grid=element("div","product-phase-grid"),phaseRows=new Map();
     for(let n=1;n<=3;n++){
       const card=element("article","product-phase-card");card.appendChild(element("h3","","L"+n));
       for(const [key,label] of [[prefix+"_l"+n+"_voltage","Напруга"],[phaseKey(n,"power"),"Потужність"],[type==="grid"?"ct"+n+"_current":prefix+"_l"+n+"_current","Струм"]]){
-        const row=element("div","product-phase-row"),r=read(key);
-        add(row,element("span","",label),element("strong","",show(key)));
-        if(r?.observed_at_utc)row.title=time(r.observed_at_utc);
+        const row=element("div","product-phase-row"),value=element("strong","","—");
+        add(row,element("span","",label),value);phaseRows.set(key,{row,value});
         if(type==="grid"&&key.startsWith("ct"))row.appendChild(element("small","subtle","CT"));
         card.appendChild(row);
       }grid.appendChild(card);
     }box.appendChild(grid);
+    const deviation=element("p","subtle"),phaseCharts=element("div","product-phase-charts");
+    add(box,deviation,phaseCharts);
+    function paintPhase(next){
+    phaseValues=next;
+    for(const [key,{row,value}] of phaseRows){const r=read(key);value.textContent=show(key);row.title=r?.observed_at_utc?time(r.observed_at_utc)+" · "+storedQuality(r):"Немає запису";}
+    deviation.hidden=true;deviation.textContent="";
     const voltages=[1,2,3].map(n=>read(prefix+"_l"+n+"_voltage"));
     if(voltages.every(r=>r&&r.unit==="В"&&r.observed_at_utc&&r.observed_at_utc===voltages[0].observed_at_utc)){
       const vals=voltages.map(r=>Number(r.value_decimal)),avg=vals.reduce((s,v)=>s+v,0)/3;
-      if(avg>0)box.appendChild(element("p","subtle","Максимальне відхилення фазної напруги від середньої: "+number(100*Math.max(...vals.map(v=>Math.abs(v-avg)))/avg)+"%"));
+      if(avg>0){deviation.hidden=false;deviation.textContent="Максимальне відхилення фазної напруги від середньої: "+number(100*Math.max(...vals.map(v=>Math.abs(v-avg)))/avg)+"%";}
     }
-    const phaseCharts=element("div","product-phase-charts");
+    phaseCharts.replaceChildren();
     for(const [suffix,label] of [["voltage","Напруга, В"],["power","Потужність, кВт"]]){
       const entries=[1,2,3].map(n=>({name:"L"+n,r:read(phaseKey(n,suffix))}));
       if(entries.some(x=>x.r))phaseCharts.appendChild(technicalBars(label,entries));
     }
-    if(phaseCharts.childElementCount)box.appendChild(phaseCharts);
-    host.appendChild(box);return;
+    phaseCharts.hidden=!phaseCharts.childElementCount;
+    }
+    paintPhase(values);host.appendChild(box);return {keys:[...phaseRows.keys()],paint:paintPhase};
   }
   const box=element("section","product-analytics bms-summary");
   add(box,element("h2","","Діагностика BMS"),element("p","subtle","CAN BMS підключено лише до Deye №1. Актуальні звіти до 120 с; SOC і температура інвертора наведені окремо від BMS. Звіти BMS не підтверджують стан кожного модуля. Старі записи наведено окремо."));
@@ -2175,7 +2182,7 @@ async function renderGroup(groups, title, cycle) {
     if(solar)overview.setAttribute("aria-label","Останні показники Deye №"+state.selectedSlotNo);
     if(battery)panes.overview.prepend(overview);else if(firstEquipmentPanel)main.insertBefore(overview,firstEquipmentPanel);else technical.appendChild(overview);
   }
-  const batteryLive=!solar?renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null,batteryPassport):null;
+  const summaryLive=!solar?renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null,batteryPassport):null;
   if(groups.includes("generator"))renderGeneratorHistory(cycle,technical);
   if(solar)technical.appendChild(element("h2","","Останні параметри · Deye №"+state.selectedSlotNo));
   const historyKnown=new Set(known);
@@ -2187,12 +2194,11 @@ async function renderGroup(groups, title, cycle) {
   technical.appendChild(controls);
   const list = element("div", "metric-list product-metric-catalog");
   const entries = [];
-  for (const metric of items) {
-    const record = values[metric.key];
+  function paintCatalog(metric,row,record){
+    row.replaceChildren();
     const numericValue = record && record.value_decimal != null && record.value_decimal !== "" && Number.isFinite(Number(record.value_decimal));
     const textValue = record?.metadata_report===true&&typeof record.raw_value==="string"&&record.raw_value.length>0;
     const hasValue=numericValue||textValue;
-    const row = element("article", "metric");
     const info = element("div", "metric-info");
     const safeLabel=({bms_current:"BMS — струм (останній прийнятий звіт)",bms_charge_current:"BMS — ліміт струму заряджання",bms_discharge_current:"BMS — ліміт струму розряджання"})[metric.key]||metric.label;
     add(info, element("strong", "", safeLabel),
@@ -2208,7 +2214,10 @@ async function renderGroup(groups, title, cycle) {
     row.title = record?.gen_counter_sum ? "Сума двох записів MySQL" : hasValue ? "Запис MySQL · " + time(record.observed_at_utc) :
       "Параметр поки не має збереженого вимірювання";
     add(row, info, val);
-    entries.push({row, group:itemGroups.get(metric.key), text: (metric.label + " " + metric.key).toLocaleLowerCase("uk")});
+  }
+  for(const metric of items){
+    const row=element("article","metric");paintCatalog(metric,row,values[metric.key]);
+    entries.push({row,metric,group:itemGroups.get(metric.key),text:(metric.label+" "+metric.key).toLocaleLowerCase("uk")});
     list.appendChild(row);
   }
   technical.appendChild(list);
@@ -2233,14 +2242,24 @@ async function renderGroup(groups, title, cycle) {
   next.addEventListener("click",()=>{if(!next.disabled){page++;draw();}});
   search.addEventListener("input",filter);metricGroup.addEventListener("change",filter);
   filter();
-  // Refresh only live highlights and the BMS summary/planning inputs.
-  // Keep historical modules, archive cursors, weather and catalog pagination.
+  // Refresh live summaries and only the currently visible catalog page.
+  // Keep historical MPPT cursor, archived cells, graphs and pagination intact.
   async function liveTick(){
     if(!current(cycle)||!list.isConnected)return;
     try{
       if(!document.hidden){
         let next={},paired={};
-        const localKeys=[...new Set([...liveTiles.keys()].filter(k=>!pairedHighlight(k)).concat((batteryLive?.keys||[]).filter(k=>known.has(k)||k==="bms_current")))];
+        const visible=(!panes||!technical.hidden)?entries.filter(e=>!e.row.hidden&&!e.group?.startsWith("bms_module_")&&!/^bms_\d+_/.test(e.metric.key)):[];
+        const wantsGen=visible.some(e=>e.metric.key.startsWith("generator_"));
+        const localKeys=[...new Set([...liveTiles.keys()].filter(k=>!pairedHighlight(k)).concat(summaryLive?.keys||[],visible.map(e=>e.metric.key)).filter(k=>(known.has(k)||(battery&&k==="bms_current"))&&!(groups.includes("generator")&&k.startsWith("generator_"))))];
+        const requested=new Set();
+        async function readLatest(suffix){
+          for(let i=0;i<localKeys.length;i+=24){
+            if(!current(cycle)||!list.isConnected)return;
+            const keys=localKeys.slice(i,i+24);
+            try{const result=(await api("/latest?keys="+keys.join(",")+suffix)).values||{};for(const k of keys){requested.add(k);if(Object.hasOwn(result,k))next[k]=result[k];}}catch(_error){for(const k of keys)requested.add(k);}
+          }
+        }
         if(sharedRoute){
           const [pair,status]=await Promise.allSettled([fetchParallelDevices(cycle,true),api("/status")]);
           if(!current(cycle)||!list.isConnected)return;
@@ -2249,25 +2268,25 @@ async function renderGroup(groups, title, cycle) {
           const reference=sharedReferenceDevice(devices);
           // Keep source identity: never read a different inverter for a shared node.
           if(reference&&!reference.telemetry_error&&reference.device_key===sharedDevice&&localKeys.length){
-            try{
-              next=(await api("/latest?keys="+localKeys.join(",")+"&device="+encodeURIComponent(sharedDevice))).values||{};
-            }catch(_error){next={};}
+            await readLatest("&device="+encodeURIComponent(sharedDevice));
           }
           if(battery&&reference&&!reference.telemetry_error&&reference.device_key===sharedDevice)mergeProjectedReports(next,reference.values,groups,1);
-        }else if(localKeys.length){
-          try{next=(await api("/latest?keys="+localKeys.join(","))).values||{};}catch(_error){next={};}
+        }else{
+          if(localKeys.length)await readLatest("");
+          if(wantsGen&&groups.includes("generator")){const devices=await fetchParallelDevices(cycle,true).catch(()=>[]);Object.assign(next,generatorCatalog(devices));}
         }
         if(!current(cycle)||!list.isConnected)return;
         for(const [key,{metric,tile}] of liveTiles)paintHighlight(metric,tile,pairedHighlight(key)?paired[key]:next[key]);
-        batteryLive?.paint(next);
+        summaryLive?.paint(next);
+        for(const e of visible){const k=e.metric.key;if(e.row.hidden||technical.hidden)continue;if(requested.has(k)||Object.hasOwn(next,k)||(battery&&projectedMetrics[k])||(wantsGen&&k.startsWith("generator_")))paintCatalog(e.metric,e.row,next[k]);}
       }
     }catch(_error){
-      if(current(cycle)&&list.isConnected){for(const {metric,tile} of liveTiles.values())paintHighlight(metric,tile,null);batteryLive?.paint({});}
+      if(current(cycle)&&list.isConnected){for(const {metric,tile} of liveTiles.values())paintHighlight(metric,tile,null);summaryLive?.paint({});}
     }finally{
       if(current(cycle)&&list.isConnected)root.setTimeout(liveTick,30000);
     }
   }
-  if((liveTiles.size||batteryLive)&&current(cycle)&&typeof root.setTimeout==="function")root.setTimeout(liveTick,30000);
+  if((liveTiles.size||summaryLive||entries.length)&&current(cycle)&&typeof root.setTimeout==="function")root.setTimeout(liveTick,30000);
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
   }

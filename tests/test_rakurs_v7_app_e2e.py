@@ -356,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
             if scenario == "legacy-down":
                 self.reply({"error": "API offline"}, 503)
             else:
-                self.reply({"values": {**device_values(1),"battery_soc":dict(reading(72,"%",datetime.now(timezone.utc).isoformat().replace("+00:00","Z")),quality="good",ingest_source="rakurs_verified_decoder"),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
+                self.reply({"values": {**device_values(1),"battery_soc":dict(reading(72,"%",datetime.now(timezone.utc).isoformat().replace("+00:00","Z")),quality="good",ingest_source="rakurs_verified_decoder"),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(237 if scenario=="phase-live" else 230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
         elif path == "/api/v1/load/profile":
             if args.get("net")!=["1"] or "device" in args:
                 self.reply({"error":"Expected common two-inverter profile"},400)
@@ -1387,6 +1387,21 @@ def run():
                     limit=live_page.locator(".bms-summary .product-phase-card").filter(has=live_page.get_by_text("Ліміт заряджання BMS",exact=True))
                     assert "0 А" in limit.inner_text()
                     print("RAKURS_V166_BMS_LIVE_FRESHNESS=PASS")
+                    live_page.goto(base+"/#/grid",wait_until="load")
+                    phase=live_page.locator(".phase-summary .product-phase-card").first
+                    phase.get_by_text("230 В",exact=True).wait_for(timeout=20000)
+                    catalog=live_page.locator(".product-metric-catalog")
+                    catalog.wait_for(timeout=20000)
+                    live_page.get_by_label("Пошук показника",exact=True).fill("grid_l1_voltage")
+                    row=catalog.locator(".metric:visible")
+                    assert row.count()==1
+                    live_page.evaluate("""()=>{window.savedPhase=document.querySelector('.phase-summary');window.savedGridCatalog=document.querySelector('.product-metric-catalog');window.savedGridRow=[...savedGridCatalog.querySelectorAll('.metric')].find(e=>!e.hidden);}""")
+                    server.scenario="phase-live"
+                    phase.get_by_text("237 В",exact=True).wait_for(timeout=20000)
+                    row.get_by_text("237",exact=True).wait_for(timeout=20000)
+                    assert live_page.evaluate("""()=>savedPhase===document.querySelector('.phase-summary')&&savedGridCatalog===document.querySelector('.product-metric-catalog')&&savedGridRow===[...savedGridCatalog.querySelectorAll('.metric')].find(e=>!e.hidden)""")
+                    assert live_page.get_by_label("Пошук показника",exact=True).input_value()=="grid_l1_voltage"
+                    print("RAKURS_V166_VISIBLE_CATALOG_PHASE_REFRESH=PASS")
                 finally:
                     server.projected_reports=saved_projected
                     live_context.close();server.scenario="paired-live"
