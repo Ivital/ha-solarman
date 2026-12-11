@@ -1312,7 +1312,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
 function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
   const box=element("details","product-analytics energy-month-heatmap"),tools=element("div","product-analytics-controls"),out=element("div","");
   const month=settingsField(tools,"Місяць теплової карти",sharedDay(Date.now()).slice(0,7),"month");
-  const labels={pv:"PV · обидва Deye",pv1:"PV · Deye №1",pv2:"PV · Deye №2",load:"Будинок",import:"Імпорт мережі",export:"Експорт мережі",charge:"Заряд АКБ",discharge:"Розряд АКБ"};
+  const labels={pv:"PV · обидва Deye",pv1:"PV · Deye №1",pv2:"PV · Deye №2",load:"Офіс",import:"Імпорт мережі",export:"Експорт мережі",charge:"Заряд АКБ",discharge:"Розряд АКБ"};
   const metric=settingsField(tools,"Показник теплової карти",initialMetric,"select",Object.entries(labels));
   const run=element("button","rv7-range","Побудувати карту");run.type="button";
   add(tools,run);add(box,element("summary","","Погодинна теплова карта · місяць"),tools,out);host.appendChild(box);
