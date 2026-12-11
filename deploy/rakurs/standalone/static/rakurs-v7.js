@@ -563,7 +563,7 @@
   // individual-device fallback. This is a query boundary, not a sample time.
   const latestObserved=Date.parse(snap.updated_at_utc);
   const archiveBoundary=typeof config.commonHistoryLoader==="function"&&snap.devices.length===2&&Number.isFinite(snap.now_utc_ms)?snap.now_utc_ms:NaN;
-  const latest=Number.isFinite(latestObserved)?latestObserved:archiveBoundary;
+  let latest=Number.isFinite(latestObserved)?latestObserved:archiveBoundary;
   const hasRange=Number.isFinite(latest)&&typeof config.historyRangeLoader==="function";
   let endTime=config.range?.end??(hasRange?latest:null);
   let startTime=config.range?.start??(endTime-hours*3600000);
@@ -969,15 +969,30 @@
    ranges.appendChild(socMode);
    if(zoomReset)ranges.appendChild(zoomReset);
   }
+  let followingLiveRange=hasRange&&!explicitSelection&&endTime===latest,lastHistoryEnd=endTime;
+  scope.updateHistorySnapshot=next=>{
+   const observed=Date.parse(next.updated_at_utc);
+   if(!Number.isFinite(observed)||observed<=latest)return;
+   if(endTime!==lastHistoryEnd)followingLiveRange=endTime===latest;
+   const follow=hasRange&&!explicitSelection&&followingLiveRange;
+   snap=next;latest=observed;
+   if(hasRange)day.max=kyivDay(latest);
+   // Do not rebuild a 24-hour query on every poll. The existing graph is
+   // kept until a full additional five-minute interval is available.
+   if(follow&&latest-endTime>=300000){endTime=latest;startTime=endTime-hours*3600000;config.rememberRange?.(startTime,endTime);day.value=kyivDay(endTime);fetchSeries();}
+   lastHistoryEnd=endTime;
+  };
   drawRanges();fetchSeries();
  }
  function render(host,config={}){
   if(!M)throw Error("RakursV7Model not loaded");
   const last=handlers.get(host);
   if(last)disposeScope(last);
+  config={...config};
   const scope={cancelled:false,dialogClose:null,config,host};handlers.set(host,scope);
   activeScopes.add(scope);
-  const snap=M.snapshot(config),app=h("div","rv7"+(motionEnabled?"":" rv7-motion-paused"));
+  let snap=M.snapshot(config);
+  const app=h("div","rv7"+(motionEnabled?"":" rv7-motion-paused"));
   app.setAttribute("aria-label","Енергосистема Rakurs V7");
   const top=h("header","rv7-top"),heading=h("div","rv7-heading");
   const copy=h("div");
@@ -993,7 +1008,7 @@
   statuses.firstChild.textContent=evidence.data;
   statuses.appendChild(linkState);
   const statusDate=h("span","rv7-pill rv7-status-date",snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"");
-  if(snap.updated_at_utc)statuses.appendChild(statusDate);
+  statusDate.hidden=!snap.updated_at_utc;statuses.appendChild(statusDate);
   if(config.status?.collector?.enabled===false){linkState.classList.add("is-polling-off");linkState.textContent="Опитування вимкнено";}
   put(top,heading,statuses);app.appendChild(top);
   const tabs=h("div","rv7-tabs");tabs.setAttribute("role","tablist");
@@ -1078,10 +1093,11 @@
       note.textContent=balance.archive?"Немає повного архівного пакета з GEN MASTER":balance.paired?"Немає свіжого повного парного набору з GEN MASTER":reasons[balance.state]||"Немає узгодженого кадру";
       frameQuality.title=balance.archive?"Немає підтвердженого пакета для вибраної координати або попереднього завершеного пакета в межах 15 с.":balance.paired?"Баланс не розраховано без свіжого повного парного набору.":"Баланс не розраховано без точного спільного кадру або повної вибірки свіжих фізичних звітів у межах 30 с.";
     }
-    // Expire even when the next network refresh fails. No archive substitution.
-    if(balance.paired&&!balance.archive&&balance.state==="available"){
-      const remaining=Date.parse(balance.first_at)+120001-Date.now();
-      scope.balanceTimer=root.setTimeout(()=>{scope.balanceTimer=null;if(displayed.live_pair){displayed=M.snapshot({...config,devices:displayed.latest_devices,now:Date.now()});paint();}else paintBalance();},Math.max(1,remaining));
+    // Expire every current core reading, not just a complete GEN balance.
+    // Archive selection never changes because wall-clock time advances.
+    if(displayed===snap&&!displayed.archive_pair_requested){
+      const remaining=M.nextLiveExpiry(displayed,Date.now());
+      if(remaining!==null)scope.balanceTimer=root.setTimeout(()=>{scope.balanceTimer=null;if(scope.cancelled||displayed!==snap)return;snap=M.snapshot({...config,now:Date.now()});displayed=snap;paint();},remaining);
     }
    }
    function paint(){
@@ -1089,6 +1105,13 @@
     paintedSnapshot=displayed;paintedScene=sceneMode;
     statuses.firstChild.className="rv7-pill is-"+(displayed.archive_pair_requested?"archive":displayed.data_state);
     statuses.firstChild.textContent=M.telemetryState(displayed).data;
+    if(displayed===snap){
+      const ev=M.telemetryState(snap);
+      linkState.className="rv7-pill rv7-collector-state"+(config.status?.collector?.enabled===false?" is-polling-off":"");
+      linkState.textContent=config.status?.collector?.enabled===false?"Опитування вимкнено":ev.link;
+      statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";statusDate.hidden=!snap.updated_at_utc;
+      frameMeta.textContent=snap.data_state==="live"?"Поточний стан":"Збережений стан";
+    }
     const mobile=diagram(displayed,show,true,sceneMode,config.pvTopology);
     const pv=displayed.sources.map(item=>item.reading);
     const sum=pv.length===2&&(displayed.archive_pair||displayed.live_pair||displayed.show_aggregate_pv||pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit))?overviewFmt(displayed,{...pv[0],number:pv[0].number+pv[1].number}):"—";
@@ -1172,6 +1195,14 @@
     diagramCard.querySelector(".rv7-card-meta").textContent=
       snap.data_state==="live"?"Поточний стан":"Збережений стан";
    });
+   scope.updateLive=(devices,status)=>{
+     const identity=ds=>JSON.stringify((ds||[]).map(d=>[d.slot_no,d.device_key]).sort((a,b)=>a[0]-b[0]));
+     if(identity(devices)!==identity(snap.latest_devices))return false;
+     config.devices=devices;config.status=status;delete config.now;
+     snap=M.snapshot(config);displayed=snap;paint();scope.updateHistorySnapshot?.(snap);
+     return true;
+   };
+   scope.markUnavailable=status=>scope.updateLive(snap.latest_devices.map(d=>({...d,telemetry_error:true,paired_snapshot:null})),status);
    const arrange=h("button","rv7-range rv7-arrange",chartFirst?"Спочатку схема":"Спочатку графіки");arrange.type="button";arrange.setAttribute("aria-label","Порядок блоків огляду");
    function applyOrder(){const chart=shell.querySelector(".rv7-chart-card");if(!chart)return;if(chartFirst)shell.prepend(chart);else shell.appendChild(chart);arrange.textContent=chartFirst?"Спочатку схема":"Спочатку графіки";arrange.setAttribute("aria-pressed",String(chartFirst));}
    arrange.onclick=()=>{chartFirst=!chartFirst;savePreferences();applyOrder();};statuses.appendChild(arrange);applyOrder();
@@ -1253,7 +1284,8 @@
  root.RakursV7=Object.freeze({render,enabled,geometry,diagram,fitChart,
    seekMinute:at=>Array.from(activeScopes).some(s=>s.seekMinute?.(at)),
    canAutoRefresh:()=>mode==="overview"&&Array.from(activeScopes).some(s=>s.canAutoRefresh?.()),
-   updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return false;chosenTime=null;render(host,{...scope.config,devices,range:null,sharedCursor:null,status:status===undefined?scope.config.status:status});return true;},
+   updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return false;const next=status===undefined?scope.config.status:status;if(scope.updateLive?.(devices,next))return true;chosenTime=null;render(host,{...scope.config,devices,range:null,sharedCursor:null,status:next});return true;},
+   markUnavailable:(host,status)=>{const scope=handlers.get(host);return !!(scope?.canAutoRefresh?.()&&mode==="overview"&&scope.markUnavailable?.(status));},
    disposeAll:()=>{for(const scope of Array.from(activeScopes))disposeScope(scope);for(const svg of observedCharts)chartSizeObserver?.unobserve(svg);observedCharts.clear();},
    releaseDetachedCharts,
    diagnostics:()=>({scopes:activeScopes.size,flowFrames:[...activeScopes].filter(s=>!!s.flowFrame).length,observedCharts:observedCharts.size}),
