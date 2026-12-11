@@ -1325,6 +1325,13 @@ def run():
                 assert "1,304 кВт" in frame_balance.inner_text()
                 # pretty() uses maximumFractionDigits, not fixed decimals.
                 assert "GEN MASTER: 1 кВт" in frame_balance.inner_text(), frame_balance.inner_text()
+                for node in ("battery","load","grid"):
+                    target=page.locator(f".rv7-desktop [data-node={node}]")
+                    assert target.get_attribute("data-report-issue")=="report_only"
+                    assert target.locator(".rv7-node-estimate text").inner_text()=="≈"
+                    assert target.locator(".rv7-node-conflict").count()==0
+                assert page.locator(".rv7-desktop [data-node=load] .rv7-monitor-label").inner_text()=="Офіс"
+                print("RAKURS_V166_OFFICE_AND_ESTIMATE_INDICATORS=PASS")
                 gen=page.locator(".rv7-desktop [data-flow=generator]")
                 assert gen.get_attribute("data-flow-kw")=="1"
                 assert page.locator(".rv7-desktop [data-motion=generator][data-direction=forward]").count()==1
@@ -1931,7 +1938,7 @@ def run():
                             heatmap.screenshot(path=str(OUT/f"energy-heatmap-{width}-{theme}.png"))
                             heatmap.get_by_label("Показник теплової карти").select_option("load")
                             heatmap.get_by_role("button",name="Побудувати карту").click()
-                            heatmap.get_by_text("Будинок · 1 точних",exact=False).wait_for()
+                            heatmap.get_by_text("Офіс · 1 точних",exact=False).wait_for()
                             heatmap.locator(".energy-heat-cell.full").filter(has_text="≈").click()
                             assert "4 кВт·год" in heatmap.locator(".energy-heat-detail").inner_text()
                             assert "Deye №1" in heatmap.locator(".energy-heat-detail").inner_text()
@@ -2919,7 +2926,7 @@ def run():
                 assert page.locator(".rv7-mobile [data-node=pv1] .rv7-node-value").text_content().strip()=="—"
                 assert page.locator(".rv7-mobile [data-node=pv2] .rv7-node-value").text_content().strip()=="—"
                 assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №2").locator("strong").text_content()=="—"
-                load=page.locator(".rv7-chart-stat").filter(has_text="Будинок")
+                load=page.locator(".rv7-chart-stat").filter(has_text="Офіс")
                 assert load.locator("strong").text_content()=="—"
                 dense.close();print("RAKURS_ADAPTIVE_CHART_PRIOR_FRAME_LAG_AND_MISSING=PASS")
                 print("RAKURS_V133_UNPAIRED_PRIOR_FRAME_NOT_PUBLISHED=PASS")
