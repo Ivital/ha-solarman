@@ -3260,7 +3260,7 @@ def solar_poa_optimize():
         return jsonify({"state":"unavailable","arrays":[]})
 
 
-def pv_resource_comparison(buckets,devices,counters,potential,params):
+def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None):
     """Compare only complete UTC-aligned calendar intervals, not estimated losses."""
     arrays={a["slot"]:a for a in params["arrays"]}
     slots={d["slot_no"]:d for d in devices}
@@ -3269,6 +3269,11 @@ def pv_resource_comparison(buckets,devices,counters,potential,params):
         return {"hours":0,"intervals":0,"archive_kwh":0.,"poa_wh_m2":0.,"specific_kwh_kwp":0.,"scenario_kwh":0.}
     sums={s:accumulator() for s in (1,2)}
     common={s:accumulator() for s in (1,2)}
+    counter_sums={s:{"hours":0,"energy":Decimal(0)} for s in (1,2)}
+    counter_common={s:{"hours":0,"energy":Decimal(0)} for s in (1,2)}
+    completed=sum(int((hi-lo).total_seconds()//3600) for lo,hi,_,_ in buckets if cutoff is None or hi<=cutoff)
+    future=sum(int((hi-lo).total_seconds()//3600) for lo,hi,_,_ in buckets if cutoff is not None and lo>=cutoff)
+    ongoing=expected-completed-future
     def finish(acc,slot):
         v=dict(acc)
         if not v["hours"]:
@@ -3281,6 +3286,7 @@ def pv_resource_comparison(buckets,devices,counters,potential,params):
         v["archive_specific_kwh_kwp"]=round(v["archive_kwh"]/kwp,6) if v["archive_kwh"] is not None and kwp is not None and kwp>0 else None
         v["scenario_deviation_pct"]=round(100*(v["archive_kwh"]-model)/model,4) if model is not None and model>0 else None
         v["coverage_pct"]=round(100*v["hours"]/expected,4) if expected else 0
+        if cutoff is not None:v["completed_coverage_pct"]=round(100*v["hours"]/completed,4) if completed else None
         return v
     def accumulate(acc,v,hours):
         acc["hours"]+=hours;acc["intervals"]+=1
@@ -3293,14 +3299,20 @@ def pv_resource_comparison(buckets,devices,counters,potential,params):
         stamps=range(start,end,3600)
         hours=len(stamps)
         by_slot=[]
+        observed={}
+        calendar_state="completed" if cutoff is None or hi<=cutoff else "future" if lo>=cutoff else "ongoing"
         for slot in (1,2):
             device=slots.get(slot)
             reading=profile_reading(counters.get((device["id"],i)) if device else None,lo,hi)
             window=counter_window(reading)
-            complete=reading["status"]=="full" and window is not None and window[:2]==(lo,hi)
+            complete=calendar_state=="completed" and reading["status"]=="full" and window is not None and window[:2]==(lo,hi)
+            if complete:
+                observed[slot]=window[2]
+                counter_sums[slot]["hours"]+=hours
+                counter_sums[slot]["energy"]+=window[2]
             model=[potential[t][slot] for t in stamps if t in potential and slot in potential[t]]
             entry={"slot":slot,"counter_status":reading["status"],"resource_hours":len(model),"expected_hours":hours,
-                   "state":"matched" if complete and len(model)==hours else "counter_incomplete" if not complete else "resource_incomplete",
+                   "state":calendar_state if calendar_state!="completed" else "matched" if complete and len(model)==hours else "counter_incomplete" if not complete else "resource_incomplete",
                    "archive_kwh":None,"poa_wh_m2":None,"specific_kwh_kwp":None,"scenario_kwh":None}
             if entry["state"]=="matched":
                 entry.update(archive_kwh=float(window[2]),poa_wh_m2=sum(m["poa_wh_m2"] for m in model),
@@ -3311,11 +3323,23 @@ def pv_resource_comparison(buckets,devices,counters,potential,params):
         both=all(v["state"]=="matched" for v in by_slot)
         if both:
             for v in by_slot:accumulate(common[v["slot"]],v,hours)
-        result.append({"start":lo,"end":hi,"label":label,"local_key":local_key,"common":both,"arrays":by_slot})
+        if len(observed)==2:
+            for slot,value in observed.items():
+                counter_common[slot]["hours"]+=hours
+                counter_common[slot]["energy"]+=value
+        result.append({"start":lo,"end":hi,"label":label,"local_key":local_key,"common":both,"arrays":by_slot,
+                       **({"calendar_state":calendar_state,"counter_archive_kwh":{str(slot):observed.get(slot) for slot in (1,2)}} if cutoff is not None else {})})
+    def counter_finish(acc,slot):
+        kwp=arrays[slot]["kwp"]
+        return {"hours":acc["hours"],"archive_kwh":acc["energy"] if acc["hours"] else None,
+                "archive_specific_kwh_kwp":acc["energy"]/Decimal(str(kwp)) if acc["hours"] and kwp else None,
+                "completed_coverage_pct":round(100*acc["hours"]/completed,4) if completed else None}
     return {"state":"available" if any(v["hours"] for v in sums.values()) else "no_matched_intervals",
             "source":"CAMS Radiation Service v4.6","temperature_source":"NASA POWER" if params["thermal"] else None,
             "scenario":params,"expected_hours":expected,"physical_efficiency_verified":False,"archive_provenance_verified":False,
-            "arrays":[{"slot":s,"matched":finish(sums[s],s),"common":finish(common[s],s)} for s in (1,2)],
+            "arrays":[{"slot":s,"matched":finish(sums[s],s),"common":finish(common[s],s),
+                       **({"counter_only":counter_finish(counter_sums[s],s),"common_counter_only":counter_finish(counter_common[s],s)} if cutoff is not None else {})} for s in (1,2)],
+            **({"coverage_contract":"completed_intervals_v1","as_of_utc":cutoff,"completed_hours":completed,"ongoing_interval_hours":ongoing,"future_interval_hours":future} if cutoff is not None else {}),
             "buckets":result}
 
 
@@ -3355,7 +3379,7 @@ def solar_pv_comparison():
         for r in read(d["id"],["pv_energy_total"],buckets):
             counters[(d["id"],int(r["bucket"]))]=r
     return jsonify(serialize({"period":period,"date":day.date().isoformat(),
-        **pv_resource_comparison(buckets,devices,counters,potential,params)}))
+        **pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=datetime.now(timezone.utc).replace(tzinfo=None) if request.args.get("coverage")=="completed-v1" else None)}))
 
 
 @app.get("/api/v1/weather/poa/multiyear")
