@@ -1963,12 +1963,6 @@ def run():
                             raw=panel.get_by_role("button",name="Первинні записи · обидва Deye")
                             assert raw.is_enabled()
                             panel.screenshot(path=str(OUT/f"load-profile-{width}-{theme}.png"))
-                            with page.expect_request(lambda r: urlsplit(r.url).path=="/api/v1/history/range" and parse_qs(urlsplit(r.url).query).get("key")==["load_power"],timeout=20000):
-                                raw.click()
-                            params=parse_qs(urlsplit(page.url).fragment.partition("?")[2])
-                            assert params["s"]==[D1+"/load_power",D2+"/load_power"] and "t" not in params
-                            assert timedelta(minutes=4,seconds=59)<datetime.fromisoformat(params["b"][0].replace("Z","+00:00"))-datetime.fromisoformat(params["a"][0].replace("Z","+00:00"))<timedelta(minutes=5)
-                            print("RAKURS_V166_LOAD_SOURCE_INTERVAL_ARCHIVE=PASS")
                         if route=="grid":
                             grid=page.locator(".grid-day")
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
@@ -2444,6 +2438,15 @@ def run():
                             assert page.locator("#content .product-echarts[data-engine=error]").count()==0
                             assert page.locator("#content svg.product-timeseries:visible").count()==0
                         page.screenshot(path=str(OUT / f"route_{route}_{width}_{theme}.png"),full_page=True,animations="disabled")
+                        # Navigation leaves the load route; run after all its catalog and chart checks.
+                        if route=="load":
+                            raw=page.locator(".load-profile").get_by_role("button",name="Первинні записи · обидва Deye")
+                            with page.expect_request(lambda r: urlsplit(r.url).path=="/api/v1/history/range" and parse_qs(urlsplit(r.url).query).get("key")==["load_power"],timeout=20000):
+                                raw.click()
+                            params=parse_qs(urlsplit(page.url).fragment.partition("?")[2])
+                            assert params["s"]==[D1+"/load_power",D2+"/load_power"] and "t" not in params
+                            assert timedelta(minutes=4,seconds=59)<datetime.fromisoformat(params["b"][0].replace("Z","+00:00"))-datetime.fromisoformat(params["a"][0].replace("Z","+00:00"))<timedelta(minutes=5)
+                            print("RAKURS_V166_LOAD_SOURCE_INTERVAL_ARCHIVE=PASS")
                         report.append({"route":route,"width":width,"theme":theme,"result":"PASS"})
                         print(f"PRODUCT_ROUTE_{route}_{width}_{theme}=PASS")
                     context.close()
