@@ -1408,6 +1408,21 @@ def run():
                     assert live_page.evaluate("""()=>savedPhase===document.querySelector('.phase-summary')&&savedGridCatalog===document.querySelector('.product-metric-catalog')&&savedGridRow===[...savedGridCatalog.querySelectorAll('.metric')].find(e=>!e.hidden)""")
                     assert live_page.get_by_label("Пошук показника",exact=True).input_value()=="grid_l1_voltage"
                     print("RAKURS_V166_VISIBLE_CATALOG_PHASE_REFRESH=PASS")
+                    assert live_page.locator(".phase-summary").get_by_text("Потужність внутрішнього CT",exact=True).count()==3
+                    assert live_page.locator(".phase-summary").get_by_text("Потужність зовнішнього CT",exact=True).count()==3
+                    assert live_page.locator(".phase-diagnostics").get_attribute("data-phase-residual-state")=="incomplete"
+                    assert live_page.evaluate("""()=>{
+                        const {phaseEvidence,phaseResidual}=window.RakursEquipmentRoutes;
+                        const now=Date.now(),at=new Date(now-1000).toISOString();
+                        const row=(v,t=at)=>({value_decimal:v,unit:'кВт',quality:'good',register_verified:true,ingest_source:'rakurs_verified_decoder',observed_at_utc:t});
+                        const values={l1:row(1.2),l2:row(0),l3:row(-0.2),total:row(1.1)};
+                        const good=phaseResidual(values,['l1','l2','l3'],'total',now);
+                        const wrong=phaseResidual({...values,l3:row(-.2,new Date(now-2000).toISOString())},['l1','l2','l3'],'total',now);
+                        const missing=phaseEvidence({...values,l3:{...values.l3,register_verified:false}},['l1','l2','l3'],'кВт',now);
+                        const stale=phaseEvidence(values,['l1','l2','l3'],'кВт',now+121000);
+                        return good.state==='available'&&Math.abs(good.sum-1)<1e-9&&Math.abs(good.residual+.1)<1e-9&&good.values[1]===0&&good.values[2]===-.2&&wrong.state==='unaligned'&&missing.state==='incomplete'&&stale.state==='stale';
+                    }""")
+                    print("RAKURS_V166_PHASE_CT_EVIDENCE=PASS")
                 finally:
                     server.projected_reports=saved_projected
                     live_context.close();server.scenario="paired-live"
