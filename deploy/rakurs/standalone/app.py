@@ -330,9 +330,9 @@ def current_selected_signal_rows(device_id, keys=None):
     # not verified. No extra SQL, no inferred wiring or aggregation proof.
     for item in result:
         item["register_verified"] = (
-            item["ingest_source"] == "rakurs_verified_decoder"
-            and item["quality"] == "good"
-            and item["value_decimal"] is not None
+            item.get("ingest_source") == "rakurs_verified_decoder"
+            and item.get("quality") == "good"
+            and item.get("value_decimal") is not None
         )
     return result
 

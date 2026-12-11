@@ -205,6 +205,21 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.db.execute("UPDATE rakurs_samples SET ingest_source='rakurs_verified_decoder'")
         self.assertEqual(self.selected(),[])
 
+    def test_selected_missing_provenance_fields_fail_closed(self):
+        records = [
+            {"value_decimal": 0, "quality": "good"},
+            {"value_decimal": 1, "ingest_source": "rakurs_verified_decoder"},
+            {"quality": "good", "ingest_source": "rakurs_verified_decoder"},
+            {"value_decimal": -1, "quality": "good", "ingest_source": "legacy_import"},
+            {"value_decimal": -1, "quality": "good", "ingest_source": "rakurs_verified_decoder"},
+        ]
+        self.ns["rows"] = lambda sql, args: records
+        result = self.selected()
+        self.assertEqual([r["register_verified"] for r in result],
+                         [False, False, False, False, True])
+        self.assertEqual(result[0]["value_decimal"], 0)
+        self.assertEqual(result[-1]["value_decimal"], -1)
+
     def test_selected_primary_index_contract(self):
         captured=[]
         self.ns["rows"]=lambda sql,args: captured.append((sql,args)) or []
