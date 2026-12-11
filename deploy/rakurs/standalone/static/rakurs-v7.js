@@ -1182,7 +1182,7 @@
       return {...archivedDevice,values:archive};
     });
     if(!pending)config.onArchiveDay?.(kyivDay(timestamp),timestamp,!!pairContext.pair||series.some(row=>Number.isFinite((exactPoint(row.points,timestamp)||priorPoint(row.points,timestamp))?.number)));
-    statusDate.textContent=M.ukTime(timestamp);
+    statusDate.textContent=M.ukTime(timestamp);statusDate.hidden=false;
     statuses.firstChild.className="rv7-pill is-archive";
     displayed=M.snapshot({...config,devices:deviceRows,
       fallbackValues:{},status:{},now:Date.parse(timestamp),archivePair:pairContext.pair,archivePairRequested:pairContext.requested});
