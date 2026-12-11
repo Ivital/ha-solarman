@@ -1453,6 +1453,29 @@ def run():
                         const stale=phaseEvidence(values,['l1','l2','l3'],'кВт',now+121000);
                         return good.state==='available'&&Math.abs(good.sum-1)<1e-9&&Math.abs(good.residual+.1)<1e-9&&good.values[1]===0&&good.values[2]===-.2&&wrong.state==='unaligned'&&missing.state==='incomplete'&&stale.state==='stale';
                     }""")
+                    assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and parse_qs(urlsplit(path).query).get("site")==["1"] for verb,path in server.calls)
+                    assert live_page.evaluate("""()=>{
+                        const {sitePhaseEvidence,siteCurrentEvidence,phaseMagnitudeDeviation}=window.RakursEquipmentRoutes;
+                        const now=Date.now(),at=new Date(now-1000).toISOString();
+                        const row=(value,unit='W',frame_id=4)=>({value,unit,frame_id,observed_at_utc:at});
+                        const group=(values,total)=>({phases:values.map(v=>row(v)),total:row(total),same_frame:true});
+                        const d={slot:1,groups:{grid:group([1200,0,-200],1000),external_ct:group([300,500,0],800),ups:group([100,200,300],600)},
+                            internal_ct_current:[row(2,'A'),row(0,'A'),row(4,'A')],external_ct_current:[row(1,'A'),row(2,'A'),row(3,'A')]};
+                        const site={state:'available',contract_version:1,batch_id:'fixture',devices:[d]};
+                        const grid=sitePhaseEvidence(site,1,'grid',now),ct=sitePhaseEvidence(site,1,'external_ct',now),ups=sitePhaseEvidence(site,1,'ups',now);
+                        const current=siteCurrentEvidence(site,1,'internal_ct_current',now);
+                        const bad=structuredClone(site);bad.devices[0].groups.grid.total.frame_id=8;
+                        const invalid=structuredClone(site);invalid.devices[0].external_ct_current[1].value=null;
+                        return grid.state==='available'&&Math.abs(grid.total-1)<1e-9&&Math.abs(grid.residual)<1e-9&&grid.values[1]===0&&grid.values[2]===-.2
+                            &&ct.total===.8&&ups.total===.6&&current.state==='available'&&current.values[1]===0
+                            &&sitePhaseEvidence(bad,1,'grid',now).state==='unaligned'
+                            &&sitePhaseEvidence(site,2,'grid',now).state==='incomplete'
+                            &&sitePhaseEvidence(site,1,'grid',now+121000).state==='stale'
+                            &&siteCurrentEvidence(invalid,1,'external_ct_current',now).state==='incomplete'
+                            &&phaseMagnitudeDeviation([1,2,3])===50&&phaseMagnitudeDeviation([0,0,0])===null
+                            &&phaseMagnitudeDeviation([1,-1,1])===0;
+                    }""")
+                    print("RAKURS_V166_SEPARATE_PHASE_GROUPS_AND_CT_CURRENT=PASS")
                     grid_history=live_page.locator(".product-equipment-history")
                     grid_options=grid_history.locator("select").first.locator("option").evaluate_all("els=>els.map(e=>e.value)")
                     assert all(k in grid_options for k in [*[f"grid_l{n}_power" for n in (1,2,3)],*[f"ct{n}_power" for n in (1,2,3)],*[f"external_ct{n}_power" for n in (1,2,3)]])
