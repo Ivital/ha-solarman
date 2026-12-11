@@ -390,7 +390,7 @@
  const balanceFlows=[
   ["pv1","PV Deye №1","in"],["pv2","PV Deye №2","in"],
   ["grid_import_total","Імпорт мережі","in"],["battery_discharge_total","Розряд АКБ","in"],
-  ["load_energy_total","Будинок","out"],["grid_export_total","Експорт мережі","out"],
+  ["load_energy_total","Офіс","out"],["grid_export_total","Експорт мережі","out"],
   ["battery_charge_total","Заряд АКБ","out"]
  ];
  function balanceFlowModel(summary){

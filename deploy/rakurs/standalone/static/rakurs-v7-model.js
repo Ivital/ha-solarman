@@ -9,7 +9,7 @@
   const POWER_KEYS=["pv_power","load_power","battery_power","grid_power"];
   const SHARED_KEYS=["load_power","battery_power","grid_power","battery_soc"];
   const ARCHIVE_PAIR_KEYS=[...POWER_KEYS,"battery_soc"],verifiedArchivePairs=new WeakSet();
-  const LABELS={pv_power:"Генерація",load_power:"Будинок",
+  const LABELS={pv_power:"Генерація",load_power:"Офіс",
     battery_power:"Акумулятор",grid_power:"Мережа",battery_soc:"Рівень заряду"};
   const NUM=v=>{
     if(typeof v!=="number"&&typeof v!=="string")return null;
@@ -616,7 +616,7 @@
   // the server. No reconstruction from mean power and no missing-as-zero.
   const SITE_ENERGY_KEYS=Object.freeze([
     ["pv","positive_kwh","PV"],["grid","positive_kwh","Імпорт"],["battery","positive_kwh","Розряд АКБ"],["generator","positive_kwh","GEN · вхід"],
-    ["load","positive_kwh","Будинок"],["grid","negative_kwh","Експорт"],["battery","negative_kwh","Заряд АКБ"],["generator","negative_kwh","GEN · зворотний потік"]
+    ["load","positive_kwh","Офіс"],["grid","negative_kwh","Експорт"],["battery","negative_kwh","Заряд АКБ"],["generator","negative_kwh","GEN · зворотний потік"]
   ]);
   // V2 period export and comparison reuse exactly the response rendered on
   // screen; never fetch a second report or substitute V1 counters.
