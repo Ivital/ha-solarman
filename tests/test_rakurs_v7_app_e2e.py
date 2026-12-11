@@ -1364,9 +1364,15 @@ def run():
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('2,874 кВт'))""",timeout=20000)
                 live_page.locator(".product-metric-catalog").wait_for(timeout=20000)
                 live_page.evaluate("""()=>{window.savedCatalog=document.querySelector('.product-metric-catalog');}""")
+                shared_row=live_page.locator('.product-metric-catalog [data-signal-key=load_power]')
+                assert shared_row.get_attribute("data-source-policy")=="system_pair"
+                shared_row.get_by_text("2,874",exact=True).wait_for(timeout=20000)
                 server.scenario="paired-invalid"
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('Немає узгодженого пакета'))""",timeout=20000)
                 assert live_page.evaluate("""()=>savedCatalog!==null&&savedCatalog===document.querySelector('.product-metric-catalog')""")
+                shared_row.get_by_text("—",exact=True).wait_for(timeout=20000)
+                assert "Немає узгодженого пакета" in shared_row.inner_text()
+                print("RAKURS_V166_SHARED_CATALOG_SOURCE_POLICY=PASS")
                 # BMS current cards must expire and recover in place. Archived
                 # module records and user inputs must not be rebuilt.
                 saved_projected=server.projected_reports

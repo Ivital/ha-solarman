@@ -107,6 +107,13 @@
     }
     return out;
   }
+  const SHARED_LIVE_KEYS=new Set(["battery_power","battery_current","battery_soc","grid_power","load_power"]);
+  function equipmentSourcePolicy(key,sharedRoute){
+    if(key.startsWith("generator_"))return GEN_COUNTERS.has(key)?"sum_counters":"master_gen";
+    if(sharedRoute&&SHARED_LIVE_KEYS.has(key))return "system_pair";
+    if(sharedRoute&&key.startsWith("bms_"))return "master_bms";
+    return sharedRoute?"reference_local":"selected_local";
+  }
   // The registered slot is the reference, not a hard-coded installation key.
   function sharedReferenceDevice(devices){
     if(!Array.isArray(devices))return null;
@@ -1856,7 +1863,10 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   if(!isBattery){
     const prefix=type==="inverter"?"output":type,box=element("section","product-analytics phase-summary");
     const phaseKey=(n,suffix)=>type==="load"&&suffix==="power"?"load_consumption_l"+n+"_power":prefix+"_l"+n+"_"+suffix;
-    box.appendChild(element("h2","","Три фази"));
+    const sourceSlot=["grid","load"].includes(type)?1:state.selectedSlotNo;
+    const heading=element("h2","","Три фази");heading.title="Локальні фазні вимірювання · Deye №"+sourceSlot;
+    box.appendChild(heading);box.dataset.sourceSlot=String(sourceSlot);
+    box.appendChild(element("p","subtle","Локальні фазні вимірювання · Deye №"+sourceSlot));
     const grid=element("div","product-phase-grid"),phaseRows=new Map();
     for(let n=1;n<=3;n++){
       const card=element("article","product-phase-card");card.appendChild(element("h3","","L"+n));
@@ -2159,13 +2169,29 @@ async function renderGroup(groups, title, cycle) {
   const priority=(preferred[groups[0]]||[]).map(key=>items.find(item=>item.key===key)).filter(Boolean);
   const highlight=priority.length?priority:items.filter(item=>values[item.key]?.value_decimal!=null).slice(0,3);
   const liveTiles=new Map();
-  const pairedHighlight=key=>sharedRoute&&["battery_power","battery_current","battery_soc","grid_power","load_power"].includes(key);
+  const pairedHighlight=key=>equipmentSourcePolicy(key,sharedRoute)==="system_pair";
+  const localSource=sharedRoute?"Deye №1":"Deye №"+state.selectedSlotNo;
+  function sourceLabel(key,record){
+    const policy=equipmentSourcePolicy(key,sharedRoute);
+    if(policy==="system_pair")return record?storedQuality(record):"Немає узгодженого пакета";
+    if(policy==="sum_counters")return "Лічильники обох Deye";
+    if(policy==="master_gen")return "GEN · Deye №1";
+    if(policy==="master_bms")return "BMS · Deye №1";
+    if(/^ct[123]_/.test(key))return "CT · "+localSource;
+    return "Локальний звіт · "+localSource;
+  }
+  function sourceTime(record){
+    if(record?.coordinate_at_utc)return time(record.coordinate_at_utc);
+    if(record?.gen_counter_sum)return record.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · ");
+    return record?.observed_at_utc?time(record.observed_at_utc):"Час відсутній";
+  }
   function paintHighlight(metric,tile,record){
     const value=record?.value_decimal,valid=value!=null&&value!==""&&typeof value!=="boolean"&&Number.isFinite(Number(value));
     const observed=record?.observed_at_utc,stamp=Date.parse(observed);
     const age=Date.now()-stamp;
     const stale=Number.isFinite(stamp)&&(age>120000||age< -1000);
-    tile.replaceChildren();
+    tile.replaceChildren();tile.dataset.sourcePolicy=equipmentSourcePolicy(metric.key,sharedRoute);
+    if(!pairedHighlight(metric.key))tile.title=sourceLabel(metric.key,record);
     add(tile,element("small","",metric.label),
       element("strong","",valid?pretty(Number(value),3)+" "+(record.unit||""):"—"),
       element("span","",record?.coordinate_at_utc?"Координата: "+time(record.coordinate_at_utc)+" · "+record.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · "):observed?time(observed):pairedHighlight(metric.key)?"Немає узгодженого пакета":"Немає запису"),
@@ -2195,28 +2221,25 @@ async function renderGroup(groups, title, cycle) {
   const list = element("div", "metric-list product-metric-catalog");
   const entries = [];
   function paintCatalog(metric,row,record){
-    row.replaceChildren();
-    const numericValue = record && record.value_decimal != null && record.value_decimal !== "" && Number.isFinite(Number(record.value_decimal));
+    row.replaceChildren();row.dataset.sourcePolicy=equipmentSourcePolicy(metric.key,sharedRoute);row.dataset.signalKey=metric.key;
+    const numericValue = record && record.value_decimal != null && record.value_decimal !== "" && typeof record.value_decimal!=="boolean" && Number.isFinite(Number(record.value_decimal));
     const textValue = record?.metadata_report===true&&typeof record.raw_value==="string"&&record.raw_value.length>0;
     const hasValue=numericValue||textValue;
     const info = element("div", "metric-info");
     const safeLabel=({bms_current:"BMS — струм (останній прийнятий звіт)",bms_charge_current:"BMS — ліміт струму заряджання",bms_discharge_current:"BMS — ліміт струму розряджання"})[metric.key]||metric.label;
     add(info, element("strong", "", safeLabel),
       element("small", "", metric.key),
-      element("time","subtle metric-timestamp",
-        record?.gen_counter_sum ? record.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · ") : record && record.observed_at_utc ?
-          time(record.observed_at_utc) : "Час відсутній"),
-      element("small","stored-quality",storedQuality(record)));
+      element("time","subtle metric-timestamp",sourceTime(record)),
+      element("small","stored-quality",sourceLabel(metric.key,record)+(pairedHighlight(metric.key)?"":" · "+storedQuality(record))));
     const val = element("div", "metric-reading");
     add(val, element("span", "number" + (hasValue ? "" : " unknown"),
         numericValue ? pretty(Number(record.value_decimal), 3) : textValue ? record.raw_value : "—"),
       element("small", "", hasValue ? record.unit || "" : "Немає значення"));
-    row.title = record?.gen_counter_sum ? "Сума двох записів MySQL" : hasValue ? "Запис MySQL · " + time(record.observed_at_utc) :
-      "Параметр поки не має збереженого вимірювання";
+    row.title=sourceLabel(metric.key,record)+(hasValue?" · "+sourceTime(record):" · Немає значення");
     add(row, info, val);
   }
   for(const metric of items){
-    const row=element("article","metric");paintCatalog(metric,row,values[metric.key]);
+    const row=element("article","metric");paintCatalog(metric,row,pairedHighlight(metric.key)?liveReports[metric.key]:values[metric.key]);
     entries.push({row,metric,group:itemGroups.get(metric.key),text:(metric.label+" "+metric.key).toLocaleLowerCase("uk")});
     list.appendChild(row);
   }
@@ -2251,7 +2274,7 @@ async function renderGroup(groups, title, cycle) {
         let next={},paired={};
         const visible=(!panes||!technical.hidden)?entries.filter(e=>!e.row.hidden&&!e.group?.startsWith("bms_module_")&&!/^bms_\d+_/.test(e.metric.key)):[];
         const wantsGen=visible.some(e=>e.metric.key.startsWith("generator_"));
-        const localKeys=[...new Set([...liveTiles.keys()].filter(k=>!pairedHighlight(k)).concat(summaryLive?.keys||[],visible.map(e=>e.metric.key)).filter(k=>(known.has(k)||(battery&&k==="bms_current"))&&!(groups.includes("generator")&&k.startsWith("generator_"))))];
+        const localKeys=[...new Set([...liveTiles.keys()].filter(k=>!pairedHighlight(k)).concat(summaryLive?.keys||[],visible.map(e=>e.metric.key)).filter(k=>(!pairedHighlight(k)||(battery&&summaryLive?.keys.includes(k)))&&(known.has(k)||(battery&&k==="bms_current"))&&!(groups.includes("generator")&&k.startsWith("generator_"))))];
         const requested=new Set();
         async function readLatest(suffix){
           for(let i=0;i<localKeys.length;i+=24){
@@ -2278,7 +2301,7 @@ async function renderGroup(groups, title, cycle) {
         if(!current(cycle)||!list.isConnected)return;
         for(const [key,{metric,tile}] of liveTiles)paintHighlight(metric,tile,pairedHighlight(key)?paired[key]:next[key]);
         summaryLive?.paint(next);
-        for(const e of visible){const k=e.metric.key;if(e.row.hidden||technical.hidden)continue;if(requested.has(k)||Object.hasOwn(next,k)||(battery&&projectedMetrics[k])||(wantsGen&&k.startsWith("generator_")))paintCatalog(e.metric,e.row,next[k]);}
+        for(const e of visible){const k=e.metric.key;if(e.row.hidden||technical.hidden)continue;if(pairedHighlight(k)){paintCatalog(e.metric,e.row,paired[k]);continue;}if(requested.has(k)||Object.hasOwn(next,k)||(sharedRoute&&localKeys.includes(k))||(battery&&projectedMetrics[k])||(wantsGen&&k.startsWith("generator_")))paintCatalog(e.metric,e.row,next[k]);}
       }
     }catch(_error){
       if(current(cycle)&&list.isConnected){for(const {metric,tile} of liveTiles.values())paintHighlight(metric,tile,null);summaryLive?.paint({});}
@@ -2290,5 +2313,5 @@ async function renderGroup(groups, title, cycle) {
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
   }
-  root.RakursEquipmentRoutes=Object.freeze({create,currentBatteryReport,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog});
+  root.RakursEquipmentRoutes=Object.freeze({create,currentBatteryReport,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog,equipmentSourcePolicy});
 })(window);
