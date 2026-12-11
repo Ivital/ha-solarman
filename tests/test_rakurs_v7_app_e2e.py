@@ -29,7 +29,7 @@ PAGE_TEMPLATES = {}
 MEASURED = "2026-11-25T00:16:18.000786Z"
 D1 = "integration_deye_1"
 D2 = "integration_deye_2"
-PAGE_GROUPS = {"pv": [("pv_power","Сонячна генерація")], "battery": [("battery_soc","Заряд"),("battery_power","Потужність АКБ"),("battery_soh","SOH")], "grid": [("grid_power","Мережа"),("grid_l1_voltage","Напруга L1"),("grid_l2_voltage","Напруга L2"),("grid_l3_voltage","Напруга L3"), *[(f"grid_l{n}_power",f"Grid L{n}") for n in (1,2,3)], *[(f"ct{n}_power",f"Internal CT{n}") for n in (1,2,3)], *[(f"external_ct{n}_power",f"External CT{n}") for n in (1,2,3)]], "load": [("load_power","Споживання"), *[(f"load_consumption_l{n}_power",f"Load L{n}") for n in (1,2,3)]], "inverter": [("inverter_temperature","Температура")], "bms_module_1":[("bms_1_min_cell_voltage","Мін. комірка"),("bms_1_max_cell_voltage","Макс. комірка"),("bms_1_voltage","Модуль 1")]}
+PAGE_GROUPS = {"pv": [("pv_power","Сонячна генерація")], "battery": [("battery_soc","Заряд"),("battery_power","Потужність АКБ"),("battery_soh","SOH")], "grid": [("grid_power","Мережа"),("grid_l1_voltage","Напруга L1"),("grid_l2_voltage","Напруга L2"),("grid_l3_voltage","Напруга L3"), *[(f"grid_l{n}_power",f"Grid L{n}") for n in (1,2,3)], *[(f"ct{n}_power",f"Internal CT{n}") for n in (1,2,3)], *[(f"external_ct{n}_power",f"External CT{n}") for n in (1,2,3)]], "load": [("load_power","Споживання"), *[(f"load_consumption_l{n}_power",f"Load L{n}") for n in (1,2,3)]], "inverter": [("inverter_temperature","Температура"), *[(f"output_l{n}_voltage",f"Вихід L{n} — напруга") for n in (1,2,3)], ("output_frequency","Вихідна частота")], "bms_module_1":[("bms_1_min_cell_voltage","Мін. комірка"),("bms_1_max_cell_voltage","Макс. комірка"),("bms_1_voltage","Модуль 1")]}
 
 
 def reading(value, unit="кВт", stamp=MEASURED):
@@ -1764,6 +1764,10 @@ def run():
                             assert page.locator(".product-energy-row").count()==12
                             assert page.evaluate("""()=>{const sections=['.full-trends','.product-device-comparison','.hourly-balance','.rakurs-energy-section','.product-counter-report'].map(s=>document.querySelector('#content '+s));return sections.every(Boolean)&&sections.slice(1).every((node,i)=>!!(sections[i].compareDocumentPosition(node)&Node.DOCUMENT_POSITION_FOLLOWING));}""")
                             assert page.locator(".product-counter-report .product-comparison-grid > article").first.get_by_role("heading",name="Зведення енергосистеми").count()==1
+                            summary=page.locator(".product-counter-report .product-balance")
+                            assert summary.get_attribute("data-energy-method")=="site_v2"
+                            assert summary.get_attribute("data-grid-scope")=="native_branch_sum"
+                            assert "V1 · історична модель рівності звітів" not in summary.inner_text()
                             assert page.locator(".period-column").count()==2
                             assert "Зменшення лічильника" not in page.locator(".product-energy-row").first.inner_text()
                             # The three additional power channels now share
@@ -1783,6 +1787,11 @@ def run():
                             comparison.locator("[data-history-mode=independent_archive]").wait_for()
                             requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[comparison_calls:] if urlsplit(p).path=="/api/v1/history/range"]
                             assert {q["device"][0] for q in requests if q.get("key")==["output_power"] and q.get("device")}=={D1,D2}
+                            comparison_calls=len(server.calls)
+                            page.get_by_label("Показник порівняння").select_option("output_l1_voltage")
+                            comparison.locator("[data-history-mode=independent_archive]").wait_for()
+                            requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[comparison_calls:] if urlsplit(p).path=="/api/v1/history/range"]
+                            assert {q["device"][0] for q in requests if q.get("key")==["output_l1_voltage"] and q.get("device")}=={D1,D2}
                             solar=page.locator(".trend-card.trend-solar")
                             series=solar.locator(".product-timeseries")
                             series.focus()
@@ -1941,6 +1950,8 @@ def run():
                             page.get_by_label("Стан декодування").select_option("")
                             assert "Дозвіл увімкнення інвертора" in page.locator(".modbus-table tbody").inner_text()
                         if route=="inverter":
+                            options=page.get_by_label("Показник обладнання").locator("option").evaluate_all("els=>els.map(e=>e.value)")
+                            assert all(k in options for k in ["output_l1_voltage","output_l2_voltage","output_l3_voltage","output_frequency"])
                             hours=page.locator(".product-metric-catalog .metric").filter(has_text="generator_total_hours")
                             assert hours.count()==1 and "5162,3год" in "".join(hours.inner_text().split())
                             assert "Сума лічильників Deye №1 + №2" in hours.inner_text()

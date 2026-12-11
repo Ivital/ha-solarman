@@ -114,7 +114,7 @@ function renderHourlyBalance(host,cycle,range){
     for(const i of [0,Math.floor(hours.length/4),Math.floor(hours.length/2),Math.floor(hours.length*3/4),hours.length-1])ticks.appendChild(element("small","",hours[i].label));
     add(frame,axis,chart);
     const scroll=element("div","balance-chart-scroll"),track=element("div","balance-chart-track");track.style.setProperty("--balance-hour-count",String(hours.length));scroll.setAttribute("aria-label","Погодинний енергобаланс, горизонтальне прокручування");add(track,frame,ticks);scroll.appendChild(track);
-    add(body,element("p","subtle","Енергія за лічильниками обох Deye."),keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповний облік"),info,compareBox);select(null);
+    add(body,element("p","subtle","Енергія за лічильниками обох Deye · окремий звіт гілок V1, не зведення V2."),keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповний облік"),info,compareBox);select(null);
   }
   toggle.onchange=()=>{hourlyCompare=toggle.checked;refresh();};
   date.onchange=()=>{
@@ -204,7 +204,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
   add(head,element("h2","","Порівняння Deye №1 і №2"),element("p","subtle","Спільний часовий інтервал і масштаб; окремі звіти обох Deye, не системні підсумки."));
   const controls=element("div","product-analytics-controls");
   const selector=element("select","");selector.setAttribute("aria-label","Показник порівняння");
-  const keys=[["pv_power","Генерація PV","кВт"],["load_power","Навантаження","кВт"],["battery_power","Потужність АКБ","кВт"],["battery_soc","SOC","%"],["grid_power","Мережа","кВт"],["output_power","Вихід інвертора","кВт"],["inverter_temperature","Температура","°C"],["pv1_power","MPPT 1","кВт"],["pv2_power","MPPT 2","кВт"],["grid_l1_voltage","Напруга L1","В"],["grid_l2_voltage","Напруга L2","В"],["grid_l3_voltage","Напруга L3","В"],["output_l1_current","Струм L1","А"],["output_l2_current","Струм L2","А"],["output_l3_current","Струм L3","А"]];
+  const keys=[["pv_power","Генерація PV","кВт"],["load_power","Навантаження","кВт"],["battery_power","Потужність АКБ","кВт"],["battery_soc","SOC","%"],["grid_power","Мережа","кВт"],["output_power","Вихід інвертора","кВт"],["inverter_temperature","Температура","°C"],["pv1_power","MPPT 1","кВт"],["pv2_power","MPPT 2","кВт"],["grid_l1_voltage","Напруга L1","В"],["grid_l2_voltage","Напруга L2","В"],["grid_l3_voltage","Напруга L3","В"],["output_l1_voltage","Вихідна напруга L1","В"],["output_l2_voltage","Вихідна напруга L2","В"],["output_l3_voltage","Вихідна напруга L3","В"],["output_frequency","Вихідна частота","Гц"],["output_l1_current","Струм L1","А"],["output_l2_current","Струм L2","А"],["output_l3_current","Струм L3","А"]];
   for(const [key,label] of keys){const opt=element("option","",label);opt.value=key;selector.appendChild(opt);}
   selector.value="pv_power";
   add(controls,selector);const body=element("div","product-comparison-grid");
@@ -316,43 +316,38 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
       }
       totals.appendChild(card);
     });
-    const scope=siteScope();
-    if(scope){
-      const selectedPeriod=period.value,range={...ranges.analysis};
-      const summary=element("article","product-comparison-card product-comparison-full product-balance");
-      summary.appendChild(element("h3","","Зведення енергосистеми"));totals.prepend(summary);
-      summary.appendChild(element("p","subtle","Очікування звіту V2…"));
-      try{
-        if(selectedPeriod==="range"){
-          const site=await readSiteHistory(range,scope,cycle);
-          if(!current(cycle)||token!==energyNo)return;
-          summary.replaceChildren(element("h3","","Зведення енергосистеми"));
-          siteSummaryCard(summary,root.RakursV7Model.siteEnergySummary(site.scenario.buckets),scope,range);
-        }else if(["day","month","year"].includes(selectedPeriod)){
-          const day=localValue(new Date(range.end)).slice(0,10),data=await api("/parallel/site-rollup?"+new URLSearchParams({date:day,period:selectedPeriod}));
-          if(!current(cycle)||token!==energyNo)return;
-          const x=data.scenarios?.[scope];
-          if(data.cache!=="persisted_v2"||!x)throw Error("Rollup V2 недоступний");
-          const values=root.RakursV7Model.SITE_ENERGY_KEYS.map(([ch,key])=>x.totals?.[ch]?.[key]??null);
-          summary.replaceChildren(element("h3","","Зведення енергосистеми"));
-          siteSummaryCard(summary,{coverage:x.coverage_pct,covered:Number(x.covered_seconds),elapsed:Number(data.elapsed_seconds),values,incoming:x.incoming_kwh,outgoing:x.outgoing_kwh,residual:x.residual_kwh},scope,{start:Date.parse(data.first),end:Date.parse(data.last)});
-        }else{
-          summary.replaceChildren(element("h3","","Зведення енергосистеми"),element("p","subtle","V2 не підсумовує весь архів без підтвердженого покриття. Виберіть календарний період."));
+    // The system summary is always derived from the server V2 integration.
+    // The independent counter reports above remain diagnostic, never a
+    // replacement for the system balance. Legacy graph mode is not a
+    // physical boundary selection: identify the native branch hypothesis.
+    const scope=siteScope()||"native_branch_sum";
+    const selectedPeriod=period.value,range={...ranges.analysis};
+    const summary=element("article","product-comparison-card product-comparison-full product-balance");
+    summary.dataset.energyMethod="site_v2";summary.dataset.gridScope=scope;
+    summary.appendChild(element("h3","","Зведення енергосистеми"));totals.prepend(summary);
+    summary.appendChild(element("p","subtle","Очікування звіту V2…"));
+    try{
+      const M=root.RakursV7Model;
+      if(selectedPeriod==="range"){
+        if(!Number.isFinite(range.start)||!Number.isFinite(range.end)||range.end<=range.start||range.end-range.start>25*3600000){
+          summary.replaceChildren(element("h3","","Зведення енергосистеми"),element("p","subtle","Зведення V2: довільний інтервал до 25 годин. Для довших періодів виберіть добу, місяць або рік. Лічильники гілок не підставляються."));
+          return;
         }
-      }catch(error){if(current(cycle)&&token===energyNo)summary.replaceChildren(element("h3","","Зведення енергосистеми"),createEmpty("Зведення V2 недоступне",String(error.message||"Повторіть запит.")));}
-    }else if(window.RakursV7Model?.pairEnergy){
-      const r=window.RakursV7Model.pairEnergy(results.map(x=>x.status==="fulfilled"?x.value:null));
-      const summary=element("article","product-comparison-card product-comparison-full product-balance");
-      summary.appendChild(element("h3","","Зведення енергосистеми"));
-      summary.appendChild(element("p","subtle","V1 · історична модель рівності звітів. Для інтегрального підсумку з GEN виберіть V2. Розбіжні звіти не усереднюються."));
-      for(const [key,label] of Object.entries(energyLabels)){const item=r.values[key],row=element("div","product-phase-row");add(row,element("span","",label),element("strong","",item?number(item.number)+" кВт·год":"—"));if(item)row.title=time(item.first_at)+" — "+time(item.last_at);summary.appendChild(row);}
-      if(r.complete){add(summary,element("p","subtle",time(r.window[0])+" — "+time(r.window[1])),element("strong","","Нерозподілена різниця: "+number(r.residual)+" кВт·год"),element("p","subtle","Різниця не є підтвердженими втратами перетворення."));
-        const load=r.values.load_energy_total.number,imp=r.values.grid_import_total.number;
-        if(load>0)add(summary,element("p","subtle","Імпорт / споживання: "+number(100*imp/load)+"%. Це співвідношення лічильників, а не автономність: імпорт може заряджати АКБ."));
+        const site=await readSiteHistory(range,scope,cycle);
+        if(!current(cycle)||token!==energyNo)return;
+        summary.replaceChildren(element("h3","","Зведення енергосистеми"));
+        siteSummaryCard(summary,M.siteEnergySummary(site.scenario.buckets),scope,range);
+      }else if(["day","month","year"].includes(selectedPeriod)){
+        const day=localValue(new Date(range.end)).slice(0,10),data=await api("/parallel/site-rollup?"+new URLSearchParams({date:day,period:selectedPeriod}));
+        if(!current(cycle)||token!==energyNo)return;
+        if(data?.period!==selectedPeriod||data?.date!==day)throw Error("Невідповідний період V2");
+        const view=M.siteRollupView(data,scope);
+        summary.replaceChildren(element("h3","","Зведення енергосистеми"));
+        siteSummaryCard(summary,{coverage:view.coverage,covered:view.covered,elapsed:view.elapsed,values:view.rows.slice(0,8).map(r=>r.raw),incoming:view.rows[8].raw,outgoing:view.rows[9].raw,residual:view.rows[10].raw},scope,{start:Date.parse(data.first),end:Date.parse(data.last)});
+      }else{
+        summary.replaceChildren(element("h3","","Зведення енергосистеми"),element("p","subtle","V2 не підсумовує весь архів без підтвердженого покриття. Виберіть календарний період."));
       }
-      else summary.appendChild(element("p","subtle",r.reason));
-      totals.prepend(summary);
-    }
+    }catch(error){if(current(cycle)&&token===energyNo)summary.replaceChildren(element("h3","","Зведення енергосистеми"),createEmpty("Зведення V2 недоступне",String(error.message||"Повторіть запит.")));}
   }
   selector.addEventListener("change",compare);period.addEventListener("change",report);
   // Counter reports must not compete with the first paint of the time series.
