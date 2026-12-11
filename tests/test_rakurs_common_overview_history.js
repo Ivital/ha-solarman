@@ -253,3 +253,31 @@ test("actual trend helper shares exact chunks across independently validated bra
  }
  await assert.rejects(read({start:T,end:T+DAY},cycle-1),/Cancelled/);
 });
+
+test("two-request batches retain ordered exact intervals despite reversed response order",async()=>{
+ const pending=[],progress=[];
+ const result=M.loadAlignedHistory((a,b)=>new Promise(resolve=>pending.push({a,b,resolve})),T,T+3*DAY,()=>false,(done,total)=>progress.push([done,total]),2);
+ assert.equal(pending.length,2);
+ pending[1].resolve(report(pending[1].a,pending[1].b));
+ pending[0].resolve(report(pending[0].a,pending[0].b));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(pending.length,3);
+ pending[2].resolve(report(pending[2].a,pending[2].b));
+ const actual=await result,expected=await M.loadAlignedHistory(async(a,b)=>report(a,b),T,T+3*DAY);
+ assert.deepEqual(actual,expected);
+ assert.deepEqual(progress,[[1,3],[2,3],[3,3]]);
+});
+test("parallel archive batch rejects mixed source and starts no subsequent batch",async()=>{
+ let calls=0;
+ await assert.rejects(M.loadAlignedHistory(async(a,b)=>{
+   const r=report(a,b);if(++calls===2)r.source_signature="b".repeat(64);return r;
+ },T,T+7*DAY,()=>false,undefined,2),/Mixed history provenance/);
+ assert.equal(calls,2);
+});
+test("cancelled parallel archive batch starts no additional requests",async()=>{
+ let calls=0,stopped=false;
+ await assert.rejects(M.loadAlignedHistory(async(a,b)=>{
+   calls++;stopped=true;return report(a,b);
+ },T,T+7*DAY,()=>stopped,undefined,2),/Cancelled history/);
+ assert.equal(calls,2);
+});

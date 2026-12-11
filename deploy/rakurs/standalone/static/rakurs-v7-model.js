@@ -406,16 +406,27 @@
     const ms=Math.floor(us/1000);
     return new Date(ms).toISOString().replace(/Z$/,String(us-ms*1000).padStart(3,"0")+"Z");
   }
-  async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{},aligned=false,branch=false){
+  async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{},aligned=false,branch=false,concurrency=1){
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>31*86400000)
       throw Error("Common history supports up to 31 days");
     let signature=null,generatorContract=null;
     const buckets=[];
     const extra=["pv1","pv2","soc","soc-other"],channels=aligned?[...COMMON_CHANNELS,...extra,...(branch?BRANCH_CHANNELS:[])]:COMMON_CHANNELS;
+    // Opt-in bounded batches; validate in chronological order irrespective
+    // of response completion order. Default callers remain strictly serial.
+    const width=concurrency===2?2:1;
     for(let left=start;left<end;){
       if(cancelled())throw Error("Cancelled history");
-      const right=Math.min(end,left+86400000);
-      const report=await loader(new Date(left).toISOString(),new Date(right).toISOString());
+      const batch=[];
+      for(let i=0,lo=left;i<width&&lo<end;i++){
+        const hi=Math.min(end,lo+86400000);
+        batch.push({lo,hi});
+        lo=hi;
+      }
+      const reports=await Promise.all(batch.map(({lo,hi})=>loader(new Date(lo).toISOString(),new Date(hi).toISOString())));
+      if(cancelled())throw Error("Cancelled history");
+      for(let i=0;i<batch.length;i++){
+      const right=batch[i].hi,report=reports[i];
       if(cancelled())throw Error("Cancelled history");
       if(!report||report.scope!=="common_eight_stream_history"||report.method!==COMMON_HISTORY_METHOD||
          report.estimated!==true||report.aggregation_verified!==false||report.physical_loss_verified!==false||
@@ -491,6 +502,7 @@
       if(cursor!==last)throw Error("Incomplete common history");
       left=right;
       progress(Math.ceil((left-start)/86400000),Math.ceil((end-start)/86400000));
+      }
     }
     return Object.fromEntries((generatorContract?[...channels,"generator"]:channels).map(ch=>[ch,buckets.map(b=>({
       timestamp:microsStamp(b.lo+Math.floor((b.hi-b.lo)/2)),
@@ -510,8 +522,8 @@
     if(!points.length)return null;
     return {valid_seconds:valid/1e6,missing_seconds:missing/1e6,returned_seconds:(valid+missing)/1e6,unreturned_seconds:(end*1000-cursor)/1e6};
   }
-  function loadAlignedHistory(loader,start,end,cancelled,progress){return loadCommonHistory(loader,start,end,cancelled,progress,true);}
-  function loadBranchHistory(loader,start,end,cancelled,progress){return loadCommonHistory(loader,start,end,cancelled,progress,true,true);}
+  function loadAlignedHistory(loader,start,end,cancelled,progress,concurrency=1){return loadCommonHistory(loader,start,end,cancelled,progress,true,false,concurrency);}
+  function loadBranchHistory(loader,start,end,cancelled,progress,concurrency=1){return loadCommonHistory(loader,start,end,cancelled,progress,true,true,concurrency);}
   // Product charts consume archive-shaped rows, with explicit interval
   // provenance. These are estimates, not original device records.
   function commonHistoryRows(all,key){

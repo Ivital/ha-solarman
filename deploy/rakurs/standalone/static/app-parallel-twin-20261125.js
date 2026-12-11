@@ -849,7 +849,7 @@ function readTrendAligned(range,cycle,branch=false){
     return pending;
   }
   const model=window.RakursV7Model;
-  const pending=(branch?model.loadBranchHistory:model.loadAlignedHistory)(chunk,range.start,range.end,()=>!current(cycle));
+  const pending=(branch?model.loadBranchHistory:model.loadAlignedHistory)(chunk,range.start,range.end,()=>!current(cycle),undefined,2);
   trendAlignedReads.set(key,pending);
   pending.catch(()=>{if(trendAlignedReads.get(key)===pending){trendAlignedReads.delete(key);trendArchiveChunks.clear();}});
   return pending;
