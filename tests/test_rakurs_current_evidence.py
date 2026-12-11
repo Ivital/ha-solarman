@@ -187,6 +187,24 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertEqual(self.selected(()),[])
         self.assertEqual(self.selected(("missing",)),[])
 
+    def test_selected_register_verified_boolean_and_measured_zero(self):
+        self.assertIs(self.selected()[0]["register_verified"], True)
+        self.db.execute("UPDATE rakurs_samples SET value_decimal=0")
+        record=self.selected()[0]
+        self.assertEqual(record["value_decimal"],0)
+        self.assertIs(record["register_verified"],True)
+        self.db.execute("UPDATE rakurs_samples SET quality='bad'")
+        self.assertIs(self.selected()[0]["register_verified"],False)
+        self.db.execute("UPDATE rakurs_samples SET quality='good',value_decimal=NULL")
+        self.assertIs(self.selected()[0]["register_verified"],False)
+        self.db.execute("UPDATE rakurs_samples SET value_decimal=1,ingest_source='legacy_import'")
+        self.db.execute("DELETE FROM rakurs_decoded_evidence")
+        self.assertIs(self.selected()[0]["register_verified"],False)
+        self.db.execute("UPDATE rakurs_samples SET ingest_source=NULL")
+        self.assertIs(self.selected()[0]["register_verified"],False)
+        self.db.execute("UPDATE rakurs_samples SET ingest_source='rakurs_verified_decoder'")
+        self.assertEqual(self.selected(),[])
+
     def test_selected_primary_index_contract(self):
         captured=[]
         self.ns["rows"]=lambda sql,args: captured.append((sql,args)) or []
