@@ -888,7 +888,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
   const heading = element("div", "trend-section-head");
   const title = element("div", "");
   add(title, element("h2", "", compact ? "Динаміка показників" : "Графіки енергосистеми"),
-    element("p", "", compact?"MySQL · Спільні інтервали до 5 хв · SOC — Deye №1 · час за Києвом":"MySQL · Усі графіки на спільній осі, середні за інтервал до 5 хв; SOC — Deye №1. Час за Києвом."));
+    element("p", "", "Час за Києвом · SOC — Deye №1"));
   heading.appendChild(title);
   const ranges = element("div", "range-control");
   ranges.setAttribute("role", "group");
@@ -903,7 +903,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     ranges.appendChild(btn);
     return btn;
   });
-  heading.appendChild(element("span","subtle","Два Deye · розрахункова сума"));
+
   heading.appendChild(ranges);
   root.appendChild(heading);
   const tooltip=element("div","period-tooltip");
@@ -983,7 +983,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     const siteRequest=siteScope?readSiteHistory(range,siteScope,cycle):null;
     const socRequest=siteScope?commonRequest.then(r=>window.RakursV7Model.commonHistoryRows(r,"battery_soc").points).catch(()=>[]):null;
     const description=title.querySelector("p");
-    if(!compact&&description)description.textContent=siteScope?"MySQL · V2: п’ять потужностей, спільні 5-хв інтервали; SOC MASTER незалежний на тих самих межах. "+(siteScope==="native_branch_sum"?"Мережа — сума гілок.":"Мережа — зовнішній CT MASTER.")+" Фізичні напрямки не підтверджено. Час Київ.":usePaired?"MySQL · Парні пакети; спільні потужності — розрахункова сума; SOC — Deye №1. Час за Києвом.":"MySQL · Усі графіки на спільній осі, середні за інтервал до 5 хв; SOC — Deye №1. Час за Києвом.";
+    if(!compact&&description)description.textContent=siteScope?"Час за Києвом · "+(siteScope==="native_branch_sum"?"Мережа — сума гілок":"Мережа — CT MASTER")+" · SOC — Deye №1":"Час за Києвом · SOC — Deye №1";
     const results=await Promise.allSettled(series.map(async([key])=>{
       if(siteScope)return window.RakursV7Model.siteHistoryRows(await siteRequest,key,key==="battery_soc"?await socRequest:null);
       if(usePaired){if(pairedFailed)throw Error("Paired history unavailable");return window.RakursV7Model.pairedHistoryRows(paired,key);}
@@ -991,7 +991,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
       throw Error("Common range unavailable");
     }));
     if (!current(cycle) || index !== requestIndex) return;
-    if(exportSite&&siteRequest){try{const v=await siteRequest, csv=window.RakursV7Model.siteHistoryCsv(v);const cached=v.chunks?.reduce((n,c)=>n+(c.materialized_buckets||0),0)||0;if(description&&cached)description.textContent+=" · Готовий архів: "+cached+" інтервалів; час знімка кожного інтервалу в CSV.";if(current(cycle)&&index===requestIndex){exportSite.disabled=false;exportSite.onclick=()=>{const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=element("a","");a.href=url;a.download="rakurs-site-"+siteScope+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};}}catch(_){}}
+    if(exportSite&&siteRequest){try{const v=await siteRequest, csv=window.RakursV7Model.siteHistoryCsv(v);const cached=v.chunks?.reduce((n,c)=>n+(c.materialized_buckets||0),0)||0;if(current(cycle)&&index===requestIndex){exportSite.disabled=false;exportSite.onclick=()=>{const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=element("a","");a.href=url;a.download="rakurs-site-"+siteScope+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};}}catch(_){}}
     const allEmpty = results.every(result => result.status === "fulfilled" &&
       !(result.value.points || []).some(point => point.value_decimal !== null &&
         point.value_decimal !== undefined && point.value_decimal !== "" && Number.isFinite(Number(point.value_decimal))));
@@ -1043,9 +1043,9 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
       body.appendChild(element("strong", "trend-latest", pretty(Number(currentValue)) +
         " " + series[i][2]));
       const values=numeric.map(p=>Number(p.value_decimal));
-      body.appendChild(element("p","subtle",(common?"Мін./макс. середніх · ":"Мін./макс. · ")+pretty(Math.min(...values))+" / "+pretty(Math.max(...values))+" "+series[i][2]));
+      body.appendChild(element("p","subtle","Мін./макс. · "+pretty(Math.min(...values))+" / "+pretty(Math.max(...values))+" "+series[i][2]));
       const key=series[i][0];
-      const domain=!compact?{...range,key,...(common?{label:series[i][1]+" · середнє за інтервал",maxGap:300000}:paired?{label:series[i][1]+" · парний пакет",maxGap:25000}:{}),onSelect:(stamp,exact)=>{
+      const domain=!compact?{...range,key,...(common?{label:series[i][1],maxGap:300000}:paired?{label:series[i][1],maxGap:25000}:{}),onSelect:(stamp,exact)=>{
         const group=grid.querySelectorAll(".product-timeseries");
         for(const graph of group)graph.showStamp?.(stamp,key,exact);
         tooltip.replaceChildren(element("strong","",time(new Date(stamp).toISOString())));
@@ -1056,12 +1056,12 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
           const value=response?.points.find(p=>response.resolution==="common_bucket_mean"?
             (cursorStamp!==null&&p.interval_start_utc<=cursorStamp&&cursorStamp<p.interval_end_utc):
             exact&&productCharts()?productCharts().canonical(p.observed_at_utc)===productCharts().canonical(exact):Date.parse(p.observed_at_utc)===stamp);
-          const suffix=response?.resolution==="common_bucket_mean"?" · середнє за інтервал":response?.resolution==="physical_batch_v1"?" · парний пакет":"";
-          const entry=element(series[j][0]===key?"strong":"span","",series[j][1]+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]+suffix:"—"));
+
+          const entry=element(series[j][0]===key?"strong":"span","",series[j][1]+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]:"—"));
           tooltip.appendChild(entry);
-          if(readout)readout.textContent=time(new Date(stamp).toISOString())+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]+suffix:"—");
+          if(readout)readout.textContent=time(new Date(stamp).toISOString())+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]:"—");
         }
-      }}:{...range,key,maxGap:300000,label:series[i][1]+" · середнє за інтервал",onSelect:(stamp,exact)=>{for(const graph of grid.querySelectorAll(".product-timeseries"))graph.showStamp?.(stamp,key,exact);}};
+      }}:{...range,key,maxGap:300000,label:series[i][1],onSelect:(stamp,exact)=>{for(const graph of grid.querySelectorAll(".product-timeseries"))graph.showStamp?.(stamp,key,exact);}};
       const graph=interactiveChart(points,series[i][2],domain);
       body.appendChild(graph);
       if(!compact){
@@ -1070,7 +1070,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
         if(common||paired){action.disabled=true;action.title=paired?"Координата парного пакета не є часом кожного окремого вимірювання.":"Середнє за інтервал не є записом окремого інвертора.";}else action.onclick=()=>openArchivePoint(key,graph.querySelector(".product-timeseries")?.dataset.stamp||numeric.at(-1).observed_at_utc,sharedKey);
         add(body,readout,action);
       }
-      body.appendChild(element("p", "subtle", (common?"Середні за інтервал · "+numeric.length+" повних / "+points.length+" · ":result.value.resolution==="extrema"?"Деталізація: "+points.length+" із "+result.value.sample_count+" · ":"") + points.length +
+      body.appendChild(element("p", "subtle", (numeric.length<points.length?"Доступно "+numeric.length+" із ":"") + points.length +
         " точок · " + time(points[0].observed_at_utc) +
         " — " + time(points[points.length - 1].observed_at_utc)));
     });
@@ -1669,7 +1669,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-37e6fa90c24c0931":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-dd4593239a0ea92d":key==="equipment"?"git-ed45b5aeea80ce2b":key==="parallel"?"git-4e6a036879156ff3":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-4565d78dbf867882":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-dd4593239a0ea92d":key==="equipment"?"git-8bc9503a1f845ba65":key==="parallel"?"git-4e6a036879156ff3":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
