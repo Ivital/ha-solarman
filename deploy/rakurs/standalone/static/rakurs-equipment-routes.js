@@ -1556,7 +1556,43 @@ async function renderLoadProfile(host,cycle,devices){
       const comparison=element("button","rv7-range","Зіставити Output / UPS / Load Consumption");
       comparison.type="button";comparison.disabled=true;
       const comparisonBody=element("div","load-phase-comparison");
-      let comparisonRev=0,selection=null;
+      const phaseHistory=element("button","rv7-range","Пофазна історія вибраної години");
+      phaseHistory.type="button";phaseHistory.disabled=true;
+      const phaseHistoryBody=element("div","load-phase-history");
+      let comparisonRev=0,phaseRev=0,selection=null;
+      function paintPhaseHistory(r,lo,hi){
+        phaseHistoryBody.replaceChildren();
+        const valid=v=>v!==null&&v!==undefined&&v!==""&&typeof v!=="boolean"&&Number.isFinite(Number(v));
+        const fmt=v=>valid(v)?pretty(Number(v)/1000,3)+" кВт":"—";
+        if(r?.method!=="paired_load_phase_utc5_v1"||r.aggregation_verified!==false||r.estimated!==true||
+          r.physical_boundary_verified!==false||Date.parse(r.start)!==lo||Date.parse(r.end)!==hi||!Array.isArray(r.buckets)){
+          phaseHistoryBody.textContent="Пофазна історія недоступна.";return;
+        }
+        add(phaseHistoryBody,element("h3","","Пофазна історія · Load Consumption"),
+            element("p","subtle","Повні 5-хв інтервали: "+r.complete_buckets+" / "+r.expected_completed_buckets+
+              " · спільна часова підтримка · розрахункова сума двох звітів, не підтверджена межа вимірювання Офісу."));
+        const table=element("table","data-table"),header=element("tr","");
+        for(const label of ["Інтервал","L1","L2","L3","Σ","Відхилення фаз","Покриття"])header.appendChild(element("th","",label));
+        table.appendChild(header);
+        const details=element("details","");details.appendChild(element("summary","","Окремі звіти Deye №1 / №2"));
+        for(const b of r.buckets){
+          const at=Date.parse(b.start),end=Date.parse(b.end);
+          if(!Number.isFinite(at)||end-at!==300000||at<lo||end>hi)continue;
+          const v=b.branch_sum_mean_w;
+          const full=b.state==="full"&&Number(b.covered_seconds)===300&&Array.isArray(v)&&v.length===4&&v.every(valid);
+          const cells=full?v.map(fmt):["—","—","—","—"];
+          const tr=element("tr","");
+          for(const label of [time(b.start)+" — "+time(b.end),...cells,full&&valid(b.phase_magnitude_deviation_pct)?pretty(Number(b.phase_magnitude_deviation_pct),1)+" %":"—",valid(b.covered_seconds)?pretty(Number(b.covered_seconds),1)+" / 300 с":"—"])tr.appendChild(element("td","",label));
+          table.appendChild(tr);
+          if(full&&Array.isArray(b.slot_means_w)&&b.slot_means_w.length===2){
+            for(const [i,values] of b.slot_means_w.entries()){
+              if(Array.isArray(values)&&values.length===4&&values.every(valid))details.appendChild(element("p","subtle",time(b.start)+" · Deye №"+(i+1)+" · "+values.map((x,k)=>["L1","L2","L3","Σ"][k]+" "+fmt(x)).join(" · ")));
+            }
+          }
+        }
+        const wrap=element("div","table-wrap");wrap.appendChild(table);
+        add(phaseHistoryBody,wrap,details,element("p","subtle","Відхилення — максимум відхилення модулів фазної активної потужності від їх середнього. Це не коефіцієнт несиметрії струму. Output і UPS не додаються. Неповне покриття не перетворюється на нуль."));
+      }
       const comparisonLabels={output:"Output",ups:"UPS",load_consumption:"Load Consumption"};
       function paintComparison(r,lo,hi){
         comparisonBody.replaceChildren();
@@ -1594,6 +1630,17 @@ async function renderLoadProfile(host,cycle,devices){
             comparisonBody.appendChild(element("p","subtle",label+": "+(Array.isArray(values)&&values.length===4&&values.every(valid)?values.map((v,i)=>["L1","L2","L3","Σ"][i]+" "+fmt(v)).join(" · "):"— немає спільного кадру")));
           }
           comparisonBody.appendChild(details);
+          const ac=element("details","");
+          ac.appendChild(element("summary","","Первинні фазні U/I · Deye №"+d.slot));
+          const acLabels={output_current:"Output · струм",output_voltage:"Output · напруга",ups_voltage:"UPS · напруга",internal_ct_current:"Internal CT · струм",external_ct_current:"External CT · струм"+(d.slot===2?" (лише діагностика)":"")};
+          for(const [key,label] of Object.entries(acLabels)){
+            const report=d.ac_reports?.[key],unit=key.endsWith("_current")?"A":"V";
+            const values=report?.values;
+            const ok=report?.state==="available"&&report.unit===unit&&report.physical_boundary_verified===false&&Array.isArray(values)&&values.length===3&&values.every(valid);
+            ac.appendChild(element("p","subtle",label+": "+(ok?values.map((v,i)=>"L"+(i+1)+" "+pretty(Number(v),3)+" "+(unit==="A"?"А":"В")).join(" · "):"—")));
+          }
+          ac.appendChild(element("p","subtle","Струм Офісу окремим вимірюванням не підтверджено; P/U не використовується."));
+          comparisonBody.appendChild(ac);
         }
         comparisonBody.appendChild(element("p","subtle","Молодше та старше слово утворюють одне знакове 32-бітне значення; це не два незалежні вимірювання. UPS та Output не додаються до Load Consumption."));
       }
@@ -1601,9 +1648,21 @@ async function renderLoadProfile(host,cycle,devices){
       function inspect(t,stamp){
         const f=stamps.get(stamp);
         if(selection!==stamp){
-          selection=stamp;comparisonRev++;comparison.disabled=true;comparison.onclick=null;comparisonBody.replaceChildren();
+          selection=stamp;comparisonRev++;phaseRev++;comparison.disabled=true;comparison.onclick=null;comparisonBody.replaceChildren();
+          phaseHistory.disabled=true;phaseHistory.onclick=null;phaseHistoryBody.replaceChildren();
           const lo=Date.parse(f?.interval_start),hi=Date.parse(f?.interval_end);
           if(f?.state==="full"&&f.v?.[0]!=null&&Number.isFinite(lo)&&hi-lo===300000&&hi<=Date.now()){
+            const hourLo=Math.floor(lo/3600000)*3600000,hourHi=hourLo+3600000;
+            phaseHistory.disabled=false;
+            phaseHistory.onclick=async()=>{
+              const rev=++phaseRev;
+              phaseHistory.disabled=true;phaseHistoryBody.textContent="Читання пофазної історії…";
+              let report;
+              try{report=await api("/load/phase-history?"+new URLSearchParams({start:new Date(hourLo).toISOString(),end:new Date(hourHi).toISOString()}));}
+              catch(error){report=null;}
+              if(!current(cycle)||revision!==token||phaseRev!==rev||!phaseHistoryBody.isConnected)return;
+              phaseHistory.disabled=false;paintPhaseHistory(report,hourLo,hourHi);
+            };
             comparison.disabled=false;
             comparison.onclick=async()=>{
               const requestToken=++comparisonRev;
@@ -1648,7 +1707,7 @@ async function renderLoadProfile(host,cycle,devices){
 
       if(band.length){const counts=band.map(b=>b.reference_days).filter(n=>Number.isInteger(n)&&n>=3);body.appendChild(element("small","subtle","Сіра смуга — середні 50 % повних погодинних середніх за попередні 28 днів, окремо для буднів і вихідних."+(counts.length?" Кількість опорних діб на годину: "+Math.min(...counts)+"–"+Math.max(...counts)+".":"")));}
       else body.appendChild(element("small","subtle","Для історичного коридору ще недостатньо сумісних повних годин."));
-      add(body,stampLabel,phases,archive,rawArchive,comparison,comparisonBody);
+      add(body,stampLabel,phases,archive,rawArchive,comparison,comparisonBody,phaseHistory,phaseHistoryBody);
       selectPeak();
     }catch(error){if(current(cycle)&&revision===token)body.textContent="Профіль навантаження недоступний.";}
   }

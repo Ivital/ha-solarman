@@ -365,6 +365,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"error": "API offline"}, 503)
             else:
                 self.reply({"values": {**device_values(1),"battery_soc":dict(reading(72,"%",datetime.now(timezone.utc).isoformat().replace("+00:00","Z")),quality="good",ingest_source="rakurs_verified_decoder"),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(237 if scenario=="phase-live" else 230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
+        elif path == "/api/v1/load/phase-history":
+            start,end=args["start"][0],args["end"][0]
+            lo=datetime.fromisoformat(start.replace("Z","+00:00"))
+            hi=lo+timedelta(minutes=5)
+            self.reply({"method":"paired_load_phase_utc5_v1","state":"available","aggregation_verified":False,"physical_boundary_verified":False,"estimated":True,
+                        "start":start,"end":end,"complete_buckets":1,"expected_completed_buckets":12,
+                        "buckets":[{"start":start,"end":hi.isoformat().replace("+00:00","Z"),"state":"full","covered_seconds":300,
+                        "branch_sum_mean_w":[1000,2000,3000,6000],"slot_means_w":[[500,1000,1500,3000],[500,1000,1500,3000]],"phase_magnitude_deviation_pct":50}]})
         elif path == "/api/v1/load/phase-frame":
             start,end=args["start"][0],args["end"][0]
             at=(datetime.fromisoformat(start.replace("Z","+00:00"))+timedelta(minutes=4)).isoformat().replace("+00:00","Z")
@@ -2041,6 +2049,14 @@ def run():
                             assert "не середнє значення" in comparison.inner_text()
                             comparison.get_by_text("Первинні слова signed32 · Deye №1",exact=True).click()
                             assert "low 633=65534 · high 691=65535" in comparison.inner_text()
+                            comparison.get_by_text("Первинні фазні U/I · Deye №1",exact=True).click()
+                            assert "Струм Офісу окремим вимірюванням не підтверджено" in comparison.inner_text()
+                            panel.get_by_role("button",name="Пофазна історія вибраної години").click()
+                            phase_history=panel.locator(".load-phase-history")
+                            phase_history.get_by_text("Пофазна історія · Load Consumption",exact=True).wait_for()
+                            assert "1 / 12" in phase_history.inner_text()
+                            assert "50 %" in phase_history.inner_text()
+                            assert "не коефіцієнт несиметрії струму" in phase_history.inner_text()
                             panel.screenshot(path=str(OUT/f"load-profile-{width}-{theme}.png"))
                         if route=="grid":
                             grid=page.locator(".grid-day")

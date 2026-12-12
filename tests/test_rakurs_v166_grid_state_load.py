@@ -142,6 +142,8 @@ class GridStateLoadTests(unittest.TestCase):
                     fields[k]=dict(value=x,unit="W",frame_id=slot,observed_at_utc=at)
                     for address,word in ((a,x&65535),(b,(x>>16)&65535)):
                         raw.append(dict(device_id=slot,address=address,uint16=word,frame_id=slot,observed_at_utc=at))
+            for n,v in enumerate((1,2,3)):
+                fields["p3_%04d"%(188+n)]=dict(value=v,unit="A",frame_id=slot,observed_at_utc=at)
             reports.append(dict(device_id=slot,fields=fields))
         paired=dict(state="available",wire_verified=True,capture_layout="wide_v100",batch_id="batch",first_at=at,at=at,devices=reports,raw_diagnostics=raw)
         r=load_comparison_report(paired,lo,hi)
@@ -150,6 +152,10 @@ class GridStateLoadTests(unittest.TestCase):
         self.assertEqual(r["devices"][0]["groups"]["load_consumption"]["residual_w"],-1)
         self.assertFalse(r["devices"][0]["groups"]["load_consumption"]["sum_matches"])
         self.assertEqual(r["devices"][0]["differences_w"]["output_minus_ups"],[-2,5,10,13])
+        self.assertEqual(r["devices"][0]["ac_reports"]["output_current"]["values"],[1,2,3])
+        self.assertIsNone(r["devices"][0]["ac_reports"]["ups_voltage"]["values"])
+        self.assertFalse(r["devices"][0]["office_phase_current_verified"])
+        self.assertEqual(r["devices"][1]["ac_reports"]["external_ct_current"]["source_scope"],"secondary_report_diagnostic_only")
         self.assertFalse(r["interval_mean"])
         self.assertFalse(r["physical_boundary_verified"])
         self.assertFalse(r["alternative_encoding_verified"])
@@ -190,6 +196,59 @@ class GridStateLoadTests(unittest.TestCase):
             r=read_load_interval_comparison(lambda s,a:[{"poll_uid":uid1,"at_utc":hi}],devices,lo,hi)
             loader.assert_not_called()
         self.assertEqual(r["state"],"unavailable")
+
+    def test_phase_history_exact_pair_and_gap_barriers(self):
+        from standalone.common_load_profile import phase_history_report,LOAD_PHASE_FIELDS
+        lo=datetime(2026,12,12);hi=lo+timedelta(minutes=10)
+        records={1:[],2:[]}
+        for s in range(-10,611,10):
+            for slot in (1,2):
+                at=lo+timedelta(seconds=s,milliseconds=slot*100)
+                uid="v100p_"+("%032x"%(s+11))+"_0"+str(slot)
+                for k,v in zip(LOAD_PHASE_FIELDS,(10*slot,20*slot,-5*slot,25*slot)):
+                    records[slot].append(dict(frame_id=(s+11)*10+slot,at_utc=at,field_key=k,unit="W",value_decimal=v,poll_uid=uid))
+        report=phase_history_report(records,lo,hi,hi+timedelta(seconds=15))
+        self.assertEqual(report["complete_buckets"],2)
+        self.assertEqual(report["buckets"][0]["branch_sum_mean_w"],[30,60,-15,75])
+        self.assertEqual(report["buckets"][0]["slot_means_w"],[[10,20,-5,25],[20,40,-10,50]])
+        self.assertFalse(report["aggregation_verified"])
+        self.assertEqual(report["buckets"][0]["covered_seconds"],300)
+        # A missing phase in a known pair is a barrier, not a bridge.
+        records[2]=[r for r in records[2] if not (r["at_utc"]==lo+timedelta(seconds=120,milliseconds=200) and r["field_key"]==next(iter(LOAD_PHASE_FIELDS)))]
+        report=phase_history_report(records,lo,hi,hi+timedelta(seconds=15))
+        self.assertIsNone(report["buckets"][0]["branch_sum_mean_w"])
+        self.assertEqual(report["buckets"][1]["state"],"full")
+        # Future part of a selected hour is not a completed bucket.
+        self.assertEqual(len(phase_history_report(records,lo,hi,lo+timedelta(minutes=6))["buckets"]),1)
+
+    def test_reused_ct_frame_invalidates_both_times(self):
+        lo=datetime(2026,12,12);hi=lo+timedelta(minutes=1)
+        records=[]
+        for s,fid in ((0,1),(10,2),(20,2),(30,3),(40,4)):
+            for k,v in zip(CT_FIELDS,(1,2,3,6)):
+                records.append(dict(frame_id=fid,at_utc=lo+timedelta(seconds=s),field_key=k,unit="W",value_decimal=v))
+        r=ct_signed_report(records,lo,hi,hi)
+        self.assertEqual(r["accepted_frames"],3)
+        self.assertEqual(r["rejected_timestamps"],2)
+        self.assertEqual(r["supported_seconds"],10)
+
+    def test_secondary_phase_reader_uses_own_exact_batch_suffix(self):
+        from standalone.commission_power_fields import definitions
+        from standalone.common_load_profile import LOAD_PHASE_FIELDS,LOAD_PHASE_ADDRESSES
+        lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)
+        def query(sql,args):
+            if "FROM rakurs_decoder_bindings" in sql:
+                self.assertIn("b.device_id=2",sql)
+                return [dict(field_id=i+1,mapping_revision="a"*64,signal_id=None,
+                    start_address=min(d["addresses"]),word_count=len(d["addresses"]),rule_json=d["rule"],
+                    field_key=d["field_key"],unit=d["unit"])
+                    for i,d in enumerate(d for d in definitions() if d["field_key"] in LOAD_PHASE_FIELDS)]
+            self.assertIn("RIGHT(p.poll_uid,3)='_02'",sql)
+            self.assertIn("s.device_id=2",sql)
+            self.assertIn("p.slave_id=2",sql)
+            return [dict(frame_id=1,at_utc=lo,value_decimal=0,poll_uid="v100p_"+"a"*32+"_02")]
+        r=grid_evidence_rows(query,"serial",lo,hi,fields=LOAD_PHASE_FIELDS,addresses=LOAD_PHASE_ADDRESSES,word_offsets=(0,6),slot=2)
+        self.assertEqual(len(r),4)
 
     def test_no_evidence_and_true_zero(self):
         lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)

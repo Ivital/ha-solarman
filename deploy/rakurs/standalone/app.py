@@ -321,6 +321,19 @@ def current_selected_signal_rows(device_id, keys=None):
         "JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
         "AND fs.observed_at_utc=e.observed_at_utc AND fs.quality='good' "
         "AND fs.ingest_source='rakurs_verified_decoder' AND fs.value_decimal IS NOT NULL "
+        "JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
+        "AND rf.device_id=e.device_id AND rf.captured_at_utc=e.observed_at_utc "
+        "AND rf.status='ok' AND rf.function_code=b.function_code AND rf.function_code IN (3,4) "
+        "AND rf.start_address<=b.start_address "
+        "AND b.start_address+COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(b.rule_json,'$.word_offsets[last]')) AS UNSIGNED)+1,b.word_count) "
+        "<=rf.start_address+rf.requested_count "
+        "JOIN rakurs_modbus_poll_runs rp ON rp.id=rf.poll_id AND rp.device_id=rf.device_id "
+        "AND rp.slave_id=pm.modbus_address AND rp.transport IN ('gateway','modbus-tcp') "
+        "AND rp.status='complete' AND rp.quality='good' AND rp.request_count=rp.response_count "
+        "AND rp.response_count>0 AND rp.exception_count=0 "
+        "AND rp.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
+        "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id "
+        "AND rf.captured_at_utc<=UTC_TIMESTAMP(6) "
         "WHERE b.device_id=m.device_id AND b.signal_id=s.id AND b.enabled=1)) "
         + where + "ORDER BY s.label_uk,s.signal_key LIMIT 500",
         params)
@@ -969,6 +982,21 @@ GRID_ANALYSIS_SIGNALS = (
 )
 
 
+@app.get("/api/v1/load/phase-history")
+def load_phase_history():
+    from .common_load_profile import read_phase_history,LOAD_PHASE_METHOD
+    lo,hi=checked_utc("start"),checked_utc("end")
+    if not lo<hi<=lo+timedelta(hours=1) or lo.minute%5 or lo.second or lo.microsecond or hi.minute%5 or hi.second or hi.microsecond:
+        abort(400,description="Оберіть UTC5 інтервал до однієї години")
+    try:
+        report=read_phase_history(open_db,parallel_registered_devices(),lo,hi)
+    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError) as exc:
+        LOGGER.warning("Load phase history unavailable: %s",type(exc).__name__)
+        report={"method":LOAD_PHASE_METHOD,"state":"unavailable","reason":"archive_read_or_evidence_error",
+                "start":lo,"end":hi,"buckets":[],"aggregation_verified":False}
+    return jsonify(serialize(report))
+
+
 @app.get("/api/v1/load/phase-frame")
 def load_phase_frame():
     from .common_load_profile import load_comparison_report,read_load_interval_comparison
@@ -1191,7 +1219,8 @@ METADATA_REPORTS={
 
 
 def physical_metadata_reports(device_id,keys):
-    fields={f:(key,kind) for f,(key,kind) in METADATA_REPORTS.items() if key in keys}
+    shared_metadata={"bms_current","battery_alarm","battery_fault","battery_bms_type"}
+    fields={f:(key,kind) for f,(key,kind) in METADATA_REPORTS.items() if key in keys and (key not in shared_metadata or device_id==1)}
     if device_id is None or not fields:
         return {}
     data=rows(
@@ -1207,6 +1236,19 @@ def physical_metadata_reports(device_id,keys):
         "JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
         "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
         "AND e.signal_id <=> b.signal_id "
+        "JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
+        "AND rf.device_id=e.device_id AND rf.captured_at_utc=e.observed_at_utc "
+        "AND rf.status='ok' AND rf.function_code=b.function_code AND rf.function_code IN (3,4) "
+        "AND rf.start_address<=b.start_address "
+        "AND b.start_address+COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(b.rule_json,'$.word_offsets[last]')) AS UNSIGNED)+1,b.word_count) "
+        "<=rf.start_address+rf.requested_count "
+        "JOIN rakurs_modbus_poll_runs rp ON rp.id=rf.poll_id AND rp.device_id=rf.device_id "
+        "AND rp.slave_id=p.modbus_address AND rp.transport IN ('gateway','modbus-tcp') "
+        "AND rp.status='complete' AND rp.quality='good' AND rp.request_count=rp.response_count "
+        "AND rp.response_count>0 AND rp.exception_count=0 "
+        "AND rp.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
+        "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id "
+        "AND rf.captured_at_utc<=UTC_TIMESTAMP(6) "
         "WHERE b.enabled=1 AND d.kind='inverter' AND p.member_kind='physical' AND p.member_verified=1 "
         "AND p.transport_verified=1 AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
         "AND f.field_key IN ("+",".join(["%s"]*len(fields))+")",(device_id,*fields))
@@ -1268,7 +1310,8 @@ def latest():
     found = {item["signal_key"]:serialize(item)
              for item in current_selected_signal_rows(device_id,tuple(keys))}
     # Never substitute an old imported current for this engineering report.
-    found.pop("bms_current",None)
+    for key in ("bms_current","battery_alarm","battery_fault","battery_bms_type"):
+        found.pop(key,None)
     for key,item in physical_metadata_reports(device_id,keys).items():
         if key not in found or found[key].get("ingest_source")!="rakurs_verified_decoder":
             found[key]=serialize(item)
@@ -4080,6 +4123,19 @@ def physical_field_reports(devices, include_generator=False):
         "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
         "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
         "AND e.signal_id <=> b.signal_id "
+        "STRAIGHT_JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
+        "AND rf.device_id=e.device_id AND rf.captured_at_utc=e.observed_at_utc "
+        "AND rf.status='ok' AND rf.function_code=b.function_code AND rf.function_code IN (3,4) "
+        "AND rf.start_address<=b.start_address "
+        "AND b.start_address+COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(b.rule_json,'$.word_offsets[last]')) AS UNSIGNED)+1,b.word_count) "
+        "<=rf.start_address+rf.requested_count "
+        "STRAIGHT_JOIN rakurs_modbus_poll_runs rp ON rp.id=rf.poll_id AND rp.device_id=rf.device_id "
+        "AND rp.slave_id=pm.modbus_address AND rp.transport IN ('gateway','modbus-tcp') "
+        "AND rp.status='complete' AND rp.quality='good' AND rp.request_count=rp.response_count "
+        "AND rp.response_count>0 AND rp.exception_count=0 "
+        "AND rp.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
+        "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id "
+        "AND rf.captured_at_utc<=UTC_TIMESTAMP(6) "
         "WHERE d.kind='inverter' AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder'",
         tuple(v for pair in pairs for v in pair))
     result=[]
@@ -4144,6 +4200,19 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
         "STRAIGHT_JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
         "AND fs.observed_at_utc=e.observed_at_utc AND fs.quality='good' "
         "AND fs.ingest_source='rakurs_verified_decoder' AND fs.value_decimal IS NOT NULL "
+        "STRAIGHT_JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
+        "AND rf.device_id=e.device_id AND rf.captured_at_utc=e.observed_at_utc "
+        "AND rf.status='ok' AND rf.function_code=b.function_code AND rf.function_code IN (3,4) "
+        "AND rf.start_address<=b.start_address "
+        "AND b.start_address+COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(b.rule_json,'$.word_offsets[last]')) AS UNSIGNED)+1,b.word_count) "
+        "<=rf.start_address+rf.requested_count "
+        "STRAIGHT_JOIN rakurs_modbus_poll_runs rp ON rp.id=rf.poll_id AND rp.device_id=rf.device_id "
+        "AND rp.slave_id=pm.modbus_address AND rp.transport IN ('gateway','modbus-tcp') "
+        "AND rp.status='complete' AND rp.quality='good' AND rp.request_count=rp.response_count "
+        "AND rp.response_count>0 AND rp.exception_count=0 "
+        "AND rp.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
+        "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id "
+        "AND rf.captured_at_utc<=UTC_TIMESTAMP(6) "
         "WHERE b.device_id=d.id AND b.signal_id=s.id AND b.enabled=1 "
         "AND b.serial_number=d.serial_number AND d.kind='inverter')) "
         "ORDER BY d.id,s.signal_key",
@@ -4161,7 +4230,10 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
             r["report_only"]=True
             r["sign_verified"]=False
     projected={(r["device_key"],r["signal_key"]) for r in reports}
-    return reports+[r for r in signals if (r["device_key"],r["signal_key"]) not in projected]
+    # No imported or independently selected BMS signal may fill a missing
+    # commissioned shared-BMS report, in particular on the secondary slot.
+    return reports+[r for r in signals if (r["device_key"],r["signal_key"]) not in projected
+                    and not r["signal_key"].startswith("bms_")]
 
 
 @app.get("/api/v1/parallel/snapshot")
@@ -4911,9 +4983,11 @@ def modbus_fields():
     selected = selected_overview_device_id()
     data=latest_modbus_fields(selected if selected is not None else -1)
     coverage=modbus_coverage(data)
+    device=next((d for d in parallel_registered_devices() if d.get("id")==selected),{}) if selected is not None else {}
+    reasons=annotate_modbus_availability(data,device)
     found=one("SELECT COUNT(*) AS n FROM rakurs_modbus_register_inventory")
     return jsonify({
-        "data_source":"mysql","count":len(data),
+        "missing_reasons":reasons,"data_source":"mysql","count":len(data),
         "register_count":found["n"] if found else 0,
         "fields":serialize(data),"catalog":modbus_catalog_counts(data),"coverage":coverage,"primary_device_id":selected,
         "aggregate_verified":False,
