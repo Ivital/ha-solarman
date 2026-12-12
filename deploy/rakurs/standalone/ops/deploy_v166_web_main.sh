@@ -18,7 +18,7 @@ load_plan(){
     FILES=("${plan[@]:1}")
     for entry in "${FILES[@]}"; do
         case "$entry" in
-            app.py|common_load_profile.py|battery_planning.py|templates/index.html) ;;
+            app.py|common_load_profile.py|paired_snapshot.py|battery_planning.py|templates/index.html) ;;
             static/*)
                 [[ "$entry" =~ ^static/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(js|css)$ ]] ;;
             *) echo "UNSUPPORTED_WEB_FILE=$entry"; exit 1 ;;
