@@ -225,4 +225,40 @@ class TopologyForecastTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             f.historical_model(self.top,self.profile,site,self.t,self.t+26*3600)
 
+    def test_noaa_accumulation_components_and_pacing(self):
+        from standalone import pv_forecast as pf
+        from unittest.mock import Mock
+        cycle=int(datetime(2026,12,11,tzinfo=timezone.utc).timestamp())
+        prev=dict(ghi=(6,9,182.24),vb=(6,9,28.456),vd=(6,9,56.480001953125),nb=(6,9,68.04),nd=(6,9,29.272000976562502))
+        cur=dict(ghi=(6,10,187.14),vb=(6,10,21.992),vd=(6,10,67.576),nb=(6,10,52.36),nd=(6,10,45.208))
+        self.assertAlmostEqual(f.noaa_hour_energy(prev["ghi"],cur["ghi"],10),201.84)
+        ghi,bhi,dhi,dni=f.noaa_components(prev,cur,10,cycle+9*3600,47.9,33.35)
+        self.assertAlmostEqual(ghi,201.84)
+        self.assertAlmostEqual(bhi,7.92)
+        self.assertGreater(dni,bhi)
+        self.assertEqual(f.noaa_hour_energy(None,(10,11,30),11),30)
+        self.assertIsNone(f.noaa_hour_energy(None,cur["ghi"],10))
+        self.assertIsNone(f.noaa_hour_energy((6,9,100),(6,10,10),10))
+        self.assertEqual(f.noaa_components({},cur,10,cycle+9*3600,47.9,33.35),(None,)*4)
+        raw={"enabled":True,"provider":"noaa_gfs","model_basis":"physical_topology",
+             "regional_download_approved":True,"accept_provisional_orientation":True}
+        site={"latitude":47.9,"longitude":33.35}
+        config=pf.topology_config(raw,self.profile,site,self.top)
+        self.assertEqual(pf.provisioned_config(raw,self.profile,site,self.top),raw)
+        with self.assertRaises(ValueError):
+            pf.provisioned_config(dict(raw,regional_download_approved=False),self.profile,site,self.top)
+        with self.assertRaises(ValueError):
+            pf.cached_forecast(config,cycle+9*3600)
+        pause=Mock()
+        def download(lead):
+            return {**{k:(lead-1,lead,0.) for k in f.NOAA_FIELDS.values()},"temp":0.}
+        payload=f.noaa_retrieve(config,cycle,cycle+9*3600,download=download,sleep=pause)
+        self.assertEqual(pause.call_count,len(payload["hourly"]["time"])-1)
+        self.assertTrue(all(call.args==(10,) for call in pause.call_args_list))
+        now=cycle+9*3600
+        result=f.provider_model(payload,config,now,planning=True)
+        self.assertEqual(result["common_hours"],96)
+        self.assertEqual(result["provider"],"NOAA GFS")
+        self.assertEqual(result["estimated_kwh"],0)
+
 if __name__=="__main__":unittest.main()

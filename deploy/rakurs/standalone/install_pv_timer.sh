@@ -19,11 +19,11 @@ if [[ "$MODE" == --check ]]; then
 fi
 [[ "$#" == 2 && "$2" == --approve-recurring-provider-requests ]] || { echo 'STOP: explicit recurring provider approval required' >&2; exit 2; }
 sudo -v
-for module in pv_forecast.py pv_profile.py solar_forecast.py; do
+for module in pv_forecast.py pv_topology_forecast.py pv_profile.py solar_forecast.py; do
   sudo cmp "$HERE/$module" "/opt/rakurs/standalone/$module"
 done
 # Local readiness only. Never enable a disabled or unconfirmed profile.
-sudo -u rakurs env PYTHONPATH=/opt/rakurs /var/lib/rakurs/.venv/bin/python -B -m standalone.pv_forecast --check-refresh
+sudo -u rakurs /usr/bin/python3 -I -B -c "import sys; sys.path.insert(0, '/opt/rakurs'); from standalone.pv_forecast import main; main()" --check-refresh
 for unit in "${UNITS[@]}"; do
   target="/etc/systemd/system/$unit"
   if sudo test -e "$target" || sudo test -L "$target"; then
@@ -39,8 +39,9 @@ for unit in "${UNITS[@]}"; do
 done
 sudo systemctl daemon-reload
 sudo systemd-analyze verify /etc/systemd/system/rakurs-pv-refresh.service /etc/systemd/system/rakurs-pv-hourly.timer
-sudo systemctl start rakurs-pv-refresh.service
 sudo systemctl enable --now rakurs-pv-hourly.timer
+sudo systemctl start --no-block rakurs-pv-refresh.service
 systemctl is-active --quiet rakurs-pv-hourly.timer
 systemctl list-timers --all rakurs-pv-hourly.timer --no-pager
 echo PV_TIMER=PASS
+echo PV_FIRST_REFRESH=REQUESTED_NOT_YET_VERIFIED

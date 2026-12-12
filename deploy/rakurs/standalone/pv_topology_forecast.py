@@ -155,9 +155,10 @@ def provider_model(payload,config,now,*,planning=False):
                        "coverage_hours":len(valid),"hours":hours,
                        "estimated_kwh":sum(valid) if valid else None,
                        "specific_kwh_kwp":sum(valid)/kwp if valid else None})
-    return {**report,"provider":"Open-Meteo","arrays":arrays,"model_basis":"physical_topology",
+    return {**report,"provider":"NOAA GFS" if config.get("provider")==NOAA_PROVIDER else "Open-Meteo","arrays":arrays,"model_basis":"physical_topology",
             "temperature_source":"mean_of_adjacent_instantaneous_endpoints",
-            "time_axis":"preceding_hour_radiation","provider_requests_per_refresh":1,
+            "time_axis":"preceding_hour_radiation","provider_requests_per_refresh":None if config.get("provider")==NOAA_PROVIDER else 1,
+            **({"direct_normal_basis":"estimated_from_horizontal_beam_and_solar_geometry"} if config.get("provider")==NOAA_PROVIDER else {}),
             **({"planning_lookahead_hours":PLANNING_LOOKAHEAD_HOURS} if planning else {})}
 
 def retrieve(config,_unused=None):
@@ -209,3 +210,124 @@ def historical_model(topology,profile,site,lo,hi,*,cams_path=None,nasa_path=None
     for row in records:
         row["temperature_c"]=temps.get(row["stamp"])
     return {**source,**model(topology,profile,site["latitude"],site["longitude"],records,lo,hi)}
+
+
+# NOAA/NCEP GFS Gaussian surface flux. Extract the site locally; requests
+# contain a fixed broad region rather than installation coordinates.
+NOAA_FIELDS={192:"ghi",200:"vb",201:"vd",202:"nb",203:"nd"}
+NOAA_REGION={"leftlon":"30","rightlon":"36","toplat":"50","bottomlat":"46"}
+NOAA_PROVIDER="noaa_gfs"
+NOAA_MAX_LEAD=120
+
+def noaa_cycle(now):
+    return (int(now)-7*3600)//21600*21600
+
+def noaa_hour_energy(previous,current,lead):
+    """Convert the actual GRIB averaging interval to one-hour Wh/m2."""
+    start,end,value=current
+    if end!=lead or not 0<=start<end or finite(value,0,2000) is None:
+        return None
+    if end-start==1:return value
+    if previous is None:return None
+    a,b,v=previous
+    if a!=start or b!=end-1 or finite(v,0,2000) is None:return None
+    delta=(end-start)*value-(b-a)*v
+    # Packed flux rounding can create tiny negative differences.
+    if -.25<=delta<0:return 0.
+    return finite(delta,0,2000)
+
+def noaa_components(previous,current,lead,stamp,latitude,longitude):
+    values={k:noaa_hour_energy(previous.get(k),current[k],lead) if k in current else None
+            for k in NOAA_FIELDS.values()}
+    if any(v is None for v in values.values()):return (None,)*4
+    ghi=values["ghi"];bhi=values["vb"]+values["nb"];dhi=values["vd"]+values["nd"]
+    if abs(ghi-bhi-dhi)>max(10.,.05*ghi):return (None,)*4
+    # Approximate integrated DNI with constant direct-normal flux during
+    # sun-up samples; identical projection geometry to the physical kernel.
+    daylight=[v[2] for off in range(150,3600,300) if (v:=sr.sun_vector(stamp+off,latitude,longitude))[2]>0]
+    dni=0. if bhi==0 else bhi/(sum(daylight)/len(daylight)) if daylight else None
+    if finite(dni,0,2000) is None:return (None,)*4
+    return ghi,bhi,dhi,dni
+
+def noaa_decode(data,cycle,lead,latitude,longitude):
+    import eccodes as ec
+    from tempfile import TemporaryFile
+    if len(data)>8_000_000 or not data.startswith(b"GRIB"):raise ValueError("Invalid regional GRIB")
+    pos=0
+    while pos<len(data):
+        if data[pos:pos+4]!=b"GRIB" or data[pos+7:pos+8]!=b"\x02" or len(data)-pos<16:
+            raise ValueError("Invalid GRIB2 header")
+        n=int.from_bytes(data[pos+8:pos+16],"big")
+        if n<20 or pos+n>len(data) or data[pos+n-4:pos+n]!=b"7777":raise ValueError("Invalid GRIB2 framing")
+        pos+=n
+    issue=datetime.fromtimestamp(cycle,timezone.utc)
+    valid=datetime.fromtimestamp(cycle+lead*3600,timezone.utc)
+    expected=(int(issue.strftime("%Y%m%d")),int(issue.strftime("%H%M")),int(valid.strftime("%Y%m%d")),int(valid.strftime("%H%M")))
+    fields={};grid=None
+    with TemporaryFile() as stream:
+        stream.write(data);stream.seek(0)
+        while (g:=ec.codes_grib_new_from_file(stream)) is not None:
+            try:
+                get=lambda k:ec.codes_get(g,k)
+                code=(get("discipline"),get("parameterCategory"),get("parameterNumber"))
+                level=get("typeOfLevel");kind=get("stepType")
+                if code==(0,0,0) and level=="heightAboveGround" and get("level")==2 and kind=="instant":
+                    key="temp";unit="K"
+                elif code[:2]==(0,4) and code[2] in NOAA_FIELDS and level=="surface" and kind=="avg":
+                    key=NOAA_FIELDS[code[2]];unit="W m**-2"
+                else:continue
+                if key in fields or get("units")!=unit or get("gridType")!="regular_gg" or tuple(get(k) for k in ("dataDate","dataTime","validityDate","validityTime"))!=expected:
+                    raise ValueError("Unexpected GRIB field")
+                a,b=get("startStep"),get("endStep")
+                if get("stepUnits")!=1 or b!=lead or (key=="temp" and a!=b) or (key!="temp" and not 0<=a<b):
+                    raise ValueError("Unexpected GRIB step")
+                nearest=ec.codes_grib_find_nearest(g,latitude,longitude)[0]
+                point=(float(nearest["lat"]),float(nearest["lon"]))
+                if grid is not None and point!=grid:raise ValueError("GRIB grid mismatch")
+                grid=point
+                v=float(nearest["value"])
+                if key=="temp":
+                    fields[key]=finite(v-273.15,-90,65)
+                else:
+                    fields[key]=(a,b,finite(v,0,2000))
+            finally:ec.codes_release(g)
+    if set(fields)!={"temp",*NOAA_FIELDS.values()}:raise ValueError("Missing NOAA fields")
+    return fields
+
+def noaa_retrieve(config,cycle,now,*,download=None,sleep=None):
+    """One cycle only; paced regional GRIB2 requests, no future interpolation."""
+    import time
+    from . import solar_forecast as weather
+    if not 46<config["latitude"]<50 or not 30<config["longitude"]<36:
+        raise ValueError("Site outside approved regional download")
+    issue=datetime.fromtimestamp(cycle,timezone.utc)
+    if cycle%21600 or not 0<=now-cycle<=18*3600:raise ValueError("Invalid NOAA cycle")
+    first=max(1,int((now-cycle)//3600)-1)
+    last=min(NOAA_MAX_LEAD,int((now-cycle)//3600)+100)
+    if not 2<=last-first+1<=MAX_PROVIDER_HOURS:raise ValueError("Invalid NOAA horizon")
+    opener=weather.build_opener(weather.NoRedirect(),weather.ProxyHandler({}))
+    if download is None:
+        def download(lead):
+            q={"dir":issue.strftime("/gfs.%Y%m%d/%H/atmos"),
+                "file":issue.strftime("gfs.t%Hz.")+f"sfluxgrbf{lead:03d}.grib2",
+                "lev_surface":"on","lev_2_m_above_ground":"on","subregion":"",
+                **NOAA_REGION,**{"var_"+k:"on" for k in ("TMP","DSWRF","VBDSF","VDDSF","NBDSF","NDDSF")}}
+            req=weather.Request("https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_sflux.pl?"+weather.urlencode(q),
+                headers={"User-Agent":"RAKURS/1.0 regional GFS forecast","Accept":"application/octet-stream"})
+            with opener.open(req,timeout=18) as response:
+                return noaa_decode(response.read(8_000_001),cycle,lead,config["latitude"],config["longitude"])
+    sleep=sleep or time.sleep
+    h={"time":[],**{k:[] for k in PROVIDER_UNITS}}
+    previous={}
+    deadline=time.monotonic()+2100
+    for lead in range(first,last+1):
+        if lead!=first:sleep(10)
+        if time.monotonic()>deadline:raise TimeoutError("NOAA download budget")
+        row=download(lead)
+        end=cycle+lead*3600
+        vals=noaa_components(previous,row,lead,end-3600,config["latitude"],config["longitude"])
+        h["time"].append(end)
+        for k,v in zip(PROVIDER_FIELDS,vals):h[k].append(v)
+        h["temperature_2m"].append(row["temp"])
+        previous=row
+    return provider_payload({"hourly":h,"hourly_units":dict(PROVIDER_UNITS)})
