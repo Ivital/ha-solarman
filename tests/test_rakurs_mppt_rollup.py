@@ -17,7 +17,9 @@ class MPPTTest(unittest.TestCase):
         broken=points("2");broken=[p for i,p in enumerate(broken) if not 65<=i<=70]
         r=m.report(day,lo+timedelta(hours=2,minutes=12),trackers,{(1,1):points("1"),(1,2):points("0"),(2,1):broken},"a"*64)
         self.assertEqual(r["common_hours"],1)
-        self.assertEqual(D(r["common_kwh"]),D(3))
+        # Each 60-second trapezoid involves a recurring Decimal division.
+        # Preserve the integrator precision and enforce sub-nWh accuracy here.
+        self.assertAlmostEqual(D(r["common_kwh"]),D(3),delta=D("1e-12"))
         self.assertEqual(D(r["trackers"][1]["estimated_kwh"]),D(0))
         self.assertIsNone(r["hours"][1]["common_kwh"])
         self.assertIsNone(r["hours"][1]["values_kwh"][2])
