@@ -170,6 +170,10 @@ def main():
     finally:
         try:db.rollback()
         finally:db.close()
+    # Historical CAMS/NASA is a separate retrospective resource estimate, not
+    # a NOAA forecast. Do local archive work after releasing the MySQL snapshot.
+    from .mppt_historical_validation import historical_assessment
+    result["historical_resource_validation"]=historical_assessment(config,reports,expected,now)
     print(json.dumps(result,allow_nan=False,separators=(",",":")),flush=True)
 
 if __name__=="__main__":main()
