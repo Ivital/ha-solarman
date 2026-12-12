@@ -1046,17 +1046,19 @@ function renderForecastAccuracy(cycle,host,archiveDay){
   const box=element("details","product-analytics solar-forecast-accuracy"),form=element("div","product-analytics-controls"),out=element("div","");
   const date=settingsField(form,"Дата перевірки прогнозу",archiveDay(),"date");
   const lead=settingsField(form,"Горизонт прогнозу","all","select",[["all","3–48 год (усі)"],["3-6","3–6 год"],["6-12","6–12 год"],["12-24","12–24 год"],["24-48","24–48 год"]]);
+  const days=settingsField(form,"Період оцінювання","1","select",[["1","1 доба"],["7","7 діб до вибраної дати включно"]]);
+  days.setAttribute("aria-label","Період оцінювання");
   const run=element("button","rv7-range","Перевірити прогноз");run.type="button";form.appendChild(run);
   add(box,element("summary","","Точність попередніх прогнозів PV"),element("p","subtle","Збережені прогнози за останні 30 діб. Для кожної години використовується останній випуск у вибраному горизонті (не раніше ніж за 48 і не пізніше ніж за 3 години до початку інтервалу). Порівняння з повними годинними лічильниками окремо для двох Deye. Історія накопичується після оновлення; попередні прогнози не відновлюються."),form,out);host.appendChild(box);
   let rev=0;
   const invalidate=()=>{rev++;run.disabled=false;out.replaceChildren();};
-  date.onchange=invalidate;lead.onchange=invalidate;box.addEventListener("toggle",()=>{if(!box.open)invalidate();});
+  date.onchange=invalidate;lead.onchange=invalidate;days.onchange=invalidate;box.addEventListener("toggle",()=>{if(!box.open)invalidate();});
   run.onclick=async()=>{
     if(!box.open||!current(cycle)||!date.value)return;
     const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Зіставлення збережених прогнозів…"));
     const fmt=v=>v==null?"—":pretty(Number(v),3);
     try{
-      const data=await api("/weather/pv-forecast/accuracy?"+new URLSearchParams({date:date.value,period:"day",lead_band:lead.value}));
+      const data=await api("/weather/pv-forecast/accuracy?"+new URLSearchParams({date:date.value,period:"day",lead_band:lead.value,days:days.value}));
       if(!current(cycle)||token!==rev||!box.open)return;
       out.replaceChildren();
       const diag=data.history_diagnostics;
@@ -1090,6 +1092,19 @@ function renderForecastAccuracy(cycle,host,archiveDay){
           const lines=[["archive_kwh","Архів","#4788e6"],["forecast_kwh","Прогноз","#bf841a"]].map(([key,label,color])=>({key:"pv_power",label,color,slot:a.slot,dashed:key==="forecast_kwh",points:stamps.map(t=>({observed_at_utc:new Date(t).toISOString(),value_decimal:byTime.get(t)?.[key]??null}))}));
           add(out,multiDeviceChart(lines,"кВт·год",first,last));
         }
+      }
+      const site=data.site;
+      if(site){
+        const tiles=element("div","weather-stats");
+        for(const [label,value,unit] of [["Архів СЕС",site.archive_kwh,"кВт·год"],["Прогноз СЕС",site.forecast_kwh,"кВт·год"],["MAE",site.mae_kwh,"кВт·год"],["RMSE",site.rmse_kwh,"кВт·год"],["Зміщення",site.bias_kwh,"кВт·год"],["WAPE",site.wape_pct,"%"],["Питома архівна генерація",site.archive_specific_kwh_kwp,"кВт·год/кВтₚ"],["Питома прогнозна генерація",site.forecast_specific_kwh_kwp,"кВт·год/кВтₚ"]]){
+          const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+(value==null?"":" "+unit)));tiles.appendChild(tile);
+        }
+        add(out,element("h3","","Сумарна точність СЕС"),element("p","subtle",site.matched_hours+" / "+site.completed_hours+" спільних завершених годин · однаковий випуск прогнозу · точні межі лічильників · без пропусків понад 300 с. Фізична межа обліку не підтверджена."),tiles);
+        const reasons={missing_pair_forecast:"немає прогнозу пари",different_forecast_issue:"різні випуски",physical_pair_unverified:"непідтверджена пара",missing_exact_counter_pair:"немає повних годин обох лічильників",counter_gap_over_300s:"пропуск або невідомий інтервал лічильника"};
+        const rejected=Object.entries(site.excluded||{}).map(([k,v])=>(reasons[k]||k)+": "+v).join(" · ");
+        if(rejected)out.appendChild(element("p","subtle","Виключено: "+rejected));
+        const cal=site.calibration;
+        if(cal) add(out,element("h3","","Готовність до калібрування"),element("p","subtle",(cal.state==="candidate_data_sufficient"?"Критерії обсягу кандидатних даних виконано.":"Недостатньо кандидатних даних.")+" Діб з додатними парами: "+cal.positive_matched_days+" / "+cal.minimum_positive_days+" · годин: "+cal.positive_matched_hours+" / "+cal.minimum_positive_hours+" · покриття додатного прогнозу: "+fmt(cal.predicted_positive_coverage_pct)+"% (мін. "+cal.minimum_predicted_positive_coverage_pct+"%). Автоматичне калібрування не виконується; фізичні межі та геометрія потребують перевірки."));
       }
       add(out,element("p","subtle","MAE — середня абсолютна похибка; RMSE — середньоквадратична; WAPE — сума абсолютних похибок відносно сумарної архівної енергії. Додатне зміщення означає завищений прогноз. Це зіставлення з архівом, не незалежна фізична верифікація."),solarExportButton(data,"pv-forecast-accuracy"));
     }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Оцінка недоступна","Повторіть запит."));}

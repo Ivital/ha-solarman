@@ -121,6 +121,35 @@ class V68AccuracyTests(unittest.TestCase):
         a=m.pv_forecast_accuracy_report(buckets,devices,readings,predictions,start+3600)["arrays"][0]
         self.assertEqual(a["matched_hours"],0)
         self.assertIsNone(a["mae_kwh"])
+    def test_site_accuracy_same_issue_and_strict_common_windows(self):
+        from datetime import timezone
+        lo=datetime(2026,11,28)
+        stamp=int(lo.replace(tzinfo=timezone.utc).timestamp())
+        buckets=[(lo+timedelta(hours=i),lo+timedelta(hours=i+1),str(i),str(i)) for i in range(4)]
+        devices=[dict(slot_no=i,id=i,device_key=f"deye_inverter_{i}",member_verified=1,transport_verified=1) for i in (1,2)]
+        def counter(i,v,gap=30):
+            return dict(unit="kWh",n=121,valid_n=121,opening=D(0),closing=D(v),decreases=0,
+                        first_at=buckets[i][0],last_at=buckets[i][1],max_gap_us=gap*1000000)
+        readings={(s,i):counter(i,4 if s==1 else 6) for s in (1,2) for i in range(4)}
+        predictions={(s,stamp+i*3600):dict(issued_at=stamp-14400,forecast_kwh=6 if s==1 else 4)
+                     for s in (1,2) for i in range(4)}
+        predictions[(2,stamp+3600)]["issued_at"]-=1
+        readings[(2,2)]=counter(2,6,301)
+        del readings[(1,3)]
+        r=m.pv_forecast_accuracy_report(buckets,devices,readings,predictions,stamp+14400,
+            diagnostics={"model_basis":"physical_topology","physical_total_kwp":23.76,"orientation_state":"provisional"})
+        site=r["site"]
+        self.assertEqual(site["matched_hours"],1)
+        self.assertEqual(site["excluded"],{"different_forecast_issue":1,"counter_gap_over_300s":1,"missing_exact_counter_pair":1})
+        self.assertEqual(site["archive_kwh"],10)
+        self.assertEqual(site["forecast_kwh"],10)
+        self.assertEqual(site["mae_kwh"],0)
+        self.assertEqual(site["wape_pct"],0)
+        self.assertAlmostEqual(site["archive_specific_kwh_kwp"],10/23.76)
+        self.assertFalse(site["calibration"]["calibration_ready"])
+        self.assertFalse(site["physical_boundary_verified"])
+        self.assertEqual(site["calibration"]["state"],"insufficient_candidate_data")
+
     def test_battery_voltage_current_statistics(self):
         lo=datetime(2026,11,28);hi=lo+timedelta(hours=1)
         stats={(0,"battery_voltage"):{"n":3,"valid_n":2,"total":D(102),"minimum":D(50),"maximum":D(52)},
