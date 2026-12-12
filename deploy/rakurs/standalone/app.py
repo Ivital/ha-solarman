@@ -914,7 +914,10 @@ def load_profile():
             abort(400,description="Спільний профіль без вибору окремого пристрою")
         from .common_load_profile import load_profile as common_profile, METHOD
         try:
-            report=common_profile(open_db,parallel_registered_devices(),day.date(),**({"grid_state":True} if request.args.get("grid_state")=="only" else {}))
+            grid_only=request.args.get("grid_state")=="only"
+            report=timed_stage("load_grid_state" if grid_only else "load_profile",
+                common_profile,open_db,parallel_registered_devices(),day.date(),
+                **({"grid_state":True} if grid_only else {}))
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
             LOGGER.warning("Common load profile unavailable")
             if request.args.get("grid_state")=="only":
@@ -1312,8 +1315,8 @@ def latest():
     shared_metadata={"bms_current","battery_alarm","battery_fault","battery_bms_type"}
     signal_keys=tuple(k for k in keys if k not in shared_metadata)
     found = {item["signal_key"]:serialize(item)
-             for item in current_selected_signal_rows(device_id,signal_keys)} if signal_keys else {}
-    for key,item in physical_metadata_reports(device_id,keys).items():
+             for item in timed_stage("latest_signals",current_selected_signal_rows,device_id,signal_keys)} if signal_keys else {}
+    for key,item in timed_stage("latest_metadata",physical_metadata_reports,device_id,keys).items():
         if key not in found or found[key].get("ingest_source")!="rakurs_verified_decoder":
             found[key]=serialize(item)
     for key,item in found.items():
@@ -4285,8 +4288,11 @@ def physical_field_reports(devices, include_generator=False):
     ids=tuple(dict.fromkeys(d["id"] for d in devices if d.get("member_verified")==1 and d.get("transport_verified")==1 and d.get("kind")=="inverter"))
     if not ids:
         return []
-    # One constant-key index seek per physical field. Choose latest good
-    # decoder row BEFORE testing its evidence, exactly as before.
+    # Check the existing enabled binding PK before touching sample history.
+    # Uncommissioned fields cannot pass the outer evidence predicate, so
+    # skip those seeks entirely (including long histories of retired fields).
+    # For commissioned fields choose the latest good decoder row BEFORE
+    # testing its revision/evidence; never search back for a passing row.
     # Site operator confirmed CAN BMS is connected only to physical slot 1.
     # Never project secondary BMS rows or duplicate shared battery reports.
     primary={d["id"] for d in devices if d["id"] in ids and d.get("slot_no")==1
@@ -4296,8 +4302,10 @@ def physical_field_reports(devices, include_generator=False):
            if not definition[0].startswith("bms_") or did in primary]
     branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.quality,"
             "x.observed_at_utc,x.ingest_source FROM rakurs_modbus_fields k "
+            "STRAIGHT_JOIN rakurs_decoder_bindings candidate FORCE INDEX (PRIMARY) "
+            "ON candidate.device_id=%s AND candidate.field_id=k.id AND candidate.enabled=1 "
             "STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
-            "ON x.device_id=%s AND x.field_id=k.id "
+            "ON x.device_id=candidate.device_id AND x.field_id=candidate.field_id "
             "WHERE k.field_key=%s AND x.quality='good' "
             "AND x.ingest_source='rakurs_verified_decoder' "
             "ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_field")
@@ -4439,7 +4447,8 @@ def parallel_snapshot():
     options = {**({"include_mppt": True} if include_mppt else {}), **({"include_generator": True} if include_generator else {})}
     if options:
         snapshot_key = (*snapshot_key, tuple(options))
-    samples = cached_read(snapshot_key, read_cache_ttl("RAKURS_SNAPSHOT_CACHE_SECONDS", 0),
+    samples = timed_stage("snapshot_latest",cached_read,snapshot_key,
+                          read_cache_ttl("RAKURS_SNAPSHOT_CACHE_SECONDS", 0),
                           lambda: parallel_latest_batch(devices, **options))
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     for sample in samples:
@@ -4456,7 +4465,8 @@ def parallel_snapshot():
         from .paired_snapshot import load_live_paired_snapshot, apply_coherent_core, unavailable
         include_site=request.args.get("site")=="1"
         try:
-            response["paired_snapshot"]=load_live_paired_snapshot(rows,devices,**({"site_fields":True} if include_site else {}))
+            response["paired_snapshot"]=timed_stage("snapshot_pair",load_live_paired_snapshot,
+                rows,devices,**({"site_fields":True} if include_site else {}))
         except pymysql.MySQLError:
             LOGGER.warning("Paired snapshot read unavailable")
             response["paired_snapshot"]=unavailable("database_read_unavailable")
@@ -4469,7 +4479,7 @@ def parallel_snapshot():
                 topology=load_topology()
             except (OSError,ValueError,TypeError,KeyError):
                 topology=None
-            response["site_measurement"]=build(response["paired_snapshot"],topology)
+            response["site_measurement"]=timed_stage("snapshot_site",build,response["paired_snapshot"],topology)
     return jsonify(serialize(response))
 
 

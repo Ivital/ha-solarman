@@ -23,6 +23,19 @@ class ParallelPureTests(unittest.TestCase):
         with patch.object(module,"rows",return_value=[source]) as read:
             result=module.physical_field_reports(devices)
         self.assertEqual(read.call_args.args[1][0],1)
+        sql=read.call_args.args[0]
+        self.assertIn("candidate.device_id=%s AND candidate.field_id=k.id AND candidate.enabled=1",sql)
+        self.assertLess(sql.index("STRAIGHT_JOIN rakurs_decoder_bindings candidate"),
+                        sql.index("STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY)"))
+        self.assertIn("ON x.device_id=candidate.device_id AND x.field_id=candidate.field_id",sql)
+        self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1",sql)
+        self.assertIn("e.mapping_revision=b.mapping_revision",sql)
+        self.assertIn("AND e.signal_id <=> b.signal_id",sql)
+        self.assertIn("JOIN rakurs_modbus_poll_fingerprints fp",sql)
+        # The newest row still precedes the outer evidence check. Do not
+        # make the inner seek select an older row with matching evidence.
+        self.assertLess(sql.index("ORDER BY x.observed_at_utc DESC LIMIT 1"),
+                        sql.index("e.mapping_revision=b.mapping_revision"))
         self.assertEqual(result[0]["signal_key"],"load_power")
         self.assertEqual(result[0]["value_decimal"],Decimal("1.139"))
         self.assertTrue(result[0]["report_only"])
@@ -267,6 +280,7 @@ class ParallelApiTests(unittest.TestCase):
         self.assertEqual(p["snapshot_api"],1)
         self.assertIn("Server-Timing",r.headers)
         self.assertIn("dbread;dur=",r.headers["Server-Timing"])
+        self.assertIn("snapshot_latest;dur=",r.headers["Server-Timing"])
         self.assertFalse(p["aggregation_verified"])
         self.assertEqual([d["slot_no"] for d in p["devices"]],[1,2])
         self.assertEqual(p["devices"][0]["values"]["pv_power"]["value_decimal"],"5.1")
