@@ -53,4 +53,36 @@ class MPPTForecastAccuracyTests(unittest.TestCase):
         self.assertEqual(a.predictions([good,late],self.expected,self.now)[self.start]["values"][(1,1)],1)
         r=self.report();r["hours"][0]["common_kwh"]=None
         self.assertEqual(a.evaluate([good],[r],self.expected,self.now)["matched_hours"],0)
+    def test_historical_resource_matching_not_forecast(self):
+        from standalone import mppt_historical_validation as hv
+        from standalone import pv_topology_forecast as tf
+        config={"topology":{"orientation_state":"provisional"},"profile":{},"latitude":47.9,"longitude":33.35}
+        def loader(top,profile,site,lo,hi):
+            return {"state":"available","resource_basis":"historical_resource_estimate","method":tf.MODEL,
+                    "hours":[{"start_utc":pf.iso(lo),"end_utc":pf.iso(lo+3600),"state":"available",
+                              "trackers":[dict(t,estimated_kwh=v) for t,v in zip(self.tr,[2,0,2])]}]}
+        result=hv.historical_assessment(config,[self.report()],self.expected,self.start+25*3600,loader=loader)
+        self.assertEqual(result["matched_hours"],1)
+        self.assertTrue(result["not_a_forecast"])
+        self.assertFalse(result["calibration_applied"])
+        self.assertAlmostEqual(result["measurement_groups"][0]["site"]["mae_kwh"],1)
+        self.assertEqual(result["measurement_groups"][0]["trackers"][0]["shadow_validation"]["state"],"insufficient_sample")
+        result=hv.historical_assessment(config,[self.report()],self.expected,self.start+25*3600,
+                                       loader=lambda *args:{"state":"unavailable"})
+        self.assertEqual(result["matched_hours"],0)
+        self.assertEqual(result["resource_unavailable_days"],[self.day.isoformat()])
+    def test_shadow_factor_chronological_holdout_and_no_promotion(self):
+        from standalone import mppt_historical_validation as hv
+        rows=[(self.start+d*86400+h*3600,0.8,1.0) for d in range(10) for h in range(10,14)]
+        r=hv.shadow_candidate(rows,5.28)
+        self.assertEqual(r["state"],"shadow_candidate_validated")
+        self.assertAlmostEqual(r["factor"],0.8)
+        self.assertFalse(r["applied"])
+        self.assertEqual(r["training_days"],7)
+        self.assertEqual(r["validation_days"],3)
+        self.assertEqual(r["training_hours"],28)
+        self.assertEqual(r["validation_hours"],12)
+        reversed_holdout=[(s,1.1 if s>=self.start+7*86400 else a,p) for s,a,p in rows]
+        self.assertEqual(hv.shadow_candidate(reversed_holdout,5.28)["state"],"independent_validation_not_improved")
+        self.assertEqual(hv.shadow_candidate(rows[:28],5.28)["state"],"insufficient_sample")
 if __name__=="__main__":unittest.main()
