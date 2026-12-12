@@ -72,7 +72,8 @@ def model(topology,profile,latitude,longitude,rows,lo,hi):
         for t in trackers:
             specific=plane_values[t["plane"]]["specific_kwh_kwp"]
             track_values.append({"slot":t["slot"],"mppt":t["mppt"],"plane":t["plane"],"kwp":t["kwp"],
-                                 "estimated_kwh":None if specific is None else specific*t["kwp"]})
+                                 "estimated_kwh":None if specific is None else specific*t["kwp"],
+                                 "specific_kwh_kwp":specific})
         def total(values):
             return sum(values) if values and all(v is not None for v in values) else None
         inv=[{"slot":s,"estimated_kwh":total([t["estimated_kwh"] for t in track_values if t["slot"]==s])} for s in (1,2)]
@@ -81,12 +82,21 @@ def model(topology,profile,latitude,longitude,rows,lo,hi):
                       "reason":reason,"planes":list(plane_values.values()),"trackers":track_values,"inverters":inv,
                       "estimated_kwh":system})
     valid=[h["estimated_kwh"] for h in hours if h["estimated_kwh"] is not None]
+    tracker_summary=[]
+    for t in trackers:
+        vals=[x["estimated_kwh"] for h in hours for x in h["trackers"]
+              if (x["slot"],x["mppt"])==(t["slot"],t["mppt"]) and x["estimated_kwh"] is not None]
+        energy=sum(vals) if vals else None
+        tracker_summary.append({"slot":t["slot"],"mppt":t["mppt"],"plane":t["plane"],"kwp":t["kwp"],
+            "coverage_hours":len(vals),"expected_hours":len(hours),"estimated_kwh":energy,
+            "specific_kwh_kwp":energy/t["kwp"] if energy is not None else None})
     return {"state":"available" if valid else "unavailable","method":MODEL,"estimated":True,
             "orientation_state":summary["orientation_state"],"power_scope":"dc_pv_potential",
             "thermal_model":"NOCT","gamma_per_c":params["gamma_per_c"],"residual_pr_assumed":True,
             "ac_clipping_modeled":False,"shading_modeled":False,"curtailment_modeled":False,
             "total_kwp":summary["total_kwp"],"expected_hours":len(hours),"common_hours":len(valid),
-            "complete":len(valid)==len(hours),"estimated_kwh":sum(valid) if valid else None,"hours":hours}
+            "complete":len(valid)==len(hours),"estimated_kwh":sum(valid) if valid else None,
+            "tracker_summary":tracker_summary,"hours":hours}
 
 
 # Provider radiation averages refer to the hour END. Temperatures are
@@ -164,3 +174,38 @@ def retrieve(config,_unused=None):
     if len(raw)>100000:raise ValueError("Forecast payload too large")
     import json
     return provider_payload(json.loads(raw))
+
+
+def historical_model(topology,profile,site,lo,hi,*,cams_path=None,nasa_path=None):
+    """One completed Kyiv day (<=25 UTC hours), immutable local archives only.
+
+    CAMS integrated hourly irradiance and NASA POWER hourly temperature are
+    inputs to exactly the same physical model as the forecast. Historical
+    resource estimates are not reconstructed forecasts or actual MPPT energy.
+    """
+    import sqlite3
+    from contextlib import closing
+    from . import weather_history as nasa
+    if type(lo) is not int or type(hi) is not int or lo%3600 or hi%3600 or not 0<hi-lo<=25*3600:
+        raise ValueError("Historical model requires a bounded hourly window")
+    source={"radiation_source":"CAMS Radiation Service v4.6",
+            "temperature_source":"NASA POWER","resource_basis":"historical_resource_estimate",
+            "actual_mppt_energy_verified":False,"physical_boundary_verified":False}
+    try:
+        with closing(nasa.connect_read(cams_path or sr.DB)) as con:
+            nasa.verify_site(con,site)
+            meta=dict(con.execute("SELECT key,value FROM metadata"))
+            if meta.get("source")!="CAMS Radiation Service v4.6":
+                raise ValueError("Unexpected CAMS source")
+            con.row_factory=sqlite3.Row
+            records=[dict(r) for r in con.execute(
+                "SELECT stamp,ghi_wh_m2,bhi_wh_m2,dhi_wh_m2,bni_wh_m2 FROM solar "
+                "WHERE stamp>=? AND stamp<? AND reliability>0 ORDER BY stamp",(lo,hi))]
+        with closing(nasa.connect_read(nasa_path or nasa.DB)) as con:
+            nasa.verify_site(con,site)
+            temps=dict(con.execute("SELECT stamp,temperature_c FROM weather WHERE stamp>=? AND stamp<?",(lo,hi)))
+    except FileNotFoundError:
+        return {**source,"state":"unavailable","reason":"resource_archive_missing","hours":[],"tracker_summary":[]}
+    for row in records:
+        row["temperature_c"]=temps.get(row["stamp"])
+    return {**source,**model(topology,profile,site["latitude"],site["longitude"],records,lo,hi)}

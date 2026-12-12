@@ -189,4 +189,40 @@ class TopologyForecastTests(unittest.TestCase):
                 "time":[self.t+i*3600 for i in range(f.MAX_PROVIDER_HOURS+1)],
                 **{k:[0]*(f.MAX_PROVIDER_HOURS+1) for k in f.PROVIDER_UNITS}}})
 
+    def test_historical_and_forecast_use_identical_physical_kernel(self):
+        import sqlite3,tempfile
+        from unittest.mock import patch
+        from standalone import weather_history as nasa
+        site={"latitude":47.9,"longitude":33.35}
+        with tempfile.TemporaryDirectory() as folder:
+            cams=Path(folder)/"cams.db";temps=Path(folder)/"nasa.db"
+            for path in (cams,temps):
+                with sqlite3.connect(path) as con:
+                    con.execute("CREATE TABLE metadata(key TEXT,value TEXT)")
+                    con.execute("INSERT INTO metadata VALUES('site',?)",(nasa.site_identity(site),))
+                    if path==cams:
+                        con.execute("INSERT INTO metadata VALUES('source','CAMS Radiation Service v4.6')")
+                        con.execute("CREATE TABLE solar(stamp INTEGER,ghi_wh_m2 REAL,bhi_wh_m2 REAL,dhi_wh_m2 REAL,bni_wh_m2 REAL,reliability REAL)")
+                        con.executemany("INSERT INTO solar VALUES(?,?,?,?,?,?)",[(self.t,700,500,200,650,1),(self.t+3600,0,0,0,0,1),(self.t+7200,0,0,0,0,0)])
+                    else:
+                        con.execute("CREATE TABLE weather(stamp INTEGER,temperature_c REAL)")
+                        con.executemany("INSERT INTO weather VALUES(?,?)",[(self.t,25),(self.t+3600,25),(self.t+7200,25)])
+            with patch.object(nasa,"connect_read",side_effect=lambda path:sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)):
+                report=f.historical_model(self.top,self.profile,site,self.t,self.t+3*3600,cams_path=cams,nasa_path=temps)
+                self.assertEqual(report["method"],f.MODEL)
+                self.assertEqual(report["common_hours"],2)
+                self.assertIsNone(report["hours"][2]["estimated_kwh"])
+                self.assertEqual(report["hours"][1]["estimated_kwh"],0)
+                self.assertEqual(report["hours"][0],self.run_model([self.row])["hours"][0])
+                self.assertEqual(len(report["tracker_summary"]),3)
+                self.assertAlmostEqual(sum(t["estimated_kwh"] for t in report["tracker_summary"]),report["estimated_kwh"])
+                for t in report["tracker_summary"]:
+                    self.assertEqual(t["coverage_hours"],2)
+                    self.assertAlmostEqual(t["specific_kwh_kwp"],t["estimated_kwh"]/t["kwp"])
+                self.assertFalse(report["actual_mppt_energy_verified"])
+                with self.assertRaises(ValueError):
+                    f.historical_model(self.top,self.profile,dict(site,latitude=48),self.t,self.t+3600,cams_path=cams,nasa_path=temps)
+        with self.assertRaises(ValueError):
+            f.historical_model(self.top,self.profile,site,self.t,self.t+26*3600)
+
 if __name__=="__main__":unittest.main()

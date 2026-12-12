@@ -3584,6 +3584,62 @@ def solar_pv_comparison():
         **pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=cutoff)}))
 
 
+@app.get("/api/v1/weather/pv-topology-history")
+def solar_pv_topology_history():
+    """Fixed installed-topology reference; separate from editable scenarios."""
+    import sqlite3
+    from . import pv_topology_forecast as tf, pv_profile as pv, solar_forecast as weather
+    day,period=energy_profile_request()
+    if period!="day" or day.year<2025:
+        abort(400,description="Фізична модель PV: лише доба від 2025 року")
+    buckets=profile_bounds(day,"day")
+    cutoff=datetime.now(timezone.utc).replace(tzinfo=None)
+    completed=[b for b in buckets if b[1]<=cutoff]
+    base={"date":day.date().isoformat(),"period":"day","calendar_hours":len(buckets),
+          "completed_hours":len(completed),"future_or_ongoing_hours":len(buckets)-len(completed),
+          "model_basis":"physical_topology","physical_boundary_verified":False,
+          "actual_mppt_energy_verified":False,"archive_provenance_verified":False,
+          "provider_requests":False}
+    if not completed:
+        return jsonify({**base,"state":"unavailable","reason":"no_completed_hours","hours":[],"tracker_summary":[]})
+    lo=int(completed[0][0].replace(tzinfo=timezone.utc).timestamp())
+    hi=int(completed[-1][1].replace(tzinfo=timezone.utc).timestamp())
+    try:
+        topology,profile,site=pv.load_topology(),pv.load(),weather.load_config()
+        if topology is None or profile is None or site is None:
+            return jsonify({**base,"state":"unavailable","reason":"configuration_missing","hours":[],"tracker_summary":[]})
+        report=tf.historical_model(topology,profile,site,lo,hi)
+    except (OSError,ValueError,TypeError,sqlite3.Error,KeyError,ArithmeticError):
+        return jsonify({**base,"state":"unavailable","reason":"resource_or_configuration_invalid","hours":[],"tracker_summary":[]})
+    # Preserve per-inverter counter comparison separately from DC model.
+    # No estimated MPPT energy is ever relabelled as measured output.
+    comparison=None
+    if report["state"]=="available":
+        summary=pv.topology_summary(topology)
+        params={"arrays":[{"slot":a["slot"],"kwp":a["kwp"]} for a in summary["inverters"]],
+                "thermal":True,"basis":"physical_inverter","power_scope":"dc_pv_potential"}
+        potential={}
+        for h in report["hours"]:
+            if h["state"]!="available":continue
+            stamp=int(datetime.fromisoformat(h["start_utc"].replace("Z","+00:00")).timestamp())
+            planes={p["plane"]:p["poa_wh_m2"] for p in h["planes"]}
+            potential[stamp]={}
+            for inv in h["inverters"]:
+                slot=inv["slot"];kwp=params["arrays"][slot-1]["kwp"]
+                poa=sum(planes[t["plane"]]*t["kwp"] for t in h["trackers"] if t["slot"]==slot)/kwp
+                energy=inv["estimated_kwh"]
+                potential[stamp][slot]={"poa_wh_m2":poa,"specific_kwh_kwp":energy/kwp,"scenario_kwh":energy}
+        try:
+            devices=parallel_registered_devices()
+            counters={}
+            for r in hourly_counter_batch_rows([(d["id"],["pv_energy_total"]) for d in devices],completed):
+                counters[(r["device_id"],int(r["bucket"]))]=r
+            comparison=pv_resource_comparison(completed,devices,counters,potential,params,cutoff=cutoff)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            LOGGER.warning("Physical PV historical counter comparison unavailable")
+    return jsonify(serialize({**base,**report,"counter_comparison":comparison}))
+
+
 @app.get("/api/v1/weather/poa/multiyear")
 def solar_poa_multiyear():
     import sqlite3
