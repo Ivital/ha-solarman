@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
 from standalone.common_load_profile import (grid_state_report,voltage_state,GRID_FIELDS,grid_evidence_rows,
-    ct_signed_report,CT_FIELDS,zero_export_setting)
+    ct_signed_report,CT_FIELDS,CT_ADDRESSES,CT_WORD_OFFSETS,zero_export_setting)
 
 
 class GridStateLoadTests(unittest.TestCase):
@@ -70,6 +70,34 @@ class GridStateLoadTests(unittest.TestCase):
         r=grid_state_report(data,{"buckets":[]},lo,hi,hi)
         self.assertEqual(r["states"]["unknown"]["seconds"],300)
         self.assertEqual(r["states"]["all_low"]["seconds"],0)
+
+    def test_ct_reader_uses_commissioned_sparse_signed32(self):
+        from standalone.commission_power_fields import definitions
+        lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)
+        rows=[]
+        for i,d in enumerate(x for x in definitions() if x["field_key"] in CT_FIELDS):
+            rows.append(dict(field_id=i+1,mapping_revision="a"*64,signal_id=None,
+                start_address=min(d["addresses"]),word_count=len(d["addresses"]),
+                rule_json=d["rule"],field_key=d["field_key"],unit=d["unit"]))
+        calls=[]
+        def query(sql,args):
+            calls.append(sql)
+            if "FROM rakurs_decoder_bindings" in sql:
+                return rows
+            return [dict(frame_id=1,at_utc=lo,value_decimal=0)]
+        def read():
+            return grid_evidence_rows(query,"serial",lo,hi,fields=CT_FIELDS,
+                                      addresses=CT_ADDRESSES,word_offsets=CT_WORD_OFFSETS)
+        self.assertEqual(len(read()),4)
+        self.assertEqual(len(calls),5)
+        self.assertTrue(all(r["word_count"]==2 for r in rows))
+        old=rows[0]
+        rows[0]={**old,"word_count":1}
+        with self.assertRaises(ValueError):read()
+        rows[0]={**old,"rule_json":{**old["rule_json"],"word_offsets":[0,1]}}
+        with self.assertRaises(ValueError):read()
+        rows[0]={**old,"rule_json":{**old["rule_json"],"signed":False}}
+        with self.assertRaises(ValueError):read()
 
     def test_ct_signed_native_and_gap(self):
         lo=datetime(2026,12,12);hi=lo+timedelta(minutes=1)

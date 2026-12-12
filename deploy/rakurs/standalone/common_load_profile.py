@@ -349,14 +349,16 @@ def grid_state_report(records,history,lo,hi,as_of):
 GRID_ADDRESSES={"p3_0162":598,"p3_0163":599,"p3_0164":600,"p3_0169":609}
 CT_FIELDS={"p3_%04d"%n:"W" for n in range(176,180)}
 CT_ADDRESSES={"p3_%04d"%n:616+n-176 for n in range(176,180)}
+# V86.5 commissioned signed32: low words 616–619, high words 705–708.
+CT_WORD_OFFSETS=(0,89)
 CT_METHOD="master_external_ct_signed_frames_v1"
 
 
-def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=GRID_ADDRESSES):
+def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=GRID_ADDRESSES,word_offsets=(0,)):
     """Bounded PK range reads; retain invalid records rather than join them away."""
     marks=",".join(["%s"]*len(fields))
     bindings=query(
-        "SELECT b.field_id,b.mapping_revision,b.signal_id,b.start_address,b.word_count,k.field_key,k.unit "
+        "SELECT b.field_id,b.mapping_revision,b.signal_id,b.start_address,b.word_count,b.rule_json,k.field_key,k.unit "
         "FROM rakurs_decoder_bindings b JOIN rakurs_modbus_fields k ON k.id=b.field_id "
         "WHERE b.device_id=1 AND b.enabled=1 AND b.function_code=3 AND b.serial_number=%s "
         "AND k.field_key IN ("+marks+")",
@@ -367,9 +369,17 @@ def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=G
     result=[]
     for b in sorted(bindings,key=lambda x:x["field_key"]):
         key=b["field_key"]
+        from .verified_decode import binding_offsets,parse_json
         if (b["unit"]!=fields[key] or b["start_address"]!=addresses[key]
-                or b["word_count"]!=1 or not b["mapping_revision"]):
-            raise ValueError("Unexpected grid field binding")
+                or b["word_count"]!=len(word_offsets) or not b["mapping_revision"]):
+            raise ValueError("Unexpected field binding layout")
+        if word_offsets!= (0,):
+            rule=parse_json(b["rule_json"])
+            if (not isinstance(rule,dict) or tuple(binding_offsets(b))!=word_offsets
+                    or rule.get("mode")!="numeric" or rule.get("signed") is not True
+                    or rule.get("word_order")!=[1,0] or D(str(rule.get("scale")))!=1
+                    or b["start_address"]+word_offsets[-1]>=584+125):
+                raise ValueError("Unexpected signed32 CT binding rule")
         # Exact primary range on (device_id,field_id,observed_at_utc).
         # LEFT JOIN retains bad/missing evidence as NULL, with exact timestamps.
         data=query(
@@ -543,7 +553,7 @@ def read_ct_signed(open_db,devices,lo,hi):
                 calls+=1
                 cur.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(max(1,int(remaining*1000)))+") */ "+sql[7:],args)
                 return list(cur.fetchall())
-            data=grid_evidence_rows(query,pair[1]["serial_number"],lo,upper,fields=CT_FIELDS,addresses=CT_ADDRESSES)
+            data=grid_evidence_rows(query,pair[1]["serial_number"],lo,upper,fields=CT_FIELDS,addresses=CT_ADDRESSES,word_offsets=CT_WORD_OFFSETS)
         report=ct_signed_report(data,lo,hi,now)
         report["archive_performance"]={"select_calls":calls,"rows":len(data),
             "unverified_rows":sum(r["frame_id"] is None for r in data),
