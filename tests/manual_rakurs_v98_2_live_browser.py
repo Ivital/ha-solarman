@@ -90,7 +90,8 @@ def main():
                     requests.append({"path":target,"status":resp.status,
                                      "timing":resp.headers.get("server-timing"),
                                      "net":parse_qs(urlsplit(resp.url).query).get("net"),
-                                     "day":parse_qs(urlsplit(resp.url).query).get("day")})
+                                     "day":parse_qs(urlsplit(resp.url).query).get("day"),
+                                     "grid_state":parse_qs(urlsplit(resp.url).query).get("grid_state")})
                 if resp.status>=400:
                     errors.append({"kind":"http","path":target,"status":resp.status,
                                    "args":{k:v for k,v in parse_qs(urlsplit(resp.url).query).items() if k in {"key","hours","anchor","resolution","format","net","day","start","end"}}})
@@ -159,6 +160,7 @@ def main():
                     e0,r0=len(errors),len(requests)
                     problems=[]
                     settled=False
+                    ready_ms=None
                     try:
                         # Fresh document avoids accidentally accepting detached
                         # content from an earlier asynchronous route.
@@ -173,18 +175,35 @@ def main():
                             page.locator(".rv7 [data-node='pv2']").first.wait_for(state="attached")
                             page.locator(".rv7-echarts[data-engine=echarts]").first.wait_for(state="attached")
                         settled=settle()
+                        ready_ms=round((monotonic()-t)*1000)
                         if not settled:problems.append({"kind":"pending_api","requests":[{**v,"age_ms":round((monotonic()-v["started"])*1000)} for v in pending.values()]})
                         if route=="load":
-                            head=page.locator(".grid-day-head").filter(has_text="Профіль навантаження · спільна оцінка")
-                            field=head.locator("input[type=date]")
+                            # Use the actual, exact heading and a scoped date input.
+                            # A second grid-day-head may exist in equipment diagnostics.
+                            head=page.locator("#content .grid-day-head").filter(
+                                has=page.get_by_role("heading",name="Профіль навантаження",exact=True))
+                            field=head.locator(".grid-day-controls input[type=date]")
+                            field.wait_for(state="visible")
+                            assert head.count()==1 and field.count()==1
+                            def main_profile(r):
+                                q=parse_qs(urlsplit(r.url).query)
+                                return (local(r.url) and path(r.url)=="/api/v1/load/profile"
+                                        and q.get("net")==["1"] and q.get("day")==[args.day]
+                                        and "grid_state" not in q)
                             if field.input_value()!=args.day:
-                                with page.expect_response(lambda r:path(r.url)=="/api/v1/load/profile" and parse_qs(urlsplit(r.url).query).get("day")==[args.day],timeout=10000):
+                                with page.expect_response(main_profile,timeout=10000) as profile:
                                     field.fill(args.day)
-                            page.locator(".load-body .product-echarts[data-engine=echarts]").first.wait_for(state="attached")
+                                assert profile.value.status==200
+                                payload=profile.value.json()
+                                assert payload["method"]=="common_full_5min_means_complete_hour_v1"
+                                assert payload["scope"]=="common_eight_stream_estimate"
+                                assert payload["estimated"] is True and payload["aggregation_verified"] is False
+                            assert field.input_value()==args.day
+                            assert settle(), "Pending API after load date change"
+                            page.locator(".load-body .product-echarts[data-engine=echarts]").first.wait_for(state="visible")
                             assert page.locator(".load-body").get_by_role("button",name="Відкрити в архіві",exact=True).is_disabled()
                             assert page.locator(".load-week .load-hour").count()==168
-                            assert any(q["path"]=="/api/v1/load/profile" and q["status"]==200 and q["net"]==["1"] and q["day"]==[args.day] for q in requests[r0:])
-                            settle()
+                            assert any(q["path"]=="/api/v1/load/profile" and q["status"]==200 and q["net"]==["1"] and q["day"]==[args.day] and q["grid_state"] is None for q in requests[r0:])
                         if route=="overview":
                             theme("dark" if color=="light" else "light")
                             page.screenshot(path=str(args.out/f"{mode}-{route}-alternate.png"),timeout=5000)
@@ -215,7 +234,7 @@ def main():
                         if overflow>2:problems.append(f"horizontal overflow {overflow}px")
                         if page.locator("body").get_attribute("data-theme")!=color:problems.append("wrong theme")
                         if page.locator("#content").inner_text().strip()=="":problems.append("empty content")
-                        if page.locator("#content").get_by_text(re.compile(r"^(Профіль навантаження недоступний|Огляд тимчасово недоступний|MySQL недоступна)$")).count():
+                        if page.locator("#content").get_by_text(re.compile(r"^(Профіль навантаження недоступний|Огляд тимчасово недоступний|MySQL недоступна)\.?$")).count():
                             problems.append("explicit data failure")
                     except Exception as exc:
                         problems.append(type(exc).__name__+": "+(str(exc).splitlines() or [repr(exc)])[0][:200])
@@ -225,6 +244,7 @@ def main():
                         problems.append("screenshot: "+type(exc).__name__)
                     problems.extend(errors[e0:])
                     item={"mode":mode,"route":route,"theme":color,"settled":settled,
+                          "navigation_ready_ms":ready_ms,
                           "elapsed_ms":round((monotonic()-t)*1000),"api_responses":len(requests)-r0,
                           "problems":problems}
                     results.append(item)
