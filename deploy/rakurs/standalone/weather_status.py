@@ -53,7 +53,7 @@ def cached_aggregates(con,path,identity,table,columns):
                 _AGGREGATES.popitem(last=False)
     return row
 
-def archive_status(path,table,columns,target_day,legacy=False):
+def archive_status(path,table,columns,target_day,legacy=False,*,field_targets=None):
     result={"state":"unavailable","fields":[],"days":[]}
     # All identifiers are internal constants, not request input.
     try:
@@ -71,13 +71,19 @@ def archive_status(path,table,columns,target_day,legacy=False):
         fields=[]
         for i,c in enumerate(columns):
             available,latest=row[3+2*i:5+2*i]
+            field_day=(field_targets or {}).get(c,target_day)
+            field_target=nasa.utc_day_start(field_day+timedelta(days=1))-3600
             fields.append({"field":c,"available":available,"missing":expected-available,
+                           "target_utc":nasa.iso(field_target),
+                           "target_extension_days":(field_day-target_day).days,
+                           "current_to_target":latest is not None and latest>=field_target,
                            "coverage_pct":round(100*available/expected,4),
                            "latest_utc":nasa.iso(latest) if latest is not None else None,
-                           "hours_behind_target":max(0,(target-latest)//3600) if latest is not None else None})
+                           "hours_behind_target":max(0,(field_target-latest)//3600) if latest is not None else None})
         # Recent expected UTC days, even if the archive has no records there.
-        lo=nasa.utc_day_start(target_day-timedelta(days=89))
-        hi=target+3600
+        recent_day=max([target_day,*((field_targets or {}).values())])
+        lo=nasa.utc_day_start(recent_day-timedelta(days=89))
+        hi=nasa.utc_day_start(recent_day+timedelta(days=1))
         grouped={r[0]:r[1:] for r in con.execute(
             "SELECT stamp/86400,count(*),"+",".join("count("+c+")" for c in columns)+
             " FROM "+table+" WHERE stamp>=? AND stamp<? GROUP BY stamp/86400",(lo,hi))}
@@ -127,8 +133,10 @@ def forecast_cache_status(now,path=None):
 def report(now=None,nasa_path=None,cams_path=None,met_path=None,legacy=False):
     now=datetime.now(nasa.UTC) if now is None else now
     today=now.astimezone(nasa.UTC).date()
+    meteorology_target=today-timedelta(days=nasa.MET_LAG_DAYS)
+    solar_target=today-timedelta(days=nasa.FULL_LAG_DAYS)
     return {"checked_at_utc":nasa.iso(now.timestamp()),
-            "nasa":archive_status(nasa_path or nasa.DB,"weather",nasa.COLS,today-timedelta(days=8),legacy=legacy),
+            "nasa":archive_status(nasa_path or nasa.DB,"weather",nasa.COLS,solar_target,legacy=legacy,field_targets={k:meteorology_target for k in nasa.MET_COLS}),
             "cams":archive_status(cams_path or cams.DB,"solar",cams.COLS,today-timedelta(days=1),legacy=legacy),
             "met":forecast_cache_status(now.timestamp(),met_path),
             "jobs":{kind:weather_run.read_receipt(kind,now) for kind in weather_run.KINDS}}

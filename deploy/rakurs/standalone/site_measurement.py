@@ -30,7 +30,8 @@ def evidence_layout():
                                    (226,"A",1,604),(228,"A",1,604),(230,"A",1,604),(232,"A",1,604)):
         for n in range(base,base+count):
             out["p3_%04d"%n]=(start,unit)
-    out.update({"p3_0117":(210,"%"),"p3_0118":(210,"V"),"v1053_0217":(210,"°C")})
+    out.update({"p3_0113":(210,"V"),"p3_0114":(210,"V"),"p3_0115":(210,"A"),"p3_0116":(210,"A"),
+                "p3_0117":(210,"%"),"p3_0118":(210,"V"),"v1053_0217":(210,"°C")})
     return out
 
 def source_contract():
@@ -43,6 +44,23 @@ def source_contract():
       "generator_power":{"unit":"kW","scope":"generator_port","fields":["p3_0219"],"aggregation":"master_report_hypothesis","sign":"positive_input_hypothesis"},
       "generator_energy_total":{"unit":"kWh","scope":"generator_counter","fields":["p3_0139"],"aggregation":"master_and_branch_sum_separate","sign":"nonnegative"},
     }
+    for name,(phases,total,primary,alternate) in GROUPS.items():
+        result[name+"_phase_reports"]={"unit":"W","scope":name,"fields":[*phases,total],
+            "aggregation":"same_frame_phase_sum_and_reported_total_separate",
+            "sign":"native_report_uncommissioned","primary_addresses":list(primary),
+            "alternate_addresses":list(alternate),
+            "source_slots":[1] if name in ("external_ct","generator") else [1,2],
+            "secondary_reports":"diagnostic_only" if name in ("external_ct","generator") else "separate_branch"}
+    result.update({
+      "mppt_power":{"unit":"W","scope":"configured_mppt","fields":[PV_FIELDS[n][0] for n in PV_FIELDS],
+          "aggregation":"sum_connected_trackers_per_inverter_only","sign":"nonnegative","source_slots":[1,2]},
+      "bms_charge_limit":{"unit":"A","scope":"shared_bms","fields":["p3_0115"],
+          "aggregation":"slot_1_report_only","sign":"nonnegative","source_slots":[1]},
+      "bms_discharge_limit":{"unit":"A","scope":"shared_bms","fields":["p3_0116"],
+          "aggregation":"slot_1_report_only","sign":"nonnegative","source_slots":[1]},
+      "grid_phase_voltage":{"unit":"V","scope":"grid_terminal","fields":["p3_0162","p3_0163","p3_0164"],
+          "aggregation":"three_phases_not_sum","sign":"nonnegative","source_slots":[1,2]},
+    })
     for key,item in result.items():
         item.update(fallback="none",physical_boundary_verified=False,sign_verified=False,
                     live="paired_evidence" if key!="generator_energy_total" else "verified_counter",
@@ -67,8 +85,45 @@ def phase_report(fields,name):
             "alternate_candidate_addresses":alternate,"same_frame":complete,
             "phase_sum_w":sum(r["value"] for r in p) if complete else None,
             "phase_residual_w":t["value"]-sum(r["value"] for r in p) if complete else None,
+            "phase_positive_w":sum(max(D(0),r["value"]) for r in p) if complete else None,
+            "phase_negative_magnitude_w":sum(max(D(0),-r["value"]) for r in p) if complete else None,
+            "phase_mean_absolute_w":sum(abs(r["value"]) for r in p)/3 if complete else None,
             "simultaneous_opposite_directions":any(r["value"]<0 for r in p) and any(r["value"]>0 for r in p) if complete else None,
             "sign_verified":False,"physical_boundary_verified":False}
+
+def voltage_observation(voltage):
+    if not same_frame(voltage):return "unknown"
+    values=[r["value"] for r in voltage]
+    if any(v<0 or v>500 for v in values):return "invalid"
+    if all(v<=5 for v in values):return "all_phases_near_zero"
+    if all(v>=180 for v in values):return "all_phases_present"
+    return "mixed_or_low_voltage"
+
+def pv_reconciliation(devices,trackers):
+    out=[]
+    for d in devices:
+        rows=[t["power"] for t in trackers if t["slot"]==d["slot"]]
+        total=d["pv_total"]
+        ok=bool(rows) and same_frame([*rows,total]) and all(r["value"]>=0 for r in [*rows,total])
+        summed=sum(r["value"] for r in rows) if ok else None
+        out.append({"slot":d["slot"],"configured_active_trackers":len(rows),
+                    "state":"compared" if ok else "missing_or_unaligned",
+                    "mppt_sum_w":summed,"reported_total_w":total["value"] if total is not None else None,
+                    "reported_minus_mppt_sum_w":total["value"]-summed if ok else None,
+                    "physical_topology_verified":False,"double_counted":False})
+    return out
+
+def bms_limits(fields):
+    voltage=reading(fields,"p3_0118","V")
+    result={}
+    for label,key in (("charge","p3_0115"),("discharge","p3_0116")):
+        current=reading(fields,key,"A")
+        valid=same_frame([voltage,current]) and 40<=voltage["value"]<=80 and 0<=current["value"]<=1000
+        result[label]={"current_report":current,"voltage_report":voltage,
+            "state":"same_frame_report_estimate" if valid else "missing_or_unaligned",
+            "reported_limit_kw":voltage["value"]*current["value"]/1000 if valid else None,
+            "physical_limit_verified":False,"applied_to_controls":False}
+    return result
 
 def build(paired,topology=None):
     from .pv_profile import topology_summary
@@ -90,6 +145,7 @@ def build(paired,topology=None):
             grid_voltage_state="voltage_present" if all(r["value"]>=180 for r in voltage) and 45<=freq["value"]<=55 else "outside_voltage_frequency_window"
         devices.append({"slot":slot,"groups":{name:phase_report(f,name) for name in GROUPS},
             "grid_voltage":voltage,"grid_frequency":freq,"grid_voltage_state":grid_voltage_state,
+            "grid_phase_voltage_observation":voltage_observation(voltage),
             "grid_power_factor":reading(f,"p3_0180","%"),
             "internal_ct_current":[reading(f,"p3_%04d"%k,"A") for k in range(170,173)],
             "external_ct_current":[reading(f,"p3_%04d"%k,"A") for k in range(173,176)],
@@ -113,7 +169,12 @@ def build(paired,topology=None):
     return {**base,"state":"available","batch_id":paired.get("batch_id"),"first_at":paired.get("first_at"),
             "at":paired.get("at"),"devices":devices,"trackers":trackers,
             "topology_state":"configured" if topology is not None else "not_configured",
+            "pv_reconciliation":pv_reconciliation(devices,trackers),
+            "generator_source":{"slot":1,"current":"selected_master_report","counter_scope":"separate_branch_reports","port_role_verified":False},
+            "battery_branch_summary":paired.get("battery"),
             "bms":{"source_slot":1,"source_scope":"master_report_hypothesis",
                    "soc":reading(fields[1],"p3_0117","%"),"voltage":reading(fields[1],"p3_0118","V"),
-                   "current":reading(fields[1],"p3_0119","A"),"temperature":reading(fields[1],"v1053_0217","°C"),"soh":None},
+                   "current":reading(fields[1],"p3_0119","A"),"temperature":reading(fields[1],"v1053_0217","°C"),"soh":None,
+                   "charge_voltage_report":reading(fields[1],"p3_0113","V"),"discharge_voltage_report":reading(fields[1],"p3_0114","V"),
+                   "limits":bms_limits(fields[1]),"max_limits_fast_pair_available":False,"internal_refresh_verified":False},
             "balance":paired.get("topology_balance")}

@@ -140,7 +140,12 @@ def plan(hours,params):
         if shortfall>1e-8 and first_shortfall is None:first_shortfall=h["start"]
         if min(begin,energy)<reserve-1e-8 and first_reserve_breach is None:first_reserve_breach=h["start"]
         unserved+=shortfall;spill+=excess
-        rows.append({**h,"scenario_load_kwh":load,"pv_ac_equivalent_kwh":pv,
+        ac_residual=pv+grid_direct+grid_charge_now+discharge*ed+shortfall-load-charge/ec-excess
+        dc_residual=energy-begin-charge+discharge
+        rows.append({**h,"scenario_load_kwh":load,
+                     "ac_balance_residual_kwh":ac_residual,"dc_balance_residual_kwh":dc_residual,
+                     "unserved_load_kwh":shortfall,
+                     "soc_reference":"end_of_interval","pv_ac_equivalent_kwh":pv,
                      "required_start_soc":100*need/cap,"start_soc":100*begin/cap,
                      "end_soc":100*energy/cap,"stored_charge_kwh":charge,
                      "stored_discharge_kwh":discharge,"grid_support_kwh":shortfall,"excess_pv_kwh":excess,
@@ -148,9 +153,14 @@ def plan(hours,params):
                      "grid_charge_ac_kwh":grid_charge_now,"grid_import_kwh":grid_direct+grid_charge_now})
     capacity_feasible=maximum<=cap+1e-9
     window_feasible=grid_required<=budget+1e-9
+    max_ac=max(abs(h["ac_balance_residual_kwh"]) for h in rows)
+    max_dc=max(abs(h["dc_balance_residual_kwh"]) for h in rows)
+    ledger_ok=max(max_ac,max_dc)<=1e-8
+    if not ledger_ok:raise ArithmeticError("Scenario energy ledger mismatch")
     feasible=capacity_feasible and window_feasible and power_feasible and first_reserve_breach is None and unserved<=1e-8
     return {**base,"state":"feasible_scenario" if feasible else "grid_support_required","hours":rows,
-            "summary":{"minimum_start_soc":100*required/cap,"maximum_required_soc":100*maximum/cap,
+            "summary":{"energy_ledger_verified":ledger_ok,"max_ac_balance_residual_kwh":max_ac,"max_dc_balance_residual_kwh":max_dc,
+                       "minimum_start_soc":100*required/cap,"maximum_required_soc":100*maximum/cap,
                        "target_soc":100*target/cap,"achievable_start_soc":100*start/cap,
                        "grid_charge_required_kwh":grid_required,"grid_charge_possible_kwh":grid_charge,
                        "grid_charge_budget_kwh":budget,"effective_grid_charge_kw":effective_grid_kw,

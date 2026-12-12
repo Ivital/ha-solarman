@@ -78,4 +78,27 @@ class SiteMeasurementTests(unittest.TestCase):
         self.assertEqual(c["grid_power"]["aggregation"],"native_or_master_ct_separate")
         self.assertEqual(c["generator_energy_total"]["aggregation"],"master_and_branch_sum_separate")
         self.assertTrue(all(v["fallback"]=="none" and not v["physical_boundary_verified"] for v in c.values()))
+    def test_integrated_canonical_source_and_signed_phases(self):
+        fields={k:row(v) for k,v in zip(("p3_0176","p3_0177","p3_0178","p3_0179"),(100,100,-200,0))}
+        r=sm.phase_report(fields,"external_ct")
+        self.assertEqual((r["phase_positive_w"],r["phase_negative_magnitude_w"]),(200,200))
+        self.assertEqual(sm.source_contract()["external_ct_phase_reports"]["source_slots"],[1])
+        self.assertEqual(sm.source_contract()["bms_charge_limit"]["source_slots"],[1])
+        fields["p3_0178"]["frame_id"]=11
+        self.assertIsNone(sm.phase_report(fields,"external_ct")["phase_positive_w"])
+        self.assertEqual(sm.voltage_observation([row(0,"V")]*3),"all_phases_near_zero")
+        self.assertEqual(sm.voltage_observation([row(0,"V"),None,row(0,"V")]),"unknown")
+        self.assertEqual(sm.voltage_observation([row(230,"V"),row(0,"V"),row(230,"V")]),"mixed_or_low_voltage")
+    def test_integrated_mppt_reconciliation_and_bms_zero_limit(self):
+        fields={"p3_0220":row(400),"p3_0221":row(100),"p3_0222":row(200),
+                "p3_0118":row(54,"V"),"p3_0115":row(0,"A"),"p3_0116":row(50,"A")}
+        batch={"state":"available","wire_verified":True,"devices":[{"device_id":1,"fields":fields},{"device_id":2,"fields":{}}]}
+        r=sm.build(batch,self.topology)
+        self.assertEqual(r["pv_reconciliation"][0]["reported_minus_mppt_sum_w"],100)
+        self.assertEqual(r["pv_reconciliation"][0]["mppt_sum_w"],300)
+        self.assertIsNone(r["pv_reconciliation"][1]["mppt_sum_w"])
+        self.assertEqual(r["bms"]["limits"]["charge"]["reported_limit_kw"],0)
+        self.assertEqual(r["bms"]["limits"]["discharge"]["reported_limit_kw"],D("2.7"))
+        fields["p3_0115"]["frame_id"]=11
+        self.assertIsNone(sm.bms_limits(fields)["charge"]["reported_limit_kw"])
 if __name__=="__main__":unittest.main()
