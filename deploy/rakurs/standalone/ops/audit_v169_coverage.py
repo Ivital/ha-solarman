@@ -112,29 +112,84 @@ def raw_latest(m, did, inventory, start, now):
                 result[a] = r
     return result
 
-def field_latest(m, did, field_ids):
-    result = {}
+FIELD_BATCH = 16
+
+
+def _latest_samples(m, did, group):
+    # Each branch stops at the first leaf of the matching PK prefix, even
+    # when the newest record is invalid. Never search backwards for "good".
     branch = (
         "SELECT * FROM (SELECT x.device_id,x.field_id,x.observed_at_utc,x.quality,"
         "x.ingest_source,x.value_decimal,x.value_text FROM rakurs_modbus_field_samples x "
         "FORCE INDEX (PRIMARY) WHERE x.device_id=%s AND x.field_id=%s "
         "ORDER BY x.observed_at_utc DESC LIMIT 1) AS seek"
     )
-    for group in chunks(field_ids):
-        params = tuple(v for fid in group for v in (did, fid))
-        rows = m.rows(
-            "SELECT /*+ MAX_EXECUTION_TIME(1800) */ x.*,e.mapping_revision AS evidence_revision,"
-            "e.signal_id AS evidence_signal_id,e.poll_id,e.frame_id,p.slave_id,p.transport,"
-            "p.ingest_source AS poll_source,p.status AS poll_status,p.quality AS poll_quality,"
-            "p.request_count,p.response_count,p.exception_count,fp.poll_id AS fingerprint,"
-            "f.status AS frame_status,f.function_code,f.captured_at_utc,f.start_address,f.requested_count "
-            "FROM (" + " UNION ALL ".join(branch for _ in group) + ") x "
-            "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=x.device_id AND e.field_id=x.field_id "
-            "AND e.observed_at_utc=x.observed_at_utc "
-            "LEFT JOIN rakurs_modbus_poll_runs p ON p.id=e.poll_id AND p.device_id=x.device_id "
-            "LEFT JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=p.id AND f.device_id=x.device_id "
-            "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id", params)
-        result.update((r["field_id"], r) for r in rows)
+    return m.rows(
+        "SELECT /*+ MAX_EXECUTION_TIME(1800) */ latest.* FROM (" +
+        " UNION ALL ".join(branch for _ in group) + ") latest",
+        tuple(v for fid in group for v in (did, fid)))
+
+
+def _exact_evidence(m, did, keys):
+    # Literal PK ranges avoid joining the entire evidence history to a
+    # materialized UNION. Keep missing metadata distinct from absent samples.
+    match = "(e.field_id=%s AND e.observed_at_utc=%s)"
+    return m.rows(
+        "SELECT /*+ MAX_EXECUTION_TIME(1800) */ e.device_id,e.field_id,e.observed_at_utc,"
+        "e.mapping_revision AS evidence_revision,e.signal_id AS evidence_signal_id,"
+        "e.poll_id,e.frame_id,p.slave_id,p.transport,p.ingest_source AS poll_source,"
+        "p.status AS poll_status,p.quality AS poll_quality,p.request_count,p.response_count,"
+        "p.exception_count,fp.poll_id AS fingerprint,f.status AS frame_status,f.function_code,"
+        "f.captured_at_utc,f.start_address,f.requested_count "
+        "FROM rakurs_decoded_evidence e FORCE INDEX (PRIMARY) "
+        "LEFT JOIN rakurs_modbus_poll_runs p FORCE INDEX (PRIMARY) "
+        "ON p.id=e.poll_id AND p.device_id=e.device_id "
+        "LEFT JOIN rakurs_modbus_frames f FORCE INDEX (PRIMARY) "
+        "ON f.id=e.frame_id AND f.poll_id=p.id AND f.device_id=e.device_id "
+        "LEFT JOIN rakurs_modbus_poll_fingerprints fp FORCE INDEX (PRIMARY) ON fp.poll_id=p.id "
+        "WHERE e.device_id=%s AND (" + " OR ".join(match for _ in keys) + ")",
+        (did,) + tuple(v for key in keys for v in key))
+
+
+def field_latest(m, did, field_ids, *, stats=None):
+    """Read both stages on the caller's read-only snapshot. Bound 3024 retries per slot."""
+    result = {}
+    timeouts = 0
+
+    def read(query, group):
+        nonlocal timeouts
+        try:
+            return query(m, did, group)
+        except Exception as exc:
+            if not exc.args or exc.args[0] != 3024:
+                raise
+            timeouts += 1
+            if stats is not None:
+                stats.update(timeouts=timeouts, last_timeout_stage=query.__name__,
+                             last_timeout_size=len(group))
+            if len(group) == 1 or timeouts >= 4:
+                raise
+            mid = len(group) // 2
+            return read(query, group[:mid]) + read(query, group[mid:])
+
+    for offset in range(0, len(field_ids), FIELD_BATCH):
+        group = field_ids[offset:offset + FIELD_BATCH]
+        keys = []
+        for row in read(_latest_samples, group):
+            fid = row["field_id"]
+            if row["device_id"] != did or fid not in group or fid in result:
+                raise ValueError("Unexpected latest sample key")
+            result[fid] = row
+            keys.append((fid, row["observed_at_utc"]))
+        if not keys:
+            continue
+        pending = set(keys)
+        for row in read(_exact_evidence, keys):
+            key = row["field_id"], row["observed_at_utc"]
+            if row["device_id"] != did or key not in pending:
+                raise ValueError("Unexpected evidence key")
+            pending.remove(key)
+            result[key[0]].update(row)
     return result
 
 def audit(m, hours, full=False):

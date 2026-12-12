@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from datetime import timedelta
 import re
+from time import perf_counter
 
 from standalone.ops.audit_v169_coverage import emit, field_latest, sample_state
 from standalone.paired_snapshot import (FIELD_LAYOUT, WIDE_REVIEW_MAX_BINDINGS,
@@ -44,10 +45,28 @@ def inventory(m, report):
             or len(covered) != len(report["fields"]) or len(outside) != len(report["outside_cycle"])
             or len(covered) != report["covered_bindings"]):
         raise ValueError("Profile changed or duplicate keys")
+    # Archive diagnostics must survive a failure of the independent latest read.
+    for key, item in covered.items():
+        reason = projection_reason(item)
+        if reason != "PASS" or item["state"] != "PASS":
+            emit("REVIEW", dict(slot=key[0], field=key[1], signal=item.get("signal"),
+                                start=item.get("start_address"), unit=item.get("unit"),
+                                projection=reason, replay=item["state"], reason=item["reason"]))
+    complete = True
     now = m.one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"]
     for slot in (1, 2):
         subset = [b for b in bindings if b["device_id"] == slot]
-        latest = field_latest(m, slot, [b["field_id"] for b in subset])
+        stats = dict(timeouts=0)
+        started = perf_counter()
+        try:
+            latest = field_latest(m, slot, [b["field_id"] for b in subset], stats=stats)
+        except Exception as exc:
+            if not exc.args or exc.args[0] != 3024:
+                raise
+            complete = False
+            emit("SLOT_INCOMPLETE", dict(slot=slot, expected=len(subset), mysql_error=3024,
+                                        elapsed_ms=round((perf_counter()-started)*1000), **stats))
+            continue
         counts = Counter()
         for b in subset:
             key = slot, b["field_key"]
@@ -70,9 +89,9 @@ def inventory(m, report):
                           latest=stamp, latest_status=status, projection=reason,
                           replay=item and item["state"], reason=item and item["reason"])
             emit("PROFILE_FIELD", detail)
-            if item and (reason != "PASS" or item["state"] != "PASS"):
-                emit("REVIEW", detail)
-        emit("SLOT_SUMMARY", dict(slot=slot, total=len(subset), counts=dict(counts)))
+        emit("SLOT_SUMMARY", dict(slot=slot, total=len(subset), counts=dict(counts),
+                                  elapsed_ms=round((perf_counter()-started)*1000), **stats))
+    return complete
 
 
 def main():
@@ -97,9 +116,12 @@ def main():
                 cur.execute("SET SESSION MAX_EXECUTION_TIME=2000")
                 cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
-            inventory(m, report)
+            complete = inventory(m, report)
         finally:
             db.rollback()
+    if not complete:
+        print("PROFILE_INVENTORY=PARTIAL G7=OPEN")
+        raise SystemExit(2)
     print("PROFILE_INVENTORY=COMPLETE G7=OPEN")
     if report["state"] == "FAIL":
         raise SystemExit(1)

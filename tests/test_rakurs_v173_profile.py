@@ -39,3 +39,58 @@ class ProfileTest(unittest.TestCase):
         report["fields"][0]["mapping_revision"] = "old"
         with self.assertRaises(ValueError):
             audit.inventory(m, report)
+
+    def test_timeout_bisects_only_the_failed_stage(self):
+        t = datetime(2026, 12, 12, 20, 21, 36, 106630)
+        for stage in ("samples", "evidence"):
+            with self.subTest(stage=stage):
+                calls = []
+                def rows(sql, params):
+                    samples = "FROM rakurs_modbus_field_samples" in sql
+                    name = "samples" if samples else "evidence"
+                    ids = params[1::2]
+                    calls.append((name, ids))
+                    if stage == name and len(ids) > 1:
+                        raise RuntimeError(3024, "statement timeout")
+                    if samples:
+                        return [dict(device_id=1, field_id=i, observed_at_utc=t,
+                                     value_decimal=0) for i in ids]
+                    self.assertEqual(params[2::2], (t,) * len(ids))
+                    return [dict(device_id=1, field_id=i, observed_at_utc=t,
+                                 evidence_revision="r") for i in ids if i == 2]
+                stats = {}
+                result = audit.field_latest(Mock(rows=rows), 1, [1, 2], stats=stats)
+                self.assertEqual(stats["timeouts"], 1)
+                self.assertEqual(len(calls), 4)
+                self.assertEqual(result[1]["value_decimal"], 0)
+                self.assertNotIn("evidence_revision", result[1])
+                self.assertEqual(result[2]["evidence_revision"], "r")
+
+    def test_retry_bound_and_wrong_timestamp(self):
+        m = Mock()
+        for code, expected in ((3024, 4), (1142, 1)):
+            m.rows.reset_mock()
+            m.rows.side_effect = RuntimeError(code)
+            with self.assertRaises(RuntimeError):
+                audit.field_latest(m, 1, list(range(16)))
+            self.assertEqual(m.rows.call_count, expected)
+        m.rows.side_effect = [[dict(device_id=1, field_id=3, observed_at_utc=t)]
+                              for t in (datetime(2026, 12, 13), datetime(2026, 12, 12))]
+        with self.assertRaisesRegex(ValueError, "evidence key"):
+            audit.field_latest(m, 1, [3])
+
+    @patch.object(audit, "emit")
+    def test_persistent_timeout_keeps_archive_review_and_other_slot(self, emit):
+        m = Mock()
+        m.one.return_value = dict(utc=datetime(2026, 12, 13))
+        bindings = [dict(device_id=i, field_key="x", field_id=1,
+            mapping_revision="r", function_code=3, start_address=210,
+            word_count=1, rule_json={}) for i in (1, 2)]
+        m.rows.side_effect = [bindings, RuntimeError(3024), []]
+        report = dict(fields=[dict(slot=1, field="x", mapping_revision="r",
+            projection_state="not_projected", state="PASS", reason="ok")],
+            outside_cycle=[dict(slot=2, field="x")], profile_enabled=2, covered_bindings=1)
+        self.assertFalse(audit.inventory(m, report))
+        self.assertEqual([c.args[0] for c in emit.call_args_list],
+                         ["REVIEW", "SLOT_INCOMPLETE", "PROFILE_FIELD", "SLOT_SUMMARY"])
+        self.assertEqual(emit.call_args_list[-1].args[1]["slot"], 2)
