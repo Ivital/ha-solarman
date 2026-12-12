@@ -48,6 +48,14 @@ class BMSCurrentReportTests(unittest.TestCase):
             self.assertEqual(web.physical_metadata_reports(2,["bms_current","battery_alarm","battery_fault","battery_bms_type"]),{})
             read.assert_not_called()
 
+    def test_metadata_only_latest_skips_legacy_lookup(self):
+        with web.app.test_request_context("/api/v1/latest?keys=bms_current,battery_alarm"), \
+             patch.object(web,"selected_overview_device_id",return_value=1), \
+             patch.object(web,"current_selected_signal_rows") as legacy, \
+             patch.object(web,"physical_metadata_reports",return_value={}):
+            self.assertEqual(web.latest().get_json()["values"],{})
+            legacy.assert_not_called()
+
     def test_unrequested_report_does_not_query(self):
         with patch.object(web,"rows") as read:
             self.assertEqual(web.physical_metadata_reports(1,["battery_soc"]),{})

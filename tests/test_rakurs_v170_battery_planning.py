@@ -54,6 +54,54 @@ class PlanningTests(unittest.TestCase):
         self.assertFalse(r["control_commands"])
         self.assertFalse(r["physical_limits_verified"])
 
+    def test_multiple_grid_windows_preserve_ac_and_dc_energy(self):
+        from standalone.battery_planning import parse_grid_windows
+        windows=parse_grid_windows("0-1:5,2-3:4",4)
+        h=fixture([2,2,3,2],[0,0,0,0])
+        r=plan(h,params(initial_soc=20,charge_hours=0,grid_windows=windows))
+        self.assertEqual(r["summary"]["grid_window_hours"],2)
+        self.assertAlmostEqual(r["summary"]["horizon_grid_import_kwh"],9)
+        self.assertAlmostEqual(r["summary"]["horizon_grid_charge_kwh"],4)
+        self.assertAlmostEqual(r["hours"][0]["grid_direct_load_kwh"],2)
+        self.assertAlmostEqual(r["hours"][0]["stored_charge_kwh"],2.7)
+        self.assertAlmostEqual(r["hours"][2]["stored_charge_kwh"],.9)
+        self.assertLessEqual(r["hours"][1]["stored_discharge_kwh"],5)
+        for hour in r["hours"]:
+            self.assertAlmostEqual(hour["pv_ac_equivalent_kwh"]+hour["grid_import_kwh"]+
+                hour["stored_discharge_kwh"]*.9+hour["grid_support_kwh"],
+                hour["scenario_load_kwh"]+hour["stored_charge_kwh"]/.9+hour["excess_pv_kwh"])
+        self.assertFalse(r["physical_limits_verified"])
+        self.assertFalse(r["control_commands"])
+
+    def test_strict_hourly_inputs(self):
+        from standalone.battery_planning import parse_hour_values,parse_grid_windows
+        self.assertEqual(parse_hour_values("0:0,2:4.25",3,40),{0:0,2:4.25})
+        for text in ("0:1,0:2","3:1","1:-1","1:NaN","1:41"):
+            with self.assertRaises(ValueError):parse_hour_values(text,3,40)
+        for text in ("0-2:5,1-3:5","0-4:5","2-2:5","0-1:41"):
+            with self.assertRaises(ValueError):parse_grid_windows(text,3)
+        self.assertEqual(parse_grid_windows("0-1:3,1-2:4",3)[1]["start_hour"],1)
+
+    def test_hourly_api_preserves_missing_pv_and_manual_zero(self):
+        from standalone import counter_calendar as cc
+        def history(_history,target,_results,_errors,_minimum):
+            return [{"start":lo,"end":hi,"load_kwh":2,"history_samples":7} for lo,hi,*_ in target]
+        q=("/api/v1/battery/night-plan?date=2026-12-10&period=day&method=site-plan-v1"
+           "&capacity_kwh=30.72&initial_soc=80&reserve_soc=20&grid_charge_kw=5"
+           "&charge_hours=2&battery_charge_limit_kw=5&battery_discharge_limit_kw=5"
+           "&start_hour=6&horizon_hours=3&history_days=7&pv_mode=hourly"
+           "&grid_windows=0-1:3,2-3:4&hourly_load=0:0&hourly_pv=0:0,2:1")
+        with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(ce,"load_estimates",return_value=(T,{},{})),patch.object(cc,"branch_night_history",side_effect=history):
+            for suffix in ("",",1:0"):
+                with web.app.test_request_context(q+suffix):
+                    r=web.battery_night_plan().get_json()
+                self.assertEqual(r["hours"][0]["load_kwh"],0)
+                self.assertEqual(r["hours"][0]["load_source"],"explicit_hourly_override")
+                self.assertEqual(r["input_coverage"]["manual_load_hours"],1)
+                self.assertEqual(r["input_coverage"]["missing_pv_hours"],0 if suffix else 1)
+                self.assertEqual(r["summary"] is not None,bool(suffix))
+                if suffix:self.assertEqual(r["summary"]["grid_window_hours"],2)
+
     def test_missing_not_zero_and_invalid_inputs(self):
         r=plan(fixture([None],[0]),params())
         self.assertEqual(r["state"],"insufficient_data")

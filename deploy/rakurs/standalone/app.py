@@ -1226,28 +1226,28 @@ def physical_metadata_reports(device_id,keys):
     data=rows(
         "SELECT f.field_key,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,p.modbus_address AS transport_unit_id,"
         "f.unit AS field_unit,b.signal_id AS binding_signal_id,e.signal_id AS evidence_signal_id "
-        "FROM rakurs_modbus_fields f JOIN rakurs_decoder_bindings b ON b.field_id=f.id AND b.device_id=%s "
-        "JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
-        "JOIN rakurs_parallel_members p ON p.device_id=d.id "
-        "JOIN rakurs_modbus_field_samples m ON m.device_id=b.device_id AND m.field_id=b.field_id "
-        "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x "
+        "FROM rakurs_modbus_fields f STRAIGHT_JOIN rakurs_decoder_bindings b ON b.field_id=f.id AND b.device_id=%s "
+        "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
+        "STRAIGHT_JOIN rakurs_parallel_members p ON p.device_id=d.id "
+        "STRAIGHT_JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) ON m.device_id=b.device_id AND m.field_id=b.field_id "
+        "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
         "WHERE x.device_id=b.device_id AND x.field_id=b.field_id "
         "AND x.quality='good' AND x.ingest_source='rakurs_verified_decoder' ORDER BY x.observed_at_utc DESC LIMIT 1) "
-        "JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
+        "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
         "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
         "AND e.signal_id <=> b.signal_id "
-        "JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
+        "STRAIGHT_JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
         "AND rf.device_id=e.device_id AND rf.captured_at_utc=e.observed_at_utc "
         "AND rf.status='ok' AND rf.function_code=b.function_code AND rf.function_code IN (3,4) "
         "AND rf.start_address<=b.start_address "
         "AND b.start_address+COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(b.rule_json,'$.word_offsets[last]')) AS UNSIGNED)+1,b.word_count) "
         "<=rf.start_address+rf.requested_count "
-        "JOIN rakurs_modbus_poll_runs rp ON rp.id=rf.poll_id AND rp.device_id=rf.device_id "
+        "STRAIGHT_JOIN rakurs_modbus_poll_runs rp ON rp.id=rf.poll_id AND rp.device_id=rf.device_id "
         "AND rp.slave_id=p.modbus_address AND rp.transport IN ('gateway','modbus-tcp') "
         "AND rp.status='complete' AND rp.quality='good' AND rp.request_count=rp.response_count "
         "AND rp.response_count>0 AND rp.exception_count=0 "
         "AND rp.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
-        "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id "
+        "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id "
         "AND rf.captured_at_utc<=UTC_TIMESTAMP(6) "
         "WHERE b.enabled=1 AND d.kind='inverter' AND p.member_kind='physical' AND p.member_verified=1 "
         "AND p.transport_verified=1 AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
@@ -1307,11 +1307,12 @@ def latest():
     if not keys or len(keys) > MAX_KEYS or any(not KEY_RE.fullmatch(k) for k in keys):
         return jsonify({"error": "Некоректний перелік сигналів"}), 400
     device_id = selected_overview_device_id()
+    # Shared BMS metadata is obtained only by the proven metadata path;
+    # skip unrelated legacy signal history lookup entirely for these keys.
+    shared_metadata={"bms_current","battery_alarm","battery_fault","battery_bms_type"}
+    signal_keys=tuple(k for k in keys if k not in shared_metadata)
     found = {item["signal_key"]:serialize(item)
-             for item in current_selected_signal_rows(device_id,tuple(keys))}
-    # Never substitute an old imported current for this engineering report.
-    for key in ("bms_current","battery_alarm","battery_fault","battery_bms_type"):
-        found.pop(key,None)
+             for item in current_selected_signal_rows(device_id,signal_keys)} if signal_keys else {}
     for key,item in physical_metadata_reports(device_id,keys).items():
         if key not in found or found[key].get("ingest_source")!="rakurs_verified_decoder":
             found[key]=serialize(item)
@@ -2420,7 +2421,7 @@ def battery_night_plan():
                 "load_factor":number("load_factor",1,3,1.2),"start_hour":number("start_hour",0,23,6)}
         if params["start_hour"]%1:raise ValueError("start_hour")
         mode=request.args.get("pv_mode","zero")
-        if mode not in ("zero","manual","cached"):raise ValueError("pv_mode")
+        if mode not in (("zero","manual","cached","hourly") if site else ("zero","manual","cached")):raise ValueError("pv_mode")
         params["pv_mode"]=mode
         zone=ZoneInfo("Europe/Kyiv")
         buckets=[b for b in profile_bounds(day,"day") if b[0].replace(tzinfo=timezone.utc).astimezone(zone).hour>=params["start_hour"]]
@@ -2433,12 +2434,19 @@ def battery_night_plan():
                 battery_discharge_limit_kw=number("battery_discharge_limit_kw",0,40),
                 pv_dc_to_ac_efficiency=number("pv_dc_to_ac_efficiency",.5,1,.95))
             if "missing_load_kw" in request.args:
-                params["missing_load_kw"]=number("missing_load_kw",0.01,40)
+                params["missing_load_kw"]=number("missing_load_kw",0,40)
             if not buckets:raise ValueError("Empty local start hour")
             for n in (1,2,3):
                 if len(buckets)>=horizon:break
                 buckets.extend(profile_bounds(day+timedelta(days=n),"day"))
             buckets=buckets[:int(horizon)]
+            from .battery_planning import parse_hour_values,parse_grid_windows
+            params["grid_windows"]=parse_grid_windows(request.args.get("grid_windows",""),len(buckets))
+            params["hourly_load"]=parse_hour_values(request.args.get("hourly_load",""),len(buckets),40)
+            if mode=="hourly":
+                params["hourly_pv"]=parse_hour_values(request.args.get("hourly_pv",""),len(buckets),100)
+            elif request.args.get("hourly_pv"):
+                raise ValueError("Hourly PV requires hourly mode")
         if mode=="manual":
             params["manual_pv_kwh"]=number("manual_pv_kwh",0,10000)
             params["pv_first_hour"]=number("pv_first_hour",0,23,8)
@@ -2467,9 +2475,12 @@ def battery_night_plan():
     else:
         hours=night_history_profile(day,buckets,primary,now.astimezone(zone).date())
     if site:
-        for h in hours:
+        for index,h in enumerate(hours):
             h["load_source"]="joint_counter_history" if h["load_kwh"] is not None else "missing_history"
-            if h["load_kwh"] is None and "missing_load_kw" in params:
+            if index in params["hourly_load"]:
+                h["load_kwh"]=params["hourly_load"][index]
+                h["load_source"]="explicit_hourly_override"
+            elif h["load_kwh"] is None and "missing_load_kw" in params:
                 h["load_kwh"]=params["missing_load_kw"]
                 h["load_source"]="explicit_manual_assumption"
     updated=None
@@ -2486,11 +2497,14 @@ def battery_night_plan():
             h["pv_kwh"]=predictions.get(stamp)
     elif mode=="manual":
         for h in hours:h["pv_kwh"]=params["manual_pv_kwh"]/len(solar_hours) if h["start"] in solar_hours else 0.
+    elif mode=="hourly":
+        for index,h in enumerate(hours):
+            h["pv_kwh"]=params["hourly_pv"].get(index)
     else:
         for h in hours:h["pv_kwh"]=0.
     if site:
         from .battery_planning import plan
-        params["pv_input_scope"]={"zero":"zero","manual":"manual_ac_equivalent","cached":"dc_pv_potential"}[mode]
+        params["pv_input_scope"]={"zero":"zero","manual":"manual_ac_equivalent","hourly":"manual_ac_equivalent","cached":"dc_pv_potential"}[mode]
         report=plan(hours,params)
         forecast_state=forecast.get("state") if mode=="cached" else "not_requested"
         if mode=="cached" and forecast_state=="available" and forecast.get("power_scope")!="dc_pv_potential":
@@ -2498,7 +2512,7 @@ def battery_night_plan():
         return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
             "forecast_state":forecast_state,
             "input_coverage":{"history_hours":sum(h["load_source"]=="joint_counter_history" for h in hours),
-                              "manual_load_hours":sum(h["load_source"]=="explicit_manual_assumption" for h in hours),
+                              "manual_load_hours":sum(h["load_source"] in ("explicit_manual_assumption","explicit_hourly_override") for h in hours),
                               "missing_load_hours":sum(h["load_kwh"] is None for h in hours),
                               "missing_pv_hours":sum(h["pv_kwh"] is None for h in hours)},
             "forecast_model_basis":forecast.get("model_basis"),"forecast_power_scope":forecast.get("power_scope"),

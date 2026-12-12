@@ -2061,17 +2061,27 @@ function renderNightPlan(cycle,host,passport){
   batteryPassportInput(tools,fields.capacity_kwh,passport);
   fields.history_days=settingsField(tools,"Глибина історії, діб","7","select",[["7","7"],["14","14"],["30","30"]]);
   fields.history_days.setAttribute("aria-label","Глибина історії, діб");
-  fields.pv_mode=settingsField(tools,"Сонячний сценарій","zero","select",[["zero","Без сонця · консервативний сценарій"],["manual","Ручний сценарій · рівномірна генерація"],["cached","Збережений прогноз PV (якщо доступний)"]]);
+  fields.pv_mode=settingsField(tools,"Сонячний сценарій","zero","select",[["zero","Без сонця · консервативний сценарій"],["manual","Ручний сценарій · рівномірна генерація"],["hourly","Ручний погодинний сценарій"],["cached","Збережений прогноз PV (якщо доступний)"]]);
   fields.pv_mode.setAttribute("aria-label","Сонячний сценарій");
   const manual=element("div","product-analytics-controls");box.appendChild(element("summary","","План нічного заряджання АКБ"));
   for(const [key,label,value,min,max,step] of [["manual_pv_kwh","Сценарна генерація AC за всі вікна горизонту, кВт·год","",0,10000,.01],["pv_first_hour","Початок генерації, год",8,0,23,1],["pv_last_hour","Кінець генерації, год",16,1,24,1]]){
     const f=settingsField(manual,label,String(value),"number");f.min=String(min);f.max=String(max);f.step=String(step);fields[key]=f;}
   manual.hidden=true;
+  const hourly=element("div","product-analytics-controls");
+  fields.grid_windows=settingsField(tools,"Вікна мережі (години від початку: 0-3:5,12-16:4)","","text");
+  fields.grid_windows.maxLength=2048;
+  fields.hourly_load=settingsField(tools,"Ручне навантаження, год:кВт·год (0:2,1:0)","","text");
+  fields.hourly_load.maxLength=2048;
+  fields.missing_load_kw=settingsField(tools,"Явне заміщення пропуску навантаження, кВт (необов'язково)","","number");
+  fields.missing_load_kw.min="0";fields.missing_load_kw.max="40";fields.missing_load_kw.step=".01";
+  fields.hourly_pv=settingsField(hourly,"PV AC, год:кВт·год (0:0,1:2, …)","","text");
+  fields.hourly_pv.maxLength=2048;hourly.hidden=true;
   const run=element("button","rv7-range","Розрахувати план заряджання");run.type="button";
-  add(box,element("p","subtle","Рекомендаційний сценарій site-plan-v1 на 1–48 послідовних годин. Споживання — медіана спільно покритих погодинних приростів лічильників обох гілок за 7, 14 або 30 завершених діб (мінімум 3 для відповідної години). Це гіпотеза валової суми гілок, не фізично підтверджений облік Офісу. Початковий SOC, ємність, резерв, доступна AC-потужність мережі та ліміти DC заряду/розряду задаються оператором. Споживання під час попереднього заряджання не моделюється; мережеве живлення не гарантовано."),tools,manual,run,out);host.appendChild(box);
+  add(box,element("p","subtle","Рекомендаційний сценарій site-plan-v1 на 1–48 послідовних годин. Споживання — медіана спільно покритих погодинних приростів лічильників обох гілок за 7, 14 або 30 завершених діб (мінімум 3 для відповідної години). Це гіпотеза валової суми гілок, не фізично підтверджений облік Офісу. Початковий SOC, ємність, резерв, доступна AC-потужність мережі та ліміти DC заряду/розряду задаються оператором. Споживання під час попереднього заряджання не моделюється; мережеве живлення не гарантовано. Вікна мережі задаються від початку горизонту, межа кінця не включається, потужність AC спільна для навантаження та заряду. Погодинний ручний PV: незадані години залишаються невідомими."),tools,manual,hourly,run,out);host.appendChild(box);
   let rev=0;
   const fmt=(v,n=2)=>v==null?"—":pretty(Number(v),n);
   const manualKeys=["manual_pv_kwh","pv_first_hour","pv_last_hour"];
+  const optionalKeys=["grid_windows","hourly_load","missing_load_kw"];
   // Invalidate immediately on input, not on blur while the operator clicks Run.
   // A subsequent change event for the same values (including passport input)
   // must not shift layout or invalidate an already-started calculation.
@@ -2079,7 +2089,7 @@ function renderNightPlan(cycle,host,passport){
   let inputSignature=fieldSignature();
   function invalidate(){
     const signature=fieldSignature();if(signature===inputSignature)return;
-    inputSignature=signature;manual.hidden=fields.pv_mode.value!=="manual";rev++;run.disabled=false;
+    inputSignature=signature;manual.hidden=fields.pv_mode.value!=="manual";hourly.hidden=fields.pv_mode.value!=="hourly";rev++;run.disabled=false;
     out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));
   }
   for(const f of Object.values(fields)){f.addEventListener("input",invalidate);f.addEventListener("change",invalidate);}
@@ -2089,6 +2099,8 @@ function renderNightPlan(cycle,host,passport){
     const query=new URLSearchParams();
     for(const [key,field] of Object.entries(fields)){
       if(manualKeys.includes(key)&&fields.pv_mode.value!=="manual")continue;
+      if(key==="hourly_pv"&&fields.pv_mode.value!=="hourly")continue;
+      if(optionalKeys.includes(key)&&!field.value.trim())continue;
       if(!field.value.trim()||field.validity?.valid===false){out.replaceChildren(createEmpty("Заповніть параметри","Необхідні явні характеристики АКБ та зарядного вікна."));return;}
       query.set(key,field.value);
     }
@@ -2100,28 +2112,28 @@ function renderNightPlan(cycle,host,passport){
       if(!current(cycle)||token!==rev||!box.open||inputSignature!==fieldSignature())return;
       if(data.method!=="site-plan-v1"||data.counter_scope!=="branch_gross_sum_hypothesis"||data.aggregation_verified!==false||data.physical_limits_verified!==false||data.control_commands!==false||data.scenario_only!==true||!Array.isArray(data.hours)||data.hours.length!==Number(query.get("horizon_hours"))||data.history_days!==Number(query.get("history_days"))||!data.input_coverage){out.replaceChildren(createEmpty("План недоступний","Некоректний контракт серверного сценарію; старий алгоритм не підставляється."));return;}
       const coverage=data.input_coverage;
-      if(!["history_hours","manual_load_hours","missing_load_hours","missing_pv_hours"].every(k=>Number.isInteger(coverage[k])&&coverage[k]>=0&&coverage[k]<=data.hours.length)||coverage.history_hours+coverage.manual_load_hours+coverage.missing_load_hours!==data.hours.length||coverage.manual_load_hours!==0){out.replaceChildren(createEmpty("План недоступний","Некоректне покриття сценарію."));return;}
-      const coverageText="Історія навантаження: "+coverage.history_hours+" / "+data.hours.length+" год · пропуски навантаження: "+coverage.missing_load_hours+" · пропуски PV: "+coverage.missing_pv_hours+".";
+      if(!["history_hours","manual_load_hours","missing_load_hours","missing_pv_hours"].every(k=>Number.isInteger(coverage[k])&&coverage[k]>=0&&coverage[k]<=data.hours.length)||coverage.history_hours+coverage.manual_load_hours+coverage.missing_load_hours!==data.hours.length||(coverage.manual_load_hours>0&&!query.has("hourly_load")&&!query.has("missing_load_kw"))){out.replaceChildren(createEmpty("План недоступний","Некоректне покриття сценарію."));return;}
+      const coverageText="Історія навантаження: "+coverage.history_hours+" / "+data.hours.length+" год · ручні години: "+coverage.manual_load_hours+" · пропуски навантаження: "+coverage.missing_load_hours+" · пропуски PV: "+coverage.missing_pv_hours+".";
       out.replaceChildren(element("p","subtle",coverageText));
       if(!data.summary){
         const missing=(data.hours||[]).filter(h=>h.load_kwh==null||h.pv_kwh==null);
         out.appendChild(createEmpty("Недостатньо даних","Неузгоджені або відсутні години: "+missing.length+". Перевірте історію споживання та доступність прогнозу. Немає автоматичної заміни пропусків нулями."+(data.forecast_power_scope==="dc_pv_potential"?" Прогноз є оцінкою DC-потенціалу.":"")));return;
       }
       if(data.forecast_power_scope==="dc_pv_potential")add(out,element("p","subtle","Кешований прогноз — потенційна DC-генерація, не гарантована енергія для АКБ. Орієнтація: "+(data.forecast_orientation_state==="confirmed"?"підтверджена":"попередня")+". Для консервативної оцінки виберіть сценарій без сонця."));
-      if(coverage.missing_load_hours||coverage.missing_pv_hours||data.hours.some(h=>h.load_source!=="joint_counter_history"||h.load_kwh==null||h.pv_kwh==null)||!["feasible_scenario","grid_support_required"].includes(data.state)){out.appendChild(createEmpty("План недоступний","Неповні дані або некоректний стан сценарію."));return;}
+      if(coverage.missing_load_hours||coverage.missing_pv_hours||data.hours.some(h=>!["joint_counter_history","explicit_manual_assumption","explicit_hourly_override"].includes(h.load_source)||h.load_kwh==null||h.pv_kwh==null)||!["feasible_scenario","grid_support_required"].includes(data.state)){out.appendChild(createEmpty("План недоступний","Неповні дані або некоректний стан сценарію."));return;}
       const s=data.summary,stats=element("div","weather-stats");
       const state=data.state==="feasible_scenario"?"Сценарій енергетично можливий":"Потрібна підтримка мережі або інший сценарій";
       add(out,element("h3","",state),element("p","subtle","Не команда керування. Задані оператором DC-ліміти та AC/DC коефіцієнти враховано; фактичні ліміти BMS, внутрішньогодинні піки, фізична ємність та доступність мережі не підтверджені. Резерв не гарантовано."));
-      for(const [label,value,unit] of [["Мінімальний SOC на початок",s.minimum_start_soc,"%"],["Цільовий SOC у межах ємності",s.target_soc,"%"],["Досяжний SOC",s.achievable_start_soc,"%"],["Потрібна енергія нічного заряду",s.grid_charge_required_kwh,"кВт·год"],["Можливий заряд із мережі",s.grid_charge_possible_kwh,"кВт·год"],["Денна підтримка мережі",s.grid_support_kwh,"кВт·год"],["Споживання сценарію",s.load_kwh,"кВт·год"],["Генерація сценарію · AC-еквівалент",s.pv_ac_equivalent_kwh,"кВт·год"],["Надлишок PV",s.excess_pv_kwh,"кВт·год"],["SOC наприкінці горизонту",s.end_soc,"%"]]){
+      for(const [label,value,unit] of [["Мінімальний SOC на початок",s.minimum_start_soc,"%"],["Цільовий SOC у межах ємності",s.target_soc,"%"],["Досяжний SOC",s.achievable_start_soc,"%"],["Потрібна енергія нічного заряду",s.grid_charge_required_kwh,"кВт·год"],["Можливий заряд із мережі",s.grid_charge_possible_kwh,"кВт·год"],["Непокрите споживання (потреба підтримки)",s.grid_support_kwh,"кВт·год"],["Мережа в межах заданих вікон",s.horizon_grid_import_kwh,"кВт·год"],["Заряд із мережі в горизонті",s.horizon_grid_charge_kwh,"кВт·год"],["Споживання сценарію",s.load_kwh,"кВт·год"],["Генерація сценарію · AC-еквівалент",s.pv_ac_equivalent_kwh,"кВт·год"],["Надлишок PV",s.excess_pv_kwh,"кВт·год"],["SOC наприкінці горизонту",s.end_soc,"%"]]){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+" "+unit));stats.appendChild(tile);}
-      add(out,stats,element("p","subtle","Перевірка заданих обмежень: ємність — "+(s.capacity_feasible?"достатня":"недостатня")+"; зарядне вікно — "+(s.window_feasible?"достатнє":"недостатнє")+"; ліміт розряду — "+(s.power_feasible?"достатній":"недостатній")+". Перша потреба підтримки мережі: "+(s.first_grid_support_at?time(s.first_grid_support_at):"—")+"."),element("p","subtle","Сонце: "+({zero:"нульовий сценарій",manual:"рівномірний ручний сценарій",cached:"кешований прогноз"}[data.parameters.pv_mode]||"—")+(data.forecast_updated_at_utc?" · "+time(data.forecast_updated_at_utc):"")),solarExportButton(data,"night-plan"));
+      add(out,stats,element("p","subtle","Перевірка заданих обмежень: ємність — "+(s.capacity_feasible?"достатня":"недостатня")+"; зарядне вікно — "+(s.window_feasible?"достатнє":"недостатнє")+"; ліміт розряду — "+(s.power_feasible?"достатній":"недостатній")+". Перша потреба підтримки мережі: "+(s.first_grid_support_at?time(s.first_grid_support_at):"—")+"."),element("p","subtle","Сонце: "+({zero:"нульовий сценарій",manual:"рівномірний ручний сценарій",hourly:"погодинний ручний сценарій",cached:"кешований прогноз"}[data.parameters.pv_mode]||"—")+(data.forecast_updated_at_utc?" · "+time(data.forecast_updated_at_utc):"")),solarExportButton(data,"night-plan"));
       const b=data.hours,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
       if(b.length){
-        const lines=[["end_soc","SOC наприкінці години","#199d8d"],["required_start_soc","Необхідний SOC на початок","#bf841a"]].map(([key,label,color],i)=>({key:"battery_soc",label,color,slot:i+1,dashed:i===1,points:b.map(h=>({observed_at_utc:h.start,value_decimal:h[key]}))}));
+        const lines=[["end_soc","SOC наприкінці години","#199d8d"],["required_start_soc","Необхідний SOC на початок","#bf841a"]].map(([key,label,color],i)=>({key:"battery_soc",label,color,slot:i+1,dashed:i===1,points:b.map(h=>({observed_at_utc:key==="end_soc"?h.end:h.start,value_decimal:h[key]}))}));
         add(out,element("h3","","Розрахункова траєкторія SOC"),multiDeviceChart(lines,"%",first,last));
         const wrap=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),rows=element("tbody","");
-        for(const label of ["Година · Київ","Діб історії","Навантаження, кВт·год","PV AC-екв., кВт·год","SOC наприкінці, %","Підтримка мережі, кВт·год"])tr.appendChild(element("th","",label));head.appendChild(tr);
-        for(const h of b){const row=element("tr","");for(const v of [time(h.start)+" — "+time(h.end),String(h.history_samples),fmt(h.scenario_load_kwh),fmt(h.pv_ac_equivalent_kwh),fmt(h.end_soc),fmt(h.grid_support_kwh)])row.appendChild(element("td","",v));rows.appendChild(row);}
+        for(const label of ["Година · Київ","Діб історії","Навантаження, кВт·год","PV AC-екв., кВт·год","SOC наприкінці, %","Мережа (сценарій), кВт·год","Непокрите, кВт·год"])tr.appendChild(element("th","",label));head.appendChild(tr);
+        for(const h of b){const row=element("tr","");for(const v of [time(h.start)+" — "+time(h.end),String(h.history_samples)+(h.load_source==="joint_counter_history"?"":" · вручну"),fmt(h.scenario_load_kwh),fmt(h.pv_ac_equivalent_kwh),fmt(h.end_soc),fmt(h.grid_import_kwh),fmt(h.grid_support_kwh)])row.appendChild(element("td","",v));rows.appendChild(row);}
         add(table,head,rows);wrap.appendChild(table);out.appendChild(wrap);
       }
     }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("План недоступний","Перевірте параметри та повторіть запит."));}
