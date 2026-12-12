@@ -4961,6 +4961,66 @@ def latest_modbus_fields(device_id,*,field_key=None):
         args)
 
 
+
+# TOU is an observed configuration, not a forecast of grid availability.
+TOU_SETTINGS_KEYS = tuple(f"p3_{n:04d}" for n in (17,21,27,28,29,33,34,35,43,45,46,47,48,*range(65,96)))
+TOU_BMS_KEYS = tuple(f"p3_{n:04d}" for n in range(113,126))
+
+def tou_evidence(rows, keys):
+    result={}
+    for row in rows:
+        key=row.get("field_key")
+        if key not in keys or not row.get("physical_verified"):
+            continue
+        age=row.get("age_seconds")
+        if age is None or age < 0:
+            continue
+        value=row.get("value_text")
+        if value is None:
+            value=row.get("value_decimal")
+        if value is None:
+            continue
+        result[key]={"value":str(value),"unit":row.get("unit"),"age_seconds":age,
+                     "observed_at_utc":row["observed_at_utc"],
+                     "poll_id":row["evidence_poll_id"],"frame_id":row["evidence_frame_id"],
+                     "mapping_revision":row["evidence_mapping_revision"]}
+    return result
+
+@app.get("/api/v1/battery/tou-settings")
+def battery_tou_settings():
+    slots={}
+    for d in parallel_registered_devices():
+        slot=d["slot_no"]
+        if (slot not in (1,2) or d["device_key"]!=f"deye_inverter_{slot}" or
+            d["kind"]!="inverter" or d["model"]!="SUN-20K-SG05LP3-EU-SM2" or
+            d["member_verified"]!=1 or d["transport_verified"]!=1):
+            continue
+        records=latest_modbus_fields(d["id"])
+        settings=tou_evidence(records,TOU_SETTINGS_KEYS)
+        slots[str(slot)]={"settings":settings,"bms":tou_evidence(records,TOU_BMS_KEYS) if slot==1 else {}}
+    keys=tuple(f"p3_{n:04d}" for n in range(65,96))
+    def complete(slot):
+        fields=slots.get(slot,{}).get("settings",{})
+        return all(k in fields for k in keys)
+    agreement=None
+    if complete("1") and complete("2"):
+        agreement=all(slots["1"]["settings"][k]["value"]==slots["2"]["settings"][k]["value"] for k in keys)
+    # A deliberately explicit scenario input, never an asserted physical limit.
+    low=[slots.get(s,{}).get("settings",{}).get("p3_0035") for s in ("1","2")]
+    reserve=None
+    if all(x and x["age_seconds"]<=600 for x in low):
+        try:
+            values=[Decimal(x["value"]) for x in low]
+            if values[0]==values[1] and values[0].is_finite() and 0<=values[0]<=100:
+                reserve=float(values[0])
+        except (ValueError,ArithmeticError):
+            pass
+    return jsonify(serialize({"method":"tou-archive-v1","data_source":"mysql","slots":slots,
+        "schedule_values_match":agreement,"schedule_verified":False,"atomic_snapshot":False,
+        "clock_verified":False,"physical_limits_verified":False,"control_commands":False,
+        "grid_availability_verified":False,"scenario_reserve_candidate_pct":reserve}))
+
+
 def modbus_coverage(data):
     result=dict(catalog=len(data),active=0,verified=0,fresh=0,archived=0,unverified=0,missing=0,active_without_evidence=0)
     for row in data:

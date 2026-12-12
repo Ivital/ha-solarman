@@ -179,5 +179,42 @@ class PlanningTests(unittest.TestCase):
                         self.assertIsNotNone(r["summary"])
 
 
+
+    def test_tou_archive_observation_not_control(self):
+        devices=[dict(slot_no=i,id=i,device_key=f"deye_inverter_{i}",kind="inverter",
+                      model="SUN-20K-SG05LP3-EU-SM2",member_verified=1,transport_verified=1) for i in (1,2)]
+        def records(device_id):
+            return [dict(field_key=k,physical_verified=1,age_seconds=240,
+                         value_text=None,value_decimal=20 if k=="p3_0035" else 1,
+                         unit="%",observed_at_utc=T,evidence_poll_id=1,evidence_frame_id=2,
+                         evidence_mapping_revision="a"*64)
+                    for k in (*web.TOU_SETTINGS_KEYS,*web.TOU_BMS_KEYS)]
+        with patch.object(web,"parallel_registered_devices",return_value=devices),patch.object(web,"latest_modbus_fields",side_effect=records):
+            with web.app.test_request_context("/api/v1/battery/tou-settings"):
+                r=web.battery_tou_settings().get_json()
+        self.assertTrue(r["schedule_values_match"])
+        self.assertFalse(r["schedule_verified"])
+        self.assertFalse(r["grid_availability_verified"])
+        self.assertFalse(r["physical_limits_verified"])
+        self.assertFalse(r["control_commands"])
+        self.assertEqual(r["scenario_reserve_candidate_pct"],20)
+        self.assertEqual(r["slots"]["2"]["bms"],{})
+        self.assertEqual(r["slots"]["1"]["settings"]["p3_0035"]["frame_id"],2)
+
+    def test_tou_missing_and_stale_are_not_applied(self):
+        devices=[dict(slot_no=i,id=i,device_key=f"deye_inverter_{i}",kind="inverter",
+                      model="SUN-20K-SG05LP3-EU-SM2",member_verified=1,transport_verified=1) for i in (1,2)]
+        def records(device_id):
+            return [dict(field_key="p3_0035",physical_verified=1,age_seconds=601,
+                         value_text=None,value_decimal=20,unit="%",observed_at_utc=T,
+                         evidence_poll_id=1,evidence_frame_id=2,evidence_mapping_revision="a"*64),
+                    dict(field_key="p3_0065",physical_verified=0,value_text="00FF")]
+        with patch.object(web,"parallel_registered_devices",return_value=devices),patch.object(web,"latest_modbus_fields",side_effect=records):
+            with web.app.test_request_context("/api/v1/battery/tou-settings"):
+                r=web.battery_tou_settings().get_json()
+        self.assertIsNone(r["schedule_values_match"])
+        self.assertIsNone(r["scenario_reserve_candidate_pct"])
+        self.assertNotIn("p3_0065",r["slots"]["1"]["settings"])
+
 if __name__=="__main__":
     unittest.main()
