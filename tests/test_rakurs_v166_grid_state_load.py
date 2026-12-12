@@ -142,6 +142,8 @@ class GridStateLoadTests(unittest.TestCase):
                     fields[k]=dict(value=x,unit="W",frame_id=slot,observed_at_utc=at)
                     for address,word in ((a,x&65535),(b,(x>>16)&65535)):
                         raw.append(dict(device_id=slot,address=address,uint16=word,frame_id=slot,observed_at_utc=at))
+            for n,v in enumerate((1,2,3)):
+                fields["p3_%04d"%(188+n)]=dict(value=v,unit="A",frame_id=slot,observed_at_utc=at)
             reports.append(dict(device_id=slot,fields=fields))
         paired=dict(state="available",wire_verified=True,capture_layout="wide_v100",batch_id="batch",first_at=at,at=at,devices=reports,raw_diagnostics=raw)
         r=load_comparison_report(paired,lo,hi)
@@ -150,6 +152,10 @@ class GridStateLoadTests(unittest.TestCase):
         self.assertEqual(r["devices"][0]["groups"]["load_consumption"]["residual_w"],-1)
         self.assertFalse(r["devices"][0]["groups"]["load_consumption"]["sum_matches"])
         self.assertEqual(r["devices"][0]["differences_w"]["output_minus_ups"],[-2,5,10,13])
+        self.assertEqual(r["devices"][0]["ac_reports"]["output_current"]["values"],[1,2,3])
+        self.assertIsNone(r["devices"][0]["ac_reports"]["ups_voltage"]["values"])
+        self.assertFalse(r["devices"][0]["office_phase_current_verified"])
+        self.assertEqual(r["devices"][1]["ac_reports"]["external_ct_current"]["source_scope"],"secondary_report_diagnostic_only")
         self.assertFalse(r["interval_mean"])
         self.assertFalse(r["physical_boundary_verified"])
         self.assertFalse(r["alternative_encoding_verified"])

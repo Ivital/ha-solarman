@@ -2049,6 +2049,8 @@ def run():
                             assert "не середнє значення" in comparison.inner_text()
                             comparison.get_by_text("Первинні слова signed32 · Deye №1",exact=True).click()
                             assert "low 633=65534 · high 691=65535" in comparison.inner_text()
+                            comparison.get_by_text("Первинні фазні U/I · Deye №1",exact=True).click()
+                            assert "Струм Офісу окремим вимірюванням не підтверджено" in comparison.inner_text()
                             panel.get_by_role("button",name="Пофазна історія вибраної години").click()
                             phase_history=panel.locator(".load-phase-history")
                             phase_history.get_by_text("Пофазна історія · Load Consumption",exact=True).wait_for()

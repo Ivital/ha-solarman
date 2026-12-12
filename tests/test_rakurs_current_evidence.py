@@ -110,6 +110,27 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertEqual(self.batch()[0]["value_decimal"],Decimal("1.234"))
         self.assertEqual(self.verified(),1)
 
+    def test_current_paths_reject_broken_primary_proof(self):
+        for sql in (
+            "DELETE FROM rakurs_modbus_poll_fingerprints",
+            "UPDATE rakurs_modbus_frames SET status='error'",
+            "UPDATE rakurs_modbus_frames SET device_id=2",
+            "UPDATE rakurs_modbus_frames SET captured_at_utc='2026-12-06T10:00:01'",
+            "UPDATE rakurs_modbus_frames SET requested_count=2",
+            "UPDATE rakurs_modbus_poll_runs SET slave_id=2",
+            "UPDATE rakurs_modbus_poll_runs SET status='partial'",
+            "UPDATE rakurs_modbus_poll_runs SET response_count=0",
+            "UPDATE rakurs_modbus_poll_runs SET exception_count=1",
+        ):
+            with self.subTest(sql=sql):
+                self.db.execute("SAVEPOINT rejected")
+                try:
+                    self.db.execute(sql)
+                    self.assert_rejected()
+                finally:
+                    self.db.execute("ROLLBACK TO rejected")
+                    self.db.execute("RELEASE rejected")
+
     def test_stale_revision_rejected(self):
         self.db.execute("UPDATE rakurs_decoded_evidence SET mapping_revision='old'")
         self.assert_rejected()
@@ -161,6 +182,9 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.db.execute("UPDATE rakurs_decoded_evidence SET signal_id=NULL")
         load=self.ns["physical_metadata_reports"]
         self.assertEqual(load(1,("bms_current",))["bms_current"]["value_decimal"],Decimal(49))
+        self.db.execute("UPDATE rakurs_modbus_poll_runs SET slave_id=2")
+        self.assertEqual(load(1,("bms_current",)),{})
+        self.db.execute("UPDATE rakurs_modbus_poll_runs SET slave_id=1")
         self.db.execute("UPDATE rakurs_decoded_evidence SET signal_id=7")
         self.assertEqual(load(1,("bms_current",)),{})
         self.db.execute("UPDATE rakurs_decoded_evidence SET signal_id=NULL,mapping_revision='old'")

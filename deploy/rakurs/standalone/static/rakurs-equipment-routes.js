@@ -1630,6 +1630,17 @@ async function renderLoadProfile(host,cycle,devices){
             comparisonBody.appendChild(element("p","subtle",label+": "+(Array.isArray(values)&&values.length===4&&values.every(valid)?values.map((v,i)=>["L1","L2","L3","Σ"][i]+" "+fmt(v)).join(" · "):"— немає спільного кадру")));
           }
           comparisonBody.appendChild(details);
+          const ac=element("details","");
+          ac.appendChild(element("summary","","Первинні фазні U/I · Deye №"+d.slot));
+          const acLabels={output_current:"Output · струм",output_voltage:"Output · напруга",ups_voltage:"UPS · напруга",internal_ct_current:"Internal CT · струм",external_ct_current:"External CT · струм"+(d.slot===2?" (лише діагностика)":"")};
+          for(const [key,label] of Object.entries(acLabels)){
+            const report=d.ac_reports?.[key],unit=key.endsWith("_current")?"A":"V";
+            const values=report?.values;
+            const ok=report?.state==="available"&&report.unit===unit&&report.physical_boundary_verified===false&&Array.isArray(values)&&values.length===3&&values.every(valid);
+            ac.appendChild(element("p","subtle",label+": "+(ok?values.map((v,i)=>"L"+(i+1)+" "+pretty(Number(v),3)+" "+(unit==="A"?"А":"В")).join(" · "):"—")));
+          }
+          ac.appendChild(element("p","subtle","Струм Офісу окремим вимірюванням не підтверджено; P/U не використовується."));
+          comparisonBody.appendChild(ac);
         }
         comparisonBody.appendChild(element("p","subtle","Молодше та старше слово утворюють одне знакове 32-бітне значення; це не два незалежні вимірювання. UPS та Output не додаються до Load Consumption."));
       }

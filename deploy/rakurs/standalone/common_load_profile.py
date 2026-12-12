@@ -575,7 +575,7 @@ LOAD_GROUP_NAMES=("output","ups","load_consumption")
 
 def load_comparison_report(paired,lo,hi):
     """Inspect one real wide capture inside a profile interval, never its mean."""
-    from .site_measurement import GROUPS,phase_report,same_frame
+    from .site_measurement import GROUPS,phase_report,same_frame,reading
     base={"method":LOAD_COMPARISON_METHOD,"state":"unavailable","start":lo,"end":hi,
           "devices":[],"physical_boundary_verified":False,"aggregation_verified":False,
           "interval_mean":False,"alternative_encoding_verified":False}
@@ -640,7 +640,25 @@ def load_comparison_report(paired,lo,hi):
                 differences[a+"_minus_"+b]=[x["value"]-y["value"] for x,y in zip(left,right)]
             else:
                 differences[a+"_minus_"+b]=None
-        result.append({"slot":slot,"groups":groups,"differences_w":differences})
+        ac={}
+        for name,first,unit in (("output_current",188,"A"),("output_voltage",185,"V"),
+                                ("ups_voltage",201,"V"),("internal_ct_current",170,"A"),
+                                ("external_ct_current",173,"A")):
+            values=[reading(d["fields"],"p3_%04d"%(first+i),unit) for i in range(3)]
+            # Each group must belong to the same verified local wide frame
+            # as Load Consumption. No P/U inference, no sum across CTs.
+            load=proofs.get("load_consumption")
+            valid=bool(load) and same_frame(values+load)
+            ac[name]={"state":"available" if valid else "unavailable","unit":unit,
+                      "values": [r["value"] for r in values] if valid else None,
+                      "at":values[0]["observed_at_utc"] if valid else None,
+                      "frame_id":values[0]["frame_id"] if valid else None,
+                      "source_fields":["p3_%04d"%(first+i) for i in range(3)],
+                      "physical_boundary_verified":False}
+        if slot==2:
+            ac["external_ct_current"]["source_scope"]="secondary_report_diagnostic_only"
+        result.append({"slot":slot,"groups":groups,"differences_w":differences,
+                       "ac_reports":ac,"office_phase_current_verified":False})
     return {**base,"state":"available" if any(g["state"]=="available" for d in result for g in d["groups"].values()) else "unavailable",
             "batch_id":paired["batch_id"],"wire_verified":True,"first_at":first,"at":last,"devices":result}
 
