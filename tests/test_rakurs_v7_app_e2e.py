@@ -1411,7 +1411,7 @@ def run():
                 live_page.bring_to_front()
                 assert live_page.evaluate("typeof window.__routeLiveTimers === 'number' && !document.hidden")
                 live_page.wait_for_function("window.__routeLiveTimers > 0",timeout=20000)
-                assert "2,874 кВт" in live_page.locator(".pair-shared").filter(has_text="Навантаження").inner_text()
+                assert "2,874 кВт" in live_page.locator(".pair-shared").filter(has_text="Офіс").inner_text()
                 live_page.locator(".pair-field-freshness summary").click()
                 live_page.evaluate("""()=>{window.savedComparison=document.querySelector('.pair-comparison');window.savedEvidence=document.querySelector('.pair-field-freshness');}""")
                 server.scenario="paired-invalid"
@@ -1583,7 +1583,7 @@ def run():
                 page.locator(".pair-live-balance").wait_for(timeout=20000)
                 assert "1,304 кВт" in page.locator(".pair-live-balance").inner_text()
                 assert "GEN MASTER" in page.locator(".pair-live-balance").inner_text()
-                assert "2,874 кВт" in page.locator(".pair-shared").filter(has_text="Навантаження").inner_text()
+                assert "2,874 кВт" in page.locator(".pair-shared").filter(has_text="Офіс").inner_text()
                 assert "80 %" in page.locator(".pair-shared").filter(has_text="Заряд АКБ").inner_text()
                 freshness=page.locator(".pair-field-freshness")
                 freshness.locator("summary").click()
