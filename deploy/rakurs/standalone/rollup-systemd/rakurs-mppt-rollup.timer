@@ -1,0 +1,11 @@
+[Unit]
+Description=RAKURS hourly MPPT derived energy refresh
+
+[Timer]
+OnCalendar=*-*-* *:12:00
+AccuracySec=30s
+Persistent=true
+Unit=rakurs-mppt-rollup.service
+
+[Install]
+WantedBy=timers.target
