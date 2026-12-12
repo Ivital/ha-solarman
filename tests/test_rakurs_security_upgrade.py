@@ -193,13 +193,21 @@ class LiveArchiveApiTests(unittest.TestCase):
                   "value_decimal":value,"quality":"good","observed_at_utc":stamp,
                   "ingest_source":"rakurs_verified_decoder"}
                  for k,u,value in [("p3_0219","W",-1250),("p3_0216","W",0),("p3_0150",None,1)]]
-        with patch.object(app_module,"rows",return_value=records) as read:
+        bindings=[{"id":i+100,"device_id":21,"field_key":r["field_key"]}
+                  for i,r in enumerate(records)]
+        with patch.object(app_module,"rows",side_effect=[bindings,records]) as read:
             gen=app_module.physical_field_reports([dev],include_generator=True)
+        self.assertEqual(read.call_count,2)
+        catalog_sql,catalog_params=read.call_args_list[0].args
+        self.assertIn("b.enabled=1",catalog_sql)
+        self.assertIn("p3_0219",catalog_params)
+        self.assertIn("b.device_id IN",catalog_sql)
         self.assertEqual({r["signal_key"]:float(r["value_decimal"]) for r in gen},
                          {"generator_power":-1.25,"generator_l1_power":0,"generator_status":1})
         self.assertTrue(all(r["report_only"] and not r["sign_verified"] for r in gen))
         sql,params=read.call_args.args
-        self.assertIn("p3_0219",params)
+        self.assertEqual(set(zip(params[::2],params[1::2])),{(21,100),(21,101),(21,102)})
+        self.assertIn("FORCE INDEX (PRIMARY) WHERE x.device_id=%s AND x.field_id=%s",sql)
         self.assertIn("e.mapping_revision=b.mapping_revision",sql)
         self.assertTrue(all(x==21 for x in params[::2]))
         self.assertNotIn("mx.id", code)
