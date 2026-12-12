@@ -56,7 +56,7 @@ def shadow_candidate(pairs,kwp):
         return {**out,"state":"independent_validation_not_improved"}
     return {**out,"state":"shadow_candidate_validated","factor":factor}
 
-def historical_assessment(config,reports,expected,now,*,loader=None):
+def historical_assessment(config,reports,expected,now,*,loader=None,operating_context=None):
     """Join same full UTC hours without treating missing irradiance as zero."""
     loader=loader or tf.historical_model
     actual=accuracy.actual_hours(reports,expected,now)
@@ -95,6 +95,7 @@ def historical_assessment(config,reports,expected,now,*,loader=None):
     matched=sorted(actual.keys() & modeled.keys())
     groups={}
     for s in matched:groups.setdefault(actual[s]["signature"],[]).append(s)
+    from .mppt_operating_context import describe
     result=[]
     for sig,starts in groups.items():
         tracks=[]
@@ -105,7 +106,8 @@ def historical_assessment(config,reports,expected,now,*,loader=None):
                            "shadow_validation":shadow_candidate(pairs,expected[key])})
         result.append({"source_signature":sig,"trackers":tracks,
                        "site":accuracy.metrics([(sum(actual[s]["values"].values()),sum(modeled[s].values())) for s in starts]),
-                       "local_days":len({local_day(s) for s in starts})})
+                       "local_days":len({local_day(s) for s in starts}),
+                       "operating_context":describe(starts,actual,modeled,operating_context or {},sum(expected.values()))})
     return {"state":"available" if matched else "no_matched_resource_hours",
             "basis":"CAMS_NASA_historical_resource_estimate","not_a_forecast":True,
             "actual_completed_day_hours":len(actual),"resource_available_hours":len(modeled),

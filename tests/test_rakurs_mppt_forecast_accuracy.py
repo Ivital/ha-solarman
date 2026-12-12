@@ -85,4 +85,35 @@ class MPPTForecastAccuracyTests(unittest.TestCase):
         reversed_holdout=[(s,1.1 if s>=self.start+7*86400 else a,p) for s,a,p in rows]
         self.assertEqual(hv.shadow_candidate(reversed_holdout,5.28)["state"],"independent_validation_not_improved")
         self.assertEqual(hv.shadow_candidate(rows[:28],5.28)["state"],"insufficient_sample")
+    def test_operating_context_grouping_does_not_confirm_curtailment(self):
+        from standalone import mppt_operating_context as oc
+        a={self.start:{"values":{(1,1):1}},self.start+3600:{"values":{(1,1):2}}}
+        p={s:{(1,1):4} for s in a}
+        flow={"state":"near_zero_ct_and_idle_battery","site_signature":"b"*64,
+              **{k:0.0 for k in ("site_pv_kwh","office_kwh","battery_charge_kwh","battery_discharge_kwh","grid_import_kwh","grid_export_kwh","generator_import_kwh","generator_export_kwh")}}
+        r=oc.describe(sorted(a),a,p,{self.start:flow},5.28)
+        self.assertEqual(r["counts"],{"near_zero_ct_and_idle_battery":1,"missing_full_site_context":1})
+        self.assertEqual(r["groups"][0]["model_minus_actual_kwh"],3)
+        self.assertIsNone(r["groups"][1]["office_kwh"])
+        self.assertFalse(r["curtailment_verified"])
+        self.assertEqual(r["physical_calibration_eligible_hours"],0)
+    def test_operating_context_requires_complete_utc5_and_bracket(self):
+        from standalone import mppt_operating_context as oc
+        from unittest.mock import patch
+        def channels(grid):
+            return {k:{"positive_kwh":D("0"),"negative_kwh":D("0"),"covered_min_kw":v,"covered_max_kw":v}
+                    for k,v in (("pv",D(1)),("load",D(1)),("battery",D(0)),("grid",grid),("generator",D(0)))}
+        bs=[{"start":self.lo+timedelta(minutes=5*i),"end":self.lo+timedelta(minutes=5*(i+1)),
+             "state":"full","channels":channels(D("0.5"))} for i in range(12)]
+        row={"history_buckets":True,"source_signature":"c"*64,"source_cutoff_utc":pf.iso(self.start+3720)}
+        with patch.object(oc,"decode",return_value={"master_external_ct":bs}):
+            self.assertEqual(oc.hourly_context([row])[self.start]["state"],"continuous_grid_import_observed")
+            row["source_cutoff_utc"]=pf.iso(self.start+3600)
+            self.assertEqual(oc.hourly_context([row]),{})
+            row["source_cutoff_utc"]=pf.iso(self.start+3720)
+            bs[2]["state"]="partial"
+            self.assertEqual(oc.hourly_context([row]),{})
+            bs[2]["state"]="full"
+            for b in bs:b["channels"]=channels(D("0"))
+            self.assertEqual(oc.hourly_context([row])[self.start]["state"],"near_zero_ct_and_idle_battery")
 if __name__=="__main__":unittest.main()
