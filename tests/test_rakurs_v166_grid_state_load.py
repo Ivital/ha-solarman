@@ -128,6 +128,38 @@ class GridStateLoadTests(unittest.TestCase):
         self.assertIsNone(zero_export_setting([{**row,"physical_verified":0}],1)["value_w"])
         self.assertIsNone(zero_export_setting([row,row],1)["value_w"])
 
+    def test_load_phase_comparison_raw_signed32(self):
+        from standalone.common_load_profile import load_comparison_report,LOAD_GROUP_NAMES
+        from standalone.site_measurement import GROUPS
+        lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)
+        at=lo+timedelta(minutes=4)
+        reports=[];raw=[]
+        for slot in (1,2):
+            fields={}
+            for name,v in zip(LOAD_GROUP_NAMES,((-2,10,20,28),(0,5,10,15),(2,7,20,30))):
+                keys,total,low,high=GROUPS[name]
+                for k,a,b,x in zip((*keys,total),low,high,v):
+                    fields[k]=dict(value=x,unit="W",frame_id=slot,observed_at_utc=at)
+                    for address,word in ((a,x&65535),(b,(x>>16)&65535)):
+                        raw.append(dict(device_id=slot,address=address,uint16=word,frame_id=slot,observed_at_utc=at))
+            reports.append(dict(device_id=slot,fields=fields))
+        paired=dict(state="available",wire_verified=True,capture_layout="wide_v100",batch_id="batch",first_at=at,at=at,devices=reports,raw_diagnostics=raw)
+        r=load_comparison_report(paired,lo,hi)
+        self.assertEqual(r["state"],"available")
+        self.assertEqual(r["devices"][0]["groups"]["output"]["words"][0]["signed32_w"],-2)
+        self.assertEqual(r["devices"][0]["groups"]["load_consumption"]["residual_w"],-1)
+        self.assertFalse(r["devices"][0]["groups"]["load_consumption"]["sum_matches"])
+        self.assertEqual(r["devices"][0]["differences_w"]["output_minus_ups"],[-2,5,10,13])
+        self.assertFalse(r["interval_mean"])
+        self.assertFalse(r["physical_boundary_verified"])
+        self.assertFalse(r["alternative_encoding_verified"])
+        self.assertEqual(load_comparison_report({**paired,"at":hi},lo,hi)["state"],"unavailable")
+        raw[0]["uint16"]=0
+        r=load_comparison_report(paired,lo,hi)
+        self.assertEqual(r["devices"][0]["groups"]["output"]["state"],"unavailable")
+        self.assertIsNone(r["devices"][0]["differences_w"]["output_minus_ups"])
+        self.assertEqual(r["devices"][1]["groups"]["output"]["state"],"available")
+
     def test_no_evidence_and_true_zero(self):
         lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)
         hist={"buckets":[{"start":lo,"end":hi,"state":"full","channels":{"load":{"mean_kw":0}}}]}

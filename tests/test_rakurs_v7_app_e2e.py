@@ -365,6 +365,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"error": "API offline"}, 503)
             else:
                 self.reply({"values": {**device_values(1),"battery_soc":dict(reading(72,"%",datetime.now(timezone.utc).isoformat().replace("+00:00","Z")),quality="good",ingest_source="rakurs_verified_decoder"),"battery_soh":reading(98,"%"),"grid_l1_voltage":reading(237 if scenario=="phase-live" else 230,"В"),"grid_l2_voltage":reading(231,"В"),"grid_l3_voltage":reading(229,"В"),"bms_1_min_cell_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_max_cell_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_voltage":reading(53.2,"В"),"bms_1_temperature":reading(29.5,"°C")}})
+        elif path == "/api/v1/load/phase-frame":
+            start,end=args["start"][0],args["end"][0]
+            at=(datetime.fromisoformat(start.replace("Z","+00:00"))+timedelta(minutes=4)).isoformat().replace("+00:00","Z")
+            groups={k:{"state":"available","values_w":[-2,10,20,28],"residual_w":0,
+                        "words":[{"low_address":a+i,"high_address":b+i,"low_uint16":65534 if i==0 else 10,"high_uint16":65535 if i==0 else 0,"signed32_w":x} for i,x in enumerate((-2,10,20,28))]}
+                    for k,a,b in (("output",633,691),("ups",640,696),("load_consumption",650,656))}
+            self.reply({"method":"wire_verified_load_groups_interval_v1","state":"available","wire_verified":True,"aggregation_verified":False,"physical_boundary_verified":False,"interval_mean":False,
+                        "start":start,"end":end,"first_at":at,"at":at,"devices":[{"slot":s,"groups":groups,"differences_w":{"output_minus_ups":[0,0,0,0],"load_consumption_minus_ups":[0,0,0,0],"load_consumption_minus_output":[0,0,0,0]}} for s in (1,2)]})
         elif path == "/api/v1/load/profile":
             if args.get("net")!=["1"] or "device" in args:
                 self.reply({"error":"Expected common two-inverter profile"},400)
@@ -2026,6 +2034,13 @@ def run():
                             assert "Не є підтвердженим журналом відключень" in grid_state_panel.inner_text()
                             raw=panel.get_by_role("button",name="Первинні записи · обидва Deye")
                             assert raw.is_enabled()
+                            panel.get_by_role("button",name="Зіставити Output / UPS / Load Consumption").click()
+                            comparison=panel.locator(".load-phase-comparison")
+                            comparison.get_by_text("Deye №2",exact=True).wait_for()
+                            assert "Output − UPS" in comparison.inner_text()
+                            assert "не середнє значення" in comparison.inner_text()
+                            comparison.get_by_text("Первинні слова signed32 · Deye №1",exact=True).click()
+                            assert "low 633=65534 · high 691=65535" in comparison.inner_text()
                             panel.screenshot(path=str(OUT/f"load-profile-{width}-{theme}.png"))
                         if route=="grid":
                             grid=page.locator(".grid-day")

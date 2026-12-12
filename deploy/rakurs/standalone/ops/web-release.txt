@@ -1,2 +1,8 @@
-base=66cf5af6dcd4d0593743611f2cbc33a15064b568
+base=2fd32809743dd7152a9efd9af4ca62568b309477
 common_load_profile.py
+app.py
+static/rakurs-equipment-routes.js
+static/app-parallel-twin-20261125.js
+static/app.js
+static/app-stable-20261124.js
+templates/index.html
