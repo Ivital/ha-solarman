@@ -1939,9 +1939,16 @@ def run():
                             assert any(parse_qs(urlsplit(p).query).get("method")==["site-plan-v1"] and parse_qs(urlsplit(p).query).get("history_days")==["14"] and parse_qs(urlsplit(p).query).get("horizon_hours")==["12"] for _,p in server.calls if urlsplit(p).path=="/api/v1/battery/night-plan")
                             assert "Не команда керування" in night.inner_text()
                             night.screenshot(path=str(OUT/f"battery-night-plan-{width}-{theme}.png"))
-                            night.locator("input[type=number]").nth(1).fill("21")
-                            night.get_by_role("button",name="Розрахувати план заряджання").click()
-                            night.get_by_text("Недостатньо даних",exact=True).wait_for()
+                            night.get_by_label("SOC на початку заряджання, %",exact=True).fill("21")
+                            assert night.get_by_text("Параметри змінено. Повторіть розрахунок.",exact=True).is_visible(),night.inner_text()
+                            assert night.get_by_text("Сценарій енергетично можливий",exact=True).count()==0
+                            with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/battery/night-plan" and parse_qs(urlsplit(r.url).query).get("initial_soc")==["21"],timeout=15000) as missing_response:
+                                night.get_by_role("button",name="Розрахувати план заряджання").click()
+                            response=missing_response.value
+                            assert response.ok,(response.status,response.text())
+                            missing_report=response.json()
+                            assert missing_report["state"]=="insufficient_data" and missing_report["summary"] is None and missing_report["input_coverage"]["missing_load_hours"]==1,missing_report
+                            night.get_by_text("Недостатньо даних",exact=True).wait_for(timeout=5000)
                             assert "пропуски навантаження: 1" in night.inner_text()
                             assert night.get_by_text("Сценарій енергетично можливий",exact=True).count()==0
                             print("RAKURS_V166_SITE_PLAN_UI_NO_MISSING_FALLBACK=PASS")

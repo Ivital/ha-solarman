@@ -1874,8 +1874,17 @@ function renderNightPlan(cycle,host,passport){
   let rev=0;
   const fmt=(v,n=2)=>v==null?"—":pretty(Number(v),n);
   const manualKeys=["manual_pv_kwh","pv_first_hour","pv_last_hour"];
-  function invalidate(){manual.hidden=fields.pv_mode.value!=="manual";rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));}
-  for(const f of Object.values(fields))f.addEventListener("change",invalidate);
+  // Invalidate immediately on input, not on blur while the operator clicks Run.
+  // A subsequent change event for the same values (including passport input)
+  // must not shift layout or invalidate an already-started calculation.
+  const fieldSignature=()=>JSON.stringify(Object.values(fields).map(f=>f.value));
+  let inputSignature=fieldSignature();
+  function invalidate(){
+    const signature=fieldSignature();if(signature===inputSignature)return;
+    inputSignature=signature;manual.hidden=fields.pv_mode.value!=="manual";rev++;run.disabled=false;
+    out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));
+  }
+  for(const f of Object.values(fields)){f.addEventListener("input",invalidate);f.addEventListener("change",invalidate);}
   box.addEventListener("toggle",()=>{if(!box.open){rev++;run.disabled=false;}});
   run.onclick=async()=>{
     if(!current(cycle)||!box.open)return;
@@ -1885,11 +1894,12 @@ function renderNightPlan(cycle,host,passport){
       if(!field.value.trim()||field.validity?.valid===false){out.replaceChildren(createEmpty("Заповніть параметри","Необхідні явні характеристики АКБ та зарядного вікна."));return;}
       query.set(key,field.value);
     }
+    inputSignature=fieldSignature();
     const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Розрахунок енергетичного сценарію…"));
     try{
       query.set("method","site-plan-v1");
       const data=await api("/battery/night-plan?"+query);
-      if(!current(cycle)||token!==rev||!box.open)return;
+      if(!current(cycle)||token!==rev||!box.open||inputSignature!==fieldSignature())return;
       if(data.method!=="site-plan-v1"||data.counter_scope!=="branch_gross_sum_hypothesis"||data.aggregation_verified!==false||data.physical_limits_verified!==false||data.control_commands!==false||data.scenario_only!==true||!Array.isArray(data.hours)||data.hours.length!==Number(query.get("horizon_hours"))||data.history_days!==Number(query.get("history_days"))||!data.input_coverage){out.replaceChildren(createEmpty("План недоступний","Некоректний контракт серверного сценарію; старий алгоритм не підставляється."));return;}
       const coverage=data.input_coverage;
       if(!["history_hours","manual_load_hours","missing_load_hours","missing_pv_hours"].every(k=>Number.isInteger(coverage[k])&&coverage[k]>=0&&coverage[k]<=data.hours.length)||coverage.history_hours+coverage.manual_load_hours+coverage.missing_load_hours!==data.hours.length||coverage.manual_load_hours!==0){out.replaceChildren(createEmpty("План недоступний","Некоректне покриття сценарію."));return;}
