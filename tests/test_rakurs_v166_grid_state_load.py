@@ -160,6 +160,37 @@ class GridStateLoadTests(unittest.TestCase):
         self.assertIsNone(r["devices"][0]["differences_w"]["output_minus_ups"])
         self.assertEqual(r["devices"][1]["groups"]["output"]["state"],"available")
 
+    def test_load_interval_discovery_uses_completed_frame_and_strict_bounds(self):
+        from unittest.mock import patch
+        from standalone.common_load_profile import read_load_interval_comparison
+        lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)
+        devices=[dict(id=n,slot_no=n,modbus_address=n,kind="inverter",
+                      member_verified=1,transport_verified=1,serial_number=str(n),
+                      device_key="deye_inverter_"+str(n)) for n in (1,2)]
+        uid1="v100p_"+"a"*32+"_04";uid2="v100p_"+"b"*32+"_04"
+        at1=hi-timedelta(seconds=1);at2=hi-timedelta(seconds=11)
+        def query(sql,args):
+            self.assertIn("RIGHT(p.poll_uid,3)='_04'",sql)
+            self.assertIn("f.captured_at_utc < %s",sql)
+            self.assertIn("LIMIT 4",sql)
+            self.assertEqual(args[-2:],(lo,hi))
+            return [{"poll_uid":uid1,"at_utc":at1},{"poll_uid":uid2,"at_utc":at2}]
+        good={"state":"available","devices":[{"groups":{"output":{"state":"available"}}}]}
+        with patch("standalone.paired_snapshot.load_paired_snapshot",side_effect=[
+                {"state":"available","at":at1},{"state":"available","at":at2}]) as loader, \
+             patch("standalone.common_load_profile.load_comparison_report",side_effect=[
+                 {"state":"unavailable","reason":"outside_selected_interval"},good]):
+            r=read_load_interval_comparison(query,devices,lo,hi)
+        self.assertEqual(r["state"],"available")
+        self.assertEqual(r["selection_attempts"],2)
+        self.assertEqual(loader.call_args_list[0].args[2],at1)
+        self.assertEqual(loader.call_args_list[0].kwargs["batch_uid"],uid1)
+        self.assertEqual(loader.call_args_list[1].kwargs["batch_uid"],uid2)
+        with patch("standalone.paired_snapshot.load_paired_snapshot") as loader:
+            r=read_load_interval_comparison(lambda s,a:[{"poll_uid":uid1,"at_utc":hi}],devices,lo,hi)
+            loader.assert_not_called()
+        self.assertEqual(r["state"],"unavailable")
+
     def test_no_evidence_and_true_zero(self):
         lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)
         hist={"buckets":[{"start":lo,"end":hi,"state":"full","channels":{"load":{"mean_kw":0}}}]}

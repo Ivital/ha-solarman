@@ -1,8 +1,4 @@
-base=2fd32809743dd7152a9efd9af4ca62568b309477
-common_load_profile.py
+base=e49a7e3fba4f0c032a98956af209de06967b12f4
 app.py
-static/rakurs-equipment-routes.js
-static/app-parallel-twin-20261125.js
-static/app.js
-static/app-stable-20261124.js
-templates/index.html
+common_load_profile.py
+paired_snapshot.py

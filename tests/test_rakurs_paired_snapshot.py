@@ -172,6 +172,17 @@ class PairedSnapshotTests(unittest.TestCase):
         self.devices[0]["member_verified"]=0
         self.assertEqual(self.build()["state"],"unverified_pair")
 
+    def test_explicit_completed_batch_identity_does_not_change_live_discovery(self):
+        uid="v100p_"+"c"*32+"_04"
+        query=MagicMock(return_value=[])
+        r=ps.load_paired_snapshot(query,self.devices,NOW,batch_uid=uid,site_fields=True)
+        self.assertEqual(r["state"],"incomplete_batch")
+        self.assertEqual(query.call_count,1)
+        self.assertEqual(query.call_args.args[1],tuple(uid[:-2]+f"{n:02d}" for n in range(1,5)))
+        query.reset_mock()
+        self.assertEqual(ps.load_paired_snapshot(query,self.devices,NOW,batch_uid=uid[:-2]+"01")["state"],"invalid_completed_batch_uid")
+        query.assert_not_called()
+
     def test_bounded_queries_and_no_older_batch_substitution(self):
         q=MagicMock(side_effect=[[{"poll_uid":BATCH+"_08"}],self.frames,self.raw,self.evidence])
         self.assertEqual(ps.load_paired_snapshot(q,self.devices,NOW)["state"],"available")

@@ -330,20 +330,27 @@ def build_report(devices, batch, frames, raw, evidence, now, *, site_fields=Fals
     return report
 
 
-def load_paired_snapshot(query, devices, now, *, site_fields=False):
+def load_paired_snapshot(query, devices, now, *, site_fields=False, batch_uid=None):
     """Four bounded SQL reads, using exact UIDs and frame IDs after discovery."""
     pair=physical_pair(devices)
     if pair is None:
         return unavailable("unverified_pair")
     # Only the commissioned pair owns this endpoint. Bound discovery by
     # device and time; exact UID reads below still reject foreign frames.
-    latest=query("SELECT poll_uid FROM rakurs_modbus_poll_runs FORCE INDEX (ix_modbus_poll_device_time) "
-                 "WHERE device_id IN (%s,%s) AND observed_at_utc BETWEEN %s AND %s "
-                 "AND (LEFT(poll_uid,5)='v96p_' OR LEFT(poll_uid,6)='v100p_') ORDER BY id DESC LIMIT 1",
-                 (*pair,now-timedelta(seconds=MAX_AGE),now))
-    if not latest:
-        return unavailable("no_fresh_batch")
-    uid=latest[0]["poll_uid"]
+    if batch_uid is None:
+        latest=query("SELECT poll_uid FROM rakurs_modbus_poll_runs FORCE INDEX (ix_modbus_poll_device_time) "
+                     "WHERE device_id IN (%s,%s) AND observed_at_utc BETWEEN %s AND %s "
+                     "AND (LEFT(poll_uid,5)='v96p_' OR LEFT(poll_uid,6)='v100p_') ORDER BY id DESC LIMIT 1",
+                     (*pair,now-timedelta(seconds=MAX_AGE),now))
+        if not latest:
+            return unavailable("no_fresh_batch")
+        uid=latest[0]["poll_uid"]
+    else:
+        # The historical caller explicitly discovers a completed wide batch.
+        # The normal live discovery, CRC, time and identity gates stay intact.
+        if not isinstance(batch_uid,str) or not re.fullmatch(r"v100p_[0-9a-f]{32}_04",batch_uid):
+            return unavailable("invalid_completed_batch_uid")
+        uid=batch_uid
     if not isinstance(uid,str) or not UID.fullmatch(uid):
         return unavailable("invalid_batch_identity")
     batch=uid.rsplit("_",1)[0]

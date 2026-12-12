@@ -666,3 +666,56 @@ def load_comparison_report(paired,lo,hi):
         result.append({"slot":slot,"groups":groups,"differences_w":differences})
     return {**base,"state":"available" if any(g["state"]=="available" for d in result for g in d["groups"].values()) else "unavailable",
             "batch_id":paired["batch_id"],"wire_verified":True,"first_at":first,"at":last,"devices":result}
+
+
+def read_load_interval_comparison(query,devices,lo,hi):
+    """Discover only terminal wide frames in the exact selected UTC5 interval."""
+    from .paired_snapshot import physical_pair,load_paired_snapshot
+    if hi-lo!=STEP or physical_pair(devices) is None:
+        return load_comparison_report({"state":"unverified_pair_or_interval"},lo,hi)
+    # Poll discovery remains bounded by the indexed device/time range;
+    # the actual terminal frame timestamp, not insertion order, sets the cutoff.
+    candidates=query(
+        "SELECT p.poll_uid,f.captured_at_utc AS at_utc "
+        "FROM rakurs_modbus_poll_runs p FORCE INDEX (ix_modbus_poll_device_time) "
+        "JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id "
+        "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+        "WHERE p.device_id=2 AND p.observed_at_utc BETWEEN %s AND %s "
+        "AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3)='_04' "
+        "AND p.slave_id=2 AND p.status='complete' AND p.quality='good' "
+        "AND p.ingest_source='rakurs_full_scan' AND p.request_count=p.response_count "
+        "AND p.response_count>0 AND p.exception_count=0 "
+        "AND f.status='ok' AND f.function_code=3 AND f.start_address=210 AND f.requested_count=8 "
+        "AND f.captured_at_utc >= %s AND f.captured_at_utc < %s "
+        "ORDER BY f.captured_at_utc DESC,p.id DESC LIMIT 4",
+        (lo-timedelta(seconds=5),hi+timedelta(seconds=5),lo,hi))
+    partial=None
+    reason="no_completed_batch_in_interval"
+    seen=set()
+    attempts=0
+    for candidate in candidates:
+        uid,at=candidate["poll_uid"],candidate["at_utc"]
+        if not lo<=at<hi or uid in seen:
+            continue
+        seen.add(uid)
+        attempts+=1
+        # Reference the terminal frame itself. This is historical validation,
+        # not a live freshness relaxation or selection from a different interval.
+        paired=load_paired_snapshot(query,devices,at,site_fields=True,batch_uid=uid)
+        if paired.get("state")=="available" and paired.get("at")!=at:
+            reason="terminal_timestamp_mismatch"
+            continue
+        result=load_comparison_report(paired,lo,hi)
+        result["selection_attempts"]=attempts
+        result["selection_method"]="completed_wide_terminal_v1"
+        if result["state"]=="available":
+            if all(g["state"]=="available" for d in result["devices"] for g in d["groups"].values()):
+                return result
+            if partial is None:
+                partial=result
+        else:
+            reason=result.get("reason","invalid_batch")
+    if partial is not None:
+        return {**partial,"selection_attempts":attempts}
+    return {**load_comparison_report({"state":reason},lo,hi),
+            "selection_attempts":attempts,"selection_method":"completed_wide_terminal_v1"}
