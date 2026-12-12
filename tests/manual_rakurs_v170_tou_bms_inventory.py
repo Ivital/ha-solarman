@@ -15,28 +15,33 @@ ADDRESSES = sorted({*range(146, 178), 98, 102, 108, 109, 111,
 # FC3 raw candidates are not decoded proof. Retain all observed metadata.
 LOOKBACK_DAYS = 14
 BATCH_SIZE = 8
-SQL = """
-SELECT /*+ MAX_EXECUTION_TIME(2000) */ latest.frame_id,latest.poll_id,
-       latest.observed_at_utc,latest.register_address,latest.raw_uint16,
-       latest.quality,latest.ingest_source
-FROM JSON_TABLE(%s,'$[*]' COLUMNS (address INT PATH '$')) AS cat
-JOIN LATERAL (
-    SELECT r.frame_id,r.poll_id,r.observed_at_utc,r.register_address,
-           r.raw_uint16,r.quality,r.ingest_source
-    FROM rakurs_modbus_register_samples r FORCE INDEX (ix_raw_register_device_time)
-    WHERE r.device_id=%s AND r.function_code=3 AND r.register_address=cat.address
-      AND r.observed_at_utc >= %s AND r.observed_at_utc <= %s
-    ORDER BY r.observed_at_utc DESC LIMIT 1
-) AS latest ON TRUE
-ORDER BY latest.register_address
+# Independent constant-key range lookups avoid the lateral join optimizer
+# entirely. The outer UNION only processes at most BATCH_SIZE candidate rows.
+POINT_SQL = """
+(SELECT r.frame_id,r.poll_id,r.observed_at_utc,r.register_address,
+        r.raw_uint16,r.quality,r.ingest_source
+ FROM rakurs_modbus_register_samples r FORCE INDEX (ix_raw_register_device_time)
+ WHERE r.device_id=%s AND r.function_code=3 AND r.register_address=%s
+   AND r.observed_at_utc >= %s AND r.observed_at_utc <= %s
+ ORDER BY r.observed_at_utc DESC LIMIT 1)
 """
+
+def raw_query(batch, device_id, start, end):
+    if not 1 <= len(batch) <= BATCH_SIZE:
+        raise ValueError("Invalid raw batch")
+    sql = ("SELECT /*+ MAX_EXECUTION_TIME(2000) */ * FROM (" +
+           " UNION ALL ".join([POINT_SQL] * len(batch)) +
+           ") AS candidates ORDER BY register_address")
+    args = tuple(v for address in batch for v in (device_id, address, start, end))
+    return sql, args
 
 def raw_batches(web, device_id, start, end):
     for pos in range(0, len(ADDRESSES), BATCH_SIZE):
         batch = ADDRESSES[pos:pos+BATCH_SIZE]
         began = perf_counter()
         try:
-            result = web.rows(SQL, (json.dumps(batch), device_id, start, end))
+            sql, args = raw_query(batch, device_id, start, end)
+            result = web.rows(sql, args)
         except Exception as exc:
             emit("RAW_BATCH_FAILED", {"device_id": device_id, "addresses": batch,
                                       "error": type(exc).__name__, "detail": str(exc)})
