@@ -941,6 +941,14 @@ def load_profile():
                     "start":start,"end":end,"method":METHOD,"scope":"common_eight_stream_estimate",
                     "estimated":True,"aggregation_verified":False,"frames":[],"hours":[],"band":[],
                     "days":[(day-timedelta(days=n)).date().isoformat() for n in range(6,-1,-1)]}
+        if grid_only:
+            perf=report.get("archive_performance") or {}
+            timings=g.setdefault("analytics_timings",{})
+            for label,key in (("grid_history","history_ms"),("grid_evidence","evidence_ms"),
+                              ("grid_classify","classification_ms")):
+                value=perf.get(key)
+                if isinstance(value,(int,float)) and value>=0:
+                    timings[label]=value
         return jsonify(serialize(report))
     days = [(day - timedelta(days=n)).date().isoformat() for n in range(6, -1, -1)]
     result = {"start": start, "end": end, "days": days, "hours": [], "band": [], "frames": []}

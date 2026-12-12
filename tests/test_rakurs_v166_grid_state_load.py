@@ -71,6 +71,34 @@ class GridStateLoadTests(unittest.TestCase):
         self.assertEqual(r["states"]["unknown"]["seconds"],300)
         self.assertEqual(r["states"]["all_low"]["seconds"],0)
 
+    def test_primary_join_hint_preserves_every_left_join_predicate(self):
+        lo=datetime(2026,12,11);hi=lo+timedelta(days=1)
+        from standalone.common_load_profile import GRID_ADDRESSES
+        def capture(prefer):
+            calls=[]
+            def query(sql,args):
+                calls.append((sql,args))
+                if len(calls)==1:
+                    return [dict(field_id=i+1,mapping_revision="a"*64,signal_id=None,
+                        start_address=GRID_ADDRESSES[k],word_count=1,field_key=k,unit=GRID_FIELDS[k])
+                        for i,k in enumerate(GRID_FIELDS)]
+                return [dict(frame_id=None,at_utc=lo,value_decimal=0,poll_uid=None)]
+            data=grid_evidence_rows(query,"serial",lo,hi,primary_joins=prefer)
+            return calls,data
+        old,a=capture(False)
+        new,b=capture(True)
+        self.assertEqual(a,b)
+        self.assertEqual(len(old),len(new))
+        for (x,px),(y,py) in zip(old,new):
+            self.assertEqual(px,py)
+            for table,alias in (("rakurs_decoded_evidence","e"),("rakurs_modbus_frames","f"),
+                                ("rakurs_modbus_poll_runs","p"),("rakurs_modbus_poll_fingerprints","fp")):
+                y=y.replace("LEFT JOIN "+table+" "+alias+" FORCE INDEX (PRIMARY)",
+                            "LEFT JOIN "+table+" "+alias)
+            self.assertEqual(x,y)
+        self.assertEqual(new[1][0].count("FORCE INDEX (PRIMARY)"),5)
+        self.assertEqual(grid_state_report(b,{"buckets":[]},lo,hi,hi)["states"]["unknown"]["seconds"],86400)
+
     def test_ct_reader_uses_commissioned_sparse_signed32(self):
         from standalone.commission_power_fields import definitions
         lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)

@@ -244,11 +244,15 @@ def load_profile(open_db,devices,day,*,grid_state=False):
     from .energy_period_rollup import utc_midnight
     from .energy_rollup_store import read_records
     lo,hi=utc_midnight(day),utc_midnight(day+timedelta(days=1))
+    history_started=monotonic()
     history=profile_history(open_db,devices,lo,hi,os.environ.get("RAKURS_HISTORY_CACHE_FILE"))
+    history_ms=round((monotonic()-history_started)*1000,2)
     if grid_state:
         import pymysql
         try:
-            return read_grid_state(open_db,devices,lo,hi,history)
+            report=read_grid_state(open_db,devices,lo,hi,history)
+            report.setdefault("archive_performance",{})["history_ms"]=history_ms
+            return report
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError) as exc:
             errno=exc.args[0] if isinstance(exc,pymysql.MySQLError) and exc.args and isinstance(exc.args[0],int) else None
             reason="sql_timeout" if errno in (3024,1317) else "database_read_error" if isinstance(exc,pymysql.MySQLError) else "query_budget" if isinstance(exc,TimeoutError) else "evidence_contract"
@@ -420,8 +424,13 @@ CT_WORD_OFFSETS=(0,89)
 CT_METHOD="master_external_ct_signed_frames_v1"
 
 
-def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=GRID_ADDRESSES,word_offsets=(0,),slot=1):
-    """Bounded PK range reads; retain invalid records rather than join them away."""
+def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=GRID_ADDRESSES,word_offsets=(0,),slot=1,primary_joins=False):
+    """Bounded PK range reads; retain invalid records rather than join them away.
+
+    For grid-state-only, prefer exact PK joins to evidence, frame, poll and
+    fingerprint; the LEFT JOIN predicates and invalid-row barriers stay intact.
+    """
+    pk=" FORCE INDEX (PRIMARY)" if primary_joins else ""
     if type(slot) is not int or slot not in (1,2):
         raise ValueError("Unknown physical slot")
     suffix="_01" if slot==1 else "_02"
@@ -456,18 +465,18 @@ def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=G
             "AND s.ingest_source='rakurs_verified_decoder' AND s.value_decimal IS NOT NULL "
             "THEN f.id ELSE NULL END AS frame_id,s.observed_at_utc AS at_utc,s.value_decimal,p.poll_uid "
             "FROM rakurs_modbus_field_samples s FORCE INDEX (PRIMARY) "
-            "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=s.device_id AND e.field_id=s.field_id "
+            "LEFT JOIN rakurs_decoded_evidence e"+pk+" ON e.device_id=s.device_id AND e.field_id=s.field_id "
             "AND e.observed_at_utc=s.observed_at_utc AND e.mapping_revision=%s AND e.signal_id <=> %s "
-            "LEFT JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
+            "LEFT JOIN rakurs_modbus_frames f"+pk+" ON f.id=e.frame_id AND f.poll_id=e.poll_id "
             "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
             "AND f.status='ok' AND f.function_code=3 AND f.start_address=584 AND f.requested_count=125 "
-            "LEFT JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
+            "LEFT JOIN rakurs_modbus_poll_runs p"+pk+" ON p.id=f.poll_id AND p.device_id=f.device_id "
             "AND p.observed_at_utc BETWEEN %s AND %s "
             "AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3)='"+suffix+"' "
             "AND p.status='complete' AND p.quality='good' AND p.ingest_source='rakurs_full_scan' "
             "AND p.slave_id="+str(slot)+" AND p.transport IN ('gateway','modbus-tcp') AND p.response_count>0 "
             "AND p.request_count=p.response_count AND p.exception_count=0 "
-            "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+            "LEFT JOIN rakurs_modbus_poll_fingerprints fp"+pk+" ON fp.poll_id=p.id "
             "WHERE s.device_id="+str(slot)+" AND s.field_id=%s AND s.observed_at_utc BETWEEN %s AND %s "
             "ORDER BY s.observed_at_utc LIMIT 15001",
             (b["mapping_revision"],b["signal_id"],lower,upper,b["field_id"],lower,upper))
@@ -506,12 +515,17 @@ def read_grid_state(open_db,devices,lo,hi,history):
                 calls+=1
                 cur.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(ms)+") */ "+sql[7:],args)
                 return list(cur.fetchall())
-            data=grid_evidence_rows(query,pair[1]["serial_number"],lower,upper)
+            evidence_started=monotonic()
+            data=grid_evidence_rows(query,pair[1]["serial_number"],lower,upper,primary_joins=True)
+            evidence_ms=round((monotonic()-evidence_started)*1000,2)
+        classify_started=monotonic()
         report=grid_state_report(data,history,lo,hi,now)
+        classification_ms=round((monotonic()-classify_started)*1000,2)
         report["archive_performance"]={"select_calls":calls,"rows":len(data),
+            "evidence_ms":evidence_ms,"classification_ms":classification_ms,
             "unverified_rows":sum(r["frame_id"] is None for r in data),
             "elapsed_ms":round((monotonic()-began)*1000,2),
-            "strategy":"indexed_four_field_ranges_v1"}
+            "strategy":"indexed_four_field_primary_joins_v2"}
         return report
     finally:
         try:
