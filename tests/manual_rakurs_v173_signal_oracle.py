@@ -6,6 +6,7 @@ exact equality in the first production A/B; retain the current outer gates.
 import json
 from time import perf_counter
 from collections import Counter
+from copy import deepcopy
 from standalone import app as m
 
 def emit(name,data):
@@ -38,10 +39,11 @@ def run():
         start=perf_counter()
         result=read(sql,params)
         if "AS latest_signal" in sql:
-            captures.append(("parallel",sql,tuple(params),result,(perf_counter()-start)*1000))
+            kind="selected" if "m.raw_value" in sql else "parallel"
+            captures.append((kind,sql,tuple(params),deepcopy(result),(perf_counter()-start)*1000))
         elif ("STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY)" in sql
               and "mx.observed_at_utc DESC LIMIT 1" in sql):
-            captures.append(("selected",sql,tuple(params),result,(perf_counter()-start)*1000))
+            captures.append(("selected",sql,tuple(params),deepcopy(result),(perf_counter()-start)*1000))
         return result
     try:
         m.rows=capture
@@ -59,13 +61,24 @@ def run():
         summary=[]
         for kind,sql,params,old,old_ms in captures:
             start=perf_counter()
-            pairs=(list(zip(params[::2],params[1::2])) if kind=="parallel"
-                   else [(params[0],k) for k in params[2:]])
-            keys=tuple(sorted({k for _,k in pairs}))
-            catalog=read("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN ("+
-                         ",".join(["%s"]*len(keys))+")",keys)
-            lookup={r["signal_key"]:r["id"] for r in catalog}
-            ids=[(did,lookup[k]) for did,k in pairs if k in lookup]
+            numeric="WHERE mx.device_id=%s AND mx.signal_id=%s" in sql
+            if numeric:
+                count=sql.count("AS latest_signal")
+                ids=list(zip(params[:2*count:2],params[1:2*count:2]))
+                extra=params[2*count:]
+                signal_ids=tuple(dict.fromkeys(sid for _,sid in ids))
+                catalog=read("SELECT id,signal_key FROM rakurs_signals WHERE id IN ("+
+                             ",".join(["%s"]*len(signal_ids))+")",signal_ids)
+                lookup={r["signal_key"]:r["id"] for r in catalog}
+            else:
+                pairs=(list(zip(params[::2],params[1::2])) if kind=="parallel"
+                       else [(params[0],k) for k in params[2:]])
+                keys=tuple(sorted({k for _,k in pairs}))
+                catalog=read("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN ("+
+                             ",".join(["%s"]*len(keys))+")",keys)
+                lookup={r["signal_key"]:r["id"] for r in catalog}
+                ids=[(did,lookup[k]) for did,k in pairs if k in lookup]
+                extra=params[2:] if kind=="selected" else ()
             if not ids:
                 raise ValueError("Missing signal catalog")
             raw=",mx.raw_value" if kind=="selected" else ""
@@ -81,7 +94,6 @@ def run():
                         "m.quality,m.observed_at_utc,m.ingest_source FROM (")
                 suffix=(") AS m STRAIGHT_JOIN rakurs_signals s ON s.id=m.signal_id "+
                         sql[sql.index("WHERE (NOT (m.ingest_source"):])
-                extra=params[2:]
             else:
                 pre,sep,rest=sql.partition("FROM (")
                 if not sep:raise ValueError("Missing derived table")
@@ -89,7 +101,6 @@ def run():
                 if not sep:raise ValueError("Missing outer evidence")
                 prefix=pre+"FROM ("
                 suffix=") AS m "+suf
-                extra=()
             args=tuple(v for pair in ids for v in pair)
             candidate=read(prefix+" UNION ALL ".join(branch for _ in ids)+suffix,args+extra)
             new_ms=(perf_counter()-start)*1000

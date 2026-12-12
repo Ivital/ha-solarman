@@ -195,6 +195,8 @@ class ParallelApiTests(unittest.TestCase):
             if "FROM rakurs_devices AS d" in sql:
                 return [dict(item, slot_no=item.get("slot_no", i + 1))
                         for i, item in enumerate(self.fake_devices)]
+            if sql.startswith("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN"):
+                return [{"id":i+1,"signal_key":k} for i,k in enumerate(params)]
             if "FROM rakurs_samples AS m" in sql or "AS latest_signal" in sql:
                 return [{
                     "signal_key": "pv_power", "label_uk": "Генерація PV",
@@ -259,7 +261,7 @@ class ParallelApiTests(unittest.TestCase):
         self.assertIsNone(payload["total_values"])
         query = next((q for q, params in self.db_calls
                       if "AS latest_signal" in q), "")
-        self.assertIn("mx.device_id=%s AND mx.signal_id=k.id", query)
+        self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=%s", query)
         self.assertNotIn("m.quality=", query)
         self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", query)
         self.assertFalse(any("INSERT " in sql or "UPDATE " in sql
@@ -273,7 +275,7 @@ class ParallelApiTests(unittest.TestCase):
         original=module.rows.side_effect
         def query(sql,params=()):
             if "AS latest_signal" in sql:
-                pairs=[(did,key) for did in (21,22) for key in module.PARALLEL_SIGNAL_KEYS]
+                pairs=[(did,i+1) for did in (21,22) for i,_ in enumerate(module.PARALLEL_SIGNAL_KEYS)]
                 self.assertEqual(params,tuple(v for pair in pairs for v in pair))
                 self.assertEqual(sql.count("AS latest_signal"),len(pairs))
                 self.assertEqual(sql.count("UNION ALL"),len(pairs)-1)
@@ -296,7 +298,7 @@ class ParallelApiTests(unittest.TestCase):
         self.assertIsNone(p["devices"][1]["values"]["pv_power"]["value_decimal"])
         self.assertTrue(p["devices"][0]["values"]["pv_power"]["observed_at_utc"].endswith(".000785Z"))
         self.assertTrue(p["devices"][1]["values"]["pv_power"]["observed_at_utc"].endswith(".000786Z"))
-        self.assertEqual(len(self.db_calls),1)
+        self.assertEqual(len(self.db_calls),2)
 
     def test_batch_snapshot_requires_authentication(self):
         response=module.app.test_client().get("/api/v1/parallel/snapshot")
@@ -460,6 +462,8 @@ class ParallelApiTests(unittest.TestCase):
 
         def mixed_rows(sql, params=()):
             observed.append((sql, params))
+            if sql.startswith("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN"):
+                return [{"id":i+1,"signal_key":k} for i,k in enumerate(params)]
             return [{"signal_key":"pv_power","unit":"кВт","quality":"simulated",
                      "value_decimal":Decimal("5.1")}] if "m.value_decimal" in sql else []
 
@@ -478,10 +482,9 @@ class ParallelApiTests(unittest.TestCase):
             home = self.client.get("/")
             self.assertEqual(home.status_code, 200)
             self.assertIn(">5.1<", home.get_data(as_text=True))
-            latest_sql, latest_params = next((q,p) for q,p in observed if "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY)" in q)
-            self.assertIn("m.device_id=%s AND m.signal_id=s.id", latest_sql)
-            self.assertIn("mx.device_id=%s AND mx.signal_id=s.id", latest_sql)
-            self.assertEqual(latest_params, (21,21,"pv_power"))
+            latest_sql, latest_params = next((q,p) for q,p in observed if "AS latest_signal" in q)
+            self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=%s", latest_sql)
+            self.assertEqual(latest_params, (21,1,"pv_power"))
             self.assertIn("NOT (m.ingest_source <=> 'rakurs_verified_decoder') OR EXISTS", latest_sql)
             self.assertIn("e.mapping_revision=b.mapping_revision", latest_sql)
             self.assertNotIn("m.quality='good'", latest_sql)
