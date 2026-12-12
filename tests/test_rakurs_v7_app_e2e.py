@@ -857,6 +857,33 @@ class Handler(BaseHTTPRequestHandler):
                 {"field_key":"p3_0016","field_name":"(unnamed switch)","field_name_uk":"Дозвіл увімкнення інвертора","group_name":"Control","registers_json":"[80]","value_text":"Switch enabled","coverage_state":"fresh","physical_verified":1},
                 {"field_key":"p3_0246","field_name":"Battery 1 Voltage","field_name_uk":"Модуль 1 · Напруга","group_name":"Battery 1","group_name_uk":"Батарейний модуль 1","registers_json":"[10040]","value_decimal":None,"value_text":None,"coverage_state":"missing","missing_reason":"extended_battery_unavailable","missing_reason_uk":"Розширений батарейний протокол недоступний"}],
                 "missing_reasons":{"extended_battery_unavailable":1}})
+        elif path == "/api/v1/parallel/wide-review":
+            uid="v100p_"+"a"*32+"_04"
+            cycle=args.get("cycle",[None])[0]
+            if cycle is not None and cycle!=uid:
+                self.reply({"state":"PARTIAL","reason":"archive_cycle_not_found_or_incomplete","cycle":cycle})
+                return
+            row={"signal":"load_power","start_address":653,"at":MEASURED,
+                 "raw_words":[0],"decoded":"0","stored":"0","unit":"W",
+                 "stored_quality":"good","stored_source":"rakurs_verified_decoder",
+                 "mapping_revision":"a"*64,"paired_projection":"0",
+                 "projection_state":"PASS","state":"PASS","reason":"exact_raw_decode_db_match"}
+            self.reply({"state":"PARTIAL","scope":"exact_completed_wide_cycle_enabled_bindings",
+                        "cycle":uid,"review_mode":"archive" if cycle else "recent",
+                        "first_at":MEASURED,"last_at":MEASURED,"covered_bindings":3,
+                        "profile_enabled":4,"span_seconds":1.2,"counts":{"PASS":1,"PARTIAL":1,"FAIL":1},
+                        "projection_counts":{"PASS":1,"not_projected":2},
+                        "frames":[{"slot":1,"frame_id":11,"poll_id":12,"function_code":3,
+                                   "start":584,"requested":125,"raw_words":125,"at":MEASURED,
+                                   "words":[0]*125}],
+                        "fields":[dict(row,slot=1,field="p3_0211"),
+                                  dict(row,slot=2,field="p3_0211",stored=None,state="PARTIAL",
+                                       paired_projection=None,projection_state="not_projected",
+                                       reason="exact_sample_or_evidence_missing"),
+                                  dict(row,slot=2,field="p3_0156",stored="1",state="FAIL",
+                                       paired_projection=None,projection_state="not_projected",
+                                       reason="decoded_field_mismatch")],
+                        "outside_cycle":[{"slot":1,"field":"p3_9999"}]})
         elif path == "/api/v1/parallel/raw-latest":
             self.reply({"total":2,"catalog_addresses":1280,"observed_addresses":2,
                         "raw_registers":[{"register_address":672,"function_code":3,"raw_uint16":510,"observed_at_utc":MEASURED},
@@ -2038,6 +2065,51 @@ def run():
                             assert "Розширений батарейний протокол недоступний" in page.locator(".modbus-table tbody").inner_text()
                             page.get_by_label("Стан декодування").select_option("")
                             assert "Дозвіл увімкнення інвертора" in page.locator(".modbus-table tbody").inner_text()
+                            # One real Chromium interaction scenario for the new
+                            # opt-in panel, without duplicating it in four modes.
+                            if width==1440 and theme=="light":
+                                review=page.locator(".wide-cycle-review")
+                                assert not review.get_attribute("open")
+                                review.locator("summary").first.click()
+                                uid=review.get_by_label("UID архівного циклу")
+                                latest_button=review.get_by_role("button",name="Останній завершений",exact=True)
+                                exact_button=review.get_by_role("button",name="Перевірити UID",exact=True)
+                                uid.fill("invalid")
+                                exact_button.click()
+                                assert "Введіть точний UID" in review.inner_text()
+                                with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/parallel/wide-review" and not urlsplit(r.url).query) as recent:
+                                    latest_button.click()
+                                assert recent.value.status==200
+                                table=review.locator("table")
+                                table.wait_for(state="visible")
+                                assert table.locator("tbody tr").count()==3
+                                assert uid.input_value()=="v100p_"+"a"*32+"_04"
+                                assert "0 W" in table.inner_text()
+                                device=review.get_by_label("Інвертор інженерної звірки")
+                                result=review.get_by_label("Результат інженерної звірки")
+                                device.select_option("2")
+                                assert table.locator("tbody tr").count()==2
+                                result.select_option("FAIL")
+                                assert table.locator("tbody tr").count()==1
+                                assert "decoded_field_mismatch" in table.inner_text()
+                                result.select_option("PARTIAL")
+                                assert table.locator("tbody tr").count()==1
+                                assert "exact_sample_or_evidence_missing" in table.inner_text()
+                                device.select_option("")
+                                result.select_option("outside")
+                                assert "p3_9999" in table.inner_text()
+                                result.select_option("")
+                                with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/parallel/wide-review" and "cycle=" in r.url) as exact:
+                                    exact_button.click()
+                                assert exact.value.status==200
+                                review.get_by_text("Цикл: ",exact=False).filter(has_text="archive").wait_for()
+                                uid.fill("v100p_"+"b"*32+"_04")
+                                with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/parallel/wide-review" and "cycle=" in r.url):
+                                    exact_button.click()
+                                review.get_by_text("Результат: PARTIAL · archive_cycle_not_found_or_incomplete",exact=True).wait_for()
+                                assert review.locator("table").count()==0
+                                review.locator("summary").first.click()
+                                print("RAKURS_WIDE_REVIEW_BROWSER_CONTROLS=PASS")
                         if route=="inverter":
                             options=page.get_by_label("Показник обладнання").locator("option").evaluate_all("els=>els.map(e=>e.value)")
                             assert all(k in options for k in ["output_l1_voltage","output_l2_voltage","output_l3_voltage","output_frequency"])

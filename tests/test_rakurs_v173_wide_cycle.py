@@ -5,6 +5,7 @@ from decimal import Decimal as D
 from datetime import datetime
 import sys
 import unittest
+from unittest.mock import patch
 root=Path(__file__).resolve().parents[1]/"deploy/rakurs"
 sys.path.insert(0,str(root))
 spec=importlib.util.spec_from_file_location("g7_evidence",root/"standalone/ops/accept_v173_wide_cycle.py")
@@ -43,4 +44,43 @@ class WideCycleEvidenceTest(unittest.TestCase):
     def test_sentinel_cannot_publish_good(self):
         self.d["state"]="sentinel"
         self.assertEqual(self.compare(),"FAIL")
+class WideReviewEndpointTest(unittest.TestCase):
+    def test_admin_and_explicit_archive_scope(self):
+        from standalone import app as m,paired_snapshot as pair
+        from flask import g
+        uid="v100p_"+"a"*32+"_04"
+        for query,role,status in (("", "viewer",403),("?cycle=bad","admin",400),
+                                  ("?device=other","admin",400),("?cycle=" + uid+"&cycle="+uid,"admin",400)):
+            with m.app.test_request_context("/api/v1/parallel/wide-review"+query):
+                g.rakurs_user={"role":role}
+                with patch.object(pair,"wide_cycle_report") as read:
+                    with self.assertRaises(Exception) as error:
+                        m.parallel_wide_review()
+                    self.assertEqual(error.exception.code,status)
+                    read.assert_not_called()
+        for query,cycle,archived in (("",None,False),("?cycle="+uid,uid,True)):
+            with m.app.test_request_context("/api/v1/parallel/wide-review"+query):
+                g.rakurs_user={"role":"admin"}
+                with patch.object(pair,"wide_cycle_report",return_value={"state":"PARTIAL","reason":"no_cycle"}) as read:
+                    result=m.parallel_wide_review().get_json()
+                self.assertEqual(result["state"],"PARTIAL")
+                read.assert_called_once_with(m,cycle,archived=archived)
+
+    def test_missing_archive_is_not_a_live_claim(self):
+        from standalone import app as m,paired_snapshot as pair
+        from unittest.mock import MagicMock
+        cursor=MagicMock()
+        cursor.fetchone.return_value={"limit_ms":0}
+        db=MagicMock()
+        db.cursor.return_value.__enter__.return_value=cursor
+        now=datetime(2026,12,13)
+        with patch.object(m,"conn",return_value=db),patch.object(m,"one",side_effect=[{"utc":now},None]), \
+             patch.object(m,"parallel_registered_devices",return_value=[]),patch.object(pair,"physical_pair",return_value={1:{},2:{}}), \
+             patch.object(pair,"load_paired_snapshot") as live:
+            result=pair.wide_cycle_report(m,"v100p_"+"a"*32+"_04",archived=True)
+        self.assertEqual(result["reason"],"archive_cycle_not_found_or_incomplete")
+        live.assert_not_called()
+        db.rollback.assert_called_once()
+        cursor.execute.assert_called_with("SET SESSION MAX_EXECUTION_TIME=%s",(0,))
+
 if __name__=="__main__":unittest.main()

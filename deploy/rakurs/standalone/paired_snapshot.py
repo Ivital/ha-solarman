@@ -509,3 +509,229 @@ def apply_coherent_core(devices, report, annotate, now):
             row = dict(sample)
             annotate(row, now)
             values[key] = row
+
+
+# Explicit engineering review; not called by live snapshot or acquisition.
+WIDE_REVIEW_MAX_BINDINGS=2000
+WIDE_REVIEW_UID=re.compile(r"v100p_[0-9a-f]{32}_04")
+
+def compare_wide_binding(binding, frame, decoded, stored):
+    """Distinguish absent/invalid evidence from actual mismatch."""
+    from .verified_decode import dashboard_value,parse_json
+    evidence=stored.get("evidence_frame_id")
+    present=stored.get("sample_stamp") is not None
+    if decoded is None:
+        return "PARTIAL","identity_or_mapping_not_confirmed"
+    if decoded["state"]!="good":
+        if present or evidence is not None:
+            return "FAIL","invalid_raw_has_persisted_value"
+        return "PARTIAL",decoded["state"]
+    if not present or evidence is None:
+        return "PARTIAL","exact_sample_or_evidence_missing"
+    if (stored["evidence_frame_id"]!=frame["frame_id"] or
+            stored["evidence_poll_id"]!=frame["poll_id"] or
+            stored["evidence_revision"]!=decoded["mapping_revision"] or
+            stored["evidence_signal_id"]!=binding["signal_id"] or
+            stored["sample_stamp"]!=frame["captured_at_utc"] or
+            stored["sample_quality"]!="good" or stored["sample_source"]!=DECODER):
+        return "FAIL","provenance_mismatch"
+    if (stored["sample_decimal"]!=decoded["value_decimal"] or
+            stored["sample_text"]!=decoded["value_text"] or
+            parse_json(stored["sample_words"])!=decoded["words"]):
+        return "FAIL","decoded_field_mismatch"
+    if binding["signal_id"] is not None:
+        expected=dashboard_value(decoded["value_decimal"],binding["field_unit"],binding["signal_unit"])
+        if stored.get("signal_stamp") is None:
+            return "PARTIAL","dashboard_sample_missing"
+        if (stored["signal_stamp"]!=frame["captured_at_utc"] or
+                stored["signal_decimal"]!=expected or
+                stored["signal_quality"]!="good" or stored["signal_source"]!=DECODER):
+            return "FAIL","dashboard_sample_mismatch"
+    return "PASS","exact_raw_decode_db_match"
+
+
+def wide_cycle_report(m, cycle=None, *, archived=False, budget_seconds=10):
+    """Operator review of one exact completed cycle using today's bindings.
+
+    Archive mode checks the cycle against its own end time, never against a
+    fake live freshness clock. All live callers continue to use real UTC.
+    The request owns the connection, rolls back and restores session limits.
+    """
+    from collections import Counter
+    from time import monotonic
+    from .decoder_worker import FRAME_SQL, verified_frame, identity_for
+    from .verified_decode import binding_span,decode_binding,parse_json,DecodeError
+    begin=monotonic()
+    def check_budget():
+        if monotonic()-begin>budget_seconds:
+            raise TimeoutError("V173 evidence budget exceeded")
+
+    db=m.conn()
+    with db.cursor() as cur:
+        cur.execute("SELECT @@session.max_execution_time AS limit_ms")
+        old_limit=cur.fetchone()["limit_ms"]
+        try:
+            cur.execute("SET SESSION MAX_EXECUTION_TIME=1500")
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            now=m.one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"]
+            devices=m.parallel_registered_devices()
+            if physical_pair(devices) is None:
+                return {"state":"PARTIAL","reason":"unverified_pair"}
+            if cycle is None:
+                # Latest completed capture (not latest successful decode). Five
+                # seconds of grace for independent archive/decoder processes.
+                last=m.one(
+                    "SELECT poll_uid FROM rakurs_modbus_poll_runs "
+                    "FORCE INDEX (ix_modbus_poll_device_time) "
+                    "WHERE device_id=2 AND observed_at_utc BETWEEN %s AND %s "
+                    "AND LEFT(poll_uid,6)='v100p_' AND RIGHT(poll_uid,3)='_04' "
+                    "ORDER BY observed_at_utc DESC,id DESC LIMIT 1",
+                    (now-timedelta(seconds=120),now-timedelta(seconds=5)))
+                cycle=last["poll_uid"] if last else None
+            if not isinstance(cycle,str) or WIDE_REVIEW_UID.fullmatch(cycle) is None:
+                return {"state":"PARTIAL","reason":"no_valid_completed_wide_cycle"}
+            # An exact completed poll UID must belong to the commissioned
+            # second inverter. Its persisted time anchors historical review.
+            # Future or missing polls fail; no fallback to a different cycle.
+            reference=now
+            if archived:
+                anchor=m.one(
+                    "SELECT p.id,p.observed_at_utc,f.captured_at_utc "
+                    "FROM rakurs_modbus_poll_runs p JOIN rakurs_modbus_frames f "
+                    "ON f.poll_id=p.id AND f.device_id=p.device_id "
+                    "WHERE p.poll_uid=%s AND p.device_id=2 AND p.slave_id=2 "
+                    "AND p.status='complete' AND p.quality='good' "
+                    "AND p.request_count=1 AND p.response_count=1 AND p.exception_count=0 "
+                    "AND f.status='ok' AND f.function_code=3 AND f.start_address=210 "
+                    "AND f.requested_count=8 LIMIT 2",(cycle,))
+                if (not anchor or anchor["observed_at_utc"]>now
+                        or anchor["captured_at_utc"]>now):
+                    return {"state":"PARTIAL","reason":"archive_cycle_not_found_or_incomplete","cycle":cycle}
+                reference=anchor["captured_at_utc"]
+            check_budget()
+            paired=load_paired_snapshot(m.rows,devices,reference,site_fields=True,batch_uid=cycle)
+            check_budget()
+            if paired.get("wire_verified") is not True:
+                return {"state":"PARTIAL","reason":paired.get("state"),"cycle":cycle}
+            frame_ids=paired["frame_ids"]
+            bindings=m.rows(
+                "SELECT b.*,f.field_key,f.unit AS field_unit,s.unit AS signal_unit,s.signal_key "
+                "FROM rakurs_decoder_bindings b JOIN rakurs_modbus_fields f ON f.id=b.field_id "
+                "LEFT JOIN rakurs_signals s ON s.id=b.signal_id "
+                "JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
+                "WHERE b.enabled=1 AND b.device_id IN (1,2) AND d.kind='inverter' ORDER BY b.device_id,b.field_id LIMIT %s",
+                (WIDE_REVIEW_MAX_BINDINGS+1,))
+            if not bindings or len(bindings)>WIDE_REVIEW_MAX_BINDINGS:
+                raise ValueError("Unexpected enabled profile size")
+            projected={r["device_id"]:r["fields"] for r in paired["devices"]}
+            items=[]; seen=set(); frames=[]
+            for fid in frame_ids:
+                check_budget()
+                cur.execute(FRAME_SQL+"WHERE f.id=%s",(fid,))
+                raw=cur.fetchone()
+                if raw is None:
+                    raise ValueError("Frame missing from consistent snapshot")
+                frame=verified_frame(cur,raw)
+                did=frame["device_id"]
+                if frame["slave_id"]!=did:
+                    raise ValueError("Frame unit identity mismatch")
+                poll=m.one("SELECT status,quality,request_count,response_count,exception_count "
+                           "FROM rakurs_modbus_poll_runs WHERE id=%s AND device_id=%s",
+                           (frame["poll_id"],did))
+                if (not poll or poll["status"]!="complete" or poll["quality"]!="good" or
+                    poll["request_count"]!=1 or poll["response_count"]!=1 or poll["exception_count"]!=0):
+                    raise ValueError("Incomplete archived poll")
+                candidates=[b for b in bindings if b["device_id"]==did
+                    and b["function_code"]==frame["function_code"]
+                    and frame["start_address"]<=b["start_address"]
+                    and b["start_address"]+binding_span(b)<=frame["start_address"]+len(frame["words"])]
+                identity_addresses={int(k) for b in candidates for k in parse_json(b["identity_words_json"])}
+                identity=identity_for(cur,frame,identity_addresses)
+                check_budget()
+                frames.append({"slot":did,"frame_id":fid,"poll_id":frame["poll_id"],
+                    "start":frame["start_address"],"requested":frame["requested_count"],
+                    "raw_words":len(frame["words"]),"at":frame["captured_at_utc"],
+                    "words":frame["words"],"function_code":frame["function_code"],
+                    "poll_status":poll["status"],"poll_quality":poll["quality"],
+                    "identity_addresses_expected":len(identity_addresses),"identity_addresses_observed":len(identity)})
+                # Single bounded query for exact timestamp (not latest values).
+                stored_rows=m.rows(
+                    "SELECT b.field_id,fs.observed_at_utc AS sample_stamp,fs.value_decimal AS sample_decimal,"
+                    "fs.value_text AS sample_text,fs.raw_registers_json AS sample_words,"
+                    "fs.quality AS sample_quality,fs.ingest_source AS sample_source,"
+                    "e.frame_id AS evidence_frame_id,e.poll_id AS evidence_poll_id,"
+                    "e.mapping_revision AS evidence_revision,e.signal_id AS evidence_signal_id,"
+                    "ss.observed_at_utc AS signal_stamp,ss.value_decimal AS signal_decimal,"
+                    "ss.quality AS signal_quality,ss.ingest_source AS signal_source "
+                    "FROM rakurs_decoder_bindings b "
+                    "LEFT JOIN rakurs_modbus_field_samples fs ON fs.device_id=b.device_id "
+                    "AND fs.field_id=b.field_id AND fs.observed_at_utc=%s "
+                    "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=b.device_id "
+                    "AND e.field_id=b.field_id AND e.observed_at_utc=%s "
+                    "LEFT JOIN rakurs_samples ss ON ss.device_id=b.device_id "
+                    "AND ss.signal_id=b.signal_id AND ss.observed_at_utc=%s "
+                    "WHERE b.device_id=%s AND b.enabled=1 LIMIT %s",
+                    (frame["captured_at_utc"],)*3+(did,WIDE_REVIEW_MAX_BINDINGS+1))
+                stored={r["field_id"]:r for r in stored_rows}
+                if len(stored)!=len(stored_rows) or len(stored)>WIDE_REVIEW_MAX_BINDINGS:
+                    raise ValueError("Duplicate or excessive field evidence")
+                for b in candidates:
+                    check_budget()
+                    key=(did,b["field_id"])
+                    if key in seen:
+                        raise ValueError("Ambiguous binding appears in two spans")
+                    seen.add(key)
+                    r=stored.get(b["field_id"],{})
+                    try:
+                        decoded=decode_binding(b,frame,identity)
+                        state,reason=compare_wide_binding(b,frame,decoded,r)
+                    except (DecodeError,ValueError,TypeError,KeyError,ArithmeticError):
+                        decoded=None;state,reason="FAIL","invalid_decoder_or_storage_contract"
+                    api=projected.get(did,{}).get(b["field_key"])
+                    # Paired handler is deliberately a numeric subset of the
+                    # full commissioned binding profile. Never claim HTTP/UI
+                    # equality for fields that do not appear in this projection.
+                    api_state="not_projected"
+                    if api is not None:
+                        api_state=("PASS" if decoded is not None and decoded["state"]=="good"
+                            and api["value"]==decoded["value_decimal"] and api["frame_id"]==fid
+                            and api["mapping_revision"]==b["mapping_revision"]
+                            and api["observed_at_utc"]==frame["captured_at_utc"] else "FAIL")
+                        if api_state=="FAIL":state,reason="FAIL","paired_projection_mismatch"
+                    items.append({"slot":did,"field":b["field_key"],"signal":b["signal_key"],
+                        "frame_id":fid,"at":frame["captured_at_utc"],"mapping_revision":b["mapping_revision"],
+                        "start_address":b["start_address"],"word_count":b["word_count"],
+                        "unit":b["field_unit"],"signal_unit":b["signal_unit"],
+                        "stored_quality":r.get("sample_quality"),"stored_source":r.get("sample_source"),
+                        "raw_words":decoded["words"] if decoded else None,
+                        "decoded":decoded["value_decimal"] if decoded else None,
+                        "decoded_text":decoded["value_text"] if decoded else None,
+                        "stored":r.get("sample_decimal"),"stored_text":r.get("sample_text"),
+                        "dashboard_stored":r.get("signal_decimal"),"paired_projection":api.get("value") if api else None,
+                        "projection_state":api_state,"state":state,"reason":reason})
+            outside=[{"slot":b["device_id"],"field":b["field_key"]}
+                     for b in bindings if (b["device_id"],b["field_id"]) not in seen]
+            counts=Counter(i["state"] for i in items)
+            per_slot={str(slot):dict(Counter(i["state"] for i in items if i["slot"]==slot)) for slot in (1,2)}
+            core=coherent_core(paired)
+            state=("FAIL" if counts["FAIL"] else "PARTIAL" if counts["PARTIAL"] or
+                   not core or not items else "PASS")
+            check_budget()
+            return {"state":state,"scope":"exact_completed_wide_cycle_enabled_bindings",
+                    "review_mode":"archive" if archived else "recent",
+                    "mapping_scope":"current_enabled_bindings","live_freshness_claimed":not archived,
+                    "checked_at":now,"reference_at":reference,
+                    "cycle":cycle,"first_at":paired["first_at"],"last_at":paired["at"],
+                    "span_seconds":paired["span_seconds"],"frames":frames,"counts":dict(counts),
+                    "per_slot":per_slot,"profile_enabled":len(bindings),"covered_bindings":len(seen),
+                    "outside_cycle":outside,"core_available":core is not None,
+                    "projection_counts":dict(Counter(i["projection_state"] for i in items)),
+                    "fields":items,"all_catalog_verified":False,"physical_verified":False,
+                    "http_ui_verified":False,"elapsed_ms":round((monotonic()-begin)*1000,2)}
+        finally:
+            try:
+                db.rollback()
+            finally:
+                cur.execute("SET SESSION MAX_EXECUTION_TIME=%s",(old_limit,))
+

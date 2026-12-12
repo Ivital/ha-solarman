@@ -793,7 +793,14 @@ async function run() {
   prevPage.listeners.click();
   assert.equal(tbody.childNodes.length,100);
   nextPage.listeners.click();
-  const search=byClass(app.main,"search-field")[0];
+  // The engineering UID input is a separate control; select the catalog
+  // search by its accessible name, not the first styling-class match.
+  const search=descendants(app.main).find(n=>n.attributes["aria-label"]==="Пошук Modbus");
+  assert(search && search.type==="search");
+  const uid=descendants(app.main).find(n=>n.attributes["aria-label"]==="UID архівного циклу");
+  assert(uid && uid!==search && uid.type==="text");
+  assert.equal(byClass(app.main,"wide-cycle-review").length,1);
+  assert(!app.fetchCalls.some(u=>u.includes("/parallel/wide-review")),"Engineering review must be opt-in");
   search.value="Input 149";
   search.listeners.input();
   assert.equal(tbody.childNodes.length,1);

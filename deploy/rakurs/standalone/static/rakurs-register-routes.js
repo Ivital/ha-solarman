@@ -91,6 +91,77 @@ function pageControls(host,drawPage){
   add(bar,prev,status,next);host.appendChild(bar);
   return {reset(n){total=n;page=0;render();}};
 }
+function wideReviewPanel(host,cycle){
+  const details=element("details","product-analytics wide-cycle-review");
+  details.appendChild(element("summary","","Інженерна звірка широкого Modbus-циклу"));
+  add(details,element("p","subtle","Лише читання MySQL. Повторне декодування з чинними правилами, а не підтвердження фізичної калібровки. Для архівного циклу не заявляється актуальність вимірювань."));
+  const controls=element("div","modbus-toolbar"),input=element("input","search-field"),slot=element("select",""),
+        status=element("select",""),recent=element("button","more-button","Останній завершений"),exact=element("button","more-button","Перевірити UID"),body=element("div","");
+  input.type="text";input.maxLength=41;input.placeholder="v100p_…_04";input.setAttribute("aria-label","UID архівного циклу");
+  for(const [v,label] of [["","Обидва Deye"],["1","Deye №1"],["2","Deye №2"]]){
+    const o=element("option","",label);o.value=v;slot.appendChild(o);
+  }
+  slot.setAttribute("aria-label","Інвертор інженерної звірки");
+  for(const [v,label] of [["","Усі результати"],["PASS","PASS"],["PARTIAL","PARTIAL"],["FAIL","FAIL"],["outside","Поза циклом"]]){
+    const o=element("option","",label);o.value=v;status.appendChild(o);
+  }
+  status.setAttribute("aria-label","Результат інженерної звірки");
+  recent.type=exact.type="button";
+  add(controls,input,recent,exact,slot,status);add(details,controls,body);host.appendChild(details);
+  let revision=0,report=null;
+  const show=v=>v===null||v===undefined?"—":Array.isArray(v)?v.join(", "):String(v);
+  const timestamp=v=>v?String(v):"—"; // exact UTC including microseconds
+  function draw(){
+    if(!report||!current(cycle)||!body.isConnected)return;
+    clear(body);
+    const r=report;
+    add(body,element("p","subtle","Результат: "+show(r.state)+" · "+show(r.reason||r.scope)),
+        element("p","subtle","Цикл: "+show(r.cycle)+" · "+show(r.review_mode)+" · "+timestamp(r.first_at)+" — "+timestamp(r.last_at)));
+    if(!Array.isArray(r.fields)||!Array.isArray(r.frames))return;
+    add(body,element("p","subtle","Покрито правил: "+show(r.covered_bindings)+" / "+show(r.profile_enabled)+" · поза циклом: "+show(r.outside_cycle?.length)+" · розмах: "+show(r.span_seconds)+" с · "+JSON.stringify(r.counts||{})),
+      element("p","subtle","Проєкція парного алгоритму: "+JSON.stringify(r.projection_counts||{})+" · не є незалежним HTTP/UI або фізичним прийманням."));
+    const raw=element("details","");raw.appendChild(element("summary","","Первинні кадри, слова й часові мітки"));
+    for(const f of r.frames.filter(f=>!slot.value||String(f.slot)===slot.value)){
+      add(raw,element("p","subtle","Deye №"+show(f.slot)+" · кадр "+show(f.frame_id)+" · poll "+show(f.poll_id)+" · FC "+show(f.function_code)+" · адреса "+show(f.start)+" · запитано "+show(f.requested)+" / отримано "+show(f.raw_words)+" · "+timestamp(f.at)),
+        element("p","subtle",show(f.words)));
+    }
+    body.appendChild(raw);
+    const wrapper=element("div","table-wrap"),table=element("table","data-table"),head=element("thead",""),tr=element("tr",""),tbody=element("tbody","");
+    ["Deye","Поле / сигнал","Адреса","UTC","Слова","Декодовано","MySQL","Парна проєкція","Якість / джерело","Версія правила","Результат"].forEach(v=>tr.appendChild(element("th","",v)));
+    head.appendChild(tr);add(table,head,tbody);wrapper.appendChild(table);body.appendChild(wrapper);
+    const matches=(status.value==="outside"?(r.outside_cycle||[]).map(x=>({...x,state:"outside",reason:"Не входить до діапазонів цього циклу"})):r.fields)
+      .filter(x=>(!slot.value||String(x.slot)===slot.value)&&(!status.value||status.value===x.state));
+    const pager=pageControls(body,(a,b)=>{
+      clear(tbody);
+      for(const x of matches.slice(a,b)){
+        const row=element("tr","");
+        [x.slot,show(x.field)+" / "+show(x.signal),x.start_address,timestamp(x.at),x.raw_words,
+         show(x.decoded??x.decoded_text)+" "+show(x.unit),show(x.stored??x.stored_text)+" "+show(x.unit),
+         show(x.paired_projection)+" · "+show(x.projection_state),
+         show(x.stored_quality)+" / "+show(x.stored_source),x.mapping_revision,
+         show(x.state)+" · "+show(x.reason)].forEach(v=>row.appendChild(element("td","",show(v))));
+        tbody.appendChild(row);
+      }
+    });
+    pager.reset(matches.length);
+  }
+  async function run(value){
+    const token=++revision;report=null;clear(body);
+    if(value!==null&&!/^v100p_[0-9a-f]{32}_04$/.test(value)){
+      body.textContent="Введіть точний UID завершеного циклу v100p_…_04.";return;
+    }
+    recent.disabled=exact.disabled=true;body.textContent="Перевірка архіву…";
+    try{
+      const result=await api("/parallel/wide-review"+(value===null?"":"?cycle="+encodeURIComponent(value)));
+      if(!current(cycle)||token!==revision||!body.isConnected)return;
+      report=result;if(result.cycle)input.value=result.cycle;draw();
+    }catch(_){
+      if(current(cycle)&&token===revision&&body.isConnected)body.textContent="Перегляд недоступний (права адміністратора, архів або помилка читання).";
+    }finally{if(token===revision){recent.disabled=exact.disabled=false;}}
+  }
+  recent.onclick=()=>run(null);exact.onclick=()=>run(input.value.trim());
+  slot.onchange=status.onchange=draw;
+}
 async function renderModbus(cycle) {
   addStatusMessage();
   section("Довідник Modbus · Deye №"+state.selectedSlotNo,
@@ -99,6 +170,7 @@ async function renderModbus(cycle) {
     "Пошук за назвою, групою або адресою регістра");
   root.className += " modbus-workspace";
   main.appendChild(root);
+  wideReviewPanel(root,cycle);
   try {
     const response = await api("/modbus-fields");
     if (!current(cycle)) return;
