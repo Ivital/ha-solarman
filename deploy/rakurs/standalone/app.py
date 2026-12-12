@@ -4892,6 +4892,28 @@ def parallel_candidate_review():
                     "profile_verified":False,"live_ingest_allowed":False,"database_writes":0}))
 
 
+@app.get("/api/v1/parallel/wide-review")
+def parallel_wide_review():
+    """Administrator-only explicit archive evidence; never a live reading."""
+    if (g.get("rakurs_user") or {}).get("role")!="admin":
+        abort(403,description="Інженерний перегляд доступний адміністратору")
+    from .paired_snapshot import wide_cycle_report,WIDE_REVIEW_UID
+    cycle=request.args.get("cycle")
+    if (len(request.args.getlist("cycle"))>1 or
+            set(request.args)-{"cycle"} or
+            (cycle is not None and not WIDE_REVIEW_UID.fullmatch(cycle))):
+        abort(400,description="Некоректний ідентифікатор завершеного циклу")
+    import sys
+    try:
+        result=timed_stage("wide_review",wide_cycle_report,sys.modules[__name__],
+                           cycle,archived=cycle is not None)
+    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,TypeError,KeyError):
+        LOGGER.warning("Wide review unavailable or invalid evidence")
+        result={"state":"PARTIAL","reason":"archive_read_or_evidence_unavailable",
+                "cycle":cycle}
+    return jsonify(serialize(result))
+
+
 @app.get("/api/v1/parallel/polls")
 def parallel_live_polls():
     selected = parallel_selected_device()
