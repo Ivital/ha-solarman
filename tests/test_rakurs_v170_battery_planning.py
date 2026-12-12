@@ -282,5 +282,38 @@ class PlanningTests(unittest.TestCase):
         self.assertIsNone(r["hours"][1]["load_kwh"])
         self.assertIsNone(r["summary"])
 
+    def test_tou_reference_wrap_and_missing_never_mutates_plan(self):
+        from standalone.battery_planning import compare_tou_reference
+        from copy import deepcopy
+        fields={}
+        for i,h in enumerate((2,7,9,15,18,21)):
+            fields[f"p3_{66+i:04d}"]=dict(value=f"{h:02d}:00",age_seconds=200,unit=None)
+            fields[f"p3_{84+i:04d}"]=dict(value=str(20+i*10),age_seconds=200,unit="%")
+        archive={"schedule_values_match":True,"slots":{s:{"settings":deepcopy(fields)} for s in ("1","2")}}
+        hours=fixture([2]*4,[0]*4)
+        for i,h in enumerate(hours):
+            h["start"]=datetime(2026,12,10,22)+timedelta(hours=i)
+            h["end"]=h["start"]+timedelta(hours=1)
+            h["end_soc"]=60
+        before=deepcopy(hours)
+        r=compare_tou_reference(hours,archive)
+        self.assertEqual([x["program"] for x in r["rows"]],[6,6,1,1])
+        self.assertEqual([x["difference_pp"] for x in r["rows"]],[-10,-10,40,40])
+        self.assertEqual(hours,before)
+        self.assertFalse(r["applied_to_plan"])
+        self.assertFalse(r["grid_availability_verified"])
+        for s in ("1","2"):archive["slots"][s]["settings"]["p3_0066"]["value"]="02:30"
+        self.assertEqual(compare_tou_reference(hours,archive)["rows"][2]["state"],"boundary_or_dst")
+        archive["slots"]["2"]["settings"]["p3_0066"]["age_seconds"]=601
+        self.assertEqual(compare_tou_reference(hours,archive)["state"],"missing_or_stale_settings")
+
+    def test_pv_forecast_diagnostics_distinguish_missing_and_outside(self):
+        from standalone.battery_planning import forecast_input_diagnostics
+        h=fixture([2]*4,[None,0,None,None])
+        forecast={"arrays":[{"hours":[{"start_utc":"2026-12-10T01:00:00Z"},{"start_utc":"2026-12-10T02:00:00Z"}]}]}
+        r=forecast_input_diagnostics(h,forecast,"available")
+        self.assertEqual([x["state"] for x in r["rows"]],["outside_forecast_window","available","missing_paired_prediction","outside_forecast_window"])
+        self.assertEqual(forecast_input_diagnostics(h,{},"not_configured")["rows"][0]["state"],"not_configured")
+
 if __name__=="__main__":
     unittest.main()

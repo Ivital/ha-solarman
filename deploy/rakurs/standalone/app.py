@@ -2441,6 +2441,8 @@ def battery_night_plan():
                 buckets.extend(profile_bounds(day+timedelta(days=n),"day"))
             buckets=buckets[:int(horizon)]
             from .battery_planning import parse_hour_values,parse_grid_windows
+            params["tou_reference"]=request.args.get("tou_reference","0")
+            if params["tou_reference"] not in ("0","1"):raise ValueError("tou_reference")
             params["load_history_mode"]=request.args.get("load_history_mode","counter")
             if params["load_history_mode"] not in ("counter","common_rollup"):raise ValueError("load_history_mode")
             params["grid_windows"]=parse_grid_windows(request.args.get("grid_windows",""),len(buckets))
@@ -2522,11 +2524,19 @@ def battery_night_plan():
         from .battery_planning import plan
         params["pv_input_scope"]={"zero":"zero","manual":"manual_ac_equivalent","hourly":"manual_ac_equivalent","cached":"dc_pv_potential"}[mode]
         report=plan(hours,params)
+        from .battery_planning import compare_tou_reference, forecast_input_diagnostics
+        tou={"state":"not_requested","schedule_verified":False,"grid_availability_verified":False,"control_commands":False}
+        if params["tou_reference"]=="1":
+            try:
+                tou=compare_tou_reference(report["hours"],tou_archive_report())
+            except (TimeoutError,pymysql.MySQLError,ValueError,ArithmeticError,KeyError,TypeError):
+                tou={"state":"unavailable","schedule_verified":False,"grid_availability_verified":False,"control_commands":False}
         forecast_state=forecast.get("state") if mode=="cached" else "not_requested"
         if mode=="cached" and forecast_state=="available" and forecast.get("power_scope")!="dc_pv_potential":
             forecast_state="incompatible_power_scope"
         return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
-            "forecast_state":forecast_state,
+            "forecast_state":forecast_state,"tou_reference":tou,
+            "forecast_input_diagnostics":forecast_input_diagnostics(hours,forecast,forecast_state),
             "load_history_mode":params["load_history_mode"],"load_history_state":history_state if params["load_history_mode"]=="common_rollup" else "counter_history",
             "load_source_signature":load_signature,
             "input_coverage":{"history_hours":sum(h["load_source"] in ("joint_counter_history","common_rollup_history") for h in hours),
@@ -5038,8 +5048,7 @@ def tou_clock_observation(record):
         pass
     return result
 
-@app.get("/api/v1/battery/tou-settings")
-def battery_tou_settings():
+def tou_archive_report():
     slots={}
     for d in parallel_registered_devices():
         slot=d["slot_no"]
@@ -5068,10 +5077,15 @@ def battery_tou_settings():
                 reserve=float(values[0])
         except (ValueError,ArithmeticError):
             pass
-    return jsonify(serialize({"method":"tou-archive-v1","data_source":"mysql","slots":slots,
+    return {"method":"tou-archive-v1","data_source":"mysql","slots":slots,
         "schedule_values_match":agreement,"schedule_verified":False,"atomic_snapshot":False,
         "clock_verified":False,"physical_limits_verified":False,"control_commands":False,
-        "grid_availability_verified":False,"scenario_reserve_candidate_pct":reserve}))
+        "grid_availability_verified":False,"scenario_reserve_candidate_pct":reserve}
+
+
+@app.get("/api/v1/battery/tou-settings")
+def battery_tou_settings():
+    return jsonify(serialize(tou_archive_report()))
 
 
 def modbus_coverage(data):

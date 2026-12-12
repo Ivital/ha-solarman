@@ -164,3 +164,95 @@ def plan(hours,params):
                        "grid_window_hours":sum(v>0 for v in grid_caps),
                        "excess_pv_kwh":spill,"end_soc":100*energy/cap,
                        "horizon_hours":len(hours)}}
+
+
+def compare_tou_reference(hours,archive):
+    """Read-only comparison against archived SOC settings, not a control policy.
+
+    Interpret strictly ordered local wall-clock starts as candidate boundaries
+    only for this explicit scenario. Do not infer TOU enable, charge modes,
+    grid availability, or required reserve. No mutation of the calculated plan.
+    """
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    from bisect import bisect_right
+    from decimal import Decimal
+    base={"schedule_verified":False,"grid_availability_verified":False,
+          "control_commands":False,"scenario_only":True,"applied_to_plan":False,
+          "basis":"matching_archived_time_soc_values","rows":[]}
+    slots=archive.get("slots",{})
+    if archive.get("schedule_values_match") is not True:
+        return {**base,"state":"missing_or_different_settings"}
+    programs=[]
+    for i in range(6):
+        values=[]
+        for n in (66+i,84+i):
+            key=f"p3_{n:04d}"
+            pair=[slots.get(s,{}).get("settings",{}).get(key) for s in ("1","2")]
+            if any(not x or not isinstance(x.get("age_seconds"),(int,float)) or
+                   not 0<=x["age_seconds"]<=600 for x in pair):
+                return {**base,"state":"missing_or_stale_settings"}
+            if pair[0]["value"]!=pair[1]["value"]:
+                return {**base,"state":"missing_or_different_settings"}
+            values.append(pair)
+        time_value=values[0][0]["value"]
+        match=re.fullmatch(r"(\d{2}):(\d{2})(?::00)?",str(time_value))
+        try:
+            soc=Decimal(values[1][0]["value"])
+            if (not match or int(match[1])>=24 or int(match[2])>=60 or
+                any(x.get("unit")!="%" for x in values[1]) or
+                not soc.is_finite() or not 0<=soc<=100):
+                raise ValueError("Invalid archived time/SOC")
+        except (ValueError,ArithmeticError,TypeError):
+            return {**base,"state":"invalid_settings"}
+        programs.append({"program":i+1,"minute":int(match[1])*60+int(match[2]),"soc_pct":float(soc),
+                         "time_observations":values[0],"soc_observations":values[1]})
+    starts=[p["minute"] for p in programs]
+    if any(a>=b for a,b in zip(starts,starts[1:])):
+        return {**base,"state":"invalid_settings"}
+    zone=ZoneInfo("Europe/Kyiv")
+    result=[]
+    for h in hours:
+        lo=h["start"].replace(tzinfo=timezone.utc).astimezone(zone)
+        hi=h["end"].replace(tzinfo=timezone.utc).astimezone(zone)
+        minute=lo.hour*60+lo.minute
+        end_minute=minute+60
+        i=bisect_right(starts,minute)-1
+        selected=programs[i]
+        next_boundary=starts[i+1] if i+1<len(starts) else starts[0]+1440
+        if i==-1:next_boundary=starts[0]
+        # The whole UTC hour must belong to one candidate local program.
+        # Do not compare across a subhour boundary or DST discontinuity.
+        compatible=(hi.replace(tzinfo=None)-lo.replace(tzinfo=None)==timedelta(hours=1)
+                    and lo.utcoffset()==hi.utcoffset() and next_boundary>=end_minute)
+        actual=h.get("end_soc")
+        target=selected["soc_pct"] if compatible else None
+        result.append({"start":h["start"],"end":h["end"],
+                       "program":selected["program"] if compatible else None,
+                       "reference_soc_pct":target,"scenario_end_soc_pct":actual,
+                       "difference_pp":None if target is None or actual is None else actual-target,
+                       "state":"boundary_or_dst" if not compatible else "no_calculated_soc" if actual is None else "compared"})
+    return {**base,"state":"available","programs":programs,"rows":result,
+            "compared_hours":sum(x["state"]=="compared" for x in result)}
+
+
+def forecast_input_diagnostics(hours,forecast,state):
+    """Explain cache coverage without expanding, fetching or filling the forecast."""
+    from datetime import timezone
+    if state=="not_requested":
+        return {"state":state,"rows":[]}
+    stamps=set()
+    for a in forecast.get("arrays",[]) or []:
+        for h in a.get("hours",[]) or []:
+            if isinstance(h.get("start_utc"),str):stamps.add(h["start_utc"])
+    ordered=sorted(stamps)
+    rows=[]
+    for h in hours:
+        stamp=h["start"].replace(tzinfo=timezone.utc).isoformat().replace("+00:00","Z")
+        reason=("available" if h["pv_kwh"] is not None else
+                state if state!="available" else
+                "outside_forecast_window" if ordered and (stamp<ordered[0] or stamp>ordered[-1]) else
+                "missing_paired_prediction")
+        rows.append({"start":h["start"],"end":h["end"],"state":reason})
+    return {"state":state,"first_start_utc":ordered[0] if ordered else None,
+            "last_start_utc":ordered[-1] if ordered else None,"rows":rows}
