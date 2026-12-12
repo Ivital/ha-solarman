@@ -297,7 +297,7 @@ def build_report(devices, batch, frames, raw, evidence, now, *, site_fields=Fals
                 or item["observed_at_utc"]!=f["captured_at_utc"] or item["quality"]!="good"
                 or item["ingest_source"]!=DECODER or item["unit"]!=layout[1]
                 or not re.fullmatch(r"[0-9a-f]{64}",str(item["mapping_revision"]))
-                or value is None or (key=="p3_0119" and did!=1)):
+                or value is None or (key in {"p3_0113","p3_0114","p3_0115","p3_0116","p3_0117","p3_0118","p3_0119","v1053_0217"} and did!=1)):
             continue
         if key in values[did]:
             return unavailable("duplicate_field_evidence",batch)

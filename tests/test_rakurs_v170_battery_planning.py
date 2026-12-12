@@ -329,5 +329,15 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(result["input_coverage"]["missing_pv_hours"],2)
         self.assertEqual(result["forecast_input_diagnostics"]["rows"][0]["state"],"not_configured")
 
+    def test_integrated_ac_dc_ledger_reserve_and_grid_windows(self):
+        r=plan(fixture([4,0,12,2],[0,6,1,0]),params(initial_soc=21,charge_hours=0,
+            grid_windows=[{"start_hour":1,"end_hour":2,"ac_limit_kw":2}]))
+        self.assertTrue(r["summary"]["energy_ledger_verified"])
+        self.assertLess(r["summary"]["max_ac_balance_residual_kwh"],1e-8)
+        self.assertLess(r["summary"]["max_dc_balance_residual_kwh"],1e-8)
+        for h in r["hours"]:
+            self.assertEqual(h["soc_reference"],"end_of_interval")
+            self.assertEqual(h["unserved_load_kwh"],h["grid_support_kwh"])
+        self.assertGreater(r["summary"]["unserved_load_kwh"],0)
 if __name__=="__main__":
     unittest.main()
