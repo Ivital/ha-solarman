@@ -1827,7 +1827,16 @@ def run():
                                 server.utc_history_grid=True
                                 try:
                                     page.locator(".full-trends .range-control button").first.click()
-                                    page.get_by_label("Джерело історії потужності").wait_for()
+                                    source=page.get_by_label("Джерело історії потужності")
+                                    source.wait_for()
+                                    assert source.input_value()=="legacy"
+                                    # The legacy graph view now also loads a V2 summary.
+                                    # Finish that independent render cycle before counting the
+                                    # next one. Do not count requests already issued by it.
+                                    legacy_summary=page.locator(".product-counter-report .product-balance[data-energy-method=site_v2]")
+                                    legacy_summary.get_by_text("GEN · вхід",exact=True).wait_for(timeout=20000)
+                                    assert legacy_summary.get_attribute("data-grid-scope")=="native_branch_sum"
+                                    assert "V2 ·" in legacy_summary.inner_text()
                                     call_start=len(server.calls)
                                     page.get_by_label("Джерело історії потужності").select_option("native_branch_sum")
                                     page.locator(".trend-card.trend-generator .product-timeseries").wait_for(timeout=20000)
