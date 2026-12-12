@@ -66,4 +66,16 @@ class CoverageTests(unittest.TestCase):
         self.assertIn("m.ingest_source='rakurs_verified_decoder'",sql)
         self.assertNotIn("GROUP BY field_id",sql)
 
+
+    def test_single_field_lookup_preserves_device_scope(self):
+        with patch.object(m,"rows",return_value=[]) as q:
+            self.assertEqual(m.latest_modbus_fields(2,field_key="p3_0023"),[])
+        sql,params=q.call_args.args
+        self.assertEqual(params,(2,2,"p3_0023","p3_0023"))
+        self.assertEqual(sql.count("%s"),len(params))
+        self.assertIn("WHERE device_id=%s AND field_id=(SELECT id FROM rakurs_modbus_fields WHERE field_key=%s) GROUP BY device_id,field_id",sql)
+        self.assertIn("WHERE f.field_key=%s ORDER BY f.id LIMIT 700",sql)
+        self.assertIn("e.mapping_revision=b.mapping_revision",sql)
+        self.assertIn("d.serial_number=b.serial_number",sql)
+
 if __name__=="__main__":unittest.main()

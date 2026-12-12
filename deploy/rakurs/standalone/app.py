@@ -4837,7 +4837,7 @@ def latest_modbus_fields(device_id,*,field_key=None):
         "LEFT JOIN rakurs_parallel_members p ON p.device_id=d.id "
         "LEFT JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=f.id "
         "LEFT JOIN (SELECT device_id,field_id,MAX(observed_at_utc) AS latest_at " +
-        ("FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY) WHERE device_id=%s "+newest_filter+" "
+        ("FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY) WHERE device_id=%s"+newest_filter+" "
         "GROUP BY device_id,field_id) AS newest ON newest.field_id=f.id ") +
         "LEFT JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) ON m.device_id=newest.device_id "
         "AND m.field_id=newest.field_id AND m.observed_at_utc=newest.latest_at "
@@ -4845,7 +4845,7 @@ def latest_modbus_fields(device_id,*,field_key=None):
         "AND e.observed_at_utc=m.observed_at_utc "
         "LEFT JOIN rakurs_modbus_poll_runs rp ON rp.id=e.poll_id AND rp.device_id=m.device_id "
         "LEFT JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=rp.id AND rf.device_id=m.device_id "
-        "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id "
+        "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id"
         +catalog_filter+" ORDER BY f.id LIMIT 700",
         args)
 
