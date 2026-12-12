@@ -230,7 +230,7 @@ def screen_comparison(historical):
             state=result["state"]
             counts[state]=counts.get(state,0)+1
             hour={**h,**result}
-            hours.append(hour)
+            if fields is not None:hours.append(hour)
             key=(state,h["site_signature"])
             g=categories.setdefault(key,{"state":state,"site_signature":key[1],"hours":0,"trackers":{}})
             g["hours"]+=1
@@ -244,7 +244,7 @@ def screen_comparison(historical):
             g["actual_kwh"]=math.fsum(t["actual_kwh"] for t in g["trackers"])
             g["model_kwh"]=math.fsum(t["model_kwh"] for t in g["trackers"])
             g["model_minus_actual_kwh"]=g["model_kwh"]-g["actual_kwh"]
-        groups.append({"mppt_source_signature":group["source_signature"],"categories":list(categories.values()),"hours":hours})
+        groups.append({"mppt_source_signature":group["source_signature"],"categories":list(categories.values()),"field_evaluated_hours":hours})
     return {"state":"available" if counts else "no_daylight_comparison",
             "daylight_hours":sum(counts.values()),"counts":counts,"groups":groups,
             "thresholds":{"high_soc_pct":HIGH_SOC,"low_charge_limit_a":LOW_CHARGE_A,
