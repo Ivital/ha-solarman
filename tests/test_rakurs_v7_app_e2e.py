@@ -393,6 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                 "days":[(day-timedelta(days=n)).date().isoformat() for n in range(6,-1,-1)],
                 "hours":[{"day":args["day"][0],"hour":5,"peak":9}],
                 "band":[],"frames":frames,
+                "grid_state":{"method":"master_voltage_endpoint_full_utc5_v1","state":"available","source_slot":1,"outage_verified":False,"aggregation_verified":False,"estimated":True,"elapsed_seconds":3600,"states":{"normal_window":{"seconds":1800,"load_seconds":1800,"energy_kwh":2},"all_low":{"seconds":900,"load_seconds":900,"energy_kwh":1},"partial_low":{"seconds":300,"load_seconds":0,"energy_kwh":None},"outside_window":{"seconds":0,"load_seconds":0,"energy_kwh":None},"unknown":{"seconds":600,"load_seconds":0,"energy_kwh":None}},"episodes":[{"state":"all_low","start":utc(start+timedelta(hours=5)),"end":utc(start+timedelta(hours=5,minutes=15)),"load_seconds":900,"energy_kwh":1}]},
                 "week_coverage":[{"day":(day-timedelta(days=n)).date().isoformat(),"complete_hours":0 if n else 1,"calendar_hours":24} for n in range(6,-1,-1)],
                 "selected_day_statistics":{"peak_5min_kw":9,"complete_5min":12,"calendar_5min":288,"peak_hour_mean_kw":53/12,"complete_hours":1,"calendar_hours":24,"night_median_hour_mean_kw":53/12,"night_complete_hours":1,"night_calendar_hours":6,"instantaneous_peak_verified":False}})
         elif path == "/api/v1/grid/day":
@@ -2008,6 +2009,11 @@ def run():
                             assert "Фіксована шкала 0–40 кВт" in panel.inner_text()
                             assert "Повні години тижня: 1 / 168" in panel.inner_text()
                             assert "Нічне базове навантаження" in panel.inner_text()
+                            state=panel.locator(".load-grid-state")
+                            assert "Споживання Офісу за станом мережі" in state.inner_text()
+                            assert "Усі фази ≤30 В" in state.inner_text() and "1 кВт·год" in state.inner_text()
+                            assert "Частина фаз ≤30 В" in state.inner_text() and "споживання —" in state.inner_text()
+                            assert "Не є підтвердженим журналом відключень" in state.inner_text()
                             raw=panel.get_by_role("button",name="Первинні записи · обидва Deye")
                             assert raw.is_enabled()
                             panel.screenshot(path=str(OUT/f"load-profile-{width}-{theme}.png"))
