@@ -32,6 +32,10 @@ FIELDS = {
     "CLRSKY_SFC_SW_DWN": ("clear_wh_m2", ("Wh/m^2", "Wh/m²"), 0, 2000),
 }
 COLS = tuple(x[0] for x in FIELDS.values())
+MET_FIELDS = ("T2M","RH2M","WS10M","PRECTOTCORR")
+MET_COLS = tuple(FIELDS[k][0] for k in MET_FIELDS)
+MET_LAG_DAYS = 3
+FULL_LAG_DAYS = 8
 
 def iso(stamp):
     return datetime.fromtimestamp(stamp, UTC).isoformat().replace("+00:00", "Z")
@@ -55,26 +59,33 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
 
-def normalize(payload, start, end, diagnostics=None):
+def normalize(payload, start, end, diagnostics=None, *, fields=None):
+    selected=tuple(FIELDS) if fields is None else tuple(fields)
+    if not selected or len(set(selected))!=len(selected) or not set(selected)<=FIELDS.keys():
+        raise ValueError("Invalid NASA parameter selection")
     header=payload["header"]
     if header.get("time_standard") != "UTC":
         raise ValueError("NASA POWER response is not UTC")
     fill=header.get("fill_value",-999)
     params=payload["properties"]["parameter"]
     units=payload["parameters"]
-    for key, (_, allowed, _, _) in FIELDS.items():
+    for key in selected:
+        _,allowed,_,_=FIELDS[key]
         if units.get(key,{}).get("units") not in allowed:
             raise ValueError("Unexpected NASA unit: "+key)
         if not isinstance(params.get(key),dict):
             raise ValueError("Missing NASA parameter: "+key)
     rows=[]
-    counts={key:{reason:0 for reason in ("valid","absent","fill","null","invalid")} for key in FIELDS} if diagnostics is not None else None
+    counts={key:{reason:0 for reason in ("valid","absent","fill","null","invalid")} for key in selected} if diagnostics is not None else None
     t=datetime.combine(start, datetime.min.time(), UTC)
     stop=datetime.combine(end+timedelta(days=1), datetime.min.time(), UTC)
     while t<stop:
         label=t.strftime("%Y%m%d%H")
         values=[]
         for key,(_,_,low,high) in FIELDS.items():
+            if key not in selected:
+                values.append(None)
+                continue
             val=params[key].get(label)
             if label not in params[key]:
                 reason="absent"
@@ -97,14 +108,17 @@ def normalize(payload, start, end, diagnostics=None):
         diagnostics.update({FIELDS[k][0]:v for k,v in counts.items()})
     return rows
 
-def fetch(config,start,end,diagnostics=None):
-    q={"parameters":",".join(FIELDS),"community":"RE","longitude":config["longitude"],"latitude":config["latitude"],"start":start.strftime("%Y%m%d"),"end":end.strftime("%Y%m%d"),"format":"JSON","time-standard":"UTC"}
+def fetch(config,start,end,diagnostics=None,*,fields=None):
+    selected=tuple(FIELDS) if fields is None else tuple(fields)
+    if not selected or len(set(selected))!=len(selected) or not set(selected)<=FIELDS.keys():
+        raise ValueError("Invalid NASA parameter selection")
+    q={"parameters":",".join(selected),"community":"RE","longitude":config["longitude"],"latitude":config["latitude"],"start":start.strftime("%Y%m%d"),"end":end.strftime("%Y%m%d"),"format":"JSON","time-standard":"UTC"}
     req=Request("https://power.larc.nasa.gov/api/temporal/hourly/point?"+urlencode(q),headers={"User-Agent":"RAKURS weather history/1"})
     with build_opener(NoRedirect(), ProxyHandler({})).open(req,timeout=45) as response:
         raw=response.read(2_000_001)
     if len(raw)>2_000_000:
         raise ValueError("NASA response exceeds bounded payload")
-    return normalize(json.loads(raw),start,end,diagnostics=diagnostics)
+    return normalize(json.loads(raw),start,end,diagnostics=diagnostics,fields=selected)
 
 def connect_read(path=DB):
     st=path.stat()
@@ -279,6 +293,35 @@ def import_archive(config,first,last,path=None):
     print("NASA_PARTIAL_CHUNKS="+str(partial))
     return partial
 
+def recent_meteorology(config,today,path=None):
+    """Fetch only recent meteorology, not the slower solar product.
+
+    Existing full repair retains its 8-day lag. Both passes use the same
+    atomic publisher under the caller's existing archive lock.
+    """
+    path=DB if path is None else path
+    start=max(FIRST,today-timedelta(days=FULL_LAG_DAYS-1))
+    end=today-timedelta(days=MET_LAG_DAYS)
+    if start>end:raise ValueError("Invalid recent meteorology window")
+    def coverage():
+        if not path.exists():return (end-start).days*24+24,dict.fromkeys(MET_COLS,0)
+        con=connect_read(path)
+        try:
+            verify_site(con,config)
+            n,counts=chunk_coverage(con,start,end)
+            return n,{k:counts[k] for k in MET_COLS}
+        finally:con.close()
+    n,counts=coverage()
+    print("NASA_RECENT_MET_RANGE",start,end,flush=True)
+    if any(v!=n for v in counts.values()):
+        rows=fetch(config,start,end,fields=MET_FIELDS)
+        if rows:publish_chunk(config,rows,path,grp.getgrnam("rakurs").gr_gid)
+        n,counts=coverage()
+    state="complete" if all(v==n for v in counts.values()) else "partial"
+    result={"start":start.isoformat(),"end":end.isoformat(),"expected_hours":n,"coverage":counts,"state":state}
+    print("NASA_RECENT_MET="+json.dumps(result,sort_keys=True),flush=True)
+    return result
+
 def rolling_start(last, days):
     """Bound automatic repair to the approved historical window."""
     if not isinstance(days,int) or isinstance(days,bool) or not 1<=days<=366 or last<FIRST:
@@ -295,13 +338,19 @@ def main():
     window=parser.add_mutually_exclusive_group()
     window.add_argument("--start",type=date.fromisoformat)
     window.add_argument("--rolling-days",type=int,help="Bounded rolling historical repair window, excluding publication lag")
-    parser.add_argument("--end",type=date.fromisoformat,default=datetime.now(UTC).date()-timedelta(days=8))
+    parser.add_argument("--end",type=date.fromisoformat)
+    parser.add_argument("--recent-meteorology-only",action="store_true",help="Approved bounded recent meteorology repair, without the full solar window")
     args=parser.parse_args()
+    today=datetime.now(UTC).date()
+    automatic_end=args.end is None
+    if args.recent_meteorology_only and (not args.apply or args.start is not None or args.rolling_days is not None or not automatic_end):
+        parser.error("Recent meteorology-only requires --apply and no custom dates")
+    if automatic_end:args.end=today-timedelta(days=FULL_LAG_DAYS)
     try:
         args.start=rolling_start(args.end,args.rolling_days) if args.rolling_days is not None else (args.start or FIRST)
     except ValueError as exc:
         parser.error(str(exc))
-    if not FIRST<=args.start<=args.end<=datetime.now(UTC).date()-timedelta(days=8) or (args.end-args.start).days>1096:
+    if not FIRST<=args.start<=args.end<=today-timedelta(days=FULL_LAG_DAYS) or (args.end-args.start).days>1096:
         parser.error("Invalid date range; latest allowed date is eight days ago")
     print("NASA_RANGE",args.start,args.end)
     if args.plan_repair:
@@ -345,7 +394,20 @@ def main():
             raise SystemExit("Configure the site coordinates first")
         with open(str(DB)+".lock","a") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            partial=import_archive(config,args.start,args.end)
+            if args.recent_meteorology_only:
+                result=recent_meteorology(config,today)
+                partial=result["state"]!="complete"
+            else:
+                partial=import_archive(config,args.start,args.end)
+                if args.rolling_days==35 and automatic_end:
+                    # An unavailable recent product must not undo the full repair.
+                    time.sleep(2)
+                    try:
+                        result=recent_meteorology(config,today)
+                        partial+=result["state"]!="complete"
+                    except (OSError,ValueError,KeyError,TypeError) as exc:
+                        print("NASA_RECENT_MET=UNAVAILABLE ERROR_TYPE="+type(exc).__name__,flush=True)
+                        partial+=1
         outcome["state"]="partial" if partial else "complete"
         print("NASA_ARCHIVE_IMPORT="+("PARTIAL" if partial else "COMPLETE")+" MYSQL_WRITES=0 MODBUS_COMMANDS=0")
 
