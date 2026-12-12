@@ -1,4 +1,4 @@
-base=dd13b51bc53073d0042e3b5ba2520cae46f0b436
+base=9043326638c0151b5e8e8797cab8745a51539aeb
 app.py
 static/rakurs-equipment-routes.js
 static/app-parallel-twin-20261125.js

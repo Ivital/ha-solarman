@@ -2068,6 +2068,9 @@ function renderTouSettings(cycle,host,reserveField){
       };
       out.replaceChildren(element("p","subtle",d.schedule_values_match===true?"Збережені значення TOU обох інверторів збігаються.":d.schedule_values_match===false?"Збережені значення TOU відрізняються.":"Неповний розклад TOU."));
       for(const slot of [1,2]){
+        const clock=d.slots[String(slot)]?.clock;
+        const clockLabels={missing:"немає підтвердженого запису",invalid:"некоректний запис",archived:"архівний запис",matches_kyiv_at_capture:"збіг із Києвом у момент зчитування",differs_from_kyiv_at_capture:"розбіжність із Києвом у момент зчитування"};
+        if(clock)out.appendChild(element("p","subtle","Годинник Deye №"+slot+": "+(clockLabels[clock.state]||"невідомо")+(clock.observation?" · "+clock.observation.value+" · вік "+clock.observation.age_seconds+" с":"")+(Number.isFinite(clock.offset_from_kyiv_seconds)?" · відхилення "+clock.offset_from_kyiv_seconds+" с":"")));
         const rows=[];for(let i=0;i<6;i++)rows.push([i+1,label(get(slot,66+i)),label(get(slot,72+i)),label(get(slot,78+i)),label(get(slot,84+i)),label(get(slot,90+i))]);
         add(out,element("h3","","Deye №"+slot+" · TOU: "+label(get(slot,65))),table(["Програма","Час","Power","Напруга","SOC","Заряд"],rows));
       }

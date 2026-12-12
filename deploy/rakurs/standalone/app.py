@@ -4980,10 +4980,47 @@ def tou_evidence(rows, keys):
             value=row.get("value_decimal")
         if value is None:
             continue
+        if key=="p3_0119":
+            # Same ambiguous-current policy as physical_metadata_reports.
+            try:
+                current=Decimal(str(row.get("value_decimal")))
+                if (row.get("unit")!="A" or row.get("value_text") is not None or
+                    not current.is_finite() or not -1000<=current<=1000 or
+                    current in (0,-1) or current!=current.to_integral_value()):
+                    continue
+            except (ArithmeticError,ValueError,TypeError):
+                continue
         result[key]={"value":str(value),"unit":row.get("unit"),"age_seconds":age,
                      "observed_at_utc":row["observed_at_utc"],
                      "poll_id":row["evidence_poll_id"],"frame_id":row["evidence_frame_id"],
                      "mapping_revision":row["evidence_mapping_revision"]}
+    return result
+
+
+def tou_clock_observation(record):
+    """Compare local wall clock at its own capture, not to the current time.
+
+    No inference of timezone configuration or permanent synchronization.
+    Archived observations may be useful historically, but are not live proof.
+    """
+    if not record:
+        return {"state":"missing","observation":None,"offset_from_kyiv_seconds":None}
+    result={"state":"invalid","observation":record,"offset_from_kyiv_seconds":None}
+    try:
+        local=datetime.fromisoformat(record["value"])
+        stamp=record["observed_at_utc"]
+        if not isinstance(stamp,datetime):
+            return result
+        if local.tzinfo is not None:
+            return result
+        captured=stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp.astimezone(timezone.utc)
+        expected=captured.astimezone(ZoneInfo("Europe/Kyiv")).replace(tzinfo=None)
+        delta=(local-expected).total_seconds()
+        result["offset_from_kyiv_seconds"]=delta
+        result["state"]=("archived" if record["age_seconds"]>120 else
+                         "matches_kyiv_at_capture" if abs(delta)<=5 else "differs_from_kyiv_at_capture")
+    except (ValueError,TypeError,KeyError,OverflowError):
+        pass
     return result
 
 @app.get("/api/v1/battery/tou-settings")
@@ -4997,7 +5034,8 @@ def battery_tou_settings():
             continue
         records=latest_modbus_fields(d["id"])
         settings=tou_evidence(records,TOU_SETTINGS_KEYS)
-        slots[str(slot)]={"settings":settings,"bms":tou_evidence(records,TOU_BMS_KEYS) if slot==1 else {}}
+        slots[str(slot)]={"settings":settings,"bms":tou_evidence(records,TOU_BMS_KEYS) if slot==1 else {},
+                          "clock":tou_clock_observation(tou_evidence(records,("p3_0015",)).get("p3_0015"))}
     keys=tuple(f"p3_{n:04d}" for n in range(65,96))
     def complete(slot):
         fields=slots.get(slot,{}).get("settings",{})
