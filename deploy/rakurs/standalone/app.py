@@ -4894,9 +4894,14 @@ def parallel_candidate_review():
 
 @app.get("/api/v1/parallel/wide-review")
 def parallel_wide_review():
-    """Administrator-only explicit archive evidence; never a live reading."""
-    if (g.get("rakurs_user") or {}).get("role")!="admin":
-        abort(403,description="Інженерний перегляд доступний адміністратору")
+    """Authenticated read-only archive evidence; never a live reading.
+
+    Match the existing raw register and frame readers. Both established
+    account roles may inspect the commissioned pair; no control permission
+    is granted. Unknown or absent roles fail closed before any evidence read.
+    """
+    if (g.get("rakurs_user") or {}).get("role") not in ("viewer","admin"):
+        abort(403,description="Інженерний перегляд потребує авторизованого доступу")
     from .paired_snapshot import wide_cycle_report,WIDE_REVIEW_UID
     cycle=request.args.get("cycle")
     if (len(request.args.getlist("cycle"))>1 or

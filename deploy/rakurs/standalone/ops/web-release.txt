@@ -1,8 +1,2 @@
-base=2f768c7eb22c62564bd4b68310c793ab99547041
+base=d038778e9598cb3c6f184ec29f9c6dd39ab21f5d
 app.py
-paired_snapshot.py
-static/rakurs-register-routes.js
-static/app.js
-static/app-stable-20261124.js
-static/app-parallel-twin-20261125.js
-templates/index.html

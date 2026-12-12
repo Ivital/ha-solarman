@@ -45,26 +45,29 @@ class WideCycleEvidenceTest(unittest.TestCase):
         self.d["state"]="sentinel"
         self.assertEqual(self.compare(),"FAIL")
 class WideReviewEndpointTest(unittest.TestCase):
-    def test_admin_and_explicit_archive_scope(self):
+    def test_read_only_roles_and_explicit_archive_scope(self):
         from standalone import app as m,paired_snapshot as pair
         from flask import g
         uid="v100p_"+"a"*32+"_04"
-        for query,role,status in (("", "viewer",403),("?cycle=bad","admin",400),
-                                  ("?device=other","admin",400),("?cycle=" + uid+"&cycle="+uid,"admin",400)):
+        for query,role,status in (("",None,403),("","unknown",403),
+                                  ("?cycle=bad","admin",400),("?cycle=bad","viewer",400),
+                                  ("?device=other","viewer",400),("?cycle=" + uid+"&cycle="+uid,"admin",400)):
             with m.app.test_request_context("/api/v1/parallel/wide-review"+query):
-                g.rakurs_user={"role":role}
+                if role is not None:
+                    g.rakurs_user={"role":role}
                 with patch.object(pair,"wide_cycle_report") as read:
                     with self.assertRaises(Exception) as error:
                         m.parallel_wide_review()
                     self.assertEqual(error.exception.code,status)
                     read.assert_not_called()
-        for query,cycle,archived in (("",None,False),("?cycle="+uid,uid,True)):
-            with m.app.test_request_context("/api/v1/parallel/wide-review"+query):
-                g.rakurs_user={"role":"admin"}
-                with patch.object(pair,"wide_cycle_report",return_value={"state":"PARTIAL","reason":"no_cycle"}) as read:
-                    result=m.parallel_wide_review().get_json()
-                self.assertEqual(result["state"],"PARTIAL")
-                read.assert_called_once_with(m,cycle,archived=archived)
+        for role in ("viewer","admin"):
+            for query,cycle,archived in (("",None,False),("?cycle="+uid,uid,True)):
+                with m.app.test_request_context("/api/v1/parallel/wide-review"+query):
+                    g.rakurs_user={"role":role}
+                    with patch.object(pair,"wide_cycle_report",return_value={"state":"PARTIAL","reason":"no_cycle"}) as read:
+                        result=m.parallel_wide_review().get_json()
+                    self.assertEqual(result["state"],"PARTIAL")
+                    read.assert_called_once_with(m,cycle,archived=archived)
 
     def test_missing_archive_is_not_a_live_claim(self):
         from standalone import app as m,paired_snapshot as pair
