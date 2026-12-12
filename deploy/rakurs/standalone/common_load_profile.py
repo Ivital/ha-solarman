@@ -346,23 +346,28 @@ def grid_state_report(records,history,lo,hi,as_of):
             "aggregation_verified":False,"wire_crc_replayed":False}
 
 
-def grid_evidence_rows(query,serial,lower,upper):
+GRID_ADDRESSES={"p3_0162":598,"p3_0163":599,"p3_0164":600,"p3_0169":609}
+CT_FIELDS={"p3_%04d"%n:"W" for n in range(176,180)}
+CT_ADDRESSES={"p3_%04d"%n:616+n-176 for n in range(176,180)}
+CT_METHOD="master_external_ct_signed_frames_v1"
+
+
+def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=GRID_ADDRESSES):
     """Bounded PK range reads; retain invalid records rather than join them away."""
-    marks=",".join(["%s"]*len(GRID_FIELDS))
+    marks=",".join(["%s"]*len(fields))
     bindings=query(
         "SELECT b.field_id,b.mapping_revision,b.signal_id,b.start_address,b.word_count,k.field_key,k.unit "
         "FROM rakurs_decoder_bindings b JOIN rakurs_modbus_fields k ON k.id=b.field_id "
         "WHERE b.device_id=1 AND b.enabled=1 AND b.function_code=3 AND b.serial_number=%s "
         "AND k.field_key IN ("+marks+")",
-        (serial,*GRID_FIELDS))
-    expected_addresses={"p3_0162":598,"p3_0163":599,"p3_0164":600,"p3_0169":609}
-    if (len(bindings)!=len(GRID_FIELDS) or {b["field_key"] for b in bindings}!=set(GRID_FIELDS)
-            or len({b["field_id"] for b in bindings})!=len(GRID_FIELDS)):
+        (serial,*fields))
+    if (len(bindings)!=len(fields) or {b["field_key"] for b in bindings}!=set(fields)
+            or len({b["field_id"] for b in bindings})!=len(fields)):
         raise ValueError("Missing or ambiguous grid bindings")
     result=[]
     for b in sorted(bindings,key=lambda x:x["field_key"]):
         key=b["field_key"]
-        if (b["unit"]!=GRID_FIELDS[key] or b["start_address"]!=expected_addresses[key]
+        if (b["unit"]!=fields[key] or b["start_address"]!=addresses[key]
                 or b["word_count"]!=1 or not b["mapping_revision"]):
             raise ValueError("Unexpected grid field binding")
         # Exact primary range on (device_id,field_id,observed_at_utc).
@@ -434,3 +439,144 @@ def read_grid_state(open_db,devices,lo,hi,history):
             db.rollback()
         finally:
             db.close()
+
+
+def ct_signed_report(records,lo,hi,as_of):
+    """Native signed W only; no inferred import/export or compliance."""
+    if not lo<hi<=lo+timedelta(hours=7):
+        raise ValueError("Expected bounded local six-hour window")
+    end=max(lo,min(hi,as_of))
+    grouped={}
+    invalid=set()
+    for r in records:
+        t=r["at_utc"]
+        if not lo<=t<end:
+            continue
+        fid=r["frame_id"]
+        if fid is None:
+            fid=("unverified",t)
+        frame=grouped.setdefault(fid,{"at":t,"values":{}})
+        k=r["field_key"]
+        if (r["frame_id"] is None or frame["at"]!=t or k not in CT_FIELDS
+                or r["unit"]!=CT_FIELDS[k] or k in frame["values"]):
+            invalid.add(fid)
+        frame["values"][k]=r["value_decimal"]
+    by_time={}
+    for fid,f in grouped.items():
+        t=f["at"]
+        v=None
+        if fid not in invalid and set(f["values"])==set(CT_FIELDS):
+            try:
+                values=tuple(D(str(f["values"][k])) for k in CT_FIELDS)
+                if all(x.is_finite() for x in values) and sum(values[:3],D(0))==values[3]:
+                    v=values
+            except (ArithmeticError,TypeError,ValueError):
+                pass
+        by_time[t]=v if t not in by_time else None
+    points=sorted(by_time.items())
+    names=("L1","L2","L3","total")
+    def sign(x):
+        return "positive" if x>0 else "negative" if x<0 else "zero"
+    result={name:{"counts":dict.fromkeys(("positive","negative","zero"),0),
+                  "min_w":None,"max_w":None,
+                  "endpoint_seconds":dict.fromkeys(("positive","negative","zero","transition"),0)}
+            for name in names}
+    accepted=0
+    mixed=0
+    for _,v in points:
+        if v is None:
+            continue
+        accepted+=1
+        mixed+=int(any(x<0 for x in v[:3]) and any(x>0 for x in v[:3]))
+        for name,x in zip(names,v):
+            r=result[name]
+            r["counts"][sign(x)]+=1
+            r["min_w"]=x if r["min_w"] is None else min(x,r["min_w"])
+            r["max_w"]=x if r["max_w"] is None else max(x,r["max_w"])
+    covered=D(0)
+    from .energy_integral_audit import seconds
+    for (a,v),(b,w) in zip(points,points[1:]):
+        if v is None or w is None or not timedelta(0)<b-a<=GRID_GAP:
+            continue
+        dt=seconds(b-a)
+        covered+=dt
+        for name,x,y in zip(names,v,w):
+            s=sign(x) if sign(x)==sign(y) else "transition"
+            r=result[name]["endpoint_seconds"]
+            r[s]+=dt
+    return {"method":CT_METHOD,"state":"available" if accepted else "unavailable",
+            "source_slot":1,"source_scope":"master_external_ct_only","unit":"W",
+            "start":lo,"end":end,"elapsed_seconds":seconds(end-lo),
+            "supported_seconds":covered,"unsupported_seconds":seconds(end-lo)-covered,
+            "accepted_frames":accepted,"rejected_timestamps":len(points)-accepted,
+            "mixed_phase_frames":mixed,"max_gap_seconds":45,"phases":result,
+            "physical_direction_verified":False,"continuous_compliance_established":False,
+            "wire_crc_replayed":False,"includes_all_voltage_states":True}
+
+
+def read_ct_signed(open_db,devices,lo,hi):
+    from .paired_snapshot import physical_pair
+    pair=physical_pair(devices)
+    if pair is None:
+        raise ValueError("Unverified commissioned pair")
+    if not lo<hi<=lo+timedelta(hours=7):
+        raise ValueError("Expected bounded CT window")
+    db=open_db()
+    began=monotonic()
+    calls=0
+    try:
+        with db.cursor() as cur:
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            cur.execute("SELECT UTC_TIMESTAMP(6) AS utc")
+            now=cur.fetchone()["utc"]
+            calls+=1
+            upper=min(hi,now)
+            if upper<=lo:
+                return ct_signed_report([],lo,hi,now)
+            def query(sql,args):
+                nonlocal calls
+                remaining=4.5-(monotonic()-began)
+                if remaining<=0:
+                    raise TimeoutError("CT archive budget")
+                if not sql.startswith("SELECT "):
+                    raise ValueError("Expected SELECT")
+                calls+=1
+                cur.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(max(1,int(remaining*1000)))+") */ "+sql[7:],args)
+                return list(cur.fetchall())
+            data=grid_evidence_rows(query,pair[1]["serial_number"],lo,upper,fields=CT_FIELDS,addresses=CT_ADDRESSES)
+        report=ct_signed_report(data,lo,hi,now)
+        report["archive_performance"]={"select_calls":calls,"rows":len(data),
+            "unverified_rows":sum(r["frame_id"] is None for r in data),
+            "elapsed_ms":round((monotonic()-began)*1000,2)}
+        return report
+    finally:
+        try:
+            db.rollback()
+        finally:
+            db.close()
+
+
+def zero_export_setting(records,slot):
+    """A setpoint is neither a verified operating mode nor historical compliance."""
+    result={"slot":slot,"register":104,"value_w":None,"state":"unavailable",
+            "observed_at_utc":None,"age_seconds":None,"mode_verified":False}
+    if len(records)!=1:
+        return result
+    r=records[0]
+    import json
+    regs=r.get("registers_json")
+    try:
+        if isinstance(regs,str):
+            regs=json.loads(regs)
+        v=D(str(r.get("value_decimal")))
+        age=r.get("age_seconds")
+        if (r.get("field_key")!="p3_0023" or regs!=[104] or r.get("unit")!="W"
+                or not r.get("physical_verified") or not r.get("binding_active")
+                or not v.is_finite() or v<0 or age is None or age<0
+                or r.get("observed_at_utc") is None):
+            return result
+    except (ArithmeticError,TypeError,ValueError):
+        return result
+    result.update(value_w=v,state="fresh" if age<=120 else "archived",
+                  observed_at_utc=r["observed_at_utc"],age_seconds=age)
+    return result

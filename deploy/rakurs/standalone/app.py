@@ -969,6 +969,41 @@ GRID_ANALYSIS_SIGNALS = (
 )
 
 
+@app.get("/api/v1/grid/ct-evidence")
+def grid_ct_evidence():
+    from .common_load_profile import read_ct_signed,zero_export_setting,CT_METHOD
+    from .paired_snapshot import physical_pair
+    try:
+        day=datetime.strptime(request.args.get("day",""),"%Y-%m-%d")
+        window=request.args.get("window","0")
+        if window not in ("0","1","2","3") or not 2000<=day.year<=2100:
+            raise ValueError("window")
+    except ValueError:
+        abort(400,description="Оберіть добу та шестигодинний інтервал")
+    zone=ZoneInfo("Europe/Kyiv")
+    lo,hi=((day+timedelta(hours=h)).replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+           for h in (6*int(window),6*(int(window)+1)))
+    devices=parallel_registered_devices()
+    pair=physical_pair(devices)
+    result={"method":CT_METHOD,"state":"unavailable","reason":"pair_unverified",
+            "source_slot":1,"physical_direction_verified":False,"continuous_compliance_established":False}
+    settings=[zero_export_setting([],slot) for slot in (1,2)]
+    if pair is not None:
+        try:
+            result=read_ct_signed(open_db,devices,lo,hi)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError) as exc:
+            errno=exc.args[0] if isinstance(exc,pymysql.MySQLError) and exc.args and isinstance(exc.args[0],int) else None
+            result["reason"]="sql_timeout" if errno in (3024,1317) else "query_budget" if isinstance(exc,TimeoutError) else "archive_read_or_evidence_error"
+            LOGGER.warning("CT evidence unavailable: %s type=%s errno=%s",result["reason"],type(exc).__name__,errno)
+        for index,slot in enumerate((1,2)):
+            try:
+                settings[index]=zero_export_setting(latest_modbus_fields(pair[slot]["id"],field_key="p3_0023"),slot)
+            except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError) as exc:
+                LOGGER.warning("Zero Export setpoint unavailable: %s",type(exc).__name__)
+    return jsonify(serialize({**result,"settings":settings,"settings_scope":"latest_observed_not_historical",
+                             "mode_verified":False,"selected_day":day.date().isoformat(),"window":int(window)}))
+
+
 @app.get("/api/v1/grid/day")
 def grid_day():
     try:
@@ -4764,13 +4799,16 @@ def parallel_device_modbus():
     })
 
 
-def latest_modbus_fields(device_id):
+def latest_modbus_fields(device_id,*,field_key=None):
     """Indexed exact latest-row lookup; preserve legacy records but label provenance.
 
     A catalog flag or good quality alone is not physical decoder evidence.
     Current revision, physical membership and exact archived poll/frame must match.
     The latest row remains visible even if its provenance fails.
     """
+    newest_filter=" AND field_id=(SELECT id FROM rakurs_modbus_fields WHERE field_key=%s)" if field_key is not None else ""
+    catalog_filter=" WHERE f.field_key=%s" if field_key is not None else ""
+    args=(device_id,device_id,field_key,field_key) if field_key is not None else (device_id,device_id)
     return rows(
         "SELECT f.field_key,f.group_name,f.field_name,f.platform,f.unit,f.registers_json,"
         "f.derived,f.verified,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,"
@@ -4798,9 +4836,9 @@ def latest_modbus_fields(device_id):
         "LEFT JOIN rakurs_devices d ON d.id=%s AND d.kind='inverter' "
         "LEFT JOIN rakurs_parallel_members p ON p.device_id=d.id "
         "LEFT JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=f.id "
-        "LEFT JOIN (SELECT device_id,field_id,MAX(observed_at_utc) AS latest_at "
-        "FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY) WHERE device_id=%s "
-        "GROUP BY device_id,field_id) AS newest ON newest.field_id=f.id "
+        "LEFT JOIN (SELECT device_id,field_id,MAX(observed_at_utc) AS latest_at " +
+        ("FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY) WHERE device_id=%s "+newest_filter+" "
+        "GROUP BY device_id,field_id) AS newest ON newest.field_id=f.id ") +
         "LEFT JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) ON m.device_id=newest.device_id "
         "AND m.field_id=newest.field_id AND m.observed_at_utc=newest.latest_at "
         "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
@@ -4808,8 +4846,8 @@ def latest_modbus_fields(device_id):
         "LEFT JOIN rakurs_modbus_poll_runs rp ON rp.id=e.poll_id AND rp.device_id=m.device_id "
         "LEFT JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=rp.id AND rf.device_id=m.device_id "
         "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id "
-        "ORDER BY f.id LIMIT 700",
-        (device_id,device_id))
+        +catalog_filter+" ORDER BY f.id LIMIT 700",
+        args)
 
 
 def modbus_coverage(data):
