@@ -263,16 +263,25 @@ class CurrentEvidenceTests(unittest.TestCase):
 
     def test_v116_mysql_optimizer_contract(self):
         captured=[]
-        self.ns["rows"]=lambda sql,args: captured.append(sql) or []
-        self.batch()
-        self.assertEqual(len(captured),2)
-        self.assertIn("rakurs_samples AS mx FORCE INDEX (PRIMARY)",captured[0])
-        self.assertIn("rakurs_decoder_bindings b FORCE INDEX (uq_decoder_signal)",captured[0])
-        self.assertIn("rakurs_modbus_field_samples x FORCE INDEX (PRIMARY)",captured[1])
-        self.assertIn("ON mx.device_id=%s AND mx.signal_id=k.id WHERE k.signal_key=%s",captured[0])
-        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1) AS latest_signal",captured[0])
-        self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_field",captured[1])
-        self.assertIn("STRAIGHT_JOIN rakurs_decoded_evidence e",captured[1])
+        def capture(sql,args):
+            captured.append((sql,args))
+            return self.rows(sql,args)
+        self.ns["rows"]=capture
+        self.assertEqual(self.batch()[0]["value_decimal"],Decimal("1.234"))
+        self.assertEqual(len(captured),3)
+        signals,catalog,fields=(q for q,_ in captured)
+        self.assertIn("rakurs_samples AS mx FORCE INDEX (PRIMARY)",signals)
+        self.assertIn("rakurs_decoder_bindings b FORCE INDEX (uq_decoder_signal)",signals)
+        self.assertIn("ON mx.device_id=%s AND mx.signal_id=k.id WHERE k.signal_key=%s",signals)
+        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1) AS latest_signal",signals)
+        self.assertIn("b.enabled=1",catalog)
+        self.assertIn("b.device_id IN",catalog)
+        self.assertIn("rakurs_modbus_field_samples x FORCE INDEX (PRIMARY)",fields)
+        self.assertIn("WHERE x.device_id=%s AND x.field_id=%s",fields)
+        self.assertEqual(captured[2][1],(1,1))
+        self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_field",fields)
+        self.assertIn("STRAIGHT_JOIN rakurs_decoded_evidence e",fields)
+        self.assertIn("e.mapping_revision=b.mapping_revision",fields)
         sql=self.ns["archive_signal_evidence"]("SELECT * FROM rakurs_samples")
         self.assertIn("rakurs_decoded_evidence e FORCE INDEX (ix_decoder_evidence_signal)",sql)
         self.assertIn("STRAIGHT_JOIN rakurs_modbus_frames f",sql)
