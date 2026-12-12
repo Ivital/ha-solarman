@@ -478,9 +478,17 @@ class Handler(BaseHTTPRequestHandler):
             horizon=int(args["horizon_hours"][0])
             days=int(args["history_days"][0])
             missing=args.get("initial_soc")==["21"]
+            manual=args.get("pv_mode")==["hourly"]
+            if manual:
+                assert args.get("grid_windows")==["0-3:5,8-10:4"]
+                assert args.get("hourly_load")==["0:0,1:2"]
+                assert args.get("hourly_pv")==[",".join(f"{i}:0" for i in range(horizon))]
             opening=datetime.fromisoformat("2025-01-01T00:00:00+00:00")
             hours=[{"start":(opening+timedelta(hours=i)).isoformat(),"end":(opening+timedelta(hours=i+1)).isoformat(),"history_samples":days if not (missing and i==0) else 1,"load_source":"missing_history" if missing and i==0 else "joint_counter_history","load_kwh":None if missing and i==0 else 1,"scenario_load_kwh":1.2,"pv_kwh":0,"pv_ac_equivalent_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0} for i in range(horizon)]
-            self.reply({"method":"site-plan-v1","counter_scope":"branch_gross_sum_hypothesis","aggregation_verified":False,"physical_limits_verified":False,"control_commands":False,"scenario_only":True,"history_days":days,"input_coverage":{"history_hours":horizon-int(missing),"manual_load_hours":0,"missing_load_hours":int(missing),"missing_pv_hours":0},"state":"insufficient_data" if missing else "feasible_scenario","parameters":{"pv_mode":"zero"},"summary":None if missing else {"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":horizon*1.2,"pv_ac_equivalent_kwh":0,"excess_pv_kwh":0,"end_soc":20,"capacity_feasible":True,"window_feasible":True,"power_feasible":True},"hours":hours})
+            if manual:
+                for i in (0,1):
+                    hours[i].update(load_source="explicit_hourly_override",load_kwh=i*2,scenario_load_kwh=i*2.4)
+            self.reply({"method":"site-plan-v1","counter_scope":"branch_gross_sum_hypothesis","aggregation_verified":False,"physical_limits_verified":False,"control_commands":False,"scenario_only":True,"history_days":days,"input_coverage":{"history_hours":horizon-int(missing)-2*int(manual),"manual_load_hours":2*int(manual),"missing_load_hours":int(missing),"missing_pv_hours":0},"state":"insufficient_data" if missing else "feasible_scenario","parameters":{"pv_mode":"zero"},"summary":None if missing else {"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":horizon*1.2,"pv_ac_equivalent_kwh":0,"excess_pv_kwh":0,"end_soc":20,"capacity_feasible":True,"window_feasible":True,"power_feasible":True},"hours":hours})
         elif path == "/api/v1/battery/analytics":
             stat={"samples":3,"valid_samples":3,"mean":60,"min":50,"max":70}
             data={"state":"available","capacity_kwh":None,"operation":{"interval_counts":{"charge_only":0,"discharge_only":0,"both":1,"idle":0},"excluded":{"missing_or_invalid":23,"unaligned":0},"mean_charge_kw":4,"mean_discharge_kw":2,"mean_throughput_kw":6},"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]}
@@ -1978,6 +1986,15 @@ def run():
                             assert "пропуски навантаження: 1" in night.inner_text()
                             assert night.get_by_text("Сценарій енергетично можливий",exact=True).count()==0
                             print("RAKURS_V166_SITE_PLAN_UI_NO_MISSING_FALLBACK=PASS")
+                            night.get_by_label("SOC на початку заряджання, %",exact=True).fill("20")
+                            night.get_by_label("Сонячний сценарій",exact=True).select_option("hourly")
+                            night.get_by_label("Вікна мережі (години від початку: 0-3:5,12-16:4)",exact=True).fill("0-3:5,8-10:4")
+                            night.get_by_label("Ручне навантаження, год:кВт·год (0:2,1:0)",exact=True).fill("0:0,1:2")
+                            night.get_by_label("PV AC, год:кВт·год (0:0,1:2, …)",exact=True).fill(",".join(f"{i}:0" for i in range(12)))
+                            night.get_by_role("button",name="Розрахувати план заряджання").click()
+                            night.get_by_text("Сценарій енергетично можливий",exact=True).wait_for()
+                            assert "ручні години: 2" in night.inner_text()
+                            print("RAKURS_V170_MULTI_WINDOW_MANUAL_UI=PASS")
                             page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
                             assert page.locator(".bms-summary").count()==1
                             temp=page.locator(".bms-summary .product-phase-card").filter(has=page.get_by_text("Температура BMS",exact=True))
