@@ -216,5 +216,31 @@ class PlanningTests(unittest.TestCase):
         self.assertIsNone(r["scenario_reserve_candidate_pct"])
         self.assertNotIn("p3_0065",r["slots"]["1"]["settings"])
 
+
+    def test_tou_bms_ambiguous_current_rejected(self):
+        base=dict(field_key="p3_0119",physical_verified=1,age_seconds=10,
+                  value_text=None,unit="A",observed_at_utc=T,evidence_poll_id=1,
+                  evidence_frame_id=2,evidence_mapping_revision="a"*64)
+        for val in (None,0,-1,"NaN",1001,-1001,"0.1","bad"):
+            self.assertEqual(web.tou_evidence([dict(base,value_decimal=val)],web.TOU_BMS_KEYS),{})
+        for val in (-10,10):
+            self.assertEqual(web.tou_evidence([dict(base,value_decimal=val)],web.TOU_BMS_KEYS)["p3_0119"]["value"],str(val))
+        self.assertEqual(web.tou_evidence([dict(base,value_decimal=10,unit="V")],web.TOU_BMS_KEYS),{})
+
+    def test_clock_compares_at_capture_and_never_claims_permanent_sync(self):
+        capture=datetime(2026,12,12,14,11,54)
+        base=dict(value="2026-12-12T16:11:54",observed_at_utc=capture,age_seconds=6)
+        r=web.tou_clock_observation(base)
+        self.assertEqual(r["state"],"matches_kyiv_at_capture")
+        self.assertEqual(r["offset_from_kyiv_seconds"],0)
+        r=web.tou_clock_observation(dict(base,value="2026-12-12T14:11:54"))
+        self.assertEqual(r["state"],"differs_from_kyiv_at_capture")
+        self.assertEqual(r["offset_from_kyiv_seconds"],-7200)
+        self.assertEqual(web.tou_clock_observation(dict(base,age_seconds=121))["state"],"archived")
+        self.assertEqual(web.tou_clock_observation(dict(base,value="2026-12-12T16:11:54+02:00"))["state"],"invalid")
+        self.assertEqual(web.tou_clock_observation(None)["state"],"missing")
+        summer=dict(base,value="2026-07-12T17:11:54",observed_at_utc=datetime(2026,7,12,14,11,54))
+        self.assertEqual(web.tou_clock_observation(summer)["offset_from_kyiv_seconds"],0)
+
 if __name__=="__main__":
     unittest.main()
