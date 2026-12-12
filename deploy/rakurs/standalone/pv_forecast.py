@@ -462,7 +462,7 @@ def cached_forecast(config,now,path=None,fetch=None):
         result.update(updated_at_utc=iso(cached["at"]),retry_at_utc=iso(cached["next"]))
         return result
 
-def peek_forecast(now=None,path=None):
+def peek_forecast(now=None,path=None,*,planning=False):
     """Read a recent authorized forecast only. Never request, lock or write."""
     now=time.time() if now is None else now
     try:
@@ -477,7 +477,12 @@ def peek_forecast(now=None,path=None):
         at=float(cached["at"])
         if not math.isfinite(at) or not 0<=now-at<=21600 or cached.get("identity")!=identity or cached.get("error"):
             return {"state":"stale_or_unavailable"}
-        result=model(cached["payloads"],config,now)
+        if planning and config.get("model_basis")=="physical_topology":
+            payloads=cached["payloads"]
+            if len(payloads)!=1:raise ValueError("Expected single resource payload")
+            result=topology_forecast.provider_model(payloads[0],config,now,planning=True)
+        else:
+            result=model(cached["payloads"],config,now)
         result["updated_at_utc"]=iso(at)
         return result
     except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
@@ -495,11 +500,15 @@ def planning_energy(report):
     if (not isinstance(arrays,list) or len(arrays)!=2 or
         any(not isinstance(a,dict) or type(a.get("slot")) is not int for a in arrays) or
         {a["slot"] for a in arrays}!={1,2}):return {}
+    extended=(report.get("model_basis")=="physical_topology" and
+              report.get("power_scope")=="dc_pv_potential" and
+              report.get("planning_lookahead_hours")==topology_forecast.PLANNING_LOOKAHEAD_HOURS)
+    limit=topology_forecast.PLANNING_LOOKAHEAD_HOURS if extended else 48
     by_slot={}
     for a in arrays:
         values={}
         hours=a.get("hours")
-        if not isinstance(hours,list) or len(hours)>48:return {}
+        if not isinstance(hours,list) or len(hours)>limit:return {}
         for h in hours:
             if not isinstance(h,dict):return {}
             stamp=h.get("start_utc")

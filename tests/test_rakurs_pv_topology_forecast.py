@@ -124,4 +124,69 @@ class TopologyForecastTests(unittest.TestCase):
         self.assertEqual(pf.planning_energy(dict(report,state="unavailable")),{})
         self.assertEqual(pf.planning_energy({"state":"not_configured"}),{})
 
+    def test_planning_cache_extends_without_changing_public_or_evaluation_view(self):
+        from standalone import pv_forecast as pf
+        from unittest.mock import patch,Mock
+        import tempfile
+        config=pf.topology_config({"enabled":True,"provider":"open_meteo_noncommercial",
+            "terms_accepted":True,"external_location_sharing_approved":True,
+            "noncommercial_use_confirmed":True,"accept_provisional_orientation":True},
+            self.profile,{"latitude":47.9,"longitude":33.35},self.top)
+        now=self.t-3600
+        def payload(n):
+            return {"hourly_units":dict(f.PROVIDER_UNITS),"hourly":{
+                "time":[now+i*3600 for i in range(n)],
+                **{k:[0]*n for k in f.PROVIDER_FIELDS},
+                "temperature_2m":[20]*n}}
+        with tempfile.TemporaryDirectory() as folder:
+            for n,expected in ((74,72),(104,96)):
+                path=Path(folder)/str(n);fetch=Mock(return_value=payload(n))
+                with patch.object(pf.time,"time",return_value=now):
+                    public=pf.cached_forecast(config,now,path,fetch)
+                self.assertEqual(public["expected_hours"],48)
+                self.assertEqual(public["common_hours"],48)
+                before=path.read_bytes()
+                with patch.object(pf,"load_config",return_value=config),patch.object(f,"retrieve") as network:
+                    extended=pf.peek_forecast(now,path,planning=True)
+                    standard=pf.peek_forecast(now,path)
+                    aged=pf.peek_forecast(now+6*3600,path,planning=True)
+                network.assert_not_called()
+                self.assertEqual(path.read_bytes(),before)
+                self.assertEqual(standard["expected_hours"],48)
+                self.assertEqual(extended["expected_hours"],expected)
+                self.assertEqual(extended["common_hours"],expected)
+                self.assertEqual(len(pf.planning_energy(extended)),expected)
+                self.assertEqual(extended["arrays"][0]["hours"][0]["start_utc"],f.iso(self.t))
+                self.assertEqual(extended["arrays"][0]["hours"][:48],standard["arrays"][0]["hours"])
+                self.assertEqual(len(pf.planning_energy(aged)),min(96,n-8))
+                snapshot=json.loads(before)["history"][0]
+                self.assertTrue(all(row[1]<self.t+48*3600 for row in snapshot["rows"]))
+                # Midnight + 47 further hours requires no invented values.
+                values=pf.planning_energy(extended)
+                self.assertEqual(sum(f.iso(self.t+i*3600) in values for i in range(47,95)),48 if n==104 else 25)
+                self.assertEqual(pf.planning_energy(dict(extended,planning_lookahead_hours=None)),{})
+                fetch.assert_called_once_with(config,None)
+
+    def test_planning_model_does_not_fill_missing_provider_hour_or_tail(self):
+        from standalone import pv_forecast as pf
+        config=pf.topology_config({"enabled":True,"provider":"open_meteo_noncommercial",
+            "terms_accepted":True,"external_location_sharing_approved":True,
+            "noncommercial_use_confirmed":True,"accept_provisional_orientation":True},
+            self.profile,{"latitude":47.9,"longitude":33.35},self.top)
+        stamps=[self.t+i*3600 for i in range(54)]
+        payload={"hourly_units":dict(f.PROVIDER_UNITS),"hourly":{"time":stamps,
+            **{k:[0]*54 for k in f.PROVIDER_FIELDS},"temperature_2m":[20]*54}}
+        payload["hourly"]["temperature_2m"][50]=None
+        report=f.provider_model(payload,config,self.t-3600,planning=True)
+        values=pf.planning_energy(report)
+        self.assertEqual(len(report["hours"]),53)
+        self.assertNotIn(f.iso(self.t+49*3600),values)
+        self.assertNotIn(f.iso(self.t+50*3600),values)
+        self.assertNotIn(f.iso(stamps[-1]),values)
+        self.assertEqual(values[f.iso(self.t+51*3600)],0)
+        with self.assertRaises(ValueError):
+            f.provider_payload({"hourly_units":dict(f.PROVIDER_UNITS),"hourly":{
+                "time":[self.t+i*3600 for i in range(f.MAX_PROVIDER_HOURS+1)],
+                **{k:[0]*(f.MAX_PROVIDER_HOURS+1) for k in f.PROVIDER_UNITS}}})
+
 if __name__=="__main__":unittest.main()

@@ -10,6 +10,9 @@ from . import pv_profile
 from . import solar_resource as sr
 
 MAX_HOURS=744
+PLANNING_LOOKAHEAD_HOURS=96
+PROVIDER_FORECAST_HOURS=104
+MAX_PROVIDER_HOURS=112
 MODEL="topology_hourly_poa_noct_v1"
 
 def finite(value,lo,hi):
@@ -95,7 +98,7 @@ PROVIDER_UNITS={**{k:"W/m²" for k in PROVIDER_FIELDS},"temperature_2m":"°C"}
 def provider_payload(payload):
     h=payload["hourly"];u=payload["hourly_units"]
     stamps=h["time"]
-    if (not isinstance(stamps,list) or not 1<=len(stamps)<=80 or
+    if (not isinstance(stamps,list) or not 1<=len(stamps)<=MAX_PROVIDER_HOURS or
         any(type(t) is not int or t%3600 for t in stamps) or
         any(a>=b for a,b in zip(stamps,stamps[1:]))):
         raise ValueError("Invalid provider time axis")
@@ -105,9 +108,18 @@ def provider_payload(payload):
     return {"hourly":{"time":stamps,**{k:h[k] for k in PROVIDER_UNITS}},
             "hourly_units":dict(PROVIDER_UNITS)}
 
-def provider_model(payload,config,now):
+def provider_model(payload,config,now,*,planning=False):
     p=provider_payload(payload)["hourly"]
     lo=(int(now)//3600+1)*3600;hi=lo+48*3600
+    if planning:
+        # Keep the public forecast and causal accuracy archive at 48 hours.
+        # Planner may start tomorrow and run another 48 hours. Clip to actual
+        # provider endpoints; the last timestamp is the END of its last hour.
+        hi=min(lo+PLANNING_LOOKAHEAD_HOURS*3600,p["time"][-1])
+        lo=max(lo,p["time"][0])
+        if hi<=lo:
+            return {"state":"unavailable","arrays":[],"model_basis":"physical_topology",
+                    "power_scope":"dc_pv_potential","planning_lookahead_hours":PLANNING_LOOKAHEAD_HOURS}
     temp=dict(zip(p["time"],p["temperature_2m"]))
     rows=[]
     for i,end in enumerate(p["time"]):
@@ -135,14 +147,15 @@ def provider_model(payload,config,now):
                        "specific_kwh_kwp":sum(valid)/kwp if valid else None})
     return {**report,"provider":"Open-Meteo","arrays":arrays,"model_basis":"physical_topology",
             "temperature_source":"mean_of_adjacent_instantaneous_endpoints",
-            "time_axis":"preceding_hour_radiation","provider_requests_per_refresh":1}
+            "time_axis":"preceding_hour_radiation","provider_requests_per_refresh":1,
+            **({"planning_lookahead_hours":PLANNING_LOOKAHEAD_HOURS} if planning else {})}
 
 def retrieve(config,_unused=None):
     from . import solar_forecast as weather
     host="customer-api.open-meteo.com" if config["provider"]=="open_meteo_customer" else "api.open-meteo.com"
     args={"latitude":config["latitude"],"longitude":config["longitude"],
           "hourly":",".join(PROVIDER_UNITS),"temperature_unit":"celsius","timeformat":"unixtime",
-          "timezone":"UTC","forecast_hours":74}
+          "timezone":"UTC","forecast_hours":PROVIDER_FORECAST_HOURS}
     if config["api_key"]:args["apikey"]=config["api_key"]
     req=weather.Request("https://"+host+"/v1/forecast?"+weather.urlencode(args),
                         headers={"User-Agent":"RAKURS forecast/1"})

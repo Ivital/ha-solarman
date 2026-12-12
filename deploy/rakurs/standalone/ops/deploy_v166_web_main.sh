@@ -18,7 +18,7 @@ load_plan(){
     FILES=("${plan[@]:1}")
     for entry in "${FILES[@]}"; do
         case "$entry" in
-            app.py|common_load_profile.py|paired_snapshot.py|battery_planning.py|templates/index.html) ;;
+            app.py|common_load_profile.py|paired_snapshot.py|battery_planning.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             static/*)
                 [[ "$entry" =~ ^static/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(js|css)$ ]] ;;
             *) echo "UNSUPPORTED_WEB_FILE=$entry"; exit 1 ;;
@@ -94,6 +94,148 @@ test "$(gituser rev-parse HEAD)" = "$EXPECTED"
 test "$(gituser rev-parse origin/main)" = "$EXPECTED"
 test "$(gituser branch --show-current)" = main
 load_plan "$EXPECTED"
+# PV modules also belong to the opt-in forecast worker. This web-only
+# release may update them only before any scheduled worker is active.
+if printf '%s\n' "${FILES[@]}" | grep -Eq '^pv_(topology_)?forecast\.py
+BACKUP=
+ARMED=0
+PATHS=() ASSETS=()
+declare -A SOURCE INODE LINK_COUNT GROUP_FIRST
+identity(){ systemctl show "${UNITS[@]}" -p Id -p MainPID -p ExecMainStartTimestampMonotonic -p ActiveEnterTimestampMonotonic; }
+https(){ curl --noproxy '*' --resolve "$DOMAIN:443:127.0.0.1" --max-time 8 -sS "$@"; }
+http_status(){ https -o /dev/null -w '%{http_code}' "https://$DOMAIN/api/v1/status"; }
+ready(){
+    for i in {1..15}; do
+        if systemctl is-active --quiet "$UNIT" && [[ "$(http_status || true)" == "$HTTP_BASE" ]]; then return 0; fi
+        sleep 1
+    done
+    return 1
+}
+verify_http(){
+    local version=$1 f
+    for f in "${ASSETS[@]}"; do
+        https -f "https://$DOMAIN/static/$f" -o "$WORK/http.tmp" || return 1
+        cmp "$WORK/http.tmp" "$WORK/$version/static/$f" || return 1
+        echo "HTTPS_MATCH=$f"
+    done
+}
+verify_installed(){
+    local version=$1 dst key actual
+    local -A seen=() groups=()
+    for dst in "${PATHS[@]}"; do
+        cmp "$WORK/$version/${SOURCE[$dst]}" "/$dst" || return 1
+        [[ ! -L "/$dst" ]] || return 1
+        key=${INODE[$dst]}
+        actual=$(stat -c '%d:%i' "/$dst") || return 1
+        if [[ -v groups[$key] ]]; then [[ "${groups[$key]}" == "$actual" ]] || return 1; else groups[$key]=$actual; fi
+        if [[ -v seen[$actual] ]]; then [[ "${seen[$actual]}" == "$key" ]] || return 1; else seen[$actual]=$key; fi
+        [[ "$(stat -c %h "/$dst")" == "${LINK_COUNT[$key]}" ]] || return 1
+    done
+}
+restore(){
+    systemctl stop "$UNIT" &&
+        rm -f -- "${PATHS[@]/#//}" &&
+        tar -xpf "$BACKUP/files.tar" -C / &&
+        verify_installed base &&
+        systemctl start "$UNIT" && ready && verify_http base
+}
+finish(){
+    local rc=$?
+    trap - EXIT ERR INT TERM
+    set +e
+    if [[ "$ARMED" == 1 ]]; then
+        if restore; then echo ROLLBACK=PASS; else echo "ROLLBACK=FAIL BACKUP=$BACKUP"; fi
+        rc=1
+    fi
+    rm -rf -- "$WORK"
+    exit "$rc"
+}
+trap finish EXIT
+trap 'echo "ERROR_LINE=$LINENO"' ERR
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+for f in "${FILES[@]}"; do
+    mkdir -p "$WORK/base/$(dirname "$f")" "$WORK/new/$(dirname "$f")"
+    gituser show "$BASE:$PREFIX/$f" > "$WORK/base/$f"
+    gituser show "$EXPECTED:$PREFIX/$f" > "$WORK/new/$f"
+    dst="${WEB#/}/$f"; PATHS+=("$dst"); SOURCE[$dst]=$f
+    case "$f" in
+        static/*)
+            name=${f#static/}
+            dst="${PUBLIC#/}/$name"; PATHS+=("$dst"); SOURCE[$dst]=$f
+            ASSETS+=("$name")
+            if [[ "$f" == *.js ]]; then node --check "$WORK/new/$f"; fi ;;
+        *.py)
+            /var/lib/rakurs/.venv/bin/python -c 'import sys; p=sys.argv[1]; compile(open(p,"rb").read(),p,"exec")' "$WORK/new/$f" ;;
+    esac
+done
+for dst in "${PATHS[@]}"; do
+    [[ -f "/$dst" && ! -L "/$dst" && "$(realpath "/$dst")" == "/$dst" ]]
+    cmp "$WORK/base/${SOURCE[$dst]}" "/$dst"
+    key=$(stat -c '%d:%i' "/$dst")
+    INODE[$dst]=$key
+    LINK_COUNT[$key]=$(( ${LINK_COUNT[$key]:-0} + 1 ))
+    if [[ -v GROUP_FIRST[$key] ]]; then
+        cmp "$WORK/new/${SOURCE[$dst]}" "$WORK/new/${SOURCE[${GROUP_FIRST[$key]}]}"
+    else GROUP_FIRST[$key]=$dst; fi
+done
+# Reject any link to a file outside the exact manifest, rather than break it.
+verify_installed base
+for f in "${ASSETS[@]}"; do
+    if [[ "$f" == app.js || "$f" == app-stable-20261124.js ]]; then cmp "$WORK/new/static/$f" "$WORK/new/static/app-parallel-twin-20261125.js"; fi
+done
+for service in "$UNIT" "${UNITS[@]}"; do systemctl is-active "$service"; done
+BEFORE=$(identity)
+HTTP_BASE=$(http_status)
+case "$HTTP_BASE" in 303|401) ;; *) exit 1;; esac
+verify_http base
+BACKUP=$(mktemp -d /var/backups/rakurs-web.XXXXXXXX)
+tar -cpf "$BACKUP/files.tar" -C / "${PATHS[@]}"
+tar -dpf "$BACKUP/files.tar" -C /
+echo "BACKUP=$BACKUP"
+echo BASELINE=PASS
+replace(){
+    local src=$1 dst=$2 tmp
+    tmp=$(mktemp "$(dirname "$dst")/.deploy.XXXXXXXX")
+    install -o "$(stat -c %u "$dst")" -g "$(stat -c %g "$dst")" -m "$(stat -c %a "$dst")" "$src" "$tmp"
+    mv -fT "$tmp" "$dst"
+}
+relink(){
+    local src=$1 dst=$2 tmp
+    tmp=$(mktemp "$(dirname "$dst")/.alias.XXXXXXXX")
+    rm "$tmp"; ln "$src" "$tmp"; mv -fT "$tmp" "$dst"
+}
+ARMED=1
+systemctl stop "$UNIT"
+for dst in "${PATHS[@]}"; do
+    first=${GROUP_FIRST[${INODE[$dst]}]}
+    if [[ "$dst" == "$first" ]]; then replace "$WORK/new/${SOURCE[$dst]}" "/$dst"
+    else relink "/$first" "/$dst"; fi
+done
+verify_installed new
+echo ALIASES_PRESERVED=PASS
+systemctl start "$UNIT"
+ready
+verify_http new
+test "$BEFORE" = "$(identity)"
+for service in "$UNIT" "${UNITS[@]}"; do systemctl is-active "$service"; done
+test "$(gituser rev-parse HEAD)" = "$EXPECTED"
+test "$(gituser rev-parse origin/main)" = "$EXPECTED"
+ARMED=0
+echo "RELEASE_ACCEPTED_SHA=$EXPECTED"
+echo POLLER_DECODER_NGINX_UNCHANGED=PASS
+echo MYSQL_WRITES=0
+echo MODBUS_COMMANDS_SENT=0
+echo V166_WEB_MAIN_DEPLOY=PASS
+echo "RECOVERY_DIRECTORY=$BACKUP"
+; then
+    for service in rakurs-pv-hourly.timer rakurs-pv-refresh.service; do
+        state=$(systemctl show "$service" -p ActiveState --value)
+        [[ "$state" == inactive ]] || { echo "STOP_PV_WORKER_STATE=$service:$state"; exit 1; }
+    done
+    echo PV_WORKERS_INACTIVE=PASS
+fi
 WORK=$(mktemp -d)
 BACKUP=
 ARMED=0

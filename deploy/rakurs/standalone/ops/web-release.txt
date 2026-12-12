@@ -1,8 +1,4 @@
-base=f2424fd5df0d83d51857cb610a85f09c475afc47
+base=e579431e963919f906298e3884d25ff9fe8b74d0
 app.py
-battery_planning.py
-static/rakurs-equipment-routes.js
-static/app-parallel-twin-20261125.js
-static/app.js
-static/app-stable-20261124.js
-templates/index.html
+pv_forecast.py
+pv_topology_forecast.py
