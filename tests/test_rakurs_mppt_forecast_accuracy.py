@@ -116,4 +116,34 @@ class MPPTForecastAccuracyTests(unittest.TestCase):
             bs[2]["state"]="full"
             for b in bs:b["channels"]=channels(D("0"))
             self.assertEqual(oc.hourly_context([row])[self.start]["state"],"near_zero_ct_and_idle_battery")
+    def test_field_evidence_complete_span_and_invalid_barriers(self):
+        from standalone import mppt_field_evidence as fe
+        hi=self.lo+timedelta(hours=1)
+        rs=[{"t":self.lo+timedelta(minutes=i),"v":D("70"),"label":None} for i in range(61)]
+        r=fe.summarize("bms_soc",rs,self.lo,hi)
+        self.assertEqual(r["state"],"complete_report")
+        self.assertEqual(r["minimum"],70)
+        self.assertEqual(fe.summarize("bms_soc",rs[1:],self.lo,hi)["state"],"missing")
+        self.assertEqual(fe.summarize("bms_soc",rs[:20]+rs[23:],self.lo,hi)["state"],"gap")
+        rs[20]["v"]=None
+        self.assertEqual(fe.summarize("bms_soc",rs,self.lo,hi)["state"],"invalid")
+        rs[20]["v"]=D("101")
+        self.assertEqual(fe.summarize("bms_soc",rs,self.lo,hi)["state"],"invalid")
+        for r in rs:r.update(v=None,label="Zero Export To CT")
+        r=fe.summarize("work_mode",rs,self.lo,hi)
+        self.assertEqual(r["constant_report"],{"representation":"text","value":"Zero Export To CT"})
+        rs[20]["label"]="other"
+        self.assertEqual(fe.summarize("work_mode",rs,self.lo,hi)["state"],"complete_report_changed")
+    def test_field_evidence_bounded_latest_hours_and_unknown_bindings(self):
+        from standalone import mppt_field_evidence as fe
+        from unittest.mock import patch
+        with patch.object(fe,"bindings",return_value={}):
+            starts=[self.start+i*3600 for i in range(8)]
+            r=fe.read_hours(None,[],starts,self.lo+timedelta(days=1))
+        self.assertEqual(r["candidate_hours"],8)
+        self.assertEqual(r["reported_hours"],5)
+        self.assertEqual(r["complete_report_hours"],0)
+        self.assertEqual(r["hours"][0]["fields"]["bms_soc"]["state"],"binding_unavailable")
+        self.assertEqual(r["physical_calibration_eligible_hours"],0)
+        self.assertFalse(r["curtailment_verified"])
 if __name__=="__main__":unittest.main()

@@ -171,7 +171,7 @@ def main():
         # operating context cannot invalidate the independent accuracy report.
         from .mppt_operating_context import read_context
         from pymysql import MySQLError
-        context={};context_state={"state":"unavailable"}
+        context={};devices=[];context_state={"state":"unavailable"}
         try:
             with app.app_context():
                 devices=parallel_registered_devices()
@@ -194,6 +194,15 @@ def main():
     from .mppt_historical_validation import historical_assessment
     result["historical_resource_validation"]=historical_assessment(config,reports,expected,now,operating_context=context)
     result["historical_resource_validation"]["operating_context_source"]=context_state
+    from .mppt_field_evidence import run as field_evidence
+    historical=result["historical_resource_validation"]
+    starts=[s for group in historical["measurement_groups"]
+            for s in group["operating_context"]["full_context_hour_starts_utc"]]
+    try:
+        historical["historical_operating_field_evidence"]=field_evidence(open_db,devices,starts)
+    except (MySQLError,ValueError,TypeError,KeyError,ArithmeticError,OSError) as exc:
+        historical["historical_operating_field_evidence"]={"state":"unavailable","error_type":type(exc).__name__,
+            "curtailment_verified":False,"physical_calibration_eligible_hours":0}
     print(json.dumps(result,allow_nan=False,separators=(",",":")),flush=True)
 
 if __name__=="__main__":main()
