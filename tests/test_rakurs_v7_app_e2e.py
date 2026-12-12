@@ -446,8 +446,15 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/battery/profile":
             self.reply({"state":"configured","profile":{"manufacturer":"Deye","model":"SE-G5.1 Pro-B","module_count":6,"nominal_kwh":30.72,"actual_capacity_verified":False,"physical_topology_verified":False}})
         elif path == "/api/v1/battery/night-plan":
-            assert args.get("method")==["branch-calendar-v1"]
-            self.reply({"counter_scope":"branch_gross_sum","physical_scope_verified":False,"state":"feasible_scenario","parameters":{"pv_mode":"zero"},"summary":{"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":4,"pv_kwh":0,"excess_pv_kwh":0,"end_soc":20},"hours":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","local_key":"02:00+0200","history_samples":7,"scenario_load_kwh":4,"pv_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0}]})
+            assert args.get("method")==["site-plan-v1"]
+            assert args.get("battery_charge_limit_kw")==["2"] and args.get("battery_discharge_limit_kw")==["3"]
+            assert args.get("pv_dc_to_ac_efficiency")==["0.95"] or args.get("pv_dc_to_ac_efficiency")==[".95"]
+            horizon=int(args["horizon_hours"][0])
+            days=int(args["history_days"][0])
+            missing=args.get("initial_soc")==["21"]
+            opening=datetime.fromisoformat("2025-01-01T00:00:00+00:00")
+            hours=[{"start":(opening+timedelta(hours=i)).isoformat(),"end":(opening+timedelta(hours=i+1)).isoformat(),"history_samples":days if not (missing and i==0) else 1,"load_source":"missing_history" if missing and i==0 else "joint_counter_history","load_kwh":None if missing and i==0 else 1,"scenario_load_kwh":1.2,"pv_kwh":0,"pv_ac_equivalent_kwh":0,"end_soc":20,"required_start_soc":60,"grid_support_kwh":0} for i in range(horizon)]
+            self.reply({"method":"site-plan-v1","counter_scope":"branch_gross_sum_hypothesis","aggregation_verified":False,"physical_limits_verified":False,"control_commands":False,"scenario_only":True,"history_days":days,"input_coverage":{"history_hours":horizon-int(missing),"manual_load_hours":0,"missing_load_hours":int(missing),"missing_pv_hours":0},"state":"insufficient_data" if missing else "feasible_scenario","parameters":{"pv_mode":"zero"},"summary":None if missing else {"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":horizon*1.2,"pv_ac_equivalent_kwh":0,"excess_pv_kwh":0,"end_soc":20,"capacity_feasible":True,"window_feasible":True,"power_feasible":True},"hours":hours})
         elif path == "/api/v1/battery/analytics":
             stat={"samples":3,"valid_samples":3,"mean":60,"min":50,"max":70}
             data={"state":"available","capacity_kwh":None,"operation":{"interval_counts":{"charge_only":0,"discharge_only":0,"both":1,"idle":0},"excluded":{"missing_or_invalid":23,"unaligned":0},"mean_charge_kw":4,"mean_discharge_kw":2,"mean_throughput_kw":6},"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]}
@@ -1920,10 +1927,24 @@ def run():
                             assert night.locator("input[type=number]").nth(1).input_value()==""
                             for i,value in enumerate(["10","20","20","2","3"]):
                                 night.locator("input[type=number]").nth(i).fill(value)
+                            night.get_by_label("Ліміт заряду АКБ (DC), кВт",exact=True).fill("2")
+                            night.get_by_label("Ліміт розряду АКБ (DC), кВт",exact=True).fill("3")
+                            night.get_by_label("Горизонт сценарію, год",exact=True).fill("12")
+                            night.get_by_label("Глибина історії, діб",exact=True).select_option("14")
                             night.get_by_role("button",name="Розрахувати план заряджання").click()
                             night.get_by_text("Сценарій енергетично можливий",exact=True).wait_for()
+                            assert "Історія навантаження: 12 / 12 год" in night.inner_text()
+                            assert "Генерація сценарію · AC-еквівалент" in night.inner_text()
+                            assert "ліміт розряду — достатній" in night.inner_text()
+                            assert any(parse_qs(urlsplit(p).query).get("method")==["site-plan-v1"] and parse_qs(urlsplit(p).query).get("history_days")==["14"] and parse_qs(urlsplit(p).query).get("horizon_hours")==["12"] for _,p in server.calls if urlsplit(p).path=="/api/v1/battery/night-plan")
                             assert "Не команда керування" in night.inner_text()
                             night.screenshot(path=str(OUT/f"battery-night-plan-{width}-{theme}.png"))
+                            night.locator("input[type=number]").nth(1).fill("21")
+                            night.get_by_role("button",name="Розрахувати план заряджання").click()
+                            night.get_by_text("Недостатньо даних",exact=True).wait_for()
+                            assert "пропуски навантаження: 1" in night.inner_text()
+                            assert night.get_by_text("Сценарій енергетично можливий",exact=True).count()==0
+                            print("RAKURS_V166_SITE_PLAN_UI_NO_MISSING_FALLBACK=PASS")
                             page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
                             assert page.locator(".bms-summary").count()==1
                             temp=page.locator(".bms-summary .product-phase-card").filter(has=page.get_by_text("Температура BMS",exact=True))
