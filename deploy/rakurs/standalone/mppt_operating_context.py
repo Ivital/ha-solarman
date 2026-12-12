@@ -57,13 +57,14 @@ def hourly_context(records):
 
 def describe(starts,actual,modeled,context,kwp):
     """Residuals grouped by observed flow; no classification of confirmed loss."""
-    counts={};groups={}
+    counts={};groups={};full_context_starts=[]
     for s in starts:
         p=math.fsum(modeled[s].values())
         if p<.05*kwp:continue
         a=math.fsum(actual[s]["values"].values())
         row=context.get(s)
         state=row["state"] if row else "missing_full_site_context"
+        if row:full_context_starts.append(s)
         key=(state,row["site_signature"] if row else None)
         g=groups.setdefault(key,{"state":state,"site_signature":key[1],"hours":0,"actual_mppt_kwh":0.0,"modeled_potential_kwh":0.0,
                                   "site_pv_kwh":0.0,"office_kwh":0.0,"battery_charge_kwh":0.0,"battery_discharge_kwh":0.0,
@@ -75,6 +76,7 @@ def describe(starts,actual,modeled,context,kwp):
         counts[state]=counts.get(state,0)+1
     for g in groups.values():g["model_minus_actual_kwh"]=g["modeled_potential_kwh"]-g["actual_mppt_kwh"]
     return {"daylight_hours":sum(counts.values()),"counts":counts,"groups":list(groups.values()),
+            "full_context_hour_starts_utc":full_context_starts,
             "scope":"master_external_ct_full_utc5_intervals","curtailment_verified":False,
             "historical_soc_verified":False,"historical_bms_limits_verified":False,
             "historical_grid_voltage_verified":False,"historical_zero_export_mode_verified":False,
