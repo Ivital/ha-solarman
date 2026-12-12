@@ -13,7 +13,7 @@ Environment=PYTHONNOUSERSITE=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 LoadCredential=pv-topology.json:/etc/rakurs/pv-topology.json
 ExecStart=/usr/bin/python3 -B -S -m standalone.mppt_rollup refresh
-TimeoutStartSec=100
+TimeoutStartSec=150
 UMask=0077
 Nice=10
 NoNewPrivileges=yes
