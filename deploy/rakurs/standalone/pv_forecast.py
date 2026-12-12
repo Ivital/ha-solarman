@@ -363,6 +363,11 @@ def forecast_history_details(now=None,path=None,lead_band="all"):
         config=load_config()
         if config is None:return result("not_configured")
         details["absolute_capacity_slots"]=[a["slot"] for a in config["arrays"] if a.get("kwp") is not None]
+        details["model_basis"]=config.get("model_basis","legacy_gti")
+        if details["model_basis"]=="physical_topology":
+            summary=pv_profile.topology_summary(config["topology"])
+            details["physical_total_kwp"]=summary["total_kwp"]
+            details["orientation_state"]=summary["orientation_state"]
         identity=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
     except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
         return result("configuration_error")

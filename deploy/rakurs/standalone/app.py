@@ -3627,7 +3627,83 @@ def solar_poa_compare():
         return jsonify({"state":"unavailable","years":list(years)})
 
 
-def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band="all"):
+def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics):
+    """Provisional site totals on the intersection of exact hourly windows.
+
+    Same archived forecast issue for both branches, complete counter boundaries,
+    no long gaps. Do not average independent branch error statistics or infer
+    physical DC/AC equivalence from the counter names.
+    """
+    from math import sqrt, isfinite
+    zone=ZoneInfo("Europe/Kyiv")
+    members={d["slot_no"]:d for d in devices}
+    physical_pair=(set(members)=={1,2} and members[1]["id"]!=members[2]["id"] and
+        all(d.get("member_verified")==1 and d.get("transport_verified")==1 and
+            d.get("device_key")==f"deye_inverter_{slot}" for slot,d in members.items()))
+    indexed=[{p["start"]:p for p in a["pairs"]} for a in arrays]
+    excluded={}
+    pairs=[]
+    completed=0
+    predicted_positive=matched_predicted_positive=0
+    def reject(reason):
+        excluded[reason]=excluded.get(reason,0)+1
+    for lo,hi,_,_ in buckets:
+        stamp=int(lo.replace(tzinfo=timezone.utc).timestamp())
+        if hi.replace(tzinfo=timezone.utc).timestamp()>now:continue
+        completed+=1
+        pred=[predictions.get((s,stamp)) for s in (1,2)]
+        if any(p is None for p in pred):
+            reject("missing_pair_forecast");continue
+        if pred[0]["issued_at"]!=pred[1]["issued_at"]:
+            reject("different_forecast_issue");continue
+        positive=sum(p["forecast_kwh"] for p in pred)>0
+        predicted_positive+=int(positive)
+        if not physical_pair:
+            reject("physical_pair_unverified");continue
+        a,b=(index.get(lo) for index in indexed)
+        if a is None or b is None:
+            reject("missing_exact_counter_pair");continue
+        if any(p.get("max_gap_seconds") is None or not 0<=p["max_gap_seconds"]<=300 for p in (a,b)):
+            reject("counter_gap_over_300s");continue
+        actual=a["archive_kwh"]+b["archive_kwh"]
+        forecast=a["forecast_kwh"]+b["forecast_kwh"]
+        matched_predicted_positive+=int(positive)
+        pairs.append({"start":lo,"end":hi,"issued_at_utc":a["issued_at_utc"],
+                      "local_day":lo.replace(tzinfo=timezone.utc).astimezone(zone).date().isoformat(),
+                      "archive_kwh":actual,"forecast_kwh":forecast,"error_kwh":forecast-actual})
+    n=len(pairs)
+    actual=sum(p["archive_kwh"] for p in pairs)
+    forecast=sum(p["forecast_kwh"] for p in pairs)
+    absolute=sum(abs(p["error_kwh"]) for p in pairs)
+    capacity=diagnostics.get("physical_total_kwp")
+    if not isinstance(capacity,(float,int)) or isinstance(capacity,bool) or not isfinite(capacity) or capacity<=0:
+        capacity=None
+    positive_pairs=[p for p in pairs if p["archive_kwh"]>0 and p["forecast_kwh"]>0]
+    days=len({p["local_day"] for p in positive_pairs})
+    coverage=100*matched_predicted_positive/predicted_positive if predicted_positive else None
+    # Screening thresholds, not engineering certification or auto-tuning.
+    sufficient=days>=5 and len(positive_pairs)>=24 and coverage is not None and coverage>=80
+    physical_model=diagnostics.get("model_basis")=="physical_topology"
+    calibration={"state":"candidate_data_sufficient" if sufficient and physical_model else "insufficient_candidate_data",
+        "minimum_positive_days":5,"minimum_positive_hours":24,"minimum_predicted_positive_coverage_pct":80,
+        "positive_matched_days":days,"positive_matched_hours":len(positive_pairs),
+        "predicted_positive_hours":predicted_positive,"matched_predicted_positive_hours":matched_predicted_positive,
+        "predicted_positive_coverage_pct":coverage,
+        "physical_model":physical_model,"orientation_state":diagnostics.get("orientation_state"),
+        "physical_boundary_verified":False,"calibration_ready":False,"automatic_adjustment":False}
+    return {"state":"available" if n else "no_matched_hours",
+        "method":"same_issue_exact_hour_pair_counter_estimate_v1","completed_hours":completed,
+        "matched_hours":n,"excluded":excluded,"max_counter_gap_seconds":300,
+        "physical_pair_registered":physical_pair,"aggregation_verified":False,"physical_boundary_verified":False,
+        "archive_kwh":actual if n else None,"forecast_kwh":forecast if n else None,
+        "mae_kwh":absolute/n if n else None,"rmse_kwh":sqrt(sum(p["error_kwh"]**2 for p in pairs)/n) if n else None,
+        "bias_kwh":(forecast-actual)/n if n else None,"wape_pct":100*absolute/actual if n and actual>0 else None,
+        "installed_kwp":capacity,"archive_specific_kwh_kwp":actual/capacity if n and capacity else None,
+        "forecast_specific_kwh_kwp":forecast/capacity if n and capacity else None,
+        "calibration":calibration,"pairs":pairs}
+
+
+def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band="all",diagnostics=None):
     """Only complete measured-archive counter windows and prior forecasts."""
     from math import sqrt
     slots={d["slot_no"]:d["id"] for d in devices}
@@ -3650,7 +3726,8 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_ba
             actual=float(window[2]);forecast=pred["forecast_kwh"]
             pairs.append({"start":lo,"end":hi,"local_key":local_key,"issued_at_utc":datetime.fromtimestamp(pred["issued_at"],timezone.utc).isoformat(),
                           "lead_hours":round((start-pred["issued_at"])/3600,4),
-                          "archive_kwh":actual,"forecast_kwh":forecast,"error_kwh":forecast-actual})
+                          "archive_kwh":actual,"forecast_kwh":forecast,"error_kwh":forecast-actual,
+                          "max_gap_seconds":reading.get("max_gap_seconds")})
         n=len(pairs)
         actual=sum(p["archive_kwh"] for p in pairs)
         forecast=sum(p["forecast_kwh"] for p in pairs)
@@ -3664,7 +3741,8 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_ba
                        "bias_kwh":(forecast-actual)/n if n else None,"wape_pct":100*absolute/actual if n and actual>0 else None,
                        "pairs":pairs})
     return {"state":"available" if any(a["matched_hours"] for a in result) else "no_matched_hours",
-            "minimum_lead_hours":3,"lead_band":lead_band,"archive_provenance_verified":False,"arrays":result}
+            "minimum_lead_hours":3,"lead_band":lead_band,"archive_provenance_verified":False,"arrays":result,
+            "site":pv_site_accuracy(result,buckets,devices,predictions,now,diagnostics or {})}
 
 @app.get("/api/v1/weather/pv-forecast/accuracy")
 def independent_pv_forecast_accuracy():
@@ -3674,16 +3752,21 @@ def independent_pv_forecast_accuracy():
     now=datetime.now(timezone.utc).timestamp()
     lead_band=request.args.get("lead_band","all")
     if lead_band not in LEAD_BANDS:abort(400,description="Некоректний горизонт прогнозу")
+    days=request.args.get("days","1")
+    if days not in ("1","7"):abort(400,description="Оцінка прогнозу: 1 або 7 діб")
+    days=int(days)
+    first=day-timedelta(days=days-1)
     state,predictions,diagnostics=forecast_history_details(now,lead_band=lead_band)
-    buckets=profile_bounds(day,"day")
+    buckets=[b for i in range(days) for b in profile_bounds(first+timedelta(days=i),"day")]
     devices=parallel_registered_devices() if predictions else []
     counters={}
     if any((slot,int(lo.replace(tzinfo=timezone.utc).timestamp())) in predictions for slot in (1,2) for lo,_,_,_ in buckets):
         for d in devices:
             for r in hourly_counter_rows(d["id"],["pv_energy_total"],buckets):
                 counters[(d["id"],int(r["bucket"]))]=r
-    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band)
-    return jsonify(serialize({"date":day.date().isoformat(),"history_state":state,"history_diagnostics":diagnostics,**report}))
+    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band,diagnostics)
+    return jsonify(serialize({"date":day.date().isoformat(),"from_date":first.date().isoformat(),
+        "days":days,"history_state":state,"history_diagnostics":diagnostics,**report}))
 
 @app.get("/api/v1/weather/pv-forecast")
 def independent_pv_forecast():
