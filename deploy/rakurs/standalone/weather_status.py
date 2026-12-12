@@ -82,16 +82,24 @@ def archive_status(path,table,columns,target_day,legacy=False,*,field_targets=No
                            "hours_behind_target":max(0,(field_target-latest)//3600) if latest is not None else None})
         # Recent expected UTC days, even if the archive has no records there.
         recent_day=max([target_day,*((field_targets or {}).values())])
-        lo=nasa.utc_day_start(recent_day-timedelta(days=89))
+        # Preserve the existing 90-day common-target series; the extra
+        # meteorology days are additive and must not look like missing solar.
+        lo=nasa.utc_day_start(target_day-timedelta(days=89))
         hi=nasa.utc_day_start(recent_day+timedelta(days=1))
         grouped={r[0]:r[1:] for r in con.execute(
             "SELECT stamp/86400,count(*),"+",".join("count("+c+")" for c in columns)+
             " FROM "+table+" WHERE stamp>=? AND stamp<? GROUP BY stamp/86400",(lo,hi))}
         days=[]
+        extension=[]
         for stamp in range(lo,hi,86400):
             counts=grouped.get(stamp//86400,(0,)*(len(columns)+1))
-            days.append({"date":datetime.fromtimestamp(stamp,nasa.UTC).date().isoformat(),
-                         "rows":counts[0],"expected":24,"fields":dict(zip(columns,counts[1:]))})
+            day=datetime.fromtimestamp(stamp,nasa.UTC).date()
+            item={"date":day.isoformat(),"rows":counts[0],"expected":24,
+                  "fields":dict(zip(columns,counts[1:]))}
+            if day<=target_day:days.append(item)
+            else:
+                item["expected_fields"]=[c for c in columns if day<=(field_targets or {}).get(c,target_day)]
+                extension.append(item)
         reliability=None
         if table=="solar":
             valid,below=row[3+2*len(columns):]
@@ -99,7 +107,8 @@ def archive_status(path,table,columns,target_day,legacy=False,*,field_targets=No
         return {"state":"complete" if count==expected and last>=target and all(f["missing"]==0 for f in fields) else "partial",
                 "rows":count,"expected_hours":expected,"missing_hours":expected-count,
                 "first_utc":nasa.iso(first),"last_utc":nasa.iso(last),"target_utc":nasa.iso(target),
-                "fields":fields,"days":days,"reliability":reliability}
+                "fields":fields,"days":days,"reliability":reliability,
+                **({"recent_meteorology_days":extension} if field_targets else {})}
     except (OSError,ValueError,sqlite3.Error,TypeError):return result
     finally:con.close()
 
