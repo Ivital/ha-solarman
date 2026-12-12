@@ -176,12 +176,15 @@ class LiveArchiveApiTests(unittest.TestCase):
         # without widening any device scope or removing indexed LIMIT 1.
         mppt=tuple(f"pv{n}_{field}" for n in (1,2) for field in ("power","voltage","current"))
         for include in (False,True):
-            with patch.object(app_module,"rows",return_value=[]) as read, \
+            expected=(*app_module.PARALLEL_SIGNAL_KEYS,*mppt) if include else app_module.PARALLEL_SIGNAL_KEYS
+            catalog=[{"id":i+1,"signal_key":key} for i,key in enumerate(expected)]
+            with patch.object(app_module,"rows",side_effect=[catalog,[]]) as read, \
                  patch.object(app_module,"physical_field_reports",return_value=[]):
                 app_module.parallel_latest_batch([device],include_mppt=include)
+            self.assertEqual(read.call_count,2)
             sql,params=read.call_args.args
-            expected=(*app_module.PARALLEL_SIGNAL_KEYS,*mppt) if include else app_module.PARALLEL_SIGNAL_KEYS
-            self.assertEqual(params,tuple(v for key in expected for v in (21,key)))
+            self.assertEqual(params,tuple(v for i,_ in enumerate(expected) for v in (21,i+1)))
+            self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=%s",sql)
             self.assertEqual(sql.count("ORDER BY mx.observed_at_utc DESC LIMIT 1"),len(expected))
             self.assertIn("FORCE INDEX (PRIMARY)",sql)
             self.assertIn("e.mapping_revision=b.mapping_revision",sql)
@@ -217,12 +220,13 @@ class LiveArchiveApiTests(unittest.TestCase):
         self.assertEqual(len(keys),8)
         self.assertEqual(len(keys),len(set(keys)))
         self.assertLessEqual(len(keys),32)
-        with patch.object(app_module,"rows",return_value=[]) as read:
+        catalog=[{"id":i+1,"signal_key":key} for i,key in enumerate(keys)]
+        with patch.object(app_module,"rows",side_effect=[catalog,[]]) as read:
             app_module.current_selected_signal_rows(21,keys)
+        self.assertEqual(read.call_count,2)
         sql,params=read.call_args.args
-        self.assertEqual(params,(21,21,*keys))
-        self.assertIn("m.device_id=%s AND m.signal_id=s.id",sql)
-        self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=s.id",sql)
+        self.assertEqual(params,tuple(v for i,_ in enumerate(keys) for v in (21,i+1))+keys)
+        self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=%s",sql)
         self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
         self.assertIn("AND s.signal_key IN ("+",".join(["%s"]*len(keys))+")",sql)
         self.assertIn("LIMIT 500",sql)

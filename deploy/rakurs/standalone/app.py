@@ -294,21 +294,35 @@ def current_selected_signal_rows(device_id, keys=None):
     """
     if device_id is None:
         return []
+    # Keep unscoped diagnostic behavior; web callers supply explicit keys.
     params = (device_id, device_id)
     where = ""
-    if keys is not None:
-        keys = tuple(keys)
-        if not keys:
-            return []
-        where = "AND s.signal_key IN (" + ",".join(["%s"]*len(keys)) + ") "
-        params += keys
-    result = rows(
-        "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.raw_value,"
-        "m.quality,m.observed_at_utc,m.ingest_source FROM rakurs_signals s "
+    source = (
+        "FROM rakurs_signals s "
         "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) ON m.device_id=%s AND m.signal_id=s.id "
         "AND m.observed_at_utc=(SELECT mx.observed_at_utc FROM rakurs_samples mx FORCE INDEX (PRIMARY) "
         "WHERE mx.device_id=%s AND mx.signal_id=s.id "
-        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+        "ORDER BY mx.observed_at_utc DESC LIMIT 1) ")
+    if keys is not None:
+        keys = tuple(dict.fromkeys(keys))
+        if not keys:
+            return []
+        where = "AND s.signal_key IN (" + ",".join(["%s"]*len(keys)) + ") "
+        catalog=rows("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN ("+
+                     ",".join(["%s"]*len(keys))+")",keys)
+        ids=tuple(dict.fromkeys(r["id"] for r in catalog))
+        if not ids:
+            return []
+        branch=("SELECT * FROM (SELECT mx.device_id,mx.signal_id,mx.value_decimal,mx.quality,"
+                "mx.observed_at_utc,mx.ingest_source,mx.raw_value FROM rakurs_samples mx "
+                "FORCE INDEX (PRIMARY) WHERE mx.device_id=%s AND mx.signal_id=%s "
+                "ORDER BY mx.observed_at_utc DESC LIMIT 1) AS latest_signal")
+        source=("FROM ("+" UNION ALL ".join(branch for _ in ids)+") AS m "
+                "STRAIGHT_JOIN rakurs_signals s ON s.id=m.signal_id ")
+        params=tuple(v for sid in ids for v in (device_id,sid))+keys
+    result = rows(
+        "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.raw_value,"
+        "m.quality,m.observed_at_utc,m.ingest_source "+source+
         "WHERE (NOT (m.ingest_source <=> 'rakurs_verified_decoder') OR EXISTS ("
         "SELECT 1 FROM rakurs_decoder_bindings b "
         "JOIN rakurs_devices d ON d.id=b.device_id AND d.kind='inverter' "
@@ -4385,7 +4399,7 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
     """Bounded constant-key latest seeks, followed by current evidence checks.
 
     Latest NULL, bad quality and legacy rows are not replaced by older
-    samples. Each branch is independent, with one round trip for all signals.
+    samples. Resolve the catalog once, then use numeric PK seeks.
     """
     if not devices:
         return []
@@ -4393,11 +4407,14 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
     keys = (*PARALLEL_SIGNAL_KEYS, *(f"pv{n}_{field}" for n in (1, 2) for field in ("power", "voltage", "current"))) if include_mppt else PARALLEL_SIGNAL_KEYS
     if include_generator:
         keys = (*keys, *GEN_OVERVIEW_KEYS)
-    pairs=[(did,key) for did in ids for key in keys]
+    keys=tuple(dict.fromkeys(keys))
+    catalog=rows("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN ("+
+                 ",".join(["%s"]*len(keys))+")",keys)
+    lookup={r["signal_key"]:r["id"] for r in catalog}
+    pairs=[(did,lookup[key]) for did in ids for key in keys if key in lookup]
     branch=("SELECT * FROM (SELECT mx.device_id,mx.signal_id,mx.value_decimal,mx.quality,"
-            "mx.observed_at_utc,mx.ingest_source FROM rakurs_signals k "
-            "STRAIGHT_JOIN rakurs_samples AS mx FORCE INDEX (PRIMARY) "
-            "ON mx.device_id=%s AND mx.signal_id=k.id WHERE k.signal_key=%s "
+            "mx.observed_at_utc,mx.ingest_source FROM rakurs_samples AS mx "
+            "FORCE INDEX (PRIMARY) WHERE mx.device_id=%s AND mx.signal_id=%s "
             "ORDER BY mx.observed_at_utc DESC LIMIT 1) AS latest_signal")
     signals=rows(
         "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.quality,"
@@ -4431,7 +4448,7 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
         "WHERE b.device_id=d.id AND b.signal_id=s.id AND b.enabled=1 "
         "AND b.serial_number=d.serial_number AND d.kind='inverter')) "
         "ORDER BY d.id,s.signal_key",
-        tuple(v for pair in pairs for v in pair))
+        tuple(v for pair in pairs for v in pair)) if pairs else []
     # Physical report projections take precedence over old imported signal rows.
     reports=physical_field_reports(devices, include_generator=True) if include_generator else physical_field_reports(devices)
     # A commissioned native grid total takes precedence over the external CT

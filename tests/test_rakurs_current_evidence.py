@@ -246,15 +246,21 @@ class CurrentEvidenceTests(unittest.TestCase):
 
     def test_selected_primary_index_contract(self):
         captured=[]
-        self.ns["rows"]=lambda sql,args: captured.append((sql,args)) or []
+        def capture(sql,args):
+            captured.append((sql,args))
+            return self.rows(sql,args)
+        self.ns["rows"]=capture
         for keys in (None,("load_power",)):
-            self.selected(keys)
-        for sql,args in captured:
-            self.assertIn("rakurs_samples m FORCE INDEX (PRIMARY)",sql)
-            self.assertIn("rakurs_samples mx FORCE INDEX (PRIMARY)",sql)
-            self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
-            self.assertEqual(args[:2],(1,1))
-        self.assertEqual(len(captured),2)
+            self.assertEqual(len(self.selected(keys)),1)
+        self.assertEqual(len(captured),3)
+        self.assertIn("rakurs_samples m FORCE INDEX (PRIMARY)",captured[0][0])
+        self.assertEqual(captured[0][1],(1,1))
+        self.assertIn("SELECT id,signal_key FROM rakurs_signals",captured[1][0])
+        sql,args=captured[2]
+        self.assertIn("FORCE INDEX (PRIMARY) WHERE mx.device_id=%s AND mx.signal_id=%s",sql)
+        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
+        self.assertIn("e.mapping_revision=b.mapping_revision",sql)
+        self.assertEqual(args,(1,7,"load_power"))
 
     def test_selected_legacy_preserved(self):
         self.db.execute("UPDATE rakurs_samples SET ingest_source='legacy_import'")
@@ -268,17 +274,19 @@ class CurrentEvidenceTests(unittest.TestCase):
             return self.rows(sql,args)
         self.ns["rows"]=capture
         self.assertEqual(self.batch()[0]["value_decimal"],Decimal("1.234"))
-        self.assertEqual(len(captured),3)
-        signals,catalog,fields=(q for q,_ in captured)
+        self.assertEqual(len(captured),4)
+        signal_catalog,signals,catalog,fields=(q for q,_ in captured)
+        self.assertIn("SELECT id,signal_key FROM rakurs_signals",signal_catalog)
         self.assertIn("rakurs_samples AS mx FORCE INDEX (PRIMARY)",signals)
         self.assertIn("rakurs_decoder_bindings b FORCE INDEX (uq_decoder_signal)",signals)
-        self.assertIn("ON mx.device_id=%s AND mx.signal_id=k.id WHERE k.signal_key=%s",signals)
+        self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=%s",signals)
+        self.assertEqual(captured[1][1],(1,7))
         self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1) AS latest_signal",signals)
         self.assertIn("b.enabled=1",catalog)
         self.assertIn("b.device_id IN",catalog)
         self.assertIn("rakurs_modbus_field_samples x FORCE INDEX (PRIMARY)",fields)
         self.assertIn("WHERE x.device_id=%s AND x.field_id=%s",fields)
-        self.assertEqual(captured[2][1],(1,1))
+        self.assertEqual(captured[3][1],(1,1))
         self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_field",fields)
         self.assertIn("STRAIGHT_JOIN rakurs_decoded_evidence e",fields)
         self.assertIn("e.mapping_revision=b.mapping_revision",fields)

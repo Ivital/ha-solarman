@@ -1701,15 +1701,17 @@ class StandaloneMySqlTests(unittest.TestCase):
             "observed_at_utc": datetime(2026, 11, 24, 14, 30),
         }
         self.data_one = lambda sql, _: {"id": 5} if "SELECT d.id AS id" in sql else None
-        self.data_rows = lambda sql, _: [val] if "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY)" in sql else []
+        self.data_rows = lambda sql, params: ([{"id":7,"signal_key":"pv_power"}]
+            if sql.startswith("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN")
+            else [val] if "AS latest_signal" in sql else [])
         res = self.client.get("/api/v1/latest?keys=pv_power")
         self.assertEqual(res.status_code, 200)
         obj = res.get_json()["values"]["pv_power"]
         self.assertEqual(obj["value_decimal"], "2.500000000")
         self.assertEqual(obj["observed_at_utc"], "2026-11-24T14:30:00Z")
-        _, query, params = next(row for row in self.data_calls if "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY)" in row[1])
-        self.assertEqual(params,(5,5,"pv_power"))
-        self.assertIn("m.device_id=%s AND m.signal_id=s.id", query)
+        _, query, params = next(row for row in self.data_calls if "AS latest_signal" in row[1])
+        self.assertEqual(params,(5,7,"pv_power"))
+        self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=%s", query)
         self.assertIn("NOT (m.ingest_source <=> 'rakurs_verified_decoder') OR EXISTS", query)
         self.assertNotIn("m.quality=", query)
 
@@ -1782,7 +1784,9 @@ class StandaloneMySqlTests(unittest.TestCase):
                 return value
             return None
         self.data_one = lookup
-        self.data_rows = lambda sql, params: [value] if "m.value_decimal" in sql else []
+        self.data_rows = lambda sql, params: ([{"id":7,"signal_key":"pv_power"}]
+            if sql.startswith("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN")
+            else [value] if "m.value_decimal" in sql else [])
         homepage = self.client.get("/")
         self.assertEqual(homepage.status_code, 200)
         html = homepage.get_data(as_text=True)
