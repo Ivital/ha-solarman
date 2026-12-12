@@ -3893,11 +3893,13 @@ def history_range():
         if request.args.get("method")=="aligned-v1" and request.args.get("format")=="common-compact-v1":
             payload=timed_stage("commonpack",compact_common_history,payload)
         return jsonify(payload)
+    around=checked_utc("around") if request.args.get("around") else None
+    before=checked_utc("before") if request.args.get("before") else None
+    if before is not None and not start<before<=end:
+        abort(400,description="Некоректний курсор архіву")
+    if around is not None and (before is not None or not start<=around<=end):
+        abort(400,description="Некоректний центр архіву")
     if key in FIELD_HISTORY_KEYS:
-        around=checked_utc("around") if request.args.get("around") else None
-        before=checked_utc("before") if request.args.get("before") else None
-        if before is not None and not start<before<=end:
-            abort(400,description="Некоректний курсор архіву")
         return jsonify({"data_source":"mysql",**field_history_payload(
             field_history_device(),key,start,end,auto=request.args.get("resolution")=="auto" and before is None,
             before=before,around=around)})
@@ -3905,21 +3907,20 @@ def history_range():
     if selected is None:
         return jsonify({"data_source":"mysql","signal_key":key,
                         "points":[],"truncated":False})
-    if request.args.get("around"):
-        at = checked_utc("around")
+    if around is not None:
+        at = around
         sql = ("SELECT m.observed_at_utc,m.value_decimal,m.quality,s.unit,m.ingest_source FROM rakurs_samples m "
                "JOIN rakurs_signals s ON s.id=m.signal_id WHERE m.device_id=%s AND s.signal_key=%s ")
         preceding = rows(sql+"AND m.observed_at_utc BETWEEN %s AND %s AND m.observed_at_utc<=%s "
                          "ORDER BY m.observed_at_utc DESC LIMIT 4",(selected,key,start,end,at))
         following = rows(sql+"AND m.observed_at_utc BETWEEN %s AND %s AND m.observed_at_utc>%s "
                          "ORDER BY m.observed_at_utc LIMIT 3",(selected,key,start,end,at))
-        return jsonify({"points":serialize(preceding[::-1]+following)})
-    if request.args.get("resolution") == "auto":
+        return jsonify({"data_source":"mysql","signal_key":key,"primary_device_id":selected,
+                        "start":serialize(start),"end":serialize(end),"resolution":"raw_neighbors",
+                        "points":serialize(preceding[::-1]+following)})
+    if request.args.get("resolution") == "auto" and before is None:
         return jsonify({"data_source":"mysql","signal_key":key,"primary_device_id":selected,
                         **chart_payload(selected,key,start,end)})
-    before = checked_utc("before") if request.args.get("before") else None
-    if before is not None and not start < before <= end:
-        abort(400, description="Некоректний курсор архіву")
     data=rows(
         "SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit,m.ingest_source "
         "FROM rakurs_samples AS m "
@@ -4119,22 +4120,29 @@ def parallel_site_rollup():
 
 @app.get("/api/v1/parallel/site-history")
 def parallel_site_history():
-    from .site_history import load,csv_rows,MAX_WINDOW,METHOD
+    from .site_history import load,csv_rows,MAX_WINDOW,METHOD,data_revision
     from flask import Response
     start,end=checked_utc("start"),checked_utc("end")
     fmt=request.args.get("format","json")
-    if fmt not in ("json","csv") or not start<end<=start+MAX_WINDOW:
+    expected_revision=request.args.get("data_revision")
+    if (fmt not in ("json","csv") or not start<end<=start+MAX_WINDOW
+            or (expected_revision is not None and (fmt!="csv" or not re.fullmatch("[a-f0-9]{64}",expected_revision)))):
         abort(400,description="Спільна історія: до 25 годин, JSON або CSV")
     try:
         report=load(open_db,parallel_registered_devices(),start,end,use_materialized=True)
     except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
         LOGGER.warning("Site history unavailable")
         return jsonify({"state":"unavailable","method":METHOD,"reason":"archive_read_or_budget_unavailable","scenarios":{}})
+    if report.get("scenarios"):
+        report["data_revision"]=data_revision(report)
     if fmt=="csv":
         if not report.get("scenarios"):
             return jsonify(serialize(report)),409
+        if expected_revision is not None and expected_revision!=report["data_revision"]:
+            return jsonify({"state":"revision_changed","reason":"archive_changed_since_graph","data_revision":report["data_revision"]}),409
         return Response(csv_rows(report),mimetype="text/csv",
-                        headers={"Content-Disposition":"attachment; filename=rakurs-site-history.csv","Cache-Control":"no-store"})
+                        headers={"Content-Disposition":"attachment; filename=rakurs-site-history.csv","Cache-Control":"no-store",
+                                 "X-RAKURS-Data-Revision":report["data_revision"]})
     return jsonify(serialize({"data_source":"mysql",**report}))
 
 

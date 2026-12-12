@@ -173,7 +173,7 @@ def summarize(scope, rows, lo, hi):
             "residual_kwh":incoming-outgoing if covered else None}
 
 
-def materialized(rows, lo, hi, cutoff):
+def materialized(rows, lo, hi, cutoff, *, decoded_history=None):
     """Only whole UTC5 intervals, past both the evidence bracket and age limit.
 
     Recorded replay invalidation and current mapping are checked by the
@@ -186,7 +186,8 @@ def materialized(rows, lo, hi, cutoff):
         snapshot = utc_value(row["source_cutoff_utc"])
         if not cutoff - MAX_AGE <= snapshot <= cutoff or not row.get("history_buckets"):
             continue
-        data = decode(row)
+        data = (decoded_history or {}).get(row["date"])
+        if data is None:data=decode(row)
         for i, b in enumerate(data[SCOPES[0]]):
             start, end = b["start"], b["end"]
             if not (lo <= start < end <= hi and end-start == STEP and start.minute%5 == 0

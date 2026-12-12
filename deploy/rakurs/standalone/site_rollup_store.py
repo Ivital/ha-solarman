@@ -70,7 +70,7 @@ def store(db,bundle):
         raise
     return counts
 
-def read_records(query,start,end,as_of,signature,*,include_history=False):
+def read_records(query,start,end,as_of,signature,*,include_history=False,decoded_history=None):
     if not start<end<=start+timedelta(days=366) or not re.fullmatch("[a-f0-9]{64}",signature):
         raise ValueError("Invalid period or signature")
     # Late retrospective evidence invalidates a day and both adjacent
@@ -95,13 +95,16 @@ def read_records(query,start,end,as_of,signature,*,include_history=False):
         seen.add(day)
         snapshot=utc_value(raw["snapshot_utc"])
         row=json.loads(raw["report_json"])
-        last,sig=validate(row,day)
+        decoded={} if decoded_history is not None else None
+        last,sig=validate(row,day,decoded_history=decoded) if decoded is not None else validate(row,day)
         if (snapshot>as_of or sig!=signature or last!=utc_value(raw["window_end_utc"])
                 or utc_midnight(day)!=utc_value(raw["window_start_utc"])
                 or snapshot!=utc_value(row["source_cutoff_utc"])):
             raise ValueError("Persisted provenance mismatch")
         if raw["replay_dirty"]:dirty.append(day.isoformat())
-        else:valid.append(row)
+        else:
+            valid.append(row)
+            if decoded_history is not None and decoded:decoded_history[day.isoformat()]=decoded
     return valid,dirty
 
 def period_report(query,devices,day,period):

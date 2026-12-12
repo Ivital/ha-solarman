@@ -231,7 +231,25 @@ def cached_report(path,loader,lo,hi,now,*,utc_grid=False):
                     or len(edge["buckets"])!=1):
                 return None
             head=edge["buckets"]
-        buckets=head+[restored_bucket(b) for b in rows]+tail["buckets"]
+        restored=[restored_bucket(b) for b in rows]
+        m.checked_rows({**tail,"first":grid_lo,"last":split,"buckets":restored},grid_lo,split)
+        for b in restored:
+            duration=b["expected_seconds"]; support=b["covered_seconds"]
+            if (duration!=D(300) or not support.is_finite() or not D(0)<=support<=duration
+                or b["state"]!=("full" if support==duration else "partial" if support else "missing")):
+                raise ValueError("Invalid cached interval coverage")
+            for ch,c in b["channels"].items():
+                pos,neg,mean=(c[k] for k in ("positive_kwh","negative_kwh","mean_kw"))
+                if any(v is not None and not v.is_finite() for v in (pos,neg,mean)):
+                    raise ValueError("Invalid cached quantity")
+                if support:
+                    if pos is None or neg is None or min(pos,neg)<0:
+                        raise ValueError("Invalid cached energy")
+                    if b["state"]=="full" and (mean is None or abs(mean-(pos-neg)*3600/duration)>D("0.0000001")):
+                        raise ValueError("Invalid cached power")
+            if any(v is not None and not v.is_finite() for v in b["aligned_values"].values()):
+                raise ValueError("Invalid cached aligned value")
+        buckets=head+restored+tail["buckets"]
         covered=sum((b["covered_seconds"] for b in buckets),D(0))
         duration=sum((b["expected_seconds"] for b in buckets),D(0))
         out={**tail,"first":lo,"last":hi,"buckets":buckets,
