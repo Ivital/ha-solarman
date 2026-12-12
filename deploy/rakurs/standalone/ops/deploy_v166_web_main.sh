@@ -18,7 +18,7 @@ load_plan(){
     FILES=("${plan[@]:1}")
     for entry in "${FILES[@]}"; do
         case "$entry" in
-            app.py|common_load_profile.py|paired_snapshot.py|battery_planning.py|templates/index.html) ;;
+            app.py|common_load_profile.py|paired_snapshot.py|battery_planning.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             static/*)
                 [[ "$entry" =~ ^static/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(js|css)$ ]] ;;
             *) echo "UNSUPPORTED_WEB_FILE=$entry"; exit 1 ;;
@@ -94,6 +94,18 @@ test "$(gituser rev-parse HEAD)" = "$EXPECTED"
 test "$(gituser rev-parse origin/main)" = "$EXPECTED"
 test "$(gituser branch --show-current)" = main
 load_plan "$EXPECTED"
+# PV modules are also used by the opt-in forecast worker.
+for f in "${FILES[@]}"; do
+    case "$f" in
+        pv_forecast.py|pv_topology_forecast.py)
+            for service in rakurs-pv-hourly.timer rakurs-pv-refresh.service; do
+                state=$(systemctl show "$service" -p ActiveState --value)
+                [[ "$state" == inactive ]] || { echo "STOP_PV_WORKER_STATE=$service:$state"; exit 1; }
+            done
+            echo PV_WORKERS_INACTIVE=PASS
+            break ;;
+    esac
+done
 WORK=$(mktemp -d)
 BACKUP=
 ARMED=0

@@ -315,5 +315,19 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual([x["state"] for x in r["rows"]],["outside_forecast_window","available","missing_paired_prediction","outside_forecast_window"])
         self.assertEqual(forecast_input_diagnostics(h,{},"not_configured")["rows"][0]["state"],"not_configured")
 
+    def test_site_planner_requests_extended_cache_only(self):
+        from standalone import pv_forecast as pf
+        q=("/api/v1/battery/night-plan?date=2026-12-10&period=day&method=site-plan-v1"
+           "&capacity_kwh=30.72&initial_soc=80&reserve_soc=20&grid_charge_kw=5"
+           "&charge_hours=0&battery_charge_limit_kw=5&battery_discharge_limit_kw=5"
+           "&start_hour=6&horizon_hours=2&history_days=7&pv_mode=cached&hourly_load=0:2,1:2")
+        with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(pf,"peek_forecast",return_value={"state":"not_configured"}) as peek:
+            with web.app.test_request_context(q):
+                result=web.battery_night_plan().get_json()
+        self.assertTrue(peek.call_args.kwargs["planning"])
+        self.assertIsNone(result["summary"])
+        self.assertEqual(result["input_coverage"]["missing_pv_hours"],2)
+        self.assertEqual(result["forecast_input_diagnostics"]["rows"][0]["state"],"not_configured")
+
 if __name__=="__main__":
     unittest.main()

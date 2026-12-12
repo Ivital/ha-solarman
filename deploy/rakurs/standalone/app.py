@@ -2504,7 +2504,7 @@ def battery_night_plan():
     updated=None
     forecast={}
     if mode=="cached":
-        forecast=peek_forecast(now.timestamp())
+        forecast=peek_forecast(now.timestamp(),planning=True) if site else peek_forecast(now.timestamp())
         updated=forecast.get("updated_at_utc")
         predictions=planning_energy(forecast)
         # Do not silently treat an unknown model boundary as AC or DC.
@@ -2537,6 +2537,7 @@ def battery_night_plan():
         return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
             "forecast_state":forecast_state,"tou_reference":tou,
             "forecast_input_diagnostics":forecast_input_diagnostics(hours,forecast,forecast_state),
+            "forecast_planning_lookahead_hours":forecast.get("planning_lookahead_hours"),
             "load_history_mode":params["load_history_mode"],"load_history_state":history_state if params["load_history_mode"]=="common_rollup" else "counter_history",
             "load_source_signature":load_signature,
             "input_coverage":{"history_hours":sum(h["load_source"] in ("joint_counter_history","common_rollup_history") for h in hours),
