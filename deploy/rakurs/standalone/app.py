@@ -969,6 +969,29 @@ GRID_ANALYSIS_SIGNALS = (
 )
 
 
+@app.get("/api/v1/load/phase-frame")
+def load_phase_frame():
+    from .common_load_profile import load_comparison_report
+    from .paired_snapshot import load_paired_snapshot
+    try:
+        def utc(name):
+            value=request.args.get(name,"")
+            if len(value)>40 or not value.endswith("Z"):
+                raise ValueError("UTC required")
+            return datetime.fromisoformat(value[:-1]+"+00:00").astimezone(timezone.utc).replace(tzinfo=None)
+        lo,hi=utc("start"),utc("end")
+        if hi-lo!=timedelta(minutes=5) or lo.minute%5 or lo.second or lo.microsecond or hi>datetime.now(timezone.utc).replace(tzinfo=None) or lo.year<2000:
+            raise ValueError("Invalid interval")
+    except (ValueError,OverflowError):
+        abort(400,description="Оберіть завершений п’ятихвилинний інтервал UTC")
+    try:
+        paired=load_paired_snapshot(rows,parallel_registered_devices(),hi-timedelta(microseconds=1),site_fields=True)
+    except pymysql.MySQLError:
+        LOGGER.warning("Load phase frame unavailable")
+        paired={"state":"database_read_unavailable"}
+    return jsonify(serialize(load_comparison_report(paired,lo,hi)))
+
+
 @app.get("/api/v1/grid/ct-evidence")
 def grid_ct_evidence():
     from .common_load_profile import read_ct_signed,zero_export_setting,CT_METHOD

@@ -1553,9 +1553,69 @@ async function renderLoadProfile(host,cycle,devices){
       const phases=element("div","load-phases"),stampLabel=element("strong",""),archive=element("button","rv7-range","Відкрити в архіві");
       archive.type="button";archive.disabled=true;archive.title="Розрахунковий інтервал не є сирим кадром одного Deye.";
       const rawArchive=element("button","rv7-range","Первинні записи · обидва Deye");rawArchive.type="button";rawArchive.disabled=true;rawArchive.title="Відкрити окремі первинні ряди двох інверторів за межами вибраного інтервалу, без підстановки його середньої точки як вимірювання.";
+      const comparison=element("button","rv7-range","Зіставити Output / UPS / Load Consumption");
+      comparison.type="button";comparison.disabled=true;
+      const comparisonBody=element("div","load-phase-comparison");
+      let comparisonRev=0,selection=null;
+      const comparisonLabels={output:"Output",ups:"UPS",load_consumption:"Load Consumption"};
+      function paintComparison(r,lo,hi){
+        comparisonBody.replaceChildren();
+        const valid=v=>v!=null&&v!==""&&typeof v!=="boolean"&&Number.isFinite(Number(v));
+        const fmt=v=>valid(v)?pretty(Number(v),3)+" Вт":"—";
+        if(r?.method!=="wire_verified_load_groups_interval_v1"||r.state!=="available"||r.wire_verified!==true||
+          r.aggregation_verified!==false||r.physical_boundary_verified!==false||r.interval_mean!==false||
+          Date.parse(r.start)!==lo||Date.parse(r.end)!==hi||!(Date.parse(r.first_at)>=lo&&Date.parse(r.at)<hi&&Date.parse(r.at)>=Date.parse(r.first_at))||
+          !Array.isArray(r.devices)||r.devices.length!==2||r.devices[0].slot!==1||r.devices[1].slot!==2){
+          comparisonBody.textContent="Немає повного перевіреного первинного пакета в цьому інтервалі.";return;
+        }
+        add(comparisonBody,element("h3","","Первинний пакет · "+time(r.first_at)+" — "+time(r.at)),
+          element("p","subtle","Один підтверджений пакет усередині інтервалу, не середнє значення. Дані кожного Deye окремо. Різниця звітів не є фізичними втратами."));
+        for(const d of r.devices){
+          const table=element("table","data-table"),header=element("tr","");
+          for(const x of ["Група","L1","L2","L3","Total","Σ−Total"])header.appendChild(element("th","",x));
+          table.appendChild(header);
+          const details=element("details","");details.appendChild(element("summary","","Первинні слова signed32 · Deye №"+d.slot));
+          for(const [key,label] of Object.entries(comparisonLabels)){
+            const g=d.groups?.[key],tr=element("tr","");
+            const ok=g?.state==="available"&&Array.isArray(g.values_w)&&g.values_w.length===4&&g.values_w.every(valid)&&valid(g.residual_w)&&Array.isArray(g.words)&&g.words.length===4;
+            for(const x of [label,...(ok?[...g.values_w,g.residual_w].map(fmt):["—","—","—","—","—"])])tr.appendChild(element("td","",x));
+            table.appendChild(tr);
+            if(ok){
+              for(let i=0;i<4;i++){
+                const w=g.words[i];
+                details.appendChild(element("p","subtle",label+" · "+["L1","L2","L3","Total"][i]+" · low "+w.low_address+"="+w.low_uint16+" · high "+w.high_address+"="+w.high_uint16+" · "+fmt(w.signed32_w)));
+              }
+            }
+          }
+          const wrap=element("div","table-wrap");wrap.appendChild(table);
+          add(comparisonBody,element("h4","","Deye №"+d.slot),wrap);
+          for(const [k,label] of [["output_minus_ups","Output − UPS"],["load_consumption_minus_ups","Load Consumption − UPS"],["load_consumption_minus_output","Load Consumption − Output"]]){
+            const values=d.differences_w?.[k];
+            comparisonBody.appendChild(element("p","subtle",label+": "+(Array.isArray(values)&&values.length===4&&values.every(valid)?values.map((v,i)=>["L1","L2","L3","Σ"][i]+" "+fmt(v)).join(" · "):"— немає спільного кадру")));
+          }
+          comparisonBody.appendChild(details);
+        }
+        comparisonBody.appendChild(element("p","subtle","Молодше та старше слово утворюють одне знакове 32-бітне значення; це не два незалежні вимірювання. UPS та Output не додаються до Load Consumption."));
+      }
       const stamps=new Map(frames.map(f=>[f.t,f]));
       function inspect(t,stamp){
         const f=stamps.get(stamp);
+        if(selection!==stamp){
+          selection=stamp;comparisonRev++;comparison.disabled=true;comparison.onclick=null;comparisonBody.replaceChildren();
+          const lo=Date.parse(f?.interval_start),hi=Date.parse(f?.interval_end);
+          if(f?.state==="full"&&f.v?.[0]!=null&&Number.isFinite(lo)&&hi-lo===300000&&hi<=Date.now()){
+            comparison.disabled=false;
+            comparison.onclick=async()=>{
+              const requestToken=++comparisonRev;
+              comparison.disabled=true;comparisonBody.textContent="Читання первинного пакета…";
+              let report;
+              try{report=await api("/load/phase-frame?"+new URLSearchParams({start:new Date(lo).toISOString(),end:new Date(hi).toISOString()}));}
+              catch(error){report=null;}
+              if(!current(cycle)||revision!==token||comparisonRev!==requestToken||!comparisonBody.isConnected)return;
+              comparison.disabled=false;paintComparison(report,lo,hi);
+            };
+          }
+        }
         if(!f||f.state!=="full"||f.v[0]==null){stampLabel.textContent="Немає повного інтервалу";phases.replaceChildren();rawArchive.disabled=true;rawArchive.onclick=null;return;}
         stampLabel.textContent=time(f.interval_start)+" — "+time(f.interval_end)+" · фази не підтверджені";
         const max=Math.max(.001,...f.v.slice(1).map(v=>Math.abs(Number(v))));
@@ -1588,7 +1648,7 @@ async function renderLoadProfile(host,cycle,devices){
 
       if(band.length){const counts=band.map(b=>b.reference_days).filter(n=>Number.isInteger(n)&&n>=3);body.appendChild(element("small","subtle","Сіра смуга — середні 50 % повних погодинних середніх за попередні 28 днів, окремо для буднів і вихідних."+(counts.length?" Кількість опорних діб на годину: "+Math.min(...counts)+"–"+Math.max(...counts)+".":"")));}
       else body.appendChild(element("small","subtle","Для історичного коридору ще недостатньо сумісних повних годин."));
-      add(body,stampLabel,phases,archive,rawArchive);
+      add(body,stampLabel,phases,archive,rawArchive,comparison,comparisonBody);
       selectPeak();
     }catch(error){if(current(cycle)&&revision===token)body.textContent="Профіль навантаження недоступний.";}
   }

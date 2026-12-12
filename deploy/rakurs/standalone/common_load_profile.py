@@ -590,3 +590,79 @@ def zero_export_setting(records,slot):
     result.update(value_w=v,state="fresh" if age<=120 else "archived",
                   observed_at_utc=r["observed_at_utc"],age_seconds=age)
     return result
+
+
+LOAD_COMPARISON_METHOD="wire_verified_load_groups_interval_v1"
+LOAD_GROUP_NAMES=("output","ups","load_consumption")
+
+
+def load_comparison_report(paired,lo,hi):
+    """Inspect one real wide capture inside a profile interval, never its mean."""
+    from .site_measurement import GROUPS,phase_report,same_frame
+    base={"method":LOAD_COMPARISON_METHOD,"state":"unavailable","start":lo,"end":hi,
+          "devices":[],"physical_boundary_verified":False,"aggregation_verified":False,
+          "interval_mean":False,"alternative_encoding_verified":False}
+    if (paired.get("state")!="available" or paired.get("wire_verified") is not True
+            or paired.get("capture_layout")!="wide_v100"):
+        return {**base,"reason":paired.get("state") if paired.get("state")!="available" else "wide_frame_required"}
+    first,last=paired.get("first_at"),paired.get("at")
+    if first is None or last is None or not lo<=first<=last<hi or not paired.get("batch_id"):
+        return {**base,"reason":"outside_selected_interval"}
+    devices=paired.get("devices",[])
+    if [d.get("device_id") for d in devices]!=[1,2]:
+        return {**base,"reason":"pair_missing"}
+    result=[]
+    for d in devices:
+        slot=d["device_id"]
+        raw={}
+        duplicate=set()
+        for r in paired.get("raw_diagnostics",[]):
+            if r.get("device_id")!=slot:
+                continue
+            k=r.get("address")
+            if k in raw:duplicate.add(k)
+            raw[k]=r
+        groups={}
+        proofs={}
+        for name in LOAD_GROUP_NAMES:
+            keys,total,low,high=GROUPS[name]
+            report=phase_report(d["fields"],name)
+            records=[*report["phases"],report["total"]]
+            item={"state":"unavailable","reason":"incomplete_group","words":[],
+                  "primary_addresses":list(low),"high_word_addresses":list(high)}
+            groups[name]=item
+            if not report["same_frame"] or not lo<=records[0]["observed_at_utc"]<hi:
+                continue
+            words=[]
+            for r,a,b in zip(records,low,high):
+                x,y=raw.get(a),raw.get(b)
+                if a in duplicate or b in duplicate or not same_frame([r,x,y]):
+                    break
+                lv,hv=x.get("uint16"),y.get("uint16")
+                if any(type(v) is not int or not 0<=v<=65535 for v in (lv,hv)):
+                    break
+                value=(hv<<16)|lv
+                if value>=2**31:value-=2**32
+                if D(value)!=r["value"]:
+                    break
+                words.append({"low_address":a,"high_address":b,"low_uint16":lv,
+                              "high_uint16":hv,"signed32_w":value})
+            if len(words)!=4:
+                item["reason"]="raw_signed32_mismatch_or_missing"
+                continue
+            values=[r["value"] for r in records]
+            residual=sum(values[:3],D(0))-values[3]
+            item.update(state="available",reason=None,words=words,
+                        at=records[0]["observed_at_utc"],frame_id=records[0]["frame_id"],
+                        values_w=values,residual_w=residual,sum_matches=residual==0)
+            proofs[name]=records
+        differences={}
+        for a,b in (("output","ups"),("load_consumption","ups"),("load_consumption","output")):
+            left,right=proofs.get(a),proofs.get(b)
+            if left and right and same_frame(left+right):
+                differences[a+"_minus_"+b]=[x["value"]-y["value"] for x,y in zip(left,right)]
+            else:
+                differences[a+"_minus_"+b]=None
+        result.append({"slot":slot,"groups":groups,"differences_w":differences})
+    return {**base,"state":"available" if any(g["state"]=="available" for d in result for g in d["groups"].values()) else "unavailable",
+            "batch_id":paired["batch_id"],"wire_verified":True,"first_at":first,"at":last,"devices":result}
