@@ -8,8 +8,8 @@ Type=oneshot
 User=rakurs
 Group=rakurs
 WorkingDirectory=/opt/rakurs
-ExecStart=/var/lib/rakurs/.venv/bin/python -B -m standalone.pv_forecast --refresh
-TimeoutStartSec=45
+ExecStart=/usr/bin/python3 -I -B -c "import sys; sys.path.insert(0, '/opt/rakurs'); from standalone.pv_forecast import main; main()" --refresh
+TimeoutStartSec=2400
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
@@ -23,6 +23,8 @@ RestrictSUIDSGID=true
 LockPersonality=true
 ReadWritePaths=/var/cache/rakurs-weather
 InaccessiblePaths=-/etc/rakurs/mysql_password -/etc/rakurs/session_secret -/etc/rakurs/poller_mysql_password -/etc/rakurs-cams
-MemoryMax=128M
+MemoryMax=256M
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
 TasksMax=16
 UMask=0077

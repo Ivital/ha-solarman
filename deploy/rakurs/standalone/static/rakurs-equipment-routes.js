@@ -444,8 +444,10 @@ function renderIndependentPvForecast(cycle,host){
         if(mppt.some(l=>l.points.some(p=>p.value_decimal!=null)))add(out,element("h3","","Прогноз кожного активного MPPT · середня DC-потужність"),multiDeviceChart(mppt,"кВт",first,last));
         if(poa.some(l=>l.points.some(p=>p.value_decimal!=null)))add(out,element("h3","","Опромінення за геометричними площинами"),multiDeviceChart(poa,"Вт/м²",first,last));
       }
-      const credit=element("a","","Open-Meteo · джерело прогнозу");credit.href="https://open-meteo.com/";credit.target="_blank";credit.rel="noopener noreferrer";
-      add(out,credit,element("p","subtle","CC BY 4.0 · RAKURS: перерахунок прогнозу опромінення у сценарний виробіток."),solarExportButton(data,"pv-forecast"));
+      const noaa=data.provider==="NOAA GFS";
+      const credit=element("a","",noaa?"NOAA GFS · джерело прогнозу":"Open-Meteo · джерело прогнозу");credit.href=noaa?"https://nomads.ncep.noaa.gov/":"https://open-meteo.com/";credit.target="_blank";credit.rel="noopener noreferrer";
+      if(noaa)add(out,element("p","subtle","Цикл GFS: "+(data.model_cycle_utc?time(data.model_cycle_utc):"—")+" · DNI оцінено з горизонтальної прямої радіації та геометрії Сонця. "+(data.refresh_error?"Остання спроба оновлення неуспішна; показано придатний попередній випуск.":"Автономне оновлення, локальний кеш.")));
+      add(out,credit,element("p","subtle",noaa?"NOAA/NCEP · RAKURS: регіональний GRIB2, погодинний перерахунок та модельна DC-генерація.":"CC BY 4.0 · RAKURS: перерахунок прогнозу опромінення у сценарний виробіток."),solarExportButton(data,"pv-forecast"));
     }catch(_){if(current(cycle)&&token===revision&&box.open)out.replaceChildren(createEmpty("Прогноз PV недоступний","Повторіть запит."));}
     finally{if(token===revision)run.disabled=false;}
   }

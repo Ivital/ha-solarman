@@ -31,6 +31,14 @@ def approved_provider(value,site):
     if not isinstance(value,dict):raise ValueError("Invalid PV config")
     if value.get("enabled") is not True:return None
     provider=value.get("provider")
+    if provider==topology_forecast.NOAA_PROVIDER:
+        if not site or value.get("model_basis")!="physical_topology" or value.get("regional_download_approved") is not True:
+            raise ValueError("Explicit regional NOAA approval required")
+        if set(value)&{"api_key","terms_accepted","external_location_sharing_approved","noncommercial_use_confirmed"}:
+            raise ValueError("Conflicting NOAA provider declarations")
+        lat=weather.bounded(site["latitude"],-90,90);lon=weather.bounded(site["longitude"],-180,180)
+        if not 46<lat<50 or not 30<lon<36:raise ValueError("Site outside NOAA region")
+        return {"provider":provider,"api_key":None,"latitude":lat,"longitude":lon}
     if not site or provider not in ("open_meteo_customer","open_meteo_noncommercial") or value.get("terms_accepted") is not True or value.get("external_location_sharing_approved") is not True:
         raise ValueError("PV forecast requires explicit provider approval")
     if provider=="open_meteo_noncommercial" and value.get("noncommercial_use_confirmed") is not True:
@@ -139,7 +147,7 @@ def provisioned_config(raw,profile,site,topology=None):
     if raw["enabled"] is False:
         if set(raw)!={"enabled"}:raise ValueError("Disable requires only enabled=false")
         return {"enabled":False}
-    allowed={"enabled","provider","terms_accepted","external_location_sharing_approved","noncommercial_use_confirmed","api_key","model_basis","accept_provisional_orientation"}
+    allowed={"enabled","provider","terms_accepted","external_location_sharing_approved","noncommercial_use_confirmed","api_key","model_basis","accept_provisional_orientation","regional_download_approved"}
     if set(raw)-allowed:raise ValueError("Unexpected forecast configuration fields")
     if raw.get("model_basis")=="physical_topology":
         if raw.get("provider")=="open_meteo_customer" and "noncommercial_use_confirmed" in raw:raise ValueError("Conflicting provider declarations")
@@ -203,15 +211,20 @@ def scheduled_refresh(check=False):
         required={"tilt","azimuth","kwp"}
         if config.get("model_basis")!="physical_topology" and (profile is None or any(not required<=set(a["confirmed"]) for a in profile["arrays"]) or any(a["kwp"] is None for a in config["arrays"])):
             return {"state":"profile_not_confirmed"}
-        if check:return {"state":"ready"}
-        result=cached_forecast(config,time.time())
+        if config.get("provider")==topology_forecast.NOAA_PROVIDER:
+            import eccodes
+            if check:return {"state":"ready"}
+            result=noaa_refresh(config)
+        else:
+            if check:return {"state":"ready"}
+            result=cached_forecast(config,time.time())
         state=result.get("state")
         reason=result.get("reason_code")
         allowed={"refresh_interrupted","provider_throttle","provider_http_error","provider_connection","provider_payload","configuration_changed","cached_failure","local_cache_io"}
         return {"state":"available" if state=="available" else "unavailable",
                 "reason_code":reason if reason in allowed else None,
                 "common_hours":int(result.get("common_hours",0))}
-    except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError,ImportError):
         return {"state":"configuration_or_cache_error"}
 
 
@@ -363,6 +376,7 @@ def forecast_history_details(now=None,path=None,lead_band="all"):
         config=load_config()
         if config is None:return result("not_configured")
         details["absolute_capacity_slots"]=[a["slot"] for a in config["arrays"] if a.get("kwp") is not None]
+        details["provider"]=config.get("provider")
         details["model_basis"]=config.get("model_basis","legacy_gti")
         if details["model_basis"]=="physical_topology":
             summary=pv_profile.topology_summary(config["topology"])
@@ -380,7 +394,7 @@ def forecast_history_details(now=None,path=None,lead_band="all"):
         if cached.get("identity")!=identity:return result("configuration_changed")
         details["last_success_at_utc"]=safe_stamp(cached.get("at"))
         details["next_attempt_at_utc"]=safe_stamp(cached.get("next"))
-        error=cached.get("error")
+        error=cached.get("refresh_error") or cached.get("error")
         details["refresh_error"]=error if error in ("refresh_interrupted","provider_throttle","provider_http_error","provider_connection","provider_payload") else ("cached_failure" if error else None)
         history=history_at(cached.get("history",[]),now)
         details["snapshot_count"]=len(history)
@@ -415,6 +429,8 @@ def read_forecast_history(now=None,path=None):
     return state,records
 
 def cached_forecast(config,now,path=None,fetch=None):
+    if config.get("provider")==topology_forecast.NOAA_PROVIDER:
+        raise ValueError("NOAA is worker-only")
     path=path or CACHE
     topology_mode=config.get("model_basis")=="physical_topology"
     fetch=fetch or (topology_forecast.retrieve if topology_mode else weather.retrieve)
@@ -467,6 +483,54 @@ def cached_forecast(config,now,path=None,fetch=None):
         result.update(updated_at_utc=iso(cached["at"]),retry_at_utc=iso(cached["next"]))
         return result
 
+def noaa_refresh(config,path=None,fetch=None):
+    """Single autonomous publisher. Retain a still-fresh last good cycle on errors."""
+    path=path or CACHE
+    fetch=fetch or topology_forecast.noaa_retrieve
+    identity=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
+    with open(str(path)+".lock","a",encoding="utf-8") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        now=time.time()
+        try:
+            with path.open(encoding="utf-8") as stream:
+                raw=stream.read(MAX_CACHE_BYTES+1)
+            cached=json.loads(raw) if len(raw)<=MAX_CACHE_BYTES else {}
+            if not isinstance(cached,dict):cached={}
+        except (OSError,ValueError,TypeError):cached={}
+        if cached.get("identity")!=identity:cached={}
+        cycle=topology_forecast.noaa_cycle(now)
+        if cached.get("model_cycle")!=cycle and now>=cached.get("next",0):
+            # Write attempt receipt, but retain previous payload during download.
+            cached.update(identity=identity,next=now+10800,attempted_at=now,refresh_error="refresh_interrupted")
+            save(path,cached)
+            try:
+                payload=fetch(config,cycle,now)
+                issued=time.time()
+                result=topology_forecast.provider_model(payload,config,issued)
+                extended=topology_forecast.provider_model(payload,config,issued,planning=True)
+                # A successful download is not necessarily a useful forecast.
+                if result.get("common_hours",0)<36 or extended.get("common_hours",0)<72:
+                    raise ValueError("Insufficient NOAA forecast coverage")
+                history=history_at(cached.get("history",[]),issued)
+                snapshot=forecast_snapshot(result,issued)
+                cached.update(payloads=[payload],at=issued,model_cycle=cycle,error=None,
+                              refresh_error=None,history=history_at(history+[snapshot],issued))
+            except HTTPError as exc:
+                cached["refresh_error"]="provider_throttle" if exc.code==429 else "provider_http_error"
+                try:cached["next"]=max(cached["next"],now+int(exc.headers.get("Retry-After","0")))
+                except (TypeError,ValueError,AttributeError):pass
+            except OSError:cached["refresh_error"]="provider_connection"
+            except (ValueError,TypeError,KeyError,RuntimeError):cached["refresh_error"]="provider_payload"
+            save(path,cached)
+        at=cached.get("at")
+        old=cached.get("model_cycle")
+        if not isinstance(at,(int,float)) or type(old) is not int or not 0<=time.time()-at<=32400 or not 0<=time.time()-old<=18*3600:
+            return {"state":"unavailable","reason_code":cached.get("refresh_error")}
+        result=topology_forecast.provider_model(cached["payloads"][0],config,time.time())
+        result["reason_code"]=cached.get("refresh_error")
+        return result
+
+
 def peek_forecast(now=None,path=None,*,planning=False):
     """Read a recent authorized forecast only. Never request, lock or write."""
     now=time.time() if now is None else now
@@ -480,7 +544,11 @@ def peek_forecast(now=None,path=None,*,planning=False):
             if not stat.S_ISREG(st.st_mode) or st.st_size>MAX_CACHE_BYTES:raise ValueError("Invalid cache")
             cached=json.load(stream)
         at=float(cached["at"])
-        if not math.isfinite(at) or not 0<=now-at<=21600 or cached.get("identity")!=identity or cached.get("error"):
+        noaa=config.get("provider")==topology_forecast.NOAA_PROVIDER
+        if noaa:
+            cycle=cached.get("model_cycle")
+            if type(cycle) is not int or cycle%21600 or not 0<=now-cycle<=18*3600:return {"state":"stale_or_unavailable"}
+        if not math.isfinite(at) or not 0<=now-at<=(32400 if noaa else 21600) or cached.get("identity")!=identity or cached.get("error"):
             return {"state":"stale_or_unavailable"}
         if planning and config.get("model_basis")=="physical_topology":
             payloads=cached["payloads"]
@@ -489,6 +557,8 @@ def peek_forecast(now=None,path=None,*,planning=False):
         else:
             result=model(cached["payloads"],config,now)
         result["updated_at_utc"]=iso(at)
+        if noaa:
+            result.update(model_cycle_utc=iso(cycle),refresh_error=cached.get("refresh_error"),cache_age_seconds=round(now-at),retry_at_utc=iso(cached.get("next",at)))
         return result
     except (OSError,ValueError,TypeError,KeyError,OverflowError,AttributeError):
         return {"state":"unavailable"}
@@ -535,6 +605,9 @@ def forecast():
     try:config=load_config()
     except (OSError,ValueError,TypeError,KeyError):return {"state":"configuration_error","arrays":[],"readiness":forecast_readiness()}
     if config is None:return {"state":"not_configured","arrays":[],"readiness":forecast_readiness()}
+    if config.get("provider")==topology_forecast.NOAA_PROVIDER:
+        result=peek_forecast()
+        return {**result,"arrays":result.get("arrays",[]),"provider":"NOAA GFS"}
     try:return cached_forecast(config,time.time())
     except (OSError,ValueError,TypeError,KeyError,OverflowError):return weather.forecast_unavailable("local_cache_io")
 

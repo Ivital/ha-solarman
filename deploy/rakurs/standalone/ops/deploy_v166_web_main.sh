@@ -33,7 +33,7 @@ load_plan(){
     mapfile -t changed < <(gituser diff --name-only "$BASE" "$target")
     for entry in "${changed[@]}"; do
         case "$entry" in
-            docs/*|tests/*|"$HELPER"|"$MANIFEST"|"$PREFIX/ops/README.md") continue ;;
+            docs/*|tests/*|"$HELPER"|"$MANIFEST"|"$PREFIX/ops/README.md"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service") continue ;;
         esac
         [[ "$entry" == "$PREFIX/"* ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
         printf '%s\n' "${FILES[@]}" | grep -Fxq "${entry#"$PREFIX/"}" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
