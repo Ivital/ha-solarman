@@ -242,5 +242,45 @@ class PlanningTests(unittest.TestCase):
         summer=dict(base,value="2026-07-12T17:11:54",observed_at_utc=datetime(2026,7,12,14,11,54))
         self.assertEqual(web.tou_clock_observation(summer)["offset_from_kyiv_seconds"],0)
 
+
+    def test_common_rollup_history_uses_completed_compatible_days(self):
+        from standalone.common_load_profile import planning_profile, METHOD
+        from standalone.energy_period_rollup import utc_midnight
+        cutoff=date(2026,12,12)
+        days=[date(2026,12,d) for d in (7,8,9,10,11)]
+        records=[]
+        for i,day in enumerate(days):
+            lo=utc_midnight(day)
+            records.append({"date":day.isoformat(),"report":{"last":utc_midnight(day+timedelta(days=1)),
+                "load_profile":{"method":METHOD,"hours":[{"start":lo,"mean_kw":i,"peak_5min_kw":i+1}]}}})
+        target=utc_midnight(date(2026,12,14))
+        out=planning_profile(records,[(target,target+timedelta(hours=1)),(target+timedelta(hours=1),target+timedelta(hours=2))],cutoff,7)
+        self.assertEqual(out[0]["history_samples"],5)
+        self.assertEqual(out[0]["load_kwh"],2)
+        self.assertIsNone(out[1]["load_kwh"])
+        weekend=utc_midnight(date(2026,12,13))
+        self.assertIsNone(planning_profile(records,[(weekend,weekend+timedelta(hours=1))],cutoff,7)[0]["load_kwh"])
+        with self.assertRaises(ValueError):planning_profile(records+[records[0]],[(target,target+timedelta(hours=1))],cutoff,7)
+
+    def test_common_rollup_api_no_counter_fallback(self):
+        from standalone import common_load_profile as cp
+        q=("/api/v1/battery/night-plan?date=2026-12-10&period=day&method=site-plan-v1"
+           "&capacity_kwh=30.72&initial_soc=80&reserve_soc=20&grid_charge_kw=5"
+           "&charge_hours=0&battery_charge_limit_kw=5&battery_discharge_limit_kw=5"
+           "&start_hour=6&horizon_hours=2&history_days=7&pv_mode=zero&load_history_mode=common_rollup")
+        def profile(_db,_devices,buckets,*args):
+            return ([{"start":lo,"end":hi,"load_kwh":2 if i==0 else None,"history_samples":3 if i==0 else 0}
+                     for i,(lo,hi,*_) in enumerate(buckets)],"a"*64)
+        with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(cp,"read_planning_profile",side_effect=profile),patch.object(ce,"load_estimates") as counter:
+            with web.app.test_request_context(q):
+                r=web.battery_night_plan().get_json()
+        counter.assert_not_called()
+        self.assertEqual(r["counter_scope"],"common_eight_stream_estimate")
+        self.assertEqual(r["load_source_signature"],"a"*64)
+        self.assertEqual(r["input_coverage"]["history_hours"],1)
+        self.assertEqual(r["hours"][0]["load_source"],"common_rollup_history")
+        self.assertIsNone(r["hours"][1]["load_kwh"])
+        self.assertIsNone(r["summary"])
+
 if __name__=="__main__":
     unittest.main()
