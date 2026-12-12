@@ -31,7 +31,7 @@ async function renderPairComparison(host,devices,cycle){
   function inspect(i){
     active=i;const f=frames[i],offset=Number(power.value);
     for(const update of markers)update(i);
-    const shown=v=>v==null?"—":pretty(Number(v),2);
+    const shown=v=>v==null?"—":pretty(Number(v),3);
     const pair=f.t===data.peak?data.peak_pair:null;
     const diff=pair?pretty(Number(pair.delta_c),2)+" °C":f.v[0]!=null&&f.v[1]!=null?pretty(Math.abs(Number(f.v[0])-Number(f.v[1])),2)+" °C":"—";
     detail.replaceChildren(element("strong","",time(f.t)+" · "+(pair?"Зіставлена різниця температур ":"Різниця температур ")+diff));
@@ -97,7 +97,7 @@ async function renderPairComparison(host,devices,cycle){
     }
     inspect(active);
   }
-  controls.appendChild(action("Година навколо точки",()=>{from=Math.max(fullStart,Math.min(ts[active]-1800000,fullEnd-3600000));to=from+3600000;draw();}));
+  controls.appendChild(action("Година навколо точки",()=>{const duration=Math.min(3600000,fullEnd-fullStart);from=Math.max(fullStart,Math.min(ts[active]-duration/2,fullEnd-duration));to=from+duration;draw();}));
   controls.appendChild(action("Усі 24 години",()=>{from=fullStart;to=fullEnd;draw();}));
   power.onchange=draw;draw();
 }
@@ -473,7 +473,7 @@ async function renderParallel(cycle) {
     add(tile,element("small","","Deye №"+d.slot_no+" · "+status),element("strong","",last===null?"—":time(new Date(last).toISOString())),element("small","subtle",age!==null&&age>=0?"Останній запис інвертора · давність: "+pretty(age/3600,2)+" год":"Останній запис інвертора"));
     freshness.appendChild(tile);
   }
-  for(const [key,label] of [["load_power","Навантаження"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","Заряд АКБ"]]){
+  for(const [key,label] of [["load_power","Офіс"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","Заряд АКБ"]]){
     const card=element("div","pair-shared"),report=reports?.[key],value=system.values[key];
     const note=value?(key==="battery_soc"?"MASTER · Deye №1":"Узгоджена сума звітів · фізичний підсумок не підтверджений"):"Немає узгодженого пакета";
     const detail=value?value.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · "):report?.reading?.valid?"Окремий звіт Deye №1: "+model.fmt(report.reading)+" · "+time(report.reading.observed_at_utc):"Немає придатного звіту";

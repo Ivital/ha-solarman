@@ -539,7 +539,7 @@ function renderWeatherStatus(cycle,host){
         const s=data[key]||{},tile=element("div","weather-stat");
         add(tile,element("small","",name),element("strong","",states[s.state]||"Недоступно"),element("small","subtle",key==="met"?(s.future_hours||0)+" год прогнозу · "+date(s.updated_at_utc):date(s.last_utc)+" · "+(s.rows??"—")+" год"));stats.appendChild(tile);
       }
-      add(body,stats,element("p","subtle","Час Europe/Kyiv. Статус зчитується з локальних архівів і кешу без зовнішнього запиту. Цільова дата NASA: UTC −8 діб; CAMS: UTC −1 доба. Це налаштування імпортерів, не гарантія публікації."));
+      add(body,stats,element("p","subtle","Час Europe/Kyiv. Статус зчитується з локальних архівів і кешу без зовнішнього запиту. Ціль NASA: метеодані UTC −3 доби, випромінювання UTC −8 діб; CAMS: UTC −1 доба. Це налаштування імпортерів, не гарантія публікації."));
       const jobs=data.jobs||{},runStates={running:"Виконується",complete:"Завершено",partial:"Частковий імпорт",failed:"Помилка",interrupted:"Ймовірно перервано",not_recorded:"Ще не зареєстровано",unavailable:"Недоступно"};
       const runs=element("div","weather-stats");
       for(const [key,label] of [["nasa_daily","NASA · 35 діб"],["nasa_weekly","NASA · 180 діб"],["cams_daily","CAMS · щоденне"]]){
@@ -554,14 +554,20 @@ function renderWeatherStatus(cycle,host){
         add(body,element("h3","",name+" · "+s.rows+" / "+s.expected_hours+" год у наявному інтервалі"),element("p","subtle","Ціль: "+date(s.target_utc)+" · відсутні часові мітки: "+s.missing_hours));
         if(s.reliability)add(body,element("p","subtle","Придатні години (reliability > 0): "+s.reliability.usable_hours+" · нижче 1: "+s.reliability.below_one_hours));
         const table=element("table",""),head=element("thead",""),row=element("tr",""),rows=element("tbody","");
-        for(const v of ["Параметр","Повнота","Пропуски","Останній запис","Відставання, год"])row.appendChild(element("th","",v));head.appendChild(row);
-        for(const f of s.fields){const tr=element("tr","");for(const v of [labels[f.field]||f.field,pretty(f.coverage_pct,2)+"%",String(f.missing),date(f.latest_utc),String(f.hours_behind_target??"—")])tr.appendChild(element("td","",v));rows.appendChild(tr);}
+        for(const v of ["Параметр","Повнота","Пропуски","Останній запис","Ціль поля","Відставання, год"])row.appendChild(element("th","",v));head.appendChild(row);
+        for(const f of s.fields){const tr=element("tr","");for(const v of [labels[f.field]||f.field,pretty(f.coverage_pct,2)+"%",String(f.missing),date(f.latest_utc),date(f.target_utc||s.target_utc),String(f.hours_behind_target??"—")])tr.appendChild(element("td","",v));rows.appendChild(tr);}
         add(table,head,rows);const wrap=element("div","weather-table-scroll");wrap.appendChild(table);body.appendChild(wrap);
         const detail=element("details","");detail.appendChild(element("summary","","Пропуски за останні 90 діб UTC"));
         const incomplete=s.days.filter(d=>d.rows!==24||Object.values(d.fields).some(v=>v!==24));
         if(!incomplete.length)detail.appendChild(element("p","subtle","Усі години наявні."));
         else for(const d of incomplete)detail.appendChild(element("p","subtle",d.date+" · "+Object.entries(d.fields).filter(([,v])=>v!==24).map(([k,v])=>(labels[k]||k)+": "+v+"/24").join(" · ")));
         body.appendChild(detail);
+        if(Array.isArray(s.recent_meteorology_days)&&s.recent_meteorology_days.length){
+          const recent=element("details","");
+          recent.appendChild(element("summary","","Новіші метеодані NASA · окрема ціль"));
+          for(const d of s.recent_meteorology_days)recent.appendChild(element("p","subtle",d.date+" · "+(d.expected_fields||[]).map(k=>(labels[k]||k)+": "+(d.fields?.[k]??0)+"/24").join(" · ")));
+          body.appendChild(recent);
+        }
       }
     }catch(_){if(current(cycle)&&token===rev)body.replaceChildren(createEmpty("Діагностика недоступна","Повторіть відкриття розділу."));}
   }
@@ -2360,6 +2366,13 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
         const p=siteCurrentEvidence(siteReport,sourceSlot,key);
         diagnostics.appendChild(element("p","",label+": "+(p.state==="available"?p.values.map((v,i)=>"L"+(i+1)+" "+number(v)+" А").join(" · ")+" · "+time(p.at):evidenceLabel(p))));
       }
+      const master=siteReport?.state==="available"?siteReport.devices?.find(d=>d.slot===sourceSlot):null;
+      const voltages=master?.grid_voltage;
+      const validVoltage=Array.isArray(voltages)&&voltages.length===3&&voltages.every(r=>r?.unit==="V"&&r.value!=null&&Number.isFinite(Number(r.value))&&r.frame_id===voltages[0].frame_id&&r.observed_at_utc===voltages[0].observed_at_utc)&&Date.now()-Date.parse(voltages[0].observed_at_utc)<=120000&&Date.now()>=Date.parse(voltages[0].observed_at_utc);
+      const voltageLabels={all_phases_near_zero:"Три фазні напруги близькі до нуля",all_phases_present:"Напруга на трьох фазах наявна",mixed_or_low_voltage:"Знижена або неоднорідна напруга",invalid:"Некоректні дані",unknown:"Не підтверджено"};
+      diagnostics.appendChild(element("p","","Мережа за фазними напругами: "+(validVoltage?(voltageLabels[master.grid_phase_voltage_observation]||"Не підтверджено"):"Немає актуального узгодженого звіту")+" · нуль потужності не є доказом відключення."));
+      const signed=master?.groups?.external_ct;
+      if(external.state==="available"&&signed?.phase_positive_w!=null&&signed.phase_negative_magnitude_w!=null)diagnostics.appendChild(element("p","","Зовнішні CT · додатна складова "+pretty(Number(signed.phase_positive_w)/1000,3)+" кВт · модуль від’ємної "+pretty(Number(signed.phase_negative_magnitude_w)/1000,3)+" кВт; фізичний знак не підтверджено."));
       const mixed=external.state==="available"&&external.values.some(v=>v>0)&&external.values.some(v=>v<0);
       diagnostics.dataset.externalCtState=external.state;
       diagnostics.dataset.externalCtMixedSigns=String(mixed);
@@ -2375,6 +2388,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   for(const [key,label] of [["battery_soc","SOC"],["battery_soh","SOH"],["battery_temperature","Температура АКБ"],["battery_voltage","Напруга АКБ"],["bms_soc","SOC BMS"],["bms_temperature","Температура BMS"],["bms_voltage","Напруга BMS"],["bms_charge_voltage","Напруга заряджання BMS"],["bms_charge_current","Ліміт заряджання BMS"],["bms_discharge_current","Ліміт розряджання BMS"],["bms_current","Струм BMS · останній звіт"],["bms_max_charge_current","Макс. зарядний струм"],["bms_max_discharge_current","Макс. розрядний струм"]]){
     const card=element("div","product-phase-card");cards.set(key,{card,label});overview.appendChild(card);
   }
+  const limitsNote=element("p","subtle");
   function paintCurrent(next){
     const live=currentBatteryReport(next);
     for(const [key,{card,label}] of cards){
@@ -2388,7 +2402,12 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     }
     }
   }
-  paintCurrent(values);box.appendChild(overview);
+  function paintLimits(siteReport){
+    const b=siteReport?.state==="available"?siteReport.bms:null,valid=x=>x?.state==="same_frame_report_estimate"&&x.reported_limit_kw!=null&&Number.isFinite(Number(x.reported_limit_kw))&&x.current_report?.observed_at_utc&&Date.now()-Date.parse(x.current_report.observed_at_utc)<=120000&&Date.now()>=Date.parse(x.current_report.observed_at_utc);
+    const fmt=x=>valid(x)?pretty(Number(x.reported_limit_kw),3)+" кВт":"—";
+    limitsNote.textContent="BMS · оцінка U × I з одного кадру MASTER: заряд "+fmt(b?.limits?.charge)+" · розряд "+fmt(b?.limits?.discharge)+". Не фізично підтверджена потужність системи; не застосовується до керування.";
+  }
+  paintCurrent(values);paintLimits(site);add(box,overview,limitsNote);
   const modules=element("div","product-bms-modules");
   for(let n=1;n<=20;n++){
     const prefix="bms_"+n+"_",fields=["voltage","current","temperature","soh","min_cell_voltage","max_cell_voltage","alarm","fault"];
@@ -2430,7 +2449,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   }
   const refreshEstimate=renderBatteryEstimate(estimateHost||box,values,passport);
   host.appendChild(box);
-  return {keys:[...cards.keys(),"battery_power"],paint:next=>{paintCurrent(next);refreshEstimate?.(next);}};
+  return {keys:[...cards.keys(),"battery_power"],paint:(next,nextSite)=>{paintCurrent(next);paintLimits(nextSite);refreshEstimate?.(next);}};
 }
 function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,anchor=null){
   const preferred={pv:["pv_power","pv1_power","pv2_power","pv1_voltage","pv2_voltage","pv1_current","pv2_current"],battery:["battery_soc","battery_soh","battery_power","battery_voltage","battery_temperature","bms_soc","bms_voltage","bms_temperature","bms_current","bms_charge_voltage","bms_charge_current","bms_discharge_current","bms_max_charge_current","bms_max_discharge_current"],grid:["grid_power","grid_frequency","grid_l1_voltage","grid_l2_voltage","grid_l3_voltage","grid_l1_power","grid_l2_power","grid_l3_power","ct1_power","ct2_power","ct3_power","external_ct1_power","external_ct2_power","external_ct3_power","ct1_current","ct2_current","ct3_current"],load:["load_power","load_consumption_l1_power","load_consumption_l2_power","load_consumption_l3_power","load_l1_voltage","load_l2_voltage","load_l3_voltage"],inverter:["inverter_temperature","output_power","output_l1_voltage","output_l2_voltage","output_l3_voltage","output_frequency","output_l1_power","output_l2_power","output_l3_power","output_l1_current","output_l2_current","output_l3_current","generator_total_hours","generator_day_hours"],generator:["generator_total_hours","generator_day_hours"]};
@@ -2565,7 +2584,7 @@ async function renderGroup(groups, title, cycle) {
     const host=element("section","product-analytics "+(load?"load-profile":grid?"grid-day":"battery-history"));
     (battery?panes.overview:main).appendChild(host);
     if(!battery)firstEquipmentPanel=host;
-    const devices=await fetchParallelDevices(cycle,true,grid||load).catch(()=>[]);
+    const devices=await fetchParallelDevices(cycle,true,grid||load||battery).catch(()=>[]);
     if(!current(cycle))return;
     siteReport=devices.find(d=>Number(d.slot_no)===1)?.site_measurement??null;
     liveReports=sharedLiveReports(devices,state.status?.collector_active===true);
@@ -2761,7 +2780,7 @@ async function renderGroup(groups, title, cycle) {
           }
         }
         if(sharedRoute){
-          const [pair,status]=await Promise.allSettled([fetchParallelDevices(cycle,true,["grid","load"].includes(groups[0])),api("/status")]);
+          const [pair,status]=await Promise.allSettled([fetchParallelDevices(cycle,true,["grid","load","battery"].includes(groups[0])),api("/status")]);
           if(!current(cycle)||!list.isConnected)return;
           const devices=pair.status==="fulfilled"&&Array.isArray(pair.value)?pair.value:[];
           paired=sharedLiveReports(devices,status.status==="fulfilled"&&status.value?.collector_active===true);

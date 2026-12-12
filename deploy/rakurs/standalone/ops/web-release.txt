@@ -1,8 +1,12 @@
-base=31d0e678828327a58c8116c4df20c1d4ac774dc4
-pv_forecast.py
-pv_topology_forecast.py
+base=7766875ab3de63302478cd4c5095a0950e3b4885
+static/rakurs-archive-routes.js
 static/rakurs-equipment-routes.js
-static/app-parallel-twin-20261125.js
-static/app.js
+static/rakurs-event-routes.js
+static/rakurs-system-routes.js
+static/rakurs-parallel-routes.js
+static/rakurs-register-routes.js
+static/rakurs-v7-model.js
 static/app-stable-20261124.js
+static/app.js
+static/app-parallel-twin-20261125.js
 templates/index.html

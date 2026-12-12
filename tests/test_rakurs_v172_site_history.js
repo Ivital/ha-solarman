@@ -73,3 +73,12 @@ function rollupFixture(day,gen="1.000000000000000001",covered=86400,signature="a
  const bad=rollupFixture("2026-12-09");bad.scenarios[scope].residual_kwh="99";assert.throws(()=>M.siteRollupView(bad,scope),/Invalid V2 rollup balance/);
 }
 console.log("RAKURS_V166_V2_PERIOD_COMPARISON_AND_EXACT_CSV=PASS");
+
+(async()=>{
+ const revision="c".repeat(64);
+ const exact=await M.loadSiteHistory(async()=>({...report,data_revision:revision}),"native_branch_sum",start,end);
+ assert.equal(exact.chunks[0].data_revision,revision);
+ assert.equal(M.siteHistoryCsv(exact).trimEnd().split("\r\n").length,11);
+ await assert.rejects(()=>M.loadSiteHistory(async()=>({...report,data_revision:"invalid"}),"native_branch_sum",start,end),/Invalid site data revision/);
+ console.log("V172 exact graph CSV and revision provenance PASS");
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -156,8 +156,8 @@ async function renderArchive(cycle) {
   if(!current(cycle))return;
   const signals=state.verified||[];
   if(!devices?.length||!signals.length){root.appendChild(createEmpty("Архів недоступний","Немає зареєстрованого джерела або показників."));return;}
-  const shared=k=>/^(battery_|bms_|grid_|load_)/.test(k);
-  const sharedTitle=k=>/^(battery_|bms_)/.test(k)?"Спільна АКБ":k.startsWith("grid_")?"Мережа":"Навантаження";
+  const shared=k=>/^bms_/.test(k);
+  const sharedTitle=()=>"Спільна BMS";
   const reference=devices.find(d=>Number(d.slot_no)===1);
   const primary=devices.find(d=>d.device_key===state.selectedDeviceKey)||devices[0];
   const focus=ranges.takeFocus();
@@ -235,14 +235,16 @@ async function renderArchive(cycle) {
   const query=s=>"/history/range?"+new URLSearchParams({device:s.d,key:s.key})+"&"+rangeQuery(range);
   const download=action("Експорт CSV",async()=>{
     const token=revision,lines=[...series];download.disabled=true;
+    status.textContent="Експорт первинних записів…";
     try{
-      const data=new Map();
+      const data=new Map();let received=0;const exportLimit=250000;
       for(const [i,s] of lines.entries()){
         let before="";
         do{
           const page=await api(query(s)+(before?"&before="+encodeURIComponent(before):""));
           if(!current(cycle)||token!==revision)return;
-          for(const p of page.points||[]){const t=stampKey(p.observed_at_utc);if(!t)throw Error("Некоректна часова мітка експорту.");if(!data.has(t))data.set(t,[]);data.get(t)[i]=p;}
+          for(const p of page.points||[]){const t=stampKey(p.observed_at_utc);if(!t)throw Error("Некоректна часова мітка експорту.");if(++received>exportLimit)throw Error("Перевищено 250 000 первинних записів. Зменште період або кількість серій.");if(!data.has(t))data.set(t,[]);if(data.get(t)[i])throw Error("Повторний запис у вибірці CSV.");data.get(t)[i]=p;}
+          status.textContent="Експорт первинних записів: "+received.toLocaleString("uk-UA");
           const next=page.truncated?stampKey(page.next_before):null;
           if(page.truncated&&(!next||(before&&next>=before)))throw Error("Помилка сторінки експорту: курсор не рухається назад.");
           before=next||"";
@@ -259,6 +261,7 @@ async function renderArchive(cycle) {
       for(const t of [...data.keys()].sort()){const r=data.get(t);out.push([cell(t),...lines.flatMap((s,i)=>[cell(r[i]?.value_decimal,true),cell(r[i]?.quality)])].join(","));}
       const url=URL.createObjectURL(new Blob(["\ufeff"+out.join("\r\n")],{type:"text/csv;charset=utf-8"}));
       const a=element("a","");a.href=url;a.download=(productCharts()?.exportContext?.(lines.map(s=>({key:s.key,label:s.label,device_key:s.d})),null,range.start*1000,range.end*1000,"archive")?.filename||"rakurs-archive-"+begin.value.slice(0,10))+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      status.textContent="CSV первинних записів сформовано: "+received.toLocaleString("uk-UA")+" значень. Роздільність може відрізнятися від графіка.";
     }catch(e){if(current(cycle)&&token===revision)status.textContent=e.message;}finally{if(token===revision)download.disabled=false;}
   });
   const chooser=element("details","archive-chooser"),chooseActions=element("div","archive-actions");

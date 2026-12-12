@@ -213,6 +213,9 @@ async function renderRegisterReference(cycle) {
     if (!response.ok) throw new Error("No register reference");
     const data = await response.json();
     if (!current(cycle)) return;
+    if(!Array.isArray(data.entries)||!data.counts||new Set(data.entries.map(e=>e.address)).size!==data.entries.length||data.entries.some(e=>!Number.isInteger(e.address)||!["both","document_only","profile_only"].includes(e.origin)))throw Error("Некоректний каталог");
+    const shared=data.entries.filter(e=>e.origin==="both").length,documentCount=data.entries.filter(e=>e.origin!=="profile_only").length,profileCount=data.entries.filter(e=>e.origin!=="document_only").length;
+    if(shared!==data.counts.shared_addresses||documentCount!==data.counts.document_addresses||profileCount!==data.counts.profile_addresses||data.entries.length!==data.counts.union_addresses)throw Error("Неузгоджені підсумки каталогу");
     const totals = element("div", "register-stats");
     for (const [count,label] of [
       [data.counts.document_addresses,"Адреси в документі"],
