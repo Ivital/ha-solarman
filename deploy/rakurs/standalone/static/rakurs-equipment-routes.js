@@ -2044,6 +2044,49 @@ function renderBatteryAnalytics(cycle,host,devices,passport){
   }
   run.onclick=refresh;box.addEventListener("toggle",()=>{if(box.open)refresh();else{rev++;run.disabled=false;}});
 }
+
+function renderTouSettings(cycle,host,reserveField){
+  const section=element("details","product-analytics"),out=element("div","");
+  section.appendChild(element("summary","","Time of Use та налаштування АКБ · архів"));
+  const refresh=element("button","rv7-range","Зчитати налаштування");refresh.type="button";
+  add(section,element("p","subtle","Останні підтверджені записи MySQL, не одночасний знімок. Годинник, активація TOU, доступність мережі та фізичні ліміти не підтверджені. Розклад не замінює вікна мережі."),refresh,out);host.appendChild(section);
+  let rev=0;
+  async function read(){
+    const token=++rev;refresh.disabled=true;out.replaceChildren(element("p","subtle","Зчитування архіву…"));
+    try{
+      const d=await api("/battery/tou-settings");
+      if(!current(cycle)||token!==rev||!section.open)return;
+      if(d.method!=="tou-archive-v1"||d.control_commands!==false||d.schedule_verified!==false||d.grid_availability_verified!==false||d.physical_limits_verified!==false||!d.slots)throw Error("contract");
+      const get=(slot,n,bms=false)=>d.slots[String(slot)]?.[bms?"bms":"settings"]?.["p3_"+String(n).padStart(4,"0")];
+      const value=x=>x?.value==null?"—":x.value;
+      const label=x=>x?.value==null?"—":x.value+(x.unit?" "+x.unit:"")+" · "+x.age_seconds+" с";
+      const table=(headers,rows)=>{
+        const wrap=element("div","weather-table-scroll"),t=element("table",""),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
+        for(const h of headers)tr.appendChild(element("th","",h));head.appendChild(tr);
+        for(const cells of rows){const row=element("tr","");for(const cell of cells)row.appendChild(element("td","",String(cell)));body.appendChild(row);}
+        add(t,head,body);wrap.appendChild(t);return wrap;
+      };
+      out.replaceChildren(element("p","subtle",d.schedule_values_match===true?"Збережені значення TOU обох інверторів збігаються.":d.schedule_values_match===false?"Збережені значення TOU відрізняються.":"Неповний розклад TOU."));
+      for(const slot of [1,2]){
+        const rows=[];for(let i=0;i<6;i++)rows.push([i+1,label(get(slot,66+i)),label(get(slot,72+i)),label(get(slot,78+i)),label(get(slot,84+i)),label(get(slot,90+i))]);
+        add(out,element("h3","","Deye №"+slot+" · TOU: "+label(get(slot,65))),table(["Програма","Час","Power","Напруга","SOC","Заряд"],rows));
+      }
+      add(out,element("h3","","Налаштування інверторів · вік запису"),table(["Параметр","Deye №1","Deye №2"],[[21,"Ємність"],[27,"Макс. струм заряду"],[28,"Макс. струм розряду"],[33,"Shutdown SOC"],[34,"Restart SOC"],[35,"Low SOC"],[43,"Струм GEN"],[45,"Початок заряду Grid"],[46,"Струм Grid"]].map(([n,l])=>[l,label(get(1,n)),label(get(2,n))])));
+      add(out,element("h3","","Звіти BMS · Deye №1"),table(["Параметр","Значення · вік"],[[113,"Напруга заряду"],[114,"Напруга розряду"],[115,"Charging Current"],[116,"Discharging Current"],[117,"SOC"],[118,"Напруга"],[119,"Струм (звіт)"],[120,"Max Charging Current"],[121,"Max Discharging Current"],[122,"Alarm"],[123,"Fault"]].map(([n,l])=>[l,label(get(1,n,true))])));
+      out.appendChild(element("p","subtle","Значення струмів BMS є звітами регістрів. Не підсумовуються та не використовуються як перевірені фізичні ліміти."));
+      const candidate=d.scenario_reserve_candidate_pct;
+      if(typeof candidate==="number"&&Number.isFinite(candidate)&&candidate>=0&&candidate<=100){
+        const use=element("button","rv7-range","Підставити Low SOC "+candidate+"% як резерв сценарію");use.type="button";
+        use.onclick=()=>{if(current(cycle)&&token===rev&&section.open){reserveField.value=String(candidate);reserveField.dispatchEvent(new Event("input",{bubbles:true}));}};
+        out.appendChild(use);
+      }
+    }catch(_){if(current(cycle)&&token===rev&&section.open)out.replaceChildren(createEmpty("Налаштування недоступні","Повторіть читання архіву."));}
+    finally{if(token===rev)refresh.disabled=false;}
+  }
+  refresh.onclick=read;
+  section.addEventListener("toggle",()=>{if(section.open)read();else{rev++;refresh.disabled=false;}});
+}
+
 function renderNightPlan(cycle,host,passport){
   const box=element("details","product-analytics battery-night-plan"),tools=element("div","product-analytics-controls"),out=element("div","");
   const tomorrow=new Date(sharedDay(Date.now())+"T12:00:00Z");tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
@@ -2078,6 +2121,7 @@ function renderNightPlan(cycle,host,passport){
   fields.hourly_pv.maxLength=2048;hourly.hidden=true;
   const run=element("button","rv7-range","Розрахувати план заряджання");run.type="button";
   add(box,element("p","subtle","Рекомендаційний сценарій site-plan-v1 на 1–48 послідовних годин. Споживання — медіана спільно покритих погодинних приростів лічильників обох гілок за 7, 14 або 30 завершених діб (мінімум 3 для відповідної години). Це гіпотеза валової суми гілок, не фізично підтверджений облік Офісу. Початковий SOC, ємність, резерв, доступна AC-потужність мережі та ліміти DC заряду/розряду задаються оператором. Споживання під час попереднього заряджання не моделюється; мережеве живлення не гарантовано. Вікна мережі задаються від початку горизонту, межа кінця не включається, потужність AC спільна для навантаження та заряду. Погодинний ручний PV: незадані години залишаються невідомими."),tools,manual,hourly,run,out);host.appendChild(box);
+  renderTouSettings(cycle,box,fields.reserve_soc);
   let rev=0;
   const fmt=(v,n=2)=>v==null?"—":pretty(Number(v),n);
   const manualKeys=["manual_pv_kwh","pv_first_hour","pv_last_hour"];

@@ -1,6 +1,5 @@
-base=8dc149f1f70eea349c3811f41c22efeac402d226
+base=dd13b51bc53073d0042e3b5ba2520cae46f0b436
 app.py
-battery_planning.py
 static/rakurs-equipment-routes.js
 static/app-parallel-twin-20261125.js
 static/app.js
