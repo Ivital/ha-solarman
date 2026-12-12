@@ -6,6 +6,7 @@ Keep invalid samples as barriers; do not carry a current setting into history.
 """
 from datetime import datetime,timedelta,timezone
 from decimal import Decimal as D
+import math
 from time import monotonic
 from .paired_snapshot import physical_pair
 from .verified_decode import binding_span
@@ -149,3 +150,104 @@ def run(open_db,devices,starts):
     finally:
         try:db.rollback()
         finally:db.close()
+
+# Screening thresholds are engineering diagnostics, not electrical protection
+# setpoints and not inferred inverter control settings.
+HIGH_SOC=98.0
+LOW_CHARGE_A=10.0
+GRID_ABSENT_V=5.0
+GRID_PRESENT_V=180.0
+
+def interval(fields,name):
+    r=fields.get(name,{})
+    if r.get("state")!="complete_report":return None
+    try:
+        lo,hi=float(r["minimum"]),float(r["maximum"])
+        if not math.isfinite(lo) or not math.isfinite(hi) or lo>hi:return None
+        return lo,hi
+    except (KeyError,ValueError,TypeError,OverflowError):return None
+
+def risk_screen(fields,flow):
+    """Do not infer a simultaneous event from independently reported extrema.
+
+    A full-hour maximum below threshold supports a bound for the observed
+    report across the hour. It is not a guarantee of internal BMS freshness
+    or the true electrical state. A missing work-mode report is not a
+    veto on detecting high-SOC / low-acceptance risk while grid is absent.
+    """
+    soc=interval(fields,"bms_soc")
+    charge=interval(fields,"bms_charge_limit")
+    voltage=interval(fields,"bms_voltage")
+    phases=[interval(fields,"grid_l"+str(i)+"_voltage") for i in (1,2,3)]
+    if any(v is None for v in phases):grid="unknown"
+    elif all(v[1]<=GRID_ABSENT_V for v in phases):grid="absent_reported"
+    elif all(v[0]>=GRID_PRESENT_V for v in phases):grid="present_reported"
+    else:grid="mixed_or_low_voltage_reported"
+    high=bool(soc and soc[0]>=HIGH_SOC)
+    low_all=bool(charge and charge[1]<=LOW_CHARGE_A)
+    low_some=bool(charge and charge[0]<=LOW_CHARGE_A)
+    upper=voltage[1]*charge[1]/1000 if voltage and charge else None
+    if grid=="absent_reported" and high and low_all:
+        state="island_high_soc_low_charge_acceptance"
+    elif high and low_some:
+        state="high_soc_possible_charge_constraint"
+    elif grid=="absent_reported":
+        state="island_operation_reported"
+    elif grid=="mixed_or_low_voltage_reported":
+        state="mixed_or_low_grid_voltage"
+    elif not soc or not charge or not voltage or grid=="unknown":
+        state="insufficient_field_evidence"
+    elif flow=="continuous_grid_import_observed" and grid=="present_reported" and soc[1]<HIGH_SOC and charge[0]>LOW_CHARGE_A:
+        state="grid_import_with_charge_headroom_reported"
+    else:state="other_or_unknown_constraint"
+    return {"state":state,"grid_voltage_state":grid,"high_soc_all_reports":high,
+            "low_charge_limit_all_reports":low_all,"low_charge_limit_some_reports":low_some,
+            "charge_limit_report_upper_bound_kw":upper,
+            "work_mode_report_state":fields.get("work_mode",{}).get("state","unavailable"),
+            "curtailment_confirmed":False,"physical_calibration_eligible":False}
+
+def screen_comparison(historical):
+    """Join selected daylight comparisons to exact UTC field evidence.
+
+    All daylight hours are represented, even if no field read was attempted.
+    Preserve tracker / source-signature separation and never call the residual
+    measured lost generation. This is a conservative diagnostic, not a
+    fitted or automatically applied coefficient.
+    """
+    evidence=historical.get("historical_operating_field_evidence",{})
+    by_hour={}
+    for h in evidence.get("hours",[]):
+        stamp=h["start_utc"]
+        if stamp in by_hour:raise ValueError("Duplicate field evidence hour")
+        by_hour[stamp]=h["fields"]
+    counts={};groups=[]
+    for group in historical.get("measurement_groups",[]):
+        categories={};hours=[]
+        for h in group.get("daylight_comparison_hours",[]):
+            fields=by_hour.get(h["start_utc"])
+            result=risk_screen(fields or {},h["site_flow_state"])
+            if fields is None:result["state"]="field_evidence_not_read"
+            state=result["state"]
+            counts[state]=counts.get(state,0)+1
+            hour={**h,**result}
+            hours.append(hour)
+            key=(state,h["site_signature"])
+            g=categories.setdefault(key,{"state":state,"site_signature":key[1],"hours":0,"trackers":{}})
+            g["hours"]+=1
+            for t in h["trackers"]:
+                k=(t["slot"],t["mppt"])
+                v=g["trackers"].setdefault(k,{"slot":k[0],"mppt":k[1],"kwp":t["kwp"],"actual_kwh":0.0,"model_kwh":0.0})
+                v["actual_kwh"]+=t["actual_kwh"];v["model_kwh"]+=t["model_kwh"]
+        for g in categories.values():
+            g["trackers"]=list(g["trackers"].values())
+            for t in g["trackers"]:t["model_minus_actual_kwh"]=t["model_kwh"]-t["actual_kwh"]
+            g["actual_kwh"]=math.fsum(t["actual_kwh"] for t in g["trackers"])
+            g["model_kwh"]=math.fsum(t["model_kwh"] for t in g["trackers"])
+            g["model_minus_actual_kwh"]=g["model_kwh"]-g["actual_kwh"]
+        groups.append({"mppt_source_signature":group["source_signature"],"categories":list(categories.values()),"hours":hours})
+    return {"state":"available" if counts else "no_daylight_comparison",
+            "daylight_hours":sum(counts.values()),"counts":counts,"groups":groups,
+            "thresholds":{"high_soc_pct":HIGH_SOC,"low_charge_limit_a":LOW_CHARGE_A,
+                          "grid_absent_v":GRID_ABSENT_V,"grid_present_v":GRID_PRESENT_V},
+            "physical_calibration_eligible_hours":0,"curtailment_confirmed":False,"calibration_applied":False,
+            "reason":"historical_geometry_and_unconstrained_operation_not_verified"}

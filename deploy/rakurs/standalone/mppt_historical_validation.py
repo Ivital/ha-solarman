@@ -107,7 +107,14 @@ def historical_assessment(config,reports,expected,now,*,loader=None,operating_co
         result.append({"source_signature":sig,"trackers":tracks,
                        "site":accuracy.metrics([(sum(actual[s]["values"].values()),sum(modeled[s].values())) for s in starts]),
                        "local_days":len({local_day(s) for s in starts}),
-                       "operating_context":describe(starts,actual,modeled,operating_context or {},sum(expected.values()))})
+                       "operating_context":describe(starts,actual,modeled,operating_context or {},sum(expected.values())),
+                       "daylight_comparison_hours":[{"start_utc":accuracy.pf.iso(s),
+                           "site_flow_state":(operating_context or {}).get(s,{}).get("state","missing_full_site_context"),
+                           "site_signature":(operating_context or {}).get(s,{}).get("site_signature"),
+                           "trackers":[{"slot":key[0],"mppt":key[1],"kwp":expected[key],
+                                        "actual_kwh":actual[s]["values"][key],"model_kwh":modeled[s][key]}
+                                       for key in sorted(expected)]}
+                           for s in starts if math.fsum(modeled[s].values())>=DAYLIGHT_KWH_PER_KWP*sum(expected.values())]})
     return {"state":"available" if matched else "no_matched_resource_hours",
             "basis":"CAMS_NASA_historical_resource_estimate","not_a_forecast":True,
             "actual_completed_day_hours":len(actual),"resource_available_hours":len(modeled),

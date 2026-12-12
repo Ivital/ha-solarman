@@ -146,4 +146,32 @@ class MPPTForecastAccuracyTests(unittest.TestCase):
         self.assertEqual(r["hours"][0]["fields"]["bms_soc"]["state"],"binding_unavailable")
         self.assertEqual(r["physical_calibration_eligible_hours"],0)
         self.assertFalse(r["curtailment_verified"])
+    def test_constraint_screen_absent_grid_full_battery_and_missing_mode(self):
+        from standalone import mppt_field_evidence as fe
+        complete=lambda a,b:{"state":"complete_report","minimum":a,"maximum":b}
+        fields={"bms_soc":complete(99,100),"bms_charge_limit":complete(0,10),"bms_voltage":complete(53.8,54.6),
+                **{"grid_l"+str(i)+"_voltage":complete(0,0) for i in (1,2,3)},"work_mode":{"state":"missing"}}
+        r=fe.risk_screen(fields,"near_zero_ct_with_battery_flow")
+        self.assertEqual(r["state"],"island_high_soc_low_charge_acceptance")
+        self.assertAlmostEqual(r["charge_limit_report_upper_bound_kw"],.546)
+        self.assertFalse(r["curtailment_confirmed"])
+        self.assertFalse(r["physical_calibration_eligible"])
+        fields["bms_charge_limit"]=complete(0,61)
+        self.assertEqual(fe.risk_screen(fields,"near_zero_ct_with_battery_flow")["state"],"high_soc_possible_charge_constraint")
+        fields["bms_soc"]=complete(79,89)
+        fields["bms_charge_limit"]=complete(125,152)
+        self.assertEqual(fe.risk_screen(fields,"near_zero_ct_with_battery_flow")["state"],"island_operation_reported")
+        fields["grid_l1_voltage"]={"state":"gap"}
+        self.assertEqual(fe.risk_screen(fields,"near_zero_ct_with_battery_flow")["grid_voltage_state"],"unknown")
+    def test_constraint_screen_exact_hour_missing_and_signed_residual(self):
+        from standalone import mppt_field_evidence as fe
+        t={"slot":1,"mppt":1,"kwp":5.28,"actual_kwh":3,"model_kwh":2}
+        h={"start_utc":pf.iso(self.start),"site_flow_state":"other_or_mixed_flow","site_signature":"b"*64,"trackers":[t]}
+        later={**h,"start_utc":pf.iso(self.start+3600)}
+        r=fe.screen_comparison({"measurement_groups":[{"source_signature":"a"*64,"daylight_comparison_hours":[h,later]}],
+                               "historical_operating_field_evidence":{"hours":[{"start_utc":h["start_utc"],"fields":{}}]}})
+        self.assertEqual(r["daylight_hours"],2)
+        self.assertEqual(r["counts"],{"insufficient_field_evidence":1,"field_evidence_not_read":1})
+        self.assertEqual(r["groups"][0]["categories"][0]["model_minus_actual_kwh"],-1)
+        self.assertEqual(r["physical_calibration_eligible_hours"],0)
 if __name__=="__main__":unittest.main()
