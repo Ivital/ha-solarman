@@ -1,6 +1,6 @@
-base=72ce34e832a36f345926471c25b1b7de2bad7d3b
+base=f2424fd5df0d83d51857cb610a85f09c475afc47
 app.py
-common_load_profile.py
+battery_planning.py
 static/rakurs-equipment-routes.js
 static/app-parallel-twin-20261125.js
 static/app.js

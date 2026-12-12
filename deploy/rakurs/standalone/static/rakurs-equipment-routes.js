@@ -2111,6 +2111,8 @@ function renderNightPlan(cycle,host,passport){
   fields.load_history_mode.setAttribute("aria-label","Джерело профілю споживання");
   fields.pv_mode=settingsField(tools,"Сонячний сценарій","zero","select",[["zero","Без сонця · консервативний сценарій"],["manual","Ручний сценарій · рівномірна генерація"],["hourly","Ручний погодинний сценарій"],["cached","Збережений прогноз PV (якщо доступний)"]]);
   fields.pv_mode.setAttribute("aria-label","Сонячний сценарій");
+  fields.tou_reference=settingsField(tools,"Порівняння з TOU","0","select",[["0","Без порівняння"],["1","Архівні SOC-завдання · лише порівняння"]]);
+  fields.tou_reference.setAttribute("aria-label","Порівняння з TOU");
   const manual=element("div","product-analytics-controls");box.appendChild(element("summary","","План нічного заряджання АКБ"));
   for(const [key,label,value,min,max,step] of [["manual_pv_kwh","Сценарна генерація AC за всі вікна горизонту, кВт·год","",0,10000,.01],["pv_first_hour","Початок генерації, год",8,0,23,1],["pv_last_hour","Кінець генерації, год",16,1,24,1]]){
     const f=settingsField(manual,label,String(value),"number");f.min=String(min);f.max=String(max);f.step=String(step);fields[key]=f;}
@@ -2165,6 +2167,22 @@ function renderNightPlan(cycle,host,passport){
       const coverageText="Історія навантаження: "+coverage.history_hours+" / "+data.hours.length+" год · ручні години: "+coverage.manual_load_hours+" · пропуски навантаження: "+coverage.missing_load_hours+" · пропуски PV: "+coverage.missing_pv_hours+".";
       out.replaceChildren(element("p","subtle",coverageText));
       if(query.get("load_history_mode")==="common_rollup")out.appendChild(element("p","subtle","Джерело: спільний профіль потужності (повні години, робочі/вихідні окремо)."));
+      const fd=data.forecast_input_diagnostics;
+      if(query.get("pv_mode")==="cached"&&fd?.rows?.length){
+        const names={not_configured:"прогноз не налаштовано",stale_or_unavailable:"кеш застарів або недоступний",unavailable:"прогноз недоступний",incompatible_power_scope:"несумісна модель PV",outside_forecast_window:"поза горизонтом прогнозу",missing_paired_prediction:"немає парного прогнозу"};
+        const counts={};for(const h of fd.rows)if(h.state!=="available")counts[h.state]=(counts[h.state]||0)+1;
+        if(Object.keys(counts).length)out.appendChild(element("p","subtle","PV: "+Object.entries(counts).map(([k,v])=>(names[k]||"невідомий стан")+" — "+v+" год").join(" · ")));
+      }
+      if(query.get("tou_reference")==="1"){
+        const t=data.tou_reference;
+        if(t?.state==="available"&&t.applied_to_plan===false&&t.schedule_verified===false&&t.grid_availability_verified===false&&Array.isArray(t.rows)){
+          out.appendChild(element("p","subtle","TOU: архівні SOC-завдання лише для зіставлення, не змінюють розрахунок і не підтверджують режим інвертора."));
+          const wrap=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
+          for(const label of ["Година · Київ","Програма","SOC TOU, %","SOC сценарію на кінець, %","Різниця, в.п."])tr.appendChild(element("th","",label));head.appendChild(tr);
+          for(const h of t.rows){const row=element("tr","");for(const v of [time(h.start)+" — "+time(h.end),h.program??"—",fmt(h.reference_soc_pct),fmt(h.scenario_end_soc_pct),fmt(h.difference_pp)])row.appendChild(element("td","",String(v)));body.appendChild(row);}
+          add(table,head,body);wrap.appendChild(table);out.appendChild(wrap);
+        }else out.appendChild(element("p","subtle","TOU: порівняння недоступне — потрібні однакові повні актуальні архівні часи та SOC обох інверторів."));
+      }
       if(!data.summary){
         const missing=(data.hours||[]).filter(h=>h.load_kwh==null||h.pv_kwh==null);
         out.appendChild(createEmpty("Недостатньо даних","Неузгоджені або відсутні години: "+missing.length+". Перевірте історію споживання та доступність прогнозу. Немає автоматичної заміни пропусків нулями."+(data.forecast_power_scope==="dc_pv_potential"?" Прогноз є оцінкою DC-потенціалу.":"")));return;
