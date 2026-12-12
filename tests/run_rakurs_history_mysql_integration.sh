@@ -348,6 +348,21 @@ FROM rakurs_devices d CROSS JOIN rakurs_signals s CROSS JOIN (
   UNION ALL SELECT '2026-10-24 21:00:00.000000',7
 ) t WHERE s.signal_key IN ('pv_energy_total','grid_import_total');
 SQL
+# V173: a newer unverified sample must never inherit the previous evidence.
+query <<'SQL'
+INSERT INTO rakurs_modbus_field_samples
+(device_id,field_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+VALUES (2,1,'2026-12-04 12:00:00',UTC_TIMESTAMP(6),0,'good','rakurs_verified_decoder'),
+       (2,2,'2026-12-04 12:00:00',UTC_TIMESTAMP(6),1,'good','rakurs_verified_decoder'),
+       (2,2,'2026-12-04 12:00:00.000001',UTC_TIMESTAMP(6),NULL,'invalid','ci_missing');
+INSERT INTO rakurs_decoded_evidence
+(device_id,field_id,observed_at_utc,poll_id,frame_id,mapping_revision)
+SELECT s.device_id,s.field_id,s.observed_at_utc,p.id,f.id,REPEAT('a',64)
+FROM rakurs_modbus_field_samples s
+JOIN rakurs_modbus_poll_runs p ON p.device_id=s.device_id AND p.poll_uid='ci_raw_latest_1'
+JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.captured_at_utc=s.observed_at_utc
+WHERE s.device_id=2 AND s.field_id IN (1,2) AND s.observed_at_utc='2026-12-04 12:00:00';
+SQL
 RAKURS_CI_CONTAINER="$NAME" RAKURS_CI_PASSWORD="$PASS" PYTHONPATH="$ROOT/deploy/rakurs" python3 - <<'PY'
 import os
 import subprocess
@@ -395,6 +410,23 @@ def query(sql, params=()):
 def one(sql, params=()):
     result = query(sql, params)
     return result[0] if result else None
+
+from standalone.ops.audit_v169_coverage import field_latest
+def profile_query(sql, params):
+    records = query(sql, params)
+    for row in records:
+        for key in ("device_id", "field_id"):
+            row[key] = int(row[key])
+    return records
+
+with patch.object(module, "rows", side_effect=profile_query):
+    profile = field_latest(module, 2, list(range(1, 18)) + [999999])
+    assert set(profile) == set(range(1, 18))
+    assert profile[1]["value_decimal"] == 0 and profile[1]["evidence_revision"] == "a"*64
+    assert profile[1]["frame_status"] == "ok" and profile[1]["poll_status"] == "complete"
+    assert profile[2]["observed_at_utc"].microsecond == 1 and profile[2]["quality"] == "invalid"
+    assert "evidence_revision" not in profile[2]
+    print("INTEGRATION_MYSQL_V173_LATEST_EXACT_KEYS=PASS")
 
 with patch.object(module,"rows",side_effect=query):
     raw=module.latest_raw_register_rows(2)
