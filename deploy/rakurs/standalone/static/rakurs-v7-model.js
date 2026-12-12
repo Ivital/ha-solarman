@@ -602,7 +602,8 @@
           (origin==="materialized"&&(cutoff===null||historyMicros(cutoff)<historyMicros(bucket.end)+120000000)))throw Error("Invalid materialized interval provenance");
         buckets.push({...bucket,history_origin:origin,snapshot_cutoff_utc:cutoff});
       }
-      chunks.push({start:raw.start,end:raw.end,source_cutoff_utc:raw.source_cutoff_utc,performance:raw.performance,history_origin:raw.history_origin,materialized_buckets:raw.materialized_buckets??0});
+      if(raw.data_revision!=null&&!/^[a-f0-9]{64}$/.test(raw.data_revision))throw Error("Invalid site data revision");
+      chunks.push({start:raw.start,end:raw.end,source_cutoff_utc:raw.source_cutoff_utc,performance:raw.performance,history_origin:raw.history_origin,materialized_buckets:raw.materialized_buckets??0,data_revision:raw.data_revision??null});
       progress(b-start,end-start);
     }
     while(left<end){

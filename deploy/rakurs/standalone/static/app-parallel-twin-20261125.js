@@ -939,7 +939,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     const source=element("select","trend-history-source");source.setAttribute("aria-label","Джерело історії потужності");
     for(const [value,label] of [["legacy","Архів V1 · до 31 доби"],["native_branch_sum","V2 · сума гілок мережі · до 25 год"],["master_external_ct","V2 · CT MASTER · до 25 год"]]){const o=element("option","",label);o.value=value;source.appendChild(o);}
     source.value=siteScope||"legacy";source.addEventListener("change",()=>{state.trendHistoryScope=source.value;render();});heading.appendChild(source);
-    if(siteScope){exportSite=element("button","rv7-range","CSV потужностей V2");exportSite.type="button";exportSite.disabled=true;heading.appendChild(exportSite);}
+    if(siteScope){exportSite=element("button","rv7-range","CSV потужностей V2");exportSite.type="button";exportSite.title="Точний набір відображеного графіка, без повторного зчитування MySQL";exportSite.disabled=true;heading.appendChild(exportSite);}
     const picker=element("select","trend-series-filter");
     picker.setAttribute("aria-label","Вибір графіків енергосистеми");
     const choices=[["all","Усі графіки"],["solar","Генерація PV"],["load","Навантаження"],["battery","Акумулятор · SOC і потужність"],["network","Електромережа"]];
@@ -958,7 +958,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
   let requestIndex = 0;
   function selectHours(value) {
     hours = value;
-    if(!compact && analysisRange){setRange(analysisRange.end-hours*3600000,analysisRange.end);render();return;}
+    if(!compact && analysisRange){const end=Date.now();setRange(end-hours*3600000,end);render();return;}
     buttons.forEach((button, i) => {
       button.className = frames[i][0] === hours ? "active" : "";
       button.setAttribute("aria-pressed", String(frames[i][0] === hours));
@@ -1670,7 +1670,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-41c6f5998a49fd58":key==="trends"?"git-ea52dd46f34b2121":key==="events"?"git-2f5a3fdaef0d2610":key==="system"?"git-b450b9e0f946765c":key==="archive"?"git-dd4593239a0ea92d":key==="equipment"?"git-fcc060e9ec5be42d":key==="parallel"?"git-daedc19c6b52179f":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-54b68caa94f6c47f":key==="trends"?"git-ea52dd46f34b2121":key==="events"?"git-b0c5f412a9831fe7":key==="system"?"git-b69a222572af2be4":key==="archive"?"git-88dfb3cd4ec095bd":key==="equipment"?"git-10a555ac4f2cd7d8":key==="parallel"?"git-90bda33dac968e84":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

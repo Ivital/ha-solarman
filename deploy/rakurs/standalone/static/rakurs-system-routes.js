@@ -158,7 +158,7 @@ async function renderSettings(cycle) {
   const blockedReason=element("p","subtle","");
   blockedReason.setAttribute("role","status");
   box.appendChild(blockedReason);
-  let manual={},busy=false,refreshGeneration=0,manualError="";
+  let manual={},busy=false,refreshGeneration=0,manualError="",readGeneration=0;
   const ready=d=>d.member_kind==="physical"&&d.enabled&&d.member_verified&&d.transport_verified&&d.verified_connection;
   function paint(){
     status.textContent=cfg.worker_online?"Агент: онлайн":"Агент: офлайн";
@@ -187,16 +187,18 @@ async function renderSettings(cycle) {
     interval.disabled=!admin||busy;target.disabled=!admin||busy;
   }
   async function refresh(){
-    const result=await api("/config");
-    if(!current(cycle))return;
-    cfg=result;
-    try{const m=await api("/config/manual-poll");if(current(cycle)){manual=m;manualError="";}}
-    catch(error){manual={};manualError=error.message;}
-    if(current(cycle))paint();
+    const generation=++readGeneration;
+    const [result,job]=await Promise.allSettled([api("/config"),api("/config/manual-poll")]);
+    if(!current(cycle)||generation!==readGeneration)return;
+    if(result.status!=="fulfilled")throw result.reason;
+    cfg=result.value;
+    if(job.status==="fulfilled"){manual=job.value;manualError="";}
+    else{manual={};manualError=job.reason?.message||"Немає стану ручного опитування";}
+    paint();
   }
   async function action(fn,label){
     if(busy||!current(cycle))return;
-    busy=true;paint();
+    busy=true;readGeneration++;paint();
     try{await fn();if(!current(cycle))return;outcome.textContent=label;await refresh();}
     catch(error){if(current(cycle))outcome.textContent=error.message;}
     finally{busy=false;if(current(cycle)){paint();track();}}
@@ -426,7 +428,7 @@ async function renderSystem(cycle) {
   const diagnostic=element("section","product-analytics product-health");diagnostic.appendChild(element("h2","","Оперативний стан"));
   const healthGrid=element("div","product-comparison-grid system-service-grid");
   const collector=status?.collector;
-  for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",collector?.worker_online?"Працює":polling?.worker_online?"Працює":"Офлайн",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",collector?.collector_active?"Є успішне читання":polling?.enabled===true?"Очікування читання":polling?.enabled===false?"Вимкнено":"Невідомо",collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",status?.telemetry_observation?.decoder_ready===true?"Свіжі підтверджені записи обох Deye":status?.telemetry_observation?.devices?.some(d=>d.decoded_fresh)?"Частково":"Не підтверджено свіжими записами","Контрольний сигнал PV; не стан процесу"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
+  for(const [label,value,note] of [["MySQL",status?"Доступна":"Недоступна","Стан API"],["Modbus-агент",polling?.worker_online===true?"Працює":polling?.worker_online===false?"Офлайн":"Невідомо",collector?.worker_heartbeat_utc?time(collector.worker_heartbeat_utc):"Немає heartbeat"],["Опитування",pollingState(polling),collector?.last_success_utc?time(collector.last_success_utc):"Немає успішного читання"],["Декодування",status?.telemetry_observation?.decoder_ready===true?"Свіжі підтверджені записи обох Deye":status?.telemetry_observation?.devices?.some(d=>d.decoded_fresh)?"Частково":"Не підтверджено свіжими записами","Контрольний сигнал PV; не стан процесу"]]){const card=element("article","product-phase-card");add(card,element("small","",label),element("strong","",value),element("p","subtle",note));healthGrid.appendChild(card);}
   const telemetry=element("article","product-phase-card");
   add(telemetry,element("small","","Телеметрія в реальному часі"),element("strong","",status?.live_telemetry_ready===true?"Контроль PV обох Deye":status?.telemetry_observation?.state==="partial"?"Частково":status?.telemetry_observation?.state==="raw_only"?"Кадри є, декодування застаріло":status?.telemetry_observation?"Немає підтвердження свіжості":"Очікування вимірювань"),element("p","subtle","Контроль свіжості кадрів і PV; не підтверджує всіх параметрів."));
   healthGrid.appendChild(telemetry);

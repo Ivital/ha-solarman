@@ -167,7 +167,7 @@ async function renderEvents(cycle) {
   const deviceCard = element("div", "event-count-card");
   const batchCard = element("div", "event-count-card");
   add(deviceCard, element("strong", "", "…"),
-    element("span", "", "Події обладнання"));
+    element("span", "", "Записи вибірки обладнання"));
   add(batchCard, element("strong", "", "…"),
     element("span", "", "Операції завантаження"));
   add(summary, deviceCard, batchCard);
@@ -194,8 +194,8 @@ async function renderEvents(cycle) {
   opt(device,"","Усі пристрої");for(const [v,l] of [["","Увесь час"],["24","24 години"],["168","7 діб"],["720","30 діб"]])opt(period,v,l);
   const previous=element("button","more-button","Назад"),next=element("button","more-button","Далі");previous.type=next.type="button";previous.disabled=true;next.disabled=true;
   add(filters,severity,device,period,previous,next);eventPanel.appendChild(filters);
-  let offset=0,revision=0;
-  async function loadEvents(){const token=++revision;const query=new URLSearchParams({limit:"50",offset:String(offset)});if(severity.value)query.set("severity",severity.value);if(device.value)query.set("device",device.value);if(period.value)query.set("start",new Date(Date.now()-Number(period.value)*3600000).toISOString());
+  let offset=0,revision=0,anchor=Date.now();
+  async function loadEvents(){const token=++revision;const query=new URLSearchParams({limit:"50",offset:String(offset),end:new Date(anchor).toISOString()});previous.disabled=next.disabled=true;if(severity.value)query.set("severity",severity.value);if(device.value)query.set("device",device.value);if(period.value)query.set("start",new Date(anchor-Number(period.value)*3600000).toISOString());
   const events=await api("/events?"+query.toString()).then(value=>({status:"fulfilled",value}),()=>({status:"rejected"}));
   if(!current(cycle)||token!==revision)return;clear(deviceBody);previous.disabled=offset===0;next.disabled=events.status!=="fulfilled"||!events.value.has_more;
   if (events.status !== "fulfilled") {
@@ -227,7 +227,7 @@ async function renderEvents(cycle) {
     }
   }
   }
-  for(const filter of [severity,device,period])filter.addEventListener("change",()=>{offset=0;loadEvents();});previous.addEventListener("click",()=>{offset=Math.max(0,offset-50);loadEvents();});next.addEventListener("click",()=>{offset+=50;loadEvents();});
+  for(const filter of [severity,device,period])filter.addEventListener("change",()=>{offset=0;anchor=Date.now();loadEvents();});previous.addEventListener("click",()=>{offset=Math.max(0,offset-50);loadEvents();});next.addEventListener("click",()=>{offset+=50;loadEvents();});
   const responses=await Promise.allSettled([loadEvents(),api("/batches"),fetchRegisteredProfile()]);
   if(!current(cycle))return;
   const batches=responses[1];if(responses[2].status==="fulfilled")for(const [i,d] of normalizedTwinDevices(responses[2].value.devices).entries())opt(device,d.device_key,deviceLabel(d,i));
