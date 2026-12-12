@@ -1862,7 +1862,9 @@ function renderNightPlan(cycle,host,passport){
   try{const pref=JSON.parse(localStorage.getItem("rakurs.battery.estimate")||"null");if(Number(pref?.capacity)>0)fields.capacity_kwh.value=String(pref.capacity);if(pref?.reserve!==undefined&&pref.reserve!==null&&pref.reserve!=="")fields.reserve_soc.value=String(pref.reserve);}catch(_){}
   batteryPassportInput(tools,fields.capacity_kwh,passport);
   fields.history_days=settingsField(tools,"Глибина історії, діб","7","select",[["7","7"],["14","14"],["30","30"]]);
+  fields.history_days.setAttribute("aria-label","Глибина історії, діб");
   fields.pv_mode=settingsField(tools,"Сонячний сценарій","zero","select",[["zero","Без сонця · консервативний сценарій"],["manual","Ручний сценарій · рівномірна генерація"],["cached","Збережений прогноз PV (якщо доступний)"]]);
+  fields.pv_mode.setAttribute("aria-label","Сонячний сценарій");
   const manual=element("div","product-analytics-controls");box.appendChild(element("summary","","План нічного заряджання АКБ"));
   for(const [key,label,value,min,max,step] of [["manual_pv_kwh","Сценарна генерація AC за всі вікна горизонту, кВт·год","",0,10000,.01],["pv_first_hour","Початок генерації, год",8,0,23,1],["pv_last_hour","Кінець генерації, год",16,1,24,1]]){
     const f=settingsField(manual,label,String(value),"number");f.min=String(min);f.max=String(max);f.step=String(step);fields[key]=f;}
