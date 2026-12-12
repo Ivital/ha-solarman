@@ -1508,6 +1508,37 @@ async function renderLoadProfile(host,cycle,devices){
           element("p","subtle","Максимум повних годинних середніх: "+fmt(s.peak_hour_mean_kw)+" · "+s.complete_hours+" / "+s.calendar_hours+" год."),
           element("p","subtle","Нічне базове навантаження (00:00–06:00, медіана повних годинних середніх): "+fmt(s.night_median_hour_mean_kw)+" · "+s.night_complete_hours+" / "+s.night_calendar_hours+" год. Миттєві піки не визначаються з усереднених даних."));
       }
+
+      if(hour===null){
+        const box=element("section","product-analytics load-grid-state");
+        box.appendChild(element("h3","","Споживання Офісу за станом мережі"));
+        const content=element("div","");content.appendChild(element("p","subtle","Читання архіву напруги…"));
+        box.appendChild(content);body.appendChild(box);
+        function paintGridState(g){
+        if(!current(cycle)||revision!==token||!box.isConnected)return;
+        content.replaceChildren();
+        const labels={normal_window:"Напруга і частота в діагностичних межах",all_low:"Усі фази ≤30 В",partial_low:"Частина фаз ≤30 В",outside_window:"Інші відхилення напруги / частоти",unknown:"Невизначений стан / перехід"};
+        const validNum=v=>v!==null&&v!==undefined&&v!==""&&typeof v!=="boolean"&&Number.isFinite(Number(v))&&Number(v)>=0;
+        const duration=v=>validNum(v)?pretty(Number(v)/3600,3)+" год":"—";
+        const energy=v=>validNum(v)?pretty(Number(v),3)+" кВт·год":"—";
+        const valid=g?.method==="master_voltage_endpoint_full_utc5_v1"&&g.source_slot===1&&g.outage_verified===false&&g.aggregation_verified===false&&g.estimated===true&&validNum(g.elapsed_seconds)&&Object.keys(labels).every(k=>{
+          const r=g.states?.[k];return r&&validNum(r.seconds)&&validNum(r.load_seconds)&&Number(r.load_seconds)<=Number(r.seconds)&&(r.energy_kwh===null||validNum(r.energy_kwh));
+        });
+        if(valid){
+          for(const [k,label] of Object.entries(labels)){
+            const r=g.states[k];
+            content.appendChild(element("p","subtle",label+": "+duration(r.seconds)+" · споживання "+energy(r.energy_kwh)+" · спільне покриття "+duration(r.load_seconds)));
+          }
+          const details=element("details",""),summary=element("summary","","Інтервали низької напруги (5-хв роздільність)");
+          details.appendChild(summary);
+          const episodes=Array.isArray(g.episodes)?g.episodes.filter(e=>["all_low","partial_low"].includes(e.state)&&Number.isFinite(Date.parse(e.start))&&Number.isFinite(Date.parse(e.end))&&Date.parse(e.end)>Date.parse(e.start)):[];
+          for(const e of episodes)details.appendChild(element("p","subtle",labels[e.state]+" · "+time(e.start)+" — "+time(e.end)+" · "+energy(e.energy_kwh)+" · покриття "+duration(e.load_seconds)));
+          if(!episodes.length)details.appendChild(element("p","subtle","Немає повністю класифікованих інтервалів низької напруги."));
+          add(content,details,element("p","subtle","Оцінка за архівом напруги Deye №1 і спільним навантаженням двох інверторів. Пороги: ≤30 В; 180–260 В, 45–55 Гц; розрив ≤45 с. Не є підтвердженим журналом відключень; перехідні та неповні інтервали не розподіляються за станами мережі."));
+        }else content.appendChild(element("p","subtle","Аналітика стану мережі недоступна; профіль навантаження залишається окремим."));
+        }
+        api("/load/profile?net=1&grid_state=only&day="+encodeURIComponent(date)).then(paintGridState).catch(()=>paintGridState(null));
+      }
       const frames=data.frames.filter(f=>hour===null||Number(localValue(new Date(f.t)).slice(11,13))===hour);
       const valid=frames.filter(f=>f.state==="full"&&f.v?.[0]!=null&&Number.isFinite(Number(f.v[0]))&&Number(f.v[0])>=0);
       if(!valid.length){body.appendChild(element("p","subtle","За вибраний період немає повністю покритих інтервалів."));return;}

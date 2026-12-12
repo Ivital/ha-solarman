@@ -901,9 +901,12 @@ def load_profile():
             abort(400,description="Спільний профіль без вибору окремого пристрою")
         from .common_load_profile import load_profile as common_profile, METHOD
         try:
-            report=common_profile(open_db,parallel_registered_devices(),day.date())
+            report=common_profile(open_db,parallel_registered_devices(),day.date(),**({"grid_state":True} if request.args.get("grid_state")=="only" else {}))
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
             LOGGER.warning("Common load profile unavailable")
+            if request.args.get("grid_state")=="only":
+                from .common_load_profile import GRID_STATE_METHOD
+                return jsonify({"method":GRID_STATE_METHOD,"state":"unavailable","reason":"archive_read_or_budget_unavailable"})
             report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
                     "start":start,"end":end,"method":METHOD,"scope":"common_eight_stream_estimate",
                     "estimated":True,"aggregation_verified":False,"frames":[],"hours":[],"band":[],

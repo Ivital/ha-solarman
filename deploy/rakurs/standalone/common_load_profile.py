@@ -173,11 +173,17 @@ def profile_history(open_db,devices,lo,hi,cache_file=None):
     return load_history(open_db,devices,lo,hi)
 
 
-def load_profile(open_db,devices,day):
+def load_profile(open_db,devices,day,*,grid_state=False):
     from .energy_period_rollup import utc_midnight
     from .energy_rollup_store import read_records
     lo,hi=utc_midnight(day),utc_midnight(day+timedelta(days=1))
     history=profile_history(open_db,devices,lo,hi,os.environ.get("RAKURS_HISTORY_CACHE_FILE"))
+    if grid_state:
+        import pymysql
+        try:
+            return read_grid_state(open_db,devices,lo,hi,history)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            return {"method":GRID_STATE_METHOD,"state":"unavailable","reason":"archive_read_or_budget_unavailable"}
     signature=history.get("source_signature")
     records=[]
     if signature:
@@ -212,3 +218,169 @@ def load_profile(open_db,devices,day):
                        "interval_start":b["start"],"interval_end":b["end"],"state":b["state"],
                        "v":[b["channels"]["load"]["mean_kw"],None,None,None]}
                       for b in history["buckets"]],**ref}
+
+
+# V166 #194: conservative voltage-state attribution, not a certified outage log.
+GRID_STATE_METHOD="master_voltage_endpoint_full_utc5_v1"
+GRID_STATES=("normal_window","all_low","partial_low","outside_window","unknown")
+GRID_FIELDS={"p3_0162":"V","p3_0163":"V","p3_0164":"V","p3_0169":"Hz"}
+GRID_GAP=timedelta(seconds=45)
+
+
+def voltage_state(values):
+    if set(values)!=set(GRID_FIELDS):
+        return "unknown"
+    try:
+        v=[D(str(values[k])) for k in ("p3_0162","p3_0163","p3_0164")]
+        hz=D(str(values["p3_0169"]))
+        if not all(x.is_finite() and 0<=x<=400 for x in v) or not hz.is_finite() or not 0<=hz<=100:
+            return "unknown"
+    except (ArithmeticError,ValueError,TypeError):
+        return "unknown"
+    low=[x<=30 for x in v]
+    nominal=[180<=x<=260 for x in v]
+    if all(low):
+        return "all_low"
+    if any(low) and all(a or b for a,b in zip(low,nominal)):
+        return "partial_low"
+    if all(nominal) and 45<=hz<=55:
+        return "normal_window"
+    return "outside_window"
+
+
+def grid_state_report(records,history,lo,hi,as_of):
+    """Attribute full UTC5 load intervals only; no allocation over transitions."""
+    from bisect import bisect_right
+    if not lo<hi<=lo+timedelta(hours=25):
+        raise ValueError("Invalid grid state window")
+    end=max(lo,min(hi,as_of))
+    grouped={}
+    invalid=set()
+    for r in records:
+        fid=r["frame_id"]
+        stamp=r["at_utc"]
+        if not lo-GRID_GAP<=stamp<=min(hi+GRID_GAP,as_of):
+            continue
+        key=r["field_key"]
+        frame=grouped.setdefault(fid,{"stamp":stamp,"values":{}})
+        if (frame["stamp"]!=stamp or key not in GRID_FIELDS or
+                r["unit"]!=GRID_FIELDS[key] or key in frame["values"]):
+            invalid.add(fid)
+        frame["values"][key]=r["value_decimal"]
+    # Repeated timestamps are ambiguous; they must interrupt coverage.
+    by_time={}
+    for fid,f in grouped.items():
+        t=f["stamp"]
+        state="unknown" if fid in invalid else voltage_state(f["values"])
+        by_time[t]=state if t not in by_time else "unknown"
+    points=sorted(by_time.items())
+    stamps=[p[0] for p in points]
+    totals={k:{"seconds":0,"load_seconds":0,"energy_kwh":None} for k in GRID_STATES}
+    buckets={}
+    for b in history.get("buckets",[]):
+        a,z=b["start"],b["end"]
+        if a in buckets:
+            raise ValueError("Duplicate load bucket")
+        if z-a==STEP and b["state"]=="full":
+            v=b["channels"]["load"]["mean_kw"]
+            if v is not None:
+                v=D(str(v))
+                if v.is_finite() and v>=0:
+                    buckets[a]=(z,v)
+    episodes=[]
+    t=lo
+    while t<end:
+        z=min(t+STEP,end)
+        state="unknown"
+        if z-t==STEP and len(stamps)>=2:
+            idx=bisect_right(stamps,t)-1
+            cursor=t
+            candidate=None
+            while 0<=idx<len(points)-1 and cursor<z:
+                a,sa=points[idx]
+                b,sb=points[idx+1]
+                if not a<=cursor<b or b-a>GRID_GAP or sa!=sb or sa=="unknown":
+                    break
+                if candidate is not None and sa!=candidate:
+                    break
+                candidate=sa
+                cursor=min(b,z)
+                idx+=1
+            if cursor==z and candidate is not None:
+                state=candidate
+        duration=(z-t).total_seconds()
+        entry=totals[state]
+        entry["seconds"]+=duration
+        # An unknown-state full load bucket is useful as unattributed energy,
+        # never as energy during an outage.
+        load=buckets.get(t)
+        energy=None
+        if load is not None and load[0]==z:
+            energy=load[1]*D(str(duration))/3600
+            entry["load_seconds"]+=duration
+            entry["energy_kwh"]=(entry["energy_kwh"] or D(0))+energy
+        if episodes and episodes[-1]["state"]==state and episodes[-1]["end"]==t:
+            ep=episodes[-1]
+            ep["end"]=z
+        else:
+            ep={"state":state,"start":t,"end":z,"load_seconds":0,"energy_kwh":None}
+            episodes.append(ep)
+        if energy is not None:
+            ep["load_seconds"]+=duration
+            ep["energy_kwh"]=(ep["energy_kwh"] or D(0))+energy
+        t=z
+    return {"method":GRID_STATE_METHOD,"state":"available" if any(totals[k]["seconds"] for k in GRID_STATES[:-1]) else "unavailable",
+            "source_slot":1,"source_scope":"master_grid_voltage_report",
+            "start":lo,"end":end,"elapsed_seconds":(end-lo).total_seconds(),
+            "calendar_seconds":(hi-lo).total_seconds(),"states":totals,"episodes":episodes,
+            "thresholds":{"low_max_v":30,"normal_min_v":180,"normal_max_v":260,"normal_min_hz":45,"normal_max_hz":55,"max_gap_s":45},
+            "bucket_seconds":300,"estimated":True,"outage_verified":False,
+            "aggregation_verified":False,"wire_crc_replayed":False}
+
+
+def read_grid_state(open_db,devices,lo,hi,history):
+    from .paired_snapshot import physical_pair
+    if physical_pair(devices) is None:
+        raise ValueError("Unverified commissioned pair")
+    db=open_db()
+    try:
+        with db.cursor() as cur:
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            cur.execute("SELECT UTC_TIMESTAMP(6) AS utc")
+            now=cur.fetchone()["utc"]
+            end=min(hi,now)
+            if end<=lo:
+                return grid_state_report([],history,lo,hi,now)
+            lower=lo-GRID_GAP
+            upper=min(hi+GRID_GAP,now)
+            marks=",".join(["%s"]*len(GRID_FIELDS))
+            cur.execute(
+                "SELECT /*+ MAX_EXECUTION_TIME(4500) */ f.id AS frame_id,f.captured_at_utc AS at_utc,k.field_key,k.unit,s.value_decimal "
+                "FROM rakurs_modbus_poll_runs p FORCE INDEX (ix_modbus_poll_device_time) "
+                "STRAIGHT_JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id "
+                "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+                "STRAIGHT_JOIN rakurs_decoded_evidence e FORCE INDEX (fk_decoder_evidence_frame) "
+                "ON e.frame_id=f.id AND e.poll_id=p.id AND e.device_id=p.device_id AND e.observed_at_utc=f.captured_at_utc "
+                "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.device_id=e.device_id AND b.field_id=e.field_id "
+                "AND b.enabled=1 AND b.function_code=3 AND b.mapping_revision=e.mapping_revision AND b.signal_id <=> e.signal_id "
+                "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
+                "STRAIGHT_JOIN rakurs_modbus_fields k ON k.id=e.field_id "
+                "STRAIGHT_JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id AND s.field_id=e.field_id AND s.observed_at_utc=e.observed_at_utc "
+                "WHERE p.device_id=1 AND p.observed_at_utc BETWEEN %s AND %s "
+                "AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3)='_01' "
+                "AND p.status='complete' AND p.quality='good' AND p.ingest_source='rakurs_full_scan' "
+                "AND p.slave_id=1 AND p.transport IN ('gateway','modbus-tcp') AND p.response_count>0 AND p.request_count=p.response_count AND p.exception_count=0 "
+                "AND f.status='ok' AND f.function_code=3 AND f.start_address=584 AND f.requested_count=125 "
+                "AND f.captured_at_utc BETWEEN %s AND %s "
+                "AND s.quality='good' AND s.ingest_source='rakurs_verified_decoder' AND s.value_decimal IS NOT NULL "
+                "AND k.field_key IN ("+marks+") LIMIT 60001",
+                (lower,upper,lower,upper,*GRID_FIELDS))
+            data=list(cur.fetchall())
+        if len(data)>60000:
+            raise ValueError("Grid state evidence row bound")
+        return grid_state_report(data,history,lo,hi,now)
+    finally:
+        try:
+            db.rollback()
+        finally:
+            db.close()

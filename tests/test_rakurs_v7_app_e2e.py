@@ -386,6 +386,9 @@ class Handler(BaseHTTPRequestHandler):
                     "interval_start":utc(lo),"interval_end":utc(hi),
                     "state":"missing" if value is None else "full",
                     "v":[value,None,None,None]})
+            if args.get("grid_state")==["only"]:
+                self.reply({"method":"master_voltage_endpoint_full_utc5_v1","state":"available","source_slot":1,"outage_verified":False,"aggregation_verified":False,"estimated":True,"elapsed_seconds":3600,"states":{"normal_window":{"seconds":1800,"load_seconds":1800,"energy_kwh":2},"all_low":{"seconds":900,"load_seconds":900,"energy_kwh":1},"partial_low":{"seconds":300,"load_seconds":0,"energy_kwh":None},"outside_window":{"seconds":0,"load_seconds":0,"energy_kwh":None},"unknown":{"seconds":600,"load_seconds":0,"energy_kwh":None}},"episodes":[{"state":"all_low","start":utc(start+timedelta(hours=5)),"end":utc(start+timedelta(hours=5,minutes=15)),"load_seconds":900,"energy_kwh":1}]})
+                return
             self.reply({"method":"common_full_5min_means_complete_hour_v1",
                 "scope":"common_eight_stream_estimate","estimated":True,
                 "aggregation_verified":False,"state":"available",
@@ -2008,6 +2011,12 @@ def run():
                             assert "Фіксована шкала 0–40 кВт" in panel.inner_text()
                             assert "Повні години тижня: 1 / 168" in panel.inner_text()
                             assert "Нічне базове навантаження" in panel.inner_text()
+                            grid_state_panel=panel.locator(".load-grid-state")
+                            grid_state_panel.get_by_text("Усі фази ≤30 В",exact=False).first.wait_for()
+                            assert "Споживання Офісу за станом мережі" in grid_state_panel.inner_text()
+                            assert "Усі фази ≤30 В" in grid_state_panel.inner_text() and "1 кВт·год" in grid_state_panel.inner_text()
+                            assert "Частина фаз ≤30 В" in grid_state_panel.inner_text() and "споживання —" in grid_state_panel.inner_text()
+                            assert "Не є підтвердженим журналом відключень" in grid_state_panel.inner_text()
                             raw=panel.get_by_role("button",name="Первинні записи · обидва Deye")
                             assert raw.is_enabled()
                             panel.screenshot(path=str(OUT/f"load-profile-{width}-{theme}.png"))
