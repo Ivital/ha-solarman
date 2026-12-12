@@ -20,14 +20,14 @@ class ParallelPureTests(unittest.TestCase):
         source=dict(device_key="physical_1",field_key="p3_0211",unit="W",
                     value_decimal=Decimal("1139"),quality="good",observed_at_utc=stamp,
                     ingest_source="rakurs_verified_decoder")
-        with patch.object(module,"rows",return_value=[source]) as read:
+        with patch.object(module,"rows",side_effect=[[dict(id=211,field_key="p3_0211",device_id=1)],[source]]) as read:
             result=module.physical_field_reports(devices)
-        self.assertEqual(read.call_args.args[1][0],1)
+        self.assertEqual(read.call_count,2)
+        catalog=read.call_args_list[0].args[0]
+        self.assertIn("b.enabled=1",catalog)
+        self.assertEqual(read.call_args.args[1],(1,211))
         sql=read.call_args.args[0]
-        self.assertIn("candidate.device_id=%s AND candidate.field_id=k.id AND candidate.enabled=1",sql)
-        self.assertLess(sql.index("STRAIGHT_JOIN rakurs_decoder_bindings candidate"),
-                        sql.index("STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY)"))
-        self.assertIn("ON x.device_id=candidate.device_id AND x.field_id=candidate.field_id",sql)
+        self.assertIn("FORCE INDEX (PRIMARY) WHERE x.device_id=%s AND x.field_id=%s",sql)
         self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1",sql)
         self.assertIn("e.mapping_revision=b.mapping_revision",sql)
         self.assertIn("AND e.signal_id <=> b.signal_id",sql)
@@ -44,6 +44,12 @@ class ParallelPureTests(unittest.TestCase):
             self.assertEqual(module.physical_field_reports(devices[1:]),[])
             read.assert_not_called()
 
+    def test_no_active_physical_binding_does_not_read_samples(self):
+        devices=[dict(id=1,kind="inverter",member_verified=1,transport_verified=1)]
+        with patch.object(module,"rows",return_value=[]) as read:
+            self.assertEqual(module.physical_field_reports(devices),[])
+            self.assertEqual(read.call_count,1)
+
     def test_v128_battery_and_generator_reports_respect_can_source(self):
         devices=[dict(id=i,slot_no=i,device_key=f"deye_inverter_{i}",
                       kind="inverter",member_verified=1,transport_verified=1) for i in (1,2)]
@@ -56,12 +62,15 @@ class ParallelPureTests(unittest.TestCase):
                 row(1,"p3_0119","-1","A"),row(1,"p3_0118","53.3","V"),
                 row(2,"p3_0154","54.2","V"),row(1,"v1053_0512","0.5","h"),
                 row(2,"v1053_0512","5161.8","h"),row(1,"v1053_0539","0","h")]
-        with patch.object(module,"rows",return_value=source) as read:
+        keys=list(module.LIVE_FIELD_REPORTS)
+        bindings=[dict(id=i+1,field_key=k,device_id=slot)
+                  for slot in (1,2) for i,k in enumerate(keys)]
+        with patch.object(module,"rows",side_effect=[bindings,source]) as read:
             result=module.physical_field_reports(devices)
         params=read.call_args.args[1]
         pairs=set(zip(params[::2],params[1::2]))
-        self.assertIn((1,"v1053_0217"),pairs)
-        self.assertNotIn((2,"v1053_0217"),pairs)
+        self.assertIn((1,keys.index("v1053_0217")+1),pairs)
+        self.assertNotIn((2,keys.index("v1053_0217")+1),pairs)
         values={(r["device_key"],r["signal_key"]):r for r in result}
         self.assertEqual(len(values),6)
         self.assertNotIn(("deye_inverter_2","bms_temperature"),values)

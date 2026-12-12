@@ -4300,14 +4300,31 @@ def physical_field_reports(devices, include_generator=False):
     primary_keys={d["device_key"] for d in devices if d["id"] in primary}
     pairs=[(did,key) for did in ids for key,definition in definitions.items()
            if not definition[0].startswith("bms_") or did in primary]
+    # Resolve the small catalog first: MySQL can use literal numeric
+    # primary-key prefixes for each descending seek without a joined sort.
+    # The production A/B read gave identical rows with this access path.
+    keys=tuple(dict.fromkeys(key for _,key in pairs))
+    bindings=rows(
+        "SELECT f.id,f.field_key,b.device_id FROM rakurs_modbus_fields f "
+        "JOIN rakurs_decoder_bindings b ON b.field_id=f.id AND b.enabled=1 "
+        "WHERE f.field_key IN ("+",".join(["%s"]*len(keys))+") "
+        "AND b.device_id IN ("+",".join(["%s"]*len(ids))+")", keys+ids)
+    lookup={}
+    wanted=set(pairs)
+    for row in bindings:
+        key=(row["device_id"],row["field_key"])
+        if key not in wanted:
+            continue
+        if key in lookup:
+            raise ValueError("Ambiguous active field binding")
+        lookup[key]=row["id"]
+    pairs=[(did,lookup[(did,key)]) for did,key in pairs if (did,key) in lookup]
+    if not pairs:
+        return []
     branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.quality,"
-            "x.observed_at_utc,x.ingest_source FROM rakurs_modbus_fields k "
-            "STRAIGHT_JOIN rakurs_decoder_bindings candidate FORCE INDEX (PRIMARY) "
-            "ON candidate.device_id=%s AND candidate.field_id=k.id AND candidate.enabled=1 "
-            "STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
-            "ON x.device_id=candidate.device_id AND x.field_id=candidate.field_id "
-            "WHERE k.field_key=%s AND x.quality='good' "
-            "AND x.ingest_source='rakurs_verified_decoder' "
+            "x.observed_at_utc,x.ingest_source FROM rakurs_modbus_field_samples x "
+            "FORCE INDEX (PRIMARY) WHERE x.device_id=%s AND x.field_id=%s "
+            "AND x.quality='good' AND x.ingest_source='rakurs_verified_decoder' "
             "ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_field")
     reports=rows(
         "SELECT d.device_key,f.field_key,f.unit,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source "
