@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
-from standalone.common_load_profile import grid_state_report,voltage_state,GRID_FIELDS
+from standalone.common_load_profile import grid_state_report,voltage_state,GRID_FIELDS,grid_evidence_rows
 
 
 class GridStateLoadTests(unittest.TestCase):
@@ -49,6 +49,26 @@ class GridStateLoadTests(unittest.TestCase):
         self.assertEqual(r["states"]["all_low"]["seconds"],0)
         self.assertEqual(r["states"]["unknown"]["seconds"],350)
         self.assertEqual(r["elapsed_seconds"],350)
+
+    def test_indexed_reader_retains_invalid_frame(self):
+        lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)
+        calls=[]
+        keys=list(GRID_FIELDS)
+        def query(sql,args):
+            calls.append(sql)
+            if len(calls)==1:
+                return [dict(field_id=i+1,mapping_revision="a"*64,signal_id=None,
+                    start_address=address,word_count=1,field_key=k,unit=GRID_FIELDS[k])
+                    for i,(k,address) in enumerate(zip(keys,(598,599,600,609)))]
+            return [dict(frame_id=None,at_utc=lo,value_decimal=0)]
+        data=grid_evidence_rows(query,"serial",lo,hi)
+        self.assertEqual(len(calls),5)
+        self.assertTrue(all("FORCE INDEX (PRIMARY)" in s and "LEFT JOIN" in s for s in calls[1:]))
+        self.assertEqual(len(data),4)
+        self.assertTrue(all(r["frame_id"] is None for r in data))
+        r=grid_state_report(data,{"buckets":[]},lo,hi,hi)
+        self.assertEqual(r["states"]["unknown"]["seconds"],300)
+        self.assertEqual(r["states"]["all_low"]["seconds"],0)
 
     def test_no_evidence_and_true_zero(self):
         lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)

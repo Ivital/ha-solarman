@@ -5,6 +5,7 @@ complete UTC hour requires twelve complete five-minute means. Missing hours
 are not zeros. Historical references use only compatible daily rollups.
 """
 import os
+import logging
 from datetime import timedelta, timezone
 from decimal import Decimal as D
 from statistics import median, quantiles
@@ -182,8 +183,11 @@ def load_profile(open_db,devices,day,*,grid_state=False):
         import pymysql
         try:
             return read_grid_state(open_db,devices,lo,hi,history)
-        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
-            return {"method":GRID_STATE_METHOD,"state":"unavailable","reason":"archive_read_or_budget_unavailable"}
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError) as exc:
+            errno=exc.args[0] if isinstance(exc,pymysql.MySQLError) and exc.args and isinstance(exc.args[0],int) else None
+            reason="sql_timeout" if errno in (3024,1317) else "database_read_error" if isinstance(exc,pymysql.MySQLError) else "query_budget" if isinstance(exc,TimeoutError) else "evidence_contract"
+            GRID_LOGGER.warning("Grid state unavailable: %s type=%s errno=%s",reason,type(exc).__name__,errno)
+            return {"method":GRID_STATE_METHOD,"state":"unavailable","reason":reason}
     signature=history.get("source_signature")
     records=[]
     if signature:
@@ -225,6 +229,7 @@ GRID_STATE_METHOD="master_voltage_endpoint_full_utc5_v1"
 GRID_STATES=("normal_window","all_low","partial_low","outside_window","unknown")
 GRID_FIELDS={"p3_0162":"V","p3_0163":"V","p3_0164":"V","p3_0169":"Hz"}
 GRID_GAP=timedelta(seconds=45)
+GRID_LOGGER=logging.getLogger("rakurs.standalone")
 
 
 def voltage_state(values):
@@ -259,11 +264,14 @@ def grid_state_report(records,history,lo,hi,as_of):
     for r in records:
         fid=r["frame_id"]
         stamp=r["at_utc"]
+        # Invalid or missing frame evidence is an explicit barrier at its time.
+        if fid is None:
+            fid=("unverified",stamp)
         if not lo-GRID_GAP<=stamp<=min(hi+GRID_GAP,as_of):
             continue
         key=r["field_key"]
         frame=grouped.setdefault(fid,{"stamp":stamp,"values":{}})
-        if (frame["stamp"]!=stamp or key not in GRID_FIELDS or
+        if (r["frame_id"] is None or frame["stamp"]!=stamp or key not in GRID_FIELDS or
                 r["unit"]!=GRID_FIELDS[key] or key in frame["values"]):
             invalid.add(fid)
         frame["values"][key]=r["value_decimal"]
@@ -338,47 +346,89 @@ def grid_state_report(records,history,lo,hi,as_of):
             "aggregation_verified":False,"wire_crc_replayed":False}
 
 
+def grid_evidence_rows(query,serial,lower,upper):
+    """Bounded PK range reads; retain invalid records rather than join them away."""
+    marks=",".join(["%s"]*len(GRID_FIELDS))
+    bindings=query(
+        "SELECT b.field_id,b.mapping_revision,b.signal_id,b.start_address,b.word_count,k.field_key,k.unit "
+        "FROM rakurs_decoder_bindings b JOIN rakurs_modbus_fields k ON k.id=b.field_id "
+        "WHERE b.device_id=1 AND b.enabled=1 AND b.function_code=3 AND b.serial_number=%s "
+        "AND k.field_key IN ("+marks+")",
+        (serial,*GRID_FIELDS))
+    expected_addresses={"p3_0162":598,"p3_0163":599,"p3_0164":600,"p3_0169":609}
+    if (len(bindings)!=len(GRID_FIELDS) or {b["field_key"] for b in bindings}!=set(GRID_FIELDS)
+            or len({b["field_id"] for b in bindings})!=len(GRID_FIELDS)):
+        raise ValueError("Missing or ambiguous grid bindings")
+    result=[]
+    for b in sorted(bindings,key=lambda x:x["field_key"]):
+        key=b["field_key"]
+        if (b["unit"]!=GRID_FIELDS[key] or b["start_address"]!=expected_addresses[key]
+                or b["word_count"]!=1 or not b["mapping_revision"]):
+            raise ValueError("Unexpected grid field binding")
+        # Exact primary range on (device_id,field_id,observed_at_utc).
+        # LEFT JOIN retains bad/missing evidence as NULL, with exact timestamps.
+        data=query(
+            "SELECT CASE WHEN fp.poll_id IS NOT NULL AND s.quality='good' "
+            "AND s.ingest_source='rakurs_verified_decoder' AND s.value_decimal IS NOT NULL "
+            "THEN f.id ELSE NULL END AS frame_id,s.observed_at_utc AS at_utc,s.value_decimal "
+            "FROM rakurs_modbus_field_samples s FORCE INDEX (PRIMARY) "
+            "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=s.device_id AND e.field_id=s.field_id "
+            "AND e.observed_at_utc=s.observed_at_utc AND e.mapping_revision=%s AND e.signal_id <=> %s "
+            "LEFT JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
+            "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
+            "AND f.status='ok' AND f.function_code=3 AND f.start_address=584 AND f.requested_count=125 "
+            "LEFT JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
+            "AND p.observed_at_utc BETWEEN %s AND %s "
+            "AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3)='_01' "
+            "AND p.status='complete' AND p.quality='good' AND p.ingest_source='rakurs_full_scan' "
+            "AND p.slave_id=1 AND p.transport IN ('gateway','modbus-tcp') AND p.response_count>0 "
+            "AND p.request_count=p.response_count AND p.exception_count=0 "
+            "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+            "WHERE s.device_id=1 AND s.field_id=%s AND s.observed_at_utc BETWEEN %s AND %s "
+            "ORDER BY s.observed_at_utc LIMIT 15001",
+            (b["mapping_revision"],b["signal_id"],lower,upper,b["field_id"],lower,upper))
+        if len(data)>15000:
+            raise ValueError("Grid stream row bound")
+        result.extend({**r,"field_key":key,"unit":b["unit"]} for r in data)
+    return result
+
+
 def read_grid_state(open_db,devices,lo,hi,history):
     from .paired_snapshot import physical_pair
-    if physical_pair(devices) is None:
+    pair=physical_pair(devices)
+    if pair is None:
         raise ValueError("Unverified commissioned pair")
     db=open_db()
+    began=monotonic()
+    calls=0
     try:
         with db.cursor() as cur:
             cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
             cur.execute("SELECT UTC_TIMESTAMP(6) AS utc")
             now=cur.fetchone()["utc"]
-            end=min(hi,now)
-            if end<=lo:
+            calls+=1
+            if min(hi,now)<=lo:
                 return grid_state_report([],history,lo,hi,now)
             lower=lo-GRID_GAP
             upper=min(hi+GRID_GAP,now)
-            marks=",".join(["%s"]*len(GRID_FIELDS))
-            cur.execute(
-                "SELECT /*+ MAX_EXECUTION_TIME(4500) */ f.id AS frame_id,f.captured_at_utc AS at_utc,k.field_key,k.unit,s.value_decimal "
-                "FROM rakurs_modbus_poll_runs p FORCE INDEX (ix_modbus_poll_device_time) "
-                "STRAIGHT_JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id "
-                "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
-                "STRAIGHT_JOIN rakurs_decoded_evidence e FORCE INDEX (fk_decoder_evidence_frame) "
-                "ON e.frame_id=f.id AND e.poll_id=p.id AND e.device_id=p.device_id AND e.observed_at_utc=f.captured_at_utc "
-                "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.device_id=e.device_id AND b.field_id=e.field_id "
-                "AND b.enabled=1 AND b.function_code=3 AND b.mapping_revision=e.mapping_revision AND b.signal_id <=> e.signal_id "
-                "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
-                "STRAIGHT_JOIN rakurs_modbus_fields k ON k.id=e.field_id "
-                "STRAIGHT_JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id AND s.field_id=e.field_id AND s.observed_at_utc=e.observed_at_utc "
-                "WHERE p.device_id=1 AND p.observed_at_utc BETWEEN %s AND %s "
-                "AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3)='_01' "
-                "AND p.status='complete' AND p.quality='good' AND p.ingest_source='rakurs_full_scan' "
-                "AND p.slave_id=1 AND p.transport IN ('gateway','modbus-tcp') AND p.response_count>0 AND p.request_count=p.response_count AND p.exception_count=0 "
-                "AND f.status='ok' AND f.function_code=3 AND f.start_address=584 AND f.requested_count=125 "
-                "AND f.captured_at_utc BETWEEN %s AND %s "
-                "AND s.quality='good' AND s.ingest_source='rakurs_verified_decoder' AND s.value_decimal IS NOT NULL "
-                "AND k.field_key IN ("+marks+") LIMIT 60001",
-                (lower,upper,lower,upper,*GRID_FIELDS))
-            data=list(cur.fetchall())
-        if len(data)>60000:
-            raise ValueError("Grid state evidence row bound")
-        return grid_state_report(data,history,lo,hi,now)
+            def query(sql,args):
+                nonlocal calls
+                remaining=4.5-(monotonic()-began)
+                if remaining<=0:
+                    raise TimeoutError("Grid state archive budget")
+                if not sql.startswith("SELECT "):
+                    raise ValueError("Expected SELECT")
+                ms=max(1,int(remaining*1000))
+                calls+=1
+                cur.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(ms)+") */ "+sql[7:],args)
+                return list(cur.fetchall())
+            data=grid_evidence_rows(query,pair[1]["serial_number"],lower,upper)
+        report=grid_state_report(data,history,lo,hi,now)
+        report["archive_performance"]={"select_calls":calls,"rows":len(data),
+            "unverified_rows":sum(r["frame_id"] is None for r in data),
+            "elapsed_ms":round((monotonic()-began)*1000,2),
+            "strategy":"indexed_four_field_ranges_v1"}
+        return report
     finally:
         try:
             db.rollback()
