@@ -81,6 +81,30 @@ def report(day,cutoff,trackers,streams,signature):
             "common_hours":len(common),"common_kwh":str(sum((D(h["common_kwh"]) for h in common),D(0))) if common else None,
             "physical_energy_verified":False,"max_gap_seconds":MAX_POWER_GAP,"trackers":summary,"hours":hours}
 
+def bounded_stream_query(query,sql,args):
+    """Split only a timed-out indexed stream read; preserve its raw row cap.
+
+    SQL BETWEEN is inclusive. Disjoint microsecond ranges retain all rows,
+    including duplicate timestamps and invalid evidence, without double reads.
+    All retries use the original transaction and its fixed cutoff.
+    """
+    from pymysql.err import OperationalError
+    if not sql.startswith("SELECT s.observed_at_utc AS t,CASE WHEN EXISTS ("):
+        raise ValueError("Unexpected MPPT stream query")
+    prefix=args[:-3]
+    def read(lo,hi,limit):
+        try:
+            return query(sql,(*prefix,lo,hi,limit))
+        except OperationalError as exc:
+            if not exc.args or exc.args[0]!=3024 or hi-lo<=timedelta(hours=1):
+                raise
+        mid=lo+(hi-lo)//2
+        first=read(lo,mid,limit)
+        if len(first)>=limit:return first
+        return first+read(mid+timedelta(microseconds=1),hi,limit-len(first))
+    return read(*args[-3:])
+
+
 def build(day,topology):
     from .app import app,conn,parallel_registered_devices
     trackers=active_trackers(topology)
@@ -90,7 +114,7 @@ def build(day,topology):
         try:
             with db.cursor() as c:c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
             def query(sql,args=()):
-                left=20-(monotonic()-started)
+                left=35-(monotonic()-started)
                 if left<=0 or not sql.startswith("SELECT "):raise TimeoutError("MPPT read budget")
                 with db.cursor() as c:
                     c.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(min(3500,max(1,int(left*1000))))+") */ "+sql[7:],args)
@@ -100,7 +124,7 @@ def build(day,topology):
             cutoff=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
             lo=utc_midnight(day);hi=min(utc_midnight(day+timedelta(days=1)),cutoff.replace(minute=0,second=0,microsecond=0))
             if hi<=lo:return None
-            streams={key:query_common_points(query,b,lo,hi,cutoff,strict_span=True) for key,b in selected.items()}
+            streams={key:query_common_points(lambda sql,args:bounded_stream_query(query,sql,args),b,lo,hi,cutoff,strict_span=True) for key,b in selected.items()}
             return report(day,cutoff,trackers,streams,signature)
         finally:db.rollback()
 
@@ -191,7 +215,7 @@ def main():
         days=[a.date] if a.date else [today-timedelta(days=1),today]
         out=[]
         for day in days:
-            r=invoke(READER,"standalone.mppt_rollup",["build","--date",day.isoformat()],timeout=30)
+            r=invoke(READER,"standalone.mppt_rollup",["build","--date",day.isoformat()],timeout=45)
             if r is None:continue
             validate(r)
             if a.check:out.append({"date":r["date"],"common_hours":r["common_hours"],"common_kwh":r["common_kwh"],"trackers":r["trackers"]})

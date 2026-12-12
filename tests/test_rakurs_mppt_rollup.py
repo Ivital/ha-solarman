@@ -32,4 +32,32 @@ class MPPTTest(unittest.TestCase):
             self.assertEqual(r["calendar_hours"],n)
             self.assertIsNone(r["common_kwh"])
             m.validate(r)
+    def test_bounded_timeout_split_preserves_rows_and_cap(self):
+        from pymysql.err import OperationalError
+        lo=m.utc_midnight(date(2026,12,7));hi=lo+timedelta(hours=4)
+        mid=lo+timedelta(hours=2)
+        data=[(lo,1),(mid,None),(mid,2),(mid+timedelta(microseconds=1),3),(hi,4)]
+        sql="SELECT s.observed_at_utc AS t,CASE WHEN EXISTS ( test"
+        calls=[]
+        def query(sql,args):
+            tag,a,b,limit=args
+            self.assertEqual(tag,"binding")
+            calls.append((a,b,limit))
+            if b-a>timedelta(hours=2):raise OperationalError(3024,"timeout")
+            return [row for row in data if a<=row[0]<=b][:limit]
+        self.assertEqual(m.bounded_stream_query(query,sql,("binding",lo,hi,10)),data)
+        self.assertEqual(calls[-1][0],mid+timedelta(microseconds=1))
+        self.assertEqual(m.bounded_stream_query(query,sql,("binding",lo,hi,4)),data[:4])
+    def test_bounded_timeout_fails_closed(self):
+        from pymysql.err import OperationalError
+        lo=m.utc_midnight(date(2026,12,7))
+        sql="SELECT s.observed_at_utc AS t,CASE WHEN EXISTS ( test"
+        for code,span in [(3024,1),(1142,4)]:
+            calls=[]
+            def query(sql,args):
+                calls.append(args)
+                raise OperationalError(code,"failure")
+            with self.assertRaises(OperationalError):
+                m.bounded_stream_query(query,sql,(lo,lo+timedelta(hours=span),10))
+            self.assertEqual(len(calls),1)
 if __name__=="__main__":unittest.main()
