@@ -30,7 +30,8 @@ def phase_window(web,lo,hi):
     emit("PHASE_HISTORY",{"start":utc(lo),"end":utc(hi),"state":r.get("state"),"reason":r.get("reason"),
                           "complete":r.get("complete_buckets"),"expected":r.get("expected_completed_buckets"),
                           "valid_pairs":r.get("valid_pairs"),"rejected_times":r.get("rejected_times"),
-                          "performance":r.get("archive_performance"),"handler_ms":ms})
+                          "performance":r.get("archive_performance"),"handler_ms":ms,
+                          "covered_seconds":r.get("covered_seconds"),"diagnostics":r.get("diagnostics")})
     check(r.get("method")=="paired_load_phase_utc5_v1","Phase method")
     check(r.get("estimated") is True and r.get("aggregation_verified") is False and
           r.get("physical_boundary_verified") is False and r.get("wire_crc_replayed") is False,"Phase scope")
@@ -63,6 +64,10 @@ def phase_window(web,lo,hi):
     check(len(full)==r["complete_buckets"],"Full count")
     check(sum(D(str(b["covered_seconds"])) for b in r["buckets"])==D(str(r["covered_seconds"])),"Coverage sum")
     check(r["archive_performance"]["select_calls"]==11,"Bounded indexed read count")
+    emit("PHASE_WINDOW_ACCEPTED",{"start":utc(lo),"end":utc(hi),"complete_buckets":len(full),
+                                  "coverage_pct":str(D(str(r["covered_seconds"]))*100/D(3600)),
+                                  "partial_buckets":[{"start":b["start"],"covered_seconds":b["covered_seconds"]} for b in r["buckets"] if b["state"]!="full"],
+                                  "state":"PASS"})
     return full
 
 def catalog(web,slot):

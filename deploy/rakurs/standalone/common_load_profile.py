@@ -724,7 +724,7 @@ LOAD_PHASE_ADDRESSES={"p3_%04d"%n:650+n-208 for n in range(208,212)}
 LOAD_PHASE_MAX_WINDOW=timedelta(hours=1)
 
 
-def exact_phase_points(records,fields,lo,hi,*,include_end=False,slot=None):
+def exact_phase_points(records,fields,lo,hi,*,include_end=False,slot=None,diagnostics=None):
     """Every observed timestamp is a barrier unless all four values agree.
     Reused frame IDs invalidate ALL of their timestamps, not just the first.
     """
@@ -770,18 +770,37 @@ def exact_phase_points(records,fields,lo,hi,*,include_end=False,slot=None):
                         and re.fullmatch(r"v100p_[0-9a-f]{32}_0"+str(slot),u)}
             if len(candidates)==1:
                 uid=next(iter(candidates))
+        if diagnostics is not None and v is None:
+            if None in fids:
+                reason="missing_or_unverified_frame"
+            elif len(fids)!=1:
+                reason="mixed_frame_ids"
+            elif len(frame_times[next(iter(fids))])!=1:
+                reason="reused_frame_id"
+            elif len(rows)!=len(fields) or {r["field_key"] for r in rows}!=set(fields):
+                reason="missing_or_duplicate_field"
+            elif any(r["unit"]!=fields[r["field_key"]] for r in rows):
+                reason="unit_mismatch"
+            else:
+                reason="invalid_value_phase_sum_or_batch_identity"
+            diagnostics[reason]=diagnostics.get(reason,0)+1
         points.append((t,v,uid))
     return points
 
 
-def paired_phase_points(records,lo,hi):
+def paired_phase_points(records,lo,hi,*,diagnostics=None):
     from collections import defaultdict
     batches=defaultdict(list)
     barriers=[]
+    local={str(slot):{} for slot in (1,2)}
+    reasons={}
+    def count(reason):
+        reasons[reason]=reasons.get(reason,0)+1
     for slot in (1,2):
         for at,values,uid in exact_phase_points(records[slot],LOAD_PHASE_FIELDS,lo,hi,
-                                                include_end=True,slot=slot):
+                                                include_end=True,slot=slot,diagnostics=local[str(slot)]):
             if uid is None:
+                count("unknown_batch_timestamp")
                 barriers.append((at,None,None))
             else:
                 batches[uid].append((slot,at,values))
@@ -793,10 +812,22 @@ def paired_phase_points(records,lo,hi):
             barriers.append((at,tuple(r[2] for r in items),tuple(r[1] for r in items)))
         else:
             # All observed timestamps of a failed pair are explicit barriers.
+            if [r[0] for r in items]!=[1,2]:
+                count("missing_or_duplicate_slot")
+            elif any(r[2] is None for r in items):
+                count("invalid_local_frame")
+            else:
+                count("pair_skew_or_order")
             barriers.extend((t,None,None) for _,t,_ in items)
     by_time={}
     for t,v,stamps in barriers:
-        by_time[t]=(v,stamps) if t not in by_time else (None,None)
+        if t in by_time:
+            count("logical_timestamp_collision")
+            by_time[t]=(None,None)
+        else:
+            by_time[t]=(v,stamps)
+    if diagnostics is not None:
+        diagnostics.update(local_rejected_timestamps=local,pair_rejection_events=reasons)
     return [(t,*v) for t,v in sorted(by_time.items())]
 
 
@@ -809,7 +840,11 @@ def phase_history_report(records,lo,hi,as_of):
     if not lo<hi<=lo+LOAD_PHASE_MAX_WINDOW or lo.minute%5 or lo.second or lo.microsecond or hi.minute%5 or hi.second or hi.microsecond:
         raise ValueError("Expected bounded UTC5 phase history")
     end=min(hi,as_of)
-    points=paired_phase_points(records,lo-GRID_GAP,min(hi+GRID_GAP,as_of)) if end>lo else []
+    diagnostics={"local_rejected_timestamps":{"1":{},"2":{}},"pair_rejection_events":{}}
+    points=paired_phase_points(records,lo-GRID_GAP,min(hi+GRID_GAP,as_of),diagnostics=diagnostics) if end>lo else []
+    diagnostics["adjacent_valid_gaps_over_limit"]=sum(
+        v is not None and w is not None and b-a>GRID_GAP
+        for (a,v,_),(b,w,_) in zip(points,points[1:]))
     buckets=[]
     total_covered=D(0)
     left=lo
@@ -833,8 +868,10 @@ def phase_history_report(records,lo,hi,as_of):
                     areas[j][n]+=(start+stop)*span/2
             coverage+=span
             support+=1
-            if first is None:first={"logical_at":a,"slot_times":ta}
-            last={"logical_at":b,"slot_times":tb}
+            # JSON arrays must be lists: the web serializer recursively
+            # handles lists, not tuples containing datetime instances.
+            if first is None:first={"logical_at":a,"slot_times":list(ta)}
+            last={"logical_at":b,"slot_times":list(tb)}
         total_covered+=coverage
         full=coverage==300
         # Quantize phase means once; publish their exact arithmetic total.
@@ -867,7 +904,8 @@ def phase_history_report(records,lo,hi,as_of):
             "max_pair_skew_seconds":2,"max_gap_seconds":45,"buckets":buckets,
             "complete_buckets":sum(b["state"]=="full" for b in buckets),
             "expected_completed_buckets":len(buckets),"covered_seconds":total_covered,
-            "valid_pairs":sum(v is not None for _,v,_ in points),"rejected_times":sum(v is None for _,v,_ in points)}
+            "valid_pairs":sum(v is not None for _,v,_ in points),"rejected_times":sum(v is None for _,v,_ in points),
+            "diagnostics":diagnostics}
 
 
 def read_phase_history(open_db,devices,lo,hi):

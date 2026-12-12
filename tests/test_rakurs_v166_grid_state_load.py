@@ -213,11 +213,28 @@ class GridStateLoadTests(unittest.TestCase):
         self.assertEqual(report["buckets"][0]["slot_means_w"],[[10,20,-5,25],[20,40,-10,50]])
         self.assertFalse(report["aggregation_verified"])
         self.assertEqual(report["buckets"][0]["covered_seconds"],300)
+        # Exercise the actual Flask handler/JSON serializer, including
+        # fractional seconds on both nested source timestamps.
+        from standalone import app as web
+        from unittest.mock import patch
+        with web.app.test_request_context("/api/v1/load/phase-history?start=2026-12-12T00:00:00Z&end=2026-12-12T00:10:00Z"), \
+             patch.object(web,"parallel_registered_devices",return_value=[]), \
+             patch("standalone.common_load_profile.read_phase_history",return_value=report):
+            payload=web.load_phase_history().get_json()
+        for b in payload["buckets"]:
+            for label in ("first_support","last_support"):
+                support=b[label]
+                parsed=[datetime.fromisoformat(v.replace("Z","+00:00")) for v in support["slot_times"]]
+                self.assertEqual(parsed[1]-parsed[0],timedelta(milliseconds=100))
+                self.assertEqual(parsed[1],datetime.fromisoformat(support["logical_at"].replace("Z","+00:00")))
+                self.assertTrue(all(v.endswith("Z") for v in support["slot_times"]))
         # A missing phase in a known pair is a barrier, not a bridge.
         records[2]=[r for r in records[2] if not (r["at_utc"]==lo+timedelta(seconds=120,milliseconds=200) and r["field_key"]==next(iter(LOAD_PHASE_FIELDS)))]
         report=phase_history_report(records,lo,hi,hi+timedelta(seconds=15))
         self.assertIsNone(report["buckets"][0]["branch_sum_mean_w"])
         self.assertEqual(report["buckets"][1]["state"],"full")
+        self.assertEqual(report["diagnostics"]["local_rejected_timestamps"]["2"],{"missing_or_duplicate_field":1})
+        self.assertEqual(report["diagnostics"]["pair_rejection_events"],{"invalid_local_frame":1})
         # Future part of a selected hour is not a completed bucket.
         self.assertEqual(len(phase_history_report(records,lo,hi,lo+timedelta(minutes=6))["buckets"]),1)
 
