@@ -155,7 +155,7 @@ def main():
     expected=inventory(config)
     today=datetime.fromtimestamp(now,ZONE).date()
     first=today-timedelta(days=args.days-1)
-    from .app import open_db
+    from .app import open_db,app,parallel_registered_devices
     db=open_db()
     try:
         with db.cursor() as c:
@@ -167,13 +167,33 @@ def main():
                 if r["date"]!=row["local_day"].isoformat():raise ValueError("Actual date mismatch")
                 reports.append(r)
         result=evaluate(history,reports,expected,now,args.lead_band)
+        # Existing replay-guarded site materialization only. An unavailable
+        # operating context cannot invalidate the independent accuracy report.
+        from .mppt_operating_context import read_context
+        from pymysql import MySQLError
+        context={};context_state={"state":"unavailable"}
+        try:
+            with app.app_context():
+                devices=parallel_registered_devices()
+            def query(sql,params=()):
+                if not sql.startswith("SELECT "):raise ValueError("Expected read-only SELECT")
+                with db.cursor() as c:
+                    c.execute("SELECT /*+ MAX_EXECUTION_TIME(3000) */ "+sql[7:],params)
+                    return list(c.fetchall())
+            cutoff=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
+            if first<today:
+                context,context_state=read_context(query,devices,first,today,cutoff)
+            else:context_state={"state":"no_completed_days"}
+        except (MySQLError,ValueError,TypeError,KeyError,ArithmeticError,OSError) as exc:
+            context_state={"state":"unavailable","error_type":type(exc).__name__}
     finally:
         try:db.rollback()
         finally:db.close()
     # Historical CAMS/NASA is a separate retrospective resource estimate, not
     # a NOAA forecast. Do local archive work after releasing the MySQL snapshot.
     from .mppt_historical_validation import historical_assessment
-    result["historical_resource_validation"]=historical_assessment(config,reports,expected,now)
+    result["historical_resource_validation"]=historical_assessment(config,reports,expected,now,operating_context=context)
+    result["historical_resource_validation"]["operating_context_source"]=context_state
     print(json.dumps(result,allow_nan=False,separators=(",",":")),flush=True)
 
 if __name__=="__main__":main()
