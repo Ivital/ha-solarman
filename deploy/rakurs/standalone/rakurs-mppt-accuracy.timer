@@ -1,0 +1,10 @@
+[Unit]
+Description=RAKURS daily MPPT causal forecast accuracy report
+
+[Timer]
+OnCalendar=*-*-* 01:25:00
+Persistent=true
+Unit=rakurs-mppt-accuracy.service
+
+[Install]
+WantedBy=timers.target

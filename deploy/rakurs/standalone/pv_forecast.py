@@ -324,7 +324,18 @@ def forecast_snapshot(result,issued_at):
             kw=h["kw"]
             if start>=issued+MIN_EVALUATION_LEAD and kw is not None:
                 rows.append([a["slot"],start,kw])
-    return {"issued_at":issued,"rows":rows}
+    snapshot={"issued_at":issued,"rows":rows}
+    if result.get("provider")=="NOAA GFS" and result.get("model_basis")=="physical_topology":
+        tracker_rows=[]
+        for h in result["hours"]:
+            start=int(datetime.fromisoformat(h["start_utc"].replace("Z","+00:00")).timestamp())
+            if not lead_matches(issued,start):continue
+            for t in h["trackers"]:
+                value=t["estimated_kwh"]
+                if value is not None:
+                    tracker_rows.append([t["slot"],t["mppt"],start,t["kwp"],value])
+        snapshot["mppt_rows"]=tracker_rows
+    return snapshot
 
 def history_at(history,now):
     """Bound retention, even after errors; do not promote legacy cache to history."""
@@ -513,8 +524,14 @@ def noaa_refresh(config,path=None,fetch=None):
                     raise ValueError("Insufficient NOAA forecast coverage")
                 history=history_at(cached.get("history",[]),issued)
                 snapshot=forecast_snapshot(result,issued)
+                snapshot["model_cycle"]=cycle
                 cached.update(payloads=[payload],at=issued,model_cycle=cycle,error=None,
                               refresh_error=None,history=history_at(history+[snapshot],issued))
+                # Preserve the original cache bound and inverter history format.
+                # Trim oldest complete snapshots only, never regenerate a past forecast.
+                while len(json.dumps(cached,separators=(",",":"),allow_nan=False).encode())>MAX_CACHE_BYTES:
+                    if len(cached["history"])<=1:raise ValueError("Oversized forecast cache")
+                    cached["history"].pop(0)
             except HTTPError as exc:
                 cached["refresh_error"]="provider_throttle" if exc.code==429 else "provider_http_error"
                 try:cached["next"]=max(cached["next"],now+int(exc.headers.get("Retry-After","0")))

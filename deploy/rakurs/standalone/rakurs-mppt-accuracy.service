@@ -1,0 +1,27 @@
+[Unit]
+Description=RAKURS causal MPPT forecast accuracy read-only report
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=rakurs
+Group=rakurs
+WorkingDirectory=/opt/rakurs
+Environment=RAKURS_DB_USER=rakurs_web
+Environment=RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password
+Environment=RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret
+Environment=RAKURS_MYSQL_REQUIRE_TLS=1
+Environment=RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem
+ExecStart=/var/lib/rakurs/.venv/bin/python -I -B -c "import sys;sys.path.insert(0,'/opt/rakurs');from standalone.mppt_forecast_accuracy import main;main()"
+TimeoutStartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=128M
+TasksMax=8
