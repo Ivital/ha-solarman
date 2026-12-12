@@ -2108,6 +2108,7 @@ function renderNightPlan(cycle,host,passport){
   fields.history_days=settingsField(tools,"Глибина історії, діб","7","select",[["7","7"],["14","14"],["30","30"]]);
   fields.history_days.setAttribute("aria-label","Глибина історії, діб");
   fields.load_history_mode=settingsField(tools,"Джерело профілю споживання","counter","select",[["counter","Прирости лічильників · обидві гілки"],["common_rollup","Спільний профіль потужності · добові підсумки"]]);
+  fields.load_history_mode.setAttribute("aria-label","Джерело профілю споживання");
   fields.pv_mode=settingsField(tools,"Сонячний сценарій","zero","select",[["zero","Без сонця · консервативний сценарій"],["manual","Ручний сценарій · рівномірна генерація"],["hourly","Ручний погодинний сценарій"],["cached","Збережений прогноз PV (якщо доступний)"]]);
   fields.pv_mode.setAttribute("aria-label","Сонячний сценарій");
   const manual=element("div","product-analytics-controls");box.appendChild(element("summary","","План нічного заряджання АКБ"));
