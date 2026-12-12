@@ -2461,7 +2461,10 @@ def battery_night_plan():
     devices=parallel_registered_devices()
     primary=next((d for d in devices if d["slot_no"]==1),None)
     branch=site or request.args.get("method")=="branch-calendar-v1"
-    if branch:
+    if site and len(params["hourly_load"])==len(buckets):
+        # A fully manual scenario does not read the historical archive.
+        hours=[{"start":lo,"end":hi,"load_kwh":None,"history_samples":0} for lo,hi,*_ in buckets]
+    elif branch:
         from . import counter_estimates as ce
         from .counter_calendar import branch_night_history
         history=night_history_bounds(day,now.astimezone(zone).date(),days=params["history_days"]) if site else night_history_bounds(day,now.astimezone(zone).date())

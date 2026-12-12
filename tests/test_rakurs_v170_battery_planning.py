@@ -102,6 +102,20 @@ class PlanningTests(unittest.TestCase):
                 self.assertEqual(r["summary"] is not None,bool(suffix))
                 if suffix:self.assertEqual(r["summary"]["grid_window_hours"],2)
 
+    def test_full_manual_scenario_skips_archive(self):
+        q=("/api/v1/battery/night-plan?date=2026-12-10&period=day&method=site-plan-v1"
+           "&capacity_kwh=30.72&initial_soc=80&reserve_soc=20&grid_charge_kw=5"
+           "&charge_hours=0&battery_charge_limit_kw=5&battery_discharge_limit_kw=5"
+           "&start_hour=6&horizon_hours=3&history_days=30&pv_mode=hourly"
+           "&grid_windows=0-1:3,2-3:4&hourly_load=0:0,1:2,2:3&hourly_pv=0:0,1:0,2:1")
+        with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(ce,"load_estimates") as load:
+            with web.app.test_request_context(q):
+                r=web.battery_night_plan().get_json()
+        load.assert_not_called()
+        self.assertEqual(r["input_coverage"],{"history_hours":0,"manual_load_hours":3,"missing_load_hours":0,"missing_pv_hours":0})
+        self.assertEqual(r["summary"]["grid_window_hours"],2)
+        self.assertEqual(r["hours"][0]["load_kwh"],0)
+
     def test_missing_not_zero_and_invalid_inputs(self):
         r=plan(fixture([None],[0]),params())
         self.assertEqual(r["state"],"insufficient_data")
