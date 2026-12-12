@@ -37,7 +37,7 @@ def record(day,report):
     validate(data,day)
     return data
 
-def validate(row,day):
+def validate(row,day,*,decoded_history=None):
     if row.get("schema")!=SCHEMA or row.get("date")!=day.isoformat():
         raise ValueError("Wrong day/schema")
     sig=row.get("source_signature")
@@ -76,7 +76,8 @@ def validate(row,day):
             raise ValueError("Inconsistent residual")
     if "history_buckets" in row:
         from .site_history_materialized import decode
-        decode(row)
+        decoded=decode(row)
+        if decoded_history is not None:decoded_history.update(decoded)
     return last,sig
 
 def aggregate(records,day,period,as_of,signature):

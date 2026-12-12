@@ -143,8 +143,9 @@ def load(open_db,devices,lo,hi,*,budget_seconds=8,use_materialized=False):
             first=lo.replace(tzinfo=timezone.utc).astimezone(ZONE).date()
             last=(hi-timedelta(microseconds=1)).replace(tzinfo=timezone.utc).astimezone(ZONE).date()+timedelta(days=1)
             try:
-                rows,_=read_records(query,first,last,cutoff,signature,include_history=True)
-                cached=materialized(rows,lo,hi,cutoff)
+                decoded_history={}
+                rows,_=read_records(query,first,last,cutoff,signature,include_history=True,decoded_history=decoded_history)
+                cached=materialized(rows,lo,hi,cutoff,decoded_history=decoded_history)
             except (MySQLError,ValueError,KeyError,TypeError,ArithmeticError):
                 cached={}
             if cached:
@@ -190,6 +191,19 @@ def load(open_db,devices,lo,hi,*,budget_seconds=8,use_materialized=False):
     finally:
         try:db.rollback()
         finally:db.close()
+
+def data_revision(report):
+    """Content revision includes source, interval and values, not read timing."""
+    body={"method":report["method"],"source_signature":report.get("source_signature"),
+          "start":report["start"],"end":report["end"],
+          "scenarios":{scope:[{k:v for k,v in b.items() if k not in ("history_origin","snapshot_cutoff_utc")}
+                              for b in report["scenarios"][scope]["buckets"]] for scope in SCOPES}}
+    def encode(value):
+        if isinstance(value,D) and value.is_finite():return str(value)
+        from datetime import datetime
+        if isinstance(value,datetime):return stamp(value)
+        raise TypeError("Invalid revision value")
+    return hashlib.sha256(json.dumps(body,default=encode,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
 def csv_rows(report):
     """Only fixed labels, ISO UTC and finite numeric quantities; no formulas."""
