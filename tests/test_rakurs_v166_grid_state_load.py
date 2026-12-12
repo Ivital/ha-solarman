@@ -6,7 +6,8 @@ from pathlib import Path
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
-from standalone.common_load_profile import grid_state_report,voltage_state,GRID_FIELDS,grid_evidence_rows
+from standalone.common_load_profile import (grid_state_report,voltage_state,GRID_FIELDS,grid_evidence_rows,
+    ct_signed_report,CT_FIELDS,zero_export_setting)
 
 
 class GridStateLoadTests(unittest.TestCase):
@@ -69,6 +70,35 @@ class GridStateLoadTests(unittest.TestCase):
         r=grid_state_report(data,{"buckets":[]},lo,hi,hi)
         self.assertEqual(r["states"]["unknown"]["seconds"],300)
         self.assertEqual(r["states"]["all_low"]["seconds"],0)
+
+    def test_ct_signed_native_and_gap(self):
+        lo=datetime(2026,12,12);hi=lo+timedelta(minutes=1)
+        data=[]
+        for s,values in [(0,(10,-2,0,8)),(10,(20,-1,0,19)),(20,(0,0,0,0)),(30,(2,3,4,100)),(40,(-2,-3,-4,-9)),(50,(-2,-3,-4,-9))]:
+            for k,v in zip(CT_FIELDS,values):
+                data.append(dict(frame_id=s,at_utc=lo+timedelta(seconds=s),field_key=k,unit="W",value_decimal=v))
+        r=ct_signed_report(data,lo,hi,hi)
+        self.assertEqual(r["accepted_frames"],5)
+        self.assertEqual(r["rejected_timestamps"],1)
+        self.assertEqual(r["mixed_phase_frames"],2)
+        self.assertEqual(r["supported_seconds"],30)
+        self.assertEqual(r["unsupported_seconds"],30)
+        self.assertEqual(r["phases"]["L2"]["counts"],{"positive":0,"negative":4,"zero":1})
+        self.assertEqual(r["phases"]["L2"]["endpoint_seconds"]["negative"],20)
+        self.assertEqual(r["phases"]["L2"]["endpoint_seconds"]["transition"],10)
+        self.assertFalse(r["physical_direction_verified"])
+        self.assertFalse(r["continuous_compliance_established"])
+        self.assertEqual(ct_signed_report([],lo,hi,hi)["state"],"unavailable")
+
+    def test_zero_export_setpoint(self):
+        row=dict(field_key="p3_0023",registers_json="[104]",unit="W",physical_verified=1,
+                 binding_active=1,value_decimal="20",age_seconds=29,observed_at_utc=datetime(2026,12,12))
+        self.assertEqual(zero_export_setting([row],1)["value_w"],20)
+        self.assertEqual(zero_export_setting([row],1)["state"],"fresh")
+        self.assertFalse(zero_export_setting([row],1)["mode_verified"])
+        self.assertEqual(zero_export_setting([{**row,"age_seconds":217}],2)["state"],"archived")
+        self.assertIsNone(zero_export_setting([{**row,"physical_verified":0}],1)["value_w"])
+        self.assertIsNone(zero_export_setting([row,row],1)["value_w"])
 
     def test_no_evidence_and_true_zero(self):
         lo=datetime(2026,12,12);hi=lo+timedelta(minutes=5)

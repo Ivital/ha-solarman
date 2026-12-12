@@ -1605,6 +1605,54 @@ async function renderGridDay(host,cycle,devices){
   const peak=element("button","rv7-range","Найбільша різниця між фазами");peak.type="button";peak.disabled=true;
   const body=element("div","grid-day-body");
   controls.appendChild(peak);add(head,element("h2","","Напруга трьох фаз"),controls);add(host,head,body);
+  const ctBox=element("details","product-analytics grid-ct-evidence");
+  const ctControls=element("div","grid-day-controls"),ctBody=element("div","");
+  const ctWindow=settingsField(ctControls,"Інтервал за Києвом","0","select",[["0","00:00–06:00"],["1","06:00–12:00"],["2","12:00–18:00"],["3","18:00–24:00"]]);
+  const ctLoad=element("button","rv7-range","Читати історію External CT");ctLoad.type="button";ctControls.appendChild(ctLoad);
+  add(ctBox,element("summary","","Zero Export · зовнішні CT (MASTER)"),ctControls,ctBody);
+  host.appendChild(ctBox);
+  let ctRev=0;
+  function clearCt(){ctRev++;ctLoad.disabled=false;ctBody.textContent="Оберіть інтервал і прочитайте архів. Налаштування — останні зафіксовані, не історичні.";}
+  clearCt();
+  ctWindow.addEventListener("change",clearCt);
+  ctLoad.onclick=async()=>{
+    const token=++ctRev,date=day.value,window=ctWindow.value;
+    if(!date)return;
+    ctLoad.disabled=true;ctBody.textContent="Читання архіву MASTER…";
+    let g;
+    try{g=await api("/grid/ct-evidence?"+new URLSearchParams({day:date,window}));}
+    catch(error){g=null;}
+    if(!current(cycle)||token!==ctRev||date!==day.value||window!==ctWindow.value)return;
+    ctLoad.disabled=false;ctBody.replaceChildren();
+    const finite=v=>v!=null&&v!==""&&typeof v!=="boolean"&&Number.isFinite(Number(v));
+    const nonneg=v=>finite(v)&&Number(v)>=0;
+    const fmt=v=>finite(v)?pretty(Number(v),3)+" Вт":"—";
+    const hrs=v=>nonneg(v)?pretty(Number(v)/3600,3)+" год":"—";
+    if(g?.method!=="master_external_ct_signed_frames_v1"||g.source_slot!==1||g.selected_day!==date||g.window!==Number(window)||g.physical_direction_verified!==false||g.continuous_compliance_established!==false){ctBody.textContent="Дані External CT недоступні.";return;}
+    ctBody.appendChild(element("h3","","Zero Export power · регістр 104"));
+    for(const slot of [1,2]){
+      const s=Array.isArray(g.settings)?g.settings.find(x=>x.slot===slot):null;
+      const valid=s&&s.register===104&&["fresh","archived"].includes(s.state)&&nonneg(s.value_w)&&nonneg(s.age_seconds)&&Number.isFinite(Date.parse(s.observed_at_utc))&&s.mode_verified===false;
+      ctBody.appendChild(element("p","subtle","Deye №"+slot+": "+(valid?fmt(s.value_w)+" · "+(s.state==="fresh"?"актуальний на момент запиту":"архівний")+" · "+time(s.observed_at_utc)+" · вік "+s.age_seconds+" с":"— немає підтвердженого запису")));
+    }
+    ctBody.appendChild(element("p","subtle","Останнє зафіксоване значення параметра; активність режиму Zero Export To CT не підтверджена. Історична відповідність уставці не визначається."));
+    const names=["L1","L2","L3","total"];
+    const ok=g.state==="available"&&g.unit==="W"&&g.source_scope==="master_external_ct_only"&&Number.isInteger(g.accepted_frames)&&g.accepted_frames>0&&nonneg(g.supported_seconds)&&nonneg(g.unsupported_seconds)&&names.every(k=>{
+      const r=g.phases?.[k];return r&&finite(r.min_w)&&finite(r.max_w)&&["positive","negative","zero"].every(s=>Number.isInteger(r.counts?.[s])&&r.counts[s]>=0)&&["positive","negative","zero","transition"].every(s=>nonneg(r.endpoint_seconds?.[s]));
+    });
+    if(!ok){ctBody.appendChild(element("p","subtle","Історичні вимірювання недоступні або немає повного кадру."));return;}
+    add(ctBody,element("h3","","Знакова потужність External CT · Deye №1"),element("p","subtle","Період "+time(g.start)+" — "+time(g.end)+" · повні кадри "+g.accepted_frames+" · непідтверджені мітки "+g.rejected_timestamps+" · різні знаки фаз "+g.mixed_phase_frames),
+      element("p","subtle","Час між узгодженими кадрами: "+hrs(g.supported_seconds)+" · непідтверджений час: "+hrs(g.unsupported_seconds)));
+    const table=element("table","data-table"),header=element("tr","");
+    for(const x of ["Фаза","Мін. / макс.","Додатні","Від’ємні","Нульові"])header.appendChild(element("th","",x));table.appendChild(header);
+    for(const k of names){
+      const r=g.phases[k],tr=element("tr","");
+      for(const x of [k==="total"?"Σ":k,fmt(r.min_w)+" / "+fmt(r.max_w),...["positive","negative","zero"].map(s=>r.counts[s]+" · "+hrs(r.endpoint_seconds[s]))])tr.appendChild(element("td","",String(x)));
+      table.appendChild(tr);
+    }
+    const wrap=element("div","table-wrap");wrap.appendChild(table);ctBody.appendChild(wrap);
+    ctBody.appendChild(element("p","subtle","Усі стани фазної напруги; підрахунок знаків за даними інвертора. Час — лише між сусідніми повними кадрами (≤45 с); зміни знаку не віднесені до додатних чи від’ємних. Фізичний імпорт / експорт і виконання Zero Export не підтверджені. Deye №2 не додається."));
+  };
   let rev=0;
   async function refresh(){
     const token=++rev;peak.disabled=true;peak.onclick=null;
@@ -1712,7 +1760,7 @@ async function renderGridDay(host,cycle,devices){
     select(samples.length-1);
   }
   source.addEventListener("change",refresh);
-  day.addEventListener("change",()=>{chooseDay(day.value);refresh();});await refresh();
+  day.addEventListener("change",()=>{clearCt();chooseDay(day.value);refresh();});await refresh();
 }
 
 async function renderBatteryHistory(host,cycle,devices,liveReports={}){

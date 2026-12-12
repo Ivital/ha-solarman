@@ -398,6 +398,13 @@ class Handler(BaseHTTPRequestHandler):
                 "band":[],"frames":frames,
                 "week_coverage":[{"day":(day-timedelta(days=n)).date().isoformat(),"complete_hours":0 if n else 1,"calendar_hours":24} for n in range(6,-1,-1)],
                 "selected_day_statistics":{"peak_5min_kw":9,"complete_5min":12,"calendar_5min":288,"peak_hour_mean_kw":53/12,"complete_hours":1,"calendar_hours":24,"night_median_hour_mean_kw":53/12,"night_complete_hours":1,"night_calendar_hours":6,"instantaneous_peak_verified":False}})
+        elif path == "/api/v1/grid/ct-evidence":
+            stamp=args["day"][0]+"T00:00:00Z"
+            phases={k:{"min_w":-10,"max_w":20,"counts":{"positive":2,"negative":1,"zero":0},"endpoint_seconds":{"positive":10,"negative":0,"zero":0,"transition":10}} for k in ("L1","L2","L3","total")}
+            self.reply({"method":"master_external_ct_signed_frames_v1","state":"available","source_slot":1,"source_scope":"master_external_ct_only","unit":"W",
+                        "selected_day":args["day"][0],"window":int(args["window"][0]),"physical_direction_verified":False,"continuous_compliance_established":False,
+                        "start":stamp,"end":args["day"][0]+"T06:00:00Z","accepted_frames":3,"rejected_timestamps":1,"mixed_phase_frames":1,"supported_seconds":20,"unsupported_seconds":21580,
+                        "phases":phases,"settings":[{"slot":1,"register":104,"value_w":20,"state":"fresh","age_seconds":29,"observed_at_utc":stamp,"mode_verified":False},{"slot":2,"register":104,"value_w":20,"state":"archived","age_seconds":217,"observed_at_utc":stamp,"mode_verified":False}]})
         elif path == "/api/v1/grid/day":
             date=args["day"][0]
             frames=[{"t":date+"T"+hour+":00:00Z","v":[231,v,230,50,6.4,1.3],"breaks":([0,1,2] if i==3 else [])}
@@ -2032,6 +2039,13 @@ def run():
                             grid.screenshot(path=str(OUT/f"grid-day-{width}-{theme}.png"))
                             assert "230 В" in page.locator(".product-phase-grid").inner_text()
                             assert page.locator(".product-technical-bars").count()>=1
+                            ct=grid.locator(".grid-ct-evidence")
+                            ct.locator("summary").click()
+                            ct.get_by_role("button",name="Читати історію External CT").click()
+                            ct.get_by_text("Знакова потужність External CT · Deye №1",exact=True).wait_for()
+                            assert "Deye №1: 20 Вт" in ct.inner_text()
+                            assert "Deye №2: 20 Вт" in ct.inner_text() and "архівний" in ct.inner_text()
+                            assert "Фізичний імпорт / експорт" in ct.inner_text()
                         if route=="pv":
                             panel=page.locator(".solar-analysis")
                             if width<761:
