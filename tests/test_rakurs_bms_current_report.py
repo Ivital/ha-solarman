@@ -43,6 +43,11 @@ class BMSCurrentReportTests(unittest.TestCase):
                 result=web.latest().get_json()
         self.assertNotIn("bms_current",result["values"])
 
+    def test_secondary_cannot_project_shared_bms_metadata(self):
+        with patch.object(web,"rows") as read:
+            self.assertEqual(web.physical_metadata_reports(2,["bms_current","battery_alarm","battery_fault","battery_bms_type"]),{})
+            read.assert_not_called()
+
     def test_unrequested_report_does_not_query(self):
         with patch.object(web,"rows") as read:
             self.assertEqual(web.physical_metadata_reports(1,["battery_soc"]),{})

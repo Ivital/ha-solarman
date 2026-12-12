@@ -354,13 +354,16 @@ CT_WORD_OFFSETS=(0,89)
 CT_METHOD="master_external_ct_signed_frames_v1"
 
 
-def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=GRID_ADDRESSES,word_offsets=(0,)):
+def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=GRID_ADDRESSES,word_offsets=(0,),slot=1):
     """Bounded PK range reads; retain invalid records rather than join them away."""
+    if type(slot) is not int or slot not in (1,2):
+        raise ValueError("Unknown physical slot")
+    suffix="_01" if slot==1 else "_02"
     marks=",".join(["%s"]*len(fields))
     bindings=query(
         "SELECT b.field_id,b.mapping_revision,b.signal_id,b.start_address,b.word_count,b.rule_json,k.field_key,k.unit "
         "FROM rakurs_decoder_bindings b JOIN rakurs_modbus_fields k ON k.id=b.field_id "
-        "WHERE b.device_id=1 AND b.enabled=1 AND b.function_code=3 AND b.serial_number=%s "
+        "WHERE b.device_id="+str(slot)+" AND b.enabled=1 AND b.function_code=3 AND b.serial_number=%s "
         "AND k.field_key IN ("+marks+")",
         (serial,*fields))
     if (len(bindings)!=len(fields) or {b["field_key"] for b in bindings}!=set(fields)
@@ -385,7 +388,7 @@ def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=G
         data=query(
             "SELECT CASE WHEN fp.poll_id IS NOT NULL AND s.quality='good' "
             "AND s.ingest_source='rakurs_verified_decoder' AND s.value_decimal IS NOT NULL "
-            "THEN f.id ELSE NULL END AS frame_id,s.observed_at_utc AS at_utc,s.value_decimal "
+            "THEN f.id ELSE NULL END AS frame_id,s.observed_at_utc AS at_utc,s.value_decimal,p.poll_uid "
             "FROM rakurs_modbus_field_samples s FORCE INDEX (PRIMARY) "
             "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=s.device_id AND e.field_id=s.field_id "
             "AND e.observed_at_utc=s.observed_at_utc AND e.mapping_revision=%s AND e.signal_id <=> %s "
@@ -394,12 +397,12 @@ def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=G
             "AND f.status='ok' AND f.function_code=3 AND f.start_address=584 AND f.requested_count=125 "
             "LEFT JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
             "AND p.observed_at_utc BETWEEN %s AND %s "
-            "AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3)='_01' "
+            "AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3)='"+suffix+"' "
             "AND p.status='complete' AND p.quality='good' AND p.ingest_source='rakurs_full_scan' "
-            "AND p.slave_id=1 AND p.transport IN ('gateway','modbus-tcp') AND p.response_count>0 "
+            "AND p.slave_id="+str(slot)+" AND p.transport IN ('gateway','modbus-tcp') AND p.response_count>0 "
             "AND p.request_count=p.response_count AND p.exception_count=0 "
             "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
-            "WHERE s.device_id=1 AND s.field_id=%s AND s.observed_at_utc BETWEEN %s AND %s "
+            "WHERE s.device_id="+str(slot)+" AND s.field_id=%s AND s.observed_at_utc BETWEEN %s AND %s "
             "ORDER BY s.observed_at_utc LIMIT 15001",
             (b["mapping_revision"],b["signal_id"],lower,upper,b["field_id"],lower,upper))
         if len(data)>15000:
@@ -456,33 +459,7 @@ def ct_signed_report(records,lo,hi,as_of):
     if not lo<hi<=lo+timedelta(hours=7):
         raise ValueError("Expected bounded local six-hour window")
     end=max(lo,min(hi,as_of))
-    grouped={}
-    invalid=set()
-    for r in records:
-        t=r["at_utc"]
-        if not lo<=t<end:
-            continue
-        fid=r["frame_id"]
-        if fid is None:
-            fid=("unverified",t)
-        frame=grouped.setdefault(fid,{"at":t,"values":{}})
-        k=r["field_key"]
-        if (r["frame_id"] is None or frame["at"]!=t or k not in CT_FIELDS
-                or r["unit"]!=CT_FIELDS[k] or k in frame["values"]):
-            invalid.add(fid)
-        frame["values"][k]=r["value_decimal"]
-    by_time={}
-    for fid,f in grouped.items():
-        t=f["at"]
-        v=None
-        if fid not in invalid and set(f["values"])==set(CT_FIELDS):
-            try:
-                values=tuple(D(str(f["values"][k])) for k in CT_FIELDS)
-                if all(x.is_finite() for x in values) and sum(values[:3],D(0))==values[3]:
-                    v=values
-            except (ArithmeticError,TypeError,ValueError):
-                pass
-        by_time[t]=v if t not in by_time else None
+    by_time={t:v for t,v,uid in exact_phase_points(records,CT_FIELDS,lo,end)}
     points=sorted(by_time.items())
     names=("L1","L2","L3","total")
     def sign(x):
@@ -719,3 +696,192 @@ def read_load_interval_comparison(query,devices,lo,hi):
         return {**partial,"selection_attempts":attempts}
     return {**load_comparison_report({"state":reason},lo,hi),
             "selection_attempts":attempts,"selection_method":"completed_wide_terminal_v1"}
+
+
+# V168–V171: one evidence rule for each complete phase frame, then an
+# explicitly provisional paired branch-sum profile on the common UTC5 axis.
+LOAD_PHASE_METHOD="paired_load_phase_utc5_v1"
+LOAD_PHASE_FIELDS={"p3_%04d"%n:"W" for n in range(208,212)}
+LOAD_PHASE_ADDRESSES={"p3_%04d"%n:650+n-208 for n in range(208,212)}
+LOAD_PHASE_MAX_WINDOW=timedelta(hours=1)
+
+
+def exact_phase_points(records,fields,lo,hi,*,include_end=False,slot=None):
+    """Every observed timestamp is a barrier unless all four values agree.
+    Reused frame IDs invalidate ALL of their timestamps, not just the first.
+    """
+    from collections import defaultdict
+    import re
+    by_time=defaultdict(list)
+    frame_times=defaultdict(set)
+    for r in records:
+        t=r["at_utc"]
+        if not (lo<=t<hi or include_end and t==hi):
+            continue
+        by_time[t].append(r)
+        if r["frame_id"] is not None:
+            frame_times[r["frame_id"]].add(t)
+    points=[]
+    for t,rows in sorted(by_time.items()):
+        v=uid=None
+        fids={r["frame_id"] for r in rows}
+        if (len(rows)==len(fields) and len(fids)==1 and None not in fids
+                and len(frame_times[next(iter(fids))])==1
+                and {r["field_key"] for r in rows}==set(fields)
+                and all(r["unit"]==fields[r["field_key"]] for r in rows)):
+            try:
+                values={r["field_key"]:D(str(r["value_decimal"])) for r in rows}
+                vals=tuple(values[k] for k in fields)
+                if all(x.is_finite() for x in vals) and sum(vals[:3],D(0))==vals[3]:
+                    v=vals
+                    if slot is not None:
+                        uids={r.get("poll_uid") for r in rows}
+                        if len(uids)==1:
+                            candidate=next(iter(uids))
+                            if isinstance(candidate,str) and re.fullmatch(r"v100p_[0-9a-f]{32}_0"+str(slot),candidate):
+                                uid=candidate.rsplit("_",1)[0]
+                        if uid is None:
+                            v=None
+            except (ArithmeticError,TypeError,ValueError):
+                pass
+        # Retain batch identity for a known rejected timestamp: never bridge
+        # it with a later valid pair. Unknown batch IDs also remain barriers.
+        if slot is not None and uid is None:
+            candidates={r.get("poll_uid") for r in rows}
+            candidates={u.rsplit("_",1)[0] for u in candidates if isinstance(u,str)
+                        and re.fullmatch(r"v100p_[0-9a-f]{32}_0"+str(slot),u)}
+            if len(candidates)==1:
+                uid=next(iter(candidates))
+        points.append((t,v,uid))
+    return points
+
+
+def paired_phase_points(records,lo,hi):
+    from collections import defaultdict
+    batches=defaultdict(list)
+    barriers=[]
+    for slot in (1,2):
+        for at,values,uid in exact_phase_points(records[slot],LOAD_PHASE_FIELDS,lo,hi,
+                                                include_end=True,slot=slot):
+            if uid is None:
+                barriers.append((at,None,None))
+            else:
+                batches[uid].append((slot,at,values))
+    for uid,items in batches.items():
+        items.sort(key=lambda r:r[0])
+        at=max(r[1] for r in items)
+        if ([r[0] for r in items]==[1,2] and all(r[2] is not None for r in items)
+                and timedelta(0)<=items[1][1]-items[0][1]<=timedelta(seconds=2)):
+            barriers.append((at,tuple(r[2] for r in items),tuple(r[1] for r in items)))
+        else:
+            # All observed timestamps of a failed pair are explicit barriers.
+            barriers.extend((t,None,None) for _,t,_ in items)
+    by_time={}
+    for t,v,stamps in barriers:
+        by_time[t]=(v,stamps) if t not in by_time else (None,None)
+    return [(t,*v) for t,v in sorted(by_time.items())]
+
+
+def phase_history_report(records,lo,hi,as_of):
+    """5-minute trapezoidal means, same batch, max 2s skew/45s gap.
+    Publish only full common time support, preserve native signed reports.
+    No claim of physical site boundary or raw CRC replay.
+    """
+    from .energy_integral_audit import seconds
+    if not lo<hi<=lo+LOAD_PHASE_MAX_WINDOW or lo.minute%5 or lo.second or lo.microsecond or hi.minute%5 or hi.second or hi.microsecond:
+        raise ValueError("Expected bounded UTC5 phase history")
+    end=min(hi,as_of)
+    points=paired_phase_points(records,lo-GRID_GAP,min(hi+GRID_GAP,as_of)) if end>lo else []
+    buckets=[]
+    total_covered=D(0)
+    left=lo
+    while left+STEP<=end:
+        right=left+STEP
+        areas=[[D(0)]*4 for _ in (1,2)]
+        coverage=D(0)
+        support=0
+        first=last=None
+        for (a,v,ta),(b,w,tb) in zip(points,points[1:]):
+            x,y=max(left,a),min(right,b)
+            if x>=y or v is None or w is None or not timedelta(0)<b-a<=GRID_GAP:
+                continue
+            dt=seconds(b-a)
+            dx,dy=seconds(x-a)/dt,seconds(y-a)/dt
+            span=seconds(y-x)
+            for j in range(2):
+                for n in range(4):
+                    start=v[j][n]+(w[j][n]-v[j][n])*dx
+                    stop=v[j][n]+(w[j][n]-v[j][n])*dy
+                    areas[j][n]+=(start+stop)*span/2
+            coverage+=span
+            support+=1
+            if first is None:first={"logical_at":a,"slot_times":ta}
+            last={"logical_at":b,"slot_times":tb}
+        total_covered+=coverage
+        full=coverage==300
+        # Quantize phase means once; publish their exact arithmetic total.
+        # Independently integrated total is checked before rounding.
+        slot_means=[]
+        for area in areas:
+            if not full:
+                slot_means.append(None)
+                continue
+            if abs(sum(area[:3],D(0))-area[3])>D("0.000001"):
+                raise ValueError("Integrated phase residual")
+            vals=[(v/300).quantize(D("0.000001")) for v in area[:3]]
+            slot_means.append([*vals,sum(vals,D(0))])
+        combined=[a+b for a,b in zip(*slot_means)] if full else None
+        imbalance=None
+        if full:
+            mags=[abs(v) for v in combined[:3]]
+            mean=sum(mags,D(0))/3
+            if mean:
+                imbalance=max(abs(v-mean) for v in mags)*100/mean
+        buckets.append({"start":left,"end":right,"state":"full" if full else "partial" if coverage else "missing",
+                        "covered_seconds":coverage,"pair_segments":support,"first_support":first,"last_support":last,
+                        "slot_means_w":slot_means,"branch_sum_mean_w":combined,
+                        "phase_magnitude_deviation_pct":imbalance})
+        left=right
+    return {"method":LOAD_PHASE_METHOD,"state":"available" if any(b["state"]=="full" for b in buckets) else "unavailable",
+            "start":lo,"end":hi,"as_of":as_of,"unit":"W","estimated":True,
+            "aggregation_verified":False,"physical_boundary_verified":False,"wire_crc_replayed":False,
+            "source_fields":list(LOAD_PHASE_FIELDS),"source_scope":"load_consumption_branch_sum_hypothesis",
+            "max_pair_skew_seconds":2,"max_gap_seconds":45,"buckets":buckets,
+            "complete_buckets":sum(b["state"]=="full" for b in buckets),
+            "expected_completed_buckets":len(buckets),"covered_seconds":total_covered,
+            "valid_pairs":sum(v is not None for _,v,_ in points),"rejected_times":sum(v is None for _,v,_ in points)}
+
+
+def read_phase_history(open_db,devices,lo,hi):
+    from .paired_snapshot import physical_pair
+    pair=physical_pair(devices)
+    if pair is None or not lo<hi<=lo+LOAD_PHASE_MAX_WINDOW:
+        raise ValueError("Expected verified pair and bounded phase interval")
+    started=monotonic()
+    calls=0
+    db=open_db()
+    try:
+        with db.cursor() as cur:
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            def query(sql,args=()):
+                nonlocal calls
+                remaining=5-(monotonic()-started)
+                if remaining<=0 or not sql.startswith("SELECT "):
+                    raise TimeoutError("Phase history budget")
+                calls+=1
+                cur.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(min(1500,max(1,int(remaining*1000))))+") */ "+sql[7:],args)
+                return list(cur.fetchall())
+            now=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
+            records={1:[],2:[]}
+            if lo<min(hi,now):
+                for slot in (1,2):
+                    records[slot]=grid_evidence_rows(query,pair[slot]["serial_number"],lo-GRID_GAP,
+                        min(hi+GRID_GAP,now),fields=LOAD_PHASE_FIELDS,addresses=LOAD_PHASE_ADDRESSES,
+                        word_offsets=(0,6),slot=slot)
+        report=phase_history_report(records,lo,hi,now)
+        report["archive_performance"]={"select_calls":calls,"rows":sum(map(len,records.values())),
+            "elapsed_ms":round((monotonic()-started)*1000,2)}
+        return report
+    finally:
+        try:db.rollback()
+        finally:db.close()

@@ -47,6 +47,20 @@ class CoverageTests(unittest.TestCase):
               dict(field_key="p3_0233",group_name="PV",coverage_state="missing")]
         self.assertEqual(m.annotate_modbus_availability(data,{}),{"uncommissioned":2})
 
+    def test_legacy_and_parallel_catalog_missing_reason_parity(self):
+        d=dict(id=2,model="SUN-20K-SG05LP3-EU-SM2",slot_no=2,device_key="deye_inverter_2",
+               kind="inverter",member_verified=1,transport_verified=1)
+        def fields(*args,**kwargs):
+            return [dict(field_key="p3_0117",group_name="BMS"),dict(field_key="p3_0233",group_name="PV"),
+                    dict(field_key="p3_0030",group_name="Control")]
+        with m.app.test_request_context("/api/v1/modbus-fields"),patch.object(m,"selected_overview_device_id",return_value=2),patch.object(m,"parallel_registered_devices",return_value=[d]),patch.object(m,"latest_modbus_fields",side_effect=fields),patch.object(m,"one",return_value={"n":819}):
+            legacy=m.modbus_fields().get_json()
+        with m.app.test_request_context("/api/v1/parallel/modbus-fields"),patch.object(m,"parallel_selected_device",return_value=d),patch.object(m,"latest_modbus_fields",side_effect=fields):
+            parallel=m.parallel_device_modbus().get_json()
+        self.assertEqual(legacy["missing_reasons"],parallel["missing_reasons"])
+        self.assertEqual(legacy["fields"],parallel["fields"])
+        self.assertEqual(legacy["coverage"],parallel["coverage"])
+
     def test_future_timestamp_never_fresh(self):
         row=dict(binding_active=1,physical_verified=1,value_decimal=1,age_seconds=-1)
         self.assertEqual(m.modbus_coverage([row])["fresh"],0)

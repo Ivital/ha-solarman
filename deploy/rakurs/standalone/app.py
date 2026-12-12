@@ -969,6 +969,21 @@ GRID_ANALYSIS_SIGNALS = (
 )
 
 
+@app.get("/api/v1/load/phase-history")
+def load_phase_history():
+    from .common_load_profile import read_phase_history,LOAD_PHASE_METHOD
+    lo,hi=checked_utc("start"),checked_utc("end")
+    if not lo<hi<=lo+timedelta(hours=1) or lo.minute%5 or lo.second or lo.microsecond or hi.minute%5 or hi.second or hi.microsecond:
+        abort(400,description="Оберіть UTC5 інтервал до однієї години")
+    try:
+        report=read_phase_history(open_db,parallel_registered_devices(),lo,hi)
+    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError) as exc:
+        LOGGER.warning("Load phase history unavailable: %s",type(exc).__name__)
+        report={"method":LOAD_PHASE_METHOD,"state":"unavailable","reason":"archive_read_or_evidence_error",
+                "start":lo,"end":hi,"buckets":[],"aggregation_verified":False}
+    return jsonify(serialize(report))
+
+
 @app.get("/api/v1/load/phase-frame")
 def load_phase_frame():
     from .common_load_profile import load_comparison_report,read_load_interval_comparison
@@ -1191,7 +1206,8 @@ METADATA_REPORTS={
 
 
 def physical_metadata_reports(device_id,keys):
-    fields={f:(key,kind) for f,(key,kind) in METADATA_REPORTS.items() if key in keys}
+    shared_metadata={"bms_current","battery_alarm","battery_fault","battery_bms_type"}
+    fields={f:(key,kind) for f,(key,kind) in METADATA_REPORTS.items() if key in keys and (key not in shared_metadata or device_id==1)}
     if device_id is None or not fields:
         return {}
     data=rows(
@@ -1268,7 +1284,8 @@ def latest():
     found = {item["signal_key"]:serialize(item)
              for item in current_selected_signal_rows(device_id,tuple(keys))}
     # Never substitute an old imported current for this engineering report.
-    found.pop("bms_current",None)
+    for key in ("bms_current","battery_alarm","battery_fault","battery_bms_type"):
+        found.pop(key,None)
     for key,item in physical_metadata_reports(device_id,keys).items():
         if key not in found or found[key].get("ingest_source")!="rakurs_verified_decoder":
             found[key]=serialize(item)
@@ -4161,7 +4178,10 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
             r["report_only"]=True
             r["sign_verified"]=False
     projected={(r["device_key"],r["signal_key"]) for r in reports}
-    return reports+[r for r in signals if (r["device_key"],r["signal_key"]) not in projected]
+    # No imported or independently selected BMS signal may fill a missing
+    # commissioned shared-BMS report, in particular on the secondary slot.
+    return reports+[r for r in signals if (r["device_key"],r["signal_key"]) not in projected
+                    and not r["signal_key"].startswith("bms_")]
 
 
 @app.get("/api/v1/parallel/snapshot")
@@ -4911,9 +4931,11 @@ def modbus_fields():
     selected = selected_overview_device_id()
     data=latest_modbus_fields(selected if selected is not None else -1)
     coverage=modbus_coverage(data)
+    device=next((d for d in parallel_registered_devices() if d.get("id")==selected),{}) if selected is not None else {}
+    reasons=annotate_modbus_availability(data,device)
     found=one("SELECT COUNT(*) AS n FROM rakurs_modbus_register_inventory")
     return jsonify({
-        "data_source":"mysql","count":len(data),
+        "missing_reasons":reasons,"data_source":"mysql","count":len(data),
         "register_count":found["n"] if found else 0,
         "fields":serialize(data),"catalog":modbus_catalog_counts(data),"coverage":coverage,"primary_device_id":selected,
         "aggregate_verified":False,
