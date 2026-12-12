@@ -1564,7 +1564,15 @@ async function renderLoadProfile(host,cycle,devices){
     if(hour===null)heat.replaceChildren();
     if(!date){body.textContent="Оберіть добу.";return;}
     try{
-      const data=await api("/load/profile?net=1&day="+encodeURIComponent(date));
+      // Start both independent reads in the same route/revision. The grid
+      // result is applied only after the primary profile validates and its
+      // own panel exists. Rejection is handled immediately, even if the
+      // user changes the date before the primary read completes.
+      const profileRequest=api("/load/profile?net=1&day="+encodeURIComponent(date));
+      const gridRequest=hour===null
+        ? api("/load/profile?net=1&grid_state=only&day="+encodeURIComponent(date)).catch(()=>null)
+        : null;
+      const data=await profileRequest;
       if(!current(cycle)||revision!==token)return;
       body.replaceChildren();
       if(data.method!=="common_full_5min_means_complete_hour_v1"||data.scope!=="common_eight_stream_estimate"||data.estimated!==true||data.aggregation_verified!==false)throw Error("Common profile contract");
@@ -1604,7 +1612,7 @@ async function renderLoadProfile(host,cycle,devices){
           add(content,details,element("p","subtle","Оцінка за архівом напруги Deye №1 і спільним навантаженням двох інверторів. Пороги: ≤30 В; 180–260 В, 45–55 Гц; розрив ≤45 с. Не є підтвердженим журналом відключень; перехідні та неповні інтервали не розподіляються за станами мережі."));
         }else content.appendChild(element("p","subtle","Аналітика стану мережі недоступна; профіль навантаження залишається окремим."));
         }
-        api("/load/profile?net=1&grid_state=only&day="+encodeURIComponent(date)).then(paintGridState).catch(()=>paintGridState(null));
+        gridRequest.then(paintGridState).catch(()=>paintGridState(null));
       }
       const frames=data.frames.filter(f=>hour===null||Number(localValue(new Date(f.t)).slice(11,13))===hour);
       const valid=frames.filter(f=>f.state==="full"&&f.v?.[0]!=null&&Number.isFinite(Number(f.v[0]))&&Number(f.v[0])>=0);
