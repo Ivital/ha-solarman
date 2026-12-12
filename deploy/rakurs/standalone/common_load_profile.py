@@ -178,6 +178,12 @@ def load_profile(open_db,devices,day,*,grid_state=False):
     from .energy_rollup_store import read_records
     lo,hi=utc_midnight(day),utc_midnight(day+timedelta(days=1))
     history=profile_history(open_db,devices,lo,hi,os.environ.get("RAKURS_HISTORY_CACHE_FILE"))
+    if grid_state:
+        import pymysql
+        try:
+            return read_grid_state(open_db,devices,lo,hi,history)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            return {"method":GRID_STATE_METHOD,"state":"unavailable","reason":"archive_read_or_budget_unavailable"}
     signature=history.get("source_signature")
     records=[]
     if signature:
@@ -200,13 +206,6 @@ def load_profile(open_db,devices,day,*,grid_state=False):
             finally:
                 db.close()
     ref=references(day,history,records)
-    grid={}
-    if grid_state:
-        import pymysql
-        try:
-            grid={"grid_state":read_grid_state(open_db,devices,lo,hi,history)}
-        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
-            grid={"grid_state":{"method":GRID_STATE_METHOD,"state":"unavailable","reason":"archive_read_or_budget_unavailable"}}
     return {"state":history["state"],"start":lo,"end":hi,"method":METHOD,
             "scope":"common_eight_stream_estimate","source_signature":signature,
             "aggregation_verified":False,"estimated":True,
@@ -218,7 +217,7 @@ def load_profile(open_db,devices,day,*,grid_state=False):
             "frames":[{"t":b["start"]+(b["end"]-b["start"])/2,
                        "interval_start":b["start"],"interval_end":b["end"],"state":b["state"],
                        "v":[b["channels"]["load"]["mean_kw"],None,None,None]}
-                      for b in history["buckets"]],**ref,**grid}
+                      for b in history["buckets"]],**ref}
 
 
 # V166 #194: conservative voltage-state attribution, not a certified outage log.
@@ -363,14 +362,14 @@ def read_grid_state(open_db,devices,lo,hi,history):
                 "STRAIGHT_JOIN rakurs_decoded_evidence e FORCE INDEX (fk_decoder_evidence_frame) "
                 "ON e.frame_id=f.id AND e.poll_id=p.id AND e.device_id=p.device_id AND e.observed_at_utc=f.captured_at_utc "
                 "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.device_id=e.device_id AND b.field_id=e.field_id "
-                "AND b.enabled=1 AND b.mapping_revision=e.mapping_revision AND b.signal_id <=> e.signal_id "
+                "AND b.enabled=1 AND b.function_code=3 AND b.mapping_revision=e.mapping_revision AND b.signal_id <=> e.signal_id "
                 "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
                 "STRAIGHT_JOIN rakurs_modbus_fields k ON k.id=e.field_id "
                 "STRAIGHT_JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id AND s.field_id=e.field_id AND s.observed_at_utc=e.observed_at_utc "
                 "WHERE p.device_id=1 AND p.observed_at_utc BETWEEN %s AND %s "
                 "AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3)='_01' "
                 "AND p.status='complete' AND p.quality='good' AND p.ingest_source='rakurs_full_scan' "
-                "AND p.slave_id=1 AND p.request_count=p.response_count AND p.exception_count=0 "
+                "AND p.slave_id=1 AND p.transport IN ('gateway','modbus-tcp') AND p.response_count>0 AND p.request_count=p.response_count AND p.exception_count=0 "
                 "AND f.status='ok' AND f.function_code=3 AND f.start_address=584 AND f.requested_count=125 "
                 "AND f.captured_at_utc BETWEEN %s AND %s "
                 "AND s.quality='good' AND s.ingest_source='rakurs_verified_decoder' AND s.value_decimal IS NOT NULL "

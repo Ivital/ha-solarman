@@ -1497,7 +1497,7 @@ async function renderLoadProfile(host,cycle,devices){
     if(hour===null)heat.replaceChildren();
     if(!date){body.textContent="Оберіть добу.";return;}
     try{
-      const data=await api("/load/profile?net=1&day="+encodeURIComponent(date)+(hour===null?"&grid_state=1":""));
+      const data=await api("/load/profile?net=1&day="+encodeURIComponent(date));
       if(!current(cycle)||revision!==token)return;
       body.replaceChildren();
       if(data.method!=="common_full_5min_means_complete_hour_v1"||data.scope!=="common_eight_stream_estimate"||data.estimated!==true||data.aggregation_verified!==false)throw Error("Common profile contract");
@@ -1510,9 +1510,13 @@ async function renderLoadProfile(host,cycle,devices){
       }
 
       if(hour===null){
-        const g=data.grid_state;
         const box=element("section","product-analytics load-grid-state");
         box.appendChild(element("h3","","Споживання Офісу за станом мережі"));
+        const content=element("div","");content.appendChild(element("p","subtle","Читання архіву напруги…"));
+        box.appendChild(content);body.appendChild(box);
+        function paintGridState(g){
+        if(!current(cycle)||revision!==token||!box.isConnected)return;
+        content.replaceChildren();
         const labels={normal_window:"Напруга і частота в діагностичних межах",all_low:"Усі фази ≤30 В",partial_low:"Частина фаз ≤30 В",outside_window:"Інші відхилення напруги / частоти",unknown:"Невизначений стан / перехід"};
         const validNum=v=>v!==null&&v!==undefined&&v!==""&&typeof v!=="boolean"&&Number.isFinite(Number(v))&&Number(v)>=0;
         const duration=v=>validNum(v)?pretty(Number(v)/3600,3)+" год":"—";
@@ -1523,16 +1527,17 @@ async function renderLoadProfile(host,cycle,devices){
         if(valid){
           for(const [k,label] of Object.entries(labels)){
             const r=g.states[k];
-            box.appendChild(element("p","subtle",label+": "+duration(r.seconds)+" · споживання "+energy(r.energy_kwh)+" · спільне покриття "+duration(r.load_seconds)));
+            content.appendChild(element("p","subtle",label+": "+duration(r.seconds)+" · споживання "+energy(r.energy_kwh)+" · спільне покриття "+duration(r.load_seconds)));
           }
           const details=element("details",""),summary=element("summary","","Інтервали низької напруги (5-хв роздільність)");
           details.appendChild(summary);
           const episodes=Array.isArray(g.episodes)?g.episodes.filter(e=>["all_low","partial_low"].includes(e.state)&&Number.isFinite(Date.parse(e.start))&&Number.isFinite(Date.parse(e.end))&&Date.parse(e.end)>Date.parse(e.start)):[];
           for(const e of episodes)details.appendChild(element("p","subtle",labels[e.state]+" · "+time(e.start)+" — "+time(e.end)+" · "+energy(e.energy_kwh)+" · покриття "+duration(e.load_seconds)));
           if(!episodes.length)details.appendChild(element("p","subtle","Немає повністю класифікованих інтервалів низької напруги."));
-          add(box,details,element("p","subtle","Оцінка за архівом напруги Deye №1 і спільним навантаженням двох інверторів. Пороги: ≤30 В; 180–260 В, 45–55 Гц; розрив ≤45 с. Не є підтвердженим журналом відключень; перехідні та неповні інтервали не розподіляються за станами мережі."));
-        }else box.appendChild(element("p","subtle","Аналітика стану мережі недоступна; профіль навантаження залишається окремим."));
-        body.appendChild(box);
+          add(content,details,element("p","subtle","Оцінка за архівом напруги Deye №1 і спільним навантаженням двох інверторів. Пороги: ≤30 В; 180–260 В, 45–55 Гц; розрив ≤45 с. Не є підтвердженим журналом відключень; перехідні та неповні інтервали не розподіляються за станами мережі."));
+        }else content.appendChild(element("p","subtle","Аналітика стану мережі недоступна; профіль навантаження залишається окремим."));
+        }
+        api("/load/profile?net=1&grid_state=only&day="+encodeURIComponent(date)).then(paintGridState).catch(()=>paintGridState(null));
       }
       const frames=data.frames.filter(f=>hour===null||Number(localValue(new Date(f.t)).slice(11,13))===hour);
       const valid=frames.filter(f=>f.state==="full"&&f.v?.[0]!=null&&Number.isFinite(Number(f.v[0]))&&Number(f.v[0])>=0);
