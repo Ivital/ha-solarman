@@ -274,3 +274,37 @@ with tempfile.TemporaryDirectory() as folder:
             assert wr.read_receipt("nasa_weekly",now,directory)["state"]=="interrupted"
             assert wr.read_receipt("nasa_daily",now+timedelta(days=2),directory)["overdue"]
 print("RAKURS_WEATHER_RUN_RECEIPTS=PASS")
+
+# Recent NASA meteorology uses a distinct bounded field set and never overwrites solar with null.
+met_payload={"header":{"time_standard":"UTC","fill_value":-999},"parameters":{},"properties":{"parameter":{}}}
+for key in m.MET_FIELDS:
+    met_payload["parameters"][key]={"units":m.FIELDS[key][1][0]}
+    met_payload["properties"]["parameter"][key]={"2026120500":0,"2026120501":-999}
+met_counts={}
+assert m.normalize(met_payload,date(2026,12,5),date(2026,12,5),diagnostics=met_counts,fields=m.MET_FIELDS)==[(m.utc_day_start(date(2026,12,5)),0,0,0,0,None,None)]
+assert set(met_counts)==set(m.MET_COLS)
+try:m.normalize(met_payload,date(2026,12,5),date(2026,12,5))
+except ValueError:pass
+else:raise AssertionError("Full response must contain solar fields")
+with tempfile.TemporaryDirectory() as folder:
+    p=Path(folder)/"weather.sqlite3"
+    cfg={"latitude":1.0,"longitude":2.0}
+    today=date(2026,12,12)
+    stamp=m.utc_day_start(date(2026,12,5))
+    def ro(p):return sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True)
+    def met_fetch(config,start,end,*,fields):
+        assert fields==m.MET_FIELDS
+        assert (start,end)==(date(2026,12,5),date(2026,12,9))
+        return [(s,2,50,3,0,None,None) for s in range(stamp,m.utc_day_start(end+timedelta(days=1)),3600)]
+    with patch.object(m,"connect_read",side_effect=ro),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
+        m.publish_chunk(cfg,[(stamp,1,50,2,0,100,200)],p,os.getgid())
+        with patch.object(m,"fetch",side_effect=met_fetch) as fetch:
+            result=m.recent_meteorology(cfg,today,p)
+            assert result["expected_hours"]==120 and result["state"]=="complete"
+            assert fetch.call_count==1
+            assert m.recent_meteorology(cfg,today,p)["state"]=="complete"
+            assert fetch.call_count==1
+        with ro(p) as con:
+            assert con.execute("SELECT temperature_c,ghi_wh_m2,clear_wh_m2 FROM weather WHERE stamp=?",(stamp,)).fetchone()==(2,100,200)
+            assert con.execute("SELECT count(temperature_c),count(ghi_wh_m2) FROM weather").fetchone()==(120,1)
+print("RAKURS_NASA_RECENT_METEOROLOGY_SEPARATE_LAG=PASS")
