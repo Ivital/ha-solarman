@@ -61,6 +61,72 @@ def validated_hours(profile,lo,hi):
     return out
 
 
+
+def planning_profile(records,buckets,cutoff,days,minimum=3):
+    """Median complete hours from compatible persisted daily power profiles.
+
+    Match local hour and weekday/weekend class of each target. On a repeated
+    DST hour average that day's two complete hours, so a day votes only once.
+    Missing hours never become zero; no target-day or future observations.
+    """
+    from datetime import date
+    from .energy_period_rollup import utc_midnight,utc_value
+    source={}
+    seen=set()
+    for record in records:
+        day=date.fromisoformat(record["date"])
+        if day in seen or not cutoff-timedelta(days=days)<=day<cutoff:
+            raise ValueError("Unexpected planning profile date")
+        seen.add(day)
+        report=record["report"]
+        lo,hi=utc_midnight(day),utc_midnight(day+timedelta(days=1))
+        if utc_value(report["last"])!=hi or "load_profile" not in report:
+            continue
+        for row in validated_hours(report["load_profile"],lo,hi):
+            local=row["start"].replace(tzinfo=timezone.utc).astimezone(ZONE)
+            source.setdefault((local.weekday()<5,local.hour),{}).setdefault(day,[]).append(row["mean_kw"])
+    result=[]
+    for lo,hi,*_ in buckets:
+        local=lo.replace(tzinfo=timezone.utc).astimezone(ZONE)
+        per_day=source.get((local.weekday()<5,local.hour),{})
+        values=[sum(v,D(0))/len(v) for v in per_day.values()]
+        result.append({"start":lo,"end":hi,"load_kwh":float(median(values)) if len(values)>=minimum else None,
+                       "history_samples":len(values)})
+    return result
+
+
+def read_planning_profile(open_db,devices,buckets,cutoff,days,minimum=3):
+    from .energy_integral_audit import select_bindings
+    from .energy_period_rollup import source_signature
+    from .energy_rollup_store import read_records
+    if days not in (7,14,30):
+        raise ValueError("Invalid history days")
+    started=monotonic()
+    db=open_db()
+    try:
+        with db.cursor() as cur:
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        def query(sql,args=()):
+            remaining=2.5-(monotonic()-started)
+            if remaining<=0 or not sql.startswith("SELECT "):
+                raise TimeoutError("Planning rollup read budget")
+            with db.cursor() as cur:
+                cur.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(min(1500,max(1,int(remaining*1000))))+") */ "+sql[7:],args)
+                return list(cur.fetchall())
+        now=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
+        selected=select_bindings(query,devices,common_only=True)
+        provenance=[{"device_id":did,"channel":ch,"field_key":b["field_key"],
+                     "mapping_revision":b["mapping_revision"]} for (did,ch),b in sorted(selected.items())]
+        sig=source_signature(devices,provenance)
+        records=read_records(query,cutoff-timedelta(days=days),cutoff,now,sig)
+        return planning_profile(records,buckets,cutoff,days,minimum),sig
+    finally:
+        try:
+            db.rollback()
+        finally:
+            db.close()
+
+
 def references(day,history,records):
     from .energy_period_rollup import utc_midnight,utc_value
     days=[(day-timedelta(days=i)).isoformat() for i in range(6,-1,-1)]

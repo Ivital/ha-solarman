@@ -2441,6 +2441,8 @@ def battery_night_plan():
                 buckets.extend(profile_bounds(day+timedelta(days=n),"day"))
             buckets=buckets[:int(horizon)]
             from .battery_planning import parse_hour_values,parse_grid_windows
+            params["load_history_mode"]=request.args.get("load_history_mode","counter")
+            if params["load_history_mode"] not in ("counter","common_rollup"):raise ValueError("load_history_mode")
             params["grid_windows"]=parse_grid_windows(request.args.get("grid_windows",""),len(buckets))
             params["hourly_load"]=parse_hour_values(request.args.get("hourly_load",""),len(buckets),40)
             if mode=="hourly":
@@ -2461,9 +2463,20 @@ def battery_night_plan():
     devices=parallel_registered_devices()
     primary=next((d for d in devices if d["slot_no"]==1),None)
     branch=site or request.args.get("method")=="branch-calendar-v1"
+    load_signature=None
+    history_state="not_requested"
     if site and len(params["hourly_load"])==len(buckets):
         # A fully manual scenario does not read the historical archive.
         hours=[{"start":lo,"end":hi,"load_kwh":None,"history_samples":0} for lo,hi,*_ in buckets]
+    elif site and params["load_history_mode"]=="common_rollup":
+        from .common_load_profile import read_planning_profile
+        cutoff=min(day.date(),now.astimezone(zone).date())
+        try:
+            hours,load_signature=read_planning_profile(open_db,devices,buckets,cutoff,params["history_days"],NIGHT_MIN_HISTORY)
+            history_state="available" if any(h["load_kwh"] is not None for h in hours) else "insufficient_coverage"
+        except (TimeoutError,pymysql.MySQLError,ValueError,ArithmeticError,KeyError,TypeError):
+            history_state="unavailable"
+            hours=[{"start":lo,"end":hi,"load_kwh":None,"history_samples":0} for lo,hi,*_ in buckets]
     elif branch:
         from . import counter_estimates as ce
         from .counter_calendar import branch_night_history
@@ -2479,7 +2492,7 @@ def battery_night_plan():
         hours=night_history_profile(day,buckets,primary,now.astimezone(zone).date())
     if site:
         for index,h in enumerate(hours):
-            h["load_source"]="joint_counter_history" if h["load_kwh"] is not None else "missing_history"
+            h["load_source"]=("common_rollup_history" if params["load_history_mode"]=="common_rollup" else "joint_counter_history") if h["load_kwh"] is not None else "missing_history"
             if index in params["hourly_load"]:
                 h["load_kwh"]=params["hourly_load"][index]
                 h["load_source"]="explicit_hourly_override"
@@ -2514,13 +2527,15 @@ def battery_night_plan():
             forecast_state="incompatible_power_scope"
         return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
             "forecast_state":forecast_state,
-            "input_coverage":{"history_hours":sum(h["load_source"]=="joint_counter_history" for h in hours),
+            "load_history_mode":params["load_history_mode"],"load_history_state":history_state if params["load_history_mode"]=="common_rollup" else "counter_history",
+            "load_source_signature":load_signature,
+            "input_coverage":{"history_hours":sum(h["load_source"] in ("joint_counter_history","common_rollup_history") for h in hours),
                               "manual_load_hours":sum(h["load_source"] in ("explicit_manual_assumption","explicit_hourly_override") for h in hours),
                               "missing_load_hours":sum(h["load_kwh"] is None for h in hours),
                               "missing_pv_hours":sum(h["pv_kwh"] is None for h in hours)},
             "forecast_model_basis":forecast.get("model_basis"),"forecast_power_scope":forecast.get("power_scope"),
             "forecast_orientation_state":forecast.get("orientation_state"),"history_days":params["history_days"],
-            "minimum_history_samples":NIGHT_MIN_HISTORY,"counter_scope":"branch_gross_sum_hypothesis",
+            "minimum_history_samples":NIGHT_MIN_HISTORY,"counter_scope":"common_eight_stream_estimate" if params["load_history_mode"]=="common_rollup" else "branch_gross_sum_hypothesis",
             "source_slots":[1,2],**report}))
     return jsonify(serialize({"date":day.date().isoformat(),"forecast_updated_at_utc":updated,
             "forecast_model_basis":forecast.get("model_basis"),"forecast_power_scope":forecast.get("power_scope"),
