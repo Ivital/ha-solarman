@@ -203,6 +203,10 @@ def main():
     except (MySQLError,ValueError,TypeError,KeyError,ArithmeticError,OSError) as exc:
         historical["historical_operating_field_evidence"]={"state":"unavailable","error_type":type(exc).__name__,
             "curtailment_verified":False,"physical_calibration_eligible_hours":0}
+    from .mppt_field_evidence import screen_comparison
+    historical["constraint_screen"]=screen_comparison(historical)
+    # Intermediate rows are for the exact join only; avoid duplicating the rolling window in the journal.
+    for group in historical["measurement_groups"]:group.pop("daylight_comparison_hours",None)
     print(json.dumps(result,allow_nan=False,separators=(",",":")),flush=True)
 
 if __name__=="__main__":main()
