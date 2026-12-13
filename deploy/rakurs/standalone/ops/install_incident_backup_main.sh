@@ -47,7 +47,7 @@ while IFS= read -r path; do
 done < <(gituser diff --name-only "$BASE" "$SHA")
 WORK=$(mktemp -d)
 DEST=/var/backups/rakurs-incidents
-SCRIPT=/opt/rakurs/ops/backup_operational_incidents.py
+SCRIPT=/opt/rakurs/incident-backup/backup_operational_incidents.py
 SERVICE=/etc/systemd/system/rakurs-incident-backup.service
 TIMER=/etc/systemd/system/rakurs-incident-backup.timer
 UNITS=(rakurs-standalone.service rakurs-poller.service rakurs-decoder.service nginx.service rakurs-alert-monitor.timer rakurs-rollup.timer rakurs-site-rollup.timer rakurs-history-cache.timer)
@@ -83,19 +83,38 @@ done
 [[ ! -L "$DEST" ]]
 if [[ ! -e "$DEST" ]]; then install -d -o rakurs -g rakurs -m 0700 "$DEST"; fi
 [[ -d "$DEST" && "$(stat -c '%U:%G:%a' "$DEST")" == rakurs:rakurs:700 ]]
-[[ ! -L /opt/rakurs/ops ]]
-install -d -o root -g root -m 0755 /opt/rakurs/ops
+[[ ! -L /opt/rakurs/incident-backup ]]
+if [[ ! -e /opt/rakurs/incident-backup ]]; then install -d -o root -g root -m 0755 /opt/rakurs/incident-backup; fi
+[[ -d /opt/rakurs/incident-backup && "$(stat -c '%U:%G:%a' /opt/rakurs/incident-backup)" == root:root:755 ]]
 armed=1
 install -o root -g root -m 0644 "$WORK/backup_operational_incidents.py" "$SCRIPT"
 install -o root -g root -m 0644 "$WORK/rakurs-incident-backup.service" "$SERVICE"
 install -o root -g root -m 0644 "$WORK/rakurs-incident-backup.timer" "$TIMER"
 systemd-analyze verify "$SERVICE" "$TIMER"
 systemctl daemon-reload
+# Verify the actual new backup file, independent of journald availability.
+MARKER="$WORK/before-backup"
+touch "$MARKER"
 systemctl start rakurs-incident-backup.service
 [[ "$(systemctl show rakurs-incident-backup.service -p Result --value)" == success ]]
-INVOCATION=$(systemctl show rakurs-incident-backup.service -p InvocationID --value)
-[[ "$INVOCATION" =~ ^[a-f0-9]{32}$ && "$INVOCATION" != 00000000000000000000000000000000 ]]
-journalctl --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$INVOCATION" | grep '^INCIDENT_BACKUP_PASS '
+/usr/bin/python3 -I -B - "$DEST" "$MARKER" "$SCRIPT" <<'VERIFY'
+import sys, importlib.util, hashlib
+from pathlib import Path
+from contextlib import closing
+directory, marker, script=map(Path,sys.argv[1:])
+spec=importlib.util.spec_from_file_location("backup_check",script)
+module=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+files=[p for p in directory.glob("incidents-*.sqlite3") if p.is_file() and not p.is_symlink() and p.stat().st_mtime_ns>=marker.stat().st_mtime_ns]
+assert len(files)==1, "Expected exactly one new verified copy"
+path=files[0]
+with path.open("rb") as f:
+    digest=hashlib.file_digest(f,"sha256").hexdigest()
+assert path.stem.endswith("-"+digest[:12])
+with closing(module.connect_read(path)) as db:
+    info=module.inspect(db)
+print("INCIDENT_BACKUP_FILE=PASS",path,"sha256="+digest,"events="+str(info["events"]))
+VERIFY
 systemctl enable --now rakurs-incident-backup.timer
 systemctl is-active --quiet rakurs-incident-backup.timer
 systemctl is-enabled --quiet rakurs-incident-backup.timer
