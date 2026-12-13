@@ -46,7 +46,15 @@ def main():
     parser.add_argument("--matrix",action="store_true",help="V173 desktop controls and numerical API/chart/CSV checks")
     parser.add_argument("--follow-up",action="store_true",help="V173 desktop checks for remaining routes and aligned history only")
     parser.add_argument("--comparison",action="store_true",help="V173 mobile paired overview and inverter comparison")
+    parser.add_argument("--mppt",action="store_true",help="V173 installed MPPTs, cursor and historical P/U/I exports")
     args=parser.parse_args()
+    if args.mppt:
+        if args.follow_up or args.matrix or args.comparison or args.routes!=list(TARGETS):
+            parser.error("--mppt runs its own desktop route set")
+        import manual_rakurs_v173_mppt as mppt
+        args.matrix=True
+        args.mode="desktop"
+        args.routes=["pv","trends"]
     if args.comparison:
         if args.follow_up or args.matrix or args.routes!=list(TARGETS):
             parser.error("--comparison runs its own mobile route set")
@@ -108,7 +116,10 @@ def main():
             if local(resp.url):
                 target=path(resp.url)
                 if args.matrix:
-                    if (args.follow_up or args.comparison) and target==controls.ALIGNED:
+                    if args.mppt:
+                        if target in (mppt.MPPT,mppt.PROFILE,mppt.API,mppt.ALIGNED,mppt.FRAME):
+                            responses.append(resp)
+                    elif (args.follow_up or args.comparison) and target==controls.ALIGNED:
                         q=parse_qs(urlsplit(resp.url).query)
                         if q.get("method")==["aligned-v1"] and q.get("net")==["1"]:
                             responses.append(resp)
@@ -218,7 +229,9 @@ def main():
                         if args.matrix:
                             observed=controls.inventory(page)
                             (args.out/f"controls-{route}.json").write_text(json.dumps(observed,ensure_ascii=False,indent=2),encoding="utf-8")
-                            if args.comparison:
+                            if args.mppt:
+                                mppt.actions(page,route,responses,record)
+                            elif args.comparison:
                                 comparison.actions(page,route,responses,record)
                             else:
                                 controls.actions(page,route,args.day,responses,record,nav_start,args.follow_up)
@@ -315,7 +328,7 @@ def main():
             passed=len(results)==expected and not failures and not errors and not any(x["kind"]=="write" for x in blocked)
             if args.matrix and blocked:
                 passed=False
-            label="V173_COMPARISON" if args.comparison else "V173_FOLLOW_UP" if args.follow_up else "V173_MATRIX" if args.matrix else "V98_2_LIVE_BROWSER"
+            label="V173_MPPT" if args.mppt else "V173_COMPARISON" if args.comparison else "V173_FOLLOW_UP" if args.follow_up else "V173_MATRIX" if args.matrix else "V98_2_LIVE_BROWSER"
             print(label+"="+("PASS" if passed else "REVIEW_REQUIRED"),flush=True)
             if not passed:raise SystemExit(1)
         finally:

@@ -250,7 +250,7 @@ async function loadMpptHistory(host,start,end,active){
     box.appendChild(graph||createEmpty("Немає вимірювань","У цьому періоді немає повного комплекту P/U/I."));body.appendChild(box);
   }
 }
-async function renderSolarAnalysis(cycle,host,trackerHost,devices){
+async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
   if(!current(cycle))return;
   if(!devices?.length){host.textContent="Інвертори недоступні";return;}
   const stamps=devices.map(d=>Date.parse(d.values?.pv_power?.observed_at_utc)).filter(Number.isFinite);
@@ -346,7 +346,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
     if(!current(cycle)||rev!==dayRevision)return;
     // PV branches use the same complete-coverage intervals as system power.
     // The separate MPPT inspector continues to read original archived frames.
-    const lines=devices.map(d=>({label:"Deye №"+d.slot_no,key:"pv_power",slot:Number(d.slot_no),color:solarColor(Number(d.slot_no)===1?"deye1":"deye2"),dashed:Number(d.slot_no)===2,points:aligned?root.RakursV7Model.commonHistoryRows({pv:aligned["pv"+Number(d.slot_no)]},"pv_power").points:[],failed}));
+    const lines=devices.map(d=>({label:"Deye №"+d.slot_no,key:"pv_power",slot:Number(d.slot_no),device_key:d.device_key,color:solarColor(Number(d.slot_no)===1?"deye1":"deye2"),dashed:Number(d.slot_no)===2,points:aligned?root.RakursV7Model.commonHistoryRows({pv:aligned["pv"+Number(d.slot_no)]},"pv_power").points:[],failed}));
     function select(stamp){
       const frame=++frameRevision;clearTimeout(timer);
       if(!stamp){trackers.textContent="MPPT · немає вибраної координати в цьому періоді.";return;}
@@ -354,17 +354,24 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices){
       timer=setTimeout(async()=>{
         if(!current(cycle)||frame!==frameRevision)return;
         try{
-          const data=await api("/parallel/frame?group=mppt&mode=prior&at="+encodeURIComponent(stamp));
+          const [data,profile]=await Promise.all([api("/parallel/frame?group=mppt&mode=prior&at="+encodeURIComponent(stamp)),profileRead]);
+          const installed=root.RakursV7Model.installedMppt(profile?.topology);
           if(!current(cycle)||frame!==frameRevision)return;
           trackers.replaceChildren(element("strong","solar-frame-time","MPPT · "+time(stamp)));
+          if(!installed)trackers.appendChild(element("small","subtle","Паспорт підключень недоступний. Показано технічні канали без підтвердження підключення."));
           for(const d of devices){
-            const card=element("article","product-phase-card"),values=data.devices?.find(v=>v.device_key===d.device_key)?.values||{};
+            const card=element("article","product-phase-card");
             card.appendChild(element("h3","","Deye №"+d.slot_no));
             for(const n of [1,2]){
-              const row=element("div","solar-tracker-row");row.appendChild(element("strong","","MPPT "+n));
+              const id=d.slot_no+"-"+n;
+              if(installed&&!installed.has(id))continue;
+              const sample=root.RakursV7Model.mpptAtCursor(data,d,n,stamp);
+              const row=element("div","solar-tracker-row");row.dataset.tracker=id;row.dataset.cursor=stamp;
+              row.dataset.state=sample?"recorded":"missing";
+              if(!sample)row.title="Немає підтвердженого одночасного комплекту P/U/I за останні 90 с.";
+              row.appendChild(element("strong","","MPPT "+n));
               for(const [key,unit] of [["power","кВт"],["voltage","В"],["current","А"]]){
-                const r=values["pv"+n+"_"+key],lag=r?.cursor_lag_us;
-                const valid=r?.value_decimal!=null&&r.value_decimal!==""&&Number.isFinite(Number(r.value_decimal))&&r.quality==="good"&&Number.isSafeInteger(lag)&&lag>=0&&lag<=90000000&&Number.isFinite(Date.parse(r.observed_at_utc));
+                const r=sample?.[key],lag=r?.cursor_lag_us,valid=!!sample;
                 const cell=element("span","",valid?pretty(Number(r.value_decimal),2)+" "+(r.unit||unit):"— "+unit);
                 if(valid){cell.title="Вимірювання · "+time(r.observed_at_utc)+" · Δt "+pretty(lag/1000000,3)+" с";cell.dataset.observedAt=r.observed_at_utc;cell.dataset.cursorLagUs=String(lag);if(lag>0)cell.appendChild(element("small","subtle"," · Δt "+pretty(lag/1000000,3)+" с"));}
                 row.appendChild(cell);
@@ -2577,10 +2584,11 @@ async function renderGroup(groups, title, cycle) {
     if(!current(cycle))return;
     const archiveDay=()=>latestEnergyDay(devices);
     renderEnergyHeatmap(cycle,panes.overview,"pv",devices);
-    renderSolarAnalysis(cycle,host,track,devices).catch(()=>{if(current(cycle))host.textContent="Сонячна аналітика недоступна.";});
+    const profileRead=api("/weather/pv-profile").catch(()=>null);
+    renderSolarAnalysis(cycle,host,track,devices,profileRead).catch(()=>{if(current(cycle))host.textContent="Сонячна аналітика недоступна.";});
     renderWeatherStatus(cycle,panes.weather);renderSolarForecast(cycle,panes.weather);renderIndependentPvForecast(cycle,panes.weather);renderWeatherHistory(cycle,panes.weather,archiveDay);
     renderCamsAnalysis(cycle,panes.resource,archiveDay);
-    const profile=await api("/weather/pv-profile").catch(()=>null);
+    const profile=await profileRead;
     if(!current(cycle))return;
     renderPvTopology(panes.overview,profile);
     renderPoaScenario(cycle,panes.optimize,profile,archiveDay);

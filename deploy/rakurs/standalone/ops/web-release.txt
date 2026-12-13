@@ -1,6 +1,8 @@
-base=07f00ac13a5179ef69a2360f79c9fc41f179a73f
+base=c7ffb6d55de272528fb249ab7a8eb98ab7879997
+static/rakurs-v7-model.js
 static/rakurs-trend-routes.js
-static/app-parallel-twin-20261125.js
+static/rakurs-equipment-routes.js
 static/app.js
 static/app-stable-20261124.js
+static/app-parallel-twin-20261125.js
 templates/index.html
