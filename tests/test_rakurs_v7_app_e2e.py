@@ -2580,6 +2580,8 @@ def run():
                             assert page.locator(".product-weather-history .weather-stat").count()>=6
                             assert "NASA POWER" in page.locator(".product-weather-history").inner_text()
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
+                            assert page.locator(".product-weather-history [data-calendar-state]").count()==2
+                            assert page.locator(".product-weather-history [data-weather-calendar]").get_attribute("data-expected-hours")=="2"
                             import csv as weather_csv
                             with page.expect_download() as nasa_export:
                                 page.locator(".product-weather-history").get_by_role("button",name="Експорт CSV",exact=True).click()
@@ -2595,6 +2597,9 @@ def run():
                             page.wait_for_selector(".product-cams-history .weather-stat")
                             assert "Доповнений ряд" in page.locator(".product-cams-history").inner_text()
                             assert page.locator(".product-cams-history .weather-hourly tbody tr").count()==1
+                            coverage=page.locator(".product-cams-history [data-weather-coverage]")
+                            assert coverage.all_text_contents()==["1","1","1","0"]
+                            assert page.locator(".product-cams-history [data-weather-calendar]").get_attribute("data-expected-hours")=="1"
                             with page.expect_download() as cams_export:
                                 page.locator(".product-cams-history").get_by_role("button",name="Експорт CSV",exact=True).click()
                             with cams_export.value.path().open(encoding="utf-8-sig",newline="") as stream:
