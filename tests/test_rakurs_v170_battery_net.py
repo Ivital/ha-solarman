@@ -77,6 +77,42 @@ class BatteryNetTests(unittest.TestCase):
         db.rollback.assert_called_once()
         db.close.assert_called_once()
 
+    def test_hourly_counter_vs_gross_vs_net(self):
+        stamps=range(0,10801,60)
+        power=streams([-3]*181,[2]*181,stamps)
+        cal=[(at(3600*i),at(3600*i+3600),str(i),str(i)) for i in range(3)]
+        reading={"state":"estimated","value":D("1.5"),"covered_seconds":3600}
+        data={(slot,k):[reading]*3 for slot in (1,2) for k in ("battery_charge_total","battery_discharge_total")}
+        data[2,"battery_charge_total"][1]={"state":"missing","value":None,"covered_seconds":0}
+        hours=battery_branch_calendar(cal,data,{})["buckets"]
+        r=net.battery_common_hours(power,hours,T,at(9000))
+        self.assertEqual([h["state"] for h in r["hours"]],["matched","counter_gap","unfinished"])
+        self.assertEqual((r["matched"],r["estimated"],r["excluded"]),(1,1,2))
+        self.assertAlmostEqual(r["totals"]["counter_minus_gross"],D(1))
+        self.assertAlmostEqual(r["totals"]["opposing_turnover"],D(4))
+        self.assertAlmostEqual(r["totals"]["net_charge"],D(1))
+        self.assertEqual(r["totals"]["net_discharge"],0)
+        self.assertIsNone(r["hours"][1]["counter_minus_gross"])
+        power[1,"battery"][25]=(at(1500),D("NaN"))
+        bad=net.battery_common_hours(power,hours,T,at(9000))
+        self.assertEqual(bad["hours"][0]["state"],"power_gap")
+        self.assertIsNone(bad["totals"])
+        with self.assertRaises(ValueError):
+            net.battery_common_hours(power,hours[::-1],T,at(9000))
+
+    def test_clock_change_and_idle_battery(self):
+        for day,n in ((datetime(2026,3,29),23),(datetime(2026,10,25),25)):
+            cal=web.profile_bounds(day,"day")
+            opening,closing=cal[0][0],cal[-1][1]
+            reading={"state":"exact","value":D(0),"covered_seconds":3600}
+            data={(slot,k):[reading]*n for slot in (1,2) for k in ("battery_charge_total","battery_discharge_total")}
+            hours=battery_branch_calendar(cal,data,{})["buckets"]
+            power={(slot,"battery"):[(opening+timedelta(minutes=i),D(0)) for i in range(60*n+1)] for slot in (1,2)}
+            r=net.battery_common_hours(power,hours,opening,closing)
+            self.assertEqual(r["exact"],n)
+            self.assertEqual(r["totals"]["opposing_turnover"],0)
+            self.assertEqual(r["totals"]["counter_minus_gross"],0)
+
     def test_elapsed_battery_hours(self):
         cal=[(at(0),at(14400),"A","A")]
         reading={"state":"estimated","value":D(1),"covered_seconds":3600}

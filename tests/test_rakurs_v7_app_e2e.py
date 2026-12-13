@@ -567,7 +567,12 @@ class Handler(BaseHTTPRequestHandler):
                     net_throughput_kwh=28.466,gross_branch_throughput_kwh=30.442,
                     coverage_pct=97.31,opposing_flow_turnover_kwh=1.976,excluded_seconds=2324.16,
                     active_seconds=dict(charge=36000,discharge=18000,idle=30075.84),
-                    mean_active_charge_kw=2.1226,mean_active_discharge_kw=1.448,mean_signed_kw=-0.599)
+                    mean_active_charge_kw=2.1226,mean_active_discharge_kw=1.448,mean_signed_kw=-0.599,
+                    comparison=dict(method="battery_common_hours_v1",unit="kWh",physical_verified=False,
+                        same_snapshot=False,matched=1,exact=0,estimated=1,excluded=23,
+                        totals=dict(counter_charge="7",counter_discharge="3",gross_charge="7.1",
+                            gross_discharge="3.2",net_charge="6.1",net_discharge="2.2",
+                            counter_minus_gross="-0.3",opposing_turnover="2")))
             if args.get("net")==["1"]:
                 data["common_energy_estimate"]={"state":"estimated","estimated":True,"aggregation_verified":False,
                     "net_charge_kwh":21.226,"net_discharge_kwh":7.240,"net_throughput_kwh":28.466,
@@ -2215,6 +2220,8 @@ def run():
                             assert "не виміряні втрати" in battery_analytics.inner_text()
                             assert "1,976" in battery_analytics.inner_text()
                             assert "1,448 кВт" in battery_analytics.inner_text()
+                            assert battery_analytics.locator(".battery-common-hours [data-turnover] strong").all_text_contents()==[
+                                "10 кВт·год","10,3 кВт·год","8,3 кВт·год","-0,3 кВт·год","2 кВт·год"]
                             assert any(urlsplit(path).path=="/api/v1/battery/analytics" and
                                        parse_qs(urlsplit(path).query).get("net")==["battery-v1"] for verb,path in server.calls)
                             for period in ("month","year"):

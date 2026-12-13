@@ -2428,7 +2428,8 @@ def battery_analytics():
                                                "method":"battery_two_branch_net_v1"}
             else:
                 report["battery_net_estimate"]=load_day(open_db,devices,buckets[0][0],buckets[-1][1],
-                                                         capacity,battery_only=True)
+                                                         capacity,battery_only=True,
+                                                         counter_hours=report["buckets"] if branch else None)
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
             LOGGER.warning("Independent battery estimate unavailable")
             report["battery_net_estimate"]={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
