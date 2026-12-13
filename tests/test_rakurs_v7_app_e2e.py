@@ -2582,6 +2582,7 @@ def run():
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
                             assert page.locator(".product-weather-history [data-calendar-state]").count()==2
                             assert page.locator(".product-weather-history [data-weather-calendar]").get_attribute("data-expected-hours")=="2"
+                            assert page.locator(".product-weather-history [data-weather-risk=month]").count()==1
                             weather=page.locator(".product-weather-history")
                             weather.locator("[data-weather-chart='wind_ms'] .product-echarts[data-engine='echarts']").wait_for()
                             weather.locator("[data-weather-chart='precipitation_mm'] .product-echarts[data-engine='echarts']").wait_for()
@@ -2603,7 +2604,14 @@ def run():
                             assert all(r["source"]=="NASA POWER" for r in nasa_rows)
                             assert all(r["complete_value"]=="0" and r["available_value"]=="0" for r in nasa_rows if r["field"]=="ghi_wh_m2")
                             assert all(r["complete_value"]=="" and r["available_value"]=="" for r in nasa_rows if r["field"]=="wind_ms")
+                            weather.locator("select").first.select_option("day")
+                            weather.locator("[data-weather-risk=day]").wait_for()
+                            assert weather.locator("[data-risk-kind=ice]").get_attribute("data-risk-known")=="0"
+                            assert weather.locator("[data-risk-kind=cold]").get_attribute("data-risk-known")=="0"
+                            assert weather.locator("[data-risk-start][data-risk-ice=unknown][data-risk-cold=unknown]").count()==2
                             page.locator(".solar-tabs").get_by_role("button",name="Сонячний ресурс",exact=True).click()
+                            assert page.locator(".product-cams-history select").first.input_value()=="day"
+                            assert page.locator(".product-cams-history input[type=date]").input_value()==weather.locator("input[type=date]").first.input_value()
                             assert page.locator(".product-cams-history input[type=date]").input_value().startswith("2026-11-")
                             page.locator(".product-cams-history > summary").click()
                             page.wait_for_selector(".product-cams-history .weather-stat")
