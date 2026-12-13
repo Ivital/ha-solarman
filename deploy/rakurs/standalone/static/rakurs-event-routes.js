@@ -48,6 +48,7 @@ async function renderStateTimeline(host,cycle){
   async function refresh(){
     const token=++revision,start=end-Number(period.value)*3600000;
     lanes.replaceChildren();detail.replaceChildren();
+    lanes.dataset.historyStatus="loading";lanes.dataset.historyHours=period.value;
     const cache=new Map();
     async function records(s){
       const query="/history/range?"+new URLSearchParams({purpose:"state-timeline-v1",device:s.device,key:s.key,start:new Date(start).toISOString(),end:new Date(end).toISOString().replace(/Z$/,"999Z")});
@@ -101,6 +102,7 @@ async function renderStateTimeline(host,cycle){
         const cacheKey=s.device+"/"+s.key;
         if(!cache.has(cacheKey))cache.set(cacheKey,records(s));
         const points=await cache.get(cacheKey);if(!current(cycle)||token!==revision)return;
+        row.dataset.historySamples=String(points.length);row.dataset.historyDevice=s.device;row.dataset.historySignal=s.key;
         const trace=[];
         const input=points.map(p=>p.unit===s.unit?p:{...p,value_decimal:null});
         const durations=input.slice(1).map((p,i)=>Date.parse(p.observed_at_utc)-Date.parse(input[i].observed_at_utc)).filter(n=>n>0).sort((a,b)=>a-b);
@@ -127,11 +129,15 @@ async function renderStateTimeline(host,cycle){
           b.onclick=()=>{for(const el of lanes.querySelectorAll('[aria-pressed="true"]'))el.removeAttribute("aria-pressed");b.setAttribute("aria-pressed","true");inspect(s,points,p,ep);};
           track.appendChild(b);defaults.push({b,phase:p.phase,t:p.a});
         }
-      }catch(error){track.replaceChildren(element("small","",error.message||"Архів недоступний"));}
+      }catch(error){row.dataset.historyError="true";track.replaceChildren(element("small","",error.message||"Архів недоступний"));}
     }
     // Bound concurrent raw archive reads and stop obsolete selections.
-    for(let i=0;i<activeSpecs.length;i+=2){if(!current(cycle)||token!==revision)return;await Promise.all(activeSpecs.slice(i,i+2).map(drawSpec));}
-    if(current(cycle)&&token===revision)defaults.sort((a,b)=>Number(b.phase==="active")-Number(a.phase==="active")||Number(a.phase==="unknown")-Number(b.phase==="unknown")||b.t-a.t)[0]?.b.click();
+    if(Number(period.value)<=72)await Promise.all(activeSpecs.map(drawSpec));
+    else for(let i=0;i<activeSpecs.length;i+=2){if(!current(cycle)||token!==revision)return;await Promise.all(activeSpecs.slice(i,i+2).map(drawSpec));}
+    if(current(cycle)&&token===revision){
+      lanes.dataset.historyStatus=lanes.querySelector("[data-history-error]")?"partial":"ready";
+      defaults.sort((a,b)=>Number(b.phase==="active")-Number(a.phase==="active")||Number(a.phase==="unknown")-Number(b.phase==="unknown")||b.t-a.t)[0]?.b.click();
+    }
   }
   apply.onclick=()=>{
     const m=metrics.find(x=>x.signal_key===metric.value),values=[threshold,hyst,delay,gap].map(i=>i.value.trim()===""?NaN:Number(i.value));
@@ -348,7 +354,7 @@ async function renderEvents(cycle) {
     deviceCard.childNodes[0].textContent = String(pageIndex*50+items.length)+(events.value.has_more?"+":"");
     if (!items.length) {
       deviceBody.appendChild(createEmpty("Подій обладнання поки немає",
-        "Для цього пристрою у MySQL немає зафіксованих повідомлень чи аварій."));
+        "За вибраними фільтрами немає записів. Це не доводить відсутності аварій."));
     }
     for (const record of items) {
       const row = element("article", "event-row");row.dataset.eventId=record.id;
