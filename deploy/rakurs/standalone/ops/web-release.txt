@@ -1,7 +1,7 @@
-base=e48fc0bfac488d861bb94abdc8a8f5884070cb35
-alert_monitor.py
+base=2e372a12d9da878ec370e787c48915107981355d
+archive_integrity.py
 app.py
-static/rakurs-event-routes.js
+static/rakurs-register-routes.js
 static/app.js
 static/app-stable-20261124.js
 static/app-parallel-twin-20261125.js
