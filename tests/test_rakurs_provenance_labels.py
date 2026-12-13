@@ -89,8 +89,12 @@ class PublicPresentationTests(unittest.TestCase):
         ):
             with self.subTest(invalid=invalid):
                 self.assertNotIn(invalid, code)
-        self.assertIn("FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id", code)
-        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", code)
+        bms = code.split("def bms_latest_records(",1)[1].split('@app.get("/api/v1/bms/cells")',1)[0]
+        self.assertIn("FROM rakurs_samples mx FORCE INDEX (PRIMARY)", bms)
+        self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=%s", bms)
+        self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1", bms)
+        self.assertNotIn("mx.signal_id=s.id", bms)
+        self.assertNotIn("mx.quality=", bms)
         selected = code.split("def current_selected_signal_rows(",1)[1].split('@app.get("/")',1)[0]
         self.assertIn("m.device_id=%s AND m.signal_id=s.id", selected)
         self.assertIn("AND m.observed_at_utc=(SELECT mx.observed_at_utc", selected)
