@@ -3689,6 +3689,7 @@ def solar_calendar():
     devices = parallel_registered_devices()
     ids = tuple(d["id"] for d in devices)
     days = {}
+    now=datetime.now(timezone.utc).replace(tzinfo=None)
     if ids:
         # UTC hour buckets remain distinct during the autumn clock change.
         utc_bounds = tuple(d.astimezone(timezone.utc).replace(tzinfo=None) for d in (opening, following))
@@ -3698,15 +3699,16 @@ def solar_calendar():
             "HOUR(m.observed_at_utc) ORDER BY m.observed_at_utc DESC) AS ordinal "
             "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
             "WHERE s.signal_key='pv_energy_today' AND m.quality='good' AND m.value_decimal>=0 "
-            "AND m.observed_at_utc >= %s AND m.observed_at_utc < %s AND m.device_id IN ("
+            "AND m.observed_at_utc >= %s AND m.observed_at_utc < %s AND m.observed_at_utc <= %s AND m.device_id IN ("
             + ",".join(["%s"]*len(ids)) + ")) SELECT device_id,observed_at_utc,value_decimal "
-            "FROM ranked WHERE ordinal=1 ORDER BY observed_at_utc", utc_bounds + ids)
+            "FROM ranked WHERE ordinal=1 ORDER BY observed_at_utc", utc_bounds + (now,) + ids)
         slots = {d["id"]:str(d["slot_no"]) for d in devices}
         for row in hourly:
             local_day = row["observed_at_utc"].replace(tzinfo=timezone.utc).astimezone(zone).date().isoformat()
             item = days.setdefault(local_day, {}).setdefault(slots[row["device_id"]], {"hours":0})
             item["hours"] += 1
             item["kwh"] = row["value_decimal"]
+            item["last_at_utc"] = row["observed_at_utc"]
     # Historical specific yield depends on confirmed physical DC capacity,
     # not on permission to send coordinates to an external weather provider.
     from .pv_profile import load as load_profile
@@ -3723,15 +3725,45 @@ def solar_calendar():
             kwp={str(i["slot"]):i["kwp"] for i in topology_summary(topology)["inverters"] if i["kwp"]>0}
     except (OSError,ValueError,TypeError,KeyError):
         kwp={}
-    return jsonify(serialize({"days":days, "kwp":kwp}))
+    coverage={}
+    for i in range((following.date()-opening.date()).days):
+        local=opening+timedelta(days=i)
+        lo=local.astimezone(timezone.utc).replace(tzinfo=None)
+        hi=(local+timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
+        key=local.date().isoformat()
+        expected=int((hi-lo).total_seconds()/3600)
+        elapsed=max(0,min(expected,int((now-lo).total_seconds()//3600)))
+        row=days.get(key,{})
+        # A present partial UTC hour is not a completed hour.
+        slots={}
+        for slot in ("1","2"):
+            r=row.get(slot,{})
+            last=r.get("last_at_utc")
+            active=last is not None and last.replace(minute=0,second=0,microsecond=0)+timedelta(hours=1)>now
+            count=max(0,r.get("hours",0)-int(active))
+            slots[slot]={"recorded_completed_hours":count,"missing_completed_hours":max(0,elapsed-count)}
+        state="future" if lo>now else "ongoing" if now<hi else "complete" if all(x["recorded_completed_hours"]==expected for x in slots.values()) else "missing" if not row else "partial"
+        coverage[key]={"state":state,"calendar_hours":expected,"completed_hours":elapsed,"slots":slots}
+    return jsonify(serialize({"days":days,"kwp":kwp,"coverage":coverage,"as_of_utc":now,
+        "method":"latest_daily_counter_observation_v1","physical_energy_verified":False}))
 
 
 @app.get("/api/v1/weather/status")
 def weather_source_status():
     from .weather_status import report
-    from .pv_forecast import forecast_readiness
+    from .pv_forecast import forecast_readiness,peek_forecast,load_config as load_pv_config
     result=report()
     result["pv_forecast_readiness"]=forecast_readiness()
+    forecast=peek_forecast()
+    try:
+        config=load_pv_config()
+        provider=config.get("provider") if config else None
+    except (OSError,ValueError,TypeError,KeyError):
+        provider=None
+    # Never return configuration, credentials or raw payloads.
+    result["pv_forecast"]={k:forecast.get(k) for k in ("state","provider","common_hours","complete","updated_at_utc","model_cycle_utc","cache_age_seconds","refresh_error")}
+    result["pv_forecast"]["configured_provider"]=provider
+    result["pv_forecast"]["provider_requests"]=False
     return jsonify(result)
 
 
@@ -4056,7 +4088,7 @@ def solar_poa_compare():
         return jsonify({"state":"unavailable","years":list(years)})
 
 
-def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics):
+def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_location=None):
     """Provisional site totals on the intersection of exact hourly windows.
 
     Same archived forecast issue for both branches, complete counter boundaries,
@@ -4073,6 +4105,7 @@ def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics):
     excluded={}
     pairs=[]
     completed=0
+    daylight_starts=set()
     predicted_positive=matched_predicted_positive=0
     def reject(reason):
         excluded[reason]=excluded.get(reason,0)+1
@@ -4080,6 +4113,10 @@ def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics):
         stamp=int(lo.replace(tzinfo=timezone.utc).timestamp())
         if hi.replace(tzinfo=timezone.utc).timestamp()>now:continue
         completed+=1
+        if site_location is not None:
+            from .solar_resource import sun_vector
+            if any(sun_vector(stamp+minute*60,*site_location)[2]>0 for minute in range(2,60,5)):
+                daylight_starts.add(lo)
         pred=[predictions.get((s,stamp)) for s in (1,2)]
         if any(p is None for p in pred):
             reject("missing_pair_forecast");continue
@@ -4120,8 +4157,16 @@ def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics):
         "predicted_positive_coverage_pct":coverage,
         "physical_model":physical_model,"orientation_state":diagnostics.get("orientation_state"),
         "physical_boundary_verified":False,"calibration_ready":False,"automatic_adjustment":False}
+    light=[p for p in pairs if p["start"] in daylight_starts]
+    ln=len(light);la=sum(p["archive_kwh"] for p in light);lf=sum(p["forecast_kwh"] for p in light)
+    le=sum(abs(p["error_kwh"]) for p in light)
+    daylight={"state":"location_unavailable" if site_location is None else "available" if ln else "no_matched_hours",
+        "method":"geometric_sun_up_5minute_midpoints","completed_hours":len(daylight_starts) if site_location is not None else None,
+        "matched_hours":ln,"archive_kwh":la if ln else None,"forecast_kwh":lf if ln else None,
+        "mae_kwh":le/ln if ln else None,"rmse_kwh":sqrt(sum(p["error_kwh"]**2 for p in light)/ln) if ln else None,
+        "bias_kwh":(lf-la)/ln if ln else None,"wape_pct":100*le/la if ln and la>0 else None}
     return {"state":"available" if n else "no_matched_hours",
-        "method":"same_issue_exact_hour_pair_counter_estimate_v1","completed_hours":completed,
+        "daylight":daylight,"method":"same_issue_exact_hour_pair_counter_estimate_v1","completed_hours":completed,
         "matched_hours":n,"excluded":excluded,"max_counter_gap_seconds":300,
         "physical_pair_registered":physical_pair,"aggregation_verified":False,"physical_boundary_verified":False,
         "archive_kwh":actual if n else None,"forecast_kwh":forecast if n else None,
@@ -4132,7 +4177,7 @@ def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics):
         "calibration":calibration,"pairs":pairs}
 
 
-def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band="all",diagnostics=None):
+def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band="all",diagnostics=None,site_location=None):
     """Only complete measured-archive counter windows and prior forecasts."""
     from math import sqrt
     slots={d["slot_no"]:d["id"] for d in devices}
@@ -4171,7 +4216,7 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_ba
                        "pairs":pairs})
     return {"state":"available" if any(a["matched_hours"] for a in result) else "no_matched_hours",
             "minimum_lead_hours":3,"lead_band":lead_band,"archive_provenance_verified":False,"arrays":result,
-            "site":pv_site_accuracy(result,buckets,devices,predictions,now,diagnostics or {})}
+            "site":pv_site_accuracy(result,buckets,devices,predictions,now,diagnostics or {},site_location)}
 
 @app.get("/api/v1/weather/pv-forecast/accuracy")
 def independent_pv_forecast_accuracy():
@@ -4193,7 +4238,13 @@ def independent_pv_forecast_accuracy():
         for d in devices:
             for r in hourly_counter_rows(d["id"],["pv_energy_total"],buckets):
                 counters[(d["id"],int(r["bucket"]))]=r
-    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band,diagnostics)
+    from .solar_forecast import load_config as load_site_config
+    try:
+        site=load_site_config()
+        location=(site["latitude"],site["longitude"]) if site else None
+    except (OSError,ValueError,TypeError,KeyError):
+        location=None
+    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band,diagnostics,location)
     return jsonify(serialize({"date":day.date().isoformat(),"from_date":first.date().isoformat(),
         "days":days,"history_state":state,"history_diagnostics":diagnostics,**report}))
 

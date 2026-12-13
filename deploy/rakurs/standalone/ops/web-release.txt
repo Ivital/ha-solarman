@@ -1,4 +1,4 @@
-base=ea19cf5a2334b8c5a3da27b3dc62d5e83e06d923
+base=80c6fd56ef61c433d060926e6e85e258bcc956a3
 app.py
 static/rakurs-equipment-routes.js
 static/app.js
