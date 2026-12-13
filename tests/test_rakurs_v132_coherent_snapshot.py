@@ -89,6 +89,73 @@ class CoherentSnapshotTests(unittest.TestCase):
         load.assert_called_once()
         pause.assert_not_called()
 
+    def test_request_stays_on_first_wide_batch_while_decoder_catches_up(self):
+        from test_rakurs_v100_wide_snapshot import fixture
+        devices,batch,frames,raw,evidence,now=fixture(True)
+        for d in devices:
+            d["device_key"]="deye_inverter_"+str(d["id"])
+        calls=[]
+        elapsed=0
+        def pause(delay):
+            nonlocal elapsed
+            elapsed+=delay
+        def query(sql,params):
+            calls.append(sql)
+            if sql.startswith("SELECT poll_uid"):
+                self.assertEqual(len(calls),1,"must not chase a newer batch")
+                return [{"poll_uid":batch+"_01"}]
+            if sql.startswith("SELECT p.poll_uid"):
+                self.assertEqual(params,tuple(f["poll_uid"] for f in frames))
+                return frames if elapsed else frames[:1]
+            if sql.startswith("SELECT frame_id"):
+                self.assertEqual(params,(1,2,3,4))
+                return raw
+            self.assertIn("rakurs_decoded_evidence",sql)
+            self.assertEqual(params[:4],(1,2,3,4))
+            self.assertIn("p3_0208",params)
+            return evidence if elapsed>=2.35 else [r for r in evidence if r["device_id"]==1]
+        result=p.load_live_paired_snapshot(query,devices,clock=lambda:now+timedelta(seconds=elapsed),
+                                           pause=pause,site_fields=True)
+        self.assertEqual(result["core_state"],"available")
+        self.assertEqual(result["batch_id"],batch)
+        self.assertEqual(result["read_attempts"],5)
+        self.assertEqual([r["state"] for r in result["publication_trace"]],
+                         ["incomplete_batch"]+["awaiting_core_evidence"]*3+["available"])
+        self.assertEqual(set(result["publication_trace"][1]["missing"]["2"]),set(p.CORE_KEYS))
+        self.assertEqual(len(calls),14)
+        self.assertEqual(result["core"]["deye_inverter_2"]["load_power"]["paired_batch_id"],batch)
+
+    def test_pending_identity_and_wire_failures_never_publish(self):
+        pending=report()
+        pending["devices"][0]["fields"]={}
+        for second,expected in [(dict(report(),batch_id="v100p_"+"f"*32),"invalid_batch_identity"),
+                                (p.unavailable("wire_verification_failed",pending["batch_id"]),"wire_verification_failed")]:
+            with patch.object(p,"load_paired_snapshot",side_effect=[pending,second]) as load:
+                result=p.load_live_paired_snapshot(Mock(),[],clock=lambda:T,pause=Mock())
+                self.assertEqual(load.call_args.kwargs["batch_uid"],pending["batch_id"]+"_04")
+                self.assertEqual(result["state"],expected)
+                self.assertNotIn("core",result)
+                self.assertEqual(result["core_state"],"unavailable")
+
+    def test_stale_while_waiting_and_time_budget(self):
+        from test_rakurs_v100_wide_snapshot import fixture
+        devices,batch,frames,raw,evidence,now=fixture(True)
+        for d in devices:
+            d["device_key"]="deye_inverter_"+str(d["id"])
+        start=frames[0]["captured_at_utc"]+timedelta(seconds=119.9)
+        query=Mock(side_effect=[[{"poll_uid":batch+"_04"}],frames,raw,[],frames,raw,evidence])
+        result=p.load_live_paired_snapshot(query,devices,clock=Mock(side_effect=[start,start+timedelta(seconds=.35)]),
+                                           pause=Mock())
+        self.assertEqual(result["state"],"stale_or_invalid_time")
+        self.assertNotIn("core",result)
+        pending=p.unavailable("incomplete_batch",batch)
+        with patch.object(p,"load_paired_snapshot",return_value=pending), \
+             patch("time.monotonic",side_effect=[0,5.9,5.9]):
+            pause=Mock()
+            result=p.load_live_paired_snapshot(Mock(),[],clock=lambda:T,pause=pause)
+            self.assertEqual(result["read_attempts"],1)
+            pause.assert_not_called()
+
     def test_independent_core_is_separate_and_not_a_fallback(self):
         devices = [{"device_key": "deye_inverter_1", "values": {
             "battery_soc": {"observed_at_utc": T-timedelta(seconds=12)}, "battery_voltage": {"value_decimal": 52}}}]
