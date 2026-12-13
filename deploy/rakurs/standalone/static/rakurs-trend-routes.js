@@ -267,7 +267,8 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
     const card=element("article","product-comparison-card product-comparison-full");
     card.dataset.historyMode=mode;
     if(!paired&&!aligned)card.appendChild(element("p","subtle","Час вимірювань може відрізнятися."));
-    const lines=devices.map((d,i)=>({label:deviceLabel(d,i),key:metric[0],slot:Number(d.slot_no),points:results[i].status==="fulfilled"?(results[i].value.points||[]):[],failed:results[i].status!=="fulfilled"}));
+    // Attribute only measured inverter series. Forecasts and site totals have separate scopes.
+    const lines=devices.map((d,i)=>({label:deviceLabel(d,i),key:metric[0],slot:Number(d.slot_no),device_key:d.device_key,points:results[i].status==="fulfilled"?(results[i].value.points||[]):[],failed:results[i].status!=="fulfilled"}));
     const units=[...new Set(lines.flatMap(l=>l.points.map(p=>p.unit).filter(Boolean)))];
     if(units.length>1)card.appendChild(createEmpty("Різні одиниці вимірювання","Порівняння потребує однакових одиниць."));
     else {
