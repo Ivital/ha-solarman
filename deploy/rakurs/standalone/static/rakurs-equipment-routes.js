@@ -2254,6 +2254,27 @@ function renderBatteryAnalytics(cycle,host,devices,passport,context){
       }
       add(out,tiles,element("p","subtle",s.matched_intervals+" / "+s.expected_intervals+" узгоджених годин · "+s.exact_intervals+" точних · "+s.estimated_intervals+" оцінених · "+fmt(s.coverage_pct)+"% покриття. Пропуски не екстраполюються."),solarExportButton(data,"battery-analytics"));
       if(daily&&netAvailable){
+        const v=net.comparison;
+        if(v?.method==="battery_common_hours_v1"&&v.unit==="kWh"&&v.physical_verified===false&&v.same_snapshot===false){
+          const panel=element("div","battery-common-hours"),stats=element("div","weather-stats");
+          add(panel,element("h3","","Оборот АКБ за спільні години"),
+            element("p","subtle","Враховано "+v.matched+" год. Точні межі лічильників — "+v.exact+", оцінені — "+v.estimated+". Виключено годин — "+v.excluded+". Потрібні чотири прирости та покриття обох гілок за всю годину."));
+          const t=v.totals;
+          const fields=["counter_charge","counter_discharge","gross_charge","gross_discharge","net_charge","net_discharge","counter_minus_gross","opposing_turnover"];
+          if(v.matched>0&&t&&fields.every(k=>["string","number"].includes(typeof t[k])&&String(t[k]).trim()!==""&&Number.isFinite(Number(t[k])))){
+            for(const [key,label,value] of [
+              ["counter","Валовий оборот за лічильниками",Number(t.counter_charge)+Number(t.counter_discharge)],
+              ["gross","Валовий оборот за потужністю",Number(t.gross_charge)+Number(t.gross_discharge)],
+              ["net","Оборот спільної АКБ",Number(t.net_charge)+Number(t.net_discharge)],
+              ["counter_minus_gross","Лічильники мінус валовий інтеграл",t.counter_minus_gross],
+              ["opposing_turnover","Взаємне погашення потоків",t.opposing_turnover]]){
+              const tile=element("div","weather-stat");tile.dataset.turnover=key;
+              add(tile,element("small","",label),element("strong","",fmt(value,6)+" кВт·год"));stats.appendChild(tile);
+            }
+            add(panel,stats,element("p","subtle","Спільний оборот визначено після додавання потужностей зі знаком. Взаємне погашення потоків не є втратами. Часові межі однакові, знімки БД окремі."));
+          }else panel.appendChild(element("p","subtle","Немає спільних повних годин для порівняння."));
+          out.appendChild(panel);
+        }
         const activity=element("div","weather-stats"),a=net.active_seconds;
         const hours=x=>x==null?null:Number(x)/3600;
         for(const [label,value,unit] of [["Заряд",hours(a.charge),"год"],["Розряд",hours(a.discharge),"год"],["Без обміну",hours(a.idle),"год"],["Без покриття",hours(net.excluded_seconds),"год"],["Середня потужність під час заряду",net.mean_active_charge_kw,"кВт"],["Середня потужність під час розряду",net.mean_active_discharge_kw,"кВт"],["Середня зі знаком за весь покритий час",net.mean_signed_kw,"кВт"]]){

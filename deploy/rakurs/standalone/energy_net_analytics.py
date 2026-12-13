@@ -48,7 +48,65 @@ def summarize(result,capacity):
     return out
 
 
-def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False,include_load_profile=False,battery_only=False):
+def battery_common_hours(streams, calendar, lo, cutoff):
+    """Compare counter increments to gross power, never to net battery energy.
+
+    Separate read transactions. Only completed calendar hours with four
+    counter increments and uninterrupted joint power support qualify.
+    """
+    from bisect import bisect_left, bisect_right
+    from datetime import timedelta
+    from .energy_common_window import battery_net_report
+
+    stamps = {k: [t for t, _ in points] for k, points in streams.items()}
+    keys = ("counter_charge", "counter_discharge", "gross_charge", "gross_discharge",
+            "net_charge", "net_discharge", "counter_minus_gross", "opposing_turnover")
+    totals = dict.fromkeys(keys, D(0))
+    rows = []
+    cursor = lo
+    matched = exact = 0
+    for hour in calendar:
+        start, end = hour["start"], hour["end"]
+        if start != cursor or end-start != timedelta(hours=1) or end-lo > timedelta(hours=25):
+            raise ValueError("Invalid battery calendar axis")
+        cursor = end
+        row = dict(start=start, end=end, counter_state=hour["state"], power_seconds=None,
+                   **dict.fromkeys(keys))
+        rows.append(row)
+        if end > cutoff:
+            row["state"] = "unfinished"
+            continue
+        # Preserve the bracketing sample and rejected-sample barriers on both sides.
+        window = {k: streams[k][max(0, bisect_right(ts,start)-1):bisect_left(ts,end)+1]
+                  for k, ts in stamps.items()}
+        power = battery_net_report(window,start,end)
+        row["power_seconds"] = power["covered_seconds"]
+        energy = hour.get("energy")
+        if (hour["state"] not in ("estimated","exact") or not energy or
+                energy["seconds"] != 3600 or hour["matched_hours"] != 1):
+            row["state"] = "counter_gap"
+            continue
+        if power["covered_seconds"] != 3600:
+            row["state"] = "power_gap"
+            continue
+        c, d = energy["charge_kwh"], energy["discharge_kwh"]
+        gc, gd = power["gross_branch_charge_kwh"], power["gross_branch_discharge_kwh"]
+        nc, nd = power["net_charge_kwh"], power["net_discharge_kwh"]
+        if min(c,d) < 0 or abs((gc-nc)-(gd-nd)) > D("1e-9"):
+            raise ValueError("Invalid battery flow accounting")
+        matched += 1
+        exact += int(hour["state"] == "exact")
+        row["state"] = "matched"
+        for key,value in zip(keys,(c,d,gc,gd,nc,nd,c+d-gc-gd,power["opposing_flow_turnover_kwh"])):
+            row[key] = value
+            totals[key] += value
+    return dict(method="battery_common_hours_v1", unit="kWh", matched=matched,
+                exact=exact, estimated=matched-exact, excluded=len(rows)-matched,
+                physical_verified=False, same_snapshot=False, hours=rows,
+                totals=totals if matched else None)
+
+
+def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False,include_load_profile=False,battery_only=False,counter_hours=None):
     """Isolated read-only consistent snapshot; bounded query and row budgets.
 
     Keep the ordinary battery endpoint's transaction and counters untouched.
@@ -94,6 +152,8 @@ def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False,include_l
             streams={k:query_common_points(query,b,lo,hi,source_cutoff,strict_span=True)
                      for k,b in selected.items() if k[1]=="battery"}
             result=battery_net_report(streams,lo,hi,capacity)
+            if counter_hours is not None:
+                result["comparison"]=battery_common_hours(streams,counter_hours,lo,hi)
         else:
             result=audit(query,devices,lo,hi,common_only=True,include_hours=False,
                          source_cutoff=source_cutoff,include_load_profile=include_load_profile)
