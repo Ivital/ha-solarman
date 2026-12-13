@@ -1690,7 +1690,7 @@ def field_history_device():
     return next((d for d in parallel_registered_devices() if d.get("slot_no")==1),None)
 
 
-def field_history_payload(device,key,start,end,*,auto=False,before=None,around=None):
+def field_history_payload(device,key,start,end,*,auto=False,before=None,around=None,page_size=MAX_HISTORY):
     field=FIELD_HISTORY_KEYS[key]
     _,label,source_unit,unit=LIVE_FIELD_REPORTS[field]
     meta={"points":[],"truncated":False,"sample_count":0,"resolution":"raw",
@@ -1752,9 +1752,9 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
     if not auto:
         extra=" AND m.observed_at_utc<%s" if before is not None else ""
         data=rows(select+where+extra+" ORDER BY m.observed_at_utc DESC LIMIT %s",
-                  (unit,)+params+((before,) if before is not None else ())+(MAX_HISTORY+1,))
-        truncated=len(data)>MAX_HISTORY
-        points=list(reversed(data[:MAX_HISTORY]))
+                  (unit,)+params+((before,) if before is not None else ())+(page_size+1,))
+        truncated=len(data)>page_size
+        points=list(reversed(data[:page_size]))
         return dict(meta,points=serialize(points),sample_count=len(points),truncated=truncated,
                     next_before=serialize(points[0]["observed_at_utc"]) if truncated and points else None)
     count=one("SELECT COUNT(*) AS n"+where,params)
@@ -4317,6 +4317,10 @@ def history_range():
         if request.args.get("method")=="aligned-v1" and request.args.get("format")=="common-compact-v1":
             payload=timed_stage("commonpack",compact_common_history,payload)
         return jsonify(payload)
+    timeline = request.args.get("purpose") == "state-timeline-v1"
+    if timeline and (seconds > 7*86400+0.001 or request.args.get("around") or request.args.get("resolution") or request.args.get("net")):
+        abort(400,description="Історія станів: сирі записи, до 7 діб")
+    page_size = 5000 if timeline else MAX_HISTORY
     around=checked_utc("around") if request.args.get("around") else None
     before=checked_utc("before") if request.args.get("before") else None
     if before is not None and not start<before<=end:
@@ -4326,7 +4330,7 @@ def history_range():
     if key in FIELD_HISTORY_KEYS:
         return jsonify({"data_source":"mysql",**field_history_payload(
             field_history_device(),key,start,end,auto=request.args.get("resolution")=="auto" and before is None,
-            before=before,around=around)})
+            before=before,around=around,page_size=page_size)})
     selected = selected_overview_device_id()
     if selected is None:
         return jsonify({"data_source":"mysql","signal_key":key,
@@ -4353,9 +4357,9 @@ def history_range():
         "AND m.observed_at_utc >= %s AND m.observed_at_utc <= %s "
         + ("AND m.observed_at_utc < %s " if before is not None else "") +
         "ORDER BY m.observed_at_utc DESC LIMIT %s",
-        (selected,key,start,end)+((before,) if before is not None else ())+(MAX_HISTORY+1,))
-    truncated=len(data)>MAX_HISTORY
-    result=data[:MAX_HISTORY]
+        (selected,key,start,end)+((before,) if before is not None else ())+(page_size+1,))
+    truncated=len(data)>page_size
+    result=data[:page_size]
     result.reverse()
     return jsonify({"data_source":"mysql","signal_key":key,
                     "points":serialize(result),"truncated":truncated,
@@ -4419,7 +4423,17 @@ def events():
     device = request.args.get("device","")
     if device and not KEY_RE.fullmatch(device):
         abort(400,description="Некоректний пристрій")
+    cursor_mode = request.args.get("method") == "keyset-v1"
+    if cursor_mode and offset:
+        abort(400,description="Курсорна пагінація не використовує OFFSET")
+    search = request.args.get("q","").strip()
+    if len(search)>120 or any(ord(c)<32 for c in search):
+        abort(400,description="Некоректний пошук подій")
     filters, args = [], []
+    if search:
+        literal = "%" + search.replace("!","!!").replace("%","!%").replace("_","!_") + "%"
+        filters.append("(e.message LIKE %s ESCAPE '!' OR e.event_code LIKE %s ESCAPE '!')")
+        args.extend((literal,literal))
     if device:
         filters.append("d.device_key=%s"); args.append(device)
     if severity:
@@ -4429,6 +4443,35 @@ def events():
         filters.append("e.observed_at_utc >= %s"); args.append(checked_utc("start"))
     if request.args.get("end"):
         filters.append("e.observed_at_utc <= %s"); args.append(checked_utc("end"))
+    if cursor_mode:
+        def unsigned(name, minimum):
+            raw=request.args.get(name,"")
+            if not re.fullmatch(r"[0-9]{1,20}",raw) or not minimum<=int(raw)<=18446744073709551615:
+                abort(400,description="Некоректний курсор подій")
+            return int(raw)
+        has_snapshot="snapshot" in request.args
+        has_id="before_id" in request.args
+        has_time="before_at" in request.args
+        if has_id!=has_time or (has_id and not has_snapshot):
+            abort(400,description="Неповний курсор подій")
+        snapshot=unsigned("snapshot",0) if has_snapshot else int(one("SELECT COALESCE(MAX(id),0) AS id FROM rakurs_device_events")["id"])
+        filters.append("e.id <= %s");args.append(snapshot)
+        if has_id:
+            before_id=unsigned("before_id",1)
+            if before_id>snapshot:
+                abort(400,description="Курсор поза межами вибірки")
+            before=checked_utc("before_at")
+            filters.append("(e.observed_at_utc < %s OR (e.observed_at_utc = %s AND e.id < %s))")
+            args.extend((before,before,before_id))
+        where="WHERE "+" AND ".join(filters)+" "
+        result=rows("SELECT /*+ MAX_EXECUTION_TIME(3500) */ e.id,e.observed_at_utc,e.severity,e.event_code,e.message,d.device_key "
+                    "FROM rakurs_device_events AS e JOIN rakurs_devices AS d ON d.id=e.device_id "
+                    +where+"ORDER BY e.observed_at_utc DESC,e.id DESC LIMIT %s",tuple(args)+(limit+1,))
+        items=[dict(r,id=str(r["id"])) for r in result[:limit]]
+        more=len(result)>limit
+        next_cursor={"before_at":items[-1]["observed_at_utc"],"before_id":items[-1]["id"]} if more else None
+        return jsonify(serialize(dict(data_source="mysql",method="keyset-v1",events=items,
+                                      snapshot=str(snapshot),limit=limit,has_more=more,next_cursor=next_cursor)))
     where = "WHERE "+" AND ".join(filters)+" " if filters else ""
     result = rows(
         "SELECT e.observed_at_utc,e.severity,e.event_code,e.message,"

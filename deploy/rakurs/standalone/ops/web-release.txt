@@ -1,6 +1,6 @@
-base=da550391e9c7d8ff98fa7cb70b03776561f6274d
-archive_integrity.py
-static/rakurs-equipment-routes.js
+base=e6c9f7eb0ca7bf5dfaecc6b07c1e403f5571859e
+app.py
+static/rakurs-event-routes.js
 static/app.js
 static/app-stable-20261124.js
 static/app-parallel-twin-20261125.js

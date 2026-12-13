@@ -1064,7 +1064,23 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/parallel/events":
             self.reply({"events": []})
         elif path == "/api/v1/events":
-            self.reply({"events": []})
+            if args.get("method")==["keyset-v1"]:
+                assert args.get("offset")==["0"]
+                if args.get("q")==["%_!"]:
+                    base_id=9007199254741100
+                    ids=list(range(base_id,base_id-51,-1))
+                    if args.get("before_id"):
+                        assert args["snapshot"]==[str(base_id)]
+                        assert args["before_at"]==["2026-11-24T12:00:00.123456Z"]
+                        ids=[i for i in ids if i<int(args["before_id"][0])]
+                    selected=ids[:50]
+                    items=[{"id":str(i),"observed_at_utc":"2026-11-24T12:00:00.123456Z","severity":"warning","event_code":"FIXTURE","message":"literal %_!","device_key":D1} for i in selected]
+                    more=len(ids)>50
+                    self.reply({"method":"keyset-v1","snapshot":str(base_id),"events":items,"has_more":more,"next_cursor":{"before_id":str(selected[-1]),"before_at":"2026-11-24T12:00:00.123456Z"} if more else None})
+                else:
+                    self.reply({"method":"keyset-v1","snapshot":"0","events":[],"has_more":False,"next_cursor":None})
+            else:
+                self.reply({"events":[]})
         else:
             self.reply({"error": "not implemented by test double"}, 404)
 
@@ -2848,12 +2864,30 @@ def run():
                                 from manual_rakurs_v173_controls import event_controls
                                 page.wait_for_function("()=>document.querySelectorAll('.event-filter select:nth-child(2) option').length===3")
                                 event_controls(page,lambda k,v:print(k,v))
+                                bar=page.locator(".event-filter")
+                                search=bar.get_by_label("Пошук подій")
+                                search.fill("%_!")
+                                bar.get_by_role("button",name="Знайти").click()
+                                page.wait_for_function("document.querySelectorAll('.events-list [data-event-id]').length===50")
+                                first=page.locator(".events-list [data-event-id]").evaluate_all("els=>els.map(e=>e.dataset.eventId)")
+                                assert len(set(first))==50
+                                bar.get_by_role("button",name="Далі",exact=True).click()
+                                page.wait_for_function("document.querySelectorAll('.events-list [data-event-id]').length===1")
+                                assert page.locator(".events-list [data-event-id]").get_attribute("data-event-id") not in first
+                                bar.get_by_role("button",name="Назад",exact=True).click()
+                                page.wait_for_function("document.querySelectorAll('.events-list [data-event-id]').length===50")
+                                assert page.locator(".events-list [data-event-id]").evaluate_all("els=>els.map(e=>e.dataset.eventId)")==first
+                                search.fill("")
+                                bar.get_by_role("button",name="Знайти").click()
+                                page.wait_for_function("document.querySelectorAll('.events-list [data-event-id]').length===0")
                             if (width,theme) in ((1440,"dark"),(390,"light")):
                                 from manual_rakurs_v166_channels import exercise
                                 exercise(page,"2026-11-25")
                                 page.locator(".channel-journal summary").click()
                             tl=page.locator(".state-timeline")
                             assert tl.locator(".state-key-observed").inner_text()=="Є архівні записи"
+                            assert tl.get_by_label("Період історії станів").locator("option[value=168]").count()==1
+                            assert page.get_by_label("Пошук подій").count()==1
                             assert "Проміжки без вимірювань" in tl.locator(".state-provenance").inner_text()
                             tl.locator(".state-active").first.click()
                             assert "81 %" in tl.locator(".state-detail > strong").inner_text()

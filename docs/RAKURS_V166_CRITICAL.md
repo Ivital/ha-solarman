@@ -428,3 +428,9 @@ Candidate #43/#44: conservative hourly NASA screen (cold precipitation <=1°C an
 2026-12-13 da550391 main CI 49161352738/49161352711 PASS, deploy PASS backup /var/backups/rakurs-web.O4I8oTi1, RAKURS-V166-WEB-20261213-224935.log. RAKURS-V166-WEATHER-COMPLETION-20261213-225000.log PASS: risk 24 known, 11 icing/5 cold flags; NASA year 72, CAMS year 204, duplicate 0; cumulative CSV 1541; 31/31 CAMS GHI and 21/31 wind nulls preserved, shared cursor and both-way context PASS, browser blocked=0 errors=0. Physical icing/snow and live overlapping-source case not established. G7 remains PARTIAL.
 
 Candidate #165/166/274: endpoint agreement before reduction, max 45 s, unknown edges and gaps, separate transitions, hourly coverage and bounded voltage loss/return candidates. No physical outage verification or persistent incident database. CI/live pending.
+
+## 23:01 · приймання #226 / журнал подій
+
+e6c9f7eb main CI 49162759876/49162759726 PASS; deploy PASS backup /var/backups/rakurs-web.P4Fuhz8Y; RAKURS-V166-GRID-TIMELINE-20261213-230103.log PASS 24/24 hours, 86400 s: normal 54803.220297, all_low 30411.276741, transition 43.691958, unknown 1141.811004; partial_low/outside_window 0, 4/4 events, browser errors=0 blocked=0. No physical outage verification.
+
+Candidate #268/275/279: raw 7-day state history, maximum 100000 records/series, 5000/page, two concurrent series, explicit retrospective rules. Literal equipment event search by code/message, stable (UTC,id) keyset and max-id insertion cutoff, no claim of immutable updates/deletes; legacy API retained. Operational monitor retention (#272) unchanged and still open. CI/live pending.
