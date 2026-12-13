@@ -1,6 +1,6 @@
 # V166–V174 · стан комплексного приймання на 13.12.2026
 
-На сервері підтверджено [2eeb1706](https://github.com/Ivital/ha-solarman/commit/2eeb1706970e698c461ebea715f632f564270413). G1–G8 залишаються частковими. Монітор встановлено, перший цикл перевірено.
+На сервері підтверджено [d0d925b5](https://github.com/Ivital/ha-solarman/commit/d0d925b5ed3c8b1d9122c410e46569d3e0c9e0f2) за прийманням #234 (оновлення poller; web залишається з #231). G1–G8 залишаються частковими. Монітор встановлено, перший цикл перевірено.
 
 Мета за планом v1.1 — простежити показники двох Deye від сирих кадрів через декодер, MySQL і розрахунок до 15 розділів інтерфейсу, подій і експорту. Для кожного пункту потрібні перевірка й результат із зазначенням версії. Фізичні висновки потребують незалежних вимірів.
 
@@ -452,3 +452,13 @@ Candidate: daily 03:30 Europe/Kyiv online SQLite backup, atomic publication, SHA
 2e372a12 CI_GATE=PASS; INCIDENT_BACKUP_INSTALL=PASS RAKURS-V166-INCIDENT-BACKUP-20261213-235103.log. First consistent verified backup 204 events (200 migrated previously), SHA256 93a8b8b06f0cc7839d05cd57115161328af1660d8aef8388528acad76d8e9373; timer enabled next 2026-12-14 03:30 EET; CORE_SERVICES_UNCHANGED PASS; MySQL writes/Modbus commands 0. Local backup only, off-host redundancy and retention not configured.
 
 Candidate #291/294/295/299/300: V105.3 reference address classes, exact binding and provenance, age budgets 300/600/120 s, focused work-mode, device-state, GEN config, relay and measurement fields. Do not infer physical port role or firmware semantics from address equality. Existing identity refresh scheduler is separately audited; do not change its operation before measuring actual cadence. CI/live pending.
+
+## 14.12.2026 00:50 · приймання #231–234 / цілісність frontend
+
+#231: 74925cb3, CI 49169857567/49169857546, web deploy and register policy PASS; both catalogs 627 fields, active records 220/206. Separate age budgets 300/600/120 s; 217/204 within, 2/1 over, 1/1 verified unclassified. GEN-focused evidence 35/38 per slot, firmware and port role unconfirmed.
+
+#232: read-only full-day 13 December cadence audit and two-hour active binding snapshot; 426/426 fields matched timestamps of newest covering successful archived metadata. Zero observed decoder lag at snapshot; stale clock (both) and 551 (slot 1). No physical verification or wire replay. #233 deployed 00de0260, six-minute gate REVIEW (526/526 successful metadata records; four gap/edge violations slightly above 120 s; core P95 ~12 s).
+
+#234: installed main d0d925b5, CI 49173777014/49173776997, deployment PASS, backup /var/backups/rakurs-poller-freshness.ZeycNaZY; poller PID 2453147, other core services unchanged. RAKURS-V166-POLLER-MARGIN-ACCEPTANCE-20261214-004338.log: 360 s, 539/539 successful archive metadata records; clock/551 max gaps 79.226/78.970 and 74.947/74.519 s, decoded ages 19/15 and 6/6 s; core 34 reads each, P95 12.117/12.281 s. V166_POLLER_FRESHNESS_ACCEPTANCE=PASS, exit 0, no diagnostic writes or Modbus commands. Scoped acceptance, no continuous guarantee or new physical evidence.
+
+Next #302: compare all tracked static and template blobs with installed web files, explicit public manifest with public disk files and local verified HTTPS responses; inventory extras and alias relationships. No restart, deploy, repair or database access. Public manifest is historical and discrepancies require investigation, not automatic deletion. Remote browser cache and all runtime Python modules are outside this audit. G7 remains open.
