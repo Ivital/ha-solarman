@@ -4380,6 +4380,28 @@ def alerts():
     return jsonify(public_status())
 
 
+@app.get("/api/v1/alerts/incidents")
+def operational_incidents():
+    import sqlite3
+    from .alert_monitor import incident_history
+    def number(name):
+        raw=request.args.get(name)
+        if raw is None:
+            return None
+        if not re.fullmatch(r"[0-9]{1,19}",raw):
+            abort(400,description="Некоректний курсор інцидентів")
+        return int(raw)
+    try:
+        return jsonify(incident_history(snapshot=number("snapshot"),before=number("before"),
+                                        kind=request.args.get("kind",""),search=request.args.get("q","").strip(),
+                                        limit=number("limit") if "limit" in request.args else 50))
+    except ValueError:
+        abort(400,description="Некоректні параметри журналу інцидентів")
+    except (OSError,sqlite3.Error,TypeError,KeyError):
+        LOGGER.warning("Operational incident journal unavailable")
+        return jsonify({"state":"unavailable","events":[]}),503
+
+
 @app.get("/api/v1/alerts/channels")
 def channel_incidents():
     from .archive_integrity import channel_day

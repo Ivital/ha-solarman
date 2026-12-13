@@ -1,11 +1,15 @@
 """Read-only periodic RAKURS operational monitoring.
-Only diagnostic episode metadata is persisted in the systemd StateDirectory.
+Only diagnostic episode metadata and the monitor checkpoint are persisted in the systemd StateDirectory.
 No Modbus connection, no MySQL writes, no external notification channel.
 """
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import json
+import hashlib
+import sqlite3
+from contextlib import closing
+from time import monotonic
 import math
 import os
 import re
@@ -83,7 +87,7 @@ def load_rules():
 def empty_state():
     return {"version":1,"checked_at_utc":None,"rules":{},"events":[]}
 
-def read_state(path=STATE):
+def read_legacy_state(path=STATE):
     try:
         with path.open("r",encoding="utf-8") as stream:
             if os.fstat(stream.fileno()).st_size>1048576:
@@ -95,7 +99,7 @@ def read_state(path=STATE):
     except FileNotFoundError:
         return empty_state()
 
-def write_state(value,path=STATE):
+def write_legacy_state(value,path=STATE):
     fd,name=tempfile.mkstemp(prefix=".state-",dir=path.parent)
     try:
         with os.fdopen(fd,"w",encoding="utf-8") as stream:
@@ -107,6 +111,116 @@ def write_state(value,path=STATE):
     finally:
         if os.path.exists(name):
             os.unlink(name)
+
+# Only operational transition metadata lives here. Telemetry remains in MySQL.
+# The SQLite transaction is canonical; state.json is a compatibility projection.
+def incident_path(path=STATE):
+    return path.with_name("incidents.sqlite3")
+
+
+def incident_reader(path):
+    return sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)
+
+
+def read_state(path=STATE):
+    journal=incident_path(path)
+    if not journal.exists():
+        return read_legacy_state(path)
+    with closing(incident_reader(journal)) as db:
+        row=db.execute("SELECT payload FROM monitor_state WHERE id=1").fetchone()
+    if row is None:
+        raise ValueError("Missing canonical monitor state")
+    value=json.loads(row[0])
+    if value.get("version")!=1 or not isinstance(value.get("rules"),dict) or not isinstance(value.get("events"),list):
+        raise ValueError("Invalid canonical monitor state")
+    return value
+
+
+def event_record(item):
+    # Hash only normalized transition metadata; do not archive raw measurements.
+    record={k:item.get(k) for k in ("key","label","kind","at","start","reason")}
+    if (not isinstance(record["key"],str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,127}",record["key"])
+            or record["kind"] not in ("active","recovered","unknown")
+            or not isinstance(record["label"],str) or len(record["label"])>512
+            or (record["reason"] is not None and (not isinstance(record["reason"],str) or len(record["reason"])>128))):
+        raise ValueError("Invalid operational transition")
+    record["at"]=iso(record["at"])
+    record["start"]=iso(record["start"]) if record["start"] is not None else None
+    payload=json.dumps(record,ensure_ascii=False,sort_keys=True,separators=(",",":"))
+    return hashlib.sha256(payload.encode()).hexdigest(),payload
+
+
+def commit_incidents(journal,value,seed=()):
+    from contextlib import closing
+    with closing(sqlite3.connect(journal,timeout=5)) as db:
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA journal_mode=DELETE")
+        with db:
+            db.execute("CREATE TABLE IF NOT EXISTS monitor_state(id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS incidents(id INTEGER PRIMARY KEY AUTOINCREMENT,fingerprint TEXT NOT NULL UNIQUE,payload TEXT NOT NULL)")
+            for item in [*seed,*value["events"]]:
+                fingerprint,payload=event_record(item)
+                db.execute("INSERT INTO incidents(fingerprint,payload) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM incidents WHERE fingerprint=?)",(fingerprint,payload,fingerprint))
+            db.execute("INSERT INTO monitor_state(id,payload) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+                       (json.dumps(value,ensure_ascii=False,separators=(",",":")),))
+
+
+def write_state(value,path=STATE):
+    journal=incident_path(path)
+    if journal.exists():
+        commit_incidents(journal,value)
+    else:
+        # Seed all surviving legacy events before publishing the new store.
+        # A failed first transaction must not leave an empty canonical journal.
+        seed=read_legacy_state(path)["events"]
+        fd,name=tempfile.mkstemp(prefix=".incidents-",dir=path.parent)
+        os.close(fd)
+        tmp=Path(name)
+        try:
+            commit_incidents(tmp,value,seed)
+            os.chmod(tmp,0o600)
+            os.replace(tmp,journal)
+            fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            tmp.unlink(missing_ok=True)
+    # A projection failure cannot roll back the canonical transaction.
+    write_legacy_state(value,path)
+
+
+def incident_history(*,snapshot=None,before=None,kind="",search="",limit=50,path=STATE):
+    from contextlib import closing
+    journal=incident_path(path)
+    if (type(limit) is not int or not 1<=limit<=100 or kind not in ("","active","recovered","unknown")
+            or not isinstance(search,str) or len(search)>120 or any(ord(c)<32 for c in search)
+            or (snapshot is not None and (type(snapshot) is not int or not 0<=snapshot<=9223372036854775807))
+            or (before is not None and (type(before) is not int or snapshot is None or not 1<=before<=snapshot))):
+        raise ValueError("Invalid incident filter")
+    if not journal.exists():
+        return {"state":"not_installed","events":[],"snapshot":"0","has_more":False,"next_before":None}
+    with closing(incident_reader(journal)) as db:
+        deadline=monotonic()+2
+        db.set_progress_handler(lambda: int(monotonic()>deadline),1000)
+        db.create_function("casefold",1,lambda value: (value or "").casefold(),deterministic=True)
+        high=db.execute("SELECT COALESCE(MAX(id),0) FROM incidents").fetchone()[0] if snapshot is None else snapshot
+        where=["id<=?"];args=[high]
+        if before is not None:
+            where.append("id<?");args.append(before)
+        if kind:
+            where.append("json_extract(payload,'$.kind')=?");args.append(kind)
+        if search:
+            where.append("(instr(casefold(json_extract(payload,'$.key')),casefold(?))>0 OR instr(casefold(json_extract(payload,'$.label')),casefold(?))>0)")
+            args.extend((search,search))
+        rows=db.execute("SELECT id,payload FROM incidents WHERE "+" AND ".join(where)+" ORDER BY id DESC LIMIT ?",(*args,limit+1)).fetchall()
+    events=[dict(json.loads(payload),id=str(i)) for i,payload in rows[:limit]]
+    more=len(rows)>limit
+    return {"state":"available","source":"local_operational_incidents","snapshot":str(high),"events":events,
+            "has_more":more,"next_before":events[-1]["id"] if more else None,"limit":limit,
+            "retrospective":False,"physical_alarm_verified":False}
+
 
 def transition(state,key,label,condition,stamp,delay,gap,definition):
     """Condition: True = enter, False = clear, None = unknown, 'hold' = hysteresis.
@@ -438,7 +552,7 @@ def public_status():
                 "events":value["events"][-100:],
                 "pipeline":value.get("pipeline") if recent else None,
                 "telemetry_quality":value.get("telemetry_quality",{"state":"not_installed","series":[]}) if recent else {"state":"stale","series":[]}}
-    except (ValueError,OSError,TypeError,KeyError):
+    except (ValueError,OSError,TypeError,KeyError,sqlite3.Error):
         return {"state":"unavailable","rules":[],"events":[]}
 
 if __name__=="__main__":
