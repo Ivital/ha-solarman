@@ -100,6 +100,25 @@ def archive_status(path,table,columns,target_day,legacy=False,*,field_targets=No
             else:
                 item["expected_fields"]=[c for c in columns if day<=(field_targets or {}).get(c,target_day)]
                 extension.append(item)
+        # Coverage to each field's own expected publication target; the
+        # common archive extent is not the denominator for this indicator.
+        for field in fields:
+            c=field["field"]
+            end=(field_targets or {}).get(c,target_day)
+            start=end-timedelta(days=89)
+            start_stamp=nasa.utc_day_start(start)
+            end_stamp=nasa.utc_day_start(end+timedelta(days=1))
+            index=columns.index(c)+1
+            available=sum(grouped.get(stamp//86400,(0,)*(len(columns)+1))[index]
+                          for stamp in range(start_stamp,end_stamp,86400))
+            expected_target=90*24
+            field["target_window"]={"first_utc":nasa.iso(start_stamp),"end_exclusive_utc":nasa.iso(end_stamp),
+                "expected_hours":expected_target,"available_hours":available,
+                "missing_hours":expected_target-available,
+                "coverage_pct":round(100*available/expected_target,4),
+                "state":"complete" if available==expected_target else "missing" if not available else "partial"}
+        target_state="current" if all(f["current_to_target"] for f in fields) else "lagging"
+        target_coverage="complete" if all(f["target_window"]["state"]=="complete" for f in fields) else "partial"
         reliability=None
         if table=="solar":
             valid,below=row[3+2*len(columns):]
@@ -108,6 +127,7 @@ def archive_status(path,table,columns,target_day,legacy=False,*,field_targets=No
                 "rows":count,"expected_hours":expected,"missing_hours":expected-count,
                 "first_utc":nasa.iso(first),"last_utc":nasa.iso(last),"target_utc":nasa.iso(target),
                 "fields":fields,"days":days,"reliability":reliability,
+                "freshness_state":target_state,"target_coverage_state":target_coverage,
                 **({"recent_meteorology_days":extension} if field_targets else {})}
     except (OSError,ValueError,sqlite3.Error,TypeError):return result
     finally:con.close()

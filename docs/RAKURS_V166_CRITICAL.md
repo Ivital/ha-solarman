@@ -394,3 +394,9 @@ Candidate: solar calendar completed-hour versus ongoing/future/missing coverage 
 
 Candidate: geometry-only independent operator scenario angle bounds (0–180 model domain; defaults 0–95; not mechanical approval), exact per-plane candidate grids with endpoint and baseline inclusion, bounded 1-degree fixed-angle refinement, dynamic >90° chart/schedule/heatmap, shared thermal/NOCT/Gamma/optional scenario AC controls for geometry report and optimizer, combined annual/multiyear marginal energy per additional change. Same resource hours, no extrapolation; no changes to physical topology or forecast worker math. CI/runtime pending.
 Механічні межі не встановлено: користувач вводить сценарні діапазони. Локальне уточнення біля найкращого грубого кута не є глобальним пошуком з кроком 1°. Сезонні плани — груба сітка; 95° відображається в таблиці, графіку та календарі. Додаткова енергія на перестановку не є економічною оцінкою.
+
+## Приймання #219 / погодні джерела
+
+2026-12-13 f7d22fdb #219 main CI 49150667727/49150667674 deploy PASS, backup /var/backups/rakurs-web.nf8uYG8J, RAKURS-V166-SOLAR_GEOMETRY-20261213-211343-vEzHVETB.log PASS; 8760/8760 annual hours, per-plane scenario grids 45–75 / 95, fine 45/95, site baseline 22277.349545 kWh, fixed 23555.355806, 2 changes 23585.725524, 4 changes 23587.551145, no gain for additional allowed changes; browser 0 blocked/errors. Mechanical range and physical energy unverified.
+
+Candidate: separate 90-day coverage to each field-specific publication target versus latest-data freshness, source export (NASA history, CAMS combined resource, local diagnostics), null-aligned archive comparison chart and daylight rejection reasons. Forecast capacity/source diagnostics live check. No source refresh or hardware changes. CI/runtime pending.

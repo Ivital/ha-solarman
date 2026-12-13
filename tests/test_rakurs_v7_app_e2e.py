@@ -2580,12 +2580,15 @@ def run():
                             assert page.locator(".product-weather-history .weather-stat").count()>=6
                             assert "NASA POWER" in page.locator(".product-weather-history").inner_text()
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
+                            assert page.locator(".product-weather-history .solar-export-actions button").count()==3
                             page.locator(".solar-tabs").get_by_role("button",name="Сонячний ресурс",exact=True).click()
                             assert page.locator(".product-cams-history input[type=date]").input_value().startswith("2026-11-")
                             page.locator(".product-cams-history > summary").click()
                             page.wait_for_selector(".product-cams-history .weather-stat")
                             assert "Доповнений ряд" in page.locator(".product-cams-history").inner_text()
                             assert page.locator(".product-cams-history .weather-hourly tbody tr").count()==1
+                            assert page.locator(".product-cams-history .solar-export-actions button").count()==3
+                            assert page.locator(".weather-source-status .solar-export-actions button").count()==3
                             page.locator(".solar-tabs").get_by_role("button",name="Оптимізація",exact=True).click()
                             page.locator(".product-poa-history > summary").click()
                             page.locator(".solar-scenario-charts > summary").click()

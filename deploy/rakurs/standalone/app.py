@@ -4106,9 +4106,12 @@ def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_loc
     pairs=[]
     completed=0
     daylight_starts=set()
+    daylight_excluded={}
     predicted_positive=matched_predicted_positive=0
     def reject(reason):
         excluded[reason]=excluded.get(reason,0)+1
+        if lo in daylight_starts:
+            daylight_excluded[reason]=daylight_excluded.get(reason,0)+1
     for lo,hi,_,_ in buckets:
         stamp=int(lo.replace(tzinfo=timezone.utc).timestamp())
         if hi.replace(tzinfo=timezone.utc).timestamp()>now:continue
@@ -4162,7 +4165,7 @@ def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_loc
     le=sum(abs(p["error_kwh"]) for p in light)
     daylight={"state":"location_unavailable" if site_location is None else "available" if ln else "no_matched_hours",
         "method":"geometric_sun_up_5minute_midpoints","completed_hours":len(daylight_starts) if site_location is not None else None,
-        "matched_hours":ln,"archive_kwh":la if ln else None,"forecast_kwh":lf if ln else None,
+        "matched_hours":ln,"excluded":daylight_excluded,"archive_kwh":la if ln else None,"forecast_kwh":lf if ln else None,
         "mae_kwh":le/ln if ln else None,"rmse_kwh":sqrt(sum(p["error_kwh"]**2 for p in light)/ln) if ln else None,
         "bias_kwh":(lf-la)/ln if ln else None,"wape_pct":100*le/la if ln and la>0 else None}
     return {"state":"available" if n else "no_matched_hours",

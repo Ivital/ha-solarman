@@ -34,6 +34,14 @@ class FieldTargetsTests(unittest.TestCase):
             self.assertEqual(recent[-1]["expected_fields"],["temperature_c"])
             self.assertEqual(recent[-1]["fields"]["temperature_c"],24)
             self.assertEqual(r["state"],"partial")
+            self.assertEqual(r["freshness_state"],"current")
+            self.assertEqual(r["target_coverage_state"],"partial")
+            self.assertEqual(r["fields"][0]["target_window"]["available_hours"],144)
+            self.assertEqual(r["fields"][1]["target_window"]["available_hours"],24)
+            self.assertEqual(r["fields"][0]["target_window"]["missing_hours"],2160-144)
+            self.assertEqual(r["fields"][1]["target_window"]["missing_hours"],2160-24)
+            self.assertEqual(r["fields"][0]["target_window"]["end_exclusive_utc"],"2026-12-10T00:00:00Z")
+            self.assertEqual(r["fields"][1]["target_window"]["end_exclusive_utc"],"2026-12-05T00:00:00Z")
 class SolarSourceAndDaylightTests(unittest.TestCase):
     def test_daylight_keeps_zero_prediction_and_excludes_night(self):
         from datetime import datetime,timezone,timedelta
@@ -55,6 +63,11 @@ class SolarSourceAndDaylightTests(unittest.TestCase):
         self.assertEqual(r["daylight"]["wape_pct"],100)
         self.assertEqual(r["mae_kwh"],1)
         self.assertEqual(r["daylight"]["mae_kwh"],2)
+        self.assertEqual(r["daylight"]["excluded"],{})
+        r=web.pv_site_accuracy(arrays,buckets,devices,{},lo.replace(tzinfo=timezone.utc).timestamp()+7200,{},(47.9,33.35))
+        self.assertEqual(r["daylight"]["excluded"],{"missing_pair_forecast":1})
+        self.assertEqual(r["daylight"]["matched_hours"],0)
+        self.assertIsNone(r["daylight"]["mae_kwh"])
 
     def test_source_status_exposes_only_readonly_cache_summary(self):
         from standalone import app as web,pv_forecast as pv

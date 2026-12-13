@@ -614,7 +614,7 @@ function renderWeatherStatus(cycle,host){
       const pv=data.pv_forecast;
       if(pv){const tile=element("div","weather-stat"),providers={open_meteo_customer:"Open-Meteo",open_meteo_noncommercial:"Open-Meteo",noaa_gfs:"NOAA GFS"};
         add(tile,element("small","","Незалежний PV · "+(pv.provider||providers[pv.configured_provider]||pv.configured_provider||"провайдер не налаштований")),element("strong","",states[pv.state]||(pv.state==="stale_or_unavailable"?"Кеш застарів або недоступний":"Недоступно")),element("small","subtle",(pv.common_hours??0)+" спільних год · "+date(pv.updated_at_utc)+(pv.refresh_error?" · помилка останнього оновлення":"")));tile.dataset.pvCacheState=pv.state||"unavailable";stats.appendChild(tile);}
-      add(body,stats,element("p","subtle","Час Europe/Kyiv. Статус зчитується з локальних архівів і кешу без зовнішнього запиту. Ціль NASA: метеодані UTC −3 доби, випромінювання UTC −8 діб; CAMS: UTC −1 доба. Це налаштування імпортерів, не гарантія публікації."));
+      add(body,stats,solarExportButton(data,"weather-status"),element("p","subtle","Час Europe/Kyiv. Статус зчитується з локальних архівів і кешу без зовнішнього запиту. Ціль NASA: метеодані UTC −3 доби, випромінювання UTC −8 діб; CAMS: UTC −1 доба. Це налаштування імпортерів, не гарантія публікації."));
       const jobs=data.jobs||{},runStates={running:"Виконується",complete:"Завершено",partial:"Частковий імпорт",failed:"Помилка",interrupted:"Ймовірно перервано",not_recorded:"Ще не зареєстровано",unavailable:"Недоступно"};
       const runs=element("div","weather-stats");
       for(const [key,label] of [["nasa_daily","NASA · 35 діб"],["nasa_weekly","NASA · 180 діб"],["cams_daily","CAMS · щоденне"]]){
@@ -627,10 +627,11 @@ function renderWeatherStatus(cycle,host){
       for(const [key,name] of [["nasa","NASA POWER"],["cams","CAMS ADS"]]){
         const s=data[key];if(!s?.fields?.length)continue;
         add(body,element("h3","",name+" · "+s.rows+" / "+s.expected_hours+" год у наявному інтервалі"),element("p","subtle","Ціль: "+date(s.target_utc)+" · відсутні часові мітки: "+s.missing_hours));
+        if(s.freshness_state)add(body,element("p","subtle","Актуальність до окремих цілей полів: "+(s.freshness_state==="current"?"актуальні":"є відставання")+" · повнота останніх 90 діб до цілі кожного поля: "+(s.target_coverage_state==="complete"?"повна":"неповна")+". Наявність останньої години не гарантує повноти архіву."));
         if(s.reliability)add(body,element("p","subtle","Придатні години (reliability > 0): "+s.reliability.usable_hours+" · нижче 1: "+s.reliability.below_one_hours));
         const table=element("table",""),head=element("thead",""),row=element("tr",""),rows=element("tbody","");
-        for(const v of ["Параметр","Повнота","Пропуски","Останній запис","Ціль поля","Відставання, год"])row.appendChild(element("th","",v));head.appendChild(row);
-        for(const f of s.fields){const tr=element("tr","");for(const v of [labels[f.field]||f.field,pretty(f.coverage_pct,2)+"%",String(f.missing),date(f.latest_utc),date(f.target_utc||s.target_utc),String(f.hours_behind_target??"—")])tr.appendChild(element("td","",v));rows.appendChild(tr);}
+        for(const v of ["Параметр","Повнота наявного інтервалу","Пропуски","Останній запис","Ціль поля","Відставання, год","90 діб до цілі","Пропуски до цілі"])row.appendChild(element("th","",v));head.appendChild(row);
+        for(const f of s.fields){const tr=element("tr","");for(const v of [labels[f.field]||f.field,pretty(f.coverage_pct,2)+"%",String(f.missing),date(f.latest_utc),date(f.target_utc||s.target_utc),String(f.hours_behind_target??"—"),f.target_window?pretty(f.target_window.coverage_pct,2)+"%":"—",String(f.target_window?.missing_hours??"—")])tr.appendChild(element("td","",v));rows.appendChild(tr);}
         add(table,head,rows);const wrap=element("div","weather-table-scroll");wrap.appendChild(table);body.appendChild(wrap);
         const detail=element("details","");detail.appendChild(element("summary","","Пропуски за останні 90 діб UTC"));
         const incomplete=s.days.filter(d=>d.rows!==24||Object.values(d.fields).some(v=>v!==24));
@@ -684,7 +685,7 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
         if(data.field_extent?.[key]?.last_utc)item.appendChild(element("small","subtle","Остання година в архіві: "+time(data.field_extent[key].last_utc)));
         stats.appendChild(item);
       }
-      body.appendChild(stats);
+      add(body,stats,solarExportButton(data,"weather-history"));
       const matched=data.summary?.matched_solar;
       if(matched?.hours>0){
         const comparison=element("section","weather-comparison");
@@ -726,7 +727,7 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
           const paired=element("div","weather-stats");
           for(const [label,value] of [["Опромінення",pretty(pairs.reduce((s,p)=>s+p.b.ghi_wh_m2,0)/1000,2)+" кВт·год/м²"],["Генерація двох Deye",pretty(pairs.reduce((s,p)=>s+p.pv,0),2)+" кВт·год"]]){const item=element("div","weather-stat");add(item,element("small","",label),element("strong","",value));paired.appendChild(item);}
           compare.appendChild(paired);
-          compare.appendChild(multiDeviceChart([{label:"PV обидва Deye",key:"pv_power",slot:1,points:pairs.map(p=>({observed_at_utc:p.b.start,value_decimal:p.pv}))}],"кВт·год",first,last));
+          compare.appendChild(multiDeviceChart([{label:"PV обидва Deye",key:"pv_power",slot:1,points:buckets.map(b=>({observed_at_utc:b.start,value_decimal:pairs.find(p=>p.b.start===b.start)?.pv??null}))}],"кВт·год",first,last));
         }
         body.appendChild(compare);
       }catch(_error){if(current(cycle)&&token===revision)body.appendChild(element("p","subtle","Порівняння з лічильниками недоступне."));}
@@ -761,6 +762,7 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
       tile("Середня надійність CAMS",fmt(s.cams.reliability_mean,100)+" %",s.cams.reliability_below_one+" год із коефіцієнтом < 1");
       tile("CAMS − NASA",fmt(s.overlap.cams_minus_nasa_pct,1)+(s.overlap.cams_minus_nasa_pct==null?"":" %"),s.overlap.hours+" спільних годин");
       add(body,element("p","subtle","Доповнений ряд: NASA "+s.selected.source_hours.nasa+" год, CAMS "+s.selected.source_hours.cams+" год. Пріоритет NASA; GHI і безхмарне GHI завжди з одного джерела. Це модельне горизонтальне опромінення."),stats);
+      body.appendChild(solarExportButton(data,"solar-resource"));
       const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
       for(const [key,title,series] of [["ghi","Порівняння горизонтального опромінення",[["nasa","NASA"],["cams","CAMS"],["selected","Доповнений ряд"]]],["clear","Безхмарне опромінення",[["nasa","NASA"],["cams","CAMS"]]]]){
         const lines=series.map(([source,label],i)=>({label,key:"pv_power",slot:i+1,color:solarColor(source),dashed:source!=="cams",points:b.map(x=>({observed_at_utc:x.start,value_decimal:x[source][key+"_wh_m2"]==null?null:x[source][key+"_wh_m2"]/1000}))}));
@@ -871,7 +873,7 @@ function annualTiltStrategies(data,geometry=false){
   }return box;
 }
 // Local export of the exact response already displayed, without API calls.
-const solarReportNames={"battery-paired-day":"Парні виміри, часова статистика та SOC АКБ","energy-heatmap":"Погодинна теплова карта енергії","night-plan":"Сценарій нічного заряджання АКБ","battery-analytics":"Енергетичний оборот АКБ","pv-comparison":"Порівняння архівної та сценарної генерації","pv-forecast":"Прогноз сонячного виробітку","pv-topology-history":"Історичний DC-потенціал фізичної топології","pv-forecast-accuracy":"Точність попередніх прогнозів PV","multiyear-optimization":"Багаторічна оптимізація нахилу","year-comparison":"Міжрічне порівняння","tilt-optimization":"Оптимізація нахилу","poa-scenario":"Опромінення площини панелей"};
+const solarReportNames={"weather-history":"Погодний архів NASA POWER","solar-resource":"Сонячний ресурс CAMS і NASA POWER","weather-status":"Стан джерел метеоданих та прогнозів","battery-paired-day":"Парні виміри, часова статистика та SOC АКБ","energy-heatmap":"Погодинна теплова карта енергії","night-plan":"Сценарій нічного заряджання АКБ","battery-analytics":"Енергетичний оборот АКБ","pv-comparison":"Порівняння архівної та сценарної генерації","pv-forecast":"Прогноз сонячного виробітку","pv-topology-history":"Історичний DC-потенціал фізичної топології","pv-forecast-accuracy":"Точність попередніх прогнозів PV","multiyear-optimization":"Багаторічна оптимізація нахилу","year-comparison":"Міжрічне порівняння","tilt-optimization":"Оптимізація нахилу","poa-scenario":"Опромінення площини панелей"};
 const solarReportLabels={state:"Стан",source:"Джерело",provider:"Постачальник",model:"Модель",method:"Метод",period:"Період",date:"Дата",start:"Початок UTC",end:"Кінець UTC",start_utc:"Початок UTC",end_utc:"Кінець UTC",updated_at_utc:"Оновлено UTC",hours:"Години",expected_hours:"Очікувані години",common_hours:"Спільні години",coverage_hours:"Години покриття",complete:"Повне покриття",annual_eligible:"Достатнє річне покриття",minimum_month_coverage_pct:"Мін. покриття місяця, %",slot:"Deye №",mppt:"MPPT",plane:"Площина",model_basis:"Основа моделі",power_scope:"Обсяг розрахунку",orientation_state:"Стан орієнтації",tilt:"Нахил, °",azimuth:"Азимут, °",kwp:"DC, кВтₚ",ac_kw:"AC, кВт",ac_limit_kw:"AC-ліміт, кВт",pr:"PR",performance_ratio:"PR",thermal:"Температурна корекція",noct_c:"NOCT, °C",gamma_per_c:"Температурний коефіцієнт, 1/°C",albedo:"Альбедо",month:"Місяць",year:"Рік",years:"Роки",label:"Інтервал",specific_kwh_kwp:"кВт·год/кВтₚ",scenario_kwh:"Сценарій, кВт·год",estimated_kwh:"Оцінка, кВт·год",poa_wh_m2:"POA, Вт·год/м²",ghi_wh_m2:"GHI, Вт·год/м²",gti_w_m2:"GTI, Вт/м²",kw:"Потужність, кВт",gain_pct:"Приріст, %",delta_pct:"Зміна, %",changes:"Кількість змін",max_changes:"Ліміт змін",tilts:"Нахили, °",change_months:"Місяці зміни",best_tilts:"Найкращі нахили, °",horizon_deg:"Горизонт 0–330°, крок 30°",beam_transmission:"Пропускання прямого (0–1)",diffuse_transmission:"Пропускання розсіяного (0–1)",beam_wh_m2:"Пряме, Вт·год/м²",diffuse_wh_m2:"Розсіяне, Вт·год/м²",reflected_wh_m2:"Відбите, Вт·год/м²"};
 const solarSectionLabels={scenario:"Параметри сценарію",summary:"Підсумок",arrays:"Масиви / інвертори",trackers:"MPPT",planes:"Площини",inverters:"Інвертори",baseline:"Базовий нахил",best_available:"Найкращий доступний",candidates:"Варіанти нахилу",monthly:"Місячні результати",strategies:"Стратегії",plans:"Плани",year_values:"Результати за роками",values:"Значення",buckets:"Інтервали",hours:"Погодинні результати",available_values:"Наявні значення"};
 function solarLabel(key){return key.split(".").map(k=>solarReportLabels[k]||solarSectionLabels[k]||k).join(" · ");}
@@ -904,7 +906,7 @@ function solarReportTables(data,name,stamp){
   }
   if(name==="battery-analytics")metadata.push(["Обсяг обліку",data.counter_scope==="branch_gross_sum"?"Валова сума приростів обох гілок за спільні години; статистика записів Deye №1":"Звіт Deye №1; не підсумок спільної АКБ"],["Цикли","Умовний валовий оборот / (2 × задана ємність); не фізично підтверджені цикли"]);
   if(name==="battery-analytics"&&data.common_energy_estimate)metadata.push(["Нетто-оцінка","Окрема чисельна оцінка за спільними покритими ділянками; не покази лічильника, не виміряні втрати або ККД"]);
-  metadata.push(["Звіт",solarReportNames[name]||name],["Сформовано UTC",stamp],["Схема","rakurs-solar-report-v1"],["Примітка",["energy-heatmap","battery-analytics","pv-forecast-accuracy"].includes(name)?"Розрахунок за збереженими лічильниками. Пропуски не замінено нулями.":"Сценарна оцінка / прогноз, не виміряний виробіток. Пропуски не замінено нулями."]);
+  metadata.push(["Звіт",solarReportNames[name]||name],["Сформовано UTC",stamp],["Схема","rakurs-solar-report-v1"],["Примітка",["weather-history","solar-resource","weather-status"].includes(name)?"Архівні модельні та супутникові дані, стан локального кешу; не вимірювання на об’єкті. Збережено покриття, одиниці джерел та UTC.": ["energy-heatmap","battery-analytics","pv-forecast-accuracy"].includes(name)?"Розрахунок за збереженими лічильниками. Пропуски не замінено нулями.":"Сценарна оцінка / прогноз, не виміряний виробіток. Пропуски не замінено нулями."]);
   for(const [k,v] of Object.entries(rowFields(data)))metadata.push([solarLabel(k),v]);
   walk(data);
   const tables=[{name:"Паспорт",title:"Паспорт звіту",headers:["Параметр","Значення"],rows:metadata}];
@@ -1238,7 +1240,8 @@ function renderForecastAccuracy(cycle,host,archiveDay){
         if(rejected)out.appendChild(element("p","subtle","Виключено: "+rejected));
         const daylight=site.daylight;
         if(daylight){const ds=element("div","weather-stats");for(const [label,v,u] of [["Архів",daylight.archive_kwh,"кВт·год"],["Прогноз",daylight.forecast_kwh,"кВт·год"],["MAE",daylight.mae_kwh,"кВт·год"],["RMSE",daylight.rmse_kwh,"кВт·год"],["WAPE",daylight.wape_pct,"%"]]){const t=element("div","weather-stat");add(t,element("small","",label),element("strong","",fmt(v)+(v==null?"":" "+u)));ds.appendChild(t);}
-          add(out,element("h3","","Точність за світлий час доби"),element("p","subtle",daylight.state==="location_unavailable"?"Немає координат для геометричної оцінки.":daylight.matched_hours+" / "+daylight.completed_hours+" завершених годин із Сонцем над горизонтом (5-хвилинні геометричні проби). Нульові прогнози та вимірювання не виключаються."),ds);}
+          add(out,element("h3","","Точність за світлий час доби"),element("p","subtle",daylight.state==="location_unavailable"?"Немає координат для геометричної оцінки.":daylight.matched_hours+" / "+daylight.completed_hours+" завершених годин із Сонцем над горизонтом (5-хвилинні геометричні проби). Нульові прогнози та вимірювання не виключаються."),ds);
+          const skipped=Object.entries(daylight.excluded||{}).map(([k,v])=>(reasons[k]||k)+": "+v).join(" · ");if(skipped)out.appendChild(element("p","subtle","Виключені світлі години: "+skipped));}
         const cal=site.calibration;
         if(cal) add(out,element("h3","","Готовність до калібрування"),element("p","subtle",(cal.state==="candidate_data_sufficient"?"Критерії обсягу кандидатних даних виконано.":"Недостатньо кандидатних даних.")+" Діб з додатними парами: "+cal.positive_matched_days+" / "+cal.minimum_positive_days+" · годин: "+cal.positive_matched_hours+" / "+cal.minimum_positive_hours+" · покриття додатного прогнозу: "+fmt(cal.predicted_positive_coverage_pct)+"% (мін. "+cal.minimum_predicted_positive_coverage_pct+"%). Автоматичне калібрування не виконується; фізичні межі та геометрія потребують перевірки."));
       }
