@@ -306,7 +306,7 @@ def channel_summary(slot, rows, lo, hi):
             accepted, incidents)
 
 
-def channel_day(db, devices, day):
+def channel_day(db, devices, day, *, battery=False):
     """Single consistent snapshot of the requested Kyiv day, clipped to MySQL UTC."""
     from datetime import datetime, time, timezone
     from time import monotonic
@@ -330,6 +330,11 @@ def channel_day(db, devices, day):
                     raise TimeoutError("Channel history budget")
                 cur.execute(sql,args)
                 return list(cur.fetchall())
+            if battery:
+                report = battery_day(query, physical_pair(devices), lo, hi)
+                if monotonic()-started > 11:
+                    raise TimeoutError("Battery history budget")
+                return dict(report, day=day.isoformat(), start=lo, end=hi, complete_day=hi==end)
             slots, accepted, incidents = [], {}, []
             for slot in (1,2):
                 summary, accepted[slot], runs = channel_summary(slot,channel_rows(query,slot,lo,hi),lo,hi)
@@ -350,3 +355,162 @@ def channel_day(db, devices, day):
                     wire_replayed=False,physical_verified=False)
     finally:
         db.rollback()
+
+
+# Key, selected FC03 words, unit, signed, scale. No signal fallback or latest values.
+BRANCH_FIELDS = {
+    "watts": ("p3_0156", (590,), "W", True, "1"),
+    "amps": ("p3_0160", (591,594), "A", True, "0.01"),
+}
+MASTER_FIELDS = {
+    "charge": ("p3_0115", (212,), "A", False, "1"),
+    "discharge": ("p3_0116", (213,), "A", False, "1"),
+    "volts": ("p3_0118", (215,), "V", False, "0.01"),
+}
+
+
+def battery_bindings(query, device, fields):
+    from decimal import Decimal
+    from .verified_decode import binding_offsets, parse_json, rule_revision
+    serial = device["serial_number"]
+    keys = [v[0] for v in fields.values()]
+    rows = query(
+        "SELECT b.field_id,b.signal_id,b.start_address,b.word_count,b.mapping_revision,"
+        "b.rule_json,b.identity_words_json,k.field_key,k.unit "
+        "FROM rakurs_decoder_bindings b JOIN rakurs_modbus_fields k ON k.id=b.field_id "
+        "WHERE b.device_id=%s AND b.serial_number=%s AND b.enabled=1 AND b.function_code=3 "
+        "AND k.field_key IN (" + ",".join(["%s"]*len(keys)) + ")",
+        (device["id"], serial, *keys))
+    bindings = {r["field_key"]:r for r in rows}
+    if len(bindings) != len(rows):
+        raise ValueError("Ambiguous battery binding")
+    for key, addresses, unit, signed, scale in fields.values():
+        if key not in bindings:
+            continue
+        b = bindings[key]
+        rule = parse_json(b["rule_json"])
+        revision = rule_revision(rule, parse_json(b["identity_words_json"]), serial,
+                                 3, b["start_address"], b["word_count"])
+        if (revision != b["mapping_revision"] or unit != b["unit"]
+                or tuple(b["start_address"]+n for n in binding_offsets(b)) != addresses
+                or rule["mode"] != ("sum_words" if len(addresses)>1 else "numeric")
+                or rule["signed"] is not signed or Decimal(str(rule["scale"])) != Decimal(scale)
+                or Decimal(str(rule.get("offset",0))) != 0):
+            raise ValueError("Unexpected battery mapping")
+    return bindings
+
+
+def battery_frames(query, seq, bindings, lo, hi):
+    """Keep rejected requests in the denominator. One indexed point join per field."""
+    slot, address, count = (1,210,8) if seq == 3 else (seq,584,125)
+    fields = MASTER_FIELDS if seq == 3 else BRANCH_FIELDS
+    columns, joins, params = [], [], []
+    for name, (key, *_) in fields.items():
+        b = bindings.get(key)
+        if not b:
+            columns.append(f"NULL AS {name}")
+            continue
+        columns.append(f"s_{name}.value_decimal AS {name}")
+        joins.append(f"""
+          LEFT JOIN rakurs_decoded_evidence e_{name} FORCE INDEX (PRIMARY)
+            ON e_{name}.device_id=f.device_id AND e_{name}.field_id=%s
+            AND e_{name}.observed_at_utc=f.captured_at_utc AND e_{name}.frame_id=f.id
+            AND e_{name}.poll_id=p.id AND e_{name}.mapping_revision=%s AND e_{name}.signal_id <=> %s
+          LEFT JOIN rakurs_modbus_field_samples s_{name} FORCE INDEX (PRIMARY)
+            ON s_{name}.device_id=e_{name}.device_id AND s_{name}.field_id=e_{name}.field_id
+            AND s_{name}.observed_at_utc=f.captured_at_utc AND s_{name}.quality='good'
+            AND s_{name}.ingest_source='rakurs_verified_decoder'""")
+        params.extend((b["field_id"], b["mapping_revision"], b["signal_id"]))
+    sql = f"""SELECT /*+ MAX_EXECUTION_TIME(1800) */ p.poll_uid,p.observed_at_utc,
+        CASE WHEN p.status='complete' AND p.quality='good' AND p.ingest_source='rakurs_full_scan'
+        AND p.transport IN ('gateway','modbus-tcp') AND p.slave_id=p.device_id
+        AND p.request_count=1 AND p.response_count=1 AND p.exception_count=0
+        AND fp.poll_id IS NOT NULL AND f.status='ok' AND f.function_code=3
+        AND f.start_address=%s AND f.requested_count=%s AND f.captured_at_utc=p.observed_at_utc
+        THEN f.id END AS frame_id,{','.join(columns)}
+        FROM rakurs_modbus_poll_runs p FORCE INDEX (ix_modbus_poll_device_time)
+        LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id
+        LEFT JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id AND f.sequence_no=1
+        {''.join(joins)}
+        WHERE p.device_id=%s AND p.observed_at_utc >= %s AND p.observed_at_utc < %s
+        AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3)=%s
+        ORDER BY p.observed_at_utc,p.id LIMIT %s"""
+    result = {}
+    suffix = f"_{seq:02d}"
+    while lo < hi:
+        end = min(hi,lo+timedelta(hours=3))
+        rows = query(sql,(address,count,*params,slot,lo,end,suffix,CHANNEL_ROWS+1))
+        if len(rows)>CHANNEL_ROWS:
+            raise ValueError("Battery history overflow")
+        for row in rows:
+            uid = row["poll_uid"]
+            if (not UID.fullmatch(uid) or not uid.startswith("v100p_") or not uid.endswith(suffix)
+                    or uid[:-3] in result or not lo <= row["observed_at_utc"] < end):
+                raise ValueError("Inconsistent battery cycle")
+            result[uid[:-3]] = row
+        lo = end
+    return result
+
+
+def battery_statistics(first, second, master):
+    """Separate pair arithmetic from BMS reports. Never time-fill or infer a direction."""
+    series = {name:[] for name in ("w1","w2","net_w","a1","a2","net_a","charge_a","discharge_a",
+                                    "charge_w","discharge_w")}
+    dropped, bms_missing = Counter(), Counter()
+    opposing = 0
+    peak = None
+    keys = first.keys() | second.keys()
+    for key in sorted(keys):
+        a, b = first.get(key), second.get(key)
+        if not a or not b:
+            dropped["unpaired"] += 1
+            continue
+        if not a["frame_id"] or not b["frame_id"]:
+            dropped["rejected_frame"] += 1
+            continue
+        t, u = a["observed_at_utc"], b["observed_at_utc"]
+        if not 0 <= (u-t).total_seconds() <= MAX_PAIR_SKEW:
+            dropped["timing"] += 1
+            continue
+        if any(r["watts"] is None or abs(r["watts"])>32000 or
+               r["amps"] is None or abs(r["amps"])>1000 for r in (a,b)):
+            dropped["missing_or_invalid_value"] += 1
+            continue
+        w, i = a["watts"]+b["watts"], a["amps"]+b["amps"]
+        for name,value in (("w1",a["watts"]),("w2",b["watts"]),("net_w",w),
+                           ("a1",a["amps"]),("a2",b["amps"]),("net_a",i)):
+            series[name].append(value)
+        opposing += int(a["watts"]*b["watts"] < 0)
+        if peak is None or abs(w)>abs(peak["net_w"]):
+            peak = dict(batch_id=key, at=[t,u], frames=[a["frame_id"],b["frame_id"]],
+                        watts=[a["watts"],b["watts"]], amps=[a["amps"],b["amps"]], net_w=w)
+        c = master.get(key)
+        if not c or not c["frame_id"]:
+            bms_missing["missing_or_rejected"] += 1
+        elif not u <= c["observed_at_utc"] <= t+timedelta(seconds=MAX_BATCH_SKEW):
+            bms_missing["timing"] += 1
+        elif (c["volts"] is None or not 40 <= c["volts"] <= 80 or
+              any(c[k] is None or not 0 <= c[k] <= 1000 for k in ("charge","discharge"))):
+            bms_missing["missing_or_invalid_value"] += 1
+        else:
+            for k in ("charge","discharge"):
+                series[k+"_a"].append(c[k])
+                series[k+"_w"].append(c["volts"]*c[k])
+
+    def describe(values):
+        return dict(n=len(values), zeros=values.count(0), low=min(values,default=None),
+                    mean=sum(values)/len(values) if values else None, high=max(values,default=None))
+    pairs = len(series["net_w"])
+    return dict(scope="paired_battery_frames_v1", state="available" if pairs else "no_pairs" if keys else "empty",
+                observed=len(keys), pairs=pairs, excluded=dict(dropped), opposing=opposing, peak=peak,
+                bms_frames=len(series["charge_a"]), bms_missing=dict(bms_missing),
+                stats={k:describe(v) for k,v in series.items()}, physical_verified=False,
+                pair_limit_s=MAX_PAIR_SKEW, bms_limit_s=MAX_BATCH_SKEW, wire_replayed=False)
+
+
+def battery_day(query, devices, lo, hi):
+    def read(seq):
+        fields = MASTER_FIELDS if seq == 3 else BRANCH_FIELDS
+        bindings = battery_bindings(query, devices[1 if seq==3 else seq], fields)
+        return battery_frames(query, seq, bindings, lo, hi)
+    return battery_statistics(read(1),read(2),read(3))

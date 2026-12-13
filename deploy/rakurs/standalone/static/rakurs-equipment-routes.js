@@ -2095,6 +2095,70 @@ function batteryPreferences(){
     input.addEventListener("input",sync);input.addEventListener("change",sync);
   };
 }
+function renderPairedBatteryDay(cycle,host){
+  const box=element("details","product-analytics battery-paired-day"),tools=element("div","product-analytics-controls"),out=element("div","");
+  const day=settingsField(tools,"Доба парних вимірів АКБ",sharedDay(Date.now()),"date");
+  const run=element("button","rv7-range","Звірити виміри");run.type="button";
+  tools.appendChild(run);
+  add(box,element("summary","","Спільна АКБ · потужність, струм і звіти BMS за добу"),tools,out);
+  host.appendChild(box);
+  let rev=0;
+  function clear(){rev++;run.disabled=false;out.replaceChildren();}
+  day.addEventListener("input",clear);
+  box.addEventListener("toggle",()=>{if(!box.open)clear();});
+  const reasons={unpaired:"немає пари",rejected_frame:"кадр відхилено",timing:"час не узгоджено",
+    missing_or_invalid_value:"немає коректного значення",missing_or_rejected:"кадр відсутній або відхилений"};
+  const explain=counts=>Object.entries(counts).map(([k,v])=>(reasons[k]||k)+" — "+v).join(", ");
+  run.onclick=async()=>{
+    clear();
+    if(!day.value){out.textContent="Оберіть дату.";return;}
+    const token=rev,date=day.value;
+    run.disabled=true;out.textContent="Зіставляємо кадри обох Deye…";
+    try{
+      const d=await api("/battery/paired-day?"+new URLSearchParams({day:date}));
+      if(!current(cycle)||token!==rev||!box.open||day.value!==date)return;
+      if(d.data_source!=="mysql"||d.day!==date)throw Error("source");
+      if(d.state==="future"||d.state==="empty"){out.textContent=d.state==="future"?"Ця доба ще не почалася.":"За вибрану добу немає записів обох гілок.";return;}
+      if(d.scope!=="paired_battery_frames_v1"||d.physical_verified!==false||
+          !["available","no_pairs"].includes(d.state))throw Error("scope");
+      out.replaceChildren(element("p","subtle",date+" · Київ"+(d.complete_day?"":" · до "+d.end)+
+        " · синхронних пар "+d.pairs+" із "+d.observed+" спостережених циклів. "+
+        (d.pairs<d.observed?"Виключено — "+explain(d.excluded)+".":"")));
+      if(!d.pairs)return;
+      const wrap=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
+      for(const title of ["Вимір","Мін.","Середнє","Макс.","Нулів","Вимірів"])tr.appendChild(element("th","",title));
+      head.appendChild(tr);
+      const labels={net_w:"Сума гілок · Вт",w1:"Deye №1 · Вт",w2:"Deye №2 · Вт",net_a:"Сума гілок · А",a1:"Deye №1 · А",a2:"Deye №2 · А",
+        charge_a:"BMS · заряд, А",discharge_a:"BMS · розряд, А",charge_w:"BMS · U × I заряду, Вт",discharge_w:"BMS · U × I розряду, Вт"};
+      for(const [name,label] of Object.entries(labels)){
+        const r=d.stats[name],row=element("tr","");row.dataset.metric=name;
+        for(const value of [label,...[r.low,r.mean,r.high].map(v=>v==null?"—":pretty(Number(v),3)),r.n?r.zeros:"—",r.n])
+          row.appendChild(element("td","",String(value)));
+        body.appendChild(row);
+      }
+      add(table,head,body);wrap.appendChild(table);
+      add(out,element("p","subtle","Спочатку додаємо значення зі знаками в одному циклі (до "+d.pair_limit_s+
+        " с), потім обчислюємо статистику за вимірами. Протилежні знаки потужності гілок у "+d.opposing+" парах."),
+        wrap,element("p","subtle","Звіти BMS через Deye №1 — "+d.bms_frames+" із "+d.pairs+" пар (до "+d.bms_limit_s+
+        " с від початку циклу). "+(d.bms_frames<d.pairs?"Пропуски — "+explain(d.bms_missing)+". ":"")+
+        "Напруга та струмові обмеження взяті з одного кадру. Фізичні ліміти та напрям струму не підтверджені."),
+        element("p","subtle battery-pair-peak","Найбільша за модулем сума — "+pretty(Number(d.peak.net_w),0)+" Вт · "+
+        d.peak.at.join(" / ")+" · кадри "+d.peak.frames.join(" / ")));
+    }catch(_){if(current(cycle)&&token===rev)out.textContent="Не вдалося прочитати статистику пар. Повторіть запит.";}
+    finally{if(token===rev)run.disabled=false;}
+  };
+}
+
+function batteryCode(record){
+  if(record?.value==null)return "немає підтвердженого запису";
+  const raw=String(record.value);
+  if(!/^[0-9a-f]{4}$/i.test(raw))return "невідомий формат коду";
+  const word=parseInt(raw,16),bits=[];
+  for(let i=0;i<16;i++)if(word&(1<<i))bits.push(i);
+  return "0x"+raw.toUpperCase()+" · "+(bits.length?"встановлені біти "+bits.join(", "):"встановлених бітів немає")+
+    " · "+record.observed_at_utc+" · кадр "+record.frame_id;
+}
+
 function renderBatteryAnalytics(cycle,host,devices,passport,context){
   const box=element("details","product-analytics battery-energy-analytics"),tools=element("div","product-analytics-controls"),out=element("div","");
   const d=devices.find(d=>Number(d.slot_no)===1),stamp=Date.parse(d?.values?.battery_soc?.observed_at_utc);
@@ -2160,8 +2224,8 @@ function renderBatteryAnalytics(cycle,host,devices,passport,context){
       add(out,element("h3","","SOC, SOH та температурний режим · Deye №1"),stats,element("p","subtle","Середні значення — за записами, а не за тривалістю. SOH є збереженим звітом BMS, не оцінкою залишкового ресурсу."));
       const buckets=data.buckets,first=Date.parse(buckets[0]?.start),last=Date.parse(buckets.at(-1)?.end);
       const series=(keys,values,metric)=>keys.map(([key,label,color],i)=>({key:metric,label,color,slot:i+1,dashed:i===1,points:buckets.map(b=>({observed_at_utc:b.start,value_decimal:values(b,key)}))}));
-      const charts=[["Заряд і розряд","кВт·год",series([["charge_kwh","Заряд","#4788e6"],["discharge_kwh","Розряд","#199d8d"]],(b,k)=>b.energy?.[k]??null,"battery_power")],["Діапазон SOC","%",series([["min","Мінімум","#4788e6"],["max","Максимум","#199d8d"]],(b,k)=>b.statistics?.battery_soc?.[k]??null,"battery_soc")]];
-      for(const [key,[label,unit]] of Object.entries(labels).filter(([key])=>key!=="battery_soc"))charts.push([label+" · діапазон записів",unit,series([["min","Мінімум","#4788e6"],["max","Максимум","#199d8d"],["mean","Середнє","#b78c36"]],(b,k)=>b.statistics?.[key]?.[k]??null,key)]);
+      const charts=[["Заряд і розряд","кВт·год",series([["charge_kwh","Заряд","#4788e6"],["discharge_kwh","Розряд","#199d8d"]],(b,k)=>b.energy?.[k]??null,"battery_power")],["Діапазон SOC · Deye №1","%",series([["min","Мінімум","#4788e6"],["max","Максимум","#199d8d"]],(b,k)=>b.statistics?.battery_soc?.[k]??null,"battery_soc")]];
+      for(const [key,[label,unit]] of Object.entries(labels).filter(([key])=>key!=="battery_soc"))charts.push([label+" · діапазон записів · Deye №1",unit,series([["min","Мінімум","#4788e6"],["max","Максимум","#199d8d"],["mean","Середнє","#b78c36"]],(b,k)=>b.statistics?.[key]?.[k]??null,key)]);
       const available=charts.filter(([, ,lines])=>lines.some(l=>l.points.some(p=>p.value_decimal!=null)));
       if(available.length){
         const picker=settingsField(out,"Графік статистики АКБ","0","select",available.map(([label],i)=>[String(i),label]));
@@ -2205,8 +2269,11 @@ function renderTouSettings(cycle,host,reserveField){
         add(out,element("h3","","Deye №"+slot+" · TOU: "+label(get(slot,65))),table(["Програма","Час","Power","Напруга","SOC","Заряд"],rows));
       }
       add(out,element("h3","","Налаштування інверторів · вік запису"),table(["Параметр","Deye №1","Deye №2"],[[21,"Ємність"],[27,"Макс. струм заряду"],[28,"Макс. струм розряду"],[33,"Shutdown SOC"],[34,"Restart SOC"],[35,"Low SOC"],[43,"Струм GEN"],[45,"Початок заряду Grid"],[46,"Струм Grid"]].map(([n,l])=>[l,label(get(1,n)),label(get(2,n))])));
-      add(out,element("h3","","Звіти BMS · Deye №1"),table(["Параметр","Значення · вік"],[[113,"Напруга заряду"],[114,"Напруга розряду"],[115,"Charging Current"],[116,"Discharging Current"],[117,"SOC"],[118,"Напруга"],[119,"Струм (звіт)"],[120,"Max Charging Current"],[121,"Max Discharging Current"],[122,"Alarm"],[123,"Fault"]].map(([n,l])=>[l,label(get(1,n,true))])));
+      add(out,element("h3","","Звіти BMS · Deye №1"),table(["Параметр","Значення · вік"],[[113,"Напруга заряду"],[114,"Напруга розряду"],[115,"Charging Current"],[116,"Discharging Current"],[117,"SOC"],[118,"Напруга"],[119,"Струм (звіт)"],[120,"Max Charging Current"],[121,"Max Discharging Current"]].map(([n,l])=>[l,label(get(1,n,true))])));
       out.appendChild(element("p","subtle","Значення струмів BMS є звітами регістрів. Не підсумовуються та не використовуються як перевірені фізичні ліміти."));
+      add(out,element("h3","","Коди BMS · останній запис Deye №1"),
+        table(["Регістр","Слово й позиції бітів від 0"],[["Alarm · 220",batteryCode(get(1,122,true))],["Fault · 221",batteryCode(get(1,123,true))]]),
+        element("p","subtle","Коди наведено на час запису. Значення окремих бітів потребують підтвердженої карти BMS. Максимальні струми в налаштуваннях стосуються кожного інвертора окремо."));
       const candidate=d.scenario_reserve_candidate_pct;
       if(typeof candidate==="number"&&Number.isFinite(candidate)&&candidate>=0&&candidate<=100){
         const use=element("button","rv7-range","Підставити Low SOC "+candidate+"% як резерв сценарію");use.type="button";
@@ -2705,6 +2772,7 @@ async function renderGroup(groups, title, cycle) {
     if(battery){
       batteryPassport=await api("/battery/profile").catch(()=>null);
       if(!current(cycle))return;
+      renderPairedBatteryDay(cycle,panes.energy);
       renderBatteryAnalytics(cycle,panes.energy,devices,batteryPassport,context);
       renderNightPlan(cycle,panes.planning,batteryPassport,context);
     }

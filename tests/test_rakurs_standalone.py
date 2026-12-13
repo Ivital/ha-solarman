@@ -1690,6 +1690,19 @@ class StandaloneMySqlTests(unittest.TestCase):
             day.side_effect=TimeoutError
             self.assertEqual(self.client.get(path+"2026-12-12").get_json()["state"],"unavailable")
 
+    def test_battery_day_errors_and_empty_are_distinct(self):
+        from standalone import archive_integrity
+        path="/api/v1/battery/paired-day?day="
+        with patch.object(module,"conn",return_value=MagicMock()), \
+             patch.object(archive_integrity,"channel_day") as day:
+            self.assertEqual(self.client.get(path+"2026-02-31").status_code,400)
+            day.assert_not_called()
+            day.return_value={"state":"empty","pairs":0}
+            self.assertEqual(self.client.get(path+"2026-12-12").get_json()["state"],"empty")
+            self.assertTrue(day.call_args.kwargs['battery'])
+            day.side_effect=TimeoutError
+            self.assertEqual(self.client.get(path+"2026-12-12").get_json()["state"],"unavailable")
+
     def test_event_filter_validation(self):
         self.assertEqual(self.client.get("/api/v1/events?severity=invalid").status_code,400)
         self.assertEqual(self.client.get("/api/v1/events?limit=101").status_code,400)
