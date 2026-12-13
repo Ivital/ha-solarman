@@ -1,0 +1,22 @@
+[Unit]
+Description=RAKURS online backup of operational incidents
+
+[Service]
+Type=oneshot
+User=rakurs
+Group=rakurs
+ExecStart=/usr/bin/python3 -I -B /opt/rakurs/ops/backup_operational_incidents.py
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/backups/rakurs-incidents
+MemoryMax=128M
+TimeoutStartSec=60
