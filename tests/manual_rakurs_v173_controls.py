@@ -1,0 +1,299 @@
+"""V173 numerical checks for operator and isolated Chromium runs. No replay of browser requests."""
+import csv
+from datetime import datetime, timezone
+from decimal import Decimal as D
+from time import monotonic
+from urllib.parse import urlsplit
+
+SCOPES = ("native_branch_sum", "master_external_ct")
+POWER = ("pv", "load", "battery", "grid", "generator")
+HISTORY = "/api/v1/parallel/site-history"
+ROLLUP = "/api/v1/parallel/site-rollup"
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def micros(text):
+    delta = datetime.fromisoformat(text.replace("Z","+00:00")) - datetime(1970,1,1,tzinfo=timezone.utc)
+    return (delta.days*86400+delta.seconds)*1000000+delta.microseconds
+
+
+def decimal(x):
+    if x is None or x == "":
+        return None
+    n = D(str(x))
+    require(n.is_finite(), "nonfinite CSV value")
+    return n
+
+
+def download_rows(page, button):
+    with page.expect_download(timeout=12000) as saved:
+        button.click()
+    try:
+        with saved.value.path().open(encoding="utf-8-sig",newline="") as f:
+            return list(csv.DictReader(f))
+    finally:
+        saved.value.delete()
+
+
+def history_parity(reports, scope, rows, series):
+    require(scope in SCOPES and reports, "missing V2 responses")
+    expected = {}
+    points = {k: [] for k in POWER}
+    start = cursor = micros(reports[0]["start"])
+    signature = reports[0]["source_signature"]
+    empty = zero = 0
+    for report in reports:
+        require(micros(report["start"])==cursor and report["source_signature"]==signature
+                and report["generator_source"]=="master_only"
+                and report["method"]=="site_common_utc5_barrier_v2", "range break or changed source")
+        scenario = report["scenarios"][scope]
+        require(scenario["grid_source"]==scope, "wrong grid scope")
+        for bucket in scenario["buckets"]:
+            a,b = micros(bucket["start"]),micros(bucket["end"])
+            require(cursor==a and a<b==min((a//300000000+1)*300000000,micros(report["end"]))
+                    and decimal(bucket["expected_seconds"])==D(b-a)/1000000,"invalid bucket boundary")
+            cursor=b
+            cutoff=bucket.get("snapshot_cutoff_utc") or report.get("source_cutoff_utc")
+            for ch in POWER:
+                data = bucket["channels"][ch]
+                mean = decimal(data["mean_kw"])
+                require((mean is not None)==(bucket["state"]=="full"), "gap treated as power")
+                zero += int(mean==0)
+                empty += int(mean is None)
+                points[ch].append(((a+b)//2-start,mean))
+                expected[a,b,ch]=(bucket["state"],bucket.get("history_origin","raw"),
+                    micros(cutoff) if cutoff else None,decimal(bucket["covered_seconds"]),
+                    decimal(bucket["expected_seconds"]),mean,*[decimal(data[k]) for k in
+                    ("covered_min_kw","covered_max_kw","positive_kwh","negative_kwh")])
+        require(cursor==micros(report["end"]), "incomplete API axis")
+    require(len(rows)==len(expected)>0, "CSV row count mismatch")
+    for r in rows:
+        key=micros(r["start_utc"]),micros(r["end_utc"]),r["channel"]
+        require((r["grid_scope"],r["generator_scope"],r["method"],r["source_signature"])==
+                (scope,"master_only",reports[0]["method"],signature), "CSV source mismatch")
+        values=(r["state"],r["history_origin"],micros(r["snapshot_cutoff_utc"]) if r["snapshot_cutoff_utc"] else None,
+                *[decimal(r[k]) for k in ("covered_seconds","expected_seconds","mean_kw","covered_min_kw",
+                                         "covered_max_kw","positive_kwh","negative_kwh")])
+        require(expected.pop(key,None)==values, f"CSV mismatch {key}")
+    for ch in POWER:
+        line=series[ch]
+        require(len(line)==len(points[ch]), "chart point count "+ch)
+        for (x,y),(offset,v) in zip(line,points[ch]):
+            require(x==offset and ((v is None and y is None) or
+                    (v is not None and y is not None and float(v)==y)), f"chart mismatch {ch} {offset}")
+    return dict(scope=scope,rows=len(rows),zeros=zero,missing=empty,requests=len(reports))
+
+
+def verify_history(page, responses, scope):
+    button=page.get_by_role("button", name="CSV потужностей V2", exact=True)
+    page.locator(".trend-card.trend-generator .product-timeseries").wait_for(timeout=25000)
+    page.wait_for_function("""()=>[...document.querySelectorAll('.full-trends button')].some(
+        b=>b.textContent==='CSV потужностей V2'&&!b.disabled)""",timeout=20000)
+    rows=download_rows(page,button)
+    reports=[r.json() for r in responses if r.status==200 and urlsplit(r.url).path==HISTORY]
+    reports=sorted([r for r in reports if r.get("scenarios")],key=lambda r:micros(r["start"]))
+    series={}
+    for ch,label in zip(POWER,("Сонячна генерація","Навантаження","Потужність АКБ","Обмін із мережею","Генератор · MASTER")):
+        card=page.locator(".full-trends .trend-card").filter(has=page.get_by_role("heading",name=label,exact=True))
+        graph=card.locator(".product-echarts[data-engine=echarts]")
+        graph.wait_for(state="attached")
+        series[ch]=graph.evaluate("""g=>g.chartInstance().getOption().series.find(s=>s.id==='line-0').data""")
+        require(card.get_by_role("button",name="Відкрити в архіві").is_disabled(),"aggregate archive action")
+    return history_parity(reports,scope,rows,series)
+
+
+def rollup_parity(data,scope,rows,labels):
+    scenario=data["scenarios"][scope]
+    require(scope in SCOPES and scenario["state"]=="estimated" and data["period"]=="day"
+            and micros(data["last"])==micros(data["period_end"]),"closed day unavailable")
+    keys=["incoming_kwh","outgoing_kwh","residual_kwh","pv.positive_kwh","load.positive_kwh",
+          "grid.positive_kwh","grid.negative_kwh","battery.negative_kwh","battery.positive_kwh",
+          "generator.positive_kwh","generator.negative_kwh"]
+    expected={}
+    for k in keys:
+        if "." in k:
+            ch,direction=k.split(".")
+            expected[k]=decimal(scenario["totals"][ch][direction])
+        else:
+            expected[k]=decimal(scenario[k])
+    require(len(labels)==len(keys),"rollup card count")
+    for k,text in zip(keys,labels):
+        shown="".join(text.split()).replace(",",".").replace("−","-")
+        require(shown.endswith("кВт·год") and abs(D(shown[:-7])-expected[k])<=D(".000501"),"rollup UI "+k)
+    days={d["date"]:d for d in scenario["days"]}
+    require(list(days)==[data["date"]] and len(scenario["days"])==1,"wrong day coverage")
+    require(len(rows)==len(days)+len(keys),"rollup CSV length")
+    for row in rows:
+        require(row["grid_scope"]==scope and row["source_signature"]==data["source_signature"]
+                and row["method"]==data["method"] and row["generator_scope"]=="master_only"
+                and row["period"]==data["period"], "rollup CSV identity")
+        if row["type"]=="total":
+            require(row["date"]==data["date"] and micros(row["start_utc"])==micros(data["first"])
+                and micros(row["end_utc"])==micros(data["last"])
+                and decimal(row["covered_seconds"])==decimal(scenario["covered_seconds"])
+                and decimal(row["elapsed_seconds"])==decimal(data["elapsed_seconds"])
+                and expected.pop(row["channel"])==decimal(row["value_kwh"]), "rollup CSV total")
+        else:
+            day=days.pop(row["date"])
+            require(row["type"]=="coverage" and row["day_state"]==day["state"] and
+                    all((micros(row[k]) if row[k] else None)==(micros(day[k]) if day.get(k) else None)
+                        for k in ("data_end_utc","snapshot_utc")) and
+                    all(decimal(row[k])==decimal(day[k]) for k in ("covered_seconds","elapsed_seconds")),
+                    "rollup CSV coverage")
+    require(not days and not expected,"rollup CSV omitted key")
+    return dict(scope=scope,metrics=len(keys),rows=len(rows))
+
+
+def rollups(page,day,record):
+    box=page.locator(".parallel-energy-balance")
+    box.locator("summary").first.click()
+    box.locator("input[type=date]").first.fill(day)
+    for scope in SCOPES:
+        box.get_by_label("Джерело енергобалансу").select_option(scope)
+        with page.expect_response(lambda r:urlsplit(r.url).path==ROLLUP, timeout=15000) as resp:
+            box.get_by_role("button",name="Розрахувати баланс",exact=True).click()
+        data=resp.value.json()
+        require(data["date"]==day,"wrong selected rollup day")
+        rows=download_rows(page,box.get_by_role("button",name="CSV · баланс V2",exact=True))
+        record("ROLLUP_PARITY",rollup_parity(data,scope,rows,box.locator(".weather-stat strong").all_text_contents()))
+
+
+def trend_controls(page,responses,record,nav_start):
+    section=page.locator(".full-trends")
+    picker=page.get_by_label("Джерело історії потужності")
+    charts=section.locator(".trend-card .product-echarts[data-engine=echarts]")
+    def ready(hours,t):
+        charts.first.wait_for(timeout=30000)
+        page.wait_for_function("""h=>{const r=RakursProductCharts.getRange();return r&&r.end-r.start===h*3600000&&
+          document.querySelectorAll('.full-trends .trend-card .product-echarts[data-engine=echarts]').length>=4}""",
+          arg=hours,timeout=25000)
+        record("TRENDS_READY",dict(hours=hours,includes_initial_settle=hours==24,ms=round((monotonic()-t)*1000),charts=charts.count()))
+    ready(24,nav_start)
+    for scope in SCOPES:
+        responses.clear()
+        old=charts.first.element_handle()
+        picker.select_option(scope)
+        old.wait_for_element_state("hidden")
+        record("HISTORY_PARITY",verify_history(page,responses,scope))
+        graph=charts.first
+        graph.focus()
+        page.keyboard.press("Home")
+        stamps=charts.evaluate_all("xs=>xs.map(e=>e.dataset.stamp)")
+        require(len(stamps)>=5 and stamps[0] and len(set(stamps))==1, "linked cursor")
+        graph.evaluate("g=>g.chartInstance().dispatchAction({type:'dataZoom',start:25,end:75})")
+        page.wait_for_function("""()=>[...document.querySelectorAll('.full-trends .trend-card .product-echarts')].every(
+            g=>{const z=g.chartInstance()?.getOption()?.dataZoom?.[0];return z&&Math.abs(z.start-25)<.001&&Math.abs(z.end-75)<.001})""")
+        graph.get_by_role("button",name="Скинути масштаб",exact=True).click()
+        require(graph.evaluate("g=>g.chartInstance().getOption().dataZoom[0].start===0"),"zoom reset")
+        if scope==SCOPES[0]:
+            graph.get_by_role("button",name="Повноекранний графік",exact=True).click()
+            leave=graph.get_by_role("button",name="Вийти з повноекранного графіка",exact=True)
+            leave.wait_for()
+            require(graph.evaluate("el=>document.fullscreenElement===el"),"chart fullscreen")
+            leave.click()
+            page.wait_for_function("()=>!document.fullscreenElement")
+            record("FULLSCREEN",dict(restored=True))
+        series=page.get_by_label("Вибір графіків енергосистеми")
+        for option,count in (("generator",1),("battery",2),("network",1),("load",1),("solar",1),("all",6)):
+            series.select_option(option)
+            require(section.locator(".trend-card:visible").count()==count,"filter "+option)
+        record("CHART_CONTROLS",dict(scope=scope,cursor=True,zoom=True,filters=6))
+    section.get_by_role("button",name="3 доби",exact=True).click()
+    section.get_by_text("V2: проміжок до 25 годин",exact=True).wait_for()
+    t=monotonic()
+    picker.select_option("legacy")
+    ready(72,t)
+    t=monotonic()
+    old=charts.first.element_handle()
+    section.get_by_role("button",name="7 діб",exact=True).click()
+    old.wait_for_element_state("hidden")
+    ready(168,t)
+
+
+def inventory(page):
+    # No values from inputs, query strings, HTML or account details.
+    return page.locator("#content").evaluate(r"""root=>Array.from(
+      root.querySelectorAll('button,select,input:not([type=hidden]):not([type=password]),summary,a[href],[role=button],[role=tab]'),
+      (el,index)=>({index,tag:el.localName,role:el.getAttribute('role'),type:el.type||null,
+        label:(el.getAttribute('aria-label')||el.title||(['BUTTON','SUMMARY','A'].includes(el.tagName)?el.textContent:'')||'')
+          .replace(/\s+/g,' ').trim().slice(0,100),
+        visible:!!el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden',
+        disabled:el.matches(':disabled,[aria-disabled=true]')}))""")
+
+
+def actions(page,route,day,responses,record,nav_start):
+    if route=="parallel":
+        rollups(page,day,record)
+    elif route=="trends":
+        trend_controls(page,responses,record,nav_start)
+    elif route in ("battery","pv"):
+        prefix="battery" if route=="battery" else "solar"
+        tabs=page.locator("."+prefix+"-tabs")
+        names=(["BMS","Енергетика","Усі параметри","Огляд і комірки"] if route=="battery"
+               else ["MPPT і параметри","Огляд"])
+        for name in names:
+            button=tabs.get_by_role("button",name=name,exact=True)
+            button.click()
+            panel=page.locator("#"+button.get_attribute("aria-controls"))
+            require(button.get_attribute("aria-pressed")=="true" and not panel.evaluate("p=>p.hidden")
+                    and page.locator("."+prefix+"-pane:not([hidden])").count()==1,"tab "+name)
+        record("TABS",dict(checked=names))
+    elif route in ("modbus","registers"):
+        modbus=route=="modbus"
+        table=page.locator(".modbus-table tbody tr" if modbus else ".register-row")
+        bar=page.locator(".engineering-pagination:visible").last
+        def first():
+            return table.first.locator("td").nth(2 if modbus else 0).inner_text()
+        anchor=first()
+        bar.get_by_role("button",name="Далі",exact=True).click()
+        require(first()!=anchor,"pagination did not advance")
+        bar.get_by_role("button",name="Назад",exact=True).click()
+        require(first()==anchor,"pagination did not restore first row")
+        search=page.get_by_label("Пошук Modbus" if modbus else "Пошук у звірці регістрів",exact=True)
+        search.fill("586")
+        require("586" in first(),"register search")
+        if not modbus:
+            page.get_by_label("Джерело адреси").select_option("both")
+            require("586" in first() and "Два джерела" in table.first.inner_text(),"register origin")
+        record("REGISTER_SEARCH",dict(paging=True,address=586,rows=table.count(),origin_filter=not modbus))
+    elif route=="archive":
+        box=page.locator(".archive-workbench")
+        def bounds():
+            return box.locator("input[type=datetime-local]").evaluate_all("xs=>xs.map(e=>e.value)")
+        initial=bounds()
+        box.get_by_role("button",name="Попередній період").click()
+        require(len(initial)>=2 and bounds()!=initial,"archive period unchanged")
+        box.get_by_role("button",name="Наступний період").click()
+        require(bounds()==initial,"archive period reset")
+        box.locator(".archive-series-summary > div").first.wait_for()
+        record("ARCHIVE_PERIOD",dict(restored=True))
+    elif route=="history":
+        picker=page.get_by_label("Період історії")
+        picker.select_option("6")
+        page.wait_for_function("()=>{const r=RakursProductCharts.getRange();return r&&r.end-r.start===21600000}")
+        require(picker.input_value()=="6","history range")
+        record("HISTORY_PERIOD",dict(hours=6))
+    elif route=="inverter":
+        panel=page.locator(".product-equipment-history")
+        panel.locator("summary").first.click()
+        picker=panel.get_by_label("Показник обладнання",exact=True)
+        picker.select_option("output_frequency")
+        require(picker.input_value()=="output_frequency","inverter metric")
+        panel.locator(".product-echarts[data-engine=echarts]").first.wait_for(timeout=15000)
+        record("METRIC_PICKER",dict(metric=picker.input_value()))
+    elif route=="load":
+        panel=page.locator(".load-profile")
+        panel.get_by_role("button",name="Макс. 5-хв середнє").click()
+        require(panel.get_by_role("button",name="Відкрити в архіві").is_disabled()
+                and panel.locator(".load-hour").count()==168,"load weekly grid or raw link")
+        record("LOAD_PEAK",dict(weekly_cells=168,raw_link_disabled=True))
+    elif route=="grid":
+        panel=page.locator(".grid-day")
+        panel.get_by_role("button",name="Найбільша різниця між фазами").click()
+        require(panel.locator(".grid-voltage").count()>=3 and panel.locator(".grid-selected").first.is_visible(),
+                "grid phase selection")
+        record("GRID_PHASES",dict(selection="max_spread"))

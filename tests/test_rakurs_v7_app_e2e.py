@@ -1622,11 +1622,18 @@ def run():
                 rollup.locator("summary").first.click()
                 rollup.get_by_label("Джерело енергобалансу").select_option("native_branch_sum")
                 rollup.locator("input[type=date]").first.fill("2026-11-25")
-                rollup.get_by_role("button",name="Розрахувати баланс").click()
+                import csv as csv_probe
+                from manual_rakurs_v173_controls import ROLLUP, rollup_parity
+                with page.expect_response(lambda r:urlsplit(r.url).path==ROLLUP) as probe:
+                    rollup.get_by_role("button",name="Розрахувати баланс").click()
                 export=rollup.get_by_role("button",name="CSV · баланс V2")
                 export.wait_for()
                 with page.expect_download() as downloaded:export.click()
                 assert "generator.positive_kwh" in downloaded.value.path().read_text(encoding="utf-8-sig")
+                with downloaded.value.path().open(encoding="utf-8-sig",newline="") as f:
+                    checked=rollup_parity(probe.value.json(),"native_branch_sum",list(csv_probe.DictReader(f)),
+                                          rollup.locator(".weather-stat strong").all_text_contents())
+                assert checked["metrics"]==11
                 rollup.get_by_text("Порівняння періодів V2 · GEN MASTER",exact=True).click()
                 rollup.get_by_label("Дата порівняння V2").fill("2026-11-24")
                 rollup.get_by_role("button",name="Порівняти V2").click()
@@ -1908,6 +1915,12 @@ def run():
                                     assert legacy_summary.get_attribute("data-grid-scope")=="native_branch_sum"
                                     assert "V2 ·" in legacy_summary.inner_text()
                                     call_start=len(server.calls)
+                                    from manual_rakurs_v173_controls import HISTORY, verify_history
+                                    captured=[]
+                                    def capture_site(response):
+                                        if urlsplit(response.url).path==HISTORY:
+                                            captured.append(response)
+                                    page.on("response",capture_site)
                                     page.get_by_label("Джерело історії потужності").select_option("native_branch_sum")
                                     page.locator(".trend-card.trend-generator .product-timeseries").wait_for(timeout=20000)
                                     page.wait_for_function("()=>!document.querySelector('.full-trends button[disabled]') || [...document.querySelectorAll('.full-trends button')].some(b=>b.textContent==='CSV потужностей V2'&&!b.disabled)")
@@ -1918,6 +1931,9 @@ def run():
                                     assert all(0 < (datetime.fromisoformat(q["end"][0].replace("Z","+00:00"))-datetime.fromisoformat(q["start"][0].replace("Z","+00:00"))).total_seconds() <= 12*3600 for q in req),req
                                     assert page.get_by_role("button",name="CSV потужностей V2").is_enabled()
                                     assert "0 кВт" in page.locator(".trend-card.trend-generator").inner_text()
+                                    page.remove_listener("response",capture_site)
+                                    parity=verify_history(page,captured,"native_branch_sum")
+                                    assert parity["rows"]>0 and parity["zeros"]>0
                                     page.get_by_label("Джерело історії потужності").select_option("legacy")
                                     page.locator(".trend-card.trend-solar .product-timeseries").wait_for()
                                     print("RAKURS_V172_2_V2_GRAPH_LEDGER_SUMMARY_SHARED_READ=PASS")

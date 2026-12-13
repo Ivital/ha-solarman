@@ -43,7 +43,12 @@ def main():
     parser.add_argument("--routes",nargs="+",choices=list(TARGETS),default=list(TARGETS))
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--channel",choices=("chrome","msedge"))
+    parser.add_argument("--matrix",action="store_true",help="V173 desktop controls and numerical API/chart/CSV checks")
     args=parser.parse_args()
+    if args.matrix:
+        if args.mode!="desktop":
+            parser.error("--matrix requires --mode desktop")
+        import manual_rakurs_v173_controls as controls
     datetime.strptime(args.day,"%Y-%m-%d")
     os.umask(0o077)
     args.out.mkdir(mode=0o700,parents=True,exist_ok=False)
@@ -63,6 +68,7 @@ def main():
         requests=[]
         aborted=[]
         pending={}
+        responses=[]
         def forget(req):
             pending.pop(req,None)
         def path(url):
@@ -86,6 +92,8 @@ def main():
         def on_response(resp):
             if local(resp.url):
                 target=path(resp.url)
+                if args.matrix and target==controls.HISTORY:
+                    responses.append(resp)
                 if target.startswith("/api/"):
                     requests.append({"path":target,"status":resp.status,
                                      "timing":resp.headers.get("server-timing"),
@@ -153,12 +161,16 @@ def main():
                 theme(color)
                 for route in args.routes:
                     selector=TARGETS[route]
-                    if monotonic()-started>240:
+                    if monotonic()-started>(300 if args.matrix else 240):
                         failures.append({"mode":mode,"route":route,"reason":"overall audit budget reached"})
                         break
                     t=monotonic()
                     e0,r0=len(errors),len(requests)
                     problems=[]
+                    checks=[]
+                    observed=[]
+                    def record(label,details):
+                        checks.append({"check":label,**details})
                     settled=False
                     ready_ms=None
                     try:
@@ -168,6 +180,8 @@ def main():
                         # Detach prior document before clearing its request accounting.
                         page.goto("about:blank",wait_until="load",timeout=5000)
                         pending.clear()
+                        responses.clear()
+                        nav_start=monotonic()
                         page.goto(BASE+"/#/"+route,wait_until="domcontentloaded",timeout=12000)
                         page.wait_for_function("r=>document.body.dataset.route===r",arg=route)
                         page.locator("#content "+selector).first.wait_for(state="attached")
@@ -177,7 +191,13 @@ def main():
                         settled=settle()
                         ready_ms=round((monotonic()-t)*1000)
                         if not settled:problems.append({"kind":"pending_api","requests":[{**v,"age_ms":round((monotonic()-v["started"])*1000)} for v in pending.values()]})
-                        if route=="load":
+                        if args.matrix:
+                            observed=controls.inventory(page)
+                            (args.out/f"controls-{route}.json").write_text(json.dumps(observed,ensure_ascii=False,indent=2),encoding="utf-8")
+                            controls.actions(page,route,args.day,responses,record,nav_start)
+                            if checks and not settle(12):
+                                problems.append({"kind":"pending_after_actions"})
+                        if route=="load" and not args.matrix:
                             # Use the actual, exact heading and a scoped date input.
                             # A second grid-day-head may exist in equipment diagnostics.
                             head=page.locator("#content .grid-day-head").filter(
@@ -204,7 +224,7 @@ def main():
                             assert page.locator(".load-body").get_by_role("button",name="Відкрити в архіві",exact=True).is_disabled()
                             assert page.locator(".load-week .load-hour").count()==168
                             assert any(q["path"]=="/api/v1/load/profile" and q["status"]==200 and q["net"]==["1"] and q["day"]==[args.day] and q["grid_state"] is None for q in requests[r0:])
-                        if route=="overview":
+                        if route=="overview" and not args.matrix:
                             theme("dark" if color=="light" else "light")
                             page.screenshot(path=str(args.out/f"{mode}-{route}-alternate.png"),timeout=5000)
                             theme(color)
@@ -247,6 +267,10 @@ def main():
                           "navigation_ready_ms":ready_ms,
                           "elapsed_ms":round((monotonic()-t)*1000),"api_responses":len(requests)-r0,
                           "problems":problems}
+                    if args.matrix:
+                        item.update(observed_controls=len(observed),checks=checks,
+                                    endpoints=sorted({q["path"] for q in requests[r0:]}))
+                        (args.out/f"result-{route}.json").write_text(json.dumps(item,ensure_ascii=False,indent=2),encoding="utf-8")
                     results.append(item)
                     emit("BROWSER_ROUTE",item)
                     if problems:failures.append(item)
@@ -255,10 +279,16 @@ def main():
                      "failures":failures,"blocked":blocked,"aborted_requests":len(aborted),
                      "all_network_errors":errors,
                      "elapsed_seconds":round(monotonic()-started,2)}
+            if args.matrix:
+                summary.update(G7="OPEN",observed_controls=sum(item["observed_controls"] for item in results),
+                               routes_with_checks=[item["route"] for item in results if item["checks"]],
+                               routes_without_checks=[item["route"] for item in results if not item["checks"]])
             (args.out/"report.json").write_text(json.dumps({"summary":summary,"routes":results,"api":requests},ensure_ascii=False,indent=2),encoding="utf-8")
             emit("BROWSER_SUMMARY",summary)
             passed=len(results)==expected and not failures and not errors and not any(x["kind"]=="write" for x in blocked)
-            print("V98_2_LIVE_BROWSER="+("PASS" if passed else "REVIEW_REQUIRED"),flush=True)
+            if args.matrix and blocked:
+                passed=False
+            print(("V173_MATRIX=" if args.matrix else "V98_2_LIVE_BROWSER=")+("PASS" if passed else "REVIEW_REQUIRED"),flush=True)
             if not passed:raise SystemExit(1)
         finally:
             context.close()
