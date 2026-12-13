@@ -1290,6 +1290,37 @@ def battery_history():
     return jsonify(serialize({**scope,"peak": peak}))
 
 
+def bms_latest_records(device_id,pattern,limit):
+    # The correlated latest timestamp lookup can walk the time-only index
+    # when a catalog signal has no samples. Bind both leading PK columns.
+    catalog=timed_stage("bms_catalog",rows,
+        "SELECT s.id,s.signal_key,s.unit FROM rakurs_signals s "
+        "WHERE s.signal_key LIKE %s ESCAPE '!' AND REGEXP_LIKE(s.signal_key,%s,'c') "
+        "ORDER BY s.signal_key LIMIT %s",("bms!_%",pattern,limit+1))
+    if (len(catalog)>limit or len({s["id"] for s in catalog})!=len(catalog)
+            or len({s["signal_key"] for s in catalog})!=len(catalog)):
+        abort(409,description="Неоднозначний каталог BMS")
+    branch=("SELECT * FROM (SELECT mx.device_id,mx.signal_id,mx.value_decimal,mx.quality,"
+            "mx.observed_at_utc FROM rakurs_samples mx FORCE INDEX (PRIMARY) "
+            "WHERE mx.device_id=%s AND mx.signal_id=%s "
+            "ORDER BY mx.observed_at_utc DESC LIMIT 1) AS latest_bms")
+    samples=[]
+    for pos in range(0,len(catalog),32):
+        group={s["id"]:s for s in catalog[pos:pos+32]}
+        args=tuple(v for sid in group for v in (device_id,sid))
+        batch=timed_stage("bms_latest",rows," UNION ALL ".join([branch]*len(group)),args)
+        seen=set()
+        for record in batch:
+            sid=record["signal_id"]
+            if sid not in group or sid in seen or record["device_id"]!=device_id:
+                abort(409,description="Неоднозначні записи BMS")
+            seen.add(sid)
+            samples.append(dict(signal_key=group[sid]["signal_key"],unit=group[sid]["unit"],
+                                value_decimal=record["value_decimal"],quality=record["quality"],
+                                observed_at_utc=record["observed_at_utc"]))
+    return samples,len(catalog)
+
+
 @app.get("/api/v1/bms/cells")
 def bms_cells():
     """Stored cell-level readings only, independent of the generic signal list limit."""
@@ -1302,19 +1333,7 @@ def bms_cells():
         return jsonify({"values":{}})
     pattern=MODULE_KEY if master else r"^bms_([1-9]|1[0-9]|20)_"+CELL_KEY+"$"
     limit=20*(64+len(MODULE_FIELDS)) if master else 1280
-    samples=rows(
-        "SELECT s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc "
-        "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
-        "AND m.device_id=%s AND m.observed_at_utc=(SELECT mx.observed_at_utc "
-        "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
-        "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
-        # The anchored LIKE narrows the indexed signal catalog before the
-        # exact, case-sensitive regex validates module and cell bounds.
-        "WHERE s.signal_key LIKE %s ESCAPE '!' AND REGEXP_LIKE(s.signal_key,%s,'c') "
-        "ORDER BY s.signal_key LIMIT %s",
-        (device_id,device_id,"bms!_%",pattern,limit+1))
-    if len(samples)>limit or len({r["signal_key"] for r in samples})!=len(samples):
-        abort(409,description="Неоднозначні записи BMS")
+    samples,catalog_count=bms_latest_records(device_id,pattern,limit)
     if master:
         # Validate the latest row only. Never substitute an older good reading.
         from collections import Counter
@@ -1327,6 +1346,7 @@ def bms_cells():
                 values[row["signal_key"]]=serialize(row)
         return jsonify(scope="modules-v1",source_slot=1,device_key=master["device_key"],
                        primary_device_id=device_id,module_identity_verified=False,
+                       catalog_count=catalog_count,without_sample=catalog_count-len(samples),
                        observed=len(samples),excluded=dict(excluded),values=values,
                        groups=sorted({int(k.split("_")[1]) for k in values}))
     return jsonify({"values":{r["signal_key"]:serialize(r) for r in samples},

@@ -190,18 +190,31 @@ try:
         with patch.object(module,"selected_overview_device_id",return_value=device),patch.object(module,"rows",side_effect=record):
             with module.app.test_request_context("/api/v1/bms/cells"):
                 return module.bms_cells().get_json()["values"]
+    first_bms_read=len(observed)
     bms=bms_candidate(1)
-    bms_sql,bms_params=observed[-1]
+    bms_reads=observed[first_bms_read:]
+    assert len(bms_reads)==41  # catalog plus 40 batches of 32 exact-key lookups
+    bms_sql=("SELECT s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc "
+             "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
+             "AND m.device_id=%s AND m.observed_at_utc=(SELECT mx.observed_at_utc "
+             "FROM rakurs_samples mx WHERE mx.device_id=%s AND mx.signal_id=s.id "
+             "ORDER BY mx.observed_at_utc DESC LIMIT 1) "
+             "WHERE s.signal_key LIKE %s ESCAPE '!' AND REGEXP_LIKE(s.signal_key,%s,'c') "
+             "ORDER BY s.signal_key LIMIT 1280")
+    pattern=r"^bms_([1-9]|1[0-9]|20)_cell_([1-9]|[1-5][0-9]|6[0-4])_voltage$"
+    bms_params=(1,1,"bms!_%",pattern)
     baseline_bms_sql=bms_sql.replace("s.signal_key LIKE %s ESCAPE '!' AND ","")
-    baseline_bms_params=(bms_params[0],bms_params[1],bms_params[3])
+    baseline_bms_params=(1,1,pattern)
     assert bms=={r["signal_key"]:module.serialize(r) for r in query(baseline_bms_sql,baseline_bms_params)}
     assert set(bms)==set(bms_keys[:-1])
     assert bms[bms_keys[0]]["value_decimal"] is None and Decimal(bms[bms_keys[1]]["value_decimal"])==0
     assert Decimal(bms_candidate(2)[bms_keys[2]]["value_decimal"])==Decimal("3.22")
     bms_perf={"53":timed(lambda:query(baseline_bms_sql,baseline_bms_params)),
-              "54":timed(lambda:query(bms_sql,bms_params))}
+              "54":timed(lambda:query(bms_sql,bms_params)),
+              "166":timed(lambda:[query(sql,args) for sql,args in bms_reads])}
     bms_plans={"53":query("EXPLAIN FORMAT=JSON "+baseline_bms_sql,baseline_bms_params),
-               "54":query("EXPLAIN FORMAT=JSON "+bms_sql,bms_params)}
+               "54":query("EXPLAIN FORMAT=JSON "+bms_sql,bms_params),
+               "166":[query("EXPLAIN FORMAT=JSON "+sql,args) for sql,args in bms_reads[:2]]}
     # Real calendar year at a five-minute cadence for one counter. Keep the
     # one-day reset/null tests above; this separately exercises the annual scan.
     full_year=module.profile_bounds(datetime(2025,7,1),"year")

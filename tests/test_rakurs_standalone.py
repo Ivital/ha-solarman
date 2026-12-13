@@ -585,12 +585,14 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertFalse(poll_is_fresh({**poll,"status":"partial"},now,60))
         self.assertFalse(poll_is_fresh({**poll,"observed_at_utc":now-timedelta(hours=1)},now,60))
         def cell_rows(sql,params):
-            if "REGEXP_LIKE" not in sql:
-                return []
-            self.assertIn("s.signal_key LIKE %s ESCAPE '!'",sql)
-            self.assertEqual(params[:3],(2,2,"bms!_%"))
+            if "REGEXP_LIKE" in sql:
+                self.assertIn("s.signal_key LIKE %s ESCAPE '!'",sql)
+                self.assertEqual(params[0],"bms!_%")
+                return [dict(id=42,signal_key="bms_1_cell_1_voltage",unit="В")]
+            self.assertEqual(params,(2,42))
+            self.assertIn("FORCE INDEX (PRIMARY)",sql)
             self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
-            return [{"signal_key":"bms_1_cell_1_voltage","unit":"В","value_decimal":Decimal("3.31"),"observed_at_utc":now}]
+            return [dict(device_id=2,signal_id=42,value_decimal=Decimal("3.31"),quality="good",observed_at_utc=now)]
         self.data_rows=cell_rows
         with patch.object(module,"selected_overview_device_id",return_value=2):
             result=self.client.get("/api/v1/bms/cells")
@@ -602,15 +604,18 @@ class StandaloneMySqlTests(unittest.TestCase):
                       member_verified=1,transport_verified=1,modbus_address=n) for n in (2,1)]
         url="/api/v1/bms/cells?scope=modules-v1&device=d1"
         def groups(sql,params):
-            self.assertEqual(params[:2],(1,1))
-            self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
             def reading(key,unit="",value="0",quality="good",stamp=datetime(2026,12,5)):
                 return dict(signal_key="bms_"+key,value_decimal=Decimal(value),quality=quality,unit=unit,
                             observed_at_utc=stamp)
-            return [reading("20_cycles"),reading("1_soh","%","100"),reading("1_cell_64_voltage","mV","3300"),
+            records=[reading("20_cycles"),reading("1_soh","%","100"),reading("1_cell_64_voltage","mV","3300"),
                     reading("2_soh","%","101"),reading("3_cycles","","3.5"),reading("4_voltage","W"),
                     reading("5_temperature","°C",quality="generated"),reading("6_voltage","В",stamp=None),
                     reading("7_cell_65_voltage","В")]
+            if "REGEXP_LIKE" in sql:
+                return [dict(r,id=i) for i,r in enumerate(records,1)]
+            self.assertEqual(params,tuple(v for i in range(1,10) for v in (1,i)))
+            self.assertEqual(sql.count("ORDER BY mx.observed_at_utc DESC LIMIT 1"),9)
+            return [dict(r,signal_id=i,device_id=1) for i,r in enumerate(records,1)]
         self.data_rows=groups
         with patch.object(module,"parallel_registered_devices",return_value=devices):
             data=self.client.get(url).get_json()
@@ -630,6 +635,43 @@ class StandaloneMySqlTests(unittest.TestCase):
             for path in (url,"/api/v1/bms/history?at=2026-12-05T02:00:00Z"):
                 self.assertEqual(self.client.get(path).status_code,409)
 
+
+    def test_bms_empty_signals_batched_and_failure_never_empty(self):
+        import pymysql
+        catalog=[dict(id=i,signal_key=f"bms_1_cell_{i}_voltage",unit="В") for i in range(1,34)]
+        def read(sql,params):
+            if "REGEXP_LIKE" in sql:
+                return catalog
+            n=len(params)//2
+            self.assertEqual(sql.count("FORCE INDEX (PRIMARY)"),n)
+            self.assertEqual(sql.count(" UNION ALL "),n-1)
+            self.assertNotIn("quality=",sql)
+            self.assertEqual(params[::2],(1,)*n)
+            return [] if n==32 else [dict(device_id=1,signal_id=33,quality="good",
+                                          observed_at_utc=datetime(2026,12,13),value_decimal=Decimal("0"))]
+        self.data_rows=read
+        url="/api/v1/bms/cells?scope=modules-v1"
+        with patch.object(module,"bms_archive_master",return_value=dict(id=1,device_key="d1")):
+            response=self.client.get(url)
+            data=response.get_json()
+            self.assertEqual((data["catalog_count"],data["without_sample"],data["observed"]),(33,32,1))
+            self.assertIn("bms_latest",response.headers["Server-Timing"])
+            for field,value in (("device_id",2),("signal_id",1)):
+                def invalid(sql,params):
+                    result=read(sql,params)
+                    if len(params)==2:
+                        result[0][field]=value
+                    return result
+                self.data_rows=invalid
+                self.assertEqual(self.client.get(url).status_code,409)
+            def fail(sql,params):
+                if len(params)==2:
+                    raise pymysql.OperationalError(3024,"test")
+                return read(sql,params)
+            self.data_rows=fail
+            response=self.client.get(url)
+            self.assertEqual(response.status_code,503)
+            self.assertNotIn("values",response.get_json())
 
     def test_poa_scenario_local_only(self):
         with patch("standalone.solar_resource.scenario_report",return_value={"state":"not_imported","buckets":[]}) as report:

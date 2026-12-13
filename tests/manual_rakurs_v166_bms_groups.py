@@ -1,4 +1,5 @@
 """One browser login. Inspect the new BMS archive and the outstanding MPPT diagnostics."""
+import argparse
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
@@ -19,6 +20,8 @@ def battery(page):
     check(query.get("scope")==["modules-v1"] and data["scope"]=="modules-v1"
           and query.get("device")==[data["device_key"]] and data["source_slot"]==1
           and data["primary_device_id"]==1 and data["module_identity_verified"] is False,"BMS source")
+    check(0<=data["observed"]<=data["catalog_count"] and
+          data["without_sample"]==data["catalog_count"]-data["observed"],"BMS catalog coverage")
     values=data["values"]
     groups=sorted({int(k.split("_")[1]) for k in values})
     check(groups==data["groups"] and all(1<=n<=20 for n in groups)
@@ -39,13 +42,13 @@ def battery(page):
         for name in metrics:
             displayed=card.locator(f'[data-metric="{name}"] strong').text_content().strip()
             check((displayed!="—")== (f"bms_{group}_{name}" in values),"BMS "+name)
-    emit("BMS_GROUPS",source_slot=1,state=state,groups=groups,observed=data["observed"],
+    emit("BMS_GROUPS",source_slot=1,catalog=data["catalog_count"],without_sample=data["without_sample"],state=state,groups=groups,observed=data["observed"],
          excluded=data["excluded"],metrics={m:sum(f"bms_{n}_{m}" in values for n in groups) for m in metrics},
          module_identity_verified=False)
     return data["device_key"]
 
 
-def accept(page,responses):
+def accept(page,responses,*,bms_only=False):
     failures=[]
     history=[]
     def observed(r):
@@ -59,7 +62,8 @@ def accept(page,responses):
             emit("READ_FAILED",path=urlsplit(req.url).path,reason=req.failure)
     page.on("response",observed)
     page.on("requestfailed",failed)
-    for stage in ("bms","pv"):
+    stages=("bms",) if bms_only else ("bms","pv")
+    for stage in stages:
         started=monotonic()
         try:
             if stage=="bms":
@@ -85,4 +89,7 @@ def accept(page,responses):
 
 
 if __name__=="__main__":
-    main(accept)
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--bms-only",action="store_true")
+    args=parser.parse_args()
+    main(lambda page,responses:accept(page,responses,bms_only=args.bms_only))
