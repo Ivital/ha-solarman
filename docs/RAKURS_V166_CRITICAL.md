@@ -440,3 +440,9 @@ Candidate #268/275/279: raw 7-day state history, maximum 100000 records/series, 
 e48fc0bf CI 49165353160/49165353188 PASS; deploy PASS backup /var/backups/rakurs-web.yaRsDhfg; RAKURS-V166-EVENT-HISTORY-20261213-232517.log PASS: first 2, next 2 actual rows; positive search 50 rows; state history 168 h, 3 series, 21 pages, 95620 raw records, 3 lanes; browser errors=0 blocked=0. Retrospective, no operational episode inference.
 
 Candidate #272/276/282: SQLite diagnostic metadata only in existing monitor StateDirectory, atomic checkpoint and deduplicated transitions, preserve JSON compatibility, no automatic pruning, read-only API, separate archive/operational evidence, per-series group details, pinned migration/rollback. Only legacy retained events can be migrated; no historical reconstruction. CI/live pending. G7 remains partial.
+
+## 23:41 · приймання #229 / резервне копіювання інцидентів
+
+64fc3919 CI 49166809161/49166809210 PASS; deploy PASS backup /var/backups/rakurs-web.xO6wHset, RAKURS-V166-WEB-20261213-234059.log; MONITOR_CHECK=PASS, INCIDENT_MIGRATION=PASS 200/200. RAKURS-V166-OPERATIONAL-INCIDENTS-20261213-234129.log: 50 rows, snapshot 200, actual next page, 6 groups/51 series, zero browser errors/blocked requests. Physical alarms not verified.
+
+Candidate: daily 03:30 Europe/Kyiv online SQLite backup, atomic publication, SHA-256, checkpoint membership and isolated restoration; new isolated service and timer, no restarts of existing services, no network, no active restore or automatic deletion. Backup stays on Debian host; off-host redundancy and retention policy remain open. CI/live pending.
