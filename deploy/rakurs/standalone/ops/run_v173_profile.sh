@@ -5,7 +5,14 @@ umask 077
 sha=${1:?Expected full main SHA}
 cycle=${2:-}
 args=(--latest-only)
-if [[ -n $cycle ]]; then
+module=standalone.ops.audit_v173_profile
+input=/dev/null
+if [[ $cycle == --outside ]]; then
+    input=${3:?Expected completed latest-only report}
+    [[ -f $input && -r $input && -s $input ]]
+    module=standalone.ops.replay_v173_outside
+    args=()
+elif [[ -n $cycle ]]; then
     [[ $cycle =~ ^v100p_[0-9a-f]{32}_04$ ]]
     args=(--archive "$cycle")
 fi
@@ -29,6 +36,10 @@ sudo -u rakurs env \
     RAKURS_DB_USER=rakurs_web RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password \
     RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret \
     timeout 60s /var/lib/rakurs/.venv/bin/python -P -B -u \
-    -m standalone.ops.audit_v173_profile --sha "$sha" "${args[@]}" \
-    2>&1 | tee "$report" | awk '!/^PROFILE_FIELD / {print; fflush()}'
+    -m "$module" --sha "$sha" "${args[@]}" \
+    < "$input" 2>&1 | tee "$report" | awk '!/^(PROFILE_FIELD|REPLAY_FIELD) / {print; fflush()}'
+if [[ $cycle == --outside ]]; then
+    echo "REPLAY_TOTAL=$(grep -Ec '^(REPLAY_FIELD|REPLAY_ISSUE) ' "$report")"
+    exit 0
+fi
 echo "INVENTORY_TOTAL=$(grep -c '^PROFILE_FIELD ' "$report")"

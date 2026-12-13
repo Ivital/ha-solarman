@@ -432,6 +432,12 @@ with patch.object(module, "rows", side_effect=profile_query):
     other = field_latest(module, 3, [1, 2, 999999])
     assert set(other) == {1, 2} and all("evidence_revision" not in r for r in other.values())
     assert other[1]["observed_at_utc"] != profile[1]["observed_at_utc"]
+    from standalone.ops.replay_v173_outside import stored_rows
+    batch = [({"field_id": n}, profile[n]["observed_at_utc"]) for n in (1, 2)]
+    exact = {int(r["field_id"]): r for r in stored_rows(module, 2, batch)}
+    assert exact[1]["evidence_revision"] == "a"*64 and Decimal(exact[1]["sample_decimal"]) == 0
+    assert exact[2]["evidence_frame_id"] is None
+    assert stored_rows(module, 3, batch) == []
     print("INTEGRATION_MYSQL_V173_LATEST_EXACT_KEYS=PASS")
 
 with patch.object(module,"rows",side_effect=query):
