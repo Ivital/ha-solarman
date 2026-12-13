@@ -1017,8 +1017,13 @@ class Handler(BaseHTTPRequestHandler):
                     device_state=dict(code=5,reference=None,observed_at_utc=MEASURED,frame_id=7),
                     catalog_shared=0,active_shared=0,empty_fields=[],invalid_fields=[],unresolved_active=[],
                     module_groups=1,module_words=1),
+                "register_policy":dict(method="reference_register_policy_v1",limits_seconds={"identity":300,"settings":600,"telemetry":120},
+                    counts={k:dict(total=1 if k!="identity" else 0,within_budget=int(k=="telemetry"),over_budget=int(k=="settings"),
+                        verified_unclassified=0,unverified=0,missing=int(k=="unclassified"),invalid_time=0) for k in ("identity","settings","telemetry","unclassified")},
+                    focus=[dict(field_key="fixture_gen",field_name="IO Mode",addresses=[133],roles=["gen_port_role"],policy={"state":"unverified"},
+                        evidence_verified=False,value_text=None,value_decimal=None,frame_id=None,poll_id=None)],gen_port_role_verified=False),
                 "catalog":{"field_count":3,"unique_field_addresses":3},"fields":[
-                {"field_key":"pv_power","coverage_state":"fresh","field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED},
+                {"field_key":"pv_power","coverage_state":"fresh","register_policy":{"state":"within_budget"},"field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED},
                 {"field_key":"p3_0016","field_name":"(unnamed switch)","field_name_uk":"Дозвіл увімкнення інвертора","group_name":"Control","registers_json":"[80]","value_text":"Switch enabled","coverage_state":"fresh","physical_verified":1},
                 {"field_key":"p3_0246","field_name":"Battery 1 Voltage","field_name_uk":"Модуль 1 · Напруга","group_name":"Battery 1","group_name_uk":"Батарейний модуль 1","registers_json":"[10040]","value_decimal":None,"value_text":None,"coverage_state":"missing","missing_reason":"extended_battery_unavailable","missing_reason_uk":"Розширений батарейний протокол недоступний"}],
                 "missing_reasons":{"extended_battery_unavailable":1}})
@@ -2392,6 +2397,12 @@ def run():
                             assert "Розширений батарейний протокол недоступний" in page.locator(".modbus-table tbody").inner_text()
                             page.get_by_label("Стан декодування").select_option("")
                             assert "Дозвіл увімкнення інвертора" in page.locator(".modbus-table tbody").inner_text()
+                            policy=page.locator(".register-policy")
+                            assert policy.locator("[data-policy-class]").count()==4
+                            assert policy.locator("[data-policy-field]").count()==1
+                            page.get_by_label("Стан декодування").select_option("policy:within_budget")
+                            assert page.locator(".modbus-table tbody tr").count()==1
+                            page.get_by_label("Стан декодування").select_option("")
                             if (width,theme) in ((1440,"dark"),(390,"light")):
                                 from manual_rakurs_v166_registers import exercise as extended
                                 from manual_rakurs_v166_trace import pages

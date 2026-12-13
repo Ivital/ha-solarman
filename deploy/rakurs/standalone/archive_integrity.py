@@ -901,6 +901,95 @@ def address_inventory(fields):
                 module_identity_verified=False)
 
 
+# V105.3 reference address categories, not SG05LP3 semantic verification.
+# These are diagnostic age budgets only. They never change acquisition or the
+# legacy 120 s coverage contract used by other pages.
+REGISTER_AGE_BUDGETS = {"identity":300, "settings":600, "telemetry":120}
+REGISTER_FOCUS = {
+    121:"gen_config",122:"gen_config",123:"gen_config",124:"gen_config",125:"gen_config",
+    129:"gen_config",132:"gen_config",133:"gen_port_role",134:"gen_config",135:"gen_config",
+    136:"gen_config",137:"gen_config",138:"gen_config",139:"gen_config",140:"gen_config",
+    142:"work_mode",178:"gen_config",189:"gen_config",190:"gen_config",
+    500:"device_state",552:"relay_report",
+    536:"gen_counter_candidate",537:"gen_counter_candidate",538:"gen_counter_candidate",
+    **{n:"gen_measurement" for n in range(661,672)},
+}
+
+
+def reference_register_class(words):
+    if not words:
+        return "unclassified"
+    def category(n):
+        # Only documented identity/version/nameplate spans, not self-check,
+        # clocks, reserved words, or every register below 60.
+        if 0<=n<=7 or 10<=n<=18 or 20<=n<=22:
+            return "identity"
+        # Clock words change continuously even though their addresses are
+        # within the reference settings range.
+        if 62<=n<=64:
+            return "telemetry"
+        if 60<=n<=430 or 480<=n<=493 or n==499:
+            return "settings"
+        if 500<=n<=560 or 583<=n<=718 or 738<=n<=739 or n==800:
+            return "telemetry"
+        return "unclassified"
+    kinds={category(n) for n in words}
+    return kinds.pop() if len(kinds)==1 else "unclassified"
+
+
+def register_policy_report(fields):
+    """Annotate exact current bindings; never promote a reference-only value."""
+    counts={k:{"total":0,"within_budget":0,"over_budget":0,"verified_unclassified":0,
+               "unverified":0,"missing":0,"invalid_time":0}
+            for k in (*REGISTER_AGE_BUDGETS,"unclassified")}
+    focus=[]
+    for f in fields:
+        bound=f.get("selected_words")
+        if bound is None and "selected_words" not in f:
+            bound=selected_words(f)
+        catalog=register_numbers(f.get("registers_json")) or []
+        words=bound or catalog
+        category=reference_register_class(words)
+        budget=REGISTER_AGE_BUDGETS.get(category)
+        age=f.get("age_seconds")
+        present=f.get("value_decimal") is not None or f.get("value_text") is not None
+        exact=bool(bound and f.get("binding_fc") in (3,4))
+        verified=exact and f.get("physical_verified")==1 and present
+        if not present:
+            state="missing"
+        elif not verified:
+            state="unverified"
+        elif type(age) is not int or age<0:
+            state="invalid_time"
+        elif budget is None:
+            state="verified_unclassified"
+        else:
+            state="within_budget" if age<=budget else "over_budget"
+        f["register_policy"]={"class":category,"limit_seconds":budget,"state":state,
+                              "source":"current_binding" if exact else "reference_only"}
+        counts[category]["total"]+=1
+        counts[category][state]+=1
+        focus_words=sorted(set(words)&REGISTER_FOCUS.keys())
+        if focus_words:
+            focus.append(dict(field_key=f["field_key"],field_name=f.get("field_name"),
+                              field_name_uk=f.get("field_name_uk"),addresses=focus_words,
+                              roles=sorted({REGISTER_FOCUS[a] for a in focus_words}),
+                              policy=f["register_policy"],evidence_verified=bool(verified),
+                              value_decimal=f.get("value_decimal") if verified else None,
+                              value_text=f.get("value_text") if verified else None,
+                              observed_at_utc=f.get("observed_at_utc") if verified else None,
+                              frame_id=f.get("evidence_frame_id") if verified else None,
+                              poll_id=f.get("evidence_poll_id") if verified else None,
+                              mapping_revision=f.get("evidence_mapping_revision") if verified else None))
+    return dict(method="reference_register_policy_v1",counts=counts,focus=focus,
+                limits_seconds=REGISTER_AGE_BUDGETS.copy(),
+                firmware_semantics_verified=False,gen_port_role_verified=False,
+                control_commands=False,acquisition_changed=False,
+                identity_scheduler=dict(spans=[[0,8],[11,8],[19,4]],
+                                        target_seconds=120,retry_seconds=30,spacing_seconds=15,
+                                        live_schedule_verified=False))
+
+
 # Only historical FC03 transactions in the extended range, never a scan.
 # The raw samples are checked against the ADU and never sent to the browser.
 EXTENDED_SQL = """SELECT /*+ MAX_EXECUTION_TIME(1600) */

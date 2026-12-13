@@ -11,6 +11,7 @@
   };
   function matchesCoverage(field,filter){
     if(!filter)return true;
+    if(filter.startsWith("policy:"))return field.register_policy?.state===filter.slice(7);
     if(filter==="verified")return field.physical_verified===1||field.physical_verified===true;
     if(filter==="catalog_overlap")return Boolean(field.overlap_words?.length);
     if(filter==="active_overlap")return Boolean(field.shared_active_words?.length);
@@ -246,6 +247,31 @@ function inventoryPanel(host,cycle,response){
   };
 }
 
+function registerPolicyPanel(host,response){
+  const r=response.register_policy;
+  if(r?.method!=="reference_register_policy_v1")return;
+  const box=element("details","product-analytics register-policy");
+  box.dataset.slot=String(response.slot_no);
+  box.appendChild(element("summary","","Режими, GEN та актуальність регістрів"));
+  const classes={identity:"Ідентифікація",settings:"Налаштування",telemetry:"Телеметрія",unclassified:"Некласифіковано"};
+  const states={within_budget:"У межах вікового бюджету",over_budget:"Застарілий за політикою",verified_unclassified:"Підтверджено · без вікового нормативу",unverified:"Непідтверджено",missing:"Немає даних",invalid_time:"Некоректний час"};
+  const roles={gen_config:"Налаштування GEN",gen_port_role:"IO Mode · кандидат призначення порту",work_mode:"Режим роботи · налаштування",device_state:"Стан пристрою · звіт",relay_report:"Релейний звіт",gen_counter_candidate:"Кандидат лічильника GEN",gen_measurement:"Вимірювання GEN"};
+  const table=(headers,rows,cls)=>{
+    const wrap=element("div","table-wrap"),t=element("table","data-table "+cls),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
+    for(const h of headers)tr.appendChild(element("th","",h));head.appendChild(tr);
+    for(const {cells,data} of rows){const row=element("tr","");for(const [k,v] of Object.entries(data||{}))row.dataset[k]=String(v);for(const c of cells)row.appendChild(element("td","",String(c)));body.appendChild(row);}
+    add(t,head,body);wrap.appendChild(t);return wrap;
+  };
+  add(box,element("p","subtle","Класи за адресами довідника V105.3. Чинні прив’язки й підтверджені кадри відділено від кандидатів каталогу. Вікові бюджети — діагностична політика, не новий графік опитування; поза бюджетом значення залишається архівним."),
+    table(["Клас","Межа, с","Усього","У межах","Поза межами","Без нормативу","Непідтверджені","Без даних","Некоректний час"],
+      Object.entries(classes).map(([k,label])=>{const c=r.counts[k];return {data:{policyClass:k},cells:[label,r.limits_seconds[k]??"—",c.total,c.within_budget,c.over_budget,c.verified_unclassified,c.unverified,c.missing,c.invalid_time]};}),"register-policy-counts"),
+    element("p","subtle","Призначення порту GEN фізично не підтверджене. Код IO Mode, біт реле та виміряна потужність не доводять, що порт налаштовано саме як Generator Input. Значення режимів показано тільки як архівні звіти, без припущення щодо прошивки."),
+    table(["Параметр","Адреса","Призначення за довідником","Звіт","Доказ","Актуальність"],
+      r.focus.map(f=>({data:{policyField:f.field_key,evidenceVerified:f.evidence_verified},cells:[f.field_name_uk||fieldLabel(f.field_name)||f.field_key,f.addresses.join(", "),f.roles.map(k=>roles[k]||k).join(" · "),f.evidence_verified?(f.value_text??f.value_decimal??"—"):"—",f.evidence_verified?time(f.observed_at_utc)+" · кадр "+f.frame_id+" · опитування "+f.poll_id:"Немає підтвердженого кадру",states[f.policy.state]||"—"]})),"register-policy-focus"),
+    element("p","subtle","Наявний у коді план ідентифікації: 0–7, 11–18, 19–22; ціль 120 с на діапазон, повтор при збої 30 с, пауза між запитами 15 с. Фактичний ритм опитування ще не перевірено. Налаштування інвертора не змінюються."));
+  host.appendChild(box);
+}
+
 async function renderModbus(cycle) {
   addStatusMessage();
   section("Довідник Modbus · Deye №"+state.selectedSlotNo,
@@ -265,6 +291,7 @@ async function renderModbus(cycle) {
     const coverage=response.coverage;
     if(coverage)root.appendChild(element("p","subtle","Активних правил: "+coverage.active+" · підтверджених: "+coverage.verified+" · до 120 с: "+coverage.fresh+" · архів: "+coverage.archived+" · непідтверджених: "+coverage.unverified+" · без запису: "+coverage.missing));
     inventoryPanel(root,cycle,response);
+    registerPolicyPanel(root,response);
     const reasons=response.missing_reasons||{};
     const breakdown=Object.entries(reasons).filter(([key,n])=>Number.isInteger(n)&&n>0&&reasonLabels[key]);
     if(breakdown.length)root.appendChild(element("p","subtle",breakdown.map(([key,n])=>reasonLabels[key]+": "+n).join(" · ")));
@@ -291,6 +318,9 @@ async function renderModbus(cycle) {
     coverageFilter.setAttribute("aria-label","Стан декодування");
     for(const [key,label] of [["","Усі стани"],["verified","Підтверджені"],["fresh","Актуальні (120 с)"],["archived","Архівні"],["unverified","Непідтверджені"],["missing","Без запису"],["active","Активні правила"],["catalog_overlap","Перетини каталогу"],["active_overlap","Перетини активних правил"],["no_address","Без адреси"]]){
       const option=element("option","",label);option.value=key;coverageFilter.appendChild(option);
+    }
+    if(response.register_policy?.method==="reference_register_policy_v1")for(const [key,label] of [["within_budget","У межах диференційованого бюджету"],["over_budget","Поза диференційованим бюджетом"],["verified_unclassified","Підтверджені без нормативу"]]){
+      const option=element("option","",label);option.value="policy:"+key;coverageFilter.appendChild(option);
     }
     for(const [key,n] of breakdown){
       const option=element("option","",reasonLabels[key]+" ("+n+")");

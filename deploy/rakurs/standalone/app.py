@@ -5656,17 +5656,18 @@ def parallel_device_modbus():
 
 def modbus_inventory_response(device, selected):
     """Both register views use the same underlying device and annotation contract."""
-    from .archive_integrity import address_inventory
+    from .archive_integrity import address_inventory, register_policy_report
     data = latest_modbus_fields(selected if selected is not None else -1)
     coverage = modbus_coverage(data)
     reasons = annotate_modbus_availability(data,device)
     inventory = address_inventory(data)
+    policy = register_policy_report(data)
     found = one("SELECT COUNT(*) AS n FROM rakurs_modbus_register_inventory")
     return jsonify(serialize(dict(
         data_source="mysql",device_key=device.get("device_key"),slot_no=device.get("slot_no"),
         model=device.get("model"),primary_device_id=selected,register_count=found["n"] if found else 0,
         fields=data,count=len(data),coverage=coverage,missing_reasons=reasons,
-        catalog=modbus_catalog_counts(data),address_inventory=inventory,
+        catalog=modbus_catalog_counts(data),address_inventory=inventory,register_policy=policy,
         verified_only=False,aggregate_verified=False,aggregation_verified=False)))
 
 
