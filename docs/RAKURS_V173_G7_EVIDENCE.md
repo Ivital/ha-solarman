@@ -96,3 +96,21 @@ All 15855 plotted positions matched the captured API across overlapping windows.
 This change starts the deck independently of the live snapshot when the range is known. The first visit still uses the latest available timestamp. Refill each of two slots after validation, retain chronological progress and assembly, reject inconsistent sources or incomplete interior intervals. Reuse time coordinates across channels and chart operations. No data reuse across renders. Protocol and data storage are unchanged.
 
 After deployment run tests/manual_rakurs_v98_2_live_browser.py --follow-up --routes trends --out NEW_PRIVATE_DIRECTORY. FIVE_CHARTS_READY uses the document clock from navigation or before the range click to five initialized ECharts instances with layout. It measures neither display hardware paint nor all secondary panels. Before, span and after partition that time. Idle time within the span is already included. TRENDS_READY retains the earlier settling convention. ALIGNED_PARITY compares every plotted value and coordinate to the captured responses. Live timing and G7 remain open.
+
+### 13 December 2026 · observed deployment of #186
+
+The operator deployed 07f00ac13a5179ef69a2360f79c9fc41f179a73f from main after runs 49100833653 and 49100833669. Six HTTPS assets matched. The web deploy preserved the poller, decoder and nginx with no MySQL writes or Modbus commands. Recovery directory /var/backups/rakurs-web.stME32ui. Operator report RAKURS-V173-SPEED-20261213-130141 covered desktop trends only.
+
+| Hours | Five charts ms | Before / history / after ms | TRENDS_READY ms | Buckets | Gaps | Zeros |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| 24 | 2758 | 1031 / 1046 / 681 | 5996 | 289 | 5 | 278 |
+| 72 | 2856 | 120 / 1700 / 1037 | 3117 | 865 | 38 | 874 |
+| 168 | 2380 | 80 / 1645 / 655 | 2479 | 2017 | 141 | 2049 |
+
+All 15,855 positions across overlapping windows agreed with the API. On the same TRENDS_READY metric the weekly switch decreased by 3410 ms and the 72 h switch increased by 221 ms versus #185. Single observations do not establish a percentile. No failed checks or recorded network errors. One weather profile request and two energy requests were aborted. Their causes remain unverified.
+
+### Inverter comparison and mobile overview · operator run pending
+
+The comparison chart passed slot labels but omitted device_key on measured series. Preserve the associated key for each inverter and leave forecast attribution separate. Previously tested V2 site exports do not cover this chart.
+
+Run tests/run_rakurs_v173_comparison.sh from the pinned main revision with both successful workflow IDs. After the gated web deployment the guarded Chromium session uses 390 × 844, touch and dark mode. Match the displayed batch to its snapshot, then exercise nine node dialogs. Reuse one 24 h aligned response for both inverters across five signals. Check the plotted numeric values and UTC microsecond coordinates, CSV identities, bounds, units, quality and gaps. Forecast rows are counted separately without verifying forecast accuracy. Exercise legend state, linked cursor and zoom. G7 stays open pending live evidence and remaining audit work. These checks cannot establish physical CT direction or generator operation.

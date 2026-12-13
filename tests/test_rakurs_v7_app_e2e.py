@@ -938,7 +938,8 @@ def check_pv_topology(browser, base, server):
     for width, height in [(390, 844), (1440, 900)]:
         for theme in ("light", "dark"):
             context = browser.new_context(viewport={"width": width, "height": height},
-                                          locale="uk-UA", reduced_motion="reduce", service_workers="block")
+                                          locale="uk-UA", reduced_motion="reduce", service_workers="block",
+                                          has_touch=width==390, is_mobile=width==390)
             context.add_init_script(script=f"localStorage.setItem('rakurs_theme','{theme}')")
             page = context.new_page()
             errors = []
@@ -1045,6 +1046,9 @@ def check_pv_topology(browser, base, server):
                 assert diagram.locator("[data-node=generator]").count()==1
                 assert diagram.locator("[data-flow=generator]").count()==1
                 assert diagram.locator("[data-flow=generator]").get_attribute("data-flow-kw") is None
+                if width==390 and theme=="dark":
+                    from manual_rakurs_v173_comparison import tap_nodes
+                    tap_nodes(page,lambda k,v:print(k,v))
                 diagram.locator("[data-node=generator]").click()
                 assert page.locator("[data-generator-detail]").count()==2
                 assert "Generator Input" in page.get_by_role("dialog").inner_text()
@@ -1944,6 +1948,9 @@ def run():
                                     page.get_by_label("Джерело історії потужності").select_option("legacy")
                                     page.locator(".trend-card.trend-solar .product-timeseries").wait_for()
                                     verify_windows(page,aligned,24,lambda k,v:print(k,v))
+                                    from manual_rakurs_v173_comparison import compare
+                                    compare(page,aligned[0].json(),{1:D1,2:D2},lambda k,v:print(k,v))
+                                    assert len(aligned)==1
                                     aligned.clear()
                                     mark=page.evaluate("performance.now()")
                                     page.locator(".full-trends .range-control button").last.click()

@@ -45,14 +45,22 @@ def main():
     parser.add_argument("--channel",choices=("chrome","msedge"))
     parser.add_argument("--matrix",action="store_true",help="V173 desktop controls and numerical API/chart/CSV checks")
     parser.add_argument("--follow-up",action="store_true",help="V173 desktop checks for remaining routes and aligned history only")
+    parser.add_argument("--comparison",action="store_true",help="V173 mobile paired overview and inverter comparison")
     args=parser.parse_args()
+    if args.comparison:
+        if args.follow_up or args.matrix or args.routes!=list(TARGETS):
+            parser.error("--comparison runs its own mobile route set")
+        import manual_rakurs_v173_comparison as comparison
+        args.matrix=True
+        args.mode="mobile"
+        args.routes=["overview","trends"]
     if args.follow_up:
         args.matrix=True
         args.mode="desktop"
         if args.routes==list(TARGETS):
             args.routes=["overview","events","settings","system","trends"]
     if args.matrix:
-        if args.mode!="desktop":
+        if args.mode!="desktop" and not args.comparison:
             parser.error("--matrix requires --mode desktop")
         import manual_rakurs_v173_controls as controls
     datetime.strptime(args.day,"%Y-%m-%d")
@@ -64,7 +72,8 @@ def main():
         # Explicitly retain Chromium's sandbox. Never ignore TLS errors.
         browser=p.chromium.launch(headless=True,chromium_sandbox=True,
                                   **({"channel":args.channel} if args.channel else {}))
-        context=browser.new_context(viewport={"width":1440,"height":900},
+        viewport={"width":390,"height":844} if args.comparison else {"width":1440,"height":900}
+        context=browser.new_context(viewport=viewport,is_mobile=args.comparison,has_touch=args.comparison,
                     locale="uk-UA",timezone_id="Europe/Kyiv",service_workers="block")
         page=context.new_page()
         page.set_default_timeout(10000)
@@ -99,11 +108,13 @@ def main():
             if local(resp.url):
                 target=path(resp.url)
                 if args.matrix:
-                    if args.follow_up and target==controls.ALIGNED:
+                    if (args.follow_up or args.comparison) and target==controls.ALIGNED:
                         q=parse_qs(urlsplit(resp.url).query)
                         if q.get("method")==["aligned-v1"] and q.get("net")==["1"]:
                             responses.append(resp)
-                    elif not args.follow_up and target==controls.HISTORY:
+                    elif args.comparison and target==comparison.API:
+                        responses.append(resp)
+                    elif not (args.follow_up or args.comparison) and target==controls.HISTORY:
                         responses.append(resp)
                 if target.startswith("/api/"):
                     requests.append({"path":target,"status":resp.status,
@@ -207,7 +218,10 @@ def main():
                         if args.matrix:
                             observed=controls.inventory(page)
                             (args.out/f"controls-{route}.json").write_text(json.dumps(observed,ensure_ascii=False,indent=2),encoding="utf-8")
-                            controls.actions(page,route,args.day,responses,record,nav_start,args.follow_up)
+                            if args.comparison:
+                                comparison.actions(page,route,responses,record)
+                            else:
+                                controls.actions(page,route,args.day,responses,record,nav_start,args.follow_up)
                             if checks and not settle(12):
                                 problems.append({"kind":"pending_after_actions"})
                         if route=="load" and not args.matrix:
@@ -301,7 +315,7 @@ def main():
             passed=len(results)==expected and not failures and not errors and not any(x["kind"]=="write" for x in blocked)
             if args.matrix and blocked:
                 passed=False
-            label="V173_FOLLOW_UP" if args.follow_up else "V173_MATRIX" if args.matrix else "V98_2_LIVE_BROWSER"
+            label="V173_COMPARISON" if args.comparison else "V173_FOLLOW_UP" if args.follow_up else "V173_MATRIX" if args.matrix else "V98_2_LIVE_BROWSER"
             print(label+"="+("PASS" if passed else "REVIEW_REQUIRED"),flush=True)
             if not passed:raise SystemExit(1)
         finally:
