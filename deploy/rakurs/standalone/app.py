@@ -320,6 +320,20 @@ def current_selected_signal_rows(device_id, keys=None):
         source=("FROM ("+" UNION ALL ".join(branch for _ in ids)+") AS m "
                 "STRAIGHT_JOIN rakurs_signals s ON s.id=m.signal_id ")
         params=tuple(v for sid in ids for v in (device_id,sid))+keys
+    # Compare the actual projection with its field sample, including unit conversion.
+    # HEX keeps unit identity case-sensitive on case-insensitive MySQL collations.
+    def unit_sql(column):
+        aliases = {"В":"V","А":"A","Гц":"Hz","кВт":"kW","Вт":"W",
+                   "кВт·год":"kWh","кВт·г":"kWh","А·год":"Ah","А·г":"Ah"}
+        cases = " ".join(f"WHEN HEX('{src}') THEN HEX('{dst}')" for src,dst in aliases.items())
+        return f"(CASE HEX({column}) {cases} ELSE HEX({column}) END)"
+    field_unit, signal_unit = unit_sql("mf.unit"), unit_sql("s.unit")
+    exact_value = (
+        "JOIN rakurs_modbus_fields mf ON mf.id=b.field_id "
+        "AND (m.quality<>'good' OR m.value_decimal IS NULL OR ("
+        f"({field_unit}={signal_unit} AND fs.value_decimal=m.value_decimal) OR "
+        f"({field_unit}=HEX('W') AND {signal_unit}=HEX('kW') AND fs.value_decimal=m.value_decimal*1000) OR "
+        f"({field_unit}=HEX('kW') AND {signal_unit}=HEX('W') AND fs.value_decimal*1000=m.value_decimal))) ")
     result = rows(
         "SELECT s.signal_key,s.label_uk,s.unit,m.value_decimal,m.raw_value,"
         "m.quality,m.observed_at_utc,m.ingest_source "+source+
@@ -335,6 +349,7 @@ def current_selected_signal_rows(device_id, keys=None):
         "JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
         "AND fs.observed_at_utc=e.observed_at_utc AND fs.quality='good' "
         "AND fs.ingest_source='rakurs_verified_decoder' AND fs.value_decimal IS NOT NULL "
+        + exact_value +
         "JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
         "AND rf.device_id=e.device_id AND rf.captured_at_utc=e.observed_at_utc "
         "AND rf.status='ok' AND rf.function_code=b.function_code AND rf.function_code IN (3,4) "
@@ -1083,6 +1098,8 @@ def grid_ct_evidence():
 def grid_day():
     try:
         day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
+        if not 2000<=day.year<=2100:
+            raise ValueError
     except ValueError:
         abort(400, description="Оберіть добу")
     zone = ZoneInfo("Europe/Kyiv")
@@ -1097,32 +1114,53 @@ def grid_day():
               "slot_no":int(slot),"device_key":device["device_key"] if device else None}
     if not device:
         return jsonify(serialize(result))
-    # A row is one exact UTC timestamp. Each value keeps its physical unit.
-    columns = ",".join("MAX(CASE WHEN s.signal_key=%s AND s.unit IN (%s,%s) "
-                       "THEN m.value_decimal END) AS v"+str(i) for i in range(6))
-    keys = tuple(entry[0] for entry in GRID_ANALYSIS_SIGNALS)
-    frames = rows("SELECT m.observed_at_utc AS t,"+columns+
-                  " FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-                  "WHERE m.device_id=%s AND m.observed_at_utc >= %s AND m.observed_at_utc < %s "
-                  "AND s.signal_key IN (%s,%s,%s,%s,%s,%s) AND m.quality='good' AND m.value_decimal IS NOT NULL "
-                  "GROUP BY m.observed_at_utc HAVING v0 IS NOT NULL OR v1 IS NOT NULL OR v2 IS NOT NULL "
-                  "ORDER BY m.observed_at_utc",
-                  tuple(v for entry in GRID_ANALYSIS_SIGNALS for v in entry)+(device["id"],start,end)+keys)
+    if request.args.get("method") == "verified-v1":
+        from .archive_integrity import channel_day
+        try:
+            report = channel_day(conn(),devices,day.date(),grid_slot=int(slot))
+            frames = report.pop("records",[])
+            result.update(report)
+            result.update(data_source="mysql", cutoff=result["end"], end=end)
+        except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
+            LOGGER.warning("Verified phase archive unavailable")
+            return jsonify({"state":"unavailable","slot_no":int(slot)})
+    else:
+        result["scope"]="legacy_signal_archive"
+        # A row is one exact UTC timestamp. Each value keeps its physical unit.
+        columns = ",".join("MAX(CASE WHEN s.signal_key=%s AND s.unit IN (%s,%s) "
+                           "THEN m.value_decimal END) AS v"+str(i) for i in range(6))
+        keys = tuple(entry[0] for entry in GRID_ANALYSIS_SIGNALS)
+        frames = rows("SELECT m.observed_at_utc AS t,"+columns+
+                      " FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+                      "WHERE m.device_id=%s AND m.observed_at_utc >= %s AND m.observed_at_utc < %s "
+                      "AND s.signal_key IN (%s,%s,%s,%s,%s,%s) AND m.quality='good' AND m.value_decimal IS NOT NULL "
+                      "GROUP BY m.observed_at_utc HAVING v0 IS NOT NULL OR v1 IS NOT NULL OR v2 IS NOT NULL "
+                      "ORDER BY m.observed_at_utc",
+                      tuple(v for entry in GRID_ANALYSIS_SIGNALS for v in entry)+(device["id"],start,end)+keys)
+    return jsonify(serialize(grid_plot(result, frames)))
+
+
+def grid_plot(result, frames):
+    verified = result.get("scope")=="grid_wide_frame_v1"
     if not frames:
-        return jsonify(serialize(result))
+        return result
     intervals = sorted((b["t"]-a["t"]).total_seconds() for a,b in zip(frames,frames[1:]))
     cadence = intervals[(len(intervals)-1)//2] if intervals else None
-    threshold = 2.5*cadence if cadence else None
+    threshold = 45 if verified else 2.5*cadence if cadence else None
     breaks = [set() for _ in frames]
     chosen = {0,len(frames)-1}
     gaps = []
     prev = [None]*3
     best = peak = None
+    last_valid = None
     for i,row in enumerate(frames):
-        if i and threshold and (row["t"]-frames[i-1]["t"]).total_seconds()>threshold:
-            gaps.append([i-1,i])
-            chosen.update([i-1,i])
         volts = [row["v"+str(k)] for k in range(3)]
+        if any(v is not None for v in volts):
+            if last_valid is not None and (i!=last_valid+1 or
+                    (threshold and (row["t"]-frames[last_valid]["t"]).total_seconds()>threshold)):
+                gaps.append([last_valid,i])
+                chosen.update([last_valid,i])
+            last_valid=i
         for k,value in enumerate(volts):
             if value is None:
                 continue
@@ -1135,6 +1173,8 @@ def grid_day():
             spread=max(volts)-min(volts)
             if best is None or spread>best:
                 best,peak=spread,i
+    if last_valid is None:
+        return result
     # Keep extrema, gap boundaries and the true daily peak before reducing the plot.
     if len(frames)<=960:
         chosen.update(range(len(frames)))
@@ -1153,11 +1193,12 @@ def grid_day():
     needed=sorted({j for i in chosen for j in (i-1,i,i+1) if 0<=j<len(frames)})
     mapping={source:i for i,source in enumerate(needed)}
     result.update(frames=[{"t":frames[i]["t"],"v":[frames[i]["v"+str(k)] for k in range(6)],
-                           "breaks":sorted(breaks[i])} for i in needed],
+                           "breaks":sorted(breaks[i]),**({"frame_id":frames[i]["frame_id"],
+                           "voltage_state":frames[i]["voltage_state"]} if verified else {})} for i in needed],
                   plot=[mapping[i] for i in sorted(chosen)],
                   gaps=[[mapping[a],mapping[b]] for a,b in gaps],
                   peak=mapping[peak] if peak is not None else None)
-    return jsonify(serialize(result))
+    return result
 
 
 CELL_FRAME_PATTERN = r"^bms_([1-9]|1[0-9]|20)_((min|max)_cell_voltage|cell_([1-9]|[1-5][0-9]|6[0-4])_voltage)$"
@@ -4638,6 +4679,9 @@ def parallel_snapshot():
             except (OSError,ValueError,TypeError,KeyError):
                 topology=None
             response["site_measurement"]=timed_stage("snapshot_site",build,response["paired_snapshot"],topology)
+            from .archive_integrity import grid_observation
+            for device in response["site_measurement"].get("devices",[]):
+                device["grid_observation"] = grid_observation(device)
     return jsonify(serialize(response))
 
 

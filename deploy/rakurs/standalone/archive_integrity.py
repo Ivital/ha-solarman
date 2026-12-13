@@ -306,7 +306,7 @@ def channel_summary(slot, rows, lo, hi):
             accepted, incidents)
 
 
-def channel_day(db, devices, day, *, battery=False):
+def channel_day(db, devices, day, *, battery=False, grid_slot=None):
     """Single consistent snapshot of the requested Kyiv day, clipped to MySQL UTC."""
     from datetime import datetime, time, timezone
     from time import monotonic
@@ -330,10 +330,12 @@ def channel_day(db, devices, day, *, battery=False):
                     raise TimeoutError("Channel history budget")
                 cur.execute(sql,args)
                 return list(cur.fetchall())
-            if battery:
-                report = battery_day(query, physical_pair(devices), lo, hi)
+            if battery or grid_slot is not None:
+                pair = physical_pair(devices)
+                report = (battery_day(query, pair, lo, hi) if battery else
+                          grid_day_records(query, pair[grid_slot], lo, hi))
                 if monotonic()-started > 11:
-                    raise TimeoutError("Battery history budget")
+                    raise TimeoutError("Daily frames budget")
                 return dict(report, day=day.isoformat(), start=lo, end=hi, complete_day=hi==end)
             slots, accepted, incidents = [], {}, []
             for slot in (1,2):
@@ -369,7 +371,7 @@ MASTER_FIELDS = {
 }
 
 
-def battery_bindings(query, device, fields):
+def day_bindings(query, device, fields):
     from decimal import Decimal
     from .verified_decode import binding_offsets, parse_json, rule_revision
     serial = device["serial_number"]
@@ -383,7 +385,7 @@ def battery_bindings(query, device, fields):
         (device["id"], serial, *keys))
     bindings = {r["field_key"]:r for r in rows}
     if len(bindings) != len(rows):
-        raise ValueError("Ambiguous battery binding")
+        raise ValueError("Ambiguous daily binding")
     for key, addresses, unit, signed, scale in fields.values():
         if key not in bindings:
             continue
@@ -393,17 +395,19 @@ def battery_bindings(query, device, fields):
                                  3, b["start_address"], b["word_count"])
         if (revision != b["mapping_revision"] or unit != b["unit"]
                 or tuple(b["start_address"]+n for n in binding_offsets(b)) != addresses
-                or rule["mode"] != ("sum_words" if len(addresses)>1 else "numeric")
+                or rule["mode"] != ("sum_words" if key=="p3_0160" else "numeric")
+                or (key=="p3_0211" and rule.get("word_order") != [1,0])
                 or rule["signed"] is not signed or Decimal(str(rule["scale"])) != Decimal(scale)
                 or Decimal(str(rule.get("offset",0))) != 0):
-            raise ValueError("Unexpected battery mapping")
+            raise ValueError("Unexpected daily mapping")
     return bindings
 
 
-def battery_frames(query, seq, bindings, lo, hi):
+def day_frames(query, seq, bindings, lo, hi, *, fields=None):
     """Keep rejected requests in the denominator. One indexed point join per field."""
     slot, address, count = (1,210,8) if seq == 3 else (seq,584,125)
-    fields = MASTER_FIELDS if seq == 3 else BRANCH_FIELDS
+    if fields is None:
+        fields = MASTER_FIELDS if seq == 3 else BRANCH_FIELDS
     columns, joins, params = [], [], []
     for name, (key, *_) in fields.items():
         b = bindings.get(key)
@@ -438,15 +442,15 @@ def battery_frames(query, seq, bindings, lo, hi):
     result = {}
     suffix = f"_{seq:02d}"
     while lo < hi:
-        end = min(hi,lo+timedelta(hours=3))
+        end = min(hi,lo+timedelta(hours=2 if fields is GRID_DAY_FIELDS else 3))
         rows = query(sql,(address,count,*params,slot,lo,end,suffix,CHANNEL_ROWS+1))
         if len(rows)>CHANNEL_ROWS:
-            raise ValueError("Battery history overflow")
+            raise ValueError("Daily frames overflow")
         for row in rows:
             uid = row["poll_uid"]
             if (not UID.fullmatch(uid) or not uid.startswith("v100p_") or not uid.endswith(suffix)
                     or uid[:-3] in result or not lo <= row["observed_at_utc"] < end):
-                raise ValueError("Inconsistent battery cycle")
+                raise ValueError("Inconsistent daily cycle")
             result[uid[:-3]] = row
         lo = end
     return result
@@ -511,6 +515,80 @@ def battery_statistics(first, second, master):
 def battery_day(query, devices, lo, hi):
     def read(seq):
         fields = MASTER_FIELDS if seq == 3 else BRANCH_FIELDS
-        bindings = battery_bindings(query, devices[1 if seq==3 else seq], fields)
-        return battery_frames(query, seq, bindings, lo, hi)
+        bindings = day_bindings(query, devices[1 if seq==3 else seq], fields)
+        return day_frames(query, seq, bindings, lo, hi)
     return battery_statistics(read(1),read(2),read(3))
+
+
+GRID_DAY_FIELDS = {
+    "l1": ("p3_0162", (598,), "V", False, "0.1"),
+    "l2": ("p3_0163", (599,), "V", False, "0.1"),
+    "l3": ("p3_0164", (600,), "V", False, "0.1"),
+    "hz": ("p3_0169", (609,), "Hz", False, "0.01"),
+    "load_w": ("p3_0211", (653,659), "W", True, "1"),
+    "battery_w": BRANCH_FIELDS["watts"],
+}
+
+
+def grid_records(records):
+    """One selected inverter. A rejected frame is a barrier even in a short gap."""
+    from .common_load_profile import voltage_state
+    from decimal import Decimal
+    from hashlib import sha256
+    digest = sha256()
+    counts = Counter()
+    frames = []
+    zeros = 0
+    previous = None
+    for row in records:
+        stamp = row["observed_at_utc"]
+        if previous is not None and stamp <= previous:
+            raise ValueError("Non-unique grid sample time")
+        previous = stamp
+        fid = row["frame_id"]
+        def bounded(name, low, high):
+            v = row[name] if fid else None
+            return v if v is not None and low <= v <= high else None
+        phase = [bounded(k,0,400) for k in ("l1","l2","l3")]
+        hz = bounded("hz",0,70)
+        values = phase+[hz]
+        state = voltage_state(dict(zip(("p3_0162","p3_0163","p3_0164","p3_0169"),values)))
+        counts[state] += 1
+        if all(v == 0 for v in phase):
+            zeros += 1
+        for name,limit in (("load_w",120000),("battery_w",32000)):
+            w = bounded(name,-limit,limit)
+            values.append(w/Decimal(1000) if w is not None else None)
+        if fid:
+            # Canonical tenths of V and hundredths of Hz for independent comparison.
+            words = [str(int(v*scale)) if v is not None else "-"
+                     for v,scale in zip(values[:4],(10,10,10,100))]
+            digest.update((str(fid)+","+",".join(words)+"\n").encode("ascii"))
+        frames.append(dict(t=stamp,frame_id=fid,voltage_state=state,
+                           **{f"v{i}":v for i,v in enumerate(values)}))
+    return dict(records=frames, observed=len(frames), voltage_counts=dict(counts),
+                zero_triplets=zeros, rejected=sum(not r["frame_id"] for r in frames),
+                voltage_digest=digest.hexdigest(), scope="grid_wide_frame_v1",
+                state="available" if frames else "empty", physical_verified=False)
+
+
+def grid_day_records(query, device, lo, hi):
+    bindings = day_bindings(query,device,GRID_DAY_FIELDS)
+    records = day_frames(query,device["slot_no"],bindings,lo,hi,fields=GRID_DAY_FIELDS)
+    return grid_records(records.values())
+
+
+def grid_observation(device):
+    """Use the very same voltage window for one live site frame and its archive."""
+    from .common_load_profile import GRID_FIELDS, voltage_state
+    from .site_measurement import same_frame
+    readings = [*device["grid_voltage"], device["grid_frequency"]]
+    if (len(readings)!=4 or not same_frame(readings)
+            or any(r["field_key"]!=k or r["unit"]!=u for r,(k,u) in zip(readings,GRID_FIELDS.items()))):
+        return {"state":"unknown"}
+    values = {r["field_key"]:r["value"] for r in readings}
+    state = voltage_state(values)
+    if state=="unknown" or values["p3_0169"]>70:
+        return {"state":"unknown"}
+    return dict(state=state, frame_id=readings[0]["frame_id"], at=readings[0]["observed_at_utc"],
+                hz=values["p3_0169"], volts=[r["value"] for r in readings[:3]])

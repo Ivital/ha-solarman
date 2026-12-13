@@ -61,7 +61,7 @@ class BatteryStats(unittest.TestCase):
                      rule_json=rule,identity_words_json=[123],
                      mapping_revision=rule_revision(rule,[123],device["serial_number"],3,591,2))
             def read():
-                return ai.battery_bindings(Mock(return_value=[b]),device,ai.BRANCH_FIELDS)
+                return ai.day_bindings(Mock(return_value=[b]),device,ai.BRANCH_FIELDS)
             if offsets==[0,3]:
                 self.assertIn("p3_0160",read())
             else:
@@ -81,7 +81,7 @@ class BatteryStats(unittest.TestCase):
         db.rollback.assert_called_once()
         row = dict(poll_uid="v100p_"+"9"*32+"_01",observed_at_utc=T)
         for rows in ([row,row],[None]*4097,[dict(row,poll_uid="v100p_"+"9"*32+"_02")]):
-            self.assertRaises(ValueError,ai.battery_frames,Mock(return_value=rows),1,{},T,T+timedelta(hours=1))
+            self.assertRaises(ValueError,ai.day_frames,Mock(return_value=rows),1,{},T,T+timedelta(hours=1))
 
     def test_independent_wire_reference(self):
         key = "v100p_"+"9"*32

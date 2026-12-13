@@ -1690,6 +1690,26 @@ class StandaloneMySqlTests(unittest.TestCase):
             day.side_effect=TimeoutError
             self.assertEqual(self.client.get(path+"2026-12-12").get_json()["state"],"unavailable")
 
+    def test_grid_day_verified_frames_only_and_gaps(self):
+        from standalone import archive_integrity as ai
+        from test_rakurs_v166_grid_frames import row
+        path="/api/v1/grid/day?method=verified-v1&slot=2&day="
+        with patch.object(module,"parallel_registered_devices",return_value=[dict(slot_no=2,device_key="deye2")]), \
+             patch.object(module,"conn",return_value=MagicMock()),patch.object(ai,"channel_day") as reader:
+            self.assertEqual(self.client.get(path+"9999-12-31").status_code,400)
+            reader.assert_not_called()
+            reader.return_value=ai.grid_records([row(0,l1=0,l2=0,l3=0,hz=0),row(10,frame_id=None),
+                                                row(20,l1=205),row(65),row(111)])
+            data=self.client.get(path+"2026-12-12").get_json()
+            self.assertEqual(reader.call_args.kwargs["grid_slot"],2)
+            self.assertEqual(data["gaps"],[[0,2],[3,4]])
+            self.assertEqual(data["frames"][2]["breaks"],[0,1,2])
+            self.assertEqual(data["frames"][data["peak"]]["frame_id"],21)
+            self.assertEqual(data["frames"][0]["voltage_state"],"all_low")
+            self.assertEqual(data["frames"][1]["v"],[None]*6)
+            reader.side_effect=TimeoutError
+            self.assertEqual(self.client.get(path+"2026-12-12").get_json()["state"],"unavailable")
+
     def test_battery_day_errors_and_empty_are_distinct(self):
         from standalone import archive_integrity
         path="/api/v1/battery/paired-day?day="

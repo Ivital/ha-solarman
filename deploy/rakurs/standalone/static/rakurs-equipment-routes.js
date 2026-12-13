@@ -1798,6 +1798,17 @@ async function renderLoadProfile(host,cycle,devices){
   day.onchange=()=>{chooseDay(day.value);refresh(day.value);};await refresh(day.value);
 }
 
+const gridWindowLabels={normal_window:"Три фази в діапазоні 180–260 В, частота 45–55 Гц",
+  all_low:"На всіх фазах до 30 В включно",partial_low:"На частині фаз до 30 В включно",
+  outside_window:"Напруга або частота поза діапазоном",unknown:"Недостатньо узгоджених даних"};
+function liveGridWindow(observation,now){
+  const age=now-Date.parse(observation?.at);
+  if(!(age>=0&&age<=120000)||!observation.frame_id||!Array.isArray(observation.volts)||observation.volts.length!==3||
+      ![...observation.volts,observation.hz].every(v=>v!=null&&v!==""&&typeof v!=="boolean"&&Number.isFinite(Number(v)))||
+      !Object.hasOwn(gridWindowLabels,observation.state)||observation.state==="unknown")return null;
+  return observation;
+}
+
 async function renderGridDay(host,cycle,devices){
   const device=devices?.find(d=>Number(d.slot_no)===1)||devices?.[0];
   if(!device){host.textContent="Немає зареєстрованого інвертора.";return;}
@@ -1863,20 +1874,33 @@ async function renderGridDay(host,cycle,devices){
     if(!day.value){body.textContent="Оберіть добу.";return;}
     let data;
     const slot=Number(source.value);
-    try{data=await api("/grid/day?"+new URLSearchParams({day:day.value,slot:String(slot)}));}
+    try{data=await api("/grid/day?"+new URLSearchParams({day:day.value,slot:String(slot),method:"verified-v1"}));}
     catch(error){if(current(cycle)&&token===rev)body.textContent="Архів напруги недоступний.";return;}
     if(!current(cycle)||token!==rev)return;
-    if(data.slot_no!=null&&Number(data.slot_no)!==slot){body.textContent="Джерело архіву не відповідає вибору.";return;}
-    const frames=data.frames||[],indices=data.plot||[];
-    if(!indices.length){body.textContent="За цю добу немає вимірювань фазної напруги.";return;}
+    if(data.state==="future"){body.textContent="Ця доба ще не почалася.";return;}
+    if(data.state==="unavailable"||data.data_source!=="mysql"||data.day!==day.value||data.slot_no!==slot||
+        data.scope!=="grid_wide_frame_v1"||data.physical_verified!==false){
+      body.textContent="Не вдалося підтвердити архів фазної напруги.";return;
+    }
+    const frames=data.frames||[],indices=data.plot||[],counts=data.voltage_counts;
+    const description=element("p","subtle grid-day-source","Архів · "+data.day+" · Deye №"+slot+
+      (data.complete_day?"":" · до "+time(data.cutoff))+" · опитувань "+data.observed+" · відхилено "+data.rejected+
+      " · рівно 0 В на трьох фазах у "+data.zero_triplets+" кадрах.");
+    description.dataset.slot=String(slot);description.dataset.day=data.day;
+    const detail=element("p","subtle grid-day-counts",Object.entries(gridWindowLabels).map(([k,label])=>label+" — "+(counts[k]??0)).join(" · ")+
+      ". Наведено кількість спостережень. Тривалість знеструмлення за ними не визначається.");
+    if(!indices.length){
+      body.replaceChildren(description,detail,element("p","",data.observed?"Немає підтверджених значень напруги.":"За цю добу немає записів."));
+      return;
+    }
     const start=Date.parse(data.start),end=Date.parse(data.end);
-    const labels=["L1","L2","L3","Частота","Навантаження","АКБ"],units=["В","В","В","Гц","кВт","кВт"];
+    const labels=["L1","L2","L3","Частота","Навантаження гілки","АКБ гілки"],units=["В","В","В","Гц","кВт","кВт"];
     const fmt=(value,unit)=>value==null?"—":pretty(Number(value),3)+" "+unit;
     const spread=f=>f.v.slice(0,3).every(v=>v!=null)?Math.max(...f.v.slice(0,3))-Math.min(...f.v.slice(0,3)):null;
     const stats=element("div","grid-day-stats"),plot=element("div",""),inspection=element("div","grid-inspect");
     const gapBox=element("div","grid-day-coverage"),strip=element("div","grid-gap-strip"),gapInfo=element("p","subtle");
     add(gapBox,element("strong","","Записи фазної напруги"),strip,gapInfo);
-    body.replaceChildren(element("p","subtle","Джерело фазної напруги, таблиці та прогалин: Deye №"+slot),stats,plot,gapBox,inspection);
+    body.replaceChildren(description,detail,stats,plot,gapBox,inspection);
     const names=["L1","L2","L3"],colors=["#3279db","#b86d0c","#148275"];
     const samples=indices.map(i=>frames[i]),ts=samples.map(f=>Date.parse(f.t));
     const voltage=samples.flatMap(f=>f.v.slice(0,3).filter(v=>v!=null).map(Number));
@@ -1935,7 +1959,10 @@ async function renderGridDay(host,cycle,devices){
         }
       }
       const wrap=element("div","table-wrap");wrap.appendChild(table);
-      inspection.replaceChildren(element("strong","","Вибране вимірювання · "+time(f.t)),wrap);
+      inspection.dataset.frame=f.frame_id==null?"":String(f.frame_id);
+      inspection.dataset.state=f.voltage_state;
+      inspection.replaceChildren(element("strong","","Архів · "+time(f.t)+(f.frame_id?" · кадр "+f.frame_id:" · кадр відхилено")),
+        element("p","subtle",gridWindowLabels[f.voltage_state]||gridWindowLabels.unknown),wrap);
     }
     function nearest(event){
       const matrix=svg.getScreenCTM();if(!matrix)return;
@@ -2528,10 +2555,17 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
         diagnostics.appendChild(element("p","",label+": "+(p.state==="available"?p.values.map((v,i)=>"L"+(i+1)+" "+number(v)+" А").join(" · ")+" · "+time(p.at):evidenceLabel(p))));
       }
       const master=siteReport?.state==="available"?siteReport.devices?.find(d=>d.slot===sourceSlot):null;
-      const voltages=master?.grid_voltage;
-      const validVoltage=Array.isArray(voltages)&&voltages.length===3&&voltages.every(r=>r?.unit==="V"&&r.value!=null&&Number.isFinite(Number(r.value))&&r.frame_id===voltages[0].frame_id&&r.observed_at_utc===voltages[0].observed_at_utc)&&Date.now()-Date.parse(voltages[0].observed_at_utc)<=120000&&Date.now()>=Date.parse(voltages[0].observed_at_utc);
-      const voltageLabels={all_phases_near_zero:"Три фазні напруги близькі до нуля",all_phases_present:"Напруга на трьох фазах наявна",mixed_or_low_voltage:"Знижена або неоднорідна напруга",invalid:"Некоректні дані",unknown:"Не підтверджено"};
-      diagnostics.appendChild(element("p","","Мережа за фазними напругами: "+(validVoltage?(voltageLabels[master.grid_phase_voltage_observation]||"Не підтверджено"):"Немає актуального узгодженого звіту")+" · нуль потужності не є доказом відключення."));
+      const obs=liveGridWindow(context?.snap?master?.grid_observation:null,Date.now());
+      const indicator=element("p","grid-live-window");
+      const unknown=()=>{indicator.dataset.state="unknown";indicator.textContent="Поточна мережа · Deye №1 · немає актуального узгодженого кадру напруги й частоти.";};
+      if(!obs)unknown();
+      else{
+        indicator.dataset.state=obs.state;
+        indicator.textContent="Поточна мережа · Deye №1 · "+gridWindowLabels[obs.state]+" · "+
+          obs.volts.map(v=>pretty(Number(v),1)).join(" / ")+" В · "+pretty(Number(obs.hz),2)+" Гц · "+time(obs.at)+" · кадр "+obs.frame_id;
+        root.setTimeout(()=>{if(indicator.isConnected)unknown();},Math.max(1,120001+Date.parse(obs.at)-Date.now()));
+      }
+      add(diagnostics,indicator,element("p","subtle","Оцінка за напругою та частотою на клемах. Нуль активної потужності сам по собі не підтверджує відключення."));
       const signed=master?.groups?.external_ct;
       if(external.state==="available"&&signed?.phase_positive_w!=null&&signed.phase_negative_magnitude_w!=null)diagnostics.appendChild(element("p","","Зовнішні CT · додатна складова "+pretty(Number(signed.phase_positive_w)/1000,3)+" кВт · модуль від’ємної "+pretty(Number(signed.phase_negative_magnitude_w)/1000,3)+" кВт; фізичний знак не підтверджено."));
       const mixed=external.state==="available"&&external.values.some(v=>v>0)&&external.values.some(v=>v<0);
