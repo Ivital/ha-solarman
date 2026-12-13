@@ -681,6 +681,9 @@ INSERT INTO rakurs_signals(signal_key,label_uk,unit,verified,verification_note)
 VALUES ('bms_20_cycles','cycles','',0,'CI fixture'),('bms_20_soh','soh','%',0,'CI fixture'),
        ('bms_20_cell_64_voltage','voltage','V',0,'CI fixture'),('bms_20_cell_65_voltage','outside','V',0,'CI fixture'),
        ('bms_20_min_cell_voltage','min','V',0,'CI fixture'),('bms_20_max_cell_voltage','max','mV',0,'CI fixture');
+INSERT INTO rakurs_signals(signal_key,label_uk,unit,verified,verification_note)
+WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<60)
+SELECT CONCAT('bms_19_cell_',n,'_voltage'),'absent','V',0,'CI fixture' FROM seq;
 SET @bms='2026-12-07 13:01:02.654321';
 INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
 SELECT 2,id,@bms,@bms,CASE signal_key WHEN 'bms_20_min_cell_voltage' THEN 3.31
@@ -739,9 +742,17 @@ assert [extended_outcome(r,2) for r in sorted(reader.records(index),key=lambda r
 assert not reader.candidates(cut-timedelta(microseconds=1),cut)[0]
 print("INTEGRATION_MYSQL_V166_ARCHIVE_EXACT_REPLAY=PASS")
 # The isolated history fixture uses device ID 2. Master selection is tested separately.
-with patch.object(module,"bms_archive_master",return_value=dict(id=2,device_key="fixture")),patch.object(module,"rows",side_effect=query),patch.object(module,"one",side_effect=one):
+def bms_query(sql,params):
+    result=query(sql,params)
+    for row in result:
+        for k in ("id","device_id","signal_id"):
+            if k in row:
+                row[k]=int(row[k])
+    return result
+with patch.object(module,"bms_archive_master",return_value=dict(id=2,device_key="fixture")),patch.object(module,"rows",side_effect=bms_query),patch.object(module,"one",side_effect=one):
     with module.app.test_request_context("/api/v1/bms/cells?scope=modules-v1"):
         data=module.bms_cells().get_json()
+        assert (data["catalog_count"],data["without_sample"],data["observed"])==(65,60,5),data
         assert data["groups"]==[20] and data["excluded"]=={"quality":1},data
         assert Decimal(data["values"]["bms_20_cycles"]["value_decimal"])==0
         assert "bms_20_cell_65_voltage" not in data["values"]
