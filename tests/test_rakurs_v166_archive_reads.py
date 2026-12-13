@@ -37,7 +37,7 @@ class ArchiveReads(unittest.TestCase):
         if sql==trace.CANDIDATE_SQL:
             interrupt("scan")
             a,b,lo,hi=args
-            return [dict(frame_id=i,device_id=s,captured_at_utc=stamp)
+            return [dict(frame_id=i,device_id=s,captured_at_utc=stamp,frame_digest="a"*64)
                     for i,(s,stamp) in self.fixture.items() if a<=i<b and lo<=stamp<hi]
         if "f.request_bytes" in sql:
             interrupt("details")
@@ -109,3 +109,71 @@ class ArchiveReads(unittest.TestCase):
         self.assertEqual(summaries[0]["outcomes"],{"ok":3})
         self.assertEqual(summaries[1]["outcomes"],{"unverified":2})
         self.assertEqual(summaries[1]["answered_addresses"],0)
+        self.assertEqual(summaries[0]["daily_outcomes"],{"2026-11-30":{"ok":1},"2026-12-13":{"ok":2}})
+
+    def test_restart_at_4608_only_reads_remaining_984(self):
+        from tempfile import TemporaryFile
+        self.fixture={i:(1 if i<=2805 else 2,LO+timedelta(days=5,seconds=i)) for i in range(1,5593)}
+        requested=[]
+        def interrupted(sql,args):
+            if "f.request_bytes" in sql:
+                if len(requested)==4608:
+                    raise trace.Incomplete("deadline")
+                requested.extend(args)
+            return self.query(sql,args)
+        with TemporaryFile() as fp,patch.object(trace,"emit") as messages:
+            first=trace.ArchiveReader(interrupted)
+            ids,totals=first.candidates(LO,END)
+            key=trace.archive_key("sha",LO,END,totals,ids,first.seals)
+            journal=trace.Journal(fp,key)
+            with self.assertRaisesRegex(trace.Incomplete,"deadline"):
+                trace.read_checked(first,ids,{},journal)
+            self.assertEqual(requested,list(range(1,4609)))
+            self.assertEqual(first.reads["words"],24)
+            fp.seek(0)
+            self.assertNotIn(b"request_bytes",fp.read())
+            fp.write(b'["broken"')  # interrupted next append
+            requested.clear()
+            reader=trace.ArchiveReader(interrupted)
+            ids2,totals2=reader.candidates(LO,END)
+            results={}
+            trace.read_checked(reader,ids2,results,trace.Journal(fp,trace.archive_key(
+                "sha",LO,END,totals2,ids2,reader.seals)))
+            self.assertEqual(requested,list(range(4609,5593)))
+            self.assertEqual(reader.reads,dict(bounds=28,scan=1,details=6,words=6))
+            self.assertEqual(len(results),5592)
+            self.assertEqual(sum(r[2]=="ok" for r in results.values()),2805)
+            self.assertEqual(sum(r[2]=="unverified" for r in results.values()),2787)
+            self.assertEqual(journal.recover(ids),results)
+            self.assertEqual([c.kwargs["cached"] for c in messages.call_args_list
+                              if c.args[0]=="EXTENDED_RESUME"],[0,4608])
+            reader.seals[4]="b"*64
+            self.assertFalse(trace.Journal(fp,trace.archive_key(
+                "sha",LO,END,totals2,ids2,reader.seals)).recover(ids2))
+
+    def test_checkpoint_invalid_checksum_duplicate_or_changed_membership(self):
+        from tempfile import TemporaryFile
+        with TemporaryFile() as fp,patch.object(trace,"emit"):
+            journal=trace.Journal(fp,"key")
+            batch=[[5,10048,1,"ok",None]]
+            journal.append(batch)
+            fp.seek(5)
+            fp.write(b"X")
+            self.assertEqual(journal.recover(self.fixture),{})
+            journal.append(batch*2)
+            self.assertEqual(journal.recover(self.fixture),{})
+            journal.append(batch)
+            self.assertEqual(journal.recover({}),{})
+
+    def test_large_poll_sets_split_without_skipping_or_accepting_truncation(self):
+        def overflowing(sql,args):
+            if "FROM rakurs_modbus_register_samples" in sql and len(args)>1:
+                return [None]*4097
+            return self.query(sql,args)
+        reader=trace.ArchiveReader(overflowing)
+        records=list(reader.records({i:self.fixture[i] for i in (5,7,9)}))
+        self.assertEqual(len(records),3)
+        self.assertEqual(reader.sizes["words"],1)
+        self.assertTrue(all(r["retained"]=="1:27400000" for r in records))
+        with self.assertRaisesRegex(trace.Incomplete,"raw_word_limit"):
+            list(trace.ArchiveReader(lambda *_:[None]*4097).batches("words",trace.WORDS_SQL,[1]))

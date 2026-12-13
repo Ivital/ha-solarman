@@ -2654,7 +2654,7 @@
       "pdf_page": 145,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "12 Dec no extended frames observed. 8c6ed3b7 stopped at MySQL 3024 during archive only. Retry pinned to [2026-11-29 22:00:00, 2026-12-13 15:16:51.723111) UTC. No multi-day result yet."
+      "evidence": "780b4829 indexed 2805/2787 extended FC03 frames in [2026-11-29 22:00:00, 2026-12-13 15:16:51.723111) UTC. Deadline at 2310/2298 checked, 984 pending. No MySQL 3024. No preserved outcome summary."
     },
     {
       "id": 328,
@@ -2688,7 +2688,7 @@
       "pdf_page": 145,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "8c6ed3b7 systemd persistent RTU, raw group and full register flags YES. Three poller files match. RTU/TCP defers extended discovery under persistent mode. Transport per slot and historical attempts pending."
+      "evidence": "8c6ed3b7 systemd persistent RTU, raw group and full register flags YES. Three poller files match. RTU/TCP defers extended discovery under persistent mode. 780b4829 observed extended frames on 4–7 Dec only. No archived frames 30 Nov–3 Dec. No extended frames 8–13 Dec through cutoff. Historical mode unknown."
     },
     {
       "id": 332,
@@ -2706,7 +2706,7 @@
       "pdf_page": 146,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "8c6ed3b7. Cell min/max queries pending archive-only continuation after MySQL 3024. No module identity claim."
+      "evidence": "780b4829 stopped at 48 s with 4608/5592 checked. No confirmed count of module cell min/max responses. No module identity claim."
     },
     {
       "id": 334,
@@ -2715,7 +2715,7 @@
       "pdf_page": 146,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "8c6ed3b7. Module SOH and cycle responses remain unknown after archive timeout. 592/102 cannot establish SOH."
+      "evidence": "780b4829 completed the candidate index only. SOH and cycle outcomes still pending. 592/102 cannot establish SOH."
     },
     {
       "id": 335,

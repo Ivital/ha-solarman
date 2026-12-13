@@ -710,7 +710,7 @@ def archive_query(sql,params):
     records=query(sql,params)
     for r in records:
         for k,v in r.items():
-            if v is None or k in ("transport","ingest_source","quality","status","frame_status","error_code","observed_at_utc"):
+            if v is None or k in ("transport","ingest_source","quality","status","frame_status","error_code","observed_at_utc","frame_digest"):
                 continue
             if k in ("request_bytes","response_bytes"):
                 r[k]=bytes.fromhex(v)
