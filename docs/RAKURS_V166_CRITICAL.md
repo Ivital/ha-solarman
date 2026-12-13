@@ -11,9 +11,9 @@
 | Пріоритет | Відкрито | Частково | Очікує фізичного підтвердження | Перевірено на сервері | Разом |
 |---|---:|---:|---:|---:|---:|
 | Критичний | 0 | 50 | 0 | 13 | 63 |
-| Високий | 30 | 103 | 3 | 23 | 159 |
+| Високий | 28 | 105 | 3 | 23 | 159 |
 | Середній | 7 | 14 | 0 | 7 | 28 |
-| Усього | 37 | 167 | 3 | 43 | 250 |
+| Усього | 35 | 169 | 3 | 43 | 250 |
 
 Бракує 84 формулювань у межах №1–334 і ще 20 для №335–354. №355–830 подано лише за групами. Обчислювати відсоток готовності за 830 номерами некоректно.
 
@@ -466,3 +466,5 @@ Next #302: compare all tracked static and template blobs with installed web file
 #302 first live inventory on d0d925b5: RAKURS-V166-FRONTEND-INTEGRITY-20261214-005601.log, REVIEW exit 3. Web 45/47 tracked blobs match; public 36/36 and local HTTPS 36/36 match, no extra files. Two source-only energy-board JS/CSS absent from both declared runtime manifests; active templates do not reference them. Web three app aliases are regular distinct files with identical bytes, public aliases one inode. Historical web symlink description differs from deployed state. Do not restore legacy files or relink working aliases to satisfy historical metadata. Targeted follow-up checks exact deployed manifest and direct runtime dependencies using existing report, without repeating asset requests. Remote browser cache remains unverified.
 
 #302 follow-up: RAKURS-V166-FRONTEND-SCOPE-20261214-005910.log, 117/117 required matches, defects empty, REVIEW exit 3 because three identical app JS variants contain RakursEnergyBoard. Source inspection at d0d925b5: renderOverview -> showBoard first calls RakursV7.render and returns when v7 is enabled; rakurs-v7.js enabled() returns true; index.html loads model and V7 before app. Old board guarded by availability check and displays unavailable message when V7/module is absent. The condition is not an unconditional dependency, but failed-V7 path and remote browser cache not accepted. Two legacy board assets are outside runtime roles. Retain item 302 PARTIAL, do not restore them or repeat byte inventory. Historical alias description mismatch remains documented. Next #303–304: exact per-slot verified archive settings for FC03 180,185–188, with 138/183 as raw configuration context; no inferred voltage basis, grid-code semantics, actual protection operation or reconnection timing.
+
+#303–304 inventory COMPLETE (RAKURS-V166-GRID-SETTINGS-20261214-010200.log): 14/14 verified fresh exact FC03 settings, 7/7 equal, oldest234.507s, skew14.800–15.298s. Both 180=60s, 185/186=275/175V,187/188=55/45Hz,138/183 raw0000. Candidate separate on-demand grid protection settings endpoint and existing-style details panel; source evidence and freshness per field, no stale comparison, no change to historical voltage window, no countdown or physical reconnect claim. Alias cache tokens refreshed together. CI/runtime pending.
