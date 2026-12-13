@@ -2582,6 +2582,18 @@ def run():
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
                             assert page.locator(".product-weather-history [data-calendar-state]").count()==2
                             assert page.locator(".product-weather-history [data-weather-calendar]").get_attribute("data-expected-hours")=="2"
+                            weather=page.locator(".product-weather-history")
+                            weather.locator("[data-weather-chart='wind_ms'] .product-echarts[data-engine='echarts']").wait_for()
+                            weather.locator("[data-weather-chart='precipitation_mm'] .product-echarts[data-engine='echarts']").wait_for()
+                            assert weather.locator("[data-weather-chart]").count()>=5
+                            assert weather.locator("[data-weather-chart='wind_ms'] .product-echarts-canvas").evaluate("el=>{const o=echarts.getInstanceByDom(el).getOption();return o.series.find(s=>s.id==='line-0').data.every(p=>p[1]===null)&&o.xAxis[0].max===7200000000;}")
+                            wind=weather.locator("[data-weather-chart='wind_ms'] .product-echarts")
+                            wind.press("Home")
+                            stamp=wind.get_attribute("data-stamp")
+                            assert stamp.startswith("2026-11-24T22:00:00")
+                            assert weather.locator("[data-weather-chart='ghi_wh_m2'] .product-echarts").get_attribute("data-stamp")==stamp
+                            wind.press("End")
+                            assert weather.locator("[data-weather-chart='precipitation_mm'] .product-echarts").get_attribute("data-stamp")==wind.get_attribute("data-stamp")
                             import csv as weather_csv
                             with page.expect_download() as nasa_export:
                                 page.locator(".product-weather-history").get_by_role("button",name="Експорт CSV",exact=True).click()

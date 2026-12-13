@@ -530,12 +530,12 @@
   for(const line of prepared){
    if(measured&&line.forecast)continue;
    for(const {stamp,p,t} of line.cursorIndex.indexed){
-    if(validNumber(p.value_decimal)!==null)byStamp.set(stamp,[stamp,p.observed_at_utc,t]);
+    if(config.calendarIntervals||validNumber(p.value_decimal)!==null)byStamp.set(stamp,[stamp,p.observed_at_utc,t]);
    }
   }
   const stamps=[...byStamp.values()].sort((a,b)=>a[2]-b[2]);
   if(!stamps.length)return null;
-  const {origin,end}=chartDomain([stamps[0][0],stamps.at(-1)[0]],config.start,config.end);
+  const {origin,end}=config.calendarIntervals&&Number.isFinite(config.start)&&Number.isFinite(config.end)&&config.end>config.start?{origin:config.start*1000,end:config.end*1000}:chartDomain([stamps[0][0],stamps.at(-1)[0]],config.start,config.end);
   const max=Math.max(1,end-origin),coords=stamps.map(([, ,t])=>t-origin);
   const preparedData=prepared.map(l=>indexedPoints(l.cursorIndex.indexed,origin,config.maxGap));
   let selected=config.preserveEmptySelection?canonical(config.initialStamp):config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
@@ -545,7 +545,8 @@
   function show(stamp){
    selected=canonical(stamp);
    host.dataset.stamp=selected||"";
-   caption.textContent=timeText(selected)+(selected&&(micros(selected)<origin||micros(selected)>end)?" · поза періодом":"");
+   const interval=config.calendarIntervals&&prepared[0]?.cursorIndex.byStamp.get(selected);
+   caption.textContent=interval?"Інтервал · "+timeText(canonical(interval.interval_start_utc))+" — "+timeText(canonical(interval.interval_end_utc)):timeText(selected)+(selected&&(micros(selected)<origin||micros(selected)>end||(config.calendarIntervals&&micros(selected)===end))?" · поза періодом":config.calendarIntervals&&selected?" · не межа календарного інтервалу":"");
    paintPreviewCursor();
    if(!chart||paintedCursor===selected)return;
    paintedCursor=selected;
@@ -561,11 +562,14 @@
    const [s,raw]=stamps[index];show(s);if(e.sync)select(s,e);config.onSelect?.(raw,Date.parse(raw));
   }
   function intervalIndex(x){
-   const p=intervalSample(prepared[0]?.points||[],origin+x);
+   const rows=prepared[0]?.points||[],target=origin+x;
+   // Weather buckets are selectable even when the value is missing. Do not
+   // substitute a neighbouring bucket or change common-interval mean semantics.
+   const p=config.calendarIntervals?rows.find(p=>micros(p.interval_start_utc)<=target&&target<micros(p.interval_end_utc)):intervalSample(rows,target);
    const key=p&&canonical(p.observed_at_utc);
    return key?stamps.findIndex(([s])=>s===key):-1;
   }
-  const pointerIndex=x=>config.intervalSelection?intervalIndex(x):nearest(coords,x);
+  const pointerIndex=x=>(config.intervalSelection||config.calendarIntervals)?intervalIndex(x):nearest(coords,x);
   let preview=null,previewCursor=null;
   const makeSvg=(tag,attrs)=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs||{}))n.setAttribute(k,v);return n;};
   if(config.zoom){
@@ -613,9 +617,9 @@
    if(config.highlight)areas.push([{xAxis:config.highlight[0]*1000-origin},{xAxis:config.highlight[1]*1000-origin}]);
    if(areas.length)series.push({id:"bands",type:"line",data:[],silent:true,markArea:{silent:true,itemStyle:{color:"#8794a340"},data:areas}});
    const tooltip=params=>{
-    const idx=pointerIndex(Number(params?.[0]?.axisValue));if(idx<0)return config.intervalSelection?"Немає повного інтервалу":"";
+    const idx=pointerIndex(Number(params?.[0]?.axisValue));if(idx<0)return (config.intervalSelection||config.calendarIntervals)?"Немає інтервалу":"";
     const stamp=stamps[idx][0];
-    const nearby=prepared.length>1&&!config.intervalSelection&&prepared.some(l=>!l.forecast&&rawCursorPoint(l.cursorIndex.byStamp.get(stamp)));
+    const nearby=prepared.length>1&&!config.intervalSelection&&!config.calendarIntervals&&prepared.some(l=>!l.forecast&&rawCursorPoint(l.cursorIndex.byStamp.get(stamp)));
     return [timeText(stamp),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{
      const r=cursorReading(l.cursorIndex,stamp,nearby&&!l.forecast),p=r?.point,v=validNumber(p?.value_decimal);
      const kind=["mppt_interval_sample","gen_interval_sample","gen_interval_sum"].includes(p?.source_kind)&&p.sample_at_utc?" · вимір "+timeText(p.sample_at_utc):"";
@@ -633,8 +637,8 @@
    const updateLegend=event=>{if(event.selected){legendSelection=event.selected;saveLegend(prefKey,names,legendSelection);}};
    for(const type of ["legendselectchanged","legendselected","legendunselected"])chart.on(type,updateLegend);
    chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z){zoom={start:z.start,end:z.end};if(e.sync)syncZoom(e,zoom);}});
-   chart.getZr().on("click",ev=>{if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=pointerIndex(p[0]);if(idx>=0)pick(idx);else if(config.intervalSelection){show(null);if(e.sync)select(null,e);config.onSelect?.(null,NaN);}});
-   chart.getZr().on("mousemove",ev=>{if(!e.sync)return;if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY])){hover(null,e);return;}const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=pointerIndex(p[0]);if(idx>=0)hover(stamps[idx][0],e);else if(config.intervalSelection)hover(null,e);});
+   chart.getZr().on("click",ev=>{if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=pointerIndex(p[0]);if(idx>=0)pick(idx);else if(config.intervalSelection||config.calendarIntervals){show(null);if(e.sync)select(null,e);config.onSelect?.(null,NaN);}});
+   chart.getZr().on("mousemove",ev=>{if(!e.sync)return;if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY])){hover(null,e);return;}const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=pointerIndex(p[0]);if(idx>=0)hover(stamps[idx][0],e);else if(config.intervalSelection||config.calendarIntervals)hover(null,e);});
    chart.getZr().on("globalout",()=>{if(e.sync)hover(null,e);});
    redraw();show(selected);
   }
