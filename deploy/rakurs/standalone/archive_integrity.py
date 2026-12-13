@@ -924,6 +924,10 @@ def reference_register_class(words):
         # clocks, reserved words, or every register below 60.
         if 0<=n<=7 or 10<=n<=18 or 20<=n<=22:
             return "identity"
+        # Clock words change continuously even though their addresses are
+        # within the reference settings range.
+        if 62<=n<=64:
+            return "telemetry"
         if 60<=n<=430 or 480<=n<=493 or n==499:
             return "settings"
         if 500<=n<=560 or 583<=n<=718 or 738<=n<=739 or n==800:
