@@ -1064,7 +1064,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/parallel/events":
             self.reply({"events": []})
         elif path == "/api/v1/events":
-            self.reply({"events": []})
+            if args.get("method")==["keyset-v1"]:
+                assert args.get("offset")==["0"]
+                self.reply({"method":"keyset-v1","snapshot":"0","events":[],"has_more":False,"next_cursor":None})
+            else:
+                self.reply({"events":[]})
         else:
             self.reply({"error": "not implemented by test double"}, 404)
 
@@ -2854,6 +2858,8 @@ def run():
                                 page.locator(".channel-journal summary").click()
                             tl=page.locator(".state-timeline")
                             assert tl.locator(".state-key-observed").inner_text()=="Є архівні записи"
+                            assert tl.get_by_label("Період історії станів").locator("option[value=168]").count()==1
+                            assert page.get_by_label("Пошук подій").count()==1
                             assert "Проміжки без вимірювань" in tl.locator(".state-provenance").inner_text()
                             tl.locator(".state-active").first.click()
                             assert "81 %" in tl.locator(".state-detail > strong").inner_text()
