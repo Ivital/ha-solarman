@@ -113,6 +113,26 @@
     if(!a.observed_at_utc||a.observed_at_utc!==b.observed_at_utc)return {status:"unaligned",delta:null,unit:a.unit};
     return {status:"aligned",delta:Math.abs(a.number-b.number),unit:a.unit};
   }
+  // Independent latest samples can belong to a later capture. When the
+  // overview has a wide pair, take each tracker channel from its PV frame.
+  function pairedTrackers(device,core,index){
+    const p=device.paired_snapshot;
+    if(p.capture_layout!=="wide_v100")return {};
+    const fields=p.devices[index].fields,stamp=core.pv_power.observed_at_utc;
+    const result={};
+    for(let n=1;n<=4;n++){
+      for(const [kind,id,source,unit] of [["power",220+n,"W","кВт"],["voltage",223+2*n,"V","В"],["current",224+2*n,"A","А"]]){
+        const key="pv"+n+"_"+kind,field="p3_"+String(id).padStart(4,"0"),f=fields[field],v=NUM(f?.value);
+        result[key]=null;
+        if(v===null||v<0||f.unit!==source||f.frame_id!==p.frame_ids[index]||
+          historyMicros(f.observed_at_utc)!==historyMicros(stamp)||!/^[0-9a-f]{64}$/.test(f.mapping_revision||""))continue;
+        result[key]=Object.freeze({signal_key:key,field_key:field,value_decimal:source==="W"?v/1000:v,
+          observed_at_utc:stamp,frame_id:f.frame_id,paired_batch_id:p.batch_id,mapping_revision:f.mapping_revision,
+          unit,quality:"good",ingest_source:"rakurs_verified_decoder",register_verified:true});
+      }
+    }
+    return result;
+  }
   function snapshot(config={}){
     const now=Number.isFinite(config.now)?config.now:Date.now();
     let devices=(Array.isArray(config.devices)?config.devices:[])
@@ -126,7 +146,7 @@
       devices.every(d=>d.paired_snapshot===devices[0].paired_snapshot)?
       livePairProjection({devices,paired_mode:true,paired_snapshot:devices[0].paired_snapshot,data_state:"live",now_utc_ms:now}):null;
     if(livePair){
-      devices=devices.map((d,i)=>({...d,values:{...d.values,...livePair.devices[i]}}));
+      devices=devices.map((d,i)=>({...d,values:{...d.values,...livePair.devices[i],...pairedTrackers(d,livePair.devices[i],i)}}));
       for(const d of devices)bySlot.set(Number(d.slot_no),d);
     }
     // One archive channel for the common bus, independent of the detail-page picker.

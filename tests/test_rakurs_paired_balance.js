@@ -149,3 +149,27 @@ for(const edit of [p=>delete p.devices[0].fields.p3_0219,p=>p.devices[0].fields.
  assert.equal(M.archiveTopologyBalance(parsed.archivePairs[0]).state,"missing");
  console.log("RAKURS_V164_7_MASTER_GEN_BALANCE=PASS");
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+// A newer independent MPPT row must not leak into the paired diagram.
+{
+ const p=fullWideFixture(),f=p.devices[0].fields,base=f.p3_0220;
+ f.p3_0221={...base,value:"0",signal_key:"pv1_power"};
+ f.p3_0225={...base,value:"315.5",unit:"V",signal_key:"pv1_voltage"};
+ f.p3_0226={...base,value:"2.3",unit:"A",signal_key:"pv1_current"};
+ f.p3_0222={...base,value:"1250",signal_key:"pv2_power"};
+ const devices=liveView(p).latest_devices;
+ devices[0].values.pv1_power={value_decimal:9,observed_at_utc:last};
+ const take=()=>M.snapshot({devices,status:{collector_active:true},now}).sources[0].device.values;
+ assert.equal(take().pv1_power.value_decimal,0);
+ assert.equal(take().pv2_power.value_decimal,1.25);
+ assert.equal(take().pv1_voltage.value_decimal,315.5);
+ assert.equal(take().pv1_current.value_decimal,2.3);
+ assert.equal(take().pv1_power.observed_at_utc,first);
+ assert.equal(devices[0].values.pv1_power.value_decimal,9);
+ for(const edit of [{frame_id:2},{observed_at_utc:last},{unit:"kW"},{value:null},{value:-10},{mapping_revision:""}]){
+   f.p3_0221={...base,...edit};
+   assert.equal(take().pv1_power,null);
+ }
+ delete f.p3_0221;
+ assert.equal(take().pv1_power,null);
+}

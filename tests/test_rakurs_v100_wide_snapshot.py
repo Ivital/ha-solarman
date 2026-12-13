@@ -70,6 +70,47 @@ class WideSnapshotTest(unittest.TestCase):
                         f=d["fields"]
                         self.assertEqual(len({f[k]["frame_id"] for k in ("p3_0155","p3_0156","p3_0184","p3_0211","p3_0220")}),1)
 
+    def test_projected_telemetry_and_derived_acceptance(self):
+        from standalone import site_measurement
+        import json
+        import manual_rakurs_v173_derived as live
+        devices,batch,frames,raw,evidence,now=fixture(True)
+        for d in devices:
+            d["device_key"]="deye_inverter_"+str(d["id"])
+        # Fill only the missing core-frame evidence, preserving the fixture's
+        # real wire envelopes. MASTER and secondary GEN/CT deliberately differ.
+        for slot in (1,2):
+            template=next(r for r in evidence if r["device_id"]==slot and r["frame_id"]==slot)
+            for key,(start,unit) in {**ps.FIELD_LAYOUT,**site_measurement.evidence_layout()}.items():
+                if start==210 or (slot==2 and key=="p3_0153"):
+                    continue
+                if any(r["device_id"]==slot and r["field_key"]==key for r in evidence):
+                    continue
+                value={"p3_0219":slot*200,"p3_0179":-slot*300,"p3_0181":-10,"p3_0221":0}.get(key,2)
+                evidence.append(dict(template,field_key=key,unit=unit,value_decimal=value,signal_key=None))
+        p=ps.build_report(devices,batch,frames,raw,evidence,now,site_fields=True)
+        p["core_state"]="available"
+        core=ps.coherent_core(p)
+        topology=json.loads((Path(__file__).resolve().parents[1]/"deploy/rakurs/standalone/pv_topology.example.json").read_text())
+        response=dict(data_source="mysql",paired_snapshot=p,
+            devices=[dict(slot_no=d["id"],values=core[d["device_key"]]) for d in devices],
+            site_measurement=site_measurement.build(p,topology))
+        data=json.loads(json.dumps(response,default=str))
+        totals,tracks=live.validate(data,site=True)
+        self.assertEqual(totals["generator_power"],live.D("0.2"))
+        self.assertEqual(tracks[1,1][0],0)
+        self.assertNotIn("p3_0153",p["devices"][1]["fields"])
+        data["devices"][0]["values"]["battery_soc"]["frame_id"]=3
+        with self.assertRaisesRegex(ValueError,"core battery_soc"):
+            live.validate(data)
+        evidence[0]["quality"]="bad"
+        for row in evidence:
+            if row["field_key"]=="p3_0225":
+                row["observed_at_utc"]+=timedelta(microseconds=1)
+        result=ps.build_report(devices,batch,frames,raw,evidence,now)
+        self.assertNotIn("p3_0225",result["devices"][0]["fields"])
+        self.assertIn("p3_0196",result["devices"][1]["fields"])
+
     def test_incomplete_or_wrong_layout_rejected(self):
         devices,batch,frames,raw,evidence,now=fixture(True)
         self.assertEqual(ps.build_report(devices,batch,frames[:-1],raw,evidence,now)["state"],"incomplete_batch")
