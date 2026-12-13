@@ -404,3 +404,9 @@ Candidate: geometry-only independent operator scenario angle bounds (0–180 mod
 ## 13.12.2026 · погодний CSV: сервер 5ba2d5c0
 
 CI 49155063890/49155063927 success, deploy PASS, backup /var/backups/rakurs-web.TibisYVq, log RAKURS-V166-WEB-20261213-214802.log. NASA day 2025-07-01: 144/144 rows, 31 zero, no missing; NASA month Dec 2026: 186/186 rows, 2 zero, 142 missing, 4 partial. CAMS day stopped on duplicate CSV rows; month not executed; browser blocked=0 errors=0. Production aggregate includes GHI and clear GHI in both top-level fields and components; old synthetic response omitted the overlap. Candidate excludes only those two duplicate component fields, uses full production-shaped regression fixture and exact uniqueness/inventory assertions. NASA export unchanged. CAMS-only live acceptance pending; G7 open. No provider requests, schema or acquisition changes.
+
+## 21:58 · приймання #222 та розмежування календаря і архіву
+
+cb57159b main CI 49156075664/49156075703 PASS, deploy PASS backup /var/backups/rakurs-web.5s3fLy2h, log RAKURS-V166-WEB-20261213-215809.log. RAKURS-V166-CAMS-CSV-20261213-215823.log PASS: 408/408 daily, 527/527 monthly, duplicates 0, browser blocked=0 errors=0. Daily 119 zero, no missing/partial, 48 source counts; monthly 296 missing,13 partial,62 source counts. Together with prior NASA 330 rows: 1265 verified CSV rows. #48 day/month runtime verified, year not exercised. G7 open.
+
+Candidate #47 and #41: distinguish NASA/CAMS standalone archive hours from non-overlapping selected source contributions in CAMS table; add calendar elapsed/ongoing/future interval state and completed-hour denominator independent of provider coverage. Browser time is explicitly labeled and does not establish provider publication deadline; no missing-hour attribution inferred from aggregated values. CSV contract unchanged, no provider calls, no changes to database or equipment. CI/live pending.

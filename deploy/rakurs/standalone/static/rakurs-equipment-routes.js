@@ -682,6 +682,26 @@ function weatherArchiveCsvButton(data,kind,period,date){
   };
   return button;
 }
+// UTC calendar progress is independent of provider publication/coverage.
+function weatherCalendarCell(b,now){
+  const start=Date.parse(b.start),end=Date.parse(b.end),expected=(end-start)/3600000;
+  if(!Number.isFinite(expected)||expected<=0)return element("td","","—");
+  const completed=Math.max(0,Math.min(expected,Math.floor((now-start)/3600000)));
+  const state=now<start?"future":now<end?"ongoing":"elapsed";
+  const cell=element("td","",state==="future"?"Майбутній":state==="ongoing"?"Триває · "+completed+" / "+expected+" год":"Завершений · "+expected+" год");
+  cell.dataset.calendarState=state;cell.dataset.completedHours=String(completed);cell.dataset.expectedHours=String(expected);
+  return cell;
+}
+function weatherCalendarNote(buckets,now){
+  let expected=0,completed=0;
+  for(const b of buckets){
+    const start=Date.parse(b.start),hours=(Date.parse(b.end)-start)/3600000;
+    if(!Number.isFinite(hours)||hours<=0)continue;
+    expected+=hours;completed+=Math.max(0,Math.min(hours,Math.floor((now-start)/3600000)));
+  }
+  const note=element("p","subtle","Календар: завершено "+completed+" / "+expected+" год; ще не завершено "+(expected-completed)+" год. Це час за годинником браузера, не гарантія публікації джерел.");
+  note.dataset.weatherCalendar="";note.dataset.completedHours=String(completed);note.dataset.expectedHours=String(expected);return note;
+}
 function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now())){
   const box=element("details","product-analytics product-weather-history");
   const tools=element("div","product-analytics-controls"),body=element("div","");
@@ -730,7 +750,8 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
         add(comparison,tiles,element("p","subtle",matched.hours+" / "+data.summary.expected_hours+" спільних годин. Це співвідношення горизонтального опромінення, не втрати PV і не частка хмарності."));
         body.appendChild(comparison);
       }
-      const buckets=data.buckets||[],first=Date.parse(buckets[0]?.start),last=Date.parse(buckets.at(-1)?.end);
+      const buckets=data.buckets||[],first=Date.parse(buckets[0]?.start),last=Date.parse(buckets.at(-1)?.end),now=Date.now();
+      body.appendChild(weatherCalendarNote(buckets,now));
       const charts=[["Сонячне опромінення",["ghi_wh_m2","clear_wh_m2"]],["Температура",["temperature_c"]],["Вологість",["humidity_pct"]],["Вітер",["wind_ms"]],["Опади",["precipitation_mm"]]];
       for(const [label,keys] of charts){
         const lines=keys.map(key=>{const [,name,,factor]=fields.find(f=>f[0]===key);return {label:name,key,slot:1,color:solarColor({ghi_wh_m2:"beam",clear_wh_m2:"reflected",temperature_c:"temperature",humidity_pct:"humidity",wind_ms:"wind",precipitation_mm:"rain"}[key]),dashed:key==="clear_wh_m2",forecast:false,points:buckets.map(b=>({observed_at_utc:b.start,value_decimal:b[key]==null?null:Number(b[key])*factor}))};});
@@ -741,11 +762,11 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
       }
       const details=element("details","weather-hourly"),table=element("table",""),head=element("tr","");
       details.appendChild(element("summary","","Таблиця погодного архіву"));
-      head.appendChild(element("th","","Інтервал · Київ"));
+      add(head,element("th","","Інтервал · Київ"),element("th","","Календар"));
       for(const [,label,unit] of fields)head.appendChild(element("th","",label+", "+unit));
       const thead=element("thead","");thead.appendChild(head);table.appendChild(thead);
       const tbody=element("tbody","");
-      for(const b of buckets){const row=element("tr","");row.appendChild(element("td","",b.label));for(const [key,,,factor] of fields){const partial=b[key]==null&&b.available_values?.[key]!=null,cell=element("td","",fmt(b[key]??b.available_values?.[key],factor)+(partial?" *":""));cell.title=(b.coverage?.[key]??0)+" / "+b.expected_hours+" год"+(partial?" · лише наявні години":"");row.appendChild(cell);}tbody.appendChild(row);}
+      for(const b of buckets){const row=element("tr","");add(row,element("td","",b.label),weatherCalendarCell(b,now));for(const [key,,,factor] of fields){const partial=b[key]==null&&b.available_values?.[key]!=null,cell=element("td","",fmt(b[key]??b.available_values?.[key],factor)+(partial?" *":""));cell.title=(b.coverage?.[key]??0)+" / "+b.expected_hours+" год"+(partial?" · лише наявні години":"");row.appendChild(cell);}tbody.appendChild(row);}
       table.appendChild(tbody);const scroll=element("div","weather-table-scroll");scroll.appendChild(table);details.appendChild(scroll);details.appendChild(element("p","subtle","* Підсумок тільки за наявними годинами. Графіки залишають пропуски для неповних інтервалів."));body.appendChild(details);
       const credit=element("a","","Дані NASA POWER");credit.href="https://power.larc.nasa.gov/";credit.target="_blank";credit.rel="noopener noreferrer";body.appendChild(credit);
       // Counter comparison is strictly interval-aligned; no PV efficiency inferred.
@@ -798,7 +819,8 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
       tile("CAMS − NASA",fmt(s.overlap.cams_minus_nasa_pct,1)+(s.overlap.cams_minus_nasa_pct==null?"":" %"),s.overlap.hours+" спільних годин");
       add(body,element("p","subtle","Доповнений ряд: NASA "+s.selected.source_hours.nasa+" год, CAMS "+s.selected.source_hours.cams+" год. Пріоритет NASA; GHI і безхмарне GHI завжди з одного джерела. Це модельне горизонтальне опромінення."),stats);
       body.appendChild(weatherArchiveCsvButton(data,"cams",mode,day));
-      const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
+      const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end),now=Date.now();
+      body.appendChild(weatherCalendarNote(b,now));
       for(const [key,title,series] of [["ghi","Порівняння горизонтального опромінення",[["nasa","NASA"],["cams","CAMS"],["selected","Доповнений ряд"]]],["clear","Безхмарне опромінення",[["nasa","NASA"],["cams","CAMS"]]]]){
         const lines=series.map(([source,label],i)=>({label,key:"pv_power",slot:i+1,color:solarColor(source),dashed:source!=="cams",points:b.map(x=>({observed_at_utc:x.start,value_decimal:x[source][key+"_wh_m2"]==null?null:x[source][key+"_wh_m2"]/1000}))}));
         if(lines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(body,element("h3","",title),multiDeviceChart(lines,"кВт·год/м²",first,last));
@@ -807,10 +829,20 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
       if(componentLines.some(l=>l.points.some(p=>p.value_decimal!=null)))add(body,element("h3","","Компоненти CAMS"),multiDeviceChart(componentLines,"кВт·год/м²",first,last));
       const table=element("table",""),head=element("tr",""),thead=element("thead",""),tbody=element("tbody",""),details=element("details","weather-hourly"),scroll=element("div","weather-table-scroll");
       details.appendChild(element("summary","","Таблиця джерел · кВт·год/м²"));
-      for(const name of ["Інтервал","NASA GHI","CAMS GHI","Доповнений GHI","NASA год","CAMS год","Надійність CAMS"])head.appendChild(element("th","",name));
+      for(const name of ["Інтервал","Календар","NASA GHI","CAMS GHI","Доповнений GHI","Покриття NASA, год","Покриття CAMS, год","Доповнений ряд · NASA, год","Доповнений ряд · CAMS, год","Надійність CAMS"])head.appendChild(element("th","",name));
       thead.appendChild(head);table.appendChild(thead);
-      for(const x of b){const row=element("tr","");for(const value of [x.label,...["nasa","cams","selected"].map(k=>fmt(x[k].available_values.ghi_wh_m2)+(x[k].hours>0&&x[k].hours<x[k].expected_hours?" *":"")),String(x.selected.source_hours.nasa),String(x.selected.source_hours.cams),fmt(x.cams.reliability_mean,100)+(x.cams.reliability_mean==null?"":" %")])row.appendChild(element("td","",value));tbody.appendChild(row);}
-      table.appendChild(tbody);scroll.appendChild(table);add(details,scroll,element("p","subtle","* Лише наявні години. Графіки використовують повні інтервали."));body.appendChild(details);
+      for(const x of b){
+        const row=element("tr","");add(row,element("td","",x.label),weatherCalendarCell(x,now));
+        for(const k of ["nasa","cams","selected"]){
+          const r=x[k],cell=element("td","",fmt(r.available_values.ghi_wh_m2)+(r.hours>0&&r.hours<r.expected_hours?" *":""));
+          cell.title=r.hours+" / "+r.expected_hours+" год";row.appendChild(cell);
+        }
+        for(const [key,value] of [["nasaArchive",x.nasa.hours],["camsArchive",x.cams.hours],["nasaSelected",x.selected.source_hours.nasa],["camsSelected",x.selected.source_hours.cams]]){
+          const cell=element("td","",String(value));cell.dataset.weatherCoverage=key;row.appendChild(cell);
+        }
+        row.appendChild(element("td","",fmt(x.cams.reliability_mean,100)+(x.cams.reliability_mean==null?"":" %")));tbody.appendChild(row);
+      }
+      table.appendChild(tbody);scroll.appendChild(table);add(details,scroll,element("p","subtle","* Лише наявні години. Покриття архівів може перекриватися; внески джерел у доповнений ряд не перекриваються. Графіки використовують повні інтервали."));body.appendChild(details);
       const credit=element("a","","Copernicus CAMS · Radiation Service v4.6");credit.href="https://ads.atmosphere.copernicus.eu/datasets/cams-solar-radiation-timeseries";credit.target="_blank";credit.rel="noopener noreferrer";body.appendChild(credit);
       body.appendChild(element("p","subtle","Період CAMS (UTC): "+data.first_utc+" — "+data.end_utc+" · розрахунки та агрегування RAKURS."));
     }catch(_error){if(current(cycle)&&token===rev)body.replaceChildren(createEmpty("Сонячний архів недоступний","Повторіть читання."));}

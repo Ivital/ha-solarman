@@ -1,4 +1,4 @@
-base=5ba2d5c0ee05cde86ffc41afc5d47121d8d53d88
+base=cb57159b11c36e5049714a7736af7d00d2c22bde
 static/rakurs-equipment-routes.js
 static/app.js
 static/app-stable-20261124.js
