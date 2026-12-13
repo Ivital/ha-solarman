@@ -2040,6 +2040,48 @@ function liveGridWindow(observation,now){
   return observation;
 }
 
+// Display elapsed time by agreement of adjacent verified voltage frames.
+function gridTimelinePanel(data){
+  const box=element("details","product-analytics grid-timeline"),r=data.timeline;
+  box.appendChild(element("summary","","Доступність напруги · погодинна карта та переходи"));
+  const labels={normal_window:"У межах",all_low:"Усі ≤30 В",partial_low:"Частина ≤30 В",outside_window:"Поза межами",transition:"Перехід",unknown:"Невідомо"};
+  const colors={normal_window:"#27876d",all_low:"#c35d55",partial_low:"#b88436",outside_window:"#8b71bb",transition:"#d0ae52",unknown:"#929ba5"};
+  const keys=Object.keys(labels),finite=v=>v!=null&&v!==""&&typeof v!=="boolean"&&Number.isFinite(Number(v))&&Number(v)>=0;
+  const valid=x=>x&&finite(x.expected_seconds)&&keys.every(k=>finite(x.state_seconds?.[k]))&&Math.abs(keys.reduce((s,k)=>s+Number(x.state_seconds[k]),0)-Number(x.expected_seconds))<.001;
+  if(r?.method!=="grid_endpoint_timeline_v1"||r.physical_verified!==false||r.continuous_outage_verified!==false||r.max_gap_seconds!==45||!valid(r)||!Array.isArray(r.hours)||!r.hours.length||!r.hours.every(valid)||!Array.isArray(r.events)){
+    box.appendChild(element("p","subtle","Часова оцінка недоступна."));return box;
+  }
+  box.dataset.gridTimeline="available";
+  box.dataset.expectedSeconds=String(r.expected_seconds);
+  const fmt=v=>pretty(Number(v)/60,3)+" хв";
+  const stats=element("div","weather-stats");
+  for(const k of keys){const tile=element("div","weather-stat");tile.dataset.timelineState=k;tile.dataset.seconds=String(r.state_seconds[k]);add(tile,element("small","",labels[k]),element("strong","",fmt(r.state_seconds[k])));stats.appendChild(tile);}
+  add(box,element("p","subtle","Deye №"+data.slot_no+" · "+time(r.start)+" — "+time(r.end)+". Час між сусідніми підтвердженими кадрами ≤45 с; лише однакові стани віднесено до відповідного класу. Прогалини, відхилені кадри та краї періоду — невідомо. Це не підтверджений журнал знеструмлень."),stats);
+  const table=element("table","data-table"),head=element("tr","");
+  for(const label of ["Інтервал · Київ","Розподіл часу",...keys.map(k=>labels[k])])head.appendChild(element("th","",label));
+  const thead=element("thead",""),tbody=element("tbody","");thead.appendChild(head);table.appendChild(thead);
+  for(const h of r.hours){
+    const row=element("tr","");row.dataset.gridHourStart=h.start;row.dataset.gridHourEnd=h.end;
+    row.appendChild(element("td","",time(h.start)+" — "+time(h.end)));
+    const cell=element("td",""),bar=element("div","");
+    bar.style.display="flex";bar.style.width="100%";bar.style.minWidth="96px";bar.style.height="12px";
+    for(const k of keys){const n=Number(h.state_seconds[k]);if(!n)continue;const segment=element("span","");segment.style.width=(100*n/Number(h.expected_seconds))+"%";segment.style.backgroundColor=colors[k];segment.title=labels[k]+" · "+fmt(n);bar.appendChild(segment);}
+    cell.appendChild(bar);row.appendChild(cell);
+    for(const k of keys){const td=element("td","",fmt(h.state_seconds[k]));td.dataset.timelineState=k;td.dataset.seconds=String(h.state_seconds[k]);row.appendChild(td);}
+    tbody.appendChild(row);
+  }
+  table.appendChild(tbody);const wrap=element("div","table-wrap");wrap.appendChild(table);box.appendChild(wrap);
+  const events=element("section","grid-timeline-events");events.dataset.eventCount=String(r.event_count);
+  add(events,element("h3","","Кандидати зникнення та повернення напруги"),element("p","subtle","Виявлено "+r.event_count+"; показано "+r.events.length+". "+(r.events_truncated?"Останні записи; перелік обмежено. ":"")+"Межі переходу — два сусідні кадри, не точний момент відключення."));
+  const et=element("table","data-table"),eh=element("tr","");
+  for(const label of ["Кандидат","Від","До","Кадри"])eh.appendChild(element("th","",label));
+  const ehead=element("thead",""),ebody=element("tbody","");ehead.appendChild(eh);et.appendChild(ehead);
+  for(const e of r.events){const row=element("tr","");row.dataset.eventKind=e.kind;row.dataset.eventStart=e.start;row.dataset.eventEnd=e.end;
+    for(const label of [e.kind==="voltage_loss_candidate"?"Зникнення напруги":"Повернення напруги",time(e.start),time(e.end),e.first_frame_id+" → "+e.last_frame_id])row.appendChild(element("td","",label));ebody.appendChild(row);}
+  et.appendChild(ebody);const ew=element("div","table-wrap");ew.appendChild(et);events.appendChild(ew);box.appendChild(events);
+  return box;
+}
+
 async function renderGridDay(host,cycle,devices){
   const device=devices?.find(d=>Number(d.slot_no)===1)||devices?.[0];
   if(!device){host.textContent="Немає зареєстрованого інвертора.";return;}
@@ -2121,7 +2163,7 @@ async function renderGridDay(host,cycle,devices){
     const detail=element("p","subtle grid-day-counts",Object.entries(gridWindowLabels).map(([k,label])=>label+" — "+(counts[k]??0)).join(" · ")+
       ". Наведено кількість спостережень. Тривалість знеструмлення за ними не визначається.");
     if(!indices.length){
-      body.replaceChildren(description,detail,element("p","",data.observed?"Немає підтверджених значень напруги.":"За цю добу немає записів."));
+      body.replaceChildren(description,detail,element("p","",data.observed?"Немає підтверджених значень напруги.":"За цю добу немає записів."),gridTimelinePanel(data));
       return;
     }
     const start=Date.parse(data.start),end=Date.parse(data.end);
@@ -2131,7 +2173,7 @@ async function renderGridDay(host,cycle,devices){
     const stats=element("div","grid-day-stats"),plot=element("div",""),inspection=element("div","grid-inspect");
     const gapBox=element("div","grid-day-coverage"),strip=element("div","grid-gap-strip"),gapInfo=element("p","subtle");
     add(gapBox,element("strong","","Записи фазної напруги"),strip,gapInfo);
-    body.replaceChildren(description,detail,stats,plot,gapBox,inspection);
+    body.replaceChildren(description,detail,stats,plot,gapBox,inspection,gridTimelinePanel(data));
     const names=["L1","L2","L3"],colors=["#3279db","#b86d0c","#148275"];
     const samples=indices.map(i=>frames[i]),ts=samples.map(f=>Date.parse(f.t));
     const voltage=samples.flatMap(f=>f.v.slice(0,3).filter(v=>v!=null).map(Number));

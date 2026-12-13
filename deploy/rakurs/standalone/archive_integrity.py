@@ -715,10 +715,81 @@ def grid_records(records):
                 state="available" if frames else "empty", physical_verified=False)
 
 
+GRID_TIMELINE_STATES = ("normal_window", "all_low", "partial_low", "outside_window", "transition", "unknown")
+GRID_TIMELINE_MAX_GAP = 45
+GRID_TIMELINE_EVENT_LIMIT = 200
+
+
+def grid_timeline(frames, lo, hi):
+    """Partition elapsed UTC time by endpoint agreement, never extrapolate edges.
+
+    This is a voltage-window observation model, not a certified outage log.
+    Exact UTC hour boundaries preserve DST and partial current-day intervals.
+    """
+    if not lo < hi <= lo + timedelta(hours=25):
+        raise ValueError("Invalid grid timeline window")
+    totals = dict.fromkeys(GRID_TIMELINE_STATES, seconds(hi-hi))
+    hours = []
+    t = lo
+    while t < hi:
+        u = min(hi, t+timedelta(hours=1))
+        hours.append(dict(start=t, end=u, expected_seconds=seconds(u-t),
+                          state_seconds=totals.copy()))
+        t = u
+    events = []
+    event_count = 0
+    index = 0
+
+    def add_interval(start, end, state):
+        nonlocal index
+        if not lo <= start <= end <= hi:
+            raise ValueError("Invalid timeline interval")
+        if start == end:
+            return
+        totals[state] += seconds(end-start)
+        while start < end:
+            while index < len(hours) and hours[index]["end"] <= start:
+                index += 1
+            bucket = hours[index]
+            stop = min(end, bucket["end"])
+            bucket["state_seconds"][state] += seconds(stop-start)
+            start = stop
+
+    prev = None
+    for row in frames:
+        t = row["t"]
+        if not lo <= t < hi or (prev is not None and t <= prev["t"]):
+            raise ValueError("Non-unique or out-of-window grid timeline frame")
+        if prev is None:
+            add_interval(lo, t, "unknown")
+        else:
+            a, b = prev["voltage_state"], row["voltage_state"]
+            valid = (prev["frame_id"] is not None and row["frame_id"] is not None
+                     and 0 < seconds(t-prev["t"]) <= GRID_TIMELINE_MAX_GAP
+                     and a in GRID_TIMELINE_STATES[:4] and b in GRID_TIMELINE_STATES[:4])
+            state = (a if a == b else "transition") if valid else "unknown"
+            add_interval(prev["t"], t, state)
+            if valid and (a,b) in (("normal_window","all_low"),("all_low","normal_window")):
+                event_count += 1
+                events.append(dict(kind="voltage_loss_candidate" if a=="normal_window" else "voltage_return_candidate",
+                                   start=prev["t"], end=t, from_state=a, to_state=b,
+                                   first_frame_id=prev["frame_id"], last_frame_id=row["frame_id"]))
+        prev = row
+    add_interval(prev["t"] if prev else lo, hi, "unknown")
+    return dict(method="grid_endpoint_timeline_v1", start=lo, end=hi,
+                expected_seconds=seconds(hi-lo), state_seconds=totals,
+                max_gap_seconds=GRID_TIMELINE_MAX_GAP, hours=hours,
+                events=events[-GRID_TIMELINE_EVENT_LIMIT:], event_count=event_count,
+                events_truncated=event_count>GRID_TIMELINE_EVENT_LIMIT,
+                physical_verified=False, continuous_outage_verified=False)
+
+
 def grid_day_records(query, device, lo, hi):
     bindings = day_bindings(query,device,GRID_DAY_FIELDS)
     records = day_frames(query,device["slot_no"],bindings,lo,hi,fields=GRID_DAY_FIELDS)
-    return grid_records(records.values())
+    report = grid_records(records.values())
+    report["timeline"] = grid_timeline(report["records"], lo, hi)
+    return report
 
 
 def grid_observation(device):

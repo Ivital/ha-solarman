@@ -19,6 +19,33 @@ def streams():
               (1,"battery",1),(2,"battery",0),(1,"grid",0),(2,"grid",0),
               (1,"external_ct",0),(1,"generator",0)]}
 class ArchiveTests(unittest.TestCase):
+    def test_grid_timeline_endpoint_agreement_and_unknown(self):
+        def frame(t,state,fid):
+            return {"t":at(t),"voltage_state":state,"frame_id":fid}
+        rows=[frame(10,"normal_window",1),frame(20,"normal_window",2),
+              frame(30,"all_low",3),frame(40,"all_low",4),frame(50,"unknown",None),
+              frame(60,"all_low",6),frame(70,"normal_window",7),frame(130,"normal_window",8)]
+        r=gaps.grid_timeline(rows,at(0),at(150))
+        self.assertEqual(r["state_seconds"],dict(normal_window=D(10),all_low=D(10),
+                         partial_low=D(0),outside_window=D(0),transition=D(20),unknown=D(110)))
+        self.assertEqual([e["kind"] for e in r["events"]],["voltage_loss_candidate","voltage_return_candidate"])
+        self.assertEqual([(e["first_frame_id"],e["last_frame_id"]) for e in r["events"]],[(2,3),(6,7)])
+        self.assertEqual(sum(r["state_seconds"].values()),D(150))
+        self.assertFalse(r["physical_verified"])
+        self.assertFalse(r["continuous_outage_verified"])
+    def test_grid_timeline_hour_split_and_day_limits(self):
+        def frame(t):
+            return {"t":at(t),"voltage_state":"all_low","frame_id":t}
+        r=gaps.grid_timeline([frame(3590),frame(3610)],at(0),at(3620))
+        self.assertEqual([h["state_seconds"]["all_low"] for h in r["hours"]],[D(10),D(10)])
+        self.assertEqual([h["expected_seconds"] for h in r["hours"]],[D(3600),D(20)])
+        for count in (23,24,25):
+            r=gaps.grid_timeline([],at(0),at(count*3600))
+            self.assertEqual(len(r["hours"]),count)
+            self.assertEqual(r["state_seconds"]["unknown"],count*3600)
+        with self.assertRaises(ValueError):
+            gaps.grid_timeline([frame(10),frame(10)],at(0),at(100))
+
     def test_invalid_evidence_is_not_filtered_into_false_coverage(self):
         q=MagicMock(return_value=[{"t":at(0),"v":D(1000)},{"t":at(30),"v":None},{"t":at(60),"v":D(1000)}])
         b=dict(device_id=1,field_id=2,mapping_revision="a"*64,signal_id=3,unit="W",start_address=590)
