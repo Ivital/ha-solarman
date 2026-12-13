@@ -2605,17 +2605,64 @@ def anomaly_diagnostic_context(topology, observation, cutoff):
     kwp={}
     planes=[]
     if configured:
-        for t in topology.get("trackers",[]):
-            trackers[(int(t["slot"]),int(t["mppt"]))]=int(t["strings"])>0
+        inputs=topology.get("trackers")
+        if not isinstance(inputs,list) or len(inputs)!=4:
+            inputs=[]
+        for t in inputs:
+            if not isinstance(t,dict) or any(type(t.get(k)) is not int for k in ("slot","mppt","strings")):
+                continue
+            if t["strings"] in (0,1,2):
+                trackers[t["slot"],t["mppt"]]=t["strings"]>0
         for inv in topology.get("inverters",[]):
             value=Decimal(str(inv["kwp"]))
             if value.is_finite() and value>0:kwp[int(inv["slot"])]=value
         planes=[{k:p[k] for k in ("plane","tilt","azimuth","kwp") if k in p} for p in topology.get("planes",[])]
-        configured=set(trackers)=={(1,1),(1,2),(2,1),(2,2)} and set(kwp)=={1,2}
+        configured=(set(trackers)=={(1,1),(1,2),(2,1),(2,2)} and set(kwp)=={1,2}
+                    and {slot for (slot,n),active in trackers.items() if active}=={1,2})
     return {"cutoff":cutoff,"configured":configured,"trackers":trackers if configured else {},
             "kwp":kwp if configured else {},"planes":planes if configured else [],
             "orientation_state":topology.get("orientation_state") if configured else None,
             "telemetry":observation}
+
+
+# P3 register steps are 1 W, 0.1 V and 0.1 A. Nearest-step rounding
+# is a diagnostic hypothesis, not a measurement accuracy specification.
+_MPPT_HALF_STEP=Decimal("0.05")
+_MPPT_HALF_WATT=Decimal("0.5")
+_MPPT_FLOOR_KW=Decimal("0.1")
+
+
+def mppt_rounding_gap_w(p_kw,u,a):
+    """Minimum distance between the P and U*I intervals, or unknown for off-grid values."""
+    watts=p_kw*1000
+    if watts%1 or u%Decimal("0.1") or a%Decimal("0.1"):
+        return None
+    low=max(0,u-_MPPT_HALF_STEP)*max(0,a-_MPPT_HALF_STEP)
+    high=(u+_MPPT_HALF_STEP)*(a+_MPPT_HALF_STEP)
+    return max(Decimal(0),watts-_MPPT_HALF_WATT-high,low-watts-_MPPT_HALF_WATT)
+
+
+def mppt_diagnostic_counts(slot,n):
+    return dict(slot=slot,mppt=n,complete=0,partial=0,zero_power=0,zero_current=0,
+                zero_current_positive_power=0,zero_power_positive_current=0,
+                outside_rounding=0,off_grid=0,screened=0,over_threshold=0,peak=None)
+
+
+def update_mppt_diagnostic(row,stamp,p,u,a,delta,threshold):
+    row["complete"]+=1
+    row["zero_power"]+=p==0
+    row["zero_current"]+=a==0
+    row["zero_current_positive_power"]+=a==0 and p>0
+    row["zero_power_positive_current"]+=p==0 and a>0
+    gap=mppt_rounding_gap_w(p,u,a)
+    row["off_grid"]+=gap is None
+    row["outside_rounding"]+=gap is not None and gap>0
+    if threshold is not None:
+        row["screened"]+=1
+        row["over_threshold"]+=abs(delta)>threshold
+    if row["peak"] is None or abs(delta)>abs(row["peak"]["residual_kw"]):
+        row["peak"]=dict(at=stamp,power_kw=p,voltage_v=u,current_a=a,
+                         residual_kw=delta,rounding_gap_w=gap,threshold_kw=threshold)
 
 
 def anomaly_report(profile,devices,samples,history,aligned=False,context=None):
@@ -2653,6 +2700,7 @@ def anomaly_report(profile,devices,samples,history,aligned=False,context=None):
         threshold=max(p["absolute"],p["relative"]*abs(reference))
         if abs(value)>threshold:
             record(rule,category,index,slot,key,stamp,value,threshold,reference)
+        return threshold
     balance=balance_report(profile)
     baseline={h["start"]:h for h in history}
     for i,(b,computed) in enumerate(zip(buckets,balance["buckets"])):
@@ -2712,19 +2760,49 @@ def anomaly_report(profile,devices,samples,history,aligned=False,context=None):
             record("sample_invalid","data_quality",i,slot,key,stamp)
         elif insert_exact_sample(frames,conflicts,stamp,slot,key,v):
             record("sample_conflict","data_quality",i,slot,key,stamp)
+    # Legacy callers retain their two-input comparison. Context diagnostics
+    # require the complete installed set at the same device timestamp.
+    inputs={slot:tuple(n for n in (1,2) if context is None or
+                       (context["configured"] and context["trackers"].get((slot,n),False)))
+            for slot in slots}
+    tracker_stats={(slot,n):mppt_diagnostic_counts(slot,n) for slot in slots for n in inputs[slot]
+                   if context is not None}
+    sums={slot:dict(slot=slot,inputs=list(ns),complete=0,incomplete=0,screened=0,over_threshold=0)
+          for slot,ns in inputs.items() if ns and context is not None}
     for stamp,f in sorted(frames.items()):
         i=bisect_right(starts,stamp)-1
-        for slot in slots:
-            for n in (1,2):
-                if context is not None and not context["trackers"].get((slot,n),False):continue
+        for slot,ns in inputs.items():
+            if not ns:continue
+            powers=[]
+            for n in ns:
                 prefix=f"pv{n}_"
                 p,u,a=(f.get((slot,prefix+k)) for k in ("power","voltage","current"))
-                if None not in (p,u,a) and max(p,u*a/1000)>=Decimal("0.1"):
-                    calculated=u*a/1000
-                    check("mppt_power_residual","consistency",i,slot,prefix+"power",stamp,p-calculated,max(p,calculated))
-            pv,p1,p2=(f.get((slot,k)) for k in ("pv_power","pv1_power","pv2_power"))
-            if None not in (pv,p1,p2) and max(pv,p1+p2)>=Decimal("0.1"):
-                check("pv_sum_residual","consistency",i,slot,"pv_power",stamp,pv-p1-p2,max(pv,p1+p2))
+                if p is not None:powers.append(p)
+                stats=tracker_stats.get((slot,n))
+                if None in (p,u,a):
+                    if stats is not None and (p,u,a)!=(None,None,None):
+                        stats["partial"]+=1
+                    continue
+                calculated=u*a/1000
+                reference=max(p,calculated)
+                threshold=None
+                if reference>=_MPPT_FLOOR_KW:
+                    threshold=check("mppt_power_residual","consistency",i,slot,prefix+"power",stamp,p-calculated,reference)
+                if stats is not None:
+                    update_mppt_diagnostic(stats,stamp,p,u,a,p-calculated,threshold)
+            pv=f.get((slot,"pv_power"))
+            summary=sums.get(slot)
+            if pv is None or len(powers)!=len(ns):
+                if summary is not None and (pv is not None or powers):
+                    summary["incomplete"]+=1
+                continue
+            total=sum(powers)
+            if summary is not None:summary["complete"]+=1
+            if max(pv,total)>=_MPPT_FLOOR_KW:
+                threshold=check("pv_sum_residual","consistency",i,slot,"pv_power",stamp,pv-total,max(pv,total))
+                if summary is not None:
+                    summary["screened"]+=1
+                    summary["over_threshold"]+=abs(pv-total)>threshold
         if not aligned:
             a,b=(f.get((slot,"pv_power")) for slot in (1,2))
             if context is None and None not in (a,b) and max(a,b)>=Decimal("1"):
@@ -2770,12 +2848,16 @@ def anomaly_report(profile,devices,samples,history,aligned=False,context=None):
             "pv_context":{"configured":context["configured"],"orientation_state":context["orientation_state"],
                 "planes":context["planes"],"installed_kwp":context["kwp"],
                 "connected_mppt":[{"slot":slot,"mppt":n} for (slot,n),connected in sorted(context["trackers"].items()) if connected],
+                "mppt_screen":{"scope":"archived_signal_exact_timestamp","rounding_model":"nearest_1W_0.1V_0.1A",
+                    "floor_kw":_MPPT_FLOOR_KW,"trackers":[tracker_stats[k] for k in sorted(tracker_stats)],
+                    "pv_sums":[sums[k] for k in sorted(sums)],"physical_verified":False},
                 "raw_difference_screening":"not_applicable_geometry_and_capacity",
                 "normalized_pairs":len(normalized),
                 "mean_kw_per_kwp":{str(i+1):sum(v[i] for v in normalized)/len(normalized) for i in (0,1)} if normalized else {},
                 "physical_fault_verified":False},
             "not_evaluated_reasons":{"pv_pair_difference":"Different capacity, orientation, resource and curtailment preclude a raw-power fault threshold",
-                **({"mppt_power_residual":"Physical tracker configuration unavailable"} if not context["configured"] else {})}}
+                **({k:"Physical tracker configuration unavailable" for k in ("mppt_power_residual","pv_sum_residual")}
+                   if not context["configured"] else {})}}
     return {"state":"available" if evaluated else "no_data","date":profile["date"],
             "events":ordered,"evaluated":evaluated,"sample_state":sample_state,"valid_frame_count":len(frames),
             "invalid_samples":invalid,"conflicting_samples":len(conflicts),"thresholds":ANOMALY_RULES,"physical_fault_verified":False,
