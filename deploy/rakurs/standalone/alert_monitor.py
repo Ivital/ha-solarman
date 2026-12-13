@@ -8,6 +8,8 @@ from pathlib import Path
 import json
 import hashlib
 import sqlite3
+from contextlib import closing
+from time import monotonic
 import math
 import os
 import re
@@ -124,7 +126,7 @@ def read_state(path=STATE):
     journal=incident_path(path)
     if not journal.exists():
         return read_legacy_state(path)
-    with __import__("contextlib").closing(incident_reader(journal)) as db:
+    with closing(incident_reader(journal)) as db:
         row=db.execute("SELECT payload FROM monitor_state WHERE id=1").fetchone()
     if row is None:
         raise ValueError("Missing canonical monitor state")
@@ -137,7 +139,7 @@ def read_state(path=STATE):
 def event_record(item):
     # Hash only normalized transition metadata; do not archive raw measurements.
     record={k:item.get(k) for k in ("key","label","kind","at","start","reason")}
-    if (not isinstance(record["key"],str) or not KEY.fullmatch(record["key"])
+    if (not isinstance(record["key"],str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,127}",record["key"])
             or record["kind"] not in ("active","recovered","unknown")
             or not isinstance(record["label"],str) or len(record["label"])>512
             or (record["reason"] is not None and (not isinstance(record["reason"],str) or len(record["reason"])>128))):
@@ -200,6 +202,9 @@ def incident_history(*,snapshot=None,before=None,kind="",search="",limit=50,path
     if not journal.exists():
         return {"state":"not_installed","events":[],"snapshot":"0","has_more":False,"next_before":None}
     with closing(incident_reader(journal)) as db:
+        deadline=monotonic()+2
+        db.set_progress_handler(lambda: int(monotonic()>deadline),1000)
+        db.create_function("casefold",1,lambda value: (value or "").casefold(),deterministic=True)
         high=db.execute("SELECT COALESCE(MAX(id),0) FROM incidents").fetchone()[0] if snapshot is None else snapshot
         where=["id<=?"];args=[high]
         if before is not None:
@@ -207,7 +212,7 @@ def incident_history(*,snapshot=None,before=None,kind="",search="",limit=50,path
         if kind:
             where.append("json_extract(payload,'$.kind')=?");args.append(kind)
         if search:
-            where.append("(instr(lower(json_extract(payload,'$.key')),lower(?))>0 OR instr(lower(json_extract(payload,'$.label')),lower(?))>0)")
+            where.append("(instr(casefold(json_extract(payload,'$.key')),casefold(?))>0 OR instr(casefold(json_extract(payload,'$.label')),casefold(?))>0)")
             args.extend((search,search))
         rows=db.execute("SELECT id,payload FROM incidents WHERE "+" AND ".join(where)+" ORDER BY id DESC LIMIT ?",(*args,limit+1)).fetchall()
     events=[dict(json.loads(payload),id=str(i)) for i,payload in rows[:limit]]
