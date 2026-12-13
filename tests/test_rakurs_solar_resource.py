@@ -499,47 +499,51 @@ with tempfile.TemporaryDirectory() as directory:
         assert seasonal.monthly_grid(synthetic,2)[1][95]==month["baseline"]["specific_kwh_kwp"]
 print("RAKURS_V83_PV2_OVER_VERTICAL_BASELINE_AND_FORECAST_GATE=PASS")
 
+import unittest
+
 # V166 geometry scenario: independent bounded grids and fixed refinement, including 95 degrees.
-limits={"basis":"geometry_plane","tilt1":"60","tilt2":"95","azimuth2":"130","kwp1":"18.48","kwp2":"5.28",
-        "tilt_min1":"47","tilt_max1":"72","tilt_min2":"95","tilt_max2":"95"}
-bounded=m.optimization_parameters(limits)
-assert bounded["arrays"][0]["candidate_tilts"]==[47,50,55,60,65,70,72]
-assert bounded["arrays"][1]["candidate_tilts"]==[95]
-assert all(a["tilt_bounds"]["verified"] is False for a in bounded["arrays"])
-for bad in ({"tilt_min1":73},{"tilt_max2":94},{"tilt_min1":-1},{"tilt_max1":181},{"tilt_max1":72.5}):
-    try:m.optimization_parameters(dict(limits,**bad))
-    except ValueError:pass
-    else:raise AssertionError("invalid scenario bounds")
-with tempfile.TemporaryDirectory() as directory:
-    p=Path(directory)/"cams.sqlite3"
-    with patch.object(n,"connect_read",side_effect=lambda p:(p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"),patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
-        m.publish(rows,meta,p)
-        report=m.optimization_report(date(2025,1,1),"year",bounded,p)
-        assert report["hours"]>0
-        for a,expected in zip(report["arrays"],bounded["arrays"]):
-            assert [c["tilt"] for c in a["candidates"]]==expected["candidate_tilts"]
-            assert expected["tilt_bounds"]["min"]<=a["fixed_refinement"]["tilt"]<=expected["tilt_bounds"]["max"]
-            assert a["fixed_refinement"]["specific_kwh_kwp"]>=a["best_available"]["specific_kwh_kwp"]-1e-6
-            assert a["fixed_refinement"]["hours"]==report["hours"]
-            for month in report["monthly"]:
-                assert [c["tilt"] for c in month["arrays"][a["slot"]-1]["candidates"]]==expected["candidate_tilts"]
-        assert report["arrays"][1]["best_tilts"]==[95]
-        assert report["arrays"][1]["fixed_refinement"]["candidate_tilts"]==[95]
-        assert report["arrays"][1]["gain_pct"]==0
-        # The other year has no source hours. No annual recommendation.
-        multi=m.multiyear_optimization([2025,2026],bounded,p)
-        assert multi["state"]=="no_data"
-        assert not multi["annual_eligible"]
-        assert [c["tilt"] for c in multi["arrays"][1]["candidates"]]==[95]
-        assert multi["site_strategy"]["plans"]==[]
-synthetic_arrays=[{"slot":a["slot"],"baseline":{"specific_kwh_kwp":100}} for a in bounded["arrays"]]
-synthetic_plans=[{"slot":1,"plans":[{"max_changes":0,"specific_kwh_kwp":100,"changes":0},
-                                  {"max_changes":2,"specific_kwh_kwp":110,"changes":2}]},
-                 {"slot":2,"plans":[{"max_changes":0,"specific_kwh_kwp":100,"changes":0},
-                                  {"max_changes":2,"specific_kwh_kwp":100,"changes":0}]}]
-site=m.site_strategy_summary(bounded,synthetic_plans,synthetic_arrays)
-assert site["plans"][1]["mechanical_changes_total"]==2
-assert site["plans"][1]["additional_changes_vs_previous"]==2
-assert math.isclose(site["plans"][1]["additional_kwh_per_extra_change"],92.4)
-assert site["mechanical_range_verified"] is False
-print("V166_GEOMETRY_INDEPENDENT_BOUNDS_REFINEMENT_AND_MARGINAL_GAIN=PASS")
+class GeometryScenarioTests(unittest.TestCase):
+    def test_independent_bounds_refinement_and_marginal_gain(self):
+        limits={"basis":"geometry_plane","tilt1":"60","tilt2":"95","azimuth2":"130","kwp1":"18.48","kwp2":"5.28",
+                "tilt_min1":"47","tilt_max1":"72","tilt_min2":"95","tilt_max2":"95"}
+        bounded=m.optimization_parameters(limits)
+        assert bounded["arrays"][0]["candidate_tilts"]==[47,50,55,60,65,70,72]
+        assert bounded["arrays"][1]["candidate_tilts"]==[95]
+        assert all(a["tilt_bounds"]["verified"] is False for a in bounded["arrays"])
+        for bad in ({"tilt_min1":73},{"tilt_max2":94},{"tilt_min1":-1},{"tilt_max1":181},{"tilt_max1":72.5}):
+            try:m.optimization_parameters(dict(limits,**bad))
+            except ValueError:pass
+            else:raise AssertionError("invalid scenario bounds")
+        with tempfile.TemporaryDirectory() as directory:
+            p=Path(directory)/"cams.sqlite3"
+            with patch.object(n,"connect_read",side_effect=lambda p:(p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"),patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)):
+                m.publish(rows,meta,p)
+                report=m.optimization_report(date(2025,1,1),"year",bounded,p)
+                assert report["hours"]>0
+                for a,expected in zip(report["arrays"],bounded["arrays"]):
+                    assert [c["tilt"] for c in a["candidates"]]==expected["candidate_tilts"]
+                    assert expected["tilt_bounds"]["min"]<=a["fixed_refinement"]["tilt"]<=expected["tilt_bounds"]["max"]
+                    assert a["fixed_refinement"]["specific_kwh_kwp"]>=a["best_available"]["specific_kwh_kwp"]-1e-6
+                    assert a["fixed_refinement"]["hours"]==report["hours"]
+                    for month in report["monthly"]:
+                        assert [c["tilt"] for c in month["arrays"][a["slot"]-1]["candidates"]]==expected["candidate_tilts"]
+                assert report["arrays"][1]["best_tilts"]==[95]
+                assert report["arrays"][1]["fixed_refinement"]["candidate_tilts"]==[95]
+                assert report["arrays"][1]["gain_pct"]==0
+                # The other year has no source hours. No annual recommendation.
+                multi=m.multiyear_optimization([2025,2026],bounded,p)
+                assert multi["state"]=="no_data"
+                assert not multi["annual_eligible"]
+                assert [c["tilt"] for c in multi["arrays"][1]["candidates"]]==[95]
+                assert multi["site_strategy"]["plans"]==[]
+        synthetic_arrays=[{"slot":a["slot"],"baseline":{"specific_kwh_kwp":100}} for a in bounded["arrays"]]
+        synthetic_plans=[{"slot":1,"plans":[{"max_changes":0,"specific_kwh_kwp":100,"changes":0},
+                                          {"max_changes":2,"specific_kwh_kwp":110,"changes":2}]},
+                         {"slot":2,"plans":[{"max_changes":0,"specific_kwh_kwp":100,"changes":0},
+                                          {"max_changes":2,"specific_kwh_kwp":100,"changes":0}]}]
+        site=m.site_strategy_summary(bounded,synthetic_plans,synthetic_arrays)
+        assert site["plans"][1]["mechanical_changes_total"]==2
+        assert site["plans"][1]["additional_changes_vs_previous"]==2
+        assert math.isclose(site["plans"][1]["additional_kwh_per_extra_change"],92.4)
+        assert site["mechanical_range_verified"] is False
+        print("V166_GEOMETRY_INDEPENDENT_BOUNDS_REFINEMENT_AND_MARGINAL_GAIN=PASS")
