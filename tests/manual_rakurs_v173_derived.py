@@ -154,7 +154,7 @@ def check_dom(dom, data):
     emit("OVERVIEW_DOM", batch=dom["batch"], variants=2, balance=True, kpi=4, flows_per_variant=7)
 
 
-def main():
+def main(after_login=None):
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw, open("/dev/tty") as tty:
         browser = pw.chromium.launch(headless=True,chromium_sandbox=True)
@@ -192,6 +192,10 @@ def main():
             login=False
             check(auth.value.status==303, "login failed")
             page.wait_for_url(BASE+"/")
+            if after_login is not None:
+                after_login(page,responses)
+                check(not blocked and not errors,"unexpected requests or script errors")
+                return
             page.locator('.rv7-frame-balance[data-batch-id][data-state="available"]').wait_for(state="attached")
             page.locator('.rv7-desktop [data-pv-tracker]').first.wait_for(state="attached")
             dom=page.evaluate(DOM)

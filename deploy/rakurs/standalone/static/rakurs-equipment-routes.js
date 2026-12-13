@@ -94,12 +94,14 @@
   }
   // Shared live cards use the same complete paired evidence as the overview.
   // Archived local signals remain local, including technical phase readings.
-  function sharedLiveReports(devices,collectorActive,now=Date.now(),model=root.RakursV7Model){
+  function sharedLiveReports(devices,collectorActive,now=Date.now(),model=root.RakursV7Model,context=null){
+    if(context)context.snap=null;
     const out={};
     if(collectorActive!==true||!model?.pairedBalance||!Array.isArray(devices)||devices.length!==2)return out;
     const snap=model.snapshot({devices,status:{collector_active:true},now});
     const system=model.systemProjection(snap);
     if(system.state!=="live_pair")return out;
+    if(context)context.snap=snap;
     for(const [key,r] of Object.entries(system.values)){
       out[key]={value_decimal:r.number,unit:r.unit,observed_at_utc:null,coordinate_at_utc:r.coordinate_at_utc,
         sample_times_utc:r.sample_times_utc,paired_estimate:r.estimated,master_pair_report:r.scope==="master_report",
@@ -2060,43 +2062,89 @@ function batteryPassportInput(host,input,passport,eventName="change"){
   use.onclick=()=>{input.value=String(p.nominal_kwh);input.dispatchEvent(new Event(eventName,{bubbles:true}));};
   add(host,note,use);
 }
-function renderBatteryAnalytics(cycle,host,devices,passport){
+// One set of inputs per open battery page. Do not share a scenario's initial
+// SOC with the live SOC or infer usable capacity from the inventory.
+function batteryPreferences(){
+  const inputs={capacity:[],reserve:[]};
+  let saved={};
+  try{saved=JSON.parse(localStorage.getItem("rakurs.battery.estimate")||"{}")||{};}catch(_){}
+  function acceptable(key,v){
+    return (typeof v==="number"||typeof v==="string"&&v.trim()!=="")&&Number.isFinite(Number(v))&&
+      (key==="capacity"?Number(v)>=.01&&Number(v)<=10000:Number(v)>=0&&Number(v)<=100);
+  }
+  const values={};
+  for(const key of Object.keys(inputs))if(acceptable(key,saved[key]))values[key]=Number(saved[key]);
+  let syncing=false;
+  return (key,input)=>{
+    if(key in values)input.value=String(values[key]);
+    inputs[key].push(input);
+    const sync=()=>{
+      if(syncing)return;
+      const value=input.value;
+      if(value!==""&&!acceptable(key,value))return;
+      if(value==="")delete values[key];else values[key]=Number(value);
+      try{localStorage.setItem("rakurs.battery.estimate",JSON.stringify(values));}catch(_){}
+      syncing=true;
+      try{
+        for(const target of inputs[key])if(target!==input&&target.value!==value){
+          target.value=value;
+          target.dispatchEvent(new Event("input",{bubbles:true}));
+        }
+      }finally{syncing=false;}
+    };
+    input.addEventListener("input",sync);input.addEventListener("change",sync);
+  };
+}
+function renderBatteryAnalytics(cycle,host,devices,passport,context){
   const box=element("details","product-analytics battery-energy-analytics"),tools=element("div","product-analytics-controls"),out=element("div","");
   const d=devices.find(d=>Number(d.slot_no)===1),stamp=Date.parse(d?.values?.battery_soc?.observed_at_utc);
   const date=settingsField(tools,"Дата аналітики АКБ",sharedDay(Number.isFinite(stamp)?stamp:Date.now()),"date");
   const period=settingsField(tools,"Період АКБ","month","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
   const cap=settingsField(tools,"Корисна ємність АКБ, кВт·год","","number");cap.min=".01";cap.max="10000";cap.step=".01";
-  try{const pref=JSON.parse(localStorage.getItem("rakurs.battery.estimate")||"null");if(Number(pref?.capacity)>0)cap.value=String(pref.capacity);}catch(_){}
+  context.bind("capacity",cap);
   const run=element("button","rv7-range","Розрахувати оборот АКБ");run.type="button";
   batteryPassportInput(tools,cap,passport);add(tools,run);add(box,element("summary","","Енергетичний оборот та статистика АКБ"),tools,out);host.appendChild(box);
   let rev=0;
   const fmt=(v,n=2)=>v==null?"—":pretty(Number(v),n);
   function invalid(){rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));}
   for(const f of [date,period,cap])f.addEventListener("change",invalid);
+  cap.addEventListener("input",invalid);
   async function refresh(){
     if(!current(cycle)||!box.open||!date.value)return;
     if(cap.validity?.valid===false){out.replaceChildren(createEmpty("Некоректна ємність","Вкажіть допустиме значення або залиште поле порожнім."));return;}
     const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Читання лічильників та статистики АКБ…"));
     try{
-      const data=await api("/battery/analytics?"+new URLSearchParams({date:date.value,period:period.value,capacity_kwh:cap.value,compare:"1",net:"1",method:"branch-calendar-v1"}));
+      const data=await api("/battery/analytics?"+new URLSearchParams({date:date.value,period:period.value,capacity_kwh:cap.value,compare:"1",net:period.value==="day"?"battery-v1":"1",method:"branch-calendar-v1"}));
       if(!current(cycle)||token!==rev||!box.open)return;
       if(data.counter_scope!=="branch_gross_sum"||data.physical_scope_verified!==false||data.aggregation_verified!==false||!data.summary){out.replaceChildren(createEmpty("Аналітика АКБ недоступна","Немає узгодженого розрахунку обох гілок."));return;}
       const s=data.summary;
       const scopeNote="Енергетичні показники — валова сума приростів обох гілок за спільні години. SOC, SOH, напруга, температура, струм і потужність у таблиці статистики — окремі записи Deye №1. Фізична агрегація та ККД не підтверджені.";
       const otherNote=(data.branch_totals||[]).map(r=>" Deye №"+r.slot+": заряд "+fmt(r.charge_kwh)+" кВт·год, розряд "+fmt(r.discharge_kwh)+" кВт·год; "+r.matched_hours+" спільних год.").join("");
-      const net=data.common_energy_estimate;
-      const netNote=net?.state==="estimated"&&net.estimated===true&&net.aggregation_verified===false
+      const daily=period.value==="day",net=daily?data.battery_net_estimate:data.common_energy_estimate;
+      const netAvailable=net?.state==="estimated"&&net.aggregation_verified===false&&
+        (daily?net.method==="battery_two_branch_net_v1"&&net.physical_capacity_verified===false&&
+          net.physical_efficiency_verified===false&&net.sign_verified===false&&net.active_seconds!=null:net.estimated===true);
+      const netNote=netAvailable
         ?" Оцінка спільної АКБ за покритими ділянками: заряд "+fmt(net.net_charge_kwh,3)+" кВт·год, розряд "+fmt(net.net_discharge_kwh,3)+" кВт·год, оборот "+fmt(net.net_throughput_kwh,3)+" кВт·год; покриття "+fmt(net.coverage_pct)+"%. Валовий оборот гілок "+fmt(net.gross_branch_throughput_kwh,3)+" кВт·год."
           +(net.equivalent_cycles_estimate==null?"":" Умовний еквівалент циклів за заданою ємністю "+fmt(net.equivalent_cycles_estimate,3)+".")
-          +" Нев’язка загального балансу "+fmt(net.balance_residual_kwh,3)+" кВт·год — не виміряні втрати."
+          +(daily?" На тих самих відрізках зустрічні потоки зменшують оборот на "+fmt(net.opposing_flow_turnover_kwh,3)+" кВт·год. Це не виміряні втрати.":
+            " Нев’язка загального балансу "+fmt(net.balance_residual_kwh,3)+" кВт·год — не виміряні втрати.")
           +(net.source==="stored_daily_rollups"?" Збережені добові підсумки: "+net.available_days+" із "+net.elapsed_days+" діб; без підсумку "+net.missing_days+" діб. Відставання останньої межі від кінця звітного інтервалу "+fmt(Number(net.cutoff_lag_seconds)/60,1)+" хв.":"")
          :" Нетто-оцінка спільної АКБ недоступна; відсутні дані не замінено нулями.";
       out.replaceChildren(element("p","subtle",scopeNote+otherNote+netNote));
       const tiles=element("div","weather-stats");
-      for(const [label,value,unit,note] of [["Заряд",s.charge_kwh,"кВт·год",""],["Розряд",s.discharge_kwh,"кВт·год",""],["Оборот",s.throughput_kwh,"кВт·год","Заряд + розряд"],["Розряд / заряд за період",s.discharge_to_charge_pct,"%","Не ККД: SOC на початку та в кінці може відрізнятися"],["Нетто-заряд",s.net_charge_kwh,"кВт·год","Заряд − розряд"],["Умовний еквівалент валового обороту",s.equivalent_full_cycles,"",data.capacity_kwh==null?"Потрібна корисна ємність":"Валовий оборот / (2 × задана ємність); не фізичні цикли спільної АКБ"]]){
+      for(const [label,value,unit,note] of [["Заряд",s.charge_kwh,"кВт·год",""],["Розряд",s.discharge_kwh,"кВт·год",""],["Оборот",s.throughput_kwh,"кВт·год","Заряд + розряд"],["Розряд / заряд за період",s.discharge_to_charge_pct,"%","Не ККД: SOC на початку та в кінці може відрізнятися"],["Баланс лічильників",s.net_charge_kwh,"кВт·год","Заряд − розряд"],["Умовний еквівалент валового обороту",s.equivalent_full_cycles,"",data.capacity_kwh==null?"Потрібна корисна ємність":"Валовий оборот / (2 × задана ємність); не фізичні цикли спільної АКБ"]]){
         const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+(value==null?"":" "+unit)),element("small","subtle",note));tiles.appendChild(tile);
       }
       add(out,tiles,element("p","subtle",s.matched_intervals+" / "+s.expected_intervals+" узгоджених годин · "+s.exact_intervals+" точних · "+s.estimated_intervals+" оцінених · "+fmt(s.coverage_pct)+"% покриття. Пропуски не екстраполюються."),solarExportButton(data,"battery-analytics"));
+      if(daily&&netAvailable){
+        const activity=element("div","weather-stats"),a=net.active_seconds;
+        const hours=x=>x==null?null:Number(x)/3600;
+        for(const [label,value,unit] of [["Заряд",hours(a.charge),"год"],["Розряд",hours(a.discharge),"год"],["Без обміну",hours(a.idle),"год"],["Без покриття",hours(net.excluded_seconds),"год"],["Середня потужність під час заряду",net.mean_active_charge_kw,"кВт"],["Середня потужність під час розряду",net.mean_active_discharge_kw,"кВт"],["Середня зі знаком за весь покритий час",net.mean_signed_kw,"кВт"]]){
+          const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",value==null?"—":fmt(value,3)+" "+unit));activity.appendChild(tile);
+        }
+        add(out,element("h3","","Спільна АКБ · оцінка за потужністю двох Deye"),activity);
+      }
       if(data.operation){
         const o=data.operation,c=o.interval_counts,activity=element("div","weather-stats");
         for(const [label,value,unit] of [["Лише заряд",c.charge_only,"інтервалів"],["Лише розряд",c.discharge_only,"інтервалів"],["Заряд і розряд в одному вікні",c.both,"інтервалів"],["Нульовий оборот",c.idle,"інтервалів"],["Середня потужність заряду",o.mean_charge_kw,"кВт"],["Середня потужність розряду",o.mean_discharge_kw,"кВт"],["Середня інтенсивність обороту",o.mean_throughput_kw,"кВт"]]){
@@ -2172,7 +2220,7 @@ function renderTouSettings(cycle,host,reserveField){
   section.addEventListener("toggle",()=>{if(section.open)read();else{rev++;refresh.disabled=false;}});
 }
 
-function renderNightPlan(cycle,host,passport){
+function renderNightPlan(cycle,host,passport,context){
   const box=element("details","product-analytics battery-night-plan"),tools=element("div","product-analytics-controls"),out=element("div","");
   const tomorrow=new Date(sharedDay(Date.now())+"T12:00:00Z");tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
   const fields={date:settingsField(tools,"Дата планування",tomorrow.toISOString().slice(0,10),"date")};
@@ -2185,7 +2233,7 @@ function renderNightPlan(cycle,host,passport){
     ["battery_charge_limit_kw","Ліміт заряду АКБ (DC), кВт","",0,40,.01],["battery_discharge_limit_kw","Ліміт розряду АКБ (DC), кВт","",0,40,.01],
     ["pv_dc_to_ac_efficiency","Коефіцієнт перетворення PV DC → AC",.95,.5,1,.01],["horizon_hours","Горизонт сценарію, год",24,1,48,1]
   ]){const f=settingsField(tools,label,String(value),"number");f.min=String(min);f.max=String(max);f.step=String(step);fields[key]=f;}
-  try{const pref=JSON.parse(localStorage.getItem("rakurs.battery.estimate")||"null");if(Number(pref?.capacity)>0)fields.capacity_kwh.value=String(pref.capacity);if(pref?.reserve!==undefined&&pref.reserve!==null&&pref.reserve!=="")fields.reserve_soc.value=String(pref.reserve);}catch(_){}
+  context.bind("capacity",fields.capacity_kwh);context.bind("reserve",fields.reserve_soc);
   batteryPassportInput(tools,fields.capacity_kwh,passport);
   fields.history_days=settingsField(tools,"Глибина історії, діб","7","select",[["7","7"],["14","14"],["30","30"]]);
   fields.history_days.setAttribute("aria-label","Глибина історії, діб");
@@ -2290,28 +2338,37 @@ function renderNightPlan(cycle,host,passport){
     finally{if(token===rev)run.disabled=false;}
   };
 }
-function renderBatteryEstimate(box,values,passport){
+function renderBatteryEstimate(box,values,passport,context){
   const model=window.RakursV7Model;if(!model?.batteryEstimate)return;
   const section=element("details","product-analytics product-battery-estimate");
   section.appendChild(element("summary","","Оцінка залишкового часу та ємності"));
   const body=element("div",""),form=element("div","settings-fields");
   const capacity=settingsField(form,"Корисна ємність при 100% SOC, кВт·год","","number");
   const reserve=settingsField(form,"Мінімальний SOC, %","","number");
-  const out=element("div","product-phase-grid");
-  try{const pref=JSON.parse(localStorage.getItem("rakurs.battery.estimate")||"null");if(pref){capacity.value=String(pref.capacity);reserve.value=String(pref.reserve);}}catch(_error){}
+  Object.assign(capacity,{min:".01",max:"10000",step:".01"});
+  Object.assign(reserve,{min:"0",max:"100",step:"1"});
+  const out=element("div","product-phase-grid"),note=element("p","subtle");
+  context.bind("capacity",capacity);context.bind("reserve",reserve);
   let liveValues=values;
-  function update(){clear(out);const data=model.batteryEstimate(currentBatteryReport(liveValues),capacity.value,reserve.value);
-    for(const [label,value] of [["Доступна енергія",data.energyKwh==null?"—":number(data.energyKwh)+" кВт·год"],["За поточного розряду",data.hours==null?"—":number(data.hours)+" год"],["SOH (звіт BMS)",data.soh==null?"—":number(data.soh)+"%"]]){
+  function update(){
+    clear(out);
+    const data=model.batteryEstimate(currentBatteryReport(liveValues),capacity.value,reserve.value,context.snap);
+    const text={charge:"Триває заряд",idle:"Нульова сумарна потужність",missing_pair:"Немає свіжого парного пакета",discharge:"Вкажіть ємність і резерв"};
+    const duration=data.hours==null?text[data.state]:data.hours>0&&data.hours<.01?"< 0,01 год":pretty(data.hours,2)+" год";
+    for(const [label,value] of [["Доступна енергія DC",data.energyKwh==null?"—":pretty(data.energyKwh,2)+" кВт·год"],["За поточного розряду",duration],["SOH (звіт BMS)",data.soh==null?"—":number(data.soh)+"%"]]){
       const card=element("div","product-phase-card");add(card,element("small","",label),element("strong","",value));out.appendChild(card);}
-    if(capacity.value!==""&&reserve.value!==""&&data.energyKwh!==null)try{localStorage.setItem("rakurs.battery.estimate",JSON.stringify({capacity:Number(capacity.value),reserve:Number(reserve.value)}));}catch(_error){}
+    section.dataset.batch=data.batch||"";
+    note.textContent=(data.soc==null?"SOC недоступний. ":"SOC Deye №1 "+pretty(data.soc,2)+"%. ")+
+      (data.batch?"Сума потужностей двох Deye "+pretty(data.powerKw,3)+" кВт. Оцінка до резерву за сталого розряду. ":"Для оцінки часу потрібні обидва Deye. ")+
+      "Енергія на стороні АКБ. Втрати перетворення в AC не враховано.";
   }
   batteryPassportInput(form,capacity,passport,"input");
   for(const input of [capacity,reserve])input.addEventListener("input",update);
-  add(body,element("p","subtle","Введіть фактичну корисну ємність спільної АКБ та нижню межу SOC. Енергія — умовна оцінка за актуальним SOC. Час розряду не визначається за звітом одного інвертора."),form,out);
-  section.appendChild(body);box.appendChild(section);update();
+  add(body,note,form,out);section.appendChild(body);box.appendChild(section);update();
+  section.addEventListener("toggle",()=>{if(section.open)update();});
   return next=>{liveValues=next;update();};
 }
-function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passport=null,site=null){
+function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passport=null,site=null,context=null){
   const type=groups[0],isBattery=type==="battery";
   let phaseValues=values;
   if(!["pv","grid","load","inverter","battery"].includes(type))return;
@@ -2417,12 +2474,15 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     }
     }
   }
-  function paintLimits(siteReport){
-    const b=siteReport?.state==="available"?siteReport.bms:null,valid=x=>x?.state==="same_frame_report_estimate"&&x.reported_limit_kw!=null&&Number.isFinite(Number(x.reported_limit_kw))&&x.current_report?.observed_at_utc&&Date.now()-Date.parse(x.current_report.observed_at_utc)<=120000&&Date.now()>=Date.parse(x.current_report.observed_at_utc);
-    const fmt=x=>valid(x)?pretty(Number(x.reported_limit_kw),3)+" кВт":"—";
-    limitsNote.textContent="BMS · оцінка U × I з одного кадру MASTER: заряд "+fmt(b?.limits?.charge)+" · розряд "+fmt(b?.limits?.discharge)+". Не фізично підтверджена потужність системи; не застосовується до керування.";
+  function paintLimits(){
+    const b=root.RakursV7Model.batteryEvidence(context.snap);
+    const fmt=(x,unit)=>x==null?"—":pretty(x,3)+" "+unit;
+    limitsNote.textContent="BMS · оцінка U × I з одного кадру MASTER. Заряд "+fmt(b.charge,"кВт")+" · розряд "+fmt(b.discharge,"кВт")+
+      ". Сума струмів Deye "+fmt(b.current,"А")+" · звіт BMS "+fmt(b.bmsCurrent,"А")+
+      (b.residuals?". Різниця P − U × I для №1 і №2 "+b.residuals.map(x=>fmt(x,"Вт")).join(" та "):"")+
+      ". Напрям струму BMS потребує підтвердження. Оцінки не застосовуються до керування.";
   }
-  paintCurrent(values);paintLimits(site);add(box,overview,limitsNote);
+  paintCurrent(values);paintLimits();add(box,overview,limitsNote);
   const modules=element("div","product-bms-modules");
   for(let n=1;n<=20;n++){
     const prefix="bms_"+n+"_",fields=["voltage","current","temperature","soh","min_cell_voltage","max_cell_voltage","alarm","fault"];
@@ -2462,9 +2522,19 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     }
     add(moduleList,element("h3","","Температури модулів"),element("p","subtle","Архівні значення · час кожного запису наведено окремо. Колір не є діагнозом перегріву."),grid);
   }
-  const refreshEstimate=renderBatteryEstimate(estimateHost||box,values,passport);
+  const refreshEstimate=renderBatteryEstimate(estimateHost||box,values,passport,context);
   host.appendChild(box);
-  return {keys:[...cards.keys(),"battery_power"],paint:(next,nextSite)=>{paintCurrent(next);paintLimits(nextSite);refreshEstimate?.(next);}};
+  let expiry;
+  function paint(next){
+    root.clearTimeout(expiry);
+    paintCurrent(next);paintLimits();refreshEstimate?.(next);
+    const now=Date.now();
+    const deadlines=[context.snap?.paired_snapshot?.first_at,...Object.values(next).map(r=>r?.observed_at_utc)]
+      .map(stamp=>Date.parse(stamp)+120001).filter(at=>at>now&&at<=now+120001);
+    if(deadlines.length)expiry=root.setTimeout(()=>{if(box.isConnected)paint(next);},Math.min(...deadlines)-now);
+  }
+  paint(values);
+  return {keys:[...cards.keys()],paint};
 }
 function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,anchor=null){
   const preferred={pv:["pv_power","pv1_power","pv2_power","pv1_voltage","pv2_voltage","pv1_current","pv2_current"],battery:["battery_soc","battery_soh","battery_power","battery_voltage","battery_temperature","bms_soc","bms_voltage","bms_temperature","bms_current","bms_charge_voltage","bms_charge_current","bms_discharge_current","bms_max_charge_current","bms_max_discharge_current"],grid:["grid_power","grid_frequency","grid_l1_voltage","grid_l2_voltage","grid_l3_voltage","grid_l1_power","grid_l2_power","grid_l3_power","ct1_power","ct2_power","ct3_power","external_ct1_power","external_ct2_power","external_ct3_power","ct1_current","ct2_current","ct3_current"],load:["load_power","load_consumption_l1_power","load_consumption_l2_power","load_consumption_l3_power","load_l1_voltage","load_l2_voltage","load_l3_voltage"],inverter:["inverter_temperature","output_power","output_l1_voltage","output_l2_voltage","output_l3_voltage","output_frequency","output_l1_power","output_l2_power","output_l3_power","output_l1_current","output_l2_current","output_l3_current","generator_total_hours","generator_day_hours"],generator:["generator_total_hours","generator_day_hours"]};
@@ -2576,6 +2646,7 @@ async function renderGroup(groups, title, cycle) {
     return;
   }
   const battery=groups[0]==="battery";
+  const context=battery?{bind:batteryPreferences(),snap:null}:null;
   const panes=solar?solarWorkspace():battery?batteryWorkspace():null,technical=panes?.technical||main;
   if(solar){
     const host=element("section","product-analytics solar-analysis"),track=element("section","product-analytics product-mppt");
@@ -2603,7 +2674,7 @@ async function renderGroup(groups, title, cycle) {
     const devices=await fetchParallelDevices(cycle,true,grid||load||battery).catch(()=>[]);
     if(!current(cycle))return;
     siteReport=devices.find(d=>Number(d.slot_no)===1)?.site_measurement??null;
-    liveReports=sharedLiveReports(devices,state.status?.collector_active===true);
+    liveReports=sharedLiveReports(devices,state.status?.collector_active===true,Date.now(),root.RakursV7Model,context);
     const reference=sharedReferenceDevice(devices);
     sharedDevice=reference?.device_key||null;
     if(battery&&reference&&!reference.telemetry_error&&Number(reference.slot_no)===1){projectedValues=reference.values;projectedSlot=1;}
@@ -2612,8 +2683,8 @@ async function renderGroup(groups, title, cycle) {
     if(battery){
       batteryPassport=await api("/battery/profile").catch(()=>null);
       if(!current(cycle))return;
-      renderBatteryAnalytics(cycle,panes.energy,devices,batteryPassport);
-      renderNightPlan(cycle,panes.planning,batteryPassport);
+      renderBatteryAnalytics(cycle,panes.energy,devices,batteryPassport,context);
+      renderNightPlan(cycle,panes.planning,batteryPassport,context);
     }
     (load?renderLoadProfile:grid?renderGridDay:renderBatteryHistory)(host,cycle,sharedDevice?[...devices].sort((a,b)=>a.slot_no-b.slot_no):[],liveReports).catch(()=>{if(current(cycle))host.textContent="Історія недоступна.";});
   }
@@ -2720,7 +2791,7 @@ async function renderGroup(groups, title, cycle) {
     if(solar)overview.setAttribute("aria-label","Останні показники Deye №"+state.selectedSlotNo);
     if(battery)panes.overview.prepend(overview);else if(firstEquipmentPanel)main.insertBefore(overview,firstEquipmentPanel);else technical.appendChild(overview);
   }
-  const summaryLive=!solar?renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null,batteryPassport,siteReport):null;
+  const summaryLive=!solar?renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null,batteryPassport,siteReport,context):null;
   if(groups.includes("generator"))renderGeneratorHistory(cycle,technical);
   if(solar)technical.appendChild(element("h2","","Останні параметри · Deye №"+state.selectedSlotNo));
   const historyKnown=new Set(known);
@@ -2799,7 +2870,7 @@ async function renderGroup(groups, title, cycle) {
           const [pair,status]=await Promise.allSettled([fetchParallelDevices(cycle,true,["grid","load","battery"].includes(groups[0])),api("/status")]);
           if(!current(cycle)||!list.isConnected)return;
           const devices=pair.status==="fulfilled"&&Array.isArray(pair.value)?pair.value:[];
-          paired=sharedLiveReports(devices,status.status==="fulfilled"&&status.value?.collector_active===true);
+          paired=sharedLiveReports(devices,status.status==="fulfilled"&&status.value?.collector_active===true,Date.now(),root.RakursV7Model,context);
           const reference=sharedReferenceDevice(devices);
           nextSite=reference?.device_key===sharedDevice?reference.site_measurement??null:null;
           // Keep source identity: never read a different inverter for a shared node.
@@ -2817,7 +2888,7 @@ async function renderGroup(groups, title, cycle) {
         for(const e of visible){const k=e.metric.key;if(e.row.hidden||technical.hidden)continue;if(pairedHighlight(k)){paintCatalog(e.metric,e.row,paired[k]);continue;}if(requested.has(k)||Object.hasOwn(next,k)||(sharedRoute&&localKeys.includes(k))||(battery&&projectedMetrics[k])||(wantsGen&&k.startsWith("generator_")))paintCatalog(e.metric,e.row,next[k]);}
       }
     }catch(_error){
-      if(current(cycle)&&list.isConnected){for(const {metric,tile} of liveTiles.values())paintHighlight(metric,tile,null);summaryLive?.paint({});}
+      if(current(cycle)&&list.isConnected){for(const {metric,tile} of liveTiles.values())paintHighlight(metric,tile,null);if(context)context.snap=null;summaryLive?.paint({});}
     }finally{
       if(current(cycle)&&list.isConnected)root.setTimeout(liveTick,30000);
     }

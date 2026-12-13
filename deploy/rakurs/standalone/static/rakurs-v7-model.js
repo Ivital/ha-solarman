@@ -1155,12 +1155,62 @@
     finish(previous?.timestamp,"open");
     return episodes;
   }
-  function batteryEstimate(values,capacity,reserve){
-    const cap=NUM(capacity),min=NUM(reserve),soc=read(values,"battery_soc"),power=read(values,"battery_power"),soh=read(values,"battery_soh");
-    const result={energyKwh:null,hours:null,soh:soh.valid&&soh.unit==="%"&&soh.number>=0&&soh.number<=100?soh.number:null};
-    if(cap===null||cap<=0||cap>10000||min===null||min<0||min>100||!soc.valid||soc.unit!=="%"||soc.number<0||soc.number>100)return result;
-    result.energyKwh=cap*Math.max(0,soc.number-min)/100;
-    if(power.valid&&!power.report_only&&["кВт","kW"].includes(values?.battery_power?.unit)&&power.number>0&&soc.observed_at_utc&&power.observed_at_utc===soc.observed_at_utc)result.hours=result.energyKwh/power.number;
+  // A local SOC can support an energy estimate. Only a fresh, validated
+  // two-device batch can supply a discharge rate for the shared bank.
+  function batteryEvidence(snap,now=Date.now()){
+    const none={charge:null,discharge:null,current:null,bmsCurrent:null,residuals:null};
+    if(snap?.collector_active!==true||snap.archive_pair||snap.archive_pair_requested||!Number.isFinite(now))return none;
+    const pair=livePairProjection({...snap,now_utc_ms:now});
+    if(!pair)return none;
+    const p=snap.paired_snapshot;
+    function field(i,key,unit,frame,stamp){
+      const f=p.devices[i].fields[key],t=historyMicros(f?.observed_at_utc);
+      return f?.unit===unit&&f.frame_id===p.frame_ids[frame]&&/^[0-9a-f]{64}$/.test(f.mapping_revision||"")&&
+        Number.isSafeInteger(t)&&t===stamp&&t>=historyMicros(p.first_at)&&t<=historyMicros(p.at)?NUM(f.value):null;
+    }
+    const bt=historyMicros(p.devices[0].fields.p3_0118?.observed_at_utc);
+    const v=field(0,"p3_0118","V",2,bt);
+    if(v!==null&&v>=40&&v<=80){
+      for(const [key,id] of [["charge","p3_0115"],["discharge","p3_0116"]]){
+        const a=field(0,id,"A",2,bt);
+        if(a!==null&&a>=0&&a<=1000)none[key]=v*a/1000;
+      }
+      const a=field(0,"p3_0119","A",2,bt);
+      if(a!==null&&Number.isInteger(a)&&Math.abs(a)<=1000&&a!==0&&a!==-1)none.bmsCurrent=a;
+    }
+    const rows=pair.devices.map((d,i)=>{
+      const time=historyMicros(d.battery_power.observed_at_utc);
+      const u=field(i,"p3_0154","V",i,time),a=field(i,"p3_0160","A",i,time);
+      return u!==null&&u>=40&&u<=80&&a!==null&&Math.abs(a)<=1000?
+        {a,residual:d.battery_power.value_decimal*1000-u*a}:null;
+    });
+    if(rows.every(Boolean)){
+      none.current=rows[0].a+rows[1].a;
+      none.residuals=rows.map(r=>r.residual);
+    }
+    return none;
+  }
+  function batteryEstimate(values,capacity,reserve,snap=null,now=Date.now()){
+    const cap=NUM(capacity),min=NUM(reserve),soh=read(values,"battery_soh");
+    const result={energyKwh:null,hours:null,soh:soh.valid&&soh.unit==="%"&&soh.number>0&&soh.number<=100?soh.number:null,
+      batch:null,soc:null,powerKw:null,state:"missing_pair"};
+    const pair=snap?.collector_active===true&&!snap.archive_pair&&!snap.archive_pair_requested&&Number.isFinite(now)
+      ?livePairProjection({...snap,now_utc_ms:now}):null;
+    const local=read(values,"battery_soc");
+    if(local.valid&&local.unit==="%"&&local.number>=0&&local.number<=100)result.soc=local.number;
+    if(pair){
+      const [a,b]=pair.devices,ta=historyMicros(a.battery_power.observed_at_utc),tb=historyMicros(b.battery_power.observed_at_utc);
+      if(a.battery_power.observed_at_utc===a.battery_soc.observed_at_utc&&
+         b.battery_power.observed_at_utc===b.battery_soc.observed_at_utc&&Math.abs(ta-tb)<=2000000){
+        result.soc=a.battery_soc.value_decimal;
+        result.batch=pair.batchId;
+        result.powerKw=pair.totals.battery_power;
+        result.state=result.powerKw>0?"discharge":result.powerKw<0?"charge":"idle";
+      }
+    }
+    if(cap===null||cap<.01||cap>10000||min===null||min<0||min>100||result.soc===null)return result;
+    result.energyKwh=cap*Math.max(0,result.soc-min)/100;
+    if(result.state==="discharge")result.hours=result.energyKwh/result.powerKw;
     return result;
   }
   // Keep layout preference validation independent of the DOM and storage.
@@ -1193,6 +1243,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

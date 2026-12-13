@@ -173,3 +173,43 @@ for(const edit of [p=>delete p.devices[0].fields.p3_0219,p=>p.devices[0].fields.
  delete f.p3_0221;
  assert.equal(take().pv1_power,null);
 }
+
+// Shared runtime uses signed net discharge, not either branch or a later SOC.
+function batteryPair(w1=2500,w2=-500){
+ const p=fullWideFixture(),b=p.provisional_balance;
+ const kw=(w1+w2)/1000;
+ b.totals.battery_power=kw;
+ b.incoming=3.284+Math.max(0,kw);b.outgoing=2.874+Math.max(0,-kw);
+ b.residual=b.incoming-b.outgoing;b.threshold=Math.max(.2,.05*Math.max(b.incoming,b.outgoing));
+ p.devices.forEach((d,i)=>{
+   const f=d.fields,watts=i?w2:w1;
+   f.p3_0156.value=watts;
+   f.p3_0154={...f.p3_0156,unit:"V",value:50};
+   f.p3_0160={...f.p3_0156,unit:"A",value:watts/50};
+ });
+ for(const [id,unit,value] of [["0118","V",52],["0115","A",0],["0116","A",100],["0119","A",41]]){
+   p.devices[0].fields["p3_"+id]={unit,value,frame_id:3,observed_at_utc:"2026-12-06T11:24:11.718238Z",mapping_revision:"b".repeat(64)};
+ }
+ return p;
+}
+{
+ const estimate=(p,capacity=20,reserve=20,time=now)=>M.batteryEstimate({battery_soc:{value_decimal:90,unit:"%"}},capacity,reserve,liveView(p),time);
+ const both=batteryPair(),result=estimate(both);
+ assert.equal(result.energyKwh,12);assert.equal(result.hours,6);assert.equal(result.powerKw,2);
+ assert.equal(estimate(both,20,80).hours,0);
+ assert.equal(estimate(both,20,0).hours,8);
+ assert.equal(estimate(batteryPair(-500,500)).state,"idle");
+ assert.equal(estimate(batteryPair(-501,500)).hours,null);
+ assert.equal(estimate(both,20,20,Date.parse(first)+120001).hours,null);
+ for(const edit of [p=>p.devices[0].fields.p3_0156.frame_id=8,p=>p.devices[1].fields.p3_0156.value=0,
+     p=>delete p.devices[1].fields.p3_0156,p=>p.devices[0].fields.p3_0155.observed_at_utc=last]){
+   const p=batteryPair();edit(p);assert.equal(estimate(p).hours,null);
+ }
+ assert.equal(M.batteryEstimate({},20,20,liveView(both,now,false),now).hours,null);
+ assert.deepEqual(M.batteryEvidence(liveView(both),now),{charge:0,discharge:5.2,current:40,bmsCurrent:41,residuals:[0,0]});
+ both.devices[0].fields.p3_0115.observed_at_utc=last;
+ both.devices[1].fields.p3_0160.frame_id=1;
+ both.devices[0].fields.p3_0119.value=-1;
+ assert.deepEqual(M.batteryEvidence(liveView(both),now),{charge:null,discharge:5.2,current:null,bmsCurrent:null,residuals:null});
+}
+console.log("V166_BATTERY_RUNTIME_AND_BMS=PASS");
