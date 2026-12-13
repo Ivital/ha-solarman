@@ -657,8 +657,10 @@ class Handler(BaseHTTPRequestHandler):
                 failures=[dict(slot=1,poll_id=1,frame_id=101,address=584,reason="TCP_RECEIVE_TIMEOUT")])]))
         elif path == "/api/v1/alerts/timeline-rules":
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
+        elif path == "/api/v1/alerts/incidents":
+            self.reply({"state":"available","source":"local_operational_incidents","snapshot":"1","events":[{"id":"1","key":"slot_1","label":"Канал читання Deye №1","kind":"active","at":MEASURED,"start":MEASURED,"reason":None}],"has_more":False,"next_before":None,"limit":50,"retrospective":False,"physical_alarm_verified":False})
         elif path == "/api/v1/alerts":
-            self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[]})
+            self.reply({"state":"running","checked_at_utc":MEASURED,"rules":[{"key":"mysql","label":"Доступність MySQL","phase":"normal"}],"events":[],"telemetry_quality":{"state":"available","series":[{"slot":1,"group":"core","key":"p3_0211","label":"Будинок","state":"fresh","samples":12,"latest_age_seconds":3,"window_max_unobserved_seconds":60,"limit_seconds":30}]}})
         elif path == "/api/v1/weather/pv-forecast/accuracy":
             pairs=[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","archive_kwh":2,"forecast_kwh":3,"error_kwh":1}]
             self.reply({"state":"available","history_state":"available","history_diagnostics":{"snapshot_count":2,"last_issued_at_utc":MEASURED,"absolute_capacity_slots":[1],"slots":[{"slot":1,"completed_hours":1,"future_hours":2},{"slot":2,"completed_hours":0,"future_hours":0}]},"arrays":[{"slot":1,"completed_hours":24,"forecast_hours":1,"matched_hours":1,"archive_kwh":2,"forecast_kwh":3,"mae_kwh":1,"rmse_kwh":1,"bias_kwh":1,"wape_pct":50,"pairs":pairs},{"slot":2,"completed_hours":24,"forecast_hours":0,"matched_hours":0,"archive_kwh":None,"forecast_kwh":None,"mae_kwh":None,"rmse_kwh":None,"bias_kwh":None,"wape_pct":None,"pairs":[]}]})
@@ -2898,6 +2900,17 @@ def run():
                             tl.screenshot(path=str(OUT/f"events-states-{width}-{theme}.png"))
                             page.wait_for_selector(".product-alert-center .product-energy-row")
                             assert "Монітор працює" in page.locator(".product-alert-center").inner_text()
+                            if width==1440 and theme=="dark":
+                                journal=page.locator(".operational-incident-journal")
+                                journal.locator("summary").click()
+                                journal.locator('[data-incident-id="1"]').wait_for()
+                                groups=page.locator(".operational-telemetry-groups")
+                                groups.locator("summary").first.click()
+                                group=groups.locator(".telemetry-group")
+                                group.locator("summary").click()
+                                assert group.get_attribute("data-freshness")=="normal"
+                                assert group.get_attribute("data-cadence")=="active"
+                                assert "Офіс" in group.locator("tbody").inner_text()
                             page.get_by_label("Важливість подій").select_option("critical")
                             page.wait_for_function("document.querySelector(\".event-count-card strong\").textContent !== \"…\"")
                         if route=="system":
