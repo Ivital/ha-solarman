@@ -158,7 +158,7 @@ def commit_incidents(journal,value,seed=()):
             db.execute("CREATE TABLE IF NOT EXISTS incidents(id INTEGER PRIMARY KEY AUTOINCREMENT,fingerprint TEXT NOT NULL UNIQUE,payload TEXT NOT NULL)")
             for item in [*seed,*value["events"]]:
                 fingerprint,payload=event_record(item)
-                db.execute("INSERT INTO incidents(fingerprint,payload) VALUES(?,?) ON CONFLICT(fingerprint) DO NOTHING",(fingerprint,payload))
+                db.execute("INSERT INTO incidents(fingerprint,payload) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM incidents WHERE fingerprint=?)",(fingerprint,payload,fingerprint))
             db.execute("INSERT INTO monitor_state(id,payload) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
                        (json.dumps(value,ensure_ascii=False,separators=(",",":")),))
 
@@ -192,13 +192,13 @@ def write_state(value,path=STATE):
 def incident_history(*,snapshot=None,before=None,kind="",search="",limit=50,path=STATE):
     from contextlib import closing
     journal=incident_path(path)
-    if not journal.exists():
-        return {"state":"not_installed","events":[],"snapshot":"0","has_more":False,"next_before":None}
     if (type(limit) is not int or not 1<=limit<=100 or kind not in ("","active","recovered","unknown")
             or not isinstance(search,str) or len(search)>120 or any(ord(c)<32 for c in search)
             or (snapshot is not None and (type(snapshot) is not int or not 0<=snapshot<=9223372036854775807))
             or (before is not None and (type(before) is not int or snapshot is None or not 1<=before<=snapshot))):
         raise ValueError("Invalid incident filter")
+    if not journal.exists():
+        return {"state":"not_installed","events":[],"snapshot":"0","has_more":False,"next_before":None}
     with closing(incident_reader(journal)) as db:
         high=db.execute("SELECT COALESCE(MAX(id),0) FROM incidents").fetchone()[0] if snapshot is None else snapshot
         where=["id<=?"];args=[high]
