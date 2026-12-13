@@ -664,7 +664,11 @@ function weatherArchiveCsvButton(data,kind,period,date){
           for(const field of ["ghi_wh_m2","clear_wh_m2"])row(b,source,field,"Wh/m2",r.expected_hours,r.hours,r[field],r.available_values?.[field]??r[field]);
           if(key==="cams"){
             const full=r.hours===r.expected_hours&&r.hours>0;
-            for(const [field,value] of Object.entries(r.components||{}))row(b,source,field,"Wh/m2",r.expected_hours,r.hours,full?value:null,value);
+            // GHI and clear-sky GHI are already exported from the top-level solar summary.
+            for(const [field,value] of Object.entries(r.components||{})){
+              if(field==="ghi_wh_m2"||field==="clear_wh_m2")continue;
+              row(b,source,field,"Wh/m2",r.expected_hours,r.hours,full?value:null,value);
+            }
             for(const [field,unit,value] of [["reliability_mean","fraction",r.reliability_mean],["reliability_below_one","hours",r.reliability_below_one]])row(b,source,field,unit,r.expected_hours,r.hours,full?value:null,r.hours>0?value:null);
           }
           if(key==="selected")for(const [provider,count] of Object.entries(r.source_hours||{}))row(b,source,"source_hours_"+provider,"hours",r.expected_hours,r.hours,null,count);
