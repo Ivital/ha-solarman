@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Web manifest plus the exact reviewed PR 192 monitor transition. No other worker changes.
+# Web manifest plus exact reviewed monitor transitions. No other worker changes.
 set -Eeuo pipefail
 umask 077
 PREFIX=deploy/rakurs/standalone
@@ -17,15 +17,23 @@ load_plan(){
     gituser merge-base --is-ancestor "$BASE" "$target"
     FILES=("${plan[@]:1}")
     MONITOR=0
+    INCIDENT_STORE=0
     for entry in "${FILES[@]}"; do
         case "$entry" in
             app.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             alert_monitor.py)
                 # This one transition has its own timer quiescence, state backup
                 # and rollback below. Never accept a different worker by name.
-                [[ $BASE == 04e4ff81ddc1dfe47369760af015ab0aae2fd178 ]]
-                [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == 00e5f53e8860bf33ae916e70d323b1319b5cc075 ]]
-                [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == c60929651439bda6a2ab5d6f292c66ad213719d0 ]]
+                case "$BASE" in
+                    04e4ff81ddc1dfe47369760af015ab0aae2fd178)
+                        [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == 00e5f53e8860bf33ae916e70d323b1319b5cc075 ]]
+                        [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == c60929651439bda6a2ab5d6f292c66ad213719d0 ]] ;;
+                    e48fc0bfac488d861bb94abdc8a8f5884070cb35)
+                        [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == c60929651439bda6a2ab5d6f292c66ad213719d0 ]]
+                        [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == 272fd64b997472d66baeb197e7977de667273ae2 ]]
+                        INCIDENT_STORE=1 ;;
+                    *) echo UNSUPPORTED_MONITOR_TRANSITION; exit 1 ;;
+                esac
                 MONITOR=1 ;;
             static/*)
                 [[ "$entry" =~ ^static/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(js|css)$ ]] ;;
@@ -121,6 +129,7 @@ TIMER_PAUSED=0
 ALERT_TIMER=rakurs-alert-monitor.timer
 ALERT_UNIT=rakurs-alert-monitor.service
 ALERT_STATE=/var/lib/rakurs-alerts/state.json
+ALERT_JOURNAL=/var/lib/rakurs-alerts/incidents.sqlite3
 wait_alert_idle(){
     local state
     for i in {1..60}; do
@@ -137,6 +146,15 @@ restore_monitor(){
     systemctl stop "$ALERT_TIMER" || return 1
     if [[ "$(systemctl show "$ALERT_UNIT" -p ActiveState --value)" != failed ]]; then
         wait_alert_idle || return 1
+    fi
+    if [[ $INCIDENT_STORE == 1 ]]; then
+        # First migration only. Preserve any new journal for recovery, never discard it.
+        local suffix
+        for suffix in "" -journal -wal -shm; do
+            if [[ -e "$ALERT_JOURNAL$suffix" || -L "$ALERT_JOURNAL$suffix" ]]; then
+                mv -- "$ALERT_JOURNAL$suffix" "$BACKUP/incidents.sqlite3$suffix" || return 1
+            fi
+        done
     fi
     tmp=$(mktemp /var/lib/rakurs-alerts/.restore.XXXXXXXX) || return 1
     cp -p "$BACKUP/alert-state.json" "$tmp" && mv -fT "$tmp" "$ALERT_STATE"
@@ -265,6 +283,11 @@ if [[ $MONITOR == 1 ]]; then
     [[ -s "$ALERT_STATE" && ! -L "$ALERT_STATE" && "$(realpath "$ALERT_STATE")" == "$ALERT_STATE" ]]
     cp -p "$ALERT_STATE" "$BACKUP/alert-state.json"
     cmp "$BACKUP/alert-state.json" "$ALERT_STATE"
+    if [[ $INCIDENT_STORE == 1 ]]; then
+        for suffix in "" -journal -wal -shm; do
+            [[ ! -e "$ALERT_JOURNAL$suffix" && ! -L "$ALERT_JOURNAL$suffix" ]] || { echo INCIDENT_STORE_ALREADY_EXISTS; exit 1; }
+        done
+    fi
     echo MONITOR_BACKUP=PASS
 fi
 ARMED=1
@@ -296,6 +319,30 @@ if not (0<=age<=120 and pipeline["failed_probes"]==[] and
     raise SystemExit("MONITOR_CHECK_FAILED")
 print("MONITOR_CHECK=PASS")
 CHECK_MONITOR
+    if [[ $INCIDENT_STORE == 1 ]]; then
+        [[ -f "$ALERT_JOURNAL" && ! -L "$ALERT_JOURNAL" && "$(stat -c '%U:%a' "$ALERT_JOURNAL")" == rakurs:600 ]]
+        /var/lib/rakurs/.venv/bin/python -I -B - "$ALERT_JOURNAL" "$ALERT_STATE" "$BACKUP/alert-state.json" <<'CHECK_INCIDENTS'
+import json, sqlite3, sys
+from pathlib import Path
+from contextlib import closing
+from datetime import datetime, timezone
+def normalize(item):
+    result={k:item.get(k) for k in ("key","label","kind","at","start","reason")}
+    for key in ("at","start"):
+        if result[key] is not None:
+            result[key]=datetime.fromisoformat(result[key]).astimezone(timezone.utc).isoformat().replace("+00:00","Z")
+    return json.dumps(result,ensure_ascii=False,sort_keys=True)
+with closing(sqlite3.connect(Path(sys.argv[1]).as_uri()+"?mode=ro",uri=True)) as db:
+    assert db.execute("PRAGMA quick_check").fetchone()==("ok",)
+    canonical=json.loads(db.execute("SELECT payload FROM monitor_state WHERE id=1").fetchone()[0])
+    events={normalize(json.loads(row[0])) for row in db.execute("SELECT payload FROM incidents")}
+legacy=json.loads(Path(sys.argv[2]).read_text())
+seed=json.loads(Path(sys.argv[3]).read_text())
+assert canonical==legacy
+assert {normalize(e) for e in seed["events"]+canonical["events"]}<=events
+print("INCIDENT_MIGRATION=PASS", "legacy_events="+str(len(seed["events"])), "stored_events="+str(len(events)))
+CHECK_INCIDENTS
+    fi
 fi
 test "$BEFORE" = "$(identity)"
 for service in "$UNIT" "${UNITS[@]}"; do systemctl is-active "$service"; done
