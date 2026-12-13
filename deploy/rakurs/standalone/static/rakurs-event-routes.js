@@ -5,7 +5,8 @@
 async function renderStateTimeline(host,cycle){
   const head=element("div","grid-day-head"),period=element("select",""),lanes=element("div","state-lanes"),detail=element("section","state-detail"),editor=element("details","state-editor");
   period.setAttribute("aria-label","Період історії станів");
-  for(const h of [24,72]){const o=element("option","",h===24?"24 години":"3 доби");o.value=String(h);period.appendChild(o);}
+  for(const [h,label] of [[24,"24 години"],[72,"3 доби"],[168,"7 діб"]]){const o=element("option","",label);o.value=String(h);period.appendChild(o);}
+  period.title="До 7 діб, не більше 100 000 сирих записів на ряд; без інтерполяції."
   add(head,element("h2","","Історія станів"),period);add(host,head,lanes,detail,editor);
   lanes.textContent="Читання архіву…";
   const [devices,config]=await Promise.all([fetchParallelDevices(cycle),api("/alerts/timeline-rules")]);
@@ -42,19 +43,22 @@ async function renderStateTimeline(host,cycle){
   const legend=element("div","state-key");
   for(const [k,label] of Object.entries(phases))legend.appendChild(element("span","state-key-"+k,label));
   head.after(legend);
-  legend.after(element("p","subtle state-provenance","Шкала станів за збереженими записами MySQL. Проміжки без вимірювань позначено окремо."));
+  legend.after(element("p","subtle state-provenance","Шкала станів за збереженими записами MySQL. Проміжки без вимірювань позначено окремо. Умови тут застосовуються ретроспективно; вони не є журналом оперативних спрацювань монітора."));
   let revision=0;
   async function refresh(){
     const token=++revision,start=end-Number(period.value)*3600000;
     lanes.replaceChildren();detail.replaceChildren();
     const cache=new Map();
     async function records(s){
-      const query="/history/range?"+new URLSearchParams({device:s.device,key:s.key,start:new Date(start).toISOString(),end:new Date(end).toISOString().replace(/Z$/,"999Z")});
+      const query="/history/range?"+new URLSearchParams({purpose:"state-timeline-v1",device:s.device,key:s.key,start:new Date(start).toISOString(),end:new Date(end).toISOString().replace(/Z$/,"999Z")});
       let points=[],before="";
       for(let n=0;n<20;n++){
+        if(!current(cycle)||token!==revision)return [];
         const page=await api(query+(before?"&before="+encodeURIComponent(before):""));
         if(!current(cycle)||token!==revision)return [];
-        points=(page.points||[]).concat(points);
+        if(page.data_source!=="mysql"||!Array.isArray(page.points)||page.state==="unavailable")throw Error("Архів недоступний");
+        points=page.points.concat(points);
+        if(points.length>100000)throw Error("Архів перевищує ліміт. Оберіть коротший період.");
         if(!page.truncated)return points;
         if(!page.next_before||page.next_before===before)break;
         before=page.next_before;
@@ -88,7 +92,8 @@ async function renderStateTimeline(host,cycle){
     for(const t of [start,(start+end)/2,end])axis.appendChild(element("small","",time(new Date(t).toISOString()).slice(0,-3)));
     lanes.appendChild(axis);
     const defaults=[];
-    await Promise.all(specs.filter(s=>s.rule||!specs.some(other=>other.rule&&other.key===s.key&&other.device===s.device)).map(async s=>{
+    const activeSpecs=specs.filter(s=>s.rule||!specs.some(other=>other.rule&&other.key===s.key&&other.device===s.device));
+    async function drawSpec(s){
       const row=element("div","state-row"),track=element("div","state-track");
       const subtitle=s.rule?" · "+(s.rule.direction==="above"?"≥ ":"≤ ")+pretty(s.rule.threshold,3)+" "+s.unit:"";
       add(row,element("strong","",s.label+subtitle),track);lanes.appendChild(row);
@@ -123,7 +128,9 @@ async function renderStateTimeline(host,cycle){
           track.appendChild(b);defaults.push({b,phase:p.phase,t:p.a});
         }
       }catch(error){track.replaceChildren(element("small","",error.message||"Архів недоступний"));}
-    }));
+    }
+    // Bound concurrent raw archive reads and stop obsolete selections.
+    for(let i=0;i<activeSpecs.length;i+=2){if(!current(cycle)||token!==revision)return;await Promise.all(activeSpecs.slice(i,i+2).map(drawSpec));}
     if(current(cycle)&&token===revision)defaults.sort((a,b)=>Number(b.phase==="active")-Number(a.phase==="active")||Number(a.phase==="unknown")-Number(b.phase==="unknown")||b.t-a.t)[0]?.b.click();
   }
   apply.onclick=()=>{
@@ -313,24 +320,38 @@ async function renderEvents(cycle) {
   for(const [v,l] of [["","Усі рівні"],["critical","Аварії"],["warning","Попередження"],["info","Інформація"]])opt(severity,v,l);
   opt(device,"","Усі пристрої");for(const [v,l] of [["","Увесь час"],["24","24 години"],["168","7 діб"],["720","30 діб"]])opt(period,v,l);
   const previous=element("button","more-button","Назад"),next=element("button","more-button","Далі");previous.type=next.type="button";previous.disabled=true;next.disabled=true;
-  add(filters,severity,device,period,previous,next);add(eventPanel,filters,deviceBody);
-  let offset=0,revision=0,anchor=Date.now();
-  async function loadEvents(){const token=++revision;const query=new URLSearchParams({limit:"50",offset:String(offset),end:new Date(anchor).toISOString()});previous.disabled=next.disabled=true;if(severity.value)query.set("severity",severity.value);if(device.value)query.set("device",device.value);if(period.value)query.set("start",new Date(anchor-Number(period.value)*3600000).toISOString());
+  const search=element("input","");search.type="search";search.maxLength=120;search.placeholder="Код або текст події";search.setAttribute("aria-label","Пошук подій");
+  const find=element("button","more-button","Знайти");find.type="button";
+  add(filters,severity,device,period,search,find,previous,next);add(eventPanel,filters,deviceBody);
+  let revision=0,anchor=Date.now(),snapshot=null,cursors=[null],pageIndex=0,nextCursor=null,term="";
+  async function loadEvents(){
+  const token=++revision,cursor=cursors[pageIndex],query=new URLSearchParams({method:"keyset-v1",limit:"50",offset:"0",end:new Date(anchor).toISOString()});
+  previous.disabled=next.disabled=true;
+  if(snapshot!==null)query.set("snapshot",snapshot);
+  if(cursor){query.set("before_at",cursor.before_at);query.set("before_id",cursor.before_id);}
+  if(term)query.set("q",term);
+  if(severity.value)query.set("severity",severity.value);if(device.value)query.set("device",device.value);if(period.value)query.set("start",new Date(anchor-Number(period.value)*3600000).toISOString());
   const events=await api("/events?"+query.toString()).then(value=>({status:"fulfilled",value}),()=>({status:"rejected"}));
-  if(!current(cycle)||token!==revision)return;clear(deviceBody);previous.disabled=offset===0;next.disabled=events.status!=="fulfilled"||!events.value.has_more;
+  if(!current(cycle)||token!==revision)return;clear(deviceBody);previous.disabled=pageIndex===0;nextCursor=null;
+  if(events.status==="fulfilled"){
+    const r=events.value;
+    if(r.method!=="keyset-v1"||typeof r.snapshot!=="string"||!/^\d+$/.test(r.snapshot)||(snapshot!==null&&snapshot!==r.snapshot)||!Array.isArray(r.events)||r.events.some(e=>typeof e.id!=="string"||!/^\d+$/.test(e.id))||(r.has_more&&(!r.next_cursor||typeof r.next_cursor.before_id!=="string"||!r.next_cursor.before_at)))events.status="rejected";
+    else{snapshot=r.snapshot;nextCursor=r.has_more?r.next_cursor:null;}
+  }
+  next.disabled=!nextCursor;
   if (events.status !== "fulfilled") {
     deviceCard.childNodes[0].textContent = "—";
     deviceBody.appendChild(createEmpty("Журнал недоступний",
       "Не вдалося прочитати rakurs_device_events."));
   } else {
     const items = events.value.events || [];
-    deviceCard.childNodes[0].textContent = String(offset+items.length)+(events.value.has_more?"+":"");
+    deviceCard.childNodes[0].textContent = String(pageIndex*50+items.length)+(events.value.has_more?"+":"");
     if (!items.length) {
       deviceBody.appendChild(createEmpty("Подій обладнання поки немає",
         "Для цього пристрою у MySQL немає зафіксованих повідомлень чи аварій."));
     }
     for (const record of items) {
-      const row = element("article", "event-row");
+      const row = element("article", "event-row");row.dataset.eventId=record.id;
       const level = String(record.severity || "info").toLowerCase();
       row.className += " event-" + (/^(error|critical|alarm)$/.test(level) ?
         "critical" : /^(warning|warn)$/.test(level) ? "warning" : "info");
@@ -349,7 +370,11 @@ async function renderEvents(cycle) {
     }
   }
   }
-  for(const filter of [severity,device,period])filter.addEventListener("change",()=>{offset=0;anchor=Date.now();loadEvents();});previous.addEventListener("click",()=>{offset=Math.max(0,offset-50);loadEvents();});next.addEventListener("click",()=>{offset+=50;loadEvents();});
+  function reset(){pageIndex=0;cursors=[null];nextCursor=null;snapshot=null;anchor=Date.now();term=search.value.trim();loadEvents();}
+  for(const filter of [severity,device,period])filter.addEventListener("change",reset);
+  find.onclick=reset;search.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();reset();}});search.addEventListener("search",reset);
+  previous.addEventListener("click",()=>{if(pageIndex>0){pageIndex--;loadEvents();}});
+  next.addEventListener("click",()=>{if(nextCursor){cursors=cursors.slice(0,pageIndex+1);cursors.push(nextCursor);pageIndex++;loadEvents();}});
   const responses=await Promise.allSettled([loadEvents(),api("/batches"),fetchRegisteredProfile()]);
   if(!current(cycle))return;
   const batches=responses[1];if(responses[2].status==="fulfilled")for(const [i,d] of normalizedTwinDevices(responses[2].value.devices).entries())opt(device,d.device_key,deviceLabel(d,i));
