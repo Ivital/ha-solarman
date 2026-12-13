@@ -33,6 +33,7 @@ def fixture(wide):
                    quality="good",ingest_source=ps.SOURCE,captured_at_utc=stamp,
                    function_code=3,start_address=address,requested_count=count,
                    status="ok",request_bytes=req,response_bytes=reply)
+        frame.update(poll_status='complete', request_count=1, response_count=1, exception_count=0)
         frames.append(frame)
         for j,w in enumerate(words):
             raw.append(dict(frame_id=i,poll_id=i,device_id=did,register_address=address+j,

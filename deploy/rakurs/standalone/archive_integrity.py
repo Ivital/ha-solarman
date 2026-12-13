@@ -3,16 +3,23 @@
 Absence of an archived poll cannot distinguish non-polling from failed
 persistence. A verified batch is an observation, not continuous coverage.
 """
+import re
 from collections import Counter,defaultdict
 from datetime import timedelta
-from .paired_snapshot import UID,batch_layout,physical_pair
+from .paired_snapshot import UID,batch_layout,physical_pair,MAX_PAIR_SKEW,MAX_BATCH_SKEW
 from .energy_integral_audit import seconds
 
 MAX_WINDOW=timedelta(minutes=10)
 MAX_POLLS=1024
 MAX_SUPPORT_GAP=30
 
+TRANSPORT_ERROR = re.compile(
+    r"TCP_(CONNECT|SEND|RECEIVE)_(TIMEOUT|ECONNRESET|ECONNREFUSED|ECONNABORTED|"
+    r"EPIPE|ENOTCONN|ENETUNREACH|EHOSTUNREACH|ENETDOWN|ETIMEDOUT|ConnectionError)")
+
 REASONS={
+    "archived_poll_failed":"archived_poll_failed",
+    "stale_or_invalid_time":"time_alignment_rejected",
     "raw_coverage_mismatch":"raw_missing_or_mismatch",
     "wire_verification_failed":"raw_wire_rejected",
     "missing_core_evidence":"decode_missing_or_rejected",
@@ -24,16 +31,108 @@ REASONS={
     "boundary_incomplete":"window_boundary",
 }
 
-def classify(point,polls):
+def poll_details(query, batches):
+    """Fetch even failed attempts and frames just outside the discovery window by exact UID."""
+    uids = []
+    for batch in sorted(set(batches)):
+        layout = batch_layout(batch)
+        if not layout:
+            raise ValueError("Invalid batch key")
+        uids.extend(f"{batch}_{i:02d}" for i in range(1, len(layout[1])+1))
+    if len(uids) > MAX_POLLS:
+        raise ValueError("Poll budget exceeded")
+    if not uids:
+        return []
+    sql = ("SELECT p.id AS poll_id,p.poll_uid,p.device_id,p.status,p.quality,p.request_count,"
+           "p.response_count,p.exception_count,fp.poll_id AS fingerprint_poll_id,"
+           "f.id AS frame_id,f.captured_at_utc,f.status AS frame_status,f.error_code,f.exception_code "
+           "FROM rakurs_modbus_poll_runs p "
+           "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+           "LEFT JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id "
+           "WHERE p.device_id IN (1,2) AND p.poll_uid IN (" + ",".join(["%s"]*len(uids)) + ") "
+           "ORDER BY p.poll_uid LIMIT %s")
+    rows = query(sql, (*uids, len(uids)+1))
+    found = {r["poll_uid"] for r in rows}
+    if len(found) != len(rows) or not found.issubset(uids):
+        raise ValueError("Unexpected or duplicate archived frame")
+    return rows
+
+
+def failure_code(p):
+    """Only disclose enumerated collector classifications, never untrusted error text."""
+    if p.get("frame_status") == "exception":
+        return "modbus_exception"
+    code = p.get("error_code")
+    if isinstance(code, str) and TRANSPORT_ERROR.fullmatch(code):
+        return code
+    if p.get("frame_status") == "timeout":
+        return "timeout"
+    if p.get("frame_status") == "error":
+        return "frame_error"
+    if (p["status"] != "complete" or p["quality"] != "good" or p["request_count"] != 1
+            or p["response_count"] != 1 or p["exception_count"] != 0):
+        return "poll_incomplete"
+    if p["fingerprint_poll_id"] != p["poll_id"]:
+        return "fingerprint_missing"
+    if not p.get("frame_id") or p.get("captured_at_utc") is None:
+        return "frame_missing"
+    if p.get("frame_status") != "ok":
+        return "frame_rejected"
+    return None
+
+
+def diagnostics(batch, polls):
+    """Report timing on actual request timestamps, independently of completeness or decode."""
+    spans, order = batch_layout(batch)
+    indexed = {int(p["poll_uid"][-2:]): p for p in polls}
+    missing, failures, stamps = [], [], {}
+    for n, (slot, address, _) in enumerate(order, 1):
+        p = indexed.get(n)
+        if p is None:
+            missing.append(n)
+            continue
+        code = failure_code(p) if p["device_id"] == slot else "wrong_slot"
+        if code:
+            failures.append(dict(sequence=n, slot=slot, address=address, reason=code,
+                                 poll_id=p["poll_id"], frame_id=p.get("frame_id"),
+                                 at=p.get("captured_at_utc")))
+        if p.get("captured_at_utc") is not None:
+            stamps[n] = p["captured_at_utc"]
+    pairs = []
+    for i, (address, _) in enumerate(spans):
+        a, b = stamps.get(2*i+1), stamps.get(2*i+2)
+        if a is None or b is None:
+            continue
+        delta = (b-a).total_seconds()
+        state = "reversed" if delta < 0 else "late" if delta > MAX_PAIR_SKEW else "within_limit"
+        pairs.append(dict(address=address, seconds=delta, state=state))
+    times = list(stamps.values())
+    span = (max(times)-min(times)).total_seconds() if times else None
+    return dict(missing_sequences=missing, failures=failures, pairs=pairs,
+                out_of_order=times != sorted(times), observed_span_seconds=span,
+                span_exceeded=span is not None and span > MAX_BATCH_SKEW)
+
+
+def classify(point,polls,info=None):
     state=point["state"]
-    if state=="available":return "verified_batch"
     if state=="boundary_incomplete":return "window_boundary"
     if any(p["status"]!="complete" or p["quality"]!="good" or
-           not p["response_count"] or p["response_count"]!=p["request_count"] or
+           p["response_count"]!=1 or p["request_count"]!=1 or
            p["exception_count"]!=0 for p in polls):
         return "archived_poll_failed"
     if any(not p["fingerprint_poll_id"] for p in polls):
         return "fingerprint_missing"
+    if state=="available":
+        if not polls:
+            return "poll_not_observed_or_not_persisted"
+        if info is None:
+            info=diagnostics(point["batch_id"],polls)
+        if info["failures"] or info["missing_sequences"]:
+            return "frame_missing_or_rejected"
+        if info["out_of_order"] or info["span_exceeded"] or any(
+                v["state"]!="within_limit" for v in info["pairs"]):
+            return "time_alignment_rejected"
+        return "verified_batch"
     if state=="incomplete_batch":
         layout=batch_layout(point["batch_id"])
         if not layout:return "invalid_batch"
@@ -58,10 +157,12 @@ def summarize(points,polls,lo,hi):
         seen.add(batch)
         if p["at"] is None or not lo<=p["at"]<hi:continue
         related=by_batch.get(batch,[])
+        info=diagnostics(batch,related) if related else {}
         rows.append({"batch_id":batch,"at":p["at"],"last_at":p.get("last_at"),
-            "reason":classify(p,related),"state":p["state"],
+            "reason":classify(p,related,info),"state":p["state"],
             "poll_ids":[r["poll_id"] for r in related],
-            "frame_ids":p.get("frame_ids",[])})
+            "frame_ids":p.get("frame_ids") or [r["frame_id"] for r in related if r.get("frame_id")],
+            **info})
     counts=Counter(r["reason"] for r in rows)
     intervals=[]
     covered=0
@@ -94,6 +195,8 @@ def summarize(points,polls,lo,hi):
         "time_axis":"utc_half_open","elapsed_seconds":elapsed,
         "supported_observation_seconds":covered,"unsupported_seconds":elapsed-covered,
         "observation_support_pct":100*covered/elapsed,
+        "pair_limit_seconds":MAX_PAIR_SKEW,"batch_limit_seconds":MAX_BATCH_SKEW,
+        "failure_counts":dict(Counter(f["reason"] for r in rows for f in r.get("failures",[]))),
         "support_gap_seconds":MAX_SUPPORT_GAP,"observed_batches":len(rows),
         "verified_batches":counts.get("verified_batch",0),"reason_counts":dict(counts),
         "gaps":intervals,"batches":rows,"aggregation_verified":False,
@@ -120,14 +223,9 @@ def load(open_db,devices,lo,hi):
         hi=min(hi,cutoff)
         if hi<=lo:return {"state":"future","batches":[],"gaps":[]}
         report=load_points(query,devices,lo,hi)
-        polls=query("SELECT p.id AS poll_id,p.poll_uid,p.status,p.quality,p.request_count,"
-            "p.response_count,p.exception_count,fp.poll_id AS fingerprint_poll_id "
-            "FROM rakurs_modbus_poll_runs p FORCE INDEX (ix_modbus_poll_device_time) "
-            "LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
-            "WHERE p.device_id IN (1,2) AND p.observed_at_utc >= %s AND p.observed_at_utc < %s "
-            "AND (LEFT(p.poll_uid,5)='v96p_' OR LEFT(p.poll_uid,6)='v100p_') "
-            "ORDER BY p.observed_at_utc,p.id LIMIT %s",(lo,hi,MAX_POLLS+1))
-        if len(polls)>MAX_POLLS:raise ValueError("Poll budget exceeded")
+        polls=poll_details(query,[p["batch_id"] for p in report["points"]])
+        if {p["batch_id"] for p in report["points"]}!={r["poll_uid"][:-3] for r in polls}:
+            raise ValueError("Missing discovered polls")
         result=summarize(report["points"],polls,lo,hi)
         if monotonic()-start>8:raise TimeoutError("Archive diagnostics budget")
         return dict(result,source_cutoff_utc=cutoff)

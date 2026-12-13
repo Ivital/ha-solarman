@@ -130,6 +130,7 @@ def load_points(query,devices,lo,hi):
                    for n in range(1,len(ps.batch_layout(batch)[1])+1))
         nwords=sum(2*sum(n for _,n in ps.batch_layout(batch)[0]) for batch in chunk)
         frames=query("SELECT p.poll_uid,f.id AS frame_id,p.id AS poll_id,p.device_id,d.serial_number,"
+                     "p.status AS poll_status,p.request_count,p.response_count,p.exception_count,"
                      "p.slave_id,p.transport,p.quality,p.ingest_source,f.captured_at_utc,f.function_code,"
                      "f.start_address,f.requested_count,f.status,f.request_bytes,f.response_bytes "
                      "FROM rakurs_modbus_frames f JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
@@ -184,7 +185,9 @@ def load_points(query,devices,lo,hi):
         for batch in chunk:
             layout=ps.batch_layout(batch)
             fs=by_batch[batch]
-            if len(fs)!=len(layout[1]):
+            if any(ps.failed_pair_poll(f) for f in fs):
+                point=gap(batch,batches[batch],"archived_poll_failed")
+            elif len(fs)!=len(layout[1]):
                 point=gap(batch,batches[batch],"incomplete_batch")
             elif len(raw_by_batch[batch])!=2*sum(n for _,n in layout[0]):
                 point=gap(batch,batches[batch],"raw_coverage_mismatch")

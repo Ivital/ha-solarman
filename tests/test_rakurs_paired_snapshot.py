@@ -35,6 +35,7 @@ def fixture():
                    requested_count=count,status="ok",
                    request_bytes=wire(bytes([did,3])+address.to_bytes(2,"big")+count.to_bytes(2,"big")),
                    response_bytes=wire(bytes([did,3,count*2])+bytes(count*2)))
+        frame.update(poll_status='complete', request_count=1, response_count=1, exception_count=0)
         frames.append(frame)
         for a in range(address,address+count):
             raw.append(dict(frame_id=n,poll_id=n+100,device_id=did,register_address=a,

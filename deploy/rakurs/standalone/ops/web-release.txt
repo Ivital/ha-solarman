@@ -1,2 +1,4 @@
-base=e0c6f555a82883b7cb4eb3eacfa11e82d7261c72
+base=05aa359175f83e0a7ad75b1e367e10fcf471a522
 paired_snapshot.py
+paired_history.py
+archive_integrity.py
