@@ -850,12 +850,9 @@ class Handler(BaseHTTPRequestHandler):
             # Internal archive also uses this route; keep its fixture deterministic.
             if not points and scenario=="normal" and key=="pv_power" and end>datetime(2026,11,25,12,tzinfo=timezone.utc):
                 points=[reading(1,"кВт","2026-11-24T10:00:00Z"),reading(2,"кВт","2026-11-24T11:00:00Z")]
-            if key in ("pv1_power","pv2_power") and args.get("format")==["compact-v1"] and scenario=="normal":
-                columns=["observed_at_utc","value_decimal","raw_value","quality","unit"]
-                self.reply({"data_source":"mysql","signal_key":key,"point_format":"compact-v1","columns":columns,
-                            "points":[[p.get(c) for c in columns] for p in points],"truncated":False,"resolution":"raw"})
-            else:
-                self.reply({"points":[] if scenario=="empty" else points,"truncated":False,"resolution":"extrema" if scenario=="dense" else "raw"})
+            # Handler.reply packs compact-v1 once for all device channels.
+            self.reply({"data_source":"mysql","signal_key":key,"points":[] if scenario=="empty" else points,
+                        "truncated":False,"resolution":"extrema" if scenario=="dense" else "raw"})
         elif path in {"/api/v1/history", "/api/v1/history/range"}:
             end=datetime(2026,11,24,12,tzinfo=timezone.utc)
             start=end-timedelta(hours=int(args.get("hours",["72"])[0]))
