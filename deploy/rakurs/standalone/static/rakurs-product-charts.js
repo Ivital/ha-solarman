@@ -461,15 +461,17 @@
   host.append(controls,detail);return host;
  }
  function energyProfile(config){
-  if(!available()||!config.buckets?.some(b=>energyMetrics.some(([key])=>energyReading(b,key).value!==null)))return null;
+  const metrics=config.metricKeys?energyMetrics.filter(([key])=>config.metricKeys.includes(key)):energyMetrics;
+  if(!metrics.length)return null;
+  if(!available()||!config.buckets?.some(b=>metrics.some(([key])=>energyReading(b,key).value!==null)))return null;
   const host=document.createElement("div");host.className="product-echarts product-energy-profile";
   const canvas=document.createElement("div");canvas.className="product-echarts-canvas";host.appendChild(canvas);
-  const names=energyMetrics.map(m=>m[1]),prefKey="energy-profile";
+  const names=metrics.map(m=>m[1]),prefKey=config.preferenceKey||"energy-profile";
   let chart=null,disposed=false,selected=config.initialIndex??config.buckets.length-1,legendSelection=loadLegend(prefKey,names),zoom=null;
-  function choose(index){if(index<0||index>=config.buckets.length)return;selected=index;host.dataset.energyInterval=String(index);chart?.setOption({series:[{id:energyMetrics[0][0],markLine:{data:[{xAxis:String(index)}]}}]});config.onSelect?.(index);}
+  function choose(index){if(index<0||index>=config.buckets.length)return;selected=index;host.dataset.energyInterval=String(index);chart?.setOption({series:[{id:metrics[0][0],markLine:{data:[{xAxis:String(index)}]}}]});config.onSelect?.(index);}
   host.selectEnergyInterval=choose;host.dataset.energyInterval=String(selected);
   const legend=document.createElement("div");legend.className="rakurs-energy-legend";legend.setAttribute("aria-label","Серії енергопрофілю");
-  for(const [key,name] of energyMetrics){
+  for(const [key,name] of metrics){
    const b=document.createElement("button");b.type="button";b.dataset.energySeries=key;b.setAttribute("aria-pressed",String(legendSelection[name]!==false));
    const dot=document.createElement("i");dot.dataset.energyKey=key;b.append(dot,document.createTextNode(name));
    b.onclick=()=>{legendSelection[name]=legendSelection[name]===false;b.setAttribute("aria-pressed",String(legendSelection[name]));saveLegend(prefKey,names,legendSelection);chart?.dispatchAction({type:legendSelection[name]?"legendSelect":"legendUnSelect",name});};
@@ -482,14 +484,14 @@
    const z=chart?.getOption().dataZoom?.[0];if(!z)return;
    chart.dispatchAction({type:"dataZoom",...zoomWindow(z.start,z.end,factor,100/config.buckets.length)});
   };
-  const exportInfo=exportContext(energyMetrics.map(([key,label])=>({key,label})), "кВт·год",Date.parse(config.buckets[0].start)*1000,Date.parse(config.buckets.at(-1).end)*1000,"energy-profile");
-  host.appendChild(chartActions(host,()=>chart,exportInfo.filename,()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});},zoomBy,()=>energyCSV(config.buckets),resetLegend,exportInfo));
+  const exportInfo=exportContext(metrics.map(([key,label])=>({key,label})), "кВт·год",Date.parse(config.buckets[0].start)*1000,Date.parse(config.buckets.at(-1).end)*1000,config.route||"energy-profile");
+  host.appendChild(chartActions(host,()=>chart,exportInfo.filename,()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});},zoomBy,config.csv||(()=>energyCSV(config.buckets)),resetLegend,exportInfo));
   function redraw(){
    if(!chart)return;
    const dark=document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
    const labels=config.buckets.map((b,i)=>String(i));
    const labelAt=i=>{const b=config.buckets[Number(i)];if(!b)return "";return config.buckets.some((x,j)=>j!==Number(i)&&x.label===b.label)?b.local_key:b.label;};
-   const series=energyMetrics.map(([key,name,,sign])=>({
+   const series=metrics.map(([key,name,,sign])=>({
     name,id:key,type:"bar",stack:"energy",stackStrategy:"samesign",barMaxWidth:28,
     itemStyle:{color:energyColor(key,dark)},data:config.buckets.map(b=>{
      const r=energyReading(b,key);
@@ -498,19 +500,19 @@
     })
    }));
    series[0].markLine={silent:true,symbol:"none",label:{show:false},lineStyle:{color:ink,width:1.5,type:"dashed"},data:[{xAxis:String(selected)}]};
-   chart.setOption({animation:false,legend:{show:false,data:energyMetrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";return [b.label,...energyMetrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год"+(r.status==="partial"?" · частково":"")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
+   chart.setOption({animation:false,legend:{show:false,data:metrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";return [b.label,...metrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год"+(r.status==="partial"?" · частково":"")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
    host.dataset.engine="echarts";
   }
   function mount(){
    chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;
-   chart.on("legendselectchanged",event=>{legendSelection=event.selected;saveLegend(prefKey,names,legendSelection);for(const b of legend.children){const name=energyMetrics.find(m=>m[0]===b.dataset.energySeries)?.[1];b.setAttribute("aria-pressed",String(legendSelection[name]!==false));}});
+   chart.on("legendselectchanged",event=>{legendSelection=event.selected;saveLegend(prefKey,names,legendSelection);for(const b of legend.children){const name=metrics.find(m=>m[0]===b.dataset.energySeries)?.[1];b.setAttribute("aria-pressed",String(legendSelection[name]!==false));}});
    chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z)zoom={start:z.start,end:z.end};});
    chart.getZr().on("click",event=>{if(!chart.containPixel({gridIndex:0},[event.offsetX,event.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[event.offsetX,event.offsetY]);const index=Math.round(p[0]);if(index>=0&&index<config.buckets.length){choose(index);}});
    redraw();
   }
   function dispose(){if(disposed)return;disposed=true;cancelHover(e);resizer?.unobserve(canvas);chart?.dispose();chart=null;e.chart=null;delete canvas.__rakursProductEntry;entries.delete(e);}
   function fallback(){dispose();canvas.textContent="Графік недоступний. Значення доступні в таблиці.";host.dataset.engine="error";}
-  host.tabIndex=0;host.setAttribute("aria-label","Профіль енергії. Стрілки вибирають інтервал.");
+  host.tabIndex=0;host.setAttribute("aria-label",config.label||"Профіль енергії. Стрілки вибирають інтервал.");
   host.addEventListener("keydown",event=>{if(event.target!==host||!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;event.preventDefault();choose(event.key==="Home"?0:event.key==="End"?config.buckets.length-1:Math.max(0,Math.min(config.buckets.length-1,selected+(event.key==="ArrowLeft"?-1:1))));});
   watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();return host;
  }
