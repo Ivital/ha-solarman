@@ -2653,8 +2653,8 @@
       "priority": "Критичний",
       "pdf_page": 145,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "PARTIAL",
-      "evidence": "780b4829 indexed 2805/2787 extended FC03 frames in [2026-11-29 22:00:00, 2026-12-13 15:16:51.723111) UTC. Deadline at 2310/2298 checked, 984 pending. No MySQL 3024. No preserved outcome summary."
+      "status": "RUNTIME_VERIFIED",
+      "evidence": "a5b9970b ARCHIVE PASS. One snapshot [2026-11-29 22:00:00, 2026-12-13 15:16:51.723111) UTC. All 2805/2787 extended FC03 attempts classified, 2723/2707 timeout and 82/80 TCP_RECEIVE_TIMEOUT. 540/540 catalog addresses attempted per device, zero answers, no unconfirmed records. Archive analysis only."
     },
     {
       "id": 328,
@@ -2662,7 +2662,8 @@
       "priority": "Високий",
       "pdf_page": 145,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "a5b9970b. Both RTU/TCP paths have zero successful extended replies in the observed window. Protocol forwarding capability, module model and direct BMS access remain unverified."
     },
     {
       "id": 329,
@@ -2670,7 +2671,8 @@
       "priority": "Високий",
       "pdf_page": 145,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "a5b9970b. 20 catalog groups per Deye attempted, zero returned fields. No mapping to the six physical batteries. Candidate separates archive groups from passport count and master CAN."
     },
     {
       "id": 330,
@@ -2679,7 +2681,7 @@
       "pdf_page": 145,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "10809cb2 REGISTERS PASS. 265/265 and 251/251 active FC words had evidence. Physical coverage not established."
+      "evidence": "10809cb2 REGISTERS PASS. 265/265 and 251/251 active FC words had evidence. Physical coverage not established. a5b9970b confirmed 583 addresses in attempted ranges including 540 module addresses per slot. No physical identity. Candidate group labels pending acceptance."
     },
     {
       "id": 331,
@@ -2688,7 +2690,7 @@
       "pdf_page": 145,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "8c6ed3b7 systemd persistent RTU, raw group and full register flags YES. Three poller files match. RTU/TCP defers extended discovery under persistent mode. 780b4829 observed extended frames on 4–7 Dec only. No archived frames 30 Nov–3 Dec. No extended frames 8–13 Dec through cutoff. Historical mode unknown."
+      "evidence": "8c6ed3b7 systemd persistent RTU, raw group and full register flags YES. Three poller files match. RTU/TCP defers extended discovery under persistent mode. a5b9970b confirmed both rtu_tcp. Last extended attempts 7 Dec 12:20:41.947465 and 12:21:06.723923 UTC. No extended frames 8–13 Dec through cutoff. Historical mode, impact and causality unknown."
     },
     {
       "id": 332,
@@ -2697,7 +2699,7 @@
       "pdf_page": 146,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "c08fbe5a installed. Branch-only chart labels and separate master report denominator. No per-module inference. BATTERY_STATS passed. 7916 master reports and 7 excluded. BMS words not present in #196. Physical limits/settings unverified."
+      "evidence": "c08fbe5a installed. Branch-only chart labels and separate master report denominator. No per-module inference. BATTERY_STATS passed. 7916 master reports and 7 excluded. BMS words not present in #196. Physical limits/settings unverified. Candidate master-only group archive with explicit group provenance and excluded-latest counts. Live check pending."
     },
     {
       "id": 333,
@@ -2706,7 +2708,7 @@
       "pdf_page": 146,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "780b4829 stopped at 48 s with 4608/5592 checked. No confirmed count of module cell min/max responses. No module identity claim."
+      "evidence": "a5b9970b. Min and max cell voltage attempted for 20/20 catalog groups per device, zero replies for each metric. No unsupported or zero value inferred. Alternative BMS source unverified."
     },
     {
       "id": 334,
@@ -2715,7 +2717,7 @@
       "pdf_page": 146,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "780b4829 completed the candidate index only. SOH and cycle outcomes still pending. 592/102 cannot establish SOH."
+      "evidence": "a5b9970b. SOH and cycle count attempted for 20/20 catalog groups per device, zero replies for each metric. No unsupported or zero value inferred. Alternative BMS source unverified."
     },
     {
       "id": 335,

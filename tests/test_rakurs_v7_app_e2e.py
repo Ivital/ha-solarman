@@ -587,12 +587,26 @@ class Handler(BaseHTTPRequestHandler):
                 data["operation"].update(mean_charge_kw=7,mean_discharge_kw=3,mean_throughput_kw=10)
             self.reply(data)
         elif path == "/api/v1/bms/history":
+            assert args["device"]==[D1]
+            meta=dict(source_slot=1,device_key=D1,module_identity_verified=False)
             if "at" in args:
-                self.reply({"modules":{"1":{"cell_1_voltage":3310,"cell_2_voltage":3350},"2":{"min_cell_voltage":3300,"max_cell_voltage":3360}}})
+                self.reply({**meta,"at":args["at"][0],"modules":{"1":{"cell_1_voltage":3310,"cell_2_voltage":3350},"2":{"min_cell_voltage":3300,"max_cell_voltage":3360}}})
             else:
-                self.reply({"peak":{"module":"2","stamp":MEASURED,"spread":60}})
+                self.reply({**meta,"peak":{"module":"2","stamp":MEASURED,"spread":60}})
         elif path == "/api/v1/bms/cells":
-            self.reply({"values":{"bms_1_cell_1_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_cell_2_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED)}})
+            assert args=={"scope":["modules-v1"],"device":[D1]}
+            values={}
+            for name,v,u in (("min_cell_voltage","3.31","В"),("max_cell_voltage","3350","mV"),
+                             ("temperature","29.5","°C"),("cell_1_voltage","3310","мВ"),
+                             ("cell_2_voltage","3.35","В"),("cycles","0",""),("soh","99","%")):
+                key="bms_1_"+name
+                values[key]=dict(signal_key=key,value_decimal=v,unit=u,observed_at_utc=MEASURED,quality="good")
+            excluded={}
+            if scenario=="bms-undated":
+                excluded={"timestamp":len(values)}
+                values={}
+            self.reply(dict(scope="modules-v1",source_slot=1,device_key=D1,module_identity_verified=False,
+                            groups=[1] if values else [],observed=7,values=values,excluded=excluded))
         elif path == "/api/v1/alerts/channels":
             uid = "v100p_"+"d"*32
             reason = {"TCP_RECEIVE_TIMEOUT":1}
@@ -2145,7 +2159,7 @@ def run():
                             await_logo=page.locator(".brand img")
                             assert await_logo.evaluate("(img)=>img.complete && img.naturalWidth===200")
                             page.get_by_role("button",name="Найбільший розкид за добу").click()
-                            page.wait_for_function("document.querySelector('.battery-module strong')?.textContent==='Модуль 2'")
+                            page.wait_for_function("document.querySelector('.battery-module strong')?.textContent==='Група BMS 2'")
                             assert "60 мВ" in page.locator(".battery-module").first.inner_text()
                             assert page.locator(".battery-module-matrix").count()==1
                             assert page.locator(".battery-module").first.get_attribute("open") is not None
@@ -2283,6 +2297,9 @@ def run():
                             page.locator(".product-bms-records > summary").click()
                             module=page.locator(".product-bms-module").first
                             module.locator("summary").click()
+                            assert "Група BMS 1" in module.inner_text()
+                            assert module.locator('[data-metric="cycles"] strong').inner_text().strip()=="0"
+                            assert "99 %" in module.locator('[data-metric="soh"]').inner_text()
                             assert "40 мВ" in module.locator(".product-bms-delta").text_content()
                             assert module.locator(".product-technical-bars").count()==1
                             cells=page.locator(".bms-temperature-cell")
@@ -2923,11 +2940,11 @@ def run():
                 page.goto(base+"/#/battery",wait_until="load")
                 page.locator(".battery-tabs").get_by_role("button",name="BMS",exact=True).click()
                 page.locator(".product-bms-records > summary").click()
-                module=page.locator(".product-bms-module").first
-                module.locator("summary").click()
-                assert module.locator(".product-bms-delta").count()==0
-                assert module.locator(".product-technical-bars").count()==0
-                assert "без коректного часу" in module.inner_text()
+                modules=page.locator(".product-bms-modules")
+                assert modules.get_attribute("data-state")=="excluded"
+                assert modules.locator(".product-bms-module").count()==0
+                assert modules.locator(".product-bms-delta,.product-technical-bars").count()==0
+                assert "Немає придатних записів" in modules.inner_text()
                 context.close()
                 server.scenario="normal"
                 print("RAKURS_BMS_UNDATED_SAMPLES_NOT_SYNCHRONIZED=PASS")

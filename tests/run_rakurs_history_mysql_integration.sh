@@ -677,6 +677,18 @@ print("INTEGRATION_MYSQL_ANALYTICS_COUNTERS_BATCH_LATEST_AND_ARCHIVE=PASS")
 from manual_rakurs_v166_trace import ArchiveReader
 from standalone.archive_integrity import extended_outcome
 fixture_sql="""
+INSERT INTO rakurs_signals(signal_key,label_uk,unit,verified,verification_note)
+VALUES ('bms_20_cycles','cycles','',0,'CI fixture'),('bms_20_soh','soh','%',0,'CI fixture'),
+       ('bms_20_cell_64_voltage','voltage','V',0,'CI fixture'),('bms_20_cell_65_voltage','outside','V',0,'CI fixture'),
+       ('bms_20_min_cell_voltage','min','V',0,'CI fixture'),('bms_20_max_cell_voltage','max','mV',0,'CI fixture');
+SET @bms='2026-12-07 13:01:02.654321';
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+SELECT 2,id,@bms,@bms,CASE signal_key WHEN 'bms_20_min_cell_voltage' THEN 3.31
+  WHEN 'bms_20_max_cell_voltage' THEN 3350 WHEN 'bms_20_cycles' THEN 0 ELSE 3.33 END,'good','ci_fixture'
+FROM rakurs_signals WHERE signal_key LIKE 'bms!_20!_%' ESCAPE '!';
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+SELECT 2,id,@bms+INTERVAL 1 MICROSECOND,@bms+INTERVAL 1 MICROSECOND,99,'generated','ci_fixture'
+FROM rakurs_signals WHERE signal_key='bms_20_soh';
 SET @t='2026-12-07 15:03:02.012345';
 INSERT INTO rakurs_modbus_poll_runs
 (device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,
@@ -726,6 +738,17 @@ assert len(index)==2 and totals[2]["2026-12-07"]==2
 assert [extended_outcome(r,2) for r in sorted(reader.records(index),key=lambda r:r["frame_id"])]==["ok","TCP_RECEIVE_TIMEOUT"]
 assert not reader.candidates(cut-timedelta(microseconds=1),cut)[0]
 print("INTEGRATION_MYSQL_V166_ARCHIVE_EXACT_REPLAY=PASS")
+# The isolated history fixture uses device ID 2. Master selection is tested separately.
+with patch.object(module,"bms_archive_master",return_value=dict(id=2,device_key="fixture")),patch.object(module,"rows",side_effect=query),patch.object(module,"one",side_effect=one):
+    with module.app.test_request_context("/api/v1/bms/cells?scope=modules-v1"):
+        data=module.bms_cells().get_json()
+        assert data["groups"]==[20] and data["excluded"]=={"quality":1},data
+        assert Decimal(data["values"]["bms_20_cycles"]["value_decimal"])==0
+        assert "bms_20_cell_65_voltage" not in data["values"]
+    with module.app.test_request_context("/api/v1/bms/history?start=2026-12-07T13:00:00Z&end=2026-12-07T14:00:00Z"):
+        peak=module.battery_history().get_json()["peak"]
+        assert Decimal(peak["spread"])==40 and peak["stamp"]=="2026-12-07T13:01:02.654321Z",peak
+print("INTEGRATION_MYSQL_V166_BMS_GROUPS=PASS")
 
 PY
 

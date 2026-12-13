@@ -1204,16 +1204,59 @@ def grid_plot(result, frames):
 CELL_FRAME_PATTERN = r"^bms_([1-9]|1[0-9]|20)_((min|max)_cell_voltage|cell_([1-9]|[1-5][0-9]|6[0-4])_voltage)$"
 
 
+# Catalog group numbers are not physical battery identifiers.
+MODULE_FIELDS={
+    "voltage":("V","В"),"current":("A","А"),"temperature":("°C",),
+    "capacity":("А·год","Ah"),"soh":("%",),"cycles":("",),
+    "alarm":("",),"fault":("",),"min_cell_voltage":("В","V","мВ","mV"),
+    "max_cell_voltage":("В","V","мВ","mV"),
+}
+CELL_KEY=r"cell_([1-9]|[1-5][0-9]|6[0-4])_voltage"
+MODULE_KEY=r"^bms_([1-9]|1[0-9]|20)_("+"|".join(MODULE_FIELDS)+"|"+CELL_KEY+r")$"
+
+
+def bms_archive_master():
+    from .paired_snapshot import physical_pair
+    pair=physical_pair(parallel_registered_devices())
+    if not pair:
+        abort(409,description="Не підтверджено джерело архіву BMS")
+    if "device" in request.args and request.args.getlist("device")!=[pair[1]["device_key"]]:
+        abort(400,description="Спільна BMS доступна лише через Deye №1")
+    return pair[1]
+
+
+def module_sample_issue(row):
+    key=row["signal_key"]
+    if not re.fullmatch(MODULE_KEY,key):
+        return "key"
+    if row.get("quality")!="good":
+        return "quality"
+    if not isinstance(row.get("observed_at_utc"),datetime):
+        return "timestamp"
+    name=key.split("_",2)[2]
+    if row.get("unit") not in MODULE_FIELDS.get(name,MODULE_FIELDS["min_cell_voltage"]):
+        return "unit"
+    value=row.get("value_decimal")
+    if not isinstance(value,Decimal) or not value.is_finite():
+        return "numeric"
+    if name=="soh" and not 0<=value<=100:
+        return "range"
+    if name in ("cycles","alarm","fault") and (value<0 or value!=value.to_integral_value()):
+        return "range"
+    if (name.endswith("voltage") or name=="capacity") and value<0:
+        return "range"
+    return None
+
+
 @app.get("/api/v1/bms/history")
 def battery_history():
-    devices = parallel_registered_devices()
-    if not devices:
-        return jsonify({"modules": {}, "peak": None})
-    device_id = devices[0]["id"]
+    master=bms_archive_master()
+    device_id=master["id"]
+    scope=dict(source_slot=1,device_key=master["device_key"],module_identity_verified=False)
     # Convert each original unit before comparing synchronous values.
     criteria = (" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
                 "WHERE m.device_id=%s AND REGEXP_LIKE(s.signal_key,%s,'c') "
-                "AND s.unit IN ('В','V','мВ','mV') AND m.quality='good' AND m.value_decimal IS NOT NULL ")
+                "AND BINARY s.unit IN ('В','V','мВ','mV') AND m.quality='good' AND m.value_decimal>=0 ")
     scale = "m.value_decimal * CASE WHEN s.unit IN ('В','V') THEN 1000 ELSE 1 END"
     if request.args.get("at"):
         stamp = checked_utc("at")
@@ -1223,7 +1266,7 @@ def battery_history():
         for record in records:
             _, module, key = record["signal_key"].split("_", 2)
             modules.setdefault(module, {})[key] = record["mv"]
-        return jsonify(serialize({"at": stamp, "modules": modules}))
+        return jsonify(serialize({**scope,"at": stamp, "modules": modules}))
     start, end = checked_utc("start"), checked_utc("end")
     if not 0 < (end-start).total_seconds() <= 25*3600:
         abort(400, description="Оберіть одну добу")
@@ -1244,16 +1287,21 @@ def battery_history():
         "SELECT stamp,module,spread FROM spreads WHERE spread IS NOT NULL "
         "ORDER BY spread DESC,stamp DESC,CAST(module AS UNSIGNED) LIMIT 1",
         (device_id, CELL_FRAME_PATTERN, start, end))
-    return jsonify(serialize({"peak": peak}))
+    return jsonify(serialize({**scope,"peak": peak}))
 
 
 @app.get("/api/v1/bms/cells")
 def bms_cells():
     """Stored cell-level readings only, independent of the generic signal list limit."""
-    device_id=selected_overview_device_id()
+    scope=request.args.getlist("scope")
+    if scope and scope!=["modules-v1"]:
+        abort(400,description="Невідомий режим архіву BMS")
+    master=bms_archive_master() if scope else None
+    device_id=master["id"] if master else selected_overview_device_id()
     if device_id is None:
         return jsonify({"values":{}})
-    pattern=r"^bms_([1-9]|1[0-9]|20)_cell_([1-9]|[1-5][0-9]|6[0-4])_voltage$"
+    pattern=MODULE_KEY if master else r"^bms_([1-9]|1[0-9]|20)_"+CELL_KEY+"$"
+    limit=20*(64+len(MODULE_FIELDS)) if master else 1280
     samples=rows(
         "SELECT s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc "
         "FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m ON m.signal_id=s.id "
@@ -1263,8 +1311,24 @@ def bms_cells():
         # The anchored LIKE narrows the indexed signal catalog before the
         # exact, case-sensitive regex validates module and cell bounds.
         "WHERE s.signal_key LIKE %s ESCAPE '!' AND REGEXP_LIKE(s.signal_key,%s,'c') "
-        "ORDER BY s.signal_key LIMIT 1280",
-        (device_id,device_id,"bms!_%",pattern))
+        "ORDER BY s.signal_key LIMIT %s",
+        (device_id,device_id,"bms!_%",pattern,limit+1))
+    if len(samples)>limit or len({r["signal_key"] for r in samples})!=len(samples):
+        abort(409,description="Неоднозначні записи BMS")
+    if master:
+        # Validate the latest row only. Never substitute an older good reading.
+        from collections import Counter
+        values,excluded={},Counter()
+        for row in samples:
+            issue=module_sample_issue(row)
+            if issue:
+                excluded[issue]+=1
+            else:
+                values[row["signal_key"]]=serialize(row)
+        return jsonify(scope="modules-v1",source_slot=1,device_key=master["device_key"],
+                       primary_device_id=device_id,module_identity_verified=False,
+                       observed=len(samples),excluded=dict(excluded),values=values,
+                       groups=sorted({int(k.split("_")[1]) for k in values}))
     return jsonify({"values":{r["signal_key"]:serialize(r) for r in samples},
                     "primary_device_id":device_id})
 

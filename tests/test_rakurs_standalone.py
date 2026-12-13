@@ -597,6 +597,40 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(result.status_code,200)
         self.assertEqual(result.get_json()["values"]["bms_1_cell_1_voltage"]["value_decimal"],"3.31")
 
+    def test_bms_groups_master_only_and_invalid_latest_is_not_zero(self):
+        devices=[dict(id=n,device_key=f"d{n}",kind="inverter",slot_no=n,serial_number=f"s{n}",
+                      member_verified=1,transport_verified=1,modbus_address=n) for n in (2,1)]
+        url="/api/v1/bms/cells?scope=modules-v1&device=d1"
+        def groups(sql,params):
+            self.assertEqual(params[:2],(1,1))
+            self.assertIn("ORDER BY mx.observed_at_utc DESC LIMIT 1",sql)
+            def reading(key,unit="",value="0",quality="good",stamp=datetime(2026,12,5)):
+                return dict(signal_key="bms_"+key,value_decimal=Decimal(value),quality=quality,unit=unit,
+                            observed_at_utc=stamp)
+            return [reading("20_cycles"),reading("1_soh","%","100"),reading("1_cell_64_voltage","mV","3300"),
+                    reading("2_soh","%","101"),reading("3_cycles","","3.5"),reading("4_voltage","W"),
+                    reading("5_temperature","°C",quality="generated"),reading("6_voltage","В",stamp=None),
+                    reading("7_cell_65_voltage","В")]
+        self.data_rows=groups
+        with patch.object(module,"parallel_registered_devices",return_value=devices):
+            data=self.client.get(url).get_json()
+            self.assertEqual(data["groups"],[1,20])
+            self.assertEqual(data["observed"],9)
+            self.assertFalse(data["module_identity_verified"])
+            self.assertEqual(data["values"]["bms_20_cycles"]["value_decimal"],"0")
+            self.assertEqual(data["excluded"],dict(key=1,quality=1,unit=1,timestamp=1,range=2))
+            self.assertEqual(self.client.get(url.replace("d1","d2")).status_code,400)
+            self.assertEqual(self.client.get(url+"&device=d2").status_code,400)
+            self.assertEqual(self.client.get("/api/v1/bms/history?device=d2").status_code,400)
+            self.data_rows=lambda sql,params: []
+            data=self.client.get("/api/v1/bms/history?at=2026-12-05T02:00:00.000001Z").get_json()
+            self.assertEqual((data["device_key"],data["at"],data["modules"]),("d1","2026-12-05T02:00:00.000001Z",{}))
+            self.assertEqual(self.client.get(url).get_json()["observed"],0)
+        with patch.object(module,"parallel_registered_devices",return_value=devices[:1]):
+            for path in (url,"/api/v1/bms/history?at=2026-12-05T02:00:00Z"):
+                self.assertEqual(self.client.get(path).status_code,409)
+
+
     def test_poa_scenario_local_only(self):
         with patch("standalone.solar_resource.scenario_report",return_value={"state":"not_imported","buckets":[]}) as report:
             response=self.client.get("/api/v1/weather/poa?date=2025-01-01&period=month&tilt1=45")
