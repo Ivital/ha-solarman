@@ -1,4 +1,4 @@
-base=3df038d023e9278081d601ef78f36277ea16e9c7
+base=c08fbe5a77523d21db666a2c5bb982302dd0970c
 app.py
 archive_integrity.py
 static/rakurs-equipment-routes.js

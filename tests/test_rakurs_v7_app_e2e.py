@@ -448,7 +448,19 @@ class Handler(BaseHTTPRequestHandler):
             date=args["day"][0]
             frames=[{"t":date+"T"+hour+":00:00Z","v":[231,v,230,50,6.4,1.3],"breaks":([0,1,2] if i==3 else [])}
                     for i,(hour,v) in enumerate([("01",230),("02",209),("03",230),("08",228)])]
-            self.reply({"start":date+"T00:00:00Z","end":(datetime.fromisoformat(date)+timedelta(days=1)).isoformat()+"Z",
+            assert args["method"]==["verified-v1"]
+            slot=int(args["slot"][0])
+            for i,frame in enumerate(frames):
+                frame.update(frame_id=slot*10+i,voltage_state="normal_window")
+            if slot==2:
+                frames[1].update(v=[0,221,230,50,0,0],voltage_state="partial_low")
+                frames[0].update(v=[0,0,0,0,0,0],voltage_state="all_low")
+                frames[2].update(v=[None,231,232,50,None,None],voltage_state="unknown")
+            self.reply({"slot_no":slot,"day":date,"scope":"grid_wide_frame_v1","physical_verified":False,
+                        "data_source":"mysql","observed":4,"rejected":0,"complete_day":True,"state":"available",
+                        "voltage_counts":{"normal_window":4} if slot==1 else {"normal_window":1,"unknown":1,"all_low":1,"partial_low":1},
+                        "zero_triplets":int(slot==2),
+                        "start":date+"T00:00:00Z","end":(datetime.fromisoformat(date)+timedelta(days=1)).isoformat()+"Z",
                         "frames":frames,"plot":[0,1,2,3],"gaps":[[2,3]],"peak":1})
         elif path == "/api/v1/energy/heatmap":
             if args.get("method")!=["branch-bounded-v1"] or args.get("format",["full"])!=["full"]:
@@ -2360,6 +2372,15 @@ def run():
                             grid.screenshot(path=str(OUT/f"grid-day-{width}-{theme}.png"))
                             assert "230 В" in page.locator(".product-phase-grid").inner_text()
                             assert page.locator(".product-technical-bars").count()>=1
+                            if (width,theme) in ((1440,"dark"),(390,"light")):
+                                from manual_rakurs_v166_grid_frames import observe
+                                source=grid.get_by_label("Джерело фазної напруги",exact=True)
+                                selected_day=grid.get_by_label("Доба за Києвом",exact=True).input_value()
+                                observe(page,2,selected_day,lambda:source.select_option("2"))
+                                assert "0 В" in grid.locator(".grid-voltage").first.inner_text()
+                                assert "—" in grid.locator(".grid-inspect").inner_text()
+                                assert "Поточна мережа" in page.locator(".grid-live-window").inner_text()
+                                observe(page,1,selected_day,lambda:source.select_option("1"))
                             ct=grid.locator(".grid-ct-evidence")
                             ct.locator("summary").click()
                             ct.get_by_role("button",name="Читати історію External CT").click()

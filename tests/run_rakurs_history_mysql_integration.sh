@@ -456,11 +456,21 @@ assert attempt["fingerprint_poll_id"] is None and attempt["start_address"] == "5
 assert not list(channel_rows(query, 2, lo, lo.replace(microsecond=1)))
 print("INTEGRATION_MYSQL_V166_CHANNEL_DAY=PASS")
 
-from standalone.archive_integrity import battery_frames
-battery = battery_frames(query,2,{"p3_0156":dict(field_id=1, mapping_revision="b"*64, signal_id=None)},lo,hi)
+from standalone.archive_integrity import day_frames
+battery = day_frames(query,2,{"p3_0156":dict(field_id=1, mapping_revision="b"*64, signal_id=None)},lo,hi)
 assert battery[uid]["frame_id"] is None and Decimal(battery[uid]["watts"]) == 0 and battery[uid]["amps"] is None
-assert not battery_frames(query,3,{},lo,hi)
+assert not day_frames(query,3,{},lo,hi)
 print("INTEGRATION_MYSQL_V166_BATTERY_FRAMES=PASS")
+
+from standalone.archive_integrity import GRID_DAY_FIELDS, grid_records
+bindings = {key:dict(field_id=n, mapping_revision="b"*64, signal_id=None)
+            for n,(key,*_) in enumerate(GRID_DAY_FIELDS.values(),1)}
+phase = day_frames(query,2,bindings,lo,hi,fields=GRID_DAY_FIELDS)
+assert phase[uid]["frame_id"] is None and Decimal(phase[uid]["l1"]) == 0
+assert grid_records(phase.values())["voltage_counts"] == {"unknown":1}
+with patch.object(module, "rows", side_effect=query):
+    assert module.current_selected_signal_rows(999999) == []
+print("INTEGRATION_MYSQL_V166_PHASE_AND_RULE_SQL=PASS")
 
 from standalone.ops.audit_v169_coverage import field_latest
 def profile_query(sql, params):

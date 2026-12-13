@@ -213,6 +213,10 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertIs(check(), True)
         for mutation in (
             "UPDATE rakurs_samples SET quality='bad'",
+            "UPDATE rakurs_samples SET value_decimal=0",
+            "UPDATE rakurs_modbus_field_samples SET value_decimal=0",
+            "UPDATE rakurs_modbus_fields SET unit='A'",
+            "UPDATE rakurs_signals SET unit='W'",
             "UPDATE rakurs_samples SET ingest_source='legacy_import'",
             "UPDATE rakurs_samples SET value_decimal=NULL",
             "UPDATE rakurs_decoder_bindings SET mapping_revision='replaced'",
@@ -381,6 +385,8 @@ class CurrentEvidenceTests(unittest.TestCase):
     def test_selected_register_verified_boolean_and_measured_zero(self):
         self.assertIs(self.selected()[0]["register_verified"], True)
         self.db.execute("UPDATE rakurs_samples SET value_decimal=0")
+        self.assertEqual(self.selected(),[])
+        self.db.execute("UPDATE rakurs_modbus_field_samples SET value_decimal=0")
         record=self.selected()[0]
         self.assertEqual(record["value_decimal"],0)
         self.assertIs(record["register_verified"],True)
