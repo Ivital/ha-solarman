@@ -2374,8 +2374,8 @@ def run():
                             assert page.locator(".product-technical-bars").count()>=1
                             if (width,theme) in ((1440,"dark"),(390,"light")):
                                 from manual_rakurs_v166_grid_frames import observe
-                                source=grid.get_by_label("Джерело фазної напруги",exact=True)
-                                selected_day=grid.get_by_label("Доба за Києвом",exact=True).input_value()
+                                source=grid.locator(".grid-day-head select")
+                                selected_day=grid.locator(".grid-day-head input[type=date]").input_value()
                                 observe(page,2,selected_day,lambda:source.select_option("2"))
                                 assert "0 В" in grid.locator(".grid-voltage").first.inner_text()
                                 assert "—" in grid.locator(".grid-inspect").inner_text()

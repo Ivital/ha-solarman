@@ -65,8 +65,8 @@ def observe(page, slot, day, action):
 def accept(page, responses):
     page.goto(BASE+"/#/grid")
     grid = page.locator(".grid-day")
-    date = grid.get_by_label("Доба за Києвом",exact=True)
-    source = grid.get_by_label("Джерело фазної напруги",exact=True)
+    date = grid.locator(".grid-day-head input[type=date]")
+    source = grid.locator(".grid-day-head select")
     date.wait_for()
     check(source.input_value()=="1","default master")
     # Wait for the initial request to finish, even if the current day is unavailable.
