@@ -246,6 +246,17 @@ class Handler(BaseHTTPRequestHandler):
                             totals=dict(balance["totals"],generator_power="1"),
                             incoming="4.284",outgoing="2.980",residual="1.304",
                             threshold="0.2142",review=True)})
+                    if args.get("site")==["1"] and scenario=="paired-live":
+                        for d,phases in zip(paired["devices"],[(700,0,700),(300,500,674)]):
+                            f=d["fields"]
+                            for k,w in enumerate(phases,208):
+                                f[f"p3_{k:04d}"]=dict(f["p3_0211"],signal_key=None,value=w)
+                        f=paired["devices"][0]["fields"]
+                        f["p3_0179"]=dict(f["p3_0211"],signal_key=None,value=-100)
+                        scenarios=paired["topology_balance"]["scenarios"]
+                        scenarios["master_ct"]=dict(state="available",grid_source="master_external_ct",
+                            totals=dict(scenarios["native"]["totals"],grid_power="-.1"),
+                            incoming="4.186",outgoing="3.08",residual="1.106")
                     if scenario=="paired-gen-missing":
                         del paired["devices"][0]["fields"]["p3_0219"]
                         paired["topology_balance"].update(state="unavailable",
@@ -1490,6 +1501,32 @@ def run():
                         return native(fn,ms,...args);
                     };
                 })();""")
+                # Resolve the initial registration only after a hash navigation.
+                # No timer or second metadata read can rescue the first render.
+                startup=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA")
+                try:
+                    tab=startup.new_page()
+                    tab.add_init_script("""(()=>{
+                        const read=window.fetch.bind(window);
+                        window.fetch=(url,opts)=>{
+                            if(url!=="/api/v1/parallel"||window.bootHeld)return read(url,opts);
+                            window.bootHeld=true;
+                            return new Promise((resolve,reject)=>{
+                                window.addEventListener("hashchange",()=>{
+                                    window.bootAborted=opts.signal.aborted;
+                                    read(url,opts).then(resolve,reject);
+                                },{once:true});
+                            });
+                        };
+                    })()""")
+                    tab.goto(base+"/",wait_until="load")
+                    tab.wait_for_function("()=>window.bootHeld")
+                    tab.evaluate("location.hash='#/battery'")
+                    tab.locator('.product-battery-estimate[data-batch^="v100p_"]').wait_for(state="attached",timeout=12000)
+                    assert tab.evaluate("window.bootAborted===false")
+                    print("RAKURS_V166_LOGIN_EARLY_BATTERY=PASS")
+                finally:
+                    startup.close()
                 live_page=live_context.new_page()
                 live_page.goto(base+"/#/parallel",wait_until="load")
                 live_page.locator(".pair-live-balance").wait_for(timeout=20000)
@@ -1514,11 +1551,14 @@ def run():
                 shared_row.get_by_text("2,874",exact=True).wait_for(timeout=20000)
                 local_diag=live_page.locator('.phase-diagnostics[data-phase-residual-state="available"]')
                 local_diag.wait_for(timeout=20000)
+                office=local_diag.locator('[data-site-metric="office"]')
+                assert "L1 1 кВт · L2 0,5 кВт · L3 1,374 кВт" in office.inner_text()
                 assert "звіт 1,5 кВт" in local_diag.inner_text()
                 server.scenario="paired-invalid"
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('Немає узгодженого пакета'))""",timeout=20000)
                 assert live_page.evaluate("""()=>savedCatalog!==null&&savedCatalog===document.querySelector('.product-metric-catalog')""")
                 shared_row.get_by_text("—",exact=True).wait_for(timeout=20000)
+                assert office.count()==0 and local_diag.get_attribute("data-batch")==""
                 assert "Немає узгодженого пакета" in shared_row.inner_text()
                 assert "звіт 1,5 кВт" in local_diag.inner_text()
                 server.load_phase_fixture=False
@@ -1571,6 +1611,12 @@ def run():
                     assert inputs.nth(0).input_value()=="20" and inputs.nth(1).input_value()=="20"
                     server.scenario="normal"
                     print("RAKURS_V166_BATTERY_RUNTIME=PASS")
+                    server.scenario="paired-live"
+                    live_page.goto(base+"/#/grid",wait_until="load")
+                    ratios=live_page.locator('[data-site-metric="balance"]')
+                    assert "1,304 кВт" in ratios.inner_text() and "1,106 кВт" in ratios.inner_text()
+                    print("RAKURS_V166_GRID_CT_BALANCES=PASS")
+                    server.scenario="normal"
                     live_page.goto(base+"/#/grid",wait_until="load")
                     phase=live_page.locator(".phase-summary .product-phase-card").first
                     phase.get_by_text("230 В",exact=True).wait_for(timeout=20000)

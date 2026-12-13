@@ -60,7 +60,9 @@ async function scenario(backend, label) {
   const events = {};
   const warnings = [];
   const loc = {search: "", hash: "#/overview", pathname: "/"};
+  const bootReads=[];
   const ctx = {
+    AbortController,
     window: {location: loc, addEventListener: (name, callback) => {events[name] = callback;}},
     location: loc,
     document: {
@@ -76,7 +78,8 @@ async function scenario(backend, label) {
     },
     URLSearchParams, Date, Number, String, Array, Set, Math, encodeURIComponent,
     console: {warn: message => warnings.push(message)},
-    fetch: async url => {
+    fetch: async (url, options) => {
+      bootReads.push([url,options.signal]);
       if (backend === "fail" || url.includes("/latest") && backend === "incomplete") {
         if (backend === "incomplete" && url.includes("/latest")) {
           return {
@@ -96,6 +99,16 @@ async function scenario(backend, label) {
     },
   };
   vm.runInNewContext(js, ctx, {filename: "app-stable-20261124.js"});
+  if(backend==="incomplete"){
+    // Login redirect finishes, then a direct fragment navigation while the
+    // metadata requests are pending. The final hash is the SSR overview.
+    loc.hash="#/battery";
+    events.hashchange();
+    loc.hash="#/overview";
+    events.hashchange();
+    for(const [url,signal] of bootReads)assert.equal(signal.aborted,false,"lost boot request "+url);
+    assert.equal(bootReads.length,5);
+  }
   await new Promise(resolve => setTimeout(resolve, 40));
 
   assert.equal(main.clearCalls, 0, label + ": SSR was cleared");

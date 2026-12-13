@@ -172,7 +172,7 @@ function abortObsoleteReads(cycle){
     }
   }
 }
-let snapshotSupported=false,bootPair=null,bootStatus=null;
+let metadataReady=false,snapshotSupported=false,bootPair=null,bootStatus=null;
 function decodeChartPayload(data){
   if(data?.bucket_format==="common-compact-v1"){
     const baseFields=["start","end","covered_seconds","expected_seconds","state"];
@@ -1670,7 +1670,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-ef5312a8272ab563":key==="trends"?"git-6100ec507f102d5f":key==="events"?"git-b0c5f412a9831fe7":key==="system"?"git-b69a222572af2be4":key==="archive"?"git-88dfb3cd4ec095bd":key==="equipment"?"git-22e40dc3bbf26099":key==="parallel"?"git-d88bca7c72fa4b33":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-ef5312a8272ab563":key==="trends"?"git-6100ec507f102d5f":key==="events"?"git-b0c5f412a9831fe7":key==="system"?"git-b69a222572af2be4":key==="archive"?"git-88dfb3cd4ec095bd":key==="equipment"?"git-c8a24e564f0d9a3f":key==="parallel"?"git-d88bca7c72fa4b33":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -1948,12 +1948,16 @@ async function boot() {
       }
     });
   }
+  // A fragment navigation can arrive while login metadata is in flight.
+  // Only start a route cycle once boot has installed its results. render()
+  // reads the latest hash, so no intermediate route needs to be replayed.
+  metadataReady=true;
   await render();
   bootPair=null;
   bootStatus=null;
   if(typeof window.setInterval==="function")window.setInterval(refreshOverviewInPlace,30000);
 }
-window.addEventListener("hashchange", () => { window.scrollTo?.(0,0); return render(); });
+window.addEventListener("hashchange", () => { window.scrollTo?.(0,0); if(metadataReady)return render(); });
 boot();
 // An installable, network-only shell; never store authenticated telemetry.
 if(typeof navigator!=="undefined"&&navigator.serviceWorker&&window.isSecureContext){navigator.serviceWorker.register("/static/rakurs-sw.js",{scope:"/"}).catch(()=>{});}

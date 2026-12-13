@@ -9,7 +9,7 @@ def displayed(text, unit):
     return num("".join(text[:-len(unit)].split()).replace(",",".").replace("−","-"))
 
 
-def battery(page, responses):
+def battery(page, responses, *, include_day=True):
     page.goto(BASE+"/#/battery")
     tabs=page.locator(".battery-tabs")
     tabs.get_by_role("button", name="Планування заряду",exact=True).click()
@@ -54,6 +54,11 @@ def battery(page, responses):
     check(plan.nth(0).input_value()=="20" and plan.nth(2).input_value()=="20","shared inputs")
     emit("BATTERY_PAIR",batch=batch,watts=watts,soc=master,net_kw=kw,
          test_capacity_kwh=20,test_reserve_pct=20,dc_kwh=dc,duration=duration,physical_verified=False)
+    if include_day:battery_day(page)
+
+
+def battery_day(page):
+    tabs=page.locator(".battery-tabs")
     tabs.get_by_role("button", name="Енергетика",exact=True).click()
     analytics=page.locator(".battery-energy-analytics")
     check(analytics.locator("input[type=number]").input_value()=="20","analytics capacity")
