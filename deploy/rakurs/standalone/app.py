@@ -2233,7 +2233,8 @@ def hourly_battery_sample_rows(device_id,buckets):
     marks=",".join(["%s"]*len(BATTERY_STATS))
     return rows("WITH samples AS (SELECT TIMESTAMPDIFF(MICROSECOND,%s,m.observed_at_utc) DIV 3600000000 AS bucket,s.signal_key,CASE "
         "WHEN NOT (m.quality <=> 'good') THEN NULL "
-        "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_soc' AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_soh' AND s.unit='%%' AND m.ingest_source='rakurs_verified_decoder' AND m.value_decimal>0 AND m.value_decimal<=100 THEN m.value_decimal "
         "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
         "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal "
         "WHEN s.signal_key='battery_voltage' AND s.unit IN ('В','V') AND m.value_decimal>=0 THEN m.value_decimal "
@@ -2251,7 +2252,8 @@ def battery_sample_rows(device_id,buckets):
     return rows("WITH bounds AS ("+bounds+"), samples AS ("
         "SELECT b.bucket,s.signal_key,CASE "
         "WHEN NOT (m.quality <=> 'good') THEN NULL "
-        "WHEN s.signal_key IN ('battery_soc','battery_soh') AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_soc' AND s.unit=%s AND m.value_decimal BETWEEN 0 AND 100 THEN m.value_decimal "
+        "WHEN s.signal_key='battery_soh' AND s.unit='%%' AND m.ingest_source='rakurs_verified_decoder' AND m.value_decimal>0 AND m.value_decimal<=100 THEN m.value_decimal "
         "WHEN s.signal_key='battery_temperature' AND s.unit IN ('°C','°С') THEN m.value_decimal "
         "WHEN s.signal_key='battery_power' AND s.unit IN ('кВт','kW') THEN m.value_decimal "
         "WHEN s.signal_key='battery_voltage' AND s.unit IN ('В','V') AND m.value_decimal>=0 THEN m.value_decimal "
@@ -2447,6 +2449,7 @@ def battery_analytics():
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
             LOGGER.warning("Common energy estimate unavailable")
             report["common_energy_estimate"]=unavailable("archive_read_or_budget_unavailable")
+    report["capacity_basis"]="explicit_soc_0_100_scenario" if capacity is not None else None
     return jsonify(serialize({"period":period,"date":day.date().isoformat(),**report}))
 
 

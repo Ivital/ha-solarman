@@ -53,6 +53,47 @@ class BatteryStats(unittest.TestCase):
             self.assertEqual((result["pairs"],result["bms_frames"]),(1,0))
             self.assertIsNone(result["stats"]["charge_w"]["low"])
 
+    def test_time_statistics_and_closed_soc_excursion(self):
+        def pair(t,soc,w):
+            a=frame(t,w,0)
+            a["soc"]=D(soc)
+            return a,frame(t+1,0,0)
+        data=[pair(0,20,-1000),pair(10,25,-1000),pair(30,20,1000),
+              pair(100,0,0),pair(110,0,0)]
+        a,b=({i:p[j] for i,p in enumerate(data)} for j in (0,1))
+        r=ai.battery_statistics(a,b,{},T,T+timedelta(seconds=120))["time_statistics"]
+        soc=r["soc"]
+        self.assertEqual(soc["covered_seconds"],40)
+        self.assertEqual(soc["excluded_seconds"],80)
+        self.assertEqual(soc["mean"],D("16.875"))
+        self.assertEqual([x["seconds"] for x in soc["bands"]],[10,30,0,0,0])
+        self.assertEqual((soc["max_rise_pp"],soc["max_fall_pp"]),(5,5))
+        self.assertEqual(len(soc["cycles"]),1)
+        c=soc["cycles"][0]
+        self.assertEqual(c["depth_pp"],5)
+        self.assertAlmostEqual(c["charge_kwh"],D(15)/3600)
+        self.assertAlmostEqual(c["discharge_kwh"],D(5)/3600)
+        self.assertAlmostEqual(c["discharge_to_charge_pct"],D(100)/3)
+        self.assertEqual(r["statistics"]["net_w"]["mean"],-250)
+        self.assertIsNone(r["statistics"]["charge_a"]["mean"])
+        self.assertFalse(soc["physical_efficiency_verified"])
+
+    def test_time_statistics_rejected_duplicate_and_missing_barriers(self):
+        def t(s):return T+timedelta(seconds=s)
+        def v(s,w=100):return dict(soc=D(s),net_w=D(w))
+        points=[(t(0),v(0)),(t(10),v(100)),(t(20),{}),(t(30),v(40)),
+                (t(40),v(40)),(t(40),v(40)),(t(50),v(40)),
+                (t(100),v(80)),(t(110),v(80))]
+        r=ai.battery_time_statistics(points,T,t(120),("net_w",))
+        self.assertEqual(r["soc"]["covered_seconds"],20)
+        self.assertEqual([b["seconds"] for b in r["soc"]["bands"]],[2,2,2,2,12])
+        self.assertEqual(r["soc"]["cycles"],[])
+        self.assertEqual(r["statistics"]["net_w"]["mean"],100)
+        empty=ai.battery_time_statistics([],T,t(120),("net_w",))
+        self.assertIsNone(empty["statistics"]["net_w"]["mean"])
+        self.assertTrue(all(b["seconds"] is None for b in empty["soc"]["bands"]))
+        self.assertEqual(empty["soc"]["excluded_seconds"],120)
+
     def test_binding_revision_and_sparse_offsets(self):
         device = fixture(True)[0][0]
         for offsets in ([0,3],[0,1]):
