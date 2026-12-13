@@ -316,7 +316,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
   if(!devices?.length){host.textContent="Інвертори недоступні";return;}
   const stamps=devices.map(d=>Date.parse(d.values?.pv_power?.observed_at_utc)).filter(Number.isFinite);
   let day=sharedDay(stamps.length?Math.max(...stamps):Date.now());
-  let month=day.slice(0,7),monthRevision=0,dayRevision=0,frameRevision=0,timer,calendar={},capacities={};
+  let month=day.slice(0,7),monthRevision=0,dayRevision=0,frameRevision=0,timer,calendar={},capacities={},coverage={};
   const monthFormat=new Intl.DateTimeFormat("uk-UA",{month:"long",year:"numeric",timeZone:"UTC"});
   const calendarBox=element("details","solar-calendar"),monthTitle=element("summary","");
   calendarBox.open=window.innerWidth>760;
@@ -356,6 +356,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
       const value=calendarValue(row[slot]),capacity=Number(capacities[slot]);
       return "Deye №"+slot+" · "+(value!==null?pretty(value/(specific?capacity:1))+(specific?" кВт·год/кВтₚ":" кВт·год"):"—");
     }).join("     ");
+    const c=coverage[day];if(c)yieldLine.textContent+=" · завершено "+c.completed_hours+"/"+c.calendar_hours+" год · останні добові звіти, не підтверджений інтеграл";
   }
   function drawCalendar(){
     cells.replaceChildren();
@@ -369,11 +370,14 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
       const value=values.every(v=>v!==null)?values[0]+values[1]:null;
       const [a,b]=bounds(key),hours=(b-a)/3600000;
       const complete=[1,2].every(slot=>row[slot]&&Number.isFinite(Number(row[slot].hours))&&Number(row[slot].hours)===hours);
-      const incomplete=Object.keys(row).length>0 && (value===null||!complete);
+      const c=coverage[key],future=c?.state==="future",ongoing=c?.state==="ongoing";
+      const incomplete=c?!future&&(c.state==="missing"||c.state==="partial"||value===null&&!ongoing||Object.values(c.slots||{}).some(s=>s.missing_completed_hours>0)):Object.keys(row).length>0&&(value===null||!complete);
       const btn=element("button","solar-day"+(incomplete?" incomplete":""),String(date.getUTCDate()));
       btn.type="button";btn.setAttribute("aria-pressed",String(key===day));
-      if(value!==null)btn.style.setProperty("--heat",Math.round(12+65*Math.min(1,Math.max(0,value/peak)))+"%");
-      btn.title=key+" · "+(value===null?"—":pretty(value)+" кВт·год")+(incomplete?" · неповне погодинне покриття":"");
+      btn.dataset.coverageState=c?.state||"unknown";
+      if(value!==null&&!future)btn.style.setProperty("--heat",Math.round(12+65*Math.min(1,Math.max(0,value/peak)))+"%");
+      btn.title=key+" · "+(future?"майбутня доба":value===null?"—":pretty(value)+" кВт·год")+(ongoing?" · поточна доба":"")+(incomplete?" · неповне погодинне покриття":"")+(c&&!future?" · завершено "+c.completed_hours+"/"+c.calendar_hours+" год":"");
+      if(future)btn.disabled=true;
       btn.setAttribute("aria-label",btn.title);
       btn.onclick=()=>{day=key;chooseDay(key);drawCalendar();if(window.innerWidth<=760)calendarBox.open=false;loadDay();};
       cells.appendChild(btn);
@@ -382,13 +386,13 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
   async function loadMonth(){
     const rev=++monthRevision;
     monthTitle.textContent=monthFormat.format(new Date(month+"-01T12:00:00Z"));
-    calendar={};capacities={};cells.replaceChildren();note.textContent="Читання календаря…";
+    calendar={};capacities={};coverage={};cells.replaceChildren();note.textContent="Читання календаря…";
     if(day.startsWith(month))showYield();
     try{
       const result=await api("/solar/calendar?month="+month);
       if(!current(cycle)||rev!==monthRevision)return;
-      calendar=result.days||{};capacities=result.kwp||{};
-      note.textContent="Насиченість кольору — сумарний виробіток. Штрихування — неповне погодинне покриття.";
+      calendar=result.days||{};capacities=result.kwp||{};coverage=result.coverage||{};
+      note.textContent="Колір — сума останніх добових звітів Deye. Штрихування — пропуски завершених годин. Поточна доба не прирівнюється до завершеної; майбутні дні не є пропусками. Це не перевірений інтеграл енергії.";
     }catch(error){if(!current(cycle)||rev!==monthRevision)return;note.textContent="Календар недоступний. Оберіть дату для перегляду потужності.";}
     drawCalendar();if(day.startsWith(month))showYield();
   }
@@ -419,7 +423,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
           const installed=root.RakursV7Model.installedMppt(profile?.topology);
           if(!current(cycle)||frame!==frameRevision)return;
           trackers.replaceChildren(element("strong","solar-frame-time","MPPT · "+time(stamp)));
-          if(!installed)trackers.appendChild(element("small","subtle","Паспорт підключень недоступний. Показано технічні канали без підтвердження підключення."));
+          if(!installed){trackers.appendChild(element("small","subtle","Паспорт підключень недоступний. Непідтверджені MPPT не відображаються."));return;}
           for(const d of devices){
             const card=element("article","product-phase-card");
             card.appendChild(element("h3","","Deye №"+d.slot_no));
@@ -607,6 +611,9 @@ function renderWeatherStatus(cycle,host){
         const s=data[key]||{},tile=element("div","weather-stat");
         add(tile,element("small","",name),element("strong","",states[s.state]||"Недоступно"),element("small","subtle",key==="met"?(s.future_hours||0)+" год прогнозу · "+date(s.updated_at_utc):date(s.last_utc)+" · "+(s.rows??"—")+" год"));stats.appendChild(tile);
       }
+      const pv=data.pv_forecast;
+      if(pv){const tile=element("div","weather-stat"),providers={open_meteo_customer:"Open-Meteo",open_meteo_noncommercial:"Open-Meteo",noaa_gfs:"NOAA GFS"};
+        add(tile,element("small","","Незалежний PV · "+(pv.provider||providers[pv.configured_provider]||pv.configured_provider||"провайдер не налаштований")),element("strong","",states[pv.state]||(pv.state==="stale_or_unavailable"?"Кеш застарів або недоступний":"Недоступно")),element("small","subtle",(pv.common_hours??0)+" спільних год · "+date(pv.updated_at_utc)+(pv.refresh_error?" · помилка останнього оновлення":"")));tile.dataset.pvCacheState=pv.state||"unavailable";stats.appendChild(tile);}
       add(body,stats,element("p","subtle","Час Europe/Kyiv. Статус зчитується з локальних архівів і кешу без зовнішнього запиту. Ціль NASA: метеодані UTC −3 доби, випромінювання UTC −8 діб; CAMS: UTC −1 доба. Це налаштування імпортерів, не гарантія публікації."));
       const jobs=data.jobs||{},runStates={running:"Виконується",complete:"Завершено",partial:"Частковий імпорт",failed:"Помилка",interrupted:"Ймовірно перервано",not_recorded:"Ще не зареєстровано",unavailable:"Недоступно"};
       const runs=element("div","weather-stats");
@@ -1223,6 +1230,9 @@ function renderForecastAccuracy(cycle,host,archiveDay){
         const reasons={missing_pair_forecast:"немає прогнозу пари",different_forecast_issue:"різні випуски",physical_pair_unverified:"непідтверджена пара",missing_exact_counter_pair:"немає повних годин обох лічильників",counter_gap_over_300s:"пропуск або невідомий інтервал лічильника"};
         const rejected=Object.entries(site.excluded||{}).map(([k,v])=>(reasons[k]||k)+": "+v).join(" · ");
         if(rejected)out.appendChild(element("p","subtle","Виключено: "+rejected));
+        const daylight=site.daylight;
+        if(daylight){const ds=element("div","weather-stats");for(const [label,v,u] of [["Архів",daylight.archive_kwh,"кВт·год"],["Прогноз",daylight.forecast_kwh,"кВт·год"],["MAE",daylight.mae_kwh,"кВт·год"],["RMSE",daylight.rmse_kwh,"кВт·год"],["WAPE",daylight.wape_pct,"%"]]){const t=element("div","weather-stat");add(t,element("small","",label),element("strong","",fmt(v)+(v==null?"":" "+u)));ds.appendChild(t);}
+          add(out,element("h3","","Точність за світлий час доби"),element("p","subtle",daylight.state==="location_unavailable"?"Немає координат для геометричної оцінки.":daylight.matched_hours+" / "+daylight.completed_hours+" завершених годин із Сонцем над горизонтом (5-хвилинні геометричні проби). Нульові прогнози та вимірювання не виключаються."),ds);}
         const cal=site.calibration;
         if(cal) add(out,element("h3","","Готовність до калібрування"),element("p","subtle",(cal.state==="candidate_data_sufficient"?"Критерії обсягу кандидатних даних виконано.":"Недостатньо кандидатних даних.")+" Діб з додатними парами: "+cal.positive_matched_days+" / "+cal.minimum_positive_days+" · годин: "+cal.positive_matched_hours+" / "+cal.minimum_positive_hours+" · покриття додатного прогнозу: "+fmt(cal.predicted_positive_coverage_pct)+"% (мін. "+cal.minimum_predicted_positive_coverage_pct+"%). Автоматичне калібрування не виконується; фізичні межі та геометрія потребують перевірки."));
       }

@@ -2501,12 +2501,9 @@ def run():
                             chosen=panel.get_by_role("button",name="2026-11-24 · 18 кВт·год · неповне погодинне покриття")
                             chosen.click()
                             page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
-                            page.locator(".solar-tracker-row").first.wait_for()
+                            page.get_by_text("Паспорт підключень недоступний. Непідтверджені MPPT не відображаються.",exact=True).wait_for()
                             page.wait_for_selector(".solar-pane-technical .product-metric-catalog .metric")
-                            assert page.locator(".solar-tracker-row").count()==4
-                            assert "322 В" in page.locator(".solar-trackers").inner_text()
-                            assert page.locator(".solar-trackers [data-cursor-lag-us=\"543921\"]").count()==3
-                            assert "321 В" in page.locator(".solar-trackers").inner_text()
+                            assert page.locator(".solar-tracker-row").count()==0
                             page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                             panel.locator(".product-echarts[data-engine=echarts]").first.wait_for()
                             assert panel.locator(".product-echarts-canvas").first.evaluate("""el=>{const lines=echarts.getInstanceByDom(el).getOption().series.filter(s=>s.id.startsWith('line-'));return lines.length===2&&lines.every(s=>s.data.length>0)&&lines[0].data.map(p=>p[0]).join(',')===lines[1].data.map(p=>p[0]).join(',');}"""),"PV branches must share interval coordinates"

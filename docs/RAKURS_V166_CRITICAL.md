@@ -380,3 +380,10 @@ Candidate: explicit stored evidence availability filter and count for battery ca
 
 Candidate: exact per-key master module catalog state (missing/excluded/observed), correct JS group matcher, engineering/operational filtering, bounded read-only 25h report history for exact current mapping registers 220/221 (raw hex words) and 592 (Ah report), rejected gaps and evidence IDs retained, no alarm semantics/physical capacity claims. CI/live pending.
 Групи без записів — не нульові вимірювання. Після поіменного зіставлення очікується точний поділ відсутніх та неперевірених сигналів. Зміни кодів — архівні спостереження, не безперервний журнал подій. 592 — звіт уточненої ємності, не фізична ємність і не SOH.
+
+## Приймання #216 / сонячна аналітика: межі часу та джерел
+
+2026-12-13 80c6fd56 #216 main CI 49147173383/49147173341 deploy PASS, backup /var/backups/rakurs-web.4LW9W1Sz; RAKURS-V166-BMS_REPORT_HISTORY-20261213-203644-INs04TuE.log PASS: 200/200 catalog matched, all 200 missing, 228 states 17 recorded 200 missing 3 excluded 8 not_checked; reports 220=1789,221=1788,592=7992 valid, no rejected/truncated, first/last 0/0,0/0,424/424; browser errors=0 blocked=0. No physical meanings verified.
+
+Candidate: solar calendar completed-hour versus ongoing/future/missing coverage with last counter observation scope and cutoff, hides unconfirmed MPPT inspector inputs, local independent PV cache source health without provider requests, geometric daylight-only site forecast error metrics including zero forecasts; CI/runtime pending. No external provider activation or physical PV boundary claim.
+Календар показує останні добові звіти, не інтеграл. Нульові значення під час світлого часу не виключаються з оцінки похибки; геометрія Сонця використовується лише за наявності конфігурації місця. Не змінено провайдера, геометрію або фізичні налаштування.
