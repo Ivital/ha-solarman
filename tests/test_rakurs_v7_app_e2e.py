@@ -1401,6 +1401,7 @@ def run():
                 page.locator('.rv7-frame-balance[data-state="available"][data-estimated="true"]').wait_for(timeout=20000)
                 frame_balance=page.locator(".rv7-frame-balance")
                 assert "Узгоджена сума звітів" in frame_balance.inner_text()
+                assert frame_balance.get_attribute("data-batch-id")=="v100p_"+"a"*32
                 assert "1,304 кВт" in frame_balance.inner_text()
                 # pretty() uses maximumFractionDigits, not fixed decimals.
                 assert "GEN MASTER: 1 кВт" in frame_balance.inner_text(), frame_balance.inner_text()

@@ -1056,6 +1056,8 @@
     const balance=displayed.archive_pair_requested?M.archiveTopologyBalance(displayed.archive_pair):displayed.paired_mode?M.topologyBalance({...displayed,now_utc_ms:Date.now()}):
       exactBalance.state==="available"?exactBalance:provisional.state==="available"?provisional:exactBalance;
     frameQuality.dataset.state=balance.state;
+    if(displayed.live_pair)frameQuality.dataset.batchId=displayed.live_pair.batchId;
+    else delete frameQuality.dataset.batchId;
     frameQuality.dataset.estimated=String(balance.estimated===true);
     frameQuality.dataset.review=String(balance.review===true);
     const summary=h("div","rv7-frame-summary"),label=h("strong","",balance.estimated?"Орієнтовний баланс":"Миттєвий баланс"),note=h("small","rv7-frame-note");

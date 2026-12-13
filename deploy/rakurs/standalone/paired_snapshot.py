@@ -33,6 +33,9 @@ def batch_layout(batch):
 SOURCE = "rakurs_full_scan"
 DECODER = "rakurs_verified_decoder"
 FIELD_LAYOUT = {
+    # 586 is only present in the wide core. Legacy battery reads start at 587.
+    "p3_0153": (586, "°C"), "p3_0196": (604, "Hz"),
+    **{f"p3_{k:04d}": (604, "V" if k % 2 else "A") for k in range(225, 233)},
     "p3_0154": (587, "V"), "p3_0155": (587, "%"),
     "p3_0156": (587, "W"), "p3_0160": (587, "A"),
     "p3_0161": (587, "Ah"),
