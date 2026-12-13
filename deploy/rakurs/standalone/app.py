@@ -5747,6 +5747,101 @@ def latest_modbus_fields(device_id,*,field_key=None):
 
 
 
+# Archived configuration only; these are not the grid-state screening thresholds.
+GRID_PROTECTION_FIELDS = {
+    "p3_0055": (138, None, None),
+    "p3_0101": (180, "s", Decimal("65534")),
+    "p3_0102": (183, None, None),
+    "p3_0103": (185, "V", Decimal("400")),
+    "p3_0104": (186, "V", Decimal("400")),
+    "p3_0105": (187, "Hz", Decimal("70")),
+    "p3_0106": (188, "Hz", Decimal("70")),
+}
+
+
+def grid_protection_fields(records):
+    from .archive_integrity import selected_words
+    result = {}
+    for key, (address, unit, maximum) in GRID_PROTECTION_FIELDS.items():
+        matches = [r for r in records if r["field_key"] == key]
+        item = dict(address=address, unit=unit, state="missing", value=None,
+                    observed_at_utc=None, age_seconds=None, poll_id=None,
+                    frame_id=None, mapping_revision=None)
+        result[str(address)] = item
+        if not matches:
+            continue
+        if len(matches) != 1:
+            item["state"] = "ambiguous"
+            continue
+        row = matches[0]
+        item["state"] = "unverified"
+        if not row.get("binding_active") or not row.get("physical_verified"):
+            continue
+        if row.get("binding_fc") != 3 or selected_words(row) != [address] or row.get("unit") != unit:
+            item["state"] = "binding_mismatch"
+            continue
+        age = row.get("age_seconds")
+        if type(age) is not int or age < 0 or not isinstance(row.get("observed_at_utc"), datetime):
+            item["state"] = "invalid_timestamp"
+            continue
+        if (not all(type(row.get(k)) is int and row[k] > 0
+                    for k in ("evidence_poll_id","evidence_frame_id")) or
+                not re.fullmatch(r"[0-9a-f]{64}",str(row.get("evidence_mapping_revision","")))):
+            continue
+        item["state"] = "invalid_value"
+        if unit is None:
+            value = row.get("value_text")
+            if (not isinstance(value,str) or not re.fullmatch(r"[0-9a-fA-F]{4}",value)
+                    or row.get("value_decimal") is not None):
+                continue
+            value = value.upper()
+        else:
+            try:
+                value = Decimal(str(row.get("value_decimal")))
+                if (row.get("value_text") is not None or not value.is_finite()
+                        or not 0 <= value <= maximum
+                        or (unit == "s" and value != value.to_integral_value())):
+                    continue
+            except (ArithmeticError, ValueError, TypeError):
+                continue
+        item.update(state="fresh" if age <= 600 else "archived",
+                    value=value, age_seconds=age, observed_at_utc=row["observed_at_utc"],
+                    poll_id=row["evidence_poll_id"], frame_id=row["evidence_frame_id"],
+                    mapping_revision=row["evidence_mapping_revision"])
+    return result
+
+
+def grid_protection_comparisons(slots):
+    result = {}
+    for _,(address,unit,_) in GRID_PROTECTION_FIELDS.items():
+        key = str(address)
+        a,b = (slots.get(slot,{}).get(key,{}) for slot in ("1","2"))
+        fresh = a.get("state") == b.get("state") == "fresh"
+        result[key] = dict(state=("equal" if a["value"] == b["value"] else "different") if fresh else "unavailable",
+                           capture_skew_seconds=abs((a["observed_at_utc"]-b["observed_at_utc"]).total_seconds()) if fresh else None)
+    return result
+
+
+@app.get("/api/v1/grid/protection-settings")
+def grid_protection_settings():
+    slots = {}
+    for d in parallel_registered_devices():
+        slot = d["slot_no"]
+        if (slot not in (1,2) or d["device_key"] != f"deye_inverter_{slot}" or
+                d["kind"] != "inverter" or d["model"] != "SUN-20K-SG05LP3-EU-SM2" or
+                d["member_verified"] != 1 or d["transport_verified"] != 1):
+            continue
+        key = str(slot)
+        if key in slots:
+            raise ValueError("Duplicate verified grid protection slot")
+        slots[key] = grid_protection_fields(latest_modbus_fields(d["id"]))
+    return jsonify(serialize(dict(method="grid-protection-archive-v1", data_source="mysql",
+        slots=slots, comparisons=grid_protection_comparisons(slots), age_limit_seconds=600,
+        atomic_snapshot=False, voltage_basis_verified=False, firmware_semantics_verified=False,
+        physical_protection_verified=False, reconnect_observed=False,
+        history_thresholds_changed=False, control_commands=False)))
+
+
 # TOU is an observed configuration, not a forecast of grid availability.
 TOU_SETTINGS_KEYS = tuple(f"p3_{n:04d}" for n in (17,21,27,28,29,33,34,35,43,45,46,47,48,*range(65,96),161))
 TOU_BMS_KEYS = tuple(f"p3_{n:04d}" for n in range(113,126))
