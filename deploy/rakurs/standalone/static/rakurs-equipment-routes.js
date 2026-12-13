@@ -2082,6 +2082,74 @@ function gridTimelinePanel(data){
   return box;
 }
 
+// Read configuration on demand, independently of the selected historical day.
+function renderGridProtection(host,cycle){
+  const box=element("details","product-analytics grid-protection-settings"),out=element("div","");
+  const button=element("button","rv7-range","Прочитати налаштування");button.type="button";
+  add(box,element("summary","","Мережеві захисти · налаштування інверторів"),
+    element("p","subtle","Останні архівні налаштування, не історія вибраної доби. Не змінюють аналітичне вікно 180–260 В / 45–55 Гц."),
+    button,out);
+  host.appendChild(box);
+  const fields=[[138,"Код конфігурації напруги",null],[180,"Затримка повторного підключення","s"],
+    [183,"Код конфігурації частоти",null],[185,"Верхня межа напруги","V"],[186,"Нижня межа напруги","V"],
+    [187,"Верхня межа частоти","Hz"],[188,"Нижня межа частоти","Hz"]];
+  const units={s:"с",V:"В",Hz:"Гц"},states={fresh:"актуальний запис",archived:"застарілий запис",
+    missing:"немає запису",unverified:"непідтверджене походження",ambiguous:"неоднозначність",
+    binding_mismatch:"невідповідна прив’язка",invalid_timestamp:"некоректний час",invalid_value:"некоректне значення"};
+  let rev=0;
+  function reset(){rev++;button.disabled=false;out.textContent="Прочитайте поточні архівні налаштування.";}
+  reset();
+  box.addEventListener("toggle",()=>{if(!box.open)reset();});
+  button.onclick=async()=>{
+    const token=++rev;button.disabled=true;out.textContent="Читання MySQL…";
+    let report=null;
+    try{report=await api("/grid/protection-settings");}catch(_error){}
+    if(!current(cycle)||token!==rev)return;
+    button.disabled=false;
+    if(report?.method!=="grid-protection-archive-v1"||report.data_source!=="mysql"||
+      report.age_limit_seconds!==600||report.atomic_snapshot!==false||report.voltage_basis_verified!==false||
+      report.firmware_semantics_verified!==false||report.physical_protection_verified!==false||
+      report.reconnect_observed!==false||report.history_thresholds_changed!==false||report.control_commands!==false){
+      out.textContent="Налаштування недоступні або не відповідають контракту джерела.";return;
+    }
+    const table=element("table","data-table"),thead=element("thead",""),head=element("tr",""),tbody=element("tbody","");
+    for(const label of ["Параметр · FC03","Deye №1 · MASTER","Deye №2 · SLAVE","Зіставлення"])head.appendChild(element("th","",label));
+    thead.appendChild(head);add(table,thead,tbody);
+    for(const [address,label,unit] of fields){
+      const row=element("tr","");row.dataset.protectionAddress=String(address);
+      row.appendChild(element("td","",label+" · "+address));
+      for(const slot of ["1","2"]){
+        const r=report.slots?.[slot]?.[address],cell=element("td",""),age=r?.age_seconds;
+        cell.dataset.slot=slot;
+        const valid=r?.address===address&&r.unit===unit&&Number.isInteger(age)&&age>=0&&
+          ((r.state==="fresh"&&age<=600)||(r.state==="archived"&&age>600))&&
+          typeof r.value==="string"&&r.value!==""&&
+          (unit===null?/^[0-9A-F]{4}$/.test(r.value):Number.isFinite(Number(r.value))&&Number(r.value)>=0)&&
+          Number.isInteger(r.poll_id)&&r.poll_id>0&&Number.isInteger(r.frame_id)&&r.frame_id>0&&
+          /^[0-9a-f]{64}$/.test(r.mapping_revision)&&Number.isFinite(Date.parse(r.observed_at_utc));
+        cell.dataset.state=valid?r.state:(states[r?.state]&&r.state!=="fresh"&&r.state!=="archived"?r.state:"missing");
+        if(valid){
+          cell.dataset.value=r.value;cell.dataset.frameId=String(r.frame_id);
+          add(cell,element("strong","",unit===null?"0x"+r.value:pretty(Number(r.value),unit==="Hz"?2:unit==="V"?1:0)+" "+units[unit]),
+            element("div","subtle",states[r.state]+" · "+time(r.observed_at_utc)+" · кадр "+r.frame_id));
+        }else cell.textContent="— · "+states[cell.dataset.state];
+        row.appendChild(cell);
+      }
+      const [a,b]=Array.from(row.querySelectorAll("[data-slot]")),comparison=report.comparisons?.[address];
+      const both=a.dataset.state==="fresh"&&b.dataset.state==="fresh";
+      const equal=both&&(unit===null?a.dataset.value===b.dataset.value:Number(a.dataset.value)===Number(b.dataset.value));
+      const state=both&&(comparison?.state===(equal?"equal":"different"))?(equal?"equal":"different"):"unavailable";
+      const cell=element("td","",state==="equal"?"Збігаються":state==="different"?"Різні":"Не зіставлено");
+      cell.dataset.comparison=state;
+      if(state!=="unavailable"&&Number.isFinite(Number(comparison.capture_skew_seconds))&&comparison.capture_skew_seconds!=null)
+        cell.appendChild(element("div","subtle","Розбіжність часу "+pretty(Number(comparison.capture_skew_seconds),2)+" с"));
+      row.appendChild(cell);tbody.appendChild(row);
+    }
+    const wrap=element("div","table-wrap");wrap.appendChild(table);
+    out.replaceChildren(wrap,element("p","subtle","Затримка — налаштоване значення, не таймер фактичного підключення. Наявність напруги, очікування повторного підключення і робота від мережі — різні стани. Основа виміру напруги, семантика прошивки, спрацювання захистів та час повторного підключення фізично не підтверджені."));
+  };
+}
+
 async function renderGridDay(host,cycle,devices){
   const device=devices?.find(d=>Number(d.slot_no)===1)||devices?.[0];
   if(!device){host.textContent="Немає зареєстрованого інвертора.";return;}
@@ -2092,6 +2160,7 @@ async function renderGridDay(host,cycle,devices){
   const peak=element("button","rv7-range","Найбільша різниця між фазами");peak.type="button";peak.disabled=true;
   const body=element("div","grid-day-body");
   controls.appendChild(peak);add(head,element("h2","","Напруга трьох фаз"),controls);add(host,head,body);
+  renderGridProtection(host,cycle);
   const ctBox=element("details","product-analytics grid-ct-evidence");
   const ctControls=element("div","grid-day-controls"),ctBody=element("div","");
   const ctWindow=settingsField(ctControls,"Інтервал за Києвом","0","select",[["0","00:00–06:00"],["1","06:00–12:00"],["2","12:00–18:00"],["3","18:00–24:00"]]);
