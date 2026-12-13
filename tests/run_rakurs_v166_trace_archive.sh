@@ -11,6 +11,8 @@ test "$(git rev-parse HEAD)" = "$base"
 git merge-base --is-ancestor "$base" "$sha"
 git diff --quiet "$base" "$sha" -- deploy/rakurs
 report=$(mktemp "$HOME/RAKURS-V166-ARCHIVE-$(date +%Y%m%d-%H%M%S)-XXXXXXXX.log")
+state="$HOME/RAKURS-V166-ARCHIVE-$sha.checkpoint"
+[[ ! -L "$state" && ( ! -e "$state" || ( -f "$state" && -O "$state" ) ) ]]
 tmp=$(mktemp -d /tmp/rakurs-archive.XXXXXXXX)
 finish(){
     local rc=$?
@@ -18,6 +20,7 @@ finish(){
     if [[ $rc != 0 ]]; then
         echo "RAKURS_V166_ARCHIVE=REVIEW G7=OPEN" | tee -a "$report"
     fi
+    if [[ -s "$state" ]]; then echo "CHECKPOINT=$state"; fi
     echo "REPORT=$report"
     echo "EXIT_STATUS=$rc"
 }
@@ -30,6 +33,6 @@ sudo -n -u rakurs env PYTHONPATH="$tmp/deploy/rakurs" \
     RAKURS_MYSQL_REQUIRE_TLS=1 RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem \
     RAKURS_DB_USER=rakurs_web RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password \
     RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret \
-    timeout -k 2s 58s /var/lib/rakurs/.venv/bin/python -P -B -u \
-    "$tmp/tests/manual_rakurs_v166_trace.py" --resume-204 </dev/null 2>&1 | tee -a "$report"
+    timeout -k 2s 165s /var/lib/rakurs/.venv/bin/python -P -B -u \
+    "$tmp/tests/manual_rakurs_v166_trace.py" --resume-204 "$sha" <> "$state" 2>&1 | tee -a "$report"
 echo "RAKURS_V166_ARCHIVE=PASS G7=OPEN" | tee -a "$report"

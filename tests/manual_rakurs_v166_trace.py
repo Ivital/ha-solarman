@@ -234,13 +234,34 @@ def same_record(x,row,salt):
             x["digest"]==digest(salt,row["sample_decimal"],row["sample_text"]))
 
 
+def classify(row,slot):
+    from standalone.archive_integrity import extended_outcome
+    if row["requested_count"] is None:
+        row["requested_count"]=0
+    outcome=extended_outcome(row,slot)
+    reason=None
+    if outcome=="unverified":
+        reason=("fingerprint_missing" if not row["fingerprint_poll_id"] else
+                "multi_request" if row["request_count"]!=1 else
+                "missing_request" if not row["request_bytes"] else "metadata_or_wire")
+    return row["start_address"],row["requested_count"],outcome,reason
+
+
 def summarize_history(fields,records,slot):
+    return summarize_checked(fields,[(r["captured_at_utc"],*classify(r,slot)) for r in records],slot)
+
+
+def summarize_checked(fields,rows,slot):
     from standalone.archive_integrity import extended_summary,register_numbers,MODULE_NAME
     fields=[f for f in fields if MODULE_NAME.fullmatch(f["group_name"])]
-    report=extended_summary(fields,records,slot)
-    spans=[set(range(r["start"],r["start"]+r["count"])) for r in report["ranges"]]
+    report=extended_summary(fields,[],slot)
+    tried={(a,n) for _,a,n,state,_ in rows if state!="unverified"}
+    good={(a,n) for _,a,n,state,_ in rows if state=="ok"}
+    spans=[set(range(a,a+n)) for a,n in tried]
+    successful=[set(range(a,a+n)) for a,n in good]
     attempts=set().union(*spans)
-    complete={k for m in report["modules"] for k in m["complete_field_keys"]}
+    complete={f["field_key"] for f in fields
+              if any(set(register_numbers(f["registers_json"]))<=span for span in successful)}
     all_words=set().union(*(m["addresses"] for m in report["modules"]))
     require(len(report["modules"])==20 and len(all_words)==540,"module catalog")
     metrics={}
@@ -250,10 +271,10 @@ def summarize_history(fields,records,slot):
         metrics[label]=dict(attempted=sum(any(set(register_numbers(f["registers_json"]))<=span for span in spans)
                                              for f in subset),
                             answered=sum(f["field_key"] in complete for f in subset))
-    return dict(observed=report["frames"],outcomes=report["outcomes"],candidate_addresses=len(attempts),
+    return dict(observed=len(rows),outcomes=Counter(r[3] for r in rows),candidate_addresses=len(attempts),
                 module_addresses=len(all_words & attempts),module_not_attempted=len(all_words-attempts),
-                answered_addresses=report["answered_words"],complete_fields=len(complete),metrics=metrics,
-                last_verified_attempt_utc=max((r["last_at"] for r in report["ranges"]),default=None),
+                answered_addresses=len(set().union(*successful)),complete_fields=len(complete),metrics=metrics,
+                last_verified_attempt_utc=max((r[0] for r in rows if r[3]!="unverified"),default=None),
                 protocol_support_verified=False,module_identity_verified=False)
 
 
@@ -263,7 +284,9 @@ BOUNDS_SQL="""SELECT /*+ MAX_EXECUTION_TIME(1600) */ COUNT(*) AS n,
     MIN(id) AS first_id, MAX(id) AS last_id
     FROM rakurs_modbus_frames FORCE INDEX (ix_modbus_frames_device_time)
     WHERE device_id=%s AND captured_at_utc>=%s AND captured_at_utc<%s"""
-CANDIDATE_SQL="""SELECT /*+ MAX_EXECUTION_TIME(1600) */ id AS frame_id,device_id,captured_at_utc
+CANDIDATE_SQL="""SELECT /*+ MAX_EXECUTION_TIME(1600) */ id AS frame_id,device_id,captured_at_utc,
+    SHA2(JSON_ARRAY(poll_id,sequence_no,start_address,requested_count,status,exception_code,error_code,
+                    HEX(request_bytes),HEX(response_bytes)),256) AS frame_digest
     FROM rakurs_modbus_frames FORCE INDEX (PRIMARY)
     WHERE id>=%s AND id<%s AND device_id IN (1,2)
       AND captured_at_utc>=%s AND captured_at_utc<%s
@@ -295,7 +318,9 @@ class ArchiveReader:
         self.deadline=self.begin+budget
         self.reads=Counter()
         self.timeouts=Counter()
-        self.sizes={"scan":8192,"details":32,"words":32}
+        self.sizes={"scan":32768,"details":192,"words":192}
+        self.seconds=Counter()
+        self.seals={}
         self.stage=None
         self.batch=0
 
@@ -304,6 +329,7 @@ class ArchiveReader:
         if monotonic()>=self.deadline:
             raise Incomplete("deadline")
         self.reads[stage]+=1
+        started=monotonic()
         try:
             result=self.query(sql,args)
         except Exception as exc:
@@ -315,8 +341,8 @@ class ArchiveReader:
             if stage in self.sizes:
                 self.sizes[stage]=min(self.sizes[stage],max(1,size//2))
             return None
-        if monotonic()>self.deadline:
-            raise Incomplete("deadline")
+        finally:
+            self.seconds[stage]+=monotonic()-started
         return result
 
     def bounds(self,slot,start,end):
@@ -332,6 +358,7 @@ class ArchiveReader:
             yield row["first_id"],row["last_id"]+1,row["n"]
 
     def candidates(self,lo,hi):
+        self.seals.clear()
         ids={}
         counts=Counter()
         bounds=[]
@@ -366,6 +393,7 @@ class ArchiveReader:
                 for r in rows:
                     fid,slot,t=r["frame_id"],r["device_id"],r["captured_at_utc"]
                     require(a<=fid<stop and fid not in ids and slot in totals and lo<=t<hi,"candidate scope")
+                    self.seals[fid]=r["frame_digest"]
                     ids[fid]=(slot,t)
                     counts[slot]+=1
                     if counts[slot]>24000:
@@ -414,8 +442,73 @@ class ArchiveReader:
                 yield r
 
 
-def history(web,now):
-    from standalone.archive_integrity import extended_outcome
+def archive_key(*parts):
+    return hashlib.sha256(json.dumps(parts,sort_keys=True,default=str,separators=(",",":")).encode()).hexdigest()
+
+
+class Journal:
+    """Local operator-owned file. Store decisions only, never wire payloads."""
+    def __init__(self,file,key):
+        self.file=file
+        self.key=key
+
+    def append(self,batch):
+        line=json.dumps([archive_key(self.key,batch),batch],separators=(",",":"))
+        self.file.write(line.encode()+b"\n")
+        self.file.flush()
+        os.fsync(self.file.fileno())
+
+    def recover(self,ids):
+        self.file.seek(0)
+        results={}
+        while True:
+            pos=self.file.tell()
+            line=self.file.readline(128*1024)
+            if not line:
+                return results
+            try:
+                if not line.endswith(b"\n"):
+                    raise ValueError
+                seal,batch=json.loads(line)
+                if not isinstance(batch,list) or not 1<=len(batch)<=192 or seal!=archive_key(self.key,batch):
+                    raise ValueError
+                part={}
+                for fid,start,count,state,why in batch:
+                    if fid not in ids or fid in results or fid in part or (state=="unverified")!=bool(why):
+                        raise ValueError
+                    part[fid]=(start,count,state,why)
+                results.update(part)
+            except (TypeError,ValueError):
+                self.file.seek(pos)
+                self.file.truncate()
+                emit("EXTENDED_RESET",kept=len(results),reason="changed_scope_or_invalid_record")
+                return results
+
+
+def read_checked(reader,ids,results,journal):
+    if journal:
+        results.update(journal.recover(ids))
+    emit("EXTENDED_RESUME",cached=len(results),pending=len(ids)-len(results),
+         multiple_snapshots=bool(results))
+    batch=[]
+    for row in reader.records({k:v for k,v in ids.items() if k not in results}):
+        fid=row["frame_id"]
+        results[fid]=classify(row,row["device_id"])
+        if journal:
+            batch.append([fid,*results[fid]])
+            if len(batch)==192:
+                journal.append(batch)
+                batch=[]
+        if len(results)%768==0 or len(results)==len(ids):
+            emit("EXTENDED_PROGRESS",checked=len(results),expected=len(ids),
+                 elapsed_ms=round(1000*(monotonic()-reader.begin)))
+    if batch:
+        journal.append(batch)
+    if results.keys()!=ids.keys():
+        raise Incomplete("missing_classifications")
+
+
+def history(web,now,file=None,source=None):
     fields=web.rows("SELECT field_key,field_name,group_name,registers_json FROM rakurs_modbus_fields "
                     "WHERE group_name LIKE %s ORDER BY id LIMIT 701",("Battery %",))
     require(len(fields)<=700,"catalog overflow")
@@ -426,44 +519,42 @@ def history(web,now):
     lo=datetime.combine(first,datetime.min.time(),KYIV).astimezone(timezone.utc).replace(tzinfo=None)
     emit("EXTENDED_PERIOD",first_kyiv=first,from_utc=lo,until_exclusive_utc=now,current_day_partial=True,
          source="stored_fc03_start_10000_19999",days=14)
-    reader=ArchiveReader(web.rows)
-    records={1:[],2:[]}
+    reader=ArchiveReader(web.rows,budget=150 if file else 48)
+    results={}
+    ids={}
     try:
         ids,totals=reader.candidates(lo,now)
-        for slot in records:
+        for slot in (1,2):
             counts=Counter(str(t.replace(tzinfo=timezone.utc).astimezone(KYIV).date())
                            for device,t in ids.values() if device==slot)
             daily={day:counts[day] if n else None for day,n in totals[slot].items()}
             emit("EXTENDED_INDEX",slot=slot,all_frames=sum(totals[slot].values()),
                  observed=sum(counts.values()),daily=daily,days_without_frames=sum(not n for n in totals[slot].values()))
-        for row in reader.records(ids):
-            records[row["device_id"]].append(row)
+        journal=Journal(file,archive_key(source,lo,now,fields,settings,totals,ids,reader.seals)) if file else None
+        read_checked(reader,ids,results,journal)
         unknown=0
         for config in settings:
             slot=config["device_id"]
-            rows=sorted(records[slot],key=lambda r:(r["captured_at_utc"],r["frame_id"]))
             if not sum(totals[slot].values()):
                 raise Incomplete("no_archive_slot_"+str(slot))
-            for row in rows:
-                if row["requested_count"] is None:
-                    row["requested_count"]=0
-            result=summarize_history(fields,rows,slot)
-            issues=Counter()
-            for r in rows:
-                if extended_outcome(r,slot)=="unverified":
-                    why=("fingerprint_missing" if not r["fingerprint_poll_id"] else
-                         "multi_request" if r["request_count"]!=1 else
-                         "missing_request" if not r["request_bytes"] else "metadata_or_wire")
-                    issues[why]+=1
+            rows=[(t,*results[fid]) for fid,(device,t) in ids.items() if device==slot]
+            result=summarize_checked(fields,rows,slot)
+            issues=Counter(r[4] for r in rows if r[4])
+            daily=defaultdict(Counter)
+            for stamp,_,_,state,_ in rows:
+                daily[str(stamp.replace(tzinfo=timezone.utc).astimezone(KYIV).date())][state]+=1
             unknown+=sum(issues.values())
             emit("EXTENDED_HISTORY",slot=slot,transport=config["transport"],enabled=config["enabled"],
-                 connection_verified=config["verified_connection"],unconfirmed=issues,
-                 last_observed_utc=rows[-1]["captured_at_utc"] if rows else None,**result)
+                 connection_verified=config["verified_connection"],unconfirmed=issues,daily_outcomes=daily,
+                 last_observed_utc=max((r[0] for r in rows),default=None),**result)
+        if file:
+            file.truncate(0)  # Complete report emitted. Never keep a stale verdict for later runs.
         if unknown:
             raise Incomplete("unverified_historical_requests")
     finally:
         emit("EXTENDED_READS",reads=reader.reads,timeouts=reader.timeouts,final_sizes=reader.sizes,
-             last_stage=reader.stage,last_size=reader.batch,processed={s:len(rows) for s,rows in records.items()},
+             last_stage=reader.stage,last_size=reader.batch,processed=Counter(ids[k][0] for k in results),
+             stage_ms={k:round(v*1000) for k,v in reader.seconds.items()},
              elapsed_ms=round(1000*(monotonic()-reader.begin)))
 
 
@@ -484,7 +575,16 @@ def database(mode):
                         cutoff=datetime(2026,12,13,15,16,51,723111)
                         require(cutoff<=now,"cutoff after database clock")
                         now=cutoff
-                    history(web,now)
+                    if mode=="--resume-204" and len(sys.argv)==3:
+                        import fcntl
+                        with os.fdopen(os.dup(0),"r+b") as file:
+                            try:
+                                fcntl.flock(file,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                            except BlockingIOError:
+                                raise Incomplete("already_running") from None
+                            history(web,now,file,sys.argv[2])
+                    else:
+                        history(web,now)
                 else:
                     data=json.load(sys.stdin)
                     require(all(datetime.fromisoformat(x["at"]).replace(tzinfo=None)<=now for x in data["proof"]),"future")
