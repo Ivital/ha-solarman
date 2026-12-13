@@ -135,10 +135,122 @@ async function renderStateTimeline(host,cycle){
   period.onchange=refresh;await refresh();
 }
 
+function renderChannelHistory(box,cycle){
+  const journal=element("details","channel-journal"), controls=element("div","product-analytics-controls");
+  const day=element("input",""), slot=element("select",""), status=element("select","");
+  const results=element("div","channel-results"), detail=element("div","channel-detail");
+  const button=text=>{const b=element("button","more-button",text);b.type="button";return b;};
+  const read=button("Завантажити"), download=button("Експорт CSV");
+  function choices(select,label,items){
+    select.setAttribute("aria-label",label);
+    for(const [value,text] of items){const o=element("option","",text);o.value=value;select.appendChild(o);}
+  }
+  day.type="date";day.required=true;day.setAttribute("aria-label","Доба опитувань за Києвом");
+  day.max=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Kyiv"}).format(new Date());
+  day.value=day.max;
+  choices(slot,"Канал опитування",[["","Обидва інвертори"],["1","Deye №1"],["2","Deye №2"]]);
+  choices(status,"Стан серії збоїв",[["","Усі серії"],["success_observed","Є наступна відповідь"],["unconfirmed","Відновлення не підтверджено"]]);
+  download.disabled=true;
+  add(controls,day,read,slot,status,download);
+  add(journal,element("summary","","Зв’язок з інверторами за добу"),
+    element("p","subtle","Парні запити потужності 584–708 за київську добу. Послідовні збої з інтервалом до 45 с об’єднано. Успіх означає підтверджену відповідь в архіві. Стан обладнання оцінюється окремо. Час наведено за Києвом, у CSV — за UTC."),
+    controls,detail,results);
+  box.appendChild(journal);
+  let revision=0,report=null,filtered=[];
+  function describe(code){
+    const labels={TCP_RECEIVE_TIMEOUT:"Час очікування відповіді вичерпано",TCP_CONNECT_TIMEOUT:"Час підключення вичерпано",
+      TCP_SEND_TIMEOUT:"Час передавання вичерпано",modbus_exception:"Виняток Modbus",frame_error:"Помилка кадру",
+      fingerprint_missing:"Немає відбитка опитування",frame_missing:"Немає кадру",timeout:"Перевищено час очікування",
+      poll_incomplete:"Неповне опитування",invalid_frame:"Невідповідний кадр",invalid_source:"Невідповідне джерело"};
+    return labels[code]||(/ECONNRESET$/.test(code)?"З’єднання скинуто":code);
+  }
+  async function inspect(item,host,b){
+    const at=Date.parse(item.start),token=revision;
+    const args=new URLSearchParams({start:new Date(at-30000).toISOString(),end:new Date(at+30000).toISOString()});
+    b.disabled=true;host.textContent="Читання первинного архіву…";
+    try{
+      const data=await api("/archive/gaps?"+args);
+      if(!current(cycle)||token!==revision||!host.isConnected)return;
+      const batch=data.batches?.find(row=>row.batch_id===item.first_uid.slice(0,-3));
+      const failure=batch?.failures?.find(f=>f.poll_id===item.first_poll_id&&f.slot===item.slot&&f.frame_id===item.first_frame_id);
+      if(data.data_source!=="mysql"||!failure)throw Error();
+      host.textContent="Опитування №"+failure.poll_id+" · "+(failure.frame_id?"кадр №"+failure.frame_id:"кадр відсутній")+
+        " · регістр "+failure.address+" · "+failure.reason+" · "+item.first_uid;
+      host.dataset.poll=String(failure.poll_id);
+    }catch(_){if(current(cycle)&&token===revision)host.textContent="Збіг за опитуванням і кадром не підтверджено.";}
+    finally{b.disabled=false;}
+  }
+  function draw(){
+    clear(results);filtered=[];download.disabled=true;
+    if(!report)return;
+    const bySlot=row=>!slot.value||String(row.slot)===slot.value;
+    for(const s of report.slots.filter(bySlot)){
+      const rate=s.observed?(100*s.accepted/s.observed).toFixed(2).replace(".",",")+" %":"";
+      const text=s.observed?s.accepted+" із "+s.observed+" успішних ("+rate+") · відхилено "+s.rejected+
+        " · серій "+s.runs+" · пауз понад 45 с між відповідями "+s.gaps_gt_45s+
+        (s.longest_gap_s?" · найдовша "+s.longest_gap_s.toFixed(2)+" с":""):"Немає записів за обрану добу";
+      const row=element("p","channel-total","Deye №"+s.slot+" · "+text);row.dataset.slot=String(s.slot);results.appendChild(row);
+    }
+    const p=report.pair;
+    if(!slot.value&&p.common)results.appendChild(element("p","subtle","Спільних пар "+p.common+" · понад "+p.limit_s+
+      " с — "+p.late+" · зворотний порядок — "+p.reversed+" · без пари у №1 — "+p.only_1+" · у №2 — "+p.only_2));
+    filtered=report.incidents.filter(item=>bySlot(item)&&(!status.value||item.state===status.value));
+    download.disabled=!filtered.length;
+    if(!filtered.length){
+      results.appendChild(element("p","subtle","За вибраними фільтрами серій збоїв немає."));return;
+    }
+    results.appendChild(element("p","subtle","Серій у вибірці та CSV — "+filtered.length));
+    let offset=0;
+    const more=button("Показати ще");
+    function append(){
+      more.remove();
+      for(const item of filtered.slice(offset,offset+12)){
+        const row=element("article","event-row event-warning channel-incident"),info=element("div","event-description");
+        const inspectButton=button("Перший запит"), proof=element("small","subtle");
+        row.dataset.poll=String(item.first_poll_id);
+        inspectButton.onclick=()=>inspect(item,proof,inspectButton);
+        const reasons=Object.entries(item.reasons).map(([k,n])=>describe(k)+" × "+n).join(" · ");
+        const span=time(item.start)+(item.last!==item.start?" — "+time(item.last):"");
+        add(info,element("strong","","Deye №"+item.slot+" · "+reasons),element("small","",span),
+          element("small","",item.next_success?"Наступна успішна відповідь "+time(item.next_success):"У межах серії та вибірки відновлення не підтверджено"),proof);
+        add(row,element("span","event-mark","●"),info,inspectButton);
+        results.appendChild(row);
+      }
+      offset+=12;if(offset<filtered.length)results.appendChild(more);
+    }
+    more.onclick=append;append();
+  }
+  day.onchange=()=>{revision++;report=null;draw();read.disabled=false;detail.textContent="Завантажте обрану добу.";};
+  slot.onchange=status.onchange=draw;
+  read.onclick=async()=>{
+    if(!day.value||!day.checkValidity()){day.reportValidity();return;}
+    const token=++revision,chosen=day.value;
+    report=null;draw();read.disabled=true;detail.textContent="Читання журналу…";
+    try{
+      const r=await api("/alerts/channels?day="+encodeURIComponent(chosen));
+      if(!current(cycle)||revision!==token)return;
+      if(r.data_source!=="mysql"||r.day!==chosen||r.scope!=="wide_power_poll_metadata_v1"||!["available","empty"].includes(r.state))throw Error();
+      report=r;detail.textContent=r.complete_day?"Архів за "+chosen:"Дані до "+time(r.end);
+      draw();
+    }catch(_){if(current(cycle)&&revision===token){report=null;draw();detail.textContent="Не вдалося завантажити журнал опитувань.";}}
+    finally{if(revision===token)read.disabled=false;}
+  };
+  download.onclick=()=>{
+    if(!report||!filtered.length)return;
+    const rows=[["slot","start_utc","last_failure_utc","next_success_utc","state","attempts","reasons","first_uid","poll_id","frame_id"]];
+    for(const item of filtered)rows.push([item.slot,item.start,item.last,item.next_success||"",item.state,item.attempts,
+      Object.entries(item.reasons).map(([k,n])=>k+"="+n).join("|"),item.first_uid,item.first_poll_id,item.first_frame_id??""]);
+    const csv=rows.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(",")).join("\r\n")+"\r\n";
+    const url=URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8"})),a=document.createElement("a");
+    a.href=url;a.download="rakurs-channels-"+report.day+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+}
+
 function renderAlertCenter(cycle){
   const box=element("section","product-analytics product-alert-center");box.appendChild(element("h2","","Оперативна діагностика"));
   const body=element("div","");box.appendChild(body);main.appendChild(box);
   const refresh=element("button","more-button","Оновити стан");refresh.type="button";box.appendChild(refresh);
+  renderChannelHistory(box,cycle);
   let revision=0;
   async function load(){
     const token=++revision;refresh.disabled=true;
@@ -146,6 +258,15 @@ function renderAlertCenter(cycle){
       const data=await api("/alerts");if(!current(cycle)||token!==revision)return;clear(body);
       const recent=data.state==="running",labels={running:"Монітор працює",stale:"Монітор не оновлюється",not_installed:"Фоновий монітор не встановлено",unavailable:"Стан монітора недоступний"};
       add(body,element("strong","",labels[data.state]||"Стан невідомий"),element("p","subtle",data.checked_at_utc?"Перевірено: "+time(data.checked_at_utc):"Немає завершеного циклу"));
+      if(recent&&data.pipeline?.window_seconds===300){
+        const channel={fresh:"є свіжа відповідь",failed:"останнє опитування невдале",stale_or_absent:"немає свіжої відповіді",unverified:"немає підтвердження",overflow:"перевищено ліміт"};
+        const decoder={on_time:"вчасно",delayed:"затримка",evidence_missing:"немає підтвердження",probe_failed:"перевірка недоступна"};
+        for(const s of data.pipeline.slots||[]){
+          const count=s.polls?" · за 5 хв невдалих "+s.failed_polls+" із "+s.polls+" · серій "+s.failure_runs:"";
+          body.appendChild(element("p","subtle channel-current","Deye №"+s.slot+" · "+(channel[s.state]||"стан невідомий")+count+
+            " · обробка PV — "+(decoder[s.decoder?.state]||"стан невідомий")));
+        }
+      }
       const phase={normal:"Норма",pending:"Очікування затримки",active:"Активний епізод",unknown:"Немає даних"};
       for(const r of data.rules||[]){const row=element("div","product-energy-row");add(row,element("span","",r.label),element("strong","",recent?(phase[r.phase]||"Невідомо"):"Стан застарів"));if(r.start)row.appendChild(element("small","subtle","Початок: "+time(r.start)));body.appendChild(row);}
       const events=element("details","");events.appendChild(element("summary","","Останні переходи стану"));
@@ -167,16 +288,15 @@ async function renderEvents(cycle) {
   const deviceCard = element("div", "event-count-card");
   const batchCard = element("div", "event-count-card");
   add(deviceCard, element("strong", "", "…"),
-    element("span", "", "Записи вибірки обладнання"));
+    element("span", "", "Записи журналу пристроїв"));
   add(batchCard, element("strong", "", "…"),
     element("span", "", "Операції завантаження"));
   add(summary, deviceCard, batchCard);
   main.appendChild(summary);
 
-  const eventPanel = panel("Події обладнання",
-    "Фактичні записи журналу пристрою. Звичайні вимірювання не вважаються аваріями.");
+  const eventPanel = panel("Події обладнання та зв’язку",
+    "Збої обміну Modbus позначено окремо від повідомлень обладнання.");
   const deviceBody = element("div", "events-list");
-  eventPanel.appendChild(deviceBody);
   main.appendChild(eventPanel);
 
   const batchPanel = panel("Історія завантажень",
@@ -193,7 +313,7 @@ async function renderEvents(cycle) {
   for(const [v,l] of [["","Усі рівні"],["critical","Аварії"],["warning","Попередження"],["info","Інформація"]])opt(severity,v,l);
   opt(device,"","Усі пристрої");for(const [v,l] of [["","Увесь час"],["24","24 години"],["168","7 діб"],["720","30 діб"]])opt(period,v,l);
   const previous=element("button","more-button","Назад"),next=element("button","more-button","Далі");previous.type=next.type="button";previous.disabled=true;next.disabled=true;
-  add(filters,severity,device,period,previous,next);eventPanel.appendChild(filters);
+  add(filters,severity,device,period,previous,next);add(eventPanel,filters,deviceBody);
   let offset=0,revision=0,anchor=Date.now();
   async function loadEvents(){const token=++revision;const query=new URLSearchParams({limit:"50",offset:String(offset),end:new Date(anchor).toISOString()});previous.disabled=next.disabled=true;if(severity.value)query.set("severity",severity.value);if(device.value)query.set("device",device.value);if(period.value)query.set("start",new Date(anchor-Number(period.value)*3600000).toISOString());
   const events=await api("/events?"+query.toString()).then(value=>({status:"fulfilled",value}),()=>({status:"rejected"}));
@@ -216,7 +336,9 @@ async function renderEvents(cycle) {
         "critical" : /^(warning|warn)$/.test(level) ? "warning" : "info");
       const marker = element("span", "event-mark", "●");
       const info = element("div", "event-description");
-      add(info, element("strong", "", record.message || record.event_code || "Подія"),
+      const transport=/^MODBUS_(TIMEOUT|ERROR|EXCEPTION)$/.test(record.event_code);
+      const caption=transport?"Обмін Modbus · ":"";
+      add(info, element("strong", "", caption+(record.message || record.event_code || "Подія")),
         element("small", "", (record.event_code || "Без коду") +
           " · " + displayDeviceKey(record.device_key)));
       const stamp = element("div", "event-stamp");

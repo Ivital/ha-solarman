@@ -449,6 +449,12 @@ assert evidence["poll_uid"] == uid+"_02" and evidence["frame_id"] == row["frame_
 assert evidence["fingerprint_poll_id"] is None and evidence["frame_status"] == "ok"
 assert poll_details(query, ["v100p_"+"e"*32]) == []
 print("INTEGRATION_MYSQL_V166_EXACT_POLL_DIAGNOSTICS=PASS")
+from standalone.archive_integrity import channel_rows
+attempt, = channel_rows(query, 2, lo, hi)
+assert attempt["poll_uid"] == uid+"_02" and attempt["frame_id"] == row["frame_id"]
+assert attempt["fingerprint_poll_id"] is None and attempt["start_address"] == "584"
+assert not list(channel_rows(query, 2, lo, lo.replace(microsecond=1)))
+print("INTEGRATION_MYSQL_V166_CHANNEL_DAY=PASS")
 
 from standalone.ops.audit_v169_coverage import field_latest
 def profile_query(sql, params):

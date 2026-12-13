@@ -558,6 +558,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"peak":{"module":"2","stamp":MEASURED,"spread":60}})
         elif path == "/api/v1/bms/cells":
             self.reply({"values":{"bms_1_cell_1_voltage":reading(3.31,"В",None if scenario=="bms-undated" else MEASURED),"bms_1_cell_2_voltage":reading(3.35,"В",None if scenario=="bms-undated" else MEASURED)}})
+        elif path == "/api/v1/alerts/channels":
+            uid = "v100p_"+"d"*32
+            reason = {"TCP_RECEIVE_TIMEOUT":1}
+            self.reply(dict(state="available",data_source="mysql",scope="wide_power_poll_metadata_v1",
+                day=args["day"][0],complete_day=True,pair=dict(common=1,limit_s=2,late=0,reversed=0,only_1=0,only_2=1),
+                slots=[dict(slot=slot,observed=2,accepted=1,rejected=1,runs=1,codes=reason,
+                            gaps_gt_45s=0,longest_gap_s=None) for slot in (1,2)],
+                incidents=[dict(slot=slot,start=MEASURED,last=MEASURED,first_uid=uid+f"_0{slot}",
+                    first_poll_id=slot,first_frame_id=100+slot,attempts=1,reasons=reason,
+                    next_success="2026-11-25T00:16:29Z" if slot==1 else None,
+                    state="success_observed" if slot==1 else "unconfirmed") for slot in (1,2)]))
+        elif path == "/api/v1/archive/gaps":
+            self.reply(dict(data_source="mysql",batches=[dict(batch_id="v100p_"+"d"*32,
+                failures=[dict(slot=1,poll_id=1,frame_id=101,address=584,reason="TCP_RECEIVE_TIMEOUT")])]))
         elif path == "/api/v1/alerts/timeline-rules":
             self.reply({"rules":[{"slot":1,"signal":"battery_soc","unit":"%","direction":"above","threshold":"75","hysteresis":"2","delay":60,"gap":8000}]})
         elif path == "/api/v1/alerts":
@@ -2605,6 +2619,10 @@ def run():
                                 from manual_rakurs_v173_controls import event_controls
                                 page.wait_for_function("()=>document.querySelectorAll('.event-filter select:nth-child(2) option').length===3")
                                 event_controls(page,lambda k,v:print(k,v))
+                            if (width,theme) in ((1440,"dark"),(390,"light")):
+                                from manual_rakurs_v166_channels import exercise
+                                exercise(page,"2026-11-25")
+                                page.locator(".channel-journal summary").click()
                             tl=page.locator(".state-timeline")
                             assert tl.locator(".state-key-observed").inner_text()=="Є архівні записи"
                             assert "Проміжки без вимірювань" in tl.locator(".state-provenance").inner_text()
