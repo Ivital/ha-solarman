@@ -55,8 +55,9 @@ class CoverageTests(unittest.TestCase):
                     dict(field_key="p3_0030",group_name="Control")]
         with m.app.test_request_context("/api/v1/modbus-fields"),patch.object(m,"selected_overview_device_id",return_value=2),patch.object(m,"parallel_registered_devices",return_value=[d]),patch.object(m,"latest_modbus_fields",side_effect=fields),patch.object(m,"one",return_value={"n":819}):
             legacy=m.modbus_fields().get_json()
-        with m.app.test_request_context("/api/v1/parallel/modbus-fields"),patch.object(m,"parallel_selected_device",return_value=d),patch.object(m,"latest_modbus_fields",side_effect=fields):
+        with m.app.test_request_context("/api/v1/parallel/modbus-fields"),patch.object(m,"parallel_selected_device",return_value=d),patch.object(m,"latest_modbus_fields",side_effect=fields),patch.object(m,"one",return_value={"n":819}):
             parallel=m.parallel_device_modbus().get_json()
+        self.assertEqual(legacy,parallel)
         self.assertEqual(legacy["missing_reasons"],parallel["missing_reasons"])
         self.assertEqual(legacy["fields"],parallel["fields"])
         self.assertEqual(legacy["coverage"],parallel["coverage"])

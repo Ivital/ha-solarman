@@ -2,7 +2,7 @@
 /* Route-local engineering views. Dependencies are injected by the dashboard; no boot side effects. */
 (function(root){
   const reasonLabels={
-    extended_battery_unavailable:"Батарейний протокол недоступний",not_applicable_mppt:"PV5–PV8 не застосовуються",
+    extended_battery_unavailable:"Немає підтверджених даних модулів",not_applicable_mppt:"PV5–PV8 не застосовуються",
     not_applicable_can:"CAN BMS лише на Deye №1",source_unavailable:"Джерело недоступне",
     derived_not_commissioned:"Розрахункове поле",loss_calculation_unverified:"Втрати не підтверджені",
     alternative_mapping_unverified:"Альтернативна прив’язка",sentinel_observed:"Службове значення",
@@ -12,6 +12,9 @@
   function matchesCoverage(field,filter){
     if(!filter)return true;
     if(filter==="verified")return field.physical_verified===1||field.physical_verified===true;
+    if(filter==="catalog_overlap")return Boolean(field.overlap_words?.length);
+    if(filter==="active_overlap")return Boolean(field.shared_active_words?.length);
+    if(filter==="no_address")return addressList(field).length===0;
     if(filter==="active")return field.binding_active===1||field.binding_active===true;
     if(filter.startsWith("reason:"))return field.coverage_state==="missing"&&field.missing_reason===filter.slice(7);
     return field.coverage_state===filter;
@@ -162,6 +165,87 @@ function wideReviewPanel(host,cycle){
   recent.onclick=()=>run(null);exact.onclick=()=>run(input.value.trim());
   slot.onchange=status.onchange=draw;
 }
+function inventoryPanel(host,cycle,response){
+  const inv=response.address_inventory;
+  if(!inv)return;
+  if(response.slot_no!==Number(state.selectedSlotNo)||(state.selectedDeviceKey&&response.device_key!==state.selectedDeviceKey))throw Error("device");
+  const box=element("details","product-analytics register-inventory");
+  box.dataset.slot=String(response.slot_no);
+  function table(headers,rows,cls){
+    const wrap=element("div","weather-table-scroll"),t=element("table","data-table "+cls),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
+    for(const h of headers)tr.appendChild(element("th","",h));
+    head.appendChild(tr);
+    for(const cells of rows){const row=element("tr","");for(const c of cells)row.appendChild(element("td","",String(c)));body.appendChild(row);}
+    add(t,head,body);wrap.appendChild(t);return wrap;
+  }
+  const s=inv.device_state,translation={"Standby":"очікування","Self-test":"самоперевірка","Normal":"нормальна робота","Alarm":"тривога","Fault":"несправність"};
+  const display=s.code==null?"немає підтвердженого коду":
+    "код "+s.code+" · "+(translation[s.reference]||"немає назви в P3")+" · "+time(s.observed_at_utc)+" · кадр "+s.frame_id;
+  add(box,element("summary","","Адреси, стан інвертора й розширені дані АКБ"),
+    element("p","subtle","Deye №"+response.slot_no+" · "+(response.model||"модель невідома")+" · адреси разом із кодом функції у чинних правилах — "+inv.bound_fc_words+
+      ", із підтвердженим записом — "+inv.verified_fc_words+". Фізичне покриття обладнання потребує окремої перевірки."),
+    element("p","register-state","Регістр 500 · "+display+". Назви наведено за профілем P3. Відповідність прошивці потребує перевірки."),
+    element("p","register-overlaps","Спільні адреси каталогу — "+inv.catalog_shared+" · спільні адреси активних правил у межах одного FC — "+inv.active_shared+
+      ". Перетин може бути наслідком вибору різних бітів або розрахунку з тих самих регістрів."),
+    element("p","subtle","Без адреси — "+inv.empty_fields.length+" · невірний перелік — "+inv.invalid_fields.length+
+      " · невизначені активні прив’язки — "+inv.unresolved_active.length+". Виберіть потрібну категорію у фільтрі стану."));
+  if(inv.active_shared)box.appendChild(table(["Функція","Адреса","Активні поля"],inv.active_overlaps.map(r=>["FC"+r.fc,r.address,r.keys.join(", ")]),"active-registers"));
+  const refs=[["p3_0021",102,"Налаштована ємність","Ah"],["p3_0161",592,"Уточнена ємність за звітом","Ah"],
+    ["p3_0027",108,"Налаштування заряду","A"],["p3_0028",109,"Налаштування розряду","A"]];
+  const local=refs.map(([key,addr,name,unit])=>{
+    const r=response.fields.find(f=>f.field_key===key);
+    const good=r?.physical_verified===1&&r.binding_fc===3&&r.selected_words?.length===1&&r.selected_words[0]===addr&&r.unit===unit&&r.value_decimal!=null;
+    return [name,addr,good?pretty(Number(r.value_decimal),3)+(unit==="Ah"?" А·год":" А"):"—",good?time(r.observed_at_utc):"—"];
+  });
+  add(box,table(["Запис Deye №"+response.slot_no,"Адреса","Значення","Час запису"],local,"local-battery-registers"),
+    element("p","subtle","Значення 102 і 592 мають різне призначення. Ці записи та локальні струмові обмеження не підсумовуються і не задають параметри спільного банку."),
+    element("h3","","Розширені запити АКБ · архів FC03"),
+    element("p","subtle","Каталог містить "+inv.module_groups+" груп і "+inv.module_words+" адрес. Зв’язок груп з окремими фізичними АКБ не встановлено. Звіт BMS через CAN враховується окремо."));
+  const tools=element("div","product-analytics-controls"),day=element("input",""),out=element("div","extended-result");
+  day.type="date";day.max=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Kyiv"}).format(new Date());day.value=day.max;
+  day.setAttribute("aria-label","Доба розширених запитів за Києвом");
+  const load=element("button","more-button","Прочитати архів АКБ"),save=element("button","more-button","CSV запитів АКБ");
+  load.type=save.type="button";save.disabled=true;
+  add(tools,day,load,save);add(box,tools,out);host.appendChild(box);
+  let rev=0,report=null;
+  function reset(){rev++;report=null;save.disabled=true;load.disabled=false;clear(out);}
+  day.addEventListener("input",reset);
+  const labels={ok:"підтверджено",timeout:"таймаут",unverified:"не підтверджено",frame_error:"помилка кадру",
+    TCP_RECEIVE_TIMEOUT:"таймаут відповіді",TCP_CONNECT_TIMEOUT:"таймаут підключення",TCP_SEND_TIMEOUT:"таймаут передавання"};
+  const describe=outcomes=>Object.entries(outcomes).map(([k,v])=>(labels[k]||k.replace("exception_","виняток Modbus "))+" — "+v).join(" · ");
+  load.onclick=async()=>{
+    reset();
+    if(!day.value||!day.checkValidity()){out.textContent="Оберіть добу за Києвом.";return;}
+    const token=rev,date=day.value;
+    load.disabled=true;out.textContent="Перевіряємо збережені кадри…";
+    try{
+      const d=await api("/modbus/extended-day?"+new URLSearchParams({day:date,device:response.device_key}));
+      if(!current(cycle)||token!==rev||date!==day.value)return;
+      if(d.data_source!=="mysql"||d.scope!=="extended_fc03_day_v1"||d.slot!==response.slot_no||d.day!==date||
+         d.device_key!==response.device_key||d.module_identity_verified!==false||d.protocol_support_verified!==false||
+         !["available","empty"].includes(d.state))throw Error("scope");
+      clear(out);
+      const note=element("p","extended-counts",date+" · Deye №"+d.slot+(d.complete_day?"":" · до "+time(d.end))+" · кадрів "+d.frames+
+        " · адрес у перевірених запитах "+d.attempted_words+" · з відповідями "+d.answered_words);
+      add(out,note,element("p","subtle",d.frames?describe(d.outcomes):"За цю добу в архіві немає розширених запитів."),
+        element("p","subtle","Таймаут або порожній архів не доводить відсутності підтримки. Поле враховано лише за наявності всіх його слів в одній перевіреній відповіді. Значення модуля потребує окремого декодування."),
+        table(["Група P3","Адрес у групі","Запитано","З відповіддю","Повні поля / усі"],d.modules.map(m=>[m.group,m.addresses.length,m.attempted,m.answered,m.complete_field_keys.length+" / "+m.fields]),"module-coverage"));
+      if(d.ranges.length)out.appendChild(table(["Адреси","Результати","Останній час","Кадр"],d.ranges.map(r=>[r.start+"–"+(r.start+r.count-1),describe(r.outcomes),time(r.last_at),r.last_frame]),"extended-ranges"));
+      report=d;save.disabled=!d.ranges.length;
+    }catch(_){if(current(cycle)&&rev===token)out.textContent="Не вдалося перевірити архів розширених запитів.";}
+    finally{if(rev===token)load.disabled=false;}
+  };
+  save.onclick=()=>{
+    if(!report||report.day!==day.value)return;
+    const rows=[["day","slot","start","count","outcome","attempts","range_last_utc","range_last_frame"]];
+    for(const r of report.ranges)for(const [code,n] of Object.entries(r.outcomes))
+      rows.push([report.day,report.slot,r.start,r.count,code,n,r.last_at,r.last_frame]);
+    const csv=rows.map(r=>r.join(",")).join("\r\n")+"\r\n";
+    const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})),a=document.createElement("a");
+    a.href=url;a.download="rakurs-bms-"+report.slot+"-"+report.day+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+}
+
 async function renderModbus(cycle) {
   addStatusMessage();
   section("Довідник Modbus · Deye №"+state.selectedSlotNo,
@@ -180,6 +264,7 @@ async function renderModbus(cycle) {
       (response.catalog?.unique_field_addresses??new Set(fields.flatMap(addressList)).size) + " адрес у каталозі (не кількість зчитаних адрес)"));
     const coverage=response.coverage;
     if(coverage)root.appendChild(element("p","subtle","Активних правил: "+coverage.active+" · підтверджених: "+coverage.verified+" · до 120 с: "+coverage.fresh+" · архів: "+coverage.archived+" · непідтверджених: "+coverage.unverified+" · без запису: "+coverage.missing));
+    inventoryPanel(root,cycle,response);
     const reasons=response.missing_reasons||{};
     const breakdown=Object.entries(reasons).filter(([key,n])=>Number.isInteger(n)&&n>0&&reasonLabels[key]);
     if(breakdown.length)root.appendChild(element("p","subtle",breakdown.map(([key,n])=>reasonLabels[key]+": "+n).join(" · ")));
@@ -204,7 +289,7 @@ async function renderModbus(cycle) {
     toolbar.appendChild(group);
     const coverageFilter=element("select","");
     coverageFilter.setAttribute("aria-label","Стан декодування");
-    for(const [key,label] of [["","Усі стани"],["verified","Підтверджені"],["fresh","Актуальні (120 с)"],["archived","Архівні"],["unverified","Непідтверджені"],["missing","Без запису"],["active","Активні правила"]]){
+    for(const [key,label] of [["","Усі стани"],["verified","Підтверджені"],["fresh","Актуальні (120 с)"],["archived","Архівні"],["unverified","Непідтверджені"],["missing","Без запису"],["active","Активні правила"],["catalog_overlap","Перетини каталогу"],["active_overlap","Перетини активних правил"],["no_address","Без адреси"]]){
       const option=element("option","",label);option.value=key;coverageFilter.appendChild(option);
     }
     for(const [key,n] of breakdown){
@@ -231,7 +316,9 @@ async function renderModbus(cycle) {
       const addresses=parsed.map(n=>"0x"+n.toString(16).toUpperCase().padStart(4,"0")).join(", ");
       const localized=f.field_name_uk||fieldLabel(f.field_name)||f.field_key;
       const localizedGroup=f.group_name_uk||groupLabel(f.group_name);
-      return {field:f,addresses,decimalAddresses,localized,localizedGroup,
+      const binding=f.selected_words?.length?"FC"+f.binding_fc+" · "+f.selected_words.join(", "):"";
+      const overlap=f.overlap_words?.length?"Перетин · "+f.overlap_words.join(", "):"";
+      return {field:f,addresses,decimalAddresses,localized,localizedGroup,binding,overlap,
         search:[f.field_name,f.field_key,f.group_name,localizedGroup,localized,addresses,decimalAddresses,f.missing_reason_uk].filter(Boolean).join(" ").toLocaleLowerCase("uk")};
     });
     let matches = prepared;
@@ -244,7 +331,7 @@ async function renderModbus(cycle) {
           ({"Switch enabled":"Дозволено","Switch disabled":"Заборонено","Power on":"Увімкнено","Power off":"Вимкнено"})[f.value_text]||String(f.value_text) : f.value_decimal == null || f.value_decimal === "" ?
           "—" : pretty(Number(f.value_decimal), 3);
         [item.localizedGroup, item.localized!==f.field_name&&f.field_name&&f.field_name!=="(unnamed switch)" ? item.localized+" · "+f.field_name : item.localized,
-         item.addresses ? item.addresses+(item.decimalAddresses?" ("+item.decimalAddresses+")":"") : "Без адреси", value, f.unit || "—", fieldQuality(f),
+         [item.addresses ? item.addresses+" ("+item.decimalAddresses+")" : "Без адреси",item.binding,item.overlap].filter(Boolean).join(" · "), value, f.unit || "—", fieldQuality(f),
          f.observed_at_utc ? time(f.observed_at_utc) : "—"].forEach(x =>
           row.appendChild(element("td", "", x)));
         tbody.appendChild(row);

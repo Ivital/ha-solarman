@@ -934,11 +934,25 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"signal":{"unit":"кВт"},"start":args.get("start",[start.isoformat()])[0],
                         "end":args.get("end",[end.isoformat()])[0],
                         "points":[reading(1,"кВт","2026-11-24T10:00:00Z"),reading(4,"кВт","2026-11-24T11:00:00Z"),reading(2,"кВт","2026-11-24T12:00:00Z")],"truncated":False})
+        elif path == "/api/v1/modbus/extended-day":
+            key=args["device"][0]
+            self.reply(dict(state="available",slot=1 if key==D1 else 2,day=args["day"][0],device_key=key,
+                scope="extended_fc03_day_v1",complete_day=True,module_identity_verified=False,
+                protocol_support_verified=False,data_source="mysql",frames=2,attempted_words=1,answered_words=0,
+                outcomes={"TCP_RECEIVE_TIMEOUT":1,"unverified":1},
+                modules=[dict(group=1,addresses=[10040],attempted=1,answered=0,complete_field_keys=[],fields=1)],
+                ranges=[dict(start=10040,count=1,outcomes={"TCP_RECEIVE_TIMEOUT":1},last_at=MEASURED,last_frame=9)]))
         elif path in {"/api/v1/modbus-fields","/api/v1/parallel/modbus-fields"}:
             if args.get("summary")==["1"]:
                 self.reply({"catalog":{"field_count":3,"unique_field_addresses":3}})
                 return
-            self.reply({"catalog":{"field_count":3,"unique_field_addresses":3},"fields":[
+            key=args.get("device",[D1])[0]
+            self.reply({"device_key":key,"slot_no":1 if key==D1 else 2,
+                "address_inventory":dict(bound_fc_words=1,verified_fc_words=1,
+                    device_state=dict(code=5,reference=None,observed_at_utc=MEASURED,frame_id=7),
+                    catalog_shared=0,active_shared=0,empty_fields=[],invalid_fields=[],unresolved_active=[],
+                    module_groups=1,module_words=1),
+                "catalog":{"field_count":3,"unique_field_addresses":3},"fields":[
                 {"field_key":"pv_power","field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED},
                 {"field_key":"p3_0016","field_name":"(unnamed switch)","field_name_uk":"Дозвіл увімкнення інвертора","group_name":"Control","registers_json":"[80]","value_text":"Switch enabled","coverage_state":"fresh","physical_verified":1},
                 {"field_key":"p3_0246","field_name":"Battery 1 Voltage","field_name_uk":"Модуль 1 · Напруга","group_name":"Battery 1","group_name_uk":"Батарейний модуль 1","registers_json":"[10040]","value_decimal":None,"value_text":None,"coverage_state":"missing","missing_reason":"extended_battery_unavailable","missing_reason_uk":"Розширений батарейний протокол недоступний"}],
@@ -2269,6 +2283,11 @@ def run():
                             assert "Розширений батарейний протокол недоступний" in page.locator(".modbus-table tbody").inner_text()
                             page.get_by_label("Стан декодування").select_option("")
                             assert "Дозвіл увімкнення інвертора" in page.locator(".modbus-table tbody").inner_text()
+                            if (width,theme) in ((1440,"dark"),(390,"light")):
+                                from manual_rakurs_v166_registers import exercise as extended
+                                slot=int(page.locator(".register-inventory").get_attribute("data-slot"))
+                                extended(page,slot,D1 if slot==1 else D2,"2025-01-03")
+                                assert "немає назви в P3" in page.locator(".register-state").text_content()
                             # One real Chromium interaction scenario for the new
                             # opt-in panel, without duplicating it in four modes.
                             if width==1440 and theme=="light":
