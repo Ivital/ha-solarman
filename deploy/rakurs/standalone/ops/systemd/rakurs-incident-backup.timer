@@ -2,7 +2,7 @@
 Description=Daily RAKURS operational incident backup
 
 [Timer]
-OnCalendar=*-*-* 03:30:00
+OnCalendar=*-*-* 03:30:00 Europe/Kyiv
 Persistent=true
 AccuracySec=1min
 Unit=rakurs-incident-backup.service
