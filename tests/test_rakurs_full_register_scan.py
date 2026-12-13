@@ -277,7 +277,15 @@ class FullRegisterScanTests(unittest.TestCase):
             if int(field["field_key"].split("_")[1])<=112:
                 self.assertTrue(any(a<=min(field["addresses"]) and max(field["addresses"])<a+n for a,n in spans),field["field_key"])
         self.assertTrue(any(a<=20 and a+n>=22 for a,n in scan.FAST))
-        self.assertEqual(scan.FAST,((552,7),(0,8),(11,8),(19,4),(604,105),(650,10),(587,8)))
+        self.assertEqual(scan.FAST,((552,7),(0,8),(11,8),(19,4),(604,105),(650,10),(587,8),(61,4),(545,8)))
+        self.assertEqual(scan.FRESHNESS_SPANS,((61,4),(545,8)))
+        self.assertEqual(scan.FRESHNESS_RETRY_SECONDS,60)
+        groups=list(state.priority_cycle(1201))
+        self.assertEqual(len(groups),len(set(groups)))
+        for span in scan.FRESHNESS_SPANS:
+            state.priority_after[span]=1261
+        self.assertTrue(set(scan.FRESHNESS_SPANS).isdisjoint(state.priority_cycle(1260)))
+        self.assertTrue(set(scan.FRESHNESS_SPANS)<=set(state.priority_cycle(1261)))
         self.assertTrue(set(range(587,595))<=scan.catalog_addresses())
         self.assertIn((586,2),scan.PRIORITY)
         self.assertIn((590,5),scan.PRIORITY)
