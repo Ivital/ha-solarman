@@ -232,3 +232,121 @@ def load(open_db,devices,lo,hi):
     finally:
         try:db.rollback()
         finally:db.close()
+
+
+# One FC03 power request per commissioned inverter per wide cycle. This is
+# a transport journal, not a replay of the retained response bytes or energy.
+CHANNEL_GAP = timedelta(seconds=45)
+CHANNEL_ROWS = 4096
+CHANNEL_SQL = """SELECT /*+ MAX_EXECUTION_TIME(1800) */
+    p.id AS poll_id,p.poll_uid,p.observed_at_utc,p.device_id,p.slave_id,p.status,p.quality,
+    p.request_count,p.response_count,p.exception_count,p.ingest_source,p.transport,
+    fp.poll_id AS fingerprint_poll_id,f.id AS frame_id,f.captured_at_utc,
+    f.function_code,f.start_address,f.requested_count,f.status AS frame_status,f.error_code
+    FROM rakurs_modbus_poll_runs p FORCE INDEX (ix_modbus_poll_device_time)
+    LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id
+    LEFT JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id AND f.sequence_no=1
+    WHERE p.device_id=%s AND p.observed_at_utc >= %s AND p.observed_at_utc < %s
+    AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3) IN ('_01','_02')
+    ORDER BY p.observed_at_utc,p.id LIMIT %s"""
+
+
+def channel_rows(query, slot, lo, hi):
+    while lo < hi:
+        end = min(hi, lo + timedelta(hours=4))
+        rows = query(CHANNEL_SQL, (slot,lo,end,CHANNEL_ROWS+1))
+        if len(rows) > CHANNEL_ROWS:
+            raise ValueError("Channel query overflow")
+        yield from rows
+        lo = end
+
+
+def channel_summary(slot, rows, lo, hi):
+    """A run ends on an evidenced successful request, never on elapsed time alone."""
+    accepted, incidents, counts, seen = {}, [], Counter(), set()
+    previous, last_ok, pending = None, None, None
+    long_gaps = 0
+    largest = 0
+    for row in rows:
+        at, uid = row["observed_at_utc"], row["poll_uid"]
+        if (not lo <= at < hi or (previous and at < previous) or not UID.fullmatch(uid)
+                or not uid.startswith("v100p_") or uid in seen or row["device_id"] != slot):
+            raise ValueError("Inconsistent channel sequence")
+        previous = at
+        seen.add(uid)
+        code = failure_code(row)
+        if (uid[-2:] != f"{slot:02d}" or row["slave_id"] != slot or
+                row["ingest_source"] != "rakurs_full_scan" or row["transport"] not in ("gateway","modbus-tcp")):
+            code = "invalid_source"
+        elif row["frame_id"] and (row["captured_at_utc"] != at or
+                (row["function_code"],row["start_address"],row["requested_count"]) != (3,584,125)):
+            code = "invalid_frame"
+        if code:
+            counts[code] += 1
+            if pending is None or at - pending["last"] > CHANNEL_GAP:
+                pending = dict(slot=slot, start=at, last=at, next_success=None,
+                               first_uid=uid, first_poll_id=row["poll_id"], first_frame_id=row["frame_id"],
+                               attempts=0, reasons={}, state="unconfirmed")
+                incidents.append(pending)
+            pending["last"] = at
+            pending["attempts"] += 1
+            pending["reasons"][code] = pending["reasons"].get(code,0)+1
+            continue
+        accepted[uid[:-3]] = at
+        if pending:
+            pending.update(next_success=at, state="success_observed")
+            pending = None
+        if last_ok and at-last_ok > CHANNEL_GAP:
+            long_gaps += 1
+            largest = max(largest,(at-last_ok).total_seconds())
+        last_ok = at
+    return (dict(slot=slot, observed=len(seen), accepted=len(accepted), rejected=sum(counts.values()),
+                 codes=dict(counts), runs=len(incidents), last_success=last_ok,
+                 gaps_gt_45s=long_gaps, longest_gap_s=largest or None),
+            accepted, incidents)
+
+
+def channel_day(db, devices, day):
+    """Single consistent snapshot of the requested Kyiv day, clipped to MySQL UTC."""
+    from datetime import datetime, time, timezone
+    from time import monotonic
+    from zoneinfo import ZoneInfo
+    if physical_pair(devices) is None:
+        raise ValueError("Unverified pair")
+    started = monotonic()
+    def midnight(d):
+        return datetime.combine(d,time.min,ZoneInfo("Europe/Kyiv")).astimezone(timezone.utc).replace(tzinfo=None)
+    lo, end = midnight(day), midnight(day+timedelta(days=1))
+    try:
+        with db.cursor() as cur:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            cur.execute("SELECT UTC_TIMESTAMP(6) AS utc")
+            hi = min(end,cur.fetchone()["utc"])
+            if hi <= lo:
+                return {"state":"future","day":day.isoformat()}
+            def query(sql,args):
+                if monotonic()-started > 8:
+                    raise TimeoutError("Channel history budget")
+                cur.execute(sql,args)
+                return list(cur.fetchall())
+            slots, accepted, incidents = [], {}, []
+            for slot in (1,2):
+                summary, accepted[slot], runs = channel_summary(slot,channel_rows(query,slot,lo,hi),lo,hi)
+                slots.append(summary)
+                incidents.extend(runs)
+        a,b = accepted[1],accepted[2]
+        common = a.keys() & b.keys()
+        late = [(b[k]-a[k]).total_seconds() for k in common]
+        timing = dict(common=len(common),only_1=len(a)-len(common),only_2=len(b)-len(common),
+                      late=sum(t>MAX_PAIR_SKEW for t in late), reversed=sum(t<0 for t in late),
+                      max_abs_s=max(map(abs,late),default=None),limit_s=MAX_PAIR_SKEW)
+        incidents.sort(key=lambda x:(x["start"],x["first_poll_id"]),reverse=True)
+        if monotonic()-started > 10 or len(incidents)>2000:
+            raise ValueError("Channel history budget exceeded")
+        return dict(state="available" if any(s["observed"] for s in slots) else "empty",
+                    day=day.isoformat(),start=lo,end=hi,complete_day=hi==end,slots=slots,
+                    scope="wide_power_poll_metadata_v1",incidents=incidents,pair=timing,
+                    wire_replayed=False,physical_verified=False)
+    finally:
+        db.rollback()

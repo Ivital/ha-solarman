@@ -1678,6 +1678,18 @@ class StandaloneMySqlTests(unittest.TestCase):
         runtime["last_success_utc"] = now-timedelta(hours=1)
         self.assertFalse(self.client.get("/api/v1/status").get_json()["collector_active"])
 
+    def test_channel_day_errors_and_empty_are_distinct(self):
+        from standalone import archive_integrity
+        path="/api/v1/alerts/channels?day="
+        with patch.object(module,"conn",return_value=MagicMock()), \
+             patch.object(archive_integrity,"channel_day") as day:
+            self.assertEqual(self.client.get(path+"2026-02-31").status_code,400)
+            day.assert_not_called()
+            day.return_value={"state":"empty","slots":[]}
+            self.assertEqual(self.client.get(path+"2026-12-12").get_json()["state"],"empty")
+            day.side_effect=TimeoutError
+            self.assertEqual(self.client.get(path+"2026-12-12").get_json()["state"],"unavailable")
+
     def test_event_filter_validation(self):
         self.assertEqual(self.client.get("/api/v1/events?severity=invalid").status_code,400)
         self.assertEqual(self.client.get("/api/v1/events?limit=101").status_code,400)

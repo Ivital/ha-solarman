@@ -4059,6 +4059,23 @@ def alerts():
     return jsonify(public_status())
 
 
+@app.get("/api/v1/alerts/channels")
+def channel_incidents():
+    from .archive_integrity import channel_day
+    try:
+        day = datetime.strptime(request.args.get("day",""),"%Y-%m-%d").date()
+        if not 2000 <= day.year <= 2100:
+            raise ValueError
+    except ValueError:
+        abort(400,description="Оберіть добу для аналізу опитувань")
+    try:
+        report = channel_day(conn(),parallel_registered_devices(),day)
+        return jsonify(serialize({"data_source":"mysql",**report}))
+    except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
+        LOGGER.warning("Channel incident journal unavailable")
+        return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable"})
+
+
 @app.get("/api/v1/events")
 def events():
     offset, limit = parallel_page_options(100)
