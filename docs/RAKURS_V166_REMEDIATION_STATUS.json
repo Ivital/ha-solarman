@@ -31,7 +31,7 @@
     },
     "G5": {
       "status": "PARTIAL",
-      "evidence": "b17c0b79 installed 2026-12-10: V2_EXACT_REPORT=PASS, V2_MATERIALIZED_EXACT=PASS; raw 1438.78 ms, materialized 355.16 ms (4.051x), 71 cached intervals, 2 derived rows only; coverage 99.44%/99.09%. 24h/3d/7d browser performance and remainder of G5 still open.; e9eb2682 GEN cache exact 12/12 valid, 445.50→235.58 ms (1.89x), 10 materialized.; Candidate reuses exact archive chunks for branch/system comparison in one render cycle, retaining independent validation; aborts superseded GETs on route/period change. Actual 24/72/168h runtime benchmark pending.; 2026-12-11 live baseline: 24h 531.67 ms, 72h 1320.33 ms, 168h 3325.18 ms sequential handler time, materialized 2002/2023 buckets, direct 24h 4112.29 ms (15 SELECT), exact bucket and source signature equality, ratio 7.735. Coverage 4–5 Dec 54.27%; no writes/cache refresh. Candidate Graphs-only two-request batches; browser and server wall-time acceptance pending.; Candidate lossless opt-in common-compact-v1 transport for aligned history; full fallback for unknown bucket shape; actual size and runtime gain pending.; Commissioning confirmed by operator on 2026-12-04. Gap report 2026-12-11: first verified PV/battery 20:24 UTC; latest first observation among eight power streams 21:16:52.055622 UTC. Raw 54.2743% across 24h includes 38163.055622 seconds before all streams were present; after that first-evidence boundary, 1343.990361 seconds unsupported, approximately 97.21% coverage during commissioning (not a steady-state SLA). COMMON_COVERAGE_EXACT=PASS; subsequent SQL inventory aborted on leading whitespace assertion, not a database failure; no repeat of precommission gap audit required. Actual compact/parallel performance acceptance pending.; V166_HISTORY_TRANSPORT=PASS: 168h compact, 7 requests with concurrency 2, handler wall 2683.11 ms, sum 3692.86 ms, 870536 bytes, local gzip 295339 bytes; one closed day exact buckets/source signature, 48.22% raw and 8.70% gzip reduction. Comparison to earlier 3325.18 ms sequential uses different windows, not controlled A/B. Six post-commission day blocks 97.8913–99.9757% coverage. Browser/network timing remains open.; Live 24h aligned report 288 buckets, coverage 99.30852%, 597.438569 s unsupported, direct handler 6781.74 ms without explicit file cache configuration; not browser timing.; 2026-12-11 16:35 EET runtime inventory: active web process configured SQLite cache, 2016/2016 UTC5 buckets, zero expired or missing cache rows, latest coverage tail 330 s, refresh success 1.155 s, no refresh by audit. RAKURS-V166-CACHE-RUNTIME-20261211-163530.log. #229 candidate extends existing bounded two-request aligned loader to overview and equipment pages; unchanged chunk validation, source signatures, exact bounds and null policy. Actual browser wall-time remains open.; de0f6bd7 deployed bounded history concurrency on overview and equipment routes; actual production browser performance still open.; Candidate common load-profile reuses existing history cache and rollups; adds distinct complete five-minute/hour maxima, night median and actual Kyiv calendar coverage; no new SQL scans. Raw instantaneous peaks not inferred.; 6fdf9332 deployed load statistics, fixed scale and two-device archive navigation; previous ab4db788 blocked by test-order failure; production peak/coverage acceptance open.; 2026-12-12 deployed #194 handler FAIL for 2026-12-11, 5054.4 ms, archive_read_or_budget_unavailable, cache configured. No runtime acceptance. Candidate replaces broad poll-driven archive scan with four indexed field sample ranges, current exact bindings and frame evidence; bad rows retained as barriers. SQL total budget unchanged 4.5 s; safe failure reason and performance diagnostics. Actual production performance pending.; 2026-12-12 RAKURS-V166-GRID-STATE-ACCEPTANCE-20261212-131200.log: optimized release c5bbb497 deployed (both main CI 48966810494/48966810471 success, EXIT_STATUS=0, backup /var/backups/rakurs-web.tR1aR69H). Live acceptance PASS. 2026-12-11 285/288 full UTC5 intervals, profile and attributed+unknown energy exactly 66.45305433711562231218887828 kWh, difference 0E-26; all-low 41100 s/33.13679511982015587495896278 kWh, normal 36000 s/27.25676524772157448251609552 kWh, unknown 9300 s/6.059493969573891954713819978 kWh, load coverage within unknown 8400 s. Handler 4422.52 ms vs prior failed 5054.4 ms, archive 3921.68 ms/31798 rows/82 unverified/6 SELECT, ordinary profile 299.68 ms cached. Current day through 11:12:07 UTC handler 1107.91 ms, archive 839.91 ms/17610 rows/38 unverified/6 SELECT, available. No MySQL writes or Modbus commands. Physical outage verification and live authenticated browser acceptance remain open; historical latency still near budget.; 2026-12-12: 2fd32809 both main CI 48969683126/48969683200 PASS and deployment PASS, backup /var/backups/rakurs-web.C3Y4zMNy, log RAKURS-V166-WEB-20261212-134205.log. RAKURS-V166-CT-SIGNED32-20261212-134215.log CT_LIVE_ACCEPTANCE=PASS: window 06:00–12:00 Kyiv 2003 accepted/5 rejected timestamps, 8032 rows/20 unverified, 6 SELECT, 21522.590971 supported seconds (99.6416249%), handler 2326.57 ms, archive 2231.19 ms; 12:00–13:42 563 accepted/1 rejected, 2256 rows/4 unverified, 6059.025811 supported (98.7055891%), handler 216.46 ms, archive 158.2 ms. No negative/mixed phase reports; all 563 current frames zero. Setpoints 20 W both, ages 45 and 184 s. No writes; physical direction, mode and continuous compliance remain unverified.; 2026-12-12 ab977fa0 main full CI 48972299071/48972299160 and deployment PASS, backup /var/backups/rakurs-web.vg3d9Zmp, RAKURS-V166-WEB-20261212-141658.log. RAKURS-V166-LOAD-PHASE-FIX-20261212-141707.log LOAD_PHASE_LIVE_ACCEPTANCE=PASS: three UTC5 windows 12:05–12:10 (163.43 ms), 11:10–11:15 (87.47 ms), 07:10–07:15 (92.78 ms); 18/18 groups and phase residuals zero, 72/72 decoded signed32, 144/144 primary words, 72/72 pairwise differences, 4 negative values verified. Last window slot1 Output [0,-33,7,-26], UPS [734,97,360,1191], Load [722,101,365,1188] W; slot2 Output [22,-93,37,-34], UPS [754,85,386,1225], Load [742,88,391,1221] W. Output and UPS not substituted or added to Load; arithmetic Load sum 2409 W is not independently verified site-meter reading. No MySQL writes or Modbus commands. Physical boundary and production browser acceptance remain open.; Integrated V168–V171 candidate: #182/183/186/319/321 bounded on-demand one-hour UTC5 paired phase history, 8 exact current-revision range reads, each slot's Load Consumption four signed32 W fields same frame, strict v100 batch identity/slot suffix, <=2s pair skew and <=45s common endpoint gap, no invalid/missing timestamp bridge; full-only five-minute means per slot and provisional sum, magnitude deviation not current unbalance; no raw CRC replay claim; #170/171/312 fix repeated frame ID invalidating all timestamps; #285/317/318 legacy and parallel Modbus missing reason parity; #120/305 shared BMS metadata restricted to physical slot1, no legacy metadata fallback; 0/-1 ambiguity retained by commissioned decoder. Regression/browser cases added; CI and production pending. Individual module availability, BMS limit semantics, complete clock/GEN/physical verification, full day phase materialization and acceptance remain open.; 2026-12-12 e74e662f main CI 48976140233/48976140223 PASS and deployment PASS, all 7 services active, backup /var/backups/rakurs-web.tlT4tx9G, log RAKURS-V166-WEB-20261212-145353.log. First live phase window 11:00–12:00 UTC available, 333 valid pairs, 9 rejected times, 6/12 complete buckets, 2700 rows/11 SELECT, handler 2252.9ms. Acceptance stopped because nested slot_times tuple bypassed recursive list serializer and Flask emitted HTTP-date (lost microseconds). Candidate replaces nested tuple with list, adds actual handler JSON regression and per-slot/batch rejection diagnostics + gap count, logs exact temporal coverage and partial buckets. No loosening of support rules or repeated prior audits. Remaining integrated acceptance pending.; 2026-12-12 8dc149f1 main CI 48976962064/48976961952 PASS, deploy PASS backup /var/backups/rakurs-web.t0tvrq6w log RAKURS-V166-WEB-20261212-150840.log; RAKURS-V168-V171-INTEGRATED-FIX-20261212-150849.log V168_V171_INTEGRATED_LIVE_ACCEPTANCE=PASS: 08–09 UTC 12/12 full, 345 valid pairs, 3600 s; 12–13 UTC 7/12 full, 338 valid pairs, 11 rejected timestamps, 3453.656138 s, rejected local frames slot1=4 slot2=2, missing/duplicate slot=3, skew/order=1, unknown batch timestamp=6, no adjacent valid gaps >45s. 19/24 full, total 97.967446% coverage; phase handler 344.71/468.83 ms. Catalog 627/627, active and verified 220/206, active without evidence and unverified=0 each, 380 extended BMS missing per slot; both API parity PASS, 155.14–179.35 ms. MASTER four shared BMS metadata fields 2591.16 ms, SLAVE none 36.11 ms. All 10/10 AC native U/I groups available same local frames, handler 103.87 ms; physical boundary still unverified. No writes or Modbus commands. Candidate next: #196 and plan 8.5.1 multi grid windows and explicit per-hour load/PV values, AC cap shared between load/charge, no assumed future supply, end_soc timestamp at hour end; BMS metadata-only requests skip legacy query and exact indexed lookup; existing evidence unchanged. Full acceptance pending.; 2026-12-12 dd13b51b main CI 48979916823/48979917083 success; V166_WEB_MAIN_DEPLOY=PASS and V170_V171_BATTERY_INTEGRATED_LIVE_ACCEPTANCE=PASS, RAKURS-V170-V171-BATTERY-20261212-153340.log; backup /var/backups/rakurs-web.EG6w0a9r; all seven units active, unchanged poller/decoder/nginx. MASTER four BMS metadata fields 2591.16→351.43 ms, SLAVE no shared metadata 36.11→20.70 ms. Manual 4h scenario 84.02 ms, 2 grid windows, 9 kWh import, 4 kWh AC charge, 0.76 kWh unserved, end SOC 20%; energy balance, AC/DC caps, provenance and missing PV null (10.24 ms) PASS; no history hours used, no DB writes or Modbus commands. Physical limits, TOU mapping, 48h live scenario and unified load integral remain unverified. 04e4ff81 deployed. Daily context diagnostics REVIEW_REQUIRED. The browser saw aborted snapshot and anomalies requests, no completed checks. Cause not established."
+      "evidence": "b17c0b79 installed 2026-12-10: V2_EXACT_REPORT=PASS, V2_MATERIALIZED_EXACT=PASS; raw 1438.78 ms, materialized 355.16 ms (4.051x), 71 cached intervals, 2 derived rows only; coverage 99.44%/99.09%. 24h/3d/7d browser performance and remainder of G5 still open.; e9eb2682 GEN cache exact 12/12 valid, 445.50→235.58 ms (1.89x), 10 materialized.; Candidate reuses exact archive chunks for branch/system comparison in one render cycle, retaining independent validation; aborts superseded GETs on route/period change. Actual 24/72/168h runtime benchmark pending.; 2026-12-11 live baseline: 24h 531.67 ms, 72h 1320.33 ms, 168h 3325.18 ms sequential handler time, materialized 2002/2023 buckets, direct 24h 4112.29 ms (15 SELECT), exact bucket and source signature equality, ratio 7.735. Coverage 4–5 Dec 54.27%; no writes/cache refresh. Candidate Graphs-only two-request batches; browser and server wall-time acceptance pending.; Candidate lossless opt-in common-compact-v1 transport for aligned history; full fallback for unknown bucket shape; actual size and runtime gain pending.; Commissioning confirmed by operator on 2026-12-04. Gap report 2026-12-11: first verified PV/battery 20:24 UTC; latest first observation among eight power streams 21:16:52.055622 UTC. Raw 54.2743% across 24h includes 38163.055622 seconds before all streams were present; after that first-evidence boundary, 1343.990361 seconds unsupported, approximately 97.21% coverage during commissioning (not a steady-state SLA). COMMON_COVERAGE_EXACT=PASS; subsequent SQL inventory aborted on leading whitespace assertion, not a database failure; no repeat of precommission gap audit required. Actual compact/parallel performance acceptance pending.; V166_HISTORY_TRANSPORT=PASS: 168h compact, 7 requests with concurrency 2, handler wall 2683.11 ms, sum 3692.86 ms, 870536 bytes, local gzip 295339 bytes; one closed day exact buckets/source signature, 48.22% raw and 8.70% gzip reduction. Comparison to earlier 3325.18 ms sequential uses different windows, not controlled A/B. Six post-commission day blocks 97.8913–99.9757% coverage. Browser/network timing remains open.; Live 24h aligned report 288 buckets, coverage 99.30852%, 597.438569 s unsupported, direct handler 6781.74 ms without explicit file cache configuration; not browser timing.; 2026-12-11 16:35 EET runtime inventory: active web process configured SQLite cache, 2016/2016 UTC5 buckets, zero expired or missing cache rows, latest coverage tail 330 s, refresh success 1.155 s, no refresh by audit. RAKURS-V166-CACHE-RUNTIME-20261211-163530.log. #229 candidate extends existing bounded two-request aligned loader to overview and equipment pages; unchanged chunk validation, source signatures, exact bounds and null policy. Actual browser wall-time remains open.; de0f6bd7 deployed bounded history concurrency on overview and equipment routes; actual production browser performance still open.; Candidate common load-profile reuses existing history cache and rollups; adds distinct complete five-minute/hour maxima, night median and actual Kyiv calendar coverage; no new SQL scans. Raw instantaneous peaks not inferred.; 6fdf9332 deployed load statistics, fixed scale and two-device archive navigation; previous ab4db788 blocked by test-order failure; production peak/coverage acceptance open.; 2026-12-12 deployed #194 handler FAIL for 2026-12-11, 5054.4 ms, archive_read_or_budget_unavailable, cache configured. No runtime acceptance. Candidate replaces broad poll-driven archive scan with four indexed field sample ranges, current exact bindings and frame evidence; bad rows retained as barriers. SQL total budget unchanged 4.5 s; safe failure reason and performance diagnostics. Actual production performance pending.; 2026-12-12 RAKURS-V166-GRID-STATE-ACCEPTANCE-20261212-131200.log: optimized release c5bbb497 deployed (both main CI 48966810494/48966810471 success, EXIT_STATUS=0, backup /var/backups/rakurs-web.tR1aR69H). Live acceptance PASS. 2026-12-11 285/288 full UTC5 intervals, profile and attributed+unknown energy exactly 66.45305433711562231218887828 kWh, difference 0E-26; all-low 41100 s/33.13679511982015587495896278 kWh, normal 36000 s/27.25676524772157448251609552 kWh, unknown 9300 s/6.059493969573891954713819978 kWh, load coverage within unknown 8400 s. Handler 4422.52 ms vs prior failed 5054.4 ms, archive 3921.68 ms/31798 rows/82 unverified/6 SELECT, ordinary profile 299.68 ms cached. Current day through 11:12:07 UTC handler 1107.91 ms, archive 839.91 ms/17610 rows/38 unverified/6 SELECT, available. No MySQL writes or Modbus commands. Physical outage verification and live authenticated browser acceptance remain open; historical latency still near budget.; 2026-12-12: 2fd32809 both main CI 48969683126/48969683200 PASS and deployment PASS, backup /var/backups/rakurs-web.C3Y4zMNy, log RAKURS-V166-WEB-20261212-134205.log. RAKURS-V166-CT-SIGNED32-20261212-134215.log CT_LIVE_ACCEPTANCE=PASS: window 06:00–12:00 Kyiv 2003 accepted/5 rejected timestamps, 8032 rows/20 unverified, 6 SELECT, 21522.590971 supported seconds (99.6416249%), handler 2326.57 ms, archive 2231.19 ms; 12:00–13:42 563 accepted/1 rejected, 2256 rows/4 unverified, 6059.025811 supported (98.7055891%), handler 216.46 ms, archive 158.2 ms. No negative/mixed phase reports; all 563 current frames zero. Setpoints 20 W both, ages 45 and 184 s. No writes; physical direction, mode and continuous compliance remain unverified.; 2026-12-12 ab977fa0 main full CI 48972299071/48972299160 and deployment PASS, backup /var/backups/rakurs-web.vg3d9Zmp, RAKURS-V166-WEB-20261212-141658.log. RAKURS-V166-LOAD-PHASE-FIX-20261212-141707.log LOAD_PHASE_LIVE_ACCEPTANCE=PASS: three UTC5 windows 12:05–12:10 (163.43 ms), 11:10–11:15 (87.47 ms), 07:10–07:15 (92.78 ms); 18/18 groups and phase residuals zero, 72/72 decoded signed32, 144/144 primary words, 72/72 pairwise differences, 4 negative values verified. Last window slot1 Output [0,-33,7,-26], UPS [734,97,360,1191], Load [722,101,365,1188] W; slot2 Output [22,-93,37,-34], UPS [754,85,386,1225], Load [742,88,391,1221] W. Output and UPS not substituted or added to Load; arithmetic Load sum 2409 W is not independently verified site-meter reading. No MySQL writes or Modbus commands. Physical boundary and production browser acceptance remain open.; Integrated V168–V171 candidate: #182/183/186/319/321 bounded on-demand one-hour UTC5 paired phase history, 8 exact current-revision range reads, each slot's Load Consumption four signed32 W fields same frame, strict v100 batch identity/slot suffix, <=2s pair skew and <=45s common endpoint gap, no invalid/missing timestamp bridge; full-only five-minute means per slot and provisional sum, magnitude deviation not current unbalance; no raw CRC replay claim; #170/171/312 fix repeated frame ID invalidating all timestamps; #285/317/318 legacy and parallel Modbus missing reason parity; #120/305 shared BMS metadata restricted to physical slot1, no legacy metadata fallback; 0/-1 ambiguity retained by commissioned decoder. Regression/browser cases added; CI and production pending. Individual module availability, BMS limit semantics, complete clock/GEN/physical verification, full day phase materialization and acceptance remain open.; 2026-12-12 e74e662f main CI 48976140233/48976140223 PASS and deployment PASS, all 7 services active, backup /var/backups/rakurs-web.tlT4tx9G, log RAKURS-V166-WEB-20261212-145353.log. First live phase window 11:00–12:00 UTC available, 333 valid pairs, 9 rejected times, 6/12 complete buckets, 2700 rows/11 SELECT, handler 2252.9ms. Acceptance stopped because nested slot_times tuple bypassed recursive list serializer and Flask emitted HTTP-date (lost microseconds). Candidate replaces nested tuple with list, adds actual handler JSON regression and per-slot/batch rejection diagnostics + gap count, logs exact temporal coverage and partial buckets. No loosening of support rules or repeated prior audits. Remaining integrated acceptance pending.; 2026-12-12 8dc149f1 main CI 48976962064/48976961952 PASS, deploy PASS backup /var/backups/rakurs-web.t0tvrq6w log RAKURS-V166-WEB-20261212-150840.log; RAKURS-V168-V171-INTEGRATED-FIX-20261212-150849.log V168_V171_INTEGRATED_LIVE_ACCEPTANCE=PASS: 08–09 UTC 12/12 full, 345 valid pairs, 3600 s; 12–13 UTC 7/12 full, 338 valid pairs, 11 rejected timestamps, 3453.656138 s, rejected local frames slot1=4 slot2=2, missing/duplicate slot=3, skew/order=1, unknown batch timestamp=6, no adjacent valid gaps >45s. 19/24 full, total 97.967446% coverage; phase handler 344.71/468.83 ms. Catalog 627/627, active and verified 220/206, active without evidence and unverified=0 each, 380 extended BMS missing per slot; both API parity PASS, 155.14–179.35 ms. MASTER four shared BMS metadata fields 2591.16 ms, SLAVE none 36.11 ms. All 10/10 AC native U/I groups available same local frames, handler 103.87 ms; physical boundary still unverified. No writes or Modbus commands. Candidate next: #196 and plan 8.5.1 multi grid windows and explicit per-hour load/PV values, AC cap shared between load/charge, no assumed future supply, end_soc timestamp at hour end; BMS metadata-only requests skip legacy query and exact indexed lookup; existing evidence unchanged. Full acceptance pending.; 2026-12-12 dd13b51b main CI 48979916823/48979917083 success; V166_WEB_MAIN_DEPLOY=PASS and V170_V171_BATTERY_INTEGRATED_LIVE_ACCEPTANCE=PASS, RAKURS-V170-V171-BATTERY-20261212-153340.log; backup /var/backups/rakurs-web.EG6w0a9r; all seven units active, unchanged poller/decoder/nginx. MASTER four BMS metadata fields 2591.16→351.43 ms, SLAVE no shared metadata 36.11→20.70 ms. Manual 4h scenario 84.02 ms, 2 grid windows, 9 kWh import, 4 kWh AC charge, 0.76 kWh unserved, end SOC 20%; energy balance, AC/DC caps, provenance and missing PV null (10.24 ms) PASS; no history hours used, no DB writes or Modbus commands. Physical limits, TOU mapping, 48h live scenario and unified load integral remain unverified. 04e4ff81 deployed. Daily context diagnostics REVIEW_REQUIRED. The browser saw aborted snapshot and anomalies requests, no completed checks. Cause not established. 9b763ac2 isolated handler on 04e4ff81 returned 200 in 5365ms with 89315 samples. Browser abort from PR191 still unresolved."
     },
     "G6": {
       "status": "PARTIAL",
@@ -782,7 +782,8 @@
       "priority": "Критичний",
       "pdf_page": 41,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 102,
@@ -790,7 +791,8 @@
       "priority": "Критичний",
       "pdf_page": 41,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 103,
@@ -798,7 +800,8 @@
       "priority": "Високий",
       "pdf_page": 41,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 104,
@@ -806,7 +809,8 @@
       "priority": "Високий",
       "pdf_page": 41,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 105,
@@ -814,7 +818,8 @@
       "priority": "Високий",
       "pdf_page": 41,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 106,
@@ -830,7 +835,8 @@
       "priority": "Високий",
       "pdf_page": 41,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 108,
@@ -838,7 +844,8 @@
       "priority": "Високий",
       "pdf_page": 41,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 109,
@@ -862,7 +869,8 @@
       "priority": "Високий",
       "pdf_page": 41,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 112,
@@ -926,7 +934,8 @@
       "priority": "Критичний",
       "pdf_page": 49,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 120,
@@ -935,7 +944,7 @@
       "pdf_page": 49,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "; 2026-12-12 90433266 main CI 48983577658/48983577640 success, RAKURS-V170-TOU-DEPLOY-20261212-161143.log, V166_WEB_MAIN_DEPLOY and TOU_BMS_API_LIVE_ACCEPTANCE PASS, backup /var/backups/rakurs-web.soCZUKlM; API 205.54 ms, both TOU 31/31, matching settings, Low SOC candidate 20%, MASTER 12 BMS reports (211 missing), SLAVE empty, all seven units active; no diagnostic writes or Modbus commands. No browser/physical TOU verification. Next candidate: per-slot archived clock p3_0015 compares wall-clock at capture to Kyiv, fresh <=120s and offset tolerance 5s, not a persistent timezone or activation claim. TOU BMS current 216 now rejects ambiguous 0/-1 and invalid values just as primary metadata path.; 2026-12-12 72ce34e8 main CI 48984392562/48984392523 PASS; V166_WEB_MAIN_DEPLOY and RAKURS_V169_V170_RELEASE PASS, backup /var/backups/rakurs-web.J8MHgkiY; log RAKURS-V169-V170-CLOCK-PLANNING-20261212-162003.log. Clock MASTER -3.843994s age73, SLAVE -54.199165s age560 archived, API207.38ms; BMS 49A age4, ambiguity parity tested. 48h manual scenario 256.21ms, load128 kWh, PV24, grid101.062825 kWh including charge73.062825; unserved1.3056, max required SOC102.236842%, end20%, 48/48 energy balance, AC/DC/SOC limits PASS. No writes or commands. Candidate adds explicit common_rollup load history mode with existing signature-validated daily complete-hour profiles, median per matching local hour/day type, bounded read-only SQL, no fallback to counters; live coverage and browser acceptance pending."
+      "evidence": "; 2026-12-12 90433266 main CI 48983577658/48983577640 success, RAKURS-V170-TOU-DEPLOY-20261212-161143.log, V166_WEB_MAIN_DEPLOY and TOU_BMS_API_LIVE_ACCEPTANCE PASS, backup /var/backups/rakurs-web.soCZUKlM; API 205.54 ms, both TOU 31/31, matching settings, Low SOC candidate 20%, MASTER 12 BMS reports (211 missing), SLAVE empty, all seven units active; no diagnostic writes or Modbus commands. No browser/physical TOU verification. Next candidate: per-slot archived clock p3_0015 compares wall-clock at capture to Kyiv, fresh <=120s and offset tolerance 5s, not a persistent timezone or activation claim. TOU BMS current 216 now rejects ambiguous 0/-1 and invalid values just as primary metadata path.; 2026-12-12 72ce34e8 main CI 48984392562/48984392523 PASS; V166_WEB_MAIN_DEPLOY and RAKURS_V169_V170_RELEASE PASS, backup /var/backups/rakurs-web.J8MHgkiY; log RAKURS-V169-V170-CLOCK-PLANNING-20261212-162003.log. Clock MASTER -3.843994s age73, SLAVE -54.199165s age560 archived, API207.38ms; BMS 49A age4, ambiguity parity tested. 48h manual scenario 256.21ms, load128 kWh, PV24, grid101.062825 kWh including charge73.062825; unserved1.3056, max required SOC102.236842%, end20%, 48/48 energy balance, AC/DC/SOC limits PASS. No writes or commands. Candidate adds explicit common_rollup load history mode with existing signature-validated daily complete-hour profiles, median per matching local hour/day type, bounded read-only SQL, no fallback to counters; live coverage and browser acceptance pending. Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 121,
@@ -951,7 +960,8 @@
       "priority": "Критичний",
       "pdf_page": 49,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 123,
@@ -959,7 +969,8 @@
       "priority": "Високий",
       "pdf_page": 49,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 124,
@@ -1024,7 +1035,7 @@
       "pdf_page": 49,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "BMS summary/planning refresh candidate with expiry/recovery browser regression, live verification pending."
+      "evidence": "BMS summary/planning refresh candidate with expiry/recovery browser regression, live verification pending. Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 132,
@@ -1056,7 +1067,8 @@
       "priority": "Критичний",
       "pdf_page": 56,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 136,
@@ -1064,7 +1076,8 @@
       "priority": "Критичний",
       "pdf_page": 56,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 137,
@@ -1130,7 +1143,8 @@
       "priority": "Високий",
       "pdf_page": 57,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 145,
@@ -1138,7 +1152,8 @@
       "priority": "Високий",
       "pdf_page": 57,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 146,
@@ -1172,7 +1187,8 @@
       "priority": "Критичний",
       "pdf_page": 57,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 150,
@@ -1204,7 +1220,8 @@
       "priority": "Високий",
       "pdf_page": 62,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Battery integration candidate after 9b763ac2. See RAKURS_V166_CRITICAL.md, test_rakurs_paired_balance.js, test_rakurs_v7_app_e2e.py. Operator acceptance pending."
     },
     {
       "id": 154,
@@ -2062,7 +2079,7 @@
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
       "status": "OPEN",
-      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81. 9b763ac2 preview 2026-12-13 14:19, no persistence. 451/451 responses, 51 fresh series, decoder sentinel 2.351509/2.001240 s. Zero configured thresholds, no live transition claim."
     },
     {
       "id": 264,
@@ -2087,7 +2104,7 @@
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
       "status": "OPEN",
-      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81. 9b763ac2 preview 2026-12-13 14:19, no persistence. 451/451 responses, 51 fresh series, decoder sentinel 2.351509/2.001240 s. Zero configured thresholds, no live transition claim."
     },
     {
       "id": 267,
@@ -2096,7 +2113,7 @@
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
       "status": "OPEN",
-      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81. 9b763ac2 preview 2026-12-13 14:19, no persistence. 451/451 responses, 51 fresh series, decoder sentinel 2.351509/2.001240 s. Zero configured thresholds, no live transition claim."
     },
     {
       "id": 268,
@@ -2122,7 +2139,7 @@
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
       "status": "OPEN",
-      "evidence": "04e4ff81 isolated reproduction of unverified threshold transitions. Candidate tests/test_rakurs_current_evidence.py covers provenance and active/unknown/recovered transitions. No service deployment or live incident inferred. See RAKURS_V166_CRITICAL.md. PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
+      "evidence": "04e4ff81 isolated reproduction of unverified threshold transitions. Candidate tests/test_rakurs_current_evidence.py covers provenance and active/unknown/recovered transitions. No service deployment or live incident inferred. See RAKURS_V166_CRITICAL.md. PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81. 9b763ac2 preview 2026-12-13 14:19, no persistence. 451/451 responses, 51 fresh series, decoder sentinel 2.351509/2.001240 s. Zero configured thresholds, no live transition claim."
     },
     {
       "id": 271,
@@ -2147,7 +2164,7 @@
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
       "status": "OPEN",
-      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81. 9b763ac2 preview 2026-12-13 14:19, no persistence. 451/451 responses, 51 fresh series, decoder sentinel 2.351509/2.001240 s. Zero configured thresholds, no live transition claim."
     },
     {
       "id": 274,
@@ -2172,7 +2189,7 @@
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
       "status": "OPEN",
-      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81. 9b763ac2 preview 2026-12-13 14:19, no persistence. 451/451 responses, 51 fresh series, decoder sentinel 2.351509/2.001240 s. Zero configured thresholds, no live transition claim."
     },
     {
       "id": 277,
@@ -2181,7 +2198,7 @@
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
       "status": "OPEN",
-      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81. 9b763ac2 preview 2026-12-13 14:19, no persistence. 451/451 responses, 51 fresh series, decoder sentinel 2.351509/2.001240 s. Zero configured thresholds, no live transition claim."
     },
     {
       "id": 278,
@@ -2238,7 +2255,7 @@
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
       "status": "OPEN",
-      "evidence": "04e4ff81 isolated reproduction of unverified threshold transitions. Candidate tests/test_rakurs_current_evidence.py covers provenance and active/unknown/recovered transitions. No service deployment or live incident inferred. See RAKURS_V166_CRITICAL.md. PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
+      "evidence": "04e4ff81 isolated reproduction of unverified threshold transitions. Candidate tests/test_rakurs_current_evidence.py covers provenance and active/unknown/recovered transitions. No service deployment or live incident inferred. See RAKURS_V166_CRITICAL.md. PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81. 9b763ac2 preview 2026-12-13 14:19, no persistence. 451/451 responses, 51 fresh series, decoder sentinel 2.351509/2.001240 s. Zero configured thresholds, no live transition claim."
     },
     {
       "id": 285,

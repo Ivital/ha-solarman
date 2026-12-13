@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Only existing, explicitly listed web files; shared workers/new files need a separate reviewed deployment.
+# Web manifest plus the exact reviewed PR 192 monitor transition. No other worker changes.
 set -Eeuo pipefail
 umask 077
 PREFIX=deploy/rakurs/standalone
@@ -16,9 +16,17 @@ load_plan(){
     sha_ok "$BASE"
     gituser merge-base --is-ancestor "$BASE" "$target"
     FILES=("${plan[@]:1}")
+    MONITOR=0
     for entry in "${FILES[@]}"; do
         case "$entry" in
             app.py|common_load_profile.py|paired_snapshot.py|battery_planning.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
+            alert_monitor.py)
+                # This one transition has its own timer quiescence, state backup
+                # and rollback below. Never accept a different worker by name.
+                [[ $BASE == 04e4ff81ddc1dfe47369760af015ab0aae2fd178 ]]
+                [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == 00e5f53e8860bf33ae916e70d323b1319b5cc075 ]]
+                [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == c60929651439bda6a2ab5d6f292c66ad213719d0 ]]
+                MONITOR=1 ;;
             static/*)
                 [[ "$entry" =~ ^static/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(js|css)$ ]] ;;
             *) echo "UNSUPPORTED_WEB_FILE=$entry"; exit 1 ;;
@@ -109,6 +117,30 @@ done
 WORK=$(mktemp -d)
 BACKUP=
 ARMED=0
+TIMER_PAUSED=0
+ALERT_TIMER=rakurs-alert-monitor.timer
+ALERT_UNIT=rakurs-alert-monitor.service
+ALERT_STATE=/var/lib/rakurs-alerts/state.json
+wait_alert_idle(){
+    local state
+    for i in {1..60}; do
+        state=$(systemctl show "$ALERT_UNIT" -p ActiveState --value) || return 1
+        if [[ $state == inactive ]]; then return 0; fi
+        if [[ $state != activating && $state != active && $state != deactivating ]]; then return 1; fi
+        sleep 1
+    done
+    return 1
+}
+restore_monitor(){
+    [[ $MONITOR == 1 ]] || return 0
+    local tmp
+    systemctl stop "$ALERT_TIMER" || return 1
+    if [[ "$(systemctl show "$ALERT_UNIT" -p ActiveState --value)" != failed ]]; then
+        wait_alert_idle || return 1
+    fi
+    tmp=$(mktemp /var/lib/rakurs-alerts/.restore.XXXXXXXX) || return 1
+    cp -p "$BACKUP/alert-state.json" "$tmp" && mv -fT "$tmp" "$ALERT_STATE"
+}
 PATHS=() ASSETS=()
 declare -A SOURCE INODE LINK_COUNT GROUP_FIRST
 identity(){ systemctl show "${UNITS[@]}" -p Id -p MainPID -p ExecMainStartTimestampMonotonic -p ActiveEnterTimestampMonotonic; }
@@ -143,11 +175,13 @@ verify_installed(){
     done
 }
 restore(){
+    local monitor_rc=0
+    restore_monitor || monitor_rc=1
     systemctl stop "$UNIT" &&
         rm -f -- "${PATHS[@]/#//}" &&
         tar -xpf "$BACKUP/files.tar" -C / &&
         verify_installed base &&
-        systemctl start "$UNIT" && ready && verify_http base
+        systemctl start "$UNIT" && ready && verify_http base && [[ $monitor_rc == 0 ]]
 }
 finish(){
     local rc=$?
@@ -156,6 +190,11 @@ finish(){
     if [[ "$ARMED" == 1 ]]; then
         if restore; then echo ROLLBACK=PASS; else echo "ROLLBACK=FAIL BACKUP=$BACKUP"; fi
         rc=1
+    fi
+    if [[ "$TIMER_PAUSED" == 1 ]]; then
+        if systemctl start "$ALERT_TIMER" && systemctl is-active --quiet "$ALERT_TIMER"; then
+            echo MONITOR_TIMER_RESTORED=YES
+        else echo MONITOR_TIMER_RESTORE_FAILED; rc=1; fi
     fi
     rm -rf -- "$WORK"
     exit "$rc"
@@ -216,6 +255,18 @@ relink(){
     tmp=$(mktemp "$(dirname "$dst")/.alias.XXXXXXXX")
     rm "$tmp"; ln "$src" "$tmp"; mv -fT "$tmp" "$dst"
 }
+if [[ $MONITOR == 1 ]]; then
+    systemctl is-active --quiet "$ALERT_TIMER"
+    [[ "$(systemctl show "$ALERT_UNIT" -p User --value)" == rakurs ]]
+    [[ "$(systemctl show "$ALERT_UNIT" -p ExecStart --value)" == *"standalone.alert_monitor"* ]]
+    TIMER_PAUSED=1
+    systemctl stop "$ALERT_TIMER"
+    wait_alert_idle
+    [[ -s "$ALERT_STATE" && ! -L "$ALERT_STATE" && "$(realpath "$ALERT_STATE")" == "$ALERT_STATE" ]]
+    cp -p "$ALERT_STATE" "$BACKUP/alert-state.json"
+    cmp "$BACKUP/alert-state.json" "$ALERT_STATE"
+    echo MONITOR_BACKUP=PASS
+fi
 ARMED=1
 systemctl stop "$UNIT"
 for dst in "${PATHS[@]}"; do
@@ -228,11 +279,34 @@ echo ALIASES_PRESERVED=PASS
 systemctl start "$UNIT"
 ready
 verify_http new
+if [[ $MONITOR == 1 ]]; then
+    systemctl start "$ALERT_UNIT"
+    wait_alert_idle
+    runuser -u rakurs -- /var/lib/rakurs/.venv/bin/python -I -B - "$ALERT_STATE" <<'CHECK_MONITOR'
+from datetime import datetime, timezone
+import json, sys
+with open(sys.argv[1]) as f:
+    state=json.load(f)
+age=(datetime.now(timezone.utc)-datetime.fromisoformat(state["checked_at_utc"])).total_seconds()
+pipeline=state["pipeline"]
+if not (0<=age<=120 and pipeline["failed_probes"]==[] and
+        [s["slot"] for s in pipeline["slots"]]==[1,2] and
+        state["telemetry_quality"]["state"]=="available" and
+        all(state["rules"][k]["phase"]=="normal" for k in ("mysql","configuration","diagnostics"))):
+    raise SystemExit("MONITOR_CHECK_FAILED")
+print("MONITOR_CHECK=PASS")
+CHECK_MONITOR
+fi
 test "$BEFORE" = "$(identity)"
 for service in "$UNIT" "${UNITS[@]}"; do systemctl is-active "$service"; done
 test "$(gituser rev-parse HEAD)" = "$EXPECTED"
 test "$(gituser rev-parse origin/main)" = "$EXPECTED"
+if [[ $MONITOR == 1 ]]; then
+    systemctl start "$ALERT_TIMER"
+    systemctl is-active --quiet "$ALERT_TIMER"
+fi
 ARMED=0
+TIMER_PAUSED=0
 echo "RELEASE_ACCEPTED_SHA=$EXPECTED"
 echo POLLER_DECODER_NGINX_UNCHANGED=PASS
 echo MYSQL_WRITES=0

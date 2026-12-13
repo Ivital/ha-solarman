@@ -177,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
                         "displayed_signals": 10, "has_real_samples": True,
                         "has_stored_samples": True, "stored_signal_count": 10,
                         "stored_samples_provenance_verified": False, "live_telemetry_ready": False,
-                        "collector_active": scenario in {"paired-live","paired-invalid","paired-gen-missing"},
+                        "collector_active": scenario in {"paired-live","paired-invalid","paired-gen-missing","battery-discharge"},
                         "physical_topology_verified": False,
                         "register_semantics_verified": False})
         elif path == "/api/v1/signals":
@@ -198,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "transport_verified":False,"raw_capture":{"state":"not_observed","cycle_id":None}}
                                    for i,d in enumerate((D1,D2),1)]})
         elif path == "/api/v1/parallel/snapshot":
-            if scenario in {"paired-live","paired-invalid","paired-gen-missing"}:
+            if scenario in {"paired-live","paired-invalid","paired-gen-missing","battery-discharge"}:
                 now=datetime.now(timezone.utc)
                 first=(now-timedelta(seconds=4)).isoformat().replace("+00:00","Z")
                 last=(now-timedelta(seconds=1)).isoformat().replace("+00:00","Z")
@@ -212,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
                     frame_ids=list(range(1,9)),first_at=first,at=last,span_seconds=3,
                     battery_bms_skew_seconds=.8,pair_skew_seconds=dict(battery=.5,bms=.25,ac=.48,load=.25),
                     provisional_balance=balance)
-                if scenario in {"paired-live","paired-gen-missing"}:
+                if scenario in {"paired-live","paired-gen-missing","battery-discharge"}:
                     core=(now-timedelta(seconds=3.5)).isoformat().replace("+00:00","Z")
                     paired.update(batch_id="v100p_"+"a"*32,capture_layout="wide_v100",frame_ids=[1,2,3,4],core_span_seconds=.5,battery_bms_skew_seconds=2.5,pair_skew_seconds=dict(battery=.5,bms=.5,ac=.5,load=.5))
                     balance.update(at=core,span_seconds=.5)
@@ -226,6 +226,11 @@ class Handler(BaseHTTPRequestHandler):
                                   grid_power=50,battery_soc=80,generator_power=1000),
                              dict(pv_power=1686,load_power=1474,battery_power=-56,
                                   grid_power=48,battery_soc=81,generator_power=9000)]
+                    if scenario=="battery-discharge":
+                        reports[0]["battery_power"]=2500
+                        reports[1]["battery_power"]=-500
+                        balance["totals"]["battery_power"]="2"
+                        balance.update(incoming="5.284",outgoing="2.874",residual="2.410",threshold="0.2642")
                     for i,values in enumerate(reports,1):
                         fields={layout[k]:dict(value=v,unit="%" if k=="battery_soc" else "W",
                                  signal_key=k if k!="generator_power" else None,
@@ -509,6 +514,14 @@ class Handler(BaseHTTPRequestHandler):
                     "primary":{"source":D1,"source_slot":1,"charge_kwh":4,"discharge_kwh":2,"matched_intervals":1},
                     "secondary":{"source":D2,"source_slot":2,"charge_kwh":3,"discharge_kwh":1,"matched_intervals":1},
                     "system_charge_kwh":None,"system_discharge_kwh":None,"system_equivalent_full_cycles":None}
+            if args.get("net")==["battery-v1"] and args.get("period")==["day"]:
+                data["battery_net_estimate"]=dict(method="battery_two_branch_net_v1",state="estimated",
+                    aggregation_verified=False,sign_verified=False,physical_capacity_verified=False,
+                    physical_efficiency_verified=False,net_charge_kwh=21.226,net_discharge_kwh=7.240,
+                    net_throughput_kwh=28.466,gross_branch_throughput_kwh=30.442,
+                    coverage_pct=97.31,opposing_flow_turnover_kwh=1.976,excluded_seconds=2324.16,
+                    active_seconds=dict(charge=36000,discharge=18000,idle=30075.84),
+                    mean_active_charge_kw=2.1226,mean_active_discharge_kw=1.448,mean_signed_kw=-0.599)
             if args.get("net")==["1"]:
                 data["common_energy_estimate"]={"state":"estimated","estimated":True,"aggregation_verified":False,
                     "net_charge_kwh":21.226,"net_discharge_kwh":7.240,"net_throughput_kwh":28.466,
@@ -1540,6 +1553,24 @@ def run():
                     limit=live_page.locator(".bms-summary .product-phase-card").filter(has=live_page.get_by_text("Ліміт заряджання BMS",exact=True))
                     assert "0 А" in limit.inner_text()
                     print("RAKURS_V166_BMS_LIVE_FRESHNESS=PASS")
+                    server.scenario="battery-discharge"
+                    live_page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
+                    estimate=live_page.locator(".product-battery-estimate")
+                    estimate.locator("summary").click()
+                    inputs=estimate.locator("input")
+                    inputs.nth(0).fill("20")
+                    inputs.nth(1).fill("20")
+                    estimate.get_by_text("6 год",exact=True).wait_for(timeout=20000)
+                    assert "12 кВт·год" in estimate.inner_text()
+                    assert live_page.locator(".battery-night-plan input[type=number]").nth(2).input_value()=="20"
+                    assert live_page.locator(".battery-energy-analytics input[type=number]").input_value()=="20"
+                    server.scenario="paired-live"
+                    estimate.get_by_text("Триває заряд",exact=True).wait_for(timeout=20000)
+                    server.scenario="paired-invalid"
+                    estimate.get_by_text("Немає свіжого парного пакета",exact=True).wait_for(timeout=20000)
+                    assert inputs.nth(0).input_value()=="20" and inputs.nth(1).input_value()=="20"
+                    server.scenario="normal"
+                    print("RAKURS_V166_BATTERY_RUNTIME=PASS")
                     live_page.goto(base+"/#/grid",wait_until="load")
                     phase=live_page.locator(".phase-summary .product-phase-card").first
                     phase.get_by_text("230 В",exact=True).wait_for(timeout=20000)
@@ -2049,8 +2080,10 @@ def run():
                             assert "28,466" in battery_analytics.inner_text()
                             assert "97,31%" in battery_analytics.inner_text()
                             assert "не виміряні втрати" in battery_analytics.inner_text()
+                            assert "1,976" in battery_analytics.inner_text()
+                            assert "1,448 кВт" in battery_analytics.inner_text()
                             assert any(urlsplit(path).path=="/api/v1/battery/analytics" and
-                                       parse_qs(urlsplit(path).query).get("net")==["1"] for verb,path in server.calls)
+                                       parse_qs(urlsplit(path).query).get("net")==["battery-v1"] for verb,path in server.calls)
                             for period in ("month","year"):
                                 battery_analytics.get_by_label("Період АКБ").select_option(period)
                                 battery_analytics.get_by_role("button",name="Розрахувати оборот АКБ").click()
