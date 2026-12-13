@@ -687,7 +687,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"nasa":{"state":"partial","rows":24,"expected_hours":24,"missing_hours":0,"last_utc":"2025-01-01T23:00:00Z","target_utc":"2025-01-01T23:00:00Z","fields":fields,"days":[{"date":"2025-01-01","rows":24,"fields":{"ghi_wh_m2":12}}]},"cams":{"state":"complete"},"met":{"state":"available","future_hours":48},"jobs":{"nasa_daily":{"state":"partial"},"cams_daily":{"state":"failed"},"nasa_weekly":{"state":"not_recorded"}}})
         elif path == "/api/v1/weather/solar":
             sample={"hours":1,"expected_hours":1,"available_values":{"ghi_wh_m2":100,"clear_wh_m2":200},"ghi_wh_m2":100,"clear_wh_m2":200}
-            summary={"nasa":sample,"cams":{**sample,"reliability_mean":0.95,"reliability_below_one":1,"components":{"bhi_wh_m2":70,"dhi_wh_m2":30,"bni_wh_m2":200}},"selected":{**sample,"source_hours":{"nasa":1,"cams":0}},"overlap":{"hours":1,"cams_minus_nasa_pct":0}}
+            summary={"nasa":sample,"cams":{**sample,"reliability_mean":0.95,"reliability_below_one":1,"components":{"toa_wh_m2":300,"clear_wh_m2":200,"clear_bhi_wh_m2":140,"clear_dhi_wh_m2":60,"clear_bni_wh_m2":280,"ghi_wh_m2":100,"bhi_wh_m2":70,"dhi_wh_m2":30,"bni_wh_m2":200}},"selected":{**sample,"source_hours":{"nasa":1,"cams":0}},"overlap":{"hours":1,"cams_minus_nasa_pct":0}}
             self.reply({"state":"available","first_utc":"2025-01-01T00:00:00Z","end_utc":MEASURED,"summary":summary,"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00",**summary}]})
         elif path == "/api/v1/weather/history":
             self.reply({"state":"available","imported_at_utc":MEASURED,"summary":{"expected_hours":24,"ghi_wh_m2":1200,"clear_wh_m2":2000,"coverage":{"ghi_wh_m2":24,"clear_wh_m2":24}},"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}},{"start":"2026-11-24T23:00:00Z","end":"2026-11-25T00:00:00Z","label":"01:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}}]})
@@ -2600,6 +2600,12 @@ def run():
                             with cams_export.value.path().open(encoding="utf-8-sig",newline="") as stream:
                                 cams_rows=list(weather_csv.DictReader(stream))
                             assert {r["source"] for r in cams_rows}=={"NASA POWER","CAMS","NASA+CAMS (NASA priority)"}
+                            assert len(cams_rows)==17
+                            assert len({(r["start_utc"],r["source"],r["field"]) for r in cams_rows})==17
+                            cams_fields={r["field"]:r for r in cams_rows if r["source"]=="CAMS"}
+                            assert set(cams_fields)=={"toa_wh_m2","clear_wh_m2","clear_bhi_wh_m2","clear_dhi_wh_m2","clear_bni_wh_m2","ghi_wh_m2","bhi_wh_m2","dhi_wh_m2","bni_wh_m2","reliability_mean","reliability_below_one"}
+                            assert cams_fields["ghi_wh_m2"]["complete_value"]=="100"
+                            assert cams_fields["clear_wh_m2"]["complete_value"]=="200"
                             assert next(r for r in cams_rows if r["source"]=="CAMS" and r["field"]=="bhi_wh_m2")["complete_value"]=="70"
                             assert next(r for r in cams_rows if r["field"]=="source_hours_cams")["available_value"]=="0"
                             page.locator(".solar-tabs").get_by_role("button",name="Оптимізація",exact=True).click()
