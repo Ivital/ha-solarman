@@ -4076,6 +4076,23 @@ def channel_incidents():
         return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable"})
 
 
+@app.get("/api/v1/battery/paired-day")
+def battery_paired_day():
+    from .archive_integrity import channel_day
+    try:
+        day = datetime.strptime(request.args.get("day",""),"%Y-%m-%d").date()
+        if not 2000 <= day.year <= 2100:
+            raise ValueError
+    except ValueError:
+        abort(400,description="Оберіть добу для статистики АКБ")
+    try:
+        report = channel_day(conn(),parallel_registered_devices(),day,battery=True)
+        return jsonify(serialize({"data_source":"mysql",**report}))
+    except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
+        LOGGER.warning("Paired battery day unavailable")
+        return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable"})
+
+
 @app.get("/api/v1/events")
 def events():
     offset, limit = parallel_page_options(100)

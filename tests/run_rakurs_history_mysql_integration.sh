@@ -456,6 +456,12 @@ assert attempt["fingerprint_poll_id"] is None and attempt["start_address"] == "5
 assert not list(channel_rows(query, 2, lo, lo.replace(microsecond=1)))
 print("INTEGRATION_MYSQL_V166_CHANNEL_DAY=PASS")
 
+from standalone.archive_integrity import battery_frames
+battery = battery_frames(query,2,{"p3_0156":dict(field_id=1, mapping_revision="b"*64, signal_id=None)},lo,hi)
+assert battery[uid]["frame_id"] is None and Decimal(battery[uid]["watts"]) == 0 and battery[uid]["amps"] is None
+assert not battery_frames(query,3,{},lo,hi)
+print("INTEGRATION_MYSQL_V166_BATTERY_FRAMES=PASS")
+
 from standalone.ops.audit_v169_coverage import field_latest
 def profile_query(sql, params):
     records = query(sql, params)

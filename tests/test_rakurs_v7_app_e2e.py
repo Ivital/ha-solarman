@@ -513,6 +513,18 @@ class Handler(BaseHTTPRequestHandler):
                 for i in (0,1):
                     hours[i].update(load_source="explicit_hourly_override",load_kwh=i*2,scenario_load_kwh=i*2.4)
             self.reply({"method":"site-plan-v1","counter_scope":"common_eight_stream_estimate" if common else "branch_gross_sum_hypothesis","load_history_mode":"common_rollup" if common else "counter","load_source_signature":"a"*64 if common else None,"aggregation_verified":False,"physical_limits_verified":False,"control_commands":False,"scenario_only":True,"history_days":days,"input_coverage":{"history_hours":horizon-int(missing)-2*int(manual),"manual_load_hours":2*int(manual),"missing_load_hours":int(missing),"missing_pv_hours":0},"state":"insufficient_data" if missing else "feasible_scenario","parameters":{"pv_mode":"zero"},"summary":None if missing else {"minimum_start_soc":60,"target_soc":60,"achievable_start_soc":60,"grid_charge_required_kwh":4,"grid_charge_possible_kwh":4,"grid_support_kwh":0,"load_kwh":horizon*1.2,"pv_ac_equivalent_kwh":0,"excess_pv_kwh":0,"end_soc":20,"capacity_feasible":True,"window_feasible":True,"power_feasible":True},"hours":hours})
+        elif path == "/api/v1/battery/paired-day":
+            values={"net_w":-100,"w1":100,"w2":-200,"net_a":-1.25,"a1":2,"a2":-3.25,
+                    "charge_a":0,"discharge_a":100,"charge_w":0,"discharge_w":5200}
+            stats={k:dict(n=1,zeros=int(v==0),low=v,mean=v,high=v) for k,v in values.items()}
+            self.reply(dict(data_source="mysql",state="available",day=args["day"][0],complete_day=True,
+                            scope="paired_battery_frames_v1",stats=stats,pairs=1,observed=2,excluded={"timing":1},
+                            bms_frames=1,bms_missing={},opposing=1,physical_verified=False,pair_limit_s=2,bms_limit_s=5,
+                            peak=dict(at=["2026-11-25T01:00:00Z","2026-11-25T01:00:01Z"],frames=[1,2],net_w=-100)))
+        elif path == "/api/v1/battery/tou-settings":
+            self.reply(dict(method="tou-archive-v1",control_commands=False,schedule_verified=False,
+                            grid_availability_verified=False,physical_limits_verified=False,
+                            slots={"1":{"bms":{"p3_0122":dict(value="8005",observed_at_utc="2026-11-25T01:00:00Z",frame_id=55)}}}))
         elif path == "/api/v1/battery/analytics":
             stat={"samples":3,"valid_samples":3,"mean":60,"min":50,"max":70}
             data={"state":"available","capacity_kwh":None,"operation":{"interval_counts":{"charge_only":0,"discharge_only":0,"both":1,"idle":0},"excluded":{"missing_or_invalid":23,"unaligned":0},"mean_charge_kw":4,"mean_discharge_kw":2,"mean_throughput_kw":6},"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]}
@@ -2106,6 +2118,9 @@ def run():
                             page.locator(".battery-history").screenshot(path=str(OUT/f"battery-history-{width}-{theme}.png"))
                             assert page.locator(".battery-pane:visible").count()==1
                             page.locator(".battery-tabs").get_by_role("button",name="Енергетика",exact=True).click()
+                            if (width,theme) in ((1440,"dark"),(390,"light")):
+                                from manual_rakurs_v166_battery_stats import exercise as paired_stats
+                                paired_stats(page,"2026-11-25")
                             battery_analytics=page.locator(".battery-energy-analytics")
                             battery_analytics.locator("summary").first.click()
                             battery_analytics.get_by_text("Умовний еквівалент валового обороту",exact=True).wait_for()
@@ -2127,7 +2142,7 @@ def run():
                             picker=battery_analytics.get_by_label("Графік статистики АКБ")
                             assert picker.count()==1
                             picker.select_option("1")
-                            assert battery_analytics.locator(".battery-stat-plot h3").inner_text()=="Діапазон SOC"
+                            assert battery_analytics.locator(".battery-stat-plot h3").inner_text()=="Діапазон SOC · Deye №1"
                             battery_analytics.screenshot(path=str(OUT/f"battery-analytics-{width}-{theme}.png"))
                             battery_analytics.get_by_role("button",name="Використати номінальну ємність").click()
                             assert battery_analytics.locator("input[type=number]").input_value()=="30.72"
@@ -2155,6 +2170,12 @@ def run():
                             page.locator(".battery-tabs").get_by_role("button",name="Планування заряду",exact=True).click()
                             night=page.locator(".battery-night-plan")
                             night.locator("summary").first.click()
+                            if width==1440 and theme=="dark":
+                                settings=night.get_by_text("Time of Use та налаштування АКБ · архів",exact=True)
+                                settings.click()
+                                night.get_by_text("0x8005 · встановлені біти 0, 2, 15",exact=False).wait_for()
+                                assert "немає підтвердженого запису" in night.inner_text()
+                                settings.click()
                             night.get_by_role("button",name="Використати номінальну ємність").click()
                             assert night.locator("input[type=number]").first.input_value()=="30.72"
                             assert night.locator("input[type=number]").nth(1).input_value()==""
