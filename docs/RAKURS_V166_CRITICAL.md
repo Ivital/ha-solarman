@@ -446,3 +446,9 @@ Candidate #272/276/282: SQLite diagnostic metadata only in existing monitor Stat
 64fc3919 CI 49166809161/49166809210 PASS; deploy PASS backup /var/backups/rakurs-web.xO6wHset, RAKURS-V166-WEB-20261213-234059.log; MONITOR_CHECK=PASS, INCIDENT_MIGRATION=PASS 200/200. RAKURS-V166-OPERATIONAL-INCIDENTS-20261213-234129.log: 50 rows, snapshot 200, actual next page, 6 groups/51 series, zero browser errors/blocked requests. Physical alarms not verified.
 
 Candidate: daily 03:30 Europe/Kyiv online SQLite backup, atomic publication, SHA-256, checkpoint membership and isolated restoration; new isolated service and timer, no restarts of existing services, no network, no active restore or automatic deletion. Backup stays on Debian host; off-host redundancy and retention policy remain open. CI/live pending.
+
+## 23:51 · приймання #230 / політика регістрів
+
+2e372a12 CI_GATE=PASS; INCIDENT_BACKUP_INSTALL=PASS RAKURS-V166-INCIDENT-BACKUP-20261213-235103.log. First consistent verified backup 204 events (200 migrated previously), SHA256 93a8b8b06f0cc7839d05cd57115161328af1660d8aef8388528acad76d8e9373; timer enabled next 2026-12-14 03:30 EET; CORE_SERVICES_UNCHANGED PASS; MySQL writes/Modbus commands 0. Local backup only, off-host redundancy and retention not configured.
+
+Candidate #291/294/295/299/300: V105.3 reference address classes, exact binding and provenance, age budgets 300/600/120 s, focused work-mode, device-state, GEN config, relay and measurement fields. Do not infer physical port role or firmware semantics from address equality. Existing identity refresh scheduler is separately audited; do not change its operation before measuring actual cadence. CI/live pending.
