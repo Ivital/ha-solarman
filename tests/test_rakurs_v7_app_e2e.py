@@ -970,7 +970,7 @@ def check_pv_topology(browser, base, server):
                     check_mppt = width==1440 and theme=="light" and label=="configured"
                     if check_mppt:
                         mppt_responses=[]
-                        page.on("response",mppt_responses.append)
+                        page.on("response",lambda response: mppt_responses.append(response))
                     with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v1/weather/pv-profile") as event:
                         page.goto(base + "/#/pv", wait_until="load") if label == "configured" else page.reload(wait_until="load")
                     response = event.value
