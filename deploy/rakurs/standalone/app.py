@@ -5406,7 +5406,7 @@ def latest_modbus_fields(device_id,*,field_key=None):
 
 
 # TOU is an observed configuration, not a forecast of grid availability.
-TOU_SETTINGS_KEYS = tuple(f"p3_{n:04d}" for n in (17,21,27,28,29,33,34,35,43,45,46,47,48,*range(65,96)))
+TOU_SETTINGS_KEYS = tuple(f"p3_{n:04d}" for n in (17,21,27,28,29,33,34,35,43,45,46,47,48,*range(65,96),161))
 TOU_BMS_KEYS = tuple(f"p3_{n:04d}" for n in range(113,126))
 
 def tou_evidence(rows, keys):
@@ -5466,6 +5466,32 @@ def tou_clock_observation(record):
         pass
     return result
 
+def battery_setting_pairs(slots):
+    """Compare reported values, never infer physical capacity, current sharing or SOH."""
+    results={}
+    for n,addr,unit in ((21,102,"Ah"),(161,592,"Ah"),(27,108,"A"),(28,109,"A"),
+                        (33,115,"%"),(34,116,"%"),(35,117,"%")):
+        key=f"p3_{n:04d}"
+        pair=[slots.get(k,{}).get("settings",{}).get(key) for k in ("1","2")]
+        entry=results[key]=dict(address=addr,unit=unit,state="missing",difference=None)
+        if not all(pair):
+            continue
+        entry["state"]="invalid"
+        try:
+            values=[Decimal(str(r["value"])) for r in pair]
+            if not all(r["unit"]==unit and type(r["age_seconds"]) is int and r["age_seconds"]>=0
+                       and r.get("numeric",False) and r.get("words")==[addr] and r.get("fc")==3
+                       and v.is_finite() and 0<=v<(101 if unit=="%" else 65535)
+                       and (unit!="%" or int(v)==v) and (unit!="Ah" or v>0)
+                       for r,v in zip(pair,values)):
+                continue
+        except (ValueError,ArithmeticError,TypeError,KeyError):
+            continue
+        entry.update(state="equal" if values[0]==values[1] else "different",
+                     difference=values[0]-values[1],oldest_seconds=max(r["age_seconds"] for r in pair))
+    return results
+
+
 def tou_archive_report():
     slots={}
     for d in parallel_registered_devices():
@@ -5476,6 +5502,11 @@ def tou_archive_report():
             continue
         records=latest_modbus_fields(d["id"])
         settings=tou_evidence(records,TOU_SETTINGS_KEYS)
+        from .archive_integrity import selected_words
+        for r in records:
+            if r["field_key"] in settings:
+                settings[r["field_key"]].update(fc=r.get("binding_fc"),words=selected_words(r),
+                    numeric=r.get("value_decimal") is not None and r.get("value_text") is None)
         slots[str(slot)]={"settings":settings,"bms":tou_evidence(records,TOU_BMS_KEYS) if slot==1 else {},
                           "clock":tou_clock_observation(tou_evidence(records,("p3_0015",)).get("p3_0015"))}
     keys=tuple(f"p3_{n:04d}" for n in range(65,96))
@@ -5486,19 +5517,16 @@ def tou_archive_report():
     if complete("1") and complete("2"):
         agreement=all(slots["1"]["settings"][k]["value"]==slots["2"]["settings"][k]["value"] for k in keys)
     # A deliberately explicit scenario input, never an asserted physical limit.
-    low=[slots.get(s,{}).get("settings",{}).get("p3_0035") for s in ("1","2")]
+    comparisons=battery_setting_pairs(slots)
+    low=comparisons["p3_0035"]
     reserve=None
-    if all(x and x["age_seconds"]<=600 for x in low):
-        try:
-            values=[Decimal(x["value"]) for x in low]
-            if values[0]==values[1] and values[0].is_finite() and 0<=values[0]<=100:
-                reserve=float(values[0])
-        except (ValueError,ArithmeticError):
-            pass
+    if low["state"]=="equal" and low["oldest_seconds"]<600:
+        reserve=int(Decimal(slots["1"]["settings"]["p3_0035"]["value"]))
     return {"method":"tou-archive-v1","data_source":"mysql","slots":slots,
         "schedule_values_match":agreement,"schedule_verified":False,"atomic_snapshot":False,
         "clock_verified":False,"physical_limits_verified":False,"control_commands":False,
-        "grid_availability_verified":False,"scenario_reserve_candidate_pct":reserve}
+        "grid_availability_verified":False,"scenario_reserve_candidate_pct":reserve,
+        "setting_pairs":comparisons,"physical_capacity_verified":False}
 
 
 @app.get("/api/v1/battery/tou-settings")

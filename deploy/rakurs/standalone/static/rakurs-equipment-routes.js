@@ -2271,9 +2271,10 @@ function renderTouSettings(cycle,host,reserveField){
   section.appendChild(element("summary","","Time of Use та налаштування АКБ · архів"));
   const refresh=element("button","rv7-range","Зчитати налаштування");refresh.type="button";
   add(section,element("p","subtle","Останні підтверджені записи MySQL, не одночасний знімок. Годинник, активація TOU, доступність мережі та фізичні ліміти не підтверджені. Розклад не замінює вікна мережі."),refresh,out);host.appendChild(section);
-  let rev=0;
+  let rev=0,expiry;
   async function read(){
-    const token=++rev;refresh.disabled=true;out.replaceChildren(element("p","subtle","Зчитування архіву…"));
+    clearTimeout(expiry);
+    const opened=Date.now(),started=performance.now(),token=++rev;refresh.disabled=true;out.replaceChildren(element("p","subtle","Зчитування архіву…"));
     try{
       const d=await api("/battery/tou-settings");
       if(!current(cycle)||token!==rev||!section.open)return;
@@ -2295,23 +2296,46 @@ function renderTouSettings(cycle,host,reserveField){
         const rows=[];for(let i=0;i<6;i++)rows.push([i+1,label(get(slot,66+i)),label(get(slot,72+i)),label(get(slot,78+i)),label(get(slot,84+i)),label(get(slot,90+i))]);
         add(out,element("h3","","Deye №"+slot+" · TOU: "+label(get(slot,65))),table(["Програма","Час","Power","Напруга","SOC","Заряд"],rows));
       }
-      add(out,element("h3","","Налаштування інверторів · вік запису"),table(["Параметр","Deye №1","Deye №2"],[[21,"Ємність"],[27,"Макс. струм заряду"],[28,"Макс. струм розряду"],[33,"Shutdown SOC"],[34,"Restart SOC"],[35,"Low SOC"],[43,"Струм GEN"],[45,"Початок заряду Grid"],[46,"Струм Grid"]].map(([n,l])=>[l,label(get(1,n)),label(get(2,n))])));
+      const specs=[[21,"Налаштована ємність"],[161,"Уточнена ємність (звіт)"],[27,"Макс. струм заряду"],[28,"Макс. струм розряду"],
+        [33,"Shutdown SOC"],[34,"Restart SOC"],[35,"Low SOC"],[43,"Струм GEN"],[45,"Початок заряду Grid"],[46,"Струм Grid"]];
+      const panel=table(["Параметр","Deye №1","Deye №2","Зіставлення записів"],specs.map(([n,l])=>{
+        const pair=d.setting_pairs?.["p3_"+String(n).padStart(4,"0")];
+        const diff=pair?.state==="different"&&pair.difference!=null&&Number.isFinite(Number(pair.difference));
+        return [l+(pair?" · "+pair.address:""),label(get(1,n)),label(get(2,n)),
+          diff?"№1 − №2 = "+pretty(Number(pair.difference),3)+" "+pair.unit:
+          pair?.state==="equal"?"Збігаються":pair?.state==="invalid"?"Потребує перевірки":pair?"Неповні дані":"—"];
+      }));
+      panel.className+=" battery-setting-pairs";
+      add(out,element("h3","","Налаштування та звіти · вік на час запиту"),panel,
+        element("p","subtle","102 — налаштування, 592 — уточнена ємність за звітом інвертора. Їх співвідношення не визначає SOH. Показники двох Deye не додаються. Час записів може відрізнятися."));
       add(out,element("h3","","Звіти BMS · Deye №1"),table(["Параметр","Значення · вік"],[[113,"Напруга заряду"],[114,"Напруга розряду"],[115,"Charging Current"],[116,"Discharging Current"],[117,"SOC"],[118,"Напруга"],[119,"Струм (звіт)"],[120,"Max Charging Current"],[121,"Max Discharging Current"]].map(([n,l])=>[l,label(get(1,n,true))])));
       out.appendChild(element("p","subtle","Значення струмів BMS є звітами регістрів. Не підсумовуються та не використовуються як перевірені фізичні ліміти."));
       add(out,element("h3","","Коди BMS · останній запис Deye №1"),
         table(["Регістр","Слово й позиції бітів від 0"],[["Alarm · 220",batteryCode(get(1,122,true))],["Fault · 221",batteryCode(get(1,123,true))]]),
         element("p","subtle","Коди наведено на час запису. Значення окремих бітів потребують підтвердженої карти BMS. Максимальні струми в налаштуваннях стосуються кожного інвертора окремо."));
-      const candidate=d.scenario_reserve_candidate_pct;
-      if(typeof candidate==="number"&&Number.isFinite(candidate)&&candidate>=0&&candidate<=100){
+      const candidate=d.scenario_reserve_candidate_pct,low=d.setting_pairs?.p3_0035;
+      const allowed=Number.isInteger(candidate)&&candidate>=0&&candidate<=100&&low?.state==="equal"&&
+        low.unit==="%"&&low.address===117&&Number.isInteger(low.oldest_seconds)&&low.oldest_seconds>=0&&
+        [1,2].every(slot=>{const x=get(slot,35);return x?.unit==="%"&&x.numeric===true&&x.value!=null&&
+          Number(x.value)===candidate&&x.fc===3&&x.words?.length===1&&x.words[0]===117&&
+          Number.isInteger(x.age_seconds)&&x.age_seconds>=0&&x.age_seconds<=low.oldest_seconds;});
+      if(allowed){
         const use=element("button","rv7-range","Підставити Low SOC "+candidate+"% як резерв сценарію");use.type="button";
-        use.onclick=()=>{if(current(cycle)&&token===rev&&section.open){reserveField.value=String(candidate);reserveField.dispatchEvent(new Event("input",{bubbles:true}));}};
+        const remaining=()=>1000*(600-low.oldest_seconds)-Math.max(performance.now()-started,Date.now()-opened);
+        function expire(){use.disabled=true;use.textContent="Оновіть застарілі дані Low SOC";}
+        use.onclick=()=>{
+          if(!current(cycle)||token!==rev||!section.open)return;
+          if(remaining()<=0){expire();return;}
+          reserveField.value=String(candidate);reserveField.dispatchEvent(new Event("input",{bubbles:true}));
+        };
+        if(remaining()<=0)expire();else expiry=setTimeout(expire,remaining());
         out.appendChild(use);
-      }
+      }else out.appendChild(element("p","subtle","Резерв вводиться вручну. Для підстановки потрібні однакові підтверджені Low SOC обох Deye за останні 10 хв."));
     }catch(_){if(current(cycle)&&token===rev&&section.open)out.replaceChildren(createEmpty("Налаштування недоступні","Повторіть читання архіву."));}
     finally{if(token===rev)refresh.disabled=false;}
   }
   refresh.onclick=read;
-  section.addEventListener("toggle",()=>{if(section.open)read();else{rev++;refresh.disabled=false;}});
+  section.addEventListener("toggle",()=>{if(section.open)read();else{clearTimeout(expiry);rev++;refresh.disabled=false;}});
 }
 
 function renderNightPlan(cycle,host,passport,context){

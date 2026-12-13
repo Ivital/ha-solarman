@@ -1,6 +1,6 @@
-base=a9e7afbb5a5f1e3a8a617e313e6ac8db5bf0e461
+base=10809cb2037cd4a9498f40da3456f16605938d7d
 app.py
-archive_integrity.py
+static/rakurs-equipment-routes.js
 static/rakurs-register-routes.js
 static/app.js
 static/app-stable-20261124.js

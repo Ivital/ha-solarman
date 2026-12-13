@@ -185,6 +185,7 @@ class PlanningTests(unittest.TestCase):
                       model="SUN-20K-SG05LP3-EU-SM2",member_verified=1,transport_verified=1) for i in (1,2)]
         def records(device_id):
             return [dict(field_key=k,physical_verified=1,age_seconds=240,
+                         binding_active=1,binding_fc=3,binding_start=117,binding_count=1,
                          value_text=None,value_decimal=20 if k=="p3_0035" else 1,
                          unit="%",observed_at_utc=T,evidence_poll_id=1,evidence_frame_id=2,
                          evidence_mapping_revision="a"*64)
@@ -200,6 +201,26 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(r["scenario_reserve_candidate_pct"],20)
         self.assertEqual(r["slots"]["2"]["bms"],{})
         self.assertEqual(r["slots"]["1"]["settings"]["p3_0035"]["frame_id"],2)
+
+    def test_low_soc_requires_two_recent_numeric_fc03_percent_records(self):
+        devices=[dict(slot_no=i,id=i,device_key=f"deye_inverter_{i}",kind="inverter",
+                      model="SUN-20K-SG05LP3-EU-SM2",member_verified=1,transport_verified=1) for i in (1,2)]
+        low=dict(field_key="p3_0035",physical_verified=1,age_seconds=599,binding_active=1,binding_fc=3,
+                 binding_start=117,binding_count=1,value_text=None,value_decimal=0,unit="%",observed_at_utc=T,
+                 evidence_poll_id=1,evidence_frame_id=2,evidence_mapping_revision="a"*64)
+        def report(**change):
+            with patch.object(web,"parallel_registered_devices",return_value=devices),patch.object(
+                    web,"latest_modbus_fields",side_effect=[[low],[dict(low,**change)]]):
+                return web.tou_archive_report()["scenario_reserve_candidate_pct"]
+        self.assertEqual(report(),0)
+        for change in (dict(age_seconds=600),dict(unit="V"),dict(value_decimal=10),dict(binding_start=115),
+                       dict(binding_fc=4),dict(binding_active=0),dict(value_text="0"),dict(physical_verified=0)):
+            self.assertIsNone(report(**change))
+        def slot(value):
+            return {"settings":{"p3_0161":dict(value=value,fc=3,words=[592],numeric=True,unit="Ah",age_seconds=89)}}
+        pairs=web.battery_setting_pairs({"1":slot("424"),"2":slot("420")})
+        self.assertEqual(pairs["p3_0161"]["difference"],4)
+        self.assertEqual(pairs["p3_0021"]["state"],"missing")
 
     def test_tou_missing_and_stale_are_not_applied(self):
         devices=[dict(slot_no=i,id=i,device_key=f"deye_inverter_{i}",kind="inverter",
