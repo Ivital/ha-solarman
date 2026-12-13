@@ -366,3 +366,10 @@ PASS означає проходження перевірок цілісност
 
 Candidate: month/year bounded stored daily net estimates without raw scans by default; optional detailed branch counters/statistics, independent fallback when detail read fails, covered/missing/rebuild day statuses, two-series daily energy bar chart, exact coverage/energy CSV and JSON. No new schema or raw backfill; CI/runtime pending.
 Детальна вибірка лічильників лишається окремим режимом. Rollup використовує восьмипотокове спільне покриття, не самостійний батарейний добовий інтеграл і не валові прирости лічильників. Майбутні дні не включено; незавершені та відсутні підсумки не прирівнюються до нуля. Відсутність замкнених кандидатів #213 не доводить ККД. Фізична верифікація BMS/CT, довгі періоди SOC та доступність модульних даних відкриті.
+
+## 20:12 · приймання #214 / BMS та каталог АКБ
+
+2026-12-13 cfd596f2 #214 main CI 49144870698/49144870651 and deploy PASS; backup /var/backups/rakurs-web.USOQmI0g; RAKURS-V166-BATTERY_PERIOD-20261213-201238-IdnCpzQu.log: month 715ms 10/13 days 68.3652%, year 644ms 10/347 days 2.5313%, both 3 SELECT, charge 218.6709396736 discharge 198.8253110257 kWh; browser blocked=0 errors=0. Rollup period view only; year backfill pending, physical_verified=false.
+
+Candidate: explicit stored evidence availability filter and count for battery catalog; group catalog counts from existing master archive; current SOC/U/T comparisons only equal timestamp, missing and different timestamps distinguished; extra history choices for known/observed numeric fields; explicit initial SOC assumption and start/end scenario trace. CI/runtime pending; no unsupported module telemetry, sign, SOH or online module count inferred.
+Реальна інвентаризація 228 параметрів залежить від фактичного каталогу і записів. Відсутній запис не є нулем. Групи BMS не прирівнюються до фізичних модулів. Початковий SOC до попереднього заряду залишається припущенням оператора, не прогнозом. Довгострокове покриття Rollup, фізична знакова конвенція, історія аварій і параметрів без записів залишаються відкритими.

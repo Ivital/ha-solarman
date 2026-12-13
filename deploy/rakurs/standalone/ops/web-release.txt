@@ -1,7 +1,5 @@
-base=9a1c91ac1a73f834ad0a85cb192c89fac2ecee93
-app.py
+base=cfd596f22574b5f0246bf8c79012022d35f85c31
 static/rakurs-equipment-routes.js
-static/rakurs-product-charts.js
 static/app.js
 static/app-stable-20261124.js
 static/app-parallel-twin-20261125.js
