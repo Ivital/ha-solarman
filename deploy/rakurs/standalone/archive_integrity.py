@@ -463,7 +463,127 @@ def day_frames(query, seq, bindings, lo, hi, *, fields=None):
     return result
 
 
-def battery_statistics(first, second, master):
+# Pair-anchor estimates use a bounded 45 s support interval. Rejected
+# cycles and ambiguous timestamps are barriers, not zero measurements.
+BATTERY_TIME_GAP = 45
+SOC_BANDS = (0,20,40,60,80,100)
+SOC_MIN_CYCLE_DEPTH = 5
+
+
+def battery_time_statistics(timeline, lo, hi, names):
+    """Linear time estimates at the later branch capture. No edge filling.
+
+    A closed SOC excursion requires an observed return to the initial SOC,
+    not an inferred crossing. The energy ratio is not a certified efficiency.
+    """
+    from decimal import Decimal as D
+    from itertools import groupby
+    from .energy_integral_audit import signed_area
+    if not lo < hi <= lo + timedelta(hours=25):
+        raise ValueError("Expected bounded battery day")
+    names=tuple(names)
+    rows=[]
+    for stamp, items in groupby(sorted(timeline,key=lambda r:r[0]),key=lambda r:r[0]):
+        values=[v for _,v in items]
+        if lo <= stamp < hi:
+            rows.append((stamp,values[0] if len(values)==1 else {}))
+    expected=seconds(hi-lo)
+    covered=dict.fromkeys(names,D(0))
+    area=dict.fromkeys(names,D(0))
+    bands=[D(0) for _ in range(5)]
+    soc_covered=soc_area=max_rise=max_fall=D(0)
+    direction=0
+    run_start=anchor=anchor_at=low=high=None
+    charge=discharge=D(0)
+    cycles=[]
+    crossings=0
+
+    def reset():
+        nonlocal direction,run_start,anchor,anchor_at,low,high,charge,discharge
+        direction=0
+        run_start=anchor=anchor_at=low=high=None
+        charge=discharge=D(0)
+
+    for (t,a),(u,b) in zip(rows,rows[1:]):
+        dt=seconds(u-t)
+        if not 0 < dt <= BATTERY_TIME_GAP:
+            reset()
+            continue
+        for key in names:
+            x,y=a.get(key),b.get(key)
+            if x is not None and y is not None:
+                covered[key]+=dt
+                area[key]+=(D(x)+D(y))*dt/2
+        x,y=a.get("soc"),b.get("soc")
+        if x is None or y is None:
+            reset()
+            continue
+        x,y=D(x),D(y)
+        if not (x.is_finite() and y.is_finite() and 0<=x<=100 and 0<=y<=100):
+            reset()
+            continue
+        soc_covered+=dt
+        soc_area+=(x+y)*dt/2
+        cuts=sorted({D(0),D(1)}|{(D(k)-x)/(y-x) for k in SOC_BANDS[1:-1]
+                    if min(x,y)<k<max(x,y)})
+        for left,right in zip(cuts,cuts[1:]):
+            mid=x+(y-x)*(left+right)/2
+            bands[min(4,int(mid//20))]+=dt*(right-left)
+
+        step=1 if y>x else -1 if y<x else 0
+        if run_start is None or step and direction and step!=direction:
+            run_start=x
+        if step:
+            direction=step
+            if step>0:
+                max_rise=max(max_rise,y-run_start)
+            else:
+                max_fall=max(max_fall,run_start-y)
+
+        p,q=a.get("net_w"),b.get("net_w")
+        if p is None or q is None:
+            anchor=anchor_at=low=high=None
+            charge=discharge=D(0)
+            continue
+        if anchor is None:
+            anchor=low=high=x
+            anchor_at=t
+            charge=discharge=D(0)
+        pos,neg=signed_area(D(p)/1000,D(q)/1000,dt)
+        discharge+=pos
+        charge+=neg
+        low,high=min(low,y),max(high,y)
+        depth=max(high-anchor,anchor-low)
+        if y==anchor:
+            if depth>=SOC_MIN_CYCLE_DEPTH:
+                cycles.append(dict(start=anchor_at,end=u,start_soc=anchor,end_soc=y,
+                                   depth_pp=depth,charge_kwh=charge,discharge_kwh=discharge,
+                                   discharge_to_charge_pct=100*discharge/charge if charge>0 and discharge>0 else None))
+            anchor=low=high=y
+            anchor_at=u
+            charge=discharge=D(0)
+        elif min(x,y)<anchor<max(x,y):
+            crossings+=1
+            anchor=low=high=y
+            anchor_at=u
+            charge=discharge=D(0)
+    return dict(method="paired_cycle_linear_time_v1",anchor="later_branch_capture",
+                expected_seconds=expected,max_gap_seconds=BATTERY_TIME_GAP,physical_verified=False,
+                statistics={k:dict(covered_seconds=covered[k],excluded_seconds=expected-covered[k],
+                                   mean=area[k]/covered[k] if covered[k] else None) for k in names},
+                soc=dict(source="master_p3_0155",covered_seconds=soc_covered,
+                         excluded_seconds=expected-soc_covered,
+                         mean=soc_area/soc_covered if soc_covered else None,
+                         bands=[dict(low=SOC_BANDS[i],high=SOC_BANDS[i+1],
+                                     seconds=v if soc_covered else None) for i,v in enumerate(bands)],
+                         max_rise_pp=max_rise if soc_covered else None,
+                         max_fall_pp=max_fall if soc_covered else None,
+                         min_cycle_depth_pp=SOC_MIN_CYCLE_DEPTH,cycles=cycles,
+                         crossings_without_observed_return=crossings,
+                         physical_efficiency_verified=False))
+
+
+def battery_statistics(first, second, master, lo=None, hi=None):
     """Separate pair arithmetic from BMS reports. Never time-fill or infer a direction."""
     series = {name:[] for name in ("w1","w2","net_w","a1","a2","net_a","charge_a","discharge_a",
                                     "charge_w","discharge_w")}
@@ -471,8 +591,13 @@ def battery_statistics(first, second, master):
     opposing = 0
     peak = None
     keys = first.keys() | second.keys()
+    timeline=[]
     for key in sorted(keys):
         a, b = first.get(key), second.get(key)
+        observation={}
+        if lo is not None:
+            stamp=max(r["observed_at_utc"] for r in (a,b) if r)
+            timeline.append((stamp,observation))
         if not a or not b:
             dropped["unpaired"] += 1
             continue
@@ -491,6 +616,10 @@ def battery_statistics(first, second, master):
         for name,value in (("w1",a["watts"]),("w2",b["watts"]),("net_w",w),
                            ("a1",a["amps"]),("a2",b["amps"]),("net_a",i)):
             series[name].append(value)
+            observation[name]=value
+        soc=a.get("soc")
+        if soc is not None and 0<=soc<=100:
+            observation["soc"]=soc
         opposing += int(a["watts"]*b["watts"] < 0)
         if peak is None or abs(w)>abs(peak["net_w"]):
             peak = dict(batch_id=key, at=[t,u], frames=[a["frame_id"],b["frame_id"]],
@@ -507,24 +636,31 @@ def battery_statistics(first, second, master):
             for k in ("charge","discharge"):
                 series[k+"_a"].append(c[k])
                 series[k+"_w"].append(c["volts"]*c[k])
+                observation[k+"_a"]=c[k]
+                observation[k+"_w"]=c["volts"]*c[k]
 
     def describe(values):
         return dict(n=len(values), zeros=values.count(0), low=min(values,default=None),
                     mean=sum(values)/len(values) if values else None, high=max(values,default=None))
     pairs = len(series["net_w"])
-    return dict(scope="paired_battery_frames_v1", state="available" if pairs else "no_pairs" if keys else "empty",
+    result = dict(scope="paired_battery_frames_v1", state="available" if pairs else "no_pairs" if keys else "empty",
                 observed=len(keys), pairs=pairs, excluded=dict(dropped), opposing=opposing, peak=peak,
                 bms_frames=len(series["charge_a"]), bms_missing=dict(bms_missing),
                 stats={k:describe(v) for k,v in series.items()}, physical_verified=False,
                 pair_limit_s=MAX_PAIR_SKEW, bms_limit_s=MAX_BATCH_SKEW, wire_replayed=False)
+    if lo is not None:
+        result["time_statistics"]=battery_time_statistics(timeline,lo,hi,series.keys())
+    return result
 
 
 def battery_day(query, devices, lo, hi):
     def read(seq):
         fields = MASTER_FIELDS if seq == 3 else BRANCH_FIELDS
+        if seq == 1:
+            fields={**fields,"soc":("p3_0155",(588,),"%",False,"1")}
         bindings = day_bindings(query, devices[1 if seq==3 else seq], fields)
-        return day_frames(query, seq, bindings, lo, hi)
-    return battery_statistics(read(1),read(2),read(3))
+        return day_frames(query, seq, bindings, lo, hi, fields=fields)
+    return battery_statistics(read(1),read(2),read(3),lo,hi)
 
 
 GRID_DAY_FIELDS = {
