@@ -315,3 +315,48 @@ test("compact common history decoder restores exact fields, precision, zero and 
    assert.throws(()=>decode({...packed,bucket_format:"unknown"}),/Невідомий/);
  }
 });
+
+test("off-grid 3/7/31 day windows keep every interior UTC bucket whole and both edges exact",async()=>{
+ const tick=300000;
+ function clipped(a,b){
+   const r=report(a,b),first=Date.parse(a),end=Date.parse(b);
+   r.history_grid="utc5_clipped_v1";
+   const cut=Math.min(end,Math.ceil(first/tick)*tick);
+   if(first<cut)r.buckets=[...report(a,new Date(cut).toISOString()).buckets,
+     ...report(new Date(cut).toISOString(),b).buckets];
+   return r;
+ }
+ for(const days of [3,7,31])for(const offset of [1,129871,299999]){
+   const start=T+offset,end=start+days*DAY,calls=[],progress=[];
+   const series=await M.loadAlignedHistory(async(a,b)=>{
+     calls.push([Date.parse(a),Date.parse(b)]);
+     const r=clipped(a,b);
+     r.branch_history="common_signed_mean_v1";
+     r.branch_channels=["load1","load2","battery1","battery2","grid1","grid2"];
+     for(const row of r.buckets)row.branch_values={load1:2,load2:4,battery1:-1,battery2:-1,grid1:1,grid2:2};
+     return r;
+   },start,end,()=>false,(n,total)=>progress.push([n,total]),2);
+   assert.equal(calls.length,days);
+   assert.equal(calls[0][0],start);
+   assert.equal(calls.at(-1)[1],end);
+   for(const [i,[lo,hi]] of calls.entries()){
+     assert.ok(hi-lo>0&&hi-lo<DAY+tick);
+     if(i){assert.equal(lo,calls[i-1][1]);assert.equal(lo%tick,0);}
+     assert.deepEqual(progress[i],[i+1,days]);
+   }
+   const axis=clipped(new Date(start).toISOString(),new Date(end).toISOString()).buckets
+     .map(b=>[Date.parse(b.start)*1000,Date.parse(b.end)*1000]);
+   assert.equal(axis.length,days*288+1);
+   for(const line of Object.values(series))assert.deepEqual(line.map(p=>[p.intervalStart,p.intervalEnd]),axis);
+ }
+});
+test("the first aligned cut can absorb a short final edge without changing relative grids",async()=>{
+ const start=T+1,end=T+DAY+2;
+ for(const aligned of [true,false]){
+   const calls=[],progress=[];
+   await M.loadCommonHistory(async(a,b)=>{calls.push([Date.parse(a),Date.parse(b)]);return report(a,b)},
+     start,end,()=>false,(n,total)=>progress.push([n,total]),aligned);
+   assert.deepEqual(calls,aligned?[[start,end]]:[[start,start+DAY],[start+DAY,end]]);
+   assert.deepEqual(progress,aligned?[[1,1]]:[[1,2],[2,2]]);
+ }
+});
