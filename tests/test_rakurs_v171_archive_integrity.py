@@ -61,7 +61,12 @@ class ArchiveTests(unittest.TestCase):
     def test_observation_gaps_are_not_energy_coverage(self):
         points=[{"batch_id":"v100p_"+str(i)*32,"at":at(t),"state":state}
                 for i,t,state in [(1,10,"available"),(2,20,"available"),(3,30,"missing_core_evidence"),(4,40,"available"),(5,90,"available")]]
-        r=gaps.summarize(points,[],at(0),at(100))
+        polls=[dict(poll_uid=p["batch_id"]+f"_{n:02d}", device_id=1+(n-1)%2,
+                    poll_id=k*4+n, fingerprint_poll_id=k*4+n, frame_id=k*4+n, frame_status="ok",
+                    status="complete", quality="good", request_count=1, response_count=1,
+                    exception_count=0, captured_at_utc=p["at"]+timedelta(milliseconds=100*n))
+               for k,p in enumerate(points) for n in range(1,5)]
+        r=gaps.summarize(points,polls,at(0),at(100))
         self.assertEqual(r["supported_observation_seconds"],10)
         self.assertEqual(r["unsupported_seconds"],90)
         self.assertEqual(sum(x["seconds"] for x in r["gaps"]),90)

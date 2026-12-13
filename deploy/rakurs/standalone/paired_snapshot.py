@@ -333,6 +333,13 @@ def build_report(devices, batch, frames, raw, evidence, now, *, site_fields=Fals
     return report
 
 
+def failed_pair_poll(frame):
+    """One archived request per UID. A failed exchange cannot finish by waiting for decode."""
+    return (frame.get("poll_status") != "complete" or frame.get("quality") != "good"
+            or frame.get("status") != "ok" or frame.get("request_count") != 1
+            or frame.get("response_count") != 1 or frame.get("exception_count") != 0)
+
+
 def load_paired_snapshot(query, devices, now, *, site_fields=False, batch_uid=None):
     """Four bounded reads, or three for an explicit wide batch identity."""
     pair=physical_pair(devices)
@@ -363,12 +370,15 @@ def load_paired_snapshot(query, devices, now, *, site_fields=False, batch_uid=No
     uids=tuple(f"{batch}_{n:02d}" for n in range(1,nframes+1))
     marks=",".join(["%s"]*nframes)
     frames=query("SELECT p.poll_uid,f.id AS frame_id,p.id AS poll_id,p.device_id,d.serial_number,"
+                 "p.status AS poll_status,p.request_count,p.response_count,p.exception_count,"
                  "p.slave_id,p.transport,p.quality,p.ingest_source,f.captured_at_utc,f.function_code,"
                  "f.start_address,f.requested_count,f.status,f.request_bytes,f.response_bytes "
                  "FROM rakurs_modbus_frames f JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
                  "JOIN rakurs_devices d ON d.id=p.device_id "
                  "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
                  "WHERE p.poll_uid IN ("+marks+") ORDER BY p.poll_uid LIMIT "+str(nframes+1),uids)
+    if any(failed_pair_poll(f) for f in frames):
+        return unavailable("archived_poll_failed", batch)
     if len(frames)!=nframes:
         return unavailable("incomplete_batch",batch)
     ids=tuple(f["frame_id"] for f in frames)

@@ -442,6 +442,13 @@ row, = frames(query, 2, mapping, lo, hi)
 assert row["db_grid"] is None
 assert not list(frames(query, 2, mapping, lo, lo.replace(microsecond=1)))
 print("INTEGRATION_MYSQL_V166_WIRE_EXACT_FRAME=PASS")
+from standalone.archive_integrity import poll_details
+uid = "v100p_" + "b"*32
+evidence, = poll_details(query, [uid])
+assert evidence["poll_uid"] == uid+"_02" and evidence["frame_id"] == row["frame_id"]
+assert evidence["fingerprint_poll_id"] is None and evidence["frame_status"] == "ok"
+assert poll_details(query, ["v100p_"+"e"*32]) == []
+print("INTEGRATION_MYSQL_V166_EXACT_POLL_DIAGNOSTICS=PASS")
 
 from standalone.ops.audit_v169_coverage import field_latest
 def profile_query(sql, params):

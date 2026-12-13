@@ -19,7 +19,7 @@ load_plan(){
     MONITOR=0
     for entry in "${FILES[@]}"; do
         case "$entry" in
-            app.py|common_load_profile.py|paired_snapshot.py|battery_planning.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
+            app.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             alert_monitor.py)
                 # This one transition has its own timer quiescence, state backup
                 # and rollback below. Never accept a different worker by name.
