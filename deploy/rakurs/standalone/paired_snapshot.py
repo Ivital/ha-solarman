@@ -334,7 +334,7 @@ def build_report(devices, batch, frames, raw, evidence, now, *, site_fields=Fals
 
 
 def load_paired_snapshot(query, devices, now, *, site_fields=False, batch_uid=None):
-    """Four bounded SQL reads, using exact UIDs and frame IDs after discovery."""
+    """Four bounded reads, or three for an explicit wide batch identity."""
     pair=physical_pair(devices)
     if pair is None:
         return unavailable("unverified_pair")
@@ -349,8 +349,8 @@ def load_paired_snapshot(query, devices, now, *, site_fields=False, batch_uid=No
             return unavailable("no_fresh_batch")
         uid=latest[0]["poll_uid"]
     else:
-        # The historical caller explicitly discovers a completed wide batch.
-        # The normal live discovery, CRC, time and identity gates stay intact.
+        # Exact wide batch, either historical or pinned at first live read.
+        # _04 identifies the batch, not proof that frame four has arrived.
         if not isinstance(batch_uid,str) or not re.fullmatch(r"v100p_[0-9a-f]{32}_04",batch_uid):
             return unavailable("invalid_completed_batch_uid")
         uid=batch_uid
@@ -466,38 +466,76 @@ def coherent_core(report):
     return result
 
 
-def load_live_paired_snapshot(query, devices, *, clock=None, pause=None,
-                              attempts=6,site_fields=False):
-    """Bounded retries of the newest batch; no fallback to an older batch.
+# Five pauses for at most six reads. Allow the observed decoder lag (>2 s)
+# without changing the freshness limit, the number of reads or HTTP timeout.
+CORE_RETRY_DELAYS = (0.35, 0.55, 0.8, 1.1, 1.5)
 
-    Capture and decoding proceed independently. A verified wire report is
-    not yet a publishable live snapshot until its exact core evidence exists.
-    Other physical validation errors are never retried or suppressed.
+
+def _core_gaps(report):
+    """Names only. A missing eligible field need not mean a decoder failure."""
+    result = {}
+    for device in report["devices"]:
+        fields = device["fields"]
+        missing = [name for name, key in (("pv_power", "p3_0220"), ("load_power", "p3_0211"),
+                   ("battery_power", "p3_0156"), ("battery_soc", "p3_0155")) if key not in fields]
+        if sum(item.get("signal_key") == "grid_power" and FIELD_LAYOUT.get(k) == (604, "W")
+               for k, item in fields.items()) != 1:
+            missing.append("grid_power")
+        if missing:
+            result[str(device["device_id"])] = missing
+    return result
+
+
+def load_live_paired_snapshot(query, devices, *, clock=None, pause=None,
+                              attempts=6, site_fields=False):
+    """Select the newest wide cycle once per request. Never search backwards.
+
+    Capture and decode commit separately. Re-read only this cycle with the
+    current clock and all physical and mapping checks. No cross-request cache.
     """
     from datetime import timezone
-    from time import sleep
+    from time import monotonic, sleep
     clock = clock or (lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     pause = pause or sleep
     if not 1 <= attempts <= 6:
         raise ValueError("invalid live snapshot retry budget")
+    started = monotonic()
+    trace = []
+    options = {"site_fields": True} if site_fields else {}
+    target = None
     for attempt in range(attempts):
-        report = load_paired_snapshot(query, devices, clock(),**({"site_fields":True} if site_fields else {}))
-        state = report.get("state")
+        report = load_paired_snapshot(query, devices, clock(), **options)
+        batch = report.get("batch_id")
+        if target is not None and batch != target:
+            report = unavailable("invalid_batch_identity", target)
+        state = report["state"]
+        step = {"elapsed_ms": round(1000*(monotonic()-started)), "state": state}
+        trace.append(step)
         core = coherent_core(report)
         if core is not None:
             return dict(report, core=core, core_state="available",
-                        read_attempts=attempt + 1)
+                        read_attempts=len(trace), publication_trace=trace)
         if state == "available":
             if report.get("capture_layout") != "wide_v100":
-                return dict(unavailable("unaligned_core", report.get("batch_id")),
-                            core_state="unavailable", read_attempts=attempt + 1)
-            report = unavailable("awaiting_core_evidence", report.get("batch_id"))
-            state = report["state"]
-        if state not in ("incomplete_batch", "awaiting_core_evidence"):
+                report = unavailable("unaligned_core", batch)
+                step["state"] = report["state"]
+                break
+            step["missing"] = _core_gaps(report)
+            report = unavailable("awaiting_core_evidence", batch)
+            step["state"] = report["state"]
+        if report["state"] not in ("incomplete_batch", "awaiting_core_evidence"):
             break
+        if not isinstance(batch, str) or not re.fullmatch(r"v100p_[0-9a-f]{32}", batch):
+            break
+        target = batch
+        options["batch_uid"] = target + "_04"
         if attempt + 1 < attempts:
-            pause(0.4)
-    return dict(report, core_state="unavailable", read_attempts=attempt + 1)
+            delay = CORE_RETRY_DELAYS[attempt]
+            if monotonic()-started+delay > 6:
+                break
+            pause(delay)
+    return dict(report, core_state="unavailable", read_attempts=len(trace),
+                publication_trace=trace)
 
 
 def apply_coherent_core(devices, report, annotate, now):

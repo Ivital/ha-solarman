@@ -159,9 +159,11 @@ def live(page,responses,route):
     check(data["data_source"]=="mysql" and pair["capture_layout"]=="wide_v100" and
           pair["wire_verified"] is True and pair["core_state"]=="available" and
           pair["state"]=="available" and len(set(pair["frame_ids"]))==4, "source")
-    balance=pair["topology_balance"]
-    check(balance["generator_source"]=="master_only" and balance["sign_verified"] is False and
-          balance["physical_verified"] is False and data["site_measurement"]["batch_id"]==batch, "site identity")
+    check(data["site_measurement"]["batch_id"]==batch, "site identity")
+    balance=pair["provisional_balance"] if route=="load" else pair["topology_balance"]
+    check(balance["state"]=="available" and balance["physical_verified"] is False,"balance source")
+    if route=="grid":
+        check(balance["generator_source"]=="master_only" and balance["sign_verified"] is False,"GEN source")
     def value(slot,n):
         d=pair["devices"][slot-1]
         f=d["fields"][f"p3_{n:04d}"]
@@ -196,6 +198,7 @@ def live(page,responses,route):
         for scope,want in zip(("native","master_ct"),residuals):
             check(num(balance["scenarios"][scope]["residual"])==want,scope+" API residual")
         parity("balance",residuals)
+    return pair
 
 
 def accept(page,responses):
