@@ -2580,12 +2580,28 @@ def run():
                             assert page.locator(".product-weather-history .weather-stat").count()>=6
                             assert "NASA POWER" in page.locator(".product-weather-history").inner_text()
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
+                            import csv as weather_csv
+                            with page.expect_download() as nasa_export:
+                                page.locator(".product-weather-history").get_by_role("button",name="Експорт CSV",exact=True).click()
+                            with nasa_export.value.path().open(encoding="utf-8-sig",newline="") as stream:
+                                nasa_rows=list(weather_csv.DictReader(stream))
+                            assert len(nasa_rows)==12
+                            assert all(r["source"]=="NASA POWER" for r in nasa_rows)
+                            assert all(r["complete_value"]=="0" and r["available_value"]=="0" for r in nasa_rows if r["field"]=="ghi_wh_m2")
+                            assert all(r["complete_value"]=="" and r["available_value"]=="" for r in nasa_rows if r["field"]=="wind_ms")
                             page.locator(".solar-tabs").get_by_role("button",name="Сонячний ресурс",exact=True).click()
                             assert page.locator(".product-cams-history input[type=date]").input_value().startswith("2026-11-")
                             page.locator(".product-cams-history > summary").click()
                             page.wait_for_selector(".product-cams-history .weather-stat")
                             assert "Доповнений ряд" in page.locator(".product-cams-history").inner_text()
                             assert page.locator(".product-cams-history .weather-hourly tbody tr").count()==1
+                            with page.expect_download() as cams_export:
+                                page.locator(".product-cams-history").get_by_role("button",name="Експорт CSV",exact=True).click()
+                            with cams_export.value.path().open(encoding="utf-8-sig",newline="") as stream:
+                                cams_rows=list(weather_csv.DictReader(stream))
+                            assert {r["source"] for r in cams_rows}=={"NASA POWER","CAMS","NASA+CAMS (NASA priority)"}
+                            assert next(r for r in cams_rows if r["source"]=="CAMS" and r["field"]=="bhi_wh_m2")["complete_value"]=="70"
+                            assert next(r for r in cams_rows if r["field"]=="source_hours_cams")["available_value"]=="0"
                             page.locator(".solar-tabs").get_by_role("button",name="Оптимізація",exact=True).click()
                             page.locator(".product-poa-history > summary").click()
                             page.locator(".solar-scenario-charts > summary").click()
