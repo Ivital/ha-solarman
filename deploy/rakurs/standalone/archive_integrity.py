@@ -306,7 +306,7 @@ def channel_summary(slot, rows, lo, hi):
             accepted, incidents)
 
 
-def channel_day(db, devices, day, *, battery=False, grid_slot=None):
+def channel_day(db, devices, day, *, battery=False, grid_slot=None, extended_slot=None):
     """Single consistent snapshot of the requested Kyiv day, clipped to MySQL UTC."""
     from datetime import datetime, time, timezone
     from time import monotonic
@@ -330,6 +330,13 @@ def channel_day(db, devices, day, *, battery=False, grid_slot=None):
                     raise TimeoutError("Channel history budget")
                 cur.execute(sql,args)
                 return list(cur.fetchall())
+            if extended_slot is not None:
+                if extended_slot not in (1,2):
+                    raise ValueError("Invalid extended slot")
+                report = extended_day(query,extended_slot,lo,hi)
+                if monotonic()-started>10:
+                    raise TimeoutError("Extended history budget")
+                return dict(report, day=day.isoformat(), start=lo, end=hi, complete_day=hi==end)
             if battery or grid_slot is not None:
                 pair = physical_pair(devices)
                 report = (battery_day(query, pair, lo, hi) if battery else
@@ -592,3 +599,209 @@ def grid_observation(device):
         return {"state":"unknown"}
     return dict(state=state, frame_id=readings[0]["frame_id"], at=readings[0]["observed_at_utc"],
                 hz=values["p3_0169"], volts=[r["value"] for r in readings[:3]])
+
+
+# The P3 reference includes only these five labels even though its range includes 5.
+P3_STATES = {0:"Standby",1:"Self-test",2:"Normal",3:"Alarm",4:"Fault"}
+MODULE_NAME = re.compile(r"Battery ([1-9]|1[0-9]|20)")
+
+
+def register_numbers(value):
+    from .verified_decode import parse_json
+    try:
+        addresses = parse_json(value)
+    except (TypeError,ValueError):
+        return None
+    if (not isinstance(addresses,list) or
+            any(type(n) is not int or not 0<=n<=65535 for n in addresses)):
+        return None
+    return sorted(set(addresses))
+
+
+def selected_words(row):
+    if not row.get("binding_active"):
+        return []
+    start,count = row.get("binding_start"),row.get("binding_count")
+    if (type(start) is not int or not 0<=start<=65535 or type(count) is not int or
+            not 1<=count<=8 or row.get("binding_fc") not in (3,4)):
+        return None
+    offsets = row.get("binding_offsets")
+    from .verified_decode import binding_offsets,parse_json
+    try:
+        rule = {} if offsets is None else {"word_offsets":parse_json(offsets)}
+        indexes = binding_offsets(dict(word_count=count,rule_json=rule))
+    except (ValueError,TypeError):
+        return None
+    if start+indexes[-1]>65535:
+        return None
+    return [start+n for n in indexes]
+
+
+def address_inventory(fields):
+    """Overlaps in a reference are distinct from active rules sharing an FC and word."""
+    catalog, active = defaultdict(list), defaultdict(list)
+    modules = defaultdict(set)
+    invalid, empty, unresolved = [], [], []
+    verified, bound = set(), set()
+    from decimal import Decimal
+    status = {"code":None,"reference":None,"firmware_verified":False}
+    by_key = {}
+    for f in fields:
+        key = f["field_key"]
+        if key in by_key:
+            raise ValueError("Duplicate field identity")
+        by_key[key] = f
+        addresses = register_numbers(f.get("registers_json"))
+        if addresses is None:
+            invalid.append(key)
+        elif not addresses:
+            empty.append(key)
+        for addr in addresses or ():
+            catalog[addr].append(key)
+        module = MODULE_NAME.fullmatch(f.get("group_name") or "")
+        if module:
+            modules[int(module[1])].update(addresses or ())
+        words = selected_words(f)
+        if words is None:
+            unresolved.append(key)
+        f["selected_words"] = words
+        for addr in words or ():
+            pair = f["binding_fc"],addr
+            active[pair].append(key)
+            bound.add(pair)
+            if f.get("physical_verified")==1:
+                verified.add(pair)
+        if (key=="p3_0146" and words==[500] and f.get("binding_fc")==3 and
+                f.get("physical_verified")==1 and f.get("value_decimal") is not None):
+            n = f["value_decimal"]
+            if isinstance(n,(int,Decimal)) and 0<=n<=65535 and n==int(n):
+                status.update(code=int(n),reference=P3_STATES.get(int(n)),frame_id=f["evidence_frame_id"],
+                              observed_at_utc=f["observed_at_utc"],coverage=f["coverage_state"])
+    shared = {addr:keys for addr,keys in catalog.items() if len(keys)>1}
+    collisions = {pair:keys for pair,keys in active.items() if len(keys)>1}
+    for f in fields:
+        key = f["field_key"]
+        f["overlap_words"] = [a for a in register_numbers(f.get("registers_json")) or () if a in shared]
+        f["shared_active_words"] = [a for a in f["selected_words"] or ()
+                                    if (f["binding_fc"],a) in collisions]
+    return dict(catalog_shared=len(shared), active_shared=len(collisions),bound_fc_words=len(bound),
+                verified_fc_words=len(verified), empty_fields=empty,invalid_fields=invalid,
+                unresolved_active=unresolved, module_groups=len(modules),
+                module_words=len(set().union(*modules.values())), device_state=status,
+                overlaps=[dict(address=a,keys=keys,derived=[k for k in keys if by_key[k].get("derived")])
+                          for a,keys in sorted(shared.items())],
+                active_overlaps=[dict(fc=fc,address=a,keys=keys) for (fc,a),keys in sorted(collisions.items())],
+                module_identity_verified=False)
+
+
+# Only historical FC03 transactions in the extended range, never a scan.
+# The raw samples are checked against the ADU and never sent to the browser.
+EXTENDED_SQL = """SELECT /*+ MAX_EXECUTION_TIME(1600) */
+    f.id AS frame_id,f.start_address,f.requested_count,f.status AS frame_status,
+    f.function_code,f.exception_code,f.error_code,f.captured_at_utc,f.sequence_no,
+    f.request_bytes,f.response_bytes,p.id AS poll_id,p.device_id,p.slave_id,p.transport,
+    p.request_count,p.response_count,p.exception_count,p.status,p.quality,p.ingest_source,
+    fp.poll_id AS fingerprint_poll_id,
+    (SELECT CAST(CONCAT(COUNT(*),':',GROUP_CONCAT(
+       CONCAT(LPAD(HEX(s.register_address),4,'0'),LPAD(HEX(s.raw_uint16),4,'0'))
+       ORDER BY s.register_address SEPARATOR '')) AS CHAR CHARACTER SET ascii)
+     FROM rakurs_modbus_register_samples s FORCE INDEX (PRIMARY)
+     WHERE s.poll_id=f.poll_id AND s.frame_id=f.id AND s.device_id=f.device_id
+       AND s.function_code=f.function_code AND s.observed_at_utc=f.captured_at_utc
+       AND s.quality='good' AND s.ingest_source=p.ingest_source) AS retained
+    FROM rakurs_modbus_frames f FORCE INDEX (ix_modbus_frames_device_time)
+    JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id
+    LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id
+    WHERE f.device_id=%s AND f.captured_at_utc>=%s AND f.captured_at_utc<%s
+    AND f.function_code=3 AND f.start_address BETWEEN 10000 AND 19999
+    ORDER BY f.captured_at_utc,f.id LIMIT 1025"""
+
+
+def extended_outcome(row,slot):
+    from .modbus_wire import verify_read
+    start,n = row["start_address"],row["requested_count"]
+    if (row["device_id"]!=slot or row["slave_id"]!=slot or row["function_code"]!=3 or
+            row["ingest_source"] not in ("rakurs_full_scan","rakurs_poll_worker") or
+            row["transport"] not in ("gateway","modbus-tcp") or
+            not row["poll_id"] or row["fingerprint_poll_id"]!=row["poll_id"] or
+            row["request_count"]!=1 or row["sequence_no"]!=1 or
+            not 10000<=start<20000 or not 1<=n<=125 or start+n>20000):
+        return "unverified"
+    state = row["frame_status"]
+    words = []
+    try:
+        if state=="ok":
+            if failure_code(row):
+                return "unverified"
+            # Up to 125 * 8 hex digits and a count fit the default MySQL 1024-byte cap.
+            count,_,data = (row["retained"] or "").partition(":")
+            if count!=str(n) or len(data)!=8*n:
+                return "unverified"
+            for i in range(n):
+                if int(data[i*8:i*8+4],16)!=start+i:
+                    return "unverified"
+                words.append(int(data[i*8+4:i*8+8],16))
+        elif (row["status"]!="partial" or row["response_count"]!=0 or row["exception_count"]!=1
+              or row["retained"] is not None):
+            return "unverified"
+        verify_read(transport=row["transport"],wire_format="rtu" if row["transport"]=="gateway" else None,
+                    slave=slot,fc=3,address=start,count=n,status=state,request=row["request_bytes"],
+                    response=row["response_bytes"],words=words,bits=[],exception_code=row["exception_code"])
+    except (TypeError,ValueError):
+        return "unverified"
+    if state=="exception":
+        return "exception_"+str(row["exception_code"])
+    return "ok" if state=="ok" else failure_code(row)
+
+
+def extended_summary(fields,records,slot):
+    groups,attempted,answered = defaultdict(dict),set(),set()
+    for f in fields:
+        match = MODULE_NAME.fullmatch(f["group_name"])
+        if not match:
+            continue
+        words = register_numbers(f["registers_json"])
+        if not words or not all(10000<=w<20000 for w in words):
+            raise ValueError("Invalid module address list")
+        groups[int(match[1])][f["field_key"]] = set(words)
+    ranges, totals = {},Counter()
+    for row in records:
+        start,n = row["start_address"],row["requested_count"]
+        outcome = extended_outcome(row,slot)
+        totals[outcome]+=1
+        if outcome=="unverified":
+            continue
+        item = ranges.setdefault((start,n),dict(start=start,count=n,outcomes=Counter()))
+        item["outcomes"][outcome]+=1
+        item.update(last_at=row["captured_at_utc"],last_frame=row["frame_id"],last_outcome=outcome)
+        attempted.update(range(start,start+n))
+        if outcome=="ok":
+            answered.update(range(start,start+n))
+    successful = [set(range(a,a+n)) for (a,n),r in ranges.items() if r["outcomes"]["ok"]]
+    modules = []
+    for number,cols in sorted(groups.items()):
+        addresses = set.union(*cols.values())
+        complete = [key for key,words in cols.items() if any(words<=span for span in successful)]
+        modules.append(dict(group=number,fields=len(cols),addresses=sorted(addresses),
+                            attempted=len(addresses & attempted), answered=len(addresses & answered),
+                            complete_field_keys=sorted(complete)))
+    return dict(scope="extended_fc03_day_v1",slot=slot,state="available" if records else "empty",
+                frames=len(records),outcomes=dict(totals),attempted_words=len(attempted),
+                answered_words=len(answered),modules=modules,ranges=[ranges[k] for k in sorted(ranges)],
+                module_identity_verified=False,protocol_support_verified=False)
+
+
+def extended_day(query, slot, lo, hi):
+    fields = query("SELECT field_key,group_name,registers_json FROM rakurs_modbus_fields "
+                   "WHERE group_name LIKE %s ORDER BY id LIMIT 701",("Battery %",))
+    if len(fields)>700:
+        raise ValueError("Module catalog overflow")
+    records = []
+    while lo<hi:
+        end=min(hi,lo+timedelta(hours=3))
+        rows = query(EXTENDED_SQL,(slot,lo,end))
+        if len(rows)>1024 or len(records)+len(rows)>4096:
+            raise ValueError("Extended history overflow")
+        records.extend(rows)
+        lo=end
+    return extended_summary(fields,records,slot)

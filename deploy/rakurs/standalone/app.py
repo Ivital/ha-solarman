@@ -5270,7 +5270,7 @@ def annotate_modbus_availability(data,device):
         if module:
             prefix=group
             suffix=name[len(prefix):].strip() if isinstance(name,str) and (name==prefix or name.startswith(prefix+" ")) else None
-            row["group_name_uk"]="Батарейний модуль "+module[1]
+            row["group_name_uk"]="Група АКБ у каталозі "+module[1]
             if suffix in MODBUS_MODULE_LABELS:
                 row["field_name_uk"]="Модуль "+module[1]+" · "+MODBUS_MODULE_LABELS[suffix]
         elif group in MODBUS_GROUP_UK:
@@ -5309,17 +5309,46 @@ def annotate_modbus_availability(data,device):
 
 @app.get("/api/v1/parallel/modbus-fields")
 def parallel_device_modbus():
-    selected = parallel_selected_device()
-    data = latest_modbus_fields(selected["id"])
-    coverage=modbus_coverage(data)
-    reasons=annotate_modbus_availability(data,selected)
-    return jsonify({
-        "missing_reasons": reasons,
-        "data_source": "mysql", "device_key": selected["device_key"],
-        "fields": serialize(data), "count": len(data),
-        "coverage": coverage,
-        "verified_only": False, "aggregation_verified": False,
-    })
+    device = parallel_selected_device()
+    return modbus_inventory_response(device,device["id"])
+
+
+def modbus_inventory_response(device, selected):
+    """Both register views use the same underlying device and annotation contract."""
+    from .archive_integrity import address_inventory
+    data = latest_modbus_fields(selected if selected is not None else -1)
+    coverage = modbus_coverage(data)
+    reasons = annotate_modbus_availability(data,device)
+    inventory = address_inventory(data)
+    found = one("SELECT COUNT(*) AS n FROM rakurs_modbus_register_inventory")
+    return jsonify(serialize(dict(
+        data_source="mysql",device_key=device.get("device_key"),slot_no=device.get("slot_no"),
+        model=device.get("model"),primary_device_id=selected,register_count=found["n"] if found else 0,
+        fields=data,count=len(data),coverage=coverage,missing_reasons=reasons,
+        catalog=modbus_catalog_counts(data),address_inventory=inventory,
+        verified_only=False,aggregate_verified=False,aggregation_verified=False)))
+
+
+@app.get("/api/v1/modbus/extended-day")
+def modbus_extended_day():
+    from .archive_integrity import channel_day
+    device = parallel_selected_device()
+    try:
+        day = datetime.strptime(request.args.get("day",""),"%Y-%m-%d").date()
+        if not 2000<=day.year<=2100:
+            raise ValueError
+    except ValueError:
+        abort(400,description="Оберіть добу для аналізу розширених адрес")
+    try:
+        devices = parallel_registered_devices()
+        if not any(d["slot_no"]==device["slot_no"] and d["id"]==device["id"]
+                   and d["device_key"]==device["device_key"] for d in devices):
+            raise ValueError("Device changed")
+        report = channel_day(conn(),devices,day,extended_slot=device["slot_no"])
+        return jsonify(serialize(dict(report,data_source="mysql",device_key=device["device_key"])))
+    except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
+        LOGGER.warning("Extended register history unavailable")
+        return jsonify(dict(state="unavailable",reason="archive_read_or_budget_unavailable"))
 
 
 def latest_modbus_fields(device_id,*,field_key=None):
@@ -5334,6 +5363,8 @@ def latest_modbus_fields(device_id,*,field_key=None):
     args=(device_id,device_id,field_key,field_key) if field_key is not None else (device_id,device_id)
     return rows(
         "SELECT f.field_key,f.group_name,f.field_name,f.platform,f.unit,f.registers_json,"
+        "b.function_code AS binding_fc,b.start_address AS binding_start,b.word_count AS binding_count,"
+        "JSON_EXTRACT(b.rule_json,'$.word_offsets') AS binding_offsets,"
         "f.derived,f.verified,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,"
         "e.poll_id AS evidence_poll_id,e.frame_id AS evidence_frame_id,e.mapping_revision AS evidence_mapping_revision,"
         "rp.ingest_source AS evidence_raw_source,"
@@ -5512,17 +5543,8 @@ def modbus_fields():
         fields=rows("SELECT registers_json FROM rakurs_modbus_fields")
         return jsonify({"data_source":"mysql","catalog":modbus_catalog_counts(fields)})
     selected = selected_overview_device_id()
-    data=latest_modbus_fields(selected if selected is not None else -1)
-    coverage=modbus_coverage(data)
     device=next((d for d in parallel_registered_devices() if d.get("id")==selected),{}) if selected is not None else {}
-    reasons=annotate_modbus_availability(data,device)
-    found=one("SELECT COUNT(*) AS n FROM rakurs_modbus_register_inventory")
-    return jsonify({
-        "missing_reasons":reasons,"data_source":"mysql","count":len(data),
-        "register_count":found["n"] if found else 0,
-        "fields":serialize(data),"catalog":modbus_catalog_counts(data),"coverage":coverage,"primary_device_id":selected,
-        "aggregate_verified":False,
-    })
+    return modbus_inventory_response(device,selected)
 
 
 # Administrative configuration writes are restricted to dedicated config

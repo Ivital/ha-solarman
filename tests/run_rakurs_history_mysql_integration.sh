@@ -471,6 +471,9 @@ assert grid_records(phase.values())["voltage_counts"] == {"unknown":1}
 with patch.object(module, "rows", side_effect=query):
     assert module.current_selected_signal_rows(999999) == []
 print("INTEGRATION_MYSQL_V166_PHASE_AND_RULE_SQL=PASS")
+from standalone.archive_integrity import extended_day
+assert extended_day(query,2,lo,hi)["state"]=="empty"
+print("INTEGRATION_MYSQL_V166_EXTENDED_SQL=PASS")
 
 from standalone.ops.audit_v169_coverage import field_latest
 def profile_query(sql, params):
