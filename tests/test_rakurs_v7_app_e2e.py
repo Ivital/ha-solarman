@@ -534,9 +534,20 @@ class Handler(BaseHTTPRequestHandler):
                             bms_frames=1,bms_missing={},opposing=1,physical_verified=False,pair_limit_s=2,bms_limit_s=5,
                             peak=dict(at=["2026-11-25T01:00:00Z","2026-11-25T01:00:01Z"],frames=[1,2],net_w=-100)))
         elif path == "/api/v1/battery/tou-settings":
+            from manual_rakurs_v166_trace import SETTINGS
+            pairs={}
+            slots={"1":{"settings":{},"bms":{"p3_0122":dict(value="8005",observed_at_utc="2026-11-25T01:00:00Z",frame_id=55)}},
+                   "2":{"settings":{},"bms":{}}}
+            for n,(addr,unit) in SETTINGS.items():
+                key=f"p3_{n:04d}"
+                values={21:[600,600],161:[424,420],27:[150,150],28:[150,150],33:[10,10],34:[15,15],35:[20,20]}[n]
+                for slot,val in enumerate(values,1):
+                    slots[str(slot)]["settings"][key]=dict(value=str(val),unit=unit,fc=3,words=[addr],numeric=True,age_seconds=89)
+                pairs[key]=dict(state="equal" if values[0]==values[1] else "different",address=addr,unit=unit,
+                                difference=str(values[0]-values[1]),oldest_seconds=89)
             self.reply(dict(method="tou-archive-v1",control_commands=False,schedule_verified=False,
-                            grid_availability_verified=False,physical_limits_verified=False,
-                            slots={"1":{"bms":{"p3_0122":dict(value="8005",observed_at_utc="2026-11-25T01:00:00Z",frame_id=55)}}}))
+                            grid_availability_verified=False,physical_limits_verified=False,physical_capacity_verified=False,
+                            slots=slots,setting_pairs=pairs,scenario_reserve_candidate_pct=20))
         elif path == "/api/v1/battery/analytics":
             stat={"samples":3,"valid_samples":3,"mean":60,"min":50,"max":70}
             data={"state":"available","capacity_kwh":None,"operation":{"interval_counts":{"charge_only":0,"discharge_only":0,"both":1,"idle":0},"excluded":{"missing_or_invalid":23,"unaligned":0},"mean_charge_kw":4,"mean_discharge_kw":2,"mean_throughput_kw":6},"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]}
@@ -953,7 +964,7 @@ class Handler(BaseHTTPRequestHandler):
                     catalog_shared=0,active_shared=0,empty_fields=[],invalid_fields=[],unresolved_active=[],
                     module_groups=1,module_words=1),
                 "catalog":{"field_count":3,"unique_field_addresses":3},"fields":[
-                {"field_key":"pv_power","field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED},
+                {"field_key":"pv_power","coverage_state":"fresh","field_name":"PV power","group_name":"Power","registers_json":"[672]","value_decimal":"5.1","value_text":None,"unit":"кВт","observed_at_utc":MEASURED},
                 {"field_key":"p3_0016","field_name":"(unnamed switch)","field_name_uk":"Дозвіл увімкнення інвертора","group_name":"Control","registers_json":"[80]","value_text":"Switch enabled","coverage_state":"fresh","physical_verified":1},
                 {"field_key":"p3_0246","field_name":"Battery 1 Voltage","field_name_uk":"Модуль 1 · Напруга","group_name":"Battery 1","group_name_uk":"Батарейний модуль 1","registers_json":"[10040]","value_decimal":None,"value_text":None,"coverage_state":"missing","missing_reason":"extended_battery_unavailable","missing_reason_uk":"Розширений батарейний протокол недоступний"}],
                 "missing_reasons":{"extended_battery_unavailable":1}})
@@ -2201,6 +2212,16 @@ def run():
                                 settings.click()
                                 night.get_by_text("0x8005 · встановлені біти 0, 2, 15",exact=False).wait_for()
                                 assert "немає підтвердженого запису" in night.inner_text()
+                                from manual_rakurs_v166_trace import check_settings
+                                check_settings(page,page.request.get(base+"/api/v1/battery/tou-settings").json())
+                                reserve=night.locator("input[type=number]").nth(2)
+                                prev=reserve.input_value()
+                                use=night.get_by_role("button",name="Підставити Low SOC 20% як резерв сценарію",exact=True)
+                                use.evaluate("""b=>{const old=Date.now;try{Date.now=()=>old()+601000;b.click();}finally{Date.now=old;}}""")
+                                assert night.get_by_text("Оновіть застарілі дані Low SOC",exact=True).is_disabled() and reserve.input_value()==prev
+                                night.get_by_role("button",name="Зчитати налаштування",exact=True).click()
+                                use.click()
+                                assert reserve.input_value()=="20"
                                 settings.click()
                             night.get_by_role("button",name="Використати номінальну ємність").click()
                             assert night.locator("input[type=number]").first.input_value()=="30.72"
@@ -2285,6 +2306,9 @@ def run():
                             assert "Дозвіл увімкнення інвертора" in page.locator(".modbus-table tbody").inner_text()
                             if (width,theme) in ((1440,"dark"),(390,"light")):
                                 from manual_rakurs_v166_registers import exercise as extended
+                                from manual_rakurs_v166_trace import pages
+                                fields=page.request.get(base+"/api/v1/modbus-fields").json()["fields"]
+                                assert pages(page,{f["field_key"]:f for f in fields})==([],1)
                                 slot=int(page.locator(".register-inventory").get_attribute("data-slot"))
                                 extended(page,slot,D1 if slot==1 else D2,"2025-01-03")
                                 assert "немає назви в P3" in page.locator(".register-state").text_content()

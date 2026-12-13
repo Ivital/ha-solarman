@@ -327,6 +327,7 @@ async function renderModbus(cycle) {
       for (const item of matches.slice(start, end)) {
         const f = item.field;
         const row = element("tr", "");
+        row.dataset.fieldKey=f.field_key;
         const value = f.value_text !== null && f.value_text !== undefined ?
           ({"Switch enabled":"Дозволено","Switch disabled":"Заборонено","Power on":"Увімкнено","Power off":"Вимкнено"})[f.value_text]||String(f.value_text) : f.value_decimal == null || f.value_decimal === "" ?
           "—" : pretty(Number(f.value_decimal), 3);
