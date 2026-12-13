@@ -257,45 +257,214 @@ def summarize_history(fields,records,slot):
                 protocol_support_verified=False,module_identity_verified=False)
 
 
+# The (device, capture time) index includes the InnoDB primary key. Use it
+# only for day bounds and counts. Capture order need not match insert order.
+BOUNDS_SQL="""SELECT /*+ MAX_EXECUTION_TIME(1600) */ COUNT(*) AS n,
+    MIN(id) AS first_id, MAX(id) AS last_id
+    FROM rakurs_modbus_frames FORCE INDEX (ix_modbus_frames_device_time)
+    WHERE device_id=%s AND captured_at_utc>=%s AND captured_at_utc<%s"""
+CANDIDATE_SQL="""SELECT /*+ MAX_EXECUTION_TIME(1600) */ id AS frame_id,device_id,captured_at_utc
+    FROM rakurs_modbus_frames FORCE INDEX (PRIMARY)
+    WHERE id>=%s AND id<%s AND device_id IN (1,2)
+      AND captured_at_utc>=%s AND captured_at_utc<%s
+      AND function_code=3 AND start_address BETWEEN 10000 AND 19999
+    ORDER BY id"""
+DETAIL_SQL="""SELECT /*+ MAX_EXECUTION_TIME(1600) */ f.id AS frame_id,f.poll_id,f.device_id,
+    f.start_address,f.requested_count,f.status AS frame_status,f.function_code,
+    f.exception_code,f.error_code,f.captured_at_utc,f.sequence_no,f.request_bytes,f.response_bytes,
+    p.slave_id,p.transport,p.request_count,p.response_count,p.exception_count,p.status,p.quality,
+    p.ingest_source,fp.poll_id AS fingerprint_poll_id
+    FROM rakurs_modbus_frames f FORCE INDEX (PRIMARY)
+    LEFT JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id
+    LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id
+    WHERE f.id IN ({ids})"""
+WORDS_SQL="""SELECT /*+ MAX_EXECUTION_TIME(1600) */ poll_id,frame_id,device_id,
+    observed_at_utc,function_code,register_address,raw_uint16,quality,ingest_source
+    FROM rakurs_modbus_register_samples FORCE INDEX (PRIMARY)
+    WHERE poll_id IN ({ids}) ORDER BY poll_id,frame_id,register_address LIMIT 4097"""
+
+
+class Incomplete(Exception):
+    """A failed read never means that the sampled range is empty."""
+
+
+class ArchiveReader:
+    def __init__(self,query,budget=48):
+        self.query=query
+        self.begin=monotonic()
+        self.deadline=self.begin+budget
+        self.reads=Counter()
+        self.timeouts=Counter()
+        self.sizes={"scan":8192,"details":32,"words":32}
+        self.stage=None
+        self.batch=0
+
+    def request(self,stage,sql,args,size):
+        self.stage,self.batch=stage,size
+        if monotonic()>=self.deadline:
+            raise Incomplete("deadline")
+        self.reads[stage]+=1
+        try:
+            result=self.query(sql,args)
+        except Exception as exc:
+            if not exc.args or exc.args[0]!=3024:
+                raise
+            self.timeouts[stage]+=1
+            if size<=1 or sum(self.timeouts.values())>=12:
+                raise Incomplete("mysql_3024") from None
+            if stage in self.sizes:
+                self.sizes[stage]=min(self.sizes[stage],max(1,size//2))
+            return None
+        if monotonic()>self.deadline:
+            raise Incomplete("deadline")
+        return result
+
+    def bounds(self,slot,start,end):
+        seconds=max(1,int((end-start).total_seconds()))
+        rows=self.request("bounds",BOUNDS_SQL,(slot,start,end),seconds)
+        if rows is None:
+            middle=start+(end-start)//2
+            yield from self.bounds(slot,start,middle)
+            yield from self.bounds(slot,middle,end)
+            return
+        row,=rows
+        if row["n"]:
+            yield row["first_id"],row["last_id"]+1,row["n"]
+
+    def candidates(self,lo,hi):
+        ids={}
+        counts=Counter()
+        bounds=[]
+        totals={1:{},2:{}}
+        day=lo.replace(tzinfo=timezone.utc).astimezone(KYIV).date()
+        cursor=lo
+        while cursor<hi:
+            tomorrow=datetime.combine(day+timedelta(days=1),datetime.min.time(),KYIV)
+            end=min(hi,tomorrow.astimezone(timezone.utc).replace(tzinfo=None))
+            for slot in (1,2):
+                parts=list(self.bounds(slot,cursor,end))
+                totals[slot][str(day)]=sum(n for _,_,n in parts)
+                bounds.extend((a,b) for a,b,_ in parts)
+            cursor=end
+            day+=timedelta(days=1)
+        # Coalesce overlaps from the two devices and late inserts before
+        # visiting the primary key. Always recheck timestamp on each frame.
+        merged=[]
+        for a,b in sorted(bounds):
+            if merged and a<=merged[-1][1]:
+                merged[-1][1]=max(merged[-1][1],b)
+            else:
+                merged.append([a,b])
+        if sum(b-a for a,b in merged)>4000000:
+            raise Incomplete("frame_id_span")
+        for a,b in merged:
+            while a<b:
+                stop=min(a+self.sizes["scan"],b)
+                rows=self.request("scan",CANDIDATE_SQL,(a,stop,lo,hi),stop-a)
+                if rows is None:
+                    continue
+                for r in rows:
+                    fid,slot,t=r["frame_id"],r["device_id"],r["captured_at_utc"]
+                    require(a<=fid<stop and fid not in ids and slot in totals and lo<=t<hi,"candidate scope")
+                    ids[fid]=(slot,t)
+                    counts[slot]+=1
+                    if counts[slot]>24000:
+                        raise Incomplete("candidate_limit")
+                a=stop
+        return ids,totals
+
+    def batches(self,stage,sql,keys):
+        pos=0
+        while pos<len(keys):
+            part=keys[pos:pos+self.sizes[stage]]
+            rows=self.request(stage,sql.format(ids=",".join(["%s"]*len(part))),tuple(part),len(part))
+            if rows is None:
+                continue
+            if stage=="words" and len(rows)>4096:
+                if len(part)==1:
+                    raise Incomplete("raw_word_limit")
+                self.sizes[stage]=len(part)//2
+                continue
+            yield part,rows
+            pos+=len(part)
+
+    def records(self,ids):
+        for keys,rows in self.batches("details",DETAIL_SQL,sorted(ids)):
+            frames={r["frame_id"]:r for r in rows}
+            require(len(frames)==len(rows) and frames.keys()==set(keys),"frame cardinality")
+            polls=sorted({r["poll_id"] for r in rows})
+            retained=defaultdict(list)
+            for part,words in self.batches("words",WORDS_SQL,polls):
+                for w in words:
+                    require(w["poll_id"] in part,"unexpected poll")
+                    if w["frame_id"] in frames:
+                        retained[w["frame_id"]].append(w)
+            for fid,r in frames.items():
+                require(ids[fid]==(r["device_id"],r["captured_at_utc"]),"frame identity")
+                words=retained[fid]
+                r["retained"]=None
+                if words:
+                    if any((w["poll_id"],w["device_id"],w["observed_at_utc"],w["function_code"],
+                            w["quality"],w["ingest_source"])!=(r["poll_id"],r["device_id"],
+                            r["captured_at_utc"],3,"good",r["ingest_source"]) for w in words):
+                        r["retained"]="invalid"
+                    else:
+                        r["retained"]=str(len(words))+":"+"".join(
+                            f'{w["register_address"]:04X}{w["raw_uint16"]:04X}' for w in words)
+                yield r
+
+
 def history(web,now):
-    from standalone.archive_integrity import EXTENDED_SQL
-    start=monotonic()
+    from standalone.archive_integrity import extended_outcome
     fields=web.rows("SELECT field_key,field_name,group_name,registers_json FROM rakurs_modbus_fields "
                     "WHERE group_name LIKE %s ORDER BY id LIMIT 701",("Battery %",))
     require(len(fields)<=700,"catalog overflow")
     settings=web.rows("SELECT device_id,transport,enabled,verified_connection FROM rakurs_device_settings "
                       "WHERE device_id IN (1,2) ORDER BY device_id")
     require([s["device_id"] for s in settings]==[1,2],"device settings")
-    today=now.replace(tzinfo=timezone.utc).astimezone(KYIV).date()
-    def midnight(d):
-        return datetime.combine(d,datetime.min.time(),KYIV).astimezone(timezone.utc).replace(tzinfo=None)
-    first=today-timedelta(days=13)
-    emit("EXTENDED_PERIOD",first_kyiv=first,until_utc=now,current_day_partial=True,
+    first=now.replace(tzinfo=timezone.utc).astimezone(KYIV).date()-timedelta(days=13)
+    lo=datetime.combine(first,datetime.min.time(),KYIV).astimezone(timezone.utc).replace(tzinfo=None)
+    emit("EXTENDED_PERIOD",first_kyiv=first,from_utc=lo,until_exclusive_utc=now,current_day_partial=True,
          source="stored_fc03_start_10000_19999",days=14)
-    unknown=0
-    for setting in settings:
-        slot=setting["device_id"]
-        records=[]
-        per_day={}
-        for i in range(14):
-            day=first+timedelta(days=i)
-            lo=midnight(day)
-            end=min(midnight(day+timedelta(days=1)),now)
-            before=len(records)
-            while lo<end:
-                if monotonic()-start>48:
-                    raise TimeoutError("extended period budget")
-                hi=min(end,lo+timedelta(hours=3))
-                rows=web.rows(EXTENDED_SQL,(slot,lo,hi))
-                require(len(rows)<=1024 and len(records)+len(rows)<=24000,"extended archive cap")
-                records.extend(rows)
-                lo=hi
-            per_day[str(day)]=len(records)-before
-        result=summarize_history(fields,records,slot)
-        unknown+=result["outcomes"].get("unverified",0)
-        emit("EXTENDED_HISTORY",slot=slot,transport=setting["transport"],enabled=setting["enabled"],
-             connection_verified=setting["verified_connection"],daily=per_day,**result)
-    require(unknown==0,"unverified historical requests")
+    reader=ArchiveReader(web.rows)
+    records={1:[],2:[]}
+    try:
+        ids,totals=reader.candidates(lo,now)
+        for slot in records:
+            counts=Counter(str(t.replace(tzinfo=timezone.utc).astimezone(KYIV).date())
+                           for device,t in ids.values() if device==slot)
+            daily={day:counts[day] if n else None for day,n in totals[slot].items()}
+            emit("EXTENDED_INDEX",slot=slot,all_frames=sum(totals[slot].values()),
+                 observed=sum(counts.values()),daily=daily,days_without_frames=sum(not n for n in totals[slot].values()))
+        for row in reader.records(ids):
+            records[row["device_id"]].append(row)
+        unknown=0
+        for config in settings:
+            slot=config["device_id"]
+            rows=sorted(records[slot],key=lambda r:(r["captured_at_utc"],r["frame_id"]))
+            if not sum(totals[slot].values()):
+                raise Incomplete("no_archive_slot_"+str(slot))
+            for row in rows:
+                if row["requested_count"] is None:
+                    row["requested_count"]=0
+            result=summarize_history(fields,rows,slot)
+            issues=Counter()
+            for r in rows:
+                if extended_outcome(r,slot)=="unverified":
+                    why=("fingerprint_missing" if not r["fingerprint_poll_id"] else
+                         "multi_request" if r["request_count"]!=1 else
+                         "missing_request" if not r["request_bytes"] else "metadata_or_wire")
+                    issues[why]+=1
+            unknown+=sum(issues.values())
+            emit("EXTENDED_HISTORY",slot=slot,transport=config["transport"],enabled=config["enabled"],
+                 connection_verified=config["verified_connection"],unconfirmed=issues,
+                 last_observed_utc=rows[-1]["captured_at_utc"] if rows else None,**result)
+        if unknown:
+            raise Incomplete("unverified_historical_requests")
+    finally:
+        emit("EXTENDED_READS",reads=reader.reads,timeouts=reader.timeouts,final_sizes=reader.sizes,
+             last_stage=reader.stage,last_size=reader.batch,processed={s:len(rows) for s,rows in records.items()},
+             elapsed_ms=round(1000*(monotonic()-reader.begin)))
 
 
 def database(mode):
@@ -310,7 +479,11 @@ def database(mode):
                 cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
                 require(physical_pair(web.parallel_registered_devices()),"unverified pair")
                 now=web.one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"]
-                if mode=="--archive":
+                if mode in ("--archive","--resume-204"):
+                    if mode=="--resume-204":
+                        cutoff=datetime(2026,12,13,15,16,51,723111)
+                        require(cutoff<=now,"cutoff after database clock")
+                        now=cutoff
                     history(web,now)
                 else:
                     data=json.load(sys.stdin)
@@ -323,7 +496,11 @@ def database(mode):
 if __name__=="__main__":
     if sys.argv[1]=="--browser":
         browser(sys.argv[2])
-    elif sys.argv[1] in ("--archive","--replay"):
-        database(sys.argv[1])
+    elif sys.argv[1] in ("--archive","--resume-204","--replay"):
+        try:
+            database(sys.argv[1])
+        except Incomplete as exc:
+            emit("ARCHIVE_REVIEW",reason=str(exc))
+            raise SystemExit(2) from None
     else:
         raise SystemExit("unknown mode")

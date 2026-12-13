@@ -673,6 +673,60 @@ with patch.object(module,"rows",side_effect=query),module.app.test_request_conte
 print("INTEGRATION_MYSQL_V71_EXACT_BOUNDARIES_AND_BOUNDED_SAMPLES=PASS")
 print("INTEGRATION_MYSQL_ADAPTIVE_HISTORY_AND_RAW_CURSOR=PASS")
 print("INTEGRATION_MYSQL_ANALYTICS_COUNTERS_BATCH_LATEST_AND_ARCHIVE=PASS")
+# Additional synthetic polls only in the isolated disposable CI container.
+from manual_rakurs_v166_trace import ArchiveReader
+from standalone.archive_integrity import extended_outcome
+fixture_sql="""
+SET @t='2026-12-07 15:03:02.012345';
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,
+ request_count,response_count,exception_count,created_at_utc)
+VALUES (2,'ci_extended_word',@t,'gateway',2,'complete','good','rakurs_full_scan',1,1,0,@t);
+SET @ok=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_frames
+(poll_id,device_id,sequence_no,captured_at_utc,function_code,start_address,requested_count,status,request_bytes,response_bytes)
+VALUES (@ok,2,1,@t,3,10048,1,'ok',UNHEX('0203274000018f59'),UNHEX('0203020000fc44'));
+SET @f=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_register_samples
+(poll_id,frame_id,device_id,observed_at_utc,function_code,register_address,raw_uint16,quality,ingest_source)
+VALUES (@ok,@f,2,@t,3,10048,0,'good','rakurs_full_scan');
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,
+ request_count,response_count,exception_count,created_at_utc)
+VALUES (2,'ci_extended_timeout',@t,'gateway',2,'partial','partial','rakurs_full_scan',1,0,1,@t);
+SET @failed=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_frames
+(poll_id,device_id,sequence_no,captured_at_utc,function_code,start_address,requested_count,status,request_bytes,error_code)
+VALUES (@failed,2,1,@t,3,10056,1,'timeout',UNHEX('0203274800010e9b'),'TCP_RECEIVE_TIMEOUT');
+INSERT INTO rakurs_modbus_poll_fingerprints(poll_id,payload_sha256,created_at_utc)
+VALUES (@ok,REPEAT('c',64),@t),(@failed,REPEAT('d',64),@t);
+"""
+subprocess.run(["docker","exec","-i",os.environ["RAKURS_CI_CONTAINER"],"mysql","-uroot",
+                "-p"+os.environ["RAKURS_CI_PASSWORD"],"rakurs"],input=fixture_sql,text=True,check=True)
+def archive_query(sql,params):
+    # mysql --batch --raw is a text transport. Keep binary columns out of TSV.
+    sql=sql.replace("f.request_bytes,f.response_bytes",
+                    "HEX(f.request_bytes) AS request_bytes,HEX(f.response_bytes) AS response_bytes")
+    records=query(sql,params)
+    for r in records:
+        for k,v in r.items():
+            if v is None or k in ("transport","ingest_source","quality","status","frame_status","error_code","observed_at_utc"):
+                continue
+            if k in ("request_bytes","response_bytes"):
+                r[k]=bytes.fromhex(v)
+            elif k=="captured_at_utc":
+                r[k]=datetime.fromisoformat(v)
+            else:
+                r[k]=int(v)
+    return records
+reader=ArchiveReader(archive_query)
+cut=datetime(2026,12,7,15,3,2,12345)
+index,totals=reader.candidates(cut,cut+timedelta(microseconds=1))
+assert len(index)==2 and totals[2]["2026-12-07"]==2
+assert [extended_outcome(r,2) for r in sorted(reader.records(index),key=lambda r:r["frame_id"])]==["ok","TCP_RECEIVE_TIMEOUT"]
+assert not reader.candidates(cut-timedelta(microseconds=1),cut)[0]
+print("INTEGRATION_MYSQL_V166_ARCHIVE_EXACT_REPLAY=PASS")
+
 PY
 
 
