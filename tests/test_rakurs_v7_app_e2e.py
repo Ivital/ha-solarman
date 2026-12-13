@@ -456,7 +456,10 @@ class Handler(BaseHTTPRequestHandler):
                 frames[1].update(v=[0,221,230,50,0,0],voltage_state="partial_low")
                 frames[0].update(v=[0,0,0,0,0,0],voltage_state="all_low")
                 frames[2].update(v=[None,231,232,50,None,None],voltage_state="unknown")
-            self.reply({"slot_no":slot,"day":date,"scope":"grid_wide_frame_v1","physical_verified":False,
+            seconds_by_state={k:0 for k in ("normal_window","all_low","partial_low","outside_window","transition","unknown")}
+            hours=[{"start":(datetime.fromisoformat(date)+timedelta(hours=i)).isoformat()+"Z","end":(datetime.fromisoformat(date)+timedelta(hours=i+1)).isoformat()+"Z","expected_seconds":3600,"state_seconds":{**seconds_by_state,"unknown":3600}} for i in range(24)]
+            timeline={"method":"grid_endpoint_timeline_v1","physical_verified":False,"continuous_outage_verified":False,"max_gap_seconds":45,"start":hours[0]["start"],"end":hours[-1]["end"],"expected_seconds":86400,"state_seconds":{**seconds_by_state,"unknown":86400},"hours":hours,"events":[],"event_count":0,"events_truncated":False}
+            self.reply({"timeline":timeline,"slot_no":slot,"day":date,"scope":"grid_wide_frame_v1","physical_verified":False,
                         "data_source":"mysql","observed":4,"rejected":0,"complete_day":True,"state":"available",
                         "voltage_counts":{"normal_window":4} if slot==1 else {"normal_window":1,"unknown":1,"all_low":1,"partial_low":1},
                         "zero_triplets":int(slot==2),
@@ -2478,6 +2481,9 @@ def run():
                             assert grid.locator(".grid-inspect tr").count()==(9 if width<=760 else 4)
                             grid.locator(".grid-gap").click()
                             assert "Перший після" in grid.locator(".grid-day-coverage").inner_text()
+                            timeline=grid.locator(".grid-timeline[data-grid-timeline=available]")
+                            assert timeline.locator("[data-grid-hour-start]").count()==24
+                            assert timeline.locator(".weather-stats [data-timeline-state=unknown]").get_attribute("data-seconds")=="86400"
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
                             grid.screenshot(path=str(OUT/f"grid-day-{width}-{theme}.png"))
                             assert "230 В" in page.locator(".product-phase-grid").inner_text()
