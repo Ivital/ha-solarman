@@ -428,6 +428,20 @@ function renderAnomalies(cycle,host,devices){
       const detail=element("details","");detail.appendChild(element("summary","","Покриття перевірок і пороги"));
       const checks=new Set([...Object.keys(data.thresholds||{}),...Object.keys(data.evaluated||{})]);
       detail.appendChild(table(["Правило","Виконано","Абсолютний поріг","Відносний поріг"],[...checks].map(k=>{const p=data.thresholds?.[k];return [names[k]||k,data.evaluated?.[k]||0,p?val(p.absolute)+" "+(units[p.unit]||p.unit):"—",p?val(Number(p.relative)*100)+"%":"—"];})));
+      const screen=data.pv_context?.mppt_screen;
+      if(screen?.trackers?.length){
+        const section=element("section","anomaly-mppt-screen");
+        add(section,element("h4","","Узгодженість MPPT за добу"),
+          element("p","subtle","У комплекті P, U та I мають однаковий час. Неповні мітки містять лише частину придатних значень. Перевірка порога починається від 100 Вт за P або U × I."),
+          table(["Вхід","Комплектів","Неповних міток","P = 0","I = 0","Поза округленням","Інший крок","Перевірено","Понад поріг"],
+            screen.trackers.map(t=>["Deye №"+t.slot+" / MPPT "+t.mppt,t.complete,t.partial,t.zero_power,t.zero_current,t.outside_rounding,t.off_grid,t.screened,t.over_threshold])),
+          element("p","subtle","Для оцінки округлення прийнято найближчий крок 1 Вт, 0,1 В та 0,1 А. Значення з іншим кроком вилучено з цієї оцінки. Вихід за межі округлення сам по собі не свідчить про несправність."),
+          element("h4","","Сумарна PV та потужність підключених MPPT"),
+          table(["Інвертор","Входи MPPT","Повних міток","Неповних міток","Перевірено","Понад поріг"],
+            screen.pv_sums.map(t=>["Deye №"+t.slot,t.inputs.join(", "),t.complete,t.incomplete,t.screened,t.over_threshold])),
+          element("p","subtle","Зіставлено архівні сигнали одного інвертора за спільною міткою. Сумарна PV може походити з тих самих регістрів. Фізична точність потребує окремої перевірки."));
+        detail.appendChild(section);
+      }
       add(detail,element("p","subtle","Для числових відхилень використовується більший з абсолютного та відносного порогів. Пороги сценарні, не паспортні. Профіль споживання — медіана до "+data.history_days+" попередніх завершених діб."));out.appendChild(detail);
     }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Діагностика недоступна","Повторіть запит."));}
     finally{if(token===rev)run.disabled=false;}

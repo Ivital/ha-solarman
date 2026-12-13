@@ -47,7 +47,15 @@ def main():
     parser.add_argument("--follow-up",action="store_true",help="V173 desktop checks for remaining routes and aligned history only")
     parser.add_argument("--comparison",action="store_true",help="V173 mobile paired overview and inverter comparison")
     parser.add_argument("--mppt",action="store_true",help="V173 installed MPPTs, cursor and historical P/U/I exports")
+    parser.add_argument("--pv-screen",action="store_true",help="V173 daily PV sums, MPPT screening and quantization")
     args=parser.parse_args()
+    if args.pv_screen:
+        if args.follow_up or args.matrix or args.comparison or args.mppt or args.routes!=list(TARGETS):
+            parser.error("--pv-screen runs the parallel page only")
+        import manual_rakurs_v173_pv_screen as pv_screen
+        args.matrix=True
+        args.mode="desktop"
+        args.routes=["parallel"]
     if args.mppt:
         if args.follow_up or args.matrix or args.comparison or args.routes!=list(TARGETS):
             parser.error("--mppt runs its own desktop route set")
@@ -229,7 +237,9 @@ def main():
                         if args.matrix:
                             observed=controls.inventory(page)
                             (args.out/f"controls-{route}.json").write_text(json.dumps(observed,ensure_ascii=False,indent=2),encoding="utf-8")
-                            if args.mppt:
+                            if args.pv_screen:
+                                pv_screen.actions(page,record)
+                            elif args.mppt:
                                 mppt.actions(page,route,responses,record)
                             elif args.comparison:
                                 comparison.actions(page,route,responses,record)
@@ -328,7 +338,7 @@ def main():
             passed=len(results)==expected and not failures and not errors and not any(x["kind"]=="write" for x in blocked)
             if args.matrix and blocked:
                 passed=False
-            label="V173_MPPT" if args.mppt else "V173_COMPARISON" if args.comparison else "V173_FOLLOW_UP" if args.follow_up else "V173_MATRIX" if args.matrix else "V98_2_LIVE_BROWSER"
+            label="V173_PV_SCREEN" if args.pv_screen else "V173_MPPT" if args.mppt else "V173_COMPARISON" if args.comparison else "V173_FOLLOW_UP" if args.follow_up else "V173_MATRIX" if args.matrix else "V98_2_LIVE_BROWSER"
             print(label+"="+("PASS" if passed else "REVIEW_REQUIRED"),flush=True)
             if not passed:raise SystemExit(1)
         finally:
