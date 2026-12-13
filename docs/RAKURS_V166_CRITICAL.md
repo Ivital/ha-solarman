@@ -387,3 +387,10 @@ Candidate: exact per-key master module catalog state (missing/excluded/observed)
 
 Candidate: solar calendar completed-hour versus ongoing/future/missing coverage with last counter observation scope and cutoff, hides unconfirmed MPPT inspector inputs, local independent PV cache source health without provider requests, geometric daylight-only site forecast error metrics including zero forecasts; CI/runtime pending. No external provider activation or physical PV boundary claim.
 Календар показує останні добові звіти, не інтеграл. Нульові значення під час світлого часу не виключаються з оцінки похибки; геометрія Сонця використовується лише за наявності конфігурації місця. Не змінено провайдера, геометрію або фізичні налаштування.
+
+## Приймання #217–218 / оптимізація двох геометричних площин
+
+2026-12-13 e286fe99 #217–218 main CI 49149069619/49149069691 deploy PASS, backup /var/backups/rakurs-web.wZQQzGxM; RAKURS-V166-SOLAR_COVERAGE-20261213-205334-Dj5EFOVK.log PASS. Calendar Dec: 18 future,1 ongoing,8 complete,1 partial,3 missing; NOAA GFS cache available 46/48 common hours; Dec12 daylight 0/9 matched, no error values; browser errors=0 blocked=0. No physical energy verification.
+
+Candidate: geometry-only independent operator scenario angle bounds (0–180 model domain; defaults 0–95; not mechanical approval), exact per-plane candidate grids with endpoint and baseline inclusion, bounded 1-degree fixed-angle refinement, dynamic >90° chart/schedule/heatmap, shared thermal/NOCT/Gamma/optional scenario AC controls for geometry report and optimizer, combined annual/multiyear marginal energy per additional change. Same resource hours, no extrapolation; no changes to physical topology or forecast worker math. CI/runtime pending.
+Механічні межі не встановлено: користувач вводить сценарні діапазони. Локальне уточнення біля найкращого грубого кута не є глобальним пошуком з кроком 1°. Сезонні плани — груба сітка; 95° відображається в таблиці, графіку та календарі. Додаткова енергія на перестановку не є економічною оцінкою.

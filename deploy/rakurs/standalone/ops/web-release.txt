@@ -1,5 +1,5 @@
-base=80c6fd56ef61c433d060926e6e85e258bcc956a3
-app.py
+base=e286fe99249a680522d07b8b923ea0f2555a3560
+solar_resource.py
 static/rakurs-equipment-routes.js
 static/app.js
 static/app-stable-20261124.js
