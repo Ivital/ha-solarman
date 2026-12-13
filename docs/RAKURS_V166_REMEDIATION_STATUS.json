@@ -2496,7 +2496,8 @@
       "priority": "Високий",
       "pdf_page": 133,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "2026-12-14 RAKURS-V166-GRID-SETTINGS-20261214-010200.log: exact active FC03 binding evidence 14/14, all fresh <=600s (max234.507s), 7/7 equal across slots; 138/183 raw 0000, 180=60s, 185/186=275/175V,187/188=55/45Hz. Pair skew14.800–15.298s, not simultaneous. Voltage pair not same frame, frequency pair same frame per slot. No writes or Modbus commands. Voltage basis, firmware semantics, actual protection/reconnection unverified."
     },
     {
       "id": 304,
@@ -2504,7 +2505,8 @@
       "priority": "Високий",
       "pdf_page": 133,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "2026-12-14 RAKURS-V166-GRID-SETTINGS-20261214-010200.log: exact active FC03 binding evidence 14/14, all fresh <=600s (max234.507s), 7/7 equal across slots; 138/183 raw 0000, 180=60s, 185/186=275/175V,187/188=55/45Hz. Pair skew14.800–15.298s, not simultaneous. Voltage pair not same frame, frequency pair same frame per slot. No writes or Modbus commands. Voltage basis, firmware semantics, actual protection/reconnection unverified."
     },
     {
       "id": 305,
