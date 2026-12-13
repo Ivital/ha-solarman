@@ -394,3 +394,9 @@ Candidate: solar calendar completed-hour versus ongoing/future/missing coverage 
 
 Candidate: geometry-only independent operator scenario angle bounds (0–180 model domain; defaults 0–95; not mechanical approval), exact per-plane candidate grids with endpoint and baseline inclusion, bounded 1-degree fixed-angle refinement, dynamic >90° chart/schedule/heatmap, shared thermal/NOCT/Gamma/optional scenario AC controls for geometry report and optimizer, combined annual/multiyear marginal energy per additional change. Same resource hours, no extrapolation; no changes to physical topology or forecast worker math. CI/runtime pending.
 Механічні межі не встановлено: користувач вводить сценарні діапазони. Локальне уточнення біля найкращого грубого кута не є глобальним пошуком з кроком 1°. Сезонні плани — груба сітка; 95° відображається в таблиці, графіку та календарі. Додаткова енергія на перестановку не є економічною оцінкою.
+
+## 21:13 · приймання сонячної геометрії / наступний погодний пакет
+
+За звітом `RAKURS-V166-SOLAR_GEOMETRY-20261213-211343-vEzHVETB.log` на HEAD `f7d22fdb7b88df3100a1c7ee5550187d04440e76`: 8760/8760 год, PV1 60°→45° у сценарних межах 45–75°, PV2 фіксовано 95°. Спільний сценарій 22277.349545→23555.355806 кВт·год (+5.7368%); дві зміни +30.369718 кВт·год, ще дві +1.825621 кВт·год. BROWSER blocked=0 errors=0. Механічні межі не підтверджено; 45° є межею вибірки, а не глобальним оптимумом. Оператор надав SHA робочого HEAD, але не завершальний маркер зовнішнього shell-скрипту.
+
+Кандидат №47–48, частина №44: CSV для локальних NASA/CAMS звітів із початком і кінцем UTC, локальним підписом, джерелом, одиницями, повнотою, окремими повними та частковими значеннями; нулі не замінюють пропуски. Графік зіставлення з PV не видаляє проміжні непокриті інтервали. Немає нового запиту до провайдерів, зміни схеми чи імпортерів. CI та приймання на сервері ще не виконано; синхронізація курсора, ризик обмерзання й повне G7 відкриті.
