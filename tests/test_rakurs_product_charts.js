@@ -184,3 +184,13 @@ assert.equal(A.linkedZoom([0,100],[80,150],{start:25,end:75}),null);
 assert.deepEqual(A.linkedZoom([0,100],[50,150],{start:0,end:100}),{start:0,end:100});
 assert.equal(A.linkedZoom([0,100],[0,100],{start:80,end:20}),null);
 console.log("RAKURS_V166_ABSOLUTE_LINKED_ZOOM=PASS");
+
+{
+ const local="2026-11-25T02:16:18.000786+02:00";
+ const rows=[p(c,-2),p("invalid",3),p(local,null),p(a,0),p(b,4)];
+ const ordered=A.cursorIndex(rows).indexed;
+ assert.deepEqual(ordered.map(x=>x.stamp),[a,b,b,c]);
+ assert.deepEqual(ordered.map(x=>x.t-origin),[0,1,1,2]);
+ assert.deepEqual(A.points(rows,origin).data,[[0,0],[1,null],[1,4],[2,-2]]);
+ assert.equal(A.cursorReading(A.cursorIndex(rows),local).point,rows[4]);
+}

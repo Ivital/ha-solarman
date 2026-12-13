@@ -1,3 +1,8 @@
-base=64ac4932eeb1e0cbce35c2b73bb603ba54187530
+base=7b8d35c4035b1414b4703eace37c7fbab14e2cfe
 static/rakurs-v7-model.js
+static/rakurs-product-charts.js
+static/rakurs-trend-routes.js
+static/app-parallel-twin-20261125.js
+static/app.js
+static/app-stable-20261124.js
 templates/index.html

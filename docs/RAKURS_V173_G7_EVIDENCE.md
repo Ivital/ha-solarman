@@ -80,3 +80,19 @@ Both December 8 rollup scenarios matched 11 metrics and 12 export rows each. Eac
 The previous multi-day aligned loader cut at start + N days. For a start between UTC five-minute marks the seven daily requests split six interior buckets. Each split also made the next cache hit require a separate live head lookup. Move the first interior cut up to the next UTC five-minute mark and keep subsequent cuts a day apart. Preserve the exact outer window and the existing two-request ceiling. The longest request is under 24 h 5 min (API maximum 25 h). On a fully cached week this removes six redundant head lookups. Every chunk still verifies its live tail. No cache policy, database, V2 method or visual layout change. Actual latency improvement is pending measurement.
 
 After deployment use tests/manual_rakurs_v98_2_live_browser.py --follow-up --out NEW_PRIVATE_DIRECTORY. Check desktop node dialogs, event filters, settings disclosures, system device selection without submitting a review, and aligned 24/72/168 h history. Compare all five plotted series including SOC with the original responses at every interval, record timing and aborted paths. The closed-day V2 CSV checks are retained in --mode desktop --matrix. G7 remains open.
+
+## 2026-12-13 follow-up on 7b8d35c4 and chart scheduling
+
+RAKURS-V166-WEB-20261213-124252.log and RAKURS-V173-FOLLOWUP-20261213-124251 confirm successful web deployment and 5/5 targeted desktop scenarios in 38.39 s. Recovery directory /var/backups/rakurs-web.gI1jhIQx. Four services active, no deployment writes to MySQL or Modbus commands. The three overview dialogs, event filters (50 rows per selection), both settings disclosures and guide, and system device selector passed. Across the two runs all 15 routes now have at least one tested action. Individual controls, other layouts and physical verification remain separate. Four requests aborted (solar forecast, history range and two energy reports), cause unproven. No reported HTTP or JavaScript errors.
+
+| Hours | Five-series buckets | Missing values | Zero values | Prior ms | Follow-up ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 24 | 289 | 5 | 282 | 5953 | 6030 |
+| 72 | 865 | 43 | 874 | 1476 | 2896 |
+| 168 | 2017 | 161 | 2049 | 6480 | 5889 |
+
+All 15855 plotted positions matched the captured API across overlapping windows. The first 24 h timing includes settling, the switches do not. The 72 h run also changed from a V2-to-legacy transition to a direct range switch. These observations cannot establish a general speedup or a percentile.
+
+This change starts the deck independently of the live snapshot when the range is known. The first visit still uses the latest available timestamp. Refill each of two slots after validation, retain chronological progress and assembly, reject inconsistent sources or incomplete interior intervals. Reuse time coordinates across channels and chart operations. No data reuse across renders. Protocol and data storage are unchanged.
+
+After deployment run tests/manual_rakurs_v98_2_live_browser.py --follow-up --routes trends --out NEW_PRIVATE_DIRECTORY. FIVE_CHARTS_READY uses the document clock from navigation or before the range click to five initialized ECharts instances with layout. It measures neither display hardware paint nor all secondary panels. Before, span and after partition that time. Idle time within the span is already included. TRENDS_READY retains the earlier settling convention. ALIGNED_PARITY compares every plotted value and coordinate to the captured responses. Live timing and G7 remain open.

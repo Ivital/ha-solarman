@@ -174,16 +174,26 @@ function renderSiteHourly(host,cycle,range,scope){
 }
 async function renderTrends(cycle) {
   addStatusMessage();
-  const devices=await fetchParallelDevices(cycle);
-  if(!current(cycle))return;
-  const stamps=devices.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
-  const latest=stamps.length?Math.max(...stamps):Date.now();
-  if(!ranges.analysis)setRange(ranges.overview?.start??(latest-24*3600000),ranges.overview?.end??latest);
+  // Only an unanchored first visit needs the latest device timestamps.
+  // On a range switch the deck can read the archive immediately. Current
+  // readings remain independent and are still required by the comparison.
+  const snapshot=fetchParallelDevices(cycle);
+  if(!ranges.analysis&&ranges.overview)setRange(ranges.overview.start,ranges.overview.end);
+  if(!ranges.analysis){
+    const initial=await snapshot;
+    if(!current(cycle))return;
+    const stamps=initial.flatMap(d=>Object.values(d.values||{}).map(r=>Date.parse(r.observed_at_utc))).filter(Number.isFinite);
+    const latest=stamps.length?Math.max(...stamps):Date.now();
+    setRange(latest-24*3600000,latest);
+  }
   main.appendChild(rangeEditor(ranges.analysis,render));
-  // The Graphs route leads with time series, then comparison and energy
-  // accounting. Keep independent reads concurrent and the detailed report
-  // below the energy profile; do not make DOM order depend on API latency.
-  const trends=renderTrendDeck(cycle,72,false,devices[0]?.device_key);
+  // Shared aggregates and paired samples never open a single device record.
+  const trends=renderTrendDeck(cycle,72,false);
+  await Promise.all([trends,renderTrendDetails(cycle,snapshot,trends)]);
+}
+async function renderTrendDetails(cycle,snapshot,trends){
+  const devices=await snapshot.catch(()=>[]);
+  if(!current(cycle))return;
   const energy=element("section","product-analytics product-counter-report");
   const comparison=renderComparativeAnalytics(cycle,devices,energy,trends);
   const balance=element("section","product-analytics hourly-balance");main.appendChild(balance);
@@ -194,7 +204,7 @@ async function renderTrends(cycle) {
   const energyProfile=element("section","product-analytics rakurs-energy-section");
   main.appendChild(energyProfile);renderEnergyProfile(energyProfile,cycle,ranges.analysis.end,true);
   main.appendChild(energy);
-  await Promise.allSettled([comparison,trends]);
+  await Promise.allSettled([comparison]);
 }
 
 // Independent report comparison and observed energy counters, on existing Graphs route.

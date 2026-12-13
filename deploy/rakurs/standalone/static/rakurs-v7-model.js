@@ -430,10 +430,9 @@
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>31*86400000)
       throw Error("Common history supports up to 31 days");
     let signature=null,generatorContract=null;
-    const buckets=[];
     const extra=["pv1","pv2","soc","soc-other"],channels=aligned?[...COMMON_CHANNELS,...extra,...(branch?BRANCH_CHANNELS:[])]:COMMON_CHANNELS;
-    // Opt-in bounded batches; validate in chronological order irrespective
-    // of response completion order. Default callers remain strictly serial.
+    // Reserve one or two request slots. Only a validated response frees a
+    // slot. Publish progress for contiguous chunks and assemble by index.
     const width=concurrency===2?2:1;
     // Only aligned callers request grid=utc5. Never split an interior UTC
     // bucket into two independent means. The first request can extend by
@@ -441,20 +440,8 @@
     const day=86400000,stepMs=300000;
     const firstCut=aligned?Math.ceil((start+day)/stepMs)*stepMs:start+day;
     const count=1+Math.ceil(Math.max(0,end-firstCut)/day);
-    let completed=0;
-    for(let left=start;left<end;){
-      if(cancelled())throw Error("Cancelled history");
-      const batch=[];
-      for(let i=0,lo=left;i<width&&lo<end;i++){
-        const hi=Math.min(end,lo===start?firstCut:lo+day);
-        batch.push({lo,hi});
-        lo=hi;
-      }
-      const reports=await Promise.all(batch.map(({lo,hi})=>loader(new Date(lo).toISOString(),new Date(hi).toISOString())));
-      if(cancelled())throw Error("Cancelled history");
-      for(let i=0;i<batch.length;i++){
-      const right=batch[i].hi,report=reports[i];
-      if(cancelled())throw Error("Cancelled history");
+    function validateChunk(left,right,report){
+      const buckets=[];
       if(!report||report.scope!=="common_eight_stream_history"||report.method!==COMMON_HISTORY_METHOD||
          report.estimated!==true||report.aggregation_verified!==false||report.physical_loss_verified!==false||
          report.resolution!=="common_bucket_mean"||report.bucket_seconds!==300||
@@ -523,16 +510,41 @@
           if(raw!==null&&(n===null||Math.abs(n)>120||b.state!=="full"))throw Error("Invalid GEN interval mean");
           values.generator=n;
         }
-        buckets.push({lo,hi,values});
+        buckets.push({lo,hi,values,timestamp:microsStamp(lo+Math.floor((hi-lo)/2))});
         cursor=hi;
       }
       if(cursor!==last)throw Error("Incomplete common history");
-      left=right;
-      progress(++completed,count);
+      return buckets;
+    }
+    const chunks=new Array(count);
+    let next=0,completed=0,failed=false;
+    async function worker(){
+      try{
+        while(!failed&&next<count){
+          if(next>=width&&cancelled())throw Error("Cancelled history");
+          const index=next++;
+          const lo=index===0?start:firstCut+(index-1)*day;
+          const hi=Math.min(end,firstCut+index*day);
+          const report=await loader(new Date(lo).toISOString(),new Date(hi).toISOString());
+          if(failed)return;
+          if(cancelled())throw Error("Cancelled history");
+          chunks[index]=validateChunk(lo,hi,report);
+          while(completed<count&&chunks[completed])progress(++completed,count);
+          // Observe failures from peers that finished on this same turn
+          // before issuing more work. Never await a slower sibling here.
+          await Promise.resolve();
+        }
+      }catch(error){
+        failed=true;
+        throw error;
       }
     }
+    if(cancelled())throw Error("Cancelled history");
+    await Promise.all(Array.from({length:Math.min(count,width)},worker));
+    if(cancelled())throw Error("Cancelled history");
+    const buckets=chunks.flat();
     return Object.fromEntries((generatorContract?[...channels,"generator"]:channels).map(ch=>[ch,buckets.map(b=>({
-      timestamp:microsStamp(b.lo+Math.floor((b.hi-b.lo)/2)),
+      timestamp:b.timestamp,
       number:b.values[ch],unit:ch.startsWith("soc")?"%":"кВт",quality:aligned&&b.values[ch]===null?"missing":"estimated",
       intervalStart:b.lo,intervalEnd:b.hi
     }))]));

@@ -162,6 +162,47 @@ def rollups(page,day,record):
         record("ROLLUP_PARITY",rollup_parity(data,scope,rows,box.locator(".weather-stat strong").all_text_contents()))
 
 
+def plot_timing(page,hours,since,record):
+    """Use the document clock for both chart readiness and resource timing."""
+    handle=page.wait_for_function("""([hours,since])=>{
+        const r=window.RakursProductCharts?.getRange();
+        if(!r||r.end-r.start!==hours*3600000)return false;
+        const plots=[...document.querySelectorAll('.full-trends .trend-card .product-echarts[data-engine=echarts]')];
+        if(plots.length!==5||!plots.every(g=>g.chartInstance()&&g.getClientRects().length))return false;
+        const ready=performance.now(),spans=[];
+        for(const entry of performance.getEntriesByType('resource')){
+            if(entry.startTime<since||entry.responseEnd<=0)continue;
+            const url=new URL(entry.name);
+            if(url.pathname==='/api/v1/history/range'&&url.searchParams.get('method')==='aligned-v1'
+                &&url.searchParams.get('net')==='1')spans.push([entry.startTime,entry.responseEnd]);
+        }
+        return {since,ready,spans};
+    }""",arg=[hours,since],timeout=30000)
+    try:
+        result=handle.json_value()
+    finally:
+        handle.dispose()
+    record("FIVE_CHARTS_READY",dict(hours=hours,**timing_summary(**result)))
+
+
+def timing_summary(since,ready,spans):
+    # The wall span includes idle periods. Sum of request durations double
+    # counts concurrent work, so use the union to expose the gaps instead.
+    summary=dict(total_ms=round(ready-since),resources=len(spans))
+    if not spans:
+        return summary
+    spans=sorted(spans)
+    first=last=spans[0][0]
+    gaps=0
+    for a,b in spans:
+        require(since<=a<=b<=ready,"invalid resource clock")
+        gaps+=max(0,a-last)
+        last=max(last,b)
+    return dict(**summary,before_history_ms=round(first-since),
+                history_span_ms=round(last-first),idle_in_span_ms=round(gaps),
+                after_history_ms=round(ready-last))
+
+
 def trend_controls(page,responses,record,nav_start,windows_only=False):
     section=page.locator(".full-trends")
     picker=page.get_by_label("Джерело історії потужності")
@@ -179,9 +220,11 @@ def trend_controls(page,responses,record,nav_start,windows_only=False):
         for hours,label in ((72,"3 доби"),(168,"7 діб")):
             old=charts.first.element_handle()
             responses.clear()
+            start_mark=page.evaluate("performance.now()")
             t=monotonic()
             section.get_by_role("button",name=label,exact=True).click()
             old.wait_for_element_state("hidden")
+            plot_timing(page,hours,start_mark,record)
             ready(hours,t)
         return
     for scope in SCOPES:

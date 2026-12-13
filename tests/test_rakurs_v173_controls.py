@@ -1,7 +1,7 @@
 """Reject plausible but mismatched browser evidence without contacting a site."""
 import unittest
 
-from manual_rakurs_v173_controls import POWER, SCOPES, history_parity, rollup_parity, check_axis, micros, PLOTS
+from manual_rakurs_v173_controls import POWER, SCOPES, history_parity, rollup_parity, check_axis, micros, PLOTS, timing_summary
 
 
 class MatrixTest(unittest.TestCase):
@@ -90,3 +90,11 @@ class MatrixTest(unittest.TestCase):
         lines["soc"][0][1]=54
         with self.assertRaisesRegex(ValueError,"soc"):
             verify(self.end)
+
+    def test_chart_clock_uses_wall_time_and_counts_gaps_once(self):
+        result=timing_summary(50,400,[[210,300],[70,200],[80,155],[220,310]])
+        self.assertEqual(result,dict(total_ms=350,resources=4,before_history_ms=20,
+                                     history_span_ms=240,idle_in_span_ms=10,after_history_ms=90))
+        self.assertEqual(timing_summary(50,400,[]),dict(total_ms=350,resources=0))
+        with self.assertRaises(ValueError):
+            timing_summary(50,400,[[5,60]])

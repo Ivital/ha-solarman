@@ -360,3 +360,61 @@ test("the first aligned cut can absorb a short final edge without changing relat
    assert.deepEqual(progress,aligned?[[1,1]]:[[1,2],[2,2]]);
  }
 });
+
+test("one slow first day cannot block later validated days or reorder the shared axis",async()=>{
+ const work=[],progress=[];
+ let active=0,peak=0;
+ const run=M.loadAlignedHistory((a,b)=>new Promise(resolve=>{
+   peak=Math.max(peak,++active);
+   work.push(()=>{active--;resolve(report(a,b));});
+ }),T,T+4*DAY,()=>false,n=>progress.push(n),2);
+ assert.equal(work.length,2);
+ for(const i of [1,2,3]){
+   assert.equal(work.length,i+1);
+   work[i]();
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.deepEqual(progress,[]);
+ }
+ assert.equal(active,1);
+ work[0]();
+ const lines=await run;
+ assert.equal(peak,2);
+ assert.deepEqual(progress,[1,2,3,4]);
+ assert.deepEqual(lines,await M.loadAlignedHistory(async(a,b)=>report(a,b),T,T+4*DAY));
+});
+
+test("a rejected chunk prevents a late sibling from scheduling work or publishing progress",async()=>{
+ const work=[],progress=[];
+ const run=M.loadAlignedHistory((a,b)=>new Promise(resolve=>{
+   work.push(bad=>{const part=report(a,b);if(bad)part.buckets.pop();resolve(part);});
+ }),T,T+7*DAY,()=>false,n=>progress.push(n),2);
+ work[1](true);
+ await assert.rejects(run,/Incomplete common history/);
+ work[0](false);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(work.length,2);
+ assert.deepEqual(progress,[]);
+});
+
+test("range changes start the deck before the snapshot; first visit anchors to the latest reading",async()=>{
+ const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
+ const source=fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/rakurs-trend-routes.js"),"utf8");
+ const window={};
+ vm.runInNewContext(source,{window});
+ for(const known of [true,false]){
+   let release,valid=true;
+   const calls=[],ranges={analysis:known?{start:T,end:T+3*DAY}:null};
+   const routes=window.RakursTrendRoutes.create({
+     main:{appendChild(){}},addStatusMessage(){},current:()=>valid,ranges,
+     fetchParallelDevices:()=>new Promise(resolve=>{release=resolve;}),
+     setRange:(start,end)=>{ranges.analysis={start,end};},
+     rangeEditor(){},render(){},
+     renderTrendDeck:async()=>{calls.push({...ranges.analysis});valid=false;}
+   });
+   const request=routes.renderTrends(1);
+   assert.equal(calls.length,Number(known));
+   release([{values:{pv_power:{observed_at_utc:new Date(T+DAY).toISOString()}}}]);
+   await request;
+   assert.deepEqual(calls,[{start:T,end:T+(known?3:1)*DAY}]);
+ }
+});
