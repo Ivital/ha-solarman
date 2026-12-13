@@ -1,6 +1,6 @@
 """V169: bounded read-only coverage of every catalog field and raw address.
 
-One indexed latest seek per key, batched in small UNIONs. No equipment I/O,
+Indexed latest reads per key, on one consistent snapshot. No equipment I/O,
 binding writes, replay, checkpoint change, or claim that raw words prove
 register semantics. A latest raw row is not a complete historical search.
 """
@@ -112,22 +112,28 @@ def raw_latest(m, did, inventory, start, now):
                 result[a] = r
     return result
 
-FIELD_BATCH = 16
+FIELD_BATCH = 8
 
 
-def _latest_samples(m, did, group):
-    # Each branch stops at the first leaf of the matching PK prefix, even
-    # when the newest record is invalid. Never search backwards for "good".
-    branch = (
-        "SELECT * FROM (SELECT x.device_id,x.field_id,x.observed_at_utc,x.quality,"
-        "x.ingest_source,x.value_decimal,x.value_text FROM rakurs_modbus_field_samples x "
-        "FORCE INDEX (PRIMARY) WHERE x.device_id=%s AND x.field_id=%s "
-        "ORDER BY x.observed_at_utc DESC LIMIT 1) AS seek"
-    )
+def _latest_stamps(m, did, group):
+    # Equality on the first two PK columns allows MySQL MIN/MAX optimization
+    # on the third. Fetch timestamps only, without materializing derived tables.
+    scalar = ("(SELECT MAX(observed_at_utc) FROM rakurs_modbus_field_samples "
+              "FORCE INDEX (PRIMARY) WHERE device_id=%s AND field_id=%s)")
+    cols = [f"{scalar} AS stamp_{i}" for i in range(len(group))]
+    row, = m.rows("SELECT /*+ MAX_EXECUTION_TIME(1800) */ " + ", ".join(cols),
+                  tuple(v for fid in group for v in (did, fid)))
+    return [(fid, row[f"stamp_{i}"]) for i, fid in enumerate(group)]
+
+
+def _exact_samples(m, did, keys):
+    match = "(field_id=%s AND observed_at_utc=%s)"
     return m.rows(
-        "SELECT /*+ MAX_EXECUTION_TIME(1800) */ latest.* FROM (" +
-        " UNION ALL ".join(branch for _ in group) + ") latest",
-        tuple(v for fid in group for v in (did, fid)))
+        "SELECT /*+ MAX_EXECUTION_TIME(1800) */ device_id,field_id,observed_at_utc,"
+        "quality,ingest_source,value_decimal,value_text FROM rakurs_modbus_field_samples "
+        "FORCE INDEX (PRIMARY) WHERE device_id=%s AND (" +
+        " OR ".join(match for _ in keys) + ")",
+        (did,) + tuple(v for key in keys for v in key))
 
 
 def _exact_evidence(m, did, keys):
@@ -151,38 +157,68 @@ def _exact_evidence(m, did, keys):
         (did,) + tuple(v for key in keys for v in key))
 
 
-def field_latest(m, did, field_ids, *, stats=None):
-    """Read both stages on the caller's read-only snapshot. Bound 3024 retries per slot."""
+def field_latest(m, did, field_ids, *, stats=None, unresolved=None, deadline=None):
+    """Use a read-only snapshot. Partial results require an explicit unresolved map."""
+    if len(set(field_ids)) != len(field_ids):
+        raise ValueError("Duplicate field IDs")
     result = {}
+    width = FIELD_BATCH
     timeouts = 0
+    elapsed = Counter()
+
+    def skip(group, reason):
+        if unresolved is None:
+            raise TimeoutError(reason)
+        for key in group:
+            unresolved[key[0] if isinstance(key, tuple) else key] = reason
 
     def read(query, group):
-        nonlocal timeouts
-        try:
-            return query(m, did, group)
-        except Exception as exc:
-            if not exc.args or exc.args[0] != 3024:
-                raise
-            timeouts += 1
-            if stats is not None:
-                stats.update(timeouts=timeouts, last_timeout_stage=query.__name__,
-                             last_timeout_size=len(group))
-            if len(group) == 1 or timeouts >= 4:
-                raise
-            mid = len(group) // 2
-            return read(query, group[:mid]) + read(query, group[mid:])
+        nonlocal timeouts, width
+        rows = []
+        pos = 0
+        while pos < len(group):
+            if deadline is not None and perf_counter() >= deadline:
+                skip(group[pos:], "slot_budget")
+                break
+            part = group[pos:pos+width]
+            started = perf_counter()
+            try:
+                rows.extend(query(m, did, part))
+            except Exception as exc:
+                if not exc.args or exc.args[0] != 3024:
+                    raise
+                timeouts += 1
+                if stats is not None:
+                    stats.update(timeouts=timeouts, last_timeout_stage=query.__name__,
+                                 last_timeout_size=len(part))
+                if len(part) > 1:
+                    # Retain the reduced width for all later batches in this slot.
+                    width = max(1, len(part)//2)
+                    continue
+                if unresolved is None:
+                    raise
+                skip(part, "mysql_3024" + query.__name__)
+            finally:
+                elapsed[query.__name__] += perf_counter() - started
+            pos += len(part)
+        return rows
 
-    for offset in range(0, len(field_ids), FIELD_BATCH):
-        group = field_ids[offset:offset + FIELD_BATCH]
-        keys = []
-        for row in read(_latest_samples, group):
-            fid = row["field_id"]
-            if row["device_id"] != did or fid not in group or fid in result:
+    offset = 0
+    while offset < len(field_ids):
+        group = field_ids[offset:offset+width]
+        offset += len(group)
+        stamps = read(_latest_stamps, group)
+        keys = [(fid, t) for fid, t in stamps if t is not None]
+        pending = set(keys)
+        for row in read(_exact_samples, keys):
+            key = row["field_id"], row["observed_at_utc"]
+            if row["device_id"] != did or key not in pending:
                 raise ValueError("Unexpected latest sample key")
-            result[fid] = row
-            keys.append((fid, row["observed_at_utc"]))
-        if not keys:
-            continue
+            pending.remove(key)
+            result[key[0]] = row
+        if any(not unresolved or fid not in unresolved for fid, t in pending):
+            raise ValueError("Latest sample vanished within snapshot")
+        keys = [key for key in keys if key not in pending]
         pending = set(keys)
         for row in read(_exact_evidence, keys):
             key = row["field_id"], row["observed_at_utc"]
@@ -190,7 +226,10 @@ def field_latest(m, did, field_ids, *, stats=None):
                 raise ValueError("Unexpected evidence key")
             pending.remove(key)
             result[key[0]].update(row)
+    if stats is not None:
+        stats.update(final_batch=width, stage_ms={k: round(v*1000) for k,v in elapsed.items()})
     return result
+
 
 def audit(m, hours, full=False):
     root = Path(__file__).resolve().parents[2]
