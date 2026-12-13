@@ -19,9 +19,13 @@
   const f=String(stamp).match(/\.(\d{1,6})(?:Z|[+-]\d\d:\d\d)$/i)?.[1]||"";
   return new Date(t).toISOString().slice(0,19)+"."+f.padEnd(6,"0")+"Z";
  }
- function micros(stamp){const s=canonical(stamp);return s?Date.parse(s)*1000+Number(s.slice(23,26)):NaN;}
+ function canonicalMicros(s){return s?Date.parse(s)*1000+Number(s.slice(23,26)):NaN;}
+ function micros(stamp){return canonicalMicros(canonical(stamp));}
  function points(raw,origin,limit){
-  const input=(raw||[]).map(p=>({stamp:p.observed_at_utc,x:micros(p.observed_at_utc)-origin,y:validNumber(p.value_decimal),breakBefore:!!p.breakBefore})).filter(p=>Number.isFinite(p.x)).sort((a,b)=>a.x-b.x);
+  return indexedPoints(cursorIndex(raw).indexed,origin,limit);
+ }
+ function indexedPoints(indexed,origin,limit){
+  const input=indexed.map(({p,t})=>({stamp:p.observed_at_utc,x:t-origin,y:validNumber(p.value_decimal),breakBefore:!!p.breakBefore})).filter(p=>Number.isFinite(p.x));
   const gaps=input.slice(1).map((p,i)=>p.x-input[i].x).filter(n=>n>0).sort((a,b)=>a-b);
   const gap=Number.isFinite(limit)?limit*1000:Math.max(1200000000,3*(gaps[Math.floor((gaps.length-1)/2)]||0));
   const data=[],single=[];
@@ -114,12 +118,15 @@
    !Object.hasOwn(p,"bucket_id")&&validNumber(p.value_decimal)!==null;
  }
  function cursorIndex(rows){
-  const indexed=(rows||[]).map(p=>({p,stamp:canonical(p.observed_at_utc),t:micros(p.observed_at_utc)}))
+  const indexed=(rows||[]).map(p=>{
+    const stamp=canonical(p.observed_at_utc);
+    return {p,stamp,t:canonicalMicros(stamp)};
+  })
    .filter(x=>x.stamp&&Number.isFinite(x.t)).sort((a,b)=>a.t-b.t);
   return {indexed,byStamp:new Map(indexed.map(x=>[x.stamp,x.p]))};
  }
  function cursorReading(index,stamp,allowNearby=false){
-  const key=canonical(stamp),target=micros(stamp);
+  const key=canonical(stamp),target=canonicalMicros(key);
   if(!key||!Number.isFinite(target))return null;
   if(index.byStamp.has(key))return {point:index.byStamp.get(key),offsetUs:0};
   if(!allowNearby||!index.indexed.length)return null;
@@ -515,11 +522,20 @@
   host.append(caption,canvas);
   const prepared=(config.lines||[]).map(l=>({...l,points:l.points||[],cursorIndex:cursorIndex(l.points||[])}));
   const measured=prepared.some(l=>!l.forecast&&l.points.some(p=>validNumber(p.value_decimal)!==null));
-  const stamps=[...new Map(prepared.filter(l=>!measured||!l.forecast).flatMap(l=>l.points.filter(p=>validNumber(p.value_decimal)!==null).map(p=>[canonical(p.observed_at_utc),p.observed_at_utc])).filter(x=>x[0])).entries()].sort((a,b)=>a[0].localeCompare(b[0]));
+  // Reuse the cursor index for the domain, coordinates and line data.
+  // Keep raw timestamps for selection and gaps in the rendered series.
+  const byStamp=new Map();
+  for(const line of prepared){
+   if(measured&&line.forecast)continue;
+   for(const {stamp,p,t} of line.cursorIndex.indexed){
+    if(validNumber(p.value_decimal)!==null)byStamp.set(stamp,[stamp,p.observed_at_utc,t]);
+   }
+  }
+  const stamps=[...byStamp.values()].sort((a,b)=>a[2]-b[2]);
   if(!stamps.length)return null;
-  const {origin,end}=chartDomain(stamps.map(([s])=>s),config.start,config.end);
-  const max=Math.max(1,end-origin),coords=stamps.map(([s])=>micros(s)-origin);
-  const preparedData=prepared.map(l=>points(l.points,origin,config.maxGap));
+  const {origin,end}=chartDomain([stamps[0][0],stamps.at(-1)[0]],config.start,config.end);
+  const max=Math.max(1,end-origin),coords=stamps.map(([, ,t])=>t-origin);
+  const preparedData=prepared.map(l=>indexedPoints(l.cursorIndex.indexed,origin,config.maxGap));
   let selected=config.preserveEmptySelection?canonical(config.initialStamp):config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
   const names=prepared.map(l=>l.label||config.unit||"Показник"),prefKey=legendKey(names);
   let chart=null,disposed=false,zoom=null,hoverStamp=null,paintedCursor=undefined,legendSelection=loadLegend(prefKey,names);
@@ -544,7 +560,8 @@
   }
   function intervalIndex(x){
    const p=intervalSample(prepared[0]?.points||[],origin+x);
-   return p?stamps.findIndex(([s])=>s===canonical(p.observed_at_utc)):-1;
+   const key=p&&canonical(p.observed_at_utc);
+   return key?stamps.findIndex(([s])=>s===key):-1;
   }
   const pointerIndex=x=>config.intervalSelection?intervalIndex(x):nearest(coords,x);
   let preview=null,previewCursor=null;

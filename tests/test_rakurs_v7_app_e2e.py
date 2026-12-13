@@ -1934,7 +1934,7 @@ def run():
                                     page.remove_listener("response",capture_site)
                                     parity=verify_history(page,captured,"native_branch_sum")
                                     assert parity["rows"]>0 and parity["zeros"]>0
-                                    from manual_rakurs_v173_controls import ALIGNED, verify_windows
+                                    from manual_rakurs_v173_controls import ALIGNED, verify_windows, plot_timing
                                     aligned=[]
                                     def capture_aligned(response):
                                         u=urlsplit(response.url)
@@ -1943,8 +1943,13 @@ def run():
                                     page.on("response",capture_aligned)
                                     page.get_by_label("Джерело історії потужності").select_option("legacy")
                                     page.locator(".trend-card.trend-solar .product-timeseries").wait_for()
-                                    page.remove_listener("response",capture_aligned)
                                     verify_windows(page,aligned,24,lambda k,v:print(k,v))
+                                    aligned.clear()
+                                    mark=page.evaluate("performance.now()")
+                                    page.locator(".full-trends .range-control button").last.click()
+                                    plot_timing(page,168,mark,lambda k,v:print(k,v))
+                                    page.remove_listener("response",capture_aligned)
+                                    verify_windows(page,aligned,168,lambda k,v:print(k,v))
                                     print("RAKURS_V172_2_V2_GRAPH_LEDGER_SUMMARY_SHARED_READ=PASS")
                                 finally:server.utc_history_grid=False
                         if route in {"grid","load","inverter"}:

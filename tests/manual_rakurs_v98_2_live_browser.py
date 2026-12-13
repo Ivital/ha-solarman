@@ -199,6 +199,8 @@ def main():
                         if route=="overview":
                             page.locator(".rv7 [data-node='pv2']").first.wait_for(state="attached")
                             page.locator(".rv7-echarts[data-engine=echarts]").first.wait_for(state="attached")
+                        if args.follow_up and route=="trends":
+                            controls.plot_timing(page,24,0,record)
                         settled=settle()
                         ready_ms=round((monotonic()-t)*1000)
                         if not settled:problems.append({"kind":"pending_api","requests":[{**v,"age_ms":round((monotonic()-v["started"])*1000)} for v in pending.values()]})
