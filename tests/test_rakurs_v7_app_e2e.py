@@ -690,6 +690,10 @@ class Handler(BaseHTTPRequestHandler):
             summary={"nasa":sample,"cams":{**sample,"reliability_mean":0.95,"reliability_below_one":1,"components":{"toa_wh_m2":300,"clear_wh_m2":200,"clear_bhi_wh_m2":140,"clear_dhi_wh_m2":60,"clear_bni_wh_m2":280,"ghi_wh_m2":100,"bhi_wh_m2":70,"dhi_wh_m2":30,"bni_wh_m2":200}},"selected":{**sample,"source_hours":{"nasa":1,"cams":0}},"overlap":{"hours":1,"cams_minus_nasa_pct":0}}
             self.reply({"state":"available","first_utc":"2025-01-01T00:00:00Z","end_utc":MEASURED,"summary":summary,"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00",**summary}]})
         elif path == "/api/v1/weather/history":
+            if args.get("period")==["day"]:
+                complete={"temperature_c":-2,"humidity_pct":95,"precipitation_mm":0.2,"ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"temperature_c":1,"humidity_pct":1,"precipitation_mm":1,"ghi_wh_m2":1,"clear_wh_m2":1}}
+                self.reply({"state":"available","imported_at_utc":MEASURED,"summary":{"expected_hours":2,"coverage":{}},"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00 +0200",**complete},{"start":"2026-11-24T23:00:00Z","end":"2026-11-25T00:00:00Z","label":"01:00 +0200","expected_hours":1,"coverage":{}}]})
+                return
             self.reply({"state":"available","imported_at_utc":MEASURED,"summary":{"expected_hours":24,"ghi_wh_m2":1200,"clear_wh_m2":2000,"coverage":{"ghi_wh_m2":24,"clear_wh_m2":24}},"buckets":[{"start":"2026-11-24T22:00:00Z","end":"2026-11-24T23:00:00Z","label":"00:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}},{"start":"2026-11-24T23:00:00Z","end":"2026-11-25T00:00:00Z","label":"01:00 +0200","ghi_wh_m2":0,"clear_wh_m2":0,"expected_hours":1,"coverage":{"ghi_wh_m2":1,"clear_wh_m2":1}}]})
         elif path == "/api/v1/parallel/anomalies":
             if args.get("alignment")!=["bounded-v1"]:
@@ -2582,6 +2586,7 @@ def run():
                             assert page.locator(".product-weather-history .weather-hourly tbody tr").count()==2
                             assert page.locator(".product-weather-history [data-calendar-state]").count()==2
                             assert page.locator(".product-weather-history [data-weather-calendar]").get_attribute("data-expected-hours")=="2"
+                            assert page.locator(".product-weather-history [data-weather-risk=month]").count()==1
                             weather=page.locator(".product-weather-history")
                             weather.locator("[data-weather-chart='wind_ms'] .product-echarts[data-engine='echarts']").wait_for()
                             weather.locator("[data-weather-chart='precipitation_mm'] .product-echarts[data-engine='echarts']").wait_for()
@@ -2603,7 +2608,17 @@ def run():
                             assert all(r["source"]=="NASA POWER" for r in nasa_rows)
                             assert all(r["complete_value"]=="0" and r["available_value"]=="0" for r in nasa_rows if r["field"]=="ghi_wh_m2")
                             assert all(r["complete_value"]=="" and r["available_value"]=="" for r in nasa_rows if r["field"]=="wind_ms")
+                            weather.locator("select").first.select_option("day")
+                            weather.locator("[data-weather-risk=day]").wait_for()
+                            assert weather.locator("[data-risk-kind=ice]").get_attribute("data-risk-known")=="1"
+                            assert weather.locator("[data-risk-kind=ice]").get_attribute("data-risk-flagged")=="1"
+                            assert weather.locator("[data-risk-kind=cold]").get_attribute("data-risk-known")=="1"
+                            assert weather.locator("[data-risk-kind=cold]").get_attribute("data-risk-flagged")=="1"
+                            assert weather.locator("[data-risk-start][data-risk-ice=unknown][data-risk-cold=unknown]").count()==1
+                            assert weather.locator("[data-risk-start][data-risk-ice=possible][data-risk-cold=possible]").count()==1
                             page.locator(".solar-tabs").get_by_role("button",name="Сонячний ресурс",exact=True).click()
+                            assert page.locator(".product-cams-history select").first.input_value()=="day"
+                            assert page.locator(".product-cams-history input[type=date]").input_value()==weather.locator("input[type=date]").first.input_value()
                             assert page.locator(".product-cams-history input[type=date]").input_value().startswith("2026-11-")
                             page.locator(".product-cams-history > summary").click()
                             page.wait_for_selector(".product-cams-history .weather-stat")
