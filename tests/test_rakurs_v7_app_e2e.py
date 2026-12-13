@@ -2886,7 +2886,7 @@ def run():
                                 page.locator(".channel-journal summary").click()
                             tl=page.locator(".state-timeline")
                             assert tl.locator(".state-key-observed").inner_text()=="Є архівні записи"
-                            assert tl.get_by_label("Період історії станів").locator("option[value=168]").count()==1
+                            assert tl.get_by_label("Період історії станів").locator('option[value="168"]').count()==1
                             assert page.get_by_label("Пошук подій").count()==1
                             assert "Проміжки без вимірювань" in tl.locator(".state-provenance").inner_text()
                             tl.locator(".state-active").first.click()
