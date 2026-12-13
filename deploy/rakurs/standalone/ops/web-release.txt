@@ -1,5 +1,3 @@
-base=d4744a5fae751cd69b13e944f2e35e053e07ea83
-paired_snapshot.py
+base=64ac4932eeb1e0cbce35c2b73bb603ba54187530
 static/rakurs-v7-model.js
-static/rakurs-v7.js
 templates/index.html

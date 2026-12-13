@@ -1,7 +1,7 @@
 """Reject plausible but mismatched browser evidence without contacting a site."""
 import unittest
 
-from manual_rakurs_v173_controls import POWER, SCOPES, history_parity, rollup_parity
+from manual_rakurs_v173_controls import POWER, SCOPES, history_parity, rollup_parity, check_axis, micros, PLOTS
 
 
 class MatrixTest(unittest.TestCase):
@@ -71,3 +71,22 @@ class MatrixTest(unittest.TestCase):
         rows[-1]["covered_seconds"] = "299"
         with self.assertRaises(ValueError):
             rollup_parity(payload, self.grid, rows, labels)
+
+    def test_aligned_clipped_edges_and_internal_split(self):
+        start="2026-12-08T00:00:04Z"
+        end="2026-12-08T00:05:02Z"
+        def part(a,b):
+            row=[a,b,None,None,"full"]+[None]*22
+            for index,val in zip((7,10,13,16,19),(1,-2,0,None,53)):
+                row[index]=val
+            return dict(first=a,last=b,history_grid="utc5_clipped_v1",source_signature="a"*64,
+                        bucket_format="common-compact-v1",buckets=[row])
+        lines={k:[[148000000,v],[297000000,v]] for k,v in zip(PLOTS,(1,-2,0,None,53))}
+        def verify(split):
+            return check_axis([part(start,split),part(split,end)],micros(start),micros(end),lines)
+        self.assertEqual(verify(self.end),dict(chunks=2,buckets=2,series=5,missing=2,zeros=2))
+        with self.assertRaisesRegex(ValueError,"split"):
+            verify("2026-12-08T00:04:59Z")
+        lines["soc"][0][1]=54
+        with self.assertRaisesRegex(ValueError,"soc"):
+            verify(self.end)

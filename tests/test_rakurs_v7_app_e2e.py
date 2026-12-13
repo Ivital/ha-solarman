@@ -1934,8 +1934,17 @@ def run():
                                     page.remove_listener("response",capture_site)
                                     parity=verify_history(page,captured,"native_branch_sum")
                                     assert parity["rows"]>0 and parity["zeros"]>0
+                                    from manual_rakurs_v173_controls import ALIGNED, verify_windows
+                                    aligned=[]
+                                    def capture_aligned(response):
+                                        u=urlsplit(response.url)
+                                        if u.path==ALIGNED and parse_qs(u.query).get("method")==["aligned-v1"]:
+                                            aligned.append(response)
+                                    page.on("response",capture_aligned)
                                     page.get_by_label("Джерело історії потужності").select_option("legacy")
                                     page.locator(".trend-card.trend-solar .product-timeseries").wait_for()
+                                    page.remove_listener("response",capture_aligned)
+                                    verify_windows(page,aligned,24,lambda k,v:print(k,v))
                                     print("RAKURS_V172_2_V2_GRAPH_LEDGER_SUMMARY_SHARED_READ=PASS")
                                 finally:server.utc_history_grid=False
                         if route in {"grid","load","inverter"}:
@@ -2461,6 +2470,10 @@ def run():
                             page.wait_for_function("""()=>document.querySelector('select[aria-label="Інвертор"]')!==null || document.querySelector(".events-list")!==null""").dispose()
                             page.wait_for_function("""()=>performance.getEntriesByType('resource').some(e=>new URL(e.name).pathname==='/api/v1/batches')""").dispose()
                             assert page.evaluate("""()=>performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname==='/api/v1/parallel').length""")==1
+                            if width==1440 and theme=="dark":
+                                from manual_rakurs_v173_controls import event_controls
+                                page.wait_for_function("()=>document.querySelectorAll('.event-filter select:nth-child(2) option').length===3")
+                                event_controls(page,lambda k,v:print(k,v))
                             tl=page.locator(".state-timeline")
                             assert tl.locator(".state-key-observed").inner_text()=="Є архівні записи"
                             assert "Проміжки без вимірювань" in tl.locator(".state-provenance").inner_text()

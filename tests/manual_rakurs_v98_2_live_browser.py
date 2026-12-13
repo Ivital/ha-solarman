@@ -44,7 +44,13 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--channel",choices=("chrome","msedge"))
     parser.add_argument("--matrix",action="store_true",help="V173 desktop controls and numerical API/chart/CSV checks")
+    parser.add_argument("--follow-up",action="store_true",help="V173 desktop checks for remaining routes and aligned history only")
     args=parser.parse_args()
+    if args.follow_up:
+        args.matrix=True
+        args.mode="desktop"
+        if args.routes==list(TARGETS):
+            args.routes=["overview","events","settings","system","trends"]
     if args.matrix:
         if args.mode!="desktop":
             parser.error("--matrix requires --mode desktop")
@@ -92,8 +98,13 @@ def main():
         def on_response(resp):
             if local(resp.url):
                 target=path(resp.url)
-                if args.matrix and target==controls.HISTORY:
-                    responses.append(resp)
+                if args.matrix:
+                    if args.follow_up and target==controls.ALIGNED:
+                        q=parse_qs(urlsplit(resp.url).query)
+                        if q.get("method")==["aligned-v1"] and q.get("net")==["1"]:
+                            responses.append(resp)
+                    elif not args.follow_up and target==controls.HISTORY:
+                        responses.append(resp)
                 if target.startswith("/api/"):
                     requests.append({"path":target,"status":resp.status,
                                      "timing":resp.headers.get("server-timing"),
@@ -165,7 +176,7 @@ def main():
                         failures.append({"mode":mode,"route":route,"reason":"overall audit budget reached"})
                         break
                     t=monotonic()
-                    e0,r0=len(errors),len(requests)
+                    e0,r0,a0=len(errors),len(requests),len(aborted)
                     problems=[]
                     checks=[]
                     observed=[]
@@ -194,7 +205,7 @@ def main():
                         if args.matrix:
                             observed=controls.inventory(page)
                             (args.out/f"controls-{route}.json").write_text(json.dumps(observed,ensure_ascii=False,indent=2),encoding="utf-8")
-                            controls.actions(page,route,args.day,responses,record,nav_start)
+                            controls.actions(page,route,args.day,responses,record,nav_start,args.follow_up)
                             if checks and not settle(12):
                                 problems.append({"kind":"pending_after_actions"})
                         if route=="load" and not args.matrix:
@@ -268,7 +279,7 @@ def main():
                           "elapsed_ms":round((monotonic()-t)*1000),"api_responses":len(requests)-r0,
                           "problems":problems}
                     if args.matrix:
-                        item.update(observed_controls=len(observed),checks=checks,
+                        item.update(aborted_paths=aborted[a0:],observed_controls=len(observed),checks=checks,
                                     endpoints=sorted({q["path"] for q in requests[r0:]}))
                         (args.out/f"result-{route}.json").write_text(json.dumps(item,ensure_ascii=False,indent=2),encoding="utf-8")
                     results.append(item)
@@ -280,7 +291,7 @@ def main():
                      "all_network_errors":errors,
                      "elapsed_seconds":round(monotonic()-started,2)}
             if args.matrix:
-                summary.update(G7="OPEN",observed_controls=sum(item["observed_controls"] for item in results),
+                summary.update(G7="OPEN",aborted_paths=aborted,observed_controls=sum(item["observed_controls"] for item in results),
                                routes_with_checks=[item["route"] for item in results if item["checks"]],
                                routes_without_checks=[item["route"] for item in results if not item["checks"]])
             (args.out/"report.json").write_text(json.dumps({"summary":summary,"routes":results,"api":requests},ensure_ascii=False,indent=2),encoding="utf-8")
@@ -288,7 +299,8 @@ def main():
             passed=len(results)==expected and not failures and not errors and not any(x["kind"]=="write" for x in blocked)
             if args.matrix and blocked:
                 passed=False
-            print(("V173_MATRIX=" if args.matrix else "V98_2_LIVE_BROWSER=")+("PASS" if passed else "REVIEW_REQUIRED"),flush=True)
+            label="V173_FOLLOW_UP" if args.follow_up else "V173_MATRIX" if args.matrix else "V98_2_LIVE_BROWSER"
+            print(label+"="+("PASS" if passed else "REVIEW_REQUIRED"),flush=True)
             if not passed:raise SystemExit(1)
         finally:
             context.close()

@@ -3,7 +3,7 @@ import csv
 from datetime import datetime, timezone
 from decimal import Decimal as D
 from time import monotonic
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 SCOPES = ("native_branch_sum", "master_external_ct")
 POWER = ("pv", "load", "battery", "grid", "generator")
@@ -162,7 +162,7 @@ def rollups(page,day,record):
         record("ROLLUP_PARITY",rollup_parity(data,scope,rows,box.locator(".weather-stat strong").all_text_contents()))
 
 
-def trend_controls(page,responses,record,nav_start):
+def trend_controls(page,responses,record,nav_start,windows_only=False):
     section=page.locator(".full-trends")
     picker=page.get_by_label("Джерело історії потужності")
     charts=section.locator(".trend-card .product-echarts[data-engine=echarts]")
@@ -172,7 +172,18 @@ def trend_controls(page,responses,record,nav_start):
           document.querySelectorAll('.full-trends .trend-card .product-echarts[data-engine=echarts]').length>=4}""",
           arg=hours,timeout=25000)
         record("TRENDS_READY",dict(hours=hours,includes_initial_settle=hours==24,ms=round((monotonic()-t)*1000),charts=charts.count()))
+        if windows_only:
+            verify_windows(page,responses,hours,record)
     ready(24,nav_start)
+    if windows_only:
+        for hours,label in ((72,"3 доби"),(168,"7 діб")):
+            old=charts.first.element_handle()
+            responses.clear()
+            t=monotonic()
+            section.get_by_role("button",name=label,exact=True).click()
+            old.wait_for_element_state("hidden")
+            ready(hours,t)
+        return
     for scope in SCOPES:
         responses.clear()
         old=charts.first.element_handle()
@@ -225,11 +236,17 @@ def inventory(page):
         disabled:el.matches(':disabled,[aria-disabled=true]')}))""")
 
 
-def actions(page,route,day,responses,record,nav_start):
-    if route=="parallel":
+def actions(page,route,day,responses,record,nav_start,windows_only=False):
+    if route=="overview":
+        overview_controls(page,record)
+    elif route=="events":
+        event_controls(page,record)
+    elif route in ("settings","system"):
+        config_controls(page,route,record)
+    elif route=="parallel":
         rollups(page,day,record)
     elif route=="trends":
-        trend_controls(page,responses,record,nav_start)
+        trend_controls(page,responses,record,nav_start,windows_only)
     elif route in ("battery","pv"):
         prefix="battery" if route=="battery" else "solar"
         tabs=page.locator("."+prefix+"-tabs")
@@ -297,3 +314,150 @@ def actions(page,route,day,responses,record,nav_start):
         require(panel.locator(".grid-voltage").count()>=3 and panel.locator(".grid-selected").first.is_visible(),
                 "grid phase selection")
         record("GRID_PHASES",dict(selection="max_spread"))
+
+
+def overview_controls(page,record):
+    for key,title in (("grid","Мережа"),("load","Офіс"),("battery","Акумулятор")):
+        node=page.locator(f".rv7-desktop [data-node='{key}']")
+        if key=="load":
+            node.press("Enter")
+        else:
+            node.click()
+        page.get_by_role("button",name="Деталі · "+title,exact=True).click()
+        dialog=page.locator(".rv7-dialog-root .rv7-panel")
+        dialog.get_by_role("heading",name=title,exact=True).wait_for()
+        close=dialog.get_by_role("button",name="Закрити деталі",exact=True)
+        require(close.evaluate("b=>{const r=b.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight}"),
+                "dialog close outside viewport")
+        if key=="load":
+            page.keyboard.press("Escape")
+        else:
+            close.click()
+        dialog.wait_for(state="detached")
+        require(page.evaluate("()=>!document.querySelector('.layout').inert"),"background remains locked")
+        record("OVERVIEW_DIALOG",dict(node=key,closed=True))
+
+
+def event_controls(page,record):
+    bar=page.locator(".event-filter")
+    device=bar.get_by_label("Пристрій подій")
+    require(device.locator("option").count()==3,"expected two event devices")
+    selection={}
+    for label,value in (("Період подій","24"),("Важливість подій","warning"),
+                        ("Пристрій подій",device.locator("option").nth(1).get_attribute("value")),
+                        ("Пристрій подій",device.locator("option").nth(2).get_attribute("value"))):
+        with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/events") as response:
+            bar.get_by_label(label,exact=True).select_option(value)
+        resp=response.value
+        require(resp.status==200,"events API")
+        query=parse_qs(urlsplit(resp.url).query)
+        if label=="Важливість подій":
+            selection["severity"]="warning"
+        if label=="Пристрій подій":
+            selection["device"]=value
+        require(query.get("offset")==["0"] and all(query.get(k)==[v] for k,v in selection.items())
+                and micros(query["end"][0])-micros(query["start"][0])==86400000000,"event filter query")
+        payload=resp.json()
+        rows=payload["events"]
+        if "severity" in selection:
+            require(all(r["severity"].lower() in ("warn","warning") for r in rows),"wrong event severity")
+        require(all(r["device_key"]==selection["device"] for r in rows if "device" in selection),
+                "events from wrong device")
+        page.wait_for_function("""n=>document.querySelector('.event-filter').parentElement
+            .querySelectorAll('.events-list .event-row').length===n""",arg=len(rows))
+        panel=bar.locator("..")
+        if not rows:
+            panel.get_by_text("Подій обладнання поки немає",exact=True).wait_for()
+        require(panel.locator(".event-severity").all_text_contents()==[
+            str(row.get("severity") or "info").lower() for row in rows],"event severity")
+        require(bar.get_by_role("button",name="Назад").is_disabled() and
+                bar.get_by_role("button",name="Далі").is_enabled()==bool(payload.get("has_more")),
+                "event paging")
+        record("EVENT_FILTER",dict(filter=label,rows=len(rows)))
+
+
+def config_controls(page,route,record):
+    if route=="settings":
+        cards=page.locator(".settings-inverter-card")
+        require(cards.count()>=2,"two configured device cards")
+        for container,target in ((cards.nth(0),".settings-fields"),(cards.nth(1),".settings-fields"),
+                                 (page.locator(".settings-instructions"),".shared-bus-rules")):
+            button=container.locator("summary").first
+            body=container.locator(target).first
+            require(body.is_hidden(),"expected closed panel")
+            button.click()
+            body.wait_for(state="visible")
+            button.click()
+            body.wait_for(state="hidden")
+        record("CONFIG_DISCLOSURES",dict(cards=2,instructions=True))
+    else:
+        require(page.locator(".system-device-grid .product-phase-card").count()==2,"device health count")
+        box=page.locator(".capture-review")
+        picker=box.locator("select").first
+        require(picker.locator("option").count()==2,"two eligible devices required")
+        original=picker.input_value()
+        for index in (1,0):
+            picker.select_option(index=index)
+            require((picker.input_value()==original)==(index==0)
+                    and not box.locator(".capture-review-result").inner_text().strip(),"review selector")
+        record("SYSTEM_DEVICES",dict(restored=True,review_submitted=False))
+
+
+ALIGNED="/api/v1/history/range"
+PLOTS=("load","battery","grid","pv","soc")
+
+
+def check_axis(reports,start,end,lines):
+    step=300000000
+    require(reports and start<end,"no aligned responses")
+    origin=cursor=start
+    signature=reports[0]["source_signature"]
+    count=missing=zeros=0
+    for i,report in enumerate(reports):
+        last=micros(report["last"])
+        require(report["history_grid"]=="utc5_clipped_v1" and report["source_signature"]==signature
+                and micros(report["first"])==cursor and (not i or cursor%step==0)
+                and cursor<last<=min(end,cursor+25*3600000000),"invalid archive seam")
+        for b in report["buckets"]:
+            if report.get("bucket_format")=="common-compact-v1":
+                require(len(b) in (27,28),"unknown compact row")
+                a,z=micros(b[0]),micros(b[1])
+                values=[b[j] for j in (7,10,13,16,19)]
+            else:
+                a,z=micros(b["start"]),micros(b["end"])
+                values=[b["channels"][k]["mean_kw"] for k in PLOTS[:-1]]+[b["aligned_values"]["soc"]]
+            require(cursor==a and z==min((a//step+1)*step,end) and z<=last,"split, missing or duplicate bucket")
+            for key,value in zip(PLOTS,values):
+                x,y=lines[key][count]
+                require(x==(a+z)//2-origin and (y is None if value is None else y==float(decimal(value))),
+                        f"aligned chart mismatch {key} {count}")
+                missing+=int(y is None)
+                zeros+=int(y==0)
+            cursor=z
+            count+=1
+        require(cursor==last,"incomplete chunk")
+    require(cursor==end and all(len(lines[k])==count for k in PLOTS),"chart coverage")
+    return dict(chunks=len(reports),buckets=count,series=len(PLOTS),missing=missing,zeros=zeros)
+
+
+def verify_windows(page,responses,hours,record):
+    requests=sorted(responses,key=lambda r:parse_qs(urlsplit(r.url).query)["start"][0])
+    require(len(requests)==hours//24,"unexpected number of aligned requests")
+    bounds=page.evaluate("RakursProductCharts.getRange()")
+    graphs=page.locator(".full-trends .trend-card .product-echarts[data-engine=echarts]")
+    graphs.nth(4).wait_for(timeout=12000)
+    raw=graphs.evaluate_all("""xs=>xs.map(g=>g.chartInstance().getOption().series.find(s=>s.id==='line-0').data)""")
+    require(len(raw)==5,"expected all five charts")
+    lines=dict(zip(("pv","load","soc","grid","battery"),raw))
+    reports=[]
+    times=[]
+    for response in requests:
+        query=parse_qs(urlsplit(response.url).query)
+        data=response.json()
+        require(response.status==200 and query["grid"]==["utc5"] and
+                all(micros(query[k][0])==micros(data[v]) for k,v in (("start","first"),("end","last"))),
+                "archive response clipped or wrong grid")
+        reports.append(data)
+        times.append(round(response.request.timing["responseEnd"]))
+    result=check_axis(reports,bounds["start"]*1000,bounds["end"]*1000,lines)
+    record("ALIGNED_PARITY",dict(hours=hours,request_ms=times,**result))

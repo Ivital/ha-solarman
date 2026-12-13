@@ -435,11 +435,18 @@
     // Opt-in bounded batches; validate in chronological order irrespective
     // of response completion order. Default callers remain strictly serial.
     const width=concurrency===2?2:1;
+    // Only aligned callers request grid=utc5. Never split an interior UTC
+    // bucket into two independent means. The first request can extend by
+    // less than five minutes (API ceiling 25h). Outer bounds stay exact.
+    const day=86400000,stepMs=300000;
+    const firstCut=aligned?Math.ceil((start+day)/stepMs)*stepMs:start+day;
+    const count=1+Math.ceil(Math.max(0,end-firstCut)/day);
+    let completed=0;
     for(let left=start;left<end;){
       if(cancelled())throw Error("Cancelled history");
       const batch=[];
       for(let i=0,lo=left;i<width&&lo<end;i++){
-        const hi=Math.min(end,lo+86400000);
+        const hi=Math.min(end,lo===start?firstCut:lo+day);
         batch.push({lo,hi});
         lo=hi;
       }
@@ -521,7 +528,7 @@
       }
       if(cursor!==last)throw Error("Incomplete common history");
       left=right;
-      progress(Math.ceil((left-start)/86400000),Math.ceil((end-start)/86400000));
+      progress(++completed,count);
       }
     }
     return Object.fromEntries((generatorContract?[...channels,"generator"]:channels).map(ch=>[ch,buckets.map(b=>({

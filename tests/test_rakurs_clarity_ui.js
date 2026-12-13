@@ -147,17 +147,19 @@ function prepare(mode = "seeded") {
     if(url.includes("/history/range?")&&query.get("net")==="1"){
       assert(!query.has("device"),"Common history must not use a device selector");
       const lo=Date.parse(query.get("start")),hi=Date.parse(query.get("end"));
-      assert(Number.isFinite(lo)&&hi>lo&&hi-lo<=86400000,"Bounded common history window");
+      assert(Number.isFinite(lo)&&hi>lo&&hi-lo<86400000+300000,"Bounded common history window");
       const buckets=[];
       const missing=mode==="no-recent-history";
-      for(let t=lo;t<hi;t+=300000){
-        const end=Math.min(t+300000,hi),seconds=(end-t)/1000;
+      assert.equal(query.get("grid"),"utc5");
+      for(let t=lo;t<hi;){
+        const end=Math.min((Math.floor(t/300000)+1)*300000,hi),seconds=(end-t)/1000;
         buckets.push({start:new Date(t).toISOString(),end:new Date(end).toISOString(),
           state:missing?"missing":"full",covered_seconds:missing?0:seconds,expected_seconds:seconds,
           channels:Object.fromEntries(Object.entries({pv:5.1,load:6.4,battery:1.3,grid:0})
             .map(([k,v])=>[k,{mean_kw:missing?null:v}])),aligned_values:{pv1:missing?null:2.5,pv2:missing?null:2.6,soc:missing?null:72,"soc-other":missing?null:73}});
+        t=end;
       }
-      return {ok:true,json:async()=>({scope:"common_eight_stream_history",
+      return {ok:true,json:async()=>({scope:"common_eight_stream_history",history_grid:"utc5_clipped_v1",
         method:"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
         estimated:true,aggregation_verified:false,physical_loss_verified:false,
         resolution:"common_bucket_mean",bucket_seconds:300,source_signature:"a".repeat(64),aligned_axis:"interval_midpoint_utc_v1",soc_method:"bounded_interval_mean",aligned_channels:["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
@@ -769,7 +771,9 @@ async function run() {
   const common=requests.filter(q=>q.get("net")==="1");
   assert.equal(common.length,7,"Seven daily chunks for seven-day common history");
   for(const [i,q] of common.entries()){
-    assert.equal(Date.parse(q.get("end"))-Date.parse(q.get("start")),86400000);
+    const from=Date.parse(common[0].get("start"));
+    const expectedEnd=i===6?from+7*86400000:Math.ceil(from/300000)*300000+(i+1)*86400000;
+    assert.equal(Date.parse(q.get("end")),expectedEnd);
     assert(!q.has("device"));
     if(i)assert.equal(q.get("start"),common[i-1].get("end"));
   }
@@ -908,7 +912,9 @@ async function run() {
     assert.equal(q.get("method"),"aligned-v1");
     assert.equal(q.get("net"),"1");
     assert(!q.has("device"));
-    assert.equal(Date.parse(q.get("end"))-Date.parse(q.get("start")),86400000);
+    const from=Date.parse(extended[0].get("start"));
+    const expectedEnd=i===2?from+3*86400000:Math.ceil(from/300000)*300000+(i+1)*86400000;
+    assert.equal(Date.parse(q.get("end")),expectedEnd);
     if(i)assert.equal(q.get("start"),extended[i-1].get("end"));
   }
   assert(!emptyTrends.fetchCalls.slice(emptyFrom).some(x=>x.includes("/api/v1/history?key=")));
