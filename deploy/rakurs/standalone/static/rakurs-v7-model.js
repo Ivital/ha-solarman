@@ -416,6 +416,40 @@
   const COMMON_HISTORY_METHOD="common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2";
   const COMMON_CHANNELS=["load","battery","grid","pv"];
   const BRANCH_CHANNELS=["load1","load2","battery1","battery2","grid1","grid2"];
+  // null means unknown wiring. An empty or ambiguous passport cannot authorize a curve.
+  function installedMppt(topology){
+    const rows=topology?.trackers,active=new Set(),seen=new Set();
+    if(topology?.state!=="configured"||!Array.isArray(rows)||rows.length!==4)return null;
+    for(const t of rows){
+      if(![1,2].includes(t?.slot)||![1,2].includes(t.mppt)||![0,1,2].includes(t.strings))return null;
+      const id=t.slot+"-"+t.mppt;
+      if(seen.has(id))return null;
+      seen.add(id);
+      if(t.strings>0)active.add(id);
+    }
+    return active.size?active:null;
+  }
+  // The prior endpoint picks the latest row per signal independently.
+  // A complete MPPT reading must have one causal instant across all three.
+  function mpptAtCursor(frame,device,n,at){
+    const cursor=historyMicros(at);
+    if(!Number.isSafeInteger(cursor)||frame?.data_source!=="mysql"||frame.frame_mode!=="prior"||
+       historyMicros(frame.at)!==cursor||!Array.isArray(frame.devices)||!device?.device_key)return null;
+    const members=frame.devices.filter(d=>d.device_key===device.device_key||d.slot_no===device.slot_no);
+    if(members.length!==1||members[0].device_key!==device.device_key||members[0].slot_no!==device.slot_no)return null;
+    const result={};
+    let stamp=null;
+    for(const [field,unit] of [["power","кВт"],["voltage","В"],["current","А"]]){
+      const key="pv"+n+"_"+field,r=members[0].values?.[key],value=NUM(r?.value_decimal);
+      const us=historyMicros(r?.observed_at_utc);
+      if(!r||r.signal_key!==key||r.unit!==unit||r.quality!=="good"||r.archive_evidence_state!=="recorded"||
+         r.ingest_source!=="rakurs_verified_decoder"||value===null||value<0||!Number.isSafeInteger(us)||
+         cursor-us!==r.cursor_lag_us||cursor<us||cursor-us>90000000||(stamp!==null&&us!==stamp))return null;
+      stamp=us;
+      result[field]=r;
+    }
+    return result;
+  }
   function historyMicros(stamp){
     if(typeof stamp!=="string"||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(stamp))return NaN;
     const ms=Date.parse(stamp),fraction=(stamp.match(/\.(\d+)Z$/)?.[1]||"").padEnd(6,"0");
@@ -1159,6 +1193,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

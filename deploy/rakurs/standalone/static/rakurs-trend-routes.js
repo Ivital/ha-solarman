@@ -225,7 +225,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
   const totals=element("div","product-comparison-grid");add(energy,period,totals);
   if(!current(cycle))return;
   if(!devices?.length){body.appendChild(createEmpty("Немає інверторів","Порівняння недоступне."));totals.appendChild(createEmpty("Немає інверторів","Звіт недоступний."));period.disabled=true;return;}
-  let requestNo=0,energyNo=0;
+  let requestNo=0,energyNo=0,passportRead;
   async function compare(){
     const token=++requestNo,metric=keys.find(x=>x[0]===selector.value)||keys[0];
     body.replaceChildren(element("p","subtle","Читання архіву…"));
@@ -237,10 +237,25 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
     const mode=paired?"physical_batch_v1":aligned?"common_bucket_mean":"independent_archive";
     const cancelled=()=>!current(cycle)||token!==requestNo;
     const M=root.RakursV7Model;
+    const tracker=/^pv([12])_power$/.exec(metric[0]);
+    let selectedDevices=devices;
+    if(tracker){
+      // Only an explicit MPPT selection needs the passport. Keep other charts independent.
+      passportRead??=api("/weather/pv-profile").then(p=>M.installedMppt(p?.topology)).catch(()=>null);
+      const installed=await passportRead;
+      if(cancelled())return;
+      if(!installed){
+        passportRead=null;
+        body.textContent="Паспорт підключень MPPT недоступний.";
+        return;
+      }
+      selectedDevices=devices.filter(d=>installed.has(d.slot_no+"-"+tracker[1]));
+      if(!selectedDevices.length){body.textContent="Підключених трекерів для цього входу немає.";return;}
+    }
     async function common(){
       if(paired){
         const report=await M.loadPairedHistory((a,b)=>api("/history/range?net=1&method=paired-v1&key=load_power&start="+encodeURIComponent(a)+"&end="+encodeURIComponent(b)),start,end,cancelled);
-        return devices.map(d=>({resolution:mode,points:report.series.pv.map(p=>{
+        return selectedDevices.map(d=>({resolution:mode,points:report.series.pv.map(p=>{
           const pair=M.archivePairAt(report,p.timestamp);
           const field=M.archivePairValues(pair,Number(d.slot_no))?.[metric[0]];
           return {observed_at_utc:p.timestamp,value_decimal:field?.value_decimal??null,unit:metric[2],quality:field?"estimated":"missing",source_kind:"physical_batch_coordinate",batch_id:p.batchId,sample_times_utc:field?[field.observed_at_utc]:[],breakBefore:p.breakBefore};
@@ -248,7 +263,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
       }
       const report=await readTrendAligned({start,end},cycle,!["pv_power","battery_soc"].includes(metric[0]));
       if(cancelled())throw Error("Cancelled history");
-      return devices.map(d=>{
+      return selectedDevices.map(d=>{
         const slot=Number(d.slot_no);
         if(![1,2].includes(slot))throw Error("Invalid comparison slot");
         const ch=metric[0]==="battery_soc"?"soc":metric[0].slice(0,-6);
@@ -256,7 +271,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
         return M.commonHistoryRows({[ch]:report[source]},metric[0]);
       });
     }
-    const history=paired||aligned?common().then(rows=>rows.map(value=>({status:"fulfilled",value})),reason=>devices.map(()=>({status:"rejected",reason}))):Promise.allSettled(devices.map(d=>api("/history/range?device="+encodeURIComponent(d.device_key)+"&key="+metric[0]+"&start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString().replace(/Z$/,"999Z"))+"&resolution=auto")));
+    const history=paired||aligned?common().then(rows=>rows.map(value=>({status:"fulfilled",value})),reason=>selectedDevices.map(()=>({status:"rejected",reason}))):Promise.allSettled(selectedDevices.map(d=>api("/history/range?device="+encodeURIComponent(d.device_key)+"&key="+metric[0]+"&start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString().replace(/Z$/,"999Z"))+"&resolution=auto")));
     const forecastRequest=metric[0]==="pv_power" && end>=Date.now()-3600000 && start<Date.now()+72*3600000
       ?api("/solar-forecast").catch(()=>null):Promise.resolve(null);
     const [results,data]=await Promise.all([history,forecastRequest]);
@@ -266,16 +281,17 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
     clear(body);
     const card=element("article","product-comparison-card product-comparison-full");
     card.dataset.historyMode=mode;
-    if(!paired&&!aligned)card.appendChild(element("p","subtle","Час вимірювань може відрізнятися."));
+    if(tracker)card.dataset.mppt=tracker[1];
+    if(!paired&&!aligned&&selectedDevices.length>1)card.appendChild(element("p","subtle","Час вимірювань може відрізнятися."));
     // Attribute only measured inverter series. Forecasts and site totals have separate scopes.
-    const lines=devices.map((d,i)=>({label:deviceLabel(d,i),key:metric[0],slot:Number(d.slot_no),device_key:d.device_key,points:results[i].status==="fulfilled"?(results[i].value.points||[]):[],failed:results[i].status!=="fulfilled"}));
+    const lines=selectedDevices.map((d,i)=>({label:deviceLabel(d,i),key:metric[0],slot:Number(d.slot_no),device_key:d.device_key,points:results[i].status==="fulfilled"?(results[i].value.points||[]):[],failed:results[i].status!=="fulfilled"}));
     const units=[...new Set(lines.flatMap(l=>l.points.map(p=>p.unit).filter(Boolean)))];
     if(units.length>1)card.appendChild(createEmpty("Різні одиниці вимірювання","Порівняння потребує однакових одиниць."));
     else {
       const shared=["load_power","grid_power","battery_power","battery_soc"].includes(metric[0]);
       const primary=lines[0];
       const shown=lines;
-      card.appendChild(multiDeviceChart(shown.map((line,i)=>({...line,...(!paired&&!aligned?{archive:{key:metric[0],device:devices[i].device_key}}:{})})).concat(forecast),units[0]||metric[2],start,end));
+      card.appendChild(multiDeviceChart(shown.map((line,i)=>({...line,...(!paired&&!aligned?{archive:{key:metric[0],device:selectedDevices[i].device_key}}:{})})).concat(forecast),units[0]||metric[2],start,end));
       if(shared && lines[1]){
         const valid=p=>p.value_decimal!=null&&p.value_decimal!==""&&Number.isFinite(Number(p.value_decimal));
         const other=new Map(lines[1].points.filter(valid).map(p=>[p.observed_at_utc,Number(p.value_decimal)]));

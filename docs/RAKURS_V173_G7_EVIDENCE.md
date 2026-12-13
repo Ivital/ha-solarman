@@ -114,3 +114,17 @@ All 15,855 positions across overlapping windows agreed with the API. On the same
 The comparison chart passed slot labels but omitted device_key on measured series. Preserve the associated key for each inverter and leave forecast attribution separate. Previously tested V2 site exports do not cover this chart.
 
 Run tests/run_rakurs_v173_comparison.sh from the pinned main revision with both successful workflow IDs. After the gated web deployment the guarded Chromium session uses 390 × 844, touch and dark mode. Match the displayed batch to its snapshot, then exercise nine node dialogs. Reuse one 24 h aligned response for both inverters across five signals. Check the plotted numeric values and UTC microsecond coordinates, CSV identities, bounds, units, quality and gaps. Forecast rows are counted separately without verifying forecast accuracy. Exercise legend state, linked cursor and zoom. G7 stays open pending live evidence and remaining audit work. These checks cannot establish physical CT direction or generator operation.
+
+### 13 December 2026 · #187 live operator result
+
+c7ffb6d55de272528fb249ab7a8eb98ab7879997 passed main runs 49102474358 and 49102474365. Deployment RAKURS-V166-WEB-20261213-131801.log matched all four JavaScript files, kept poller/decoder/nginx unchanged, and reported zero MySQL writes and Modbus commands. Recovery /var/backups/rakurs-web.rpYNsKYY.
+
+RAKURS-V173-COMPARISON-20261213-131821 passed both mobile dark routes in 28.78 s. Overview batch v100p_657f758ea054b47f68c8ebfacd052690 spanned 0.799924 s with three MPPTs, four KPIs, seven flows per layout and nine successful touch dialogs. One weather profile request was aborted, cause unknown. 176 controls observed, no blocked requests or recorded errors.
+
+Five metrics × two inverters × 289 intervals matched the chart and CSV using one aligned read. Nine missing values and 556 zeros remained distinct. No forecast rows in this window. Legend restored, cursor linked across six charts at 2026-12-12T11:19:23.067500Z, comparison zoom 289 → 144 → 289.
+
+### V166 items 5, 10, 15 and 24 · MPPT follow-up pending
+
+The solar cursor used both MPPT numbers for every device and accepted independently timed values. Its daily PV graph also omitted device keys. Trends requested both inverter archives even for inactive inputs. The repair uses the published four-input passport and validates recorded evidence, units, device, common primary timestamp and cursor lag (0–90 s). Technical channels remain identifiable when wiring is unknown. Comparison waits for a valid passport only on MPPT selection. No history schema changes.
+
+Run tests/run_rakurs_v173_mppt.sh with a green main commit and both workflow IDs. The operator check compares three P/U/I charts and downloads with one bounded MySQL history response, checks the separate prior-frame cursor and solar CSV keys, then compares original power series with the device-specific compact archives in Trends. An interval coordinate, prior reading and original measurement have distinct meanings. Live evidence pending. G7 remains open.

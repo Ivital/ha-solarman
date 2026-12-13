@@ -285,23 +285,30 @@ class Handler(BaseHTTPRequestHandler):
                 trackers=[{"id":f"{slot}-{mppt}","slot":slot,"mppt":mppt,"device_key":D1 if slot==1 else D2}
                           for slot,mppt in [(1,1),(1,2),(2,1)]]
                 buckets=[]
-                for i in range(3):
+                for i in range(300):
                     lo=start+timedelta(minutes=5*i)
                     hi=min(lo+timedelta(minutes=5),end)
                     if hi<=lo:break
                     vals={}
                     for j,tr in enumerate(trackers):
-                        valid=i!=1
+                        valid=i!=1 and hi>lo+timedelta(seconds=j+1)
                         vals[tr["id"]]={"state":"recorded" if valid else "missing",
                             "sample_at_utc":(lo+timedelta(seconds=j+1)).isoformat() if valid else None,
                             "values":{"power":j if valid else None,"voltage":320+j if valid else None,"current":j if valid else None}}
                     buckets.append({"start":lo.isoformat(),"end":hi.isoformat(),"coordinate":(lo+(hi-lo)/2).isoformat(),"trackers":vals})
-                self.reply({"state":"available","method":"mppt_interval_last_v1","trackers":trackers,"buckets":buckets})
+                self.reply({"state":"available","method":"mppt_interval_last_v1","data_source":"mysql","bucket_seconds":300,"trackers":trackers,"buckets":buckets})
         elif path == "/api/v1/parallel/frame" and args.get("group")==["mppt"]:
             at=args["at"][0]
             prior=args.get("mode")==["prior"]
             stamp=(datetime.fromisoformat(at.replace("Z","+00:00"))-timedelta(microseconds=543921)).isoformat().replace("+00:00","Z")
-            self.reply({"devices":[{"device_key":D1,"values":{"pv1_voltage":dict(reading(322,"В",stamp),quality="good",cursor_lag_us=543921)} if prior else {}},{"device_key":D2,"values":{"pv1_voltage":dict(reading(321,"В",at),quality="good",cursor_lag_us=0)}}]})
+            def triplet(n,ts,lag,voltage):
+                return {f"pv{n}_{field}":dict(reading(value,unit,ts),signal_key=f"pv{n}_{field}",
+                            archive_evidence_state="recorded",ingest_source="rakurs_verified_decoder",
+                            quality="good",cursor_lag_us=lag)
+                        for field,value,unit in [("power",0,"кВт"),("current",0,"А"),("voltage",voltage,"В")]}
+            self.reply({"data_source":"mysql","at":at,"frame_mode":"prior" if prior else "exact","devices":[
+                {"device_key":D1,"slot_no":1,"values":{**triplet(1,stamp,543921,322),**triplet(2,at,0,320)} if prior else {}},
+                {"device_key":D2,"slot_no":2,"values":{**triplet(1,at,0,321),**triplet(2,at,0,999)}}]})
         elif path == "/api/v1/parallel/frame":
             at=args.get("at",[""])[0]
             mode=args.get("mode",["exact"])[0]
@@ -831,6 +838,8 @@ class Handler(BaseHTTPRequestHandler):
                     value=70+i if key=="battery_soc" else i*(.44 if device==D1 else .37)
                     point=reading(value,"%" if key=="battery_soc" else "кВт",stamp.isoformat().replace("+00:00","Z"))
                     points.append(point)
+            if key in ("pv1_power","pv2_power") and not points:
+                points=[reading(0,"кВт",(start+timedelta(seconds=5)).isoformat())]
             # Include a real latest-row fixture with sub-millisecond MySQL precision.
             latest_stamp=datetime.fromisoformat(MEASURED.replace("Z","+00:00"))
             latest_row=device_values(1 if device==D1 else 2).get(key)
@@ -841,7 +850,12 @@ class Handler(BaseHTTPRequestHandler):
             # Internal archive also uses this route; keep its fixture deterministic.
             if not points and scenario=="normal" and key=="pv_power" and end>datetime(2026,11,25,12,tzinfo=timezone.utc):
                 points=[reading(1,"кВт","2026-11-24T10:00:00Z"),reading(2,"кВт","2026-11-24T11:00:00Z")]
-            self.reply({"points":[] if scenario=="empty" else points,"truncated":False,"resolution":"extrema" if scenario=="dense" else "raw"})
+            if key in ("pv1_power","pv2_power") and args.get("format")==["compact-v1"] and scenario=="normal":
+                columns=["observed_at_utc","value_decimal","raw_value","quality","unit"]
+                self.reply({"data_source":"mysql","signal_key":key,"point_format":"compact-v1","columns":columns,
+                            "points":[[p.get(c) for c in columns] for p in points],"truncated":False,"resolution":"raw"})
+            else:
+                self.reply({"points":[] if scenario=="empty" else points,"truncated":False,"resolution":"extrema" if scenario=="dense" else "raw"})
         elif path in {"/api/v1/history", "/api/v1/history/range"}:
             end=datetime(2026,11,24,12,tzinfo=timezone.utc)
             start=end-timedelta(hours=int(args.get("hours",["72"])[0]))
@@ -953,6 +967,10 @@ def check_pv_topology(browser, base, server):
                     ("restored", 200, configured),
                 ]:
                     server.pv_profile_override = (status, payload)
+                    check_mppt = width==1440 and theme=="light" and label=="configured"
+                    if check_mppt:
+                        mppt_responses=[]
+                        page.on("response",mppt_responses.append)
                     with page.expect_response(lambda r: urlsplit(r.url).path == "/api/v1/weather/pv-profile") as event:
                         page.goto(base + "/#/pv", wait_until="load") if label == "configured" else page.reload(wait_until="load")
                     response = event.value
@@ -996,6 +1014,12 @@ def check_pv_topology(browser, base, server):
                         assert history.locator("[data-mppt-history-metric]").count()==3
                         assert history.locator("[data-mppt-history-tracker]").evaluate_all("els=>els.map(e=>e.dataset.mpptHistoryTracker)")==["1-1","1-2","2-1"]
                         assert "Вимірювання" in history.locator("[data-mppt-history-cursor]").inner_text()
+                        if check_mppt:
+                            from manual_rakurs_v173_mppt import actions as mppt_actions
+                            mppt_actions(page,"pv",mppt_responses,print)
+                            assert page.locator(".product-mppt .solar-tracker-row[data-state=recorded]").count()==3
+                            assert "999 В" not in page.locator(".product-mppt").inner_text()
+                            page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                         assert history.get_by_role("button",name="CSV · завантажені дані графіка").count()==3
                         assert topology.locator("[data-pv-tracker][data-connected=false]").count()==1
                         assert all(x["telemetry_scope"] == "mppt_aggregate"
@@ -1071,6 +1095,12 @@ def check_pv_topology(browser, base, server):
                 assert page.evaluate("document.documentElement.scrollWidth<=window.innerWidth+2")
                 assert not errors, errors
                 print(f"RAKURS_V159_MPPT_DIAGRAM_{width}_{theme}=PASS")
+                if width==1440 and theme=="light":
+                    page.goto("about:blank")
+                    mppt_responses.clear()
+                    page.goto(base+"/#/trends",wait_until="load")
+                    page.locator(".product-device-comparison .product-echarts").first.wait_for()
+                    mppt_actions(page,"trends",mppt_responses,print)
                 print(f"RAKURS_V153_2_PV_TOPOLOGY_{width}_{theme}=PASS")
             finally:
                 context.close()
@@ -2224,7 +2254,7 @@ def run():
                             page.wait_for_selector(".solar-pane-technical .product-metric-catalog .metric")
                             assert page.locator(".solar-tracker-row").count()==4
                             assert "322 В" in page.locator(".solar-trackers").inner_text()
-                            assert page.locator(".solar-trackers [data-cursor-lag-us=\"543921\"]").count()==1
+                            assert page.locator(".solar-trackers [data-cursor-lag-us=\"543921\"]").count()==3
                             assert "321 В" in page.locator(".solar-trackers").inner_text()
                             page.locator(".solar-tabs").get_by_role("button",name="Огляд",exact=True).click()
                             panel.locator(".product-echarts[data-engine=echarts]").first.wait_for()
