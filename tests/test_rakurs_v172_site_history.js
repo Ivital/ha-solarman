@@ -31,7 +31,7 @@ console.log("V172 site history: scope, axis, gaps, zero GEN, independent SOC, ex
         const n=[1,2,0,1,0][i],p=String(n*duration/3600);
         return [ch,{mean_kw:full?(n===0?"0E-19":String(n)):null,covered_min_kw:full?String(n):null,covered_max_kw:full?String(n):null,positive_kwh:full?p:null,negative_kwh:full?"0":null}];
       }));
-      buckets.push({start:new Date(t).toISOString(),end:new Date(end).toISOString(),state:full?"full":"missing",covered_seconds:full?duration:0,expected_seconds:duration,channels,incoming_kwh:full?2*duration/3600:null,outgoing_kwh:full?2*duration/3600:null});
+      buckets.push({start:new Date(t).toISOString(),end:new Date(end).toISOString(),state:full?"full":"missing",covered_seconds:full?duration:0,expected_seconds:duration,channels,incoming_kwh:full?2*duration/3600:null,outgoing_kwh:full?2*duration/3600:null,residual_kwh:full?"0":null});
       t=end;
     }
     return {...report,start:new Date(lo).toISOString(),end:new Date(hi).toISOString(),source_signature:signature,scenarios:{native_branch_sum:{grid_source:"native_branch_sum",buckets}}};
