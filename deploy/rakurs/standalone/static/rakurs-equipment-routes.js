@@ -2405,6 +2405,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     const phaseKeys=[1,2,3].map(n=>phaseKey(n,"power"));
     const evidenceLabel=p=>p.state==="incomplete"?"Підтверджені записи: "+p.count+"/"+p.expected:p.state==="unaligned"?"Різні часові мітки":p.state==="stale"?"Неактуальні записи":"Дані доступні";
     add(box,deviation,phaseCharts,diagnostics);
+    let phaseExpiry;
     function paintPhase(next,siteReport=null){
     phaseValues=next;
     for(const [key,{row,value}] of phaseRows){const r=read(key);value.textContent=show(key);row.title=r?.observed_at_utc?time(r.observed_at_utc)+" · "+storedQuality(r):"Немає запису";}
@@ -2421,6 +2422,27 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     }
     phaseCharts.hidden=!phaseCharts.childElementCount;
     diagnostics.replaceChildren();
+    if(context){
+      root.clearTimeout(phaseExpiry);
+      const paired=root.RakursV7Model.siteDiagnostics(context.snap);
+      diagnostics.dataset.batch=paired?.batch||"";
+      const kw=v=>v==null?"—":pretty(v,3)+" кВт";
+      const line=(key,text)=>{const row=element("p","",text);row.dataset.siteMetric=key;diagnostics.appendChild(row);};
+      if(!paired)line("missing","Спільна оцінка недоступна. Потрібен свіжий пакет обох Deye.");
+      else{
+        const remaining=Date.parse(paired.at)+120001-Date.now();
+        phaseExpiry=root.setTimeout(()=>{if(box.isConnected)paintPhase(next,siteReport);},Math.max(1,remaining));
+        if(type==="load"){
+          const o=paired.office;
+          line("office",o?"Офіс · оцінка за двома Deye · "+o.phases.map((v,i)=>"L"+(i+1)+" "+kw(v)).join(" · ")+
+            " · звіт "+kw(o.total)+" · сума фаз мінус звіт "+kw(o.residual):"Офіс · бракує фазних показів спільного пакета.");
+        }else{
+          line("grid","Мережа · сума гілок "+kw(paired.gridKw)+" · зовнішні CT №1 "+kw(paired.ctKw)+" · GEN №1 "+kw(paired.genKw));
+          line("balance","Різниця надходжень і витрат з GEN · за гілками "+kw(paired.nativeResidual)+
+            " · за зовнішніми CT №1 "+kw(paired.ctResidual)+". Це дві окремі оцінки. Фізичні втрати не підтверджено.");
+        }
+      }
+    }
     const residual=type==="grid"?sitePhaseEvidence(siteReport,sourceSlot,"grid"):phaseResidual(next,phaseKeys,totalKey);
     diagnostics.dataset.phaseResidualState=residual.state;
     diagnostics.appendChild(element("p","","Локальний контроль ΣL1–L3: "+(residual.state==="available"?"сума "+number(residual.sum)+" кВт · звіт "+number(residual.total)+" кВт · різниця "+number(residual.residual)+" кВт · "+time(residual.at):evidenceLabel(residual))));
@@ -2646,7 +2668,7 @@ async function renderGroup(groups, title, cycle) {
     return;
   }
   const battery=groups[0]==="battery";
-  const context=battery?{bind:batteryPreferences(),snap:null}:null;
+  const context=battery?{bind:batteryPreferences(),snap:null}:["grid","load"].includes(groups[0])?{snap:null}:null;
   const panes=solar?solarWorkspace():battery?batteryWorkspace():null,technical=panes?.technical||main;
   if(solar){
     const host=element("section","product-analytics solar-analysis"),track=element("section","product-analytics product-mppt");

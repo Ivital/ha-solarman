@@ -213,3 +213,38 @@ function batteryPair(w1=2500,w2=-500){
  assert.deepEqual(M.batteryEvidence(liveView(both),now),{charge:null,discharge:5.2,current:null,bmsCurrent:null,residuals:null});
 }
 console.log("V166_BATTERY_RUNTIME_AND_BMS=PASS");
+
+// Deye 2 reports 9 kW GEN. Only Deye 1's 1 kW input belongs to live balance.
+function pairedSite(){
+ const p=genFixture();
+ for(const [i,v] of [[0,[700,0,700]],[1,[300,500,674]]]){
+   const f=p.devices[i].fields;
+   v.forEach((value,j)=>f["p3_0"+(208+j)]={...f.p3_0211,value});
+ }
+ const f=p.devices[0].fields;
+ f.p3_0179={...f.p3_0211,value:-100};
+ p.topology_balance.scenarios.master_ct={state:"available",grid_source:"master_external_ct",
+   totals:{...p.topology_balance.scenarios.native.totals,grid_power:-.1},incoming:4.186,outgoing:3.08,residual:1.106};
+ return p;
+}
+{
+ const site=p=>M.siteDiagnostics(liveView(p),now);
+ const a=site(pairedSite());
+ assert.deepEqual(a.office.phases,[1,.5,1.374]);
+ assert.ok(Math.abs(a.office.residual)<1e-9);
+ assert.equal(a.genKw,1);
+ assert.equal(a.ctKw,-.1);
+ assert.ok(Math.abs(a.nativeResidual-1.304)<1e-9&&Math.abs(a.ctResidual-1.106)<1e-9);
+ const p=pairedSite();
+ p.devices[1].fields.p3_0208.observed_at_utc="2026-12-06T11:24:09.718239Z";
+ assert.equal(site(p).office,null);
+ p.topology_balance.scenarios.master_ct.residual=1.304;
+ assert.equal(site(p).ctResidual,null);
+ p.devices[0].fields.p3_0179.frame_id=2;
+ assert.equal(site(p).ctKw,null);
+ delete p.devices[0].fields.p3_0219;
+ assert.equal(site(p).genKw,null);
+ assert.equal(site(p).nativeResidual,null);
+ assert.equal(M.siteDiagnostics(liveView(p),now+121000),null);
+}
+console.log("RAKURS_V166_SITE_OFFICE_GRID_CT_GEN=PASS");

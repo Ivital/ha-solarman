@@ -399,6 +399,44 @@
       ["incoming","outgoing","residual","threshold"].some(k=>!same(result[k],s[k])))return missing;
     return result;
   }
+  // Retain the two grid hypotheses separately. An unavailable GEN or CT
+  // must not hide the independent phase sums at the office.
+  function siteDiagnostics(snap,now=Date.now()){
+    if(!snap?.collector_active||snap.archive_pair||snap.archive_pair_requested||
+       snap.paired_snapshot?.capture_layout!=="wide_v100")return null;
+    const current={...snap,now_utc_ms:now},pair=livePairProjection(current);
+    if(!pair)return null;
+    const p=current.paired_snapshot;
+    function watts(i,n){
+      const row=p.devices[i].fields["p3_"+String(n).padStart(4,"0")],v=NUM(row?.value);
+      return v!==null&&Math.abs(v)<=120000&&row.unit==="W"&&row.frame_id===p.frame_ids[i]&&
+        /^[0-9a-f]{64}$/.test(row.mapping_revision||"")&&
+        historyMicros(row.observed_at_utc)===historyMicros(i?pair.lastAt:pair.at)?v:null;
+    }
+    const out={batch:pair.batchId,at:pair.at,office:null,gridKw:pair.totals.grid_power,
+      ctKw:null,genKw:null,nativeResidual:null,ctResidual:null};
+    const branches=[0,1].map(i=>[208,209,210].map(n=>watts(i,n)));
+    if(branches.flat().every(v=>v!==null)){
+      const phases=branches[0].map((v,i)=>(v+branches[1][i])/1000);
+      out.office={phases,total:pair.totals.load_power,
+        residual:phases.reduce((a,b)=>a+b,0)-pair.totals.load_power};
+    }
+    const ct=watts(0,179);
+    if(ct!==null)out.ctKw=ct/1000;
+    const base=topologyBalance(current);
+    if(base.state!=="available")return out;
+    out.genKw=base.totals.generator_power;
+    out.nativeResidual=base.residual;
+    const other=p.topology_balance.scenarios.master_ct;
+    if(ct===null||other?.state!=="available"||other.grid_source!=="master_external_ct")return out;
+    const incoming=base.incoming-Math.max(0,out.gridKw)+Math.max(0,out.ctKw);
+    const outgoing=base.outgoing-Math.max(0,-out.gridKw)+Math.max(0,-out.ctKw);
+    const same=(v,w)=>NUM(w)!==null&&Math.abs(v-NUM(w))<=1e-7;
+    if(Object.entries({...base.totals,grid_power:out.ctKw}).every(([k,v])=>same(v,other.totals?.[k]))&&
+       same(incoming,other.incoming)&&same(outgoing,other.outgoing)&&same(incoming-outgoing,other.residual))
+      out.ctResidual=incoming-outgoing;
+    return out;
+  }
   function archiveTopologyBalance(pair){
     return addGeneratorBalance(archivePairBalance(pair),verifiedArchivePairs.has(pair)?pair.generator:null);
   }
@@ -1243,6 +1281,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
