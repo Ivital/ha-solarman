@@ -143,6 +143,34 @@ function siteSummaryCard(host,summary,scope,range){
   for(const [name,v] of [["Надходження",summary.incoming],["Використання",summary.outgoing],["Нев'язка",summary.residual]]){const row=element("div","product-phase-row");add(row,element("span","",name),element("strong","",fmt(v)));host.appendChild(row);}
   host.appendChild(element("p","subtle","Фізична межа і напрямки не підтверджені. Нев'язка не є виміряними втратами. Часткове покриття не масштабується."));
 }
+function gridComparison(host,site){
+  const M=root.RakursV7Model;
+  let view;
+  try{view=M.siteGridComparison(site);}
+  catch(_){host.appendChild(element("p","subtle","Порівняння мережі недоступне. Перевірте обидва джерела й межі архіву."));return;}
+  const details=element("details","site-grid-comparison");
+  const fmt=v=>v===null?"—":pretty(Number(v),6)+" кВт·год";
+  const title=element("summary","","Мережа · сума гілок і CT MASTER · різниця "+fmt(view.totals[4]));
+  add(details,title,element("p","subtle","Повне покриття обох джерел у "+view.matched+" із "+view.rows.length+
+    " інтервалів. Враховано "+pretty(Number(view.seconds),6)+" с. Виключено "+pretty(Number(view.excluded),6)+" с цілих інтервалів із неповним покриттям."));
+  const labels=["Сума гілок · імпорт мінус експорт","CT MASTER · імпорт мінус експорт",
+    "Нев’язка · сума гілок","Нев’язка · CT MASTER","Різниця обміну з мережею","Різниця нев’язок"];
+  for(const [i,value] of view.totals.entries()){
+    const row=element("div","product-phase-row");row.dataset.gridValue=String(i);
+    add(row,element("span","",labels[i]),element("strong","",fmt(value)));details.appendChild(row);
+  }
+  const status=!view.matched?"Немає спільних повних інтервалів.":view.drift?
+    "Є розбіжності інших потоків або балансу в "+view.drift+" інтервалах.":"Інші потоки збігаються в межах 10⁻⁹ кВт·год на інтервал.";
+  add(details,element("p","subtle","Різниця = сума гілок мінус CT MASTER. "+status+" Фізична межа обліку не підтверджена."));
+  const save=element("button","rv7-range","CSV порівняння мережі");save.type="button";
+  save.onclick=()=>saveEnergyCsv(M.siteGridCsv(view),"rakurs-grid-comparison.csv");
+  details.appendChild(save);host.appendChild(details);
+}
+function saveEnergyCsv(csv,file){
+  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  const a=element("a","");a.href=url;a.download=file;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function renderSiteHourly(host,cycle,range,scope){
   const body=element("div","balance-body");
   add(host,element("h2","","Погодинний енергобаланс"),element("p","subtle","V2 · вибраний проміжок графіків, години Києва, включно з неповними крайніми годинами. "+scopeText(scope)),body);
@@ -153,11 +181,7 @@ function renderSiteHourly(host,cycle,range,scope){
     const actual={start:Date.parse(hours[0].start),end:Date.parse(hours.at(-1).end)};
     const download=element("button","rv7-range","CSV погодинного балансу V2");
     download.type="button";download.dataset.gridScope=scope;
-    download.onclick=()=>{
-      const url=URL.createObjectURL(new Blob([M.siteHourlyCsv(site)],{type:"text/csv;charset=utf-8"}));
-      const a=element("a","");a.href=url;a.download="rakurs-hourly-"+scope+".csv";
-      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    };
+    download.onclick=()=>saveEnergyCsv(M.siteHourlyCsv(site),"rakurs-hourly-"+scope+".csv");
     const colors=["#e5ad26","#4382d2","#198b80","#a777d5","#67778f","#9c78bc","#44b7ac","#b78945"];
     const names=M.SITE_ENERGY_KEYS.map(x=>x[2]),keys=element("div","balance-key");
     names.forEach((name,i)=>{const swatch=element("i","");swatch.style.backgroundColor=colors[i];const item=element("span","");add(item,swatch,document.createTextNode(name));keys.appendChild(item);});
@@ -323,12 +347,18 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
   }
   const energyLabels={pv_energy_total:"Генерація PV",load_energy_total:"Споживання",grid_import_total:"Імпорт",grid_export_total:"Експорт",battery_charge_total:"Заряд АКБ",battery_discharge_total:"Розряд АКБ"};
   async function report(){
-    const token=++energyNo;
-    totals.replaceChildren(element("p","subtle","Розрахунок за лічильниками…"));
-    const results=await Promise.allSettled(devices.map(d=>api("/energy?device="+encodeURIComponent(d.device_key)+"&period="+encodeURIComponent(period.value)+(period.value==="range"?"&"+rangeQuery(ranges.analysis):""))));
+    const token=++energyNo,selectedPeriod=period.value,range={...ranges.analysis};
+    const calendar=["day","month","year"].includes(selectedPeriod);
+    const day=localValue(new Date(range.end)).slice(0,10);
+    const query=selectedPeriod==="range"?"&"+rangeQuery(range):calendar?"&date="+day:"";
+    const wait=element("p","subtle","Розрахунок за лічильниками…");
+    totals.replaceChildren(wait);
+    // A slow device counter must not block the independent V2 report.
+    const system=systemReport(token,selectedPeriod,range,day);
+    const results=await Promise.allSettled(devices.map(d=>api("/energy?device="+encodeURIComponent(d.device_key)+"&period="+selectedPeriod+query)));
     if(!current(cycle)||token!==energyNo)return;
-    clear(totals);
-    if(period.value==="range"){
+    wait.remove();
+    if(selectedPeriod==="range"){
       const chart=element("article","product-comparison-card product-comparison-full");
       chart.appendChild(element("h3","","Сонячна генерація за днями · кВт·год"));
       const readings=results.flatMap((r,i)=>r.status==="fulfilled"?(r.value.daily||[]).map(day=>({...day,label:deviceLabel(devices[i],i)})):[]);
@@ -347,8 +377,9 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
     devices.forEach((d,i)=>{
       const card=element("article","product-comparison-card");card.appendChild(element("h3","",deviceLabel(d,i)));
       const r=results[i];
-      if(r.status!=="fulfilled"){card.appendChild(createEmpty("Розрахунок недоступний","Повторіть вибір періоду."));totals.appendChild(card);return;}
+      if(r.status!=="fulfilled"||r.value?.period!==selectedPeriod||(calendar&&r.value.date!==day)){card.appendChild(createEmpty("Розрахунок недоступний","Повторіть вибір періоду."));totals.appendChild(card);return;}
       const data=r.value,records=data.counters||[];
+      if(calendar)card.appendChild(element("p","subtle","Період за датою "+day+" · Київ · прирости між фактичними показами"));
       if(data.anchor)card.appendChild(element("p","subtle",time(data.start)+" — "+time(data.anchor)));
       for(const [key,label] of Object.entries(energyLabels)){
         const row=records.find(x=>x.key===key),line=element("div","product-energy-row");
@@ -358,12 +389,14 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
       }
       totals.appendChild(card);
     });
+    await system;
+  }
+  async function systemReport(token,selectedPeriod,range,day){
     // The system summary is always derived from the server V2 integration.
     // The independent counter reports above remain diagnostic, never a
     // replacement for the system balance. Legacy graph mode is not a
     // physical boundary selection: identify the native branch hypothesis.
     const scope=siteScope()||"native_branch_sum";
-    const selectedPeriod=period.value,range={...ranges.analysis};
     const summary=element("article","product-comparison-card product-comparison-full product-balance");
     summary.dataset.energyMethod="site_v2";summary.dataset.gridScope=scope;
     summary.appendChild(element("h3","","Зведення енергосистеми"));totals.prepend(summary);
@@ -380,8 +413,9 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
         summary.replaceChildren(element("h3","","Зведення енергосистеми"));
         const buckets=site.scenario.buckets;
         siteSummaryCard(summary,M.siteEnergySummary(buckets),scope,{start:Date.parse(buckets[0].start),end:Date.parse(buckets.at(-1).end)});
+        gridComparison(summary,site);
       }else if(["day","month","year"].includes(selectedPeriod)){
-        const day=localValue(new Date(range.end)).slice(0,10),data=await api("/parallel/site-rollup?"+new URLSearchParams({date:day,period:selectedPeriod}));
+        const data=await api("/parallel/site-rollup?"+new URLSearchParams({date:day,period:selectedPeriod}));
         if(!current(cycle)||token!==energyNo)return;
         if(data?.period!==selectedPeriod||data?.date!==day)throw Error("Невідповідний період V2");
         const view=M.siteRollupView(data,scope);

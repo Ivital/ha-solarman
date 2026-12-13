@@ -714,7 +714,7 @@
         buckets.push({...bucket,history_origin:origin,snapshot_cutoff_utc:cutoff});
       }
       if(raw.data_revision!=null&&!/^[a-f0-9]{64}$/.test(raw.data_revision))throw Error("Invalid site data revision");
-      chunks.push({start:raw.start,end:raw.end,source_cutoff_utc:raw.source_cutoff_utc,performance:raw.performance,history_origin:raw.history_origin,materialized_buckets:raw.materialized_buckets??0,data_revision:raw.data_revision??null});
+      chunks.push({report:raw,start:raw.start,end:raw.end,source_cutoff_utc:raw.source_cutoff_utc,performance:raw.performance,history_origin:raw.history_origin,materialized_buckets:raw.materialized_buckets??0,data_revision:raw.data_revision??null});
       progress(b-start,end-start);
     }
     while(left<end){
@@ -837,6 +837,59 @@
     const rows=hours.map(h=>[SITE_METHOD,site.signature,site.scope,"master_only",historyStamp(h.start),
       historyStamp(h.end),kyivHour(h.start),h.state,h.covered,h.elapsed,false,...h.exact]);
     return "\ufeff"+header.join(",")+"\r\n"+rows.map(row=>row.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\r\n")+"\r\n";
+  }
+  // Pair the two scenarios inside each response. Equal durations in two
+  // partial buckets do not establish that the same seconds were observed.
+  function siteGridComparison(site){
+    const rows=[],tol=ledgerUnits("1e-9");
+    let cursor=null,matched=0,seconds=0n,excluded=0n,drift=0;
+    const totals=Array(6).fill(0n);
+    for(const chunk of site.chunks){
+      const r=chunk.report,revision=r.data_revision;
+      if(!/^[0-9a-f]{64}$/.test(revision||"")||r.source_signature!==site.signature||
+         revision!==chunk.data_revision||r.start!==chunk.start||r.end!==chunk.end||
+         (cursor!==null&&historyMicros(r.start)!==cursor))throw Error("Grid comparison source mismatch");
+      const [native,ct]=SITE_SCOPES.map(scope=>siteHistory(r,scope,historyMicros(r.start)/1000,
+        Math.ceil(historyMicros(r.end)/1000)).scenario.buckets);
+      cursor=historyMicros(r.end);
+      for(const [i,a] of native.entries()){
+        const b=ct[i],selected=site.scenario.buckets[rows.length];
+        const origin=a.history_origin??"raw",cutoff=a.snapshot_cutoff_utc??r.source_cutoff_utc;
+        if(a.start!==b.start||a.end!==b.end||a.start!==selected.start||a.end!==selected.end||
+           origin!==(b.history_origin??"raw")||origin!==selected.history_origin||
+           !Number.isSafeInteger(historyMicros(cutoff))||historyMicros(cutoff)<historyMicros(a.end)||
+           cutoff!==(b.snapshot_cutoff_utc??r.source_cutoff_utc)||cutoff!==selected.snapshot_cutoff_utc)
+          throw Error("Grid comparison interval mismatch");
+        const [left,right]=[a,b].map(x=>siteEnergySummary([x]));
+        const same=left.state==="full"&&right.state==="full";
+        const net=s=>s.covered?ledgerUnits(s.exact[1])-ledgerUnits(s.exact[5]):null;
+        const values=[net(left),net(right),left.exact[10],right.exact[10]];
+        let delta=null,residual=null,state="excluded";
+        if(same){
+          const l=left.exact.map(ledgerUnits),z=right.exact.map(ledgerUnits);
+          delta=values[0]-values[1];residual=l[10]-z[10];
+          const different=d=>d>tol||d< -tol;
+          const changed=[0,2,3,4,6,7].some(k=>different(l[k]-z[k]))||different(residual-delta);
+          state=changed?"other_flows_differ":"matched";
+          if(changed)drift++;
+          matched++;seconds+=ledgerUnits(a.expected_seconds);
+          [values[0],values[1],l[10],z[10],delta,residual].forEach((v,j)=>totals[j]+=v);
+        }else excluded+=ledgerUnits(a.expected_seconds);
+        rows.push([revision,origin,historyStamp(cutoff),historyStamp(a.start),historyStamp(a.end),state,
+          left.covered,right.covered,...[...values,delta,residual].map(v=>typeof v==="bigint"?ledgerText(v):v)]);
+      }
+    }
+    if(!rows.length||rows.length!==site.scenario.buckets.length)throw Error("Incomplete grid comparison");
+    return {signature:site.signature,rows,matched,drift,seconds:ledgerText(seconds),excluded:ledgerText(excluded),
+      totals:totals.map(x=>matched?ledgerText(x):null)};
+  }
+  function siteGridCsv(view){
+    const header=["method","source_signature","aggregation_verified","data_revision","history_origin","snapshot_cutoff_utc",
+      "start_utc","end_utc","state","native_seconds","ct_seconds","native_grid_net_kwh","ct_grid_net_kwh",
+      "native_residual_kwh","ct_residual_kwh","grid_delta_kwh","residual_delta_kwh"];
+    const result=[header.join(",")];
+    for(const row of view.rows)result.push([SITE_METHOD,view.signature,false,...row].map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(","));
+    return "\ufeff"+result.join("\r\n")+"\r\n";
   }
   function siteHistoryRows(site,key,soc=null){
     if(key==="battery_soc"){
@@ -1298,6 +1351,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
