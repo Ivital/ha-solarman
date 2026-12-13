@@ -622,11 +622,22 @@ class Handler(BaseHTTPRequestHandler):
                 key="bms_1_"+name
                 values[key]=dict(signal_key=key,value_decimal=v,unit=u,observed_at_utc=MEASURED,quality="good")
             excluded={}
+            inventory={k:{"state":"observed"} for k in values}
+            inventory["bms_2_voltage"]={"state":"missing"}
             if scenario=="bms-undated":
                 excluded={"timestamp":len(values)}
+                inventory.update({k:{"state":"excluded","reason":"timestamp"} for k in values})
                 values={}
             self.reply(dict(scope="modules-v1",source_slot=1,device_key=D1,module_identity_verified=False,
-                            groups=[1] if values else [],observed=7,values=values,excluded=excluded))
+                            groups=[1] if values else [],observed=7,values=values,excluded=excluded,
+                            inventory=inventory,catalog_count=8,without_sample=1))
+        elif path == "/api/v1/bms/report-history":
+            field=args["field"][0]
+            self.reply(dict(method="bms_report_history_v1",source_slot=1,device_key=D1,field=field,
+                address={"p3_0122":220,"p3_0123":221,"p3_0161":592}[field],unit="",observed=2,rejected=0,truncated=False,
+                physical_meaning_verified=False,control_commands=False,
+                points=[dict(observed_at_utc="2026-11-25T00:00:00Z",value_decimal=0,frame_id=1,poll_id=1),
+                        dict(observed_at_utc="2026-11-25T01:00:00Z",value_decimal=15,frame_id=2,poll_id=2)]))
         elif path == "/api/v1/alerts/channels":
             uid = "v100p_"+"d"*32
             reason = {"TCP_RECEIVE_TIMEOUT":1}
@@ -2854,6 +2865,10 @@ def run():
                                 availability.select_option("not_checked")
                                 assert page.locator(".product-metric-catalog .metric:visible:not([data-availability='not_checked'])").count()==0
                                 availability.select_option("")
+                                mode=page.get_by_label("Режим каталогу АКБ")
+                                mode.select_option("operational")
+                                assert page.locator(".product-metric-catalog .metric:visible:not([data-availability='recorded'])").count()==0
+                                mode.select_option("all")
                                 group=page.get_by_label("Група показників обладнання")
                                 group.select_option("bms_module_1")
                                 assert page.locator(".product-metric-catalog .metric:visible").count()==3

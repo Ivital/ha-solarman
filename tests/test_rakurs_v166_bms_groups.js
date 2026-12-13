@@ -20,3 +20,13 @@ assert.equal(cellMillivolts({unit:"mV",value_decimal:"3350"})-cellMillivolts({un
 assert.equal(cellMillivolts({unit:"A",value_decimal:"100"}),null);
 assert.ok(stampOrder("2026-12-05T00:00:01Z")<stampOrder("2026-12-05T00:00:01.000001Z"));
 console.log("V166_BMS_ARCHIVE_GROUPS=PASS");
+
+const {moduleCatalogState}=window.RakursEquipmentRoutes;
+const exact={...group,catalog_count:3,without_sample:1,inventory:{bms_20_cycles:{state:"observed"},bms_2_voltage:{state:"excluded",reason:"unit"},bms_3_voltage:{state:"missing"}}};
+assert.equal(moduleArchive(exact,"master"),exact);
+assert.equal(moduleCatalogState(exact,"bms_3_voltage",null),"missing");
+assert.equal(moduleCatalogState(exact,"bms_2_voltage",null),"excluded");
+assert.equal(moduleCatalogState(exact,"bms_4_voltage",null),"not_checked");
+assert.equal(moduleCatalogState(exact,"bms_20_cycles",row,Date.parse(row.observed_at_utc)),"recorded");
+assert.equal(moduleArchive({...exact,without_sample:2},"master"),null);
+console.log("BMS_EXACT_MODULE_INVENTORY=PASS");

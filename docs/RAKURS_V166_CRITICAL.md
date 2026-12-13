@@ -373,3 +373,10 @@ Candidate: month/year bounded stored daily net estimates without raw scans by de
 
 Candidate: explicit stored evidence availability filter and count for battery catalog; group catalog counts from existing master archive; current SOC/U/T comparisons only equal timestamp, missing and different timestamps distinguished; extra history choices for known/observed numeric fields; explicit initial SOC assumption and start/end scenario trace. CI/runtime pending; no unsupported module telemetry, sign, SOH or online module count inferred.
 Реальна інвентаризація 228 параметрів залежить від фактичного каталогу і записів. Відсутній запис не є нулем. Групи BMS не прирівнюються до фізичних модулів. Початковий SOC до попереднього заряду залишається припущенням оператора, не прогнозом. Довгострокове покриття Rollup, фізична знакова конвенція, історія аварій і параметрів без записів залишаються відкритими.
+
+## 20:22 · приймання #215 / точний інвентар і історія BMS
+
+2026-12-13 ea19cf5a #215 CI 49145857700/49145857675 deploy PASS, backup /var/backups/rakurs-web.kVIxV6Z1; RAKURS-V166-BMS-RETRY-ZCX15UuL.log PASS, catalog 228: 17 recorded 3 excluded 208 not_checked; group catalog 200, 0 observed. SOC/U/T comparisons all different_time; browser blocked=0 errors=0. Initial TTY Unicode failure recovered without redeploy.
+
+Candidate: exact per-key master module catalog state (missing/excluded/observed), correct JS group matcher, engineering/operational filtering, bounded read-only 25h report history for exact current mapping registers 220/221 (raw hex words) and 592 (Ah report), rejected gaps and evidence IDs retained, no alarm semantics/physical capacity claims. CI/live pending.
+Групи без записів — не нульові вимірювання. Після поіменного зіставлення очікується точний поділ відсутніх та неперевірених сигналів. Зміни кодів — архівні спостереження, не безперервний журнал подій. 592 — звіт уточненої ємності, не фізична ємність і не SOH.
