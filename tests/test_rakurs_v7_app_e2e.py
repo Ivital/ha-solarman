@@ -549,6 +549,21 @@ class Handler(BaseHTTPRequestHandler):
                             grid_availability_verified=False,physical_limits_verified=False,physical_capacity_verified=False,
                             slots=slots,setting_pairs=pairs,scenario_reserve_candidate_pct=20))
         elif path == "/api/v1/battery/analytics":
+            if args.get("rollup_only")==["1"]:
+                assert args.get("period") in (["month"],["year"])
+                net=dict(state="estimated",source="stored_daily_rollups",aggregation_verified=False,
+                         net_charge_kwh="2",net_discharge_kwh="1",net_throughput_kwh="3",
+                         gross_branch_throughput_kwh="4",equivalent_cycles_estimate=None,
+                         available_days=1,elapsed_days=2,missing_days=1,coverage_pct="50",cutoff_lag_seconds=86400)
+                daily=[dict(date="2026-12-01",start="2026-11-30T22:00:00Z",end="2026-12-01T22:00:00Z",
+                            coverage_state="full",net_charge_kwh="2",net_discharge_kwh="1",elapsed_seconds=86400,
+                            covered_seconds=86400,source_cutoff="2026-12-01T22:00:00Z"),
+                       dict(date="2026-12-02",start="2026-12-01T22:00:00Z",end="2026-12-02T22:00:00Z",
+                            coverage_state="missing",net_charge_kwh=None,net_discharge_kwh=None,elapsed_seconds=86400,covered_seconds=0)]
+                self.reply(dict(method="battery_period_rollup_view_v1",state="estimated",detail_state="not_requested",
+                                aggregation_verified=False,physical_efficiency_verified=False,
+                                common_energy_estimate=net,daily_rows=daily))
+                return
             stat={"samples":3,"valid_samples":3,"mean":60,"min":50,"max":70}
             data={"state":"available","capacity_kwh":None,"operation":{"interval_counts":{"charge_only":0,"discharge_only":0,"both":1,"idle":0},"excluded":{"missing_or_invalid":23,"unaligned":0},"mean_charge_kw":4,"mean_discharge_kw":2,"mean_throughput_kw":6},"summary":{"charge_kwh":4,"discharge_kwh":2,"throughput_kwh":6,"net_charge_kwh":2,"equivalent_full_cycles":None,"matched_intervals":1,"expected_intervals":24,"full_intervals":1,"coverage_pct":4.1667,"statistics":{k:stat for k in ("battery_soc","battery_soh","battery_temperature","battery_power")}},"buckets":[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","energy":{"charge_kwh":4,"discharge_kwh":2},"statistics":{"battery_soc":stat}}]}
             if args.get("method")==["branch-calendar-v1"]:
@@ -2186,6 +2201,12 @@ def run():
                                 paired_stats(page,"2026-11-25")
                             battery_analytics=page.locator(".battery-energy-analytics")
                             battery_analytics.locator("summary").first.click()
+                            battery_analytics.locator(".battery-period-table").wait_for()
+                            assert battery_analytics.locator("[data-period-metric=turnover] strong").inner_text()=="3 кВт·год"
+                            assert battery_analytics.locator(".battery-period-table tr[data-day='2026-12-02'] td").nth(1).inner_text()=="—"
+                            assert battery_analytics.locator(".product-energy-profile [data-energy-series]").count()==2
+                            battery_analytics.get_by_label("Джерело періодного звіту").select_option("detail")
+                            battery_analytics.get_by_role("button",name="Розрахувати оборот АКБ").click()
                             battery_analytics.get_by_text("Умовний еквівалент валового обороту",exact=True).wait_for()
                             assert "валова сума приростів обох гілок" in battery_analytics.inner_text()
                             assert "Фізична агрегація та ККД не підтверджені" in battery_analytics.inner_text()

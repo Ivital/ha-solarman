@@ -2374,6 +2374,41 @@ def battery_engineering_profile():
     return jsonify(public_profile())
 
 
+def battery_period_rollup_view(devices,day,period,capacity,detail_state="not_requested"):
+    """Bounded net estimate from the existing daily cache, no raw history scan.
+
+    The full eight-stream rollup has a different support from the independent
+    battery-only daily estimate and from gross branch counter increments.
+    """
+    from .energy_period_api import load_period
+    from .energy_period_rollup import utc_midnight, utc_value
+    from datetime import date as calendar_date
+    base={"period":period,"date":day.date().isoformat(),"method":"battery_period_rollup_view_v1",
+          "counter_scope":"not_included","statistics_scope":"not_included",
+          "detail_state":detail_state,"aggregation_verified":False,
+          "physical_efficiency_verified":False,"physical_capacity_verified":False,
+          "capacity_kwh":capacity,"capacity_basis":"explicit_soc_0_100_scenario" if capacity is not None else None}
+    try:
+        net=load_period(open_db,devices,day.date(),period,capacity)
+        rows=[]
+        for row in net["days"]:
+            d=calendar_date.fromisoformat(row["date"])
+            lo=utc_midnight(d)
+            hi=min(utc_midnight(d+timedelta(days=1)),utc_value(net["last"]))
+            elapsed=row["elapsed_seconds"]
+            covered=row["covered_seconds"]
+            ok=row["state"]=="estimated"
+            rows.append({**row,"start":lo,"end":hi,
+                         "coverage_state":("full" if covered==elapsed else "partial") if ok else row["state"],
+                         "net_charge_kwh":row.get("net_charge_kwh") if ok else None,
+                         "net_discharge_kwh":row.get("net_discharge_kwh") if ok else None})
+        return {**base,"state":net["state"],"common_energy_estimate":net,"daily_rows":rows}
+    except (TimeoutError,pymysql.MySQLError,ValueError,ArithmeticError,KeyError,TypeError):
+        LOGGER.warning("Stored battery period estimate unavailable")
+        return {**base,"state":"unavailable","reason":"rollup_read_or_budget_unavailable",
+                "common_energy_estimate":None,"daily_rows":[]}
+
+
 @app.get("/api/v1/battery/analytics")
 def battery_analytics():
     day,period=energy_profile_request()
@@ -2386,15 +2421,24 @@ def battery_analytics():
         abort(400,description="Некоректна ємність АКБ")
     buckets=profile_bounds(day,period)
     devices=parallel_registered_devices()
+    if request.args.get("rollup_only")=="1":
+        if period not in ("month","year"):
+            abort(400,description="Добовий Rollup-звіт доступний лише для місяця або року")
+        return jsonify(serialize(battery_period_rollup_view(devices,day,period,capacity)))
     primary=next((d for d in devices if d["slot_no"]==1),None)
     counters={}
     samples={}
     branch=request.args.get("method")=="branch-calendar-v1"
     counter_read=hourly_counter_rows if period=="day" else profile_counter_rows
-    if primary:
-        sample_read=hourly_battery_sample_rows if period=="day" else battery_sample_rows
-        if not branch:counters={(int(r["bucket"]),r["signal_key"]):r for r in counter_read(primary["id"],BATTERY_COUNTERS,buckets)}
-        samples={(int(r["bucket"]),r["signal_key"]):r for r in sample_read(primary["id"],buckets)}
+    try:
+        if primary:
+            sample_read=hourly_battery_sample_rows if period=="day" else battery_sample_rows
+            if not branch:counters={(int(r["bucket"]),r["signal_key"]):r for r in counter_read(primary["id"],BATTERY_COUNTERS,buckets)}
+            samples={(int(r["bucket"]),r["signal_key"]):r for r in sample_read(primary["id"],buckets)}
+    except (TimeoutError,pymysql.MySQLError):
+        if branch and period!="day" and request.args.get("net")=="1":
+            return jsonify(serialize(battery_period_rollup_view(devices,day,period,capacity,"statistics_unavailable")))
+        raise
     report=battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None)
     if branch:
         from . import counter_estimates as ce
@@ -2411,6 +2455,8 @@ def battery_analytics():
             report=gross
         except (TimeoutError,pymysql.MySQLError):
             LOGGER.warning("Branch battery counter report unavailable")
+            if period!="day" and request.args.get("net")=="1":
+                return jsonify(serialize(battery_period_rollup_view(devices,day,period,capacity,"counter_unavailable")))
             return jsonify({"state":"unavailable","counter_scope":"branch_gross_sum","buckets":[],"aggregation_verified":False})
     elif request.args.get("compare")=="1":
         secondary=next((d for d in devices if d["slot_no"]==2 and primary

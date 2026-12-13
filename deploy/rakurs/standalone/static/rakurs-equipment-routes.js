@@ -2260,12 +2260,60 @@ function batteryCode(record){
     " · "+record.observed_at_utc+" · кадр "+record.frame_id;
 }
 
+// Existing materialized daily report: never label estimated energy as counter data.
+function renderBatteryPeriodRollup(host,data){
+  const fmt=(v,n=3)=>v==null?"—":pretty(Number(v),n);
+  const net=data.common_energy_estimate,rows=data.daily_rows;
+  host.replaceChildren(element("h3","","Спільна АКБ · збережені добові підсумки"));
+  if(data.detail_state!=="not_requested")host.appendChild(element("p","subtle","Детальна вибірка недоступна. Показано окремий збережений розрахунок."));
+  if(!net||!Array.isArray(rows)||data.aggregation_verified!==false||data.physical_efficiency_verified!==false){
+    host.appendChild(createEmpty("Підсумки недоступні","Не вдалося прочитати сумісний Rollup."));return;
+  }
+  const stats=element("div","weather-stats");
+  for(const [key,label,v,unit] of [["charge","Заряд",net.net_charge_kwh,"кВт·год"],["discharge","Розряд",net.net_discharge_kwh,"кВт·год"],["turnover","Нетто-оборот",net.net_throughput_kwh,"кВт·год"],["gross","Валовий оборот за потужністю",net.gross_branch_throughput_kwh,"кВт·год"],["cycles","Еквівалент циклів за заданою ємністю",net.equivalent_cycles_estimate,""],["coverage","Покриття",net.coverage_pct,"%"]]){
+    const tile=element("div","weather-stat");tile.dataset.periodMetric=key;add(tile,element("small","",label),element("strong","",fmt(v)+(v==null||!unit?"":" "+unit)));stats.appendChild(tile);
+  }
+  add(host,stats,element("p","subtle","Збережені добові підсумки: "+net.available_days+" із "+net.elapsed_days+" діб; без підсумку "+net.missing_days+" діб. Відставання від межі звіту: "+(net.cutoff_lag_seconds==null?"—":fmt(Number(net.cutoff_lag_seconds)/60,1)+" хв")+"."),
+    element("p","subtle","Нетто-оцінка за спільними покритими ділянками восьми потоків PV, Офіс, Мережа та АКБ двох Deye. Не сума лічильників і не фізично підтверджений ККД. Майбутні дні не входять у знаменник. Детальні SOC, SOH і лічильники — в окремому режимі."));
+  const names={full:"Повне покриття",partial:"Часткове покриття",missing:"Немає підсумку",needs_rebuild:"Потрібне оновлення підсумку"};
+  const A=productCharts();
+  const detail=element("p","subtle battery-period-detail");
+  function choose(i){
+    const r=rows[i];if(!r)return;
+    detail.textContent=r.date+" · "+(names[r.coverage_state]||r.coverage_state)+" · заряд "+fmt(r.net_charge_kwh)+" кВт·год · розряд "+fmt(r.net_discharge_kwh)+" кВт·год · покрито "+fmt(Number(r.covered_seconds)/3600)+" із "+fmt(Number(r.elapsed_seconds)/3600)+" год"+(r.source_cutoff?" · межа джерела UTC "+r.source_cutoff:"");
+  }
+  const keys=["battery_charge_total","battery_discharge_total"];
+  const buckets=rows.map(r=>({start:r.start,end:r.end,label:r.date,local_key:r.date,
+    channels:Object.fromEntries(keys.map((k,i)=>[k,{status:r.coverage_state,value:r[i?"net_discharge_kwh":"net_charge_kwh"],first_at:null,last_at:null}]))}));
+  const csv=()=>{
+    const columns=["date","start","end","coverage_state","source_cutoff","elapsed_seconds","covered_seconds","net_charge_kwh","net_discharge_kwh"];
+    return "\uFEFF"+[columns.join(","),...rows.map(r=>columns.map(k=>A.csvCell(r[k],["elapsed_seconds","covered_seconds","net_charge_kwh","net_discharge_kwh"].includes(k))).join(","))].join("\r\n")+"\r\n";
+  };
+  const chart=A?.energyProfile({buckets,metricKeys:keys,preferenceKey:"battery-period",route:"battery",label:"Добова нетто-енергія АКБ",csv,onSelect:choose});
+  if(chart)add(host,element("h3","","Добова енергія АКБ · кВт·год"),chart);
+  if(rows.length)host.appendChild(detail);
+  if(rows.length){
+    const scroll=element("div","weather-table-scroll"),table=element("table","battery-period-table"),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
+    for(const h of ["Доба","Заряд, кВт·год","Розряд, кВт·год","Покрито, год","Очікувано, год","Стан"])tr.appendChild(element("th","",h));head.appendChild(tr);
+    for(const [i,r] of rows.entries()){
+      const row=element("tr","");row.dataset.day=r.date;
+      const link=element("button","rv7-range",r.date);link.type="button";link.onclick=()=>{choose(i);chart?.selectEnergyInterval(i);};
+      const first=element("td","");first.appendChild(link);row.appendChild(first);
+      for(const v of [fmt(r.net_charge_kwh),fmt(r.net_discharge_kwh),fmt(Number(r.covered_seconds)/3600),fmt(Number(r.elapsed_seconds)/3600),names[r.coverage_state]||r.coverage_state])row.appendChild(element("td","",v));
+      body.appendChild(row);
+    }
+    add(table,head,body);scroll.appendChild(table);host.appendChild(scroll);choose(rows.length-1);
+  }
+  host.appendChild(solarExportButton(data,"battery-analytics"));
+}
+
 function renderBatteryAnalytics(cycle,host,devices,passport,context){
   const box=element("details","product-analytics battery-energy-analytics"),tools=element("div","product-analytics-controls"),out=element("div","");
   const d=devices.find(d=>Number(d.slot_no)===1),stamp=Date.parse(d?.values?.battery_soc?.observed_at_utc);
   const date=settingsField(tools,"Дата аналітики АКБ",sharedDay(Number.isFinite(stamp)?stamp:Date.now()),"date");
   const period=settingsField(tools,"Період АКБ","month","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
   context.bindDay(date);
+  const source=settingsField(tools,"Джерело періодного звіту","rollup","select",[["rollup","Добові підсумки (швидко)"],["detail","Лічильники та статистика (детально)"]]);
   const cap=settingsField(tools,"Ємність АКБ на шкалі SOC 0–100%, кВт·год","","number");cap.min=".01";cap.max="10000";cap.step=".01";
   context.bind("capacity",cap);
   const run=element("button","rv7-range","Розрахувати оборот АКБ");run.type="button";
@@ -2273,15 +2321,18 @@ function renderBatteryAnalytics(cycle,host,devices,passport,context){
   let rev=0;
   const fmt=(v,n=2)=>v==null?"—":pretty(Number(v),n);
   function invalid(){rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Повторіть розрахунок."));}
-  for(const f of [date,period,cap])f.addEventListener("change",invalid);
+  for(const f of [date,period,cap,source])f.addEventListener("change",invalid);
+  period.addEventListener("change",()=>{source.disabled=period.value==="day";});
   cap.addEventListener("input",invalid);
   async function refresh(){
     if(!current(cycle)||!box.open||!date.value)return;
     if(cap.validity?.valid===false){out.replaceChildren(createEmpty("Некоректна ємність","Вкажіть допустиме значення або залиште поле порожнім."));return;}
-    const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Читання лічильників та статистики АКБ…"));
+    const fast=period.value!=="day"&&source.value==="rollup";
+    const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle",fast?"Читання збережених добових підсумків…":"Читання лічильників та статистики АКБ…"));
     try{
-      const data=await api("/battery/analytics?"+new URLSearchParams({date:date.value,period:period.value,capacity_kwh:cap.value,compare:"1",net:period.value==="day"?"battery-v1":"1",method:"branch-calendar-v1"}));
+      const data=await api("/battery/analytics?"+new URLSearchParams({date:date.value,period:period.value,capacity_kwh:cap.value,compare:"1",net:period.value==="day"?"battery-v1":"1",method:"branch-calendar-v1",...(fast?{rollup_only:"1"}:{})}));
       if(!current(cycle)||token!==rev||!box.open)return;
+      if(data.method==="battery_period_rollup_view_v1"){renderBatteryPeriodRollup(out,data);return;}
       if(data.counter_scope!=="branch_gross_sum"||data.physical_scope_verified!==false||data.aggregation_verified!==false||!data.summary){out.replaceChildren(createEmpty("Аналітика АКБ недоступна","Немає узгодженого розрахунку обох гілок."));return;}
       const s=data.summary;
       const scopeNote="Енергетичні показники — валова сума приростів обох гілок за спільні години. SOC, SOH, напруга, температура, струм і потужність у таблиці статистики — окремі записи Deye №1. Фізична агрегація та ККД не підтверджені.";
