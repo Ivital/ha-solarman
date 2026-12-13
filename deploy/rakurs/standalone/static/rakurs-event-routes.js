@@ -259,11 +259,90 @@ function renderChannelHistory(box,cycle){
   };
 }
 
+// Separate durable operational transitions from MySQL archive analysis.
+function renderOperationalHistory(box,cycle){
+  const journal=element("details","operational-incident-journal"),controls=element("div","product-analytics-controls");
+  const search=element("input",""),kind=element("select",""),body=element("div",""),status=element("p","subtle");
+  search.type="search";search.maxLength=120;search.placeholder="Правило або назва";search.setAttribute("aria-label","Пошук оперативних інцидентів");
+  kind.setAttribute("aria-label","Тип переходу");
+  const labels={active:"Виникнення",recovered:"Відновлення",unknown:"Перервано — стан невідомий"};
+  for(const [k,v] of [["","Усі переходи"],...Object.entries(labels)]){const o=element("option","",v);o.value=k;kind.appendChild(o);}
+  const button=t=>{const b=element("button","more-button",t);b.type="button";return b;};
+  const find=button("Знайти"),previous=button("Назад"),next=button("Далі");
+  previous.disabled=next.disabled=true;
+  add(controls,search,kind,find,previous,next);
+  add(journal,element("summary","","Архів оперативних інцидентів"),element("p","subtle","Локальний журнал переходів монітора; не ретроспективний аналіз MySQL, не підтверджені аварії обладнання. Зберігається порядок запису, UTC-час події наведено окремо."),controls,status,body);
+  box.appendChild(journal);
+  let revision=0,snapshot=null,cursors=[null],index=0,nextBefore=null,term="",selectedKind="";
+  async function load(){
+    if(!journal.open)return;
+    const token=++revision,query=new URLSearchParams({limit:"50"});
+    if(snapshot!==null)query.set("snapshot",snapshot);
+    if(cursors[index]!==null)query.set("before",cursors[index]);
+    if(term)query.set("q",term);
+    if(selectedKind)query.set("kind",selectedKind);
+    previous.disabled=next.disabled=true;status.textContent="Читання журналу…";
+    try{
+      const data=await api("/alerts/incidents?"+query);
+      if(!current(cycle)||token!==revision)return;
+      clear(body);nextBefore=null;
+      if(data.state==="not_installed"){status.textContent="Довгостроковий журнал ще не встановлено.";return;}
+      if(data.state!=="available"||data.source!=="local_operational_incidents"||data.retrospective!==false||data.physical_alarm_verified!==false||typeof data.snapshot!=="string"||(snapshot!==null&&data.snapshot!==snapshot)||!Array.isArray(data.events))throw Error();
+      snapshot=data.snapshot;nextBefore=data.has_more?data.next_before:null;
+      previous.disabled=index===0;next.disabled=!nextBefore;
+      status.textContent="Сторінка "+(index+1)+" · "+data.events.length+" переходів"+(data.has_more?" · є попередні записи":"");
+      for(const item of data.events){
+        const row=element("article","event-row"),info=element("div","event-description");row.dataset.incidentId=item.id;
+        add(info,element("strong","",item.label+" · "+(labels[item.kind]||item.kind)),element("small","",item.key+" · "+time(item.at)+(item.start?" · початок "+time(item.start):"")+(item.reason?" · "+item.reason:"")));
+        add(row,element("span","event-mark","●"),info);body.appendChild(row);
+      }
+      if(!data.events.length)body.appendChild(element("p","subtle","За вибраними умовами переходів немає."));
+    }catch(_){if(current(cycle)&&token===revision){clear(body);status.textContent="Журнал оперативних інцидентів недоступний.";previous.disabled=index===0;}}
+  }
+  function reset(){snapshot=null;cursors=[null];index=0;nextBefore=null;term=search.value.trim();selectedKind=kind.value;load();}
+  journal.addEventListener("toggle",()=>{if(journal.open)reset();else revision++;});
+  find.onclick=reset;kind.onchange=reset;search.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();reset();}});
+  previous.onclick=()=>{if(index>0){index--;load();}};
+  next.onclick=()=>{if(nextBefore){cursors=cursors.slice(0,index+1);cursors.push(nextBefore);index++;load();}};
+}
+
+function renderTelemetryGroups(body,report){
+  if(report?.state!=="available"||!Array.isArray(report.series))return;
+  const details=element("details","operational-telemetry-groups");
+  details.appendChild(element("summary","","Групові правила телеметрії · деталізація"));
+  details.appendChild(element("p","subtle","Оперативна оцінка свіжості й періодичності за 15 хв; не архівні пороги. Відсутні прив’язки та вимкнені ряди не вважаються нормою."));
+  const names={core:"Основні вимірювання",gen:"GEN",counters:"Лічильники"};
+  for(const slot of [1,2])for(const [group,label] of Object.entries(names)){
+    const rows=report.series.filter(s=>s.slot===slot&&s.group===group);if(!rows.length)continue;
+    const panel=element("details","telemetry-group");panel.dataset.slot=String(slot);panel.dataset.group=group;
+    const known=rows.filter(s=>["fresh","stale","missing"].includes(s.state));
+    const freshness=known.some(s=>s.state!=="fresh")?"active":known.length===rows.length?"normal":"unknown";
+    const cadence=known.some(s=>s.window_max_unobserved_seconds>s.limit_seconds)?"active":known.length===rows.length?"normal":"unknown";
+    panel.dataset.freshness=freshness;panel.dataset.cadence=cadence;
+    const status={active:"Порушено",normal:"У межах",unknown:"Невідомо"};
+    panel.appendChild(element("summary","","Deye №"+slot+" · "+label+(slot===2&&group==="gen"?" · діагностика":"")+" · "+known.length+"/"+rows.length));
+    panel.appendChild(element("p","subtle","Свіжість: "+status[freshness]+" · періодичність: "+status[cadence]));
+    const table=element("table","data-table"),head=element("tr",""),thead=element("thead",""),tbody=element("tbody","");
+    for(const x of ["Показник","Стан","Записів","Вік, с","Макс. прогалина, с","Межа, с"])head.appendChild(element("th","",x));
+    thead.appendChild(head);table.appendChild(thead);
+    const states={fresh:"Свіжий",stale:"Застарілий",missing:"Немає записів",disabled:"Вимкнено",unavailable:"Недоступно"};
+    for(const s of rows){
+      const row=element("tr","");row.dataset.telemetryKey=s.key;
+      const fmt=v=>v==null?"—":pretty(Number(v),3);
+      for(const x of [s.label==="Будинок"?"Офіс":s.label,states[s.state]||"Невідомо",fmt(s.samples),fmt(s.latest_age_seconds),fmt(s.window_max_unobserved_seconds),fmt(s.limit_seconds)])row.appendChild(element("td","",x));
+      tbody.appendChild(row);
+    }
+    table.appendChild(tbody);const wrap=element("div","table-wrap");wrap.appendChild(table);panel.appendChild(wrap);details.appendChild(panel);
+  }
+  body.appendChild(details);
+}
+
 function renderAlertCenter(cycle){
   const box=element("section","product-analytics product-alert-center");box.appendChild(element("h2","","Оперативна діагностика"));
   const body=element("div","");box.appendChild(body);main.appendChild(box);
   const refresh=element("button","more-button","Оновити стан");refresh.type="button";box.appendChild(refresh);
   renderChannelHistory(box,cycle);
+  renderOperationalHistory(box,cycle);
   let revision=0;
   async function load(){
     const token=++revision;refresh.disabled=true;
@@ -282,6 +361,7 @@ function renderAlertCenter(cycle){
       }
       const phase={normal:"Норма",pending:"Очікування затримки",active:"Активний епізод",unknown:"Немає даних"};
       for(const r of data.rules||[]){const row=element("div","product-energy-row");add(row,element("span","",r.label),element("strong","",recent?(phase[r.phase]||"Невідомо"):"Стан застарів"));if(r.start)row.appendChild(element("small","subtle","Початок: "+time(r.start)));body.appendChild(row);}
+      if(recent)renderTelemetryGroups(body,data.telemetry_quality);
       const events=element("details","");events.appendChild(element("summary","","Останні переходи стану"));
       const status={active:"Виникнення",recovered:"Відновлення",unknown:"Перервано — стан невідомий"};
       for(const item of (data.events||[]).slice().reverse()){const row=element("div","product-energy-row");add(row,element("span","",item.label),element("strong","",status[item.kind]||item.kind),element("small","subtle",time(item.at)+(item.start?" · початок: "+time(item.start):"")));events.appendChild(row);}
