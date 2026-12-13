@@ -434,3 +434,9 @@ Candidate #165/166/274: endpoint agreement before reduction, max 45 s, unknown e
 e6c9f7eb main CI 49162759876/49162759726 PASS; deploy PASS backup /var/backups/rakurs-web.P4Fuhz8Y; RAKURS-V166-GRID-TIMELINE-20261213-230103.log PASS 24/24 hours, 86400 s: normal 54803.220297, all_low 30411.276741, transition 43.691958, unknown 1141.811004; partial_low/outside_window 0, 4/4 events, browser errors=0 blocked=0. No physical outage verification.
 
 Candidate #268/275/279: raw 7-day state history, maximum 100000 records/series, 5000/page, two concurrent series, explicit retrospective rules. Literal equipment event search by code/message, stable (UTC,id) keyset and max-id insertion cutoff, no claim of immutable updates/deletes; legacy API retained. Operational monitor retention (#272) unchanged and still open. CI/live pending.
+
+## 23:25 · приймання #227–228 / довгострокові оперативні інциденти
+
+e48fc0bf CI 49165353160/49165353188 PASS; deploy PASS backup /var/backups/rakurs-web.yaRsDhfg; RAKURS-V166-EVENT-HISTORY-20261213-232517.log PASS: first 2, next 2 actual rows; positive search 50 rows; state history 168 h, 3 series, 21 pages, 95620 raw records, 3 lanes; browser errors=0 blocked=0. Retrospective, no operational episode inference.
+
+Candidate #272/276/282: SQLite diagnostic metadata only in existing monitor StateDirectory, atomic checkpoint and deduplicated transitions, preserve JSON compatibility, no automatic pruning, read-only API, separate archive/operational evidence, per-series group details, pinned migration/rollback. Only legacy retained events can be migrated; no historical reconstruction. CI/live pending. G7 remains partial.
