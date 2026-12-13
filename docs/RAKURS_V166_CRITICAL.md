@@ -422,3 +422,9 @@ Candidate #40/42/44: opt-in exact half-open weather calendar interval cursor inc
 f7e4ed7f main CI 49158164452/49158164464 PASS, deploy PASS backup /var/backups/rakurs-web.6lExgCWY, RAKURS-V166-WEB-20261213-221830.log. First login aborted on invalid UTF-8 terminal input, no application failure. RAKURS-V166-WEATHER-CHARTS-20261213-221957.log PASS: NASA 5 charts/144 points, CAMS 3 charts/192 points, each 24 intervals/domain 86400000000 us, linked cursor and zoom/scale PASS, browser blocked=0 errors=0. Both had nulls=0; live null-path still to verify.
 
 Candidate #43/#44: conservative hourly NASA screen (cold precipitation <=1°C and precip>0; icing <=0°C and (RH>=90% or precip>0), with complete required inputs). Unknown distinct from criterion not triggered. No precipitation phase, surface temperature, snow thickness or equipment-state inference, no normative threshold claim or automation. Day-only; monthly/yearly aggregates explicitly not used. Shared date and period on NASA/CAMS, lazy refresh of visible pane, no provider calls. CI/live pending; G7 open.
+
+## 22:50 · погодний блок / часові інтервали мережі
+
+2026-12-13 da550391 main CI 49161352738/49161352711 PASS, deploy PASS backup /var/backups/rakurs-web.O4I8oTi1, RAKURS-V166-WEB-20261213-224935.log. RAKURS-V166-WEATHER-COMPLETION-20261213-225000.log PASS: risk 24 known, 11 icing/5 cold flags; NASA year 72, CAMS year 204, duplicate 0; cumulative CSV 1541; 31/31 CAMS GHI and 21/31 wind nulls preserved, shared cursor and both-way context PASS, browser blocked=0 errors=0. Physical icing/snow and live overlapping-source case not established. G7 remains PARTIAL.
+
+Candidate #165/166/274: endpoint agreement before reduction, max 45 s, unknown edges and gaps, separate transitions, hourly coverage and bounded voltage loss/return candidates. No physical outage verification or persistent incident database. CI/live pending.
