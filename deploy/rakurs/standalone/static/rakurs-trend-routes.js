@@ -23,7 +23,7 @@ function renderHourlyBalance(host,cycle,range){
     if(h.common?.matched_hours!==1||v==null||!Number.isFinite(Number(v)))return null;
     return {v:Number(v),from:h.start,to:h.end};
   }
-  const statuses={missing:"Недостатньо показів",reset:"Лічильник зменшився",invalid:"Некоректний показ або одиниця",partial:"Неповний інтервал",exact:"Повна година",estimated:"Повна година",future:"Майбутня година"};
+  const statuses={missing:"Недостатньо показів",reset:"Лічильник зменшився",invalid:"Некоректний показ або одиниця",partial:"Неповний інтервал",exact:"Повна година",estimated:"Повна година · розрахункові межі",future:"Майбутня година"};
   let rev=0;
   async function refresh(){
     const token=++rev;
@@ -114,7 +114,7 @@ function renderHourlyBalance(host,cycle,range){
     for(const i of [0,Math.floor(hours.length/4),Math.floor(hours.length/2),Math.floor(hours.length*3/4),hours.length-1])ticks.appendChild(element("small","",hours[i].label));
     add(frame,axis,chart);
     const scroll=element("div","balance-chart-scroll"),track=element("div","balance-chart-track");track.style.setProperty("--balance-hour-count",String(hours.length));scroll.setAttribute("aria-label","Погодинний енергобаланс, горизонтальне прокручування");add(track,frame,ticks);scroll.appendChild(track);
-    add(body,element("p","subtle","Енергія за лічильниками обох Deye · окремий звіт гілок V1, не зведення V2."),keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповний облік"),info,compareBox);select(null);
+    add(body,element("p","subtle","Енергія за лічильниками обох Deye · звіт гілок V1 без GEN. Для спільного балансу з генератором виберіть джерело V2 у графіках."),keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповний облік"),info,compareBox);select(null);
   }
   toggle.onchange=()=>{hourlyCompare=toggle.checked;refresh();};
   date.onchange=()=>{
@@ -131,6 +131,12 @@ const siteScope=()=>["native_branch_sum","master_external_ct"].includes(state.tr
 const scopeText=s=>s==="native_branch_sum"?"сума нативних гілок мережі":"зовнішній CT MASTER";
 function siteSummaryCard(host,summary,scope,range){
   const M=root.RakursV7Model,fmt=v=>v==null?"—":pretty(Number(v),3)+" кВт·год";
+  host.dataset.gridScope=scope;
+  if(summary.exact){
+    host.dataset.startUtc=new Date(range.start).toISOString();
+    host.dataset.endUtc=new Date(range.end).toISOString();
+    host.dataset.coverageState=summary.state;
+  }
   add(host,element("p","subtle","V2 · "+scopeText(scope)+" · GEN MASTER · "+time(new Date(range.start).toISOString())+" — "+time(new Date(range.end).toISOString())),
     element("p","subtle","Покриття: "+(summary.coverage==null?"—":pretty(summary.coverage,2)+"%")+" · "+pretty(summary.covered/3600,3)+" із "+pretty(summary.elapsed/3600,3)+" год. Енергія лише за покритими відрізками."));
   for(const [i,[,,name]] of M.SITE_ENERGY_KEYS.entries()){const row=element("div","product-phase-row");add(row,element("span","",name),element("strong","",fmt(summary.values[i])));host.appendChild(row);}
@@ -143,7 +149,15 @@ function renderSiteHourly(host,cycle,range,scope){
   body.appendChild(element("p","subtle","Очікування спільного набору графіків V2…"));
   readSiteHistory(range,scope,cycle).then(site=>{
     if(!current(cycle)||!host.isConnected)return;
-    const M=root.RakursV7Model,hours=M.siteHourly(site);
+    const M=root.RakursV7Model,hours=M.siteHourly(site),total=M.siteEnergySummary(site.scenario.buckets);
+    const actual={start:Date.parse(hours[0].start),end:Date.parse(hours.at(-1).end)};
+    const download=element("button","rv7-range","CSV погодинного балансу V2");
+    download.type="button";download.dataset.gridScope=scope;
+    download.onclick=()=>{
+      const url=URL.createObjectURL(new Blob([M.siteHourlyCsv(site)],{type:"text/csv;charset=utf-8"}));
+      const a=element("a","");a.href=url;a.download="rakurs-hourly-"+scope+".csv";
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    };
     const colors=["#e5ad26","#4382d2","#198b80","#a777d5","#67778f","#9c78bc","#44b7ac","#b78945"];
     const names=M.SITE_ENERGY_KEYS.map(x=>x[2]),keys=element("div","balance-key");
     names.forEach((name,i)=>{const swatch=element("i","");swatch.style.backgroundColor=colors[i];const item=element("span","");add(item,swatch,document.createTextNode(name));keys.appendChild(item);});
@@ -153,12 +167,13 @@ function renderSiteHourly(host,cycle,range,scope){
     function pick(i){
       buttons.forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
       info.replaceChildren();
-      if(i===null){siteSummaryCard(info,M.siteEnergySummary(site.scenario.buckets),scope,range);return;}
+      if(i===null){siteSummaryCard(info,total,scope,actual);return;}
       const h=hours[i];siteSummaryCard(info,h,scope,{start:Date.parse(h.start),end:Date.parse(h.end)});
+      info.prepend(element("strong","",M.kyivHour(h.start)+" — "+M.kyivHour(h.end)));
       const reset=element("button","rv7-range","За вибраний період");reset.type="button";reset.onclick=()=>pick(null);info.appendChild(reset);
     }
     hours.forEach((h,i)=>{
-      const btn=element("button","balance-hour");btn.type="button";btn.title=time(h.start)+" — "+time(h.end)+" · "+pretty(h.coverage??0,2)+"%";btn.setAttribute("aria-label",btn.title);
+      const btn=element("button","balance-hour");btn.type="button";btn.dataset.state=h.state;btn.title=localValue(new Date(h.start)).slice(0,10)+" · "+M.kyivHour(h.start)+" — "+M.kyivHour(h.end)+" · "+(h.state==="missing"?"немає даних":pretty(h.coverage,2)+"%");btn.setAttribute("aria-label",btn.title);
       for(const offset of [0,4]){
         const half=element("span",offset?"balance-out":"balance-in");
         h.values.slice(offset,offset+4).forEach((value,j)=>{if(value===null)return;const bar=element("i","");bar.style.height=(100*value/peak)+"%";bar.style.backgroundColor=colors[offset+j];half.appendChild(bar);});
@@ -169,7 +184,7 @@ function renderSiteHourly(host,cycle,range,scope){
     });
     for(const i of [...new Set([0,Math.floor(hours.length/4),Math.floor(hours.length/2),Math.floor(hours.length*3/4),hours.length-1])])ticks.appendChild(element("small","",localValue(new Date(hours[i].start)).slice(-5)));
     const scroll=element("div","balance-chart-scroll"),track=element("div","balance-chart-track");track.style.setProperty("--balance-hour-count",String(hours.length));add(frame,axis,chart);add(track,frame,ticks);scroll.appendChild(track);
-    body.replaceChildren();add(body,keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповне покриття"),info);pick(null);
+    body.replaceChildren();add(body,download,keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповне покриття"),info);pick(null);
   }).catch(error=>{if(current(cycle)&&host.isConnected)body.replaceChildren(createEmpty("Погодинний баланс V2 недоступний",String(error.message||"Повторіть запит.")));});
 }
 async function renderTrends(cycle) {
@@ -363,7 +378,8 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
         const site=await readSiteHistory(range,scope,cycle);
         if(!current(cycle)||token!==energyNo)return;
         summary.replaceChildren(element("h3","","Зведення енергосистеми"));
-        siteSummaryCard(summary,M.siteEnergySummary(site.scenario.buckets),scope,range);
+        const buckets=site.scenario.buckets;
+        siteSummaryCard(summary,M.siteEnergySummary(buckets),scope,{start:Date.parse(buckets[0].start),end:Date.parse(buckets.at(-1).end)});
       }else if(["day","month","year"].includes(selectedPeriod)){
         const day=localValue(new Date(range.end)).slice(0,10),data=await api("/parallel/site-rollup?"+new URLSearchParams({date:day,period:selectedPeriod}));
         if(!current(cycle)||token!==energyNo)return;

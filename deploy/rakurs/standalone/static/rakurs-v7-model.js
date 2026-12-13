@@ -769,33 +769,74 @@
     for(const d of view.days)rows.push(["coverage",...prefix,d.date,"","",d.covered_seconds,d.elapsed_seconds,"","",d.state,d.data_end_utc?historyStamp(d.data_end_utc):"",d.snapshot_utc?historyStamp(d.snapshot_utc):""].map(esc).join(","));
     return "\ufeff"+rows.join("\r\n")+"\r\n";
   }
+  // Sum the server's decimal integrals, including scientific notation, without
+  // rounding each five-minute contribution to a binary floating point value.
+  const ENERGY_SCALE=60;
+  function ledgerUnits(value){
+    const m=/^(-?)(\d+)(?:\.(\d+))?(?:[Ee]([+-]?\d+))?$/.exec(String(value));
+    if(!m||NUM(value)===null||m[0].length>120)throw Error("Invalid site decimal");
+    const fraction=m[3]||"",shift=ENERGY_SCALE+Number(m[4]||0)-fraction.length;
+    const digits=BigInt(m[1]+m[2]+fraction);
+    if(!digits)return 0n;
+    if(shift<0||shift>ENERGY_SCALE+30)throw Error("Invalid site precision");
+    return digits*10n**BigInt(shift);
+  }
+  function ledgerText(n){
+    const digits=String(n<0n?-n:n).padStart(ENERGY_SCALE+1,"0");
+    return (n<0n?"-":"")+digits.slice(0,-ENERGY_SCALE)+("."+digits.slice(-ENERGY_SCALE)).replace(/0+$/,"").replace(/\.$/,"");
+  }
+  const LEDGER_KEYS=[...SITE_ENERGY_KEYS.map(([ch,k])=>ch+"_"+k),"incoming_kwh","outgoing_kwh","residual_kwh"];
   function siteEnergySummary(buckets){
-    let covered=0,elapsed=0,incoming=0,outgoing=0;
-    const values=SITE_ENERGY_KEYS.map(()=>0);
+    let covered=0n,elapsed=0n;
+    const sums=LEDGER_KEYS.map(()=>0n),tol=ledgerUnits("1e-9");
     for(const b of buckets){
-      const c=NUM(b.covered_seconds),e=NUM(b.expected_seconds);
-      if(c===null||e===null||e<=0||c<0||c>e)throw Error("Invalid site coverage");
+      const c=ledgerUnits(b.covered_seconds),e=ledgerUnits(b.expected_seconds);
+      if(e<=0n||c<0n||c>e)throw Error("Invalid site coverage");
       elapsed+=e;covered+=c;
-      if(!c)continue;
-      SITE_ENERGY_KEYS.forEach(([ch,key],i)=>{
-        const v=NUM(b.channels?.[ch]?.[key]);
-        if(v===null||v<0)throw Error("Invalid site energy");
-        values[i]+=v;
-      });
-      const a=NUM(b.incoming_kwh),z=NUM(b.outgoing_kwh);
-      if(a===null||z===null)throw Error("Invalid site balance");
-      incoming+=a;outgoing+=z;
+      const raw=[...SITE_ENERGY_KEYS.map(([ch,key])=>b.channels[ch][key]),b.incoming_kwh,b.outgoing_kwh,b.residual_kwh];
+      const reverse=[b.channels.pv.negative_kwh,b.channels.load.negative_kwh];
+      if(!c){
+        if([...raw,...reverse].some(x=>x!==null))throw Error("Unexpected energy in site gap");
+        continue;
+      }
+      const v=raw.map(ledgerUnits);
+      if(v.slice(0,10).some(x=>x<0n)||reverse.some(x=>ledgerUnits(x)!==0n))throw Error("Invalid site direction");
+      const diffs=[v[0]+v[1]+v[2]+v[3]-v[8],v[4]+v[5]+v[6]+v[7]-v[9],v[8]-v[9]-v[10]];
+      if(diffs.some(d=>d>tol||d< -tol))throw Error("Invalid site balance");
+      v.forEach((x,i)=>sums[i]+=x);
     }
-    return {covered,elapsed,coverage:elapsed?100*covered/elapsed:null,values:covered?values:values.map(()=>null),
-      incoming:covered?incoming:null,outgoing:covered?outgoing:null,residual:covered?incoming-outgoing:null};
+    const exact=sums.map(x=>covered?ledgerText(x):null);
+    const values=exact.map(x=>x===null?null:Number(x));
+    return {covered:Number(ledgerText(covered)),elapsed:Number(ledgerText(elapsed)),
+      coverage:elapsed?100*Number(covered)/Number(elapsed):null,
+      state:!covered?"missing":covered===elapsed?"full":"partial",exact,
+      values:values.slice(0,8),incoming:values[8],outgoing:values[9],residual:values[10]};
   }
   function siteHourly(site){
     const groups=new Map();
+    let cursor=null;
     for(const b of site.scenario.buckets){
-      const tick=Math.floor(historyMicros(b.start)/3600000000)*3600000000;
+      const lo=historyMicros(b.start),hi=historyMicros(b.end),tick=Math.floor(lo/3600000000)*3600000000;
+      if((cursor!==null&&lo!==cursor)||hi<=lo||hi>tick+3600000000||NUM(b.expected_seconds)!==(hi-lo)/1e6)
+        throw Error("Invalid hourly axis");
+      cursor=hi;
       const list=groups.get(tick)||[];list.push(b);groups.set(tick,list);
     }
     return Array.from(groups.values(),b=>({start:b[0].start,end:b.at(-1).end,...siteEnergySummary(b)}));
+  }
+  function kyivHour(stamp){
+    return new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",hour:"2-digit",minute:"2-digit",
+      hourCycle:"h23",timeZoneName:"longOffset"}).format(new Date(stamp));
+  }
+  function siteHourlyCsv(site){
+    const hours=siteHourly(site);
+    if(!hours.length||!SITE_SCOPES.includes(site.scope)||site.scope!==site.scenario.grid_source||
+       !/^[a-f0-9]{64}$/.test(site.signature))throw Error("Invalid hourly source");
+    const header=["method","source_signature","grid_scope","generator_scope","start_utc","end_utc","start_kyiv",
+      "state","covered_seconds","expected_seconds","aggregation_verified",...LEDGER_KEYS];
+    const rows=hours.map(h=>[SITE_METHOD,site.signature,site.scope,"master_only",historyStamp(h.start),
+      historyStamp(h.end),kyivHour(h.start),h.state,h.covered,h.elapsed,false,...h.exact]);
+    return "\ufeff"+header.join(",")+"\r\n"+rows.map(row=>row.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\r\n")+"\r\n";
   }
   function siteHistoryRows(site,key,soc=null){
     if(key==="battery_soc"){
@@ -1144,30 +1185,6 @@
     const level=Math.sqrt(Math.min(40,kw));
     return {width:2+Math.min(5,level*1.8),speed:24+level*23};
   }
-  // Only combine report counters covering exactly the same interval. PV is
-  // independent according to the owner topology; common counters count once.
-  // This is arithmetic on stored reports, not verification of electrical metering.
-  function pairEnergy(reports){
-    const keys=["pv_energy_total","load_energy_total","grid_import_total","grid_export_total","battery_charge_total","battery_discharge_total"];
-    const result={values:{},window:null,residual:null,complete:false,reason:"Немає порівнюваного інтервалу двох Deye"};
-    if(!Array.isArray(reports)||reports.length!==2||reports.some(r=>!r))return result;
-    let common=null;
-    for(const key of keys){
-      const rows=reports.map(report=>(report.counters||[]).find(r=>r.key===key));
-      if(rows.some(r=>!r||NUM(r.value)===null||NUM(r.value)<0||Number(r.samples)<2||Number(r.decreases||0)!==0||!["кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"].includes(r.unit)))continue;
-      const [a,b]=rows,window=[date(a.first_at),date(a.last_at)];
-      if(!window[0]||!window[1]||window[0]>=window[1]||window[0]!==date(b.first_at)||window[1]!==date(b.last_at))continue;
-      if(key!=="pv_energy_total"&&NUM(a.value)!==NUM(b.value))continue;
-      result.values[key]={number:key==="pv_energy_total"?NUM(a.value)+NUM(b.value):NUM(a.value),first_at:window[0],last_at:window[1]};
-      if(common===null)common=window;else if(common!==false&&(common[0]!==window[0]||common[1]!==window[1]))common=false;
-    }
-    if(common&&keys.every(k=>result.values[k])){
-      const n=k=>result.values[k].number;
-      result.window=common;result.complete=true;result.reason=null;
-      result.residual=n("pv_energy_total")+n("grid_import_total")+n("battery_discharge_total")-n("load_energy_total")-n("grid_export_total")-n("battery_charge_total");
-    }else result.reason="Для балансу потрібні всі шість узгоджених лічильників з однаковим початком і кінцем";
-    return result;
-  }
   // Deterministic read-only episode detector. Never bridge absent data.
   // Duration is between actual observed points, not assumed wall-clock time.
   function evaluateEpisodes(points,rule,onState){
@@ -1281,6 +1298,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,pairEnergy,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

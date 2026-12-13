@@ -2129,6 +2129,9 @@ def run():
                                     assert all(0 < (datetime.fromisoformat(q["end"][0].replace("Z","+00:00"))-datetime.fromisoformat(q["start"][0].replace("Z","+00:00"))).total_seconds() <= 12*3600 for q in req),req
                                     assert page.get_by_role("button",name="CSV потужностей V2").is_enabled()
                                     assert "0 кВт" in page.locator(".trend-card.trend-generator").inner_text()
+                                    from manual_rakurs_v166_hourly import verify_hourly
+                                    ledger=verify_hourly(page,captured,"native_branch_sum")
+                                    assert ledger["hours"] in (24,25) and ledger["gen_in"]==ledger["gen_reverse"]==0
                                     page.remove_listener("response",capture_site)
                                     parity=verify_history(page,captured,"native_branch_sum")
                                     assert parity["rows"]>0 and parity["zeros"]>0
