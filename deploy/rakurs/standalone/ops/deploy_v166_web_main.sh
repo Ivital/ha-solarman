@@ -30,7 +30,7 @@ load_plan(){
                         [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == c60929651439bda6a2ab5d6f292c66ad213719d0 ]] ;;
                     e48fc0bfac488d861bb94abdc8a8f5884070cb35)
                         [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == c60929651439bda6a2ab5d6f292c66ad213719d0 ]]
-                        [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == 272fd64b997472d66baeb197e7977de667273ae2 ]]
+                        [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == de62dc8e4e3b617aac27a7ea858df0e666f6911c ]]
                         INCIDENT_STORE=1 ;;
                     *) echo UNSUPPORTED_MONITOR_TRANSITION; exit 1 ;;
                 esac
