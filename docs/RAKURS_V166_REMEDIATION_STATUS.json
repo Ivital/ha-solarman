@@ -2488,7 +2488,7 @@
       "pdf_page": 125,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "d0d925b5 first live inventory REVIEW, RAKURS-V166-FRONTEND-INTEGRITY-20261214-005601.log: 45/47 tracked web, 36/36 public, 36/36 local HTTPS; no extras or differing hashes; two absent energy-board assets excluded from declared runtime manifests. Alias bytes equal; public aliases same inode, internal files regular distinct; historical alias description differs. Targeted scope and dependency review pending; no remote browser-cache verification."
+      "evidence": "d0d925b5 first live inventory REVIEW, RAKURS-V166-FRONTEND-INTEGRITY-20261214-005601.log: 45/47 tracked web, 36/36 public, 36/36 local HTTPS; no extras or differing hashes; two absent energy-board assets excluded from declared runtime manifests. Alias bytes equal; public aliases same inode, internal files regular distinct; historical alias description differs. Targeted scope and dependency review pending; no remote browser-cache verification. Follow-up 005910: all 117 declared deployed checks match; three app variants have conditional legacy board calls only after the V7 render/return path. V7 enabled() returns true; index loads V7 before app. Missing V7 path shows unavailable placeholder if legacy module absent. Retain PARTIAL: browser cache and failed-V7 behavior untested; no restoration of old files."
     },
     {
       "id": 303,
