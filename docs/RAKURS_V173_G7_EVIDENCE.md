@@ -142,3 +142,9 @@ The context-v1 anomaly screen previously required two MPPT powers for every inve
 Daily P/U/I diagnostics use existing archive signal rows, not the five-minute selection or a new raw-frame replay. A partial timestamp has at least one usable member and lacks a complete triplet. Count zero P and zero I separately and report both directions of disagreement. For values on the P3 grid, measure separation between the power interval (±0.5 W) and the product interval (±0.05 V and ±0.05 A, clipped to nonnegative inputs). This assumes nearest-step rounding. Off-grid values are counted separately. Neither quantity changes the absolute/relative alert thresholds or establishes a fault. Same timestamp does not certify sensor simultaneity.
 
 Operator run tests/run_rakurs_v173_pv_screen.sh will open just the parallel page and compare the two detail tables with one diagnostics response. Recompute peak residuals, rounding gaps and thresholds, and reconcile per-channel alert counts with grouped events. A successful check can contain nonzero alert counts. Record these separately before drawing operational conclusions. Physical acceptance and G7 remain open.
+
+## 13.12.2026 · звіт оператора для 04e4ff81
+
+Обидва запуски main 49105566814 та 49105566865 успішні. Установлено 04e4ff81ddc1dfe47369760af015ab0aae2fd178. Звірено чотири JS-ресурси через HTTPS, чотири основні служби активні, без змін Poller, Decoder та nginx. Каталог відновлення `/var/backups/rakurs-web.6kVxjaoT`.
+
+`RAKURS-V173-PV_SCREEN-20261213-135013` завершився REVIEW_REQUIRED. На маршруті parallel зареєстровано 47 елементів і 13 відповідей API, 0 завершених цільових перевірок. Запити snapshot і anomalies скасовано, очікування відповіді тривало до ліміту 20 с. Даних для висновку про SQL, фізичний стан або коректність добових сум немає. G7 залишається відкритим. Подальші роботи зведено в [матрицю критичних пунктів V166](RAKURS_V166_CRITICAL.md).

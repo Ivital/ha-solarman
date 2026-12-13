@@ -568,9 +568,11 @@ class StandaloneMySqlTests(unittest.TestCase):
               "threshold":20,"hysteresis":3,"delay_seconds":120,"max_gap_seconds":180}
         r=rules_from_config({"rules":[rule]})["soc"]
         t=datetime(2026,11,25,tzinfo=timezone.utc)
-        self.assertEqual(condition_for(r,{"unit":"%","value_decimal":19,"observed_at_utc":t},t)[0],True)
-        self.assertEqual(condition_for(r,{"unit":"%","value_decimal":22,"observed_at_utc":t},t)[0],"hold")
-        self.assertIsNone(condition_for(r,{"unit":"%","value_decimal":19,"observed_at_utc":t-timedelta(hours=1)},t)[0])
+        reading=dict(unit="%",signal_key="battery_soc",quality="good",value_decimal=19,
+                     observed_at_utc=t,ingest_source="rakurs_verified_decoder",register_verified=True)
+        self.assertEqual(condition_for(r,reading,t)[0],True)
+        self.assertEqual(condition_for(r,dict(reading,value_decimal=22),t)[0],"hold")
+        self.assertIsNone(condition_for(r,reading,t+timedelta(hours=1))[0])
         with self.assertRaises(ValueError):
             rules_from_config({"rules":[rule,rule]})
 

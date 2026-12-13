@@ -2,7 +2,7 @@
 Only diagnostic episode metadata is persisted in the systemd StateDirectory.
 No Modbus connection, no MySQL writes, no external notification channel.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import json
@@ -154,13 +154,36 @@ def transition(state,key,label,condition,stamp,delay,gap,definition):
     state["rules"][key]=entry
     state["events"]=state["events"][-MAX_EVENTS:]
 
+def rule_readings(select_latest, devices, enabled_slots, rules):
+    """Fetch exact latest observations once per enabled physical slot.
+
+    The web reader validates current binding, frame and poll after choosing
+    the newest row. It also returns legacy archive rows for display, so the
+    rule evaluator must require positive evidence even for a fresh value.
+    """
+    result = {}
+    for slot in sorted(enabled_slots):
+        keys = tuple(dict.fromkeys(r["signal"] for r in rules.values() if r["slot"] == slot))
+        if not keys:
+            continue
+        for row in select_latest(devices[slot]["id"], keys):
+            identity = (slot, row["signal_key"])
+            # Ambiguous matches must never depend on SQL result order.
+            result[identity] = row if identity not in result else None
+    return result
+
+
 def condition_for(rule,reading,now):
-    if not reading or reading.get("unit")!=rule["unit"] or reading.get("value_decimal") is None:
+    if (not reading or reading.get("signal_key") != rule["signal"]
+            or reading.get("register_verified") is not True
+            or reading.get("ingest_source") != "rakurs_verified_decoder"
+            or reading.get("quality") != "good"
+            or reading.get("unit") != rule["unit"] or reading.get("value_decimal") is None):
         return None,now
     try:
         stamp=parse_time(reading.get("observed_at_utc"))
         age=(now-stamp).total_seconds()
-        if not -30<=age<=rule["gap"]:
+        if not 0<=age<=rule["gap"]:
             return None,now
         n=decimal(reading["value_decimal"])
         t,h=decimal(rule["threshold"]),decimal(rule["hysteresis"])
@@ -179,7 +202,126 @@ def poll_is_fresh(poll,now,interval):
     except (ValueError,TypeError,OverflowError):
         return False
 
-def run_once():
+# Five minutes of physical attempts. A failed poll can precede the latest
+# success even when both arrived between two executions of the monitor.
+POLL_WINDOW = 300
+POLL_CAP = 1024
+DECODE_GRACE = 30  # Same limit as the PV cadence sentinel, not a process SLA.
+POLL_SQL = """
+SELECT /*+ MAX_EXECUTION_TIME(800) */ p.id,p.observed_at_utc,p.status,p.quality,
+       p.request_count,p.response_count,p.exception_count,fp.created_at_utc AS fingerprint_at
+FROM rakurs_modbus_poll_runs p
+LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id
+WHERE p.device_id=%s AND p.slave_id=%s AND p.transport IN ('gateway','modbus-tcp')
+  AND p.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan')
+  AND p.observed_at_utc BETWEEN %s AND %s
+ORDER BY p.observed_at_utc DESC,p.id DESC LIMIT %s
+"""
+
+# Examine the most recent mature, successfully archived PV frame, even if
+# decoding failed. Do not search backwards for a passing observation.
+DECODE_SQL = """
+SELECT /*+ MAX_EXECUTION_TIME(900) */ p.id AS poll_id,f.id AS frame_id,
+       f.captured_at_utc,fp.created_at_utc AS fingerprint_at,
+       fs.received_at_utc AS field_at,m.received_at_utc AS signal_at
+FROM rakurs_modbus_poll_runs p
+JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id
+JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id
+JOIN rakurs_decoder_bindings b ON b.device_id=p.device_id AND b.enabled=1
+ AND b.serial_number=%s AND b.function_code=f.function_code AND f.start_address<=b.start_address
+ AND b.start_address+COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(b.rule_json,'$.word_offsets[last]')) AS UNSIGNED)+1,b.word_count)
+     <=f.start_address+f.requested_count AND b.approved_at_utc<=f.captured_at_utc
+JOIN rakurs_modbus_fields k ON k.id=b.field_id AND k.field_key='p3_0220'
+JOIN rakurs_signals s ON s.id=b.signal_id AND s.signal_key='pv_power'
+LEFT JOIN rakurs_decoded_evidence e ON e.device_id=b.device_id AND e.field_id=b.field_id
+ AND e.observed_at_utc=f.captured_at_utc AND e.poll_id=p.id AND e.frame_id=f.id
+ AND e.signal_id=s.id AND e.mapping_revision=b.mapping_revision
+LEFT JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id
+ AND fs.observed_at_utc=e.observed_at_utc AND fs.ingest_source='rakurs_verified_decoder'
+ AND fs.quality='good' AND fs.value_decimal IS NOT NULL
+LEFT JOIN rakurs_samples m ON m.device_id=e.device_id AND m.signal_id=e.signal_id
+ AND m.observed_at_utc=e.observed_at_utc AND m.ingest_source='rakurs_verified_decoder'
+ AND m.quality='good' AND m.value_decimal IS NOT NULL
+WHERE p.device_id=%s AND p.slave_id=%s AND p.transport IN ('gateway','modbus-tcp')
+ AND p.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan')
+ AND p.quality='good' AND p.status='complete' AND p.response_count>0
+ AND p.request_count=p.response_count AND p.exception_count=0
+ AND f.status='ok' AND f.function_code=3
+ AND p.observed_at_utc BETWEEN %s AND %s AND fp.created_at_utc<=%s
+ORDER BY f.captured_at_utc DESC,f.id DESC LIMIT 1
+"""
+
+
+def decode_status(frame, now):
+    if not frame:
+        return {"state": "no_eligible_frame"}
+    result = {key: frame[key] for key in ("poll_id", "frame_id")}
+    capture, raw = (parse_time(frame[key]) for key in ("captured_at_utc", "fingerprint_at"))
+    if not capture <= raw <= now:
+        return dict(result, state="clock_mismatch")
+    if (now - raw).total_seconds() > 120:
+        return dict(result, state="stale_frame")
+    if frame["field_at"] is None or frame["signal_at"] is None:
+        return dict(result, state="evidence_missing", field_present=frame["field_at"] is not None,
+                    signal_present=frame["signal_at"] is not None)
+    stamps = [parse_time(frame[key]) for key in ("field_at", "signal_at")]
+    if min(stamps) < raw or max(stamps) > now:
+        return dict(result, state="clock_mismatch")
+    lag = (max(stamps) - raw).total_seconds()
+    return dict(result, state="delayed" if lag > DECODE_GRACE else "on_time",
+                decode_seconds=lag, capture_to_archive_seconds=(raw - capture).total_seconds())
+
+
+def channel_status(module, device, interval, now):
+    identity = (device["id"], device["modbus_address"])
+    hi = now.astimezone(timezone.utc).replace(tzinfo=None)
+    bounds = identity + (hi - timedelta(seconds=POLL_WINDOW), hi)
+    attempts = module.rows(POLL_SQL, bounds + (POLL_CAP + 1,))
+    if len(attempts) > POLL_CAP:
+        return {"state": "overflow", "decoder": {"state": "unknown"}}
+    def success(p):
+        return (p["status"] == "complete" and p["quality"] == "good"
+                and p["request_count"] == p["response_count"] > 0 and p["exception_count"] == 0)
+    failed = [not success(p) for p in attempts]
+    unknown = sum(p["fingerprint_at"] is None for p, bad in zip(attempts, failed) if not bad)
+    latest = attempts[0] if attempts else None
+    if not latest or failed[0] or not poll_is_fresh(latest, now, interval):
+        state = "failed" if latest and failed[0] else "stale_or_absent"
+    elif latest["fingerprint_at"] is None or parse_time(latest["fingerprint_at"]) > now:
+        state = "unverified"
+    else:
+        state = "fresh"
+    decoder = {"state": "unknown"}
+    if state == "fresh":
+        try:
+            frame = module.one(DECODE_SQL, (device["serial_number"],) + bounds + (hi - timedelta(seconds=DECODE_GRACE),))
+            decoder = decode_status(frame, utc_now())
+        except Exception:
+            decoder = {"state": "probe_failed"}
+    return dict(state=state, polls=len(attempts), failed_polls=sum(failed),
+                missing_fingerprints=unknown, latest_poll_id=latest["id"] if latest else None,
+                failure_runs=sum(bad and (i == 0 or not failed[i-1]) for i,bad in enumerate(failed)),
+                exception_polls=sum(p["exception_count"] > 0 for p in attempts),
+                requests=sum(p["request_count"] for p in attempts),
+                responses=sum(p["response_count"] for p in attempts), decoder=decoder)
+
+
+def channel_rules(slot, report):
+    status = report["state"]
+    bad = (status != "fresh") if status in ("fresh", "failed", "stale_or_absent") else None
+    recent = bool(report["failed_polls"]) if report.get("polls") else None
+    decoder = report["decoder"]["state"]
+    yield f"slot_{slot}", f"Канал читання Deye №{slot}", bad, 120
+    yield f"attempts_{slot}", f"Deye №{slot} · невдалі опитування за 5 хв", recent, 0
+    yield f"archive_{slot}", f"Deye №{slot} · немає відбитка опитування за 5 хв", (
+        bool(report["missing_fingerprints"]) if report.get("polls") else None), 0
+    yield f"decode_{slot}", f"Deye №{slot} · затримка обробки PV понад 30 с", (
+        decoder == "delayed" if decoder in ("on_time", "delayed") else None), 0
+    yield f"evidence_{slot}", f"Deye №{slot} · бракує підтвердження PV після 30 с", (
+        decoder == "evidence_missing" if decoder in ("on_time", "delayed", "evidence_missing") else None), 0
+
+
+def run_once(*, persist=True):
     from . import app as module
     now=utc_now()
     state=read_state()
@@ -190,52 +332,77 @@ def run_once():
     except (OSError,ValueError,TypeError):
         rules={}
         transition(state,"configuration","Конфігурація діагностики",True,now,0,180,"config-v1")
+    # Never carry a delay or active alarm across a change of evidence policy.
+    rules = {key: dict(rule, evidence_policy="verified-register-v1") for key, rule in rules.items()}
     active_keys={"configuration","mysql","worker","slot_1","slot_2"}|{"signal_"+key for key in rules}
-    observations=[]
     enabled_slots=set()
     telemetry={"state":"unavailable","reason":"database_unavailable","series":[]}
+    channels = {slot: {"state": "unknown", "decoder": {"state": "unknown"}} for slot in (1,2)}
+    diagnostics = []
+    worker_bad = mysql_bad = None
+    readings = {}
     from . import telemetry_quality
-    try:
-        with module.app.app_context():
+    with module.app.app_context():
+        try:
             module.one("SELECT 1 AS n")
-            health=module.collector_health()
-            devices={d["slot_no"]:d for d in module.parallel_registered_devices()}
-            observations.append(("worker","Modbus-агент",not health["collector_active"] if health["enabled"] else None,now,120,180,"worker-v1"))
-            for slot in (1,2):
-                d=devices.get(slot)
-                bad=None
-                if health["enabled"] and d and d.get("member_verified") and d.get("transport_verified"):
-                    cfg=module.one("SELECT enabled,verified_connection FROM rakurs_device_settings WHERE device_id=%s",(d["id"],))
-                    if cfg and cfg.get("enabled") and cfg.get("verified_connection"):
-                        enabled_slots.add(slot)
-                        poll=module.one("SELECT observed_at_utc,status,quality,response_count,exception_count "
-                            "FROM rakurs_modbus_poll_runs WHERE device_id=%s "
-                            "ORDER BY observed_at_utc DESC,id DESC LIMIT 1",(d["id"],))
-                        bad=not poll_is_fresh(poll,now,health["interval_seconds"])
-                observations.append(("slot_"+str(slot),"Канал читання Deye №"+str(slot),bad,now,120,180,"slot-v1"))
-            for key,rule in rules.items():
-                d=devices.get(rule["slot"])
-                reading=module.one("SELECT m.value_decimal,m.observed_at_utc,s.unit FROM rakurs_samples m "
-                    "JOIN rakurs_signals s ON s.id=m.signal_id WHERE m.device_id=%s AND s.signal_key=%s "
-                    "ORDER BY m.observed_at_utc DESC LIMIT 1",(d["id"],rule["signal"])) if d else None
-                label="Deye №"+str(rule["slot"])+" · "+rule["signal"]
-                condition,stamp=condition_for(rule,reading,now)
-                observations.append(("signal_"+key,label,condition,stamp,rule["delay"],rule["gap"],rule))
+            mysql_bad = False
+        except Exception:
+            mysql_bad = True
+        if not mysql_bad:
+            health = {"enabled": False}
             try:
-                telemetry=telemetry_quality.load(module.open_db,list(devices.values()),enabled_slots)
-            except Exception as exc:
-                telemetry={"state":"unavailable","reason":"cadence_query_failed","series":[]}
-                print("RAKURS_TELEMETRY_QUALITY",type(exc).__name__,flush=True)
-        transition(state,"mysql","Доступність даних MySQL",False,now,120,180,"mysql-v1")
-        for observation in observations:
-            transition(state,*observation)
-    except Exception:
-        transition(state,"mysql","Доступність даних MySQL",True,now,120,180,"mysql-v1")
-        transition(state,"worker","Modbus-агент",None,now,120,180,"worker-v1")
-        for slot in (1,2):
-            transition(state,"slot_"+str(slot),"Канал читання Deye №"+str(slot),None,now,120,180,"slot-v1")
-        for key,rule in rules.items():
-            transition(state,"signal_"+key,"Deye №"+str(rule["slot"])+" · "+rule["signal"],None,now,rule["delay"],rule["gap"],rule)
+                health = module.collector_health()
+                if health["enabled"]:
+                    worker_bad = not health["worker_online"]
+                devices = {d["slot_no"]: d for d in module.parallel_registered_devices()}
+            except Exception:
+                diagnostics.append("inventory")
+                devices = {}
+            for slot in (1,2):
+                d = devices.get(slot)
+                if not d or not health["enabled"] or not d.get("member_verified") or not d.get("transport_verified"):
+                    continue
+                try:
+                    cfg = module.one("SELECT enabled,verified_connection FROM rakurs_device_settings WHERE device_id=%s", (d["id"],))
+                    if not cfg or not cfg.get("enabled") or not cfg.get("verified_connection"):
+                        continue
+                    enabled_slots.add(slot)
+                    channels[slot] = channel_status(module, d, health["interval_seconds"], utc_now())
+                    if channels[slot]["decoder"]["state"] == "probe_failed":
+                        diagnostics.append(f"decoder_{slot}")
+                    if channels[slot]["state"] == "overflow":
+                        diagnostics.append(f"window_{slot}")
+                except Exception:
+                    diagnostics.append(f"channel_{slot}")
+                if slot in enabled_slots:
+                    try:
+                        readings.update(rule_readings(module.current_selected_signal_rows, devices, {slot}, rules))
+                    except Exception:
+                        diagnostics.append(f"thresholds_{slot}")
+            try:
+                telemetry = telemetry_quality.load(module.open_db, list(devices.values()), enabled_slots)
+            except Exception:
+                diagnostics.append("cadence")
+                telemetry = {"state":"unavailable","reason":"cadence_query_failed","series":[]}
+    # A probe failure is not evidence of MySQL being offline or a hardware alarm.
+    transition(state,"mysql","Доступність даних MySQL",mysql_bad,now,120,180,"mysql-v1")
+    transition(state,"worker","Modbus-агент",worker_bad,now,120,180,"heartbeat-v2")
+    active_keys.add("diagnostics")
+    transition(state,"diagnostics","Помилка збору діагностики",
+               None if mysql_bad else bool(diagnostics),now,0,180,"diagnostics-v1")
+    for slot, report in channels.items():
+        for key, label, bad, delay in channel_rules(slot, report):
+            active_keys.add(key)
+            transition(state,key,label,bad,now,delay,180,"channel-v2")
+    state["pipeline"] = {"slots":[dict(slot=slot,**report) for slot, report in channels.items()],
+                         "failed_probes":diagnostics, "window_seconds":POLL_WINDOW,
+                         "sentinel":"pv_power", "decode_grace_seconds":DECODE_GRACE}
+    observed_now = utc_now()
+    for key,rule in rules.items():
+        reading = readings.get((rule["slot"], rule["signal"]))
+        label = "Deye №"+str(rule["slot"])+" · "+rule["signal"]
+        condition,stamp = condition_for(rule,reading,observed_now)
+        transition(state,"signal_"+key,label,condition,stamp,rule["delay"],rule["gap"],rule)
     state["telemetry_quality"]=telemetry
     for slot,group,fresh_bad,cadence_bad in telemetry_quality.group_conditions(telemetry):
         label={"core":"Основні вимірювання","gen":"GEN (діагностика)" if slot==2 else "GEN","counters":"Лічильники"}[group]
@@ -251,6 +418,8 @@ def run_once():
                 state["events"].append({"key":key,"label":old["label"],"kind":"unknown","at":iso(now),"start":old.get("start"),"reason":"rule_removed"})
     state["checked_at_utc"]=iso(now)
     state["events"]=state["events"][-MAX_EVENTS:]
+    if not persist:
+        return state
     write_state(state)
     # Journal only transitions, no credentials, addresses or raw telemetry.
     for item in state["events"]:
@@ -267,6 +436,7 @@ def public_status():
                 "checked_at_utc":at,"rules":[{"key":key,"label":item["label"],"phase":item["phase"],
                 "start":item.get("start"),"last":item.get("last")} for key,item in value["rules"].items()],
                 "events":value["events"][-100:],
+                "pipeline":value.get("pipeline") if recent else None,
                 "telemetry_quality":value.get("telemetry_quality",{"state":"not_installed","series":[]}) if recent else {"state":"stale","series":[]}}
     except (ValueError,OSError,TypeError,KeyError):
         return {"state":"unavailable","rules":[],"events":[]}

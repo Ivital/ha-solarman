@@ -7,12 +7,14 @@ import ast
 import json
 import re
 import sqlite3
+import sys
 import unittest
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1] / "deploy/rakurs/standalone/app.py"
+sys.path.insert(0, str(APP.parents[1]))
 FUNCTIONS = {"physical_field_reports", "parallel_latest_batch", "latest_modbus_fields", "physical_metadata_reports", "current_selected_signal_rows", "archive_signal_evidence"}
 
 
@@ -198,6 +200,171 @@ class CurrentEvidenceTests(unittest.TestCase):
 
     def selected(self,keys=None):
         return self.ns["current_selected_signal_rows"](1,keys)
+
+    def test_alarm_uses_current_evidence_and_never_falls_back(self):
+        from standalone.alert_monitor import condition_for, parse_time, rule_readings
+        rule = dict(slot=1, signal="load_power", unit="кВт", direction="below",
+                    threshold="2", hysteresis="0.2", gap=180)
+        now = parse_time("2026-12-06T10:00:05")
+        def check():
+            readings = rule_readings(self.ns["current_selected_signal_rows"],
+                                     {1: {"id": 1}}, {1}, {"low": rule})
+            return condition_for(rule, readings.get((1, "load_power")), now)[0]
+        self.assertIs(check(), True)
+        for mutation in (
+            "UPDATE rakurs_samples SET quality='bad'",
+            "UPDATE rakurs_samples SET ingest_source='legacy_import'",
+            "UPDATE rakurs_samples SET value_decimal=NULL",
+            "UPDATE rakurs_decoder_bindings SET mapping_revision='replaced'",
+            "UPDATE rakurs_parallel_members SET transport_verified=0",
+            "DELETE FROM rakurs_modbus_poll_fingerprints",
+            "UPDATE rakurs_modbus_frames SET requested_count=3",
+            "INSERT INTO rakurs_samples VALUES(1,7,'2026-12-06T10:00:04',0,'good','rakurs_verified_decoder',NULL)",
+        ):
+            with self.subTest(mutation=mutation):
+                self.db.execute("SAVEPOINT sample")
+                self.db.execute(mutation)
+                self.assertIsNone(check())
+                self.db.execute("ROLLBACK TO sample")
+                self.db.execute("RELEASE sample")
+
+    def test_threshold_episode_uses_enabled_slot_and_verified_readings(self):
+        from contextlib import nullcontext
+        from datetime import timedelta
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        import standalone
+        from standalone import alert_monitor as alarms
+
+        now = alarms.parse_time("2026-12-06T10:00:05")
+        rules = alarms.rules_from_config({"rules": [
+            dict(id=key, slot=slot, signal="battery_soc", unit="%", direction="below",
+                 threshold=20, hysteresis=3, delay_seconds=0, max_gap_seconds=180)
+            for key, slot in (("soc", 1), ("same", 1), ("secondary", 2))]})
+        devices = [dict(id=11, slot_no=1, member_verified=True, transport_verified=True, modbus_address=1),
+                   dict(id=12, slot_no=2, member_verified=True, transport_verified=False)]
+        state = alarms.empty_state()
+        select = Mock()
+        def one(sql, params=()):
+            if "rakurs_device_settings" in sql:
+                return dict(enabled=True, verified_connection=True)
+            if "rakurs_modbus_poll_runs" in sql:
+                return dict(quality="good", status="complete", response_count=1,
+                            exception_count=0, observed_at_utc=now)
+            self.assertEqual(sql, "SELECT 1 AS n")
+        web = SimpleNamespace(app=SimpleNamespace(app_context=nullcontext), one=one, rows=lambda *args: [],
+                              open_db=None, parallel_registered_devices=lambda: devices,
+                              collector_health=lambda: dict(enabled=True, worker_online=True, collector_active=True,
+                                                            interval_seconds=15),
+                              current_selected_signal_rows=select)
+        telemetry = SimpleNamespace(load=lambda *args: {}, group_conditions=lambda data: [])
+        def step(expected, **changes):
+            nonlocal now
+            now += timedelta(seconds=15)
+            reading = dict(signal_key="battery_soc", unit="%", quality="good", value_decimal=19,
+                           observed_at_utc=now, ingest_source="rakurs_verified_decoder", register_verified=True)
+            reading.update(changes)
+            select.reset_mock()
+            select.return_value = [reading]
+            alarms.run_once()
+            select.assert_called_once_with(11, ("battery_soc",))
+            self.assertEqual(state["rules"]["signal_soc"]["phase"], expected)
+            self.assertEqual(state["rules"]["signal_secondary"]["phase"], "unknown")
+        with patch.multiple(standalone, app=web, telemetry_quality=telemetry, create=True), \
+             patch.multiple(alarms, read_state=lambda: state, write_state=lambda s: None,
+                            load_rules=lambda: rules, utc_now=lambda: now):
+            step("unknown", quality="bad")
+            step("unknown", ingest_source="legacy_import")
+            step("unknown", register_verified=False)
+            step("unknown", observed_at_utc=now + timedelta(seconds=16))
+            step("unknown", observed_at_utc=now - timedelta(minutes=5))
+            step("active", value_decimal=0)
+            step("unknown", value_decimal=25, quality="bad")
+            step("active")
+            step("active", value_decimal=22)
+            step("normal", value_decimal=25)
+            now += timedelta(seconds=15)
+            web.rows = Mock(side_effect=TimeoutError)
+            with patch.object(alarms, "write_state") as write:
+                preview = alarms.run_once(persist=False)
+                write.assert_not_called()
+                self.assertEqual(preview["pipeline"]["failed_probes"], ["channel_1"])
+                self.assertEqual(preview["rules"]["mysql"]["phase"], "normal")
+                self.assertEqual(preview["rules"]["diagnostics"]["phase"], "active")
+                self.assertEqual(preview["rules"]["slot_1"]["phase"], "unknown")
+        self.assertEqual([e["kind"] for e in state["events"] if e["key"] == "signal_soc"],
+                         ["active", "unknown", "active", "recovered"])
+
+    def test_poll_window_and_mature_decode_use_exact_physical_sample(self):
+        from standalone import alert_monitor as monitor
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        self.db.executescript("""
+            ALTER TABLE rakurs_modbus_poll_runs ADD observed_at_utc TEXT;
+            ALTER TABLE rakurs_modbus_poll_fingerprints ADD created_at_utc TEXT;
+            ALTER TABLE rakurs_modbus_field_samples ADD received_at_utc TEXT;
+            ALTER TABLE rakurs_samples ADD received_at_utc TEXT;
+            ALTER TABLE rakurs_decoder_bindings ADD approved_at_utc TEXT;
+            UPDATE rakurs_modbus_poll_runs SET observed_at_utc='2026-12-06T10:00:00';
+            UPDATE rakurs_modbus_poll_fingerprints SET created_at_utc='2026-12-06T10:00:01';
+            UPDATE rakurs_modbus_field_samples SET received_at_utc='2026-12-06T10:00:02',value_decimal=0;
+            UPDATE rakurs_samples SET received_at_utc='2026-12-06T10:00:03',value_decimal=0;
+            UPDATE rakurs_signals SET signal_key='pv_power';
+            UPDATE rakurs_modbus_fields SET field_key='p3_0220';
+            UPDATE rakurs_decoder_bindings SET approved_at_utc='2026-12-01',start_address=672,word_count=4;
+            UPDATE rakurs_modbus_frames SET start_address=584,requested_count=125;
+            INSERT INTO rakurs_modbus_poll_runs VALUES
+              (1,1,'bad','rakurs_poll_worker',1,'gateway','exception',1,0,1,'2026-12-06T09:58:00'),
+              (2,1,'good','rakurs_full_scan',1,'gateway','complete',1,1,0,'2026-12-06T09:58:15'),
+              (3,1,'good','rakurs_poll_worker',1,'gateway','complete',2,1,0,'2026-12-06T09:58:30'),
+              (4,1,'bad','legacy_import',1,'gateway','exception',1,0,1,'2026-12-06T10:00:20'),
+              (5,1,'bad','rakurs_full_scan',2,'gateway','exception',1,0,1,'2026-12-06T10:00:30');
+        """)
+        now = monitor.parse_time("2026-12-06T10:01:00Z")
+        device = dict(id=1, modbus_address=1, serial_number="SERIAL1")
+        def rows(sql, args):
+            return self.rows(sql, tuple(x.isoformat() if isinstance(x, datetime) else x for x in args))
+        def one(sql, args):
+            return next(iter(rows(sql, args)), None)
+        def report():
+            with patch.object(monitor, "utc_now", return_value=now):
+                return monitor.channel_status(SimpleNamespace(rows=rows, one=one), device, 15, now)
+        r = report()
+        self.assertEqual((r["state"],r["polls"],r["failed_polls"],r["failure_runs"]), ("fresh",4,2,2))
+        self.assertEqual((r["requests"],r["responses"],r["missing_fingerprints"]), (5,3,1))
+        self.assertEqual(r["decoder"]["decode_seconds"], 2)
+        for mutation, expected in (
+            ("UPDATE rakurs_samples SET received_at_utc='2026-12-06T10:00:32'", "delayed"),
+            ("UPDATE rakurs_samples SET received_at_utc='2026-12-06T10:00:31'", "on_time"),
+            ("UPDATE rakurs_samples SET received_at_utc='2026-12-06T09:59:59'", "clock_mismatch"),
+            ("UPDATE rakurs_modbus_frames SET requested_count=91", "no_eligible_frame"),
+            ("UPDATE rakurs_modbus_poll_fingerprints SET created_at_utc='2026-12-06T10:00:31'", "no_eligible_frame"),
+            ("UPDATE rakurs_decoded_evidence SET mapping_revision='old'", "evidence_missing"),
+            ("UPDATE rakurs_decoded_evidence SET frame_id=7", "evidence_missing"),
+            ("UPDATE rakurs_modbus_field_samples SET quality='bad'", "evidence_missing"),
+            ("UPDATE rakurs_samples SET ingest_source='legacy_import'", "evidence_missing"),
+            ("DELETE FROM rakurs_modbus_poll_fingerprints", "unknown"),
+        ):
+            with self.subTest(mutation=mutation):
+                self.db.execute("SAVEPOINT data")
+                self.db.execute(mutation)
+                self.assertEqual(report()["decoder"]["state"], expected)
+                self.db.execute("ROLLBACK TO data")
+                self.db.execute("RELEASE data")
+        self.db.executescript("""
+            INSERT INTO rakurs_modbus_poll_runs VALUES
+              (12,1,'good','rakurs_full_scan',1,'gateway','complete',1,1,0,'2026-12-06T10:00:10');
+            INSERT INTO rakurs_modbus_poll_fingerprints VALUES(12,'2026-12-06T10:00:11');
+            INSERT INTO rakurs_modbus_frames VALUES(10,12,1,'2026-12-06T10:00:10','ok',3,584,125);
+        """)
+        self.assertEqual(report()["decoder"]["state"], "evidence_missing")
+        self.db.execute("UPDATE rakurs_modbus_poll_runs SET status='failed' WHERE id=12")
+        r = report()
+        self.assertEqual(r["state"], "failed")
+        self.assertEqual([item[2] for item in monitor.channel_rules(1,r)], [True,True,True,None,None])
+        with patch.object(monitor, "POLL_CAP", 1):
+            self.assertEqual(report()["state"], "overflow")
 
     def archive(self):
         sql=self.ns["archive_signal_evidence"](
