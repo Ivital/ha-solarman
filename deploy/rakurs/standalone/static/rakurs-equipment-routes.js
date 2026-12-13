@@ -252,6 +252,7 @@ function equipmentWorkspace(prefix,label,sections){
   }
   function activate(key){
     for(const [id,pane] of Object.entries(panes)){pane.hidden=id!==key;buttons[id].setAttribute("aria-pressed",String(id===key));}
+    panes[key].refreshWeatherArchive?.();
   }
   add(main,nav,workspace);activate("overview");return panes;
 }
@@ -721,7 +722,55 @@ function weatherIntervalChart(key,title,lines,unit,buckets,zero=false){
   if(!lines.some(l=>l.points.some(p=>p.value_decimal!=null)))host.appendChild(element("p","subtle","Немає повних значень за вибраний період; пропуски не замінено нулями."));
   return host;
 }
-function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now())){
+// Shared archive selection; hidden panes only read when activated.
+function weatherArchiveContext(day){
+  let selected={day:day(),period:"month"};
+  const controls=[];
+  return {
+    bind(date,period){date.value=selected.day;period.value=selected.period;controls.push({date,period});},
+    select(date,period){
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(date.value)||!["day","month","year"].includes(period.value))return;
+      selected={day:date.value,period:period.value};
+      for(const c of controls){c.date.value=selected.day;c.period.value=selected.period;}
+    }
+  };
+}
+// Screening only: no precipitation phase, panel temperature or snow depth.
+function weatherRiskPanel(data,mode){
+  const box=element("section","weather-comparison");box.dataset.weatherRisk=mode;
+  box.appendChild(element("h3","","Метеорологічні умови обмерзання та снігу"));
+  if(mode!=="day"){
+    box.appendChild(element("p","subtle","Оберіть добу: місячні та річні агрегати не дозволяють оцінити одночасність погодинних умов."));
+    return box;
+  }
+  const valid=v=>typeof v==="number"&&Number.isFinite(v);
+  const records=(data.buckets||[]).map(b=>{
+    const one=b.expected_hours===1&&Date.parse(b.end)-Date.parse(b.start)===3600000;
+    const t=b.temperature_c,rh=b.humidity_pct,p=b.precipitation_mm;
+    const cold=one&&valid(t)&&valid(p)?t<=1&&p>0:null;
+    const ice=one&&valid(t)&&valid(rh)&&valid(p)?t<=0&&(rh>=90||p>0):null;
+    return {b,cold,ice};
+  });
+  const stats=element("div","weather-stats");
+  for(const [key,label] of [["ice","Можливі умови обмерзання"],["cold","Холодні опади · можливий сніг"]]){
+    const known=records.filter(r=>r[key]!==null),flagged=known.filter(r=>r[key]).length;
+    const tile=element("div","weather-risk-stat");tile.dataset.riskKind=key;
+    tile.dataset.riskKnown=String(known.length);tile.dataset.riskFlagged=String(flagged);
+    add(tile,element("small","",label),element("strong","",known.length?flagged+" год":"—"),
+      element("small","subtle","Оцінено "+known.length+" / "+records.length+" год; невідомо "+(records.length-known.length)+" год"));
+    stats.appendChild(tile);
+  }
+  const details=element("details","weather-risk-table"),table=element("table",""),thead=element("thead",""),head=element("tr",""),tbody=element("tbody",""),scroll=element("div","weather-table-scroll");
+  details.appendChild(element("summary","","Погодинні індикатори ризику"));
+  for(const label of ["Інтервал · Київ","Обмерзання","Холодні опади"])head.appendChild(element("th","",label));
+  thead.appendChild(head);table.appendChild(thead);
+  const label=v=>v===null?"Невідомо":v?"Можливі умови":"Критерій не спрацював";
+  for(const r of records){const row=element("tr","");row.dataset.riskStart=r.b.start;row.dataset.riskIce=r.ice===null?"unknown":r.ice?"possible":"not_triggered";row.dataset.riskCold=r.cold===null?"unknown":r.cold?"possible":"not_triggered";add(row,element("td","",r.b.label),element("td","",label(r.ice)),element("td","",label(r.cold)));tbody.appendChild(row);}
+  table.appendChild(tbody);scroll.appendChild(table);details.appendChild(scroll);
+  add(box,stats,element("p","subtle","Евристичний скринінг NASA POWER: обмерзання — T ≤ 0 °C і (RH ≥ 90 % або опади > 0); холодні опади — T ≤ 1 °C та опади > 0. Відсутність спрацювання не гарантує відсутності льоду. Фаза опадів, температура поверхні панелей і товщина снігу невідомі; це не вимірювання та не команда керування."),details);
+  return box;
+}
+function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now()),context=weatherArchiveContext(archiveDay)){
   const box=element("details","product-analytics product-weather-history");
   const tools=element("div","product-analytics-controls"),body=element("div","");
   box.appendChild(element("summary","","Історична погода та сонячне опромінення · NASA POWER"));
@@ -731,15 +780,20 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
   const sync=element("button","rv7-range","Дата енергетичного архіву");sync.type="button";
   add(tools,button,sync);add(box,tools,body);host.appendChild(box);
   let revision=0;
-  async function refresh(){
-    if(!box.open||!current(cycle)||!/^\d{4}-\d{2}-\d{2}$/.test(date.value))return;
-    const token=++revision,mode=period.value||"month",day=date.value;
+  let loaded=null;
+  context.bind(date,period);
+  async function refresh(force=true){
+    if(!box.open||host.hidden||!current(cycle)||!/^\d{4}-\d{2}-\d{2}$/.test(date.value))return;
+    context.select(date,period);
+    const mode=period.value||"month",day=date.value;
+    const key=mode+"|"+day;if(!force&&loaded===key)return;
+    const token=++revision;loaded=null;
     body.replaceChildren(element("p","subtle","Читання локального архіву…"));
     try{
       const query=new URLSearchParams({period:mode,date:day});
       const data=await api("/weather/history?"+query);
-      if(!current(cycle)||token!==revision)return;
-      clear(body);
+      if(!current(cycle)||token!==revision||!box.open||host.hidden||date.value!==day||period.value!==mode)return;
+      loaded=key;clear(body);
       if(data.state!=="available"){
         body.appendChild(createEmpty(data.state==="not_imported"?"Архів ще не завантажено":"Метеодані відсутні",data.state==="not_imported"?"Потрібен імпорт NASA POWER адміністратором.":"Виберіть інший період; сонячні дані публікуються із затримкою."));
         return;
@@ -757,7 +811,7 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
         if(data.field_extent?.[key]?.last_utc)item.appendChild(element("small","subtle","Остання година в архіві: "+time(data.field_extent[key].last_utc)));
         stats.appendChild(item);
       }
-      add(body,stats,weatherArchiveCsvButton(data,"nasa",mode,day));
+      add(body,stats,weatherArchiveCsvButton(data,"nasa",mode,day),weatherRiskPanel(data,mode));
       const matched=data.summary?.matched_solar;
       if(matched?.hours>0){
         const comparison=element("section","weather-comparison");
@@ -789,7 +843,7 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
       // Counter comparison is strictly interval-aligned; no PV efficiency inferred.
       try{
         const energy=await api("/energy/profile?"+query);
-        if(!current(cycle)||token!==revision)return;
+        if(!current(cycle)||token!==revision||date.value!==day||period.value!==mode)return;
         const map=new Map((energy.buckets||[]).map(b=>[Date.parse(b.start)+"|"+Date.parse(b.end),b]));
         const pairs=buckets.flatMap(b=>{const e=map.get(Date.parse(b.start)+"|"+Date.parse(b.end)),r=e&&productCharts()?.energyReading(e,"pv");return b.ghi_wh_m2!=null&&r?.status==="full"&&r.value!=null?[{b,pv:r.value}]:[];});
         const compare=element("section","weather-comparison");compare.appendChild(element("h3","","Опромінення та збережена генерація"));
@@ -805,9 +859,11 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
       }catch(_error){if(current(cycle)&&token===revision)body.appendChild(element("p","subtle","Порівняння з лічильниками недоступне."));}
     }catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Архів недоступний","Повторіть читання."));}
   }
-  box.addEventListener("toggle",refresh);button.onclick=refresh;period.onchange=refresh;date.onchange=refresh;sync.onclick=()=>{date.value=archiveDay();refresh();};
+  const change=()=>{context.select(date,period);refresh();};
+  host.refreshWeatherArchive=()=>refresh(false);
+  box.addEventListener("toggle",()=>{if(box.open)refresh();});button.onclick=change;period.onchange=change;date.onchange=change;sync.onclick=()=>{date.value=archiveDay();change();};
 }
-function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())){
+function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now()),context=weatherArchiveContext(archiveDay)){
   const box=element("details","product-analytics product-cams-history");
   const tools=element("div","product-analytics-controls"),body=element("div","");
   box.appendChild(element("summary","","Сонячний ресурс · CAMS та NASA POWER"));
@@ -817,15 +873,19 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
   tools.appendChild(sync);add(box,tools,body);host.appendChild(box);
   let rev=0;
   const fmt=(v,f=.001)=>v==null?"—":pretty(Number(v)*f,2);
-  async function refresh(){
-    const token=++rev;
-    if(!box.open||!current(cycle)||!/^\d{4}-\d{2}-\d{2}$/.test(date.value))return;
+  let loaded=null;
+  context.bind(date,period);
+  async function refresh(force=true){
+    if(!box.open||host.hidden||!current(cycle)||!/^\d{4}-\d{2}-\d{2}$/.test(date.value))return;
+    context.select(date,period);
     const mode=period.value,day=date.value;
+    const key=mode+"|"+day;if(!force&&loaded===key)return;
+    const token=++rev;loaded=null;
     body.replaceChildren(element("p","subtle","Читання сонячного архіву…"));
     try{
       const data=await api("/weather/solar?"+new URLSearchParams({period:mode,date:day}));
-      if(!current(cycle)||token!==rev||!box.open)return;
-      clear(body);
+      if(!current(cycle)||token!==rev||!box.open||host.hidden||date.value!==day||period.value!==mode)return;
+      loaded=key;clear(body);
       if(data.state!=="available"){body.appendChild(createEmpty("Сонячний архів",data.state==="not_imported"?"Потрібен імпорт CAMS CSV адміністратором.":"Немає доступних даних за цей період."));return;}
       const s=data.summary,stats=element("div","weather-stats");
       function tile(label,value,coverage){const node=element("div","weather-stat");add(node,element("small","",label),element("strong","",value),element("small","subtle",coverage));stats.appendChild(node);}
@@ -864,7 +924,9 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
       body.appendChild(element("p","subtle","Період CAMS (UTC): "+data.first_utc+" — "+data.end_utc+" · розрахунки та агрегування RAKURS."));
     }catch(_error){if(current(cycle)&&token===rev)body.replaceChildren(createEmpty("Сонячний архів недоступний","Повторіть читання."));}
   }
-  box.addEventListener("toggle",refresh);period.onchange=refresh;date.onchange=refresh;sync.onclick=()=>{date.value=archiveDay();refresh();};
+  const change=()=>{context.select(date,period);refresh();};
+  host.refreshWeatherArchive=()=>refresh(false);
+  box.addEventListener("toggle",()=>{if(box.open)refresh();});period.onchange=change;date.onchange=change;sync.onclick=()=>{date.value=archiveDay();change();};
 }
 function tiltYieldChart(arrays,geometry=false){
   const ns="http://www.w3.org/2000/svg",wrap=element("div","solar-tilt-chart"),svg=document.createElementNS(ns,"svg");
@@ -3163,8 +3225,9 @@ async function renderGroup(groups, title, cycle) {
     renderEnergyHeatmap(cycle,panes.overview,"pv",devices);
     const profileRead=api("/weather/pv-profile").catch(()=>null);
     renderSolarAnalysis(cycle,host,track,devices,profileRead).catch(()=>{if(current(cycle))host.textContent="Сонячна аналітика недоступна.";});
-    renderWeatherStatus(cycle,panes.weather);renderSolarForecast(cycle,panes.weather);renderIndependentPvForecast(cycle,panes.weather);renderWeatherHistory(cycle,panes.weather,archiveDay);
-    renderCamsAnalysis(cycle,panes.resource,archiveDay);
+    const weatherContext=weatherArchiveContext(archiveDay);
+    renderWeatherStatus(cycle,panes.weather);renderSolarForecast(cycle,panes.weather);renderIndependentPvForecast(cycle,panes.weather);renderWeatherHistory(cycle,panes.weather,archiveDay,weatherContext);
+    renderCamsAnalysis(cycle,panes.resource,archiveDay,weatherContext);
     const profile=await profileRead;
     if(!current(cycle))return;
     renderPvTopology(panes.overview,profile);
