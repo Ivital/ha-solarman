@@ -2061,7 +2061,8 @@
       "priority": "Критичний",
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "OPEN",
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
     },
     {
       "id": 264,
@@ -2085,7 +2086,8 @@
       "priority": "Високий",
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "OPEN",
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
     },
     {
       "id": 267,
@@ -2093,7 +2095,8 @@
       "priority": "Критичний",
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "OPEN",
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
     },
     {
       "id": 268,
@@ -2119,7 +2122,7 @@
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
       "status": "OPEN",
-      "evidence": "04e4ff81 isolated reproduction of unverified threshold transitions. Candidate tests/test_rakurs_current_evidence.py covers provenance and active/unknown/recovered transitions. No service deployment or live incident inferred. See RAKURS_V166_CRITICAL.md."
+      "evidence": "04e4ff81 isolated reproduction of unverified threshold transitions. Candidate tests/test_rakurs_current_evidence.py covers provenance and active/unknown/recovered transitions. No service deployment or live incident inferred. See RAKURS_V166_CRITICAL.md. PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
     },
     {
       "id": 271,
@@ -2143,7 +2146,8 @@
       "priority": "Критичний",
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "OPEN",
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
     },
     {
       "id": 274,
@@ -2167,7 +2171,8 @@
       "priority": "Високий",
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "OPEN",
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
     },
     {
       "id": 277,
@@ -2175,7 +2180,8 @@
       "priority": "Критичний",
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "OPEN",
+      "evidence": "PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
     },
     {
       "id": 278,
@@ -2232,7 +2238,7 @@
       "pdf_page": 114,
       "source_status": "RECOVERED_VERBATIM",
       "status": "OPEN",
-      "evidence": "04e4ff81 isolated reproduction of unverified threshold transitions. Candidate tests/test_rakurs_current_evidence.py covers provenance and active/unknown/recovered transitions. No service deployment or live incident inferred. See RAKURS_V166_CRITICAL.md."
+      "evidence": "04e4ff81 isolated reproduction of unverified threshold transitions. Candidate tests/test_rakurs_current_evidence.py covers provenance and active/unknown/recovered transitions. No service deployment or live incident inferred. See RAKURS_V166_CRITICAL.md. PR 192 candidate only. See RAKURS_V166_CRITICAL.md, test_rakurs_current_evidence.py and test_rakurs_v166_pipeline.py. Installed base remains 04e4ff81."
     },
     {
       "id": 285,
