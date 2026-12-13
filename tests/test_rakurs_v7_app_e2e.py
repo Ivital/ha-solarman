@@ -2679,6 +2679,29 @@ def run():
                             heat.get_by_label("PV1 · шкала карти").select_option("relative")
                             assert heat.locator("tbody tr").nth(6).locator("td").first.inner_text()=="—"
                             assert heat.locator("tbody tr").nth(6).locator("td").nth(1).inner_text()=="100%"
+                            # A geometry result may include over-vertical candidates and unequal grids.
+                            annual["monthly"][0]["hours"]=720
+                            annual["hours"]=8640
+                            annual["complete"]=True
+                            annual["annual_eligible"]=True
+                            ninety_five={"tilt":95,"poa_wh_m2":1000.0,"specific_kwh_kwp":100.0,"scenario_kwh":None}
+                            annual["arrays"][1]["candidates"]=[ninety_five]
+                            annual["arrays"][1]["baseline"]=ninety_five
+                            annual["arrays"][1]["best_tilts"]=[95]
+                            annual["arrays"][1]["best_available"]=ninety_five
+                            annual["scenario"]["arrays"][1]["tilt_bounds"]={"min":95,"max":95,"verified":False}
+                            for m in annual["monthly"]:
+                                m["arrays"][1]["candidates"]=[{"tilt":95,"specific_kwh_kwp":100.0}]
+                            annual["strategies"]=[{"slot":1,"plans":annual_plans},{"slot":2,"plans":[{"max_changes":0,"tilts":[95]*12,"changes":0,"specific_kwh_kwp":1200.0,"gain_pct":0}]}]
+                            poa.get_by_role("button",name="Порівняти 19 кутів").click()
+                            calendars.last.locator("svg rect").last.wait_for()
+                            assert calendars.last.locator("svg rect").count()==12
+                            assert "95°" in calendars.last.inner_text()
+                            heat=poa.locator(".solar-tilt-heatmap").last
+                            heat.locator("summary").click()
+                            assert heat.locator("tbody tr").count()==1
+                            assert heat.locator("tbody tr th").inner_text()=="95°"
+                            assert poa.locator(".solar-tilt-chart svg").evaluate("svg=>Array.from(svg.querySelectorAll('circle')).every(c=>Number(c.getAttribute('cx'))<=617)")
                             page.unroute(annual_url)
                             print("RAKURS_V79_SEASON_CALENDAR_AND_RELATIVE_HEATMAP=PASS")
                             comparison=page.locator(".solar-year-comparison")
