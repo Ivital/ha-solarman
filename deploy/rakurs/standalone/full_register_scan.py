@@ -219,7 +219,11 @@ CONFIG_SPANS = ((10,1),(19,4),(36,1),(61,4),
 # The already commissioned 552–558 status/relay group must not starve
 # behind identity/configuration rotation during short transport recovery windows.
 # This changes only supplemental order; paired capture layouts are unchanged.
-FAST = ((552,7),(0,8),(11,8),(19,4),(604,105),(650,10),(587,8))
+# Previously successful FC03 ranges: clock 62–64 and report word 551.
+# Use existing bounded supplemental opportunities; no change to paired reads.
+FRESHNESS_SPANS = ((61,4),(545,8))
+FRESHNESS_RETRY_SECONDS = 60
+FAST = ((552,7),(0,8),(11,8),(19,4),(604,105),(650,10),(587,8))+FRESHNESS_SPANS
 SLOW = tuple(g for g in PRIORITY if g not in FAST and g!=(19,2))
 EXTENDED_RETRY_SECONDS = 3600
 MAIN_SWEEP_QUOTA = 4
@@ -613,7 +617,7 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
                         counter_skipped+=len(urgent)-len(retained)
                         urgent=retained
                 else:
-                    state.priority_after[group]=monotonic()+(0 if status=="ok" else 60)
+                    state.priority_after[group]=monotonic()+(FRESHNESS_RETRY_SECONDS if group in FRESHNESS_SPANS else (0 if status=="ok" else 60))
             else:
                 state.result(address, count, status, frame.get("exception_code"), monotonic())
             if address>=10000:
