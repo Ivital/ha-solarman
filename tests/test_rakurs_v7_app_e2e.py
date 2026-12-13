@@ -2543,7 +2543,8 @@ def run():
                             assert "Deye №1" in heatmap.locator(".energy-heat-detail").inner_text()
                             assert "Deye №2" in heatmap.locator(".energy-heat-detail").inner_text()
                             assert page.locator(".product-mppt").count()==1
-                            assert page.locator(".product-mppt .product-phase-card").count()==2
+                            assert page.locator(".product-mppt .product-phase-card").count()==0
+                            assert "Непідтверджені MPPT не відображаються." in page.locator(".product-mppt").inner_text()
                             assert page.locator(".solar-pane:visible").count()==1
                             assert panel.locator(".product-chart-legend").count()==0
                             page.locator(".solar-tabs").get_by_role("button",name="Погода",exact=True).click()

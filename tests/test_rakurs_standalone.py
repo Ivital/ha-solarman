@@ -1529,7 +1529,13 @@ class StandaloneMySqlTests(unittest.TestCase):
              patch("standalone.solar_forecast.load_config",side_effect=AssertionError("calendar must not read forecast")):
             response=self.client.get("/api/v1/solar/calendar?month=2025-01")
             self.assertEqual(response.status_code,200)
-            self.assertEqual(response.get_json(),{"days":{},"kwp":{"1":19.6,"2":5.6}})
+            result=response.get_json()
+            self.assertEqual(result["days"],{})
+            self.assertEqual(result["kwp"],{"1":19.6,"2":5.6})
+            self.assertEqual(result["method"],"latest_daily_counter_observation_v1")
+            self.assertFalse(result["physical_energy_verified"])
+            self.assertEqual(len(result["coverage"]),31)
+            self.assertTrue(all(r["state"]=="missing" and r["completed_hours"]==r["calendar_hours"] and all(s["recorded_completed_hours"]==0 and s["missing_completed_hours"]==r["calendar_hours"] for s in r["slots"].values()) for r in result["coverage"].values()))
         for missing in (None,pv_profile.default_profile()):
             with patch.object(module,"parallel_registered_devices",return_value=[]),patch("standalone.pv_profile.load",return_value=missing):
                 response=self.client.get("/api/v1/solar/calendar?month=2025-01")
