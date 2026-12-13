@@ -415,8 +415,11 @@ from standalone.ops.audit_v169_coverage import field_latest
 def profile_query(sql, params):
     records = query(sql, params)
     for row in records:
-        for key in ("device_id", "field_id"):
-            row[key] = int(row[key])
+        for key, value in row.items():
+            if key in ("device_id", "field_id"):
+                row[key] = int(value)
+            elif key.startswith("stamp_") and value is not None:
+                row[key] = datetime.fromisoformat(value)
     return records
 
 with patch.object(module, "rows", side_effect=profile_query):
@@ -426,6 +429,9 @@ with patch.object(module, "rows", side_effect=profile_query):
     assert profile[1]["frame_status"] == "ok" and profile[1]["poll_status"] == "complete"
     assert profile[2]["observed_at_utc"].microsecond == 1 and profile[2]["quality"] == "invalid"
     assert "evidence_revision" not in profile[2]
+    other = field_latest(module, 3, [1, 2, 999999])
+    assert set(other) == {1, 2} and all("evidence_revision" not in r for r in other.values())
+    assert other[1]["observed_at_utc"] != profile[1]["observed_at_utc"]
     print("INTEGRATION_MYSQL_V173_LATEST_EXACT_KEYS=PASS")
 
 with patch.object(module,"rows",side_effect=query):

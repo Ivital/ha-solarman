@@ -3,8 +3,13 @@
 set -Eeuo pipefail
 umask 077
 sha=${1:?Expected full main SHA}
-cycle=${2:?Expected completed archive cycle UID}
-[[ $sha =~ ^[0-9a-f]{40}$ && $cycle =~ ^v100p_[0-9a-f]{32}_04$ ]]
+cycle=${2:-}
+args=(--latest-only)
+if [[ -n $cycle ]]; then
+    [[ $cycle =~ ^v100p_[0-9a-f]{32}_04$ ]]
+    args=(--archive "$cycle")
+fi
+[[ $sha =~ ^[0-9a-f]{40}$ ]]
 test "$(git rev-parse origin/main)" = "$sha"
 report=$(mktemp "$HOME/RAKURS-V173-PROFILE-$(date +%Y%m%d-%H%M%S)-XXXXXXXX.log")
 work=$(mktemp -d /tmp/rakurs-v173.XXXXXXXX)
@@ -24,6 +29,6 @@ sudo -u rakurs env \
     RAKURS_DB_USER=rakurs_web RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password \
     RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret \
     timeout 60s /var/lib/rakurs/.venv/bin/python -P -B -u \
-    -m standalone.ops.audit_v173_profile --sha "$sha" --archive "$cycle" \
+    -m standalone.ops.audit_v173_profile --sha "$sha" "${args[@]}" \
     2>&1 | tee "$report" | awk '!/^PROFILE_FIELD / {print; fflush()}'
 echo "INVENTORY_TOTAL=$(grep -c '^PROFILE_FIELD ' "$report")"
