@@ -798,7 +798,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.server.counter_report_gate.wait(timeout=45):
                 self.reply({"error":"counter report gate timeout"},503)
                 return
-            self.reply({"period":args.get("period",["day"])[0],"start":"2026-11-24T22:00:00Z","anchor":MEASURED,"daily":[{"day":"2026-11-24","value":"12.5"}],"counters":[{"key":"pv_energy_total","unit":"кВт·год","value":"12.5","samples":8,"first_at":"2026-11-24T22:00:00Z","last_at":MEASURED,"decreases":"0"}],"aggregate_verified":False})
+            self.reply({"period":args.get("period",["day"])[0],"date":args.get("date",[None])[0],"start":"2026-11-24T22:00:00Z","anchor":MEASURED,"daily":[{"day":"2026-11-24","value":"12.5"}],"counters":[{"key":"pv_energy_total","unit":"кВт·год","value":"12.5","samples":8,"first_at":"2026-11-24T22:00:00Z","last_at":MEASURED,"decreases":"0"}],"aggregate_verified":False})
         elif path == "/api/v1/parallel/site-rollup" and scenario in ("paired-live","gen-history"):
             if scenario=="paired-live":
                 day=args.get("date",["2026-11-25"])[0]
@@ -832,7 +832,7 @@ class Handler(BaseHTTPRequestHandler):
                 channels={ch:{"mean_kw":str(v) if v else "0E-19","covered_min_kw":str(v),"covered_max_kw":str(v),"positive_kwh":str(v*elapsed/3600),"negative_kwh":"0"} for ch,v in vals.items()}
                 buckets.append({"start":utc(t),"end":utc(finish),"state":"full","expected_seconds":str(elapsed),"covered_seconds":str(elapsed),"channels":channels,"incoming_kwh":str(2*elapsed/3600),"outgoing_kwh":str(2*elapsed/3600),"residual_kwh":"0"})
                 t=finish
-            self.reply({"method":"site_common_utc5_barrier_v2","timezone":"UTC","interval":"half_open","bucket_seconds":300,"power_unit":"kW","energy_unit":"kWh","generator_source":"master_only","sign_verified":False,"aggregation_verified":False,"source_signature":"a"*64,"start":utc(start),"end":utc(end),"scenarios":{scope:{"grid_source":scope,"buckets":buckets} for scope in ("native_branch_sum","master_external_ct")}})
+            self.reply({"method":"site_common_utc5_barrier_v2","timezone":"UTC","interval":"half_open","bucket_seconds":300,"power_unit":"kW","energy_unit":"kWh","generator_source":"master_only","sign_verified":False,"aggregation_verified":False,"source_signature":"a"*64,"data_revision":"b"*64,"source_cutoff_utc":utc(end),"start":utc(start),"end":utc(end),"scenarios":{scope:{"grid_source":scope,"buckets":buckets} for scope in ("native_branch_sum","master_external_ct")}})
         elif path == "/api/v1/history/range" and args.get("net")==["1"] and args.get("method")==["paired-v1"]:
             start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00"))
             end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
@@ -2087,7 +2087,8 @@ def run():
                             print("RAKURS_TREND_SHARED_AXIS_ALL_SERIES=PASS")
                             page.get_by_label("Період енергетичного звіту").select_option("month")
                             page.wait_for_selector(".product-energy-row")
-                            assert any("/energy?" in path and "period=month" in path for _,path in server.calls)
+                            months=[parse_qs(urlsplit(p).query) for _,p in server.calls if urlsplit(p).path in ("/api/v1/energy","/api/v1/parallel/site-rollup") and "period=month" in p]
+                            assert len(months)>=3 and len({q["date"][0] for q in months[-3:]})==1,months
                             chart=page.locator(".trend-card .product-chart-interactive").first
                             full_window=chart.locator(":scope > .subtle").inner_text()
                             reset_window=chart.get_by_role("button",name="Відновити весь часовий проміжок",exact=True)
@@ -2132,6 +2133,9 @@ def run():
                                     from manual_rakurs_v166_hourly import verify_hourly
                                     ledger=verify_hourly(page,captured,"native_branch_sum")
                                     assert ledger["hours"] in (24,25) and ledger["gen_in"]==ledger["gen_reverse"]==0
+                                    from manual_rakurs_v166_grid_calendar import verify_grid
+                                    grid=verify_grid(page,captured)
+                                    assert grid["matched"]==grid["buckets"] and grid["grid_delta"]==grid["residual_delta"]==0
                                     page.remove_listener("response",capture_site)
                                     parity=verify_history(page,captured,"native_branch_sum")
                                     assert parity["rows"]>0 and parity["zeros"]>0

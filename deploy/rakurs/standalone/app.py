@@ -3484,17 +3484,35 @@ def energy():
     period = request.args.get("period", "day")
     if period not in {"day", "month", "year", "all", "range"}:
         abort(400, description="Некоректний період енергії")
+    # Explicit calendar selection follows the same Kyiv period as site V2.
+    # Undated clients retain their latest-device anchor.
+    meta = {"period": period}
+    if "date" in request.args:
+        from .site_rollup import site_period_dates
+        from .energy_period_rollup import utc_midnight
+        if len(request.args.getlist("date")) != 1 or "start" in request.args or "end" in request.args:
+            abort(400, description="Неоднозначні межі календарного звіту")
+        day, _ = energy_profile_request()
+        first, following = site_period_dates(day.date(), period)
+        start, exclusive = utc_midnight(first), utc_midnight(following)
+        meta.update(date=day.date().isoformat(), start=start, period_end=exclusive)
+    empty = {**meta, "counters": [], "anchor": None, "aggregate_verified": False}
     device_id = selected_overview_device_id()
     if device_id is None:
-        return jsonify({"period": period, "counters": [], "anchor": None})
+        return jsonify(serialize(empty))
     latest_row = one("SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples "
                      "WHERE device_id=%s", (device_id,))
     anchor = latest_row.get("stamp") if latest_row else None
     if not isinstance(anchor, datetime):
-        return jsonify({"period": period, "counters": [], "anchor": None})
+        return jsonify(serialize(empty))
     if anchor.tzinfo is not None:
         anchor = anchor.astimezone(timezone.utc).replace(tzinfo=None)
-    if period == "range":
+    if "date" in meta:
+        # SQL BETWEEN is inclusive at DATETIME(6) resolution.
+        anchor = min(anchor, exclusive-timedelta(microseconds=1))
+        if anchor < start:
+            return jsonify(serialize(empty))
+    elif period == "range":
         start, anchor = checked_utc("start"), checked_utc("end")
         if not 0 < (anchor-start).total_seconds() <= 31*86400:
             abort(400, description="Некоректний часовий інтервал")
@@ -3533,7 +3551,7 @@ def energy():
                        "coverage_seconds": max(0,(item["last_at"]-item["first_at"]).total_seconds()),
                        "requested_seconds": max(0,(anchor-start).total_seconds())})
     daily = daily_pv_readings(device_id, start, anchor) if period == "range" else []
-    return jsonify(serialize({"period": period, "anchor": anchor, "start": start,
+    return jsonify(serialize({**meta, "anchor": anchor, "start": start,
                               "daily": daily, "counters": result, "aggregate_verified": False}))
 
 

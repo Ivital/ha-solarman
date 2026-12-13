@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+cd "$HOME/deye-monitoring-src"
+SHA=${1:?main commit}
+RELEASE=${2:?release gate run}
+INFRA=${3:?infrastructure run}
+PYTHON="$HOME/.venvs/rakurs-browser/bin/python"
+test -x "$PYTHON"
+test "$(git rev-parse origin/main)" = "$SHA"
+git show "$SHA:deploy/rakurs/standalone/ops/deploy_v166_web_main.sh" |
+    bash -s -- "$SHA" "$RELEASE" "$INFRA"
+test "$(git rev-parse HEAD)" = "$SHA"
+for service in rakurs-standalone rakurs-poller rakurs-decoder nginx; do
+    systemctl is-active "$service.service"
+done
+LOG=$(mktemp "$HOME/RAKURS-V166-GRID_CALENDAR-$(date +%Y%m%d-%H%M%S)-XXXXXXXX.log")
+echo "REPORT=$LOG"
+systemctl is-active rakurs-alert-monitor.timer
+"$PYTHON" -B tests/manual_rakurs_v166_grid_calendar.py </dev/tty 2>&1 | tee "$LOG"
+git log -1 --format='%H %s'
+echo "RAKURS_V166_GRID_CALENDAR=PASS G7=OPEN"

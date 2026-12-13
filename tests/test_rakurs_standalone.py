@@ -1928,6 +1928,29 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(latest["values"]["pv_power"]["value_decimal"], "5.100000000")
         self.assertEqual(latest["primary_device_id"], 7)
 
+    def test_energy_selected_calendar_is_not_latest_device_period(self):
+        self.data_one = lambda sql, params: ({"id":7} if "SELECT d.id AS id" in sql else {"stamp":datetime(2026,12,13)})
+        calls = []
+        self.data_rows = lambda sql, params: calls.append(params[-2:]) or []
+        for period, day, opening, closing in [
+            ("day","2026-03-29",datetime(2026,3,28,22),datetime(2026,3,29,21)),
+            ("day","2026-10-25",datetime(2026,10,24,21),datetime(2026,10,25,22)),
+            ("month","2026-10-06",datetime(2026,9,30,21),datetime(2026,10,31,22)),
+            ("year","2024-02-29",datetime(2023,12,31,22),datetime(2024,12,31,22)),
+        ]:
+            out = self.client.get(f"/api/v1/energy?period={period}&date={day}").get_json()
+            self.assertEqual(out["date"], day)
+            self.assertEqual(out["period_end"], closing.isoformat()+"Z")
+            self.assertEqual(calls[-1], (opening, closing-timedelta(microseconds=1)))
+        self.client.get("/api/v1/energy?period=month&date=2026-12-01")
+        self.assertEqual(calls[-1], (datetime(2026,11,30,22),datetime(2026,12,13)))
+        empty = self.client.get("/api/v1/energy?period=day&date=2027-01-01").get_json()
+        self.assertIsNone(empty["anchor"])
+        self.assertEqual(empty["counters"], [])
+        self.assertEqual(len(calls), 5)
+        for extra in ("period=range", "period=all", "date=2026-05-08", "end=x"):
+            self.assertEqual(self.client.get("/api/v1/energy?date=2026-05-01&"+extra).status_code,400)
+
     def test_energy_counter_observed_window_and_reset(self):
         self.data_one = lambda sql, params: ({"id": 7} if "SELECT d.id AS id" in sql else {"stamp": datetime(2026, 11, 25, 2, 30)} if "MAX(observed_at_utc)" in sql else None)
         self.data_rows = lambda sql, params: [

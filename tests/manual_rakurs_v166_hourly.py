@@ -72,7 +72,7 @@ def parity(reports, scope, rows):
 
 
 def screen(box, values):
-    entries = box.locator(".product-phase-row strong").all_text_contents()
+    entries = box.locator(":scope > .product-phase-row strong").all_text_contents()
     require(len(entries) == len(values), "rendered flow count")
     for text, value in zip(entries, values):
         if value is None:
