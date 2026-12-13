@@ -648,6 +648,36 @@ function renderWeatherStatus(cycle,host){
   }
   box.addEventListener("toggle",()=>{if(box.open)refresh();else rev++;});
 }
+// Exact local archive export, with native units and distinct full/partial values.
+function weatherArchiveCsvButton(data,kind,period,date){
+  const button=element("button","rv7-range","Експорт CSV");button.type="button";
+  button.onclick=()=>{
+    const rows=[["period","selected_date","source","start_utc","end_utc","local_label","expected_hours","field","unit","covered_hours","complete_value","available_value"]];
+    const row=(b,source,field,unit,expected,covered,full,available)=>rows.push([period,date,source,b.start,b.end,b.label,expected,field,unit,covered,full,available]);
+    const fields=[["temperature_c","degC"],["humidity_pct","%"],["wind_ms","m/s"],["precipitation_mm","mm"],["ghi_wh_m2","Wh/m2"],["clear_wh_m2","Wh/m2"]];
+    for(const b of data.buckets||[]){
+      if(kind==="nasa"){
+        for(const [field,unit] of fields)row(b,"NASA POWER",field,unit,b.expected_hours,b.coverage?.[field],b[field],b.available_values?.[field]??b[field]);
+      }else{
+        for(const [key,source] of [["nasa","NASA POWER"],["cams","CAMS"],["selected","NASA+CAMS (NASA priority)"]]){
+          const r=b[key];if(!r)continue;
+          for(const field of ["ghi_wh_m2","clear_wh_m2"])row(b,source,field,"Wh/m2",r.expected_hours,r.hours,r[field],r.available_values?.[field]??r[field]);
+          if(key==="cams"){
+            const full=r.hours===r.expected_hours&&r.hours>0;
+            for(const [field,value] of Object.entries(r.components||{}))row(b,source,field,"Wh/m2",r.expected_hours,r.hours,full?value:null,value);
+            for(const [field,unit,value] of [["reliability_mean","fraction",r.reliability_mean],["reliability_below_one","hours",r.reliability_below_one]])row(b,source,field,unit,r.expected_hours,r.hours,full?value:null,r.hours>0?value:null);
+          }
+          if(key==="selected")for(const [provider,count] of Object.entries(r.source_hours||{}))row(b,source,"source_hours_"+provider,"hours",r.expected_hours,r.hours,null,count);
+        }
+      }
+    }
+    const csv=rows.map(r=>r.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\r\n")+"\r\n";
+    const url=URL.createObjectURL(new Blob(["\uFEFF",csv],{type:"text/csv;charset=utf-8"})),link=element("a","","");
+    link.href=url;link.download="rakurs-weather-"+kind+"-"+period+"-"+date+".csv";
+    document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+  return button;
+}
 function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now())){
   const box=element("details","product-analytics product-weather-history");
   const tools=element("div","product-analytics-controls"),body=element("div","");
@@ -684,7 +714,7 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
         if(data.field_extent?.[key]?.last_utc)item.appendChild(element("small","subtle","Остання година в архіві: "+time(data.field_extent[key].last_utc)));
         stats.appendChild(item);
       }
-      body.appendChild(stats);
+      add(body,stats,weatherArchiveCsvButton(data,"nasa",mode,day));
       const matched=data.summary?.matched_solar;
       if(matched?.hours>0){
         const comparison=element("section","weather-comparison");
@@ -726,7 +756,8 @@ function renderWeatherHistory(cycle,host=main,archiveDay=()=>sharedDay(Date.now(
           const paired=element("div","weather-stats");
           for(const [label,value] of [["Опромінення",pretty(pairs.reduce((s,p)=>s+p.b.ghi_wh_m2,0)/1000,2)+" кВт·год/м²"],["Генерація двох Deye",pretty(pairs.reduce((s,p)=>s+p.pv,0),2)+" кВт·год"]]){const item=element("div","weather-stat");add(item,element("small","",label),element("strong","",value));paired.appendChild(item);}
           compare.appendChild(paired);
-          compare.appendChild(multiDeviceChart([{label:"PV обидва Deye",key:"pv_power",slot:1,points:pairs.map(p=>({observed_at_utc:p.b.start,value_decimal:p.pv}))}],"кВт·год",first,last));
+          const matchedByStart=new Map(pairs.map(p=>[p.b.start,p.pv]));
+          compare.appendChild(multiDeviceChart([{label:"PV обидва Deye",key:"pv_power",slot:1,points:buckets.map(b=>({observed_at_utc:b.start,value_decimal:matchedByStart.get(b.start)??null}))}],"кВт·год",first,last));
         }
         body.appendChild(compare);
       }catch(_error){if(current(cycle)&&token===revision)body.appendChild(element("p","subtle","Порівняння з лічильниками недоступне."));}
@@ -747,9 +778,10 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
   async function refresh(){
     const token=++rev;
     if(!box.open||!current(cycle)||!/^\d{4}-\d{2}-\d{2}$/.test(date.value))return;
+    const mode=period.value,day=date.value;
     body.replaceChildren(element("p","subtle","Читання сонячного архіву…"));
     try{
-      const data=await api("/weather/solar?"+new URLSearchParams({period:period.value,date:date.value}));
+      const data=await api("/weather/solar?"+new URLSearchParams({period:mode,date:day}));
       if(!current(cycle)||token!==rev||!box.open)return;
       clear(body);
       if(data.state!=="available"){body.appendChild(createEmpty("Сонячний архів",data.state==="not_imported"?"Потрібен імпорт CAMS CSV адміністратором.":"Немає доступних даних за цей період."));return;}
@@ -761,6 +793,7 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
       tile("Середня надійність CAMS",fmt(s.cams.reliability_mean,100)+" %",s.cams.reliability_below_one+" год із коефіцієнтом < 1");
       tile("CAMS − NASA",fmt(s.overlap.cams_minus_nasa_pct,1)+(s.overlap.cams_minus_nasa_pct==null?"":" %"),s.overlap.hours+" спільних годин");
       add(body,element("p","subtle","Доповнений ряд: NASA "+s.selected.source_hours.nasa+" год, CAMS "+s.selected.source_hours.cams+" год. Пріоритет NASA; GHI і безхмарне GHI завжди з одного джерела. Це модельне горизонтальне опромінення."),stats);
+      body.appendChild(weatherArchiveCsvButton(data,"cams",mode,day));
       const b=data.buckets,first=Date.parse(b[0]?.start),last=Date.parse(b.at(-1)?.end);
       for(const [key,title,series] of [["ghi","Порівняння горизонтального опромінення",[["nasa","NASA"],["cams","CAMS"],["selected","Доповнений ряд"]]],["clear","Безхмарне опромінення",[["nasa","NASA"],["cams","CAMS"]]]]){
         const lines=series.map(([source,label],i)=>({label,key:"pv_power",slot:i+1,color:solarColor(source),dashed:source!=="cams",points:b.map(x=>({observed_at_utc:x.start,value_decimal:x[source][key+"_wh_m2"]==null?null:x[source][key+"_wh_m2"]/1000}))}));
