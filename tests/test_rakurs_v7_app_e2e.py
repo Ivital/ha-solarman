@@ -2846,6 +2846,14 @@ def run():
                             search.fill("")
                             assert 0 < page.locator(".product-metric-catalog .metric:visible").count() <= 40
                             if route=="battery":
+                                inventory=page.locator(".battery-catalog-coverage")
+                                assert int(inventory.get_attribute("data-total"))==page.locator(".product-metric-catalog .metric").count()
+                                states=("recorded","stale","missing","excluded","not_checked")
+                                assert sum(int(inventory.get_attribute("data-"+k.replace("_","-")) or inventory.evaluate("(e,k)=>e.dataset[k]",k)) for k in states)==int(inventory.get_attribute("data-total"))
+                                availability=page.get_by_label("Доступність параметрів АКБ")
+                                availability.select_option("not_checked")
+                                assert page.locator(".product-metric-catalog .metric:visible:not([data-availability='not_checked'])").count()==0
+                                availability.select_option("")
                                 group=page.get_by_label("Група показників обладнання")
                                 group.select_option("bms_module_1")
                                 assert page.locator(".product-metric-catalog .metric:visible").count()==3

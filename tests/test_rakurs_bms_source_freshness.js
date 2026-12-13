@@ -37,3 +37,20 @@ assert.equal(current({battery_soc:{...values.battery_soc,quality:"generated"}},n
 assert.equal(current({battery_soc:reading(0,"%")},now).battery_soc.value_decimal,0);
 assert.equal(current({battery_soc:reading(82,"V")},now).battery_soc,undefined);
 console.log("BMS_SOURCE_FRESHNESS=PASS");
+
+const {batteryCatalogState,bmsComparison}=sandbox.window.RakursEquipmentRoutes;
+assert.equal(batteryCatalogState(null,false,now),"not_checked");
+assert.equal(batteryCatalogState(null,true,now),"missing");
+assert.equal(batteryCatalogState(reading(0,"А"),true,now),"recorded");
+assert.equal(batteryCatalogState(reading(0,"А",120001),true,now),"stale");
+for(const row of [reading(null,"А"),reading(0,"А",-1),{...reading(0,"А"),quality:"generated"}])
+  assert.equal(batteryCatalogState(row,true,now),"excluded");
+const master=(v,u,age=0)=>({...reading(v,u,age),source_slot:1,source_scope:"shared_bms"});
+const comparisons={battery_soc:reading(80,"%"),bms_soc:master(81,"%"),battery_voltage:reading(52,"В",1),bms_voltage:master(52.8,"В"),
+  battery_temperature:reading(20,"°C"),bms_temperature:master(20,"°C",120001)};
+let c=bmsComparison(comparisons,now);
+assert.equal(c[0].state,"aligned");assert.equal(c[0].delta,1);
+assert.equal(c[1].state,"different_time");assert.equal(c[1].delta,null);
+assert.equal(c[2].state,"missing");assert.equal(c[2].delta,null);
+c=bmsComparison({...comparisons,bms_soc:master(80,"%")},now);assert.equal(c[0].delta,0);
+console.log("BMS_CATALOG_AND_ALIGNED_COMPARISON=PASS");
