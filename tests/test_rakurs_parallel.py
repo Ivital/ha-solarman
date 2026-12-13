@@ -464,6 +464,11 @@ class ParallelApiTests(unittest.TestCase):
             observed.append((sql, params))
             if sql.startswith("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN"):
                 return [{"id":i+1,"signal_key":k} for i,k in enumerate(params)]
+            if "FROM rakurs_modbus_fields f" in sql:
+                self.assertEqual(params,(21,21))
+                return [{"field_key":"p3_0220","group_name":"PV","registers_json":"[672,673,674,675,727,728,729,730]",
+                         "binding_active":0,"physical_verified":0,"quality":"simulated",
+                         "unit":"W","value_decimal":Decimal("5100")}]
             return [{"signal_key":"pv_power","unit":"кВт","quality":"simulated",
                      "value_decimal":Decimal("5.1")}] if "m.value_decimal" in sql else []
 
@@ -479,6 +484,10 @@ class ParallelApiTests(unittest.TestCase):
             m = self.client.get("/api/v1/modbus-fields")
             self.assertEqual(m.status_code, 200)
             self.assertEqual(m.get_json()["primary_device_id"], 21)
+            self.assertEqual(m.get_json()["fields"][0]["field_key"],"p3_0220")
+            self.assertEqual(m.get_json()["catalog"]["unique_field_addresses"],8)
+            self.assertEqual(m.get_json()["address_inventory"]["verified_fc_words"],0)
+            self.assertEqual(m.get_json()["coverage"]["unverified"],1)
             home = self.client.get("/")
             self.assertEqual(home.status_code, 200)
             self.assertIn(">5.1<", home.get_data(as_text=True))
