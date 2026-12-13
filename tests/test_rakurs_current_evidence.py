@@ -7,12 +7,14 @@ import ast
 import json
 import re
 import sqlite3
+import sys
 import unittest
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1] / "deploy/rakurs/standalone/app.py"
+sys.path.insert(0, str(APP.parents[1]))
 FUNCTIONS = {"physical_field_reports", "parallel_latest_batch", "latest_modbus_fields", "physical_metadata_reports", "current_selected_signal_rows", "archive_signal_evidence"}
 
 
@@ -198,6 +200,91 @@ class CurrentEvidenceTests(unittest.TestCase):
 
     def selected(self,keys=None):
         return self.ns["current_selected_signal_rows"](1,keys)
+
+    def test_alarm_uses_current_evidence_and_never_falls_back(self):
+        from standalone.alert_monitor import condition_for, parse_time, rule_readings
+        rule = dict(slot=1, signal="load_power", unit="кВт", direction="below",
+                    threshold="2", hysteresis="0.2", gap=180)
+        now = parse_time("2026-12-06T10:00:05")
+        def check():
+            readings = rule_readings(self.ns["current_selected_signal_rows"],
+                                     {1: {"id": 1}}, {1}, {"low": rule})
+            return condition_for(rule, readings.get((1, "load_power")), now)[0]
+        self.assertIs(check(), True)
+        for mutation in (
+            "UPDATE rakurs_samples SET quality='bad'",
+            "UPDATE rakurs_samples SET ingest_source='legacy_import'",
+            "UPDATE rakurs_samples SET value_decimal=NULL",
+            "UPDATE rakurs_decoder_bindings SET mapping_revision='replaced'",
+            "UPDATE rakurs_parallel_members SET transport_verified=0",
+            "DELETE FROM rakurs_modbus_poll_fingerprints",
+            "UPDATE rakurs_modbus_frames SET requested_count=3",
+            "INSERT INTO rakurs_samples VALUES(1,7,'2026-12-06T10:00:04',0,'good','rakurs_verified_decoder',NULL)",
+        ):
+            with self.subTest(mutation=mutation):
+                self.db.execute("SAVEPOINT sample")
+                self.db.execute(mutation)
+                self.assertIsNone(check())
+                self.db.execute("ROLLBACK TO sample")
+                self.db.execute("RELEASE sample")
+
+    def test_threshold_episode_uses_enabled_slot_and_verified_readings(self):
+        from contextlib import nullcontext
+        from datetime import timedelta
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        import standalone
+        from standalone import alert_monitor as alarms
+
+        now = alarms.parse_time("2026-12-06T10:00:05")
+        rules = alarms.rules_from_config({"rules": [
+            dict(id=key, slot=slot, signal="battery_soc", unit="%", direction="below",
+                 threshold=20, hysteresis=3, delay_seconds=0, max_gap_seconds=180)
+            for key, slot in (("soc", 1), ("same", 1), ("secondary", 2))]})
+        devices = [dict(id=11, slot_no=1, member_verified=True, transport_verified=True),
+                   dict(id=12, slot_no=2, member_verified=True, transport_verified=False)]
+        state = alarms.empty_state()
+        select = Mock()
+        def one(sql, params=()):
+            if "rakurs_device_settings" in sql:
+                return dict(enabled=True, verified_connection=True)
+            if "rakurs_modbus_poll_runs" in sql:
+                return dict(quality="good", status="complete", response_count=1,
+                            exception_count=0, observed_at_utc=now)
+            self.assertEqual(sql, "SELECT 1 AS n")
+        web = SimpleNamespace(app=SimpleNamespace(app_context=nullcontext), one=one,
+                              open_db=None, parallel_registered_devices=lambda: devices,
+                              collector_health=lambda: dict(enabled=True, collector_active=True,
+                                                            interval_seconds=15),
+                              current_selected_signal_rows=select)
+        telemetry = SimpleNamespace(load=lambda *args: {}, group_conditions=lambda data: [])
+        def step(expected, **changes):
+            nonlocal now
+            now += timedelta(seconds=15)
+            reading = dict(signal_key="battery_soc", unit="%", quality="good", value_decimal=19,
+                           observed_at_utc=now, ingest_source="rakurs_verified_decoder", register_verified=True)
+            reading.update(changes)
+            select.reset_mock()
+            select.return_value = [reading]
+            alarms.run_once()
+            select.assert_called_once_with(11, ("battery_soc",))
+            self.assertEqual(state["rules"]["signal_soc"]["phase"], expected)
+            self.assertEqual(state["rules"]["signal_secondary"]["phase"], "unknown")
+        with patch.multiple(standalone, app=web, telemetry_quality=telemetry, create=True), \
+             patch.multiple(alarms, read_state=lambda: state, write_state=lambda s: None,
+                            load_rules=lambda: rules, utc_now=lambda: now):
+            step("unknown", quality="bad")
+            step("unknown", ingest_source="legacy_import")
+            step("unknown", register_verified=False)
+            step("unknown", observed_at_utc=now + timedelta(seconds=16))
+            step("unknown", observed_at_utc=now - timedelta(minutes=5))
+            step("active", value_decimal=0)
+            step("unknown", value_decimal=25, quality="bad")
+            step("active")
+            step("active", value_decimal=22)
+            step("normal", value_decimal=25)
+        self.assertEqual([e["kind"] for e in state["events"] if e["key"] == "signal_soc"],
+                         ["active", "unknown", "active", "recovered"])
 
     def archive(self):
         sql=self.ns["archive_signal_evidence"](

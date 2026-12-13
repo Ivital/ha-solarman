@@ -154,13 +154,36 @@ def transition(state,key,label,condition,stamp,delay,gap,definition):
     state["rules"][key]=entry
     state["events"]=state["events"][-MAX_EVENTS:]
 
+def rule_readings(select_latest, devices, enabled_slots, rules):
+    """Fetch exact latest observations once per enabled physical slot.
+
+    The web reader validates current binding, frame and poll after choosing
+    the newest row. It also returns legacy archive rows for display, so the
+    rule evaluator must require positive evidence even for a fresh value.
+    """
+    result = {}
+    for slot in sorted(enabled_slots):
+        keys = tuple(dict.fromkeys(r["signal"] for r in rules.values() if r["slot"] == slot))
+        if not keys:
+            continue
+        for row in select_latest(devices[slot]["id"], keys):
+            identity = (slot, row["signal_key"])
+            # Ambiguous matches must never depend on SQL result order.
+            result[identity] = row if identity not in result else None
+    return result
+
+
 def condition_for(rule,reading,now):
-    if not reading or reading.get("unit")!=rule["unit"] or reading.get("value_decimal") is None:
+    if (not reading or reading.get("signal_key") != rule["signal"]
+            or reading.get("register_verified") is not True
+            or reading.get("ingest_source") != "rakurs_verified_decoder"
+            or reading.get("quality") != "good"
+            or reading.get("unit") != rule["unit"] or reading.get("value_decimal") is None):
         return None,now
     try:
         stamp=parse_time(reading.get("observed_at_utc"))
         age=(now-stamp).total_seconds()
-        if not -30<=age<=rule["gap"]:
+        if not 0<=age<=rule["gap"]:
             return None,now
         n=decimal(reading["value_decimal"])
         t,h=decimal(rule["threshold"]),decimal(rule["hysteresis"])
@@ -190,6 +213,8 @@ def run_once():
     except (OSError,ValueError,TypeError):
         rules={}
         transition(state,"configuration","Конфігурація діагностики",True,now,0,180,"config-v1")
+    # Never carry a delay or active alarm across a change of evidence policy.
+    rules = {key: dict(rule, evidence_policy="verified-register-v1") for key, rule in rules.items()}
     active_keys={"configuration","mysql","worker","slot_1","slot_2"}|{"signal_"+key for key in rules}
     observations=[]
     enabled_slots=set()
@@ -213,13 +238,12 @@ def run_once():
                             "ORDER BY observed_at_utc DESC,id DESC LIMIT 1",(d["id"],))
                         bad=not poll_is_fresh(poll,now,health["interval_seconds"])
                 observations.append(("slot_"+str(slot),"Канал читання Deye №"+str(slot),bad,now,120,180,"slot-v1"))
+            readings = rule_readings(module.current_selected_signal_rows, devices, enabled_slots, rules)
+            observed_now = utc_now()
             for key,rule in rules.items():
-                d=devices.get(rule["slot"])
-                reading=module.one("SELECT m.value_decimal,m.observed_at_utc,s.unit FROM rakurs_samples m "
-                    "JOIN rakurs_signals s ON s.id=m.signal_id WHERE m.device_id=%s AND s.signal_key=%s "
-                    "ORDER BY m.observed_at_utc DESC LIMIT 1",(d["id"],rule["signal"])) if d else None
+                reading = readings.get((rule["slot"], rule["signal"]))
                 label="Deye №"+str(rule["slot"])+" · "+rule["signal"]
-                condition,stamp=condition_for(rule,reading,now)
+                condition,stamp=condition_for(rule,reading,observed_now)
                 observations.append(("signal_"+key,label,condition,stamp,rule["delay"],rule["gap"],rule))
             try:
                 telemetry=telemetry_quality.load(module.open_db,list(devices.values()),enabled_slots)
