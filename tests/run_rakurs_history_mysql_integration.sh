@@ -363,7 +363,25 @@ JOIN rakurs_modbus_poll_runs p ON p.device_id=s.device_id AND p.poll_uid='ci_raw
 JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.captured_at_utc=s.observed_at_utc
 WHERE s.device_id=2 AND s.field_id IN (1,2) AND s.observed_at_utc='2026-12-04 12:00:00';
 SQL
-RAKURS_CI_CONTAINER="$NAME" RAKURS_CI_PASSWORD="$PASS" PYTHONPATH="$ROOT/deploy/rakurs" python3 - <<'PY'
+# Daily wire export. A true zero with exact provenance, and an unrelated field.
+query <<'SQL'
+SET @stamp='2026-12-03 00:00:00.000001';
+INSERT INTO rakurs_modbus_poll_runs
+(device_id,poll_uid,observed_at_utc,transport,slave_id,status,quality,ingest_source,created_at_utc)
+VALUES (2,CONCAT('v100p_',REPEAT('b',32),'_02'),@stamp,'gateway',2,'complete','good','rakurs_full_scan',UTC_TIMESTAMP(6));
+SET @poll=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_frames
+(poll_id,device_id,sequence_no,captured_at_utc,function_code,start_address,requested_count,status)
+VALUES (@poll,2,1,@stamp,3,584,125,'ok');
+SET @frame=LAST_INSERT_ID();
+INSERT INTO rakurs_modbus_field_samples
+(device_id,field_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+VALUES (2,1,@stamp,UTC_TIMESTAMP(6),0,'good','rakurs_verified_decoder');
+INSERT INTO rakurs_decoded_evidence
+(device_id,field_id,observed_at_utc,poll_id,frame_id,mapping_revision)
+VALUES (2,1,@stamp,@poll,@frame,REPEAT('b',64));
+SQL
+RAKURS_CI_CONTAINER="$NAME" RAKURS_CI_PASSWORD="$PASS" PYTHONPATH="$ROOT/deploy/rakurs:$ROOT/tests" python3 - <<'PY'
 import os
 import subprocess
 from datetime import datetime
@@ -372,6 +390,8 @@ from unittest.mock import patch
 from standalone import app as module
 
 def literal(value):
+    if value is None:
+        return 'NULL'
     if isinstance(value, int):
         return str(value)
     if isinstance(value, datetime):
@@ -410,6 +430,18 @@ def query(sql, params=()):
 def one(sql, params=()):
     result = query(sql, params)
     return result[0] if result else None
+
+from manual_rakurs_v166_wire_day import frames
+lo, hi = datetime(2026,12,3), datetime(2026,12,3,1)
+mapping = {"p3_0184":dict(field_id=1, mapping_revision="b"*64, signal_id=None),
+           "p3_0220":dict(field_id=2, mapping_revision="b"*64, signal_id=None)}
+row, = frames(query, 2, mapping, lo, hi)
+assert Decimal(row["db_grid"]) == 0 and row["db_pv"] is None
+mapping["p3_0184"]["mapping_revision"] = "a"*64
+row, = frames(query, 2, mapping, lo, hi)
+assert row["db_grid"] is None
+assert not list(frames(query, 2, mapping, lo, lo.replace(microsecond=1)))
+print("INTEGRATION_MYSQL_V166_WIRE_EXACT_FRAME=PASS")
 
 from standalone.ops.audit_v169_coverage import field_latest
 def profile_query(sql, params):
