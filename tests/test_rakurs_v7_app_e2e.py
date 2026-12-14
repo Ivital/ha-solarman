@@ -1725,6 +1725,11 @@ def run():
                 assert page.locator(".rv7-desktop [data-node=generator] .rv7-node-value").text_content()=="1,000 кВт"
                 assert frame_balance.locator(".rv7-frame-value").count()==3
                 assert frame_balance.get_attribute("data-review")=="true"
+                assert frame_balance.get_attribute("data-severity")=="danger"
+                assert frame_balance.locator(".rv7-frame-group").count()==2
+                assert frame_balance.locator(".rv7-frame-part").count()==8
+                assert frame_balance.locator(".rv7-frame-residual strong").inner_text().startswith("+") or frame_balance.locator(".rv7-frame-residual strong").inner_text().startswith("-")
+                assert page.evaluate("""()=>{const M=RakursV7Model;return M.uiMetric(0,'кВт')==='0,000 кВт'&&M.uiMetric(null,'кВт')==='—'&&M.uiTime('2026-12-14T12:30:15.447387Z')==='14.12.2026 · 14:30:15'&&M.uiBalanceReview({state:'available',incoming:.1,residual:.03},null).severity==='normal'&&M.uiBalanceReview({state:'available',incoming:3,residual:.12},null).severity==='warning'&&M.uiBalanceReview({state:'available',incoming:3,residual:.36},null).severity==='danger';}""")
                 assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and
                            parse_qs(urlsplit(path).query).get("paired")==["1"] for verb,path in server.calls)
                 # Verify in-place refresh using the actual route and a shortened
