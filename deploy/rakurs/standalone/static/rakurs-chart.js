@@ -56,16 +56,44 @@
   }
   return {data,isolated};
  }
+ // Compute tick spacing for the visible zoom window, not the original
+ // full archive. Keep local calendar dates across midnight and DST.
+ function timeAxisSpec(origin,last,width,zoom){
+  const small=width<520,a=origin+last*((zoom?.start??0)/100),b=origin+last*((zoom?.end??100)/100);
+  const span=(b-a)/1000;
+  const dayFormat=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",year:"numeric"});
+  const crossesDay=dayFormat.format(new Date(a/1000))!==dayFormat.format(new Date(b/1000));
+  const dtf=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(span>=180*86400000?{month:"short",year:"numeric"}:span>=7*86400000?{day:"2-digit",month:"2-digit"}:{...(crossesDay?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit",...(span<120000?{second:"2-digit"}:{})})});
+  const tickSteps=[1,5,10,15,30,60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400,172800,259200,604800].map(sec=>sec*1000000);
+  return {interval:tickSteps.find(n=>n>=(b-a)/(small?3:6))||tickSteps.at(-1),formatter:x=>dtf.format(new Date((origin+x)/1000))};
+ }
  function create(host,onPick,options={}){
   if(!root.echarts||root.echarts.version!=="6.1.0"||!host?.isConnected)return null;
   const chart=root.echarts.init(host,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});
   let state=null,disposed=false,rangeKey="",zoom=null,refresh=null,lastLayout=null,overlay=!!options.overlay,layoutInput=null;
   const pointCache=new WeakMap();
+  let energyInterval=null;
+  function intervalArea(){
+   if(!state||!energyInterval)return [];
+   const origin=micros(state.timestamps[0]),end=state.coords.at(-1);
+   const a=Math.max(0,energyInterval.start*1000-origin),b=Math.min(end,energyInterval.end*1000-origin);
+   return b>a?[[{xAxis:a},{xAxis:b}]]:[];
+  }
+  function setInterval(next){
+   const previous=energyInterval;
+   energyInterval=next&&Number.isFinite(next.start)&&Number.isFinite(next.end)&&next.end>next.start?{start:next.start,end:next.end}:null;
+   if(!state||disposed)return false;
+   const data=intervalArea();
+   if(previous?.start===energyInterval?.start&&previous?.end===energyInterval?.end)return !!data.length;
+   host.dataset.energyInterval=energyInterval?(data.length?"visible":"outside"):"";
+   chart.setOption({series:Array.from({length:state.hasSoc?2:1},(_,i)=>({id:"cursor-"+i,markArea:{data}}))},{notMerge:false,lazyUpdate:false});
+   return !!data.length;
+  }
   const resize=()=>{if(!disposed&&host.clientWidth>0&&host.clientHeight>0){chart.resize();if(layoutInput&&(layoutInput.width<520)!==(host.clientWidth<520))refresh?.();}};
   const observer=typeof ResizeObserver==="function"?new ResizeObserver(resize):null;observer?.observe(host);
   const themeObserver=typeof MutationObserver==="function"?new MutationObserver(()=>{if(refresh)refresh();}):null;
   if(root.document?.body)themeObserver?.observe(root.document.body,{attributes:true,attributeFilter:["data-theme"]});
-  chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z)zoom={start:z.start,end:z.end};});
+  chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(!z)return;zoom={start:z.start,end:z.end};if(!state||!state.coords.length)return;const spec=timeAxisSpec(micros(state.timestamps[0]),Math.max(1,state.coords.at(-1)),host.clientWidth||400,zoom);chart.setOption({xAxis:Array.from({length:state.hasSoc?2:1},()=>({interval:spec.interval,axisLabel:{formatter:spec.formatter}}))},{notMerge:false,lazyUpdate:true,silent:true});});
   chart.getZr().on("click",e=>{
    if(!state)return;
    const xy=[e.offsetX,e.offsetY],gridIndex=chart.containPixel({gridIndex:0},xy)?0:state.hasSoc&&chart.containPixel({gridIndex:1},xy)?1:-1;
@@ -98,15 +126,12 @@
    const css=getComputedStyle(host),color=name=>css.getPropertyValue(name).trim();
    const resolve=value=>value.startsWith("var(")?color(value.slice(4,-1)):value;
    const ink=color("--v7-ink"),muted=color("--v7-muted"),border=color("--v7-line"),bg=color("--v7-card"),accent=color("--v7-primary");
-   const span=last/1000,dtf=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(span>86400000?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit"});
-   const label=x=>dtf.format(new Date((origin+x)/1000));
-   const timeText=t=>M?.ukTime(t)||t;
+   const timeText=t=>M?.uiTime(t)||t;
    const width=host.clientWidth||400,small=width<520;
    const left=small?47:62,right=small?13:24;
    const combined=overlay&&hasSoc;
    const grids=hasSoc&&!combined?[{left,right,top:23,height:"48%"},{left,right,top:"63%",bottom:64}]:[{left,right:combined?(small?45:54):right,top:23,bottom:64}];
-   const tickSteps=[1,5,10,15,30,60,120,180,360,720,1440,2880,4320,10080].map(m=>m*60*1000000);
-   const step=tickSteps.find(n=>n>=last/(small?3:6))||tickSteps.at(-1);
+   const spec=timeAxisSpec(origin,last,width,zoom),label=spec.formatter,step=spec.interval;
    const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:border}},axisTick:{show:false},axisLabel:{show,color:muted,formatter:label,hideOverlap:true,fontSize:small?10:12},splitLine:{show:true,lineStyle:{color:border,opacity:.48}},axisPointer:{show:true,snap:false,label:{show:false}}});
    const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:muted,fontSize:11},axisLabel:{color:muted,fontSize:11,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:border,type:"dashed",opacity:.65}}});
    const lines=[],markers=[],isolated=[];
@@ -120,26 +145,36 @@
     markers.push({id:l.id+"-selected",type:"scatter",xAxisIndex:xi,yAxisIndex:i,data:v!==null&&selectedX!==null?[[selectedX,v]]:[],symbolSize:8,itemStyle:{color:clr,borderColor:bg,borderWidth:2},silent:true,tooltip:{show:false},z:8});
    }
    // Cursor is tied to the exact selected archive record on both grids.
-   const cursorSeries=grids.map((_,i)=>({id:"cursor-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:accent,width:1.5,type:"dashed"},data:selectedX===null?[]:[{xAxis:selectedX}]}}));
-   const fmt=(value,id)=>value===null?"—":(M?.pretty(value)||String(value))+" "+(id==="soc"?"%":"кВт");
+   const cursorSeries=grids.map((_,i)=>({id:"cursor-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},
+     markArea:{silent:true,itemStyle:{color:accent,opacity:.12},label:{show:false},data:intervalArea()},
+     markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:accent,width:1.5,type:"dashed"},data:selectedX===null?[]:[{xAxis:selectedX}]}}));
+   // Kyiv calendar boundaries are derived from real UTC instants. UTC
+   // hourly traversal also handles the 23/25-hour DST days.
+   const midnightFmt=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Kyiv",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+   const midnight=[];
+   for(let t=Math.ceil(origin/3600000000)*3600000000;t<origin+last&&midnight.length<32;t+=3600000000){
+    if(t>origin&&midnightFmt.format(new Date(t/1000))==="00:00")midnight.push({xAxis:t-origin});
+   }
+   const calendarSeries=grids.map((_,i)=>({id:"calendar-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:border,width:1,type:"solid"},data:midnight}}));
+   const fmt=(value,id)=>value===null?"—":M?.uiMetric(value,id==="soc"?"%":"кВт")??String(value);
    const tooltip=(params)=>{
     const raw=Array.isArray(params)?params[0]?.axisValue:params?.axisValue;
     const idx=nearest(coords,Number(raw));if(idx<0)return "";
     const stamp=timestamps[idx];
-    return [timeText(stamp),...present.map(l=>{const p=(l.common||l.paired)?M?.historyPoint(l,stamp,priorPoint):priorPoint(l.points,stamp),v=displayNumber(p,l.id);return l.label+"  "+fmt(v,l.id)+(v===null?"":(l.paired||l.common)?"":lagLabel(p,stamp));})].join("\n");
+    return [(stamp===host.dataset.selected?"Вибраний час · ":"Наведення · ")+timeText(stamp),...present.map(l=>{const p=(l.common||l.paired)?M?.historyPoint(l,stamp,priorPoint):priorPoint(l.points,stamp),v=displayNumber(p,l.id);return l.label+"  "+fmt(v,l.id)+(v===null?"":(l.paired||l.common)?"":lagLabel(p,stamp));})].join("\n");
    };
    const axes=grids.map((_,i)=>axis(i,i===grids.length-1));
    const layout={key,combined,timestamps:[...timestamps],theme:[ink,muted,border,bg,accent].join("|"),small,lines:present.map(l=>({id:l.id,color:l.color,points:l.points}))};
    const cursorOnly=lastLayout&&layout.combined===lastLayout.combined&&layout.key===lastLayout.key&&layout.timestamps.length===lastLayout.timestamps.length&&layout.timestamps.every((t,i)=>t===lastLayout.timestamps[i])&&layout.theme===lastLayout.theme&&layout.small===lastLayout.small&&layout.lines.length===lastLayout.lines.length&&layout.lines.every((l,i)=>l.id===lastLayout.lines[i].id&&l.color===lastLayout.lines[i].color&&l.points===lastLayout.lines[i].points);
    if(cursorOnly){chart.setOption({series:[...markers,...cursorSeries]},{notMerge:false,lazyUpdate:false});}
    else{
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"Inter, system-ui, sans-serif",color:ink},grid:grids,xAxis:axes,yAxis:combined?[yAxis(0,false),yAxis(1,true)]:grids.map((_,i)=>yAxis(i,i===1)),axisPointer:{link:[{xAxisIndex:"all"}],lineStyle:{color:muted,width:1,type:"dashed"}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,axisPointer:{type:"line",snap:false},formatter:tooltip,backgroundColor:bg,borderColor:border,textStyle:{color:ink,fontSize:12},padding:10},dataZoom:[{type:"inside",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",zoomOnMouseWheel:"ctrl",moveOnMouseMove:true,preventDefaultMouseMove:false,...(zoom||{start:0,end:100})},{type:"slider",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",height:19,bottom:13,showDetail:false,brushSelect:false,backgroundColor:bg,borderColor:border,fillerColor:accent+"20",handleStyle:{color:accent},textStyle:{color:muted},...(zoom||{start:0,end:100})}],series:[...lines,...isolated,...markers,...cursorSeries],graphic:!hasPower?[{type:"text",left:"center",top:"18%",style:{text:"Оберіть показники потужності",fill:muted,fontSize:12}}]:[]},{notMerge:true,lazyUpdate:false});
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"Inter, system-ui, sans-serif",color:ink},grid:grids,xAxis:axes,yAxis:combined?[yAxis(0,false),yAxis(1,true)]:grids.map((_,i)=>yAxis(i,i===1)),axisPointer:{link:[{xAxisIndex:"all"}],lineStyle:{color:muted,width:1,type:"dashed"}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,axisPointer:{type:"line",snap:false},formatter:tooltip,backgroundColor:bg,borderColor:border,textStyle:{color:ink,fontSize:12},padding:10},dataZoom:[{type:"inside",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",zoomOnMouseWheel:"ctrl",moveOnMouseMove:true,preventDefaultMouseMove:false,...(zoom||{start:0,end:100})},{type:"slider",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",height:19,bottom:13,showDetail:false,brushSelect:false,backgroundColor:bg,borderColor:border,fillerColor:accent+"20",handleStyle:{color:accent},textStyle:{color:muted},...(zoom||{start:0,end:100})}],series:[...lines,...isolated,...markers,...cursorSeries,...calendarSeries],graphic:!hasPower?[{type:"text",left:"center",top:"18%",style:{text:"Оберіть показники потужності",fill:muted,fontSize:12}}]:[]},{notMerge:true,lazyUpdate:false});
    }
    lastLayout=layout;
-   host.dataset.engine="echarts";host.dataset.selected=selected||"";host.dataset.powerSeries=String(lines.filter(l=>l.yAxisIndex===0).length);host.dataset.socLayout=combined?"overlay":"separate";
+   host.dataset.engine="echarts";host.dataset.selected=selected||"";host.dataset.powerSeries=String(lines.filter(l=>l.yAxisIndex===0).length);host.dataset.socLayout=combined?"overlay":"separate";host.dataset.energyInterval=energyInterval?(intervalArea().length?"visible":"outside"):"";
    refresh=()=>{layoutInput=null;update(present,timestamps,selected);};
   }
-  return {update,setOverlay(next){overlay=!!next;lastLayout=null;layoutInput=null;refresh?.();},instance:()=>chart,resetZoom(){zoom=null;chart.dispatchAction({type:"dataZoom",start:0,end:100});},dispose(){disposed=true;observer?.disconnect();themeObserver?.disconnect();chart.dispose();refresh=null;}};
+  return {update,setInterval,setOverlay(next){overlay=!!next;lastLayout=null;layoutInput=null;refresh?.();},instance:()=>chart,resetZoom(){zoom=null;chart.dispatchAction({type:"dataZoom",start:0,end:100});},dispose(){disposed=true;observer?.disconnect();themeObserver?.disconnect();chart.dispose();refresh=null;}};
  }
- return Object.freeze({micros,nearest,displayNumber,priorPoint,lagLabel,lineData,create});
+ return Object.freeze({micros,nearest,displayNumber,priorPoint,lagLabel,lineData,timeAxisSpec,create});
 });

@@ -66,6 +66,34 @@
     return formatted==="-0"?"0":formatted;
   }
   function formatNumber(value,decimals=2){return pretty(NUM(value),decimals);}
+  // Presentation only: fixed decimals never feed accounting, lookup or CSV.
+  const fixedFormats=new Map();
+  function uiNumber(value,decimals=3){
+    const n=NUM(value);if(n===null)return "—";
+    let formatter=fixedFormats.get(decimals);
+    if(!formatter){formatter=new Intl.NumberFormat("uk-UA",{minimumFractionDigits:decimals,maximumFractionDigits:decimals});fixedFormats.set(decimals,formatter);}
+    const out=formatter.format(n);
+    return out===formatter.format(-0)?formatter.format(0):out;
+  }
+  const SERIES_COLORS=Object.freeze({pv1:"#EAB308",pv2:"#F59E0B",load:"#3B82F6",battery:"#22C55E",grid:"#A855F7",generator:"#EC4899",soc:"#06B6D4"});
+  const UI_UNITS=Object.freeze({"W":["кВт",3,.001],"Вт":["кВт",3,.001],"kW":["кВт",3,1],"кВт":["кВт",3,1],
+    "Wh":["кВт·год",3,.001],"Вт·год":["кВт·год",3,.001],"kWh":["кВт·год",3,1],"кВт·год":["кВт·год",3,1],"кВт⋅год":["кВт·год",3,1],
+    "V":["В",1,1],"В":["В",1,1],"A":["А",2,1],"А":["А",2,1],"Hz":["Гц",2,1],"Гц":["Гц",2,1],
+    "°C":["°C",1,1],"%":["%",1,1],"cos φ":["cos φ",3,1]});
+  function uiMetric(value,unit){
+    const n=NUM(value);if(n===null)return "—";
+    const raw=String(unit||"").trim();
+    const spec=Object.hasOwn(UI_UNITS,raw)?UI_UNITS[raw]:null;
+    if(!spec)return pretty(n,3)+(raw?" "+raw:"");
+    const [label,decimals,scale]=spec,shown=uiNumber(n*scale,decimals);
+    return shown+(label==="cos φ"?"":" "+label);
+  }
+  function uiReading(item){return item?.valid?uiMetric(item.number,item.unit):"—";}
+  function uiTime(value){
+    const stamp=date(value);if(!stamp)return value?"Некоректна дата":"Немає часу вимірювання";
+    const parts=Object.fromEntries(preciseKyivFormat.formatToParts(new Date(stamp)).map(p=>[p.type,p.value]));
+    return parts.day+"."+parts.month+"."+parts.year+" · "+parts.hour+":"+parts.minute+":"+parts.second;
+  }
   function fmt(item){
     return item&&item.valid?pretty(item.number)+(item.unit?" "+item.unit:""):"—";
   }
@@ -77,6 +105,63 @@
     const stamp=date(value);if(!stamp)return value?"Некоректна дата":"Немає часу вимірювання";
     const fraction=stamp.slice(20,26);
     return preciseKyivFormat.format(new Date(stamp))+(fraction!=="000000"?"."+fraction:"");
+  }
+  // UI diagnostic thresholds are independent of the server's wire-evidence
+  // thresholds. They never affect pairedBalance/topologyBalance acceptance.
+  const DEFAULT_UI_BALANCE=Object.freeze({warnPct:2,dangerPct:5,floorKw:.05});
+  function uiBalanceSettings(value){
+    const v=value&&typeof value==="object"?value:{};
+    const warn=NUM(v.warnPct),danger=NUM(v.dangerPct),floor=NUM(v.floorKw);
+    if(warn===null||danger===null||floor===null||warn<0||danger<=warn||danger>100||floor<0||floor>240)return {...DEFAULT_UI_BALANCE};
+    return {warnPct:warn,dangerPct:danger,floorKw:floor};
+  }
+  function uiBalanceReview(balance,settings){
+    const p=uiBalanceSettings(settings);
+    if(balance?.state!=="available")return {severity:"missing",pct:null,settings:p};
+    const r=NUM(balance.residual),incoming=NUM(balance.incoming);
+    if(r===null||incoming===null||incoming<0)return {severity:"missing",pct:null,settings:p};
+    const pct=incoming>0?100*r/incoming:null;
+    const severity=(r===0||Math.abs(r)<p.floorKw)?"normal":pct===null?"warning":Math.abs(pct)<=p.warnPct?"normal":Math.abs(pct)<=p.dangerPct?"warning":"danger";
+    return {severity,pct,settings:p};
+  }
+  function uiBalanceParts(balance,fallbackTotals){
+    if(balance?.state!=="available")return null;
+    const t=balance.totals||fallbackTotals;
+    if(!t)return null;
+    const pv=NUM(t.pv_power),load=NUM(t.load_power),bat=NUM(t.battery_power),grid=NUM(t.grid_power);
+    if([pv,load,bat,grid].some(v=>v===null)||pv<0||load<0)return null;
+    const gen=balance.generator_source==="master_only"?NUM(t.generator_power):null;
+    if(balance.generator_source==="master_only"&&gen===null)return null;
+    const incoming=[["pv","Сонце",pv],["battery","Розряд АКБ",Math.max(0,bat)],["grid","Імпорт",Math.max(0,grid)],["generator","Генератор",gen===null?null:Math.max(0,gen)]];
+    const outgoing=[["load","Офіс",load],["battery","Заряд АКБ",Math.max(0,-bat)],["grid","Експорт",Math.max(0,-grid)],["generator","Генератор · зворотний потік",gen===null?null:Math.max(0,-gen)]];
+    const total=items=>items.reduce((sum,[,,v])=>sum+(v??0),0);
+    if(Math.abs(total(incoming)-balance.incoming)>1e-7||Math.abs(total(outgoing)-balance.outgoing)>1e-7)return null;
+    return {incoming,outgoing};
+  }
+  // Only the fixed MASTER phase report is a source for local voltage
+  // presence. Keep physical power and voltage evidence independent.
+  function uiVerifiedReading(snap,slot,key,units){
+    const d=snap?.sources?.find(x=>x.slot===slot)?.device,r=read(d?.values,key,d);
+    const age=snap?.now_utc_ms-Date.parse(r.observed_at_utc);
+    return {...r,valid:!d?.telemetry_error&&r.valid&&r.physical_source&&r.register_verified&&r.reported_quality==="good"&&units.includes(r.unit)&&Number.isFinite(age)&&age>=-1000&&age<=120000};
+  }
+  function uiPhaseState(snap,prefix){
+    const readings=[1,2,3].map(n=>uiVerifiedReading(snap,1,prefix+"_l"+n+"_voltage",["В","V"]));
+    const valid=readings.every(r=>r.valid&&r.number>=0);
+    const aligned=valid&&readings.every(r=>r.observed_at_utc===readings[0].observed_at_utc);
+    // Existing Grid diagnostics use <=30 V and 180–260 V. These are
+    // diagnostic voltage windows, not a declaration of grid compliance.
+    if(!aligned)return {state:"unknown",readings,at:null};
+    const low=readings.filter(r=>r.number<=30).length;
+    return {state:low===3?"all_low":low>0?"partial_low":readings.every(r=>r.number>=180&&r.number<=260)?"present":"outside_window",readings,at:readings[0].observed_at_utc};
+  }
+  function uiMpptComparison(snap,slot,trackers){
+    const connected=(trackers||[]).filter(t=>t.slot===slot&&t.strings>0);
+    const total=uiVerifiedReading(snap,slot,"pv_power",["кВт","kW"]);
+    const values=connected.map(t=>uiVerifiedReading(snap,slot,"pv"+t.mppt+"_power",["кВт","kW"]));
+    if(!connected.length||!total.valid||total.number<0||values.some(r=>!r.valid||r.number<0||r.observed_at_utc!==total.observed_at_utc))return null;
+    const sum=values.reduce((s,r)=>s+r.number,0);
+    return {sum,total:total.number,residual:sum-total.number,at:total.observed_at_utc};
   }
   function readingFreshness(item,now){
     const stamps=Array.isArray(item?.sample_times_utc)?item.sample_times_utc:[item?.observed_at_utc];
@@ -1346,11 +1431,59 @@
       playbackSpeed:[600,1200,2400].includes(p.playbackSpeed)?p.playbackSpeed:1200
     };
   }
+  // Existing server forecast: whole UTC hours; each kw is the mean
+  // estimated power of that hour. Do not extend a missing forecast hour.
+  const forecastDayFmt=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"});
+  function forecastDay(t){const p=Object.fromEntries(forecastDayFmt.formatToParts(new Date(t)).map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day;}
+  function uiForecastDays(data,now){
+    const invalid={state:"unavailable",days:[],hours:[],updated:null};
+    if(!Number.isFinite(now)||!["available","weather_only"].includes(data?.state))return invalid;
+    const updated=Date.parse(data.updated_at_utc);
+    if(!Number.isFinite(updated)||updated>now+60000)return invalid;
+    // Open-Meteo server cache TTL is 1800 seconds. MET Norway honors
+    // HTTP Expires/304 on server and returns no stale fallback after errors.
+    const stale=data.provider==="Open-Meteo"&&now-updated>=1800000;
+    const today=forecastDay(now),tomorrow=new Date(today+"T12:00:00Z");tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
+    const dates=[today,tomorrow.toISOString().slice(0,10)],validSlotRows=rows=>{
+      const out=new Map(),duplicates=new Set();
+      for(const h of Array.isArray(rows)?rows:[]){
+        const a=Date.parse(h.start_utc),z=Date.parse(h.end_utc);
+        if(!Number.isFinite(a)||!Number.isFinite(z)||z-a!==3600000||a%3600000!==0||a<now||!dates.includes(forecastDay(a)))continue;
+        if(out.has(a)){duplicates.add(a);continue;}
+        out.set(a,h);
+      }
+      for(const a of duplicates)out.delete(a);
+      return out;
+    };
+    const weather=validSlotRows(data.weather?.hours),arrayMaps=[1,2].map(slot=>{
+      const rows=(Array.isArray(data.arrays)?data.arrays:[]).filter(a=>Number(a.slot)===slot);
+      return rows.length===1?validSlotRows(rows[0].hours):new Map();
+    });
+    const availableKeys=[...new Set([...weather.keys(),...arrayMaps.flatMap(m=>[...m.keys()])])].sort((a,b)=>a-b),keys=[];
+    if(availableKeys.length)for(let t=availableKeys[0];t<=availableKeys.at(-1);t+=3600000)keys.push(t);
+    const power=(m,t)=>{const n=NUM(m.get(t)?.kw);return n!==null&&n>=0?n:null;};
+    const hours=keys.map(t=>{const pv1=power(arrayMaps[0],t),pv2=power(arrayMaps[1],t);return {start:t,end:t+3600000,pv1,pv2,total:pv1!==null&&pv2!==null?pv1+pv2:null};});
+    const field=(rows,key)=>rows.map(h=>NUM(h[key])).filter(v=>v!==null);
+    const sum=v=>v.length?v.reduce((a,b)=>a+b,0):null,mean=v=>v.length?sum(v)/v.length:null,max=v=>v.length?Math.max(...v):null,min=v=>v.length?Math.min(...v):null;
+    const days=dates.map(date=>{
+      const expected=[];const utc=Date.parse(date+"T00:00:00Z");
+      for(let t=utc-6*3600000;t<utc+30*3600000;t+=3600000)if(forecastDay(t)===date)expected.push(t);
+      const remaining=expected.filter(t=>t>=now).length,rows=[...weather].filter(([t])=>forecastDay(t)===date).map(([,h])=>h);
+      const dailyHours=hours.filter(h=>forecastDay(h.start)===date);
+      const temp=field(rows,"temperature_2m"),cloud=field(rows,"cloud_cover"),precip=field(rows,"precipitation"),wind=field(rows,"wind_speed_10m"),snow=field(rows,"snowfall"),gti=field(rows,"global_tilted_irradiance");
+      const pv1=dailyHours.map(h=>h.pv1).filter(v=>v!==null),pv2=dailyHours.map(h=>h.pv2).filter(v=>v!==null),common=dailyHours.map(h=>h.total).filter(v=>v!==null);
+      return {date,expected:expected.length,remaining,weatherHours:rows.length,pv1Hours:pv1.length,pv2Hours:pv2.length,commonHours:common.length,
+        tempMin:min(temp),tempMax:max(temp),cloud:mean(cloud),precip:sum(precip),wind:max(wind)===null?null:max(wind)/3.6,snow:sum(snow),gti:sum(gti)===null?null:sum(gti)/1000,
+        coverage:{temp:temp.length,cloud:cloud.length,precip:precip.length,wind:wind.length,snow:snow.length,gti:gti.length},
+        pv1:sum(pv1),pv2:sum(pv2),total:sum(common)};
+    });
+    return {state:stale||!keys.length?"stale":"available",days,hours,updated,provider:data.provider||null};
+  }
   function overviewModulePreferences(input){
     const p=input&&typeof input==="object"&&!Array.isArray(input)?input:{};
-    return {order:p.order==="energy-first"?"energy-first":"weather-first",
+    return {order:p.order==="weather-first"?"weather-first":"energy-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

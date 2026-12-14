@@ -783,7 +783,11 @@ class Handler(BaseHTTPRequestHandler):
             hours=[{"start_utc":"2025-01-01T01:00:00Z","end_utc":"2025-01-01T02:00:00Z","gti_w_m2":0,"specific_kwh_kwp":0,"kw":None},{"start_utc":"2025-01-01T02:00:00Z","end_utc":"2025-01-01T03:00:00Z","gti_w_m2":500,"specific_kwh_kwp":.4,"kw":None}]
             self.reply({"state":"available","provider":"Open-Meteo","common_hours":2,"complete":False,"updated_at_utc":"2025-01-01T00:00:00Z","arrays":[{"slot":slot,"tilt":60,"azimuth":220,"specific_kwh_kwp":.4,"coverage_hours":2,"estimated_kwh":None,"hours":hours} for slot in (1,2)],"estimated_kwh":None})
         elif path == "/api/v1/solar-forecast":
-            self.reply({"state":"available","arrays":[{"slot":i,"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","kw":float(hour-7)*i} for hour in range(8,11)]} for i in (1,2)],"common_hours":3,"estimated_kwh":18,"updated_at_utc":MEASURED,"weather":{"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","end_utc":f"2026-11-27T{hour+1:02d}:00:00Z","temperature_2m":2,"cloud_cover":40,"global_tilted_irradiance":150} for hour in range(8,11)],"summary":{"temperature_min_c":2,"temperature_max_c":2,"cloud_mean_pct":40,"coverage":{"temperature_2m":3,"cloud_cover":3}}}})
+            now=datetime.now(timezone.utc)
+            start=now.replace(minute=0,second=0,microsecond=0)+timedelta(hours=1)
+            iso=lambda t:t.isoformat().replace("+00:00","Z")
+            hours=[{"start_utc":iso(start+timedelta(hours=i)),"end_utc":iso(start+timedelta(hours=i+1))} for i in range(3)]
+            self.reply({"state":"available","provider":"Open-Meteo","arrays":[{"slot":slot,"hours":[{**h,"kw":float(i+1)*slot} for i,h in enumerate(hours)]} for slot in (1,2)],"total_kwh":18,"updated_at_utc":iso(now),"weather":{"hours":[{**h,"temperature_2m":2,"cloud_cover":40,"global_tilted_irradiance":150,"wind_speed_10m":3.6,"precipitation":0,"snowfall":0} for h in hours],"summary":{"temperature_min_c":2,"temperature_max_c":2,"cloud_mean_pct":40,"coverage":{"temperature_2m":3,"cloud_cover":3}}}})
         elif path == "/api/v1/energy/profile":
             mode=args.get("period",["day"])[0]
             day=datetime.fromisoformat(args.get("date",["2026-11-25"])[0]+"T00:00:00+02:00")
@@ -1288,15 +1292,15 @@ def check_pv_topology(browser, base, server):
                 diagram.locator("[data-node=generator]").click()
                 assert page.locator("[data-generator-detail]").count()==2
                 assert "Generator Input" in page.get_by_role("dialog").inner_text()
-                assert "1,5 кВт" in page.locator('[data-generator-detail="1"]').inner_text()
-                assert "0 кВт" in page.locator('[data-generator-detail="2"]').inner_text()
+                assert "1,500 кВт" in page.locator('[data-generator-detail="1"]').inner_text()
+                assert "0,000 кВт" in page.locator('[data-generator-detail="2"]').inner_text()
                 page.keyboard.press("Escape")
                 assert diagram.locator("[data-node=inv1], [data-node=inv2]").count()==2
                 assert diagram.locator("[data-node=load], [data-node=battery], [data-node=grid]").count()==3
                 diagram.locator("[data-node=pv1]").click()
                 assert page.locator("[data-mppt-detail]").count()==2
-                assert "320 В" in page.locator('[data-mppt-detail="1-1"]').inner_text()
-                assert "4 А" in page.locator('[data-mppt-detail="1-1"]').inner_text()
+                assert "320,0 В" in page.locator('[data-mppt-detail="1-1"]').inner_text()
+                assert "4,00 А" in page.locator('[data-mppt-detail="1-1"]').inner_text()
                 page.keyboard.press("Escape")
                 page.get_by_role("button",name="Голограма",exact=True).click()
                 assert diagram.locator("[data-pv-tracker]").count()==3
@@ -1413,8 +1417,22 @@ def run():
                     assert profile.get_attribute("data-energy-interval")=="1", profile.get_attribute("data-energy-interval")
                     # Manual selection of the missing interval must not borrow energy.
                     profile.evaluate("(el)=>el.selectEnergyInterval(2)")
+                    assert gen_page.locator(".rv7-energy-range-info").is_visible()
                     selected=gen_page.locator(".rakurs-energy-selected")
-                    assert selected.locator("strong").first.inner_text().startswith("02:00")
+                    assert selected.locator("strong").first.inner_text().startswith("02:00–03:00")
+                    control=gen_page.locator(".overview-counter-control")
+                    assert control.get_attribute("open") is None
+                    table_details=gen_page.locator(".rakurs-energy-table")
+                    table_details.locator("summary").click()
+                    table=table_details.locator(".rakurs-energy-records table")
+                    assert table.locator("thead tr").count()==2
+                    assert table.locator("tfoot tr").count()==1
+                    assert table.locator("thead tr").first.inner_text().count("Надходження")==1
+                    table.locator("tbody tr").nth(1).get_by_role("button").click()
+                    assert profile.get_attribute("data-energy-interval")=="1"
+                    assert table.locator("tbody tr").nth(1).get_attribute("data-selected")=="true"
+                    table_details.locator("summary").click()
+                    profile.evaluate("(el)=>el.selectEnergyInterval(2)")
                     assert selected.locator(".rakurs-energy-value strong").all_text_contents()==["—"]*6
                     assert balance.get_by_role("heading",name="Енергобаланс",exact=True).count()==1
                     method=balance.locator("details.overview-energy-method-note")
@@ -1423,7 +1441,7 @@ def run():
                     assert "Фізичну межу і знак CT ще не підтверджено" in method.inner_text()
                     method.locator("summary").click()
                     assert "11 із 12 год" in balance.inner_text()
-                    assert "Генератор" in balance.inner_text() and "1 кВт·год" in balance.inner_text()
+                    assert "Генератор" in balance.inner_text() and "1,000 кВт·год" in balance.inner_text()
                     # Confirm supported GEN V1 and an actual V2 archive transition.
                     server.utc_history_grid=True
                     gen_page.goto(base+"/#/trends",wait_until="load")
@@ -1460,7 +1478,7 @@ def run():
                 try:
                     page.goto(base+"/",wait_until="load")
                     assert "Показники не завантажено" in page.locator("body").inner_text()
-                    assert "5,1 кВт" not in page.locator("body").inner_text()
+                    assert "5,100 кВт" not in page.locator("body").inner_text()
                 finally:
                     server.scenario="normal"
                     pwa.close()
@@ -1550,18 +1568,21 @@ def run():
                     assert not legacy_css.intersection(requested_css),requested_css
                     assert not {"rakurs-register-routes.js","rakurs-event-routes.js","rakurs-system-routes.js","rakurs-archive-routes.js","rakurs-equipment-routes.js","rakurs-trend-routes.js","rakurs-parallel-routes.js"}.intersection(requested_css),"Lazy modules must not load on overview"
                     assert not page_errors, page_errors
-                    assert "5,1 кВт" in page.locator(
+                    assert "5,100 кВт" in page.locator(
                         ".rv7 [data-node='pv1'] .rv7-node-value").first.text_content()
-                    assert "5,43 кВт" in page.locator(
+                    assert "5,432 кВт" in page.locator(
                         ".rv7 [data-node='pv2'] .rv7-node-value").first.text_content()
                     assert not has_real_ssr(page), "Trusted SSR should be replaced only by verified twin response"
                     assert page.locator(".rv7-chart-stat").count() == 6
-                    page.wait_for_selector(".overview-weather:not([hidden])")
-                    assert "Погода · 48 годин" in page.locator(".overview-weather").inner_text()
-                    assert page.locator(".overview-weather-metric").count()==3
+                    page.locator(".overview-weather").scroll_into_view_if_needed()
+                    page.wait_for_selector(".overview-weather[data-state=available]")
+                    assert "Погода та сонячна генерація" in page.locator(".overview-weather").inner_text()
+                    assert page.locator(".overview-weather-day").count()==2
+                    assert page.locator(".overview-weather-metric").count()==12
+                    assert page.locator(".overview-forecast-value").count()==6
                     assert page.locator(".overview-weather").evaluate("(el)=>Boolean(document.querySelector(\".v7-host\").compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)")
                     assert page.locator(".overview-weather-link").get_attribute("href")=="#/pv"
-                    assert "40 %" in page.locator(".overview-weather").inner_text()
+                    assert "40,0 %" in page.locator(".overview-weather").inner_text()
                     startup_paths=[urlsplit(path).path for verb,path in server.calls]
                     assert startup_paths.count("/api/v1/parallel/snapshot")==1,startup_paths
                     assert startup_paths.count("/api/v1/parallel")==1,startup_paths
@@ -1590,6 +1611,7 @@ def run():
                     chartbox=page.locator(".rv7-chart-box")
                     original_height=page.locator(".rv7-echarts").evaluate(
                         "el=>echarts.getInstanceByDom(el).getHeight()*2")
+                    chartbox.locator(".rakurs-chart-export summary").click()
                     with page.expect_download() as overview_export:
                         chartbox.get_by_role("button",name="PNG",exact=True).click()
                     exported=overview_export.value
@@ -1608,7 +1630,7 @@ def run():
                     print("RAKURS_V158_OVERVIEW_PV_IDENTITY=PASS")
                     print("RAKURS_V157_OVERVIEW_PNG=PASS")
                     print("RAKURS_DAILY_SHARED_AXIS_ALL_SERIES=PASS")
-                    assert "5,1 кВт" in page.locator(".rv7-chart-stat").first.text_content()
+                    assert "5,100 кВт" in page.locator(".rv7-chart-stat").first.text_content()
                     picker = page.get_by_label("Обраний інвертор")
                     assert picker.is_hidden()
                     assert page.locator("#device-context").is_hidden()
@@ -1700,16 +1722,23 @@ def run():
                 for node in ("battery","load","grid"):
                     target=page.locator(f".rv7-desktop [data-node={node}]")
                     assert target.get_attribute("data-report-issue")=="report_only"
-                    assert target.locator(".rv7-node-estimate text").text_content()=="≈"
+                    assert target.locator(".rv7-node-estimate text").count()==0
+                    assert "Сума звітів · оцінка" in target.get_attribute("aria-label")
+                    assert "Сума звітів · оцінка" in target.locator(":scope > title").all_text_contents()
                     assert target.locator(".rv7-node-conflict").count()==0
                 assert page.locator(".rv7-desktop [data-node=load] .rv7-monitor-label").text_content()=="Офіс"
                 print("RAKURS_V166_OFFICE_AND_ESTIMATE_INDICATORS=PASS")
                 gen=page.locator(".rv7-desktop [data-flow=generator]")
                 assert gen.get_attribute("data-flow-kw")=="1"
                 assert page.locator(".rv7-desktop [data-motion=generator][data-direction=forward]").count()==1
-                assert page.locator(".rv7-desktop [data-node=generator] .rv7-node-value").text_content()=="1 кВт"
+                assert page.locator(".rv7-desktop [data-node=generator] .rv7-node-value").text_content()=="1,000 кВт"
                 assert frame_balance.locator(".rv7-frame-value").count()==3
                 assert frame_balance.get_attribute("data-review")=="true"
+                assert frame_balance.get_attribute("data-severity")=="danger"
+                assert frame_balance.locator(".rv7-frame-group").count()==2
+                assert frame_balance.locator(".rv7-frame-part").count()==8
+                assert frame_balance.locator(".rv7-frame-residual strong").inner_text().startswith("+") or frame_balance.locator(".rv7-frame-residual strong").inner_text().startswith("-")
+                assert page.evaluate("""()=>{const M=RakursV7Model;return M.uiMetric(0,'кВт')==='0,000 кВт'&&M.uiMetric(null,'кВт')==='—'&&M.uiTime('2026-12-14T12:30:15.447387Z')==='14.12.2026 · 14:30:15'&&M.uiBalanceReview({state:'available',incoming:.1,residual:.03},null).severity==='normal'&&M.uiBalanceReview({state:'available',incoming:3,residual:.12},null).severity==='warning'&&M.uiBalanceReview({state:'available',incoming:3,residual:.36},null).severity==='danger';}""")
                 assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and
                            parse_qs(urlsplit(path).query).get("paired")==["1"] for verb,path in server.calls)
                 # Verify in-place refresh using the actual route and a shortened
@@ -3562,22 +3591,22 @@ def run():
                     page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                     controls=page.locator(".overview-module-settings")
                     controls.locator("summary").click()
-                    page.get_by_label("Порядок додаткових блоків").select_option("energy-first")
+                    page.get_by_label("Порядок додаткових блоків").select_option("weather-first")
                     page.get_by_label("Показувати енергопрофіль").uncheck()
                     assert page.locator(".rakurs-energy-section").is_hidden()
                     assert page.locator(".rv7 [data-node='pv1']").count()==2
                     page.reload(wait_until="load");wait_rendered(page)
                     controls=page.locator(".overview-module-settings")
                     controls.locator("summary").click()
-                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="energy-first"
+                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="weather-first"
                     assert not page.get_by_label("Показувати енергопрофіль").is_checked()
                     assert page.locator(".rakurs-energy-section").is_hidden()
-                    assert page.evaluate("()=>!!(document.querySelector('.rakurs-energy-section').compareDocumentPosition(document.querySelector('.overview-weather-host'))&Node.DOCUMENT_POSITION_FOLLOWING)")
+                    assert page.evaluate("()=>!!(document.querySelector('.overview-weather-host').compareDocumentPosition(document.querySelector('.rakurs-energy-section'))&Node.DOCUMENT_POSITION_FOLLOWING)")
                     page.get_by_label("Показувати енергопрофіль").check()
                     page.locator(".rakurs-energy-section").scroll_into_view_if_needed()
                     page.locator(".product-energy-profile[data-engine=echarts]").wait_for()
                     controls.get_by_role("button",name="Відновити додаткові блоки").click()
-                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="weather-first"
+                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="energy-first"
                     assert page.get_by_label("Показувати енергопрофіль").is_checked()
                     assert page.get_by_label("Показувати блок погоди").is_checked()
                     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
@@ -3649,9 +3678,11 @@ def run():
                     page.get_by_label("Порівняти попередній період").check()
                     section.get_by_text("Порівняння з попереднім періодом",exact=True).wait_for()
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
+                    section.locator(".product-energy-profile .rakurs-chart-export summary").click()
                     with page.expect_download() as download:
                         section.get_by_role("button",name="PNG",exact=True).click()
                     assert download.value.suggested_filename.endswith(".png")
+                    section.locator(".product-energy-profile .rakurs-chart-export:not([open]) summary").click()
                     with page.expect_download() as csv_download:
                         section.get_by_role("button",name="CSV · завантажені дані графіка",exact=True).click()
                     import csv as csv_module
@@ -3666,6 +3697,7 @@ def run():
                     section.screenshot(path=str(OUT/f"energy_profile_{width}.png"))
                     page.get_by_label("Період профілю енергії").select_option("year")
                     page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===12")
+                    section.locator(".overview-counter-control summary").click()
                     section.get_by_text("Нев’язка енергобалансу",exact=True).wait_for()
                     section.get_by_text("Порівняння з попереднім періодом",exact=True).wait_for()
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
@@ -3684,10 +3716,11 @@ def run():
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==0
                     assert section.locator(".rakurs-energy-table summary").is_visible()
                     assert "Інтервали з придатними даними: 0" in section.locator(".rakurs-energy-coverage").inner_text()
-                    section.locator(".rakurs-energy-table summary").click()
+                    assert section.locator(".overview-energy-quality").get_attribute("open") is None
+                    section.locator(".overview-energy-quality summary").click()
                     assert section.locator(".rakurs-energy-coverage-table tr").count()==8
                     assert section.locator(".rakurs-energy-coverage-table").get_by_text("Майбутні",exact=True).count()==1
-                    section.locator(".rakurs-energy-table summary").click()
+                    section.locator(".overview-energy-quality summary").click()
                     section.screenshot(path=str(OUT/f"energy_empty_{width}.png"))
                     server.scenario="normal"
                     section.get_by_role("button",name="Попередній місяць",exact=True).click()
@@ -3949,7 +3982,7 @@ def run():
                     if scenario == "d2-down":
                         assert "—" in page.locator(
                             ".rv7-mobile [data-node='pv2'] .rv7-node-value").text_content()
-                        assert "5,1 кВт" in page.locator(
+                        assert "5,100 кВт" in page.locator(
                             ".rv7-mobile [data-node='pv1'] .rv7-node-value").text_content()
                         assert page.locator(".rv7-warnings").count() == 1
                         page.get_by_role("tab", name="Інженерний режим").click()
@@ -3959,7 +3992,7 @@ def run():
                         assert "—" in page.locator(
                             ".rv7-mobile [data-node='pv1'] .rv7-node-value").text_content()
                     else:
-                        assert "5,1 кВт" in page.locator(
+                        assert "5,100 кВт" in page.locator(
                             ".rv7-mobile [data-node='pv1'] .rv7-node-value").text_content()
                     context.close()
                     print("V7_INTEGRATED_" + scenario.upper() + "=PASS")

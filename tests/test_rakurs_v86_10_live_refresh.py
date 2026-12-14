@@ -53,13 +53,13 @@ if __name__ == "__main__":
             assert status.inner_text()=="Дані неповні"
             assert status.get_attribute("title")=="Свіжі окремі звіти · немає повного пакета"
             assert page.locator(".rv7-collector-state").inner_text()=="Опитування активне"
-            assert page.locator('[data-kpi=load] strong').inner_text()=="1,25 кВт"
+            assert page.locator('[data-kpi=load] strong').inner_text()=="1,250 кВт"
             assert page.evaluate("frameCalls")==0
             assert page.evaluate("""()=>RakursV7.updateDevices(document.querySelector('#host'),
               fixtureDevices.map((d,i)=>({...d,values:{...d.values,load_power:{...d.values.load_power,
               value_decimal:i?9:1.35}}})),fixtureStatus)""")
             page.wait_for_function("RakursV7.canAutoRefresh()")
-            assert page.locator('[data-kpi=load] strong').inner_text()=="1,35 кВт"
+            assert page.locator('[data-kpi=load] strong').inner_text()=="1,350 кВт"
             assert page.evaluate("frameCalls")==0
             slider=page.locator('.rv7-time-control input[type=range]')
             slider.evaluate("el=>el.dispatchEvent(new Event('input',{bubbles:true}))")
