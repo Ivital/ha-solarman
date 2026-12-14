@@ -11,9 +11,9 @@
 | Пріоритет | Відкрито | Частково | Очікує фізичного підтвердження | Перевірено на сервері | Разом |
 |---|---:|---:|---:|---:|---:|
 | Критичний | 0 | 50 | 0 | 13 | 63 |
-| Високий | 28 | 105 | 3 | 23 | 159 |
+| Високий | 26 | 107 | 3 | 23 | 159 |
 | Середній | 7 | 14 | 0 | 7 | 28 |
-| Усього | 35 | 169 | 3 | 43 | 250 |
+| Усього | 33 | 171 | 3 | 43 | 250 |
 
 Бракує 84 формулювань у межах №1–334 і ще 20 для №335–354. №355–830 подано лише за групами. Обчислювати відсоток готовності за 830 номерами некоректно.
 
@@ -474,3 +474,7 @@ Next #302: compare all tracked static and template blobs with installed web file
 #235 installed aa03a8db, both main CI 49176572975/49176572982 success, web backup /var/backups/rakurs-web.LE4GHlw7, browser 14 fields and 7 comparisons, 60 s each, zero blocked/errors. Physical protection and reconnect not verified; G7 remains open.
 
 Targeted #286,305–308 inventory at 28323b29 aborted in existing physical_metadata_reports: MySQL read timeout 2013, then rollback on disconnected socket produced InterfaceError 0. No completed field results. Candidate resolves catalog IDs, uses explicitly bound primary-key latest-good-decoder branches, then retains exact evidence checks and existing projections. SQL execution budget 2500 ms, no increase of socket timeout. Preflight evaluates only reviewed candidate function in a separate diagnostic process with read-only transaction; no deployed files or services changed. Full physical semantics and query performance pending live evidence.
+
+## 14.12.2026 · device diagnostic projection
+
+Read-only preflight RAKURS-V166-METADATA-PREFLIGHT-20261214-085205.log: 42/42 fresh active fields, 4 expected inactive SLAVE BMS fields; 27 same-capture metadata projections, serial 2/2, masks 6/6, optimized reads 66.66/1132.44 ms. Main d9a3f15b CI 49231400372/49231400261 success and deployed PASS, RAKURS-V166-WEB-20261214-090324.log backup /var/backups/rakurs-web.FKToihYp. Candidate #286/305–308 adds on-demand per-field evidence in existing inverter/BMS sections, no initial extra request, distinct transport/configured address, complete HEX masks with BigInt bit parity, unknown states preserved, reference dictionary not verified against firmware, no physical state or atomic snapshot claims. G7 open; browser acceptance pending.
