@@ -316,9 +316,9 @@
   ctx.drawImage(image,0,h);
   return canvas.toDataURL("image/png");
  }
- function chartActions(host,getChart,filename="rakurs-chart",resetZoom=null,zoomBy=null,csv=null,resetLegend=null,context=null){
+ function chartActions(host,getChart,filename="rakurs-chart",resetZoom=null,zoomBy=null,csv=null,resetLegend=null,context=null,compact=false){
   const row=document.createElement("div");row.className="rakurs-chart-actions";
-  const button=(label,action)=>{const b=document.createElement("button");b.type="button";b.className="rv7-range rakurs-chart-action";b.textContent=label;b.onclick=action;row.appendChild(b);return b;};
+  const button=(label,action,parent=row)=>{const b=document.createElement("button");b.type="button";b.className="rv7-range rakurs-chart-action";b.textContent=label;b.onclick=action;parent.appendChild(b);return b;};
   const status=document.createElement("span");status.setAttribute("role","status");status.className="subtle";
   const full=button("На весь екран",async()=>{
    try{if(document.fullscreenElement===host){await document.exitFullscreen();return;}
@@ -328,7 +328,8 @@
   // Host-local listener: removed with its chart, never retained by document.
   const fullscreenState=()=>{
    const active=document.fullscreenElement===host;
-   full.textContent=active?"Вийти з повного екрана":"На весь екран";
+   full.textContent=compact?(active?"⊡":"⛶"):active?"Вийти з повного екрана":"На весь екран";
+   full.title=active?"Вийти з повного екрана":"На весь екран";
    full.setAttribute("aria-label",active?"Вийти з повноекранного графіка":"Повноекранний графік");
    full.setAttribute("aria-pressed",String(active));
    if(active)status.textContent="";
@@ -336,17 +337,21 @@
   host.addEventListener("fullscreenchange",fullscreenState);
   fullscreenState();
   if(zoomBy){
-   button("＋",()=>{if(getChart())zoomBy(.5);}).setAttribute("aria-label","Збільшити масштаб");
-   button("−",()=>{if(getChart())zoomBy(2);}).setAttribute("aria-label","Зменшити масштаб");
+   const plus=button("＋",()=>{if(getChart())zoomBy(.5);});plus.setAttribute("aria-label","Збільшити масштаб");plus.title="Збільшити масштаб";
+   const minus=button("−",()=>{if(getChart())zoomBy(2);});minus.setAttribute("aria-label","Зменшити масштаб");minus.title="Зменшити масштаб";
   }
-  if(resetZoom)button("Скинути масштаб",()=>{if(getChart())resetZoom();});
+  if(resetZoom){const b=button(compact?"↺":"Скинути масштаб",()=>{if(getChart())resetZoom();});b.setAttribute("aria-label","Скинути масштаб");b.title="Скинути масштаб";}
+  const menu=compact?document.createElement("details"):null;
+  const exportParent=menu||row;
+  if(menu){menu.className="rakurs-chart-export";const summary=document.createElement("summary");summary.textContent="⇩";summary.setAttribute("aria-label","Експорт графіка");summary.title="Експорт CSV / PNG";menu.appendChild(summary);row.appendChild(menu);}
   button("PNG",async()=>{
    try{const chart=getChart();if(!chart){status.textContent="Графік ще не готовий до експорту.";return;}const info=typeof context==="function"?context():context;const a=document.createElement("a");a.download=(info?.filename||filename)+".png";
     a.href=await contextualPNG(chart,info||{title:"RAKURS · "+filename});a.click();}
    catch(_error){status.textContent="Не вдалося експортувати графік.";}
-  });
+   if(menu)menu.open=false;
+  },exportParent);
   if(csv){
-   const exportButton=button("CSV",()=>{try{downloadCSV(filename,csv());status.textContent="CSV: завантажені дані графіка (усі серії, без інтерполяції).";}catch(_error){status.textContent="Не вдалося експортувати CSV.";}});
+   const exportButton=button("CSV",()=>{try{downloadCSV(filename,csv());status.textContent="CSV: завантажені дані графіка (усі серії, без інтерполяції).";}catch(_error){status.textContent="Не вдалося експортувати CSV.";}if(menu)menu.open=false;},exportParent);
    exportButton.setAttribute("aria-label","CSV · завантажені дані графіка");
    exportButton.title="Усі завантажені серії; масштаб і легенда не фільтрують CSV. Для повного архіву використовуйте Архів.";
   }
@@ -476,7 +481,7 @@
   const canvas=document.createElement("div");canvas.className="product-echarts-canvas";host.appendChild(canvas);
   const names=metrics.map(m=>m[1]),prefKey=config.preferenceKey||"energy-profile";
   let chart=null,disposed=false,selected=config.initialIndex??config.buckets.length-1,legendSelection=loadLegend(prefKey,names),zoom=null;
-  function choose(index){if(index<0||index>=config.buckets.length)return;selected=index;host.dataset.energyInterval=String(index);chart?.setOption({series:[{id:metrics[0][0],markLine:{data:[{xAxis:String(index)}]}}]});config.onSelect?.(index);}
+  function choose(index,operator=true){if(!Number.isInteger(index)||index<0||index>=config.buckets.length)return;selected=index;host.dataset.energyInterval=String(index);chart?.setOption({series:[{id:metrics[0][0],markLine:{data:[{xAxis:String(index)}]}}]});config.onSelect?.(index,operator);}
   host.selectEnergyInterval=choose;host.dataset.energyInterval=String(selected);
   const legend=document.createElement("div");legend.className="rakurs-energy-legend";legend.setAttribute("aria-label","Серії енергопрофілю");
   for(const [key,name] of metrics){
@@ -493,12 +498,13 @@
    chart.dispatchAction({type:"dataZoom",...zoomWindow(z.start,z.end,factor,100/config.buckets.length)});
   };
   const exportInfo=exportContext(metrics.map(([key,label])=>({key,label})), "кВт·год",Date.parse(config.buckets[0].start)*1000,Date.parse(config.buckets.at(-1).end)*1000,config.route||"energy-profile");
-  host.appendChild(chartActions(host,()=>chart,exportInfo.filename,()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});},zoomBy,config.csv||(()=>energyCSV(config.buckets)),resetLegend,exportInfo));
+  host.appendChild(chartActions(host,()=>chart,exportInfo.filename,()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});},zoomBy,config.csv||(()=>energyCSV(config.buckets)),resetLegend,exportInfo,config.route==="overview"));
   function redraw(){
    if(!chart)return;
    const dark=document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
    const labels=config.buckets.map((b,i)=>String(i));
-   const labelAt=i=>{const b=config.buckets[Number(i)];if(!b)return "";return config.buckets.some((x,j)=>j!==Number(i)&&x.label===b.label)?b.local_key:b.label;};
+   const duplicates=new Set(),seen=new Set();for(const b of config.buckets){if(seen.has(b.label))duplicates.add(b.label);seen.add(b.label);}
+   const labelAt=i=>{const b=config.buckets[Number(i)];if(!b)return "";return duplicates.has(b.label)?b.local_key:b.label;};
    const series=metrics.map(([key,name,,sign])=>({
     name,id:key,type:"bar",stack:"energy",stackStrategy:"samesign",barMaxWidth:28,
     itemStyle:{color:energyColor(key,dark)},data:config.buckets.map(b=>{
@@ -677,5 +683,5 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,linkedZoom,csvCell,seriesCSV,energyCSV,exportContext,previewColumns,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
+ return Object.freeze({canonical,micros,points,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,linkedZoom,csvCell,seriesCSV,energyCSV,downloadCSV,exportContext,previewColumns,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });
