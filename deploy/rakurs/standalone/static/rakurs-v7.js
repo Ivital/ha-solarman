@@ -841,12 +841,29 @@
     }
     return stat;
    });
-   time.replaceChildren(h("div","rv7-chart-date",M.uiTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
+   time.replaceChildren(h("div","rv7-chart-date",(explicitSelection?"Архівний кадр · ":"Координата графіка · ")+M.uiTime(chosenTime)),put(h("div","rv7-chart-stats"),...active));
+    // In explicit archive mode the cards represent the selected frame, not
+    // the independent chart interval means. Plot samples remain unchanged.
+    function paintFrameCards(frame){
+     present.forEach((line,i)=>{
+      const r=frame?(line.id==="battery"?M.overviewReading(frame,"battery_power"):
+        line.id==="soc"?frame.reports.battery_soc.reading:source(frame,line.id)):null;
+      const stat=active[i],value=stat.querySelector("strong");
+      if(value)value.textContent=M.uiReading(r);
+      activateArchiveCard(stat,line,null);
+      if(r?.valid){
+       const stamps=r.sample_times_utc||[r.observed_at_utc].filter(Boolean);
+       stat.title=stamps.length?"Час джерела: "+stamps.map(M.uiTime).join(" / "):"Час джерела невідомий";
+       if(!line.common&&!line.paired&&line.device?.device_key&&r.observed_at_utc&&r.device_key===line.device.device_key)
+        activateArchiveCard(stat,line,{number:r.number,timestamp:r.observed_at_utc});
+      }
+     });
+    }
    const frameToken=++frameRevision,selectedStamp=chosenTime;
    if(explicitSelection&&typeof onFrame==="function"){
     const pairContext={requested:typeof config.pairedHistoryLoader==="function",strict:activePaired,
       pair:activePaired?M.archivePairAt(activePairReport,selectedStamp):null};
-    onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired),typeof config.frameLoader==="function",pairContext);
+    paintFrameCards(onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired),typeof config.frameLoader==="function",pairContext));
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
     if(typeof config.frameLoader==="function"){
@@ -855,12 +872,11 @@
      Promise.all([loadExactFrame(selectedStamp).catch(()=>null),pairRequest]).then(([result,pair])=>{
       if(cancelled())return;
       const context={...pairContext,pair};
-      if(!result){onFrame(selectedStamp,[],false,context);historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";return;}
+      if(!result){paintFrameCards(onFrame(selectedStamp,[],false,context));historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";return;}
       const exact=series.filter(l=>l.device).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];const tracker=/^pv[12]_(power|voltage|current)$|^generator_|^grid_l[123]_voltage$|^bms_/.test(l.key);const points=result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points;return {...l,points:tracker?points.map(p=>({...p,tracker_verified:r?.archive_evidence_state==="recorded"&&r?.ingest_source==="rakurs_verified_decoder"&&r?.quality==="good"&&Number.isSafeInteger(r.cursor_lag_us)&&r.cursor_lag_us>=0&&r.cursor_lag_us<=90000000})):points};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
-      onFrame(selectedStamp,[...exact,...outputs],false,context);
-      present.forEach((line,i)=>{if(line.common||line.paired)return;const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);activateArchiveCard(active[i],line,r);});
-     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision){onFrame(selectedStamp,[],false,pairContext);historyError.textContent="Архівний кадр недоступний. Показано лише точки графіка.";}});
+      paintFrameCards(onFrame(selectedStamp,[...exact,...outputs],false,context));
+     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision){paintFrameCards(onFrame(selectedStamp,[],false,pairContext));historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";}});
     }
    }else if(!explicitSelection)onRestore?.();
    function select(index){
@@ -1134,7 +1150,8 @@
    motion.type="button";motion.setAttribute("aria-pressed",String(motionEnabled));
    motion.setAttribute("aria-label","Анімація енергопотоків");
    motion.addEventListener("click",()=>{motionEnabled=!motionEnabled;savePreferences();app.classList.toggle("rv7-motion-paused",!motionEnabled);motion.setAttribute("aria-pressed",String(motionEnabled));motion.textContent=motionEnabled?"Пауза руху":"Увімкнути рух";syncMotion();});
-   const frameMeta=h("span","rv7-card-meta",snap.data_state==="live"?"Поточний стан":"Збережений стан");frameMeta.setAttribute("aria-hidden","true");
+   const frameCaption=frame=> (frame.data_state==="live"?"Поточні дані":frame.data_state==="archive"?"Останній збережений кадр":"Немає кадру")+(frame.updated_at_utc?" · "+M.uiTime(frame.updated_at_utc):"");
+    const frameMeta=h("span","rv7-card-meta",frameCaption(snap));
    const stylePicker=h("div","rv7-scene-picker");stylePicker.setAttribute("role","group");stylePicker.setAttribute("aria-label","Стиль енергосхеми");
    const styleButtons=[];
    for(const [value,label] of [["standard","Основний"],["holo","Голограма"]]){
@@ -1205,6 +1222,24 @@
     }else{
       note.textContent=balance.archive||balance.paired?"Недостатньо даних для балансу з генератором":reasons[balance.state]||"Недостатньо даних";
       frameQuality.title=balance.archive?"Немає підтвердженого пакета для вибраної координати або попереднього завершеного пакета в межах 15 с.":balance.paired?"Баланс не розраховано без свіжого повного парного набору.":"Баланс не розраховано без точного спільного кадру або повної вибірки свіжих фізичних звітів у межах 30 с.";
+       // Preserve the balance layout for an unavailable complete frame.
+       // Do not manufacture totals or a residual.
+       const readings=h("div","rv7-frame-values");
+       for(const [name,parts] of [
+        ["Надходження",[["pv","Сонце"],["battery","Розряд АКБ"],["grid","Імпорт"],["generator","Генератор"]]],
+        ["Використання",[["load","Офіс"],["battery","Заряд АКБ"],["grid","Експорт"],["generator","Генератор · зворотний потік"]]]
+       ]){
+        const group=h("div","rv7-frame-value rv7-frame-group");
+        group.appendChild(h("small","rv7-frame-group-name",name));
+        for(const [tone,part] of parts){
+         const row=h("div","rv7-frame-part"),dot=h("i","");dot.dataset.balanceTone=tone;
+         put(row,put(h("span","rv7-frame-part-name"),dot,h("span","",part)),h("span","","—"));group.appendChild(row);
+        }
+        group.appendChild(put(h("div","rv7-frame-total"),h("small","","Разом"),metric("—")));
+        readings.appendChild(group);
+       }
+       readings.appendChild(put(h("div","rv7-frame-value rv7-frame-residual"),h("small","","Нев’язка"),metric("—","rv7-residual-numbers")));
+       frameQuality.appendChild(readings);
     }
     // Expire even when the next network refresh fails. No archive substitution.
     if(balance.paired&&!balance.archive&&balance.state==="available"){
@@ -1219,7 +1254,7 @@
     paintStatus(statuses.firstChild,displayed);
     const mobile=diagram(displayed,show,true,sceneMode,config.pvTopology);
     const pv=displayed.sources.map(item=>item.reading);
-    const sum=pv.length===2&&(displayed.archive_pair||displayed.live_pair||displayed.show_aggregate_pv||pv.every(item=>item.valid&&item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc&&item.unit===pv[0].unit))?overviewFmt(displayed,{...pv[0],number:pv[0].number+pv[1].number}):"—";
+    const sum=pv.length===2&&pv.every(item=>item.valid&&Number.isFinite(item.number)&&item.number>=0&&item.unit===pv[0].unit)&&(displayed.archive_pair||displayed.live_pair||displayed.show_aggregate_pv||pv.every(item=>item.observed_at_utc&&item.observed_at_utc===pv[0].observed_at_utc))?overviewFmt(displayed,{...pv[0],number:pv[0].number+pv[1].number}):"—";
     solarTotal.textContent="Сонце разом · "+sum;
     const batteryReading=M.overviewReading(displayed,"battery_power"),gridReading=M.overviewReading(displayed,"grid_power"),loadReading=M.overviewReading(displayed,"load_power");
     const batteryMagnitude=batteryReading.valid?overviewFmt(displayed,{...batteryReading,number:pairedEstimate(batteryReading)||batteryReading.report_only?batteryReading.number:Math.abs(batteryReading.number)}):"—";
@@ -1295,12 +1330,13 @@
     paint();
     diagramCard.querySelector(".rv7-card-meta").textContent=
       "Архів · "+M.uiTime(timestamp);
+    return displayed;
    },()=>{
     displayed=snap;if(snap.updated_at_utc)config.onArchiveDay?.(kyivDay(snap.updated_at_utc),snap.updated_at_utc,true,true);statusDate.textContent=snap.updated_at_utc?M.uiTime(snap.updated_at_utc):"";statusDate.title=snap.updated_at_utc||"";
     statuses.firstChild.className="rv7-pill is-"+snap.data_state;
     paintStatus(statuses.firstChild,snap);paint();
     diagramCard.querySelector(".rv7-card-meta").textContent=
-      snap.data_state==="live"?"Поточний стан":"Збережений стан";
+      frameCaption(snap);
    });
    const arrange=h("button","rv7-range rv7-arrange",chartFirst?"Спочатку схема":"Спочатку графіки");arrange.type="button";arrange.setAttribute("aria-label","Порядок блоків огляду");
    function applyOrder(){const chart=shell.querySelector(".rv7-chart-card");if(!chart)return;if(chartFirst)shell.prepend(chart);else shell.appendChild(chart);arrange.textContent=chartFirst?"Спочатку схема":"Спочатку графіки";arrange.setAttribute("aria-pressed",String(chartFirst));}
