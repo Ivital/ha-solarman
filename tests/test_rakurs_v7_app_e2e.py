@@ -2065,14 +2065,18 @@ def run():
                 server.scenario="paired-gen-missing"
                 page.goto(base+"/",wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
-                assert page.locator(".rv7-frame-value").count()==0
+                assert page.locator(".rv7-frame-value").count()==3
+                assert page.locator(".rv7-frame-group-name").all_text_contents()==["Надходження","Використання"]
+                assert page.locator(".rv7-frame-total strong,.rv7-frame-residual strong").all_text_contents()==["—","—","—"]
                 assert "генератор" in page.locator(".rv7-frame-balance").inner_text().lower()
                 assert page.locator(".rv7-desktop [data-flow=generator]").get_attribute("data-flow-kw") is None
                 assert page.locator(".rv7-desktop [data-motion=generator]").count()==0
                 server.scenario="paired-invalid"
                 page.reload(wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
-                assert page.locator(".rv7-frame-value").count()==0
+                assert page.locator(".rv7-frame-value").count()==3
+                assert page.locator(".rv7-frame-group-name").all_text_contents()==["Надходження","Використання"]
+                assert page.locator(".rv7-frame-total strong,.rv7-frame-residual strong").all_text_contents()==["—","—","—"]
                 assert "Недостатньо даних для балансу з генератором" in page.locator(".rv7-frame-balance").inner_text()
                 context.close();server.scenario="normal"
                 print("RAKURS_V96_6_LIVE_PAIRED_RENDER_AND_NO_FALLBACK=PASS")
@@ -4036,6 +4040,10 @@ def run():
                 assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №2").locator("strong").text_content()=="—"
                 load=page.locator(".rv7-chart-stat").filter(has_text="Офіс")
                 assert load.locator("strong").text_content()=="—"
+                assert page.locator(".rv7-chart-date").text_content().startswith("Архівний кадр · ")
+                assert page.locator(".rv7-card-meta").text_content().replace("Архів · ","")==page.locator(".rv7-chart-date").text_content().replace("Архівний кадр · ","")
+                assert page.locator(".rv7-frame-group-name").all_text_contents()==["Надходження","Використання"]
+                assert page.locator(".rv7-frame-total strong,.rv7-frame-residual strong").all_text_contents()==["—","—","—"]
                 dense.close();print("RAKURS_ADAPTIVE_CHART_PRIOR_FRAME_LAG_AND_MISSING=PASS")
                 print("RAKURS_V133_UNPAIRED_PRIOR_FRAME_NOT_PUBLISHED=PASS")
                 for scenario in ["d2-down", "empty", "legacy-down"]:
