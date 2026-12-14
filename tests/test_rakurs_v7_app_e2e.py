@@ -1441,7 +1441,10 @@ def run():
                     table_details.locator("summary").click()
                     profile.evaluate("(el)=>el.selectEnergyInterval(2)")
                     assert selected.locator(".rakurs-energy-value strong").all_text_contents()==["—"]*6
-                    assert balance.get_by_role("heading",name="Енергобаланс",exact=True).count()==1
+                    assert balance.get_by_role("heading",name="Енергобаланс · V2",exact=True).count()==1
+                    assert balance.locator(".overview-v2-total").count()==2
+                    assert balance.locator(".overview-v2-row .overview-energy-share-percent").count()==8
+                    assert balance.locator(".overview-v2-coverage-title strong").text_content()=="91,67%"
                     method=balance.locator("details.overview-energy-method-note")
                     assert method.get_attribute("open") is None
                     method.locator("summary").click()
