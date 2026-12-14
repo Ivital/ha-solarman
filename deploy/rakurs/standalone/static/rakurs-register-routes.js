@@ -255,7 +255,7 @@ function registerPolicyPanel(host,response){
   box.appendChild(element("summary","","Режими, GEN та актуальність регістрів"));
   const classes={identity:"Ідентифікація",settings:"Налаштування",telemetry:"Телеметрія",unclassified:"Некласифіковано"};
   const states={within_budget:"У межах вікового бюджету",over_budget:"Застарілий за політикою",verified_unclassified:"Підтверджено · без вікового нормативу",unverified:"Непідтверджено",missing:"Немає даних",invalid_time:"Некоректний час"};
-  const roles={gen_config:"Налаштування GEN",gen_port_role:"IO Mode · кандидат призначення порту",work_mode:"Режим роботи · налаштування",device_state:"Стан пристрою · звіт",relay_report:"Релейний звіт",gen_counter_candidate:"Кандидат лічильника GEN",gen_measurement:"Вимірювання GEN"};
+  const roles={gen_config:"Налаштування генератора",gen_port_role:"IO Mode · кандидат призначення порту",work_mode:"Режим роботи · налаштування",device_state:"Стан пристрою · звіт",relay_report:"Релейний звіт",gen_counter_candidate:"Кандидат лічильника генератора",gen_measurement:"Вимірювання генератора"};
   const table=(headers,rows,cls)=>{
     const wrap=element("div","table-wrap"),t=element("table","data-table "+cls),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
     for(const h of headers)tr.appendChild(element("th","",h));head.appendChild(tr);
@@ -265,7 +265,7 @@ function registerPolicyPanel(host,response){
   add(box,element("p","subtle","Класи за адресами довідника V105.3. Чинні прив’язки й підтверджені кадри відділено від кандидатів каталогу. Вікові бюджети — діагностична політика, не новий графік опитування; поза бюджетом значення залишається архівним."),
     table(["Клас","Межа, с","Усього","У межах","Поза межами","Без нормативу","Непідтверджені","Без даних","Некоректний час"],
       Object.entries(classes).map(([k,label])=>{const c=r.counts[k];return {data:{policyClass:k},cells:[label,r.limits_seconds[k]??"—",c.total,c.within_budget,c.over_budget,c.verified_unclassified,c.unverified,c.missing,c.invalid_time]};}),"register-policy-counts"),
-    element("p","subtle","Призначення порту GEN фізично не підтверджене. Код IO Mode, біт реле та виміряна потужність не доводять, що порт налаштовано саме як Generator Input. Значення режимів показано тільки як архівні звіти, без припущення щодо прошивки."),
+    element("p","subtle","Призначення порту генератора фізично не підтверджене. Код IO Mode, біт реле та виміряна потужність не доводять, що порт налаштовано саме як Generator Input. Значення режимів показано тільки як архівні звіти, без припущення щодо прошивки."),
     table(["Параметр","Адреса","Призначення за довідником","Звіт","Доказ","Актуальність"],
       r.focus.map(f=>({data:{policyField:f.field_key,evidenceVerified:f.evidence_verified},cells:[f.field_name_uk||fieldLabel(f.field_name)||f.field_key,f.addresses.join(", "),f.roles.map(k=>roles[k]||k).join(" · "),f.evidence_verified?(f.value_text??f.value_decimal??"—"):"—",f.evidence_verified?time(f.observed_at_utc)+" · кадр "+f.frame_id+" · опитування "+f.poll_id:"Немає підтвердженого кадру",states[f.policy.state]||"—"]})),"register-policy-focus"),
     element("p","subtle","Наявний у коді план ідентифікації: 0–7, 11–18, 19–22; ціль 120 с на діапазон, повтор при збої 30 с, пауза між запитами 15 с. Фактичний ритм опитування ще не перевірено. Налаштування інвертора не змінюються."));
