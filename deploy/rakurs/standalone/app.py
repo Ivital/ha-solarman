@@ -5755,9 +5755,27 @@ def latest_modbus_fields(device_id,*,field_key=None):
     Current revision, physical membership and exact archived poll/frame must match.
     The latest row remains visible even if its provenance fails.
     """
-    newest_filter=" AND field_id=(SELECT id FROM rakurs_modbus_fields WHERE field_key=%s)" if field_key is not None else ""
-    catalog_filter=" WHERE f.field_key=%s" if field_key is not None else ""
-    args=(device_id,device_id,field_key,field_key) if field_key is not None else (device_id,device_id)
+    # Resolve a single catalog key to a literal numeric PK prefix before
+    # reading samples. GROUP BY/MAX with a scalar catalog subquery can
+    # choose a growing device-wide scan even for a single field.
+    if field_key is not None:
+        catalog=rows("SELECT id FROM rakurs_modbus_fields WHERE field_key=%s",(field_key,))
+        if not catalog:
+            return []
+        if len(catalog)!=1:
+            raise ValueError("Ambiguous field catalog")
+        field_id=catalog[0]["id"]
+        newest=("SELECT device_id,field_id,observed_at_utc AS latest_at "
+                "FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY) "
+                "WHERE device_id=%s AND field_id=%s ORDER BY observed_at_utc DESC LIMIT 1")
+        catalog_filter=" WHERE f.id=%s"
+        args=(device_id,device_id,field_id,field_id)
+    else:
+        newest=("SELECT device_id,field_id,MAX(observed_at_utc) AS latest_at "
+                "FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY) WHERE device_id=%s "
+                "GROUP BY device_id,field_id")
+        catalog_filter=""
+        args=(device_id,device_id)
     return rows(
         "SELECT f.field_key,f.group_name,f.field_name,f.platform,f.unit,f.registers_json,"
         "b.function_code AS binding_fc,b.start_address AS binding_start,b.word_count AS binding_count,"
@@ -5787,9 +5805,7 @@ def latest_modbus_fields(device_id,*,field_key=None):
         "LEFT JOIN rakurs_devices d ON d.id=%s AND d.kind='inverter' "
         "LEFT JOIN rakurs_parallel_members p ON p.device_id=d.id "
         "LEFT JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=f.id "
-        "LEFT JOIN (SELECT device_id,field_id,MAX(observed_at_utc) AS latest_at " +
-        ("FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY) WHERE device_id=%s"+newest_filter+" "
-        "GROUP BY device_id,field_id) AS newest ON newest.field_id=f.id ") +
+        "LEFT JOIN ("+newest+") AS newest ON newest.field_id=f.id "+
         "LEFT JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) ON m.device_id=newest.device_id "
         "AND m.field_id=newest.field_id AND m.observed_at_utc=newest.latest_at "
         "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "

@@ -5,7 +5,7 @@
     "audit": "Причини відсутнього запису, V166, 146 pages"
   },
   "baseline": "f8196ba3aa3fea206b1f3ccad7806f90549e577c",
-  "installed": "28ea2245c343222ff43380619125fc04ad4cdf1b",
+  "installed": "50cb68e82bc84f27a5f4d887ddbe31159f8bb153",
   "source_counts": {
     "RECOVERED_VERBATIM": 250,
     "SOURCE_MISSING": 104,
@@ -2552,7 +2552,7 @@
       "pdf_page": 133,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "2026-12-14 RAKURS-V166-SOH-PF-BALANCE-20261214-092204.log: SOH 20/20 missing each slot, no active module bindings, no p3_0157 record or battery_soh signal; no measured loss fields p3_0142/0143/0195. Latest PF 621 active binding but numeric invalid both slots, exact frames 1197852/1197853; same-frame CT ratio candidates MASTER internal 94.4477%, external 45.7543%, SLAVE internal 100.4104%; SLAVE external excluded. Directional balance and common-window synthetic checks PASS including GEN, negative residual, cancellation, missing GEN gap. Physical PF, boundary, SOH and loss not verified. Candidate latest-only PF evidence gate and unverified SOH exclusion; no decoder changes. Fixed capture follow-up pending."
+      "evidence": "2026-12-14 RAKURS-V166-SOH-PF-BALANCE-20261214-092204.log: SOH 20/20 missing each slot, no active module bindings, no p3_0157 record or battery_soh signal; no measured loss fields p3_0142/0143/0195. Latest PF 621 active binding but numeric invalid both slots, exact frames 1197852/1197853; same-frame CT ratio candidates MASTER internal 94.4477%, external 45.7543%, SLAVE internal 100.4104%; SLAVE external excluded. Directional balance and common-window synthetic checks PASS including GEN, negative residual, cancellation, missing GEN gap. Physical PF, boundary, SOH and loss not verified. Candidate latest-only PF evidence gate and unverified SOH exclusion; no decoder changes. Fixed capture follow-up pending.; 50cb68e8 deployed both CI green. RAKURS-V166-MEASUREMENT-POLICY-20261214-094258.log: PF archived signed raw 0xFC5B/0xFC18 -> -93.3/-100.0% both good and exact re-decode; prior unsigned audit invalid classification was incorrect. Current API PF/SOH null both; MASTER follow-up PF -78.2% good, age 796.189789s, freshness rejected; SLAVE single-field query timeout 2013. Candidate indexed single-field query and raw archive vs decoder trace. No physical SOH/PF/loss certification."
     },
     {
       "id": 310,
@@ -2570,7 +2570,7 @@
       "pdf_page": 134,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "2026-12-14 RAKURS-V166-SOH-PF-BALANCE-20261214-092204.log: SOH 20/20 missing each slot, no active module bindings, no p3_0157 record or battery_soh signal; no measured loss fields p3_0142/0143/0195. Latest PF 621 active binding but numeric invalid both slots, exact frames 1197852/1197853; same-frame CT ratio candidates MASTER internal 94.4477%, external 45.7543%, SLAVE internal 100.4104%; SLAVE external excluded. Directional balance and common-window synthetic checks PASS including GEN, negative residual, cancellation, missing GEN gap. Physical PF, boundary, SOH and loss not verified. Candidate latest-only PF evidence gate and unverified SOH exclusion; no decoder changes. Fixed capture follow-up pending."
+      "evidence": "2026-12-14 RAKURS-V166-SOH-PF-BALANCE-20261214-092204.log: SOH 20/20 missing each slot, no active module bindings, no p3_0157 record or battery_soh signal; no measured loss fields p3_0142/0143/0195. Latest PF 621 active binding but numeric invalid both slots, exact frames 1197852/1197853; same-frame CT ratio candidates MASTER internal 94.4477%, external 45.7543%, SLAVE internal 100.4104%; SLAVE external excluded. Directional balance and common-window synthetic checks PASS including GEN, negative residual, cancellation, missing GEN gap. Physical PF, boundary, SOH and loss not verified. Candidate latest-only PF evidence gate and unverified SOH exclusion; no decoder changes. Fixed capture follow-up pending.; 50cb68e8 deployed both CI green. RAKURS-V166-MEASUREMENT-POLICY-20261214-094258.log: PF archived signed raw 0xFC5B/0xFC18 -> -93.3/-100.0% both good and exact re-decode; prior unsigned audit invalid classification was incorrect. Current API PF/SOH null both; MASTER follow-up PF -78.2% good, age 796.189789s, freshness rejected; SLAVE single-field query timeout 2013. Candidate indexed single-field query and raw archive vs decoder trace. No physical SOH/PF/loss certification."
     },
     {
       "id": 312,
@@ -2615,7 +2615,7 @@
       "pdf_page": 134,
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
-      "evidence": "2026-12-14 RAKURS-V166-SOH-PF-BALANCE-20261214-092204.log: SOH 20/20 missing each slot, no active module bindings, no p3_0157 record or battery_soh signal; no measured loss fields p3_0142/0143/0195. Latest PF 621 active binding but numeric invalid both slots, exact frames 1197852/1197853; same-frame CT ratio candidates MASTER internal 94.4477%, external 45.7543%, SLAVE internal 100.4104%; SLAVE external excluded. Directional balance and common-window synthetic checks PASS including GEN, negative residual, cancellation, missing GEN gap. Physical PF, boundary, SOH and loss not verified. Candidate latest-only PF evidence gate and unverified SOH exclusion; no decoder changes. Fixed capture follow-up pending."
+      "evidence": "2026-12-14 RAKURS-V166-SOH-PF-BALANCE-20261214-092204.log: SOH 20/20 missing each slot, no active module bindings, no p3_0157 record or battery_soh signal; no measured loss fields p3_0142/0143/0195. Latest PF 621 active binding but numeric invalid both slots, exact frames 1197852/1197853; same-frame CT ratio candidates MASTER internal 94.4477%, external 45.7543%, SLAVE internal 100.4104%; SLAVE external excluded. Directional balance and common-window synthetic checks PASS including GEN, negative residual, cancellation, missing GEN gap. Physical PF, boundary, SOH and loss not verified. Candidate latest-only PF evidence gate and unverified SOH exclusion; no decoder changes. Fixed capture follow-up pending.; 50cb68e8 deployed both CI green. RAKURS-V166-MEASUREMENT-POLICY-20261214-094258.log: PF archived signed raw 0xFC5B/0xFC18 -> -93.3/-100.0% both good and exact re-decode; prior unsigned audit invalid classification was incorrect. Current API PF/SOH null both; MASTER follow-up PF -78.2% good, age 796.189789s, freshness rejected; SLAVE single-field query timeout 2013. Candidate indexed single-field query and raw archive vs decoder trace. No physical SOH/PF/loss certification."
     },
     {
       "id": 317,
