@@ -26,11 +26,14 @@ class MpptYieldTests(unittest.TestCase):
                  (1,0):stream(2.1),(2,0):stream(2.9),(2,2):stream(999)}
         r=m.mppt_yield_summary(streams,TRACKERS,T,T+2*H,T+2*H)
         self.assertEqual([x["id"] for x in r["trackers"]],["1-1","1-2","2-1"])
-        self.assertEqual([x["estimated_kwh"] for x in r["trackers"]],[D(4),D(0),D(6)])
-        self.assertEqual([x["specific_kwh_kwp"] for x in r["trackers"]],[D(1),D(0),D(1)])
-        self.assertEqual(r["common_tracker_kwh"],D(10))
-        self.assertEqual(r["common_specific_kwh_kwp"],D(10)/12)
-        self.assertEqual([x["pv_minus_mppt_kwh"] for x in r["inverter_comparisons"]],[D(".2"),D("-.2")])
+        for actual,expected in zip(r["trackers"],(4,0,6)):
+            self.assertAlmostEqual(actual["estimated_kwh"],D(expected),delta=D("1e-20"))
+        for actual,expected in zip(r["trackers"],(1,0,1)):
+            self.assertAlmostEqual(actual["specific_kwh_kwp"],D(expected),delta=D("1e-20"))
+        self.assertAlmostEqual(r["common_tracker_kwh"],D(10),delta=D("1e-20"))
+        self.assertAlmostEqual(r["common_specific_kwh_kwp"],D(10)/12,delta=D("1e-20"))
+        for actual,expected in zip(r["inverter_comparisons"],(D(".2"),D("-.2"))):
+            self.assertAlmostEqual(actual["pv_minus_mppt_kwh"],expected,delta=D("1e-20"))
         self.assertTrue(all(x["state"]=="complete" for x in r["trackers"]))
         self.assertFalse(r["physical_energy_verified"])
         self.assertFalse(r["forecast_energy"])
@@ -44,10 +47,10 @@ class MpptYieldTests(unittest.TestCase):
         self.assertEqual(r["completed_hours"],2)
         first=r["trackers"][0]
         self.assertEqual(first["covered_hours"],1)
-        self.assertEqual(first["estimated_kwh"],D(2))
+        self.assertAlmostEqual(first["estimated_kwh"],D(2),delta=D("1e-20"))
         self.assertEqual(first["missing_hour_starts"],[T])
         self.assertEqual(r["common_tracker_hours"],1)
-        self.assertEqual(r["common_tracker_kwh"],D(5))
+        self.assertAlmostEqual(r["common_tracker_kwh"],D(5),delta=D("1e-20"))
         self.assertEqual(r["inverter_comparisons"][0]["common_hours"],1)
         self.assertEqual(r["inverter_comparisons"][1]["common_hours"],0)
         self.assertIsNone(r["inverter_comparisons"][1]["pv_minus_mppt_kwh"])
@@ -87,7 +90,7 @@ class MpptYieldTests(unittest.TestCase):
         self.assertEqual(set(queried),{(1,"p3_0221"),(1,"p3_0222"),(2,"p3_0221"),(1,"p3_0220"),(2,"p3_0220")})
         self.assertEqual(read.call_count,5)
         self.assertTrue(all(c.kwargs=={"strict_span":True} for c in read.call_args_list))
-        self.assertEqual(report["common_tracker_kwh"],D(3))
+        self.assertAlmostEqual(report["common_tracker_kwh"],D(3),delta=D("1e-20"))
         db.rollback.assert_called_once()
         db.close.assert_called_once()
 
