@@ -16,7 +16,7 @@ class BMSCurrentReportTests(unittest.TestCase):
                     observed_at_utc=datetime(2026,12,6,16,17),**{}) | kw
 
     def test_projection_is_only_last_accepted_report(self):
-        with patch.object(web,"rows",return_value=[self.row()]) as read:
+        with patch.object(web,"rows",side_effect=[[dict(id=119,field_key="p3_0119")],[self.row()]]) as read:
             result=web.physical_metadata_reports(1,["bms_current"])["bms_current"]
         self.assertEqual(result["value_decimal"],Decimal(51))
         self.assertEqual(result["unit"],"А")
@@ -26,7 +26,10 @@ class BMSCurrentReportTests(unittest.TestCase):
         self.assertFalse(result["sign_verified"])
         self.assertFalse(result["aggregation_verified"])
         sql,args=read.call_args.args
-        self.assertEqual(args,(1,"p3_0119"))
+        self.assertEqual(read.call_count,2)
+        self.assertEqual(read.call_args_list[0].args[1],("p3_0119",))
+        self.assertEqual(args,(1,119,"p3_0119"))
+        self.assertIn("WHERE x.device_id=%s AND x.field_id=%s",sql)
         self.assertIn("e.mapping_revision=b.mapping_revision",sql)
         self.assertIn("d.serial_number=b.serial_number",sql)
         self.assertIn("p.transport_verified=1",sql)
@@ -34,7 +37,7 @@ class BMSCurrentReportTests(unittest.TestCase):
     def test_invalid_words_units_and_bindings_refused(self):
         for changes in [dict(value_decimal=v) for v in (None,0,-1,1001,-1001,Decimal("0.1"),Decimal("NaN"))]+[
                 dict(field_unit="V"),dict(binding_signal_id=4),dict(evidence_signal_id=4)]:
-            with self.subTest(changes=changes),patch.object(web,"rows",return_value=[self.row(**changes)]):
+            with self.subTest(changes=changes),patch.object(web,"rows",side_effect=[[dict(id=119,field_key="p3_0119")],[self.row(**changes)]]):
                 self.assertEqual(web.physical_metadata_reports(1,["bms_current"]),{})
 
     def test_no_legacy_substitution_when_no_physical_report(self):
