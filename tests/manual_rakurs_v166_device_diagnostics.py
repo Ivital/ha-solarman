@@ -2,6 +2,10 @@
 """V166 286,305–308: targeted archived identity/status projection inventory.
 No hardware reads, no changes, no repeat of full wire replay.
 """
+import argparse
+import ast
+from pathlib import Path
+from time import monotonic
 from collections import Counter
 from decimal import Decimal
 import json
@@ -22,6 +26,17 @@ def emit(tag, **item):
 
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--candidate-app",type=Path,required=True)
+    args=parser.parse_args()
+    # Evaluate only the reviewed function in this short-lived diagnostic process.
+    # Never replace or import an entire installed app, nor restart a service.
+    tree=ast.parse(args.candidate_app.read_text(encoding="utf-8"))
+    funcs=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="physical_metadata_reports"]
+    if len(funcs)!=1 or funcs[0].decorator_list:
+        raise ValueError("Unexpected candidate definition")
+    exec(compile(ast.Module(body=funcs,type_ignores=[]),str(args.candidate_app),"exec"),m.__dict__)
+    print("CANDIDATE_METADATA_QUERY=IN_PROCESS_ONLY",flush=True)
     with m.app.app_context():
         db=m.conn()
         try:
@@ -44,7 +59,10 @@ def main():
                     if len({r["field_key"] for r in selected})!=len(selected):
                         raise ValueError("Duplicate catalog key")
                     names=[v[0] for k,v in m.METADATA_REPORTS.items() if k in KEYS]
+                    started=monotonic()
                     projected=m.physical_metadata_reports(d["id"],names)
+                    elapsed=round(1000*(monotonic()-started),2)
+                    emit("METADATA_QUERY",slot=slot,requested=len(names),returned=len(projected),elapsed_ms=elapsed,limit_ms=3000,result="PASS" if elapsed<=3000 else "REVIEW")
                     counts=Counter()
                     for r in selected:
                         key=r["field_key"]
@@ -124,7 +142,8 @@ def main():
                 if seen!={1,2}:
                     raise ValueError("Verified pair incomplete")
         finally:
-            db.rollback()
+            if db.open:
+                db.rollback()
     print("MYSQL_WRITES=0")
     print("MODBUS_COMMANDS_SENT=0")
     print("RAKURS_V166_DEVICE_DIAGNOSTICS_INVENTORY=COMPLETE G7=OPEN")
