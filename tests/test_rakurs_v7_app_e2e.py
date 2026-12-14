@@ -3697,7 +3697,7 @@ def run():
                     section.screenshot(path=str(OUT/f"energy_profile_{width}.png"))
                     page.get_by_label("Період профілю енергії").select_option("year")
                     page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===12")
-                    section.locator(".overview-counter-control summary").click()
+                    section.locator(".overview-counter-control").get_by_text("Контроль за лічильниками",exact=True).click()
                     section.get_by_text("Нев’язка енергобалансу",exact=True).wait_for()
                     section.get_by_text("Порівняння з попереднім періодом",exact=True).wait_for()
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
