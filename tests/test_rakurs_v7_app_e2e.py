@@ -2071,7 +2071,7 @@ def run():
                 minute=page.get_by_label("Архівна дата й час за Києвом");assert minute.is_visible()
                 server.scenario="minute-prior"
                 minute.fill("2026-11-24T12:00");page.locator("#archive-minute-form button").click()
-                page.wait_for_function("document.querySelector('.rv7-status-date').textContent.includes('24.11.2026, 12:00')")
+                page.wait_for_function("document.querySelector('.rv7-status-date').textContent.includes('24.11.2026 · 12:00:00')")
                 page.wait_for_function("document.querySelector('.rakurs-energy-section input[type=date]')?.value==='2026-11-24'")
                 assert section.locator("input[type=date]").input_value()=="2026-11-24"
                 page.wait_for_function("document.querySelector('.rakurs-energy-selected strong')?.textContent.startsWith('12:00')")
