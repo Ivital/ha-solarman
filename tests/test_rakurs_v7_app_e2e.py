@@ -3242,8 +3242,46 @@ def run():
                 assert "' =1+1" in csv
                 assert '"-1.25e-3"' in csv
                 assert ".000001Z" in csv
+                # Graph export is distinct from the original raw archive export.
+                with page.expect_download() as graph:
+                    wb.get_by_role("button",name="CSV точок графіка",exact=True).click()
+                import csv as csv_module
+                with Path(graph.value.path()).open(encoding="utf-8-sig",newline="") as stream:
+                    graph_rows=list(csv_module.DictReader(stream))
+                assert len(graph_rows)==4
+                assert [r["value_decimal"] for r in graph_rows]==["0","","","-1.25e-3"]
+                assert all(r["resolution"]=="raw" and r["signal_key"]=="pv_power" for r in graph_rows)
+                assert graph_rows[0]["observed_at_utc"].endswith(".000001Z")
+                # Simulate a pending export GET, then verify its own signal aborts.
+                page.evaluate("""()=>{
+                    const original=window.fetch;
+                    window.__archiveExportProbe={started:0,aborted:0};
+                    window.fetch=(url,opts)=>{
+                        if(String(url).startsWith('/api/v1/history/range?')&&!String(url).includes('resolution=auto')&&!String(url).includes('around=')){
+                            window.__archiveExportProbe.started++;
+                            return new Promise((resolve,reject)=>{
+                                opts.signal.addEventListener('abort',()=>{
+                                    window.__archiveExportProbe.aborted++;
+                                    reject(new DOMException('Aborted','AbortError'));
+                                },{once:true});
+                            });
+                        }
+                        return original(url,opts);
+                    };
+                    window.__restoreArchiveFetch=()=>{window.fetch=original;};
+                }""")
+                wb.get_by_role("button",name="Експорт CSV",exact=True).click()
+                page.wait_for_function("window.__archiveExportProbe.started===1")
+                assert wb.get_by_role("button",name="CSV точок графіка",exact=True).is_disabled()
+                wb.get_by_role("button",name="Скасувати експорт",exact=True).click()
+                page.wait_for_function("window.__archiveExportProbe.aborted===1")
+                assert "Експорт скасовано. Файл не створено." in wb.inner_text()
+                assert wb.get_by_role("button",name="Експорт CSV",exact=True).is_enabled()
+                assert wb.get_by_role("button",name="Скасувати експорт",exact=True).is_disabled()
+                page.evaluate("window.__restoreArchiveFetch()")
                 context.close()
                 print("RAKURS_ARCHIVE_INVALID_POINTS_AND_CSV_GUARD=PASS")
+                print("RAKURS_V166_ARCHIVE_GRAPH_CSV_CANCEL=PASS")
                 # V82: responsive geometry audit in normal-motion Chromium.
                 # Full functional tests above remain separate from this layout matrix.
                 viewport_matrix = [(360,680),(390,844),(414,896),(768,1024),
