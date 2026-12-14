@@ -250,9 +250,9 @@ assert.equal(M.frameBalance(M.snapshot({devices:altered})).residual,3);
 assert.equal(M.frameBalance(M.snapshot({devices:altered})).review,true);
 console.log("RAKURS_V62_EXACT_FRAME_BALANCE=PASS");
 
-assert.deepEqual(M.overviewModulePreferences(null),{order:"weather-first",weather:true,energy:true});
+assert.deepEqual(M.overviewModulePreferences(null),{order:"energy-first",weather:true,energy:true});
 assert.deepEqual(M.overviewModulePreferences({order:"energy-first",weather:false,energy:"false",other:"ignored"}),{order:"energy-first",weather:false,energy:true});
-assert.deepEqual(M.overviewModulePreferences({order:"bad",weather:0,energy:false}),{order:"weather-first",weather:true,energy:false});
+assert.deepEqual(M.overviewModulePreferences({order:"bad",weather:0,energy:false}),{order:"energy-first",weather:true,energy:false});
 console.log("RAKURS_V73_OVERVIEW_MODULE_PREFERENCES=PASS");
 
 assert.equal(M.overviewPreferences(null).mobileKpis,false);
@@ -371,3 +371,22 @@ assert.equal(M.readingFreshness({valid:true,observed_at_utc:"2026-12-10T10:02:00
 assert.equal(M.readingFreshness({valid:true,sample_times_utc:[]},freshnessClock).state,"missing");
 assert.equal(M.readingFreshness({valid:false,number:0},freshnessClock).state,"missing");
 console.log("RAKURS_V166_SHARED_FORMAT_AND_FRESHNESS=PASS");
+
+// Approved overview presentation is independent of the measurement model.
+assert.equal(M.uiMetric(1200,"Вт"),"1,200 кВт");
+assert.equal(M.uiMetric(0,"кВт·год"),"0,000 кВт·год");
+assert.equal(M.uiMetric(null,"кВт"),"—");
+assert.equal(M.uiTime("2026-12-14T12:00:00Z"),"14.12.2026 · 14:00:00");
+assert.equal(M.uiTime("2026-07-14T12:00:00Z"),"14.07.2026 · 15:00:00");
+assert.equal(M.uiBalanceReview({state:"available",residual:.049,incoming:1}).severity,"normal");
+assert.equal(M.uiBalanceReview({state:"available",residual:.05,incoming:.5}).severity,"danger");
+assert.equal(M.uiBalanceReview({state:"available",residual:-.03,incoming:0}).pct,null);
+assert.equal(M.overviewModulePreferences({order:"weather-first"}).order,"weather-first");
+{
+ const now=Date.parse("2026-12-14T12:00:00Z"),iso=t=>new Date(t).toISOString();
+ const slot=(i,kw)=>({start_utc:iso(now+i*3600000),end_utc:iso(now+(i+1)*3600000),kw});
+ const model=M.uiForecastDays({state:"available",provider:"Open-Meteo",updated_at_utc:iso(now),arrays:[{slot:1,hours:[slot(0,1),slot(2,3)]},{slot:2,hours:[slot(0,2),slot(2,4)]}]},now);
+ assert.equal(model.state,"available");assert.equal(model.hours.length,3);assert.equal(model.hours[1].total,null);assert.equal(model.days[0].total,10);assert.equal(model.days[0].commonHours,2);
+ assert.equal(M.uiForecastDays({state:"available",provider:"Open-Meteo",updated_at_utc:iso(now-1800000),arrays:[]},now).state,"stale");
+}
+console.log("RAKURS_APPROVED_OVERVIEW_UI_CONTRACT=PASS");
