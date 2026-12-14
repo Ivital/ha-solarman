@@ -71,42 +71,103 @@ class EngineeringExportTests(unittest.TestCase):
                 self.assertEqual(data[0]["archive_evidence_state"],"current_binding_filtered")
                 self.assertEqual(data[0]["field_key"],a.FIELD_HISTORY_KEYS[key])
 
-    def test_route_uses_read_only_snapshot_and_retained_proof(self):
-        url="/api/v1/archive/engineering.csv?start=2026-12-11T10:00:00Z&end=2026-12-11T11:00:00Z&s=deye_inverter_1/pv_power"
+    url="/api/v1/archive/engineering.csv?start=2026-12-11T10:00:00Z&end=2026-12-11T11:00:00Z&s=deye_inverter_1/pv_power"
+
+    def mock_db(self,count=1):
         db=MagicMock()
-        with a.app.test_request_context(url),patch.object(a,"conn",return_value=db),\
-            patch.object(a,"parallel_registered_devices",return_value=[DEVICE]),\
-            patch.object(a,"one",side_effect=[{"id":7},{"n":1}]),\
-            patch.object(a,"rows",return_value=[point(T,Decimal("0"))]) as rows:
-            response=a.engineering_archive_export()
-            self.assertTrue(response.is_streamed)
-            self.assertEqual(response.headers["X-Accel-Buffering"],"no")
+        db.open=True
+        db.close.side_effect=lambda:setattr(db,"open",False)
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchone.side_effect=[{"id":7},{"n":count}]
+        cur.fetchall.return_value=[point(T,Decimal("0"))]
+        return db,cur
+
+    def test_route_uses_read_only_snapshot_and_retained_proof(self):
+        db,cur=self.mock_db()
+        auth_db=MagicMock()
+        with patch.object(a,"open_db",return_value=db),\
+            patch.object(a,"parallel_registered_devices",return_value=[DEVICE]):
+            with a.app.test_request_context(self.url):
+                a.g.mysql=auth_db
+                response=a.engineering_archive_export()
+                self.assertTrue(response.is_streamed)
+                self.assertEqual(response.headers["X-Accel-Buffering"],"no")
+            # Real WSGI lifecycle: request teardown has already occurred.
+            auth_db.close.assert_called_once()
+            self.assertTrue(db.open)
+            self.assertTrue(a._ENGINEERING_EXPORT_LOCK.locked())
             data=records([response.get_data(as_text=True)])
             response.close()
             self.assertEqual(data[-1]["export_state"],"complete")
-            sql,params=rows.call_args.args
+            sql,params=cur.execute.call_args.args
             self.assertIn("archive_reference",sql)
             self.assertIn("ix_decoder_evidence_signal",sql)
             self.assertIn("m.observed_at_utc BETWEEN %s AND %s",sql)
             self.assertEqual(params[-1],a.ENGINEERING_EXPORT_PAGE+1)
-            calls=db.cursor.return_value.__enter__.return_value.execute.call_args_list
-            self.assertEqual([c.args[0] for c in calls],[
+            self.assertEqual([c.args[0] for c in cur.execute.call_args_list[:2]],[
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
                 "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY"])
             db.rollback.assert_called_once()
+            db.close.assert_called_once()
+        self.assertFalse(a._ENGINEERING_EXPORT_LOCK.locked())
+
+    def test_rollback_interface_error_does_not_truncate_completed_csv(self):
+        db,cur=self.mock_db()
+        db.rollback.side_effect=a.pymysql.err.InterfaceError(0,"")
+        with patch.object(a,"open_db",return_value=db),\
+            patch.object(a,"parallel_registered_devices",return_value=[DEVICE]):
+            with a.app.test_request_context(self.url):
+                response=a.engineering_archive_export()
+            with self.assertLogs(a.LOGGER,level="WARNING"):
+                data=records([response.get_data(as_text=True)])
+            response.close()
+        self.assertEqual(data[-1]["export_state"],"complete")
+        self.assertEqual(data[-1]["written_records"],"1")
+        db.close.assert_called_once()
+        self.assertFalse(a._ENGINEERING_EXPORT_LOCK.locked())
+
+    def test_disconnect_before_or_during_iteration_releases_snapshot(self):
+        for started in (False,True):
+            with self.subTest(started=started):
+                db,cur=self.mock_db()
+                with patch.object(a,"open_db",return_value=db),\
+                    patch.object(a,"parallel_registered_devices",return_value=[DEVICE]):
+                    with a.app.test_request_context(self.url):
+                        response=a.engineering_archive_export()
+                    if started:
+                        next(iter(response.response))
+                    response.close()
+                    response.close()
+                db.rollback.assert_called_once()
+                db.close.assert_called_once()
+                self.assertFalse(a._ENGINEERING_EXPORT_LOCK.locked())
+
+    def test_failed_read_after_header_has_incomplete_footer(self):
+        db,cur=self.mock_db()
+        cur.fetchall.side_effect=a.pymysql.err.InterfaceError(0,"")
+        with patch.object(a,"open_db",return_value=db),\
+            patch.object(a,"parallel_registered_devices",return_value=[DEVICE]):
+            with a.app.test_request_context(self.url):
+                response=a.engineering_archive_export()
+            data=records([response.get_data(as_text=True)])
+            response.close()
+        self.assertEqual(data[-1]["export_state"],"incomplete")
+        self.assertEqual(data[-1]["written_records"],"0")
+        db.close.assert_called_once()
         self.assertFalse(a._ENGINEERING_EXPORT_LOCK.locked())
 
     def test_reject_duplicate_series_and_over_budget(self):
-        url="/api/v1/archive/engineering.csv?start=2026-12-11T10:00:00Z&end=2026-12-11T11:00:00Z&s=deye_inverter_1/pv_power"
-        with a.app.test_request_context(url+"&s=deye_inverter_1/pv_power"):
+        with a.app.test_request_context(self.url+"&s=deye_inverter_1/pv_power"):
             with self.assertRaises(HTTPException) as e:a.engineering_archive_export()
             self.assertEqual(e.exception.code,400)
-        with a.app.test_request_context(url),patch.object(a,"conn",return_value=MagicMock()),\
-            patch.object(a,"parallel_registered_devices",return_value=[DEVICE]),\
-            patch.object(a,"one",side_effect=[{"id":7},{"n":a.ENGINEERING_EXPORT_LIMIT+1}]):
+        db,cur=self.mock_db(a.ENGINEERING_EXPORT_LIMIT+1)
+        with a.app.test_request_context(self.url),patch.object(a,"open_db",return_value=db),\
+            patch.object(a,"parallel_registered_devices",return_value=[DEVICE]):
             with self.assertRaises(HTTPException) as e:a.engineering_archive_export()
             self.assertEqual(e.exception.code,413)
+        db.close.assert_called_once()
         self.assertFalse(a._ENGINEERING_EXPORT_LOCK.locked())
+
 
 if __name__=="__main__":
     unittest.main()
