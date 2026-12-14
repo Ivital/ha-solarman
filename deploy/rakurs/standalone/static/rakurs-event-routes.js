@@ -311,7 +311,7 @@ function renderTelemetryGroups(body,report){
   const details=element("details","operational-telemetry-groups");
   details.appendChild(element("summary","","Групові правила телеметрії · деталізація"));
   details.appendChild(element("p","subtle","Оперативна оцінка свіжості й періодичності за 15 хв; не архівні пороги. Відсутні прив’язки та вимкнені ряди не вважаються нормою."));
-  const names={core:"Основні вимірювання",gen:"GEN",counters:"Лічильники"};
+  const names={core:"Основні вимірювання",gen:"Генератор",counters:"Лічильники"};
   for(const slot of [1,2])for(const [group,label] of Object.entries(names)){
     const rows=report.series.filter(s=>s.slot===slot&&s.group===group);if(!rows.length)continue;
     const panel=element("details","telemetry-group");panel.dataset.slot=String(slot);panel.dataset.group=group;

@@ -138,14 +138,14 @@ async function renderEnergyBalance(cycle,host,devices){
         }
         const M=window.RakursV7Model,view=M.siteRollupView(data,scope);
         const fmt=(v)=>v==null?"—":M.formatNumber(v,3)+" кВт·год";
-        out.replaceChildren(element("p","subtle","П'ять каналів, включно з GEN MASTER. "+(scope==="native_branch_sum"?"Мережа: сума нативних гілок.":"Мережа: зовнішній CT MASTER.")+" Фізичний напрямок та межа обліку ще не підтверджені. Нев'язка не є виміряними втратами."));
+        out.replaceChildren(element("p","subtle","П'ять каналів, включно з генератором. "+(scope==="native_branch_sum"?"Мережа: сума нативних гілок.":"Мережа: зовнішній CT MASTER.")+" Фізичний напрямок та межа обліку ще не підтверджені. Нев'язка не є виміряними втратами."));
         const stats=element("div","weather-stats");
-        for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд + GEN"],["Витрати",s.outgoing_kwh,"Офіс + експорт + заряд + зворотний GEN"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
+        for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд + генератор"],["Витрати",s.outgoing_kwh,"Офіс + експорт + заряд + зворотний потік генератора"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
           const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)),element("small","subtle",note));stats.appendChild(tile);
         }
         add(out,stats,element("p","subtle","Покриття: "+val(s.coverage_pct)+"% · "+s.available_days+" / "+s.elapsed_days+" діб із даними · "+val(Number(s.covered_seconds)/3600)+" год покрито · "+val(Number(s.excluded_seconds)/3600)+" год виключено. Підсумок тільки за покритими відрізками, не повний облік за неповного покриття."));
         const tiles=element("div","weather-stats");
-        for(const [label,ch,dir] of [["PV","pv","positive"],["Офіс","load","positive"],["Імпорт мережі","grid","positive"],["Експорт мережі","grid","negative"],["Заряд АКБ","battery","negative"],["Розряд АКБ","battery","positive"],["GEN · вхід","generator","positive"],["GEN · зворотний потік","generator","negative"]]){
+        for(const [label,ch,dir] of [["PV","pv","positive"],["Офіс","load","positive"],["Імпорт мережі","grid","positive"],["Експорт мережі","grid","negative"],["Заряд АКБ","battery","negative"],["Розряд АКБ","battery","positive"],["Генератор · вхід","generator","positive"],["Генератор · зворотний потік","generator","negative"]]){
           const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(s.totals?.[ch]?.[dir+"_kwh"])));tiles.appendChild(tile);
         }
         out.appendChild(tiles);
@@ -163,7 +163,7 @@ async function renderEnergyBalance(cycle,host,devices){
         actions.appendChild(exportButton);out.appendChild(actions);
         const compare=element("details","v2-period-comparison"),tools=element("div","product-analytics-controls"),result=element("div","");
         const reference=element("input","");reference.type="date";reference.value=requestedDate;reference.setAttribute("aria-label","Дата порівняння V2");
-        const btn=element("button","rv7-range","Порівняти V2");btn.type="button";add(tools,reference,btn);add(compare,element("summary","","Порівняння періодів V2 · GEN MASTER"),tools,result);out.appendChild(compare);
+        const btn=element("button","rv7-range","Порівняти V2");btn.type="button";add(tools,reference,btn);add(compare,element("summary","","Порівняння періодів V2 · Генератор"),tools,result);out.appendChild(compare);
         let comparisonRevision=0;
         reference.onchange=()=>{comparisonRevision++;btn.disabled=false;result.replaceChildren();};
         btn.onclick=async()=>{
@@ -502,7 +502,7 @@ async function renderParallel(cycle) {
   add(evidence,element("summary","","Свіжість ключових показників"),freshnessNote);
   for(const name of ["Показник","Значення","Стан","Фактичні вимірювання · Київ","Давність, с"])evidenceRow.appendChild(element("th","",name));evidenceHead.appendChild(evidenceRow);
   const fields=()=>[["PV · Deye №1",snapshot.sources[0]?.reading],["PV · Deye №2",snapshot.sources[1]?.reading],
-    ...[["pv_power","PV · сума"],["load_power","Офіс"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","SOC MASTER"],["battery_current","Струм АКБ"],["generator_power","GEN MASTER"]].map(([k,label])=>[label,system.values[k]])];
+    ...[["pv_power","PV · сума"],["load_power","Офіс"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","SOC MASTER"],["battery_current","Струм АКБ"],["generator_power","Генератор"]].map(([k,label])=>[label,system.values[k]])];
   const states={fresh:"Свіжий запис",stale:"Застарілий запис",missing:"Немає підтверджених даних",invalid_time:"Некоректний час"};
   const freshnessRows=fields().map(([label,value])=>{
     const tr=element("tr","");
@@ -537,10 +537,10 @@ async function renderParallel(cycle) {
   function paintLiveBalance(){
   liveBalance.replaceChildren();
   const balance=system.balance;
-  add(liveBalance,element("h2","","Миттєвий баланс · GEN MASTER"),element("p","subtle",balance.state==="available"?"Оцінка на тому самому пакеті, що на головній. Фізичний підсумок не підтверджений. Нев’язка не є виміряними втратами.":"Немає повного підтвердженого пакета з GEN MASTER; баланс не розраховано."));
+  add(liveBalance,element("h2","","Миттєвий баланс · Генератор"),element("p","subtle",balance.state==="available"?"Оцінка на тому самому пакеті, що на головній. Фізичний підсумок не підтверджений. Нев’язка не є виміряними втратами.":"Немає повного підтвердженого пакета з генератором; баланс не розраховано."));
   if(balance.state==="available"){
     const tiles=element("div","weather-stats");
-    for(const [label,v] of [["PV",system.values.pv_power?.number],["GEN MASTER",system.values.generator_power?.number],["Надходження",balance.incoming],["Витрати",balance.outgoing],["Нев’язка",balance.residual]]){
+    for(const [label,v] of [["PV",system.values.pv_power?.number],["Генератор",system.values.generator_power?.number],["Надходження",balance.incoming],["Витрати",balance.outgoing],["Нев’язка",balance.residual]]){
       const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",v==null?"—":model.pretty(v,3)+" кВт"));tiles.appendChild(tile);
     }
     add(liveBalance,tiles,element("p","subtle","Координата пакета: "+time(system.at)+" · Δt "+model.pretty(balance.span_seconds,3)+" с"));

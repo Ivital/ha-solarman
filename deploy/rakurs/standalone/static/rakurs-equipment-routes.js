@@ -16,11 +16,11 @@
     bms_temperature:["bms","Температура BMS","°C"],
     grid_status:["grid","Стан Grid · біт звіту",""],
     grid_power_factor:["grid","Коефіцієнт потужності · локальний звіт","%"],
-    generator_power:["generator","Потужність GEN","кВт"],
-    ...Object.fromEntries([1,2,3].flatMap(n=>[["generator_l"+n+"_voltage",["generator","Напруга GEN L"+n,"В"]],["generator_l"+n+"_power",["generator","Потужність GEN L"+n,"кВт"]]])),
-    generator_status:["generator","Біт стану GEN","біт"],
-    generator_energy_today:["generator","Енергія GEN за добу","кВт·год"],
-    generator_energy_total:["generator","Загальна енергія GEN","кВт·год"],
+    generator_power:["generator","Потужність генератора","кВт"],
+    ...Object.fromEntries([1,2,3].flatMap(n=>[["generator_l"+n+"_voltage",["generator","Напруга генератора L"+n,"В"]],["generator_l"+n+"_power",["generator","Потужність генератора L"+n,"кВт"]]])),
+    generator_status:["generator","Біт стану генератора","біт"],
+    generator_energy_today:["generator","Енергія генератора за добу","кВт·год"],
+    generator_energy_total:["generator","Загальна енергія генератора","кВт·год"],
     generator_total_hours:["generator","Загальне напрацювання генератора","год"],
     generator_day_hours:["generator","Добове напрацювання генератора","год"]
   };
@@ -273,10 +273,11 @@ function equipmentWorkspace(prefix,label,sections){
     button.addEventListener("click",()=>activate(key));nav.appendChild(button);workspace.appendChild(pane);
   }
   function activate(key){
+    if(prefix==="solar")state.solarPane=key;
     for(const [id,pane] of Object.entries(panes)){pane.hidden=id!==key;buttons[id].setAttribute("aria-pressed",String(id===key));}
     panes[key].refreshWeatherArchive?.();
   }
-  add(main,nav,workspace);activate("overview");return panes;
+  add(main,nav,workspace);activate(prefix==="solar"&&Object.hasOwn(panes,state.solarPane)?state.solarPane:"overview");return panes;
 }
 function solarWorkspace(){return equipmentWorkspace("solar","Розділи сонячної генерації",[["overview","Огляд"],["weather","Погода"],["resource","Сонячний ресурс"],["optimize","Оптимізація"],["technical","MPPT і параметри"]]);}
 function batteryWorkspace(){return equipmentWorkspace("battery","Розділи акумулятора",[["overview","Огляд і комірки"],["energy","Енергетика"],["bms","BMS"],["planning","Планування заряду"],["technical","Усі параметри"]]);}
@@ -2867,7 +2868,7 @@ function renderTouSettings(cycle,host,reserveField){
         add(out,element("h3","","Deye №"+slot+" · TOU: "+label(get(slot,65))),table(["Програма","Час","Power","Напруга","SOC","Заряд"],rows));
       }
       const specs=[[21,"Налаштована ємність"],[161,"Уточнена ємність (звіт)"],[27,"Макс. струм заряду"],[28,"Макс. струм розряду"],
-        [33,"Shutdown SOC"],[34,"Restart SOC"],[35,"Low SOC"],[43,"Струм GEN"],[45,"Початок заряду Grid"],[46,"Струм Grid"]];
+        [33,"Shutdown SOC"],[34,"Restart SOC"],[35,"Low SOC"],[43,"Струм генератора"],[45,"Початок заряду Grid"],[46,"Струм Grid"]];
       const panel=table(["Параметр","Deye №1","Deye №2","Зіставлення записів"],specs.map(([n,l])=>{
         const pair=d.setting_pairs?.["p3_"+String(n).padStart(4,"0")];
         const diff=pair?.state==="different"&&pair.difference!=null&&Number.isFinite(Number(pair.difference));
@@ -3126,8 +3127,8 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
           line("office",o?"Офіс · оцінка за двома Deye · "+o.phases.map((v,i)=>"L"+(i+1)+" "+kw(v)).join(" · ")+
             " · звіт "+kw(o.total)+" · сума фаз мінус звіт "+kw(o.residual):"Офіс · бракує фазних показів спільного пакета.");
         }else{
-          line("grid","Мережа · сума гілок "+kw(paired.gridKw)+" · зовнішні CT №1 "+kw(paired.ctKw)+" · GEN №1 "+kw(paired.genKw));
-          line("balance","Різниця надходжень і витрат з GEN · за гілками "+kw(paired.nativeResidual)+
+          line("grid","Мережа · сума гілок "+kw(paired.gridKw)+" · зовнішні CT №1 "+kw(paired.ctKw)+" · Генератор · Deye №1 "+kw(paired.genKw));
+          line("balance","Різниця надходжень і витрат з генератором · за гілками "+kw(paired.nativeResidual)+
             " · за зовнішніми CT №1 "+kw(paired.ctResidual)+". Це дві окремі оцінки. Фізичні втрати не підтверджено.");
         }
       }
@@ -3345,27 +3346,27 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,
   panel.addEventListener("toggle",refresh);select.addEventListener("change",refresh);period.addEventListener("change",()=>{if(period.value==="custom")return;const active=ranges.analysis||ranges.overview;if(active&&Number.isFinite(active.end)){setRange(active.end-Number(period.value)*3600000,active.end);sharedCursor(null);}refresh();});
 }
 function renderGeneratorHistory(cycle,host){
-  const metrics=[["generator_power","Загальна потужність"],["generator_l1_power","Потужність L1"],["generator_l2_power","Потужність L2"],["generator_l3_power","Потужність L3"],["generator_l1_voltage","Напруга L1"],["generator_l2_voltage","Напруга L2"],["generator_l3_voltage","Напруга L3"],["generator_energy_today","Енергія за добу"],["generator_energy_total","Накопичена енергія"],["generator_status","Біт стану GEN"],["generator_total_hours","Лічильник загального напрацювання"],["generator_day_hours","Лічильник добового напрацювання"]];
+  const metrics=[["generator_power","Загальна потужність"],["generator_l1_power","Потужність L1"],["generator_l2_power","Потужність L2"],["generator_l3_power","Потужність L3"],["generator_l1_voltage","Напруга L1"],["generator_l2_voltage","Напруга L2"],["generator_l3_voltage","Напруга L3"],["generator_energy_today","Енергія за добу"],["generator_energy_total","Накопичена енергія"],["generator_status","Біт стану генератора"],["generator_total_hours","Лічильник загального напрацювання"],["generator_day_hours","Лічильник добового напрацювання"]];
   const panel=element("section","product-analytics"),controls=element("div","product-analytics-controls"),body=element("div","");
   panel.dataset.genHistory="true";
   const select=element("select",""),period=element("select","");
-  select.setAttribute("aria-label","Показник GEN");period.setAttribute("aria-label","Період GEN");
+  select.setAttribute("aria-label","Показник генератора");period.setAttribute("aria-label","Період генератора");
   for(const [key,label] of metrics){const opt=element("option","",label);opt.value=key;select.appendChild(opt);}
   for(const [key,label] of [["1","1 година"],["6","6 годин"],["24","24 години"],["25","25 годин"],["shared","Спільний інтервал"]]){const opt=element("option","",label);opt.value=key;period.appendChild(opt);}
   const activeRange=ranges.analysis||ranges.overview;
   period.value=activeRange&&activeRange.end>activeRange.start&&activeRange.end-activeRange.start<=25*3600000?"shared":"24";
-  add(controls,select,period);add(panel,element("h2","","Історія Generator Input"),element("p","subtle","Поточні параметри — Deye №1; лічильники енергії та напрацювання — сума обох Deye (лише за наявності двох підтверджених записів). Останні записи в інтервалі до 5 хв; не середнє та не повний архів. Біт GEN не підтверджує роботу двигуна, напрямок потужності не підтверджено."),controls,body);host.appendChild(panel);
+  add(controls,select,period);add(panel,element("h2","","Історія генератора"),element("p","subtle","Поточні параметри — Deye №1; лічильники енергії та напрацювання — сума обох Deye (лише за наявності двох підтверджених записів). Останні записи в інтервалі до 5 хв; не середнє та не повний архів. Біт генератора не підтверджує роботу двигуна, напрямок потужності не підтверджено."),controls,body);host.appendChild(panel);
   let revision=0;
   async function refresh(){
     const token=++revision,key=select.value,range=ranges.analysis||ranges.overview;
     const end=Math.min(Date.now(),range?.end??Date.now()),start=period.value==="shared"?range?.start:end-Number(period.value)*3600000;
     if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||end-start>25*3600000){body.textContent="Виберіть інтервал до 25 годин.";return;}
-    body.textContent="Читання історії GEN…";
+    body.textContent="Читання історії генератора…";
     try{
       const data=await api("/parallel/gen-history?key="+encodeURIComponent(key)+"&start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString()));
       if(!current(cycle)||token!==revision)return;
       body.replaceChildren();
-      if(!data.devices?.length||!data.buckets?.length){body.appendChild(createEmpty("Історія GEN недоступна","Немає підтверджених даних або перевищено бюджет вибірки."));return;}
+      if(!data.devices?.length||!data.buckets?.length){body.appendChild(createEmpty("Історія генератора недоступна","Немає підтверджених даних або перевищено бюджет вибірки."));return;}
       const A=productCharts(),coords=new Map(data.buckets.map(b=>[A?.canonical(b.coordinate)||b.coordinate,b]));
       const inspector=element("div","solar-trackers");
       function inspect(stamp){
@@ -3385,7 +3386,7 @@ function renderGeneratorHistory(cycle,host){
       inspect(initial);add(body,inspector,element("p","subtle",lines.map(l=>l.label+": "+l.points.filter(p=>p.value_decimal!=null).length+"/"+l.points.length).join(" · ")));
       const graph=makeProductChart({lines,unit:data.unit,start,end,initialStamp:initial,preserveEmptySelection:true,zoom:true,sync:true,onSelect:inspect,onLinkedSelect:inspect,maxGap:301000});
       body.appendChild(graph||createEmpty("Немає вимірювань","Виберіть інший період."));
-    }catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Історія GEN недоступна","Повторіть запит."));}
+    }catch(_error){if(current(cycle)&&token===revision)body.replaceChildren(createEmpty("Історія генератора недоступна","Повторіть запит."));}
   }
   select.addEventListener("change",refresh);period.addEventListener("change",refresh);refresh();
 }
@@ -3604,7 +3605,7 @@ async function renderGroup(groups, title, cycle) {
     const policy=equipmentSourcePolicy(key,sharedRoute);
     if(policy==="system_pair")return record?storedQuality(record):"Немає узгодженого пакета";
     if(policy==="sum_counters")return "Лічильники обох Deye";
-    if(policy==="master_gen")return "GEN · Deye №1";
+    if(policy==="master_gen")return "Генератор · Deye №1";
     if(/^bms_\d+_/.test(key))return "Архів груп BMS · Deye №1";
     if(policy==="master_bms")return "BMS · Deye №1";
     if(/^ct[123]_/.test(key))return "Внутрішній CT · "+localSource;

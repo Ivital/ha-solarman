@@ -1404,7 +1404,7 @@ def run():
                     balance.get_by_text("Межа готового архіву:",exact=False).wait_for(timeout=20000)
                     assert "91,67%" in balance.inner_text()
                     assert "11 із 12 год" in balance.inner_text()
-                    assert "GEN" in balance.inner_text() and "1 кВт·год" in balance.inner_text()
+                    assert "Генератор" in balance.inner_text() and "1 кВт·год" in balance.inner_text()
                     # Confirm supported GEN V1 and an actual V2 archive transition.
                     server.utc_history_grid=True
                     gen_page.goto(base+"/#/trends",wait_until="load")
@@ -1671,7 +1671,7 @@ def run():
                 assert frame_balance.get_attribute("data-batch-id")=="v100p_"+"a"*32
                 assert "1,304 кВт" in frame_balance.inner_text()
                 # pretty() uses maximumFractionDigits, not fixed decimals.
-                assert "GEN MASTER: 1 кВт" in frame_balance.inner_text(), frame_balance.inner_text()
+                assert "Генератор: 1 кВт" in frame_balance.inner_text(), frame_balance.inner_text()
                 for node in ("battery","load","grid"):
                     target=page.locator(f".rv7-desktop [data-node={node}]")
                     assert target.get_attribute("data-report-issue")=="report_only"
@@ -1936,14 +1936,14 @@ def run():
                 page.goto(base+"/#/parallel",wait_until="load")
                 page.locator(".pair-live-balance").wait_for(timeout=20000)
                 assert "1,304 кВт" in page.locator(".pair-live-balance").inner_text()
-                assert "GEN MASTER" in page.locator(".pair-live-balance").inner_text()
+                assert "Генератор" in page.locator(".pair-live-balance").inner_text()
                 assert "2,874 кВт" in page.locator(".pair-shared").filter(has_text="Офіс").inner_text()
                 assert "80 %" in page.locator(".pair-shared").filter(has_text="Заряд АКБ").inner_text()
                 freshness=page.locator(".pair-field-freshness")
                 freshness.locator("summary").click()
                 assert freshness.locator("tbody tr").count()==9
-                assert "GEN MASTER" in freshness.inner_text()
-                assert freshness.locator("tbody tr").filter(has_text="GEN MASTER").get_attribute("data-freshness")=="fresh"
+                assert "Генератор" in freshness.inner_text()
+                assert freshness.locator("tbody tr").filter(has_text="Генератор").get_attribute("data-freshness")=="fresh"
                 rollup=page.locator(".parallel-energy-balance")
                 rollup.locator("summary").first.click()
                 rollup.get_by_label("Джерело енергобалансу").select_option("native_branch_sum")
@@ -1960,12 +1960,12 @@ def run():
                     checked=rollup_parity(probe.value.json(),"native_branch_sum",list(csv_probe.DictReader(f)),
                                           rollup.locator(".weather-stat strong").all_text_contents())
                 assert checked["metrics"]==11
-                rollup.get_by_text("Порівняння періодів V2 · GEN MASTER",exact=True).click()
+                rollup.get_by_text("Порівняння періодів V2 · Генератор",exact=True).click()
                 rollup.get_by_label("Дата порівняння V2").fill("2026-11-24")
                 rollup.get_by_role("button",name="Порівняти V2").click()
                 rollup.get_by_text("Порівнювані завершені періоди",exact=False).wait_for()
                 assert rollup.locator(".v2-period-comparison tbody tr").count()==11
-                assert rollup.locator(".v2-period-comparison tbody tr").filter(has_text="GEN · вхід").locator("td").nth(3).inner_text()=="-1"
+                assert rollup.locator(".v2-period-comparison tbody tr").filter(has_text="Генератор · вхід").locator("td").nth(3).inner_text()=="-1"
                 # Physical profile is read only when inverter analytics is opened.
                 server.pv_profile_override=(200,{"topology":{"state":"configured","inverters":[{"slot":1,"kwp":20},{"slot":2,"kwp":5}],"trackers":[{"slot":slot,"mppt":n,"strings":int(n==1),"kwp":(20 if slot==1 else 5) if n==1 else 0,"plane":slot if n==1 else None} for slot in (1,2) for n in (1,2)]},"geometry_scenario":{"basis":"geometry_plane","parameters":{"tilt1":60,"tilt2":95,"azimuth1":220,"azimuth2":130,"kwp1":20,"kwp2":5,"pr1":.8,"pr2":.8}}})
                 try:
@@ -1989,14 +1989,14 @@ def run():
                 page.goto(base+"/",wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
                 assert page.locator(".rv7-frame-value").count()==0
-                assert "GEN MASTER" in page.locator(".rv7-frame-balance").inner_text()
+                assert "генератор" in page.locator(".rv7-frame-balance").inner_text().lower()
                 assert page.locator(".rv7-desktop [data-flow=generator]").get_attribute("data-flow-kw") is None
                 assert page.locator(".rv7-desktop [data-motion=generator]").count()==0
                 server.scenario="paired-invalid"
                 page.reload(wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
                 assert page.locator(".rv7-frame-value").count()==0
-                assert "Немає свіжого повного парного набору з GEN MASTER" in page.locator(".rv7-frame-balance").inner_text()
+                assert "Немає свіжого повного парного набору з генератором" in page.locator(".rv7-frame-balance").inner_text()
                 context.close();server.scenario="normal"
                 print("RAKURS_V96_6_LIVE_PAIRED_RENDER_AND_NO_FALLBACK=PASS")
 
@@ -2006,6 +2006,7 @@ def run():
                 page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                 assert page.locator(".nav-search,.nav-search-toggle,.nav-empty").count()==0
                 assert page.locator(".nav a").count()==15
+                assert page.locator("#device-context").is_hidden()
                 assert page.locator(".nav > :first-child").text_content()=="МОНІТОРИНГ"
                 section=page.locator(".rakurs-energy-section");section.scroll_into_view_if_needed()
                 section.locator(".rakurs-energy-coverage").wait_for()
@@ -2238,7 +2239,7 @@ def run():
                                     # Finish that independent render cycle before counting the
                                     # next one. Do not count requests already issued by it.
                                     legacy_summary=page.locator(".product-counter-report .product-balance[data-energy-method=site_v2]")
-                                    legacy_summary.get_by_text("GEN · вхід",exact=True).wait_for(timeout=20000)
+                                    legacy_summary.get_by_text("Генератор · вхід",exact=True).wait_for(timeout=20000)
                                     assert legacy_summary.get_attribute("data-grid-scope")=="native_branch_sum"
                                     assert "V2 ·" in legacy_summary.inner_text()
                                     call_start=len(server.calls)
@@ -2252,7 +2253,7 @@ def run():
                                     page.locator(".trend-card.trend-generator .product-timeseries").wait_for(timeout=20000)
                                     page.wait_for_function("()=>!document.querySelector('.full-trends button[disabled]') || [...document.querySelectorAll('.full-trends button')].some(b=>b.textContent==='CSV потужностей V2'&&!b.disabled)")
                                     page.locator(".hourly-balance .balance-hour").first.wait_for()
-                                    page.locator(".product-counter-report .product-balance").get_by_text("GEN · вхід",exact=True).wait_for()
+                                    page.locator(".product-counter-report .product-balance").get_by_text("Генератор · вхід",exact=True).wait_for()
                                     req=[parse_qs(urlsplit(p).query) for _,p in server.calls[call_start:] if urlsplit(p).path=="/api/v1/parallel/site-history"]
                                     assert 2<=len(req)<=3 and len({(q["start"][0],q["end"][0]) for q in req})==len(req),req
                                     assert all(0 < (datetime.fromisoformat(q["end"][0].replace("Z","+00:00"))-datetime.fromisoformat(q["start"][0].replace("Z","+00:00"))).total_seconds() <= 12*3600 for q in req),req
@@ -3657,9 +3658,10 @@ def run():
                     assert section.locator(".rakurs-energy-share-bar").count()==0
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==0
                     assert section.locator(".rakurs-energy-table summary").is_visible()
-                    assert "0 із" in section.locator(".rakurs-energy-coverage").inner_text()
+                    assert "Інтервали з придатними даними: 0" in section.locator(".rakurs-energy-coverage").inner_text()
                     section.locator(".rakurs-energy-table summary").click()
                     assert section.locator(".rakurs-energy-coverage-table tr").count()==8
+                    assert section.locator(".rakurs-energy-coverage-table").get_by_text("Майбутні",exact=True).count()==1
                     section.locator(".rakurs-energy-table summary").click()
                     section.screenshot(path=str(OUT/f"energy_empty_{width}.png"))
                     server.scenario="normal"
@@ -3675,6 +3677,8 @@ def run():
                 page=context.new_page();page.goto(base+"/#/history",wait_until="load")
                 page.wait_for_function("""()=>{const r=RakursProductCharts.getRange();return r?.start===Date.parse('2026-11-21T12:00:00Z')&&r?.end===Date.parse('2026-11-24T12:00:00Z')}""")
                 assert page.get_by_label("Період історії").input_value()=="72"
+                assert page.locator("#device-context").is_visible()
+                assert page.locator("#device-select").is_visible()
                 assert page.get_by_role("button",name="Застосувати період",exact=True).count()==1
                 page.get_by_label("Період історії").select_option("6")
                 page.wait_for_function("""()=>{const r=RakursProductCharts.getRange();return r?.start===Date.parse('2026-11-24T06:00:00Z')&&r?.end===Date.parse('2026-11-24T12:00:00Z')}""")

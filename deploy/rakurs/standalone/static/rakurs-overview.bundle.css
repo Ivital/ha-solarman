@@ -2225,3 +2225,8 @@ body[data-theme] .modbus-stats{color:var(--ux-ink);background:var(--ux-subtle);b
 
 /* V161: improve the PV artwork contrast and keep labels legible. */
 .rv7-monitor .rv7-pv-panels{filter:drop-shadow(0 2px 2px #0003)}.rv7-monitor .rv7-mppt-label{font-size:11px;letter-spacing:0}.rv7-monitor .rv7-mppt-value{font-size:13px;letter-spacing:-.025em}
+
+/* Route-local selector and explicit energy accounting methods. */
+.device-context{display:flex;align-items:center;justify-content:flex-end;padding:8px 16px 0;gap:8px}.device-context[hidden]{display:none!important}.device-context .device-select-wrap{color:var(--ux-muted);gap:8px;font-size:13px}.device-context select{min-width:112px}body[data-route=pv] .workarea:not(:has(.solar-pane-technical:not([hidden]))) .device-context{display:none!important}
+body[data-route=overview] .overview-site-balance{margin:10px 0}.overview-balance-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.overview-balance-group{min-width:0}.overview-balance-group h4{margin:5px 0;font-size:13px}.overview-balance-group .rakurs-energy-share-head{gap:10px}.overview-balance-total{border-top:1px solid var(--ux-border,rgba(128,128,128,.25));padding-top:7px;margin-top:5px}.overview-energy-method-note{font-size:12px;line-height:1.5}.rakurs-energy-records td[data-interval-state=future]{opacity:.65}
+@media(max-width:650px){.device-context{padding:6px 10px 0}.overview-balance-groups{grid-template-columns:1fr}}

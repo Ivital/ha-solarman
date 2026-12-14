@@ -94,14 +94,28 @@ test("actual API wrapper never injects selected device into common query",async(
  const end=source.indexOf("async function performRequest(",start);
  assert.ok(start>=0&&end>start);
  const calls=[];
- const context={base:"/api/v1",state:{selectedDeviceKey:"deye_inverter_2",cycle:1},inFlightReads:new Map(),readControllers:new Map(),
+ const context={base:"/api/v1",state:{selectedDeviceKey:"deye_inverter_2",cycle:1,route:"history"},inFlightReads:new Map(),readControllers:new Map(),
    performRequest:async url=>{calls.push(url);return {}}};
- const request=vm.runInNewContext(source.slice(start,end)+"\napi",context);
+ const policy=source.split("\n").find(line=>line.startsWith("const localDeviceRoute="));assert.ok(policy);
+ context.window={RakursV7:{enabled:()=>true}};
+ const request=vm.runInNewContext(policy+"\n"+source.slice(start,end)+"\napi",context);
  await request("/history/range?net=1&key=load_power&start=a&end=b");
  await request("/history/range?key=load_power&start=a&end=b&resolution=auto");
  assert.equal(calls[0],"/api/v1/history/range?net=1&key=load_power&start=a&end=b");
  assert.ok(calls[1].includes("device=deye_inverter_2"));
  assert.ok(calls[1].includes("format=compact-v1"));
+ for(const route of ["overview","parallel","battery","grid","load","trends","archive","events","registers","settings","system"]){
+  context.state.route=route;
+  await request("/latest?keys=load_power");
+  assert.ok(!calls.at(-1).includes("device="),route);
+ }
+ for(const route of ["pv","inverter","history","modbus"]){
+  context.state.route=route;
+  await request("/latest?keys=load_power");
+  assert.ok(calls.at(-1).includes("device=deye_inverter_2"),route);
+ }
+ context.state.route="archive";await request("/history/range?device=deye_inverter_1&key=load_power");
+ assert.ok(calls.at(-1).includes("device=deye_inverter_1"));assert.ok(!calls.at(-1).includes("deye_inverter_2"));
 });
 
 test("system chart rows retain signed means, gap and interval provenance",async()=>{
@@ -208,9 +222,10 @@ test("actual request wrapper aborts obsolete GET but never POST or current-cycle
  const source=fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/app-parallel-twin-20261125.js"),"utf8");
  const start=source.indexOf("const inFlightReads=new Map();"),end=source.indexOf("async function performRequest(",start);
  assert.ok(start>=0&&end>start);
- const calls=[],state={selectedDeviceKey:null,cycle:1};
+ const calls=[],state={selectedDeviceKey:null,cycle:1,route:"history"};
  const context={base:"/api/v1",state,AbortController,performRequest:(url,options,controller)=>new Promise(resolve=>calls.push({url,options,controller,resolve}))};
- const {api,abortObsoleteReads}=vm.runInNewContext(source.slice(start,end)+"\n({api,abortObsoleteReads})",context);
+ const policy=source.split("\n").find(line=>line.startsWith("const localDeviceRoute="));assert.ok(policy);
+ const {api,abortObsoleteReads}=vm.runInNewContext(policy+"\n"+source.slice(start,end)+"\n({api,abortObsoleteReads})",context);
  const old=api("/history/range?key=load_power"),duplicate=api("/history/range?key=load_power"),post=api("/config",{body:{}});
  assert.equal(calls.length,2);
  state.cycle=2;

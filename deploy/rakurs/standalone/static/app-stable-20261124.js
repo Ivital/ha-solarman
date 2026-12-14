@@ -18,6 +18,7 @@ const views = [
   ["system", "Система", "⚙"],
   ["settings", "Керування", "⚙"]
 ];
+const localDeviceRoute=route=>["pv","inverter","history","modbus"].includes(route);
 const state = { catalog: null, status: null, verified: [], route: "overview", cycle: 0,
   selectedDeviceKey: null, selectedSlotNo: 1, role: "viewer", csrf: null };
   // The controls are explicitly Kyiv wall time, regardless of client timezone.
@@ -213,7 +214,8 @@ function decodeChartPayload(data){
 async function api(path, options = {}) {
   const scoped = /^\/(latest|history(?:\/range)?|modbus-fields|energy|bms\/cells)(\?|$)/.test(path);
   const commonHistory = /^\/history\/range\?/.test(path) && /[?&]net=1(?:&|$)/.test(path);
-  const suffix = scoped && !commonHistory && state.selectedDeviceKey && !/[?&]device=/.test(path) ?
+  const localScope=localDeviceRoute(state.route)||(state.route==="overview"&&!window.RakursV7?.enabled?.());
+  const suffix = scoped && localScope && !commonHistory && state.selectedDeviceKey && !/[?&]device=/.test(path) ?
     (path.includes("?") ? "&" : "?") +
     "device=" + encodeURIComponent(state.selectedDeviceKey) : "";
   const chartFormat=!commonHistory&&!options.body&&/^\/(?:parallel\/history|history(?:\/range)?)(\?|$)/.test(path)&&/[?&]resolution=auto(?:&|$)/.test(path)&&!/[?&]format=/.test(path)&&!/[?&]around=/.test(path)?"&format=compact-v1":"";
@@ -1092,9 +1094,9 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const showTable=element("details","rakurs-energy-table");
   const summary=element("summary","","Таблиця лічильників");
   showTable.appendChild(summary);
-  add(head,element("h2","","Профіль енергії"),tools);add(host,head,body);
+  add(head,element("h2","",state.route==="overview"?"Енергія за вибраний період":"Профіль енергії"),tools);add(host,head,body);
   const overviewBalance=state.route==="overview"?element("section","rakurs-energy-shares overview-site-balance"):null;
-  if(overviewBalance)host.appendChild(overviewBalance);
+  if(overviewBalance)host.insertBefore(overviewBalance,body);
   let revision=0,started=false,selected=null,focusStamp=null,focusGraph=null,lazyObserver=null;
   function stopLazy(){
     const owned=lazyObserver;
@@ -1122,8 +1124,8 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   }
   function proportions(buckets){
     const s=A.energySummary(buckets),panel=element("section","rakurs-energy-shares");
-    panel.appendChild(element("h3","","Надходження та використання енергії"));
-    panel.appendChild(element("p","subtle",s.covered?"Спільне повне покриття: "+(s.hours??s.covered)+" із "+(s.expectedHours??s.total)+" годин":"Для відсоткового розподілу недостатньо синхронних повних показів."));
+    panel.appendChild(element("h3","",state.route==="overview"?"Контрольний профіль лічильників · V1 (без генератора)":"Надходження та використання енергії"));
+    panel.appendChild(element("p","subtle",s.covered?"Спільне повне покриття: "+(s.hours??s.covered)+" год · календарний період "+(s.expectedHours??s.total)+" год":"Для відсоткового розподілу недостатньо синхронних повних показів."));
     if(!s.covered){panel.classList.add("rakurs-energy-no-coverage");return panel;}
     for(const [title,sign] of [["Надходження",1],["Використання",-1]]){
       const metrics=A.energyMetrics.filter(m=>m[3]===sign);
@@ -1140,14 +1142,14 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     }
     const incoming=A.energyMetrics.filter(m=>m[3]===1),outgoing=A.energyMetrics.filter(m=>m[3]===-1);
     const residual=s.covered?incoming.reduce((v,[k])=>v+s.totals[k],0)-outgoing.reduce((v,[k])=>v+s.totals[k],0):null;
-    const balance=element("div","rakurs-energy-share-head");add(balance,element("span","","Нев’язка енергобалансу"),element("strong","",fmt(residual)));panel.appendChild(balance);
+    const balance=element("div","rakurs-energy-share-head");add(balance,element("span","","Нев’язка енергобалансу"),element("strong","",fmt(residual)+(residual!=null&&incoming.reduce((v,[k])=>v+s.totals[k],0)>0?" · "+pretty(100*residual/incoming.reduce((v,[k])=>v+s.totals[k],0),2)+"%":"")));panel.appendChild(balance);
     panel.appendChild(element("p","subtle","Нев’язка не є прямим виміром втрат. Цей показник обчислено лише для спільних повних інтервалів."));
     panel.appendChild(element("p","subtle","Це баланс збережених показів, а не доказ джерела заряджання АКБ. Спільні канали — валова сума приростів обох гілок Deye. Межі можуть бути оцінені; неповні періоди не масштабуються."));
     return panel;
   }
   async function refreshOverviewBalance(mode,value,token){
     if(!overviewBalance)return;
-    overviewBalance.replaceChildren(element("h3","","Спільний енергобаланс · GEN MASTER"),element("p","subtle","Читання Rollup V2…"));
+    overviewBalance.replaceChildren(element("h3","","Основний енергобаланс · V2 (з генератором)"),element("p","subtle","Читання Rollup V2…"));
     try{
       const r=await api("/parallel/site-rollup?"+new URLSearchParams({period:mode,date:value}));
       if(!current(cycle)||token!==revision||!host.isConnected)return;
@@ -1155,17 +1157,22 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       if(r?.cache!=="persisted_v2"||r.period!==mode||r.date!==value||!s||!M?.SITE_ENERGY_KEYS)throw Error("Invalid V2 report");
       const elapsed=Number(r.elapsed_seconds),covered=Number(s.covered_seconds);
       if(!Number.isFinite(elapsed)||!Number.isFinite(covered)||covered<0||covered>elapsed)throw Error("Invalid V2 coverage");
-      overviewBalance.replaceChildren(element("h3","","Спільний енергобаланс · GEN MASTER"));
+      overviewBalance.replaceChildren(element("h3","","Основний енергобаланс · V2 (з генератором)"));
       const pct=elapsed>0?pretty(100*covered/elapsed,2)+"%":"—";
       overviewBalance.appendChild(element("p","subtle","Rollup V2 · сума нативних гілок мережі. Покрито "+pretty(covered/3600,3)+" із "+pretty(elapsed/3600,3)+" год ("+pct+") до "+time(r.last)+". Майбутній час не входить до знаменника."));
       const day=mode==="day"?s.days?.find(d=>d.date===value):null;
       if(day?.data_end_utc)overviewBalance.appendChild(element("p","subtle","Межа готового архіву: "+time(day.data_end_utc)+". Нові виміри після цієї межі ще не враховані."));
       if(!s.totals||covered===0){overviewBalance.appendChild(element("p","subtle","Немає придатного спільного покриття. Енергія не дорівнює нулю."));return;}
-      for(const [label,v] of [...M.SITE_ENERGY_KEYS.map(([ch,k,label])=>[label,s.totals?.[ch]?.[k]??null]),["Надходження",s.incoming_kwh],["Використання",s.outgoing_kwh],["Нев’язка",s.residual_kwh]]){
-        const row=element("div","rakurs-energy-share-head");add(row,element("span","",label),element("strong","",fmt(v)));overviewBalance.appendChild(row);
+      const groups=element("div","overview-balance-groups");
+      for(const [title,keys,total] of [["Надходження",M.SITE_ENERGY_KEYS.slice(0,4),s.incoming_kwh],["Використання",M.SITE_ENERGY_KEYS.slice(4),s.outgoing_kwh]]){
+        const group=element("section","overview-balance-group");group.appendChild(element("h4","",title));
+        for(const [ch,k,label] of keys){const row=element("div","rakurs-energy-share-head");add(row,element("span","",label),element("strong","",fmt(s.totals?.[ch]?.[k]??null)));group.appendChild(row);}
+        const row=element("div","rakurs-energy-share-head overview-balance-total");add(row,element("strong","","Разом"),element("strong","",fmt(total)));group.appendChild(row);groups.appendChild(group);
       }
-      overviewBalance.appendChild(element("p","subtle","Оцінка за спільними покритими відрізками, включно з GEN; не підсумовувати з окремим профілем лічильників. Фізичну межу і знак CT ще не підтверджено; нев’язка не є виміряними втратами."));
-    }catch(_error){if(current(cycle)&&token===revision&&host.isConnected)overviewBalance.replaceChildren(element("h3","","Спільний енергобаланс · GEN MASTER"),createEmpty("Rollup V2 недоступний","Немає придатного звіту за вибраний період. Інший метод не підставляється."));}
+      overviewBalance.appendChild(groups);
+      const residual=element("div","rakurs-energy-share-head overview-balance-total");add(residual,element("strong","","Нев’язка"),element("strong","",fmt(s.residual_kwh)+(s.residual_kwh!=null&&Number(s.incoming_kwh)>0?" · "+pretty(100*Number(s.residual_kwh)/Number(s.incoming_kwh),2)+"%":"")));overviewBalance.appendChild(residual);
+      overviewBalance.appendChild(element("p","subtle","Оцінка за спільними покритими відрізками, включно з генератором; не підсумовувати з окремим профілем лічильників. Фізичну межу і знак CT ще не підтверджено; нев’язка не є виміряними втратами."));
+    }catch(_error){if(current(cycle)&&token===revision&&host.isConnected)overviewBalance.replaceChildren(element("h3","","Основний енергобаланс · V2 (з генератором)"),createEmpty("Rollup V2 недоступний","Немає придатного звіту за вибраний період. Інший метод не підставляється."));}
   }
   async function refresh(){
     if(!current(cycle)||!host.isConnected)return;
@@ -1184,7 +1191,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       if(report?.cache!=="persisted_v2"||report.period!==mode||report.date!==value||!scenario){body.replaceChildren(createEmpty("Профіль V2 недоступний","Немає придатної матеріалізації за вибраний період. V1 не підставляється."));return;}
       const M=window.RakursV7Model;
       const coverage=x=>x==null?"—":pretty(Number(x),2)+"%";
-      body.replaceChildren(element("p","subtle","Rollup V2 · "+(scope==="native_branch_sum"?"сума нативних гілок мережі":"зовнішній CT MASTER")+" · GEN MASTER. Покриття "+coverage(scenario.coverage_pct)+" · "+scenario.available_days+" / "+scenario.elapsed_days+" діб із придатними даними. Лише покриті відрізки; не оцінка всього неповного періоду."));
+      body.replaceChildren(element("p","subtle","Rollup V2 · "+(scope==="native_branch_sum"?"сума нативних гілок мережі":"зовнішній CT MASTER")+" · Генератор. Покриття "+coverage(scenario.coverage_pct)+" · "+scenario.available_days+" / "+scenario.elapsed_days+" діб із придатними даними. Лише покриті відрізки; не оцінка всього неповного періоду."));
       const values=x=>M.SITE_ENERGY_KEYS.map(([ch,k])=>x?.totals?.[ch]?.[k]??null);
       const rows=element("div","rakurs-energy-shares");
       rows.appendChild(element("h3","","Надходження та використання енергії"));
@@ -1229,9 +1236,10 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     };
     const measured=buckets.map((b,i)=>[b,i]).filter(([b])=>A.energyMetrics.some(([k])=>A.energyReading(b,k).value!==null));
     const coverage=A.energySummary(buckets);
-    const coverageLine=element("p","rakurs-energy-coverage subtle","Інтервали з придатними даними: "+measured.length+" із "+buckets.length+" · Повне спільне покриття: "+(coverage.hours??coverage.covered)+" із "+(coverage.expectedHours??buckets.length)+" год");
+    const asOf=Date.now(),finished=buckets.filter(b=>Date.parse(b.end)<=asOf).length,future=buckets.filter(b=>Date.parse(b.start)>asOf).length;
+    const coverageLine=element("p","rakurs-energy-coverage subtle","Інтервали з придатними даними: "+measured.length+" · Завершені: "+finished+" · Майбутні: "+future+" · Повне спільне покриття: "+(coverage.hours??coverage.covered)+" год");
     body.appendChild(coverageLine);
-    const initial=intervalAt(buckets),index=initial>=0?initial:measured.at(-1)?.[1];
+    const initial=intervalAt(buckets),index=initial>=0&&Date.parse(buckets[initial].start)<=asOf?initial:measured.at(-1)?.[1];
     const graph=measured.length?A.energyProfile({buckets,date:value,initialIndex:index,onSelect:pick}):null;
     if(measured.length){
       if(graph)add(body,detail,graph);else add(body,detail,element("p","subtle","Графік недоступний. Показники є в таблиці."));
@@ -1264,9 +1272,9 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     }
     showTable.replaceChildren(summary);
     const coverageTable=element("table","data-table rakurs-energy-coverage-table"),coverageHead=element("tr","");
-    for(const label of ["Лічильник","Повне","Часткове","Недостатньо","Зменшення","Некоректні"])coverageHead.appendChild(element("th","",label));coverageTable.appendChild(coverageHead);
+    for(const label of ["Лічильник","Повне","Часткове","Недостатньо","Зменшення","Некоректні","Майбутні"])coverageHead.appendChild(element("th","",label));coverageTable.appendChild(coverageHead);
     const rawKeys=[["pv1","PV 1"],["pv2","PV 2"],...A.energyMetrics.filter(([key])=>key!=="pv").map(([key,label])=>[key,label])];
-    for(const [key,label] of rawKeys){const counts={full:0,partial:0,missing:0,reset:0,invalid:0};for(const b of buckets){const status=A.energyReading(b,key).status;counts[Object.hasOwn(counts,status)?status:"missing"]++;}const row=element("tr","");row.appendChild(element("th","",label));for(const k of ["full","partial","missing","reset","invalid"])row.appendChild(element("td","",String(counts[k])));coverageTable.appendChild(row);}
+    for(const [key,label] of rawKeys){const counts={full:0,partial:0,missing:0,reset:0,invalid:0,future:0};for(const b of buckets){const status=A.energyReading(b,key).status;counts[Object.hasOwn(counts,status)?status:"missing"]++;}const row=element("tr","");row.appendChild(element("th","",label));for(const k of ["full","partial","missing","reset","invalid","future"])row.appendChild(element("td","",String(counts[k])));coverageTable.appendChild(row);}
     const coverageWrap=element("div","balance-scroll");coverageWrap.appendChild(coverageTable);showTable.appendChild(coverageWrap);
     showTable.appendChild(element("p","subtle","Межі можуть бути оцінені за сусідніми показами до 120 с. Часткові підсумки охоплюють лише повністю покриті години, не весь період. Зменшення не означає підтверджене скидання."));
     const table=element("table","data-table"),hr=element("tr","");
@@ -1274,7 +1282,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     table.appendChild(hr);
     for(const b of buckets){
       const tr=element("tr","");tr.appendChild(element("th","",b.label));
-      for(const [k] of A.energyMetrics){const r=A.energyReading(b,k);const td=element("td","",fmt(r.value));td.title=(r.state==="estimated"?"Оцінені межі":statuses[r.status]||"—")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":"");if(r.status!=="full")td.className="subtle";tr.appendChild(td);}table.appendChild(tr);
+      for(const [k] of A.energyMetrics){const r=A.energyReading(b,k);const td=element("td","",fmt(r.value));td.dataset.intervalState=r.status;td.title=(r.state==="estimated"?"Оцінені межі":statuses[r.status]||"—")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":"");if(r.status!=="full")td.className="subtle";tr.appendChild(td);}table.appendChild(tr);
     }
     const wrap=element("div","balance-scroll rakurs-energy-records");wrap.appendChild(table);showTable.appendChild(wrap);body.appendChild(showTable);
   }
@@ -1675,7 +1683,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-be938c8c5efa270b":key==="trends"?"git-3f98018d42436836":key==="events"?"git-851e126c84976eb4":key==="system"?"git-b69a222572af2be4":key==="archive"?"git-93ba54ea4d719936":key==="equipment"?"git-a4600585351a2ece":key==="parallel"?"git-d88bca7c72fa4b33":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-232c2e91690fb0df":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-b69a222572af2be4":key==="archive"?"git-f6a8716562a3e991":key==="equipment"?"git-b72df809a6b46ca6":key==="parallel"?"git-e2935f4b62d81dfb":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -1741,6 +1749,8 @@ async function render() {
   if(document.body?.setAttribute)document.body.setAttribute("data-route",state.route);
   buildNav();
   const picker=document.getElementById("device-select");
+  const deviceContext=document.getElementById("device-context");
+  if(deviceContext)deviceContext.hidden=!localDeviceRoute(state.route)||!picker||picker.hidden;
   if(picker && picker.childNodes && picker.childNodes.length){
     picker.value=state.selectedDeviceKey || picker.childNodes[0].value;
   }
