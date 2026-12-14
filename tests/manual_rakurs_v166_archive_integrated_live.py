@@ -1,5 +1,5 @@
 """One authenticated acceptance of the remaining archive block; no repeat CSV export."""
-from datetime import datetime
+from datetime import datetime,timedelta
 from urllib.parse import urlencode,urlsplit
 from manual_rakurs_v173_derived import BASE,check,emit,main
 START="2026-12-11T10:00:00.000Z"
@@ -47,7 +47,7 @@ def accept(page,_):
     raw=r.json()
     check(not raw["truncated"] and len(raw["points"])==report["record_count"],"raw count")
     ts=[datetime.fromisoformat(p["observed_at_utc"].replace("Z","+00:00")) for p in raw["points"]]
-    gaps=[int((b-a).total_seconds()*1000000) for a,b in zip(ts,ts[1:])]
+    gaps=[(b-a)//timedelta(microseconds=1) for a,b in zip(ts,ts[1:])]
     check(sum(g>120000000 for g in gaps)==report["interior_gap_count"],"exact gap count")
     emit("LOCAL_ARCHIVE_COVERAGE",records=report["record_count"],finite=report["finite_count"],gaps=report["interior_gap_count"],threshold=report["gap_threshold_seconds"],physical_verified=False)
 
