@@ -114,7 +114,7 @@ function renderHourlyBalance(host,cycle,range){
     for(const i of [0,Math.floor(hours.length/4),Math.floor(hours.length/2),Math.floor(hours.length*3/4),hours.length-1])ticks.appendChild(element("small","",hours[i].label));
     add(frame,axis,chart);
     const scroll=element("div","balance-chart-scroll"),track=element("div","balance-chart-track");track.style.setProperty("--balance-hour-count",String(hours.length));scroll.setAttribute("aria-label","Погодинний енергобаланс, горизонтальне прокручування");add(track,frame,ticks);scroll.appendChild(track);
-    add(body,element("p","subtle","Енергія за лічильниками обох Deye · звіт гілок V1 без генератором. Для спільного балансу з генератором виберіть джерело V2 у графіках."),keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповний облік"),info,compareBox);select(null);
+    add(body,element("p","subtle","Енергія за лічильниками обох Deye · звіт гілок V1 без генератора. Для спільного балансу з генератором виберіть джерело V2 у графіках."),keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповний облік"),info,compareBox);select(null);
   }
   toggle.onchange=()=>{hourlyCompare=toggle.checked;refresh();};
   date.onchange=()=>{
