@@ -88,12 +88,8 @@ def conn():
 @app.teardown_appcontext
 def close_connection(_error):
     db = g.pop("mysql", None)
-    try:
-        if db is not None:
-            db.close()
-    finally:
-        if g.pop("engineering_export_locked",False):
-            _ENGINEERING_EXPORT_LOCK.release()
+    if db is not None:
+        db.close()
 
 
 def _read_query(sql, params, single=False):
@@ -1750,7 +1746,9 @@ def field_history_device():
     return next((d for d in parallel_registered_devices() if d.get("slot_no")==1),None)
 
 
-def field_history_payload(device,key,start,end,*,auto=False,before=None,around=None,page_size=MAX_HISTORY,count_only=False,engineering=False):
+def field_history_payload(device,key,start,end,*,auto=False,before=None,around=None,page_size=MAX_HISTORY,count_only=False,engineering=False,read_rows=None,read_one=None):
+    read_rows=rows if read_rows is None else read_rows
+    read_one=one if read_one is None else read_one
     field=FIELD_HISTORY_KEYS[key]
     _,label,source_unit,unit=LIVE_FIELD_REPORTS[field]
     meta={"points":[],"truncated":False,"sample_count":0,"resolution":"raw",
@@ -1761,7 +1759,7 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
           "report_only":True,"sign_verified":False,
           "primary_device_id":device.get("id") if device else None,
           "device_key":device.get("device_key") if device else None}
-    wire_format=request.args.get("format","full")
+    wire_format=request.args.get("format","full") if auto else "full"
     if auto and wire_format not in ("full","compact-v1"):
         abort(400,description="Некоректний формат графіка")
     def finish(report):
@@ -1802,7 +1800,7 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
     if key=="bms_current":
         where+=" AND m.value_decimal NOT IN (0,-1) AND ABS(m.value_decimal)<=1000 AND m.value_decimal=TRUNCATE(m.value_decimal,0)"
     if count_only:
-        count=one("SELECT /*+ MAX_EXECUTION_TIME(1500) */ COUNT(*) AS n"+where,params)
+        count=read_one("SELECT /*+ MAX_EXECUTION_TIME(1500) */ COUNT(*) AS n"+where,params)
         return dict(meta,sample_count=int(count["n"]) if count else 0)
     select=("SELECT m.observed_at_utc,m.value_decimal,CAST(m.raw_registers_json AS CHAR) AS raw_value,"
             "m.quality,%s AS unit")
@@ -1813,24 +1811,24 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
                  " ORDER BY e.frame_id,e.poll_id LIMIT 1) AS archive_reference")
 
     if around is not None:
-        prior=rows(select+where+" AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 4",
+        prior=read_rows(select+where+" AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 4",
                    (unit,)+params+(around,))
-        later=rows(select+where+" AND m.observed_at_utc>%s ORDER BY m.observed_at_utc ASC LIMIT 3",
+        later=read_rows(select+where+" AND m.observed_at_utc>%s ORDER BY m.observed_at_utc ASC LIMIT 3",
                    (unit,)+params+(around,))
         points=list(reversed(prior))+later
         return dict(meta,points=serialize(points),sample_count=len(points))
     if not auto:
         extra=" AND m.observed_at_utc<%s" if before is not None else ""
-        data=rows(select+where+extra+" ORDER BY m.observed_at_utc DESC LIMIT %s",
+        data=read_rows(select+where+extra+" ORDER BY m.observed_at_utc DESC LIMIT %s",
                   (unit,)+params+((before,) if before is not None else ())+(page_size+1,))
         truncated=len(data)>page_size
         points=list(reversed(data[:page_size]))
         return dict(meta,points=serialize(points),sample_count=len(points),truncated=truncated,
                     next_before=serialize(points[0]["observed_at_utc"]) if truncated and points else None)
-    count=one("SELECT COUNT(*) AS n"+where,params)
+    count=read_one("SELECT COUNT(*) AS n"+where,params)
     n=int(count["n"]) if count else 0
     if n<=MAX_HISTORY:
-        points=rows(select+where+" ORDER BY m.observed_at_utc ASC LIMIT %s",
+        points=read_rows(select+where+" ORDER BY m.observed_at_utc ASC LIMIT %s",
                     (unit,)+params+(MAX_HISTORY,))
         return finish(dict(meta,points=serialize(points),sample_count=n))
     # Keep real first/last/min/max per bucket, no averaging or invented times.
@@ -1845,7 +1843,7 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
          "ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY value_decimal DESC,observed_at_utc) AS max_rank "
          "FROM samples) SELECT observed_at_utc,value_decimal,raw_value,quality,unit,bucket_id "
          "FROM ranked WHERE first_rank=1 OR last_rank=1 OR min_rank=1 OR max_rank=1 ORDER BY observed_at_utc")
-    points=rows(sql,(unit,start,bucket_us)+params)
+    points=read_rows(sql,(unit,start,bucket_us)+params)
     return finish(dict(meta,points=serialize(points),sample_count=n,resolution="extrema",
                        bucket_seconds=bucket_us/1000000))
 
@@ -4598,13 +4596,14 @@ def batches():
 
 # Parallel group: observation only. Do not infer physical wiring from Modbus
 # addresses, and do not sum values across devices until provenance is verified.
-def parallel_registered_devices():
+def parallel_registered_devices(read_rows=None):
     """Two Deye slots from MySQL, irrespective of legacy import classification.
 
     Prefer physical registrations when an archive and live device occupy
     the same slot. Rows are never treated as verified electrical topology.
     """
-    entries = rows(
+    read_rows=rows if read_rows is None else read_rows
+    entries = read_rows(
         "SELECT d.id,d.device_key,d.kind,d.model,d.serial_number,"
         "pm.slot_no,pm.parallel_role,pm.modbus_address,"
         "pm.member_verified,pm.transport_verified "
@@ -4787,7 +4786,7 @@ def engineering_csv_stream(sources,expected,read_page,clock=monotonic,deadline=N
 
 @app.get("/api/v1/archive/engineering.csv")
 def engineering_archive_export():
-    from flask import Response,stream_with_context
+    from flask import Response
     if request.method!="GET":abort(405)
     start,end=checked_utc("start"),checked_utc("end")
     requested=request.args.getlist("s")
@@ -4802,64 +4801,100 @@ def engineering_archive_export():
         pairs.append(parts)
     if not _ENGINEERING_EXPORT_LOCK.acquire(blocking=False):
         abort(429,description="Інший інженерний експорт уже виконується")
-    g.engineering_export_locked=True
-    started=monotonic()
-    db=conn()
-    # Keep one consistent read-only snapshot for counts and cursor pages.
-    with db.cursor() as c:
-        c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
-    devices={d["device_key"]:d for d in parallel_registered_devices()}
-    sources=[]
-    expected=0
-    def raw_where(device,key,before=None):
-        sql=(" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-             "WHERE m.device_id=%s AND s.signal_key=%s AND m.observed_at_utc BETWEEN %s AND %s")
-        params=(device["id"],key,start,end)
-        if before is not None:
-            sql+=" AND m.observed_at_utc<%s"
-            params+=(before,)
-        return sql,params
-    for dk,key in pairs:
-        d=devices.get(dk)
-        if d is None or (key.startswith("bms_") and d["slot_no"]!=1):
-            abort(400,description="Неприпустиме джерело архівної серії")
-        if key in FIELD_HISTORY_KEYS:
-            count_report=field_history_payload(d,key,start,end,count_only=True)
-            if count_report.get("state") in ("unavailable","not_applicable"):
-                abort(409,description="Непідтверджене джерело поля")
-            count=count_report["sample_count"]
-        else:
-            if not one("SELECT id FROM rakurs_signals WHERE signal_key=%s",(key,)):
-                abort(400,description="Невідомий сигнал")
-            where,args=raw_where(d,key)
-            count=int(one("SELECT /*+ MAX_EXECUTION_TIME(1500) */ COUNT(*) AS n"+where,args)["n"])
-        expected+=count
-        if expected>ENGINEERING_EXPORT_LIMIT:
-            abort(413,description="Зменште період: до 250 000 записів")
-        if monotonic()-started>8:
-            abort(503,description="Ліміт підготовки експорту")
-        sources.append((d,key,count))
-    def page(device,key,before):
-        if key in FIELD_HISTORY_KEYS:
-            return field_history_payload(device,key,start,end,before=before,page_size=ENGINEERING_EXPORT_PAGE,engineering=True)
-        where,args=raw_where(device,key,before)
-        sql=("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.observed_at_utc,"
-             "m.value_decimal,m.raw_value,m.quality,m.ingest_source"+where+
-             " ORDER BY m.observed_at_utc DESC LIMIT %s")
-        data=rows(archive_signal_evidence(sql,include_reference=True)+" ORDER BY observed_at_utc DESC",args+(ENGINEERING_EXPORT_PAGE+1,))
-        truncated=len(data)>ENGINEERING_EXPORT_PAGE
-        points=list(reversed(data[:ENGINEERING_EXPORT_PAGE]))
-        return {"points":points,"truncated":truncated,
-                "next_before":serialize(points[0]["observed_at_utc"]) if truncated else None}
-    def body():
+    # The WSGI response may outlive the Flask request/app context. The stream
+    # owns this dedicated connection and never reads via g.mysql.
+    db=None
+    released=False
+    def release():
+        nonlocal released
+        if released:
+            return
+        released=True
         try:
-            yield from engineering_csv_stream(sources,expected,page,deadline=started+ENGINEERING_EXPORT_SECONDS)
+            if db is not None and db.open:
+                try:
+                    db.rollback()
+                except (pymysql.MySQLError,OSError):
+                    LOGGER.warning("Engineering export read-only rollback unavailable")
+                finally:
+                    try:
+                        if db.open:db.close()
+                    except (pymysql.MySQLError,OSError):
+                        LOGGER.warning("Engineering export connection close unavailable")
         finally:
-            db.rollback()
-    return Response(stream_with_context(body()),mimetype="text/csv",
+            _ENGINEERING_EXPORT_LOCK.release()
+    def query(sql,params=(),single=False):
+        with db.cursor() as c:
+            c.execute(sql,params)
+            return c.fetchone() if single else list(c.fetchall())
+    def read_rows(sql,params=()):
+        return query(sql,params)
+    def read_one(sql,params=()):
+        return query(sql,params,True)
+    started=monotonic()
+    try:
+        db=open_db()
+        # Keep one consistent read-only snapshot for counts and cursor pages.
+        with db.cursor() as c:
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        devices={d["device_key"]:d for d in parallel_registered_devices(read_rows=read_rows)}
+        sources=[]
+        expected=0
+        def raw_where(device,key,before=None):
+            sql=(" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+                 "WHERE m.device_id=%s AND s.signal_key=%s AND m.observed_at_utc BETWEEN %s AND %s")
+            params=(device["id"],key,start,end)
+            if before is not None:
+                sql+=" AND m.observed_at_utc<%s"
+                params+=(before,)
+            return sql,params
+        for dk,key in pairs:
+            d=devices.get(dk)
+            if d is None or (key.startswith("bms_") and d["slot_no"]!=1):
+                abort(400,description="Неприпустиме джерело архівної серії")
+            if key in FIELD_HISTORY_KEYS:
+                count_report=field_history_payload(d,key,start,end,count_only=True,read_rows=read_rows,read_one=read_one)
+                if count_report.get("state") in ("unavailable","not_applicable"):
+                    abort(409,description="Непідтверджене джерело поля")
+                count=count_report["sample_count"]
+            else:
+                if not read_one("SELECT id FROM rakurs_signals WHERE signal_key=%s",(key,)):
+                    abort(400,description="Невідомий сигнал")
+                where,args=raw_where(d,key)
+                count=int(read_one("SELECT /*+ MAX_EXECUTION_TIME(1500) */ COUNT(*) AS n"+where,args)["n"])
+            expected+=count
+            if expected>ENGINEERING_EXPORT_LIMIT:
+                abort(413,description="Зменште період: до 250 000 записів")
+            if monotonic()-started>8:
+                abort(503,description="Ліміт підготовки експорту")
+            sources.append((d,key,count))
+        def page(device,key,before):
+            if key in FIELD_HISTORY_KEYS:
+                return field_history_payload(device,key,start,end,before=before,page_size=ENGINEERING_EXPORT_PAGE,engineering=True,read_rows=read_rows,read_one=read_one)
+            where,args=raw_where(device,key,before)
+            sql=("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.observed_at_utc,"
+                 "m.value_decimal,m.raw_value,m.quality,m.ingest_source"+where+
+                 " ORDER BY m.observed_at_utc DESC LIMIT %s")
+            data=read_rows(archive_signal_evidence(sql,include_reference=True)+" ORDER BY observed_at_utc DESC",args+(ENGINEERING_EXPORT_PAGE+1,))
+            truncated=len(data)>ENGINEERING_EXPORT_PAGE
+            points=list(reversed(data[:ENGINEERING_EXPORT_PAGE]))
+            return {"points":points,"truncated":truncated,
+                    "next_before":serialize(points[0]["observed_at_utc"]) if truncated else None}
+        def body():
+            try:
+                yield from engineering_csv_stream(sources,expected,page,deadline=started+ENGINEERING_EXPORT_SECONDS)
+            finally:
+                release()
+        response=Response(body(),mimetype="text/csv",
                     headers={"Content-Disposition":"attachment; filename=rakurs-engineering-archive.csv",
                              "X-Accel-Buffering":"no","X-RAKURS-Expected-Records":str(expected)})
+        # Also release if a WSGI server closes an unstarted generator.
+        response.call_on_close(release)
+        return response
+    except BaseException:
+        release()
+        raise
 
 
 @app.get("/api/v1/archive/gaps")
