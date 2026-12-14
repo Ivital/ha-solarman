@@ -76,6 +76,14 @@
   if(value!==undefined)e.textContent=String(value);return e;
  }
  function put(parent,...children){for(const child of children)parent.appendChild(child);return parent;}
+ function metric(value,cls=""){
+  const strong=h("strong",cls),match=String(value).match(/^(.*?)( (?:кВт(?:·год)?|%))(.*)$/);
+  if(!match){strong.textContent=String(value);return strong;}
+  strong.append(document.createTextNode(match[1]),h("span","rv7-value-unit",match[2]));
+  if(match[3])strong.appendChild(h("span","rv7-value-unit",match[3]));
+  return strong;
+ }
+ function exchangeState(snap,key){return M.uiExchangeState(M.overviewReading(snap,key),M.overviewFlow(snap,key),key);}
  function operationalFlow(snap,key){
   const flow=M.overviewFlow(snap,key),reading=M.overviewReading(snap,key);
   if(!reading?.valid)return "Немає даних";
@@ -163,7 +171,7 @@
   }else if(id==="battery"){
    p("M31-32l10 6v51l-10 8z",holo?"#164437":"url(#"+uid+"-side)");
    r(-35,-33,67,66,7,fill,stroke);r(-27,-24,52,46,4,"#243e45");r(-23,-20,44,38,2,"#385b5f");
-   if(Number.isFinite(soc)&&soc>=0&&soc<=100)r(-23,18-38*soc/100,44,38*soc/100,2,"var(--v7-battery)");
+   if(Number.isFinite(soc)&&soc>=0&&soc<=100)r(-23,18-38*soc/100,44,38*soc/100,2,"var(--rv7-equipment-state,var(--v7-battery))");
    for(const y of [-11,0,11])p("M-23 "+y+"H21","none","#152e37",.8);
    if(!Number.isFinite(soc))p("M2-15L-8 0H0L-4 13 10-4H2Z","#d3fff1","none");r(-12,-38,24,6,2,stroke);
    p("M-30-28V25","none",holo?"#a6faff":"#fff",1.3);
@@ -187,7 +195,7 @@
    r(22,4,15,9,2,line);p("M-40 30H40M-34 29v5M34 29v5M-31-27v-8h11","none",line,2);
    for(const x of [-28,28])shape("circle",{cx:x,cy:32,r:5,fill:line});
   }else{
-   p("M0-39L-25 34M0-39L25 34M-8-16H8M-15 4H15M-22 25H22M-8-16L15 4M8-16L-15 4M-15 4L22 25M15 4L-22 25M-30-24H30M-39-3H39M-30-24v7M30-24v7M-39-3v7M39-3v7M-30 34H30","none",holo?"#b4b7ff":"var(--v7-muted)",2);
+   p("M0-39L-25 34M0-39L25 34M-8-16H8M-15 4H15M-22 25H22M-8-16L15 4M8-16L-15 4M-15 4L22 25M15 4L-22 25M-30-24H30M-39-3H39M-30-24v7M30-24v7M-39-3v7M39-3v7M-30 34H30","none","var(--rv7-equipment-state,var(--v7-muted))",2);
   }
   group.appendChild(art);
  }
@@ -394,7 +402,7 @@
   if(showGenerator){
    if(mobile){g.nodes.generator=[190,486];g.h=575;}
    else if(holo)g.nodes.generator=[100,287];
-   else {g.nodes.generator=[570,270];g.h=372;}
+   else {g.nodes.generator=[570,270];g.h=390;}
    // Logical GEN route in the existing layout; never route through a node.
    const genPath=mobile?"M146 452H127V306Q127 290 143 290H173":holo?"M100 242V218Q100 207 112 207H477Q504 207 523 181":"M570 225V204Q570 195 576 186";
    g.paths.push(["generator",genPath]);
@@ -423,7 +431,11 @@
    // Use explicitly verified reported AC output for the inverter branch.
    const reading=branch?trackerReading(snap,slot,mppt):inv?(output?.valid?output:null):id==="battery"?M.overviewReading(snap,"battery_power"):source(snap,id);
    const direction=id==="generator"?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):inv?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):id==="battery"?M.overviewFlow(snap,"battery_power").direction:id==="grid"?M.overviewFlow(snap,"grid_power").direction:id==="load"&&(reading?.report_only||pairedEstimate(reading))?M.overviewFlow(snap,"load_power").direction:branch?(reading?.valid&&reading.number>=.05&&snap.data_state==="live"?"forward":"none"):M.pvFlow(snap,reading);
-   const appearance=branch&&!installed?.strings?null:M.flowAppearance(reading,direction),tone=id.startsWith("pv2")?"pv2":id.startsWith("pv")?"pv":inv?(appearance?"output":"neutral"):id==="generator"?"generator":id;
+   const appearance=branch&&!installed?.strings?null:M.flowAppearance(reading,direction);
+   const equipmentState=id==="grid"?exchangeState(snap,"grid_power"):id==="battery"?exchangeState(snap,"battery_power"):null;
+   const gridProof=id==="grid"?M.uiPhaseState(snap,"grid").state:null;
+   const stateTone=id==="grid"&&!appearance&&gridProof==="all_low"?"off":equipmentState;
+   const tone=(id.startsWith("pv2")?"pv2":id.startsWith("pv")?"pv":inv?(appearance?"output":"neutral"):id==="generator"?"generator":id)+(stateTone?" flow-state-"+stateTone:"");
    const wire=s("path",{d:path,"data-flow":id,...(reading?.valid?{"data-flow-kw":reading.number}:{}),class:"rv7-monitor-wire flow-"+tone+(appearance?" is-active":" is-idle")});
    if(inv&&reading?.valid)wire.appendChild(s("title",{},"AC-вихід: "+M.uiReading(reading)+(reading.report_direction?" · напрямок за знаком звіту":"")));
    if(pairedEstimate(reading))wire.appendChild(s("title",{},"Розрахункова сума звітів двох Deye · не підтверджений системний підсумок"));
@@ -483,16 +495,21 @@
    }else equipment(group,id,holo,id==="battery"&&reading?.valid?reading.number:null,uid);
    const title=inv?"Гібридний інвертор":id==="pv1"?"PV · Deye №1":id==="pv2"?"PV · Deye №2":labels[id];
    group.appendChild(s("text",{y:52,"text-anchor":"middle",class:"rv7-monitor-label"},title));
-   const magnitude=id==="grid"&&reading?.valid&&!reading.report_only&&!pairedEstimate(reading)?{...reading,number:Math.abs(reading.number)}:reading;
+   const batteryPower=id==="battery"?M.overviewReading(snap,"battery_power"):null;
+   const shown=batteryPower||reading;
+   const knownExchange=id==="battery"?exchangeState(snap,"battery_power"):id==="grid"?exchangeState(snap,"grid_power"):"unknown";
+   const magnitude=shown?.valid&&knownExchange!=="unknown"?{...shown,number:Math.abs(shown.number)}:shown;
    group.appendChild(s("text",{y:75,"text-anchor":"middle",class:"rv7-monitor-value rv7-node-value"},inv?labels[id]:id==="generator"?generatorSummary(snap):overviewFmt(snap,magnitude)));
-   let sub="";
+   let sub="",phaseSub="";
    if(inv){const temp=M.read(dev?.values,"inverter_temperature",dev);sub=!dev?"Немає даних":dev.telemetry_error?"Помилка API":reading?.valid?["AC: "+M.uiReading(reading),temp.valid?M.uiReading(temp):""].filter(Boolean).join(" · "):temp.valid?M.uiReading(temp):"";}
-   if(id==="battery"){const power=M.overviewReading(snap,"battery_power");sub=operationalFlow(snap,"battery_power")+(power.valid?" · "+overviewFmt(snap,pairedEstimate(power)?power:{...power,number:Math.abs(power.number)}):"");}
+   if(id==="battery")sub=operationalFlow(snap,"battery_power");
    if(id==="grid"){
     const proof=M.uiPhaseState(snap,"grid"),power=M.overviewReading(snap,"grid_power"),flow=operationalFlow(snap,"grid_power");
-    const state=proof.state==="all_low"?"off":proof.state==="partial_low"?"phase-loss":proof.state==="outside_window"?"voltage-warning":proof.state==="unknown"?"unknown":power.valid?(flow.startsWith("Імпорт")||flow.startsWith("Малий імпорт")?"import":flow.startsWith("Експорт")||flow.startsWith("Малий експорт")?"export":power.number===0?"idle":"unknown"):"unknown";
+    const state=proof.state==="all_low"?"off":proof.state==="partial_low"?"phase-loss":proof.state==="outside_window"?"voltage-warning":proof.state==="unknown"?"unknown":knownExchange;
     group.dataset.gridState=state;
-    sub=proof.state==="present"?(power.valid?flow:"Обмін: невідомо"):proof.state==="unknown"?flow+" · U: —":phaseLabel(proof.state);
+    group.dataset.exchangeState=knownExchange;
+    sub=power.valid?(knownExchange==="idle"&&proof.state==="present"?"Нульовий обмін":flow):"Немає даних";
+    phaseSub=proof.state==="present"?"Мережа наявна":proof.state==="all_low"?"Мережа відсутня":phaseLabel(proof.state);
     group.appendChild(s("title",{},phaseLabel(proof.state)+" · "+flow+(proof.at?" · "+M.uiTime(proof.at):"")));
    }
    if(id==="generator"){const r=generatorNodeReading(snap);group.setAttribute("aria-label","Генератор · Generator Input · Deye №1: "+generatorSummary(snap));sub=r.valid?(r.number===0?"Потік відсутній":r.number>0?"Надходження":"Зворотний потік"):"Немає даних";group.appendChild(s("title",{},"Generator Input — та сама потужність MASTER, що в балансі. Напрямок за знаком звіту."));}
@@ -501,17 +518,17 @@
     group.dataset.generatorVoltage=proof.state;
     const bit=generatorReading(snap,1,"generator_status",["біт"]);
     group.dataset.generatorStatus=bit.valid&&[0,1].includes(bit.number)?String(bit.number):"unknown";
-    sub+=(proof.state==="unknown"?" · U: —":proof.state==="all_low"?" · U ≤30 В":proof.state==="present"?" · U є":" · U: відхилення");
+    phaseSub=proof.state==="present"?"Напруга наявна":proof.state==="all_low"?"Не подає напругу":phaseLabel(proof.state);
     group.appendChild(s("title",{},phaseLabel(proof.state)+" · Робота двигуна не підтверджена"));
    }
    if(id==="battery"){
-    const power=M.overviewReading(snap,"battery_power"),flow=M.overviewFlow(snap,"battery_power");
-    const state=!power.valid?"unknown":power.number===0?"idle":flow.label.startsWith("Заряд")||flow.label.startsWith("Малий заряд")?"charge":flow.label.startsWith("Розряд")||flow.label.startsWith("Малий розряд")?"discharge":"unknown";
+    const state=knownExchange;
     group.dataset.batteryOperating=state;
     if(reading?.valid)group.appendChild(s("text",{x:-1,y:4,"text-anchor":"middle",class:"rv7-battery-soc-inset"},M.uiNumber(reading.number,1)+"%"));
    }
    if(id==="load"&&!reading?.valid)sub="Немає даних";
    if(sub)group.appendChild(s("text",{y:91,"text-anchor":"middle",class:"rv7-monitor-sub"+(id==="battery"?" rv7-battery-power":""),...(id==="battery"?{"data-battery-state":M.overviewFlow(snap,"battery_power").direction}:{})},sub));
+   if(phaseSub)group.appendChild(s("text",{y:106,"text-anchor":"middle",class:"rv7-monitor-sub rv7-phase-state"},phaseSub));
    const issue=(snap.archive_pair||snap.live_pair)&&["battery","load","grid"].includes(id)?{code:"report_only",label:"Сума звітів · оцінка"}:reportIssue(id==="battery"?[snap.reports.battery_power,snap.reports.battery_soc]:id==="load"?[snap.reports.load_power]:id==="grid"?[snap.reports.grid_power]:[]);
    if(issue){
     group.setAttribute("data-report-issue",issue.code);
@@ -776,8 +793,8 @@
    ["load","Офіс","load_power",0,M.SERIES_COLORS.load],
    ["battery","АКБ","battery_power",0,M.SERIES_COLORS.battery],
    ["grid","Мережа","grid_power",0,M.SERIES_COLORS.grid],
-   ["soc","SOC","battery_soc",0,M.SERIES_COLORS.soc],
-   ["generator","Генератор","generator_power",1,M.SERIES_COLORS.generator]
+   ["generator","Генератор","generator_power",1,M.SERIES_COLORS.generator],
+   ["soc","SOC","battery_soc",0,M.SERIES_COLORS.soc]
   ];
   function activateArchiveCard(stat,line,point){
    const eligible=!!(config.openArchivePoint&&point&&Number.isFinite(point.number)&&!line.common&&!line.paired&&line.device?.device_key);
@@ -818,7 +835,7 @@
     const v=M.historyPoint(line,chosenTime,(points,stamp)=>exactPoint(points,stamp)||priorPoint(points,stamp));
     const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
     const label=h("small","",line.label);label.style.color=line.color;
-    put(stat,label,h("strong","",cursorValue(v,line,chosenTime)));
+    put(stat,label,metric(cursorValue(v,line,chosenTime)));
     if(config.openArchivePoint && v && !line.common && !line.paired){
       activateArchiveCard(stat,line,v);
     }
@@ -1181,11 +1198,13 @@
           const caption=put(h("span","rv7-frame-part-name"),dot,h("span","",label));
           put(row,caption,h("span","",M.uiMetric(value,"кВт")));group.appendChild(row);
         }
-        group.appendChild(put(h("div","rv7-frame-total"),h("small","","Разом"),h("strong","",M.uiMetric(v,"кВт"))));
+        group.appendChild(put(h("div","rv7-frame-total"),h("small","","Разом"),metric(M.uiMetric(v,"кВт"))));
         readings.appendChild(group);
       }
       const signed=(v,d)=> (v>0?"+":"")+M.uiNumber(v,d);
-      const residual=put(h("div","rv7-frame-value rv7-frame-residual"),h("small","","Нев’язка"),h("strong","",signed(balance.residual,3)+" кВт"+(indication.pct!==null?" · "+signed(indication.pct,2)+"%":"")));
+      const residualNumber=metric(signed(balance.residual,3)+" кВт","rv7-residual-numbers");
+      if(indication.pct!==null)residualNumber.appendChild(h("span","rv7-residual-percent"," · "+signed(indication.pct,2)+"%"));
+      const residual=put(h("div","rv7-frame-value rv7-frame-residual"),h("small","","Нев’язка"),residualNumber);
       residual.title="Діагностичні пороги: "+M.uiNumber(indication.settings.warnPct,1)+"% / "+M.uiNumber(indication.settings.dangerPct,1)+"%; абсолютний поріг "+M.uiMetric(indication.settings.floorKw,"кВт")+". Нев’язка не є виміряними втратами.";
       readings.appendChild(residual);
       frameQuality.appendChild(readings);
@@ -1212,12 +1231,13 @@
     const batteryReading=M.overviewReading(displayed,"battery_power"),gridReading=M.overviewReading(displayed,"grid_power"),loadReading=M.overviewReading(displayed,"load_power");
     const batteryMagnitude=batteryReading.valid?overviewFmt(displayed,{...batteryReading,number:pairedEstimate(batteryReading)||batteryReading.report_only?batteryReading.number:Math.abs(batteryReading.number)}):"—";
     const rows=[
-      ["pv","Сонячна генерація",sum,sum==="—"?"Немає даних":""],
-      ["load","Споживання",overviewFmt(displayed,loadReading),loadReading.valid?"Офіс":"Немає даних"],
-      ["battery","Заряд АКБ",M.uiReading(displayed.reports.battery_soc.reading),operationalFlow(displayed,"battery_power")+(batteryReading.valid?" · "+batteryMagnitude:"")],
-      ["grid","Мережа",overviewFmt(displayed,gridReading.valid&&!gridReading.report_only&&!pairedEstimate(gridReading)?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),operationalFlow(displayed,"grid_power")]
+      ["pv","Сонце",sum,sum==="—"?"Немає даних":"Генерація"],
+      ["load","Офіс",overviewFmt(displayed,loadReading),loadReading.valid?"Споживання":"Немає даних"],
+      ["battery","АКБ",M.uiReading(displayed.reports.battery_soc.reading),operationalFlow(displayed,"battery_power")+(batteryReading.valid?" · "+batteryMagnitude:"")],
+      ["grid","Мережа",overviewFmt(displayed,gridReading.valid&&exchangeState(displayed,"grid_power")!=="unknown"?{...gridReading,number:Math.abs(gridReading.number)}:gridReading),operationalFlow(displayed,"grid_power")],
+      ["generator","Генератор",generatorSummary(displayed),generatorNodeReading(displayed).valid?(generatorNodeReading(displayed).number===0?"Потік відсутній":generatorNodeReading(displayed).number>0?"Надходження":"Зворотний потік"):"Немає даних"]
     ];
-    kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),h("strong","",value),...(sub?[h("span","",sub)]:[]));node.dataset.kpi=tone;return node;}));applyKpis();
+    kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),metric(value),...(sub?[h("span","",sub)]:[]));node.dataset.kpi=tone;return node;}));applyKpis();
     paintBalance();
     wrapped.replaceChildren(diagram(displayed,show,false,sceneMode,config.pvTopology),mobile);
     notifyMotion?.();
@@ -1306,7 +1326,7 @@
    const phoneLabel=h("label","rv7-mobile-kpi-setting","Картки показників на телефоні"),phoneKpis=h("input");phoneKpis.type="checkbox";phoneKpis.checked=mobileKpis;phoneLabel.appendChild(phoneKpis);
    phoneKpis.onchange=()=>{mobileKpis=phoneKpis.checked;savePreferences();applyKpis();};
    put(panel,sizeLabel,speedLabel,phoneLabel,h("p","rv7-layout-help","На телефоні картки вимкнено за замовчуванням, щоб не дублювати схему. Схема обладнання завжди доступна."));
-   const settingsRows=h("div","rv7-layout-kpis"),names={pv:"Сонячна генерація",load:"Споживання",battery:"Заряд АКБ",grid:"Мережа"};
+   const settingsRows=h("div","rv7-layout-kpis"),names={pv:"Сонячна генерація",load:"Споживання",battery:"Заряд АКБ",grid:"Мережа",generator:"Генератор"};
    function drawSettings(focusKey,focusDirection){
     settingsRows.replaceChildren();
     kpiOrder.forEach((key,i)=>{

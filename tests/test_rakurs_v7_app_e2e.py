@@ -3578,19 +3578,21 @@ def run():
                 page.get_by_label("Показувати картку Сонячна генерація").uncheck()
                 page.get_by_role("button",name="Перемістити Мережа вище").click()
                 assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
-                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery"]
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery","generator"]
                 assert page.locator(".rv7-chart-card").get_attribute("data-density")=="large"
                 assert page.locator(".rv7 [data-node='pv1']").count()==2
                 page.reload(wait_until="load");wait_rendered(page)
                 assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
-                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery"]
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery","generator"]
                 assert page.locator(".rv7-chart-card").get_attribute("data-density")=="large"
                 page.locator(".rv7-layout-settings summary").click()
                 assert page.get_by_label("Швидкість відтворення").input_value()=="600"
                 page.get_by_role("button",name="Відновити розташування").click()
                 assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_visible()
                 assert page.locator(".rv7-chart-card").get_attribute("data-density")=="normal"
-                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","battery","grid"]
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","battery","grid","generator"]
+                assert page.locator(".rv7-monitor-kpi[data-kpi=generator]").is_visible()
+                assert page.locator(".rv7-monitor-kpi[data-kpi=generator] strong").count()==1
                 assert page.get_by_label("Швидкість відтворення").input_value()=="1200"
                 assert page.locator(".rv7-shortcuts a[href='#/events']").is_visible()
                 assert page.locator(".rv7-shortcuts a[href='#/system']").is_visible()
@@ -3631,7 +3633,7 @@ def run():
                 page.get_by_label("Показувати картку Сонячна генерація").uncheck()
                 assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
                 page.get_by_role("button",name="Перемістити Мережа вище").click()
-                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery"]
+                assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery","generator"]
                 page.reload(wait_until="load");wait_rendered(page)
                 assert page.locator(".rv7-monitor-kpis").is_visible()
                 assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()

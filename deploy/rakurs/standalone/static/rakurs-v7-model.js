@@ -1289,6 +1289,22 @@
     const direction=Math.abs(r.number)<REPORT_DEADBAND_KW?"none":r.scope==="paired_live_estimate"?(key==="load_power"?"forward":r.number>0?"reverse":"forward"):"unknown";
     return {direction,label:label+" · сума звітів"};
   }
+  // State colors are independent of the fixed graph palette. Never infer
+  // voltage or engine operation from nonzero power.
+  function uiExchangeState(reading,flow,key){
+    if(!reading?.valid||!Number.isFinite(reading.number))return "unknown";
+    if(reading.number===0)return "idle";
+    const label=String(flow?.label||"");
+    if(key==="grid_power"){
+      if(/^(Малий )?Імпорт/i.test(label))return "import";
+      if(/^(Малий )?Експорт/i.test(label))return "export";
+    }
+    if(key==="battery_power"){
+      if(/^(Малий )?Заряд/i.test(label))return "charge";
+      if(/^(Малий )?Розряд/i.test(label))return "discharge";
+    }
+    return "unknown";
+  }
   function reportedInverterFlows(snap){
     const strict=inverterFlows(snap);
     return [1,2].map((slot,i)=>{
@@ -1407,8 +1423,8 @@
     return result;
   }
   // Keep layout preference validation independent of the DOM and storage.
-  const OVERVIEW_KPIS=Object.freeze(["pv","load","battery","grid"]);
-  const OVERVIEW_SERIES=Object.freeze(["pv1","pv2","load","battery","grid","soc","generator"]);
+  const OVERVIEW_KPIS=Object.freeze(["pv","load","battery","grid","generator"]);
+  const OVERVIEW_SERIES=Object.freeze(["pv1","pv2","load","battery","grid","generator","soc"]);
   function overviewPreferences(input){
     const p=input&&typeof input==="object"?input:{};
     const unique=(items,allowed)=>[...new Set(items.filter(k=>allowed.includes(k)))];
@@ -1511,6 +1527,6 @@
     return {order:p.order==="weather-first"?"weather-first":"energy-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,uiExchangeState,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
