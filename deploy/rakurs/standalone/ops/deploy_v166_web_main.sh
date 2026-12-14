@@ -8,7 +8,7 @@ MANIFEST=$PREFIX/ops/web-release.txt
 sha_ok(){ [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 
 load_plan(){
-    local target=$1 entry change
+    local target=$1 entry change expected_blob
     local -a plan changed
     mapfile -t plan < <(gituser show "$target:$MANIFEST")
     [[ "${#plan[@]}" -ge 2 && "${plan[0]}" == base=* ]]
@@ -20,7 +20,7 @@ load_plan(){
     INCIDENT_STORE=0
     for entry in "${FILES[@]}"; do
         case "$entry" in
-            app.py|verified_decode.py|energy_integral_audit.py|historical_replay.py|historical_bulk.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
+            app.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             alert_monitor.py)
                 # This one transition has its own timer quiescence, state backup
                 # and rollback below. Never accept a different worker by name.
@@ -55,6 +55,19 @@ load_plan(){
                 [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
                 [[ "$(gituser rev-parse "$target:$entry")" == 1b912325c08bd0265d5f85b1e438884247da32cb ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 echo "CI_ONLY_NOT_DEPLOYED=$entry"
+                continue ;;
+            "$PREFIX/historical_bulk.py"|"$PREFIX/historical_replay.py")
+                # These are offline archive repair entrypoints, not installed
+                # service modules. Execute from the exact reviewed checkout.
+                # Permit only the pinned C062 transition, not arbitrary changes.
+                [[ "$BASE" == 17c601602f0fde515418f576c146ffdc7bee79b4 ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
+                case "$entry" in
+                    "$PREFIX/historical_bulk.py") expected_blob=7dd3a2864d18b7b93bd607a3a1da8be64c954da1 ;;
+                    "$PREFIX/historical_replay.py") expected_blob=f410da6b0be719f1f65756c4a28601c54c51db0f ;;
+                esac
+                [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                echo "OFFLINE_TOOL_NOT_DEPLOYED=$entry"
                 continue ;;
             docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service") continue ;;
         esac
@@ -245,7 +258,7 @@ for f in "${FILES[@]}"; do
     esac
 done
 for dst in "${PATHS[@]}"; do
-    [[ -f "/$dst" && ! -L "/$dst" && "$(realpath "/$dst")" == "/$dst" ]]
+    [[ -f "/$dst" && ! -L "/$dst" && "$(realpath "/$dst")" == "/$dst" ]] || { echo "INVALID_BASELINE_PATH=/$dst"; exit 1; }
     cmp "$WORK/base/${SOURCE[$dst]}" "/$dst"
     key=$(stat -c '%d:%i' "/$dst")
     INODE[$dst]=$key
