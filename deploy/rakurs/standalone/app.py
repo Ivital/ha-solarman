@@ -33,6 +33,7 @@ SCHEMA = "rakurs"
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
 MAX_KEYS = 24
 MAX_HISTORY = 1000
+_ENGINEERING_EXPORT_LOCK = Lock()
 LOGGER = logging.getLogger("rakurs.standalone")
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
@@ -87,8 +88,12 @@ def conn():
 @app.teardown_appcontext
 def close_connection(_error):
     db = g.pop("mysql", None)
-    if db is not None:
-        db.close()
+    try:
+        if db is not None:
+            db.close()
+    finally:
+        if g.pop("engineering_export_locked",False):
+            _ENGINEERING_EXPORT_LOCK.release()
 
 
 def _read_query(sql, params, single=False):
@@ -4746,6 +4751,13 @@ def engineering_csv_stream(sources,expected,read_page,clock=monotonic,deadline=N
                     if actual+page_count>count or written+page_count>expected or written+page_count>ENGINEERING_EXPORT_LIMIT:
                         raise ValueError("snapshot count mismatch")
                     field=key in FIELD_HISTORY_KEYS
+                    evidence=p.get("archive_evidence_state","not_checked")
+                    reference=p.get("archive_reference")
+                    if field or evidence=="recorded":
+                        ref=json.loads(reference) if isinstance(reference,str) else reference
+                        if (not isinstance(ref,dict) or not all(ref.get(k) for k in
+                            ("field_id","poll_id","frame_id","mapping_revision"))):
+                            raise ValueError("missing retained proof reference")
                     values=("sample",device["device_key"],device["slot_no"],key,t,p.get("unit"),
                             p.get("value_decimal"),p.get("quality"),p.get("ingest_source"),
                             p.get("raw_value"),("current_binding_filtered" if field else
@@ -4787,6 +4799,9 @@ def engineering_archive_export():
         if len(parts)!=2 or not all(KEY_RE.fullmatch(x) for x in parts):
             abort(400,description="Некоректна архівна серія")
         pairs.append(parts)
+    if not _ENGINEERING_EXPORT_LOCK.acquire(blocking=False):
+        abort(429,description="Інший інженерний експорт уже виконується")
+    g.engineering_export_locked=True
     started=monotonic()
     db=conn()
     # Keep one consistent read-only snapshot for counts and cursor pages.
