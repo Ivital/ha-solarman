@@ -273,7 +273,7 @@ async function renderArchive(cycle) {
     const parts=[header.map(v=>csvCell(v)).join(",")+"\r\n"];
     for(const [i,line] of display.entries())for(const p of line.points){
       const t=stampKey(p.observed_at_utc);
-      parts.push([csvCell(t),csvCell(series[i].d),csvCell(series[i].key),csvCell(series[i].unit),csvCell(p.value_decimal,true),csvCell(p.quality),csvCell(line.resolution||"raw"),csvCell(line.sample_count??"",true),csvCell(p.ingest_source)].join(",")+"\r\n");
+      parts.push([csvCell(t),csvCell(series[i].d),csvCell(series[i].key),csvCell(series[i].unit),csvCell(numericValue(p.value_decimal)===null?null:p.value_decimal,true),csvCell(p.quality),csvCell(line.resolution||"raw"),csvCell(line.sample_count??"",true),csvCell(p.ingest_source)].join(",")+"\r\n");
     }
     saveCsv(parts,"rakurs-archive-graph-"+begin.value.slice(0,10));
     status.textContent="CSV точок графіка сформовано. Це не повний первинний архів.";
