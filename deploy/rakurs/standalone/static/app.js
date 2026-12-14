@@ -18,7 +18,7 @@ const views = [
   ["system", "Система", "⚙"],
   ["settings", "Керування", "⚙"]
 ];
-const localDeviceRoute=route=>["pv","inverter","history","modbus","registers"].includes(route);
+const localDeviceRoute=route=>["pv","inverter","history","modbus"].includes(route);
 const state = { catalog: null, status: null, verified: [], route: "overview", cycle: 0,
   selectedDeviceKey: null, selectedSlotNo: 1, role: "viewer", csrf: null };
   // The controls are explicitly Kyiv wall time, regardless of client timezone.
@@ -1683,7 +1683,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-98675af7aeadc934":key==="trends"?"git-4eeb5c24ecc2ec89":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-b69a222572af2be4":key==="archive"?"git-f6a8716562a3e991":key==="equipment"?"git-5e8069539916bfe1":key==="parallel"?"git-855dfb8a1f4030de":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-232c2e91690fb0df":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-b69a222572af2be4":key==="archive"?"git-f6a8716562a3e991":key==="equipment"?"git-b72df809a6b46ca6":key==="parallel"?"git-e2935f4b62d81dfb":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
