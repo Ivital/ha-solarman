@@ -1,0 +1,87 @@
+"""Targeted device diagnostic proof, mask width and scope regressions."""
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+from werkzeug.exceptions import NotFound
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
+from standalone import app as m
+
+DEVICE=dict(id=1,slot_no=1,device_key="deye_inverter_1",kind="inverter",
+            model="SUN-20K-SG05LP3-EU-SM2",member_verified=1,transport_verified=1,
+            modbus_address=1,serial_number="SERIAL")
+
+
+def row(key,number=None,txt=None,age=10,**changes):
+    addresses,unit,_=m.DEVICE_DIAGNOSTIC_FIELDS[key]
+    return dict(field_key=key,binding_active=1,physical_verified=1,binding_fc=3,
+                binding_start=addresses[0],binding_count=len(addresses),
+                binding_offsets=[a-addresses[0] for a in addresses],unit=unit,
+                value_decimal=number,value_text=txt,age_seconds=age,
+                observed_at_utc=datetime(2026,12,14),evidence_frame_id=12,
+                evidence_poll_id=11,evidence_mapping_revision="a"*64)|changes
+
+
+class DeviceDiagnosticsTest(unittest.TestCase):
+    def test_identity_and_unknown_state(self):
+        rows=[row("p3_0004",txt="SERIAL"),row("p3_0008",txt="210711851809"),
+              row("p3_0002",Decimal(1)),row("p3_0146",Decimal(99)),
+              row("p3_0010",Decimal(20000)),row("p3_0011",txt="2")]
+        report=m.device_diagnostic_fields(rows,DEVICE,"inverter")
+        self.assertEqual(len(report),19)
+        self.assertEqual(report["p3_0004"]["value"],"SERIAL")
+        self.assertEqual(report["p3_0008"]["value"],"0x210711851809")
+        self.assertEqual(report["p3_0010"]["value"],"20000")
+        self.assertEqual(report["p3_0146"]["value"],"99")
+        self.assertIsNone(report["p3_0146"]["reference"])
+        self.assertEqual(report["p3_0002"]["value"],"1")
+        self.assertEqual(report["p3_0011"]["value"],"2")
+        self.assertNotIn("p3_0122",report)
+        self.assertEqual(m.device_diagnostic_fields([row("p3_0004",txt="WRONG")],DEVICE,"inverter")["p3_0004"]["state"],"invalid_value")
+
+    def test_masks_preserve_high_bits_and_zero(self):
+        records=[row("p3_0148",txt='{"raw":"0x0005","bits":[0,2]}'),
+                 row("p3_0151",txt='{"raw":"0x00000000","bits":[]}'),
+                 row("p3_0152",txt='{"raw":"0x8000000000000001","bits":[0,63]}')]
+        report=m.device_diagnostic_fields(records,DEVICE,"inverter")
+        self.assertEqual(report["p3_0148"]["active_bits"],[0,2])
+        self.assertEqual(report["p3_0151"]["active_bits"],[])
+        self.assertEqual(report["p3_0152"]["active_bits"],[0,63])
+        self.assertEqual(report["p3_0152"]["value"],"0x8000000000000001")
+        for txt in ('{"raw":"0x8000000000000001","bits":[0]}','{"raw":"0x01","bits":[0]}','{"raw":"0x0000000000000001","bits":[true]}'):
+            bad=m.device_diagnostic_fields([row("p3_0152",txt=txt)],DEVICE,"inverter")["p3_0152"]
+            self.assertEqual(bad["state"],"invalid_value")
+            self.assertIsNone(bad["active_bits"])
+            self.assertIsNone(bad["value"])
+
+    def test_missing_stale_and_invalid_evidence(self):
+        base=row("p3_0146",Decimal(2),age=121)
+        archived=m.device_diagnostic_fields([base],DEVICE,"inverter")["p3_0146"]
+        self.assertEqual(archived["state"],"archived")
+        self.assertEqual(archived["reference"],"Normal")
+        for changes in (dict(physical_verified=0),dict(binding_active=0),dict(binding_fc=4),
+                        dict(binding_start=501),dict(age_seconds=-1),dict(evidence_poll_id=None),
+                        dict(value_decimal=Decimal("2.5"))):
+            bad=m.device_diagnostic_fields([base|changes],DEVICE,"inverter")["p3_0146"]
+            self.assertIsNone(bad["value"])
+            self.assertIsNone(bad["frame_id"])
+        self.assertEqual(m.device_diagnostic_fields([base,base],DEVICE,"inverter")["p3_0146"]["state"],"ambiguous")
+        self.assertEqual(m.device_diagnostic_fields([],DEVICE,"inverter")["p3_0146"]["state"],"missing")
+
+    def test_master_only_bms(self):
+        with m.app.test_request_context("/api/v1/device/diagnostics?scope=bms"),patch.object(m,"parallel_selected_device",return_value=DEVICE),patch.object(m,"latest_modbus_fields",return_value=[row("p3_0122",txt="0000")]):
+            report=m.device_diagnostics().get_json()
+        self.assertEqual(set(report["fields"]),m.DEVICE_DIAGNOSTIC_BMS)
+        self.assertEqual(report["fields"]["p3_0122"]["value"],"0x0000")
+        self.assertFalse(report["physical_state_verified"])
+        self.assertFalse(report["atomic_snapshot"])
+        with m.app.test_request_context("/api/v1/device/diagnostics?scope=bms"),patch.object(m,"parallel_selected_device",return_value=DEVICE|dict(slot_no=2,device_key="deye_inverter_2")),patch.object(m,"latest_modbus_fields") as read:
+            with self.assertRaises(NotFound):
+                m.device_diagnostics()
+            read.assert_not_called()
+
+
+if __name__=="__main__":
+    unittest.main()
