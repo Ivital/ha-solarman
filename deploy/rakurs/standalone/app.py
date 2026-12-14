@@ -1021,6 +1021,9 @@ GRID_ANALYSIS_SIGNALS = (
     ("grid_l3_voltage", "В", "V"), ("grid_frequency", "Гц", "Hz"),
     ("load_power", "кВт", "kW"), ("battery_power", "кВт", "kW"),
 )
+# The overview uses these same real grid voltage channels, never GEN or UPS
+# voltage and never a power-derived presence indication.
+OVERVIEW_GRID_KEYS = tuple(key for key, _, _ in GRID_ANALYSIS_SIGNALS[:4])
 
 
 @app.get("/api/v1/load/phase-history")
@@ -5189,7 +5192,7 @@ def parallel_archive_frame():
     if request.args.get("group") == "mppt":
         keys = mppt_keys
     elif request.args.get("group") == "overview":
-        keys = (*keys, *mppt_keys, *GEN_OVERVIEW_KEYS)
+        keys = (*keys, *mppt_keys, *GEN_OVERVIEW_KEYS, *OVERVIEW_GRID_KEYS)
     if devices:
         ids = tuple(d["id"] for d in devices)
         if mode=="prior":
@@ -5386,6 +5389,11 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
     keys = (*PARALLEL_SIGNAL_KEYS, *(f"pv{n}_{field}" for n in (1, 2) for field in ("power", "voltage", "current"))) if include_mppt else PARALLEL_SIGNAL_KEYS
     if include_generator:
         keys = (*keys, *GEN_OVERVIEW_KEYS)
+    # The operational overview requests MPPT and GEN together. Include
+    # grid voltage/frequency in that opt-in profile, with existing evidence
+    # and freshness checks; leave the default parallel API scope unchanged.
+    if include_mppt and include_generator:
+        keys = (*keys, *OVERVIEW_GRID_KEYS)
     keys=tuple(dict.fromkeys(keys))
     catalog=rows("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN ("+
                  ",".join(["%s"]*len(keys))+")",keys)
