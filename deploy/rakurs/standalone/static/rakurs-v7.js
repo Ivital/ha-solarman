@@ -1184,7 +1184,7 @@
     diagramCard.querySelector(".rv7-card-meta").textContent=
       "Архів · "+M.ukTime(timestamp);
    },()=>{
-    displayed=snap;if(snap.updated_at_utc)config.onArchiveDay?.(kyivDay(snap.updated_at_utc),snap.updated_at_utc);statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";
+    displayed=snap;if(snap.updated_at_utc)config.onArchiveDay?.(kyivDay(snap.updated_at_utc),snap.updated_at_utc,true,true);statusDate.textContent=snap.updated_at_utc?M.ukTime(snap.updated_at_utc):"";
     statuses.firstChild.className="rv7-pill is-"+snap.data_state;
     paintStatus(statuses.firstChild,snap);paint();
     diagramCard.querySelector(".rv7-card-meta").textContent=
