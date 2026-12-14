@@ -89,7 +89,7 @@ class BulkTests(unittest.TestCase):
         f={"frame_id":12642,"poll_id":12400,"device_id":2,"captured_at_utc":STAMP}
         b={"field_id":180,"field_key":"p3_0180","mapping_revision":"new","signal_id":None}
         other=dict(b,field_id=181,field_key="p3_0181")
-        v={"words":[1000],"value_decimal":100,"value_text":None}
+        v={"words":[1000],"value_decimal":100,"value_text":None,"mapping_revision":"new"}
         old={"field_id":180,"frame_id":12642,"poll_id":12400,"mapping_revision":"old",
              "signal_id":None,"quality":"good","ingest_source":"rakurs_verified_decoder"}
         cur.fetchall.return_value=[old]
@@ -102,11 +102,24 @@ class BulkTests(unittest.TestCase):
         self.assertEqual(protected[0]["existing"],old)
         self.assertTrue(cur.execute.call_args.args[0].startswith("SELECT "))
 
+    def test_approved_variant_keeps_actual_revision_in_conflict_report(self):
+        cur=MagicMock()
+        f={"frame_id":9,"poll_id":8,"device_id":1,"captured_at_utc":STAMP}
+        b={"field_id":180,"field_key":"p3_0180","mapping_revision":"base","signal_id":None}
+        v={"words":[1000],"value_decimal":100,"value_text":None,"mapping_revision":"variant"}
+        cur.fetchall.return_value=[{"field_id":180,"frame_id":9,"poll_id":8,
+            "mapping_revision":"base","signal_id":None,"quality":"good","ingest_source":"rakurs_verified_decoder"}]
+        strict,bracket,protected=bulk.partition_occupied(cur,f,[(b,v)],[])
+        self.assertEqual((strict,bracket),([],[]))
+        self.assertEqual(protected[0]["proposed_revision"],"variant")
+        self.assertEqual(protected[0]["differences"],["mapping_revision"])
+        self.assertFalse(protected[0]["equivalence_verified"])
+
     def test_other_origin_is_not_equivalent(self):
         cur=MagicMock()
         f={"frame_id":9,"poll_id":8,"device_id":2,"captured_at_utc":STAMP}
         b={"field_id":180,"field_key":"p3_0180","mapping_revision":"new","signal_id":None}
-        v={"words":[1000],"value_decimal":100,"value_text":None}
+        v={"words":[1000],"value_decimal":100,"value_text":None,"mapping_revision":"new"}
         cur.fetchall.return_value=[{"field_id":180,"frame_id":7,"poll_id":6,
             "mapping_revision":"new","signal_id":None,"quality":None,"ingest_source":None}]
         strict,bracket,protected=bulk.partition_occupied(cur,f,[],[(b,v)])
@@ -121,7 +134,7 @@ class BulkTests(unittest.TestCase):
         f={"frame_id":9,"poll_id":8,"device_id":2,"captured_at_utc":STAMP}
         b={"field_id":180,"field_key":"p3_0180","mapping_revision":"new","signal_id":None,"enabled":1}
         other=dict(b,field_id=181,field_key="p3_0181")
-        v={"words":[1000],"value_decimal":100,"value_text":None}
+        v={"words":[1000],"value_decimal":100,"value_text":None,"mapping_revision":"new"}
         old={"field_id":180,"frame_id":9,"poll_id":8,"mapping_revision":"old",
              "signal_id":None,"quality":"good","ingest_source":"rakurs_verified_decoder"}
         cur.fetchall.side_effect=[[b,other],[b,other],[old]]
@@ -142,7 +155,7 @@ class BulkTests(unittest.TestCase):
         cur.fetchone.return_value={"last_poll_id":100}
         f={"frame_id":9,"poll_id":8,"device_id":2,"captured_at_utc":STAMP}
         b={"field_id":180,"field_key":"p3_0180","mapping_revision":"new","signal_id":None,"enabled":1}
-        v={"words":[1000],"value_decimal":100,"value_text":None}
+        v={"words":[1000],"value_decimal":100,"value_text":None,"mapping_revision":"new"}
         old={"field_id":180,"frame_id":9,"poll_id":8,"mapping_revision":"old",
              "signal_id":None,"quality":"good","ingest_source":"rakurs_verified_decoder"}
         cur.fetchall.side_effect=[[b],[b],[old]]

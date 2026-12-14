@@ -283,7 +283,7 @@ def apply_frame(db,item,protected=None):
                     chunk=bracket[offset:offset+16]
                     args=tuple(x for b,v in chunk for x in (
                         frame["frame_id"],b["field_id"],frame["device_id"],frame["poll_id"],
-                        frame["captured_at_utc"],b["mapping_revision"],retro.POLICY,encoded))
+                        frame["captured_at_utc"],v["mapping_revision"],retro.POLICY,encoded))
                     cur.execute("INSERT INTO rakurs_historical_replay_evidence "
                         "(frame_id,field_id,device_id,poll_id,observed_at_utc,mapping_revision,policy,proof_json,replayed_at_utc) VALUES "+
                         ",".join(["(%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP(6))"]*len(chunk)),args)
