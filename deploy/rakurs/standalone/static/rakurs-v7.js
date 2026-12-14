@@ -1147,18 +1147,11 @@
    diagramCard.appendChild(dh);
    const wrapped=h("div","rv7-schema-wrap");
    let displayed=snap;
-   const inspector=h("button","rv7-range rv7-node-inspector");inspector.type="button";inspector.hidden=true;
-   headActions.prepend(inspector);
    const solarTotal=h("span","rv7-solar-total");
    const frameQuality=h("section","rv7-frame-balance");frameQuality.setAttribute("aria-label","Узгодженість поточного кадру");
    const kpis=h("div","rv7-monitor-kpis");
    function applyKpis(){kpis.dataset.mobileKpis=String(mobileKpis);for(const key of kpiOrder){const node=Array.from(kpis.children).find(el=>el.dataset.kpi===key);if(node){node.hidden=hiddenKpis.has(key);kpis.appendChild(node);}}}
-   const show=(id,trigger)=>{
-    if(["grid","battery","load"].includes(id)){
-     inspector.hidden=false;inspector.textContent="Деталі · "+labels[id];
-     inspector.onclick=()=>modal(app,displayed,id,inspector,scope);
-    }else modal(app,displayed,id,trigger,scope);
-   };
+   const show=(id,trigger)=>modal(app,displayed,id,trigger,scope);
    diagramCard.appendChild(kpis);
    diagramCard.appendChild(solarTotal);
    let paintedSnapshot=null,paintedScene=null,notifyMotion=null;
