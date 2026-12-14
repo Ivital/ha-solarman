@@ -41,7 +41,7 @@ class BulkTests(unittest.TestCase):
     def test_metadata_projection(self):
         data=[dict(field_key="p3_0004",value_decimal=None,value_text="2603200763",quality="good",observed_at_utc=None,ingest_source="rakurs_verified_decoder"),
               dict(field_key="p3_0151",value_decimal=None,value_text='{"raw":"0x00000000","bits":[]}',quality="good",observed_at_utc=None,ingest_source="rakurs_verified_decoder"),
-              dict(field_key="p3_0180",value_decimal=Decimal("97.5"),value_text=None,quality="good",observed_at_utc=None,ingest_source="rakurs_verified_decoder")]
+              dict(field_key="p3_0180",value_decimal=Decimal("97.5"),value_text=None,quality="good",observed_at_utc=None,ingest_source="rakurs_verified_decoder",field_unit="%",binding_fc=3,binding_start=621,binding_count=1,binding_offsets=None,age_us=1000000)]
         data.append(dict(field_key="p3_0002",value_decimal=Decimal(1),value_text=None,quality="good",observed_at_utc=None,ingest_source="rakurs_verified_decoder",transport_unit_id=2))
         catalog=[dict(id=n,field_key=row["field_key"]) for n,row in enumerate(data,1)]
         with patch.object(app,"rows",side_effect=[catalog,data]) as query:
@@ -50,6 +50,8 @@ class BulkTests(unittest.TestCase):
         self.assertEqual(values["inverter_serial"]["raw_value"],"2603200763")
         self.assertEqual(values["inverter_alarm"]["raw_value"],"0x00000000")
         self.assertEqual(values["grid_power_factor"]["unit"],"%")
+        self.assertFalse(values["grid_power_factor"]["physical_pf_verified"])
+        self.assertTrue(values["grid_power_factor"]["report_only"])
         self.assertTrue(values["inverter_serial"]["metadata_report"])
         self.assertEqual(query.call_count,2)
         self.assertEqual(query.call_args.args[1][:8],(2,1,2,2,2,3,2,4))
