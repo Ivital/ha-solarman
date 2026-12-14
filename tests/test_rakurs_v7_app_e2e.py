@@ -3693,7 +3693,7 @@ def run():
                 page.evaluate("""()=>{location.hash='#/archive?a=2026-11-24T09%3A00%3A00Z&b=2026-11-24T13%3A00%3A00Z'}""")
                 page.wait_for_function("""()=>{const r=RakursProductCharts.getRange();return r?.start===Date.parse('2026-11-24T09:00:00Z')&&r?.end===Date.parse('2026-11-24T13:00:00Z')}""")
                 assert page.locator("#device-context").is_hidden()
-                assert page.get_by_label("Джерело",exact=True).is_visible()
+                page.get_by_label("Джерело",exact=True).wait_for(state="visible")
                 page.evaluate("location.hash='#/history'")
                 page.wait_for_selector(".history-workspace")
                 assert page.evaluate("RakursProductCharts.getRange().start")==int(datetime(2026,11,24,9,tzinfo=timezone.utc).timestamp()*1000)
