@@ -138,6 +138,31 @@
     if(Math.abs(total(incoming)-balance.incoming)>1e-7||Math.abs(total(outgoing)-balance.outgoing)>1e-7)return null;
     return {incoming,outgoing};
   }
+  // Only the fixed MASTER phase report is a source for local voltage
+  // presence. Keep physical power and voltage evidence independent.
+  function uiVerifiedReading(snap,slot,key,units){
+    const d=snap?.sources?.find(x=>x.slot===slot)?.device,r=read(d?.values,key,d);
+    const age=snap?.now_utc_ms-Date.parse(r.observed_at_utc);
+    return {...r,valid:!d?.telemetry_error&&r.valid&&r.physical_source&&r.register_verified&&r.reported_quality==="good"&&units.includes(r.unit)&&Number.isFinite(age)&&age>=-1000&&age<=120000};
+  }
+  function uiPhaseState(snap,prefix){
+    const readings=[1,2,3].map(n=>uiVerifiedReading(snap,1,prefix+"_l"+n+"_voltage",["В","V"]));
+    const valid=readings.every(r=>r.valid&&r.number>=0);
+    const aligned=valid&&readings.every(r=>r.observed_at_utc===readings[0].observed_at_utc);
+    // Existing Grid diagnostics use <=30 V and 180–260 V. These are
+    // diagnostic voltage windows, not a declaration of grid compliance.
+    if(!aligned)return {state:"unknown",readings,at:null};
+    const low=readings.filter(r=>r.number<=30).length;
+    return {state:low===3?"all_low":low>0?"partial_low":readings.every(r=>r.number>=180&&r.number<=260)?"present":"outside_window",readings,at:readings[0].observed_at_utc};
+  }
+  function uiMpptComparison(snap,slot,trackers){
+    const connected=(trackers||[]).filter(t=>t.slot===slot&&t.strings>0);
+    const total=uiVerifiedReading(snap,slot,"pv_power",["кВт","kW"]);
+    const values=connected.map(t=>uiVerifiedReading(snap,slot,"pv"+t.mppt+"_power",["кВт","kW"]));
+    if(!connected.length||!total.valid||total.number<0||values.some(r=>!r.valid||r.number<0||r.observed_at_utc!==total.observed_at_utc))return null;
+    const sum=values.reduce((s,r)=>s+r.number,0);
+    return {sum,total:total.number,residual:sum-total.number,at:total.observed_at_utc};
+  }
   function readingFreshness(item,now){
     const stamps=Array.isArray(item?.sample_times_utc)?item.sample_times_utc:[item?.observed_at_utc];
     const ages=stamps.map(t=>{const us=historyMicros(t);return Number.isSafeInteger(us)&&Number.isFinite(now)?(now*1000-us)/1e6:null;});
@@ -1411,6 +1436,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceParts,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
