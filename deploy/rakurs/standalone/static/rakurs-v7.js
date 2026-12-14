@@ -59,7 +59,7 @@
   // Sever route-owned callbacks after cleanup, including the closure graph
   // reached by a native observer or an archive request finishing later.
   scope.disposeMotion=null;scope.onDispose=null;scope.dialogClose=null;
-  scope.pausePlayback=null;scope.canAutoRefresh=null;scope.selectProfile=null;
+  scope.pausePlayback=null;scope.canAutoRefresh=null;scope.selectProfile=null;scope.highlightInterval=null;scope.energyInterval=null;
   scope.config=null;scope.host=null;
  }
  const classes={pv1:"pv",pv2:"pv",inv1:"bus",inv2:"bus",bus:"bus",load:"load",battery:"battery",grid:"grid"};
@@ -472,6 +472,7 @@
      const mini=s("g",{"data-pv-tracker":slot+"-"+n,"data-connected":"true",role:"button",tabindex:"0","aria-label":"Deye №"+slot+" MPPT "+n,transform:"translate(0 "+dy+")"});
      const open=e=>{e.stopPropagation();onDetails(id,mini);const detail=document.querySelector(".rv7-panel [data-mppt-detail=\""+slot+"-"+n+"\"]");detail?.scrollIntoView({block:"nearest"});};
      mini.addEventListener("click",open);mini.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open(e);}});
+     mini.appendChild(s("rect",{x:mobile?-69:-87,y:-21,width:mobile?145:179,height:43,fill:"transparent",class:"rv7-mppt-target","pointer-events":"all"}));
      panelArtwork(mini,tr,uid,holo,mobile);
      const tx=mobile?19:32;
      mini.appendChild(s("text",{x:tx,y:-3,class:"rv7-mppt-label"},"MPPT "+n));
@@ -489,15 +490,18 @@
    if(id==="battery"){const power=M.overviewReading(snap,"battery_power");sub=operationalFlow(snap,"battery_power")+(power.valid?" · "+overviewFmt(snap,pairedEstimate(power)?power:{...power,number:Math.abs(power.number)}):"");}
    if(id==="grid"){
     const proof=M.uiPhaseState(snap,"grid"),power=M.overviewReading(snap,"grid_power"),flow=operationalFlow(snap,"grid_power");
-    const state=proof.state==="all_low"?"off":proof.state==="partial_low"?"phase-loss":proof.state==="outside_window"?"voltage-warning":proof.state==="unknown"?"unknown":power.valid?(power.number>0?"import":power.number<0?"export":"idle"):"unknown";
+    const state=proof.state==="all_low"?"off":proof.state==="partial_low"?"phase-loss":proof.state==="outside_window"?"voltage-warning":proof.state==="unknown"?"unknown":power.valid?(flow.startsWith("Імпорт")||flow.startsWith("Малий імпорт")?"import":flow.startsWith("Експорт")||flow.startsWith("Малий експорт")?"export":power.number===0?"idle":"unknown"):"unknown";
     group.dataset.gridState=state;
-    sub=proof.state==="present"?(power.valid?flow:"Обмін: невідомо"):phaseLabel(proof.state);
+    sub=proof.state==="present"?(power.valid?flow:"Обмін: невідомо"):proof.state==="unknown"?flow+" · U: —":phaseLabel(proof.state);
     group.appendChild(s("title",{},phaseLabel(proof.state)+" · "+flow+(proof.at?" · "+M.uiTime(proof.at):"")));
    }
    if(id==="generator"){const r=generatorNodeReading(snap);group.setAttribute("aria-label","Генератор · Generator Input · Deye №1: "+generatorSummary(snap));sub=r.valid?(r.number===0?"Потік відсутній":r.number>0?"Надходження":"Зворотний потік"):"Немає даних";group.appendChild(s("title",{},"Generator Input — та сама потужність MASTER, що в балансі. Напрямок за знаком звіту."));}
    if(id==="generator"){
     const proof=M.uiPhaseState(snap,"generator");
     group.dataset.generatorVoltage=proof.state;
+    const bit=generatorReading(snap,1,"generator_status",["біт"]);
+    group.dataset.generatorStatus=bit.valid&&[0,1].includes(bit.number)?String(bit.number):"unknown";
+    sub+=(proof.state==="unknown"?" · U: —":proof.state==="all_low"?" · U ≤30 В":proof.state==="present"?" · U є":" · U: відхилення");
     group.appendChild(s("title",{},phaseLabel(proof.state)+" · Робота двигуна не підтверджена"));
    }
    if(id==="battery"){
@@ -663,6 +667,7 @@
   const socMode=h("button","rv7-range",overlaySoc?"SOC окремо":"SOC разом");socMode.type="button";socMode.setAttribute("aria-pressed",String(overlaySoc));socMode.setAttribute("aria-label","Суміщений графік потужності та SOC");
   socMode.onclick=()=>{overlaySoc=!overlaySoc;savePreferences();socMode.textContent=overlaySoc?"SOC окремо":"SOC разом";socMode.setAttribute("aria-pressed",String(overlaySoc));chartAdapter?.setOverlay(overlaySoc);chart();};ranges.appendChild(socMode);
   const time=h("div","rv7-history-time"),control=h("div","rv7-time-control");
+  const intervalInfo=h("p","rv7-energy-range-info");intervalInfo.hidden=true;card.appendChild(intervalInfo);
   card.appendChild(chartbox);card.appendChild(legend);
   card.appendChild(time);card.appendChild(control);
   const historyNote=h("p","rv7-note","Час за Києвом · SOC — Deye №1");
@@ -696,6 +701,15 @@
    card.classList.remove("is-playing");
   }
   let chartAdapter=null,chartHost=null,zoomReset=null,chartTools=null,exportInfo=null;
+  scope.energyInterval=config.energyInterval||null;
+  scope.highlightInterval=next=>{
+   if(scope.cancelled)return false;
+   scope.energyInterval=next&&Number.isFinite(next.start)&&Number.isFinite(next.end)&&next.end>next.start?{start:next.start,end:next.end}:null;
+   const visible=chartAdapter?.setInterval(scope.energyInterval)===true;
+   intervalInfo.hidden=!scope.energyInterval;
+   intervalInfo.textContent=scope.energyInterval?"Вибраний інтервал енергії: "+M.uiTime(new Date(scope.energyInterval.start).toISOString())+" — "+M.uiTime(new Date(scope.energyInterval.end).toISOString())+(visible?"":" · поза доступною ділянкою графіка або немає вимірювань"):"";
+   return visible;
+  };
   function disposeChart(){chartAdapter?.dispose();chartAdapter=null;chartHost=null;zoomReset?.remove();zoomReset=null;chartTools?.remove();chartTools=null;}
   function renderInteractive(present,timestamps){
    if(!root.RakursChart||!root.echarts)return false;
@@ -706,7 +720,7 @@
      chartbox.replaceChildren(chartHost);
      chartAdapter=root.RakursChart.create(chartHost,stamp=>{
       if(scope.cancelled||!availableTimes.includes(stamp))return;
-      stopPlayback();explicitSelection=true;chosenTime=stamp;config.onCursor?.(stamp);chart();
+      stopPlayback();scope.highlightInterval(null);explicitSelection=true;chosenTime=stamp;config.onCursor?.(stamp);chart();
      },{overlay:overlaySoc});
      if(!chartAdapter){disposeChart();return false;}
      zoomReset=h("button","rv7-range rv7-reset-zoom","Скинути масштаб");zoomReset.type="button";
@@ -725,6 +739,7 @@
     }
     chartHost.classList.toggle("has-soc",present.some(l=>l.id==="soc")&&!overlaySoc);
     chartAdapter.update(present,timestamps,chosenTime);
+    if(scope.energyInterval)scope.highlightInterval(scope.energyInterval);
     return true;
    }catch(error){
     console.warn("RAKURS: ECharts fallback",error);disposeChart();return false;
@@ -744,7 +759,7 @@
     if(scope.cancelled){stopPlayback();return;}
     const i=availableTimes.indexOf(chosenTime);
     chosenTime=availableTimes[(i+1)%availableTimes.length];
-    explicitSelection=true;config.onCursor?.(chosenTime);
+    scope.highlightInterval(null);explicitSelection=true;config.onCursor?.(chosenTime);
     chart();
    },playbackSpeed);
   });
@@ -757,6 +772,13 @@
    ["soc","SOC","battery_soc",0,M.SERIES_COLORS.soc],
    ["generator","Генератор","generator_power",1,M.SERIES_COLORS.generator]
   ];
+  function activateArchiveCard(stat,line,point){
+   const eligible=!!(config.openArchivePoint&&point&&Number.isFinite(point.number)&&!line.common&&!line.paired&&line.device?.device_key);
+   if(!eligible){stat.removeAttribute("role");stat.removeAttribute("tabindex");stat.removeAttribute("aria-label");stat.removeAttribute("title");stat.onclick=null;stat.onkeydown=null;return;}
+   stat.setAttribute("role","button");stat.tabIndex=0;stat.setAttribute("aria-label","Відкрити в архіві · "+line.label);stat.title="Відкрити в архіві · "+M.uiTime(point.timestamp);
+   stat.onclick=()=>config.openArchivePoint(line.key,point.timestamp,line.device.device_key);
+   stat.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();stat.click();}};
+  }
   function chart(){
    for(const [id,,keys] of profiles)profileBar.querySelector('[data-profile="'+id+'"]').setAttribute("aria-pressed",String(keys.length===views.size&&keys.every(k=>views.has(k))));
    const present=series.filter(line=>!line.diagnostic&&views.has(line.id)&&line.points.length);
@@ -791,10 +813,7 @@
     const label=h("small","",line.label);label.style.color=line.color;
     put(stat,label,h("strong","",cursorValue(v,line,chosenTime)));
     if(config.openArchivePoint && v && !line.common && !line.paired){
-      const link=h("button","rv7-range","Відкрити в архіві");
-      link.type="button";link.setAttribute("aria-label","Відкрити в архіві · "+line.label);
-      link.onclick=()=>config.openArchivePoint(line.key,v.timestamp,line.device?.device_key);
-      stat.appendChild(link);
+      activateArchiveCard(stat,line,v);
     }
     return stat;
    });
@@ -813,15 +832,15 @@
       if(cancelled())return;
       const context={...pairContext,pair};
       if(!result){onFrame(selectedStamp,[],false,context);historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";return;}
-      const exact=series.filter(l=>l.device).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];const tracker=/^pv[12]_(power|voltage|current)$|^generator_/.test(l.key);const points=result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points;return {...l,points:tracker?points.map(p=>({...p,tracker_verified:r?.archive_evidence_state==="recorded"&&r?.ingest_source==="rakurs_verified_decoder"&&r?.quality==="good"&&Number.isSafeInteger(r.cursor_lag_us)&&r.cursor_lag_us>=0&&r.cursor_lag_us<=90000000})):points};});
+      const exact=series.filter(l=>l.device).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];const tracker=/^pv[12]_(power|voltage|current)$|^generator_|^grid_l[123]_voltage$|^bms_/.test(l.key);const points=result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points;return {...l,points:tracker?points.map(p=>({...p,tracker_verified:r?.archive_evidence_state==="recorded"&&r?.ingest_source==="rakurs_verified_decoder"&&r?.quality==="good"&&Number.isSafeInteger(r.cursor_lag_us)&&r.cursor_lag_us>=0&&r.cursor_lag_us<=90000000})):points};});
       const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
       onFrame(selectedStamp,[...exact,...outputs],false,context);
-      present.forEach((line,i)=>{if(line.common||line.paired)return;const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);const link=active[i].querySelector("button");if(link){link.hidden=!r;if(r)link.onclick=()=>config.openArchivePoint(line.key,r.timestamp,line.device?.device_key);}});
+      present.forEach((line,i)=>{if(line.common||line.paired)return;const points=exact.find(x=>x.id===line.id)?.points,r=exactPoint(points,selectedStamp)||priorPoint(points,selectedStamp),value=active[i].querySelector("strong");if(value)value.textContent=cursorValue(r,line,selectedStamp);activateArchiveCard(active[i],line,r);});
      }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision){onFrame(selectedStamp,[],false,pairContext);historyError.textContent="Архівний кадр недоступний. Показано лише точки графіка.";}});
     }
    }else if(!explicitSelection)onRestore?.();
    function select(index){
-    explicitSelection=true;
+    scope.highlightInterval(null);explicitSelection=true;
     chosenTime=timestamps[Math.max(0,Math.min(timestamps.length-1,index))];config.onCursor?.(chosenTime);
     chart();
    }
@@ -899,7 +918,7 @@
    if(!slider){
     slider=h("input");slider.type="range";slider.min="0";
     slider.setAttribute("aria-label","Час архівного запису");
-    slider.addEventListener("input",()=>{explicitSelection=true;stopPlayback();chosenTime=availableTimes[Number(slider.value)];config.onCursor?.(chosenTime);chart();});
+    slider.addEventListener("input",()=>{scope.highlightInterval(null);explicitSelection=true;stopPlayback();chosenTime=availableTimes[Number(slider.value)];config.onCursor?.(chosenTime);chart();});
    }
    slider.max=String(timestamps.length-1);slider.value=String(timestamps.indexOf(chosenTime));
    const row=h("label");
@@ -907,7 +926,11 @@
     h("span","",timestamps.length+" позицій"));
    const restore=h("button","rv7-latest","Останній запис");restore.type="button";
    restore.addEventListener("click",()=>{stopPlayback();explicitSelection=false;config.onCursor?.(null);onRestore?.();if(hasRange&&endTime!==latest){endTime=latest;startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(latest);chosenTime=null;fetchSeries();}else{chosenTime=null;chart();}});
-   if(!control.contains(slider))control.replaceChildren(row,slider,put(h("div","rv7-playback-actions"),play,restore));
+   if(!control.contains(slider)){
+    const step=(name,glyph,index)=>{const b=h("button","rv7-range rv7-time-step",glyph);b.type="button";b.setAttribute("aria-label",name);b.title=name;b.onclick=()=>{stopPlayback();select(index());};return b;};
+    const nav=put(h("div","rv7-time-navigation"),step("Перший запис","⏮",()=>0),step("Попередній запис","◀",()=>availableTimes.indexOf(chosenTime)-1),slider,step("Наступний запис","▶",()=>availableTimes.indexOf(chosenTime)+1),step("Остання координата","⏭",()=>availableTimes.length-1));
+    control.replaceChildren(row,nav,put(h("div","rv7-playback-actions"),play,restore));
+   }
    else control.querySelector("label").replaceChildren(...Array.from(row.childNodes));
   }
   async function fetchSeries(seekObserved=false){
@@ -930,6 +953,8 @@
      planned.push({id:id+"-raw-"+d.device_key,label,key,color,device:d,diagnostic:true,frameOnly:true});
    if(config.pvTopology)for(const d of snap.devices)for(const n of [1,2])for(const field of ["power","voltage","current"]){const key="pv"+n+"_"+field;planned.push({id:key+"-"+d.device_key,label:key,key,device:d,diagnostic:true,frameOnly:true});}
    for(const d of snap.devices)for(const [key] of GEN_FIELDS)planned.push({id:key+"-"+d.device_key,label:key,key,device:d,diagnostic:true,frameOnly:true});
+   const master=snap.devices.find(d=>Number(d.slot_no)===1);
+   if(master)for(const key of ["grid_l1_voltage","grid_l2_voltage","grid_l3_voltage","bms_soc","bms_voltage","bms_current","bms_temperature"])planned.push({id:key+"-"+master.device_key,label:key,key,device:master,diagnostic:true,frameOnly:true});
    const other=snap.devices.find(d=>d.device_key!==snap.sharedDevice?.device_key);
    if(other)planned.push({id:"soc-other",label:"SOC",key:"battery_soc",color:"var(--v7-soc)",device:other,diagnostic:true});
    if(hasRange){
@@ -1353,8 +1378,9 @@
  }
  root.RakursV7=Object.freeze({render,enabled,geometry,diagram,fitChart,
    seekMinute:at=>Array.from(activeScopes).some(s=>s.seekMinute?.(at)),
+   highlightEnergyInterval:(host,range)=>handlers.get(host)?.highlightInterval?.(range)===true,
    canAutoRefresh:()=>mode==="overview"&&Array.from(activeScopes).some(s=>s.canAutoRefresh?.()),
-   updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return false;chosenTime=null;render(host,{...scope.config,devices,range:null,sharedCursor:null,status:status===undefined?scope.config.status:status});return true;},
+   updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return false;chosenTime=null;render(host,{...scope.config,devices,range:null,sharedCursor:null,energyInterval:scope.energyInterval,status:status===undefined?scope.config.status:status});return true;},
    disposeAll:()=>{for(const scope of Array.from(activeScopes))disposeScope(scope);for(const svg of observedCharts)chartSizeObserver?.unobserve(svg);observedCharts.clear();},
    releaseDetachedCharts,
    diagnostics:()=>({scopes:activeScopes.size,flowFrames:[...activeScopes].filter(s=>!!s.flowFrame).length,observedCharts:observedCharts.size}),
