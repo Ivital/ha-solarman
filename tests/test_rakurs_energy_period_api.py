@@ -83,5 +83,33 @@ class PeriodAPITests(unittest.TestCase):
         db.rollback.assert_called_once()
         db.close.assert_called_once()
 
+class OverviewGridSourceTests(unittest.TestCase):
+    KEYS = ("grid_l1_voltage", "grid_l2_voltage", "grid_l3_voltage", "grid_frequency")
+
+    def test_opt_in_snapshot_requests_all_grid_channels(self):
+        ds = [{"id": 1, "device_key": "deye_inverter_1"}]
+        with patch.object(web, "rows", return_value=[]) as read, \
+             patch.object(web, "physical_field_reports", return_value=[]):
+            web.parallel_latest_batch(ds, include_mppt=True, include_generator=True)
+            self.assertTrue(set(self.KEYS) <= set(read.call_args_list[0].args[1]))
+            read.reset_mock()
+            web.parallel_latest_batch(ds)
+            self.assertFalse(set(self.KEYS) & set(read.call_args_list[0].args[1]))
+
+    def test_overview_archive_queries_grid_channels_in_both_modes(self):
+        ds = [{"id": 1, "device_key": "deye_inverter_1", "slot_no": 1}]
+        for mode in ("exact", "prior"):
+            with patch.object(web, "parallel_registered_devices", return_value=ds), \
+                 patch.object(web, "rows", return_value=[]) as read, \
+                 patch("standalone.gen_history.archive_frame", return_value={}):
+                with web.app.test_request_context(
+                    "/api/v1/parallel/frame?group=overview&mode="+mode+"&at=2026-12-14T22:27:17Z"
+                ):
+                    payload=web.parallel_archive_frame().get_json()
+                self.assertTrue(set(self.KEYS) <= set(read.call_args_list[0].args[1]))
+                self.assertEqual(payload["devices"][0]["values"], {})
+                self.assertFalse(payload["aggregate_verified"])
+
+
 if __name__=="__main__":
     unittest.main()
