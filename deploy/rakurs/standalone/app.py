@@ -4739,6 +4739,29 @@ def parallel_gen_history():
     return jsonify(serialize({"data_source":"mysql",**report}))
 
 
+@app.get("/api/v1/parallel/mppt-yield")
+def parallel_mppt_yield():
+    """Opt-in strict DC power integral; independent of forecast and chart samples."""
+    from .energy_net_analytics import load_mppt_yield, MPPT_YIELD_METHOD
+    from .pv_profile import load_topology
+    day,period=energy_profile_request()
+    if period!="day" or day.year<2025:
+        abort(400,description="MPPT: питомий виробіток за одну добу від 2025 року")
+    buckets=profile_bounds(day,"day")
+    base={"data_source":"mysql","date":day.date().isoformat(),"method":MPPT_YIELD_METHOD,
+          "estimated":True,"physical_energy_verified":False,"physical_topology_verified":False,
+          "counter_energy":False,"forecast_energy":False}
+    try:
+        topology=load_topology()
+        if topology is None:
+            return jsonify({**base,"state":"unavailable","reason":"pv_topology_missing","trackers":[]})
+        report=load_mppt_yield(open_db,parallel_registered_devices(),topology,buckets[0][0],buckets[-1][1])
+        return jsonify(serialize({**base,**report}))
+    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError,OSError):
+        LOGGER.warning("MPPT yield unavailable")
+        return jsonify({**base,"state":"unavailable","reason":"archive_read_or_budget_unavailable","trackers":[]})
+
+
 @app.get("/api/v1/parallel/mppt-history")
 def parallel_mppt_history():
     from .mppt_history import load_history, MAX_WINDOW

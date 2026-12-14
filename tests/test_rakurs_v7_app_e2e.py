@@ -303,6 +303,16 @@ class Handler(BaseHTTPRequestHandler):
                             "values": {} if scenario == "empty" else device_values(1 if key == D1 else 2)})
         elif path == "/api/v1/solar/calendar":
             self.reply({"days":{"2026-11-24":{"1":{"kwh":"8","hours":24},"2":{"kwh":"10","hours":20}},**({"2026-11-25":{"1":{"kwh":None,"hours":24},"2":{"kwh":"0","hours":24}},"2026-11-26":{"1":{"kwh":"0","hours":24},"2":{"kwh":"0","hours":24}}} if scenario=="calendar-invalid" else {})},"kwp":{}})
+        elif path == "/api/v1/parallel/mppt-yield":
+            self.reply({"method":"mppt_strict_completed_hour_integral_v1","data_source":"mysql","date":args["date"][0],
+                "state":"estimated","estimated":True,"physical_energy_verified":False,"physical_topology_verified":False,
+                "counter_energy":False,"forecast_energy":False,"completed_hours":2,"common_tracker_hours":0,
+                "common_tracker_kwh":None,"common_specific_kwh_kwp":None,
+                "trackers":[{"id":"1-1","slot":1,"mppt":1,"kwp":5.28,"state":"complete","estimated_kwh":"3","specific_kwh_kwp":"0.568181818","covered_hours":2,"expected_hours":2},
+                    {"id":"1-2","slot":1,"mppt":2,"kwp":5.28,"state":"partial","estimated_kwh":"0","specific_kwh_kwp":"0","covered_hours":1,"expected_hours":2},
+                    {"id":"2-1","slot":2,"mppt":1,"kwp":13.2,"state":"missing","estimated_kwh":None,"specific_kwh_kwp":None,"covered_hours":0,"expected_hours":2}],
+                "inverter_comparisons":[{"slot":1,"common_hours":1,"expected_hours":2,"mppt_kwh":"1.5","pv_report_kwh":"1.6","pv_minus_mppt_kwh":"0.1"},
+                    {"slot":2,"common_hours":0,"expected_hours":2,"mppt_kwh":None,"pv_report_kwh":None,"pv_minus_mppt_kwh":None}]})
         elif path == "/api/v1/parallel/mppt-history":
             profile=self.server.pv_profile_override
             if not profile or profile[0]!=200 or profile[1].get("topology",{}).get("state")!="configured":
@@ -1200,6 +1210,22 @@ def check_pv_topology(browser, base, server):
                         assert "Вимірювання" in history.locator("[data-mppt-history-cursor]").inner_text()
                         if check_mppt:
                             from manual_rakurs_v173_mppt import actions as mppt_actions
+                            assert not any(urlsplit(r.url).path=="/api/v1/parallel/mppt-yield" for r in mppt_responses)
+                            box=history.locator(".mppt-yield")
+                            box.locator("summary").click()
+                            with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/parallel/mppt-yield") as y:
+                                box.get_by_role("button",name="Розрахувати виробіток MPPT").click()
+                            assert y.value.ok
+                            tiles=box.locator("[data-mppt-yield]")
+                            tiles.last.wait_for(state="visible")
+                            assert tiles.count()==3
+                            assert tiles.evaluate_all("els=>els.map(e=>e.dataset.mpptYield)")==["1-1","1-2","2-1"]
+                            assert tiles.nth(1).get_attribute("data-energy")=="0"
+                            assert tiles.nth(2).get_attribute("data-energy") is None
+                            assert tiles.nth(2).get_attribute("data-state")=="missing"
+                            assert box.locator("[data-mppt-yield-comparison]").count()==2
+                            box.locator("summary").click()
+                            print("RAKURS_V166_MPPT_YIELD_LAZY=PASS")
                             mppt_actions(page,"pv",mppt_responses,print)
                             assert page.locator(".product-mppt .solar-tracker-row[data-state=recorded]").count()==3
                             assert "999 В" not in page.locator(".product-mppt").inner_text()
