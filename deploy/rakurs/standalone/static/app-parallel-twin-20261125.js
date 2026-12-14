@@ -893,7 +893,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
   const ranges = element("div", "range-control");
   ranges.setAttribute("role", "group");
   ranges.setAttribute("aria-label", "Період графіків");
-  const frames = [[24, "24 год"], [72, "3 доби"], [168, "7 діб"]];
+  const frames = siteScope?[[24,"24 год"]]:[[24, "24 год"], [72, "3 доби"], [168, "7 діб"]];
   let hours = !compact && analysisRange?(analysisRange.end-analysisRange.start)/3600000:initialHours;
   const buttons = frames.map(([value, label]) => {
     const btn = element("button", value === hours ? "active" : "", label);
@@ -921,7 +921,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     ["grid_power", "Обмін із мережею", "кВт", "network"]
   ];
   if(!compact)series.push(["battery_power","Потужність АКБ","кВт","battery"]);
-  if(siteScope)series.push(["generator_power","Генератор · MASTER","кВт","generator"]);
+  if(!compact)series.push(["generator_power","Генератор · MASTER","кВт","generator"]);
   const cards=[];
   const bodies = series.map(([key, label, unit, tone]) => {
     const chartCard = element("article", "trend-card trend-" + tone);
@@ -934,31 +934,31 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
     cards.push({key,tone,chartCard});
     return container;
   });
-  let exportSite=null;
+  let exportSite=null,showCards=()=>{},genSupported=!!siteScope;
   if(!compact){
     const source=element("select","trend-history-source");source.setAttribute("aria-label","Джерело історії потужності");
     for(const [value,label] of [["legacy","Архів V1 · до 31 доби"],["native_branch_sum","V2 · сума гілок мережі · до 25 год"],["master_external_ct","V2 · CT MASTER · до 25 год"]]){const o=element("option","",label);o.value=value;source.appendChild(o);}
-    source.value=siteScope||"legacy";source.addEventListener("change",()=>{state.trendHistoryScope=source.value;render();});heading.appendChild(source);
+    source.value=siteScope||"legacy";source.addEventListener("change",()=>{state.trendHistoryScope=source.value;if(source.value!=="legacy"&&analysisRange&&analysisRange.end-analysisRange.start>25*3600000){const end=analysisRange.end;setRange(end-24*3600000,end);}render();});heading.appendChild(source);
     if(siteScope){exportSite=element("button","rv7-range","CSV потужностей V2");exportSite.type="button";exportSite.title="Точний набір відображеного графіка, без повторного зчитування MySQL";exportSite.disabled=true;heading.appendChild(exportSite);}
     const picker=element("select","trend-series-filter");
     picker.setAttribute("aria-label","Вибір графіків енергосистеми");
     const choices=[["all","Усі графіки"],["solar","Генерація PV"],["load","Навантаження"],["battery","Акумулятор · SOC і потужність"],["network","Електромережа"]];
     for(const [value,label] of choices){const o=element("option","",label);o.value=value;picker.appendChild(o);}
-    if(siteScope){const o=element("option","","Генератор");o.value="generator";picker.appendChild(o);choices.push(["generator","Генератор"]);}
+    {const o=element("option","","Генератор · MASTER");o.value="generator";picker.appendChild(o);choices.push(["generator","Генератор · MASTER"]);}
     picker.value=choices.some(x=>x[0]===state.trendSeriesFilter)?state.trendSeriesFilter:"all";
-    function showCards(){
+    showCards=()=>{
       state.trendSeriesFilter=picker.value;
       let count=0;
-      for(const card of cards){card.chartCard.hidden=picker.value!=="all"&&card.tone!==picker.value;if(!card.chartCard.hidden)count++;}
+      for(const card of cards){card.chartCard.hidden=(picker.value!=="all"&&card.tone!==picker.value)||(card.tone==="generator"&&!genSupported&&picker.value==="all");if(!card.chartCard.hidden)count++;}
       grid.dataset.visibleCount=String(count);
-    }
+    };
     picker.addEventListener("change",showCards);heading.appendChild(picker);showCards();
   }
   main.appendChild(root);
   let requestIndex = 0;
   function selectHours(value) {
     hours = value;
-    if(!compact && analysisRange){const end=Date.now();setRange(end-hours*3600000,end);render();return;}
+    if(!compact && analysisRange){const end=analysisRange.end;setRange(end-hours*3600000,end);render();return;}
     buttons.forEach((button, i) => {
       button.className = frames[i][0] === hours ? "active" : "";
       button.setAttribute("aria-pressed", String(frames[i][0] === hours));
@@ -991,11 +991,13 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
       throw Error("Common range unavailable");
     }));
     if (!current(cycle) || index !== requestIndex) return;
+    if(!compact){const gen=results[series.findIndex(s=>s[0]==="generator_power")];genSupported=!!siteScope||gen?.status==="fulfilled";showCards();}
     if(exportSite&&siteRequest){try{const v=await siteRequest, csv=window.RakursV7Model.siteHistoryCsv(v);const cached=v.chunks?.reduce((n,c)=>n+(c.materialized_buckets||0),0)||0;if(current(cycle)&&index===requestIndex){exportSite.disabled=false;exportSite.onclick=()=>{const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=element("a","");a.href=url;a.download="rakurs-site-"+siteScope+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};}}catch(_){}}
-    const allEmpty = results.every(result => result.status === "fulfilled" &&
+    const relevant=results.filter((_,i)=>series[i][0]!=="generator_power"||genSupported);
+    const allEmpty = relevant.every(result => result.status === "fulfilled" &&
       !(result.value.points || []).some(point => point.value_decimal !== null &&
         point.value_decimal !== undefined && point.value_decimal !== "" && Number.isFinite(Number(point.value_decimal))));
-    const allFailed = results.every(result => result.status === "rejected");
+    const allFailed = relevant.every(result => result.status === "rejected");
     if (allEmpty || allFailed) {
       grid.hidden = true;
       compactEmpty.hidden = false;
@@ -1010,7 +1012,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
       if (allFailed) {
         const retry = element("button","trend-empty-button","Повторити");
         retry.type="button";retry.addEventListener("click",siteScope?()=>render():refresh);actions.appendChild(retry);
-      } else if (hours < 168) {
+      } else if (!siteScope&&hours < 168) {
         const target = hours === 24 ? 72 : 168;
         const next = element("button","trend-empty-button",
           target === 72 ? "Показати 3 доби" : "Показати 7 діб");
@@ -1039,16 +1041,18 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
         return;
       }
       const common=result.value.resolution==="common_bucket_mean",paired=result.value.resolution==="physical_batch_v1";
-      const currentValue = numeric[numeric.length - 1].value_decimal;
-      body.appendChild(element("strong", "trend-latest", pretty(Number(currentValue)) +
-        " " + series[i][2]));
+      const lastNumeric=numeric.at(-1),currentValue=lastNumeric.value_decimal;
+      const latest=element("strong","trend-latest",pretty(Number(currentValue))+" "+series[i][2]);latest.title="Останнє доступне значення за вибраний період, не поточна телеметрія";body.appendChild(latest);
+      if(!compact)body.appendChild(element("small","subtle","Останнє доступне: "+time(lastNumeric.observed_at_utc)+(lastNumeric!==points.at(-1)?" · далі є пропуски":"")));
       const values=numeric.map(p=>Number(p.value_decimal));
       body.appendChild(element("p","subtle","Мін./макс. · "+pretty(Math.min(...values))+" / "+pretty(Math.max(...values))+" "+series[i][2]));
       const key=series[i][0];
       const domain=!compact?{...range,key,...(common?{label:series[i][1],maxGap:300000}:paired?{label:series[i][1],maxGap:25000}:{}),onSelect:(stamp,exact)=>{
         const group=grid.querySelectorAll(".product-timeseries");
         for(const graph of group)graph.showStamp?.(stamp,key,exact);
-        tooltip.replaceChildren(element("strong","",time(new Date(stamp).toISOString())));
+        const exactStamp=window.RakursV7Model.historyStamp(exact||new Date(stamp).toISOString());
+        const cursorText=time(exactStamp||new Date(stamp).toISOString())+(exactStamp&&exactStamp.slice(20,26)!=="000000"?"."+exactStamp.slice(20,26):"");
+        tooltip.replaceChildren(element("strong","",cursorText));
         for(const [j,peer] of bodies.entries()){
           const readout=peer.querySelector(".period-reading");
           const response=results[j].status==="fulfilled"?results[j].value:null;
@@ -1059,7 +1063,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
 
           const entry=element(series[j][0]===key?"strong":"span","",series[j][1]+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]:"—"));
           tooltip.appendChild(entry);
-          if(readout)readout.textContent=time(new Date(stamp).toISOString())+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]:"—");
+          if(readout)readout.textContent=cursorText+" · "+(value?.value_decimal!=null?pretty(Number(value.value_decimal))+" "+series[j][2]:"—");
         }
       }}:{...range,key,maxGap:300000,label:series[i][1],onSelect:(stamp,exact)=>{for(const graph of grid.querySelectorAll(".product-timeseries"))graph.showStamp?.(stamp,key,exact);}};
       const graph=interactiveChart(points,series[i][2],domain);
@@ -1067,7 +1071,8 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
       if(!compact){
         const readout=element("strong","period-reading");
         const action=element("button","settings-save","Відкрити в архіві");
-        if(common||paired){action.disabled=true;action.title=paired?"Координата парного пакета не є часом кожного окремого вимірювання.":"Середнє за інтервал не є записом окремого інвертора.";}else action.onclick=()=>openArchivePoint(key,graph.querySelector(".product-timeseries")?.dataset.stamp||numeric.at(-1).observed_at_utc,sharedKey);
+        if(siteScope&&key!=="battery_soc"){action.title="Відкрити той самий метод V2 та часовий інтервал, а не первинний запис";action.onclick=()=>{const p=new URLSearchParams({mode:"system",scope:siteScope,a:new Date(range.start).toISOString(),b:new Date(range.end).toISOString(),t:graph.querySelector(".product-timeseries")?.dataset.stamp||numeric.at(-1).observed_at_utc});location.hash="#/archive?"+p;};}
+        else if(common||paired){action.disabled=true;action.title=paired?"Координата парного пакета не є часом кожного окремого вимірювання.":"Середнє за інтервал не є записом окремого інвертора.";}else action.onclick=()=>openArchivePoint(key,graph.querySelector(".product-timeseries")?.dataset.stamp||numeric.at(-1).observed_at_utc,sharedKey);
         add(body,readout,action);
       }
       body.appendChild(element("p", "subtle", (numeric.length<points.length?"Доступно "+numeric.length+" із ":"") + points.length +
