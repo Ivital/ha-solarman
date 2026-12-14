@@ -1288,8 +1288,8 @@ def check_pv_topology(browser, base, server):
                 diagram.locator("[data-node=generator]").click()
                 assert page.locator("[data-generator-detail]").count()==2
                 assert "Generator Input" in page.get_by_role("dialog").inner_text()
-                assert "1,5 кВт" in page.locator('[data-generator-detail="1"]').inner_text()
-                assert "0 кВт" in page.locator('[data-generator-detail="2"]').inner_text()
+                assert "1,500 кВт" in page.locator('[data-generator-detail="1"]').inner_text()
+                assert "0,000 кВт" in page.locator('[data-generator-detail="2"]').inner_text()
                 page.keyboard.press("Escape")
                 assert diagram.locator("[data-node=inv1], [data-node=inv2]").count()==2
                 assert diagram.locator("[data-node=load], [data-node=battery], [data-node=grid]").count()==3
@@ -1414,7 +1414,20 @@ def run():
                     # Manual selection of the missing interval must not borrow energy.
                     profile.evaluate("(el)=>el.selectEnergyInterval(2)")
                     selected=gen_page.locator(".rakurs-energy-selected")
-                    assert selected.locator("strong").first.inner_text().startswith("02:00")
+                    assert selected.locator("strong").first.inner_text().startswith("02:00–03:00")
+                    control=gen_page.locator(".overview-counter-control")
+                    assert control.get_attribute("open") is None
+                    table_details=gen_page.locator(".rakurs-energy-table")
+                    table_details.locator("summary").click()
+                    table=table_details.locator(".rakurs-energy-records table")
+                    assert table.locator("thead tr").count()==2
+                    assert table.locator("tfoot tr").count()==1
+                    assert table.locator("thead tr").first.inner_text().count("Надходження")==1
+                    table.locator("tbody tr").nth(1).get_by_role("button").click()
+                    assert profile.get_attribute("data-energy-interval")=="1"
+                    assert table.locator("tbody tr").nth(1).get_attribute("data-selected")=="true"
+                    table_details.locator("summary").click()
+                    profile.evaluate("(el)=>el.selectEnergyInterval(2)")
                     assert selected.locator(".rakurs-energy-value strong").all_text_contents()==["—"]*6
                     assert balance.get_by_role("heading",name="Енергобаланс",exact=True).count()==1
                     method=balance.locator("details.overview-energy-method-note")
@@ -1423,7 +1436,7 @@ def run():
                     assert "Фізичну межу і знак CT ще не підтверджено" in method.inner_text()
                     method.locator("summary").click()
                     assert "11 із 12 год" in balance.inner_text()
-                    assert "Генератор" in balance.inner_text() and "1 кВт·год" in balance.inner_text()
+                    assert "Генератор" in balance.inner_text() and "1,000 кВт·год" in balance.inner_text()
                     # Confirm supported GEN V1 and an actual V2 archive transition.
                     server.utc_history_grid=True
                     gen_page.goto(base+"/#/trends",wait_until="load")
@@ -1460,7 +1473,7 @@ def run():
                 try:
                     page.goto(base+"/",wait_until="load")
                     assert "Показники не завантажено" in page.locator("body").inner_text()
-                    assert "5,1 кВт" not in page.locator("body").inner_text()
+                    assert "5,100 кВт" not in page.locator("body").inner_text()
                 finally:
                     server.scenario="normal"
                     pwa.close()
@@ -1550,9 +1563,9 @@ def run():
                     assert not legacy_css.intersection(requested_css),requested_css
                     assert not {"rakurs-register-routes.js","rakurs-event-routes.js","rakurs-system-routes.js","rakurs-archive-routes.js","rakurs-equipment-routes.js","rakurs-trend-routes.js","rakurs-parallel-routes.js"}.intersection(requested_css),"Lazy modules must not load on overview"
                     assert not page_errors, page_errors
-                    assert "5,1 кВт" in page.locator(
+                    assert "5,100 кВт" in page.locator(
                         ".rv7 [data-node='pv1'] .rv7-node-value").first.text_content()
-                    assert "5,43 кВт" in page.locator(
+                    assert "5,432 кВт" in page.locator(
                         ".rv7 [data-node='pv2'] .rv7-node-value").first.text_content()
                     assert not has_real_ssr(page), "Trusted SSR should be replaced only by verified twin response"
                     assert page.locator(".rv7-chart-stat").count() == 6
@@ -1608,7 +1621,7 @@ def run():
                     print("RAKURS_V158_OVERVIEW_PV_IDENTITY=PASS")
                     print("RAKURS_V157_OVERVIEW_PNG=PASS")
                     print("RAKURS_DAILY_SHARED_AXIS_ALL_SERIES=PASS")
-                    assert "5,1 кВт" in page.locator(".rv7-chart-stat").first.text_content()
+                    assert "5,100 кВт" in page.locator(".rv7-chart-stat").first.text_content()
                     picker = page.get_by_label("Обраний інвертор")
                     assert picker.is_hidden()
                     assert page.locator("#device-context").is_hidden()
@@ -1700,14 +1713,16 @@ def run():
                 for node in ("battery","load","grid"):
                     target=page.locator(f".rv7-desktop [data-node={node}]")
                     assert target.get_attribute("data-report-issue")=="report_only"
-                    assert target.locator(".rv7-node-estimate text").text_content()=="≈"
+                    assert target.locator(".rv7-node-estimate text").count()==0
+                    assert "Сума звітів · оцінка" in target.get_attribute("aria-label")
+                    assert "Сума звітів · оцінка" in target.locator(":scope > title").all_text_contents()
                     assert target.locator(".rv7-node-conflict").count()==0
                 assert page.locator(".rv7-desktop [data-node=load] .rv7-monitor-label").text_content()=="Офіс"
                 print("RAKURS_V166_OFFICE_AND_ESTIMATE_INDICATORS=PASS")
                 gen=page.locator(".rv7-desktop [data-flow=generator]")
                 assert gen.get_attribute("data-flow-kw")=="1"
                 assert page.locator(".rv7-desktop [data-motion=generator][data-direction=forward]").count()==1
-                assert page.locator(".rv7-desktop [data-node=generator] .rv7-node-value").text_content()=="1 кВт"
+                assert page.locator(".rv7-desktop [data-node=generator] .rv7-node-value").text_content()=="1,000 кВт"
                 assert frame_balance.locator(".rv7-frame-value").count()==3
                 assert frame_balance.get_attribute("data-review")=="true"
                 assert any(urlsplit(path).path=="/api/v1/parallel/snapshot" and
@@ -3666,6 +3681,7 @@ def run():
                     section.screenshot(path=str(OUT/f"energy_profile_{width}.png"))
                     page.get_by_label("Період профілю енергії").select_option("year")
                     page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===12")
+                    section.locator(".overview-counter-control summary").click()
                     section.get_by_text("Нев’язка енергобалансу",exact=True).wait_for()
                     section.get_by_text("Порівняння з попереднім періодом",exact=True).wait_for()
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
@@ -3684,10 +3700,11 @@ def run():
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==0
                     assert section.locator(".rakurs-energy-table summary").is_visible()
                     assert "Інтервали з придатними даними: 0" in section.locator(".rakurs-energy-coverage").inner_text()
-                    section.locator(".rakurs-energy-table summary").click()
+                    assert section.locator(".overview-energy-quality").get_attribute("open") is None
+                    section.locator(".overview-energy-quality summary").click()
                     assert section.locator(".rakurs-energy-coverage-table tr").count()==8
                     assert section.locator(".rakurs-energy-coverage-table").get_by_text("Майбутні",exact=True).count()==1
-                    section.locator(".rakurs-energy-table summary").click()
+                    section.locator(".overview-energy-quality summary").click()
                     section.screenshot(path=str(OUT/f"energy_empty_{width}.png"))
                     server.scenario="normal"
                     section.get_by_role("button",name="Попередній місяць",exact=True).click()
@@ -3949,7 +3966,7 @@ def run():
                     if scenario == "d2-down":
                         assert "—" in page.locator(
                             ".rv7-mobile [data-node='pv2'] .rv7-node-value").text_content()
-                        assert "5,1 кВт" in page.locator(
+                        assert "5,100 кВт" in page.locator(
                             ".rv7-mobile [data-node='pv1'] .rv7-node-value").text_content()
                         assert page.locator(".rv7-warnings").count() == 1
                         page.get_by_role("tab", name="Інженерний режим").click()
@@ -3959,7 +3976,7 @@ def run():
                         assert "—" in page.locator(
                             ".rv7-mobile [data-node='pv1'] .rv7-node-value").text_content()
                     else:
-                        assert "5,1 кВт" in page.locator(
+                        assert "5,100 кВт" in page.locator(
                             ".rv7-mobile [data-node='pv1'] .rv7-node-value").text_content()
                     context.close()
                     print("V7_INTEGRATED_" + scenario.upper() + "=PASS")
