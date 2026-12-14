@@ -1,3 +1,4 @@
 base=3126fd6e53cc38065fda30c7979e1fce1fb77062
 static/rakurs-v7.js
+static/rakurs-v7-model.js
 templates/index.html
