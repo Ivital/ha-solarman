@@ -738,11 +738,11 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     fetchParallelDevices(cycle).catch(() => null);
   const pvTopologyPromise=v7?api("/weather/pv-profile").then(p=>p?.topology?.state==="configured"?p.topology:null).catch(()=>null):Promise.resolve(null);
   let pvTopology=null;
-  let boardDevices = [], boardDay=null, boardStamp=null, followEnergyDay=null, requestedMinute=null;
+  let boardDevices = [], boardDay=null, boardStamp=null, boardFollowLatest=false, followEnergyDay=null, requestedMinute=null;
   const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input"),minuteResult=minuteForm?.querySelector?.("output");
-  function notifyArchiveDay(day,stamp,available=true){
+  function notifyArchiveDay(day,stamp,available=true,followLatest=false){
     if(minuteInput&&stamp){const actual=localValue(new Date(stamp));if(requestedMinute&&minuteResult){minuteResult.textContent=!available?"За вибраний період немає записів":actual===requestedMinute?"":"Запис: "+actual.replace("T"," ")+" (найближчий попередній)";requestedMinute=null;}if(document.activeElement!==minuteInput)minuteInput.value=actual;}
-    if(day===boardDay&&stamp===boardStamp)return;boardDay=day;boardStamp=stamp;followEnergyDay?.(day,stamp);
+    if(day===boardDay&&stamp===boardStamp&&followLatest===boardFollowLatest)return;boardDay=day;boardStamp=stamp;boardFollowLatest=followLatest;followEnergyDay?.(day,stamp,followLatest);
   }
   function showBoard(devices,loading) {
     if (!current(cycle)) return;
@@ -802,7 +802,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     const anchor=analysisRange?.end||overviewRange?.end||(stamp.length?Math.max(...stamp):Date.now());
     const host=element("section","product-analytics rakurs-energy-section");
     main.appendChild(host);overviewModuleControls(weatherHost,host);
-    followEnergyDay=renderEnergyProfile(host,cycle,anchor,true);if(boardDay)followEnergyDay?.(boardDay,boardStamp);
+    followEnergyDay=renderEnergyProfile(host,cycle,anchor,true);if(boardDay)followEnergyDay?.(boardDay,boardStamp,boardFollowLatest);
     if(minuteInput&&stamp.length){minuteForm.hidden=false;minuteInput.max=localValue(new Date(Math.max(...stamp)));if(!minuteInput.value)minuteInput.value=localValue(new Date(anchor));
       minuteForm.onsubmit=event=>{event.preventDefault();const value=minuteInput.value,at=+parseKyiv(value,true);if(!Number.isFinite(at)||!window.RakursV7.seekMinute(at)){minuteInput.setCustomValidity("Виберіть доступну архівну хвилину");minuteInput.reportValidity();return;}requestedMinute=value;minuteInput.setCustomValidity("");if(minuteResult)minuteResult.textContent="Читання архіву…";};
       minuteInput.oninput=()=>minuteInput.setCustomValidity("");
@@ -1097,7 +1097,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   add(head,element("h2","",state.route==="overview"?"Енергія за вибраний період":"Профіль енергії"),tools);add(host,head,body);
   const overviewBalance=state.route==="overview"?element("section","rakurs-energy-shares overview-site-balance"):null;
   if(overviewBalance)host.insertBefore(overviewBalance,body);
-  let revision=0,started=false,selected=null,focusStamp=null,focusGraph=null,lazyObserver=null;
+  let revision=0,started=false,selected=null,focusStamp=null,followLatest=false,focusGraph=null,lazyObserver=null;
   function stopLazy(){
     const owned=lazyObserver;
     if(!owned)return;
@@ -1160,9 +1160,9 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       if(!Number.isFinite(elapsed)||!Number.isFinite(covered)||covered<0||covered>elapsed)throw Error("Invalid V2 coverage");
       overviewBalance.replaceChildren(element("h3","","Енергобаланс"));
       const pct=elapsed>0?pretty(100*covered/elapsed,2)+"%":"—";
-      overviewBalance.appendChild(element("p","subtle","Покриття: "+pretty(covered/3600,3)+" із "+pretty(elapsed/3600,3)+" год ("+pct+") · до "+time(r.last)));
+      const coverageText=element("p","subtle","Покриття: "+pretty(covered/3600,2)+" із "+pretty(elapsed/3600,2)+" год ("+pct+") · до "+time(r.last).replace(/\.\d{6}$/,""));coverageText.title="Точний час: "+time(r.last);overviewBalance.appendChild(coverageText);
       const day=mode==="day"?s.days?.find(d=>d.date===value):null;
-      if(day?.data_end_utc)overviewBalance.appendChild(element("p","subtle","Межа готового архіву: "+time(day.data_end_utc)+""));
+      if(day?.data_end_utc){const boundary=element("p","subtle","Межа готового архіву: "+time(day.data_end_utc).replace(/\.\d{6}$/,""));boundary.title="Точний час: "+time(day.data_end_utc);overviewBalance.appendChild(boundary);}
       if(!s.totals||covered===0){overviewBalance.appendChild(element("p","subtle","Немає придатного спільного покриття. Енергія не дорівнює нулю."));return;}
       const groups=element("div","overview-balance-groups");
       for(const [title,keys,total] of [["Надходження",M.SITE_ENERGY_KEYS.slice(0,4),s.incoming_kwh],["Використання",M.SITE_ENERGY_KEYS.slice(4),s.outgoing_kwh]]){
@@ -1242,12 +1242,20 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const asOf=Date.now(),finished=buckets.filter(b=>Date.parse(b.end)<=asOf).length,future=buckets.filter(b=>Date.parse(b.start)>asOf).length;
     const coverageLine=element("p","rakurs-energy-coverage subtle","Інтервали з придатними даними: "+measured.length+" · Завершені: "+finished+" · Майбутні: "+future+" · Повне спільне покриття: "+(coverage.hours??coverage.covered)+" год");
     body.appendChild(coverageLine);
-    const initial=intervalAt(buckets),index=initial>=0&&Date.parse(buckets[initial].start)<=asOf?initial:measured.at(-1)?.[1];
+    const focusIndex=()=>{
+      const i=intervalAt(buckets);
+      if(i<0||Date.parse(buckets[i].start)>asOf)return measured.filter(([b])=>Date.parse(b.start)<=asOf).at(-1)?.[1];
+      // Only automatic latest-mode selection may fall back; explicit archive
+      // selection must show missing data at the requested coordinate.
+      if(followLatest&&!measured.some(([,j])=>j===i))return measured.filter(([,j])=>j<i).at(-1)?.[1]??i;
+      return i;
+    };
+    const index=focusIndex();
     const graph=measured.length?A.energyProfile({buckets,date:value,initialIndex:index,onSelect:pick}):null;
     if(measured.length){
       if(graph)add(body,detail,graph);else add(body,detail,element("p","subtle","Графік недоступний. Показники є в таблиці."));
       pick(index);
-      focusGraph=()=>{const i=intervalAt(buckets);if(i>=0&&i!==selected){if(graph?.selectEnergyInterval)graph.selectEnergyInterval(i);else pick(i);}};
+      focusGraph=()=>{const i=focusIndex();if(Number.isInteger(i)&&i!==selected){if(graph?.selectEnergyInterval)graph.selectEnergyInterval(i);else pick(i);}};
     }else{
       selected=null;
       const empty=element("div","rakurs-energy-empty");empty.setAttribute("role","status");
@@ -1299,7 +1307,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     },{rootMargin:"80px"});
     lazyObserver=owned;energyProfileObserver=owned;owned.observe(host);
   }else refresh();
-  return (day,stamp)=>{if(!current(cycle)||!host.isConnected||!/^\d{4}-\d{2}-\d{2}$/.test(day))return;focusStamp=stamp;if(date.value!==day){date.value=day;if(started)refresh();}else focusGraph?.();};
+  return (day,stamp,latest=false)=>{if(!current(cycle)||!host.isConnected||!/^\d{4}-\d{2}-\d{2}$/.test(day))return;focusStamp=stamp;followLatest=latest;if(date.value!==day){date.value=day;if(started)refresh();}else focusGraph?.();};
 }
 function multiDeviceChart(lines,unit,first,last,onSelect=null){
   if(!productCharts()?.available())return legacyMultiDeviceChart(lines,unit,first,last,onSelect);
