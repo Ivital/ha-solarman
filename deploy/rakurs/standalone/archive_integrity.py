@@ -385,7 +385,7 @@ def day_bindings(query, device, fields):
     keys = [v[0] for v in fields.values()]
     rows = query(
         "SELECT b.field_id,b.signal_id,b.start_address,b.word_count,b.mapping_revision,"
-        "b.rule_json,b.identity_words_json,k.field_key,k.unit "
+        "b.rule_json,b.identity_words_json,b.identity_variants_json,b.serial_number,b.function_code,k.field_key,k.unit "
         "FROM rakurs_decoder_bindings b JOIN rakurs_modbus_fields k ON k.id=b.field_id "
         "WHERE b.device_id=%s AND b.serial_number=%s AND b.enabled=1 AND b.function_code=3 "
         "AND k.field_key IN (" + ",".join(["%s"]*len(keys)) + ")",
@@ -415,6 +415,7 @@ def day_frames(query, seq, bindings, lo, hi, *, fields=None):
     slot, address, count = (1,210,8) if seq == 3 else (seq,584,125)
     if fields is None:
         fields = MASTER_FIELDS if seq == 3 else BRANCH_FIELDS
+    from .verified_decode import revision_filter
     columns, joins, params = [], [], []
     for name, (key, *_) in fields.items():
         b = bindings.get(key)
@@ -422,16 +423,17 @@ def day_frames(query, seq, bindings, lo, hi, *, fields=None):
             columns.append(f"NULL AS {name}")
             continue
         columns.append(f"s_{name}.value_decimal AS {name}")
+        revision_sql,revisions=revision_filter(f"e_{name}.mapping_revision",b)
         joins.append(f"""
           LEFT JOIN rakurs_decoded_evidence e_{name} FORCE INDEX (PRIMARY)
             ON e_{name}.device_id=f.device_id AND e_{name}.field_id=%s
             AND e_{name}.observed_at_utc=f.captured_at_utc AND e_{name}.frame_id=f.id
-            AND e_{name}.poll_id=p.id AND e_{name}.mapping_revision=%s AND e_{name}.signal_id <=> %s
+            AND e_{name}.poll_id=p.id AND {revision_sql} AND e_{name}.signal_id <=> %s
           LEFT JOIN rakurs_modbus_field_samples s_{name} FORCE INDEX (PRIMARY)
             ON s_{name}.device_id=e_{name}.device_id AND s_{name}.field_id=e_{name}.field_id
             AND s_{name}.observed_at_utc=f.captured_at_utc AND s_{name}.quality='good'
             AND s_{name}.ingest_source='rakurs_verified_decoder'""")
-        params.extend((b["field_id"], b["mapping_revision"], b["signal_id"]))
+        params.extend((b["field_id"], *revisions, b["signal_id"]))
     sql = f"""SELECT /*+ MAX_EXECUTION_TIME(1800) */ p.poll_uid,p.observed_at_utc,
         CASE WHEN p.status='complete' AND p.quality='good' AND p.ingest_source='rakurs_full_scan'
         AND p.transport IN ('gateway','modbus-tcp') AND p.slave_id=p.device_id

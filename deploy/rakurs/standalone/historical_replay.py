@@ -12,7 +12,7 @@ import os
 import time
 
 from . import decoder_worker as worker
-from .verified_decode import binding_span, decode_binding, parse_json, write_decoded_frame
+from .verified_decode import binding_span, decode_binding, parse_json, write_decoded_frame, approved_mapping_revisions
 
 CORE=frozenset(("p3_0155","p3_0156","p3_0184","p3_0211","p3_0220"))
 BINDINGS_SQL=("SELECT b.*,f.field_key,f.unit AS field_unit,s.unit AS signal_unit "
@@ -42,8 +42,9 @@ def candidates(bindings,raw,existing,core_only=False):
             and b["function_code"]==raw["function_code"]
             and raw["start_address"]<=b["start_address"]
             and b["start_address"]+binding_span(b)<=raw["start_address"]+raw["requested_count"]
-            and (raw["frame_id"],b["field_id"],b["mapping_revision"],b["signal_id"],
-                 raw["poll_id"],raw["device_id"],raw["captured_at_utc"]) not in existing]
+            and not any((raw["frame_id"],b["field_id"],revision,b["signal_id"],
+                         raw["poll_id"],raw["device_id"],raw["captured_at_utc"]) in existing
+                        for revision in approved_mapping_revisions(b))]
 
 
 def bracket_audit(cur,frame,expected,cache):

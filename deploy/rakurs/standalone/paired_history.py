@@ -168,7 +168,7 @@ def load_points(query,devices,lo,hi):
                        "f.field_key,f.unit,s.value_decimal,s.quality,s.ingest_source,sg.signal_key "
                        "FROM rakurs_decoded_evidence e FORCE INDEX (fk_decoder_evidence_frame) "
                        "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.device_id=e.device_id AND b.field_id=e.field_id "
-                       "AND b.enabled=1 AND b.mapping_revision=e.mapping_revision AND b.signal_id <=> e.signal_id "
+                       "AND b.enabled=1 AND (b.mapping_revision=e.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) AND b.signal_id <=> e.signal_id "
                        "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
                        "STRAIGHT_JOIN rakurs_modbus_fields f ON f.id=e.field_id "
                        "STRAIGHT_JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id AND s.field_id=e.field_id "

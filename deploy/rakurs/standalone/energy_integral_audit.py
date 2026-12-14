@@ -140,6 +140,8 @@ def summarize(windows):
 def query_points(query,binding,lo,hi,*,max_rows=MAX_ROWS,strict_span=False):
     if type(max_rows) is not int or not 1<=max_rows<=MAX_COMMON_ROWS:
         raise ValueError("Invalid stream row budget")
+    from .verified_decode import revision_filter
+    revision_sql,revisions=revision_filter("e.mapping_revision",binding)
     if strict_span:
         # Read the indexed field-sample stream first. Invalid quality, stale
         # mapping and absent frame/fingerprint are explicit barriers. Do not
@@ -154,7 +156,7 @@ def query_points(query,binding,lo,hi,*,max_rows=MAX_ROWS,strict_span=False):
             "JOIN rakurs_modbus_poll_runs p ON p.id=e.poll_id AND p.device_id=e.device_id "
             "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
             "WHERE e.device_id=s.device_id AND e.field_id=s.field_id "
-            "AND e.observed_at_utc=s.observed_at_utc AND e.mapping_revision=%s "
+            "AND e.observed_at_utc=s.observed_at_utc AND "+revision_sql+" "
             "AND e.signal_id <=> %s AND f.function_code=3 AND f.status='ok' "
             "AND p.quality='good' AND p.slave_id=e.device_id "
             "AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
@@ -167,7 +169,7 @@ def query_points(query,binding,lo,hi,*,max_rows=MAX_ROWS,strict_span=False):
             "FROM rakurs_modbus_field_samples s "
             "WHERE s.device_id=%s AND s.field_id=%s AND s.observed_at_utc BETWEEN %s AND %s "
             "ORDER BY s.observed_at_utc LIMIT %s",
-            (binding["mapping_revision"],binding["signal_id"],start,start+binding_span(binding),
+            (*revisions,binding["signal_id"],start,start+binding_span(binding),
              binding["device_id"],binding["field_id"],lo,hi,max_rows+1))
         if len(data)>max_rows:
             raise ValueError("Bounded stream row limit exceeded")
@@ -193,14 +195,14 @@ def query_points(query,binding,lo,hi,*,max_rows=MAX_ROWS,strict_span=False):
         "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
         "JOIN rakurs_modbus_poll_runs p ON p.id=e.poll_id AND p.device_id=e.device_id "
         "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
-        "WHERE e.device_id=%s AND e.field_id=%s AND e.mapping_revision=%s "
+        "WHERE e.device_id=%s AND e.field_id=%s AND "+revision_sql+" "
         "AND e.signal_id <=> %s AND e.observed_at_utc BETWEEN %s AND %s "
         "AND f.function_code=3 AND f.status='ok' AND p.quality='good' "
         "AND p.slave_id=e.device_id AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
         "AND p.transport IN ('gateway','modbus-tcp') "
         "AND s.quality='good' AND s.ingest_source='rakurs_verified_decoder' "
         "AND s.value_decimal IS NOT NULL "+extra+"ORDER BY e.observed_at_utc LIMIT %s",
-        (binding["device_id"],binding["field_id"],binding["mapping_revision"],
+        (binding["device_id"],binding["field_id"],*revisions,
          binding["signal_id"],lo,hi,*span_params,max_rows+1))
     if len(data)>max_rows:
         raise ValueError("Bounded stream row limit exceeded")
@@ -239,7 +241,7 @@ def select_bindings(query,devices,*,common_only=False,site_balance=False):
     marks=lambda values:",".join(["%s"]*len(values))
     bindings=query(
         "SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,b.rule_json,b.serial_number AS source_serial,"
-        +("b.start_address,b.word_count," if site_balance else "")+
+        "b.identity_words_json,b.identity_variants_json,b.function_code,b.start_address,b.word_count,"+
         "f.field_key,f.unit,sg.signal_key "
         "FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id "
         "AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id "

@@ -185,6 +185,61 @@ def binding_span(binding):
     return binding_offsets(binding)[-1]+1
 
 
+def approved_identity_variants(binding):
+    """Operator-approved exact identities, anchored to the unchanged rule.
+
+    A new firmware identity has its own mapping hash. A rule change invalidates
+    variants of the former base revision; never infer firmware compatibility.
+    """
+    variants=parse_json(binding.get("identity_variants_json"))
+    if variants is None:
+        return ()
+    if not isinstance(variants,list) or len(variants)>8:
+        raise DecodeError("Invalid identity variant inventory")
+    if not variants:
+        return ()
+    base=binding["mapping_revision"]
+    expected=parse_json(binding["identity_words_json"])
+    rule=parse_json(binding["rule_json"])
+    serial=binding.get("serial_number",binding.get("source_serial"))
+    args=(serial,binding["function_code"],binding["start_address"],binding["word_count"])
+    if not isinstance(expected,dict) or rule_revision(rule,expected,*args)!=base:
+        raise DecodeError("Invalid base mapping revision")
+    result=[]
+    seen={base}
+    for item in variants:
+        if not isinstance(item,dict):
+            raise DecodeError("Invalid identity variant")
+        # Retain superseded records for audit, not as current authorization.
+        if item.get("base_revision")!=base:
+            continue
+        identity=item.get("identity")
+        revision=item.get("mapping_revision")
+        if (not isinstance(identity,dict) or set(identity)!=set(expected)
+                or any(type(v) is not int or not 0<=v<=65535 for v in identity.values())
+                or any(identity.get(str(k))!=expected.get(str(k)) for k in range(3,8))
+                or not isinstance(revision,str) or revision in seen
+                or not re.fullmatch(r"[a-f0-9]{64}",revision)
+                or revision!=rule_revision(rule,identity,*args)):
+            raise DecodeError("Invalid approved identity revision")
+        seen.add(revision)
+        result.append((identity,revision))
+    return tuple(result)
+
+
+def approved_mapping_revisions(binding):
+    """Base revision and only the explicitly approved same-rule identities."""
+    return (binding["mapping_revision"], *(r for _,r in approved_identity_variants(binding)))
+
+
+def revision_filter(column,binding):
+    """Preserve the indexed single-revision predicate for ordinary bindings."""
+    revisions=approved_mapping_revisions(binding)
+    if len(revisions)==1:
+        return column+"=%s",revisions
+    return column+" IN ("+",".join(["%s"]*len(revisions))+")",revisions
+
+
 def decode_binding(binding, frame, identity_words):
     """Never combine words from different frames or infer identity/firmware."""
     if frame["status"]!="ok" or frame["quality"]!="good" or frame["ingest_source"] not in RAW_SOURCES:
@@ -197,9 +252,18 @@ def decode_binding(binding, frame, identity_words):
             str(a) in expected for a in range(3,8)) or not any(
             str(a) in expected for a in range(11,21)):
         raise DecodeError("Serial and firmware evidence required")
-    if any(type(v) is not int or not 0<=v<=65535 or identity_words.get(str(k))!=v
-           for k,v in expected.items()):
-        return None
+    revision_expected=binding["mapping_revision"]
+    def matches(identity):
+        return all(type(v) is int and 0<=v<=65535 and identity_words.get(str(k))==v
+                   for k,v in identity.items())
+    if not matches(expected):
+        eligible=[(identity,revision) for identity,revision in approved_identity_variants(binding)
+                  if matches(identity)]
+        if not eligible:
+            return None
+        if len(eligible)!=1:
+            raise DecodeError("Ambiguous approved identity")
+        expected,revision_expected=eligible[0]
     start,count=binding["start_address"],binding["word_count"]
     if binding["function_code"]!=frame["function_code"]:
         return None
@@ -208,7 +272,7 @@ def decode_binding(binding, frame, identity_words):
     if off<0 or off+offsets[-1]>=len(frame["words"]):
         return None
     revision=rule_revision(rule,expected,binding["serial_number"],binding["function_code"],start,count)
-    if not re.fullmatch(r"[a-f0-9]{64}",binding["mapping_revision"]) or revision!=binding["mapping_revision"]:
+    if not re.fullmatch(r"[a-f0-9]{64}",revision_expected) or revision!=revision_expected:
         raise DecodeError("Mapping revision mismatch")
     words=[frame["words"][off+i] for i in offsets]
     number,value,state=decode_words(words,rule)

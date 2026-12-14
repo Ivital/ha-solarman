@@ -436,7 +436,8 @@ def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=G
     suffix="_01" if slot==1 else "_02"
     marks=",".join(["%s"]*len(fields))
     bindings=query(
-        "SELECT b.field_id,b.mapping_revision,b.signal_id,b.start_address,b.word_count,b.rule_json,k.field_key,k.unit "
+        "SELECT b.field_id,b.mapping_revision,b.signal_id,b.start_address,b.word_count,b.rule_json,"
+        "b.identity_words_json,b.identity_variants_json,b.serial_number,b.function_code,k.field_key,k.unit "
         "FROM rakurs_decoder_bindings b JOIN rakurs_modbus_fields k ON k.id=b.field_id "
         "WHERE b.device_id="+str(slot)+" AND b.enabled=1 AND b.function_code=3 AND b.serial_number=%s "
         "AND k.field_key IN ("+marks+")",
@@ -458,6 +459,8 @@ def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=G
                     or rule.get("word_order")!=[1,0] or D(str(rule.get("scale")))!=1
                     or b["start_address"]+word_offsets[-1]>=584+125):
                 raise ValueError("Unexpected signed32 CT binding rule")
+        from .verified_decode import revision_filter
+        revision_sql,revisions=revision_filter("e.mapping_revision",b)
         # Exact primary range on (device_id,field_id,observed_at_utc).
         # LEFT JOIN retains bad/missing evidence as NULL, with exact timestamps.
         data=query(
@@ -466,7 +469,7 @@ def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=G
             "THEN f.id ELSE NULL END AS frame_id,s.observed_at_utc AS at_utc,s.value_decimal,p.poll_uid "
             "FROM rakurs_modbus_field_samples s FORCE INDEX (PRIMARY) "
             "LEFT JOIN rakurs_decoded_evidence e"+pk+" ON e.device_id=s.device_id AND e.field_id=s.field_id "
-            "AND e.observed_at_utc=s.observed_at_utc AND e.mapping_revision=%s AND e.signal_id <=> %s "
+            "AND e.observed_at_utc=s.observed_at_utc AND "+revision_sql+" AND e.signal_id <=> %s "
             "LEFT JOIN rakurs_modbus_frames f"+pk+" ON f.id=e.frame_id AND f.poll_id=e.poll_id "
             "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
             "AND f.status='ok' AND f.function_code=3 AND f.start_address=584 AND f.requested_count=125 "
@@ -479,7 +482,7 @@ def grid_evidence_rows(query,serial,lower,upper,*,fields=GRID_FIELDS,addresses=G
             "LEFT JOIN rakurs_modbus_poll_fingerprints fp"+pk+" ON fp.poll_id=p.id "
             "WHERE s.device_id="+str(slot)+" AND s.field_id=%s AND s.observed_at_utc BETWEEN %s AND %s "
             "ORDER BY s.observed_at_utc LIMIT 15001",
-            (b["mapping_revision"],b["signal_id"],lower,upper,b["field_id"],lower,upper))
+            (*revisions,b["signal_id"],lower,upper,b["field_id"],lower,upper))
         if len(data)>15000:
             raise ValueError("Grid stream row bound")
         result.extend({**r,"field_key":key,"unit":b["unit"]} for r in data)

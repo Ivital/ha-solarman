@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS rakurs_decoder_bindings (
  word_count TINYINT UNSIGNED NOT NULL,
  rule_json JSON NOT NULL,
  identity_words_json JSON NOT NULL,
+ identity_variants_json JSON NULL,
  evidence_note TEXT NOT NULL,
  approved_at_utc DATETIME(6) NOT NULL,
  enabled TINYINT(1) NOT NULL DEFAULT 0,

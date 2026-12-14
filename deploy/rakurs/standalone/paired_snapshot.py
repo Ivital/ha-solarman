@@ -398,7 +398,7 @@ def load_paired_snapshot(query, devices, now, *, site_fields=False, batch_uid=No
                    "f.field_key,f.unit,s.value_decimal,s.quality,s.ingest_source,sg.signal_key "
                    "FROM rakurs_decoded_evidence e FORCE INDEX (fk_decoder_evidence_frame) "
                    "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.device_id=e.device_id AND b.field_id=e.field_id "
-                   "AND b.enabled=1 AND b.mapping_revision=e.mapping_revision AND b.signal_id <=> e.signal_id "
+                   "AND b.enabled=1 AND (b.mapping_revision=e.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) AND b.signal_id <=> e.signal_id "
                    "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
                    "STRAIGHT_JOIN rakurs_modbus_fields f ON f.id=e.field_id "
                    "STRAIGHT_JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id AND s.field_id=e.field_id "
@@ -747,11 +747,11 @@ def wide_cycle_report(m, cycle=None, *, archived=False, budget_seconds=10):
                     if api is not None:
                         api_state=("PASS" if decoded is not None and decoded["state"]=="good"
                             and api["value"]==decoded["value_decimal"] and api["frame_id"]==fid
-                            and api["mapping_revision"]==b["mapping_revision"]
+                            and api["mapping_revision"]==decoded["mapping_revision"]
                             and api["observed_at_utc"]==frame["captured_at_utc"] else "FAIL")
                         if api_state=="FAIL":state,reason="FAIL","paired_projection_mismatch"
                     items.append({"slot":did,"field":b["field_key"],"signal":b["signal_key"],
-                        "frame_id":fid,"at":frame["captured_at_utc"],"mapping_revision":b["mapping_revision"],
+                        "frame_id":fid,"at":frame["captured_at_utc"],"mapping_revision":decoded["mapping_revision"] if decoded else b["mapping_revision"],
                         "start_address":b["start_address"],"word_count":b["word_count"],
                         "unit":b["field_unit"],"signal_unit":b["signal_unit"],
                         "stored_quality":r.get("sample_quality"),"stored_source":r.get("sample_source"),
