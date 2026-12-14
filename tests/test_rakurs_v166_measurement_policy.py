@@ -34,10 +34,11 @@ class MeasurementPolicyTests(unittest.TestCase):
         self.assertFalse(r["aggregation_verified"])
         self.assertTrue(r["report_only"])
         self.assertEqual(self.read_pf(self.pf(value_decimal=Decimal(0)))["grid_power_factor"]["value_decimal"],Decimal(0))
+        self.assertEqual(self.read_pf(self.pf(value_decimal=Decimal("-39.1")))["grid_power_factor"]["value_decimal"],Decimal("-39.1"))
 
     def test_reject_latest_invalid_or_old_pf(self):
         for changes in (dict(value_decimal=None,value_text="FFFF"),dict(value_decimal=Decimal("100.01")),
-            dict(value_decimal=Decimal(-1)),dict(value_decimal=Decimal("NaN")),dict(field_unit="V"),
+            dict(value_decimal=Decimal("-100.01")),dict(value_decimal=Decimal("NaN")),dict(field_unit="V"),
             dict(binding_start=620),dict(binding_fc=4),dict(binding_offsets=[1]),
             dict(age_us=-1),dict(age_us=120000001)):
             with self.subTest(changes=changes):
