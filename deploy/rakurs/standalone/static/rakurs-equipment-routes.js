@@ -3075,15 +3075,18 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
       }
     }
     const matrix=sitePhaseMatrix(siteReport,type);
-    const residual=["grid","load"].includes(type)?matrix.find(r=>r.slot===sourceSlot&&r.name===(type==="load"?"load_consumption":"grid")):phaseResidual(next,phaseKeys,totalKey);
+    // Local Load remains independent of the paired snapshot. Equal source
+    // timestamps prove temporal alignment, not a shared physical frame ID.
+    const residual=type==="grid"?matrix.find(r=>r.slot===sourceSlot&&r.name==="grid"):phaseResidual(next,phaseKeys,totalKey);
     diagnostics.dataset.phaseResidualState=residual.state;
-    diagnostics.appendChild(element("p","","Локальний контроль ΣL1–L3: "+(residual.state==="available"?"сума "+number(residual.sum)+" кВт · звіт "+number(residual.total)+" кВт · різниця "+number(residual.residual)+" кВт · "+time(residual.at):evidenceLabel(residual))));
+    diagnostics.appendChild(element("p","",(type==="load"?"Локальний контроль ΣL1–L3 за однаковою міткою (не доказ спільного кадру): ":"Локальний контроль ΣL1–L3: ")+(residual.state==="available"?"сума "+number(residual.sum)+" кВт · звіт "+number(residual.total)+" кВт · різниця "+number(residual.residual)+" кВт · "+time(residual.at):evidenceLabel(residual))));
     if(type==="load"||type==="grid"){
       const labels={load_consumption:"Load Consumption",output:"Output",ups:"UPS",grid:"Grid",
         internal_ct:"Внутрішні CT",external_ct:"Зовнішні CT"};
       for(const r of matrix){
-        // MASTER local residual, UPS and CT are already shown below.
-        if(r.slot===1&&(type==="load"?["load_consumption","ups"].includes(r.name):true))continue;
+        // MASTER canonical Load is separate from the independent local report.
+        // MASTER UPS and grid/CT groups are already shown below.
+        if(r.slot===1&&(type==="load"?r.name==="ups":true))continue;
         const row=element("p","","Deye №"+r.slot+" · "+labels[r.name]+" · "+
           (r.state==="available"?"Σ "+pretty(r.sum,3)+" кВт · звіт "+pretty(r.total,3)+" кВт · сума фаз мінус звіт "+pretty(r.residual,3)+" кВт · "+time(r.at):evidenceLabel(r)));
         row.dataset.phaseBranch=String(r.slot);row.dataset.phaseGroup=r.name;row.dataset.phaseState=r.state;
@@ -3093,7 +3096,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
       if(type==="load")diagnostics.appendChild(element("p","subtle","Output, UPS та Load Consumption — окремі межі звіту; їх не додаємо одна до одної."));
     }
     if(type==="load"){
-      const p=residual,deviation=p.state==="available"?phaseMagnitudeDeviation(p.values):null;
+      const p=phaseEvidence(next,phaseKeys,"кВт"),deviation=p.state==="available"?phaseMagnitudeDeviation(p.values):null;
       diagnostics.appendChild(element("p","","Нерівномірність модулів фазної потужності Load Consumption: "+(deviation!==null?number(deviation)+"% · "+time(p.at):p.state==="available"?"не визначається при нульовому навантаженні":evidenceLabel(p))));
       const ups=sitePhaseEvidence(siteReport,sourceSlot,"ups");
       diagnostics.appendChild(element("p","","UPS — окремий звіт, не додається до Load Consumption: "+(ups.state==="available"?"Σ "+number(ups.sum)+" кВт · звіт "+number(ups.total)+" кВт · різниця "+number(ups.residual)+" кВт · "+time(ups.at):evidenceLabel(ups))));
