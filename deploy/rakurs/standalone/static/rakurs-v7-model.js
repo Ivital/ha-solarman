@@ -121,7 +121,7 @@
     const r=NUM(balance.residual),incoming=NUM(balance.incoming);
     if(r===null||incoming===null||incoming<0)return {severity:"missing",pct:null,settings:p};
     const pct=incoming>0?100*r/incoming:null;
-    const severity=Math.abs(r)<=p.floorKw?"normal":pct===null?"warning":Math.abs(pct)<=p.warnPct?"normal":Math.abs(pct)<=p.dangerPct?"warning":"danger";
+    const severity=(r===0||Math.abs(r)<p.floorKw)?"normal":pct===null?"warning":Math.abs(pct)<=p.warnPct?"normal":Math.abs(pct)<=p.dangerPct?"warning":"danger";
     return {severity,pct,settings:p};
   }
   function uiBalanceParts(balance,fallbackTotals){
@@ -1459,7 +1459,8 @@
       const rows=(Array.isArray(data.arrays)?data.arrays:[]).filter(a=>Number(a.slot)===slot);
       return rows.length===1?validSlotRows(rows[0].hours):new Map();
     });
-    const keys=[...new Set([...weather.keys(),...arrayMaps.flatMap(m=>[...m.keys()])])].sort((a,b)=>a-b);
+    const availableKeys=[...new Set([...weather.keys(),...arrayMaps.flatMap(m=>[...m.keys()])])].sort((a,b)=>a-b),keys=[];
+    if(availableKeys.length)for(let t=availableKeys[0];t<=availableKeys.at(-1);t+=3600000)keys.push(t);
     const power=(m,t)=>{const n=NUM(m.get(t)?.kw);return n!==null&&n>=0?n:null;};
     const hours=keys.map(t=>{const pv1=power(arrayMaps[0],t),pv2=power(arrayMaps[1],t);return {start:t,end:t+3600000,pv1,pv2,total:pv1!==null&&pv2!==null?pv1+pv2:null};});
     const field=(rows,key)=>rows.map(h=>NUM(h[key])).filter(v=>v!==null);
