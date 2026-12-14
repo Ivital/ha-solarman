@@ -1,4 +1,6 @@
-base=2811baf19a1fb89ec7602ee08539c05a6d05c9e2
+base=976e294f1bb07894953c00892e37cb801c70dc48
+app.py
+energy_net_analytics.py
 static/rakurs-equipment-routes.js
 static/app.js
 static/app-stable-20261124.js
