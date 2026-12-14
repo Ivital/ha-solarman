@@ -4,6 +4,7 @@ static/app-stable-20261124.js
 static/app.js
 static/rakurs-chart.js
 static/rakurs-overview.bundle.css
+static/rakurs-product-charts.js
 static/rakurs-v7-model.js
 static/rakurs-v7.css
 static/rakurs-v7.js

@@ -1349,6 +1349,34 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const coverageLine=element("p","rakurs-energy-coverage subtle","Інтервали з придатними даними: "+measured.length+" · Завершені: "+finished+" · Майбутні: "+future+" · Покриття V1: "+(coveragePct===null?"—":pretty(coveragePct,2)+"%")+" · "+(coverageValid?pretty(coveredSeconds/3600,2):"—")+" / "+pretty(elapsedSeconds/3600,2)+" год");
     coverageLine.dataset.coverageState=elapsedSeconds===0?"future":coveragePct===null?"unknown":coveredSeconds===0?"missing":coveredSeconds===elapsedSeconds?"full":"partial";
     body.appendChild(coverageLine);
+    if(isOverview&&coverageValid){
+      // Calendar V1 exposes whole common covered hours. Classify coverage
+      // at the selected bucket resolution, without guessing sub-hour data.
+      const parts={full:0,partial:0,missing:0,future:0};
+      for(const b of buckets){
+        const start=Date.parse(b.start),end=Date.parse(b.end);
+        const elapsed=Math.max(0,Math.min(asOf,end)-start)/1000;
+        const seconds=A.energySummary([b]).seconds;
+        const duration=(end-start)/1000;
+        if(!Number.isFinite(seconds)||seconds<0||seconds>elapsed||!Number.isFinite(duration)||duration<elapsed)continue;
+        parts[seconds===elapsed?"full":"partial"]+=seconds;
+        parts.missing+=elapsed-seconds;parts.future+=duration-elapsed;
+      }
+      const total=Object.values(parts).reduce((sum,n)=>sum+n,0);
+      if(total>0&&Math.abs(parts.full+parts.partial-coveredSeconds)<.001&&Math.abs(parts.full+parts.partial+parts.missing-elapsedSeconds)<.001){
+        const box=element("div","overview-v1-coverage");
+        const title=element("div","overview-v2-coverage-title");title.dataset.coverageState=coverageLine.dataset.coverageState;
+        add(title,element("span","","Покриття V1"),element("strong","",coveragePct===null?"—":pretty(coveragePct,2)+"%"));
+        const bar=element("div","overview-coverage-bar");bar.setAttribute("role","img");bar.setAttribute("aria-label","Покриття V1 "+(coveragePct===null?"—":pretty(coveragePct,2)+"%"));
+        const legend=element("div","overview-v2-coverage-legend");
+        for(const [key,label] of [["full","Повністю покриті інтервали"],["partial","Покриті години часткових інтервалів"],["missing","Непокритий минулий час"],["future","Майбутній час"]]){
+          const seconds=parts[key],text=label+": "+pretty(seconds/3600,2)+" год";
+          if(seconds>0){const segment=element("span","");segment.dataset.segment=key;segment.dataset.seconds=String(seconds);segment.style.flexGrow=String(seconds);segment.title=text;bar.appendChild(segment);}
+          const item=element("span","",text);item.dataset.segment=key;legend.appendChild(item);
+        }
+        add(box,title,bar,legend);body.insertBefore(box,coverageLine);
+      }
+    }
     const focusIndex=()=>{
       if(operatorInterval){const pinned=buckets.findIndex(b=>Date.parse(b.start)===operatorInterval.start&&Date.parse(b.end)===operatorInterval.end);if(pinned>=0)return pinned;}
       const i=intervalAt(buckets);
@@ -1399,11 +1427,12 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const coverageTable=element("table","data-table rakurs-energy-coverage-table"),coverageHead=element("tr",""),coverageThead=element("thead",""),coverageTbody=element("tbody","");
     for(const label of ["Лічильник","Повне","Часткове","Недостатньо","Зменшення","Некоректні","Майбутні"])coverageHead.appendChild(element("th","",label));coverageThead.appendChild(coverageHead);coverageTable.appendChild(coverageThead);coverageTable.appendChild(coverageTbody);
     const rawKeys=[["pv1","PV 1"],["pv2","PV 2"],...A.energyMetrics.filter(([key])=>key!=="pv").map(([key,label])=>[key,label])];
-    for(const [key,label] of rawKeys){const counts={full:0,partial:0,missing:0,reset:0,invalid:0,future:0};for(const b of buckets){const status=A.energyReading(b,key).status;counts[Object.hasOwn(counts,status)?status:"missing"]++;}const row=element("tr","");row.appendChild(element("th","",label));for(const k of ["full","partial","missing","reset","invalid","future"])row.appendChild(element("td","",String(counts[k])));coverageTbody.appendChild(row);}
+    for(const [key,label] of rawKeys){const counts={full:0,partial:0,missing:0,reset:0,invalid:0,future:0};for(const b of buckets){const status=A.energyReading(b,key).status;counts[Object.hasOwn(counts,status)?status:"missing"]++;}const row=element("tr","");row.appendChild(element("th","",label));for(const k of ["full","partial","missing","reset","invalid","future"]){const cell=element("td","",String(counts[k]));if(isOverview){cell.dataset.qualityStatus=k;cell.dataset.nonzero=String(counts[k]>0);}row.appendChild(cell);}coverageTbody.appendChild(row);}
     const coverageWrap=element("div","balance-scroll");coverageWrap.appendChild(coverageTable);
     const qualityDetails=isOverview?element("details","overview-energy-quality"):showTable;
     if(isOverview){
-      const affected=buckets.reduce((n,b)=>n+A.energyMetrics.filter(([k])=>["reset","invalid"].includes(A.energyReading(b,k).status)).length,0);
+      const affected=buckets.reduce((n,b)=>n+rawKeys.filter(([k])=>["partial","missing","reset","invalid"].includes(A.energyReading(b,k).status)&&Date.parse(b.start)<=asOf).length,0);
+      qualityDetails.dataset.hasProblems=String(affected>0);
       qualityDetails.appendChild(element("summary","","Якість даних · V1 "+(coveragePct===null?"—":pretty(coveragePct,2)+"%")+(affected?" · "+affected+" проблемних показів":"")));
       const key="rakurs.overview.energy-quality.open";try{qualityDetails.open=localStorage.getItem(key)==="1";}catch(_error){}
       qualityDetails.addEventListener("toggle",()=>{try{localStorage.setItem(key,qualityDetails.open?"1":"0");}catch(_error){}});
@@ -1438,6 +1467,12 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     }
     const wrap=element("div","balance-scroll rakurs-energy-records");recordWrap=wrap;wrap.appendChild(table);
     if(isOverview){const actions=element("div","overview-table-actions"),full=element("button","rv7-range","⛶"),csv=element("button","rv7-range","CSV");full.type=csv.type="button";full.setAttribute("aria-label","Повноекранна таблиця");full.title="Повноекранна таблиця";full.onclick=async()=>{try{if(document.fullscreenElement===wrap)await document.exitFullscreen();else await wrap.requestFullscreen();}catch(_error){full.title="Повноекранний режим недоступний";}};csv.onclick=()=>A.downloadCSV("rakurs-energy-"+value,A.energyCSV(buckets));csv.title="Повний CSV усіх інтервалів, незалежно від прокрутки";add(actions,full,csv);showTable.appendChild(actions);}
+    if(isOverview){
+      const exit=element("button","rv7-range overview-table-exit","Вийти з повноекранної таблиці");exit.type="button";exit.onclick=()=>{if(document.fullscreenElement===wrap)document.exitFullscreen().catch(()=>{});};wrap.prepend(exit);
+      const reveal=()=>{const row=tableRows[selected];if(row&&showTable.open){const rr=row.getBoundingClientRect(),wr=wrap.getBoundingClientRect();if(rr.top<wr.top+60||rr.bottom>wr.bottom-40)wrap.scrollTop+=rr.top-wr.top-wrap.clientHeight/2;}};
+      showTable.addEventListener("toggle",()=>{if(showTable.open)requestAnimationFrame(reveal);});
+      wrap.addEventListener("fullscreenchange",()=>requestAnimationFrame(reveal));
+    }
     showTable.appendChild(wrap);body.appendChild(showTable);
     if(isOverview)body.appendChild(qualityDetails);
   }

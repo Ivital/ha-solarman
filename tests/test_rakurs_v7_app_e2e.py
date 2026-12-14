@@ -1609,7 +1609,11 @@ def run():
                         assert bounds["width"]<=1361,bounds
                         assert bounds["x"]>=card_bounds["x"]-1,(bounds,card_bounds)
                         assert bounds["x"]+bounds["width"]<=card_bounds["x"]+card_bounds["width"]+1,(bounds,card_bounds)
-                        assert diagram.evaluate("(el)=>el.getBoundingClientRect().width>=Math.min(1360,el.parentElement.clientWidth)-2"),"Diagram must use available width up to the approved cap"
+                        assert diagram.evaluate("""el=>{
+                            const parent=el.parentElement,style=getComputedStyle(parent);
+                            const content=parent.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+                            return Math.abs(el.getBoundingClientRect().width-Math.min(1360,content))<=2;
+                        }"""),"Diagram must use available content width up to the cap"
                     assert page.locator(".rv7-chart-card").bounding_box()["width"] >= page.locator(".rv7-shell").bounding_box()["width"] - 2
                     assert page.get_by_role("button", name="Останній запис").count() == 1
                     assert page.get_by_label("Кінцева дата архіву").input_value()=="2026-11-25"
@@ -2113,7 +2117,6 @@ def run():
                 assert motion_page.locator('[data-profile="load"]').get_attribute("aria-pressed")=="true"
                 assert motion_page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                 assert motion_page.locator(".rv7-series-button[data-series=battery]").get_attribute("aria-pressed")=="true"
-                motion_page.get_by_role("button",name="Деталі · Мережа").tap()
                 sheet=motion_page.locator(".rv7-panel")
                 sheet.wait_for(state="visible")
                 motion_page.wait_for_timeout(250)
@@ -3669,6 +3672,9 @@ def run():
                     section.locator(".product-energy-profile[data-engine=echarts]").wait_for()
                     assert section.locator(".product-echarts-canvas").evaluate("(el)=>{const s=echarts.getInstanceByDom(el).getOption().series;return s.length===6&&s.every(x=>x.stack==='energy'&&x.stackStrategy==='samesign')&&s.filter(x=>['load_energy_total','battery_charge_total','grid_export_total'].includes(x.id)).every(x=>x.data.some(v=>v.value<0))&&s.find(x=>x.id==='grid_export_total').data[1].value===null;}")
                     assert section.locator(".rakurs-energy-legend button").count()==6
+                    assert section.locator(".overview-v1-coverage").count()==1
+                    assert section.locator(".overview-v1-coverage [data-segment]").count()>=4
+                    assert section.locator(".product-echarts-canvas").evaluate("el=>{const o=echarts.getInstanceByDom(el).getOption();return o.xAxis[0].axisLabel.fontSize===12&&o.yAxis[0].axisLabel.fontSize===12}")
                     toggle=section.locator(".rakurs-energy-legend button[data-energy-series=pv]")
                     toggle.click()
                     assert toggle.get_attribute("aria-pressed")=="false"
@@ -3740,6 +3746,10 @@ def run():
                     assert section.locator(".overview-energy-quality").get_attribute("open") is None
                     section.locator(".overview-energy-quality summary").click()
                     assert section.locator(".rakurs-energy-coverage-table tr").count()==8
+                    assert section.locator(".rakurs-energy-coverage-table td[data-quality-status]").count()==42
+                    assert section.locator(".rakurs-energy-records thead th[rowspan='2']").count()==1
+                    assert section.locator(".rakurs-energy-records tfoot").count()==1
+                    assert section.locator(".rakurs-energy-records .overview-table-exit").count()==1
                     assert section.locator(".rakurs-energy-coverage-table").get_by_text("Майбутні",exact=True).count()==1
                     section.locator(".overview-energy-quality summary").click()
                     section.screenshot(path=str(OUT/f"energy_empty_{width}.png"))

@@ -216,7 +216,6 @@ if __name__ == '__main__':
             assert battery.get_attribute("data-conflict")=="true"
             assert battery.locator(".rv7-node-conflict").count()==1
             battery.click()
-            page.locator(".rv7-node-inspector").click()
             assert sheet.is_visible()
             assert "SOC двох Deye (не сума)" in sheet.inner_text()
             assert "Deye №1: 72,0 %" in sheet.inner_text()

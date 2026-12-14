@@ -1433,3 +1433,17 @@ body[data-route=overview] .rakurs-energy-section :is(.overview-energy-quality,.o
  body[data-route=overview] .overview-v2-total{font-size:24px}
  body[data-route=overview] .overview-v2-residual strong{font-size:20px}
 }
+
+/* Overview audit: distinguish quality states and preserve the full-screen exit. */
+body[data-route=overview] .overview-v1-coverage{display:grid;gap:5px}
+body[data-route=overview] .rakurs-energy-coverage-table td[data-nonzero=true]{font-weight:650;font-variant-numeric:tabular-nums}
+body[data-route=overview] .rakurs-energy-coverage-table td[data-nonzero=true][data-quality-status=full]{color:var(--ov-coverage-full,#15803D)}
+body[data-route=overview] .rakurs-energy-coverage-table td[data-nonzero=true][data-quality-status=partial]{color:var(--ov-coverage-partial,#B45309)}
+body[data-route=overview] .rakurs-energy-coverage-table td[data-nonzero=true]:is([data-quality-status=missing],[data-quality-status=reset],[data-quality-status=invalid]){color:var(--ov-coverage-missing,#DC2626)}
+body[data-route=overview] .rakurs-energy-coverage-table td[data-quality-status=future]{color:var(--ux-muted)}
+body[data-route=overview] .overview-energy-quality[data-has-problems=true]>summary{color:var(--ov-coverage-partial,#B45309)}
+body[data-route=overview] .overview-table-exit{display:none}
+body[data-route=overview] .rakurs-energy-records:fullscreen .overview-table-exit{display:block;position:sticky;top:0;left:0;z-index:6;background:var(--ux-surface);margin:0 0 6px}
+body[data-route=overview] .rakurs-energy-records:fullscreen thead{top:40px}
+body[data-route=overview] .rv7 .rv7-series-button{font-size:13px!important}
+body[data-route=overview] .rv7 :is(.rv7-range,.rv7-layout-select){font-size:13px!important}
