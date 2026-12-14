@@ -5857,6 +5857,142 @@ def grid_protection_settings():
         history_thresholds_changed=False, control_commands=False)))
 
 
+# Exact commissioned field addresses, not an alternative source of live status.
+DEVICE_DIAGNOSTIC_FIELDS = {
+    "p3_0001": ([0], None, "text"),
+    "p3_0002": ([1], None, "address"),
+    "p3_0003": ([2], None, "hex"),
+    "p3_0004": ([3,4,5,6,7], None, "serial"),
+    "p3_0005": ([10], None, "hex"),
+    "p3_0006": ([12], None, "hex"),
+    "p3_0007": ([13], None, "hex"),
+    "p3_0008": ([11,14,15], None, "hex"),
+    "p3_0009": ([16,17,18], None, "hex"),
+    "p3_0010": ([20,21], "W", "power"),
+    "p3_0011": ([22], None, "count"),
+    "p3_0012": ([22], None, "count"),
+    "p3_0122": ([220], None, "hex"),
+    "p3_0123": ([221], None, "hex"),
+    "p3_0124": ([222], None, "hex"),
+    "p3_0125": ([223], None, "hex"),
+    "p3_0146": ([500], None, "state"),
+    "p3_0147": ([551], None, "switch"),
+    "p3_0148": ([552], None, "mask"),
+    "p3_0149": ([552], None, "bit"),
+    "p3_0150": ([552], None, "bit"),
+    "p3_0151": ([553,554], None, "mask"),
+    "p3_0152": ([555,556,557,558], None, "mask"),
+}
+DEVICE_DIAGNOSTIC_BMS = frozenset(f"p3_{n:04d}" for n in range(122,126))
+
+
+def device_diagnostic_fields(records, device, scope):
+    from .archive_integrity import selected_words, P3_STATES
+    result = {}
+    for key,(addresses,unit,kind) in DEVICE_DIAGNOSTIC_FIELDS.items():
+        if (key in DEVICE_DIAGNOSTIC_BMS) != (scope == "bms"):
+            continue
+        budget = 600 if scope == "bms" else 300 if key < "p3_0100" else 120
+        item = dict(key=key, addresses=addresses, fc=3, unit=unit, kind=kind,
+                    state="missing", value=None, active_bits=None, reference=None,
+                    age_seconds=None, age_limit_seconds=budget, observed_at_utc=None,
+                    frame_id=None, poll_id=None, mapping_revision=None)
+        result[key] = item
+        matches = [r for r in records if r["field_key"] == key]
+        if not matches:
+            continue
+        if len(matches) != 1:
+            item["state"] = "ambiguous"
+            continue
+        r = matches[0]
+        if not r.get("physical_verified") or not r.get("binding_active"):
+            item["state"] = "unverified" if r.get("observed_at_utc") is not None else "missing"
+            continue
+        if r.get("binding_fc") != 3 or selected_words(r) != addresses or r.get("unit") != unit:
+            item["state"] = "binding_mismatch"
+            continue
+        age = r.get("age_seconds")
+        if type(age) is not int or age < 0 or not isinstance(r.get("observed_at_utc"),datetime):
+            item["state"] = "invalid_timestamp"
+            continue
+        if (not all(type(r.get(k)) is int and r[k] > 0 for k in ("evidence_poll_id","evidence_frame_id"))
+                or not re.fullmatch(r"[0-9a-f]{64}",str(r.get("evidence_mapping_revision","")))):
+            item["state"] = "unverified"
+            continue
+        item["state"] = "invalid_value"
+        num,txt = r.get("value_decimal"),r.get("value_text")
+        bits,reference = None,None
+        if kind in ("address","power","state","bit"):
+            if txt is not None:
+                continue
+            try:
+                n = Decimal(str(num))
+                lo,hi = {"address":(1,247),"power":(1,40000),"state":(0,65535),"bit":(0,1)}[kind]
+                if not n.is_finite() or not lo <= n <= hi or (kind != "power" and n != n.to_integral_value()):
+                    continue
+                value = format(n,"f") if kind == "power" else str(int(n))
+                if kind == "state":
+                    reference = P3_STATES.get(int(n))
+            except (ValueError,TypeError,ArithmeticError):
+                continue
+        else:
+            if num is not None or not isinstance(txt,str) or not txt:
+                continue
+            if kind == "mask":
+                try:
+                    mask = json.loads(txt)
+                    value = mask["raw"]
+                    if not isinstance(value,str) or not re.fullmatch(r"0x[0-9A-F]{"+str(4*len(addresses))+r"}",value):
+                        continue
+                    bits = [i for i in range(16*len(addresses)) if int(value,16)&(1<<i)]
+                    if (not isinstance(mask["bits"],list) or any(type(b) is not int for b in mask["bits"])
+                            or mask["bits"] != bits):
+                        continue
+                except (ValueError,TypeError,KeyError):
+                    continue
+            else:
+                value = txt
+                if kind == "hex":
+                    if not re.fullmatch(r"[0-9A-F]{"+str(4*len(addresses))+r"}",txt):
+                        continue
+                    value = "0x"+txt
+                elif kind == "serial":
+                    if txt != device["serial_number"]:
+                        continue
+                elif kind == "count":
+                    if not re.fullmatch(r"[0-9]{1,2}",txt):
+                        continue
+                elif kind == "switch":
+                    if txt not in ("Power on","Power off"):
+                        continue
+                elif len(txt)>128:
+                    continue
+        item.update(state="fresh" if age<=budget else "archived",value=value,
+                    active_bits=bits,reference=reference,age_seconds=age,
+                    observed_at_utc=r["observed_at_utc"],frame_id=r["evidence_frame_id"],
+                    poll_id=r["evidence_poll_id"],mapping_revision=r["evidence_mapping_revision"])
+    return result
+
+
+@app.get("/api/v1/device/diagnostics")
+def device_diagnostics():
+    scope=request.args.get("scope","inverter")
+    if scope not in ("inverter","bms"):
+        abort(400,description="Некоректна область діагностики")
+    d=parallel_selected_device()
+    slot=d["slot_no"]
+    if (slot not in (1,2) or d["device_key"]!=f"deye_inverter_{slot}" or
+            d["kind"]!="inverter" or d["model"]!="SUN-20K-SG05LP3-EU-SM2" or
+            d["member_verified"]!=1 or d["transport_verified"]!=1 or
+            (scope=="bms" and slot!=1)):
+        abort(404,description="Немає підтвердженого джерела діагностики")
+    return jsonify(serialize(dict(method="device-diagnostics-archive-v1",data_source="mysql",
+        scope=scope,slot=slot,device_key=d["device_key"],transport_unit_id=d["modbus_address"],
+        fields=device_diagnostic_fields(latest_modbus_fields(d["id"]),d,scope),
+        atomic_snapshot=False,firmware_semantics_verified=False,physical_state_verified=False,
+        control_commands=False)))
+
+
 # TOU is an observed configuration, not a forecast of grid availability.
 TOU_SETTINGS_KEYS = tuple(f"p3_{n:04d}" for n in (17,21,27,28,29,33,34,35,43,45,46,47,48,*range(65,96),161))
 TOU_BMS_KEYS = tuple(f"p3_{n:04d}" for n in range(113,126))
