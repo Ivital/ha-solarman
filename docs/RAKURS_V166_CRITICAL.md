@@ -11,9 +11,9 @@
 | Пріоритет | Відкрито | Частково | Очікує фізичного підтвердження | Перевірено на сервері | Разом |
 |---|---:|---:|---:|---:|---:|
 | Критичний | 0 | 50 | 0 | 13 | 63 |
-| Високий | 26 | 107 | 3 | 23 | 159 |
+| Високий | 23 | 110 | 3 | 23 | 159 |
 | Середній | 7 | 14 | 0 | 7 | 28 |
-| Усього | 33 | 171 | 3 | 43 | 250 |
+| Усього | 30 | 174 | 3 | 43 | 250 |
 
 Бракує 84 формулювань у межах №1–334 і ще 20 для №335–354. №355–830 подано лише за групами. Обчислювати відсоток готовності за 830 номерами некоректно.
 
@@ -478,3 +478,7 @@ Targeted #286,305–308 inventory at 28323b29 aborted in existing physical_metad
 ## 14.12.2026 · device diagnostic projection
 
 Read-only preflight RAKURS-V166-METADATA-PREFLIGHT-20261214-085205.log: 42/42 fresh active fields, 4 expected inactive SLAVE BMS fields; 27 same-capture metadata projections, serial 2/2, masks 6/6, optimized reads 66.66/1132.44 ms. Main d9a3f15b CI 49231400372/49231400261 success and deployed PASS, RAKURS-V166-WEB-20261214-090324.log backup /var/backups/rakurs-web.FKToihYp. Candidate #286/305–308 adds on-demand per-field evidence in existing inverter/BMS sections, no initial extra request, distinct transport/configured address, complete HEX masks with BigInt bit parity, unknown states preserved, reference dictionary not verified against firmware, no physical state or atomic snapshot claims. G7 open; browser acceptance pending.
+
+## 14.12.2026 · SOH, PF and balance policy
+
+#238 deployed 28ea2245, CI 49232767557/49232767422 success, backup /var/backups/rakurs-web.lrukcvkK, live 42/42 API/DOM fields, no browser errors/blocked, G7 open. RAKURS-V166-SOH-PF-BALANCE-20261214-092204.log: 40 module SOH fields missing, derived overall SOH absent; PF 621 active evidence but invalid numeric report both slots, frame IDs 1197852/1197853. Same-frame internal/master-external candidate ratios 94.4477/45.7543/100.4104%, no certified PF. All three loss fields uncommissioned. Balance directional and synthetic common-window cases PASS; no physical loss certification. Candidate forbids stale last-good and legacy PF fallback, checks exact FC03 address and freshness/range; excludes unverified SOH in latest response. No decoder/scale/physical model changes. Focused fixed-capture lookup and installed handler verification pending.
