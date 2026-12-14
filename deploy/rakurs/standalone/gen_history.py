@@ -156,48 +156,59 @@ def load_history(open_db, devices, key, lo, hi):
 
 def archive_frame(rows, devices, at, mode):
     """Exact or bounded-prior original field reports for the shared cursor."""
+    if mode not in ("exact","prior"):
+        raise ValueError("Invalid GEN archive frame mode")
     lower=at if mode=="exact" else at-timedelta(seconds=90)
-    registered={d["id"]:d for d in devices if d.get("kind")=="inverter"
+    registered={d["slot_no"]:d for d in devices if d.get("kind")=="inverter"
                 and d.get("member_verified")==1 and d.get("transport_verified")==1
-                and d.get("slot_no") in (1,2)}
-    pairs=[(did,field) for did in registered for field,_,_ in FIELDS.values()]
-    if not pairs:
-        return {}
-    branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.quality,"
-            "x.observed_at_utc,x.ingest_source FROM rakurs_modbus_fields k "
-            "STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
-            "ON x.device_id=%s AND x.field_id=k.id WHERE k.field_key=%s "
-            "AND x.observed_at_utc BETWEEN %s AND %s "
-            "ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_field")
-    sql=("SELECT /*+ MAX_EXECUTION_TIME(1500) */ m.*,k.field_key,k.unit,1 AS evidence_verified "
-         "FROM ("+" UNION ALL ".join(branch for _ in pairs)+") m "
-         "STRAIGHT_JOIN rakurs_modbus_fields k ON k.id=m.field_id "
-         "STRAIGHT_JOIN rakurs_devices d ON d.id=m.device_id "
-         "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=k.id "
-         "AND b.enabled=1 AND b.serial_number=d.serial_number "
-         "WHERE EXISTS (SELECT 1 FROM rakurs_decoded_evidence e "
+                and d.get("slot_no") in (1,2)
+                and d.get("device_key")==f'deye_inverter_{d["slot_no"]}'}
+    keys={f:key for key,(f,_,_) in FIELDS.items()}
+    # Use the same bounded catalog/sample/evidence query shape as load_history.
+    # The old 24-way UNION with an outer evidence filter could lose the entire
+    # frame. Group only the selected device and the at-most-90-second window,
+    # then verify the latest original sample, never an earlier passing sample.
+    sql=("SELECT /*+ MAX_EXECUTION_TIME(1500) */ m.device_id,m.field_id,k.field_key,k.unit,"
+         "m.observed_at_utc,m.value_decimal,m.quality,m.ingest_source,"
+         "EXISTS (SELECT 1 FROM rakurs_decoder_bindings z "
+         "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=z.device_id AND e.field_id=z.field_id "
+         "AND (e.mapping_revision=z.mapping_revision OR COALESCE(JSON_CONTAINS(z.identity_variants_json,JSON_OBJECT('base_revision',z.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) "
+         "AND e.signal_id <=> z.signal_id "
+         "AND e.observed_at_utc=m.observed_at_utc "
          "STRAIGHT_JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
          "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
          "AND f.status='ok' AND f.function_code IN (3,4) "
          "STRAIGHT_JOIN rakurs_modbus_poll_runs p ON p.id=f.poll_id AND p.device_id=f.device_id "
          "AND p.quality='good' AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
          "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
-         "WHERE e.device_id=m.device_id AND e.field_id=m.field_id "
-         "AND e.observed_at_utc=m.observed_at_utc "
-         "AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) "
-         "AND e.signal_id <=> b.signal_id)")
-    keys={f:key for key,(f,_,_) in FIELDS.items()}
+         "WHERE z.device_id=m.device_id AND z.field_id=m.field_id AND z.enabled=1 "
+         "AND z.serial_number=%s) AS evidence_verified "
+         "FROM (SELECT k.id AS field_id,MAX(x.observed_at_utc) AS stamp "
+         "FROM rakurs_modbus_fields k "
+         "STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
+         "ON x.device_id=%s AND x.field_id=k.id "
+         "WHERE k.field_key IN ("+",".join(["%s"]*len(keys))+") "
+         "AND x.observed_at_utc BETWEEN %s AND %s GROUP BY k.id) b "
+         "JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) "
+         "ON m.device_id=%s AND m.field_id=b.field_id AND m.observed_at_utc=b.stamp "
+         "JOIN rakurs_modbus_fields k ON k.id=m.field_id")
     output={}
-    for row in rows(sql,tuple(v for did,field in pairs for v in (did,field,lower,at))):
-        key=keys[row["field_key"]]
-        accepted=point(key,row,lower,at+timedelta(microseconds=1))
-        if accepted["state"]!="recorded":
-            continue
-        slot=registered[row["device_id"]]["slot_no"]
-        stamp=accepted["sample_at_utc"]
-        output.setdefault(slot,{})[key]={"signal_key":key,"value_decimal":accepted["value_decimal"],
-            "unit":FIELDS[key][2],"observed_at_utc":stamp,"quality":"good",
-            "ingest_source":"rakurs_verified_decoder","archive_evidence_state":"recorded",
-            "register_verified":True,"report_only":True,"sign_verified":False,
-            "cursor_lag_us":(at-stamp)//timedelta(microseconds=1)}
+    for slot,d in sorted(registered.items()):
+        seen=set()
+        for row in rows(sql,(d["serial_number"],d["id"],*keys,lower,at,d["id"])):
+            if row["device_id"]!=d["id"] or row["field_key"] not in keys:
+                raise ValueError("GEN archive row outside registered device/catalog")
+            key=keys[row["field_key"]]
+            if key in seen:
+                raise ValueError("Duplicate GEN archive field")
+            seen.add(key)
+            accepted=point(key,row,lower,at+timedelta(microseconds=1))
+            if accepted["state"]!="recorded":
+                continue
+            stamp=accepted["sample_at_utc"]
+            output.setdefault(slot,{})[key]={"signal_key":key,"value_decimal":accepted["value_decimal"],
+                "unit":FIELDS[key][2],"observed_at_utc":stamp,"quality":"good",
+                "ingest_source":"rakurs_verified_decoder","archive_evidence_state":"recorded",
+                "register_verified":True,"report_only":True,"sign_verified":False,
+                "cursor_lag_us":(at-stamp)//timedelta(microseconds=1)}
     return output
