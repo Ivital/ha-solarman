@@ -2326,3 +2326,67 @@ body[data-route=overview] .energy-row-select:focus-visible{outline:2px solid var
 .rv7 .rv7-balance-settings label{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .rv7 .rv7-balance-settings input{width:100px;min-width:0}
 @media(max-width:650px){.rv7 .rv7-frame-part{font-size:12px;flex-wrap:wrap;gap:3px}.rv7 .rv7-frame-part>span:last-child{margin-left:auto}.rv7 .rv7-frame-total strong,.rv7 .rv7-frame-residual strong{font-size:16px}}
+
+/* Approved overview: independent equipment states and interval/forecast UI. */
+.rv7 .flow-generator{color:var(--ov-generator,#EC4899)}
+.rv7 .flow-pv2{color:var(--ov-pv2,#F59E0B)}
+.rv7 .rv7-monitor [data-node=grid][data-grid-state=import] .rv7-monitor-sub{fill:#2563EB}
+.rv7 .rv7-monitor [data-node=grid][data-grid-state=export] .rv7-monitor-sub{fill:#15803D}
+.rv7 .rv7-monitor [data-node=grid][data-grid-state=off] .rv7-monitor-sub{fill:#DC2626}
+.rv7 .rv7-monitor [data-node=grid]:is([data-grid-state=phase-loss],[data-grid-state=voltage-warning]) .rv7-monitor-sub{fill:#B45309}
+.rv7 .rv7-monitor [data-node=grid]:is([data-grid-state=unknown],[data-grid-state=idle]) .rv7-monitor-sub{fill:var(--v7-muted)}
+.rv7 .rv7-monitor [data-node=battery][data-battery-operating=charge] .rv7-battery-power{fill:#15803D}
+.rv7 .rv7-monitor [data-node=battery][data-battery-operating=discharge] .rv7-battery-power{fill:#B45309}
+.rv7 .rv7-monitor [data-node=battery]:is([data-battery-operating=idle],[data-battery-operating=unknown]) .rv7-battery-power{fill:var(--v7-muted)}
+body[data-theme=dark] .rv7 .rv7-monitor [data-node=grid][data-grid-state=import] .rv7-monitor-sub{fill:#93C5FD}
+body[data-theme=dark] .rv7 .rv7-monitor [data-node=grid][data-grid-state=export] .rv7-monitor-sub,body[data-theme=dark] .rv7 .rv7-monitor [data-node=battery][data-battery-operating=charge] .rv7-battery-power{fill:#86EFAC}
+body[data-theme=dark] .rv7 .rv7-monitor [data-node=grid][data-grid-state=off] .rv7-monitor-sub{fill:#FCA5A5}
+body[data-theme=dark] .rv7 .rv7-monitor [data-node=grid]:is([data-grid-state=phase-loss],[data-grid-state=voltage-warning]) .rv7-monitor-sub,body[data-theme=dark] .rv7 .rv7-monitor [data-node=battery][data-battery-operating=discharge] .rv7-battery-power{fill:#FDBA74}
+.rv7 .rv7-battery-soc-inset{font-size:13px;font-weight:800;fill:#fff;stroke:#16323a;stroke-width:2px;paint-order:stroke;pointer-events:none;font-variant-numeric:tabular-nums}
+.rv7 [data-pv-tracker][role=button]{cursor:pointer;outline:none}
+.rv7 [data-pv-tracker][role=button]:is(:hover,:focus-visible) .rv7-mppt-target{stroke:var(--v7-primary);stroke-width:1.5;fill:var(--v7-accent-bg);fill-opacity:.15}
+.rv7 .rv7-energy-range-info{margin:4px 12px;padding:6px 10px;border-inline-start:3px solid var(--v7-primary);background:var(--v7-card-alt);font-size:12px}
+.rv7 .rv7-chart-stat[role=button]{cursor:pointer}
+.rv7 .rv7-chart-stat[role=button]:hover{background:var(--v7-accent-bg)}
+.rv7 .rv7-time-navigation{display:flex;align-items:center;gap:4px;min-width:0}
+.rv7 .rv7-time-navigation input{flex:1;min-width:0;width:auto}
+.rv7 .rv7-time-navigation .rv7-time-step{flex:none;min-width:30px;padding:4px 5px}
+.rakurs-chart-export{display:flex;align-items:center;gap:4px;min-width:0}
+.rakurs-chart-export summary{cursor:pointer;list-style:none;border:1px solid var(--v7-line,var(--ux-line));border-radius:8px;padding:5px 10px;min-height:32px;color:var(--v7-primary,var(--ux-link));font-size:16px}
+.rakurs-chart-export summary::-webkit-details-marker{display:none}
+.rakurs-chart-export[open]{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.rakurs-chart-export[open] summary{display:inline-block}
+body[data-route=overview] [data-coverage-state=full]{color:var(--ov-coverage-full,#15803D)}
+body[data-route=overview] [data-coverage-state=partial]{color:var(--ov-coverage-partial,#B45309)}
+body[data-route=overview] [data-coverage-state=missing]{color:var(--ov-coverage-missing,#DC2626)}
+body[data-route=overview] :is([data-coverage-state=future],[data-coverage-state=unknown]){color:var(--ux-muted)}
+body[data-route=overview] .overview-coverage-bar[data-coverage-state=partial]>span{background:#E6A23C}
+body[data-route=overview][data-theme=dark]{--ov-coverage-full:#86EFAC;--ov-coverage-partial:#FDBA74;--ov-coverage-missing:#FCA5A5}
+body[data-route=overview] .overview-table-actions{display:flex;gap:6px;justify-content:flex-end;margin:8px 0}
+body[data-route=overview] .rakurs-energy-records:fullscreen{width:100vw;max-height:none;height:100dvh;background:var(--ux-surface);padding:12px;overflow:auto}
+body[data-route=overview] .rakurs-energy-records tbody tr{cursor:pointer}
+body[data-route=overview] .rakurs-energy-records tbody tr:hover>*{background:var(--ux-raised,var(--ux-subtle))}
+body[data-route=overview] .rakurs-energy-records thead [data-energy-column=pv]{border-bottom:3px solid var(--ov-pv)}
+body[data-route=overview] .rakurs-energy-records thead :is([data-energy-column=battery_charge_total],[data-energy-column=battery_discharge_total]){border-bottom:3px solid var(--ov-battery)}
+body[data-route=overview] .rakurs-energy-records thead :is([data-energy-column=grid_import_total],[data-energy-column=grid_export_total]){border-bottom:3px solid var(--ov-grid)}
+body[data-route=overview] .rakurs-energy-records thead [data-energy-column=load_energy_total]{border-bottom:3px solid var(--ov-load)}
+body[data-route=overview][data-theme] .overview-weather{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:12px 16px;margin:12px 0;color:var(--ux-ink);min-width:0}
+body[data-route=overview] .overview-weather-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+body[data-route=overview] .overview-weather-heading>strong{font-size:18px}
+body[data-route=overview] .overview-weather-heading>small{font-size:12px}
+body[data-route=overview] .overview-weather-days{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+body[data-route=overview] .overview-weather-day{border:1px solid var(--ux-line);border-radius:10px;background:var(--ux-surface);padding:12px;min-width:0}
+body[data-route=overview] .overview-weather-day h3,body[data-route=overview] .overview-forecast-plot h3{font-size:18px;margin:0 0 6px}
+body[data-route=overview] .overview-weather-day p{font-size:12px;margin:0 0 8px}
+body[data-route=overview] .overview-weather-day .overview-weather-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+body[data-route=overview] .overview-weather-metric,body[data-route=overview] .overview-forecast-value{display:grid;gap:4px;min-width:0;padding:8px 10px;background:var(--ux-subtle);border-radius:6px}
+body[data-route=overview] .overview-weather-metric strong,body[data-route=overview] .overview-forecast-value strong{font-size:18px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+body[data-route=overview] .overview-weather-metric small,body[data-route=overview] .overview-forecast-value small{font-size:12px;color:var(--ux-muted)}
+body[data-route=overview] .overview-forecast-energy{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+body[data-route=overview] .overview-forecast-value{border-inline-start:3px solid var(--ov-pv)}
+body[data-route=overview] .overview-forecast-plot{min-width:0}
+body[data-route=overview] .overview-forecast-plot .product-echarts-canvas{height:clamp(220px,24vw,330px)}
+body[data-route=overview] .overview-weather-days[data-stale=true]{opacity:.6}
+body[data-route=overview] .overview-weather-source{font-size:12px;margin:0}
+@media(max-width:850px){body[data-route=overview] .overview-weather-days{grid-template-columns:1fr}}
+@media(max-width:650px){body[data-route=overview][data-theme] .overview-weather{padding:10px 12px}body[data-route=overview] .overview-weather-day .overview-weather-metrics,body[data-route=overview] .overview-forecast-energy{grid-template-columns:repeat(2,minmax(0,1fr))}body[data-route=overview] .overview-weather-metric strong,body[data-route=overview] .overview-forecast-value strong{font-size:16px}.rv7 .rv7-time-navigation .rv7-time-step{min-width:26px}}
