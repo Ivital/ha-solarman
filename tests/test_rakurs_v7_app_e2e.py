@@ -1514,8 +1514,9 @@ def run():
                         color_scheme=theme, locale="uk-UA", reduced_motion="reduce")
                     # The real app deliberately persists its own theme preference.
                     # Color-scheme emulation alone does not activate the dark UI.
+                    preferred_device = D2 if width in (390, 430, 1366) else D1
                     context.add_init_script(
-                        script=f"localStorage.setItem('rakurs_theme','{theme}')")
+                        script=f"localStorage.setItem('rakurs_theme','{theme}');localStorage.setItem('rakurs.selectedDeye','{preferred_device}')")
                     page = context.new_page()
                     page_errors = []
                     page.on("pageerror", lambda error: page_errors.append(str(error)))
@@ -1590,10 +1591,11 @@ def run():
                     print("RAKURS_DAILY_SHARED_AXIS_ALL_SERIES=PASS")
                     assert "5,1 кВт" in page.locator(".rv7-chart-stat").first.text_content()
                     picker = page.get_by_label("Обраний інвертор")
-                    overview_state = page.locator(".rv7-chart-stat, .rv7-chart-date").all_text_contents()
-                    picker.select_option(D2)
-                    assert overview_state == page.locator(".rv7-chart-stat, .rv7-chart-date").all_text_contents()
-                    picker.select_option(D1)
+                    assert picker.is_hidden()
+                    assert page.locator("#device-context").is_hidden()
+                    assert picker.input_value()==preferred_device
+                    # The overview must be system-wide regardless of the persisted
+                    # preference; all viewport cases above assert the same pair data.
                     assert not any(word in page.locator(".rv7").inner_text().lower() for word in ["тестові дані", "демонстраційний стан"])
                     if width < 600:
                         assert page.locator("body.rakurs-v7-overview").count() == 1
@@ -3679,11 +3681,19 @@ def run():
                 assert page.get_by_label("Період історії").input_value()=="72"
                 assert page.locator("#device-context").is_visible()
                 assert page.locator("#device-select").is_visible()
+                picker=page.locator("#device-select")
+                for device,slot in [(D2,2),(D1,1)]:
+                    picker.select_option(device)
+                    page.get_by_text(f"Історія показників · Deye №{slot}",exact=True).wait_for()
+                    page.wait_for_selector(".history-workspace")
+                    assert page.evaluate("localStorage.getItem('rakurs.selectedDeye')")==device
                 assert page.get_by_role("button",name="Застосувати період",exact=True).count()==1
                 page.get_by_label("Період історії").select_option("6")
                 page.wait_for_function("""()=>{const r=RakursProductCharts.getRange();return r?.start===Date.parse('2026-11-24T06:00:00Z')&&r?.end===Date.parse('2026-11-24T12:00:00Z')}""")
                 page.evaluate("""()=>{location.hash='#/archive?a=2026-11-24T09%3A00%3A00Z&b=2026-11-24T13%3A00%3A00Z'}""")
                 page.wait_for_function("""()=>{const r=RakursProductCharts.getRange();return r?.start===Date.parse('2026-11-24T09:00:00Z')&&r?.end===Date.parse('2026-11-24T13:00:00Z')}""")
+                assert page.locator("#device-context").is_hidden()
+                page.get_by_label("Джерело",exact=True).wait_for(state="visible")
                 page.evaluate("location.hash='#/history'")
                 page.wait_for_selector(".history-workspace")
                 assert page.evaluate("RakursProductCharts.getRange().start")==int(datetime(2026,11,24,9,tzinfo=timezone.utc).timestamp()*1000)
