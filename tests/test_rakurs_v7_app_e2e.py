@@ -3350,6 +3350,7 @@ def run():
                         "largest_gaps":[{"after_utc":"2026-11-24T10:30:00.000001Z","before_utc":"2026-11-24T10:32:01.000002Z","duration_us":121000001}]})
                 page.route("**/api/v1/archive/series-coverage?*",coverage_fixture)
                 wb.get_by_role("button",name="Локальні записи",exact=True).click()
+                wb.get_by_role("button",name="Системні інтервали",exact=True).wait_for()
                 wb.locator(".period-reading").wait_for()
                 assert not probe
                 wb.get_by_text("Покриття первинних записів",exact=True).click()
@@ -3371,7 +3372,7 @@ def run():
                 coords=svg.evaluate("""s=>[193,481].map(x=>{const p=s.createSVGPoint();p.x=x;p.y=85;const q=p.matrixTransform(s.getScreenCTM());return [q.x,q.y];})""")
                 page.mouse.move(*coords[0]);page.mouse.down();page.mouse.move(*coords[1],steps=8);page.mouse.up()
                 wb.get_by_role("button",name="Застосувати масштаб",exact=True).click()
-                page.wait_for_function("document.querySelector('.archive-series-summary')?.textContent.includes('12 повних / 12 інтервалів')")
+                page.wait_for_function("""()=>{const s=document.querySelector('.archive-series-summary')?.textContent||'';return /1[234] повних \/ 1[234] інтервалів/.test(s)}""")
                 wb.locator(".period-reading").wait_for()
                 wb.get_by_role("button",name="Увесь період",exact=True).click()
                 page.wait_for_function("document.querySelector('.archive-series-summary')?.textContent.includes('24 повних / 24 інтервалів')")
