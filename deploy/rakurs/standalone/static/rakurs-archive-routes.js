@@ -201,6 +201,7 @@ async function renderArchive(cycle) {
     cancelExport.disabled=true;
     download.disabled=!times.length;
     graphDownload.disabled=!times.length;
+    engineeringDownload.disabled=!times.length;
     if(message&&current(cycle))status.textContent=message;
   }
   // Export owns its cancellable GET; never abort a shared graph request.
@@ -279,12 +280,22 @@ async function renderArchive(cycle) {
     status.textContent="CSV точок графіка сформовано. Це не повний первинний архів.";
   });
   graphDownload.disabled=true;
+  const engineeringDownload=action("Інженерний CSV",()=>{
+    if(!times.length||exportJob)return;
+    const p=new URLSearchParams(rangeQuery(range));
+    for(const s of series)p.append("s",s.d+"/"+s.key);
+    const a=element("a","");a.href="/api/v1/archive/engineering.csv?"+p;a.download="rakurs-engineering-archive.csv";
+    document.body.appendChild(a);a.click();a.remove();
+    status.textContent="Потокове завантаження у браузері. Перевірте останній рядок export_end: complete та рівність expected_records і written_records. Скасування — у завантаженнях браузера.";
+  });
+  engineeringDownload.disabled=true;
+  engineeringDownload.title="Первинні записи з архівними посиланнями на докази; серверний потік";
   const download=action("Експорт CSV",async()=>{
     if(exportJob)return;
     const token=revision,lines=[...series],job={controller:new AbortController()};exportJob=job;
     const active=()=>current(cycle)&&token===revision&&exportJob===job&&!job.controller.signal.aborted;
     const leave=()=>{if(exportJob===job)stopExport();};window.addEventListener("hashchange",leave,{once:true});
-    download.disabled=true;graphDownload.disabled=true;cancelExport.disabled=false;
+    download.disabled=true;graphDownload.disabled=true;engineeringDownload.disabled=true;cancelExport.disabled=false;
     status.textContent="Експорт первинних записів…";
     try{
       const data=new Map();let received=0;
@@ -312,7 +323,7 @@ async function renderArchive(cycle) {
     }catch(e){if(active())status.textContent=e.name==="AbortError"?"Час очікування експорту вичерпано. Файл не створено.":e.message;}
     finally{
       window.removeEventListener("hashchange",leave);
-      if(exportJob===job){exportJob=null;cancelExport.disabled=true;download.disabled=!times.length;graphDownload.disabled=!times.length;}
+      if(exportJob===job){exportJob=null;cancelExport.disabled=true;download.disabled=!times.length;graphDownload.disabled=!times.length;engineeringDownload.disabled=!times.length;}
     }
   });
   const chooser=element("details","archive-chooser"),chooseActions=element("div","archive-actions");
@@ -320,7 +331,7 @@ async function renderArchive(cycle) {
   add(chooseActions,apply,addLine);add(chooser,element("summary","","Показники й період"),fields,chooseActions);
   download.title="Повні первинні записи, до 250 000 значень";graphDownload.title="Тільки точки поточного графіка, включно з відібраними екстремумами";
   status.setAttribute("role","status");
-  add(actions,prevPeriod,nextPeriod,zoom,reset,share,download,graphDownload,cancelExport);add(root,chooser,actions,chips,status,coverage,plot,inspect);
+  add(actions,prevPeriod,nextPeriod,zoom,reset,share,download,graphDownload,engineeringDownload,cancelExport);add(root,chooser,actions,chips,status,coverage,plot,inspect);
   const palette=["#347bc6","#bb7619","#168d79","#9268bf","#bb5865","#537c86"];
   let display=[],times=[],cursors=[];
   const exactFmt=v=>{
@@ -413,7 +424,7 @@ async function renderArchive(cycle) {
     if(selected&&(Date.parse(selected)<range.start||Date.parse(selected)>range.end))selected=null;
     stopExport();const token=++revision;++detailRevision;
     display=[];times=[];cursors=[];updateActions();
-    plot.replaceChildren();inspect.replaceChildren();chips.replaceChildren();coverage.replaceChildren();status.textContent="Читання архіву…";download.disabled=true;graphDownload.disabled=true;
+    plot.replaceChildren();inspect.replaceChildren();chips.replaceChildren();coverage.replaceChildren();status.textContent="Читання архіву…";download.disabled=true;graphDownload.disabled=true;engineeringDownload.disabled=true;
     for(const s of (series.length>1?series:[])){const chip=action(s.label+" ×",()=>{series=series.filter(v=>v!==s);refresh();});chip.disabled=series.length===1;chip.setAttribute("aria-label","Прибрати "+s.label);chips.appendChild(chip);}
     try{
       const loaded=[],requested=[...series];
@@ -432,7 +443,7 @@ async function renderArchive(cycle) {
         coverage.appendChild(card);
       }
       const invalidTimes=loaded.reduce((n,l,i)=>n+(l.points||[]).length-display[i].points.length,0);
-      status.textContent=invalidTimes?"Записи з некоректним часом виключено з графіка: "+invalidTimes:times.length?(clippedLink?"Посилання обмежено першими "+MAX_SERIES+" серіями.":""):"За вибраний період немає записів.";download.disabled=!times.length;graphDownload.disabled=!times.length;
+      status.textContent=invalidTimes?"Записи з некоректним часом виключено з графіка: "+invalidTimes:times.length?(clippedLink?"Посилання обмежено першими "+MAX_SERIES+" серіями.":""):"За вибраний період немає записів.";download.disabled=!times.length;graphDownload.disabled=!times.length;engineeringDownload.disabled=!times.length;
       if(!times.length)return;
       draw();await select(selected&&Date.parse(selected)>=range.start&&Date.parse(selected)<=range.end?selected:times.at(-1));
     }catch(e){if(current(cycle)&&token===revision)status.textContent="Архів недоступний: "+e.message;}
