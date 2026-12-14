@@ -18,7 +18,8 @@ class AlignedHistoryTest(unittest.TestCase):
         devices=[dict(id=i,slot_no=i,modbus_address=i,kind="inverter",
                       member_verified=1,transport_verified=1,
                       serial_number=str(i),device_key="d"+str(i)) for i in (1,2)]
-        bindings={k:dict(field_key=k[1],mapping_revision="r1") for k in KEYS}
+        bindings={k:dict(field_key=k[1],mapping_revision="r1",signal_id=i,
+                         identity_variants_json=None) for i,k in enumerate(KEYS,1)}
         class Cursor:
             def __enter__(self): return self
             def __exit__(self,*args): pass
