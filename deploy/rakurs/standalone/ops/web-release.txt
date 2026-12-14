@@ -11,4 +11,5 @@ static/rakurs-register-routes.js
 static/rakurs-trend-routes.js
 static/rakurs-v7-model.js
 static/rakurs-v7.js
+static/rakurs-v7.css
 templates/index.html
