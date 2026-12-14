@@ -1,15 +1,6 @@
-base=2830e4c4cd1f1e25ec52e7c12af873865a1783e7
+base=2dec98dc6b864c919c66fc3d43d8deb975763f1a
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
 static/app.js
-static/rakurs-archive-routes.js
-static/rakurs-equipment-routes.js
-static/rakurs-event-routes.js
-static/rakurs-overview.bundle.css
-static/rakurs-parallel-routes.js
-static/rakurs-register-routes.js
-static/rakurs-trend-routes.js
-static/rakurs-v7-model.js
 static/rakurs-v7.js
-static/rakurs-v7.css
 templates/index.html
