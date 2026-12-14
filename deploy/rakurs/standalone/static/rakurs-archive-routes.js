@@ -283,7 +283,7 @@ async function renderArchive(cycle) {
     if(exportJob)return;
     const token=revision,lines=[...series],job={controller:new AbortController()};exportJob=job;
     const active=()=>current(cycle)&&token===revision&&exportJob===job&&!job.controller.signal.aborted;
-    const leave=()=>stopExport();window.addEventListener("hashchange",leave,{once:true});
+    const leave=()=>{if(exportJob===job)stopExport();};window.addEventListener("hashchange",leave,{once:true});
     download.disabled=true;graphDownload.disabled=true;cancelExport.disabled=false;
     status.textContent="Експорт первинних записів…";
     try{
@@ -335,12 +335,16 @@ async function renderArchive(cycle) {
     selected=t;const token=++detailRevision;sharedCursor(t);
     for(const move of cursors)move(t);
     try{
-      const nearby=await Promise.all(display.map(async(line,i)=>{
-        if(line.resolution==="extrema"){
-          const r=await api(query(series[i])+"&around="+encodeURIComponent(t));return r.points||[];
-        }
-        return line.points;
-      }));
+      const nearby=[],requested=[...display],sources=[...series];
+      for(let i=0;i<requested.length;i+=READ_CONCURRENCY){
+        if(token!==detailRevision||!current(cycle))return;
+        nearby.push(...await Promise.all(requested.slice(i,i+READ_CONCURRENCY).map(async(line,j)=>{
+          if(line.resolution==="extrema"){
+            const r=await api(query(sources[i+j])+"&around="+encodeURIComponent(t));return r.points||[];
+          }
+          return line.points;
+        })));
+      }
       if(token!==detailRevision||!current(cycle))return;
       const map=new Map();
       nearby.forEach((points,i)=>{for(const p of points){const k=stampKey(p.observed_at_utc);if(!k)continue;if(!map.has(k))map.set(k,[]);map.get(k)[i]=p;}});
