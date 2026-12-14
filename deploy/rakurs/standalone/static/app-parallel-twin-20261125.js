@@ -42,7 +42,7 @@ const state = { catalog: null, status: null, verified: [], route: "overview", cy
   };
 
 // One interval follows the operator across the three history workspaces.
-let analysisRange=null, overviewRange=null, archiveFocus=null,energyProfileObserver=null;
+let analysisRange=null, overviewRange=null, archiveFocus=null,energyProfileObserver=null,overviewWeatherObserver=null,overviewWeatherExpiry=null;
 const productCharts=()=>window.RakursProductCharts;
 function sharedCursor(stamp){productCharts()?.select(stamp);}
 function sharedDay(fallback){const r=analysisRange||overviewRange;const t=productCharts()?.getCursor();return localValue(new Date(t||r?.end||fallback)).slice(0,10);}
@@ -644,43 +644,73 @@ function dashboardConfigurator(deck,values){
 // Future weather is independent of the selected archive frame and Deye picker.
 // Start asynchronously; no external request is made directly by the browser.
 function renderOverviewWeather(cycle,host){
-  const panel=element("section","overview-weather");
-  panel.hidden=true;
-  panel.setAttribute("aria-label","Прогноз погоди для електростанції");
-  host.appendChild(panel);
-  api("/solar-forecast").then(data=>{
-    if(!current(cycle))return;
-    if(data.state==="not_configured")return;
-    const heading=element("div","overview-weather-heading");
-    add(heading,element("strong","","Погода · 48 годин"),
-      element("small","subtle",["available","weather_only"].includes(data.state)&&data.updated_at_utc?"Оновлено: "+window.RakursV7Model.uiTime(data.updated_at_utc):"Прогноз тимчасово недоступний"));
-    const link=element("a","overview-weather-link","Детальніше →");link.href="#/pv";
-    panel.replaceChildren(heading);
-    const s=data.weather?.summary;
-    if(["available","weather_only"].includes(data.state)&&s){
-      const metrics=element("div","overview-weather-metrics");
-      const fmt=(x,unit)=>x!==null&&x!==undefined&&Number.isFinite(Number(x))?pretty(Number(x),1)+" "+unit:"—";
-      const tile=(label,value,coverage)=>{
-        const item=element("div","overview-weather-metric");
-        add(item,element("small","",label),element("strong","",value));
-        item.title="Покриття прогнозу: "+(coverage??0)+" / 48 год";
-        return item;
-      };
-      const count=s.coverage||{};
-      const temp=s.temperature_min_c==null||s.temperature_max_c==null?"—":pretty(Number(s.temperature_min_c),1)+"…"+pretty(Number(s.temperature_max_c),1)+" °C";
-      add(metrics,tile("Температура",temp,count.temperature_2m),
-        tile("Хмарність",fmt(s.cloud_mean_pct,"%"),count.cloud_cover),
-        tile("Опади",fmt(s.precipitation_mm,"мм"),count.precipitation));
-      panel.appendChild(metrics);
-      const meta=element("small","overview-weather-source","Прогноз · "+(data.provider==="MET Norway"?"MET Norway · CC BY 4.0":"Open-Meteo"));
-      panel.appendChild(meta);
-    }else panel.appendChild(element("span","subtle","Метеодані недоступні"));
-    panel.appendChild(link);panel.hidden=false;
-  }).catch(()=>{
-    if(!current(cycle))return;
-    const link=element("a","overview-weather-link","Погода тимчасово недоступна · Детальніше →");link.href="#/pv";
-    panel.replaceChildren(link);panel.hidden=false;
-  });
+  const panel=element("section","overview-weather");panel.setAttribute("aria-label","Прогноз погоди для електростанції");
+  const link=()=>{const a=element("a","overview-weather-link","Детальніше →");a.href="#/pv";return a;};
+  const active=()=>current(cycle)&&host.isConnected;
+  const M=window.RakursV7Model;
+  let revision=0;
+  const placeholder=()=>{panel.replaceChildren(element("strong","","Погода та сонячна генерація"),element("small","subtle","Прогноз завантажується при перегляді."),link());};
+  const refresh=async()=>{
+    if(!active())return;
+    const token=++revision;overviewWeatherObserver?.disconnect();overviewWeatherObserver=null;
+    if(overviewWeatherExpiry!==null){clearTimeout(overviewWeatherExpiry);overviewWeatherExpiry=null;}
+    panel.dataset.state="loading";panel.replaceChildren(element("strong","","Погода та сонячна генерація"),element("small","subtle","Завантаження прогнозу…"));
+    try{
+      const data=await api("/solar-forecast");if(!active()||token!==revision)return;
+      const model=M.uiForecastDays(data,Date.now());
+      panel.dataset.state=model.state;
+      const heading=element("div","overview-weather-heading"),status=element("small","subtle",
+        model.state==="available"?"Модельний прогноз · не вимірювання":model.state==="stale"?"Прогноз застарів або немає майбутніх годин":"Прогноз тимчасово недоступний");
+      const retry=element("button","rv7-range","Оновити");retry.type="button";retry.onclick=refresh;
+      add(heading,element("strong","","Погода та сонячна генерація"),status,retry);
+      if(model.updated!==null)heading.appendChild(element("small","subtle","Оновлено: "+M.uiTime(new Date(model.updated).toISOString())));
+      panel.replaceChildren(heading);
+      if(model.state==="available"){
+        const days=element("div","overview-weather-days");
+        const unit=(n,u,d=1)=>n===null?"—":M.uiNumber(n,d)+" "+u;
+        for(const [i,d] of model.days.entries()){
+          const day=element("article","overview-weather-day");day.dataset.forecastDay=d.date;
+          add(day,element("h3","",(i===0?"Сьогодні":"Завтра")+" · "+d.date.split("-").reverse().join(".")),
+            element("p","subtle",(d.remaining<d.expected?"Лише майбутні повні години доби":"Повна календарна доба")+" · "+d.weatherHours+" / "+d.remaining+" год метеоданих"));
+          const metrics=element("div","overview-weather-metrics");
+          const tile=(label,value,count)=>{const item=element("div","overview-weather-metric");add(item,element("small","",label),element("strong","",value),element("small","subtle",count+" / "+d.remaining+" год"));metrics.appendChild(item);};
+          tile("Температура",d.tempMin===null||d.tempMax===null?"—":M.uiNumber(d.tempMin,1)+"…"+M.uiNumber(d.tempMax,1)+" °C",d.coverage.temp);
+          tile("Хмарність",unit(d.cloud,"%"),d.coverage.cloud);
+          tile("Опади",unit(d.precip,"мм"),d.coverage.precip);
+          tile("Вітер, макс.",unit(d.wind,"м/с"),d.coverage.wind);
+          tile("Сніг",unit(d.snow,"см"),d.coverage.snow);
+          tile("Опромінення PV 1",unit(d.gti,"кВт·год/м²",3),d.coverage.gti);
+          day.appendChild(metrics);
+          const energy=element("div","overview-forecast-energy");
+          for(const [key,label,value,count,color] of [["pv1","PV №1",d.pv1,d.pv1Hours,M.SERIES_COLORS.pv1],["pv2","PV №2",d.pv2,d.pv2Hours,M.SERIES_COLORS.pv2],["total","Разом · спільні години",d.total,d.commonHours,M.SERIES_COLORS.load]]){
+            const cell=element("div","overview-forecast-value");cell.dataset.forecastSeries=key;cell.style.borderInlineStartColor=color;add(cell,element("small","",label),element("strong","",M.uiMetric(value,"кВт·год")),element("small","subtle",count+" / "+d.remaining+" год"));energy.appendChild(cell);
+          }
+          day.appendChild(energy);days.appendChild(day);
+        }
+        panel.appendChild(days);
+        const hours=model.hours;
+        if(hours.some(h=>h.pv1!==null||h.pv2!==null)){
+          const graph=makeProductChart({lines:[["pv1","PV №1",M.SERIES_COLORS.pv1],["pv2","PV №2",M.SERIES_COLORS.pv2],["total","Разом",M.SERIES_COLORS.load]].map(([key,label,color])=>({key:"pv_power",label,color,forecast:true,points:hours.map(h=>({observed_at_utc:new Date(h.start).toISOString(),value_decimal:h[key],unit:"кВт",quality:"forecast"}))})),unit:"кВт",start:hours[0].start,end:hours.at(-1).end,sync:false,zoom:false,label:"Погодинний прогноз сонячної потужності"});
+          if(graph){const plot=element("div","overview-forecast-plot");add(plot,element("h3","","Очікувана сонячна потужність · кВт"),graph);panel.appendChild(plot);}
+        }else panel.appendChild(element("p","subtle","Прогноз PV недоступний; метеодані не замінюють прогноз виробітку."));
+        panel.appendChild(element("p","overview-weather-source","Джерело: "+(model.provider==="MET Norway"?"MET Norway · CC BY 4.0":model.provider||"Не вказано")+". Потенціал за наявними налаштуваннями PV; не фактична генерація. Сума — лише спільні години двох масивів."));
+        const last=model.hours.at(-1)?.end;
+        const expiry=model.provider==="Open-Meteo"?Math.min(model.updated+1800000,last??Infinity):last;
+        if(Number.isFinite(expiry))overviewWeatherExpiry=setTimeout(()=>{if(active()&&token===revision){panel.dataset.state="stale";status.textContent="Прогноз застарів — оновіть. Наведені значення більше не є актуальними.";panel.querySelector(".overview-weather-days")?.setAttribute("data-stale","true");}},Math.max(0,expiry-Date.now()));
+      }else if(model.state==="stale")panel.appendChild(element("p","subtle","Немає актуального прогнозу. Старі показники не підставляються."));
+      else panel.appendChild(element("p","subtle","Метеодані або прогноз PV недоступні."));
+      panel.appendChild(link());
+    }catch(_error){
+      if(!active()||token!==revision)return;
+      panel.dataset.state="unavailable";const retry=element("button","rv7-range","Оновити");retry.type="button";retry.onclick=refresh;
+      panel.replaceChildren(element("strong","","Прогноз тимчасово недоступний"),retry,link());
+    }
+  };
+  placeholder();host.appendChild(panel);
+  if(typeof IntersectionObserver==="function"){
+    overviewWeatherObserver?.disconnect();const owned=new IntersectionObserver(entries=>{if(overviewWeatherObserver!==owned||!active())return;if(entries.some(e=>e.isIntersecting))refresh();},{rootMargin:"120px"});
+    overviewWeatherObserver=owned;owned.observe(host);
+  }else refresh();
 }
 // Supplementary blocks are presentation preferences only. The physical board
 // and both registered inverters remain present regardless of these choices.
@@ -1168,7 +1198,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       if(!Number.isFinite(elapsed)||!Number.isFinite(covered)||covered<0||covered>elapsed)throw Error("Invalid V2 coverage");
       overviewBalance.replaceChildren(element("h3","","Енергобаланс"));
       const pct=elapsed>0?pretty(100*covered/elapsed,2)+"%":"—";
-      const coverageText=element("p","subtle","Покриття: "+pretty(covered/3600,2)+" із "+pretty(elapsed/3600,2)+" год ("+pct+") · до "+M.uiTime(r.last));coverageText.title="Точний час: "+time(r.last);overviewBalance.appendChild(coverageText);
+      const coverageText=element("p","subtle","Покриття: "+pretty(covered/3600,2)+" із "+pretty(elapsed/3600,2)+" год ("+pct+") · до "+M.uiTime(r.last));coverageText.title="Точний час: "+time(r.last);coverageText.dataset.coverageState=elapsed===0?"future":covered===0?"missing":covered===elapsed?"full":"partial";overviewBalance.appendChild(coverageText);
       const day=mode==="day"?s.days?.find(d=>d.date===value):null;
       if(day?.data_end_utc){const boundary=element("p","subtle","Межа готового архіву: "+M.uiTime(day.data_end_utc));boundary.title="Точний час: "+time(day.data_end_utc);overviewBalance.appendChild(boundary);}
       if(!s.totals||covered===0){overviewBalance.appendChild(element("p","subtle","Немає придатного спільного покриття. Енергія не дорівнює нулю."));return;}
@@ -1193,7 +1223,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       overviewBalance.appendChild(groups);
       if(elapsed>0){
         const coverageBar=element("div","overview-coverage-bar");
-        coverageBar.setAttribute("role","img");coverageBar.setAttribute("aria-label","Покриття "+pct);
+        coverageBar.setAttribute("role","img");coverageBar.setAttribute("aria-label","Покриття "+pct);coverageBar.dataset.coverageState=coverageText.dataset.coverageState;
         const fill=element("span","");fill.style.width=(100*covered/elapsed)+"%";coverageBar.appendChild(fill);
         overviewBalance.insertBefore(coverageBar,groups);
       }
@@ -1255,8 +1285,9 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     body.replaceChildren();
     const detail=element("div","rakurs-energy-selected");
     const tableRows=[];let recordWrap=null;
-    const pick=i=>{
+    const pick=(i,operator=false)=>{
       selected=i;const b=buckets[i];if(!b)return;
+      if(isOverview&&operator)window.RakursV7?.highlightEnergyInterval(main.querySelector(".v7-host"),{start:Date.parse(b.start),end:Date.parse(b.end)});
       const heading=isOverview?intervalLabel(b,mode)+(mode==="day"?" · "+window.RakursV7Model.uiTime(b.start).split(" · ")[0]:""):mode==="year"?data.date.slice(0,4)+"-"+b.label:mode==="month"?data.date.slice(0,7)+"-"+b.label:b.label+" · "+localValue(new Date(b.start)).slice(0,10);
       detail.replaceChildren(element("strong","",heading));
       for(const [k,n] of A.energyMetrics){
@@ -1281,11 +1312,16 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const measured=buckets.map((b,i)=>[b,i]).filter(([b])=>A.energyMetrics.some(([k])=>A.energyReading(b,k).value!==null));
     const coverage=A.energySummary(buckets);
     const asOf=Date.now(),finished=buckets.filter(b=>Date.parse(b.end)<=asOf).length,future=buckets.filter(b=>Date.parse(b.start)>asOf).length;
-    const coverageLine=element("p","rakurs-energy-coverage subtle","Інтервали з придатними даними: "+measured.length+" · Завершені: "+finished+" · Майбутні: "+future+" · Повне спільне покриття: "+(coverage.hours??coverage.covered)+" год");
+    const elapsedSeconds=buckets.reduce((sum,b)=>sum+Math.max(0,Math.min(asOf,Date.parse(b.end))-Date.parse(b.start))/1000,0);
+    const coveredSeconds=coverage.seconds,coverageValid=Number.isFinite(coveredSeconds)&&coveredSeconds>=0&&coveredSeconds<=elapsedSeconds;
+    const coveragePct=coverageValid&&elapsedSeconds>0?100*coveredSeconds/elapsedSeconds:null;
+    const coverageLine=element("p","rakurs-energy-coverage subtle","Інтервали з придатними даними: "+measured.length+" · Завершені: "+finished+" · Майбутні: "+future+" · Покриття V1: "+(coveragePct===null?"—":pretty(coveragePct,2)+"%")+" · "+(coverageValid?pretty(coveredSeconds/3600,2):"—")+" / "+pretty(elapsedSeconds/3600,2)+" год");
+    coverageLine.dataset.coverageState=elapsedSeconds===0?"future":coveragePct===null?"unknown":coveredSeconds===0?"missing":coveredSeconds===elapsedSeconds?"full":"partial";
     body.appendChild(coverageLine);
     const focusIndex=()=>{
       const i=intervalAt(buckets);
-      if(i<0||Date.parse(buckets[i].start)>asOf)return measured.filter(([b])=>Date.parse(b.start)<=asOf).at(-1)?.[1];
+      if(i>=0&&!followLatest)return i;
+      if(i<0||Date.parse(buckets[i].start)>asOf)return measured.filter(([b])=>Date.parse(b.start)<=asOf).at(-1)?.[1]??Math.max(0,buckets.findIndex(b=>Date.parse(b.end)>asOf));
       // Only automatic latest-mode selection may fall back; explicit archive
       // selection must show missing data at the requested coordinate.
       if(followLatest&&!measured.some(([,j])=>j===i))return measured.filter(([,j])=>j<i).at(-1)?.[1]??i;
@@ -1296,7 +1332,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     if(measured.length){
       if(graph)add(body,detail,graph);else add(body,detail,element("p","subtle","Графік недоступний. Показники є в таблиці."));
       pick(index);
-      focusGraph=()=>{const i=focusIndex();if(Number.isInteger(i)&&i!==selected){if(graph?.selectEnergyInterval)graph.selectEnergyInterval(i);else pick(i);}};
+      focusGraph=()=>{const i=focusIndex();if(Number.isInteger(i)&&i!==selected){if(graph?.selectEnergyInterval)graph.selectEnergyInterval(i,false);else pick(i,false);}};
     }else{
       selected=null;
       const empty=element("div","rakurs-energy-empty");empty.setAttribute("role","status");
@@ -1334,7 +1370,12 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     for(const [key,label] of rawKeys){const counts={full:0,partial:0,missing:0,reset:0,invalid:0,future:0};for(const b of buckets){const status=A.energyReading(b,key).status;counts[Object.hasOwn(counts,status)?status:"missing"]++;}const row=element("tr","");row.appendChild(element("th","",label));for(const k of ["full","partial","missing","reset","invalid","future"])row.appendChild(element("td","",String(counts[k])));coverageTable.appendChild(row);}
     const coverageWrap=element("div","balance-scroll");coverageWrap.appendChild(coverageTable);
     const qualityDetails=isOverview?element("details","overview-energy-quality"):showTable;
-    if(isOverview)qualityDetails.appendChild(element("summary","","Якість даних"));
+    if(isOverview){
+      const affected=buckets.reduce((n,b)=>n+A.energyMetrics.filter(([k])=>["reset","invalid"].includes(A.energyReading(b,k).status)).length,0);
+      qualityDetails.appendChild(element("summary","","Якість даних"+(affected?" · "+affected+" проблемних показів":"")));
+      const key="rakurs.overview.energy-quality.open";try{qualityDetails.open=localStorage.getItem(key)==="1";}catch(_error){}
+      qualityDetails.addEventListener("toggle",()=>{try{localStorage.setItem(key,qualityDetails.open?"1":"0");}catch(_error){}});
+    }
     qualityDetails.appendChild(coverageWrap);
     qualityDetails.appendChild(element("p","subtle","Межі можуть бути оцінені за сусідніми показами до 120 с. Часткові підсумки охоплюють лише повністю покриті години, не весь період. Зменшення не означає підтверджене скидання."));
     const table=element("table","data-table"),hr=element("tr","");
@@ -1351,7 +1392,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     for(const [i,b] of buckets.entries()){
       const tr=element("tr",""),th=element("th","");th.scope="row";
       if(isOverview){
-        const select=element("button","energy-row-select",intervalLabel(b,mode));select.type="button";select.onclick=()=>graph?.selectEnergyInterval?graph.selectEnergyInterval(i):pick(i);th.appendChild(select);
+        const select=element("button","energy-row-select",intervalLabel(b,mode));select.type="button";select.onclick=()=>graph?.selectEnergyInterval?graph.selectEnergyInterval(i,true):pick(i,true);th.appendChild(select);
       }else th.textContent=b.label;
       tr.appendChild(th);tr.dataset.selected=String(i===selected);tableRows.push(tr);
       for(const [k] of A.energyMetrics){const r=A.energyReading(b,k);const td=element("td","",isOverview?window.RakursV7Model.uiNumber(r.value,3):fmt(r.value));td.dataset.intervalState=r.status;td.title=(r.state==="estimated"?"Оцінені межі":statuses[r.status]||"—")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":"");if(r.status!=="full")td.className="subtle";tr.appendChild(td);}tbody.appendChild(tr);
@@ -1359,11 +1400,13 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     table.appendChild(tbody);
     if(isOverview){
       const foot=element("tfoot",""),tr=element("tr",""),th=element("th","","Разом");
-      th.scope="row";th.title="Лише спільні придатні інтервали V1";tr.appendChild(th);
-      for(const [k] of A.energyMetrics)tr.appendChild(element("td","",window.RakursV7Model.uiNumber(coverage.totals?.[k],3)));
+      th.scope="row";th.textContent="Разом · доступні";th.title="Сума доступних неперекривних інтервалів кожного каналу; покриття може відрізнятися, це не спільний баланс V1.";tr.appendChild(th);
+      for(const [k] of A.energyMetrics){const available=buckets.map(b=>A.energyReading(b,k)).filter(r=>r.value!==null&&["full","partial"].includes(r.status));const td=element("td","",window.RakursV7Model.uiNumber(available.length?available.reduce((sum,r)=>sum+r.value,0):null,3));td.title=available.length+" із "+buckets.length+" інтервалів із придатними даними";tr.appendChild(td);}
       foot.appendChild(tr);table.appendChild(foot);
     }
-    const wrap=element("div","balance-scroll rakurs-energy-records");recordWrap=wrap;wrap.appendChild(table);showTable.appendChild(wrap);body.appendChild(showTable);
+    const wrap=element("div","balance-scroll rakurs-energy-records");recordWrap=wrap;wrap.appendChild(table);
+    if(isOverview){const actions=element("div","overview-table-actions"),full=element("button","rv7-range","⛶"),csv=element("button","rv7-range","CSV");full.type=csv.type="button";full.setAttribute("aria-label","Повноекранна таблиця");full.title="Повноекранна таблиця";full.onclick=async()=>{try{if(document.fullscreenElement===wrap)await document.exitFullscreen();else await wrap.requestFullscreen();}catch(_error){full.title="Повноекранний режим недоступний";}};csv.onclick=()=>A.downloadCSV("rakurs-energy-"+value,A.energyCSV(buckets));csv.title="Повний CSV усіх інтервалів, незалежно від прокрутки";add(actions,full,csv);showTable.appendChild(actions);}
+    showTable.appendChild(wrap);body.appendChild(showTable);
     if(isOverview)body.appendChild(qualityDetails);
   }
   for(const control of [periodSelect,date,compare])control.addEventListener("change",()=>{stopLazy();refresh();});
@@ -1914,6 +1957,7 @@ async function render() {
   // A route change must release V7 archive timers and dialog listeners.
   if (window.RakursV7?.disposeAll) window.RakursV7.disposeAll();
   energyProfileObserver?.disconnect();energyProfileObserver=null;
+  overviewWeatherObserver?.disconnect();overviewWeatherObserver=null;if(overviewWeatherExpiry!==null){clearTimeout(overviewWeatherExpiry);overviewWeatherExpiry=null;}
   productCharts()?.disposeAll?.();
   clear(main);
   switch (state.route) {
