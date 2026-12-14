@@ -115,20 +115,20 @@
   return null;
  }
  function geometry(mobile,style="standard"){
-  if(mobile&&style==="holo")return {w:380,h:432,scale:.77,hub:[190,275],
+  if(mobile&&style==="holo")return {w:380,h:448,scale:.77,hub:[190,275],
    nodes:{pv1:[68,52],pv2:[312,52],inv1:[110,182],inv2:[270,182],battery:[64,350],load:[190,350],grid:[316,350]},
    paths:[["pv1","M33 52H24Q15 52 15 63V168Q15 182 29 182H85"],["pv2","M347 52H356Q365 52 365 63V168Q365 182 351 182H295"],
     ["inv1","M139 182C165 182 169 239 174 275"],["inv2","M241 182C215 182 211 239 206 275"],
     ["battery","M175 290C152 312 85 301 64 319"],["load","M190 291V320"],["grid","M205 290C228 312 295 301 316 319"]]};
-  if(mobile)return {w:380,h:432,scale:.77,hub:[190,276],
+  if(mobile)return {w:380,h:448,scale:.77,hub:[190,276],
    nodes:{pv1:[100,52],pv2:[280,52],inv1:[100,184],inv2:[280,184],battery:[190,350],load:[64,350],grid:[316,350]},
    paths:[["pv1","M60 52H41Q31 52 31 62V174Q31 184 41 184H73"],["pv2","M320 52H339Q349 52 349 62V174Q349 184 339 184H307"],
     ["inv1","M130 184H153Q162 184 162 195V260Q162 276 174 276"],["inv2","M250 184H227Q218 184 218 195V260Q218 276 206 276"],
     ["load","M174 276H80Q64 276 64 292V319"],["battery","M190 292V320"],["grid","M206 276H300Q316 276 316 292V319"]]};
-  if(style==="holo")return {w:1120,h:400,scale:1,hub:[560,170],
+  if(style==="holo")return {w:1120,h:410,scale:1,hub:[560,170],
    nodes:{pv1:[110,73],pv2:[1010,73],inv1:[330,73],inv2:[790,73],battery:[260,287],load:[560,287],grid:[860,287]},
    paths:[["pv1","M156 73H297"],["pv2","M964 73H829"],["inv1","M369 73C458 73 457 170 523 170"],["inv2","M757 73C662 73 663 170 597 170"],["battery","M530 192C450 230 310 206 260 250"],["load","M560 207V249"],["grid","M590 192C670 230 810 206 860 250"]]};
-  return {w:1120,h:355,scale:1,hub:[576,170],
+  return {w:1120,h:370,scale:1,hub:[576,170],
    nodes:{pv1:[112,76],pv2:[112,244],inv1:[340,76],inv2:[340,244],battery:[824,57],load:[1010,170],grid:[824,251]},
    paths:[["pv1","M158 76H307"],["pv2","M158 244H307"],["inv1","M379 76H466Q486 76 486 96V150Q486 170 506 170H556"],["inv2","M379 244H466Q486 244 486 224V190Q486 170 506 170H556"],["battery","M588 156H650Q670 156 670 136V77Q670 57 690 57H790"],["load","M596 170H974"],["grid","M588 184H650Q670 184 670 204V231Q670 251 690 251H790"]]};
  }
@@ -400,7 +400,7 @@
   const split=topology?.state==="configured"&&Array.isArray(topology.trackers)&&topology.trackers.length===4;
   const showGenerator=split||snap.paired_mode||snap.archive_pair_requested||snap.devices.some(d=>GEN_FIELDS.some(([key])=>d.values?.[key]?.ingest_source==="rakurs_verified_decoder"));
   if(showGenerator){
-   if(mobile){g.nodes.generator=[190,486];g.h=575;}
+   if(mobile){g.nodes.generator=[190,486];g.h=580;}
    else if(holo)g.nodes.generator=[100,287];
    else {g.nodes.generator=[570,270];g.h=390;}
    // Logical GEN route in the existing layout; never route through a node.
@@ -475,7 +475,7 @@
    const reading=source(snap,id),inv=id.startsWith("inv"),dev=inv?snap.sources[Number(id.slice(-1))-1].device:null;
    const group=s("g",{"data-node":id,role:"button",tabindex:"0",transform:"translate("+x+" "+y+") scale("+g.scale+")","aria-label":labels[id]+(reading?": "+M.uiReading(reading):"")});
    const pv=split&&/^pv[12]$/.test(id),halfWidth=pv&&!mobile?96:74;
-   group.appendChild(s("rect",{x:-halfWidth,y:pv?-49:-45,width:halfWidth*2,height:pv?146:142,rx:12,class:"rv7-node-bg"}));
+   group.appendChild(s("rect",{x:-halfWidth,y:pv?-49:-45,width:halfWidth*2,height:pv?146:(["grid","generator"].includes(id)?157:142),rx:12,class:"rv7-node-bg"}));
    if(split&&/^pv[12]$/.test(id)){
     const slot=Number(id.slice(-1));
     const connected=topology.trackers.filter(t=>t.slot===slot&&t.strings>0);
