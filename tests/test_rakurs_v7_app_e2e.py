@@ -366,8 +366,11 @@ class Handler(BaseHTTPRequestHandler):
                     values[k]={**v,"observed_at_utc":stamp}
                     if mode=="prior":
                         values[k]["cursor_lag_us"]=lag*1000000
+                    if scenario=="dense" and k=="output_power":
+                        values[k].update(signal_key=k,quality="good",ingest_source="rakurs_verified_decoder",
+                                         archive_evidence_state="recorded" if i==1 else "missing_or_mismatched")
                 devices.append({"device_key":d,"slot_no":i,"values":values})
-            self.reply({"at":at,"frame_mode":mode,"aggregate_verified":False,"devices":devices})
+            self.reply({"at":at,"data_source":"mysql","frame_mode":mode,"aggregate_verified":False,"devices":devices})
         elif path == "/api/v1/parallel/comparison":
             self.reply({"start":"2026-11-24T00:16:18Z","end":MEASURED,
                         "peak":"2026-11-24T12:16:18.000115Z",
@@ -4037,6 +4040,9 @@ def run():
                 page.wait_for_function("""()=>document.querySelector(".rv7-pill.is-archive")&&[1,2].every(i=>document.querySelector('.rv7-mobile [data-node=pv'+i+'] .rv7-node-value')?.textContent.trim()==="—")""")
                 assert page.locator(".rv7-mobile [data-node=pv1] .rv7-node-value").text_content().strip()=="—"
                 assert page.locator(".rv7-mobile [data-node=pv2] .rv7-node-value").text_content().strip()=="—"
+                page.wait_for_function("""()=>document.querySelector('.rv7-mobile [data-flow=inv1]')?.dataset.flowKw==='3'""")
+                assert page.locator(".rv7-mobile [data-flow=inv2]").get_attribute("data-flow-kw") is None
+                assert page.locator(".rv7-mobile [data-motion=inv1]").count()==0
                 assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №2").locator("strong").text_content()=="—"
                 load=page.locator(".rv7-chart-stat").filter(has_text="Офіс")
                 assert load.locator("strong").text_content()=="—"
