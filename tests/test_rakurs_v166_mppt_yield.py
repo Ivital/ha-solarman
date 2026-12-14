@@ -71,6 +71,27 @@ class MpptYieldTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.mppt_yield_summary({},invalid,T,T+H,T+H)
 
+    def test_exact_gap_limit_and_negative_sample_barrier(self):
+        full=stream(2,1)
+        # Removing one minute creates an allowed exactly 120-second gap.
+        allowed=full[:15]+full[16:]
+        # Shift the next observation by one second: 121 seconds is invalid.
+        rejected=list(allowed)
+        t,v=rejected[15]
+        rejected[15]=(t+timedelta(seconds=1),v)
+        negative=list(full)
+        negative[15]=(negative[15][0],D("-0.01"))
+        for points,expected in ((allowed,True),(rejected,False),(negative,False)):
+            with self.subTest(expected=expected,points=points[14:17]):
+                report=m.mppt_yield_summary({(1,1):points},TRACKERS,T,T+H,T+H)
+                tracker=report["trackers"][0]
+                self.assertEqual(tracker["covered_hours"],int(expected))
+                if expected:
+                    self.assertAlmostEqual(tracker["estimated_kwh"],D(2),delta=D("1e-20"))
+                else:
+                    self.assertIsNone(tracker["estimated_kwh"])
+                    self.assertIsNone(tracker["specific_kwh_kwp"])
+
     def test_loader_only_active_field_bindings(self):
         devices=[{"id":i,"slot_no":i,"kind":"inverter","member_verified":1,"transport_verified":1,
                   "serial_number":str(i),"modbus_address":i,"device_key":f"deye_inverter_{i}"} for i in (1,2)]
