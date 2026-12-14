@@ -1772,17 +1772,8 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
         meta.update(source_slot=1,source_scope="shared_bms")
     if start is None or end is None or end<start:
         return finish(meta)
-    where=(" FROM rakurs_modbus_fields k "
-           "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.field_id=k.id AND b.device_id=%s "
-           "AND b.enabled=1 AND b.signal_id IS NULL "
-           "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
-           "STRAIGHT_JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) "
-           "ON m.device_id=b.device_id AND m.field_id=b.field_id "
-           "WHERE k.field_key=%s AND k.unit=%s "
-           "AND m.observed_at_utc BETWEEN %s AND %s "
-           "AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
-           "AND m.value_decimal IS NOT NULL AND EXISTS ("
-           "SELECT 1 FROM rakurs_decoded_evidence e "
+    evidence=(
+           " FROM rakurs_decoded_evidence e "
            "STRAIGHT_JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
            "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
            "AND f.status='ok' AND f.function_code IN (3,4) "
@@ -1792,6 +1783,16 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
            "WHERE e.device_id=m.device_id AND e.field_id=m.field_id "
            "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
            "AND e.signal_id <=> b.signal_id)")
+    where=(" FROM rakurs_modbus_fields k "
+           "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.field_id=k.id AND b.device_id=%s "
+           "AND b.enabled=1 AND b.signal_id IS NULL "
+           "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
+           "STRAIGHT_JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) "
+           "ON m.device_id=b.device_id AND m.field_id=b.field_id "
+           "WHERE k.field_key=%s AND k.unit=%s "
+           "AND m.observed_at_utc BETWEEN %s AND %s "
+           "AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
+           "AND m.value_decimal IS NOT NULL AND EXISTS (SELECT 1"+evidence+")")
     params=(device["id"],field,source_unit,start,end)
     if key=="bms_current":
         where+=" AND m.value_decimal NOT IN (0,-1) AND ABS(m.value_decimal)<=1000 AND m.value_decimal=TRUNCATE(m.value_decimal,0)"
@@ -1801,7 +1802,10 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
     select=("SELECT m.observed_at_utc,m.value_decimal,CAST(m.raw_registers_json AS CHAR) AS raw_value,"
             "m.quality,%s AS unit")
     if engineering:
-        select+=",m.ingest_source,b.mapping_revision AS mapping_revision"
+        select+=(",m.ingest_source,b.mapping_revision AS mapping_revision,"
+                 "(SELECT JSON_OBJECT('field_id',e.field_id,'frame_id',e.frame_id,'poll_id',e.poll_id,"
+                 "'mapping_revision',e.mapping_revision)"+evidence+
+                 " ORDER BY e.frame_id,e.poll_id LIMIT 1) AS archive_reference")
 
     if around is not None:
         prior=rows(select+where+" AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 4",
@@ -4642,16 +4646,10 @@ def parallel_selected_device():
     return found
 
 
-def archive_signal_evidence(rows_sql):
-    """Annotate exact archived evidence without requiring today's mapping.
-
-    Fixed internal SQL only. This checks retained records, not physical
-    semantics or a new wire CRC calculation.
-    """
-    return (
-        "SELECT c.*,CASE WHEN c.ingest_source='rakurs_verified_decoder' THEN "
-        "CASE WHEN c.quality='good' AND c.value_decimal IS NOT NULL AND EXISTS ("
-        "SELECT 1 FROM rakurs_decoded_evidence e FORCE INDEX (ix_decoder_evidence_signal) "
+def archive_signal_evidence(rows_sql,include_reference=False):
+    """Annotate exact retained evidence, not a new CRC or physical validation."""
+    evidence=(
+        " FROM rakurs_decoded_evidence e FORCE INDEX (ix_decoder_evidence_signal) "
         "STRAIGHT_JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id "
         "AND fs.field_id=e.field_id AND fs.observed_at_utc=e.observed_at_utc "
         "AND fs.quality='good' AND fs.ingest_source='rakurs_verified_decoder' "
@@ -4663,9 +4661,16 @@ def archive_signal_evidence(rows_sql):
         "AND p.quality='good' AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
         "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
         "WHERE e.device_id=c.device_id AND e.signal_id=c.signal_id "
-        "AND e.observed_at_utc=c.observed_at_utc AND e.mapping_revision IS NOT NULL) "
-        "THEN 'recorded' ELSE 'missing_or_mismatched' END "
-        "ELSE 'legacy_or_other' END AS archive_evidence_state FROM ("+rows_sql+") AS c")
+        "AND e.observed_at_utc=c.observed_at_utc AND e.mapping_revision IS NOT NULL")
+    eligible="c.ingest_source='rakurs_verified_decoder' AND c.quality='good' AND c.value_decimal IS NOT NULL"
+    ref=""
+    if include_reference:
+        ref=(",CASE WHEN "+eligible+" THEN (SELECT JSON_OBJECT("
+             "'field_id',e.field_id,'frame_id',e.frame_id,'poll_id',e.poll_id,'mapping_revision',e.mapping_revision)"+
+             evidence+" ORDER BY e.field_id,e.frame_id,e.poll_id LIMIT 1) ELSE NULL END AS archive_reference")
+    return ("SELECT c.*,CASE WHEN c.ingest_source='rakurs_verified_decoder' THEN CASE WHEN "+
+            eligible+" AND EXISTS (SELECT 1"+evidence+") THEN 'recorded' ELSE 'missing_or_mismatched' END "+
+            "ELSE 'legacy_or_other' END AS archive_evidence_state"+ref+" FROM ("+rows_sql+") AS c")
 
 
 # A native browser download, independent of the chart and wide client CSV.
@@ -4675,7 +4680,7 @@ ENGINEERING_EXPORT_PAGE=500
 ENGINEERING_EXPORT_SECONDS=45
 ENGINEERING_EXPORT_COLUMNS=("record_type","device_key","slot","signal_key","observed_at_utc",
     "unit","value_decimal","quality","ingest_source","raw_value","archive_evidence_state",
-    "field_key","mapping_revision","export_state","expected_records","written_records")
+    "field_key","mapping_revision","archive_reference","export_state","expected_records","written_records")
 
 
 def engineering_csv_cell(value,numeric=False):
@@ -4745,7 +4750,7 @@ def engineering_csv_stream(sources,expected,read_page,clock=monotonic,deadline=N
                             p.get("value_decimal"),p.get("quality"),p.get("ingest_source"),
                             p.get("raw_value"),("current_binding_filtered" if field else
                             p.get("archive_evidence_state","not_checked")),
-                            FIELD_HISTORY_KEYS.get(key),p.get("mapping_revision"),"","","")
+                            FIELD_HISTORY_KEYS.get(key),p.get("mapping_revision"),p.get("archive_reference"),"","","")
                     chunk.append(line([engineering_csv_cell(v,i in (2,6)) for i,v in enumerate(values)]))
                 next_before=page.get("next_before")
                 if page.get("truncated"):
@@ -4764,12 +4769,13 @@ def engineering_csv_stream(sources,expected,read_page,clock=monotonic,deadline=N
     except (pymysql.MySQLError,ValueError,TypeError,KeyError,ArithmeticError,TimeoutError,OSError):
         LOGGER.warning("Engineering archive export incomplete")
         reason="incomplete"
-    yield line(["export_end"]+[""]*12+[reason,expected,written])
+    yield line(["export_end"]+[""]*(len(ENGINEERING_EXPORT_COLUMNS)-4)+[reason,expected,written])
 
 
 @app.get("/api/v1/archive/engineering.csv")
 def engineering_archive_export():
     from flask import Response,stream_with_context
+    if request.method!="GET":abort(405)
     start,end=checked_utc("start"),checked_utc("end")
     requested=request.args.getlist("s")
     if (not start<end<=start+timedelta(days=31) or not 1<=len(requested)<=8
@@ -4825,7 +4831,7 @@ def engineering_archive_export():
         sql=("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.observed_at_utc,"
              "m.value_decimal,m.raw_value,m.quality,m.ingest_source"+where+
              " ORDER BY m.observed_at_utc DESC LIMIT %s")
-        data=rows(archive_signal_evidence(sql)+" ORDER BY observed_at_utc DESC",args+(ENGINEERING_EXPORT_PAGE+1,))
+        data=rows(archive_signal_evidence(sql,include_reference=True)+" ORDER BY observed_at_utc DESC",args+(ENGINEERING_EXPORT_PAGE+1,))
         truncated=len(data)>ENGINEERING_EXPORT_PAGE
         points=list(reversed(data[:ENGINEERING_EXPORT_PAGE]))
         return {"points":points,"truncated":truncated,
