@@ -1528,7 +1528,7 @@ def physical_metadata_reports(device_id,keys):
                 continue
             try:
                 pf=Decimal(str(value))
-                if not pf.is_finite() or not 0<=pf<=100:
+                if not pf.is_finite() or not -100<=pf<=100:
                     continue
             except (ValueError,TypeError,ArithmeticError):
                 continue

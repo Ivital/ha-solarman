@@ -24,8 +24,17 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.db.row_factory = sqlite3.Row
         self.addCleanup(self.db.close)
         self.db.create_function("UTC_TIMESTAMP",1,lambda precision:"2026-12-07T00:00:00")
-        self.db.create_function("TIMESTAMPDIFF",3,lambda unit,a,b:
-            int((datetime.fromisoformat(b)-datetime.fromisoformat(a)).total_seconds()) if a and b else None)
+        def timestampdiff(unit,a,b):
+            if a is None or b is None:
+                return None
+            delta=datetime.fromisoformat(b)-datetime.fromisoformat(a)
+            micros=(delta.days*86400+delta.seconds)*1000000+delta.microseconds
+            if unit=="MICROSECOND":
+                return micros
+            if unit=="SECOND":
+                return (1 if micros>=0 else -1)*(abs(micros)//1000000)
+            raise ValueError("Unsupported TIMESTAMPDIFF unit")
+        self.db.create_function("TIMESTAMPDIFF",3,timestampdiff)
         self.db.create_function("JSON_EXTRACT",2,lambda raw,path:
             (json.loads(raw).get("word_offsets") or [None])[-1] if raw else None)
         self.db.create_function("JSON_UNQUOTE",1,lambda value:value)
@@ -79,16 +88,17 @@ class CurrentEvidenceTests(unittest.TestCase):
             for index in ("PRIMARY", "uq_decoder_signal", "ix_decoder_evidence_signal"):
                 sql = sql.replace(" FORCE INDEX (" + index + ")", "")
             sql = sql.replace("STRAIGHT_JOIN", "JOIN").replace("%s", "?").replace(" <=> ", " IS ")
-            sql = sql.replace("TIMESTAMPDIFF(SECOND,", "TIMESTAMPDIFF('SECOND',")
+            for unit in ("SECOND","MICROSECOND"):
+                sql=sql.replace("TIMESTAMPDIFF("+unit+",","TIMESTAMPDIFF('"+unit+"',")
             return [dict(r) for r in self.db.execute(sql, params)]
         source = ast.parse(APP.read_text(encoding="utf-8"))
         nodes = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name in FUNCTIONS]
         self.assertEqual(len(nodes), len(FUNCTIONS))
         self.rows = rows
-        self.ns = {"rows": rows, "Decimal": Decimal,
+        self.ns = {"__package__":"standalone", "rows": rows, "Decimal": Decimal,
                    "LIVE_FIELD_REPORTS": {"p3_0211":("load_power","Load","W","кВт")},
                    "PARALLEL_SIGNAL_KEYS":("load_power",), "json":json, "re":re,
-                   "METADATA_REPORTS":{"p3_0119":("bms_current","bms_current_report")}}
+                   "METADATA_REPORTS":{"p3_0119":("bms_current","bms_current_report"),"p3_0180":("grid_power_factor","percent")}}
         exec(compile(ast.Module(body=nodes,type_ignores=[]),str(APP),"exec"),self.ns)
         self.devices=[{"id":1,"kind":"inverter","member_verified":1,"transport_verified":1}]
 
@@ -191,6 +201,24 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertEqual(load(1,("bms_current",)),{})
         self.db.execute("UPDATE rakurs_decoded_evidence SET signal_id=NULL,mapping_revision='old'")
         self.assertEqual(load(1,("bms_current",)),{})
+
+    def test_metadata_pf_exact_latest_signed_and_microsecond_boundary(self):
+        self.db.execute("UPDATE rakurs_modbus_fields SET field_key='p3_0180',unit='%'")
+        self.db.execute("UPDATE rakurs_modbus_field_samples SET value_decimal=-39.1,observed_at_utc='2026-12-06T23:58:00'")
+        self.db.execute("UPDATE rakurs_decoder_bindings SET signal_id=NULL,start_address=621")
+        self.db.execute("UPDATE rakurs_decoded_evidence SET signal_id=NULL,observed_at_utc='2026-12-06T23:58:00'")
+        self.db.execute("UPDATE rakurs_modbus_frames SET start_address=621,requested_count=1,captured_at_utc='2026-12-06T23:58:00'")
+        load=self.ns["physical_metadata_reports"]
+        self.assertEqual(load(1,("grid_power_factor",))["grid_power_factor"]["value_decimal"],Decimal("-39.1"))
+        for stamp in ("2026-12-06T23:57:59.999999","2026-12-07T00:00:00.000001"):
+            self.db.execute("SAVEPOINT pf_time")
+            for table,col in (("rakurs_modbus_field_samples","observed_at_utc"),("rakurs_decoded_evidence","observed_at_utc"),("rakurs_modbus_frames","captured_at_utc")):
+                self.db.execute(f"UPDATE {table} SET {col}=?",(stamp,))
+            self.assertEqual(load(1,("grid_power_factor",)),{})
+            self.db.execute("ROLLBACK TO pf_time")
+            self.db.execute("RELEASE pf_time")
+        self.db.execute("INSERT INTO rakurs_modbus_field_samples VALUES(1,1,'2026-12-06T23:59:59',NULL,NULL,'out_of_range','rakurs_verified_decoder')")
+        self.assertEqual(load(1,("grid_power_factor",)),{})
 
     def test_legacy_null_source_does_not_gain_verified_provenance(self):
         self.db.execute("DELETE FROM rakurs_decoded_evidence")
