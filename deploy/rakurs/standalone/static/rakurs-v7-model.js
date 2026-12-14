@@ -77,7 +77,7 @@
   }
   const SERIES_COLORS=Object.freeze({pv1:"#EAB308",pv2:"#F59E0B",load:"#3B82F6",battery:"#22C55E",grid:"#A855F7",generator:"#EC4899",soc:"#06B6D4"});
   const UI_UNITS=Object.freeze({"W":["кВт",3,.001],"Вт":["кВт",3,.001],"kW":["кВт",3,1],"кВт":["кВт",3,1],
-    "Wh":["кВт·год",3,.001],"Вт·год":["кВт·год",3,.001],"kWh":["кВт·год",3,1],"кВт·год":["кВт·год",3,1],
+    "Wh":["кВт·год",3,.001],"Вт·год":["кВт·год",3,.001],"kWh":["кВт·год",3,1],"кВт·год":["кВт·год",3,1],"кВт⋅год":["кВт·год",3,1],
     "V":["В",1,1],"В":["В",1,1],"A":["А",2,1],"А":["А",2,1],"Hz":["Гц",2,1],"Гц":["Гц",2,1],
     "°C":["°C",1,1],"%":["%",1,1],"cos φ":["cos φ",3,1]});
   function uiMetric(value,unit){
@@ -105,6 +105,38 @@
     const stamp=date(value);if(!stamp)return value?"Некоректна дата":"Немає часу вимірювання";
     const fraction=stamp.slice(20,26);
     return preciseKyivFormat.format(new Date(stamp))+(fraction!=="000000"?"."+fraction:"");
+  }
+  // UI diagnostic thresholds are independent of the server's wire-evidence
+  // thresholds. They never affect pairedBalance/topologyBalance acceptance.
+  const DEFAULT_UI_BALANCE=Object.freeze({warnPct:2,dangerPct:5,floorKw:.05});
+  function uiBalanceSettings(value){
+    const v=value&&typeof value==="object"?value:{};
+    const warn=NUM(v.warnPct),danger=NUM(v.dangerPct),floor=NUM(v.floorKw);
+    if(warn===null||danger===null||floor===null||warn<0||danger<=warn||danger>100||floor<0||floor>240)return {...DEFAULT_UI_BALANCE};
+    return {warnPct:warn,dangerPct:danger,floorKw:floor};
+  }
+  function uiBalanceReview(balance,settings){
+    const p=uiBalanceSettings(settings);
+    if(balance?.state!=="available")return {severity:"missing",pct:null,settings:p};
+    const r=NUM(balance.residual),incoming=NUM(balance.incoming);
+    if(r===null||incoming===null||incoming<0)return {severity:"missing",pct:null,settings:p};
+    const pct=incoming>0?100*r/incoming:null;
+    const severity=Math.abs(r)<=p.floorKw?"normal":pct===null?"warning":Math.abs(pct)<=p.warnPct?"normal":Math.abs(pct)<=p.dangerPct?"warning":"danger";
+    return {severity,pct,settings:p};
+  }
+  function uiBalanceParts(balance,fallbackTotals){
+    if(balance?.state!=="available")return null;
+    const t=balance.totals||fallbackTotals;
+    if(!t)return null;
+    const pv=NUM(t.pv_power),load=NUM(t.load_power),bat=NUM(t.battery_power),grid=NUM(t.grid_power);
+    if([pv,load,bat,grid].some(v=>v===null)||pv<0||load<0)return null;
+    const gen=balance.generator_source==="master_only"?NUM(t.generator_power):null;
+    if(balance.generator_source==="master_only"&&gen===null)return null;
+    const incoming=[["pv","Сонце",pv],["battery","Розряд АКБ",Math.max(0,bat)],["grid","Імпорт",Math.max(0,grid)],["generator","Генератор",gen===null?null:Math.max(0,gen)]];
+    const outgoing=[["load","Офіс",load],["battery","Заряд АКБ",Math.max(0,-bat)],["grid","Експорт",Math.max(0,-grid)],["generator","Генератор · зворотний потік",gen===null?null:Math.max(0,-gen)]];
+    const total=items=>items.reduce((sum,[,,v])=>sum+(v??0),0);
+    if(Math.abs(total(incoming)-balance.incoming)>1e-7||Math.abs(total(outgoing)-balance.outgoing)>1e-7)return null;
+    return {incoming,outgoing};
   }
   function readingFreshness(item,now){
     const stamps=Array.isArray(item?.sample_times_utc)?item.sample_times_utc:[item?.observed_at_utc];
@@ -1379,6 +1411,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceParts,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
