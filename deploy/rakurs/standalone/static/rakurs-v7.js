@@ -349,10 +349,10 @@
   const valid=a.valid&&b.valid&&a.number>=0&&b.number>=0&&skew<=120000&&(!["generator_energy_today","generator_day_hours"].includes(key)||day(a.observed_at_utc)===day(b.observed_at_utc));
   return {...a,valid,number:valid?a.number+b.number:null,observed_at_utc:null};
  }
- function phaseLabel(state){return ({all_low:"Напруга відсутня (≤30 В)",partial_low:"Втрата напруги на фазі",present:"Напруга на трьох фазах",outside_window:"Відхилення напруги",unknown:"Напруга: невідомо"})[state];}
+ function phaseLabel(state,prefix="grid"){return ({all_low:"Напруга відсутня (≤30 В)",partial_low:prefix==="generator"?"Низька напруга на частині фаз":"Втрата напруги на фазі",present:"Напруга на трьох фазах",outside_window:"Відхилення напруги",unknown:"Напруга: невідомо"})[state];}
  function phaseDetails(sheet,snap,prefix){
   const proof=M.uiPhaseState(snap,prefix),box=h("div","rv7-panel-item");
-  box.appendChild(h("strong","",phaseLabel(proof.state)));
+  box.appendChild(h("strong","",phaseLabel(proof.state,prefix)));
   box.appendChild(h("small","","Deye №1 · локальний фазний звіт"));
   proof.readings.forEach((r,i)=>box.appendChild(h("div","","L"+(i+1)+": "+M.uiReading(r)+(r.valid?" · "+M.uiTime(r.observed_at_utc):""))));
   if(proof.state==="unknown")box.appendChild(h("small","","Для визначення стану потрібні три підтверджені напруги з однаковим часом."));
@@ -518,8 +518,8 @@
     group.dataset.generatorVoltage=proof.state;
     const bit=generatorReading(snap,1,"generator_status",["біт"]);
     group.dataset.generatorStatus=bit.valid&&[0,1].includes(bit.number)?String(bit.number):"unknown";
-    phaseSub=proof.state==="present"?"Напруга наявна":proof.state==="all_low"?"Не подає напругу":phaseLabel(proof.state);
-    group.appendChild(s("title",{},phaseLabel(proof.state)+" · Робота двигуна не підтверджена"));
+    phaseSub=proof.state==="present"?"Напруга наявна":proof.state==="all_low"?"Не подає напругу":phaseLabel(proof.state,"generator");
+    group.appendChild(s("title",{},phaseLabel(proof.state,"generator")+" · Робота двигуна не підтверджена"));
    }
    if(id==="battery"){
     const state=knownExchange;
@@ -874,7 +874,20 @@
       const context={...pairContext,pair};
       if(!result){paintFrameCards(onFrame(selectedStamp,[],false,context));historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";return;}
       const exact=series.filter(l=>l.device).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];const tracker=/^pv[12]_(power|voltage|current)$|^generator_|^grid_l[123]_voltage$|^bms_/.test(l.key);const points=result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points;return {...l,points:tracker?points.map(p=>({...p,tracker_verified:r?.archive_evidence_state==="recorded"&&r?.ingest_source==="rakurs_verified_decoder"&&r?.quality==="good"&&Number.isSafeInteger(r.cursor_lag_us)&&r.cursor_lag_us>=0&&r.cursor_lag_us<=90000000})):points};});
-      const outputs=(result.devices||[]).flatMap(d=>d.values?.output_power?[{device:d,key:"output_power",points:M.normalizeHistory([d.values.output_power])}]:[]);
+      // Preserve exact retained register evidence for the independent AC
+      // output reports. Never promote an unsigned report to a verified direction.
+      const outputs=(result.devices||[]).flatMap(d=>{
+       const r=d.values?.output_power,stamp=M.historyMicros(r?.observed_at_utc),cursor=M.historyMicros(selectedStamp);
+       if(!r)return [];
+       const verified=result.data_source==="mysql"&&result.frame_mode==="prior"&&
+        M.historyMicros(result.at)===cursor&&r.signal_key==="output_power"&&
+        ["кВт","kW","Вт","W"].includes(r.unit)&&r.archive_evidence_state==="recorded"&&
+        r.ingest_source==="rakurs_verified_decoder"&&r.quality==="good"&&
+        Number.isSafeInteger(stamp)&&Number.isSafeInteger(cursor)&&
+        Number.isSafeInteger(r.cursor_lag_us)&&cursor-stamp===r.cursor_lag_us&&
+        r.cursor_lag_us>=0&&r.cursor_lag_us<=90000000;
+       return [{device:d,key:"output_power",points:M.normalizeHistory([r]).map(p=>({...p,tracker_verified:verified}))}];
+      });
       paintFrameCards(onFrame(selectedStamp,[...exact,...outputs],false,context));
      }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision){paintFrameCards(onFrame(selectedStamp,[],false,pairContext));historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";}});
     }
