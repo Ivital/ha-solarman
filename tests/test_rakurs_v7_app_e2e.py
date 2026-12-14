@@ -3242,8 +3242,67 @@ def run():
                 assert "' =1+1" in csv
                 assert '"-1.25e-3"' in csv
                 assert ".000001Z" in csv
+                # Graph export is distinct from the original raw archive export.
+                with page.expect_download() as graph:
+                    wb.get_by_role("button",name="CSV точок графіка",exact=True).click()
+                import csv as csv_module
+                with Path(graph.value.path()).open(encoding="utf-8-sig",newline="") as stream:
+                    graph_rows=list(csv_module.DictReader(stream))
+                assert len(graph_rows)==4
+                assert [r["value_decimal"] for r in graph_rows]==["0","","","-1.25e-3"]
+                assert all(r["resolution"]=="raw" and r["signal_key"]=="pv_power" for r in graph_rows)
+                assert graph_rows[0]["observed_at_utc"].endswith(".000001Z")
+                # Simulate a pending export GET, then verify its own signal aborts.
+                page.evaluate("""()=>{
+                    const original=window.fetch;
+                    window.__archiveExportProbe={started:0,aborted:0};
+                    window.fetch=(url,opts)=>{
+                        if(String(url).startsWith('/api/v1/history/range?')&&!String(url).includes('resolution=auto')&&!String(url).includes('around=')){
+                            window.__archiveExportProbe.started++;
+                            return new Promise((resolve,reject)=>{
+                                opts.signal.addEventListener('abort',()=>{
+                                    window.__archiveExportProbe.aborted++;
+                                    reject(new DOMException('Aborted','AbortError'));
+                                },{once:true});
+                            });
+                        }
+                        return original(url,opts);
+                    };
+                    window.__restoreArchiveFetch=()=>{window.fetch=original;};
+                }""")
+                wb.get_by_role("button",name="Експорт CSV",exact=True).click()
+                page.wait_for_function("window.__archiveExportProbe.started===1")
+                assert wb.get_by_role("button",name="CSV точок графіка",exact=True).is_disabled()
+                wb.get_by_role("button",name="Скасувати експорт",exact=True).click()
+                page.wait_for_function("window.__archiveExportProbe.aborted===1")
+                assert "Експорт скасовано. Файл не створено." in wb.inner_text()
+                assert wb.get_by_role("button",name="Експорт CSV",exact=True).is_enabled()
+                assert wb.get_by_role("button",name="Скасувати експорт",exact=True).is_disabled()
+                page.evaluate("window.__restoreArchiveFetch()")
+                # Deep links cannot bypass the selection cap; graph reads are batched.
+                page.evaluate("""()=>{
+                    const original=window.fetch;
+                    window.__archiveReadProbe={active:0,peak:0,total:0};
+                    window.fetch=async(url,opts)=>{
+                        if(!String(url).startsWith('/api/v1/history/range?')||!String(url).includes('resolution=auto'))return original(url,opts);
+                        const p=window.__archiveReadProbe;p.total++;p.active++;p.peak=Math.max(p.peak,p.active);
+                        try{await new Promise(r=>setTimeout(r,30));return await original(url,opts);}
+                        finally{p.active--;}
+                    };
+                }""")
+                from urllib.parse import urlencode
+                pairs=[(d,k) for d in (D1,D2) for k in ("pv_power","load_power","grid_power","battery_power","battery_soc")]
+                link=urlencode([("a","2026-11-24T00:00:00.000Z"),("b","2026-11-25T00:00:00.000Z")]+[("s",d+"/"+k) for d,k in pairs])
+                page.evaluate("link=>{location.hash='#/archive?'+link}",link)
+                page.wait_for_function("document.querySelectorAll('.archive-series-summary > div').length===8")
+                assert wb.get_by_role("button",name="Додати показник поруч").is_disabled()
+                assert "Посилання обмежено першими 8 серіями" in wb.inner_text()
+                assert page.evaluate("window.__archiveReadProbe.peak")<=2
+                assert page.evaluate("window.__archiveReadProbe.total")==8
                 context.close()
                 print("RAKURS_ARCHIVE_INVALID_POINTS_AND_CSV_GUARD=PASS")
+                print("RAKURS_V166_ARCHIVE_BOUNDED_READS=PASS")
+                print("RAKURS_V166_ARCHIVE_GRAPH_CSV_CANCEL=PASS")
                 # V82: responsive geometry audit in normal-motion Chromium.
                 # Full functional tests above remain separate from this layout matrix.
                 viewport_matrix = [(360,680),(390,844),(414,896),(768,1024),
