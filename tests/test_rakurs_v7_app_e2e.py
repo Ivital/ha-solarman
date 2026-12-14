@@ -1403,6 +1403,12 @@ def run():
                     balance.scroll_into_view_if_needed()
                     balance.get_by_text("Межа готового архіву:",exact=False).wait_for(timeout=20000)
                     assert "91,67%" in balance.inner_text()
+                    assert balance.get_by_role("heading",name="Енергобаланс",exact=True).count()==1
+                    method=balance.locator("details.overview-energy-method-note")
+                    assert method.get_attribute("open") is None
+                    method.locator("summary").click()
+                    assert "Фізичну межу і знак CT ще не підтверджено" in method.inner_text()
+                    method.locator("summary").click()
                     assert "11 із 12 год" in balance.inner_text()
                     assert "Генератор" in balance.inner_text() and "1 кВт·год" in balance.inner_text()
                     # Confirm supported GEN V1 and an actual V2 archive transition.
@@ -1593,6 +1599,8 @@ def run():
                     picker = page.get_by_label("Обраний інвертор")
                     assert picker.is_hidden()
                     assert page.locator("#device-context").is_hidden()
+                    for phrase in ["сума звітів","парний звіт","без анімації","сума парного пакета","напрямки за звітами"]:
+                        assert phrase not in page.locator(".rv7-diagram-card").inner_text().lower(), phrase
                     assert picker.input_value()==preferred_device
                     # The overview must be system-wide regardless of the persisted
                     # preference; all viewport cases above assert the same pair data.
@@ -1669,11 +1677,13 @@ def run():
                 page=context.new_page();page.goto(base+"/",wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="available"][data-estimated="true"]').wait_for(timeout=20000)
                 frame_balance=page.locator(".rv7-frame-balance")
-                assert "Узгоджена сума звітів" in frame_balance.inner_text()
+                assert "Потрібна перевірка" in frame_balance.inner_text()
+                assert "Узгоджена сума звітів" in frame_balance.locator(".rv7-frame-summary .rv7-frame-note").get_attribute("title")
+                assert "Узгоджена сума звітів" not in frame_balance.inner_text()
                 assert frame_balance.get_attribute("data-batch-id")=="v100p_"+"a"*32
                 assert "1,304 кВт" in frame_balance.inner_text()
                 # pretty() uses maximumFractionDigits, not fixed decimals.
-                assert "Генератор: 1 кВт" in frame_balance.inner_text(), frame_balance.inner_text()
+                assert "Генератор: 1 кВт" in frame_balance.get_attribute("title")
                 for node in ("battery","load","grid"):
                     target=page.locator(f".rv7-desktop [data-node={node}]")
                     assert target.get_attribute("data-report-issue")=="report_only"
@@ -1998,7 +2008,7 @@ def run():
                 page.reload(wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
                 assert page.locator(".rv7-frame-value").count()==0
-                assert "Немає свіжого повного парного набору з генератором" in page.locator(".rv7-frame-balance").inner_text()
+                assert "Недостатньо даних для балансу з генератором" in page.locator(".rv7-frame-balance").inner_text()
                 context.close();server.scenario="normal"
                 print("RAKURS_V96_6_LIVE_PAIRED_RENDER_AND_NO_FALLBACK=PASS")
 
@@ -3513,7 +3523,7 @@ def run():
                 page.locator(".rv7-layout-settings summary").click()
                 page.get_by_label("Висота графіків").select_option("large")
                 page.get_by_label("Швидкість відтворення").select_option("600")
-                page.get_by_label("Показувати картку Генерація PV").uncheck()
+                page.get_by_label("Показувати картку Сонячна генерація").uncheck()
                 page.get_by_role("button",name="Перемістити Мережа вище").click()
                 assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
                 assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery"]
@@ -3566,7 +3576,7 @@ def run():
                 page.locator(".rv7-layout-settings summary").click()
                 page.get_by_label("Картки показників на телефоні").check()
                 assert page.locator(".rv7-monitor-kpis").is_visible()
-                page.get_by_label("Показувати картку Генерація PV").uncheck()
+                page.get_by_label("Показувати картку Сонячна генерація").uncheck()
                 assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
                 page.get_by_role("button",name="Перемістити Мережа вище").click()
                 assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery"]
