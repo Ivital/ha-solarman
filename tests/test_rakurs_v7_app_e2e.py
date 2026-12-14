@@ -3279,8 +3279,29 @@ def run():
                 assert wb.get_by_role("button",name="Експорт CSV",exact=True).is_enabled()
                 assert wb.get_by_role("button",name="Скасувати експорт",exact=True).is_disabled()
                 page.evaluate("window.__restoreArchiveFetch()")
+                # Deep links cannot bypass the selection cap; graph reads are batched.
+                page.evaluate("""()=>{
+                    const original=window.fetch;
+                    window.__archiveReadProbe={active:0,peak:0,total:0};
+                    window.fetch=async(url,opts)=>{
+                        if(!String(url).startsWith('/api/v1/history/range?')||!String(url).includes('resolution=auto'))return original(url,opts);
+                        const p=window.__archiveReadProbe;p.total++;p.active++;p.peak=Math.max(p.peak,p.active);
+                        try{await new Promise(r=>setTimeout(r,30));return await original(url,opts);}
+                        finally{p.active--;}
+                    };
+                }""")
+                from urllib.parse import urlencode
+                pairs=[(d,k) for d in (D1,D2) for k in ("pv_power","load_power","grid_power","battery_power","battery_soc")]
+                link=urlencode([("a","2026-11-24T00:00:00.000Z"),("b","2026-11-25T00:00:00.000Z")]+[("s",d+"/"+k) for d,k in pairs])
+                page.evaluate("link=>{location.hash='#/archive?'+link}",link)
+                page.wait_for_function("document.querySelectorAll('.archive-series-summary > div').length===8")
+                assert wb.get_by_role("button",name="Додати показник поруч").is_disabled()
+                assert "Посилання обмежено першими 8 серіями" in wb.inner_text()
+                assert page.evaluate("window.__archiveReadProbe.peak")<=2
+                assert page.evaluate("window.__archiveReadProbe.total")==8
                 context.close()
                 print("RAKURS_ARCHIVE_INVALID_POINTS_AND_CSV_GUARD=PASS")
+                print("RAKURS_V166_ARCHIVE_BOUNDED_READS=PASS")
                 print("RAKURS_V166_ARCHIVE_GRAPH_CSV_CANCEL=PASS")
                 # V82: responsive geometry audit in normal-motion Chromium.
                 # Full functional tests above remain separate from this layout matrix.
