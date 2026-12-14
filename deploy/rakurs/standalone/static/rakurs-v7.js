@@ -700,7 +700,7 @@
    play.textContent="▶ Відтворити архів";
    card.classList.remove("is-playing");
   }
-  let chartAdapter=null,chartHost=null,zoomReset=null,chartTools=null,exportInfo=null;
+  let chartAdapter=null,chartHost=null,zoomReset=null,chartTools=null,exportInfo=null,exportCSV=null;
   scope.energyInterval=config.energyInterval||null;
   scope.highlightInterval=next=>{
    if(scope.cancelled)return false;
@@ -723,10 +723,11 @@
       stopPlayback();scope.highlightInterval(null);explicitSelection=true;chosenTime=stamp;config.onCursor?.(stamp);chart();
      },{overlay:overlaySoc});
      if(!chartAdapter){disposeChart();return false;}
-     zoomReset=h("button","rv7-range rv7-reset-zoom","Скинути масштаб");zoomReset.type="button";
-     zoomReset.addEventListener("click",()=>chartAdapter?.resetZoom());
-     ranges.appendChild(zoomReset);
-     if(root.RakursProductCharts?.chartActions){chartTools=root.RakursProductCharts.chartActions(chartbox,()=>chartAdapter?.instance(),"rakurs-power",null,null,null,null,()=>exportInfo);chartbox.appendChild(chartTools);}
+     if(root.RakursProductCharts?.chartActions){
+      const zoomBy=factor=>{const instance=chartAdapter?.instance(),z=instance?.getOption()?.dataZoom?.[0];if(z){const bounds=root.RakursProductCharts.zoomWindow(z.start,z.end,factor,.1);instance.dispatchAction({type:"dataZoom",...bounds});}};
+      chartTools=root.RakursProductCharts.chartActions(chartbox,()=>chartAdapter?.instance(),"rakurs-power",()=>chartAdapter?.resetZoom(),zoomBy,()=>exportCSV?.()||"",null,()=>exportInfo,true);
+      chartbox.appendChild(chartTools);
+     }else{zoomReset=h("button","rv7-range rv7-reset-zoom","Скинути масштаб");zoomReset.type="button";zoomReset.addEventListener("click",()=>chartAdapter?.resetZoom());ranges.appendChild(zoomReset);}
     }
     if(root.RakursProductCharts?.exportContext){
      const lines=present.map(line=>{
@@ -736,6 +737,12 @@
      const lo=hasRange?startTime:Date.parse(timestamps[0]),hi=hasRange?endTime:Date.parse(timestamps.at(-1));
      const units=[...(present.some(l=>l.id!=="soc")?["кВт"]:[]),...(present.some(l=>l.id==="soc")?["%"]:[])].join(" / ");
      exportInfo=root.RakursProductCharts.exportContext(lines,units,lo*1000,hi*1000,"overview");
+     const fromMicros=us=>Number.isSafeInteger(us)?new Date(Math.floor(us/1000)).toISOString().replace(/Z$/,String(us%1000).padStart(3,"0")+"Z"):null;
+     exportCSV=()=>root.RakursProductCharts.seriesCSV(series.filter(l=>!l.diagnostic).map(l=>({label:l.label,key:l.key,device_key:l.device?.device_key,
+       points:l.points.map(p=>({observed_at_utc:p.timestamp,value_decimal:p.number,unit:p.unit,quality:p.quality,
+        source_kind:l.common?"common_interval_mean":l.paired?"physical_batch_coordinate":"archive_series",
+        interval_start_utc:l.common?fromMicros(p.intervalStart):undefined,interval_end_utc:l.common?fromMicros(p.intervalEnd):undefined,
+        batch_id:p.batchId,sample_times_utc:p.observedTimes}))})),units);
     }
     chartHost.classList.toggle("has-soc",present.some(l=>l.id==="soc")&&!overlaySoc);
     chartAdapter.update(present,timestamps,chosenTime);
