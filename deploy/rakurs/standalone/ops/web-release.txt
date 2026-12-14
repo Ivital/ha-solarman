@@ -1,4 +1,3 @@
-base=5a19dabbc6c1c8a4239052c114ea989d3f729ae3
-static/rakurs-overview.bundle.css
-static/rakurs-v7.css
+base=c06ded9b1fe2342e14af8419d54ecd5c2635aa1a
+static/rakurs-v7.js
 templates/index.html
