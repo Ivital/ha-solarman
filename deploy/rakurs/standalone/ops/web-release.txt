@@ -1,7 +1,2 @@
-base=d1cd8d7091aa5fbba03cbe99b972e0d63dbe6cea
+base=5e9ed4020b6923f9499e2e6b46a1393bc382a079
 app.py
-static/rakurs-archive-routes.js
-static/app.js
-static/app-stable-20261124.js
-static/app-parallel-twin-20261125.js
-templates/index.html
