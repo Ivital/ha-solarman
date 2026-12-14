@@ -144,6 +144,15 @@
     const values=records.slice(0,3).map(r=>Number(r.value)/1000),total=Number(records[3].value)/1000,sum=values.reduce((a,b)=>a+b,0);
     return {state:"available",count,expected:4,at,values,sum,total,residual:sum-total};
   }
+  // Same-frame branch comparisons only. External CT and GEN are MASTER
+  // reports; Output/UPS/Load are different boundaries, never additive.
+  function sitePhaseMatrix(site,route,now=Date.now()){
+    const groups=route==="load"?["load_consumption","output","ups"]:
+      route==="grid"?["grid","internal_ct","external_ct"]:null;
+    if(!groups)return [];
+    return [1,2].flatMap(slot=>groups.filter(name=>name!=="external_ct"||slot===1)
+      .map(name=>({slot,name,...sitePhaseEvidence(site,slot,name,now)})));
+  }
   function siteCurrentEvidence(site,slot,name,now=Date.now()){
     const fail={state:"incomplete",count:0,expected:3};
     if(site?.state!=="available"||site.contract_version!==1||!site.batch_id||!["internal_ct_current","external_ct_current"].includes(name))return fail;
@@ -3065,11 +3074,26 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
         }
       }
     }
-    const residual=type==="grid"?sitePhaseEvidence(siteReport,sourceSlot,"grid"):phaseResidual(next,phaseKeys,totalKey);
+    const matrix=sitePhaseMatrix(siteReport,type);
+    const residual=["grid","load"].includes(type)?matrix.find(r=>r.slot===sourceSlot&&r.name===(type==="load"?"load_consumption":"grid")):phaseResidual(next,phaseKeys,totalKey);
     diagnostics.dataset.phaseResidualState=residual.state;
     diagnostics.appendChild(element("p","","Локальний контроль ΣL1–L3: "+(residual.state==="available"?"сума "+number(residual.sum)+" кВт · звіт "+number(residual.total)+" кВт · різниця "+number(residual.residual)+" кВт · "+time(residual.at):evidenceLabel(residual))));
+    if(type==="load"||type==="grid"){
+      const labels={load_consumption:"Load Consumption",output:"Output",ups:"UPS",grid:"Grid",
+        internal_ct:"Внутрішні CT",external_ct:"Зовнішні CT"};
+      for(const r of matrix){
+        // MASTER local residual, UPS and CT are already shown below.
+        if(r.slot===1&&(type==="load"?["load_consumption","ups"].includes(r.name):true))continue;
+        const row=element("p","","Deye №"+r.slot+" · "+labels[r.name]+" · "+
+          (r.state==="available"?"Σ "+pretty(r.sum,3)+" кВт · звіт "+pretty(r.total,3)+" кВт · сума фаз мінус звіт "+pretty(r.residual,3)+" кВт · "+time(r.at):evidenceLabel(r)));
+        row.dataset.phaseBranch=String(r.slot);row.dataset.phaseGroup=r.name;row.dataset.phaseState=r.state;
+        if(r.state==="available"){row.dataset.phaseSum=String(r.sum);row.dataset.phaseTotal=String(r.total);row.dataset.phaseResidual=String(r.residual);row.dataset.phaseAt=r.at;}
+        diagnostics.appendChild(row);
+      }
+      if(type==="load")diagnostics.appendChild(element("p","subtle","Output, UPS та Load Consumption — окремі межі звіту; їх не додаємо одна до одної."));
+    }
     if(type==="load"){
-      const p=phaseEvidence(next,phaseKeys,"кВт"),deviation=p.state==="available"?phaseMagnitudeDeviation(p.values):null;
+      const p=residual,deviation=p.state==="available"?phaseMagnitudeDeviation(p.values):null;
       diagnostics.appendChild(element("p","","Нерівномірність модулів фазної потужності Load Consumption: "+(deviation!==null?number(deviation)+"% · "+time(p.at):p.state==="available"?"не визначається при нульовому навантаженні":evidenceLabel(p))));
       const ups=sitePhaseEvidence(siteReport,sourceSlot,"ups");
       diagnostics.appendChild(element("p","","UPS — окремий звіт, не додається до Load Consumption: "+(ups.state==="available"?"Σ "+number(ups.sum)+" кВт · звіт "+number(ups.total)+" кВт · різниця "+number(ups.residual)+" кВт · "+time(ups.at):evidenceLabel(ups))));
@@ -3664,5 +3688,5 @@ async function renderGroup(groups, title, cycle) {
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
   }
-  root.RakursEquipmentRoutes=Object.freeze({create,moduleArchive,cellMillivolts,stampOrder,currentBatteryReport,batteryCatalogState,moduleCatalogState,bmsComparison,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog,equipmentSourcePolicy,phaseEvidence,phaseResidual,sitePhaseEvidence,siteCurrentEvidence,phaseMagnitudeDeviation});
+  root.RakursEquipmentRoutes=Object.freeze({create,moduleArchive,cellMillivolts,stampOrder,currentBatteryReport,batteryCatalogState,moduleCatalogState,bmsComparison,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog,equipmentSourcePolicy,phaseEvidence,phaseResidual,sitePhaseEvidence,sitePhaseMatrix,siteCurrentEvidence,phaseMagnitudeDeviation});
 })(window);
