@@ -1124,7 +1124,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   }
   function proportions(buckets){
     const s=A.energySummary(buckets),panel=element("section","rakurs-energy-shares");
-    panel.appendChild(element("h3","",state.route==="overview"?"Контрольний профіль лічильників · V1 (без генератора)":"Надходження та використання енергії"));
+    panel.appendChild(element("h3","",state.route==="overview"?"Контроль за лічильниками":"Надходження та використання енергії"));
     panel.appendChild(element("p","subtle",s.covered?"Спільне повне покриття: "+(s.hours??s.covered)+" год · календарний період "+(s.expectedHours??s.total)+" год":"Для відсоткового розподілу недостатньо синхронних повних показів."));
     if(!s.covered){panel.classList.add("rakurs-energy-no-coverage");return panel;}
     for(const [title,sign] of [["Надходження",1],["Використання",-1]]){
@@ -1143,13 +1143,14 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const incoming=A.energyMetrics.filter(m=>m[3]===1),outgoing=A.energyMetrics.filter(m=>m[3]===-1);
     const residual=s.covered?incoming.reduce((v,[k])=>v+s.totals[k],0)-outgoing.reduce((v,[k])=>v+s.totals[k],0):null;
     const balance=element("div","rakurs-energy-share-head");add(balance,element("span","","Нев’язка енергобалансу"),element("strong","",fmt(residual)+(residual!=null&&incoming.reduce((v,[k])=>v+s.totals[k],0)>0?" · "+pretty(100*residual/incoming.reduce((v,[k])=>v+s.totals[k],0),2)+"%":"")));panel.appendChild(balance);
-    panel.appendChild(element("p","subtle","Нев’язка не є прямим виміром втрат. Цей показник обчислено лише для спільних повних інтервалів."));
-    panel.appendChild(element("p","subtle","Це баланс збережених показів, а не доказ джерела заряджання АКБ. Спільні канали — валова сума приростів обох гілок Deye. Межі можуть бути оцінені; неповні періоди не масштабуються."));
+    const method=element("details","overview-energy-method-note");
+    add(method,element("summary","","Методика розрахунку"),element("p","subtle","Профіль V1 за накопичувальними лічильниками обох Deye, без генератора. Нев’язка не є прямим виміром втрат. Показник обчислено лише для спільних повних інтервалів. Межі можуть бути оцінені; неповні періоди не масштабуються. Профіль не визначає джерело заряджання АКБ."));
+    if(state.route==="overview")panel.appendChild(method);else {method.open=true;panel.appendChild(method);}
     return panel;
   }
   async function refreshOverviewBalance(mode,value,token){
     if(!overviewBalance)return;
-    overviewBalance.replaceChildren(element("h3","","Основний енергобаланс · V2 (з генератором)"),element("p","subtle","Читання Rollup V2…"));
+    overviewBalance.replaceChildren(element("h3","","Енергобаланс"),element("p","subtle","Завантаження енергобалансу…"));
     try{
       const r=await api("/parallel/site-rollup?"+new URLSearchParams({period:mode,date:value}));
       if(!current(cycle)||token!==revision||!host.isConnected)return;
@@ -1157,11 +1158,11 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       if(r?.cache!=="persisted_v2"||r.period!==mode||r.date!==value||!s||!M?.SITE_ENERGY_KEYS)throw Error("Invalid V2 report");
       const elapsed=Number(r.elapsed_seconds),covered=Number(s.covered_seconds);
       if(!Number.isFinite(elapsed)||!Number.isFinite(covered)||covered<0||covered>elapsed)throw Error("Invalid V2 coverage");
-      overviewBalance.replaceChildren(element("h3","","Основний енергобаланс · V2 (з генератором)"));
+      overviewBalance.replaceChildren(element("h3","","Енергобаланс"));
       const pct=elapsed>0?pretty(100*covered/elapsed,2)+"%":"—";
-      overviewBalance.appendChild(element("p","subtle","Rollup V2 · сума нативних гілок мережі. Покрито "+pretty(covered/3600,3)+" із "+pretty(elapsed/3600,3)+" год ("+pct+") до "+time(r.last)+". Майбутній час не входить до знаменника."));
+      overviewBalance.appendChild(element("p","subtle","Покриття: "+pretty(covered/3600,3)+" із "+pretty(elapsed/3600,3)+" год ("+pct+") · до "+time(r.last)));
       const day=mode==="day"?s.days?.find(d=>d.date===value):null;
-      if(day?.data_end_utc)overviewBalance.appendChild(element("p","subtle","Межа готового архіву: "+time(day.data_end_utc)+". Нові виміри після цієї межі ще не враховані."));
+      if(day?.data_end_utc)overviewBalance.appendChild(element("p","subtle","Межа готового архіву: "+time(day.data_end_utc)+""));
       if(!s.totals||covered===0){overviewBalance.appendChild(element("p","subtle","Немає придатного спільного покриття. Енергія не дорівнює нулю."));return;}
       const groups=element("div","overview-balance-groups");
       for(const [title,keys,total] of [["Надходження",M.SITE_ENERGY_KEYS.slice(0,4),s.incoming_kwh],["Використання",M.SITE_ENERGY_KEYS.slice(4),s.outgoing_kwh]]){
@@ -1171,8 +1172,10 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       }
       overviewBalance.appendChild(groups);
       const residual=element("div","rakurs-energy-share-head overview-balance-total");add(residual,element("strong","","Нев’язка"),element("strong","",fmt(s.residual_kwh)+(s.residual_kwh!=null&&Number(s.incoming_kwh)>0?" · "+pretty(100*Number(s.residual_kwh)/Number(s.incoming_kwh),2)+"%":"")));overviewBalance.appendChild(residual);
-      overviewBalance.appendChild(element("p","subtle","Оцінка за спільними покритими відрізками, включно з генератором; не підсумовувати з окремим профілем лічильників. Фізичну межу і знак CT ще не підтверджено; нев’язка не є виміряними втратами."));
-    }catch(_error){if(current(cycle)&&token===revision&&host.isConnected)overviewBalance.replaceChildren(element("h3","","Основний енергобаланс · V2 (з генератором)"),createEmpty("Rollup V2 недоступний","Немає придатного звіту за вибраний період. Інший метод не підставляється."));}
+      const method=element("details","overview-energy-method-note");
+      add(method,element("summary","","Методика розрахунку"),element("p","subtle","Енергобаланс V2: оцінка за спільними покритими відрізками, включно з генератором. Мережа — сума нативних гілок. Майбутній час не входить до знаменника; нові виміри після межі готового архіву не враховані. Не підсумовувати з окремим профілем лічильників. Фізичну межу і знак CT ще не підтверджено; нев’язка не є виміряними втратами."));
+      overviewBalance.appendChild(method);
+    }catch(_error){if(current(cycle)&&token===revision&&host.isConnected)overviewBalance.replaceChildren(element("h3","","Енергобаланс"),createEmpty("Енергобаланс недоступний","Немає даних за вибраний період."));}
   }
   async function refresh(){
     if(!current(cycle)||!host.isConnected)return;
