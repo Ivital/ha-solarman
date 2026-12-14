@@ -174,7 +174,9 @@ async function renderArchive(cycle) {
   const maxSpan=systemMode?25*3600000:31*86400000;
   const validRange=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&a<b&&b-a<=maxSpan;
   const sa=Date.parse(params.get("a")),sb=Date.parse(params.get("b"));
+  const shortened=systemMode&&Number.isFinite(sa)&&Number.isFinite(sb)&&sb-sa>maxSpan;
   if(validRange(sa,sb))initial={start:sa,end:sb};
+  else if(shortened)initial={start:sb-24*3600000,end:sb};
   if(!validRange(initial.start,initial.end))initial={start:initial.end-Math.min(maxSpan,24*3600000),end:initial.end};
   let range={...initial},whole={...range},selected=focus?.stamp||params.get("t")||productCharts()?.getCursor()||null,series=[],revision=0,detailRevision=0;
   const stampKey=s=>{
@@ -255,7 +257,7 @@ async function renderArchive(cycle) {
   device.onchange=()=>{preferredDevice=device.value;updateActions();};
   function inputs(){begin.value=localValue(new Date(range.start));end.value=localValue(new Date(range.end));}
   const apply=action("Знайти в архіві",()=>{
-    const a=+parseKyiv(begin.value,false),b=+parseKyiv(end.value,true);
+    const a=+parseKyiv(begin.value,false),b=+parseKyiv(end.value,!systemMode);
     if((!systemMode&&!picker.value)||!validRange(a,b)){status.textContent=systemMode?"Системний архів: період до 25 годин.":"Оберіть показник і період до 31 доби.";return;}
     range={start:a,end:b};whole={...range};selected=null;sharedCursor(null);if(!systemMode){series=[];addSeries(picker.value,device.value);}refresh();
   });
@@ -273,6 +275,15 @@ async function renderArchive(cycle) {
   const nextPeriod=action("Наступний період",()=>shiftPeriod(1));
   const reset=action("Увесь період",()=>{range={...whole};inputs();refresh();});
   const zoom=action("Година навколо точки",()=>{if(!selected)return;const t=Date.parse(selected);const duration=Math.min(3600000,whole.end-whole.start),start=Math.max(whole.start,Math.min(t-duration/2,whole.end-duration));range={start,end:start+duration};inputs();refresh();});
+  let pendingZoom=null;
+  const commitZoom=action("Застосувати масштаб",()=>{if(!pendingZoom)return;range={...pendingZoom};inputs();refresh();});
+  commitZoom.disabled=true;
+  function stageZoom(a,b){
+    a=Math.max(range.start,Math.floor(a));b=Math.min(range.end,Math.ceil(b));
+    pendingZoom=validRange(a,b)&&(a>range.start||b<range.end)?{start:a,end:b}:null;
+    commitZoom.disabled=!pendingZoom;
+    if(pendingZoom)status.textContent="Масштаб вибрано. Застосуйте його для читання точнішої архівної вибірки.";
+  }
   const urlFor=(mode=systemMode?"system":"local")=>{
     const p=new URLSearchParams({mode,a:new Date(range.start).toISOString(),b:new Date(range.end).toISOString(),wa:new Date(whole.start).toISOString(),wb:new Date(whole.end).toISOString()});
     if(mode==="system")p.set("scope",systemScope);
@@ -356,7 +367,7 @@ async function renderArchive(cycle) {
   add(diagnostic,element("summary","","Покриття первинних записів"),element("p","subtle","Діагностика за фактичними часовими мітками до 25 годин; поріг не є доказом пропущеного опитування."),threshold,diagnosticButton,diagnosticBody);
   diagnostic.hidden=systemMode;
   if(systemMode)root.appendChild(element("p","subtle","Системний архів V2 · розрахункові спільні UTC5-інтервали; лише повні інтервали мають середню потужність. SOC доступний у локальному архіві MASTER. Фізична топологія та знаки не підтверджені."));
-  add(actions,modeSwitch,prevPeriod,nextPeriod,zoom,reset,share,download,graphDownload,engineeringDownload,cancelExport);add(root,chooser,actions,chips,status,coverage,diagnostic,plot,inspect);
+  add(actions,modeSwitch,prevPeriod,nextPeriod,zoom,commitZoom,reset,share,graphDownload);if(!systemMode)add(actions,download,engineeringDownload,cancelExport);add(root,chooser,actions,chips,status,coverage,diagnostic,plot,inspect);
   async function loadCoverage(){
     if(systemMode||range.end-range.start>25*3600000){diagnosticBody.textContent="Виберіть проміжок до 25 годин.";return;}
     const token=revision,requested=[...series],windowRange={...range},limit=threshold.value;
@@ -366,7 +377,7 @@ async function renderArchive(cycle) {
       for(let i=0;i<requested.length;i+=READ_CONCURRENCY){
         if(!current(cycle)||token!==revision)return;
         reports.push(...await Promise.all(requested.slice(i,i+READ_CONCURRENCY).map(async s=>{
-          try{return await api("/archive/series-coverage?"+new URLSearchParams({key:s.key,device:s.d,gap_seconds:limit})+"&"+rangeQuery(windowRange));}
+          try{return await api("/archive/series-coverage?"+new URLSearchParams({key:s.key,device:s.d,gap_seconds:limit})+"&"+(windowRange.end-windowRange.start===25*3600000?new URLSearchParams({start:new Date(windowRange.start).toISOString(),end:new Date(windowRange.end).toISOString()}):rangeQuery(windowRange)));}
           catch(e){return {state:"unavailable"};}
         })));
       }
@@ -468,10 +479,12 @@ async function renderArchive(cycle) {
       svg.onpointercancel=()=>{drag=null;brush.setAttribute("width",0);};
       svg.onpointerup=e=>{if(!drag)return;const f=eventX(e),g=drag.f,moved=Math.abs(e.clientX-drag.x)>10;drag=null;brush.setAttribute("width",0);
         const point=u=>Math.round(range.start+u*(range.end-range.start));
-        if(moved&&Math.abs(point(f)-point(g))>=1){range={start:point(Math.min(f,g)),end:point(Math.max(f,g))};inputs();refresh();}
-        else {const target=point(f);select(times.reduce((a,b)=>Math.abs(micros(a)-target*1000)<=Math.abs(micros(b)-target*1000)?a:b));}};
+        if(moved&&Math.abs(point(f)-point(g))>=1){stageZoom(point(Math.min(f,g)),point(Math.max(f,g)));if(pendingZoom){brush.setAttribute("x",49+Math.min(f,g)*576);brush.setAttribute("width",Math.abs(f-g)*576);}}
+        else {const target=range.start*1000+f*(range.end-range.start)*1000;
+          if(systemMode){const p=display[ids[0]].points.find(p=>micros(p.interval_start_utc)<=target&&target<micros(p.interval_end_utc));if(p)select(p.observed_at_utc);}
+          else select(times.reduce((a,b)=>Math.abs(micros(a)-target)<=Math.abs(micros(b)-target)?a:b));}};
       svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();navigate(e.key);}};
-      const modern=makeProductChart({lines:ids.map(i=>({label:series[i].label,key:series[i].key,device_key:series[i].d,slot:Number(devices.find(d=>d.device_key===series[i].d)?.slot_no||1),dashed:i%2===1,points:display[i].points.map(p=>numericValue(p.value_decimal)===null?{...p,value_decimal:null}:p)})),unit,start:range.start,end:range.end,zoom:true,calendarIntervals:systemMode,initialStamp:selected,onSelect:stamp=>select(stamp),onNavigate:key=>navigate(key),fallback:()=>svg});
+      const modern=makeProductChart({lines:ids.map(i=>({label:series[i].label,key:series[i].key,device_key:series[i].d,slot:Number(devices.find(d=>d.device_key===series[i].d)?.slot_no||1),dashed:i%2===1,points:display[i].points.map(p=>numericValue(p.value_decimal)===null?{...p,value_decimal:null}:p)})),unit,start:range.start,end:range.end,zoom:true,calendarIntervals:systemMode,initialStamp:selected,onSelect:stamp=>select(stamp),onNavigate:key=>navigate(key),onZoomChange:(a,b)=>stageZoom(a,b),fallback:()=>svg});
       if(modern)cursors.push(t=>modern.showStamp(Date.parse(t),null,t));
       plot.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
     }
@@ -482,7 +495,7 @@ async function renderArchive(cycle) {
     // interval; publish it before fetching graph/table/export data.
     if(selected&&(Date.parse(selected)<range.start||Date.parse(selected)>range.end))selected=null;
     stopExport();const token=++revision;++detailRevision;
-    display=[];times=[];cursors=[];siteReport=null;diagnosticButton.disabled=false;diagnosticBody.replaceChildren();updateActions();
+    display=[];times=[];cursors=[];siteReport=null;pendingZoom=null;commitZoom.disabled=true;diagnosticButton.disabled=false;diagnosticBody.replaceChildren();updateActions();
     plot.replaceChildren();inspect.replaceChildren();chips.replaceChildren();coverage.replaceChildren();status.textContent="Читання архіву…";download.disabled=true;graphDownload.disabled=true;engineeringDownload.disabled=true;
     for(const s of (!systemMode&&series.length>1?series:[])){const chip=action(s.label+" ×",()=>{series=series.filter(v=>v!==s);refresh();});chip.disabled=series.length===1;chip.setAttribute("aria-label","Прибрати "+s.label);chips.appendChild(chip);}
     try{
@@ -508,9 +521,9 @@ async function renderArchive(cycle) {
         coverage.appendChild(card);
       }
       const invalidTimes=loaded.reduce((n,l,i)=>n+(l.points||[]).length-display[i].points.length,0);
-      status.textContent=invalidTimes?"Записи з некоректним часом виключено з графіка: "+invalidTimes:times.length?(clippedLink?"Посилання обмежено першими "+MAX_SERIES+" серіями.":""):"За вибраний період немає записів.";download.disabled=!times.length;graphDownload.disabled=!times.length;engineeringDownload.disabled=!times.length;
+      status.textContent=invalidTimes?"Записи з некоректним часом виключено з графіка: "+invalidTimes:times.length?(shortened?"Системний режим обмежено останніми 24 годинами вибраного проміжку.":clippedLink?"Посилання обмежено першими "+MAX_SERIES+" серіями.":""):"За вибраний період немає записів.";download.disabled=!times.length;graphDownload.disabled=!times.length;engineeringDownload.disabled=!times.length;
       if(!times.length)return;
-      draw();await select(selected&&Date.parse(selected)>=range.start&&Date.parse(selected)<=range.end?selected:times.at(-1));
+      draw();await select(selected&&(systemMode?times.includes(selected):Date.parse(selected)>=range.start&&Date.parse(selected)<=range.end)?selected:times.at(-1));
     }catch(e){if(current(cycle)&&token===revision)status.textContent="Архів недоступний: "+e.message;}
   }
   await refresh();
