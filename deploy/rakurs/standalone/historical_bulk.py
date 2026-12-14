@@ -216,13 +216,14 @@ def partition_occupied(cur,frame,strict,bracket):
         if old is None:
             continue
         differences=[k for k in ("frame_id","poll_id") if old[k]!=frame[k]]
-        differences.extend(k for k in ("mapping_revision","signal_id") if old[k]!=b[k])
+        differences.extend(k for k in ("mapping_revision","signal_id")
+                           if old[k]!=(v["mapping_revision"] if k=="mapping_revision" else b[k]))
         sample_verified=(old["quality"]=="good" and old["ingest_source"]=="rakurs_verified_decoder")
         kind=("previous_revision" if differences==["mapping_revision"] and sample_verified
               else "other_occupied_evidence")
         protected.append({"field_id":b["field_id"],"field_key":b["field_key"],
                           "kind":kind,"differences":differences,
-                          "existing":old,"proposed_revision":b["mapping_revision"],
+                          "existing":old,"proposed_revision":v["mapping_revision"],
                           "proposed_frame_id":frame["frame_id"],"proposed_poll_id":frame["poll_id"],
                           "proposed_signal_id":b["signal_id"],"proposed_raw_words":v["words"],
                           "proposed_value_decimal":v["value_decimal"],
@@ -282,7 +283,7 @@ def apply_frame(db,item,protected=None):
                     chunk=bracket[offset:offset+16]
                     args=tuple(x for b,v in chunk for x in (
                         frame["frame_id"],b["field_id"],frame["device_id"],frame["poll_id"],
-                        frame["captured_at_utc"],b["mapping_revision"],retro.POLICY,encoded))
+                        frame["captured_at_utc"],v["mapping_revision"],retro.POLICY,encoded))
                     cur.execute("INSERT INTO rakurs_historical_replay_evidence "
                         "(frame_id,field_id,device_id,poll_id,observed_at_utc,mapping_revision,policy,proof_json,replayed_at_utc) VALUES "+
                         ",".join(["(%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP(6))"]*len(chunk)),args)

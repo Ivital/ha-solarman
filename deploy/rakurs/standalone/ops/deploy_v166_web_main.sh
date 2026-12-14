@@ -20,7 +20,7 @@ load_plan(){
     INCIDENT_STORE=0
     for entry in "${FILES[@]}"; do
         case "$entry" in
-            app.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
+            app.py|verified_decode.py|energy_integral_audit.py|historical_replay.py|historical_bulk.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             alert_monitor.py)
                 # This one transition has its own timer quiescence, state backup
                 # and rollback below. Never accept a different worker by name.
@@ -56,7 +56,7 @@ load_plan(){
                 [[ "$(gituser rev-parse "$target:$entry")" == 1b912325c08bd0265d5f85b1e438884247da32cb ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 echo "CI_ONLY_NOT_DEPLOYED=$entry"
                 continue ;;
-            docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service") continue ;;
+            docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service") continue ;;
         esac
         [[ "$entry" == "$PREFIX/"* ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
         printf '%s\n' "${FILES[@]}" | grep -Fxq "${entry#"$PREFIX/"}" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }

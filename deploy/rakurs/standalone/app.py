@@ -345,7 +345,7 @@ def current_selected_signal_rows(device_id, keys=None):
         "JOIN rakurs_parallel_members pm ON pm.device_id=b.device_id "
         "AND pm.member_kind='physical' AND pm.member_verified=1 AND pm.transport_verified=1 "
         "JOIN rakurs_decoded_evidence e ON e.device_id=b.device_id AND e.field_id=b.field_id "
-        "AND e.signal_id=s.id AND e.mapping_revision=b.mapping_revision "
+        "AND e.signal_id=s.id AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) "
         "AND e.observed_at_utc=m.observed_at_utc "
         "JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
         "AND fs.observed_at_utc=e.observed_at_utc AND fs.quality='good' "
@@ -553,7 +553,7 @@ def telemetry_observations():
                 "STRAIGHT_JOIN rakurs_decoder_bindings b FORCE INDEX(uq_decoder_signal) ON b.device_id=m.device_id AND b.signal_id=s.id "
                 "AND b.enabled=1 AND b.serial_number=%s "
                 "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=b.device_id AND e.field_id=b.field_id "
-                "AND e.observed_at_utc=m.observed_at_utc AND e.signal_id=s.id AND e.mapping_revision=b.mapping_revision "
+                "AND e.observed_at_utc=m.observed_at_utc AND e.signal_id=s.id AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) "
                 "STRAIGHT_JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
                 "AND fs.observed_at_utc=e.observed_at_utc AND fs.quality='good' "
                 "AND fs.ingest_source='rakurs_verified_decoder' AND fs.value_decimal IS NOT NULL "
@@ -1376,7 +1376,7 @@ def bms_report_history():
         "SELECT /*+ MAX_EXECUTION_TIME(2500) */ m.observed_at_utc,m.value_decimal,m.value_text,"
         "e.frame_id,e.poll_id,e.mapping_revision,"
         "CASE WHEN m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
-        "AND e.mapping_revision=b.mapping_revision AND e.signal_id <=> b.signal_id "
+        "AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) AND e.signal_id <=> b.signal_id "
         "AND p.slave_id=%s AND p.transport IN ('gateway','modbus-tcp') "
         "AND p.status='complete' AND p.quality='good' AND p.request_count=p.response_count "
         "AND p.response_count>0 AND p.exception_count=0 "
@@ -1480,7 +1480,7 @@ def physical_metadata_reports(device_id,keys):
         "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
         "STRAIGHT_JOIN rakurs_parallel_members p ON p.device_id=d.id "
         "STRAIGHT_JOIN rakurs_decoded_evidence e FORCE INDEX (PRIMARY) ON e.device_id=m.device_id AND e.field_id=m.field_id "
-        "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
+        "AND e.observed_at_utc=m.observed_at_utc AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) "
         "AND e.signal_id <=> b.signal_id "
         "STRAIGHT_JOIN rakurs_modbus_frames rf FORCE INDEX (PRIMARY) ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
         "AND rf.device_id=e.device_id AND rf.captured_at_utc=e.observed_at_utc "
@@ -1801,8 +1801,8 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
            "AND p.quality='good' AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
            "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
            "WHERE e.device_id=m.device_id AND e.field_id=m.field_id "
-           "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
-           "AND e.signal_id <=> b.signal_id)")
+           "AND e.observed_at_utc=m.observed_at_utc AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) "
+           "AND e.signal_id <=> b.signal_id")
     where=(" FROM rakurs_modbus_fields k "
            "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.field_id=k.id AND b.device_id=%s "
            "AND b.enabled=1 AND b.signal_id IS NULL "
@@ -1822,7 +1822,8 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
     select=("SELECT m.observed_at_utc,m.value_decimal,CAST(m.raw_registers_json AS CHAR) AS raw_value,"
             "m.quality,%s AS unit")
     if engineering:
-        select+=(",m.ingest_source,b.mapping_revision AS mapping_revision,"
+        select+=(",m.ingest_source,(SELECT e.mapping_revision"+evidence+
+                 " ORDER BY e.frame_id,e.poll_id LIMIT 1) AS mapping_revision,"
                  "(SELECT JSON_OBJECT('field_id',e.field_id,'frame_id',e.frame_id,'poll_id',e.poll_id,"
                  "'mapping_revision',e.mapping_revision)"+evidence+
                  " ORDER BY e.frame_id,e.poll_id LIMIT 1) AS archive_reference")
@@ -5322,7 +5323,7 @@ def physical_field_reports(devices, include_generator=False):
         "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.device_id=d.id AND b.field_id=f.id "
         "AND b.enabled=1 AND b.serial_number=d.serial_number "
         "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
-        "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
+        "AND e.observed_at_utc=m.observed_at_utc AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) "
         "AND e.signal_id <=> b.signal_id "
         "STRAIGHT_JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
         "AND rf.device_id=e.device_id AND rf.captured_at_utc=e.observed_at_utc "
@@ -5400,7 +5401,7 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
         "STRAIGHT_JOIN rakurs_parallel_members pm ON pm.device_id=b.device_id "
         "AND pm.member_kind='physical' AND pm.member_verified=1 AND pm.transport_verified=1 "
         "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=b.device_id AND e.field_id=b.field_id "
-        "AND e.signal_id=s.id AND e.mapping_revision=b.mapping_revision AND e.observed_at_utc=m.observed_at_utc "
+        "AND e.signal_id=s.id AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) AND e.observed_at_utc=m.observed_at_utc "
         "STRAIGHT_JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id "
         "AND fs.observed_at_utc=e.observed_at_utc AND fs.quality='good' "
         "AND fs.ingest_source='rakurs_verified_decoder' AND fs.value_decimal IS NOT NULL "
@@ -6198,7 +6199,7 @@ def latest_modbus_fields(device_id,*,field_key=None):
         "AND p.member_verified=1 AND p.transport_verified=1 THEN 1 ELSE 0 END AS binding_active,"
         "CASE WHEN b.enabled=1 AND d.serial_number=b.serial_number AND p.member_kind='physical' "
         "AND p.member_verified=1 AND p.transport_verified=1 AND m.quality='good' "
-        "AND m.ingest_source='rakurs_verified_decoder' AND e.mapping_revision=b.mapping_revision "
+        "AND m.ingest_source='rakurs_verified_decoder' AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) "
         "AND e.signal_id <=> b.signal_id "
         "AND rp.slave_id=p.modbus_address AND rp.transport IN ('gateway','modbus-tcp') "
         "AND rp.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
