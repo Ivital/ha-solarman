@@ -1457,15 +1457,15 @@ def physical_metadata_reports(device_id,keys):
         return {}
     if len(ids)!=len(catalog) or len({r["field_key"] for r in catalog})!=len(catalog):
         raise ValueError("Ambiguous metadata catalog")
-    pf_ids={r["id"] for r in catalog if r["field_key"]=="p3_0180"}
+    current_status_ids={r["id"] for r in catalog if r["field_key"] in ("p3_0149","p3_0180")}
     branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.value_text,"
             "x.quality,x.observed_at_utc,x.ingest_source FROM rakurs_modbus_field_samples x "
             "FORCE INDEX (PRIMARY) WHERE x.device_id=%s AND x.field_id=%s "
             "{accepted_filter}"
             "ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_metadata")
-    # PF is a current local report, unlike last-accepted BMS metadata.
+    # Grid bit and PF are current local reports, not last-accepted metadata.
     # Choose the newest row even if bad or imported, then test evidence.
-    source="FROM ("+" UNION ALL ".join(branch.format(accepted_filter="" if fid in pf_ids else
+    source="FROM ("+" UNION ALL ".join(branch.format(accepted_filter="" if fid in current_status_ids else
         "AND x.quality='good' AND x.ingest_source='rakurs_verified_decoder' ") for fid in ids)+") AS m "
     params=tuple(v for fid in ids for v in (device_id,fid))+tuple(fields)
     data=rows(
@@ -1519,6 +1519,23 @@ def physical_metadata_reports(device_id,keys):
                              ingest_source=item["ingest_source"],metadata_report=True,
                              report_only=True,sign_verified=False,last_accepted_report=True,
                              aggregation_verified=False,source_field="p3_0119")
+            continue
+        if key=="grid_status":
+            from .archive_integrity import selected_words
+            if (item.get("field_unit") is not None or item.get("binding_fc")!=3 or
+                    selected_words(dict(item,binding_active=1))!=[552] or raw is not None or
+                    type(item.get("age_us")) is not int or not 0<=item["age_us"]<=120000000 or
+                    value is None):
+                continue
+            try:
+                bit=Decimal(str(value))
+                if not bit.is_finite() or bit not in (0,1):continue
+            except (ValueError,TypeError,ArithmeticError):
+                continue
+            result[key]=dict(signal_key=key,value_decimal=None,raw_value="Біт: "+str(int(bit)),unit="",
+                quality=item["quality"],observed_at_utc=item["observed_at_utc"],
+                ingest_source=item["ingest_source"],metadata_report=True,report_only=True,
+                source_field="p3_0149",physical_state_verified=False,aggregation_verified=False)
             continue
         if key=="grid_power_factor":
             from .archive_integrity import selected_words
@@ -1574,8 +1591,8 @@ def latest():
     # Shared BMS metadata is obtained only by the proven metadata path;
     # skip unrelated legacy signal history lookup entirely for these keys.
     shared_metadata={"bms_current","battery_alarm","battery_fault","battery_bms_type"}
-    # PF may only come from the current exact local field report, not a legacy signal.
-    signal_keys=tuple(k for k in keys if k not in shared_metadata and k!="grid_power_factor")
+    # Grid status and PF may only come from current exact local field reports.
+    signal_keys=tuple(k for k in keys if k not in shared_metadata and k not in ("grid_power_factor","grid_status"))
     found = {item["signal_key"]:serialize(item)
              for item in timed_stage("latest_signals",current_selected_signal_rows,device_id,signal_keys)} if signal_keys else {}
     for key,item in timed_stage("latest_metadata",physical_metadata_reports,device_id,keys).items():
@@ -3634,7 +3651,7 @@ def energy_period(anchor, period):
     return start.astimezone(timezone.utc).replace(tzinfo=None)
 
 
-def daily_pv_readings(device_id, start, anchor):
+def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
     """One bounded SQL statement instead of one request per Kyiv calendar day.
 
     Keep the latest non-NULL actual reading, including zero. The lower and
@@ -3644,11 +3661,14 @@ def daily_pv_readings(device_id, start, anchor):
     local = start.replace(tzinfo=timezone.utc).astimezone(zone).replace(
         hour=0, minute=0, second=0, microsecond=0)
     bounds = []
+    calendar_bounds={}
     while local.astimezone(timezone.utc).replace(tzinfo=None) <= anchor:
         following = local + timedelta(days=1)
         lower = max(start, local.astimezone(timezone.utc).replace(tzinfo=None))
         upper = following.astimezone(timezone.utc).replace(tzinfo=None)
-        bounds.append((local.date().isoformat(), lower, upper))
+        day=local.date().isoformat()
+        bounds.append((day, lower, upper))
+        calendar_bounds[day]=(local.astimezone(timezone.utc).replace(tzinfo=None),upper)
         local = following
     if not bounds:
         return []
@@ -3657,6 +3677,34 @@ def daily_pv_readings(device_id, start, anchor):
         "SELECT %s AS day,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi"
         for _ in bounds)
     params = tuple(x for item in bounds for x in item)
+    if details:
+        now=datetime.now(timezone.utc).replace(tzinfo=None) if now is None else now
+        result=rows("WITH bounds AS ("+sql_bounds+") "
+            "SELECT b.day,(SELECT JSON_OBJECT('value',CAST(m.value_decimal AS CHAR),"
+            "'observed_at',CAST(m.observed_at_utc AS CHAR)) FROM rakurs_signals s "
+            "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
+            "WHERE s.signal_key='pv_energy_today' AND m.quality='good' AND m.value_decimal>=0 "
+            "AND s.unit IN ('кВт·год','кВт⋅год','кВт*год','kWh','кВт·г') "
+            "AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
+            "AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 1) AS reading "
+            "FROM bounds b ORDER BY b.day",params+(device_id,min(anchor,now)))
+        by_day={item["day"]:item["reading"] for item in result}
+        out=[]
+        for day,lower,upper in bounds:
+            day_start,day_end=calendar_bounds[day]
+            state="future" if lower>now else "ongoing" if day_end>now else "partial" if lower>day_start or anchor<day_end-timedelta(microseconds=1) else "elapsed"
+            raw=by_day.get(day)
+            reading=json.loads(raw) if isinstance(raw,str) else raw
+            value=None;stamp=None
+            if reading is not None and state!="future":
+                value=Decimal(str(reading["value"]));stamp=datetime.fromisoformat(reading["observed_at"])
+                if not value.is_finite() or value<0 or not lower<=stamp<upper or stamp>min(anchor,now):
+                    raise ValueError("Invalid daily PV reading")
+            if state=="elapsed" and value is None:state="missing"
+            out.append(dict(day=day,value=value,observed_at_utc=stamp,state=state,
+                            start=lower,end=min(anchor,upper),calendar_start=day_start,calendar_end=day_end,
+                            coverage_verified=False,source="daily_counter_last_report"))
+        return out
     result = rows(
         "WITH bounds AS (" + sql_bounds + ") "
         "SELECT b.day,(SELECT m.value_decimal FROM rakurs_signals s "
@@ -3741,9 +3789,11 @@ def energy():
                        "last_at": item["last_at"], "decreases": item["decreases"],
                        "coverage_seconds": max(0,(item["last_at"]-item["first_at"]).total_seconds()),
                        "requested_seconds": max(0,(anchor-start).total_seconds())})
-    daily = daily_pv_readings(device_id, start, anchor) if period == "range" else []
+    detail=request.args.get("daily_details")=="1" and period=="range"
+    daily = daily_pv_readings(device_id,start,anchor,details=True) if detail else daily_pv_readings(device_id,start,anchor) if period=="range" else []
     return jsonify(serialize({**meta, "anchor": anchor, "start": start,
-                              "daily": daily, "counters": result, "aggregate_verified": False}))
+                              "daily": [{"day":r["day"],"value":r["value"]} for r in daily if r["value"] is not None] if detail else daily,
+                              **({"daily_details":daily} if detail else {}), "counters": result, "aggregate_verified": False}))
 
 
 @app.get("/api/v1/solar/calendar")

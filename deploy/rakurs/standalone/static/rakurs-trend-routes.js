@@ -254,6 +254,10 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
   const controls=element("div","product-analytics-controls");
   const selector=element("select","");selector.setAttribute("aria-label","Показник порівняння");
   const keys=[["pv_power","Генерація PV","кВт"],["load_power","Навантаження","кВт"],["battery_power","Потужність АКБ","кВт"],["battery_soc","SOC","%"],["grid_power","Мережа","кВт"],["output_power","Вихід інвертора","кВт"],["inverter_temperature","Температура","°C"],["pv1_power","MPPT 1","кВт"],["pv2_power","MPPT 2","кВт"],["grid_l1_voltage","Напруга L1","В"],["grid_l2_voltage","Напруга L2","В"],["grid_l3_voltage","Напруга L3","В"],["output_l1_voltage","Вихідна напруга L1","В"],["output_l2_voltage","Вихідна напруга L2","В"],["output_l3_voltage","Вихідна напруга L3","В"],["output_frequency","Вихідна частота","Гц"],["output_l1_current","Струм L1","А"],["output_l2_current","Струм L2","А"],["output_l3_current","Струм L3","А"]];
+  // Only local numeric channels; never compare MASTER-only CT/BMS/GEN
+  // as though they were independent physical sources on both inverters.
+  const localMetric=k=>/^(?:pv[12]_(?:power|voltage|current)|grid_l[123]_(?:voltage|power|current)|ct[123]_(?:power|current)|load_(?:consumption_)?l[123]_(?:power|voltage|current)|output_l[123]_(?:voltage|power|current)|grid_frequency|output_frequency|inverter_temperature|inverter_power|battery_voltage|battery_current|battery_temperature)$/.test(k);
+  for(const signal of state.verified||[])if(localMetric(signal.signal_key)&&signal.unit&&!keys.some(x=>x[0]===signal.signal_key))keys.push([signal.signal_key,signal.label_uk||signal.signal_key,signal.unit]);
   for(const [key,label] of keys){const opt=element("option","",label);opt.value=key;selector.appendChild(opt);}
   selector.value="pv_power";
   add(controls,selector);const body=element("div","product-comparison-grid");
@@ -276,7 +280,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
     const mode=paired?"physical_batch_v1":aligned?"common_bucket_mean":"independent_archive";
     const cancelled=()=>!current(cycle)||token!==requestNo;
     const M=root.RakursV7Model;
-    const tracker=/^pv([12])_power$/.exec(metric[0]);
+    const tracker=/^pv([12])_(?:power|voltage|current)$/.exec(metric[0]);
     let selectedDevices=devices;
     if(tracker){
       // Only an explicit MPPT selection needs the passport. Keep other charts independent.
@@ -310,7 +314,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
         return M.commonHistoryRows({[ch]:report[source]},metric[0]);
       });
     }
-    const history=paired||aligned?common().then(rows=>rows.map(value=>({status:"fulfilled",value})),reason=>selectedDevices.map(()=>({status:"rejected",reason}))):Promise.allSettled(selectedDevices.map(d=>api("/history/range?device="+encodeURIComponent(d.device_key)+"&key="+metric[0]+"&start="+encodeURIComponent(new Date(start).toISOString())+"&end="+encodeURIComponent(new Date(end).toISOString().replace(/Z$/,"999Z"))+"&resolution=auto")));
+    const history=paired||aligned?common().then(rows=>rows.map(value=>({status:"fulfilled",value})),reason=>selectedDevices.map(()=>({status:"rejected",reason}))):Promise.allSettled(selectedDevices.map(d=>api("/history/range?device="+encodeURIComponent(d.device_key)+"&key="+metric[0]+"&"+rangeQuery({start,end})+"&resolution=auto")));
     const forecastRequest=metric[0]==="pv_power" && end>=Date.now()-3600000 && start<Date.now()+72*3600000
       ?api("/solar-forecast").catch(()=>null):Promise.resolve(null);
     const [results,data]=await Promise.all([history,forecastRequest]);
@@ -321,7 +325,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
     const card=element("article","product-comparison-card product-comparison-full");
     card.dataset.historyMode=mode;
     if(tracker)card.dataset.mppt=tracker[1];
-    if(!paired&&!aligned&&selectedDevices.length>1)card.appendChild(element("p","subtle","Час вимірювань може відрізнятися."));
+    if(!paired&&!aligned&&selectedDevices.length>1)card.appendChild(element("p","subtle","Локальні звіти обох Deye; час вимірювань може відрізнятися."));
     // Attribute only measured inverter series. Forecasts and site totals have separate scopes.
     const lines=selectedDevices.map((d,i)=>({label:deviceLabel(d,i),key:metric[0],slot:Number(d.slot_no),device_key:d.device_key,points:results[i].status==="fulfilled"?(results[i].value.points||[]):[],failed:results[i].status!=="fulfilled"}));
     const units=[...new Set(lines.flatMap(l=>l.points.map(p=>p.unit).filter(Boolean)))];
@@ -350,7 +354,7 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
     const token=++energyNo,selectedPeriod=period.value,range={...ranges.analysis};
     const calendar=["day","month","year"].includes(selectedPeriod);
     const day=localValue(new Date(range.end)).slice(0,10);
-    const query=selectedPeriod==="range"?"&"+rangeQuery(range):calendar?"&date="+day:"";
+    const query=selectedPeriod==="range"?"&"+rangeQuery(range)+"&daily_details=1":calendar?"&date="+day:"";
     const wait=element("p","subtle","Розрахунок за лічильниками…");
     totals.replaceChildren(wait);
     // A slow device counter must not block the independent V2 report.
@@ -361,17 +365,19 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
     if(selectedPeriod==="range"){
       const chart=element("article","product-comparison-card product-comparison-full");
       chart.appendChild(element("h3","","Сонячна генерація за днями · кВт·год"));
-      const readings=results.flatMap((r,i)=>r.status==="fulfilled"?(r.value.daily||[]).map(day=>({...day,label:deviceLabel(devices[i],i)})):[]);
-      const peak=Math.max(1,...readings.map(r=>Number(r.value)));
+      const readings=results.flatMap((r,i)=>r.status==="fulfilled"?(r.value.daily_details||r.value.daily||[]).map(day=>({...day,label:deviceLabel(devices[i],i)})):[]);
+      const valid=row=>row.value!=null&&row.value!==""&&typeof row.value!=="boolean"&&Number.isFinite(Number(row.value))&&Number(row.value)>=0&&row.state!=="future";
+      const peak=Math.max(1,...readings.filter(valid).map(r=>Number(r.value)));
       const bars=element("div","period-bars");chart.appendChild(bars);
       for(const row of readings.sort((a,b)=>a.day.localeCompare(b.day))){
         const line=element("div","period-column"),bar=element("div","period-bar");
-        bar.style.height=(Math.max(0,Number(row.value))/peak*100)+"px";
+        const available=valid(row),stateLabel=({future:"Майбутня доба",ongoing:"Поточна доба",partial:"Частина доби",elapsed:"Завершена календарна доба",missing:"Немає запису"})[row.state]||"Покриття не визначено";
+        bar.style.height=available?(Number(row.value)/peak*100)+"px":"0px";
         const label=row.day+" · "+row.label;
-        bar.setAttribute("aria-label",label);
-        add(line,element("strong","",number(row.value)),bar,element("small","",label));bars.appendChild(line);
+        line.dataset.state=row.state||"unknown";bar.setAttribute("aria-label",label+" · "+stateLabel+(available?" · "+number(row.value)+" кВт·год":" · немає значення"));
+        add(line,element("strong","",available?number(row.value):"—"),bar,element("small","",label),element("small","subtle",stateLabel));if(row.observed_at_utc)line.title="Останній добовий звіт: "+time(row.observed_at_utc);bars.appendChild(line);
       }
-      chart.appendChild(element("p","subtle",readings.length?"Останній показ добового лічильника в кожному дні вибірки.":"Немає добових показів за цей період."));
+      chart.appendChild(element("p","subtle",readings.length?"Останній фактичний добовий звіт у межах вибірки, не підтверджений приріст енергії. Майбутні та відсутні значення не підмінюються нулями.":"Немає добових показів за цей період."));
       totals.appendChild(chart);
     }
     devices.forEach((d,i)=>{

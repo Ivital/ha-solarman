@@ -638,7 +638,7 @@
   // Product charts consume archive-shaped rows, with explicit interval
   // provenance. These are estimates, not original device records.
   function commonHistoryRows(all,key){
-    if(!["pv_power","load_power","grid_power","battery_power","battery_soc"].includes(key))
+    if(!["pv_power","load_power","grid_power","battery_power","battery_soc","generator_power"].includes(key))
       throw Error("Not a common power channel");
     const points=all?.[key==="battery_soc"?"soc":key.slice(0,-6)];
     if(!Array.isArray(points))throw Error("Common channel missing");
