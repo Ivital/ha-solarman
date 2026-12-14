@@ -37,6 +37,8 @@ def main():
                 jstests.add(path.name)
             if "static" in path.parts:
                 jstests.update(("test_rakurs_v7_model.js","test_rakurs_common_overview_history.js","test_rakurs_clarity_ui.js","test_rakurs_v172_site_history.js"))
+                if path.name=="rakurs-equipment-routes.js":
+                    jstests.add("test_rakurs_bms_source_freshness.js")
         elif ext==".sh":
             run("bash","-n",path)
         elif ext in (".yaml",".yml"):
@@ -45,6 +47,18 @@ def main():
             for line in path.read_text().splitlines():
                 if line.startswith("OnCalendar="):
                     run("systemd-analyze","calendar",line.split("=",1)[1])
+    web=Path("deploy/rakurs/standalone")
+    if any(p.is_relative_to(web/"static") or p==web/"templates/index.html" for p in paths):
+        # Fail on stale direct asset versions before merge, not only in main.
+        template=(web/"templates/index.html").read_text()
+        for name,version in re.findall(r'/static/([^"?]+)\?v=git-([a-f0-9]+)',template):
+            blob=subprocess.check_output(["git","hash-object",str(web/"static"/name)],text=True).strip()
+            if version!=blob[:16]:
+                raise ValueError(f"Stale asset cache key: {name}; expected git-{blob[:16]}")
+        aliases=[web/"static"/n for n in ("app.js","app-stable-20261124.js","app-parallel-twin-20261125.js")]
+        if any(p.read_bytes()!=aliases[0].read_bytes() for p in aliases[1:]):
+            raise ValueError("Application aliases differ")
+        print("PR_ASSET_VERSION_AND_ALIASES=PASS")
     if pytests or yaml:
         run(sys.executable,"-m","pip","install","PyYAML>=6,<7","-r","deploy/rakurs/standalone/requirements.txt")
     if yaml:
