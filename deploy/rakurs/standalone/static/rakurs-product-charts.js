@@ -636,7 +636,7 @@
    chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;
    const updateLegend=event=>{if(event.selected){legendSelection=event.selected;saveLegend(prefKey,names,legendSelection);}};
    for(const type of ["legendselectchanged","legendselected","legendunselected"])chart.on(type,updateLegend);
-   chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z){zoom={start:z.start,end:z.end};if(e.sync)syncZoom(e,zoom);}});
+   chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z){zoom={start:z.start,end:z.end};if(e.sync)syncZoom(e,zoom);config.onZoomChange?.((origin+max*zoom.start/100)/1000,(origin+max*zoom.end/100)/1000);}});
    chart.getZr().on("click",ev=>{if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY]))return;const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=pointerIndex(p[0]);if(idx>=0)pick(idx);else if(config.intervalSelection||config.calendarIntervals){show(null);if(e.sync)select(null,e);config.onSelect?.(null,NaN);}});
    chart.getZr().on("mousemove",ev=>{if(!e.sync)return;if(!chart.containPixel({gridIndex:0},[ev.offsetX,ev.offsetY])){hover(null,e);return;}const p=chart.convertFromPixel({gridIndex:0},[ev.offsetX,ev.offsetY]);const idx=pointerIndex(p[0]);if(idx>=0)hover(stamps[idx][0],e);else if(config.intervalSelection||config.calendarIntervals)hover(null,e);});
    chart.getZr().on("globalout",()=>{if(e.sync)hover(null,e);});
@@ -647,10 +647,10 @@
   host.showStamp=(ms,active,exact)=>show(exact||(Number.isFinite(ms)?new Date(ms).toISOString():null));
   host.addEventListener("keydown",ev=>{
    if(ev.target!==host||!["Home","End","ArrowLeft","ArrowRight"].includes(ev.key))return;
-   ev.preventDefault();const index=nearest(coords,micros(selected)-origin);
+   ev.preventDefault();if(config.onNavigate){config.onNavigate(ev.key);return;}const index=nearest(coords,micros(selected)-origin);
    pick(ev.key==="Home"?0:ev.key==="End"?coords.length-1:Math.max(0,Math.min(coords.length-1,index+(ev.key==="ArrowLeft"?-1:1))));
   });
-  host.resetZoom=()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});if(e.sync)syncZoom(e,{start:0,end:100});};
+  host.resetZoom=()=>{zoom=null;chart?.dispatchAction({type:"dataZoom",start:0,end:100});if(e.sync)syncZoom(e,{start:0,end:100});config.onZoomChange?.(origin/1000,end/1000);};
   host.chartInstance=()=>chart;
   const zoomBy=factor=>{
    if(!chart)return;
