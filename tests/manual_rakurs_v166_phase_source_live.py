@@ -2,7 +2,7 @@
 from decimal import Decimal as D
 from manual_rakurs_v173_derived import BASE, check, emit, main
 
-EXPECTED={"load":{(1,"output"),(2,"load_consumption"),(2,"output"),(2,"ups")},
+EXPECTED={"load":{(1,"load_consumption"),(1,"output"),(2,"load_consumption"),(2,"output"),(2,"ups")},
           "grid":{(2,"grid"),(2,"internal_ct")}}
 
 def accept(page,responses):
