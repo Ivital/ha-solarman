@@ -1603,7 +1603,13 @@ def run():
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();return o.grid.length===2&&o.series.filter(s=>s.id.startsWith("cursor-")&&s.markLine.data.length===1).length===2}""")
                     assert page.locator(".rv7-chart-card").bounding_box()["y"] >= page.locator(".rv7-diagram-card").bounding_box()["y"] + page.locator(".rv7-diagram-card").bounding_box()["height"]
                     if width>=1200:
-                        assert page.locator(".rv7-desktop.rv7-monitor").bounding_box()["width"]<=1121
+                        diagram=page.locator(".rv7-desktop.rv7-monitor")
+                        bounds=diagram.bounding_box()
+                        card_bounds=page.locator(".rv7-diagram-card").bounding_box()
+                        assert bounds["width"]<=1361,bounds
+                        assert bounds["x"]>=card_bounds["x"]-1,(bounds,card_bounds)
+                        assert bounds["x"]+bounds["width"]<=card_bounds["x"]+card_bounds["width"]+1,(bounds,card_bounds)
+                        assert diagram.evaluate("(el)=>el.getBoundingClientRect().width>=Math.min(1360,el.parentElement.clientWidth)-2"),"Diagram must use available width up to the approved cap"
                     assert page.locator(".rv7-chart-card").bounding_box()["width"] >= page.locator(".rv7-shell").bounding_box()["width"] - 2
                     assert page.get_by_role("button", name="Останній запис").count() == 1
                     assert page.get_by_label("Кінцева дата архіву").input_value()=="2026-11-25"
