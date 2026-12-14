@@ -805,6 +805,8 @@ class Handler(BaseHTTPRequestHandler):
                 values={k:{"value":str(i+j+1),"status":"full","first_at":a,"last_at":b} for j,k in enumerate(channels)}
                 if i==1:values["grid_export_total"].update(value=None,status="reset")
                 if i==2:values["pv2"].update(status="partial")
+                if scenario=="gen-history" and mode=="day" and i==2:
+                    values={k:{"value":None,"status":"partial"} for k in channels}
                 if scenario in ("empty","energy-empty"):
                     values={k:{"value":None,"status":"missing"} for k in channels}
                 buckets.append({"start":a,"end":b,"label":lo.strftime("%m" if mode=="year" else "%d" if mode=="month" else "%H:%M"),"local_key":lo.date().isoformat() if mode!="day" else lo.strftime("%H:%M%z"),"channels":values})
@@ -874,7 +876,7 @@ class Handler(BaseHTTPRequestHandler):
             day=args.get("date",["2026-11-25"])[0]
             opening=datetime.fromisoformat(day+"T00:00:00+02:00").astimezone(timezone.utc)
             cutoff=opening+timedelta(hours=12)
-            data_end=cutoff-timedelta(minutes=10)
+            data_end=cutoff-timedelta(minutes=10)+timedelta(microseconds=447387)
             totals={k:{"positive_kwh":v,"negative_kwh":0} for k,v in {"pv":4,"load":8,"battery":1,"grid":2,"generator":1}.items()}
             self.reply({"cache":"persisted_v2","period":"day","date":day,"first":opening.isoformat().replace("+00:00","Z"),"last":cutoff.isoformat().replace("+00:00","Z"),
                         "elapsed_seconds":43200,"scenarios":{"native_branch_sum":{"covered_seconds":39600,"totals":totals,
@@ -1403,6 +1405,17 @@ def run():
                     balance.scroll_into_view_if_needed()
                     balance.get_by_text("Межа готового архіву:",exact=False).wait_for(timeout=20000)
                     assert "91,67%" in balance.inner_text()
+                    boundary=balance.get_by_text("Межа готового архіву:",exact=False)
+                    assert "447387" not in boundary.inner_text()
+                    assert "447387" in boundary.get_attribute("title")
+                    profile=gen_page.locator(".rakurs-energy-section .product-energy-profile[data-engine=echarts]")
+                    profile.wait_for(timeout=20000)
+                    assert profile.get_attribute("data-energy-interval")=="1", profile.get_attribute("data-energy-interval")
+                    # Manual selection of the missing interval must not borrow energy.
+                    profile.evaluate("(el)=>el.selectEnergyInterval(2)")
+                    selected=gen_page.locator(".rakurs-energy-selected")
+                    assert selected.locator("strong").first.inner_text().startswith("02:00")
+                    assert selected.locator(".rakurs-energy-value strong").all_text_contents()==["—"]*6
                     assert balance.get_by_role("heading",name="Енергобаланс",exact=True).count()==1
                     method=balance.locator("details.overview-energy-method-note")
                     assert method.get_attribute("open") is None
