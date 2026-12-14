@@ -539,6 +539,21 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertIsNone(missing["observed_at_utc"])
         self.assertEqual(missing["field_key"],"missing")
 
+    def test_single_field_exact_latest_matches_full_inventory(self):
+        self.db.execute("INSERT INTO rakurs_modbus_fields VALUES(2,'missing','G','M','sensor','W','[]',0,0)")
+        load=self.ns["latest_modbus_fields"]
+        def parity():
+            all_rows=load(1)
+            for row in all_rows:
+                self.assertEqual(load(1,field_key=row["field_key"]),[row])
+            self.assertEqual(load(1,field_key="unknown"),[])
+        parity()
+        self.db.execute("INSERT INTO rakurs_modbus_field_samples VALUES(1,1,'2026-12-06T11:00:00',NULL,NULL,'bad','legacy_import')")
+        self.db.execute("INSERT INTO rakurs_modbus_field_samples VALUES(2,1,'2026-12-06T12:00:00',9999,NULL,'good','legacy_import')")
+        parity()
+        self.assertIsNone(load(1,field_key="p3_0211")[0]["value_decimal"])
+        self.assertEqual(load(1,field_key="p3_0211")[0]["quality"],"bad")
+
     def test_v118_counter_joined_evidence_matches_reference(self):
         source=ast.parse((APP.parent/"counter_estimates.py").read_text(encoding="utf-8"))
         node=next(n for n in source.body if isinstance(n,ast.FunctionDef)
