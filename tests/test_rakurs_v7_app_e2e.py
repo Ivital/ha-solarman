@@ -3760,6 +3760,9 @@ def run():
                                         ['auto','scroll'].includes(s.overflowX);
                                     }"""),(w,theme,box.get_attribute("class"))
                         page.set_viewport_size({"width":width,"height":height})
+                        quality.locator("summary").click()
+                        table.locator("summary").click()
+                        page.wait_for_function("localStorage.getItem('rakurs.overview.energy-quality.open')==='0'")
                         print("RAKURS_OVERVIEW_OPEN_TABLE_RESIZE_CONTAINMENT=PASS")
                     section.locator(".product-energy-profile").focus()
                     page.keyboard.press("Home")
