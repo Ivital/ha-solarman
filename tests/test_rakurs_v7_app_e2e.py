@@ -2580,7 +2580,7 @@ def run():
                         if route=="pv":
                             panel=page.locator(".solar-analysis")
                             if width<761:
-                                panel.locator("summary").click()
+                                panel.locator(".solar-calendar > summary").click()
                             chosen=panel.get_by_role("button",name="2026-11-24 · 18 кВт·год · неповне погодинне покриття")
                             chosen.click()
                             page.locator(".solar-tabs").get_by_role("button",name="MPPT і параметри",exact=True).click()
