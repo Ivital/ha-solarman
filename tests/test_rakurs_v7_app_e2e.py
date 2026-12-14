@@ -272,6 +272,18 @@ class Handler(BaseHTTPRequestHandler):
                     for i,d in enumerate((D1,D2),1)]}
                 if args.get("paired")==["1"]:
                     data["paired_snapshot"]=paired
+                # The canonical frame report is deliberately different from
+                # the independent /latest fixture (1.4 versus 1.5 kW MASTER).
+                if self.server.load_phase_fixture and args.get("site")==["1"] and scenario=="paired-live":
+                    site_devices=[]
+                    for d in paired["devices"]:
+                        fields=d["fields"]
+                        p=[fields[f"p3_{n:04d}"] for n in (208,209,210)]
+                        total=fields["p3_0211"]
+                        site_devices.append(dict(slot=d["device_id"],groups={"load_consumption":{
+                            "phases":p,"total":total,"same_frame":True,"physical_boundary_verified":False}}))
+                    data["site_measurement"]={"state":"available","contract_version":1,
+                        "batch_id":paired["batch_id"],"devices":site_devices}
                 self.reply(data)
             elif scenario in {"twin-down","both-down","d2-down"}:
                 self.reply({"error":"API offline"},503)
@@ -1692,6 +1704,10 @@ def run():
                 office=local_diag.locator('[data-site-metric="office"]')
                 assert "L1 1 кВт · L2 0,5 кВт · L3 1,374 кВт" in office.inner_text()
                 assert "звіт 1,5 кВт" in local_diag.inner_text()
+                canonical=local_diag.locator('[data-phase-branch="1"][data-phase-group="load_consumption"]')
+                assert canonical.get_attribute("data-phase-state")=="available"
+                assert abs(float(canonical.get_attribute("data-phase-total"))-1.4)<1e-9
+                assert "не доказ спільного кадру" in local_diag.inner_text()
                 server.scenario="paired-invalid"
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('Немає узгодженого пакета'))""",timeout=20000)
                 assert live_page.evaluate("""()=>savedCatalog!==null&&savedCatalog===document.querySelector('.product-metric-catalog')""")
@@ -1699,6 +1715,8 @@ def run():
                 assert office.count()==0 and local_diag.get_attribute("data-batch")==""
                 assert "Немає узгодженого пакета" in shared_row.inner_text()
                 assert "звіт 1,5 кВт" in local_diag.inner_text()
+                assert canonical.get_attribute("data-phase-state")=="incomplete"
+                assert canonical.get_attribute("data-phase-total") is None
                 server.load_phase_fixture=False
                 print("RAKURS_V166_LOCAL_LOAD_TOTAL_SOURCE=PASS")
                 history=live_page.locator(".product-equipment-history")
