@@ -1431,11 +1431,58 @@
       playbackSpeed:[600,1200,2400].includes(p.playbackSpeed)?p.playbackSpeed:1200
     };
   }
+  // Existing server forecast: whole UTC hours; each kw is the mean
+  // estimated power of that hour. Do not extend a missing forecast hour.
+  const forecastDayFmt=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"});
+  function forecastDay(t){const p=Object.fromEntries(forecastDayFmt.formatToParts(new Date(t)).map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day;}
+  function uiForecastDays(data,now){
+    const invalid={state:"unavailable",days:[],hours:[],updated:null};
+    if(!Number.isFinite(now)||!["available","weather_only"].includes(data?.state))return invalid;
+    const updated=Date.parse(data.updated_at_utc);
+    if(!Number.isFinite(updated)||updated>now+60000)return invalid;
+    // Open-Meteo server cache TTL is 1800 seconds. MET Norway honors
+    // HTTP Expires/304 on server and returns no stale fallback after errors.
+    const stale=data.provider==="Open-Meteo"&&now-updated>=1800000;
+    const today=forecastDay(now),tomorrow=new Date(today+"T12:00:00Z");tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
+    const dates=[today,tomorrow.toISOString().slice(0,10)],validSlotRows=rows=>{
+      const out=new Map(),duplicates=new Set();
+      for(const h of Array.isArray(rows)?rows:[]){
+        const a=Date.parse(h.start_utc),z=Date.parse(h.end_utc);
+        if(!Number.isFinite(a)||!Number.isFinite(z)||z-a!==3600000||a%3600000!==0||a<now||!dates.includes(forecastDay(a)))continue;
+        if(out.has(a)){duplicates.add(a);continue;}
+        out.set(a,h);
+      }
+      for(const a of duplicates)out.delete(a);
+      return out;
+    };
+    const weather=validSlotRows(data.weather?.hours),arrayMaps=[1,2].map(slot=>{
+      const rows=(Array.isArray(data.arrays)?data.arrays:[]).filter(a=>Number(a.slot)===slot);
+      return rows.length===1?validSlotRows(rows[0].hours):new Map();
+    });
+    const keys=[...new Set([...weather.keys(),...arrayMaps.flatMap(m=>[...m.keys()])])].sort((a,b)=>a-b);
+    const power=(m,t)=>{const n=NUM(m.get(t)?.kw);return n!==null&&n>=0?n:null;};
+    const hours=keys.map(t=>{const pv1=power(arrayMaps[0],t),pv2=power(arrayMaps[1],t);return {start:t,end:t+3600000,pv1,pv2,total:pv1!==null&&pv2!==null?pv1+pv2:null};});
+    const field=(rows,key)=>rows.map(h=>NUM(h[key])).filter(v=>v!==null);
+    const sum=v=>v.length?v.reduce((a,b)=>a+b,0):null,mean=v=>v.length?sum(v)/v.length:null,max=v=>v.length?Math.max(...v):null,min=v=>v.length?Math.min(...v):null;
+    const days=dates.map(date=>{
+      const expected=[];const utc=Date.parse(date+"T00:00:00Z");
+      for(let t=utc-6*3600000;t<utc+30*3600000;t+=3600000)if(forecastDay(t)===date)expected.push(t);
+      const remaining=expected.filter(t=>t>=now).length,rows=[...weather].filter(([t])=>forecastDay(t)===date).map(([,h])=>h);
+      const dailyHours=hours.filter(h=>forecastDay(h.start)===date);
+      const temp=field(rows,"temperature_2m"),cloud=field(rows,"cloud_cover"),precip=field(rows,"precipitation"),wind=field(rows,"wind_speed_10m"),snow=field(rows,"snowfall"),gti=field(rows,"global_tilted_irradiance");
+      const pv1=dailyHours.map(h=>h.pv1).filter(v=>v!==null),pv2=dailyHours.map(h=>h.pv2).filter(v=>v!==null),common=dailyHours.map(h=>h.total).filter(v=>v!==null);
+      return {date,expected:expected.length,remaining,weatherHours:rows.length,pv1Hours:pv1.length,pv2Hours:pv2.length,commonHours:common.length,
+        tempMin:min(temp),tempMax:max(temp),cloud:mean(cloud),precip:sum(precip),wind:max(wind)===null?null:max(wind)/3.6,snow:sum(snow),gti:sum(gti)===null?null:sum(gti)/1000,
+        coverage:{temp:temp.length,cloud:cloud.length,precip:precip.length,wind:wind.length,snow:snow.length,gti:gti.length},
+        pv1:sum(pv1),pv2:sum(pv2),total:sum(common)};
+    });
+    return {state:stale||!keys.length?"stale":"available",days,hours,updated,provider:data.provider||null};
+  }
   function overviewModulePreferences(input){
     const p=input&&typeof input==="object"&&!Array.isArray(input)?input:{};
-    return {order:p.order==="energy-first"?"energy-first":"weather-first",
+    return {order:p.order==="weather-first"?"weather-first":"energy-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
