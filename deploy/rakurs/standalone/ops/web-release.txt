@@ -1,2 +1,3 @@
-base=50e2227990ff8b82763ade4810dcc3d9f74d21e9
-app.py
+base=3126fd6e53cc38065fda30c7979e1fce1fb77062
+static/rakurs-v7.js
+templates/index.html
