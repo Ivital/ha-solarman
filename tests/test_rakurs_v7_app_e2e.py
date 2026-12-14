@@ -366,9 +366,11 @@ class Handler(BaseHTTPRequestHandler):
                     values[k]={**v,"observed_at_utc":stamp}
                     if mode=="prior":
                         values[k]["cursor_lag_us"]=lag*1000000
-                    if scenario=="dense" and k=="output_power":
-                        values[k].update(signal_key=k,quality="good",ingest_source="rakurs_verified_decoder",
-                                         archive_evidence_state="recorded" if i==1 else "missing_or_mismatched")
+                if scenario=="dense" and mode=="prior":
+                    values["output_power"]=dict(reading(3 if i==1 else 4,"кВт",at),
+                        signal_key="output_power",quality="good",ingest_source="rakurs_verified_decoder",
+                        archive_evidence_state="recorded" if i==1 else "missing_or_mismatched",
+                        cursor_lag_us=0)
                 devices.append({"device_key":d,"slot_no":i,"values":values})
             self.reply({"at":at,"data_source":"mysql","frame_mode":mode,"aggregate_verified":False,"devices":devices})
         elif path == "/api/v1/parallel/comparison":

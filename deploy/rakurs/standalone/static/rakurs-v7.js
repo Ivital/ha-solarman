@@ -428,9 +428,11 @@
    const target=branch?s("g",{"data-tracker-branch":slot+"-"+mppt,"data-connected":String(!!installed?.strings)}):svg;
    if(branch)svg.appendChild(target);
    const inv=id.startsWith("inv"),output=inv?outputs[Number(id.slice(-1))-1]:null;
-   // Use explicitly verified reported AC output for the inverter branch.
-   const reading=branch?trackerReading(snap,slot,mppt):inv?(output?.valid?output:null):id==="battery"?M.overviewReading(snap,"battery_power"):source(snap,id);
-   const direction=id==="generator"?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):inv?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):id==="battery"?M.overviewFlow(snap,"battery_power").direction:id==="grid"?M.overviewFlow(snap,"grid_power").direction:id==="load"&&(reading?.report_only||pairedEstimate(reading))?M.overviewFlow(snap,"load_power").direction:branch?(reading?.valid&&reading.number>=.05&&snap.data_state==="live"?"forward":"none"):M.pvFlow(snap,reading);
+   // An archive measurement can be displayed without authorizing motion.
+   const archiveOutput=inv&&snap.archive_pair_requested?
+    M.uiVerifiedReading(snap,Number(id.slice(-1)),"output_power",["кВт","kW","Вт","W"]):null;
+   const reading=branch?trackerReading(snap,slot,mppt):inv?(output?.valid?output:archiveOutput?.valid?archiveOutput:null):id==="battery"?M.overviewReading(snap,"battery_power"):source(snap,id);
+   const direction=id==="generator"?(reading?.valid&&reading.number!==0?(reading.number>0?"forward":"reverse"):"unknown"):inv?(output?.valid&&output.number!==0?(output.number>0?"forward":"reverse"):"unknown"):id==="battery"?M.overviewFlow(snap,"battery_power").direction:id==="grid"?M.overviewFlow(snap,"grid_power").direction:id==="load"&&(reading?.report_only||pairedEstimate(reading))?M.overviewFlow(snap,"load_power").direction:branch?(reading?.valid&&reading.number>=.05&&snap.data_state==="live"?"forward":"none"):M.pvFlow(snap,reading);
    const appearance=branch&&!installed?.strings?null:M.flowAppearance(reading,direction);
    const equipmentState=id==="grid"?exchangeState(snap,"grid_power"):id==="battery"?exchangeState(snap,"battery_power"):null;
    const gridProof=id==="grid"?M.uiPhaseState(snap,"grid").state:null;
