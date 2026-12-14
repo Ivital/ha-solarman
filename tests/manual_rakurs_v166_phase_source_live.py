@@ -12,7 +12,10 @@ def accept(page,responses):
         box.locator("[data-phase-branch]").first.wait_for(state="attached")
         rows=box.locator("[data-phase-branch]").evaluate_all("(rows)=>rows.map(r=>({...r.dataset}))")
         check({(int(r["phaseBranch"]),r["phaseGroup"]) for r in rows}==EXPECTED[route],"branch/group scope "+route)
-        check(box.get_attribute("data-phase-residual-state")=="available","primary frame "+route)
+        if route=="load":
+            check("не доказ спільного кадру" in box.inner_text(),"independent timestamp report label")
+        else:
+            check(box.get_attribute("data-phase-residual-state")=="available","primary frame "+route)
         for response in reversed(list(responses)):
             site=response.json().get("site_measurement") or {}
             if site.get("state")!="available":
