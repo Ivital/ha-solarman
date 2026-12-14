@@ -282,6 +282,50 @@ function technicalBars(label,entries){
   const modern=productCharts()?.bars({label,unit,entries:entries.map(x=>({name:x.name,value:valid.includes(x)&&x.r.value_decimal!=null?Number(x.r.value_decimal):null})),fallback:()=>svg});
   box.appendChild(modern||svg);return box;
 }
+function renderMpptYield(host,day,active){
+  const box=element("details","product-analytics mppt-yield"),out=element("div",""),run=element("button","rv7-range","Розрахувати виробіток MPPT");
+  run.type="button";
+  add(box,element("summary","","Питомий виробіток MPPT · за архівом"),
+    element("p","subtle","Інтеграл підтвердженої DC-потужності за повністю покриті завершені години; розрив до 120 с. Паспортна потужність за поточною конфігурацією. Це оцінка, не лічильник MPPT, не прогноз. Пропущений час не враховується."),run,out);
+  host.appendChild(box);
+  let revision=0;
+  box.addEventListener("toggle",()=>{if(!box.open){revision++;run.disabled=false;out.replaceChildren();}});
+  run.onclick=async()=>{
+    if(!box.open||!active())return;
+    const token=++revision;run.disabled=true;out.textContent="Читання архіву MPPT…";
+    const fmt=v=>v==null?"—":pretty(Number(v),3);
+    try{
+      const d=await api("/parallel/mppt-yield?"+new URLSearchParams({date:day,period:"day"}));
+      if(!active()||token!==revision||!box.open)return;
+      if(d.method!=="mppt_strict_completed_hour_integral_v1"||d.data_source!=="mysql"||d.date!==day||
+         d.estimated!==true||d.physical_energy_verified!==false||d.physical_topology_verified!==false||
+         d.forecast_energy!==false||d.counter_energy!==false)throw Error("contract");
+      out.replaceChildren();
+      if(!d.trackers?.length){out.appendChild(createEmpty("Оцінка недоступна","Перевірте паспорт та архів."));return;}
+      const tiles=element("div","weather-stats");
+      for(const t of d.trackers){
+        const tile=element("div","weather-stat");tile.dataset.mpptYield=t.id;tile.dataset.state=t.state;
+        tile.dataset.covered=String(t.covered_hours);tile.dataset.expected=String(t.expected_hours);
+        if(t.estimated_kwh!=null)tile.dataset.energy=String(t.estimated_kwh);
+        if(t.specific_kwh_kwp!=null)tile.dataset.specific=String(t.specific_kwh_kwp);
+        add(tile,element("small","","Deye №"+t.slot+" · MPPT "+t.mppt+" · "+fmt(t.kwp)+" кВтₚ"),
+          element("strong","",fmt(t.specific_kwh_kwp)+" кВт·год/кВтₚ"),
+          element("small","subtle",fmt(t.estimated_kwh)+" кВт·год · "+t.covered_hours+"/"+t.expected_hours+" завершених год"));
+        tiles.appendChild(tile);
+      }
+      add(out,tiles,element("p","subtle","Спільне покриття активних MPPT: "+d.common_tracker_hours+"/"+d.completed_hours+
+        " год · "+fmt(d.common_tracker_kwh)+" кВт·год · "+fmt(d.common_specific_kwh_kwp)+" кВт·год/кВтₚ"));
+      for(const r of d.inverter_comparisons||[]){
+        const row=element("p","","Deye №"+r.slot+" · спільні години "+r.common_hours+"/"+r.expected_hours+
+          " · Σ MPPT "+fmt(r.mppt_kwh)+" кВт·год · PV "+fmt(r.pv_report_kwh)+
+          " кВт·год · PV − MPPT "+fmt(r.pv_minus_mppt_kwh)+" кВт·год. Різниця не є виміряними втратами.");
+        row.dataset.mpptYieldComparison=String(r.slot);
+        out.appendChild(row);
+      }
+    }catch(_){if(active()&&token===revision&&box.open)out.replaceChildren(createEmpty("Оцінка недоступна","Не вдалося прочитати підтверджений архів."));}
+    finally{if(token===revision)run.disabled=false;}
+  };
+}
 async function loadMpptHistory(host,start,end,active){
   const title=element("h3","","Історія підключених MPPT"),body=element("div","");
   add(host,title,element("p","subtle","Останній підтверджений комплект P/U/I в кожному інтервалі до 5 хв. Три показники одного MPPT мають однаковий первинний час. Координата графіка спільна; інвертори можуть мати різні моменти вимірювання. Це вибірка, не середнє та не повний архів."),body);
@@ -412,6 +456,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
     showYield();chart.textContent="Завантаження графіка…";trackers.replaceChildren();mpptHistory.replaceChildren();
     const [start,end]=bounds(day);
     const cutoff=Math.min(end,stamps.length?Math.max(...stamps):Date.now());
+    renderMpptYield(mpptHistory,day,()=>current(cycle)&&rev===dayRevision);
     loadMpptHistory(mpptHistory,start,cutoff,()=>current(cycle)&&rev===dayRevision).catch(()=>{if(current(cycle)&&rev===dayRevision)mpptHistory.textContent="Історія MPPT недоступна.";});
     let aligned=null,failed=false;
     if(cutoff>start){
