@@ -1435,14 +1435,30 @@
   // estimated power of that hour. Do not extend a missing forecast hour.
   const forecastDayFmt=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"});
   function forecastDay(t){const p=Object.fromEntries(forecastDayFmt.formatToParts(new Date(t)).map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day;}
-  function uiForecastDays(data,now){
+  function uiForecastDays(data,now,independentPV){
     const invalid={state:"unavailable",days:[],hours:[],updated:null};
-    if(!Number.isFinite(now)||!["available","weather_only"].includes(data?.state))return invalid;
-    const updated=Date.parse(data.updated_at_utc);
-    if(!Number.isFinite(updated)||updated>now+60000)return invalid;
-    // Open-Meteo server cache TTL is 1800 seconds. MET Norway honors
-    // HTTP Expires/304 on server and returns no stale fallback after errors.
-    const stale=data.provider==="Open-Meteo"&&now-updated>=1800000;
+    if(!Number.isFinite(now))return invalid;
+    const independent=arguments.length>=3;
+    const pv=independent?independentPV:data;
+    // Weather and the independently scheduled DC model have different issue
+    // times and freshness contracts. Never relabel one with the other's time.
+    const info=(source,isIndependent)=>{
+      const stamp=Date.parse(source?.updated_at_utc);
+      const updated=Number.isFinite(stamp)&&stamp<=now+60000?stamp:null;
+      const provider=source?.provider||null;
+      let expiry=Infinity;
+      if(provider==="NOAA GFS"&&isIndependent){
+        const cycle=Date.parse(source?.model_cycle_utc);
+        if(updated===null||!Number.isFinite(cycle)||cycle>now)return {state:"unavailable",updated,provider,expiry:null};
+        expiry=Math.min(updated+32400000,cycle+64800000);
+      }else if(isIndependent&&updated!==null)expiry=updated+21600000;
+      else if(provider==="Open-Meteo"&&updated!==null)expiry=updated+1800000;
+      const declared=source?.state;
+      const valid=updated!==null&&(isIndependent?declared==="available":["available","weather_only"].includes(declared));
+      return {state:declared==="stale_or_unavailable"||(valid&&now>=expiry)?"stale":valid?"available":"unavailable",updated,provider,expiry};
+    };
+    const weatherInfo=info(data,false),pvInfo=info(pv,independent);
+    const updated=weatherInfo.updated??pvInfo.updated;
     const today=forecastDay(now),tomorrow=new Date(today+"T12:00:00Z");tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
     const dates=[today,tomorrow.toISOString().slice(0,10)],validSlotRows=rows=>{
       const out=new Map(),duplicates=new Set();
@@ -1455,8 +1471,8 @@
       for(const a of duplicates)out.delete(a);
       return out;
     };
-    const weather=validSlotRows(data.weather?.hours),arrayMaps=[1,2].map(slot=>{
-      const rows=(Array.isArray(data.arrays)?data.arrays:[]).filter(a=>Number(a.slot)===slot);
+    const weather=validSlotRows(weatherInfo.state==="available"?data?.weather?.hours:[]),arrayMaps=[1,2].map(slot=>{
+      const rows=(pvInfo.state==="available"&&Array.isArray(pv?.arrays)?pv.arrays:[]).filter(a=>Number(a.slot)===slot);
       return rows.length===1?validSlotRows(rows[0].hours):new Map();
     });
     const availableKeys=[...new Set([...weather.keys(),...arrayMaps.flatMap(m=>[...m.keys()])])].sort((a,b)=>a-b),keys=[];
@@ -1470,14 +1486,25 @@
       for(let t=utc-6*3600000;t<utc+30*3600000;t+=3600000)if(forecastDay(t)===date)expected.push(t);
       const remaining=expected.filter(t=>t>=now).length,rows=[...weather].filter(([t])=>forecastDay(t)===date).map(([,h])=>h);
       const dailyHours=hours.filter(h=>forecastDay(h.start)===date);
-      const temp=field(rows,"temperature_2m"),cloud=field(rows,"cloud_cover"),precip=field(rows,"precipitation"),wind=field(rows,"wind_speed_10m"),snow=field(rows,"snowfall"),gti=field(rows,"global_tilted_irradiance");
+      const temp=field(rows,"temperature_2m"),cloud=field(rows,"cloud_cover"),precip=field(rows,"precipitation"),wind=field(rows,"wind_speed_10m"),snow=field(rows,"snowfall"),gti=independent?field([...arrayMaps[0]].filter(([t])=>forecastDay(t)===date).map(([,h])=>h),"gti_w_m2").filter(v=>v>=0):field(rows,"global_tilted_irradiance");
       const pv1=dailyHours.map(h=>h.pv1).filter(v=>v!==null),pv2=dailyHours.map(h=>h.pv2).filter(v=>v!==null),common=dailyHours.map(h=>h.total).filter(v=>v!==null);
       return {date,expected:expected.length,remaining,weatherHours:rows.length,pv1Hours:pv1.length,pv2Hours:pv2.length,commonHours:common.length,
         tempMin:min(temp),tempMax:max(temp),cloud:mean(cloud),precip:sum(precip),wind:max(wind)===null?null:max(wind)/3.6,snow:sum(snow),gti:sum(gti)===null?null:sum(gti)/1000,
         coverage:{temp:temp.length,cloud:cloud.length,precip:precip.length,wind:wind.length,snow:snow.length,gti:gti.length},
         pv1:sum(pv1),pv2:sum(pv2),total:sum(common)};
     });
-    return {state:stale||!keys.length?"stale":"available",days,hours,updated,provider:data.provider||null};
+    const activeExpiry=(source,maps)=>{
+      const times=maps.flatMap(map=>[...map.keys()]);
+      return times.length?Math.min(source.expiry,Math.max(...times)+3600000):Infinity;
+    };
+    const expiry=Math.min(activeExpiry(weatherInfo,[weather]),activeExpiry(pvInfo,arrayMaps));
+    const stale=weatherInfo.state==="stale"||pvInfo.state==="stale";
+    return {state:keys.length?"available":stale?"stale":"unavailable",days,hours,updated,
+      provider:weatherInfo.provider??pvInfo.provider,weatherUpdated:weatherInfo.updated,pvUpdated:pvInfo.updated,
+      weatherProvider:weatherInfo.provider,pvProvider:pvInfo.provider,
+      weatherState:weather.size?"available":weatherInfo.state==="stale"?"stale":"unavailable",
+      pvState:hours.some(h=>h.pv1!==null||h.pv2!==null)?"available":pvInfo.state==="stale"?"stale":"unavailable",
+      pvPowerScope:pv?.power_scope||null,expiry:Number.isFinite(expiry)?expiry:null};
   }
   function overviewModulePreferences(input){
     const p=input&&typeof input==="object"&&!Array.isArray(input)?input:{};

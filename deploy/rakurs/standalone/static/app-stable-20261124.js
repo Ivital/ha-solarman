@@ -656,14 +656,17 @@ function renderOverviewWeather(cycle,host){
     if(overviewWeatherExpiry!==null){clearTimeout(overviewWeatherExpiry);overviewWeatherExpiry=null;}
     panel.dataset.state="loading";panel.replaceChildren(element("strong","","Погода та сонячна генерація"),element("small","subtle","Завантаження прогнозу…"));
     try{
-      const data=await api("/solar-forecast");if(!active()||token!==revision)return;
-      const model=M.uiForecastDays(data,Date.now());
+      const [weather,pv]=await Promise.allSettled([api("/solar-forecast"),api("/weather/pv-forecast?cached=1")]);if(!active()||token!==revision)return;
+      const model=M.uiForecastDays(weather.status==="fulfilled"?weather.value:null,Date.now(),pv.status==="fulfilled"?pv.value:null);
       panel.dataset.state=model.state;
       const heading=element("div","overview-weather-heading"),status=element("small","subtle",
         model.state==="available"?"Модельний прогноз · не вимірювання":model.state==="stale"?"Прогноз застарів або немає майбутніх годин":"Прогноз тимчасово недоступний");
       const retry=element("button","rv7-range","Оновити");retry.type="button";retry.onclick=refresh;
       add(heading,element("strong","","Погода та сонячна генерація"),status,retry);
-      if(model.updated!==null)heading.appendChild(element("small","subtle","Оновлено: "+M.uiTime(new Date(model.updated).toISOString())));
+      const sourceStatus={available:"доступний",stale:"застарів",unavailable:"недоступний"};
+      for(const [label,provider,stamp,sourceState] of [["Погода",model.weatherProvider,model.weatherUpdated,model.weatherState],["Прогноз PV",model.pvProvider,model.pvUpdated,model.pvState]]){
+        const row=element("small","subtle",label+": "+(provider||"—")+" · "+(sourceStatus[sourceState]||"недоступний")+(stamp!=null?" · Оновлено: "+M.uiTime(new Date(stamp).toISOString()):""));heading.appendChild(row);
+      }
       panel.replaceChildren(heading);
       if(model.state==="available"){
         const days=element("div","overview-weather-days");
@@ -693,10 +696,9 @@ function renderOverviewWeather(cycle,host){
           const graph=makeProductChart({lines:[["pv1","PV №1",M.SERIES_COLORS.pv1],["pv2","PV №2",M.SERIES_COLORS.pv2],["total","Разом",M.SERIES_COLORS.load]].map(([key,label,color])=>({key:"pv_power",label,color,forecast:true,points:hours.map(h=>({observed_at_utc:new Date(h.start).toISOString(),value_decimal:h[key],unit:"кВт",quality:"forecast"}))})),unit:"кВт",start:hours[0].start,end:hours.at(-1).end,sync:false,zoom:false,label:"Погодинний прогноз сонячної потужності"});
           if(graph){const plot=element("div","overview-forecast-plot");add(plot,element("h3","","Очікувана сонячна потужність · кВт"),graph);panel.appendChild(plot);}
         }else panel.appendChild(element("p","subtle","Прогноз PV недоступний; метеодані не замінюють прогноз виробітку."));
-        panel.appendChild(element("p","overview-weather-source","Джерело: "+(model.provider==="MET Norway"?"MET Norway · CC BY 4.0":model.provider||"Не вказано")+". Потенціал за наявними налаштуваннями PV; не фактична генерація. Сума — лише спільні години двох масивів."));
-        const last=model.hours.at(-1)?.end;
-        const expiry=model.provider==="Open-Meteo"?Math.min(model.updated+1800000,last??Infinity):last;
-        if(Number.isFinite(expiry))overviewWeatherExpiry=setTimeout(()=>{if(active()&&token===revision){panel.dataset.state="stale";status.textContent="Прогноз застарів — оновіть. Наведені значення більше не є актуальними.";panel.querySelector(".overview-weather-days")?.setAttribute("data-stale","true");}},Math.max(0,expiry-Date.now()));
+        panel.appendChild(element("p","overview-weather-source","Погода: "+(model.weatherProvider==="MET Norway"?"MET Norway · CC BY 4.0":model.weatherProvider||"—")+". Прогноз PV: "+(model.pvProvider||"—")+". "+(model.pvPowerScope==="dc_pv_potential"?"Розрахунковий DC-потенціал встановлених панелей, не AC-виробіток. ":"Розрахунковий потенціал, не фактична генерація. ")+"Сума — лише спільні години двох інверторів."));
+        const expiry=model.expiry;
+        if(Number.isFinite(expiry))overviewWeatherExpiry=setTimeout(()=>{if(active()&&token===revision){panel.dataset.state="stale";status.textContent="Щонайменше одне джерело прогнозу застаріло — оновіть.";panel.querySelector(".overview-weather-days")?.setAttribute("data-stale","true");}},Math.max(0,expiry-Date.now()));
       }else if(model.state==="stale")panel.appendChild(element("p","subtle","Немає актуального прогнозу. Старі показники не підставляються."));
       else panel.appendChild(element("p","subtle","Метеодані або прогноз PV недоступні."));
       panel.appendChild(link());

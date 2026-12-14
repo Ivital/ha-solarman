@@ -780,6 +780,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.reply({"state":"configured","profile":{"arrays":[{"slot":1,"confirmed":["azimuth"]},{"slot":2,"confirmed":["azimuth"]}]},"parameters":{"tilt1":60,"tilt2":60,"azimuth1":220,"azimuth2":220,"kwp1":None,"kwp2":None,"pr1":.8,"pr2":.8,"albedo":.2,"noct":45,"gamma":-.0035,"ac1":None,"ac2":None}})
         elif path == "/api/v1/weather/pv-forecast":
+            if args.get("cached")==["1"]:
+                now=datetime.now(timezone.utc)
+                start=now.replace(minute=0,second=0,microsecond=0)+timedelta(hours=1)
+                iso=lambda t:t.isoformat().replace("+00:00","Z")
+                hours=[{"start_utc":iso(start+timedelta(hours=i)),"end_utc":iso(start+timedelta(hours=i+1))} for i in range(3)]
+                self.reply({"state":"available","provider":"NOAA GFS","power_scope":"dc_pv_potential","updated_at_utc":iso(now-timedelta(minutes=5)),"model_cycle_utc":iso(now-timedelta(hours=6)),"arrays":[{"slot":slot,"hours":[{**h,"kw":float(i+1)*slot,"gti_w_m2":150} for i,h in enumerate(hours)]} for slot in (1,2)]})
+                return
             hours=[{"start_utc":"2025-01-01T01:00:00Z","end_utc":"2025-01-01T02:00:00Z","gti_w_m2":0,"specific_kwh_kwp":0,"kw":None},{"start_utc":"2025-01-01T02:00:00Z","end_utc":"2025-01-01T03:00:00Z","gti_w_m2":500,"specific_kwh_kwp":.4,"kw":None}]
             self.reply({"state":"available","provider":"Open-Meteo","common_hours":2,"complete":False,"updated_at_utc":"2025-01-01T00:00:00Z","arrays":[{"slot":slot,"tilt":60,"azimuth":220,"specific_kwh_kwp":.4,"coverage_hours":2,"estimated_kwh":None,"hours":hours} for slot in (1,2)],"estimated_kwh":None})
         elif path == "/api/v1/solar-forecast":
@@ -1583,6 +1590,9 @@ def run():
                     assert page.locator(".overview-weather").evaluate("(el)=>Boolean(document.querySelector(\".v7-host\").compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)")
                     assert page.locator(".overview-weather-link").get_attribute("href")=="#/pv"
                     assert "40,0 %" in page.locator(".overview-weather").inner_text()
+                    assert "NOAA GFS" in page.locator(".overview-weather").inner_text()
+                    assert "DC-потенціал" in page.locator(".overview-weather").inner_text()
+                    assert page.locator(".overview-forecast-value[data-forecast-series=total] strong").first.inner_text()!="—" or page.locator(".overview-forecast-value[data-forecast-series=total] strong").last.inner_text()!="—"
                     startup_paths=[urlsplit(path).path for verb,path in server.calls]
                     assert startup_paths.count("/api/v1/parallel/snapshot")==1,startup_paths
                     assert startup_paths.count("/api/v1/parallel")==1,startup_paths
