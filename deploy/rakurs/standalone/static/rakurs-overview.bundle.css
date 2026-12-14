@@ -2493,3 +2493,15 @@ body[data-route=overview] .rakurs-energy-records:fullscreen .overview-table-exit
 body[data-route=overview] .rakurs-energy-records:fullscreen thead{top:40px}
 body[data-route=overview] .rv7 .rv7-series-button{font-size:13px!important}
 body[data-route=overview] .rv7 :is(.rv7-range,.rv7-layout-select){font-size:13px!important}
+
+/* Keep wide tables inside their own scrollports, including after a desktop
+   fullscreen session followed by a viewport resize. A grid auto track would
+   otherwise inherit the table's intrinsic min-content width. */
+body[data-route=overview] .rakurs-energy-body{grid-template-columns:minmax(0,1fr)}
+body[data-route=overview] .rakurs-energy-body>*{min-width:0;max-width:100%;box-sizing:border-box}
+body[data-route=overview] .rakurs-energy-body :is(.rakurs-energy-table,.overview-energy-quality,.overview-counter-control){min-width:0;max-width:100%;width:100%;box-sizing:border-box}
+body[data-route=overview] .rakurs-energy-body .balance-scroll:not(:fullscreen){display:block;min-width:0;width:100%;max-width:100%;box-sizing:border-box;overflow:auto}
+body[data-route=overview] .rakurs-energy-body .balance-scroll:fullscreen{box-sizing:border-box;max-width:100vw}
+body[data-route=overview] .rakurs-energy-body .balance-scroll>.data-table{width:100%;min-width:650px}
+body[data-route=overview] .rakurs-energy-body .overview-table-actions{flex-wrap:wrap}
+body[data-route=overview] .rakurs-energy-body .overview-v2-coverage-legend>span{min-width:0;overflow-wrap:anywhere}

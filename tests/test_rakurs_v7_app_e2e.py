@@ -3730,6 +3730,37 @@ def run():
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
                     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
                     section.screenshot(path=str(OUT/f"energy_year_{width}.png"))
+                    # Reproduce the real-server failure: keep BOTH tables open,
+                    # enter/exit fullscreen at desktop width, then resize without
+                    # reloading. Assert scroll containment, not hidden overflow.
+                    if width==1440:
+                        quality=section.locator(".overview-energy-quality")
+                        if quality.get_attribute("open") is None:
+                            quality.locator("summary").click()
+                        table=section.locator("details.rakurs-energy-table")
+                        if table.get_attribute("open") is None:
+                            table.locator("summary").click()
+                        table.get_by_role("button",name="Повноекранна таблиця").click()
+                        page.wait_for_function("document.fullscreenElement!==null")
+                        table.locator(".overview-table-exit").click()
+                        page.wait_for_function("document.fullscreenElement===null")
+                        for w,h in [(768,1024),(390,844)]:
+                            page.set_viewport_size({"width":w,"height":h})
+                            for theme in ("light","dark"):
+                                if page.locator("body").get_attribute("data-theme")!=theme:
+                                    page.locator("#theme-toggle").click()
+                                page.wait_for_function("t=>document.body.dataset.theme===t",arg=theme)
+                                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2"),(w,theme)
+                                for box in (quality.locator(".balance-scroll"),table.locator(".rakurs-energy-records")):
+                                    assert box.is_visible()
+                                    assert box.evaluate("""el=>{
+                                      const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+                                      return r.left>=-1&&r.right<=innerWidth+1&&
+                                        el.scrollWidth>el.clientWidth&&
+                                        ['auto','scroll'].includes(s.overflowX);
+                                    }"""),(w,theme,box.get_attribute("class"))
+                        page.set_viewport_size({"width":width,"height":height})
+                        print("RAKURS_OVERVIEW_OPEN_TABLE_RESIZE_CONTAINMENT=PASS")
                     section.locator(".product-energy-profile").focus()
                     page.keyboard.press("Home")
                     section.get_by_role("button",name="Деталізація вибраного місяця").click()
