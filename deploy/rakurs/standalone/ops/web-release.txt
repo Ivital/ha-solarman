@@ -1,9 +1,3 @@
-base=17c601602f0fde515418f576c146ffdc7bee79b4
+base=cf76608e1ee3e64db420b734e9ee7e2868df839d
 app.py
-archive_integrity.py
-common_load_profile.py
-energy_integral_audit.py
-energy_net_analytics.py
-paired_history.py
-paired_snapshot.py
-verified_decode.py
+daily_report_cache.py
