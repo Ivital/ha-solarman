@@ -195,7 +195,7 @@ async function renderArchive(cycle) {
   const MAX_SERIES=8, READ_CONCURRENCY=2, EXPORT_LIMIT=250000;
   const systemSeries=[["pv_power","Сонячна генерація"],["load_power","Офіс"],["battery_power","АКБ"],["grid_power","Мережа"],["generator_power","Генератор · MASTER"]];
   const scopeField=systemMode?settingsField(fields,"Джерело системних інтервалів",systemScope,"select",[["native_branch_sum","Сума гілок"],["master_external_ct","Зовнішні CT MASTER"]]):null;
-  if(systemMode)for(const c of [search,picker,device])c.parentElement.hidden=true;
+  if(systemMode)for(const c of [search,picker,device])c.parentElement.remove();
   let preferredDevice=device.value,exportJob=null;
   const csvCell=(v,numeric=false)=>{
     const text=String(v??"");
@@ -358,7 +358,7 @@ async function renderArchive(cycle) {
   const chooser=element("details","archive-chooser"),chooseActions=element("div","archive-actions");
   chooser.open=!window.matchMedia("(max-width:760px)").matches;
   addLine.hidden=systemMode;download.hidden=systemMode;engineeringDownload.hidden=systemMode;cancelExport.hidden=systemMode;
-  add(chooseActions,apply,addLine);add(chooser,element("summary","","Показники й період"),fields,chooseActions);
+  add(chooseActions,apply);if(!systemMode)add(chooseActions,addLine);add(chooser,element("summary","","Показники й період"),fields,chooseActions);
   download.title="Повні первинні записи, до 250 000 значень";graphDownload.title="Тільки точки поточного графіка, включно з відібраними екстремумами";
   status.setAttribute("role","status");
   const diagnostic=element("details","archive-coverage-details"),diagnosticBody=element("div",""),diagnosticButton=action("Перевірити первинні прогалини",()=>loadCoverage());
@@ -484,7 +484,7 @@ async function renderArchive(cycle) {
           if(systemMode){const p=display[ids[0]].points.find(p=>micros(p.interval_start_utc)<=target&&target<micros(p.interval_end_utc));if(p)select(p.observed_at_utc);}
           else select(times.reduce((a,b)=>Math.abs(micros(a)-target)<=Math.abs(micros(b)-target)?a:b));}};
       svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();navigate(e.key);}};
-      const modern=makeProductChart({lines:ids.map(i=>({label:series[i].label,key:series[i].key,device_key:series[i].d,slot:Number(devices.find(d=>d.device_key===series[i].d)?.slot_no||1),dashed:i%2===1,points:display[i].points.map(p=>numericValue(p.value_decimal)===null?{...p,value_decimal:null}:p)})),unit,start:range.start,end:range.end,zoom:true,calendarIntervals:systemMode,initialStamp:selected,onSelect:stamp=>select(stamp),onNavigate:key=>navigate(key),onZoomChange:(a,b)=>stageZoom(a,b),fallback:()=>svg});
+      const modern=makeProductChart({lines:ids.map(i=>({label:series[i].label,key:series[i].key,device_key:series[i].d,slot:Number(devices.find(d=>d.device_key===series[i].d)?.slot_no||1),dashed:i%2===1,points:display[i].points.map(p=>numericValue(p.value_decimal)===null?{...p,value_decimal:null}:p)})),unit,start:range.start,end:range.end,zoom:true,calendarIntervals:systemMode,initialStamp:selected,onSelect:stamp=>select(stamp),onNavigate:key=>navigate(key),onZoomChange:(a,b)=>{if(current(cycle)&&plot.contains(modern))stageZoom(a,b);},fallback:()=>svg});
       if(modern)cursors.push(t=>modern.showStamp(Date.parse(t),null,t));
       plot.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
     }
@@ -511,7 +511,7 @@ async function renderArchive(cycle) {
       }
       if(!current(cycle)||token!==revision)return;
       display=loaded.map(l=>({...l,points:(l.points||[]).filter(p=>stampKey(p.observed_at_utc))}));times=[...new Set(display.flatMap(l=>l.points.map(p=>stampKey(p.observed_at_utc))))].sort();
-      if(systemMode&&siteReport){const buckets=siteReport.scenario.buckets;const covered=buckets.reduce((n,b)=>n+Number(b.covered_seconds),0),expected=buckets.reduce((n,b)=>n+Number(b.expected_seconds),0);const c=element("div","");add(c,element("strong","","Спільне покриття V2"),element("small","",pretty(100*covered/expected,2)+"% · "+buckets.filter(b=>b.state==="full").length+" повних / "+buckets.length+" інтервалів"));coverage.appendChild(c);}
+      if(systemMode&&siteReport){const buckets=siteReport.scenario.buckets;const covered=buckets.reduce((n,b)=>n+Number(b.covered_seconds),0),expected=buckets.reduce((n,b)=>n+Number(b.expected_seconds),0);const c=element("div","");add(c,element("strong","","Спільне покриття V2"),element("small","",pretty(100*covered/expected,2)+"% · "+buckets.filter(b=>b.state==="full").length+" повних / "+buckets.length+" інтервалів"),element("small","","Повернуто: "+fullTime(stampKey(buckets[0].start))+" — "+fullTime(stampKey(buckets.at(-1).end))));coverage.appendChild(c);}
       for(const [i,line] of display.entries()){
         const card=element("div","");
         add(card,element("strong","",series[i].label),
