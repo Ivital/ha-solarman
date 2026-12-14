@@ -64,6 +64,26 @@ class BulkTests(unittest.TestCase):
             bulk.expected_words([{"identity_words_json":{"3":1}},
                                  {"identity_words_json":{"3":2}}])
 
+    def test_strict_only_never_uses_later_identity(self):
+        db=MagicMock()
+        cur=db.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value={"last_poll_id":100}
+        frame={"frame_id":9,"poll_id":8,"device_id":1,"slave_id":1,
+               "captured_at_utc":STAMP,"transport":"gateway"}
+        binding={"field_id":4,"identity_words_json":{"18":49248}}
+        cur.fetchall.side_effect=[[frame],[binding]]
+        queue=[dict(frame_id=9,poll_id=8,device_id=1,at=STAMP)]
+        with patch.object(bulk.replay,"existing_evidence",return_value=set()), \
+             patch.object(bulk.replay,"candidates",return_value=[binding]), \
+             patch.object(bulk.worker,"verified_frame",return_value=frame), \
+             patch.object(bulk,"Timeline") as timeline, \
+             patch.object(bulk,"decode_binding",return_value=None):
+            timeline.return_value.strict.return_value={"18":49250}
+            result=bulk.plan(db,queue,strict_only=True)
+            self.assertEqual(result[0][2:5],([],[],None))
+            timeline.return_value.brackets.assert_not_called()
+        db.rollback.assert_called_once()
+
     def test_no_empty_write(self):
         db=MagicMock()
         self.assertEqual(bulk.apply_frame(db,({},[],[],[],None,"already_present")),(0,0))
