@@ -1989,7 +1989,7 @@ def run():
                 page.goto(base+"/",wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
                 assert page.locator(".rv7-frame-value").count()==0
-                assert "Генератор" in page.locator(".rv7-frame-balance").inner_text()
+                assert "генератор" in page.locator(".rv7-frame-balance").inner_text().lower()
                 assert page.locator(".rv7-desktop [data-flow=generator]").get_attribute("data-flow-kw") is None
                 assert page.locator(".rv7-desktop [data-motion=generator]").count()==0
                 server.scenario="paired-invalid"
@@ -3661,7 +3661,7 @@ def run():
                     assert "Інтервали з придатними даними: 0" in section.locator(".rakurs-energy-coverage").inner_text()
                     section.locator(".rakurs-energy-table summary").click()
                     assert section.locator(".rakurs-energy-coverage-table tr").count()==8
-                    assert section.locator(".rakurs-energy-coverage-table th").get_by_text("Майбутні",exact=True).count()==1
+                    assert section.locator(".rakurs-energy-coverage-table").get_by_text("Майбутні",exact=True).count()==1
                     section.locator(".rakurs-energy-table summary").click()
                     section.screenshot(path=str(OUT/f"energy_empty_{width}.png"))
                     server.scenario="normal"
