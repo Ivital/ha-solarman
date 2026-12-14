@@ -4758,11 +4758,12 @@ def engineering_csv_stream(sources,expected,read_page,clock=monotonic,deadline=N
                         if (not isinstance(ref,dict) or not all(ref.get(k) for k in
                             ("field_id","poll_id","frame_id","mapping_revision"))):
                             raise ValueError("missing retained proof reference")
+                        reference=json.dumps(ref,ensure_ascii=False,separators=(",",":"))
                     values=("sample",device["device_key"],device["slot_no"],key,t,p.get("unit"),
                             p.get("value_decimal"),p.get("quality"),p.get("ingest_source"),
                             p.get("raw_value"),("current_binding_filtered" if field else
                             p.get("archive_evidence_state","not_checked")),
-                            FIELD_HISTORY_KEYS.get(key),p.get("mapping_revision"),p.get("archive_reference"),"","","")
+                            FIELD_HISTORY_KEYS.get(key),p.get("mapping_revision"),reference,"","","")
                     chunk.append(line([engineering_csv_cell(v,i in (2,6)) for i,v in enumerate(values)]))
                 next_before=page.get("next_before")
                 if page.get("truncated"):
