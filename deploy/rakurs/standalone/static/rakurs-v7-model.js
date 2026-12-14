@@ -66,6 +66,34 @@
     return formatted==="-0"?"0":formatted;
   }
   function formatNumber(value,decimals=2){return pretty(NUM(value),decimals);}
+  // Presentation only: fixed decimals never feed accounting, lookup or CSV.
+  const fixedFormats=new Map();
+  function uiNumber(value,decimals=3){
+    const n=NUM(value);if(n===null)return "—";
+    let formatter=fixedFormats.get(decimals);
+    if(!formatter){formatter=new Intl.NumberFormat("uk-UA",{minimumFractionDigits:decimals,maximumFractionDigits:decimals});fixedFormats.set(decimals,formatter);}
+    const out=formatter.format(n);
+    return out===formatter.format(-0)?formatter.format(0):out;
+  }
+  const SERIES_COLORS=Object.freeze({pv1:"#EAB308",pv2:"#F59E0B",load:"#3B82F6",battery:"#22C55E",grid:"#A855F7",generator:"#EC4899",soc:"#06B6D4"});
+  const UI_UNITS=Object.freeze({"W":["кВт",3,.001],"Вт":["кВт",3,.001],"kW":["кВт",3,1],"кВт":["кВт",3,1],
+    "Wh":["кВт·год",3,.001],"Вт·год":["кВт·год",3,.001],"kWh":["кВт·год",3,1],"кВт·год":["кВт·год",3,1],
+    "V":["В",1,1],"В":["В",1,1],"A":["А",2,1],"А":["А",2,1],"Hz":["Гц",2,1],"Гц":["Гц",2,1],
+    "°C":["°C",1,1],"%":["%",1,1],"cos φ":["cos φ",3,1]});
+  function uiMetric(value,unit){
+    const n=NUM(value);if(n===null)return "—";
+    const raw=String(unit||"").trim();
+    const spec=Object.hasOwn(UI_UNITS,raw)?UI_UNITS[raw]:null;
+    if(!spec)return pretty(n,3)+(raw?" "+raw:"");
+    const [label,decimals,scale]=spec,shown=uiNumber(n*scale,decimals);
+    return shown+(label==="cos φ"?"":" "+label);
+  }
+  function uiReading(item){return item?.valid?uiMetric(item.number,item.unit):"—";}
+  function uiTime(value){
+    const stamp=date(value);if(!stamp)return value?"Некоректна дата":"Немає часу вимірювання";
+    const parts=Object.fromEntries(preciseKyivFormat.formatToParts(new Date(stamp)).map(p=>[p.type,p.value]));
+    return parts.day+"."+parts.month+"."+parts.year+" · "+parts.hour+":"+parts.minute+":"+parts.second;
+  }
   function fmt(item){
     return item&&item.valid?pretty(item.number)+(item.unit?" "+item.unit:""):"—";
   }
@@ -1351,6 +1379,6 @@
     return {order:p.order==="energy-first"?"energy-first":"weather-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });
