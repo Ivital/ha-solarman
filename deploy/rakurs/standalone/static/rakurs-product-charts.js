@@ -389,6 +389,14 @@
   return {covered:covered.length,total:(buckets||[]).length,seconds:covered.reduce((s,b)=>s+(Date.parse(b.end)-Date.parse(b.start))/1000,0),totals};
  }
  function energyColor(key,dark){
+  const palette=root.RakursV7Model?.SERIES_COLORS;
+  if(root.document?.body?.dataset.route==="overview"&&palette){
+   if(key==="pv")return palette.pv1;
+   if(/^battery/.test(key))return palette.battery;
+   if(/^grid/.test(key))return palette.grid;
+   if(/^load/.test(key))return palette.load;
+   if(/^generator/.test(key))return palette.generator;
+  }
   if(key==="battery_charge_total")return dark?"#3ea68e":"#176f60";
   if(key==="grid_export_total")return dark?"#e6a3bc":"#b65079";
   return color(key==="pv"?"pv_power":key,1,dark);
@@ -500,7 +508,9 @@
     })
    }));
    series[0].markLine={silent:true,symbol:"none",label:{show:false},lineStyle:{color:ink,width:1.5,type:"dashed"},data:[{xAxis:String(selected)}]};
-   chart.setOption({animation:false,legend:{show:false,data:metrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";return [b.label,...metrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год"+(r.status==="partial"?" · частково":"")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
+   chart.setOption({animation:false,legend:{show:false,data:metrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted},axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";const overview=config.route==="overview";
+    const heading=overview&&config.intervalLabel?config.intervalLabel(b):b.label;
+    return [heading,...metrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":(overview?root.RakursV7Model.uiMetric(r.value,"кВт·год"):r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год")+(r.status==="partial"?" · частково":"")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
    host.dataset.engine="echarts";
   }
   function mount(){
