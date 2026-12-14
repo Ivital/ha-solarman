@@ -1405,7 +1405,30 @@ def run():
                     assert "91,67%" in balance.inner_text()
                     assert "11 із 12 год" in balance.inner_text()
                     assert "GEN" in balance.inner_text() and "1 кВт·год" in balance.inner_text()
+                    # Confirm supported GEN V1 and an actual V2 archive transition.
+                    server.utc_history_grid=True
+                    gen_page.goto(base+"/#/trends",wait_until="load")
+                    trend=gen_page.locator(".full-trends")
+                    gen=trend.locator(".trend-generator .product-echarts[data-engine=echarts]")
+                    gen.wait_for(timeout=25000)
+                    assert gen.evaluate("""g=>{const d=g.chartInstance().getOption().series.find(s=>s.id==='line-0').data;return d.some(p=>p[1]===0)&&d.some(p=>p[1]===-1.5);}""")
+                    trend.get_by_label("Джерело історії потужності").select_option("native_branch_sum")
+                    trend.get_by_role("button",name="CSV потужностей V2",exact=True).wait_for()
+                    gen_page.wait_for_function("""()=>[...document.querySelectorAll('.full-trends button')].some(b=>b.textContent==='CSV потужностей V2'&&!b.disabled)""",timeout=25000)
+                    bounds=gen_page.evaluate("RakursProductCharts.getRange()")
+                    solar=trend.locator(".trend-solar")
+                    solar.get_by_role("button",name="Відкрити в архіві",exact=True).click()
+                    wb=gen_page.locator(".archive-workbench")
+                    wb.locator(".period-reading").wait_for(timeout=25000)
+                    query=parse_qs(urlsplit(gen_page.url).fragment.split("?",1)[1])
+                    assert query["mode"]==["system"] and query["scope"]==["native_branch_sum"]
+                    assert int(datetime.fromisoformat(query["a"][0].replace("Z","+00:00")).timestamp()*1000)==bounds["start"]
+                    assert int(datetime.fromisoformat(query["b"][0].replace("Z","+00:00")).timestamp()*1000)==bounds["end"]
+                    assert wb.get_by_label("Джерело системних інтервалів").input_value()=="native_branch_sum"
+                    assert wb.get_by_role("button",name="Інженерний CSV",exact=True).count()==0
+                    print("RAKURS_V166_GEN_AND_V2_ARCHIVE_NAVIGATION=PASS")
                 finally:
+                    server.utc_history_grid=False
                     server.scenario="normal"
                     gen_context.close()
                 check_pv_topology(browser, base, server)
