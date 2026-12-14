@@ -20,6 +20,28 @@ def streams(times=range(0,601,60)):
 
 
 class CommonHistoryTests(unittest.TestCase):
+    def test_aligned_cache_identity_tracks_approved_revisions(self):
+        from standalone.common_power_history import aligned_source_signature
+        from standalone.verified_decode import rule_revision
+        serial="2603200763"
+        identity={str(3+i):int.from_bytes(serial[2*i:2*i+2].encode(),"big") for i in range(5)}
+        identity["18"]=49248
+        variant={**identity,"18":49250}
+        rule={"word_offsets":[0],"encoding":"u16","scale":"1"}
+        binding=dict(field_key="p3_0155",signal_id=1,source_serial=serial,
+                     function_code=3,start_address=588,word_count=1,rule_json=rule,
+                     identity_words_json=identity,identity_variants_json=None)
+        binding["mapping_revision"]=rule_revision(rule,identity,serial,3,588,1)
+        approved={**binding,"identity_variants_json":[dict(
+            base_revision=binding["mapping_revision"],
+            mapping_revision=rule_revision(rule,variant,serial,3,588,1),identity=variant)]}
+        old=aligned_source_signature("base",{(1,"pv"):binding},{1:binding},binding)
+        for selected,soc,gen in (({(1,"pv"):approved},{1:binding},binding),
+                                  ({(1,"pv"):binding},{1:approved},binding),
+                                  ({(1,"pv"):binding},{1:binding},approved)):
+            self.assertNotEqual(old,aligned_source_signature("base",selected,soc,gen))
+        self.assertEqual(old,aligned_source_signature("base",{(1,"pv"):binding},{1:binding},binding))
+
     def test_full_buckets_signed_sum(self):
         s=streams()
         r=build_history(s,T,at(600))

@@ -1,3 +1,2 @@
-base=cf76608e1ee3e64db420b734e9ee7e2868df839d
-app.py
-daily_report_cache.py
+base=3780b57373c1e290e36f5e4239bd416d684b37d4
+common_power_history.py

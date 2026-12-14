@@ -13,12 +13,28 @@ import json
 from .energy_common_window import CHANNELS, KEYS, COVERAGE_METHOD, estimate_window
 from .energy_integral_audit import seconds, select_bindings, query_common_points, integrate
 from .energy_period_rollup import source_signature
+from .verified_decode import approved_mapping_revisions
 
 BUCKET_SECONDS=300
 MAX_WINDOW=timedelta(hours=25)
 BRANCH_HISTORY_VERSION="common_signed_mean_v1"
 GEN_HISTORY_VERSION="verified_master_full_interval_v1"
 BRANCH_CHANNELS=tuple(ch+str(did) for ch in ("load","battery","grid") for did in (1,2))
+
+
+def aligned_source_signature(power_signature, selected, soc_bindings, generator_binding):
+    """Cache identity includes every approved source revision, not just its base.
+
+    The canonical power signature remains unchanged for persisted energy
+    rollups. Aligned graph buckets must be recalculated when approvals change.
+    """
+    def revisions(bindings):
+        return [[key, b["field_key"], b["signal_id"], sorted(approved_mapping_revisions(b))]
+                for key,b in sorted(bindings.items())]
+    return hashlib.sha256(json.dumps(
+        ["aligned-v4-approved-revisions", power_signature, revisions(selected),
+         revisions(soc_bindings), revisions({1:generator_binding}) if generator_binding else []],
+        sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 
 def build_history(streams,lo,hi,*,soc_streams=None,generator_stream=None,utc_grid=False):
@@ -150,7 +166,8 @@ def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
             pair=physical_pair(devices)
             for b in query(
                 "SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,"
-                "b.serial_number AS source_serial,f.field_key,f.unit "
+                "b.rule_json,b.start_address,b.word_count,b.function_code,"
+                "b.identity_words_json,b.identity_variants_json,b.serial_number AS source_serial,f.field_key,f.unit "
                 "FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id "
                 "AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id "
                 "WHERE b.enabled=1 AND b.function_code=3 AND b.device_id IN (1,2) "
@@ -163,7 +180,8 @@ def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
             # Use the same read-only MySQL snapshot and commissioned field as V2.
             gen_bindings=query(
                 "SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,b.rule_json,"
-                "b.start_address,b.word_count,b.serial_number AS source_serial,f.field_key,f.unit "
+                "b.start_address,b.word_count,b.function_code,b.identity_words_json,b.identity_variants_json,"
+                "b.serial_number AS source_serial,f.field_key,f.unit "
                 "FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id "
                 "AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id "
                 "WHERE b.enabled=1 AND b.function_code=3 AND b.device_id=1 AND f.field_key=%s AND f.unit=%s",
@@ -173,10 +191,7 @@ def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
                 if (candidate["device_id"]==1 and candidate["source_serial"]==pair[1]["serial_number"]
                         and candidate["mapping_revision"] and candidate["field_key"]=="p3_0219" and candidate["unit"]=="W"):
                     generator_binding=candidate
-            gen_identity=[generator_binding[k] for k in ("field_id","field_key","mapping_revision","signal_id")] if generator_binding else None
-            signature=hashlib.sha256(json.dumps(
-                ["aligned-v3-branch-gen",signature,[[did,b["field_key"],b["mapping_revision"],b["signal_id"]] for did,b in sorted(soc_bindings.items())],gen_identity],
-                sort_keys=True,separators=(",",":")).encode()).hexdigest()
+            signature=aligned_source_signature(power_signature,selected,soc_bindings,generator_binding)
         streams={k:query_common_points(query,b,lo,hi,now)
                  for k,b in selected.items()}
         soc_streams={did:query_common_points(query,b,lo,hi,now) for did,b in soc_bindings.items()} if aligned else None
