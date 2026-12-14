@@ -2063,7 +2063,7 @@
       "source_status": "RECOVERED_VERBATIM",
       "status": "PARTIAL",
       "note": "Related implementation exists in V170–V174 or current G5/G6 candidate; exact requirement remains open until source-to-test and runtime evidence are reviewed.",
-      "evidence": "V173 checked site history CSV and daily rollup exports. Per-device chart CSV and broader archive coverage remain open. c7ffb6d5 · Comparison CSV device attribution verified for five signals. Forecast not present in this run."
+      "evidence": "V173 checked site history CSV and daily rollup exports. Per-device chart CSV and broader archive coverage remain open. c7ffb6d5 · Comparison CSV device attribution verified for five signals. Forecast not present in this run.; Candidate separates existing wide timestamp-aligned primary CSV from a long CSV of displayed chart points with explicit resolution and sample_count; null chart values stay blank. Browser fixture added, live acceptance pending."
     },
     {
       "id": 255,
@@ -2088,7 +2088,8 @@
       "priority": "Високий",
       "pdf_page": 100,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate caps archive at eight series including deep links and batches graph/neighbor GETs at two per request revision; raw export retains 250000-value ceiling. Browser fixture added; server-side global workload and load test remain open."
     },
     {
       "id": 258,
@@ -2096,7 +2097,8 @@
       "priority": "Середній",
       "pdf_page": 100,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate adds progress series/count, explicit cancel and isolated AbortController for raw GET, stops obsolete export on range change/hash navigation, creates no partial download. Browser fixture added; live acceptance pending."
     },
     {
       "id": 259,
@@ -2104,7 +2106,8 @@
       "priority": "Високий",
       "pdf_page": 100,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate exposes server-reported sample_count separately from plotted point count; does not infer temporal coverage from point count. Exact temporal coverage still open."
     },
     {
       "id": 260,
@@ -2129,7 +2132,8 @@
       "priority": "Високий",
       "pdf_page": 100,
       "source_status": "RECOVERED_VERBATIM",
-      "status": "OPEN"
+      "status": "PARTIAL",
+      "evidence": "Candidate browser regression exercises separate graph/raw CSV, exact microseconds, blank invalid graph values, abort and 8-series deep link with <=2 concurrent graph reads. CI/live pending."
     },
     {
       "id": 263,
