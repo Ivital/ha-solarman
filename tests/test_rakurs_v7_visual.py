@@ -332,7 +332,7 @@ if __name__ == '__main__':
             assert paused!=coords()
             ap.emulate_media(reduced_motion="reduce")
             assert ap.locator(".rv7-mobile .rv7-monitor-comets").first.evaluate("(e)=>getComputedStyle(e).display")=="none"
-            for scenario,direction,label in [("archive","forward","Заряд"),("discharge","reverse","Розряд"),("battery-idle","none","Очікування"),("battery-conflict","unknown","Різні звіти")]:
+            for scenario,direction,label in [("archive","forward","Заряд"),("discharge","reverse","Розряд"),("battery-idle","none","Потік відсутній"),("battery-conflict","unknown","Розбіжність даних")]:
                 ap.goto(FIXTURE+"?scenario="+scenario,wait_until="load")
                 ready(ap)
                 battery=ap.locator(".rv7-mobile .rv7-battery-power")
@@ -348,8 +348,8 @@ if __name__ == '__main__':
                 for scenario,node,direction,label in [
                     ("archive","battery","forward","Заряд"),("discharge","battery","reverse","Розряд"),
                     ("grid-import","grid","reverse","Імпорт"),("grid-export","grid","forward","Експорт"),
-                    ("grid-conflict","grid","unknown","Різні звіти"),("grid-missing","grid","none","Немає даних"),
-                    ("archive","grid","none","Очікування"),("load-agreed","load","forward",None)]:
+                    ("grid-conflict","grid","unknown","Розбіжність даних"),("grid-missing","grid","none","Немає даних"),
+                    ("archive","grid","none","Потік відсутній"),("load-agreed","load","forward",None)]:
                     ap.goto(FIXTURE+"?scenario="+scenario+"&theme="+theme,wait_until="load")
                     ready(ap)
                     for mode in ("Основний","Голограма"):
