@@ -2297,3 +2297,32 @@ body[data-route=overview] .energy-row-select:focus-visible{outline:2px solid var
  body[data-route=overview] .rakurs-energy-selected{grid-template-columns:repeat(2,minmax(0,1fr))}
  body[data-route=overview] .rakurs-energy-value strong{font-size:16px}
 }
+
+/* Instantaneous balance: diagnostic UI thresholds, not metrological limits. */
+.rv7 .rv7-frame-values{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rv7 .rv7-frame-group{display:grid;align-content:start;gap:5px;padding:8px 10px}
+.rv7 .rv7-frame-group-name{font-size:14px;font-weight:650;color:var(--v7-ink)}
+.rv7 .rv7-frame-part,.rv7 .rv7-frame-total{display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:13px;min-width:0}
+.rv7 .rv7-frame-part-name{display:flex;align-items:center;gap:6px;min-width:0}
+.rv7 .rv7-frame-part>span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.rv7 .rv7-frame-part i{width:7px;height:7px;border-radius:50%;flex:none;background:var(--v7-muted)}
+.rv7 [data-balance-tone=pv]{background:var(--ov-pv,#EAB308)!important}
+.rv7 [data-balance-tone=battery]{background:var(--ov-battery,#22C55E)!important}
+.rv7 [data-balance-tone=grid]{background:var(--ov-grid,#A855F7)!important}
+.rv7 [data-balance-tone=load]{background:var(--ov-load,#3B82F6)!important}
+.rv7 [data-balance-tone=generator]{background:var(--ov-generator,#EC4899)!important}
+.rv7 .rv7-frame-total{border-top:1px solid var(--v7-line);padding-top:6px;margin-top:3px}
+.rv7 .rv7-frame-total strong,.rv7 .rv7-frame-residual strong{font-size:18px}
+.rv7 .rv7-frame-residual{grid-column:1/-1}
+.rv7 .rv7-frame-balance[data-severity=normal] .rv7-frame-residual{border-color:#22A879}
+.rv7 .rv7-frame-balance[data-severity=warning] .rv7-frame-residual{border-color:#E6A23C}
+.rv7 .rv7-frame-balance[data-severity=danger] .rv7-frame-residual{border-color:#D9534F}
+.rv7 .rv7-frame-balance[data-severity=normal] .rv7-frame-residual strong{color:color-mix(in srgb,#22A879 70%,var(--v7-ink))}
+.rv7 .rv7-frame-balance[data-severity=warning] .rv7-frame-residual strong{color:color-mix(in srgb,#E6A23C 70%,var(--v7-ink))}
+.rv7 .rv7-frame-balance[data-severity=danger] .rv7-frame-residual strong{color:color-mix(in srgb,#D9534F 75%,var(--v7-ink))}
+.rv7 .rv7-frame-summary>strong{font-size:14px}
+.rv7 .rv7-balance-settings{min-width:0;display:grid;gap:8px;border:1px solid var(--v7-line);border-radius:8px;padding:8px 10px}
+.rv7 .rv7-balance-settings legend{font-size:13px;font-weight:650}
+.rv7 .rv7-balance-settings label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rv7 .rv7-balance-settings input{width:100px;min-width:0}
+@media(max-width:650px){.rv7 .rv7-frame-part{font-size:12px;flex-wrap:wrap;gap:3px}.rv7 .rv7-frame-part>span:last-child{margin-left:auto}.rv7 .rv7-frame-total strong,.rv7 .rv7-frame-residual strong{font-size:16px}}
