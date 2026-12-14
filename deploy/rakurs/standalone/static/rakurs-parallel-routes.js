@@ -140,7 +140,7 @@ async function renderEnergyBalance(cycle,host,devices){
         const fmt=(v)=>v==null?"—":M.formatNumber(v,3)+" кВт·год";
         out.replaceChildren(element("p","subtle","П'ять каналів, включно з генератором. "+(scope==="native_branch_sum"?"Мережа: сума нативних гілок.":"Мережа: зовнішній CT MASTER.")+" Фізичний напрямок та межа обліку ще не підтверджені. Нев'язка не є виміряними втратами."));
         const stats=element("div","weather-stats");
-        for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд + GEN"],["Витрати",s.outgoing_kwh,"Офіс + експорт + заряд + зворотний потік генератора"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
+        for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд + генератор"],["Витрати",s.outgoing_kwh,"Офіс + експорт + заряд + зворотний потік генератора"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
           const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)),element("small","subtle",note));stats.appendChild(tile);
         }
         add(out,stats,element("p","subtle","Покриття: "+val(s.coverage_pct)+"% · "+s.available_days+" / "+s.elapsed_days+" діб із даними · "+val(Number(s.covered_seconds)/3600)+" год покрито · "+val(Number(s.excluded_seconds)/3600)+" год виключено. Підсумок тільки за покритими відрізками, не повний облік за неповного покриття."));
