@@ -358,7 +358,7 @@
    const genPath=mobile?"M146 452H127V306Q127 290 143 290H173":holo?"M100 242V218Q100 207 112 207H477Q504 207 523 181":"M570 225V204Q570 195 576 186";
    g.paths.push(["generator",genPath]);
   }
-  const svg=s("svg",{viewBox:"0 0 "+g.w+" "+g.h,class:"rv7-diagram rv7-monitor "+(mobile?"rv7-mobile":"rv7-desktop")+(holo?" rv7-holo":""),role:"group","aria-label":(split?"Підключені MPPT, два Deye":"Два PV, два Deye")+", спільні АКБ, офіс і мережа"+(showGenerator?", генератор (звіт GEN)":"")});
+  const svg=s("svg",{viewBox:"0 0 "+g.w+" "+g.h,class:"rv7-diagram rv7-monitor "+(mobile?"rv7-mobile":"rv7-desktop")+(holo?" rv7-holo":""),role:"group","aria-label":(split?"Підключені MPPT, два Deye":"Два PV, два Deye")+", спільні АКБ, офіс і мережа"+(showGenerator?", генератор (звіт)":"")});
   const uid="rv7-scene-"+(++sceneSerial),defs=s("defs");
   for(const [name,colors] of [["metal",["#fafcff","#e3e9ef","#a6b7c7"]],["solar",["#3b6d98","#24476b","#132b4b"]],["side",["#9bafc2","#8194aa","#53677c"]],["glass",["#25586c","#103a4e","#0b2736"]]]){
    const gradient=s("linearGradient",{id:uid+"-"+name,x1:"0%",y1:"0%",x2:"100%",y2:"100%"});
@@ -1068,7 +1068,7 @@
     if(balance.state==="available"&&balance.generator_source==="master_only"){
       frameQuality.appendChild(h("p","rv7-frame-note","Генератор: "+M.pretty(balance.totals.generator_power,3)+" кВт · напрямок та фізичний підсумок не підтверджені"));
     }else if(balance.state==="available"){
-      frameQuality.appendChild(h("p","rv7-frame-note","Частковий баланс без генератором: немає спільного парного підтвердження."));
+      frameQuality.appendChild(h("p","rv7-frame-note","Частковий баланс без генератора: немає спільного парного підтвердження."));
     }
     if(balance.state==="available"){
       note.textContent=balance.estimated?((balance.archive?"Архівний парний пакет":balance.paired?"Узгоджена сума звітів":"Сума звітів")+" · Δt "+M.pretty(balance.span_seconds,1)+" с · не підтверджений підсумок"):(balance.review?"Потрібна перевірка":"У межах сценарного порога")+" · "+M.ukTime(balance.at);
