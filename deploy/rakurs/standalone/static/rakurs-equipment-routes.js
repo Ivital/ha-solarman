@@ -238,7 +238,7 @@
     const required=record.master_pair_report===true?1:2;
     if(!Array.isArray(stamps)||stamps.length!==(paired?required:1)||(!paired&&!["good","valid"].includes(record.quality)))return "excluded";
     const times=stamps.map(Date.parse);
-    if(times.some(t=>!Number.isFinite(t)||t>now+1000))return "excluded";
+    if(times.some(t=>!Number.isFinite(t)||t>now))return "excluded";
     if(times.some(t=>now-t>120000)||record.freshness_state&&record.freshness_state!=="online")return "stale";
     return "recorded";
   }

@@ -102,7 +102,8 @@ def verify_history(page, responses, scope):
         graph=card.locator(".product-echarts[data-engine=echarts]")
         graph.wait_for(state="attached")
         series[ch]=graph.evaluate("""g=>g.chartInstance().getOption().series.find(s=>s.id==='line-0').data""")
-        require(card.get_by_role("button",name="Відкрити в архіві").is_disabled(),"aggregate archive action")
+        archive=card.get_by_role("button",name="Відкрити в архіві")
+        require(archive.is_enabled() and "той самий метод V2" in (archive.get_attribute("title") or ""),"V2 archive action must preserve method, not masquerade as a local reading")
     return history_parity(reports,scope,rows,series)
 
 
@@ -167,7 +168,7 @@ def plot_timing(page,hours,since,record):
     handle=page.wait_for_function("""([hours,since])=>{
         const r=window.RakursProductCharts?.getRange();
         if(!r||r.end-r.start!==hours*3600000)return false;
-        const plots=[...document.querySelectorAll('.full-trends .trend-card .product-echarts[data-engine=echarts]')];
+        const plots=[...document.querySelectorAll('.full-trends .trend-card:not(.trend-generator) .product-echarts[data-engine=echarts]')];
         if(plots.length!==5||!plots.every(g=>g.chartInstance()&&g.getClientRects().length))return false;
         const ready=performance.now(),spans=[];
         for(const entry of performance.getEntriesByType('resource')){
@@ -256,10 +257,11 @@ def trend_controls(page,responses,record,nav_start,windows_only=False):
             series.select_option(option)
             require(section.locator(".trend-card:visible").count()==count,"filter "+option)
         record("CHART_CONTROLS",dict(scope=scope,cursor=True,zoom=True,filters=6))
-    section.get_by_role("button",name="3 доби",exact=True).click()
-    section.get_by_text("V2: проміжок до 25 годин",exact=True).wait_for()
-    t=monotonic()
+    require(section.get_by_role("button",name="3 доби",exact=True).count()==0 and section.get_by_role("button",name="7 діб",exact=True).count()==0,"V2 does not offer unsupported long presets")
     picker.select_option("legacy")
+    ready(24,monotonic())
+    t=monotonic()
+    section.get_by_role("button",name="3 доби",exact=True).click()
     ready(72,t)
     t=monotonic()
     old=charts.first.element_handle()
@@ -487,7 +489,7 @@ def verify_windows(page,responses,hours,record):
     requests=sorted(responses,key=lambda r:parse_qs(urlsplit(r.url).query)["start"][0])
     require(len(requests)==hours//24,"unexpected number of aligned requests")
     bounds=page.evaluate("RakursProductCharts.getRange()")
-    graphs=page.locator(".full-trends .trend-card .product-echarts[data-engine=echarts]")
+    graphs=page.locator(".full-trends .trend-card:not(.trend-generator) .product-echarts[data-engine=echarts]")
     graphs.nth(4).wait_for(timeout=12000)
     raw=graphs.evaluate_all("""xs=>xs.map(g=>g.chartInstance().getOption().series.find(s=>s.id==='line-0').data)""")
     require(len(raw)==5,"expected all five charts")
@@ -503,4 +505,23 @@ def verify_windows(page,responses,hours,record):
         reports.append(data)
         times.append(round(response.request.timing["responseEnd"]))
     result=check_axis(reports,bounds["start"]*1000,bounds["end"]*1000,lines)
-    record("ALIGNED_PARITY",dict(hours=hours,request_ms=times,**result))
+    contract=all(r.get("generator_history")=="verified_master_full_interval_v1" and r.get("generator_source")=="master_only" for r in reports)
+    expected_gen=[]
+    if contract:
+        for report in reports:
+            for b in report["buckets"]:
+                if report.get("bucket_format")=="common-compact-v1":
+                    require(len(b)==28,"missing GEN compact column")
+                    a,z,v=micros(b[0]),micros(b[1]),decimal(b[27])
+                else:
+                    a,z,v=micros(b["start"]),micros(b["end"]),decimal(b["generator_mean_kw"])
+                expected_gen.append(((a+z)//2-bounds["start"]*1000,v))
+    gen=page.locator(".full-trends .trend-generator .product-echarts[data-engine=echarts]")
+    if any(v is not None for _,v in expected_gen):
+        gen.wait_for(timeout=12000)
+        actual=gen.evaluate("g=>g.chartInstance().getOption().series.find(s=>s.id==='line-0').data")
+        require(len(actual)==len(expected_gen),"GEN row count")
+        require(all(x==a and (y is None if v is None else y==float(v)) for (x,y),(a,v) in zip(actual,expected_gen)),"GEN aligned values")
+    else:
+        require(gen.count()==0,"GEN graph without numeric source")
+    record("ALIGNED_PARITY",dict(hours=hours,request_ms=times,gen_contract=contract,**result))
