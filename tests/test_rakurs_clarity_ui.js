@@ -744,7 +744,7 @@ async function run() {
 
   app.loc.hash="#/trends";
   await app.events.hashchange();
-  assert.equal(byClass(app.main,"trend-card").length,5);
+  assert.equal(byClass(app.main,"trend-card").length,6,"GEN has a dedicated chart card even when the archive contract is absent");
   assert.equal(byClass(app.main,"full-trends").length,1,"Charts route remains a compact analytics layout");
   const sections=["full-trends","product-device-comparison","hourly-balance","rakurs-energy-section","product-counter-report"].map(cls=>app.main.childNodes.findIndex(n=>(n.className||"").split(/\s+/).includes(cls)));
   assert(sections.every((index,i)=>index>=0&&(i===0||index>sections[i-1])),"V75 chart section hierarchy");
@@ -754,6 +754,14 @@ async function run() {
   assert.equal(chartTiles.filter(t=>!t.hidden).length,2);
   trendPicker.value="solar";trendPicker.listeners.change();
   assert.equal(chartTiles.filter(t=>!t.hidden).length,1);
+  trendPicker.value="all";trendPicker.listeners.change();
+  assert.equal(chartTiles.filter(t=>!t.hidden).length,5,"Legacy fixture has no GEN contract");
+  const genTile=chartTiles.find(t=>t.className.split(/\s+/).includes("trend-generator"));
+  assert(genTile&&genTile.hidden,"Unverified GEN is hidden in all-series mode");
+  trendPicker.value="generator";trendPicker.listeners.change();
+  assert.equal(chartTiles.filter(t=>!t.hidden).length,1);
+  assert.equal(genTile.hidden,false,"Explicit GEN selection exposes unavailable state");
+  assert.equal(byClass(genTile,"product-timeseries").length,0,"No invented GEN series");
   trendPicker.value="all";trendPicker.listeners.change();
   assert.equal(chartTiles.filter(t=>!t.hidden).length,5);
   assert.equal(chartTiles.filter(tile => tile.className.split(/\s+/).includes("trend-grid")).length,0,
