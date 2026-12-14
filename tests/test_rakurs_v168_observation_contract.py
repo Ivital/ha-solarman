@@ -1,5 +1,7 @@
 """V168: both commissioned raw sources, exact PV provenance and latest attempt."""
 import re
+import json
+from rakurs_sqlite_json import install_identity_variants
 import sqlite3
 import sys
 import unittest
@@ -43,6 +45,7 @@ class ObservationContractTests(unittest.TestCase):
             self.db.execute("INSERT INTO rakurs_decoder_bindings VALUES(?,1,9,1,?,'v1')",(n,f"sn{n}"))
             self.db.execute("INSERT INTO rakurs_decoded_evidence VALUES(?,9,?,1,'v1',?,?)",(n,self.stamp,n,10+n))
             self.db.execute("INSERT INTO rakurs_modbus_field_samples VALUES(?,9,?,'good','rakurs_verified_decoder',0)",(n,self.stamp))
+        install_identity_variants(self.db)
         self.addCleanup(self.db.close)
 
     def poll(self,pid,device,source,stamp,status="complete",fingerprint=True,slave=None):
@@ -82,6 +85,17 @@ class ObservationContractTests(unittest.TestCase):
             self.assertEqual(d["decoded_poll_id"],n)
             self.assertEqual(d["decoded_frame_id"],10+n)
         self.assertEqual(result["devices"][0]["raw_source"],"rakurs_full_scan")
+
+    def test_approved_master_variant_keeps_both_slots_ready(self):
+        self.db.execute("UPDATE rakurs_decoder_bindings SET identity_variants_json=? WHERE device_id=1",
+                        (json.dumps([{"base_revision":"v1","mapping_revision":"C062"}]),))
+        self.db.execute("UPDATE rakurs_decoded_evidence SET mapping_revision='C062' WHERE device_id=1")
+        self.assertTrue(self.observations()["live_ready"])
+        self.db.execute("UPDATE rakurs_decoder_bindings SET mapping_revision='changed' WHERE device_id=1")
+        result=self.observations()
+        self.assertFalse(result["live_ready"])
+        self.assertEqual(result["devices"][0]["state"],"raw_only")
+        self.assertEqual(result["devices"][1]["state"],"fresh")
 
     def test_evidence_wrong_frame_or_device_not_fresh(self):
         self.db.execute("UPDATE rakurs_decoded_evidence SET frame_id=12 WHERE device_id=1")

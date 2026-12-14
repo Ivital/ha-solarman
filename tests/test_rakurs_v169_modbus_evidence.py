@@ -4,6 +4,7 @@ SQLite translates only MySQL syntax/functions, not the evidence predicates.
 The actual MySQL query still requires candidate preflight on the site.
 """
 import json
+from rakurs_sqlite_json import install_identity_variants
 import sqlite3
 import sys
 import unittest
@@ -51,6 +52,7 @@ class EvidenceTests(unittest.TestCase):
           INSERT INTO rakurs_modbus_poll_runs VALUES(10,1,1,'gateway','rakurs_full_scan','complete','good',1,1,0);
           INSERT INTO rakurs_modbus_poll_fingerprints VALUES(10);
         """)
+        install_identity_variants(self.db)
         self.db.execute("INSERT INTO rakurs_modbus_field_samples VALUES(1,1,?,0,NULL,'good','rakurs_verified_decoder')",(STAMP,))
         self.db.execute("INSERT INTO rakurs_decoded_evidence VALUES(1,1,?,'rev',NULL,10,20)",(STAMP,))
         self.db.execute("INSERT INTO rakurs_modbus_frames VALUES(20,10,1,'ok',3,?,11,5)",(STAMP,))
@@ -74,6 +76,17 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(row["evidence_frame_id"],20)
         self.assertEqual(row["evidence_raw_source"],"rakurs_full_scan")
         self.assertEqual(c["fresh"],1)
+
+    def test_approved_variant_keeps_zero_and_actual_revision(self):
+        self.db.execute("UPDATE rakurs_decoder_bindings SET identity_variants_json=?",
+                        (json.dumps([{"base_revision":"rev","mapping_revision":"C062"}]),))
+        self.db.execute("UPDATE rakurs_decoded_evidence SET mapping_revision='C062'")
+        row,coverage=self.observe()
+        self.assertEqual(coverage["verified"],1)
+        self.assertEqual(row["evidence_mapping_revision"],"C062")
+        self.assertEqual(row["value_decimal"],0)
+        self.db.execute("UPDATE rakurs_decoder_bindings SET mapping_revision='changed'")
+        self.assertEqual(self.observe()[1]["unverified"],1)
 
     def test_both_sources_allowed(self):
         self.db.execute("UPDATE rakurs_modbus_poll_runs SET ingest_source='rakurs_poll_worker'")
