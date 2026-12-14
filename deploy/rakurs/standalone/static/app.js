@@ -1127,7 +1127,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   add(head,element("h2","",state.route==="overview"?"Енергія за вибраний період":"Профіль енергії"),tools);add(host,head,body);
   const overviewBalance=state.route==="overview"?element("section","rakurs-energy-shares overview-site-balance"):null;
   if(overviewBalance)host.insertBefore(overviewBalance,body);
-  let revision=0,started=false,selected=null,focusStamp=null,followLatest=false,focusGraph=null,lazyObserver=null;
+  let revision=0,started=false,selected=null,focusStamp=null,followLatest=false,focusGraph=null,lazyObserver=null,operatorInterval=null;
   function stopLazy(){
     const owned=lazyObserver;
     if(!owned)return;
@@ -1289,7 +1289,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const tableRows=[];let recordWrap=null;
     const pick=(i,operator=false)=>{
       selected=i;const b=buckets[i];if(!b)return;
-      if(isOverview&&operator)window.RakursV7?.highlightEnergyInterval(main.querySelector(".v7-host"),{start:Date.parse(b.start),end:Date.parse(b.end)});
+      if(isOverview&&operator){operatorInterval={start:Date.parse(b.start),end:Date.parse(b.end)};window.RakursV7?.highlightEnergyInterval(main.querySelector(".v7-host"),operatorInterval);}
       const heading=isOverview?intervalLabel(b,mode)+(mode==="day"?" · "+window.RakursV7Model.uiTime(b.start).split(" · ")[0]:""):mode==="year"?data.date.slice(0,4)+"-"+b.label:mode==="month"?data.date.slice(0,7)+"-"+b.label:b.label+" · "+localValue(new Date(b.start)).slice(0,10);
       detail.replaceChildren(element("strong","",heading));
       for(const [k,n] of A.energyMetrics){
@@ -1321,6 +1321,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     coverageLine.dataset.coverageState=elapsedSeconds===0?"future":coveragePct===null?"unknown":coveredSeconds===0?"missing":coveredSeconds===elapsedSeconds?"full":"partial";
     body.appendChild(coverageLine);
     const focusIndex=()=>{
+      if(operatorInterval){const pinned=buckets.findIndex(b=>Date.parse(b.start)===operatorInterval.start&&Date.parse(b.end)===operatorInterval.end);if(pinned>=0)return pinned;}
       const i=intervalAt(buckets);
       if(i>=0&&!followLatest)return i;
       if(i<0||Date.parse(buckets[i].start)>asOf)return measured.filter(([b])=>Date.parse(b.start)<=asOf).at(-1)?.[1]??Math.max(0,buckets.findIndex(b=>Date.parse(b.end)>asOf));
@@ -1411,7 +1412,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     showTable.appendChild(wrap);body.appendChild(showTable);
     if(isOverview)body.appendChild(qualityDetails);
   }
-  for(const control of [periodSelect,date,compare])control.addEventListener("change",()=>{stopLazy();refresh();});
+  for(const control of [periodSelect,date,compare])control.addEventListener("change",()=>{if(control!==compare){operatorInterval=null;if(isOverview)window.RakursV7?.highlightEnergyInterval(main.querySelector(".v7-host"),null);}stopLazy();refresh();});
   if(lazy&&typeof IntersectionObserver==="function"){
     body.appendChild(element("p","subtle","Профіль енергії завантажується при перегляді."));
     energyProfileObserver?.disconnect();
@@ -1421,7 +1422,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     },{rootMargin:"80px"});
     lazyObserver=owned;energyProfileObserver=owned;owned.observe(host);
   }else refresh();
-  return (day,stamp,latest=false)=>{if(!current(cycle)||!host.isConnected||!/^\d{4}-\d{2}-\d{2}$/.test(day))return;focusStamp=stamp;followLatest=latest;const size=periodSelect.value==="year"?4:periodSelect.value==="month"?7:10;const changed=date.value.slice(0,size)!==day.slice(0,size);if(date.value!==day)date.value=day;if(changed&&started)refresh();else focusGraph?.();};
+  return (day,stamp,latest=false)=>{if(!current(cycle)||!host.isConnected||!/^\d{4}-\d{2}-\d{2}$/.test(day))return;if(isOverview&&latest&&operatorInterval)return;if(isOverview&&!latest)operatorInterval=null;focusStamp=stamp;followLatest=latest;const size=periodSelect.value==="year"?4:periodSelect.value==="month"?7:10;const changed=date.value.slice(0,size)!==day.slice(0,size);if(date.value!==day)date.value=day;if(changed&&started)refresh();else focusGraph?.();};
 }
 function multiDeviceChart(lines,unit,first,last,onSelect=null){
   if(!productCharts()?.available())return legacyMultiDeviceChart(lines,unit,first,last,onSelect);
