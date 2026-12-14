@@ -12,6 +12,7 @@ import unittest
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from rakurs_sqlite_json import install_identity_variants
 
 APP = Path(__file__).resolve().parents[1] / "deploy/rakurs/standalone/app.py"
 sys.path.insert(0, str(APP.parents[1]))
@@ -82,6 +83,7 @@ class CurrentEvidenceTests(unittest.TestCase):
         UPDATE rakurs_modbus_poll_runs SET slave_id=1,transport='gateway',status='complete',
             request_count=1,response_count=1,exception_count=0;
         """)
+        install_identity_variants(self.db)
         def rows(sql, params=()):
             # SQLite executes the same predicates; only the known MySQL
             # optimizer directives are translated. Unknown hints still fail.
@@ -121,6 +123,34 @@ class CurrentEvidenceTests(unittest.TestCase):
         self.assertEqual(self.projected()[0]["value_decimal"],Decimal("1.234"))
         self.assertEqual(self.batch()[0]["value_decimal"],Decimal("1.234"))
         self.assertEqual(self.verified(),1)
+
+    def test_approved_variant_preserves_exact_source_checks(self):
+        self.db.execute("UPDATE rakurs_decoder_bindings SET identity_variants_json=?",
+                        (json.dumps([{"base_revision":"current","mapping_revision":"C062",
+                                      "identity":{"18":49250}}]),))
+        self.db.execute("UPDATE rakurs_decoded_evidence SET mapping_revision='C062'")
+        self.assertEqual(self.projected()[0]["value_decimal"],Decimal("1.234"))
+        self.assertEqual(self.batch()[0]["value_decimal"],Decimal("1.234"))
+        self.assertEqual(self.verified(),1)
+        self.assertEqual(len(self.selected()),1)
+        for mutation in (
+            "UPDATE rakurs_decoder_bindings SET mapping_revision='changed'",
+            "UPDATE rakurs_decoded_evidence SET mapping_revision='unapproved'",
+            "UPDATE rakurs_decoded_evidence SET signal_id=8",
+            "UPDATE rakurs_decoder_bindings SET enabled=0",
+            "DELETE FROM rakurs_modbus_poll_fingerprints",
+        ):
+            with self.subTest(mutation=mutation):
+                self.db.execute("SAVEPOINT variant")
+                try:
+                    self.db.execute(mutation)
+                    self.assert_rejected()
+                finally:
+                    self.db.execute("ROLLBACK TO variant")
+                    self.db.execute("RELEASE variant")
+        self.db.execute("UPDATE rakurs_decoded_evidence SET mapping_revision='current'")
+        self.assertEqual(self.verified(),1)
+        self.assertEqual(len(self.selected()),1)
 
     def test_current_paths_reject_broken_primary_proof(self):
         for sql in (
