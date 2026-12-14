@@ -388,5 +388,14 @@ assert.equal(M.overviewModulePreferences({order:"weather-first"}).order,"weather
  const model=M.uiForecastDays({state:"available",provider:"Open-Meteo",updated_at_utc:iso(now),arrays:[{slot:1,hours:[slot(0,1),slot(2,3)]},{slot:2,hours:[slot(0,2),slot(2,4)]}]},now);
  assert.equal(model.state,"available");assert.equal(model.hours.length,3);assert.equal(model.hours[1].total,null);assert.equal(model.days[0].total,10);assert.equal(model.days[0].commonHours,2);
  assert.equal(M.uiForecastDays({state:"available",provider:"Open-Meteo",updated_at_utc:iso(now-1800000),arrays:[]},now).state,"stale");
+ const weather={state:"weather_only",provider:"MET Norway",updated_at_utc:iso(now-60000),arrays:[],weather:{hours:[{...slot(0,null),temperature_2m:2}]}};
+ const pv={state:"available",provider:"NOAA GFS",power_scope:"dc_pv_potential",updated_at_utc:iso(now-3600000),model_cycle_utc:iso(now-6*3600000),arrays:[{slot:1,hours:[{...slot(0,0),gti_w_m2:0},{...slot(1,1),gti_w_m2:100}]},{slot:2,hours:[slot(0,2),slot(1,null)]}]};
+ const separate=M.uiForecastDays(weather,now,pv);
+ assert.equal(separate.state,"available");assert.equal(separate.weatherProvider,"MET Norway");assert.equal(separate.pvProvider,"NOAA GFS");assert.equal(separate.pvUpdated,now-3600000);assert.equal(separate.weatherUpdated,now-60000);
+ assert.equal(separate.days[0].total,2);assert.equal(separate.days[0].pv1,1);assert.equal(separate.days[0].commonHours,1);assert.equal(separate.hours[1].total,null);assert.equal(separate.days[0].gti,.1);
+ const stale=M.uiForecastDays(weather,now,{...pv,model_cycle_utc:iso(now-19*3600000)});
+ assert.equal(stale.state,"available");assert.equal(stale.pvState,"stale");assert.equal(stale.days[0].total,null);assert.equal(stale.days[0].tempMin,2);
+ const noWeather=M.uiForecastDays(null,now,pv);assert.equal(noWeather.pvState,"available");assert.equal(noWeather.weatherState,"unavailable");assert.equal(noWeather.days[0].total,2);
+ assert.equal(M.uiForecastDays(weather,now,null).days[0].total,null);
 }
 console.log("RAKURS_APPROVED_OVERVIEW_UI_CONTRACT=PASS");

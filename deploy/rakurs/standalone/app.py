@@ -4368,7 +4368,12 @@ def independent_pv_forecast_accuracy():
 
 @app.get("/api/v1/weather/pv-forecast")
 def independent_pv_forecast():
-    from .pv_forecast import forecast
+    from .pv_forecast import forecast, peek_forecast
+    if request.args.get("cached") == "1":
+        # Overview consumes only the existing scheduled publication; no provider
+        # refresh, cache lock or cache write is allowed on this request.
+        result = peek_forecast()
+        return jsonify({**result, "arrays": result.get("arrays", [])})
     return jsonify(forecast())
 
 
