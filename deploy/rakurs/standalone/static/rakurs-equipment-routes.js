@@ -3314,6 +3314,75 @@ function storedQuality(record){
   if(record.report_only)return "Звіт · не системна сума";
   return record.quality==="good"?"Вимірювання":record.quality==="valid"?"Валідний запис":record.quality?"Якість: "+record.quality:"Якість не вказана";
 }
+// On-demand, per-field archive evidence. Never use these reports to drive live
+// grid, relay, BMS health or power flow decisions.
+function renderDeviceDiagnostics(host,cycle,scope,slot){
+  const box=element("details","product-analytics device-diagnostics"),out=element("div","");
+  box.dataset.scope=scope;box.dataset.slot=String(slot);
+  const button=element("button","more-button","Прочитати діагностику");button.type="button";
+  add(box,element("summary","",scope==="bms"?"Коди спільної BMS · Deye №1":"Ідентифікація та діагностика · Deye №"+slot),
+    element("p","subtle","Останні підтверджені архівні записи; не одночасний знімок. Словник станів — довідковий, фізичний стан і семантика прошивки не підтверджені."),
+    button,out);
+  host.appendChild(box);
+  const labels={p3_0001:"Тип",p3_0002:"Адреса за регістром",p3_0003:"Версія протоколу",p3_0004:"Серійний номер",
+    p3_0005:"MCU Board Version",p3_0006:"AFCI Version",p3_0007:"MCU Version",p3_0008:"Control Board Firmware",
+    p3_0009:"Communication Board Firmware",p3_0010:"Номінальна потужність",p3_0011:"Кількість MPPT за регістром",
+    p3_0012:"Кількість фаз",p3_0122:"Battery Alarm",p3_0123:"Battery Fault",p3_0124:"Battery BMS Other Symbol",
+    p3_0125:"Battery BMS Type",p3_0146:"Робочий стан",p3_0147:"Вимикач за профілем",p3_0148:"Маска реле",
+    p3_0149:"Grid · біт 2",p3_0150:"Generator · біт 3",p3_0151:"Маска Alarm",p3_0152:"Маска Fault"};
+  const keys=Object.keys(labels).filter(k=>(k>="p3_0122"&&k<="p3_0125")===(scope==="bms"));
+  const reference={Standby:"Очікування","Self-test":"Самоперевірка",Normal:"Нормальна робота",Alarm:"Попередження",Fault:"Несправність"};
+  const states={fresh:"Актуальний запис",archived:"Застарілий запис",missing:"Немає запису",unverified:"Непідтверджений запис",
+    ambiguous:"Неоднозначний запис",binding_mismatch:"Невідповідна прив’язка",invalid_timestamp:"Некоректний час",invalid_value:"Некоректне значення"};
+  let rev=0;
+  function reset(){rev++;button.disabled=false;out.textContent="Прочитайте архівні параметри.";}
+  reset();
+  box.addEventListener("toggle",()=>{if(!box.open)reset();});
+  button.onclick=async()=>{
+    const token=++rev;button.disabled=true;out.textContent="Читання MySQL…";
+    let data=null;
+    try{data=await api("/device/diagnostics?scope="+scope+"&device=deye_inverter_"+slot);}catch(_error){}
+    if(!current(cycle)||token!==rev||!box.isConnected)return;
+    button.disabled=false;
+    if(data?.method!=="device-diagnostics-archive-v1"||data.data_source!=="mysql"||data.scope!==scope||
+      data.slot!==slot||data.device_key!=="deye_inverter_"+slot||data.atomic_snapshot!==false||
+      data.firmware_semantics_verified!==false||data.physical_state_verified!==false||data.control_commands!==false){
+      out.textContent="Діагностика недоступна або не відповідає контракту джерела.";return;
+    }
+    const list=element("div","metric-list");
+    for(const key of keys){
+      const r=data.fields?.[key],row=element("article","metric"),info=element("div","metric-info"),val=element("div","metric-reading");
+      row.dataset.diagnosticKey=key;
+      const age=r?.age_seconds,limit=r?.age_limit_seconds;
+      let valid=r?.key===key&&r.fc===3&&Array.isArray(r.addresses)&&r.addresses.length>0&&r.addresses.every(a=>Number.isInteger(a)&&a>=0&&a<=65535)&&
+        Number.isInteger(age)&&age>=0&&limit===(scope==="bms"?600:key<"p3_0100"?300:120)&&
+        ((r.state==="fresh"&&age<=limit)||(r.state==="archived"&&age>limit))&&
+        typeof r.value==="string"&&r.value.length>0&&Number.isInteger(r.frame_id)&&r.frame_id>0&&
+        Number.isInteger(r.poll_id)&&r.poll_id>0&&/^[0-9a-f]{64}$/.test(r.mapping_revision)&&Number.isFinite(Date.parse(r.observed_at_utc));
+      if(valid&&r.kind==="mask"){
+        // BigInt avoids losing upper bits in 64-bit fault masks.
+        valid=/^0x[0-9A-F]+$/.test(r.value)&&r.value.length===2+4*r.addresses.length&&Array.isArray(r.active_bits);
+        if(valid){const n=BigInt(r.value),bits=Array.from({length:16*r.addresses.length},(_,i)=>i).filter(i=>(n&(1n<<BigInt(i)))!==0n);
+          valid=bits.length===r.active_bits.length&&bits.every((b,i)=>b===r.active_bits[i]);}
+      }
+      row.dataset.state=valid?r.state:(states[r?.state]&&r.state!=="fresh"&&r.state!=="archived"?r.state:"missing");
+      add(info,element("strong","",labels[key]),element("small","",key+(Array.isArray(r?.addresses)?" · FC03 · "+r.addresses.join(", "):"")),
+        element("small","stored-quality",states[row.dataset.state]));
+      if(valid){
+        row.dataset.value=r.value;row.dataset.frameId=String(r.frame_id);
+        add(info,element("time","subtle metric-timestamp",time(r.observed_at_utc)+" · кадр "+r.frame_id),
+          element("small","subtle","Вік на момент читання: "+age+" с · межа "+limit+" с"));
+        add(val,element("span","number",r.value+(r.unit==="W"?" Вт":"")));
+        if(r.kind==="mask")add(val,element("small","","Установлені біти: "+(r.active_bits.length?r.active_bits.join(", "):"немає")));
+        if(r.kind==="state")add(val,element("small","",r.reference&&Object.hasOwn(reference,r.reference)?"Довідково: "+reference[r.reference]:"Невідомий код"));
+        if(key==="p3_0002")add(val,element("small","","Транспортний Unit ID: "+data.transport_unit_id));
+      }else add(val,element("span","number unknown","—"));
+      add(row,info,val);list.appendChild(row);
+    }
+    out.replaceChildren(list,element("p","subtle",scope==="bms"?"Коди лише від MASTER. Нульовий код не є доказом відсутності несправностей.":"Нульова маска означає відсутність установлених бітів у цьому записі, а не гарантію справності. Кількість MPPT за регістром не означає кількість підключених трекерів."));
+  };
+}
+
 async function renderGroup(groups, title, cycle) {
   addStatusMessage();
   const items = extendItems(groupItems(groups),groups);
@@ -3367,6 +3436,7 @@ async function renderGroup(groups, title, cycle) {
       renderBatteryAnalytics(cycle,panes.energy,devices,batteryPassport,context);
       renderNightPlan(cycle,panes.planning,batteryPassport,context);
       renderBmsReportHistory(cycle,panes.bms,sharedDevice,context);
+      if(sharedDevice==="deye_inverter_1")renderDeviceDiagnostics(panes.bms,cycle,"bms",1);
     }
     (load?renderLoadProfile:grid?renderGridDay:renderBatteryHistory)(host,cycle,sharedDevice?[...devices].sort((a,b)=>a.slot_no-b.slot_no):[],liveReports).catch(()=>{if(current(cycle))host.textContent="Історія недоступна.";});
   }
@@ -3376,6 +3446,7 @@ async function renderGroup(groups, title, cycle) {
     if(!current(cycle))return;
     genValues=generatorCatalog(devices);
   }
+  if(groups[0]==="inverter"&&[1,2].includes(Number(state.selectedSlotNo)))renderDeviceDiagnostics(main,cycle,"inverter",Number(state.selectedSlotNo));
   const known = verifiedKeys();
   const keys = items.filter(i => !(battery&&/^bms_\d+_/.test(i.key))&&(known.has(i.key)||(battery&&i.key==="bms_current"))).map(i => i.key);
   // Limit simultaneous reads to three requests, preserving successful
