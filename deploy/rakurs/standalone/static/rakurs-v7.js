@@ -9,6 +9,9 @@
  let mode="overview",hours=prefs.hours,chosenTime=null,motionEnabled=prefs.motion,sceneMode=prefs.scene,flowPhase=0,overlaySoc=prefs.overlaySoc,chartFirst=prefs.chartFirst;
  let kpiOrder=prefs.kpiOrder,hiddenKpis=new Set(prefs.hiddenKpis),chartDensity=prefs.chartDensity,playbackSpeed=prefs.playbackSpeed,mobileKpis=prefs.mobileKpis;
  const views=new Set(prefs.series);
+ let balanceReviewSettings=M.uiBalanceSettings(null);
+ try{balanceReviewSettings=M.uiBalanceSettings(JSON.parse(root.localStorage.getItem("rakurs.overview.balance-review.v1")||"null"));}catch(_error){}
+ function saveBalanceSettings(){try{root.localStorage.setItem("rakurs.overview.balance-review.v1",JSON.stringify(balanceReviewSettings));}catch(_error){}}
  function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,seriesVersion:4,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed,mobileKpis}));}catch(_error){}}
  // Persist a one-time migration before a profile/legend selection is made.
  if(stored&&stored.seriesVersion!==4)savePreferences();
@@ -1079,6 +1082,8 @@
     else delete frameQuality.dataset.batchId;
     frameQuality.dataset.estimated=String(balance.estimated===true);
     frameQuality.dataset.review=String(balance.review===true);
+    const indication=M.uiBalanceReview(balance,balanceReviewSettings);
+    frameQuality.dataset.severity=indication.severity;
     const summary=h("div","rv7-frame-summary"),label=h("strong","",balance.estimated?"Орієнтовний баланс":"Миттєвий баланс"),note=h("small","rv7-frame-note");
     const reasons={missing:"Недостатньо синхронних показників",unit_mismatch:"Несумісні одиниці",unaligned:"Різний час показників",conflict:"Розбіжність спільних звітів",invalid:"Некоректні значення"};
     const link=h("a","rv7-link","Аналітика інверторів");link.href="#/parallel";
@@ -1088,12 +1093,26 @@
       frameQuality.appendChild(h("p","rv7-frame-note","Баланс без генератора"));
     }
     if(balance.state==="available"){
-      note.textContent=balance.review?"Потрібна перевірка":balance.estimated?"Розрахункові значення":"";
+      note.textContent=["warning","danger"].includes(indication.severity)?"Потрібна перевірка":balance.estimated?"Розрахункові значення":"";
       note.title=balance.estimated?((balance.archive?"Архівний парний пакет":balance.paired?"Узгоджена сума звітів":"Сума звітів")+" · Δt "+M.pretty(balance.span_seconds,1)+" с · не підтверджений підсумок"):M.uiTime(balance.at);
       const readings=h("div","rv7-frame-values");
-      for(const [name,v] of [["Надходження",balance.incoming],["Використання",balance.outgoing],["Нев’язка",balance.residual]]){
-        put(readings,put(h("div","rv7-frame-value"),h("small","",name),h("strong","",M.uiMetric(v,"кВт")+(name==="Нев’язка"&&balance.incoming>0?" · "+M.pretty(100*v/balance.incoming,2)+"%":""))));
+      const fallback=balance===exactBalance?{pv_power:displayed.sources.reduce((sum,x)=>sum+x.reading.number,0),load_power:displayed.reports.load_power.reading.number,battery_power:displayed.reports.battery_power.reading.number,grid_power:displayed.reports.grid_power.reading.number}:null;
+      const parts=M.uiBalanceParts(balance,fallback);
+      for(const [name,v,key] of [["Надходження",balance.incoming,"incoming"],["Використання",balance.outgoing,"outgoing"]]){
+        const group=h("div","rv7-frame-value rv7-frame-group");
+        group.appendChild(h("small","rv7-frame-group-name",name));
+        if(parts)for(const [tone,label,value] of parts[key]){
+          const row=h("div","rv7-frame-part"),dot=h("i","");dot.dataset.balanceTone=tone;
+          const caption=put(h("span","rv7-frame-part-name"),dot,h("span","",label));
+          put(row,caption,h("span","",M.uiMetric(value,"кВт")));group.appendChild(row);
+        }
+        group.appendChild(put(h("div","rv7-frame-total"),h("small","","Разом"),h("strong","",M.uiMetric(v,"кВт"))));
+        readings.appendChild(group);
       }
+      const signed=(v,d)=> (v>0?"+":"")+M.uiNumber(v,d);
+      const residual=put(h("div","rv7-frame-value rv7-frame-residual"),h("small","","Нев’язка"),h("strong","",signed(balance.residual,3)+" кВт"+(indication.pct!==null?" · "+signed(indication.pct,2)+"%":"")));
+      residual.title="Діагностичні пороги: "+M.uiNumber(indication.settings.warnPct,1)+"% / "+M.uiNumber(indication.settings.dangerPct,1)+"%; абсолютний поріг "+M.uiMetric(indication.settings.floorKw,"кВт")+". Нев’язка не є виміряними втратами.";
+      readings.appendChild(residual);
       frameQuality.appendChild(readings);
       frameQuality.title=(balance.estimated?"Оцінка суми звітів двох Deye. PV "+M.pretty(balance.totals.pv_power,3)+" кВт; офіс "+M.pretty(balance.totals.load_power,3)+" кВт; АКБ "+M.pretty(balance.totals.battery_power,3)+" кВт; мережа "+M.pretty(balance.totals.grid_power,3)+" кВт. Нев’язка не є виміряними втратами. ":"Нев’язка збережених потужностей, не виміряні втрати. ")+"Поріг: "+M.pretty(balance.threshold,3)+" кВт."+(balance.generator_source==="master_only"?" Генератор: "+M.pretty(balance.totals.generator_power,3)+" кВт · напрямок та фізичний підсумок не підтверджені.":"");
     }else{
@@ -1229,7 +1248,23 @@
    }
    const reset=h("button","rv7-range","Відновити розташування");reset.type="button";
    reset.onclick=()=>{kpiOrder=[...defaultKpis];hiddenKpis.clear();chartDensity="normal";playbackSpeed=1200;chartFirst=false;mobileKpis=false;phoneKpis.checked=false;scope.pausePlayback?.();size.value="normal";speed.value="1200";savePreferences();applyKpis();applyDensity();applyOrder();drawSettings();};
-   put(panel,settingsRows,reset);options.appendChild(panel);chartCard.appendChild(options);applyDensity();drawSettings();
+   const thresholdBox=h("fieldset","rv7-balance-settings");
+   thresholdBox.appendChild(h("legend","","Індикація нев’язки"));
+   const thresholdFields={};
+   for(const [key,name,max,step] of [["warnPct","Попередження, %",100,.1],["dangerPct","Значна нев’язка, %",100,.1],["floorKw","Мінімальна нев’язка, кВт",240,.001]]){
+    const label=h("label","",name),field=h("input","rv7-layout-select");field.type="number";field.min="0";field.max=String(max);field.step=String(step);field.required=true;field.value=String(balanceReviewSettings[key]);thresholdFields[key]=field;label.appendChild(field);thresholdBox.appendChild(label);
+   }
+   const applyThresholds=h("button","rv7-range","Застосувати пороги");applyThresholds.type="button";
+   const thresholdStatus=h("small","rv7-layout-help");thresholdStatus.setAttribute("role","status");
+   applyThresholds.onclick=()=>{
+    const values=Object.fromEntries(Object.entries(thresholdFields).map(([key,field])=>[key,field.valueAsNumber]));
+    if(Object.values(thresholdFields).some(field=>!field.checkValidity())||values.dangerPct<=values.warnPct){thresholdStatus.textContent="Перевірте пороги: значна нев’язка повинна перевищувати попередження.";return;}
+    balanceReviewSettings=M.uiBalanceSettings(values);saveBalanceSettings();paintBalance();thresholdStatus.textContent="Пороги збережено.";
+   };
+   const resetThresholds=h("button","rv7-range","Відновити пороги");resetThresholds.type="button";
+   resetThresholds.onclick=()=>{balanceReviewSettings=M.uiBalanceSettings(null);for(const [key,field] of Object.entries(thresholdFields))field.value=String(balanceReviewSettings[key]);saveBalanceSettings();paintBalance();thresholdStatus.textContent="Стандартні пороги відновлено.";};
+   put(thresholdBox,applyThresholds,resetThresholds,thresholdStatus);
+   put(panel,settingsRows,reset,thresholdBox);options.appendChild(panel);chartCard.appendChild(options);applyDensity();drawSettings();
    layout.appendChild(shell);
    // Shared report discrepancies are engineering details, not overview notifications.
    const operationalWarnings=snap.warnings.filter(reason=>!reason.startsWith("Покази вузла «"));
