@@ -368,7 +368,6 @@ def overview_controls(page,record):
             node.press("Enter")
         else:
             node.click()
-        page.get_by_role("button",name="Деталі · "+title,exact=True).click()
         dialog=page.locator(".rv7-dialog-root .rv7-panel")
         dialog.get_by_role("heading",name=title,exact=True).wait_for()
         close=dialog.get_by_role("button",name="Закрити деталі",exact=True)

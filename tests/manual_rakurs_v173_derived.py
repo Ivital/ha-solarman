@@ -120,13 +120,16 @@ DOM = """() => {
  const all=(e,q)=>Array.from(e.querySelectorAll(q));
  const entries=(e,q,k,v)=>Object.fromEntries(all(e,q).map(el=>[el.dataset[k],v(el)]));
  return {batch:root.dataset.batchId,review:root.dataset.review,
-   metrics:all(root,'.rv7-frame-value strong').map(e=>e.textContent),
+   metrics:all(root,'.rv7-frame-value strong').map(e=>{
+     const clone=e.cloneNode(true);clone.querySelector('.rv7-residual-percent')?.remove();return clone.textContent;
+   }),
    kpi:entries(document,'.rv7-monitor-kpi','kpi',e=>e.querySelector('strong').textContent),
    screens:all(document,'.rv7-diagram.rv7-monitor').map(svg=>({
      mode:svg.classList.contains('rv7-mobile')?'mobile':'desktop',
      flow:entries(svg,'[data-flow]','flow',e=>e.dataset.flowKw??null),
      trackers:all(svg,'[data-pv-tracker]').map(e=>e.dataset.pvTracker).sort(),
-     office:svg.querySelector('[data-node="load"] .rv7-monitor-label')?.textContent
+     office:svg.querySelector('[data-node="load"] .rv7-monitor-label')?.textContent,
+     gridExchange:svg.querySelector('[data-node="grid"]')?.dataset.exchangeState
    }))};
 }"""
 
@@ -141,8 +144,15 @@ def check_dom(dom, data):
     check(dom["batch"]==p["batch_id"] and dom["review"]==str(native["review"]).lower(), "UI batch or review")
     check([displayed(v) for v in dom["metrics"]]==[num(native[k]) for k in ("incoming","outgoing","residual")],
           "UI balance values")
-    for key in ("pv","load","grid"):
+    check(set(dom["kpi"]) == {"pv","load","battery","grid","generator"}, "five KPI inventory")
+    for key in ("pv","load","generator"):
         check(displayed(dom["kpi"][key]) == totals[key+"_power"], "KPI "+key)
+    exchanges = {d["gridExchange"] for d in dom["screens"]}
+    check(len(exchanges)==1, "grid exchange variant mismatch")
+    grid = totals["grid_power"]
+    if exchanges <= {"import","export","idle"}:
+        grid = abs(grid)
+    check(displayed(dom["kpi"]["grid"]) == grid, "KPI grid")
     check(displayed(dom["kpi"]["battery"],"%")==num(p["devices"][0]["fields"]["p3_0155"]["value"]), "SOC MASTER")
     check(sorted(d["mode"] for d in dom["screens"])==["desktop","mobile"], "diagram variants")
     for d in dom["screens"]:
@@ -151,7 +161,7 @@ def check_dom(dom, data):
             check(num(d["flow"][key])==totals[key+"_power"], d["mode"]+" "+key)
         for (i,n),v in tracks.items():
             check(num(d["flow"][f"pv{i}-mppt{n}"])==v[0]/1000, f"MPPT {i}/{n} diagram")
-    emit("OVERVIEW_DOM", batch=dom["batch"], variants=2, balance=True, kpi=4, flows_per_variant=7)
+    emit("OVERVIEW_DOM", batch=dom["batch"], variants=2, balance=True, kpi=5, flows_per_variant=7)
 
 
 def main(after_login=None):
