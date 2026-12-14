@@ -1456,16 +1456,23 @@ def physical_metadata_reports(device_id,keys):
         return {}
     if len(ids)!=len(catalog) or len({r["field_key"] for r in catalog})!=len(catalog):
         raise ValueError("Ambiguous metadata catalog")
+    pf_ids={r["id"] for r in catalog if r["field_key"]=="p3_0180"}
     branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.value_text,"
             "x.quality,x.observed_at_utc,x.ingest_source FROM rakurs_modbus_field_samples x "
             "FORCE INDEX (PRIMARY) WHERE x.device_id=%s AND x.field_id=%s "
-            "AND x.quality='good' AND x.ingest_source='rakurs_verified_decoder' "
+            "{accepted_filter}"
             "ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_metadata")
-    source="FROM ("+" UNION ALL ".join(branch for _ in ids)+") AS m "
+    # PF is a current local report, unlike last-accepted BMS metadata.
+    # Choose the newest row even if bad or imported, then test evidence.
+    source="FROM ("+" UNION ALL ".join(branch.format(accepted_filter="" if fid in pf_ids else
+        "AND x.quality='good' AND x.ingest_source='rakurs_verified_decoder' ") for fid in ids)+") AS m "
     params=tuple(v for fid in ids for v in (device_id,fid))+tuple(fields)
     data=rows(
         "SELECT /*+ MAX_EXECUTION_TIME(2500) */ f.field_key,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,p.modbus_address AS transport_unit_id,"
-        "f.unit AS field_unit,b.signal_id AS binding_signal_id,e.signal_id AS evidence_signal_id "
+        "f.unit AS field_unit,b.signal_id AS binding_signal_id,e.signal_id AS evidence_signal_id, "
+        "b.function_code AS binding_fc,b.start_address AS binding_start,b.word_count AS binding_count, "
+        "JSON_EXTRACT(b.rule_json,'$.word_offsets') AS binding_offsets, "
+        "TIMESTAMPDIFF(MICROSECOND,m.observed_at_utc,UTC_TIMESTAMP(6)) AS age_us "
         +source+
         "STRAIGHT_JOIN rakurs_modbus_fields f ON f.id=m.field_id "
         "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.field_id=m.field_id AND b.device_id=m.device_id "
@@ -1512,6 +1519,24 @@ def physical_metadata_reports(device_id,keys):
                              report_only=True,sign_verified=False,last_accepted_report=True,
                              aggregation_verified=False,source_field="p3_0119")
             continue
+        if key=="grid_power_factor":
+            from .archive_integrity import selected_words
+            if (item.get("field_unit")!="%" or item.get("binding_fc")!=3 or
+                    selected_words(dict(item,binding_active=1))!=[621] or raw is not None or
+                    type(item.get("age_us")) is not int or not 0<=item["age_us"]<=120000000 or
+                    value is None):
+                continue
+            try:
+                pf=Decimal(str(value))
+                if not pf.is_finite() or not 0<=pf<=100:
+                    continue
+            except (ValueError,TypeError,ArithmeticError):
+                continue
+            result[key]=dict(signal_key=key,value_decimal=pf,raw_value=None,unit="%",
+                quality=item["quality"],observed_at_utc=item["observed_at_utc"],
+                ingest_source=item["ingest_source"],metadata_report=True,report_only=True,
+                source_field="p3_0180",physical_pf_verified=False,aggregation_verified=False)
+            continue
         if kind=="address":
             if value is None or not Decimal(str(value)).is_finite():continue
             raw=f"Unit ID {item['transport_unit_id']} · регістр 1: {int(value)}"
@@ -1548,12 +1573,27 @@ def latest():
     # Shared BMS metadata is obtained only by the proven metadata path;
     # skip unrelated legacy signal history lookup entirely for these keys.
     shared_metadata={"bms_current","battery_alarm","battery_fault","battery_bms_type"}
-    signal_keys=tuple(k for k in keys if k not in shared_metadata)
+    # PF may only come from the current exact local field report, not a legacy signal.
+    signal_keys=tuple(k for k in keys if k not in shared_metadata and k!="grid_power_factor")
     found = {item["signal_key"]:serialize(item)
              for item in timed_stage("latest_signals",current_selected_signal_rows,device_id,signal_keys)} if signal_keys else {}
     for key,item in timed_stage("latest_metadata",physical_metadata_reports,device_id,keys).items():
         if key not in found or found[key].get("ingest_source")!="rakurs_verified_decoder":
             found[key]=serialize(item)
+    # An unverified or absent SOH is not a numeric health estimate.
+    if "battery_soh" in found:
+        soh=found["battery_soh"]
+        try:
+            value=Decimal(str(soh.get("value_decimal")))
+            valid=(soh.get("register_verified") is True and soh.get("quality")=="good" and
+                   soh.get("ingest_source")=="rakurs_verified_decoder" and soh.get("unit")=="%" and
+                   value.is_finite() and 0<value<=100)
+        except (ArithmeticError,ValueError,TypeError):
+            valid=False
+        if not valid:
+            del found["battery_soh"]
+        else:
+            soh.update(report_only=True,system_soh_verified=False,capacity_weighted_soh_verified=False)
     for key,item in found.items():
         if key in ("grid_power","load_power","battery_power","battery_current") and item.get("ingest_source")=="rakurs_verified_decoder":
             item["report_only"]=True
