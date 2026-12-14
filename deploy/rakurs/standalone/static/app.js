@@ -1140,6 +1140,13 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const intervalAt=buckets=>{const t=Date.parse(focusStamp);return Number.isFinite(t)?buckets.findIndex(b=>Date.parse(b.start)<=t&&t<Date.parse(b.end)):-1;};
   const fmt=v=>state.route==="overview"?window.RakursV7Model.uiMetric(v,"кВт·год"):v==null?"—":pretty(Number(v),2)+" кВт·год";
   const isOverview=state.route==="overview";
+  function energyMetric(value,cls=""){
+    const strong=element("strong",cls),match=String(value).match(/^(.*?)( кВт·год)(.*)$/);
+    if(!match){strong.textContent=String(value);return strong;}
+    strong.append(document.createTextNode(match[1]),element("span","overview-metric-unit",match[2]));
+    if(match[3])strong.appendChild(element("span","overview-metric-unit",match[3]));
+    return strong;
+  }
   const intervalLabel=(b,mode)=>{
     const M=window.RakursV7Model;
     if(mode==="year")return new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",month:"long",year:"numeric"}).format(new Date(b.start));
@@ -1198,40 +1205,60 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       if(r?.cache!=="persisted_v2"||r.period!==mode||r.date!==value||!s||!M?.SITE_ENERGY_KEYS)throw Error("Invalid V2 report");
       const elapsed=Number(r.elapsed_seconds),covered=Number(s.covered_seconds);
       if(r.elapsed_seconds==null||s.covered_seconds==null||!Number.isFinite(elapsed)||!Number.isFinite(covered)||elapsed<0||covered<0||covered>elapsed)throw Error("Invalid V2 coverage");
-      overviewBalance.replaceChildren(element("h3","","Енергобаланс"));
+      overviewBalance.replaceChildren(element("h3","","Енергобаланс · V2"));
       const pct=elapsed>0?pretty(100*covered/elapsed,2)+"%":"—";
-      const coverageText=element("p","subtle","Покриття: "+pretty(covered/3600,2)+" із "+pretty(elapsed/3600,2)+" год ("+pct+") · до "+M.uiTime(r.last));coverageText.title="Точний час: "+time(r.last);coverageText.dataset.coverageState=elapsed===0?"future":covered===0?"missing":covered===elapsed?"full":"partial";overviewBalance.appendChild(coverageText);
+      const coverageState=elapsed===0?"future":covered===0?"missing":covered===elapsed?"full":"partial";
+      const coverageText=element("p","subtle","Фактично покрито "+pretty(covered/3600,2)+" із "+pretty(elapsed/3600,2)+" год · до "+M.uiTime(r.last));coverageText.title="Точний час: "+time(r.last);coverageText.dataset.coverageState=coverageState;
+      const coverBox=element("div","overview-v2-coverage");
+      const coverTitle=element("div","overview-v2-coverage-title");add(coverTitle,element("span","","Покриття V2"),element("strong","",pct));coverTitle.dataset.coverageState=coverageState;
+      add(coverBox,coverTitle,coverageText);
+      // The persisted contract provides day-level durations, not an hourly
+      // coverage bitmap. Show actual seconds, without manufacturing intervals.
+      const days=Array.isArray(s.days)?s.days:[],full=days.reduce((n,d)=>n+(Number(d.covered_seconds)===Number(d.elapsed_seconds)?Number(d.covered_seconds):0),0);
+      const fullSeconds=Number.isFinite(full)&&full>=0&&full<=covered?full:0;
+      const futureRaw=(Date.parse(r.period_end)-Date.parse(r.last))/1000;
+      const future=Number.isFinite(futureRaw)&&futureRaw>=0?futureRaw:0,span=elapsed+future;
+      if(span>0){
+        const coverageBar=element("div","overview-coverage-bar");coverageBar.setAttribute("role","img");coverageBar.setAttribute("aria-label","Покриття V2 "+pct);coverageBar.dataset.coverageState=coverageState;
+        const coverageLegend=element("div","overview-v2-coverage-legend");
+        for(const [state,label,seconds] of [["full","Повні добові відрізки",fullSeconds],["partial","Покриті часткові відрізки",covered-fullSeconds],["missing","Непокритий минулий час",elapsed-covered],["future","Майбутній час",future]]){
+          if(seconds>0){const fill=element("span","");fill.dataset.segment=state;fill.style.flexGrow=String(seconds);fill.title=label+" · "+pretty(seconds/3600,2)+" год";coverageBar.appendChild(fill);}
+          const item=element("span","");item.dataset.segment=state;item.textContent=label+": "+pretty(seconds/3600,2)+" год";coverageLegend.appendChild(item);
+        }
+        add(coverBox,coverageBar,coverageLegend);
+      }
+      overviewBalance.appendChild(coverBox);
       const day=mode==="day"?s.days?.find(d=>d.date===value):null;
       if(day?.data_end_utc){const boundary=element("p","subtle","Межа готового архіву: "+M.uiTime(day.data_end_utc));boundary.title="Точний час: "+time(day.data_end_utc);overviewBalance.appendChild(boundary);}
       if(!s.totals||covered===0){overviewBalance.appendChild(element("p","subtle","Немає придатного спільного покриття. Енергія не дорівнює нулю."));return;}
       const groups=element("div","overview-balance-groups");
       for(const [title,keys,total] of [["Надходження",M.SITE_ENERGY_KEYS.slice(0,4),s.incoming_kwh],["Використання",M.SITE_ENERGY_KEYS.slice(4),s.outgoing_kwh]]){
-        const group=element("section","overview-balance-group");group.appendChild(element("h4","",title));
+        const group=element("section","overview-balance-group");add(group,element("h4","",title),energyMetric(fmt(total),"overview-v2-total"));
         const energyKeys={pv:"pv",battery:"battery_discharge_total",grid:"grid_import_total",generator:"generator_power",load:"load_energy_total"};
         const bar=element("div","rakurs-energy-share-bar");
+        const rows=element("div","overview-v2-rows");
         for(const [ch,k,label] of keys){
-          const v=s.totals?.[ch]?.[k]??null,row=element("div","rakurs-energy-share-head");
+          const v=s.totals?.[ch]?.[k]??null,row=element("div","rakurs-energy-share-head overview-v2-row");
           const colorKey=ch==="battery"?(k==="positive_kwh"?"battery_discharge_total":"battery_charge_total"):ch==="grid"?(k==="positive_kwh"?"grid_import_total":"grid_export_total"):energyKeys[ch];
           const mark=element("i","overview-energy-dot");if(colorKey)mark.dataset.energyKey=colorKey;
           const name=element("span","overview-energy-name");add(name,mark,element("span","",label));
-          const amount=element("strong","",fmt(v));
-          if(v!=null&&Number.isFinite(Number(v))&&Number(total)>0){const share=element("small","overview-energy-share-percent",M.uiNumber(100*Number(v)/Number(total),1)+"%");amount.appendChild(share);}
-          add(row,name,amount);group.appendChild(row);
+          const amount=energyMetric(fmt(v),"overview-v2-amount");
+          const share=element("small","overview-energy-share-percent",v!=null&&Number.isFinite(Number(v))&&Number(total)>0?M.uiNumber(100*Number(v)/Number(total),1)+"%":"—");
+          add(row,name,amount,share);rows.appendChild(row);
           if(v!=null&&Number(v)>0&&Number(total)>0&&colorKey){
             const segment=element("span","");segment.dataset.energyKey=colorKey;segment.style.flexGrow=String(Number(v));segment.title=label+" · "+fmt(v);bar.appendChild(segment);
           }
         }
         if(bar.childElementCount)group.appendChild(bar);
-        const row=element("div","rakurs-energy-share-head overview-balance-total");add(row,element("strong","","Разом"),element("strong","",fmt(total)));group.appendChild(row);groups.appendChild(group);
+        group.appendChild(rows);groups.appendChild(group);
       }
       overviewBalance.appendChild(groups);
-      if(elapsed>0){
-        const coverageBar=element("div","overview-coverage-bar");
-        coverageBar.setAttribute("role","img");coverageBar.setAttribute("aria-label","Покриття "+pct);coverageBar.dataset.coverageState=coverageText.dataset.coverageState;
-        const fill=element("span","");fill.style.width=(100*covered/elapsed)+"%";coverageBar.appendChild(fill);
-        overviewBalance.insertBefore(coverageBar,groups);
-      }
-      const residual=element("div","rakurs-energy-share-head overview-balance-total");add(residual,element("strong","","Нев’язка"),element("strong","",(Number(s.residual_kwh)>0?"+":"")+fmt(s.residual_kwh)+(s.residual_kwh!=null&&Number(s.incoming_kwh)>0?" · "+(Number(s.residual_kwh)>0?"+":"")+pretty(100*Number(s.residual_kwh)/Number(s.incoming_kwh),2)+"%":"")));overviewBalance.appendChild(residual);
+      const residual=element("div","overview-v2-residual overview-balance-total");
+      const absolute=element("div",""),relative=element("div","");
+      const sign=Number(s.residual_kwh)>0?"+":"";
+      add(absolute,element("span","","Нев’язка"),energyMetric(sign+fmt(s.residual_kwh)));
+      add(relative,element("span","","Відносна нев’язка"),element("strong","",s.residual_kwh!=null&&Number(s.incoming_kwh)>0?sign+pretty(100*Number(s.residual_kwh)/Number(s.incoming_kwh),2)+"%":"—"));
+      add(residual,absolute,relative);overviewBalance.appendChild(residual);
       const method=element("details","overview-energy-method-note");
       add(method,element("summary","","Методика розрахунку"),element("p","subtle","Енергобаланс V2: оцінка за спільними покритими відрізками, включно з генератором. Мережа — сума нативних гілок. Майбутній час не входить до знаменника; нові виміри після межі готового архіву не враховані. Не підсумовувати з окремим профілем лічильників. Фізичну межу і знак CT ще не підтверджено; нев’язка не є виміряними втратами."));
       overviewBalance.appendChild(method);
@@ -1298,7 +1325,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
         const r=A.energyReading(b,k),row=element("div","rakurs-energy-value");
         const dot=element("i","");dot.dataset.energyKey=k;
         const quality=(r.state==="estimated"?"Оцінені межі":statuses[r.status]||"—")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":"")+(r.status==="partial"&&r.last_at?" · Фактична межа "+window.RakursV7Model.uiTime(r.last_at):"");
-        add(row,dot,element("span","",n),element("strong","",fmt(r.value)));row.title=quality;row.dataset.intervalState=r.status;
+        add(row,dot,element("span","",isOverview&&k==="load_energy_total"?"Офіс":n),isOverview?energyMetric(fmt(r.value)):element("strong","",fmt(r.value)));row.title=quality;row.dataset.intervalState=r.status;
         if(!isOverview||r.status!=="full")row.appendChild(element("small","",isOverview?(statuses[r.status]||"—"):quality));
         detail.appendChild(row);
       }
@@ -1353,7 +1380,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       const control=element("details","overview-counter-control");
       control.appendChild(element("summary","","Контроль за лічильниками"));
       shares.querySelector("h3")?.remove();control.appendChild(shares);
-      body.insertBefore(control,body.children[1]||null);
+      body.prepend(control);body.insertBefore(element("h3","overview-v1-title","Енергетичний профіль · V1"),control.nextSibling);
     }else body.appendChild(shares);
     if(compare.checked){
       const section=element("section","rakurs-energy-shares");
@@ -1377,7 +1404,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const qualityDetails=isOverview?element("details","overview-energy-quality"):showTable;
     if(isOverview){
       const affected=buckets.reduce((n,b)=>n+A.energyMetrics.filter(([k])=>["reset","invalid"].includes(A.energyReading(b,k).status)).length,0);
-      qualityDetails.appendChild(element("summary","","Якість даних"+(affected?" · "+affected+" проблемних показів":"")));
+      qualityDetails.appendChild(element("summary","","Якість даних · V1 "+(coveragePct===null?"—":pretty(coveragePct,2)+"%")+(affected?" · "+affected+" проблемних показів":"")));
       const key="rakurs.overview.energy-quality.open";try{qualityDetails.open=localStorage.getItem(key)==="1";}catch(_error){}
       qualityDetails.addEventListener("toggle",()=>{try{localStorage.setItem(key,qualityDetails.open?"1":"0");}catch(_error){}});
     }

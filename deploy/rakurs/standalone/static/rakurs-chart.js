@@ -63,9 +63,16 @@
   const span=(b-a)/1000;
   const dayFormat=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",year:"numeric"});
   const crossesDay=dayFormat.format(new Date(a/1000))!==dayFormat.format(new Date(b/1000));
-  const dtf=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(span>=180*86400000?{month:"short",year:"numeric"}:span>=7*86400000?{day:"2-digit",month:"2-digit"}:{...(crossesDay?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit",...(span<120000?{second:"2-digit"}:{})})});
+  const zone="Europe/Kyiv";
+  const dtf=new Intl.DateTimeFormat("uk-UA",{timeZone:zone,...(span>=180*86400000?{month:"short",year:"numeric"}:span>=7*86400000?{day:"2-digit",month:"2-digit"}:{hour:"2-digit",minute:"2-digit",...(span<120000?{second:"2-digit"}:{})})});
+  const shortDate=new Intl.DateTimeFormat("uk-UA",{timeZone:zone,day:"2-digit",month:"2-digit"});
   const tickSteps=[1,5,10,15,30,60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400,172800,259200,604800].map(sec=>sec*1000000);
-  return {interval:tickSteps.find(n=>n>=(b-a)/(small?3:6))||tickSteps.at(-1),formatter:x=>dtf.format(new Date((origin+x)/1000))};
+  const interval=tickSteps.find(n=>n>=(b-a)/(small?3:6))||tickSteps.at(-1);
+  return {interval,formatter:x=>{
+    const t=origin+x,d=new Date(t/1000),label=dtf.format(d);
+    if(span>=7*86400000||!crossesDay)return label;
+    return t-interval<a||dayFormat.format(d)!==dayFormat.format(new Date((t-interval)/1000))?shortDate.format(d)+" "+label:label;
+  }};
  }
  function create(host,onPick,options={}){
   if(!root.echarts||root.echarts.version!=="6.1.0"||!host?.isConnected)return null;
@@ -132,8 +139,8 @@
    const combined=overlay&&hasSoc;
    const grids=hasSoc&&!combined?[{left,right,top:23,height:"48%"},{left,right,top:"63%",bottom:64}]:[{left,right:combined?(small?45:54):right,top:23,bottom:64}];
    const spec=timeAxisSpec(origin,last,width,zoom),label=spec.formatter,step=spec.interval;
-   const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:border}},axisTick:{show:false},axisLabel:{show,color:muted,formatter:label,hideOverlap:true,fontSize:small?10:12},splitLine:{show:true,lineStyle:{color:border,opacity:.48}},axisPointer:{show:true,snap:false,label:{show:false}}});
-   const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:muted,fontSize:11},axisLabel:{color:muted,fontSize:11,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:border,type:"dashed",opacity:.65}}});
+   const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:border}},axisTick:{show:false},axisLabel:{show,color:muted,formatter:label,hideOverlap:true,fontSize:12},splitLine:{show:true,lineStyle:{color:border,opacity:.48}},axisPointer:{show:true,snap:false,label:{show:false}}});
+   const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:muted,fontSize:12},axisLabel:{color:muted,fontSize:12,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:border,type:"dashed",opacity:.65}}});
    const lines=[],markers=[],isolated=[];
    for(const l of present){
     const i=l.id==="soc"?1:0,xi=combined?0:i,clr=resolve(l.color);
@@ -155,7 +162,7 @@
    for(let t=Math.ceil(origin/3600000000)*3600000000;t<origin+last&&midnight.length<32;t+=3600000000){
     if(t>origin&&midnightFmt.format(new Date(t/1000))==="00:00")midnight.push({xAxis:t-origin});
    }
-   const calendarSeries=grids.map((_,i)=>({id:"calendar-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:border,width:1,type:"solid"},data:midnight}}));
+   const calendarSeries=grids.map((_,i)=>({id:"calendar-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:muted,width:1,type:"solid",opacity:.6},data:midnight}}));
    const fmt=(value,id)=>value===null?"—":M?.uiMetric(value,id==="soc"?"%":"кВт")??String(value);
    const tooltip=(params)=>{
     const raw=Array.isArray(params)?params[0]?.axisValue:params?.axisValue;

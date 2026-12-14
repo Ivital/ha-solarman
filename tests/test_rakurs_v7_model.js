@@ -210,8 +210,8 @@ assert.equal(M.snapshot({...cfg,devices:[d1,{...d2,values:{...d2.values,battery_
 console.log("RAKURS_SHARED_REPORT_COMPARISON_EXACT_FRAME=PASS");
 
 const defaultPrefs=M.overviewPreferences(null);
-assert.deepEqual(defaultPrefs.kpiOrder,["pv","load","battery","grid"]);
-assert.deepEqual(defaultPrefs.series,["pv1","pv2","load","battery","grid","soc","generator"]);
+assert.deepEqual(defaultPrefs.kpiOrder,["pv","load","battery","grid","generator"]);
+assert.deepEqual(defaultPrefs.series,["pv1","pv2","load","battery","grid","generator","soc"]);
 assert.equal(defaultPrefs.seriesVersion,4);
 assert.deepEqual(M.overviewPreferences({series:defaultPrefs.series.filter(k=>k!=="generator"),seriesVersion:3}).series,defaultPrefs.series);
 const oldDefault=["pv1","pv2","load","soc"];
@@ -224,7 +224,7 @@ assert.deepEqual(M.overviewPreferences({series:[],seriesVersion:3}).series,[]);
 console.log("RAKURS_GRID_AND_BATTERY_VISIBLE_DEFAULT_AND_MIGRATION=PASS");
 assert.equal(defaultPrefs.playbackSpeed,1200);
 const malformedPrefs=M.overviewPreferences({kpiOrder:["grid","grid","bogus","pv"],hiddenKpis:["pv","pv","unknown"],series:["bad","soc","soc"],hours:-1,motion:"false",chartDensity:"invalid",playbackSpeed:0,scene:"invalid"});
-assert.deepEqual(malformedPrefs.kpiOrder,["grid","pv","load","battery"]);
+assert.deepEqual(malformedPrefs.kpiOrder,["grid","pv","load","battery","generator"]);
 assert.deepEqual(malformedPrefs.hiddenKpis,["pv"]);
 assert.deepEqual(malformedPrefs.series,["soc"]);
 assert.equal(malformedPrefs.hours,24);
@@ -234,6 +234,15 @@ assert.equal(malformedPrefs.playbackSpeed,1200);
 assert.equal(malformedPrefs.scene,"standard");
 assert.deepEqual(M.overviewPreferences(JSON.parse(JSON.stringify(malformedPrefs))),malformedPrefs);
 console.log("RAKURS_OVERVIEW_PREFERENCES_VALIDATION=PASS");
+for(const [key,label,value,expected] of [
+ ["grid_power","Імпорт · сума звітів",2.783,"import"],["grid_power","Експорт",-1,"export"],
+ ["grid_power","Малий імпорт · без анімації",.026,"import"],["grid_power","Нульова потужність",0,"idle"],
+ ["battery_power","Заряд",-2.3,"charge"],["battery_power","Малий розряд",.026,"discharge"],
+ ["battery_power","Напрямок невідомий",3,"unknown"]]){
+ assert.equal(M.uiExchangeState({valid:true,number:value},{label},key),expected);
+}
+assert.equal(M.uiExchangeState({valid:false,number:0},{label:"Нульова потужність"},"grid_power"),"unknown");
+console.log("RAKURS_OVERVIEW_EQUIPMENT_STATES=PASS");
 
 const coherentBalance=M.frameBalance(M.snapshot({devices:[ga,gb]}));
 assert.equal(coherentBalance.state,"available");

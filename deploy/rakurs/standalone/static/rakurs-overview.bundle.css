@@ -2390,3 +2390,92 @@ body[data-route=overview] .overview-weather-days[data-stale=true]{opacity:.6}
 body[data-route=overview] .overview-weather-source{font-size:12px;margin:0}
 @media(max-width:850px){body[data-route=overview] .overview-weather-days{grid-template-columns:1fr}}
 @media(max-width:650px){body[data-route=overview][data-theme] .overview-weather{padding:10px 12px}body[data-route=overview] .overview-weather-day .overview-weather-metrics,body[data-route=overview] .overview-forecast-energy{grid-template-columns:repeat(2,minmax(0,1fr))}body[data-route=overview] .overview-weather-metric strong,body[data-route=overview] .overview-forecast-value strong{font-size:16px}.rv7 .rv7-time-navigation .rv7-time-step{min-width:26px}}
+
+/* Final approved Overview visual standards. Presentation only. */
+body[data-route=overview] .rv7 .rv7-card-title{font-size:18px}
+body[data-route=overview] .rv7 .rv7-monitor-kpis{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:8px 12px 4px}
+body[data-route=overview] .rv7 .rv7-monitor-kpi{grid-template-rows:auto auto 1fr;align-content:start;padding:8px 10px;min-width:0}
+body[data-route=overview] .rv7 .rv7-monitor-kpi strong{font-size:clamp(20px,2vw,28px);font-variant-numeric:tabular-nums;letter-spacing:0}
+body[data-route=overview] .rv7 .rv7-monitor-kpi.flow-generator strong{color:color-mix(in srgb,var(--ov-generator) 65%,var(--v7-ink))}
+body[data-route=overview] .rv7 .rv7-value-unit,body[data-route=overview] .overview-metric-unit{font-size:.58em;color:inherit;font-weight:550;white-space:nowrap}
+body[data-route=overview] .rv7 .rv7-monitor-kpi strong .rv7-value-unit{font-size:.58em;color:inherit}
+@media(min-width:901px){body[data-route=overview] .rv7 .rv7-diagram.rv7-desktop.rv7-monitor{max-width:1360px;width:100%}}
+body[data-route=overview] .rv7 .rv7-monitor-label{font-size:14px;font-weight:650}
+body[data-route=overview] .rv7 .rv7-monitor-value{font-size:24px;letter-spacing:0;font-variant-numeric:tabular-nums}
+body[data-route=overview] .rv7 .rv7-monitor-sub{font-size:12px}
+body[data-route=overview] .rv7 .rv7-monitor [data-node=generator] .rv7-monitor-value{font-size:22px}
+body[data-route=overview] .rv7 .rv7-monitor [data-node=generator] .rv7-monitor-sub{font-size:12px}
+body[data-route=overview] .rv7 .rv7-monitor .rv7-mppt-label{font-size:13px;letter-spacing:0}
+body[data-route=overview] .rv7 .rv7-monitor .rv7-mppt-value{font-size:15px;letter-spacing:0}
+body[data-route=overview] .rv7 .rv7-monitor [data-node=pv1] .rv7-mppt-value,body[data-route=overview] .rv7 .rv7-monitor [data-node=pv1] .rv7-node-value{fill:color-mix(in srgb,var(--ov-pv) 75%,var(--v7-ink))}
+body[data-route=overview] .rv7 .rv7-monitor [data-node=pv2] .rv7-mppt-value,body[data-route=overview] .rv7 .rv7-monitor [data-node=pv2] .rv7-node-value{fill:color-mix(in srgb,var(--ov-pv2) 75%,var(--v7-ink))}
+body[data-route=overview] .rv7 .rv7-monitor .rv7-battery-soc-inset{font-size:15px;letter-spacing:-.035em}
+.rv7 .rv7-monitor .flow-state-import,.rv7 .rv7-monitor [data-exchange-state=import]{--rv7-equipment-state:#3B82F6}
+.rv7 .rv7-monitor :is(.flow-state-export,.flow-state-charge,[data-exchange-state=export],[data-battery-operating=charge]){--rv7-equipment-state:#22C55E}
+.rv7 .rv7-monitor :is(.flow-state-discharge,[data-battery-operating=discharge]){--rv7-equipment-state:#F59E0B}
+.rv7 .rv7-monitor :is(.flow-state-idle,.flow-state-unknown,[data-exchange-state=idle],[data-exchange-state=unknown],[data-battery-operating=idle],[data-battery-operating=unknown]){--rv7-equipment-state:var(--v7-muted)}
+.rv7 .rv7-monitor :is(.flow-state-off,[data-grid-state=off]){--rv7-equipment-state:#EF4444}
+.rv7 .rv7-monitor :is([data-grid-state=phase-loss],[data-grid-state=voltage-warning]){--rv7-equipment-state:#F59E0B}
+.rv7 .rv7-monitor :is(.flow-state-import,.flow-state-export,.flow-state-charge,.flow-state-discharge,.flow-state-idle,.flow-state-unknown,.flow-state-off){color:var(--rv7-equipment-state)}
+.rv7 .rv7-monitor .flow-state-off.is-idle{opacity:.85}
+.rv7 .rv7-monitor :is([data-node=grid],[data-node=battery]) .rv7-node-value{fill:color-mix(in srgb,var(--rv7-equipment-state,var(--v7-muted)) 70%,var(--v7-ink))}
+.rv7 .rv7-monitor [data-node=grid] .rv7-phase-state{fill:color-mix(in srgb,var(--rv7-equipment-state,var(--v7-muted)) 70%,var(--v7-ink))}
+.rv7 .rv7-monitor [data-grid-state=unknown] .rv7-phase-state{fill:var(--v7-muted)}
+.rv7 .rv7-monitor [data-node=generator][data-generator-voltage=outside_window] .rv7-phase-state,.rv7 .rv7-monitor [data-node=generator][data-generator-voltage=partial_low] .rv7-phase-state{fill:color-mix(in srgb,#F59E0B 70%,var(--v7-ink))}
+body[data-route=overview] .rv7 .rv7-frame-summary>strong{font-size:18px}
+body[data-route=overview] .rv7 .rv7-frame-group{justify-content:stretch;align-items:stretch;grid-template-columns:minmax(0,1fr);padding:10px 12px;gap:5px}
+body[data-route=overview] .rv7 .rv7-frame-group-name{font-size:14px}
+body[data-route=overview] .rv7 .rv7-frame-part{font-size:14px}
+body[data-route=overview] .rv7 .rv7-frame-total strong,body[data-route=overview] .rv7 .rv7-frame-residual strong{font-size:24px}
+body[data-route=overview] .rv7 .rv7-frame-value small{font-size:12px}
+body[data-route=overview] .rv7 .rv7-frame-residual{padding:8px 12px}
+body[data-route=overview] .rv7 .rv7-residual-percent{margin-inline-start:8px;font-size:.85em}
+body[data-route=overview] .rv7 .rv7-chart-stat small{font-size:14px}
+body[data-route=overview] .rv7 .rv7-chart-stat strong{font-size:20px;font-variant-numeric:tabular-nums;letter-spacing:0}
+body[data-route=overview] .rv7 .rv7-chart-stat{min-width:0;gap:4px}
+body[data-route=overview] .rv7 .rv7-chart-stat strong .rv7-value-unit{font-size:.6em}
+body[data-route=overview] .overview-balance-group{display:grid;align-content:start;gap:8px;padding:12px;border:1px solid var(--ux-line);border-radius:8px;min-width:0}
+body[data-route=overview] .overview-balance-group h4{font-size:14px;margin:0}
+body[data-route=overview] .overview-v2-total{font-size:28px;font-variant-numeric:tabular-nums;line-height:1.1}
+body[data-route=overview] .overview-v2-rows{display:grid;gap:4px;min-width:0}
+body[data-route=overview] .overview-balance-group .overview-v2-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(48px,auto);align-items:baseline;gap:10px;font-size:14px}
+body[data-route=overview] .overview-v2-amount,body[data-route=overview] .overview-energy-share-percent{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+body[data-route=overview] .overview-energy-share-percent{font-size:12px;font-weight:500;color:var(--ux-muted)}
+body[data-route=overview] .overview-energy-name{min-width:0;overflow-wrap:anywhere}
+body[data-route=overview] .overview-v2-residual{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+body[data-route=overview] .overview-v2-residual>div{display:grid;gap:4px}
+body[data-route=overview] .overview-v2-residual strong{font-size:24px;font-variant-numeric:tabular-nums}
+body[data-route=overview] .overview-v2-coverage{display:grid;gap:5px}
+body[data-route=overview] .overview-v2-coverage-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+body[data-route=overview] .overview-v2-coverage-title strong{font-size:24px;font-variant-numeric:tabular-nums}
+body[data-route=overview] .overview-coverage-bar{display:flex;gap:0;height:9px}
+body[data-route=overview] .overview-coverage-bar>span{flex-basis:0;min-width:0}
+body[data-route=overview] [data-segment=full]{--coverage-color:#22A879}
+body[data-route=overview] [data-segment=partial]{--coverage-color:#F59E0B}
+body[data-route=overview] [data-segment=missing]{--coverage-color:#DC2626}
+body[data-route=overview] [data-segment=future]{--coverage-color:#94A3B8}
+body[data-route=overview] .overview-coverage-bar>span[data-segment]{background:var(--coverage-color)}
+body[data-route=overview] .overview-v2-coverage-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--ux-muted)}
+body[data-route=overview] .overview-v2-coverage-legend>span::before{content:"";display:inline-block;width:8px;height:8px;margin-right:5px;border-radius:50%;background:var(--coverage-color)}
+body[data-route=overview] .overview-v1-title{margin:0;font-size:18px}
+body[data-route=overview] .rakurs-energy-value strong{font-size:20px;letter-spacing:0}
+body[data-route=overview] .rakurs-energy-selected>strong{font-size:16px}
+body[data-route=overview] .rakurs-energy-section :is(.overview-energy-quality,.overview-counter-control)>summary{font-size:14px}
+@media(max-width:900px){
+ body[data-route=overview] .rv7 .rv7-monitor-kpis{grid-template-columns:repeat(auto-fit,minmax(min(100%,136px),1fr))}
+}
+@media(max-width:650px){
+ body[data-route=overview] .rv7 .rv7-monitor-kpis{grid-template-columns:repeat(2,minmax(0,1fr));margin:6px 8px 2px}
+ body[data-route=overview] .rv7 .rv7-monitor-value{font-size:20px}
+ body[data-route=overview] .rv7 .rv7-monitor-label{font-size:13px}
+ body[data-route=overview] .rv7 .rv7-monitor-sub,body[data-route=overview] .rv7 .rv7-monitor [data-node=generator] .rv7-monitor-sub{font-size:11px}
+ body[data-route=overview] .rv7 .rv7-monitor .rv7-mppt-label{font-size:12px}
+ body[data-route=overview] .rv7 .rv7-monitor .rv7-mppt-value{font-size:13px}
+ body[data-route=overview] .rv7 .rv7-frame-part{font-size:12px}
+ body[data-route=overview] .rv7 .rv7-frame-total strong,body[data-route=overview] .rv7 .rv7-frame-residual strong{font-size:20px}
+ body[data-route=overview] .rv7 .rv7-chart-stat small{font-size:13px}
+ body[data-route=overview] .rv7 .rv7-chart-stat strong,body[data-route=overview] .rakurs-energy-value strong{font-size:18px}
+ body[data-route=overview] .overview-balance-group .overview-v2-row{font-size:13px;gap:6px}
+ body[data-route=overview] .overview-v2-total{font-size:24px}
+ body[data-route=overview] .overview-v2-residual strong{font-size:20px}
+}
