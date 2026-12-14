@@ -219,7 +219,7 @@ if __name__ == '__main__':
             page.locator(".rv7-node-inspector").click()
             assert sheet.is_visible()
             assert "SOC двох Deye (не сума)" in sheet.inner_text()
-            assert "Deye №1: 72 %" in sheet.inner_text()
+            assert "Deye №1: 72,0 %" in sheet.inner_text()
             assert "Deye №2: 73,8 %" in sheet.inner_text()
             assert "Різниця: 1,8 в. п." in sheet.inner_text()
             page.screenshot(path=str(OUT/"mobile_shared_soc_conflict.png"))
@@ -229,7 +229,7 @@ if __name__ == '__main__':
 
             # Inspect historical playback at a chosen timestamp: do not carry newest PV value.
             first_label = page.locator(".rv7-mobile [data-node='pv1'] .rv7-node-value").text_content()
-            assert "5,1 кВт" in first_label, "Dashboard must retain the latest MySQL reading until the user selects an archive time"
+            assert "5,100 кВт" in first_label, "Dashboard must retain the latest MySQL reading until the user selects an archive time"
             slider = page.locator(".rv7-time-control input[type='range']")
             slider.fill("0")
             page.wait_for_timeout(100)
@@ -296,7 +296,7 @@ if __name__ == '__main__':
             page.screenshot(path=str(OUT / "mobile_empty_db.png"), full_page=True)
             page.goto(FIXTURE + "?scenario=zero", wait_until="load")
             page.wait_for_selector(".rv7-mobile [data-node='pv1']")
-            assert "0 кВт" in page.locator(".rv7-mobile [data-node='pv1']").text_content()
+            assert "0,000 кВт" in page.locator(".rv7-mobile [data-node='pv1']").text_content()
             print("V7_BROWSER_ZERO_VS_MISSING=PASS")
 
             # A real animated SVG moves only recorded nonzero energy branches.
