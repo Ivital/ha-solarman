@@ -727,8 +727,8 @@
   // Display-only sums of the exact decimal energies already integrated by
   // the server. No reconstruction from mean power and no missing-as-zero.
   const SITE_ENERGY_KEYS=Object.freeze([
-    ["pv","positive_kwh","PV"],["grid","positive_kwh","Імпорт"],["battery","positive_kwh","Розряд АКБ"],["generator","positive_kwh","GEN · вхід"],
-    ["load","positive_kwh","Офіс"],["grid","negative_kwh","Експорт"],["battery","negative_kwh","Заряд АКБ"],["generator","negative_kwh","GEN · зворотний потік"]
+    ["pv","positive_kwh","PV"],["grid","positive_kwh","Імпорт"],["battery","positive_kwh","Розряд АКБ"],["generator","positive_kwh","Генератор · вхід"],
+    ["load","positive_kwh","Офіс"],["grid","negative_kwh","Експорт"],["battery","negative_kwh","Заряд АКБ"],["generator","negative_kwh","Генератор · зворотний потік"]
   ]);
   // V2 period export and comparison reuse exactly the response rendered on
   // screen; never fetch a second report or substitute V1 counters.
@@ -1111,7 +1111,7 @@
     const unknown={direction:"unknown",label:"Звіт · не сума"};
     if(!physicalFlowReady(snap,r)||r.slot_no!=1||report.conflict||
        report.comparison.status==="unit_mismatch")return unknown;
-    if(Math.abs(r.number)<REPORT_DEADBAND_KW)return {direction:"none",label:"Мала потужність · звіт"};
+    if(Math.abs(r.number)<REPORT_DEADBAND_KW)return {direction:"none",label:(r.number===0?"Нульова потужність":key==="battery_power"?(r.number>0?"Малий розряд":"Малий заряд"):key==="grid_power"?(r.number>0?"Малий імпорт":"Малий експорт"):"Мала потужність")+" · звіт, без анімації"};
     if(key==="load_power")return r.number>0?{direction:"forward",label:"Споживання · звіт"}:unknown;
     if(key==="battery_power"){
       const other=report.reports.find(x=>Number(x.slot_no)===2);
@@ -1198,7 +1198,7 @@
     if(!["paired_archive_estimate","paired_live_estimate"].includes(r?.scope))return reportedFlow(snap,key);
     // Live arrows depict the signed estimate, not a commissioned site meter.
     // Historical estimates retain the existing conservative animation policy.
-    const label=Math.abs(r.number)<REPORT_DEADBAND_KW?"Мала потужність":
+    const label=Math.abs(r.number)<REPORT_DEADBAND_KW?(r.number===0?"Нульова потужність":key==="battery_power"?(r.number>0?"Малий розряд":"Малий заряд"):key==="grid_power"?(r.number>0?"Малий імпорт":"Малий експорт"):"Мала потужність")+" · без анімації":
       key==="load_power"?"Споживання":key==="battery_power"?
       (r.number>0?"Розряд":"Заряд"):(r.number>0?"Імпорт":"Експорт");
     const direction=Math.abs(r.number)<REPORT_DEADBAND_KW?"none":r.scope==="paired_live_estimate"?(key==="load_power"?"forward":r.number>0?"reverse":"forward"):"unknown";
