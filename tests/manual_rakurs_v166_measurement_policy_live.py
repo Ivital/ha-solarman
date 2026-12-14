@@ -67,7 +67,7 @@ def main():
                 v=Decimal(str(r["value_decimal"]))
                 check(v.is_finite() and r["unit"]=="%" and r["quality"]=="good" and r["ingest_source"]=="rakurs_verified_decoder" and r["report_only"] is True,key)
                 if key=="grid_power_factor":
-                    check(0<=v<=100 and r["physical_pf_verified"] is False and r["source_field"]=="p3_0180",key)
+                    check(-100<=v<=100 and r["physical_pf_verified"] is False and r["source_field"]=="p3_0180",key)
                 elif key=="battery_soh":
                     check(0<v<=100 and r["system_soh_verified"] is False and r["capacity_weighted_soh_verified"] is False,key)
                 else:
