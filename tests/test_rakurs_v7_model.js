@@ -1,6 +1,10 @@
 "use strict";
 const assert=require("node:assert/strict");
 const M=require("../deploy/rakurs/standalone/static/rakurs-v7-model.js");
+// Public exact-time helper used by the archive evidence renderer.
+assert.equal(M.historyMicros("2026-12-14T22:42:24.123456Z")-M.historyMicros("2026-12-14T22:42:24.123455Z"),1);
+assert.ok(Number.isNaN(M.historyMicros("invalid")));
+assert.equal(M.historyMicros("2026-12-14T22:42:24Z"),Date.parse("2026-12-14T22:42:24Z")*1000);
 const when="2026-11-25T00:16:18.000Z";
 const row=(value,unit="кВт",timestamp=when)=>({
   value_decimal:value,unit,observed_at_utc:timestamp
