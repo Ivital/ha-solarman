@@ -49,6 +49,13 @@ load_plan(){
     mapfile -t changed < <(gituser diff --name-only "$BASE" "$target")
     for entry in "${changed[@]}"; do
         case "$entry" in
+            tools/ci_changed.py)
+                # Reviewed CI-only transition: repository checkout only, never
+                # part of FILES or copied to WEB/PUBLIC. Pin the exact blob.
+                [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
+                [[ "$(gituser rev-parse "$target:$entry")" == 1b912325c08bd0265d5f85b1e438884247da32cb ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                echo "CI_ONLY_NOT_DEPLOYED=$entry"
+                continue ;;
             docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service") continue ;;
         esac
         [[ "$entry" == "$PREFIX/"* ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
