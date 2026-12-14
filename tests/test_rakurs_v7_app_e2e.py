@@ -3368,6 +3368,7 @@ def run():
                 wb.locator(".period-reading").wait_for()
                 svg=wb.locator("svg.product-timeseries").first
                 svg.wait_for()
+                svg.scroll_into_view_if_needed()
                 # Use transformed SVG coordinates rather than assuming CSS width.
                 coords=svg.evaluate("""s=>[193,481].map(x=>{const p=s.createSVGPoint();p.x=x;p.y=85;const q=p.matrixTransform(s.getScreenCTM());return [q.x,q.y];})""")
                 page.mouse.move(*coords[0]);page.mouse.down();page.mouse.move(*coords[1],steps=8);page.mouse.up()
