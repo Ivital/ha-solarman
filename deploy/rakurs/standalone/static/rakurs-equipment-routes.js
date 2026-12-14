@@ -20,7 +20,7 @@
     ...Object.fromEntries([1,2,3].flatMap(n=>[["generator_l"+n+"_voltage",["generator","Напруга генератора L"+n,"В"]],["generator_l"+n+"_power",["generator","Потужність генератора L"+n,"кВт"]]])),
     generator_status:["generator","Біт стану генератора","біт"],
     generator_energy_today:["generator","Енергія генератора за добу","кВт·год"],
-    generator_energy_total:["generator","Загальна енергія GEN","кВт·год"],
+    generator_energy_total:["generator","Загальна енергія генератора","кВт·год"],
     generator_total_hours:["generator","Загальне напрацювання генератора","год"],
     generator_day_hours:["generator","Добове напрацювання генератора","год"]
   };
@@ -3355,7 +3355,7 @@ function renderGeneratorHistory(cycle,host){
   for(const [key,label] of [["1","1 година"],["6","6 годин"],["24","24 години"],["25","25 годин"],["shared","Спільний інтервал"]]){const opt=element("option","",label);opt.value=key;period.appendChild(opt);}
   const activeRange=ranges.analysis||ranges.overview;
   period.value=activeRange&&activeRange.end>activeRange.start&&activeRange.end-activeRange.start<=25*3600000?"shared":"24";
-  add(controls,select,period);add(panel,element("h2","","Історія Generator Input"),element("p","subtle","Поточні параметри — Deye №1; лічильники енергії та напрацювання — сума обох Deye (лише за наявності двох підтверджених записів). Останні записи в інтервалі до 5 хв; не середнє та не повний архів. Біт генератора не підтверджує роботу двигуна, напрямок потужності не підтверджено."),controls,body);host.appendChild(panel);
+  add(controls,select,period);add(panel,element("h2","","Історія генератора"),element("p","subtle","Поточні параметри — Deye №1; лічильники енергії та напрацювання — сума обох Deye (лише за наявності двох підтверджених записів). Останні записи в інтервалі до 5 хв; не середнє та не повний архів. Біт генератора не підтверджує роботу двигуна, напрямок потужності не підтверджено."),controls,body);host.appendChild(panel);
   let revision=0;
   async function refresh(){
     const token=++revision,key=select.value,range=ranges.analysis||ranges.overview;
