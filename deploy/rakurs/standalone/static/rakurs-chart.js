@@ -98,9 +98,12 @@
    const css=getComputedStyle(host),color=name=>css.getPropertyValue(name).trim();
    const resolve=value=>value.startsWith("var(")?color(value.slice(4,-1)):value;
    const ink=color("--v7-ink"),muted=color("--v7-muted"),border=color("--v7-line"),bg=color("--v7-card"),accent=color("--v7-primary");
-   const span=last/1000,dtf=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(span>86400000?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit"});
+   const span=last/1000;
+   const dayFormat=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit"});
+   const crossesDay=dayFormat.format(new Date(origin/1000))!==dayFormat.format(new Date((origin+last)/1000));
+   const dtf=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(span>=7*86400000?{day:"2-digit",month:"2-digit"}:{...(crossesDay?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit"})});
    const label=x=>dtf.format(new Date((origin+x)/1000));
-   const timeText=t=>M?.ukTime(t)||t;
+   const timeText=t=>M?.uiTime(t)||t;
    const width=host.clientWidth||400,small=width<520;
    const left=small?47:62,right=small?13:24;
    const combined=overlay&&hasSoc;
@@ -121,12 +124,12 @@
    }
    // Cursor is tied to the exact selected archive record on both grids.
    const cursorSeries=grids.map((_,i)=>({id:"cursor-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:accent,width:1.5,type:"dashed"},data:selectedX===null?[]:[{xAxis:selectedX}]}}));
-   const fmt=(value,id)=>value===null?"—":(M?.pretty(value)||String(value))+" "+(id==="soc"?"%":"кВт");
+   const fmt=(value,id)=>value===null?"—":M?.uiMetric(value,id==="soc"?"%":"кВт")??String(value);
    const tooltip=(params)=>{
     const raw=Array.isArray(params)?params[0]?.axisValue:params?.axisValue;
     const idx=nearest(coords,Number(raw));if(idx<0)return "";
     const stamp=timestamps[idx];
-    return [timeText(stamp),...present.map(l=>{const p=(l.common||l.paired)?M?.historyPoint(l,stamp,priorPoint):priorPoint(l.points,stamp),v=displayNumber(p,l.id);return l.label+"  "+fmt(v,l.id)+(v===null?"":(l.paired||l.common)?"":lagLabel(p,stamp));})].join("\n");
+    return [(stamp===selected?"Вибраний час · ":"Наведення · ")+timeText(stamp),...present.map(l=>{const p=(l.common||l.paired)?M?.historyPoint(l,stamp,priorPoint):priorPoint(l.points,stamp),v=displayNumber(p,l.id);return l.label+"  "+fmt(v,l.id)+(v===null?"":(l.paired||l.common)?"":lagLabel(p,stamp));})].join("\n");
    };
    const axes=grids.map((_,i)=>axis(i,i===grids.length-1));
    const layout={key,combined,timestamps:[...timestamps],theme:[ink,muted,border,bg,accent].join("|"),small,lines:present.map(l=>({id:l.id,color:l.color,points:l.points}))};
