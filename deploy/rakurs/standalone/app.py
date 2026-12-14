@@ -33,6 +33,7 @@ SCHEMA = "rakurs"
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
 MAX_KEYS = 24
 MAX_HISTORY = 1000
+_ENGINEERING_EXPORT_LOCK = Lock()
 LOGGER = logging.getLogger("rakurs.standalone")
 
 app = Flask(__name__, static_folder="static", template_folder="templates")
@@ -87,8 +88,12 @@ def conn():
 @app.teardown_appcontext
 def close_connection(_error):
     db = g.pop("mysql", None)
-    if db is not None:
-        db.close()
+    try:
+        if db is not None:
+            db.close()
+    finally:
+        if g.pop("engineering_export_locked",False):
+            _ENGINEERING_EXPORT_LOCK.release()
 
 
 def _read_query(sql, params, single=False):
@@ -1745,7 +1750,7 @@ def field_history_device():
     return next((d for d in parallel_registered_devices() if d.get("slot_no")==1),None)
 
 
-def field_history_payload(device,key,start,end,*,auto=False,before=None,around=None,page_size=MAX_HISTORY):
+def field_history_payload(device,key,start,end,*,auto=False,before=None,around=None,page_size=MAX_HISTORY,count_only=False,engineering=False):
     field=FIELD_HISTORY_KEYS[key]
     _,label,source_unit,unit=LIVE_FIELD_REPORTS[field]
     meta={"points":[],"truncated":False,"sample_count":0,"resolution":"raw",
@@ -1772,17 +1777,8 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
         meta.update(source_slot=1,source_scope="shared_bms")
     if start is None or end is None or end<start:
         return finish(meta)
-    where=(" FROM rakurs_modbus_fields k "
-           "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.field_id=k.id AND b.device_id=%s "
-           "AND b.enabled=1 AND b.signal_id IS NULL "
-           "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
-           "STRAIGHT_JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) "
-           "ON m.device_id=b.device_id AND m.field_id=b.field_id "
-           "WHERE k.field_key=%s AND k.unit=%s "
-           "AND m.observed_at_utc BETWEEN %s AND %s "
-           "AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
-           "AND m.value_decimal IS NOT NULL AND EXISTS ("
-           "SELECT 1 FROM rakurs_decoded_evidence e "
+    evidence=(
+           " FROM rakurs_decoded_evidence e "
            "STRAIGHT_JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
            "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
            "AND f.status='ok' AND f.function_code IN (3,4) "
@@ -1792,11 +1788,30 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
            "WHERE e.device_id=m.device_id AND e.field_id=m.field_id "
            "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
            "AND e.signal_id <=> b.signal_id)")
+    where=(" FROM rakurs_modbus_fields k "
+           "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.field_id=k.id AND b.device_id=%s "
+           "AND b.enabled=1 AND b.signal_id IS NULL "
+           "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
+           "STRAIGHT_JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) "
+           "ON m.device_id=b.device_id AND m.field_id=b.field_id "
+           "WHERE k.field_key=%s AND k.unit=%s "
+           "AND m.observed_at_utc BETWEEN %s AND %s "
+           "AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
+           "AND m.value_decimal IS NOT NULL AND EXISTS (SELECT 1"+evidence+")")
     params=(device["id"],field,source_unit,start,end)
     if key=="bms_current":
         where+=" AND m.value_decimal NOT IN (0,-1) AND ABS(m.value_decimal)<=1000 AND m.value_decimal=TRUNCATE(m.value_decimal,0)"
+    if count_only:
+        count=one("SELECT /*+ MAX_EXECUTION_TIME(1500) */ COUNT(*) AS n"+where,params)
+        return dict(meta,sample_count=int(count["n"]) if count else 0)
     select=("SELECT m.observed_at_utc,m.value_decimal,CAST(m.raw_registers_json AS CHAR) AS raw_value,"
             "m.quality,%s AS unit")
+    if engineering:
+        select+=(",m.ingest_source,b.mapping_revision AS mapping_revision,"
+                 "(SELECT JSON_OBJECT('field_id',e.field_id,'frame_id',e.frame_id,'poll_id',e.poll_id,"
+                 "'mapping_revision',e.mapping_revision)"+evidence+
+                 " ORDER BY e.frame_id,e.poll_id LIMIT 1) AS archive_reference")
+
     if around is not None:
         prior=rows(select+where+" AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 4",
                    (unit,)+params+(around,))
@@ -4636,16 +4651,10 @@ def parallel_selected_device():
     return found
 
 
-def archive_signal_evidence(rows_sql):
-    """Annotate exact archived evidence without requiring today's mapping.
-
-    Fixed internal SQL only. This checks retained records, not physical
-    semantics or a new wire CRC calculation.
-    """
-    return (
-        "SELECT c.*,CASE WHEN c.ingest_source='rakurs_verified_decoder' THEN "
-        "CASE WHEN c.quality='good' AND c.value_decimal IS NOT NULL AND EXISTS ("
-        "SELECT 1 FROM rakurs_decoded_evidence e FORCE INDEX (ix_decoder_evidence_signal) "
+def archive_signal_evidence(rows_sql,include_reference=False):
+    """Annotate exact retained evidence, not a new CRC or physical validation."""
+    evidence=(
+        " FROM rakurs_decoded_evidence e FORCE INDEX (ix_decoder_evidence_signal) "
         "STRAIGHT_JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id "
         "AND fs.field_id=e.field_id AND fs.observed_at_utc=e.observed_at_utc "
         "AND fs.quality='good' AND fs.ingest_source='rakurs_verified_decoder' "
@@ -4657,9 +4666,200 @@ def archive_signal_evidence(rows_sql):
         "AND p.quality='good' AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
         "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
         "WHERE e.device_id=c.device_id AND e.signal_id=c.signal_id "
-        "AND e.observed_at_utc=c.observed_at_utc AND e.mapping_revision IS NOT NULL) "
-        "THEN 'recorded' ELSE 'missing_or_mismatched' END "
-        "ELSE 'legacy_or_other' END AS archive_evidence_state FROM ("+rows_sql+") AS c")
+        "AND e.observed_at_utc=c.observed_at_utc AND e.mapping_revision IS NOT NULL")
+    eligible="c.ingest_source='rakurs_verified_decoder' AND c.quality='good' AND c.value_decimal IS NOT NULL"
+    ref=""
+    if include_reference:
+        ref=(",CASE WHEN "+eligible+" THEN (SELECT JSON_OBJECT("
+             "'field_id',e.field_id,'frame_id',e.frame_id,'poll_id',e.poll_id,'mapping_revision',e.mapping_revision)"+
+             evidence+" ORDER BY e.field_id,e.frame_id,e.poll_id LIMIT 1) ELSE NULL END AS archive_reference")
+    return ("SELECT c.*,CASE WHEN c.ingest_source='rakurs_verified_decoder' THEN CASE WHEN "+
+            eligible+" AND EXISTS (SELECT 1"+evidence+") THEN 'recorded' ELSE 'missing_or_mismatched' END "+
+            "ELSE 'legacy_or_other' END AS archive_evidence_state"+ref+" FROM ("+rows_sql+") AS c")
+
+
+# A native browser download, independent of the chart and wide client CSV.
+# The stream has an explicit completion row; partial files are not valid exports.
+ENGINEERING_EXPORT_LIMIT=250000
+ENGINEERING_EXPORT_PAGE=500
+ENGINEERING_EXPORT_SECONDS=45
+ENGINEERING_EXPORT_COLUMNS=("record_type","device_key","slot","signal_key","observed_at_utc",
+    "unit","value_decimal","quality","ingest_source","raw_value","archive_evidence_state",
+    "field_key","mapping_revision","archive_reference","export_state","expected_records","written_records")
+
+
+def engineering_csv_cell(value,numeric=False):
+    value=serialize(value)
+    text="" if value is None else str(value)
+    if numeric:
+        try:
+            if Decimal(text).is_finite():
+                return text
+        except (ArithmeticError,ValueError):
+            pass
+    # Spreadsheet formula injection protection for arbitrary archived text.
+    if re.match(r"^[\s\x00-\x1f]*[=+@-]|^[\t\r\n]",text):
+        text="'"+text
+    return text
+
+
+def engineering_csv_stream(sources,expected,read_page,clock=monotonic,deadline=None):
+    """Bound memory to one page; preserve every source timestamp and exact decimal.
+
+    The caller owns the read-only snapshot. No inferred samples or physical
+    verification. A complete footer is emitted only after all counted rows.
+    """
+    import csv
+    import io
+    buffer=io.StringIO(newline="")
+    writer=csv.writer(buffer,quoting=csv.QUOTE_ALL,lineterminator="\r\n")
+    def line(values):
+        writer.writerow(values)
+        result=buffer.getvalue()
+        buffer.seek(0)
+        buffer.truncate(0)
+        return result
+    yield "\ufeff"+line(ENGINEERING_EXPORT_COLUMNS)
+    written=0
+    deadline=clock()+ENGINEERING_EXPORT_SECONDS if deadline is None else deadline
+    reason="complete"
+    try:
+        for device,key,count in sources:
+            before=None
+            previous=None
+            actual=0
+            while actual<count:
+                if clock()>deadline:
+                    raise TimeoutError("export deadline")
+                page=read_page(device,key,before)
+                points=page["points"]
+                if not points or len(points)>ENGINEERING_EXPORT_PAGE:
+                    raise ValueError("empty or oversized page")
+                chunk=[]
+                page_count=0
+                # API pages are ascending; native file is grouped by source
+                # with strictly descending observation timestamps.
+                for p in reversed(points):
+                    t=serialize(p["observed_at_utc"])
+                    if not isinstance(t,str):
+                        raise ValueError("invalid timestamp")
+                    at=datetime.fromisoformat(t.replace("Z","+00:00"))
+                    if at.utcoffset()!=timedelta(0) or (previous is not None and at>=previous):
+                        raise ValueError("nonmonotonic timestamp")
+                    previous=at
+                    page_count+=1
+                    if actual+page_count>count or written+page_count>expected or written+page_count>ENGINEERING_EXPORT_LIMIT:
+                        raise ValueError("snapshot count mismatch")
+                    field=key in FIELD_HISTORY_KEYS
+                    evidence=p.get("archive_evidence_state","not_checked")
+                    reference=p.get("archive_reference")
+                    if field or evidence=="recorded":
+                        ref=json.loads(reference) if isinstance(reference,str) else reference
+                        if (not isinstance(ref,dict) or not all(ref.get(k) for k in
+                            ("field_id","poll_id","frame_id","mapping_revision"))):
+                            raise ValueError("missing retained proof reference")
+                        reference=json.dumps(ref,ensure_ascii=False,separators=(",",":"))
+                    values=("sample",device["device_key"],device["slot_no"],key,t,p.get("unit"),
+                            p.get("value_decimal"),p.get("quality"),p.get("ingest_source"),
+                            p.get("raw_value"),("current_binding_filtered" if field else
+                            p.get("archive_evidence_state","not_checked")),
+                            FIELD_HISTORY_KEYS.get(key),p.get("mapping_revision"),reference,"","","")
+                    chunk.append(line([engineering_csv_cell(v,i in (2,6)) for i,v in enumerate(values)]))
+                next_before=page.get("next_before")
+                if page.get("truncated"):
+                    if not next_before or serialize(next_before)!=t or actual+page_count>=count:
+                        raise ValueError("invalid export cursor")
+                    before=datetime.fromisoformat(t.replace("Z","+00:00")).astimezone(timezone.utc).replace(tzinfo=None)
+                elif actual+page_count!=count:
+                    raise ValueError("short page")
+                if clock()>deadline:
+                    raise TimeoutError("export deadline")
+                actual+=page_count
+                written+=page_count
+                yield "".join(chunk)
+        if written!=expected:
+            raise ValueError("total count mismatch")
+    except (pymysql.MySQLError,ValueError,TypeError,KeyError,ArithmeticError,TimeoutError,OSError):
+        LOGGER.warning("Engineering archive export incomplete")
+        reason="incomplete"
+    yield line(["export_end"]+[""]*(len(ENGINEERING_EXPORT_COLUMNS)-4)+[reason,expected,written])
+
+
+@app.get("/api/v1/archive/engineering.csv")
+def engineering_archive_export():
+    from flask import Response,stream_with_context
+    if request.method!="GET":abort(405)
+    start,end=checked_utc("start"),checked_utc("end")
+    requested=request.args.getlist("s")
+    if (not start<end<=start+timedelta(days=31) or not 1<=len(requested)<=8
+            or len(set(requested))!=len(requested)):
+        abort(400,description="Експорт: 1–8 унікальних серій, до 31 доби")
+    pairs=[]
+    for item in requested:
+        parts=item.split("/")
+        if len(parts)!=2 or not all(KEY_RE.fullmatch(x) for x in parts):
+            abort(400,description="Некоректна архівна серія")
+        pairs.append(parts)
+    if not _ENGINEERING_EXPORT_LOCK.acquire(blocking=False):
+        abort(429,description="Інший інженерний експорт уже виконується")
+    g.engineering_export_locked=True
+    started=monotonic()
+    db=conn()
+    # Keep one consistent read-only snapshot for counts and cursor pages.
+    with db.cursor() as c:
+        c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+    devices={d["device_key"]:d for d in parallel_registered_devices()}
+    sources=[]
+    expected=0
+    def raw_where(device,key,before=None):
+        sql=(" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+             "WHERE m.device_id=%s AND s.signal_key=%s AND m.observed_at_utc BETWEEN %s AND %s")
+        params=(device["id"],key,start,end)
+        if before is not None:
+            sql+=" AND m.observed_at_utc<%s"
+            params+=(before,)
+        return sql,params
+    for dk,key in pairs:
+        d=devices.get(dk)
+        if d is None or (key.startswith("bms_") and d["slot_no"]!=1):
+            abort(400,description="Неприпустиме джерело архівної серії")
+        if key in FIELD_HISTORY_KEYS:
+            count_report=field_history_payload(d,key,start,end,count_only=True)
+            if count_report.get("state") in ("unavailable","not_applicable"):
+                abort(409,description="Непідтверджене джерело поля")
+            count=count_report["sample_count"]
+        else:
+            if not one("SELECT id FROM rakurs_signals WHERE signal_key=%s",(key,)):
+                abort(400,description="Невідомий сигнал")
+            where,args=raw_where(d,key)
+            count=int(one("SELECT /*+ MAX_EXECUTION_TIME(1500) */ COUNT(*) AS n"+where,args)["n"])
+        expected+=count
+        if expected>ENGINEERING_EXPORT_LIMIT:
+            abort(413,description="Зменште період: до 250 000 записів")
+        if monotonic()-started>8:
+            abort(503,description="Ліміт підготовки експорту")
+        sources.append((d,key,count))
+    def page(device,key,before):
+        if key in FIELD_HISTORY_KEYS:
+            return field_history_payload(device,key,start,end,before=before,page_size=ENGINEERING_EXPORT_PAGE,engineering=True)
+        where,args=raw_where(device,key,before)
+        sql=("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.observed_at_utc,"
+             "m.value_decimal,m.raw_value,m.quality,m.ingest_source"+where+
+             " ORDER BY m.observed_at_utc DESC LIMIT %s")
+        data=rows(archive_signal_evidence(sql,include_reference=True)+" ORDER BY observed_at_utc DESC",args+(ENGINEERING_EXPORT_PAGE+1,))
+        truncated=len(data)>ENGINEERING_EXPORT_PAGE
+        points=list(reversed(data[:ENGINEERING_EXPORT_PAGE]))
+        return {"points":points,"truncated":truncated,
+                "next_before":serialize(points[0]["observed_at_utc"]) if truncated else None}
+    def body():
+        try:
+            yield from engineering_csv_stream(sources,expected,page,deadline=started+ENGINEERING_EXPORT_SECONDS)
+        finally:
+            db.rollback()
+    return Response(stream_with_context(body()),mimetype="text/csv",
+                    headers={"Content-Disposition":"attachment; filename=rakurs-engineering-archive.csv",
+                             "X-Accel-Buffering":"no","X-RAKURS-Expected-Records":str(expected)})
 
 
 @app.get("/api/v1/archive/gaps")
