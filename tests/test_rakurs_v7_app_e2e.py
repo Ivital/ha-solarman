@@ -783,7 +783,11 @@ class Handler(BaseHTTPRequestHandler):
             hours=[{"start_utc":"2025-01-01T01:00:00Z","end_utc":"2025-01-01T02:00:00Z","gti_w_m2":0,"specific_kwh_kwp":0,"kw":None},{"start_utc":"2025-01-01T02:00:00Z","end_utc":"2025-01-01T03:00:00Z","gti_w_m2":500,"specific_kwh_kwp":.4,"kw":None}]
             self.reply({"state":"available","provider":"Open-Meteo","common_hours":2,"complete":False,"updated_at_utc":"2025-01-01T00:00:00Z","arrays":[{"slot":slot,"tilt":60,"azimuth":220,"specific_kwh_kwp":.4,"coverage_hours":2,"estimated_kwh":None,"hours":hours} for slot in (1,2)],"estimated_kwh":None})
         elif path == "/api/v1/solar-forecast":
-            self.reply({"state":"available","arrays":[{"slot":i,"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","kw":float(hour-7)*i} for hour in range(8,11)]} for i in (1,2)],"common_hours":3,"estimated_kwh":18,"updated_at_utc":MEASURED,"weather":{"hours":[{"start_utc":f"2026-11-27T{hour:02d}:00:00Z","end_utc":f"2026-11-27T{hour+1:02d}:00:00Z","temperature_2m":2,"cloud_cover":40,"global_tilted_irradiance":150} for hour in range(8,11)],"summary":{"temperature_min_c":2,"temperature_max_c":2,"cloud_mean_pct":40,"coverage":{"temperature_2m":3,"cloud_cover":3}}}})
+            now=datetime.now(timezone.utc)
+            start=now.replace(minute=0,second=0,microsecond=0)+timedelta(hours=1)
+            iso=lambda t:t.isoformat().replace("+00:00","Z")
+            hours=[{"start_utc":iso(start+timedelta(hours=i)),"end_utc":iso(start+timedelta(hours=i+1))} for i in range(3)]
+            self.reply({"state":"available","provider":"Open-Meteo","arrays":[{"slot":slot,"hours":[{**h,"kw":float(i+1)*slot} for i,h in enumerate(hours)]} for slot in (1,2)],"total_kwh":18,"updated_at_utc":iso(now),"weather":{"hours":[{**h,"temperature_2m":2,"cloud_cover":40,"global_tilted_irradiance":150,"wind_speed_10m":3.6,"precipitation":0,"snowfall":0} for h in hours],"summary":{"temperature_min_c":2,"temperature_max_c":2,"cloud_mean_pct":40,"coverage":{"temperature_2m":3,"cloud_cover":3}}}})
         elif path == "/api/v1/energy/profile":
             mode=args.get("period",["day"])[0]
             day=datetime.fromisoformat(args.get("date",["2026-11-25"])[0]+"T00:00:00+02:00")
@@ -1295,8 +1299,8 @@ def check_pv_topology(browser, base, server):
                 assert diagram.locator("[data-node=load], [data-node=battery], [data-node=grid]").count()==3
                 diagram.locator("[data-node=pv1]").click()
                 assert page.locator("[data-mppt-detail]").count()==2
-                assert "320 В" in page.locator('[data-mppt-detail="1-1"]').inner_text()
-                assert "4 А" in page.locator('[data-mppt-detail="1-1"]').inner_text()
+                assert "320,0 В" in page.locator('[data-mppt-detail="1-1"]').inner_text()
+                assert "4,00 А" in page.locator('[data-mppt-detail="1-1"]').inner_text()
                 page.keyboard.press("Escape")
                 page.get_by_role("button",name="Голограма",exact=True).click()
                 assert diagram.locator("[data-pv-tracker]").count()==3
@@ -1413,6 +1417,7 @@ def run():
                     assert profile.get_attribute("data-energy-interval")=="1", profile.get_attribute("data-energy-interval")
                     # Manual selection of the missing interval must not borrow energy.
                     profile.evaluate("(el)=>el.selectEnergyInterval(2)")
+                    assert gen_page.locator(".rv7-energy-range-info").is_visible()
                     selected=gen_page.locator(".rakurs-energy-selected")
                     assert selected.locator("strong").first.inner_text().startswith("02:00–03:00")
                     control=gen_page.locator(".overview-counter-control")
@@ -1569,12 +1574,15 @@ def run():
                         ".rv7 [data-node='pv2'] .rv7-node-value").first.text_content()
                     assert not has_real_ssr(page), "Trusted SSR should be replaced only by verified twin response"
                     assert page.locator(".rv7-chart-stat").count() == 6
-                    page.wait_for_selector(".overview-weather:not([hidden])")
-                    assert "Погода · 48 годин" in page.locator(".overview-weather").inner_text()
-                    assert page.locator(".overview-weather-metric").count()==3
+                    page.locator(".overview-weather").scroll_into_view_if_needed()
+                    page.wait_for_selector(".overview-weather[data-state=available]")
+                    assert "Погода та сонячна генерація" in page.locator(".overview-weather").inner_text()
+                    assert page.locator(".overview-weather-day").count()==2
+                    assert page.locator(".overview-weather-metric").count()==12
+                    assert page.locator(".overview-forecast-value").count()==6
                     assert page.locator(".overview-weather").evaluate("(el)=>Boolean(document.querySelector(\".v7-host\").compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)")
                     assert page.locator(".overview-weather-link").get_attribute("href")=="#/pv"
-                    assert "40 %" in page.locator(".overview-weather").inner_text()
+                    assert "40,0 %" in page.locator(".overview-weather").inner_text()
                     startup_paths=[urlsplit(path).path for verb,path in server.calls]
                     assert startup_paths.count("/api/v1/parallel/snapshot")==1,startup_paths
                     assert startup_paths.count("/api/v1/parallel")==1,startup_paths
@@ -1603,6 +1611,7 @@ def run():
                     chartbox=page.locator(".rv7-chart-box")
                     original_height=page.locator(".rv7-echarts").evaluate(
                         "el=>echarts.getInstanceByDom(el).getHeight()*2")
+                    chartbox.locator(".rakurs-chart-export summary").click()
                     with page.expect_download() as overview_export:
                         chartbox.get_by_role("button",name="PNG",exact=True).click()
                     exported=overview_export.value
@@ -3582,22 +3591,22 @@ def run():
                     page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                     controls=page.locator(".overview-module-settings")
                     controls.locator("summary").click()
-                    page.get_by_label("Порядок додаткових блоків").select_option("energy-first")
+                    page.get_by_label("Порядок додаткових блоків").select_option("weather-first")
                     page.get_by_label("Показувати енергопрофіль").uncheck()
                     assert page.locator(".rakurs-energy-section").is_hidden()
                     assert page.locator(".rv7 [data-node='pv1']").count()==2
                     page.reload(wait_until="load");wait_rendered(page)
                     controls=page.locator(".overview-module-settings")
                     controls.locator("summary").click()
-                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="energy-first"
+                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="weather-first"
                     assert not page.get_by_label("Показувати енергопрофіль").is_checked()
                     assert page.locator(".rakurs-energy-section").is_hidden()
-                    assert page.evaluate("()=>!!(document.querySelector('.rakurs-energy-section').compareDocumentPosition(document.querySelector('.overview-weather-host'))&Node.DOCUMENT_POSITION_FOLLOWING)")
+                    assert page.evaluate("()=>!!(document.querySelector('.overview-weather-host').compareDocumentPosition(document.querySelector('.rakurs-energy-section'))&Node.DOCUMENT_POSITION_FOLLOWING)")
                     page.get_by_label("Показувати енергопрофіль").check()
                     page.locator(".rakurs-energy-section").scroll_into_view_if_needed()
                     page.locator(".product-energy-profile[data-engine=echarts]").wait_for()
                     controls.get_by_role("button",name="Відновити додаткові блоки").click()
-                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="weather-first"
+                    assert page.get_by_label("Порядок додаткових блоків").input_value()=="energy-first"
                     assert page.get_by_label("Показувати енергопрофіль").is_checked()
                     assert page.get_by_label("Показувати блок погоди").is_checked()
                     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2")
@@ -3669,9 +3678,11 @@ def run():
                     page.get_by_label("Порівняти попередній період").check()
                     section.get_by_text("Порівняння з попереднім періодом",exact=True).wait_for()
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
+                    section.locator(".product-energy-profile .rakurs-chart-export summary").click()
                     with page.expect_download() as download:
                         section.get_by_role("button",name="PNG",exact=True).click()
                     assert download.value.suggested_filename.endswith(".png")
+                    section.locator(".product-energy-profile .rakurs-chart-export:not([open]) summary").click()
                     with page.expect_download() as csv_download:
                         section.get_by_role("button",name="CSV · завантажені дані графіка",exact=True).click()
                     import csv as csv_module
