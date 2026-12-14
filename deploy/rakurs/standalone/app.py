@@ -4897,6 +4897,104 @@ def engineering_archive_export():
         raise
 
 
+# Local-series diagnostics use actual stored records, never downsampled
+# chart points. The caller-selected threshold is diagnostic, not a universal
+# expected polling cadence or a physical communications verdict.
+ARCHIVE_COVERAGE_MAX_ROWS=20000
+ARCHIVE_COVERAGE_MAX_HOURS=25
+
+
+def archive_series_coverage(points,start,end,gap_seconds):
+    threshold=timedelta(seconds=gap_seconds)
+    previous=None
+    first=None
+    valid=0
+    qualities={}
+    gaps=[]
+    gap_count=0
+    gap_duration_us=0
+    longest_us=0
+    for p in points:
+        t=p["observed_at_utc"]
+        if isinstance(t,str):
+            t=datetime.fromisoformat(t.replace("Z","+00:00"))
+        if t.tzinfo is not None:
+            t=t.astimezone(timezone.utc).replace(tzinfo=None)
+        if not start<=t<=end or (previous is not None and t<=previous):
+            raise ValueError("Invalid coverage timestamp order")
+        if first is None:
+            first=t
+        if previous is not None:
+            delta=t-previous
+            if delta>threshold:
+                duration_us=delta//timedelta(microseconds=1)
+                gap_count+=1
+                gap_duration_us+=duration_us
+                longest_us=max(longest_us,duration_us)
+                gaps.append({"after_utc":previous,"before_utc":t,"duration_us":duration_us})
+                gaps.sort(key=lambda g:(-g["duration_us"],g["after_utc"]))
+                del gaps[20:]
+        previous=t
+        q=str(p.get("quality") or "unknown")
+        qualities[q]=qualities.get(q,0)+1
+        try:
+            if Decimal(str(p.get("value_decimal"))).is_finite():valid+=1
+        except (ArithmeticError,ValueError):
+            pass
+    return {"method":"stored_timestamp_gaps_v1","start":start,"end":end,
+            "gap_threshold_seconds":gap_seconds,"record_count":len(points),
+            "finite_count":valid,"quality_counts":qualities,
+            "first_at":first,"last_at":previous,
+            "leading_unobserved_us":(first-start)//timedelta(microseconds=1) if first else None,
+            "trailing_unobserved_us":(end-previous)//timedelta(microseconds=1) if previous else None,
+            "interior_gap_count":gap_count,"interior_gap_duration_us":gap_duration_us,
+            "longest_interior_gap_us":longest_us,"largest_gaps":gaps,
+            "physical_verified":False,"expected_poll_count":None}
+
+
+@app.get("/api/v1/archive/series-coverage")
+def archive_series_coverage_route():
+    key=checked_key()
+    start,end=checked_utc("start"),checked_utc("end")
+    raw_threshold=request.args.get("gap_seconds","120")
+    if raw_threshold not in ("60","120","300","900") or not start<end<=start+timedelta(hours=ARCHIVE_COVERAGE_MAX_HOURS):
+        abort(400,description="Покриття: до 25 годин; поріг 60, 120, 300 або 900 секунд")
+    threshold=int(raw_threshold)
+    db=conn()
+    try:
+        with db.cursor() as c:
+            c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        if key in FIELD_HISTORY_KEYS:
+            data=field_history_payload(field_history_device(),key,start,end,page_size=ARCHIVE_COVERAGE_MAX_ROWS)
+            if data.get("state") in ("unavailable","not_applicable"):
+                return jsonify({"state":"unavailable","reason":data.get("reason")}),409
+            if data["truncated"]:
+                abort(413,description="Покриття: скоротіть період")
+            points=data["points"]
+            source="current_binding_filtered_fields"
+        else:
+            device=selected_overview_device_id()
+            if device is None:
+                return jsonify({"state":"unavailable","reason":"device_missing"}),409
+            points=rows("SELECT /*+ MAX_EXECUTION_TIME(2500) */ m.observed_at_utc,m.value_decimal,m.quality "
+                        "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+                        "WHERE m.device_id=%s AND s.signal_key=%s AND m.observed_at_utc BETWEEN %s AND %s "
+                        "ORDER BY m.observed_at_utc LIMIT %s",
+                        (device,key,start,end,ARCHIVE_COVERAGE_MAX_ROWS+1))
+            if len(points)>ARCHIVE_COVERAGE_MAX_ROWS:
+                abort(413,description="Покриття: скоротіть період")
+            source="stored_signal_samples"
+        result=archive_series_coverage(points,start,end,threshold)
+        return jsonify(serialize({"state":"available" if points else "empty","data_source":"mysql",
+                                  "source":source,"signal_key":key,**result}))
+    except (pymysql.MySQLError,ValueError,TypeError,KeyError,ArithmeticError):
+        LOGGER.warning("Archive series coverage unavailable")
+        return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable"}),503
+    finally:
+        if db.open:
+            db.rollback()
+
+
 @app.get("/api/v1/archive/gaps")
 def archive_gap_report():
     from .archive_integrity import load, MAX_WINDOW

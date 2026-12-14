@@ -3303,6 +3303,82 @@ def run():
                 print("RAKURS_ARCHIVE_INVALID_POINTS_AND_CSV_GUARD=PASS")
                 print("RAKURS_V166_ARCHIVE_BOUNDED_READS=PASS")
                 print("RAKURS_V166_ARCHIVE_GRAPH_CSV_CANCEL=PASS")
+                # One integrated system/local archive session: source scope,
+                # coverage, shared URL, ECharts and SVG selection semantics.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                context.grant_permissions(["clipboard-read","clipboard-write"])
+                page=context.new_page()
+                system_link=urlencode({"mode":"system","scope":"native_branch_sum","a":"2026-11-24T10:00:00.000Z","b":"2026-11-24T12:00:00.000Z"})
+                page.goto(base+"/#/archive?"+system_link,wait_until="load")
+                wb=page.locator(".archive-workbench")
+                wb.locator(".period-reading").wait_for()
+                assert "24 повних / 24 інтервалів" in wb.inner_text()
+                assert wb.locator(".archive-inspect-values strong").count()==5
+                assert wb.get_by_role("button",name="Інженерний CSV",exact=True).count()==0
+                wb.get_by_label("Джерело системних інтервалів").select_option("master_external_ct")
+                page.wait_for_function("document.querySelector('.archive-series-summary')?.textContent.includes('master_external_ct')")
+                wb.locator(".period-reading").wait_for()
+                chart=wb.locator(".product-echarts").first
+                page.wait_for_function("document.querySelector('.archive-workbench .product-echarts')?.chartInstance?.() != null")
+                chart.evaluate("e=>e.chartInstance().dispatchAction({type:'dataZoom',start:25,end:75})")
+                wb.get_by_role("button",name="Застосувати масштаб",exact=True).click()
+                page.wait_for_function("document.querySelector('.archive-series-summary')?.textContent.includes('12 повних / 12 інтервалів')")
+                wb.locator(".period-reading").wait_for()
+                wb.get_by_role("button",name="Скопіювати посилання").click()
+                link=page.evaluate("navigator.clipboard.readText()")
+                args=parse_qs(urlsplit(link).fragment.split("?",1)[1])
+                assert args["mode"]==["system"] and args["scope"]==["master_external_ct"]
+                assert args["a"]==["2026-11-24T10:30:00.000Z"] and args["b"]==["2026-11-24T11:30:00.000Z"]
+                assert args["wa"]==["2026-11-24T10:00:00.000Z"] and args["wb"]==["2026-11-24T12:00:00.000Z"]
+                with page.expect_download() as exported:
+                    wb.get_by_role("button",name="CSV системних інтервалів",exact=True).click()
+                with Path(exported.value.path()).open(encoding="utf-8-sig",newline="") as stream:
+                    intervals=list(csv_module.DictReader(stream))
+                assert len(intervals)==12*5 and all(r["grid_scope"]=="master_external_ct" for r in intervals)
+                page.goto(link,wait_until="load")
+                wb.locator(".period-reading").wait_for()
+                wb.get_by_role("button",name="Увесь період",exact=True).click()
+                page.wait_for_function("document.querySelector('.archive-series-summary')?.textContent.includes('24 повних / 24 інтервалів')")
+                wb.locator(".period-reading").wait_for()
+                # Local mode must never make a coverage query automatically.
+                probe=[]
+                def coverage_fixture(route):
+                    probe.append(route.request.url)
+                    route.fulfill(json={"state":"available","method":"stored_timestamp_gaps_v1","record_count":4,"finite_count":3,
+                        "quality_counts":{"good":3,"bad":1},"first_at":"2026-11-24T10:00:00.000001Z","last_at":"2026-11-24T11:59:00.000002Z",
+                        "leading_unobserved_us":1,"trailing_unobserved_us":60000000,"interior_gap_count":1,"longest_interior_gap_us":121000001,
+                        "largest_gaps":[{"after_utc":"2026-11-24T10:30:00.000001Z","before_utc":"2026-11-24T10:32:01.000002Z","duration_us":121000001}]})
+                page.route("**/api/v1/archive/series-coverage?*",coverage_fixture)
+                wb.get_by_role("button",name="Локальні записи",exact=True).click()
+                wb.get_by_role("button",name="Системні інтервали",exact=True).wait_for()
+                wb.locator(".period-reading").wait_for()
+                assert not probe
+                wb.get_by_text("Покриття первинних записів",exact=True).click()
+                wb.get_by_role("button",name="Перевірити первинні прогалини",exact=True).click()
+                wb.get_by_text("Записів: 4 · числових: 3",exact=True).wait_for()
+                assert len(probe)==1
+                assert ".000001" in wb.locator(".archive-coverage-details").inner_text() and ".000002" in wb.locator(".archive-coverage-details").inner_text()
+                context.close()
+                # Fallback uses the same explicit apply/reset operation.
+                context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                page=context.new_page()
+                page.route("**/static/vendor/echarts-6.1.0.common.min.js*",lambda route:route.abort())
+                page.goto(base+"/#/archive?"+system_link,wait_until="load")
+                wb=page.locator(".archive-workbench")
+                wb.locator(".period-reading").wait_for()
+                svg=wb.locator("svg.product-timeseries").first
+                svg.wait_for()
+                svg.scroll_into_view_if_needed()
+                # Use transformed SVG coordinates rather than assuming CSS width.
+                coords=svg.evaluate("""s=>[193,481].map(x=>{const p=s.createSVGPoint();p.x=x;p.y=85;const q=p.matrixTransform(s.getScreenCTM());return [q.x,q.y];})""")
+                page.mouse.move(*coords[0]);page.mouse.down();page.mouse.move(*coords[1],steps=8);page.mouse.up()
+                wb.get_by_role("button",name="Застосувати масштаб",exact=True).click()
+                page.wait_for_function("""()=>{const s=document.querySelector('.archive-series-summary')?.textContent||'';return /1[234] повних \/ 1[234] інтервалів/.test(s)}""")
+                wb.locator(".period-reading").wait_for()
+                wb.get_by_role("button",name="Увесь період",exact=True).click()
+                page.wait_for_function("document.querySelector('.archive-series-summary')?.textContent.includes('24 повних / 24 інтервалів')")
+                context.close()
+                print("RAKURS_V166_ARCHIVE_SYSTEM_COVERAGE_ZOOM=PASS")
                 # V82: responsive geometry audit in normal-motion Chromium.
                 # Full functional tests above remain separate from this layout matrix.
                 viewport_matrix = [(360,680),(390,844),(414,896),(768,1024),
