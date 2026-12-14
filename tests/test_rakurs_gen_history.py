@@ -37,35 +37,58 @@ class GeneratorHistoryTests(unittest.TestCase):
         self.assertEqual(len(result["sample_times_utc"]),2)
         self.assertIsNone(combine("generator_energy_total",{"1":a})["value_decimal"])
         self.assertIsNone(combine("generator_energy_total",{"1":a,"2":dict(b,sample_at_utc=self.lo+timedelta(seconds=121))})["value_decimal"])
-    def test_archive_field_only_power(self):
-        devices=[{"id":1,"kind":"inverter","slot_no":1,"member_verified":1,"transport_verified":1}]
-        row=dict(self.row("1234","W"),device_id=1,field_key="p3_0219")
+    def test_archive_device_queries(self):
+        devices=[{"id":i,"kind":"inverter","slot_no":i,"member_verified":1,"transport_verified":1,
+                  "device_key":f"deye_inverter_{i}","serial_number":f"serial-{i}"} for i in (1,2)]
+        samples=[dict(self.row("1234","W"),device_id=1,field_key="p3_0219"),
+                 dict(self.row("0.5","h"),device_id=1,field_key="v1053_0512"),
+                 dict(self.row("5161.8","h"),device_id=2,field_key="v1053_0512"),
+                 dict(self.row("29.1","V"),device_id=1,field_key="p3_0213"),
+                 dict(self.row("99","V"),device_id=2,field_key="p3_0213",evidence_verified=0)]
+        calls=[]
         def read_rows(sql,params):
-            self.assertIn("rakurs_modbus_field_samples",sql)
-            self.assertIn("rakurs_modbus_poll_fingerprints",sql)
-            return [row]
-        result=archive_frame(read_rows,devices,self.lo,"exact")[1]["generator_power"]
-        self.assertEqual(result["value_decimal"],Decimal("1.234"))
-        self.assertEqual(result["cursor_lag_us"],0)
-        self.assertEqual(result["archive_evidence_state"],"recorded")
-    def test_archive_identity_variant_predicate(self):
-        devices=[{"id":i,"kind":"inverter","slot_no":i,"member_verified":1,"transport_verified":1}
-                 for i in (1,2)]
-        rows=[dict(self.row("0.5","h"),device_id=1,field_key="v1053_0512"),
-              dict(self.row("5161.8","h"),device_id=2,field_key="v1053_0512"),
-              dict(self.row("29.1","V"),device_id=1,field_key="p3_0213"),
-              dict(self.row("99","V"),device_id=2,field_key="p3_0213",evidence_verified=0)]
-        def read_rows(sql,params):
-            self.assertIn("e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1",sql)
-            self.assertIn("e.signal_id <=> b.signal_id",sql)
+            self.assertIn("MAX(x.observed_at_utc) AS stamp",sql)
+            self.assertIn("x.observed_at_utc BETWEEN %s AND %s GROUP BY k.id",sql)
+            self.assertIn("m.observed_at_utc=b.stamp",sql)
+            self.assertIn("e.mapping_revision=z.mapping_revision OR COALESCE(JSON_CONTAINS(z.identity_variants_json,JSON_OBJECT('base_revision',z.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1",sql)
+            self.assertIn("e.signal_id <=> z.signal_id",sql)
             self.assertIn("e.observed_at_utc=m.observed_at_utc",sql)
-            self.assertIn("b.enabled=1 AND b.serial_number=d.serial_number",sql)
+            self.assertIn("z.enabled=1",sql)
+            self.assertIn("z.serial_number=%s",sql)
             self.assertIn("rakurs_modbus_poll_fingerprints",sql)
-            return rows
+            self.assertNotIn("UNION ALL",sql)
+            did=params[1]
+            self.assertEqual(params[0],f"serial-{did}")
+            self.assertEqual(set(params[2:-3]),{f for f,_,_ in FIELDS.values()})
+            self.assertEqual(params[-3:],(self.lo-timedelta(seconds=90),self.lo,did))
+            calls.append(did)
+            return [r for r in samples if r["device_id"]==did]
         result=archive_frame(read_rows,devices,self.lo,"prior")
+        self.assertEqual(calls,[1,2])
+        self.assertEqual(result[1]["generator_power"]["value_decimal"],Decimal("1.234"))
+        self.assertEqual(result[1]["generator_power"]["cursor_lag_us"],0)
+        self.assertEqual(result[1]["generator_power"]["archive_evidence_state"],"recorded")
         self.assertEqual(result[1]["generator_l1_voltage"]["value_decimal"],Decimal("29.1"))
         self.assertNotIn("generator_l1_voltage",result[2])
         self.assertEqual(result[1]["generator_total_hours"]["value_decimal"]+result[2]["generator_total_hours"]["value_decimal"],Decimal("5162.3"))
+
+    def test_archive_exact_and_prior_bounds(self):
+        device={"id":1,"kind":"inverter","slot_no":1,"member_verified":1,"transport_verified":1,
+                "device_key":"deye_inverter_1","serial_number":"serial-1"}
+        for mode,age,expected in (("exact",0,True),("exact",1,False),("prior",90,True),("prior",91,False),("prior",-1,False)):
+            with self.subTest(mode=mode,age=age):
+                def read_rows(sql,params):
+                    self.assertEqual(params[-3],self.lo if mode=="exact" else self.lo-timedelta(seconds=90))
+                    self.assertEqual(params[-2],self.lo)
+                    return [dict(self.row("0","W"),device_id=1,field_key="p3_0219",
+                                 observed_at_utc=self.lo-timedelta(seconds=age))]
+                result=archive_frame(read_rows,[device],self.lo,mode)
+                self.assertEqual(bool(result),expected)
+                if expected:
+                    self.assertEqual(result[1]["generator_power"]["value_decimal"],Decimal(0))
+                    self.assertEqual(result[1]["generator_power"]["cursor_lag_us"],age*1000000)
+        self.assertEqual(archive_frame(lambda *a:self.fail("Unregistered query"),
+                         [dict(device,member_verified=0)],self.lo,"prior"),{})
 
     def test_history_identity_variant_predicate(self):
         test=self
