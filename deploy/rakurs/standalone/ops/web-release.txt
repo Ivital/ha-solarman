@@ -4,8 +4,6 @@ archive_integrity.py
 common_load_profile.py
 energy_integral_audit.py
 energy_net_analytics.py
-historical_bulk.py
-historical_replay.py
 paired_history.py
 paired_snapshot.py
 verified_decode.py
