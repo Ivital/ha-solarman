@@ -1446,35 +1446,50 @@ def physical_metadata_reports(device_id,keys):
     fields={f:(key,kind) for f,(key,kind) in METADATA_REPORTS.items() if key in keys and (key not in shared_metadata or device_id==1)}
     if device_id is None or not fields:
         return {}
+    # Resolve field IDs before touching the growing sample table. Each UNION
+    # branch binds both leading primary-key columns and selects one latest good
+    # decoder sample; all evidence predicates run AFTER that selection.
+    catalog=rows("SELECT id,field_key FROM rakurs_modbus_fields WHERE field_key IN ("+
+                 ",".join(["%s"]*len(fields))+")",tuple(fields))
+    ids=tuple(dict.fromkeys(r["id"] for r in catalog))
+    if not ids:
+        return {}
+    if len(ids)!=len(catalog) or len({r["field_key"] for r in catalog})!=len(catalog):
+        raise ValueError("Ambiguous metadata catalog")
+    branch=("SELECT * FROM (SELECT x.device_id,x.field_id,x.value_decimal,x.value_text,"
+            "x.quality,x.observed_at_utc,x.ingest_source FROM rakurs_modbus_field_samples x "
+            "FORCE INDEX (PRIMARY) WHERE x.device_id=%s AND x.field_id=%s "
+            "AND x.quality='good' AND x.ingest_source='rakurs_verified_decoder' "
+            "ORDER BY x.observed_at_utc DESC LIMIT 1) AS latest_metadata")
+    source="FROM ("+" UNION ALL ".join(branch for _ in ids)+") AS m "
+    params=tuple(v for fid in ids for v in (device_id,fid))+tuple(fields)
     data=rows(
-        "SELECT f.field_key,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,p.modbus_address AS transport_unit_id,"
+        "SELECT /*+ MAX_EXECUTION_TIME(2500) */ f.field_key,m.value_decimal,m.value_text,m.quality,m.observed_at_utc,m.ingest_source,p.modbus_address AS transport_unit_id,"
         "f.unit AS field_unit,b.signal_id AS binding_signal_id,e.signal_id AS evidence_signal_id "
-        "FROM rakurs_modbus_fields f STRAIGHT_JOIN rakurs_decoder_bindings b ON b.field_id=f.id AND b.device_id=%s "
+        +source+
+        "STRAIGHT_JOIN rakurs_modbus_fields f ON f.id=m.field_id "
+        "STRAIGHT_JOIN rakurs_decoder_bindings b ON b.field_id=m.field_id AND b.device_id=m.device_id "
         "STRAIGHT_JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number "
         "STRAIGHT_JOIN rakurs_parallel_members p ON p.device_id=d.id "
-        "STRAIGHT_JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) ON m.device_id=b.device_id AND m.field_id=b.field_id "
-        "AND m.observed_at_utc=(SELECT x.observed_at_utc FROM rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
-        "WHERE x.device_id=b.device_id AND x.field_id=b.field_id "
-        "AND x.quality='good' AND x.ingest_source='rakurs_verified_decoder' ORDER BY x.observed_at_utc DESC LIMIT 1) "
-        "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id AND e.field_id=m.field_id "
+        "STRAIGHT_JOIN rakurs_decoded_evidence e FORCE INDEX (PRIMARY) ON e.device_id=m.device_id AND e.field_id=m.field_id "
         "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
         "AND e.signal_id <=> b.signal_id "
-        "STRAIGHT_JOIN rakurs_modbus_frames rf ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
+        "STRAIGHT_JOIN rakurs_modbus_frames rf FORCE INDEX (PRIMARY) ON rf.id=e.frame_id AND rf.poll_id=e.poll_id "
         "AND rf.device_id=e.device_id AND rf.captured_at_utc=e.observed_at_utc "
         "AND rf.status='ok' AND rf.function_code=b.function_code AND rf.function_code IN (3,4) "
         "AND rf.start_address<=b.start_address "
         "AND b.start_address+COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(b.rule_json,'$.word_offsets[last]')) AS UNSIGNED)+1,b.word_count) "
         "<=rf.start_address+rf.requested_count "
-        "STRAIGHT_JOIN rakurs_modbus_poll_runs rp ON rp.id=rf.poll_id AND rp.device_id=rf.device_id "
+        "STRAIGHT_JOIN rakurs_modbus_poll_runs rp FORCE INDEX (PRIMARY) ON rp.id=rf.poll_id AND rp.device_id=rf.device_id "
         "AND rp.slave_id=p.modbus_address AND rp.transport IN ('gateway','modbus-tcp') "
         "AND rp.status='complete' AND rp.quality='good' AND rp.request_count=rp.response_count "
         "AND rp.response_count>0 AND rp.exception_count=0 "
         "AND rp.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
-        "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=rp.id "
+        "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp FORCE INDEX (PRIMARY) ON fp.poll_id=rp.id "
         "AND rf.captured_at_utc<=UTC_TIMESTAMP(6) "
         "WHERE b.enabled=1 AND d.kind='inverter' AND p.member_kind='physical' AND p.member_verified=1 "
         "AND p.transport_verified=1 AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
-        "AND f.field_key IN ("+",".join(["%s"]*len(fields))+")",(device_id,*fields))
+        "AND f.field_key IN ("+",".join(["%s"]*len(fields))+")",params)
     result={}
     for item in data:
         key,kind=fields[item["field_key"]]
