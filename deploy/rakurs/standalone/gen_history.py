@@ -103,7 +103,8 @@ def load_history(open_db, devices, key, lo, hi):
                 "SELECT m.observed_at_utc,m.value_decimal,m.quality,m.ingest_source,k.unit,b.bucket_no,"
                 "EXISTS (SELECT 1 FROM rakurs_decoder_bindings z "
                 "STRAIGHT_JOIN rakurs_decoded_evidence e ON e.device_id=z.device_id AND e.field_id=z.field_id "
-                "AND e.mapping_revision=z.mapping_revision AND e.signal_id <=> z.signal_id "
+                "AND (e.mapping_revision=z.mapping_revision OR COALESCE(JSON_CONTAINS(z.identity_variants_json,JSON_OBJECT('base_revision',z.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) "
+                "AND e.signal_id <=> z.signal_id "
                 "AND e.observed_at_utc=m.observed_at_utc "
                 "STRAIGHT_JOIN rakurs_modbus_frames f ON f.id=e.frame_id AND f.poll_id=e.poll_id "
                 "AND f.device_id=e.device_id AND f.captured_at_utc=e.observed_at_utc "
@@ -182,7 +183,8 @@ def archive_frame(rows, devices, at, mode):
          "AND p.quality='good' AND p.ingest_source IN ('rakurs_full_scan','rakurs_poll_worker') "
          "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
          "WHERE e.device_id=m.device_id AND e.field_id=m.field_id "
-         "AND e.observed_at_utc=m.observed_at_utc AND e.mapping_revision=b.mapping_revision "
+         "AND e.observed_at_utc=m.observed_at_utc "
+         "AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1) "
          "AND e.signal_id <=> b.signal_id)")
     keys={f:key for key,(f,_,_) in FIELDS.items()}
     output={}
