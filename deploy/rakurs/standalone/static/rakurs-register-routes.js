@@ -252,7 +252,7 @@ function registerPolicyPanel(host,response){
   if(r?.method!=="reference_register_policy_v1")return;
   const box=element("details","product-analytics register-policy");
   box.dataset.slot=String(response.slot_no);
-  box.appendChild(element("summary","","Режими, GEN та актуальність регістрів"));
+  box.appendChild(element("summary","","Режими, генератор та актуальність регістрів"));
   const classes={identity:"Ідентифікація",settings:"Налаштування",telemetry:"Телеметрія",unclassified:"Некласифіковано"};
   const states={within_budget:"У межах вікового бюджету",over_budget:"Застарілий за політикою",verified_unclassified:"Підтверджено · без вікового нормативу",unverified:"Непідтверджено",missing:"Немає даних",invalid_time:"Некоректний час"};
   const roles={gen_config:"Налаштування генератора",gen_port_role:"IO Mode · кандидат призначення порту",work_mode:"Режим роботи · налаштування",device_state:"Стан пристрою · звіт",relay_report:"Релейний звіт",gen_counter_candidate:"Кандидат лічильника генератора",gen_measurement:"Вимірювання генератора"};
