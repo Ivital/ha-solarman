@@ -10,6 +10,37 @@ sys.path.insert(0,str(ROOT/"deploy/rakurs"))
 from standalone import mppt_rollup as m
 
 class MPPTTest(unittest.TestCase):
+    def test_binding_carries_exact_approved_identity_to_integrator(self):
+        from standalone.verified_decode import rule_revision, approved_mapping_revisions
+        devices=[dict(id=i,slot_no=i,modbus_address=i,kind="inverter",
+                      member_verified=1,transport_verified=1,
+                      serial_number=sn,device_key="deye_inverter_"+str(i))
+                 for i,sn in ((1,"2603200763"),(2,"2509010154"))]
+        serial=devices[0]["serial_number"]
+        identity={str(3+i):int.from_bytes(serial[2*i:2*i+2].encode(),"big") for i in range(5)}
+        identity["18"]=49248
+        changed=dict(identity,**{"18":49250})
+        rule={"word_offsets":[0],"encoding":"u16","scale":"1"}
+        base=rule_revision(rule,identity,serial,3,672,1)
+        variant=rule_revision(rule,changed,serial,3,672,1)
+        row=dict(device_id=1,field_id=221,signal_id=42,rule_json=rule,
+                 start_address=672,word_count=1,source_serial=serial,
+                 field_key="p3_0221",unit="W",signal_key="pv1_power",
+                 function_code=3,identity_words_json=identity,mapping_revision=base,
+                 identity_variants_json=[dict(base_revision=base,
+                    mapping_revision=variant,identity=changed)])
+        trackers=[dict(slot=1,mppt=1,strings=1,panels_per_string=8,kwp=5.28)]
+        def query(sql):
+            for column in ("identity_words_json","identity_variants_json","function_code"):
+                self.assertIn("b."+column,sql.split(" FROM ")[0])
+            return [row.copy()]
+        selected,signature=m.bindings(query,devices,trackers)
+        self.assertEqual(approved_mapping_revisions(selected[1,1]),(base,variant))
+        row["identity_variants_json"]=None
+        selected,old_signature=m.bindings(query,devices,trackers)
+        self.assertEqual(approved_mapping_revisions(selected[1,1]),(base,))
+        self.assertEqual(signature,old_signature)
+
     def test_common_integral_and_missing(self):
         day=date(2026,12,11);lo=m.utc_midnight(day)
         trackers=[{"slot":1,"mppt":1,"kwp":5.28},{"slot":1,"mppt":2,"kwp":5.28},{"slot":2,"mppt":1,"kwp":13.2}]

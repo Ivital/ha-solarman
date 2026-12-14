@@ -119,7 +119,7 @@ def expected_words(bindings):
     return result
 
 
-def plan(db,group):
+def plan(db,group,*,strict_only=False):
     ids=tuple(r["frame_id"] for r in group)
     if not 1<=len(ids)<=MAX_GROUP or len(ids)!=len(set(ids)):
         raise ValueError("Invalid frame group")
@@ -168,7 +168,7 @@ def plan(db,group):
                     strict_good=[(b,v) for b,v in decoded if v and v["state"]=="good"]
                     pending=[b for b,v in decoded if v is None]
                     reason="strict_or_value_rejected"
-                    if pending:
+                    if pending and not strict_only:
                         expect_pending=expected_words(pending)
                         if any(expect_pending[int(k)]!=v for k,v in strict.items()
                                if int(k) in expect_pending):
@@ -305,6 +305,7 @@ def main():
     p.add_argument("--after-frame",type=int,default=0)
     p.add_argument("--max-frames",type=int,default=128)
     p.add_argument("--max-seconds",type=int,default=60)
+    p.add_argument("--strict-only",action="store_true",help="No after-frame identity inference; exact approved identity only")
     p.add_argument("--apply",action="store_true")
     args=p.parse_args()
     if not 1<=args.max_frames<=2048 or not 1<=args.max_seconds<=180 or args.after_frame<0:
@@ -338,7 +339,7 @@ def main():
         for batch in groups(rows[:args.max_frames]):
             if monotonic()-start>=args.max_seconds:
                 break
-            plans=plan(db,batch)
+            plans=plan(db,batch,strict_only=args.strict_only)
             for item in plans:
                 if monotonic()-start>=args.max_seconds:
                     break
@@ -370,7 +371,7 @@ def main():
     finally:
         db.close()
     replay.emit("BULK_SUMMARY",{"after_frame":last,"mode":"apply" if args.apply else "plan",
-                "stats":dict(totals),"elapsed_seconds":round(monotonic()-start,3),
+                "stats":dict(totals),"strict_only":args.strict_only,"elapsed_seconds":round(monotonic()-start,3),
                 "pending_frames":len(rows)-totals["frames"]})
     print("DECODER_CHECKPOINT_MODIFIED=NO")
     print("HISTORICAL_BULK=PASS")

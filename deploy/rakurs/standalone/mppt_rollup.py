@@ -31,7 +31,7 @@ def active_trackers(topology):
 def bindings(query,devices,trackers):
     pair=physical_pair(devices)
     if pair is None:raise ValueError("Unverified physical pair")
-    rows=query("SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,b.rule_json,b.start_address,b.word_count,b.serial_number AS source_serial,f.field_key,f.unit,sg.signal_key FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id LEFT JOIN rakurs_signals sg ON sg.id=b.signal_id WHERE b.enabled=1 AND b.function_code=3 AND b.device_id IN (1,2) AND f.field_key IN ('p3_0221','p3_0222')")
+    rows=query("SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,b.rule_json,b.start_address,b.word_count,b.serial_number AS source_serial,b.identity_words_json,b.identity_variants_json,b.function_code,f.field_key,f.unit,sg.signal_key FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id LEFT JOIN rakurs_signals sg ON sg.id=b.signal_id WHERE b.enabled=1 AND b.function_code=3 AND b.device_id IN (1,2) AND f.field_key IN ('p3_0221','p3_0222')")
     selected={}
     for t in trackers:
         s,m=t["slot"],t["mppt"];key,addr,signal=FIELDS[m]
