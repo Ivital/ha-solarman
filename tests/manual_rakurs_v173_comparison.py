@@ -106,8 +106,6 @@ def tap_nodes(page, record):
         if key == "bus":
             node = node.locator(".rv7-monitor-hub-core")
         node.tap()
-        if key in ("grid", "battery", "load"):
-            page.get_by_role("button", name="Деталі · "+title, exact=True).tap()
         panel = page.locator(".rv7-dialog-root .rv7-panel")
         require(panel.locator(".rv7-panel-header h2").inner_text() == title, "wrong dialog "+key)
         close = panel.get_by_role("button", name="Закрити деталі", exact=True)
@@ -129,7 +127,7 @@ def actions(page, route, responses, record):
         matched = [d for d in snapshots if (d.get("paired_snapshot") or {}).get("batch_id") == dom["batch"]]
         require(matched and dom["batch"], "no matching pair")
         check_dom(dom, matched[-1])
-        record("MOBILE_PAIR", dict(batch=dom["batch"], mppt=3, kpi=4, flows=7))
+        record("MOBILE_PAIR", dict(batch=dom["batch"], mppt=3, kpi=5, flows=7))
         tap_nodes(page, record)
     else:
         devices = {d["slot_no"]: d["device_key"] for d in snapshots[-1]["devices"]}
