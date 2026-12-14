@@ -193,7 +193,7 @@ async function renderArchive(cycle) {
   const end=settingsField(fields,"До (час Києва)",localValue(new Date(range.end)),"datetime-local");
   const action=(label,fn)=>{const b=element("button","rv7-range",label);b.type="button";b.onclick=fn;return b;};
   const MAX_SERIES=8, READ_CONCURRENCY=2, EXPORT_LIMIT=250000;
-  const systemSeries=[["pv_power","Сонячна генерація"],["load_power","Офіс"],["battery_power","АКБ"],["grid_power","Мережа"],["generator_power","Генератор · MASTER"]];
+  const systemSeries=[["pv_power","Сонячна генерація"],["load_power","Офіс"],["battery_power","АКБ"],["grid_power","Мережа"],["generator_power","Генератор"]];
   const scopeField=systemMode?settingsField(fields,"Джерело системних інтервалів",systemScope,"select",[["native_branch_sum","Сума гілок"],["master_external_ct","Зовнішні CT MASTER"]]):null;
   if(systemMode)for(const c of [search,picker,device])c.parentElement.remove();
   let preferredDevice=device.value,exportJob=null;
