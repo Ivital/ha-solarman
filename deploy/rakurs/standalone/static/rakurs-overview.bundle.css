@@ -2230,3 +2230,70 @@ body[data-theme] .modbus-stats{color:var(--ux-ink);background:var(--ux-subtle);b
 .device-context{display:flex;align-items:center;justify-content:flex-end;padding:8px 16px 0;gap:8px}.device-context[hidden]{display:none!important}.device-context .device-select-wrap{color:var(--ux-muted);gap:8px;font-size:13px}.device-context select{min-width:112px}body[data-route=pv] .workarea:not(:has(.solar-pane-technical:not([hidden]))) .device-context{display:none!important}
 body[data-route=overview] .overview-site-balance{margin:10px 0}.overview-balance-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.overview-balance-group{min-width:0}.overview-balance-group h4{margin:5px 0;font-size:13px}.overview-balance-group .rakurs-energy-share-head{gap:10px}.overview-balance-total{border-top:1px solid var(--ux-border,rgba(128,128,128,.25));padding-top:7px;margin-top:5px}.overview-energy-method-note{font-size:12px;line-height:1.5}.rakurs-energy-records td[data-interval-state=future]{opacity:.65}
 @media(max-width:650px){.device-context{padding:6px 10px 0}.overview-balance-groups{grid-template-columns:1fr}}
+
+/* Approved overview design system (OV-02..34). Route scoped; shared data
+   and other route geometry are not changed by these presentation rules. */
+body[data-route=overview][data-theme]{
+ --ov-pv:#EAB308;--ov-pv2:#F59E0B;--ov-load:#3B82F6;--ov-battery:#22C55E;--ov-grid:#A855F7;--ov-generator:#EC4899;--ov-soc:#06B6D4;
+}
+body[data-route=overview][data-theme] .rv7{
+ --v7-pv:var(--ov-pv);--v7-pv2:var(--ov-pv2);--v7-load:var(--ov-load);--v7-battery:var(--ov-battery);--v7-grid:var(--ov-grid);--v7-soc:var(--ov-soc);--v7-gap:12px;
+}
+body[data-route=overview] .rv7 .rv7-shell{gap:12px}
+body[data-route=overview] .rv7-title{font-size:24px}
+body[data-route=overview] .rv7-monitor-kpi{padding:8px 10px;gap:4px}
+body[data-route=overview] .rv7-monitor-kpi small{font-size:14px}
+body[data-route=overview] .rv7-monitor-kpi span{font-size:12px}
+body[data-route=overview] .rv7-monitor-kpi strong{font-size:clamp(18px,2vw,26px)}
+body[data-route=overview] .rv7-monitor-kpi.flow-pv strong{color:color-mix(in srgb,var(--ov-pv) 65%,var(--v7-ink))}
+body[data-route=overview] .rv7-monitor-kpi.flow-load strong{color:color-mix(in srgb,var(--ov-load) 65%,var(--v7-ink))}
+body[data-route=overview] .rv7-monitor-kpi.flow-battery strong{color:color-mix(in srgb,var(--ov-battery) 65%,var(--v7-ink))}
+body[data-route=overview] .rv7-monitor-kpi.flow-grid strong{color:color-mix(in srgb,var(--ov-grid) 65%,var(--v7-ink))}
+body[data-route=overview] .rv7-chart-stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,136px),1fr));gap:8px}
+body[data-route=overview] .rv7-chart-stat{padding:8px 10px;display:flex;flex-direction:column;gap:4px;min-width:0}
+body[data-route=overview] .rv7-chart-stat small{font-size:12px;color:var(--v7-ink)!important}
+body[data-route=overview] .rv7-chart-stat strong{font-size:18px;overflow-wrap:anywhere}
+body[data-route=overview] .rv7-chart-date{font-size:12px}
+body[data-route=overview] .rv7-flow-animation.flow-generator{stroke:var(--ov-generator);color:var(--ov-generator)}
+body[data-route=overview] .rakurs-energy-section{margin-top:12px}
+body[data-route=overview] .rakurs-energy-body{gap:12px}
+body[data-route=overview] .rakurs-energy-shares h3{font-size:18px}
+body[data-route=overview] .rakurs-energy-selected{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px}
+body[data-route=overview] .rakurs-energy-value{grid-template-columns:8px minmax(0,1fr);align-content:start;padding:8px 10px;border:1px solid var(--ux-line);border-radius:8px;background:var(--ux-subtle);font-size:14px;gap:4px}
+body[data-route=overview] .rakurs-energy-value strong{grid-column:1/-1;font-size:18px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+body[data-route=overview] .rakurs-energy-value small{font-size:12px}
+body[data-route=overview] .rakurs-energy-interval-quality{grid-column:1/-1;margin:0;font-size:12px}
+body[data-route=overview] :is(.overview-counter-control,.overview-energy-quality){border:1px solid var(--ux-line);border-radius:8px;padding:8px 12px;min-width:0}
+body[data-route=overview] :is(.overview-counter-control,.overview-energy-quality)>summary{cursor:pointer;font-size:14px;font-weight:650}
+body[data-route=overview] .overview-energy-quality .balance-scroll{margin-top:8px}
+body[data-route=overview] .overview-energy-dot{width:9px;height:9px;display:inline-block;border-radius:50%;flex:none}
+body[data-route=overview] .overview-energy-name{display:flex;align-items:center;gap:8px}
+body[data-route=overview] .overview-coverage-bar{height:8px;border-radius:8px;overflow:hidden;background:var(--ux-line)}
+body[data-route=overview] .overview-coverage-bar>span{height:100%;display:block;background:#22A879}
+body[data-route=overview][data-theme] .rakurs-energy-section [data-energy-key="pv"]{background:var(--ov-pv)}
+body[data-route=overview][data-theme] .rakurs-energy-section :is([data-energy-key="battery_charge_total"],[data-energy-key="battery_discharge_total"]){background:var(--ov-battery)}
+body[data-route=overview][data-theme] .rakurs-energy-section :is([data-energy-key="grid_import_total"],[data-energy-key="grid_export_total"]){background:var(--ov-grid)}
+body[data-route=overview][data-theme] .rakurs-energy-section [data-energy-key="load_energy_total"]{background:var(--ov-load)}
+body[data-route=overview][data-theme] .rakurs-energy-section [data-energy-key="generator_power"]{background:var(--ov-generator)}
+/* A real THEAD remains above the scrolling body; the old first-row sticky
+   selector made every row header sticky. Keep only the interval column sticky. */
+body[data-route=overview] .rakurs-energy-records{max-height:400px;overflow:auto;position:relative}
+body[data-route=overview] .rakurs-energy-records .data-table{border-collapse:separate;border-spacing:0;font-size:13px;font-variant-numeric:tabular-nums}
+body[data-route=overview] .rakurs-energy-records thead{position:sticky;top:0;z-index:4;background:var(--ux-surface)}
+body[data-route=overview] .rakurs-energy-records tr:first-child th{position:static}
+body[data-route=overview] .rakurs-energy-records thead th{background:var(--ux-surface);text-align:center;white-space:nowrap}
+body[data-route=overview] .rakurs-energy-records thead th small{display:block;font-size:12px;font-weight:400}
+body[data-route=overview] .rakurs-energy-records tbody tr>th:first-child,body[data-route=overview] .rakurs-energy-records tfoot tr>th:first-child,body[data-route=overview] .rakurs-energy-records thead th[rowspan]{position:sticky;left:0;z-index:2;background:var(--ux-surface)}
+body[data-route=overview] .rakurs-energy-records tbody tr:nth-child(even)>*{background:var(--ux-subtle)}
+body[data-route=overview] .rakurs-energy-records tbody tr[data-selected=true]>*{background:var(--ux-raised,var(--ux-subtle));box-shadow:inset 0 -1px var(--ux-link)}
+body[data-route=overview] .rakurs-energy-records td{text-align:right;white-space:nowrap}
+body[data-route=overview] .rakurs-energy-records tfoot{position:sticky;bottom:0;z-index:3;background:var(--ux-surface);font-weight:700}
+body[data-route=overview] .rakurs-energy-records tfoot td{background:var(--ux-surface)}
+body[data-route=overview] .energy-row-select{background:none;border:0;padding:4px;color:var(--ux-link);font:inherit;white-space:nowrap;text-align:left;cursor:pointer}
+body[data-route=overview] .energy-row-select:focus-visible{outline:2px solid var(--ux-link);outline-offset:2px}
+@media(max-width:650px){
+ body[data-route=overview] .rv7-monitor-kpi small{font-size:12px}
+ body[data-route=overview] .rv7-chart-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ body[data-route=overview] .rakurs-energy-selected{grid-template-columns:repeat(2,minmax(0,1fr))}
+ body[data-route=overview] .rakurs-energy-value strong{font-size:16px}
+}
