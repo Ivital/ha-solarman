@@ -56,6 +56,17 @@
   }
   return {data,isolated};
  }
+ // Compute tick spacing for the visible zoom window, not the original
+ // full archive. Keep local calendar dates across midnight and DST.
+ function timeAxisSpec(origin,last,width,zoom){
+  const small=width<520,a=origin+last*((zoom?.start??0)/100),b=origin+last*((zoom?.end??100)/100);
+  const span=(b-a)/1000;
+  const dayFormat=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",year:"numeric"});
+  const crossesDay=dayFormat.format(new Date(a/1000))!==dayFormat.format(new Date(b/1000));
+  const dtf=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(span>=180*86400000?{month:"short",year:"numeric"}:span>=7*86400000?{day:"2-digit",month:"2-digit"}:{...(crossesDay?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit",...(span<120000?{second:"2-digit"}:{})})});
+  const tickSteps=[1,5,10,15,30,60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400,172800,259200,604800].map(sec=>sec*1000000);
+  return {interval:tickSteps.find(n=>n>=(b-a)/(small?3:6))||tickSteps.at(-1),formatter:x=>dtf.format(new Date((origin+x)/1000))};
+ }
  function create(host,onPick,options={}){
   if(!root.echarts||root.echarts.version!=="6.1.0"||!host?.isConnected)return null;
   const chart=root.echarts.init(host,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});
@@ -69,9 +80,11 @@
    return b>a?[[{xAxis:a},{xAxis:b}]]:[];
   }
   function setInterval(next){
+   const previous=energyInterval;
    energyInterval=next&&Number.isFinite(next.start)&&Number.isFinite(next.end)&&next.end>next.start?{start:next.start,end:next.end}:null;
    if(!state||disposed)return false;
    const data=intervalArea();
+   if(previous?.start===energyInterval?.start&&previous?.end===energyInterval?.end)return !!data.length;
    host.dataset.energyInterval=energyInterval?(data.length?"visible":"outside"):"";
    chart.setOption({series:Array.from({length:state.hasSoc?2:1},(_,i)=>({id:"cursor-"+i,markArea:{data}}))},{notMerge:false,lazyUpdate:false});
    return !!data.length;
@@ -80,7 +93,7 @@
   const observer=typeof ResizeObserver==="function"?new ResizeObserver(resize):null;observer?.observe(host);
   const themeObserver=typeof MutationObserver==="function"?new MutationObserver(()=>{if(refresh)refresh();}):null;
   if(root.document?.body)themeObserver?.observe(root.document.body,{attributes:true,attributeFilter:["data-theme"]});
-  chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(z)zoom={start:z.start,end:z.end};});
+  chart.on("datazoom",()=>{const z=chart.getOption().dataZoom?.[0];if(!z)return;zoom={start:z.start,end:z.end};if(!state||!state.coords.length)return;const spec=timeAxisSpec(micros(state.timestamps[0]),Math.max(1,state.coords.at(-1)),host.clientWidth||400,zoom);chart.setOption({xAxis:Array.from({length:state.hasSoc?2:1},()=>({interval:spec.interval,axisLabel:{formatter:spec.formatter}}))},{notMerge:false,lazyUpdate:true,silent:true});});
   chart.getZr().on("click",e=>{
    if(!state)return;
    const xy=[e.offsetX,e.offsetY],gridIndex=chart.containPixel({gridIndex:0},xy)?0:state.hasSoc&&chart.containPixel({gridIndex:1},xy)?1:-1;
@@ -113,18 +126,12 @@
    const css=getComputedStyle(host),color=name=>css.getPropertyValue(name).trim();
    const resolve=value=>value.startsWith("var(")?color(value.slice(4,-1)):value;
    const ink=color("--v7-ink"),muted=color("--v7-muted"),border=color("--v7-line"),bg=color("--v7-card"),accent=color("--v7-primary");
-   const span=last/1000;
-   const dayFormat=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit"});
-   const crossesDay=dayFormat.format(new Date(origin/1000))!==dayFormat.format(new Date((origin+last)/1000));
-   const dtf=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(span>=7*86400000?{day:"2-digit",month:"2-digit"}:{...(crossesDay?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit"})});
-   const label=x=>dtf.format(new Date((origin+x)/1000));
    const timeText=t=>M?.uiTime(t)||t;
    const width=host.clientWidth||400,small=width<520;
    const left=small?47:62,right=small?13:24;
    const combined=overlay&&hasSoc;
    const grids=hasSoc&&!combined?[{left,right,top:23,height:"48%"},{left,right,top:"63%",bottom:64}]:[{left,right:combined?(small?45:54):right,top:23,bottom:64}];
-   const tickSteps=[1,5,10,15,30,60,120,180,360,720,1440,2880,4320,10080].map(m=>m*60*1000000);
-   const step=tickSteps.find(n=>n>=last/(small?3:6))||tickSteps.at(-1);
+   const spec=timeAxisSpec(origin,last,width,zoom),label=spec.formatter,step=spec.interval;
    const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:border}},axisTick:{show:false},axisLabel:{show,color:muted,formatter:label,hideOverlap:true,fontSize:small?10:12},splitLine:{show:true,lineStyle:{color:border,opacity:.48}},axisPointer:{show:true,snap:false,label:{show:false}}});
    const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:muted,fontSize:11},axisLabel:{color:muted,fontSize:11,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:border,type:"dashed",opacity:.65}}});
    const lines=[],markers=[],isolated=[];
@@ -169,5 +176,5 @@
   }
   return {update,setInterval,setOverlay(next){overlay=!!next;lastLayout=null;layoutInput=null;refresh?.();},instance:()=>chart,resetZoom(){zoom=null;chart.dispatchAction({type:"dataZoom",start:0,end:100});},dispose(){disposed=true;observer?.disconnect();themeObserver?.disconnect();chart.dispose();refresh=null;}};
  }
- return Object.freeze({micros,nearest,displayNumber,priorPoint,lagLabel,lineData,create});
+ return Object.freeze({micros,nearest,displayNumber,priorPoint,lagLabel,lineData,timeAxisSpec,create});
 });
