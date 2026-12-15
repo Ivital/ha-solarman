@@ -2139,7 +2139,9 @@ def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=F
     if calendar:
         from .counter_calendar import hourly_windows,calendar_report
         hours=hourly_windows(buckets)
-        cutoff,result,errors=ce.load_estimates(open_db,None,devices,requests,hours)
+        # The branch-sum UI must use the same strict commissioned revision
+        # families as the site counter ledger, while keeping its 12-channel scope.
+        cutoff,result,errors=ce.load_estimates(open_db,None,devices,requests,hours,site_counters=True) if branch_sum else ce.load_estimates(open_db,None,devices,requests,hours)
         hourly=ce.profile(devices,hours,cutoff,result,errors,period,day.date().isoformat(),compare)
         return calendar_report(hourly,buckets,branch_sum=branch_sum)
     cutoff,result,errors=ce.load_estimates(open_db,None,devices,requests,buckets)
@@ -2157,7 +2159,7 @@ def energy_profile():
                 cached=materialized_daily_report("energy",day)
                 if cached is not None:return jsonify(cached)
             return jsonify(serialize(bounded_counter_profile(day,period,compare=branch,calendar=method!="bounded-v1",branch_sum=branch)))
-        except (TimeoutError,pymysql.MySQLError):
+        except (TimeoutError,pymysql.MySQLError,ValueError):
             LOGGER.warning("Bounded counter profile unavailable")
             return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
                             "reason":"archive_read_or_budget_unavailable","buckets":[],"aggregation_verified":False})
@@ -2427,7 +2429,7 @@ def energy_balance():
                 if cached is not None:return jsonify(cached)
             report=bounded_counter_profile(day,period,compare=True,calendar=calendar,branch_sum=method=="branch-calendar-v1")
             return jsonify(serialize(report if calendar else balance(report)))
-        except (TimeoutError,pymysql.MySQLError):
+        except (TimeoutError,pymysql.MySQLError,ValueError):
             LOGGER.warning("Bounded counter balance unavailable")
             return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
                             "reason":"archive_read_or_budget_unavailable","buckets":[],"aggregation_verified":False})
