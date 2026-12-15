@@ -139,8 +139,9 @@ def read_day(query,devices,opening,closing,cutoff):
             continue
         accepted.append({"boundary":hour,"batch":items[0][0][1],
                          "devices":[{"device_id":f["device_id"],"read_at":f["captured_at_utc"],
-                                     "poll_id":f["poll_id"],"frame_id":f["frame_id"]}
-                                    for f,_ in staged]})
+                                     "poll_id":f["poll_id"],"frame_id":f["frame_id"],
+                                     "counters_kwh":{key:v for key,(v,_) in values.items()}}
+                                    for f,values in staged]})
         for f,values in staged:
             for key,(v,rev) in values.items():
                 points[f["device_id"],key].append((hour,f["captured_at_utc"],v,rev))
