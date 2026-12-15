@@ -129,6 +129,33 @@ def publish(path,signature,reports):
             os.unlink(name)
 
 
+def transient_read_error(exc):
+    from pymysql.err import OperationalError
+    return isinstance(exc,TimeoutError) or (
+        isinstance(exc,OperationalError) and bool(exc.args)
+        and exc.args[0] in (1205,1213,2006,2013,3024)
+    )
+
+
+def read_daily_handler(web,route,handler,params):
+    """Retry one transient failure with a new Flask context/DB connection."""
+    for attempt in (1,2):
+        try:
+            with web.app.test_request_context(route,query_string=params):
+                response=handler()
+                if response.status_code!=200:
+                    raise ValueError("Daily report request failed")
+                report=response.get_json()
+            if (report.get("state")=="unavailable"
+                    and report.get("reason")=="archive_read_or_budget_unavailable"):
+                raise TimeoutError("Daily archive read unavailable")
+            return report
+        except Exception as exc:
+            if not transient_read_error(exc) or attempt==2:
+                raise
+            print(canonical({"daily_read_retry":route,"error":type(exc).__name__}),flush=True)
+
+
 def refresh(path,days=None):
     from . import app as web
     today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
@@ -141,6 +168,7 @@ def refresh(path,days=None):
     if signature is None:
         raise ValueError("Expected two distinct registered slots")
     reports={}
+    failed=[]
     for day in days:
         selected=datetime.combine(day,datetime.min.time())
         bounds=web.profile_bounds(selected,"day")
@@ -151,11 +179,21 @@ def refresh(path,days=None):
             ("energy","/api/v1/energy/profile",web.energy_profile,{"period":"day","method":"branch-calendar-v1"})):
             generated=datetime.now(timezone.utc)
             started=monotonic()
-            with web.app.test_request_context(route,query_string={"date":key,"fresh":"1",**params}):
-                response=handler()
-                report=response.get_json()
-            if response.status_code!=200:
-                raise ValueError("Daily report request failed")
+            try:
+                report=read_daily_handler(web,route,handler,{"date":key,"fresh":"1",**params})
+            except Exception as exc:
+                if not transient_read_error(exc):
+                    raise
+                failed.append((key,kind))
+                # Preserve only still-valid cache entries, without resetting their
+                # original age or accepting a stale registration/code signature.
+                previous=read_report(path,kind,selected,devices,bounds)
+                if previous is not None:
+                    metadata=previous.pop("report_cache")
+                    reports[key][kind]={"generated_utc":metadata["generated_utc"],"report":previous}
+                print(canonical({"day":key,"kind":kind,"state":"unavailable",
+                    "retained":previous is not None,"error":type(exc).__name__}),flush=True)
+                continue
             if kind=="energy":
                 publish_calendar_day(path,day,devices,bounds,report)
             if valid_report(kind,selected,devices,bounds,report):
@@ -170,7 +208,12 @@ def refresh(path,days=None):
     with web.app.app_context():
         if identity(web.parallel_registered_devices())!=signature:
             raise ValueError("Registration changed during refresh")
-    publish(path,signature,reports)
+    if not failed or any(reports.values()):
+        publish(path,signature,reports)
+    if failed:
+        # Keep successful independent reports, but surface exhausted retries
+        # to systemd rather than claiming a complete refresh.
+        raise RuntimeError("Daily archive reads failed after retry: "+canonical(failed))
     return sum(len(v) for v in reports.values())
 
 

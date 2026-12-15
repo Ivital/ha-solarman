@@ -805,9 +805,59 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertNotIn("pv_pair_difference",report["evaluated"])
             self.assertEqual([e["count"] for e in report["events"] if e["rule"]=="sample_conflict"],[1])
 
+    def test_daily_handler_retries_transient_read_only(self):
+        from pymysql.err import OperationalError
+        from standalone import daily_report_cache as cache
+        calls=[]
+        def handler():
+            calls.append(module.g._get_current_object())
+            if len(calls)==1:
+                raise OperationalError(2013,"read timeout")
+            return module.jsonify({"state":"available"})
+        self.assertEqual(cache.read_daily_handler(module,"/test",handler,{}),{"state":"available"})
+        self.assertEqual(len(calls),2)
+        self.assertIsNot(calls[0],calls[1])
+        with patch.object(module,"inverter_analytics",side_effect=ValueError("bad data")) as bad:
+            with self.assertRaises(ValueError):
+                cache.read_daily_handler(module,"/test",bad,{})
+            bad.assert_called_once()
+
+    def test_daily_refresh_keeps_independent_reports_on_exhausted_retry(self):
+        from datetime import date
+        from pymysql.err import OperationalError
+        from standalone import daily_report_cache as cache
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        prior={"state":"available","report_cache":{"generated_utc":"2026-12-15T10:00:00+00:00"}}
+        with patch.object(module,"parallel_registered_devices",return_value=devices), \
+             patch.object(module,"inverter_analytics",side_effect=OperationalError(2013,"read timeout")) as inv, \
+             patch.object(module,"energy_profile",side_effect=lambda:module.jsonify({"state":"available"})) as energy, \
+             patch.object(cache,"valid_report",return_value=True), \
+             patch.object(cache,"publish_calendar_day",return_value=True), \
+             patch.object(cache,"refresh_site_day",return_value=True) as site, \
+             patch.object(cache,"read_report",return_value=prior), \
+             patch.object(cache,"publish") as publish:
+            with self.assertRaisesRegex(RuntimeError,"failed after retry"):
+                cache.refresh(Path("unused.json"),[date(2026,1,1)])
+            self.assertEqual(inv.call_count,2)
+            energy.assert_called_once()
+            site.assert_called_once()
+            publish.assert_called_once()
+            reports=publish.call_args.args[2]["2026-01-01"]
+            self.assertEqual(reports["inverter"]["generated_utc"],"2026-12-15T10:00:00+00:00")
+            self.assertNotIn("report_cache",reports["inverter"]["report"])
+            self.assertEqual(reports["energy"]["report"]["state"],"available")
+
+    def test_inverter_analytics_api_uses_indexed_v74(self):
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"analytics_sample_rows",return_value=[]) as read:
+            r=self.client.get("/api/v1/parallel/inverter-analytics?date=2026-12-15&alignment=bounded-v1")
+            self.assertEqual(r.status_code,200)
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[-3:],(False,True,False))
+
     def test_inverter_analytics_date_and_sample_limit(self):
         with patch.object(module,"parallel_registered_devices",return_value=[{"id":1,"slot_no":1,"device_key":"a"}]),patch.object(module,"INVERTER_ANALYTICS_LIMIT",1):
-            self.data_rows=lambda sql,params: [{"sample_count":2}] if "JSON_ARRAYAGG" in sql else []
+            self.data_rows=lambda sql,params: [{"t":datetime(2026,1,1)}]*2 if "m.device_id=%s" in sql and "rakurs_samples m" in sql else []
             self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=2026-01-01").get_json()["state"],"sample_limit")
             self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=bad").status_code,400)
 

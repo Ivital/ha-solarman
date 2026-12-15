@@ -917,7 +917,9 @@ def inverter_analytics():
     if aligned:
         cached=materialized_daily_report("inverter",selected,devices)
         if cached is not None:return jsonify(cached)
-    samples=timed_stage("samples",analytics_sample_rows,devices,INVERTER_ANALYTICS_KEYS,start,end,False,False,True)
+    # V74 uses an equality range per device and signal. Production parity and
+    # latency measurements favor it over the packed JSON aggregate.
+    samples=timed_stage("samples",analytics_sample_rows,devices,INVERTER_ANALYTICS_KEYS,start,end,False,True,False)
     if len(samples)>INVERTER_ANALYTICS_LIMIT:
         return jsonify({"state":"sample_limit","limit":INVERTER_ANALYTICS_LIMIT,"inverters":[],"comparisons":{}})
     report=timed_stage("report",inverter_analytics_report,samples,devices,start,end,aligned=aligned)
