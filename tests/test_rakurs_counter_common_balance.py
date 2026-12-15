@@ -83,4 +83,44 @@ class CommonBalanceTests(unittest.TestCase):
         with self.assertRaises(ValueError):common_balance(v)
 
 
+class HistoricalRevisionTests(unittest.TestCase):
+    def test_sql_preserves_all_physical_checks(self):
+        from standalone.counter_estimates import site_counter_rows_sql
+        base=site_counter_rows_sql()
+        variants=site_counter_rows_sql(("a"*64,"b"*64))
+        self.assertEqual(variants,base.replace(
+            "AND e.mapping_revision=b.mapping_revision AND b.signal_id=m.signal_id",
+            "AND e.mapping_revision IN (%s,%s) AND b.signal_id=m.signal_id"))
+        self.assertEqual(variants.count("%s"),base.count("%s")+2)
+        with self.assertRaises(ValueError):site_counter_rows_sql(())
+        with self.assertRaises(ValueError):site_counter_rows_sql(("unapproved",))
+
+    def test_binding_lookup_requires_single_current_serial(self):
+        from unittest.mock import Mock,patch
+        from standalone.counter_estimates import site_counter_revisions
+        cur=Mock()
+        device={"id":1,"serial_number":"commissioned"}
+        key="grid_import_total"
+        binding={"mapping_revision":"a"*64}
+        cur.fetchall.return_value=[binding]
+        with patch("standalone.counter_estimates.approved_mapping_revisions",
+                   return_value=("a"*64,"b"*64)) as approved:
+            self.assertEqual(site_counter_revisions(cur,device,key),("a"*64,"b"*64))
+            approved.assert_called_once_with(binding)
+            self.assertEqual(cur.execute.call_args.args[1],(1,"commissioned",key))
+        for rows in ([],[binding,binding]):
+            cur.fetchall.return_value=rows
+            self.assertEqual(site_counter_revisions(cur,device,key),())
+
+    def test_different_approved_revisions_still_break_interpolation(self):
+        from standalone.temporal_alignment import counter_intervals
+        a=START
+        b=a+timedelta(seconds=60)
+        r=counter_intervals([(a,D("100"),"a"),(b,D("101"),"b")],
+                            [(a,b,"minute","minute")],b)[0]
+        self.assertIsNone(r["value"])
+        self.assertEqual(r["covered_seconds"],0)
+        self.assertIn("mapping_change",r["reasons"])
+
+
 if __name__=="__main__":unittest.main()
