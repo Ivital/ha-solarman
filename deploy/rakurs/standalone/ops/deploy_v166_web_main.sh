@@ -23,6 +23,15 @@ load_plan(){
         case "$entry" in
             app.py|gen_history.py|common_power_history.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             counter_boundary_ledger.py|counter_boundary_reader.py)
+                # Existing modules in subsequent releases follow the ordinary
+                # exact M/baseline/backup checks. Additions remain pinned.
+                if [[ "$BASE" != cb7db9e5e9bbcec006903d4fbe16d16b6d30fb60 ]]; then
+                    [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'M\t'"$PREFIX/$entry" ]]
+                    for change in "$BASE" "$target"; do
+                        [[ "$(gituser ls-tree "$change" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
+                    done
+                    continue
+                fi
                 [[ "$BASE" == cb7db9e5e9bbcec006903d4fbe16d16b6d30fb60 ]]
                 [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'A\t'"$PREFIX/$entry" ]]
                 [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
@@ -261,7 +270,7 @@ trap 'exit 143' TERM
 for f in "${FILES[@]}"; do
     mkdir -p "$WORK/base/$(dirname "$f")" "$WORK/new/$(dirname "$f")"
     gituser show "$EXPECTED:$PREFIX/$f" > "$WORK/new/$f"
-    if [[ "$f" == counter_boundary_ledger.py || "$f" == counter_boundary_reader.py ]]; then
+    if [[ "$BASE" == cb7db9e5e9bbcec006903d4fbe16d16b6d30fb60 && ( "$f" == counter_boundary_ledger.py || "$f" == counter_boundary_reader.py ) ]]; then
         [[ ! -e "$WEB/$f" && ! -L "$WEB/$f" ]]
         /var/lib/rakurs/.venv/bin/python -c 'import sys; p=sys.argv[1]; compile(open(p,"rb").read(),p,"exec")' "$WORK/new/$f"
         continue
