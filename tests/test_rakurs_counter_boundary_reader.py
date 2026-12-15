@@ -72,12 +72,14 @@ class ReaderTests(unittest.TestCase):
 
     def test_two_qualified_pairs_produce_14_independent_deltas(self):
         frames=[frame(d,h)[0] for h in (0,1) for d in (1,2)]
+        revision="a"*64
         def query(sql,args):
             if sql==reader.POLL_SQL:return [f for f in frames if f["device_id"]==args[0]]
+            if sql==reader.SITE_COUNTER_BINDING_SQL:return [dict(mapping_revision=revision,identity_variants_json=None)]
             return []
         def qualify(query,f,device):
             value=D(100+10*(f["poll_id"]//10))
-            return {key:(value,"r") for key in reader.SITE_COUNTERS}
+            return {key:(value,revision) for key in reader.SITE_COUNTERS}
         with patch.object(reader,"qualify_frame",side_effect=qualify):
             r=reader.read_day(query,DEVICES,START,START+timedelta(hours=24),START+timedelta(hours=2))
         self.assertEqual(len(r["accepted_boundaries"]),2)
