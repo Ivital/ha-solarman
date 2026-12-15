@@ -1,8 +1,3 @@
-base=93a16ce25f243967331786b71c5f849cde25bb0e
-counter_boundary_ledger.py
-counter_boundary_reader.py
-static/app-parallel-twin-20261125.js
-static/app.js
-static/app-stable-20261124.js
-templates/index.html
+base=9e85b0bd8ef08f892d123923a443cbe5a6cdca9f
 counter_estimates.py
+counter_boundary_reader.py
