@@ -18,9 +18,16 @@ load_plan(){
     FILES=("${plan[@]:1}")
     MONITOR=0
     INCIDENT_STORE=0
+    NEW_FILES=()
     for entry in "${FILES[@]}"; do
         case "$entry" in
             app.py|gen_history.py|common_power_history.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
+            counter_boundary_ledger.py|counter_boundary_reader.py)
+                [[ "$BASE" == cb7db9e5e9bbcec006903d4fbe16d16b6d30fb60 ]]
+                [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'A\t'"$PREFIX/$entry" ]]
+                [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
+                NEW_FILES+=("$entry")
+                continue ;;
             alert_monitor.py)
                 # This one transition has its own timer quiescence, state backup
                 # and rollback below. Never accept a different worker by name.
@@ -200,7 +207,15 @@ verify_http(){
     done
 }
 verify_installed(){
-    local version=$1 dst key actual
+    local version=$1 dst key actual f
+    for f in "${NEW_FILES[@]}"; do
+        if [[ "$version" == base ]]; then
+            [[ ! -e "$WEB/$f" && ! -L "$WEB/$f" ]] || return 1
+        else
+            [[ -f "$WEB/$f" && ! -L "$WEB/$f" && "$(stat -c %h "$WEB/$f")" == 1 ]] || return 1
+            cmp "$WORK/new/$f" "$WEB/$f" || return 1
+        fi
+    done
     local -A seen=() groups=()
     for dst in "${PATHS[@]}"; do
         cmp "$WORK/$version/${SOURCE[$dst]}" "/$dst" || return 1
@@ -213,10 +228,11 @@ verify_installed(){
     done
 }
 restore(){
-    local monitor_rc=0
+    local monitor_rc=0 f
     restore_monitor || monitor_rc=1
-    systemctl stop "$UNIT" &&
-        rm -f -- "${PATHS[@]/#//}" &&
+    systemctl stop "$UNIT" || return 1
+    for f in "${NEW_FILES[@]}"; do rm -f -- "$WEB/$f" || return 1; done
+    rm -f -- "${PATHS[@]/#//}" &&
         tar -xpf "$BACKUP/files.tar" -C / &&
         verify_installed base &&
         systemctl start "$UNIT" && ready && verify_http base && [[ $monitor_rc == 0 ]]
@@ -244,8 +260,13 @@ trap 'exit 143' TERM
 
 for f in "${FILES[@]}"; do
     mkdir -p "$WORK/base/$(dirname "$f")" "$WORK/new/$(dirname "$f")"
-    gituser show "$BASE:$PREFIX/$f" > "$WORK/base/$f"
     gituser show "$EXPECTED:$PREFIX/$f" > "$WORK/new/$f"
+    if [[ "$f" == counter_boundary_ledger.py || "$f" == counter_boundary_reader.py ]]; then
+        [[ ! -e "$WEB/$f" && ! -L "$WEB/$f" ]]
+        /var/lib/rakurs/.venv/bin/python -c 'import sys; p=sys.argv[1]; compile(open(p,"rb").read(),p,"exec")' "$WORK/new/$f"
+        continue
+    fi
+    gituser show "$BASE:$PREFIX/$f" > "$WORK/base/$f"
     dst="${WEB#/}/$f"; PATHS+=("$dst"); SOURCE[$dst]=$f
     case "$f" in
         static/*)
@@ -312,6 +333,10 @@ if [[ $MONITOR == 1 ]]; then
 fi
 ARMED=1
 systemctl stop "$UNIT"
+for f in "${NEW_FILES[@]}"; do
+    [[ ! -e "$WEB/$f" && ! -L "$WEB/$f" ]]
+    install -o "$(stat -c %u "$WEB/app.py")" -g "$(stat -c %g "$WEB/app.py")" -m "$(stat -c %a "$WEB/app.py")" "$WORK/new/$f" "$WEB/$f"
+done
 for dst in "${PATHS[@]}"; do
     first=${GROUP_FIRST[${INODE[$dst]}]}
     if [[ "$dst" == "$first" ]]; then replace "$WORK/new/${SOURCE[$dst]}" "/$dst"

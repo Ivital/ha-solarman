@@ -2363,6 +2363,39 @@ def bounded_site_counter_balance(day,period):
     return {"period":period,"date":day.date().isoformat(),**report}
 
 
+@app.get("/api/v1/energy/hour-boundaries")
+def energy_hour_boundaries():
+    """Day diagnostic: independent counter deltas, not a physical site total."""
+    from .counter_boundary_reader import read_day, METHOD
+    day,period=energy_profile_request()
+    if period!="day":
+        abort(400,description="Погодинні записи: виберіть добу")
+    calendar=profile_bounds(day,"day")
+    db=open_db()
+    started=monotonic()
+    try:
+        with db.cursor() as c:
+            c.execute("SET SESSION MAX_EXECUTION_TIME=1500")
+            c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            c.execute("SELECT UTC_TIMESTAMP(6) AS cutoff")
+            cutoff=c.fetchone()["cutoff"]
+            def query(sql,args=()):
+                if not sql.startswith("SELECT ") or monotonic()-started>8:
+                    raise TimeoutError("Boundary archive read budget")
+                c.execute(sql,args)
+                return c.fetchall()
+            devices=parallel_registered_devices(query)
+            report=read_day(query,devices,calendar[0][0],calendar[-1][1],cutoff)
+        return jsonify(serialize({"date":day.date().isoformat(),**report}))
+    except (ValueError,TimeoutError,pymysql.MySQLError):
+        LOGGER.warning("Hourly boundary inventory unavailable")
+        return jsonify({"date":day.date().isoformat(),"method":METHOD,"state":"unavailable",
+                        "reason":"archive_read_or_validation_unavailable","aggregation_verified":False})
+    finally:
+        try:db.rollback()
+        finally:db.close()
+
+
 @app.get("/api/v1/energy/balance")
 def energy_balance():
     day,period=energy_profile_request()
