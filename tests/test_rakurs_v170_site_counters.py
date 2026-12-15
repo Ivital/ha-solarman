@@ -86,6 +86,30 @@ class SiteCounterTests(unittest.TestCase):
             self.assertEqual(r["matched_hours"],expected)
             self.assertEqual(r["coverage_pct"],100)
 
+    def test_same_rule_variants_do_not_break_verified_counter_segments(self):
+        base,variant="a"*64,"b"*64
+        end=T+timedelta(seconds=60)
+        def row(at,value,revision,state="recorded",quality="good"):
+            return dict(observed_at_utc=at,value_decimal=D(value),mapping_revision=revision,
+                        quality=quality,archive_evidence_state=state,unit="kWh")
+        def report_pair(left,right):
+            pts=ce.site_counter_continuity_points([left,right],(base,variant))
+            return ce.counter_intervals(pts,[(T,right["observed_at_utc"])],right["observed_at_utc"])[0]
+        left=row(T,10,base)
+        right=row(end,11,variant)
+        result=report_pair(left,right)
+        self.assertEqual(result["state"],"exact")
+        self.assertEqual(result["value"],D(1))
+        self.assertEqual(right["mapping_revision"],variant)
+        self.assertEqual(report_pair(left,row(end,9,variant))["state"],"reset")
+        self.assertEqual(report_pair(left,row(end,11,"c"*64))["state"],"invalid")
+        self.assertEqual(report_pair(left,row(end,11,variant,"missing_or_mismatched"))["state"],"invalid")
+        self.assertEqual(report_pair(left,row(end,11,variant,quality="bad"))["state"],"invalid")
+        self.assertIn("gap",report_pair(left,row(T+timedelta(seconds=121),11,variant))["reasons"])
+        # Other analytics retain their original mapping barrier.
+        raw=ce.counter_intervals([(T,D(10),base),(end,D(11),variant)],[(T,end)],end)[0]
+        self.assertIn("mapping_change",raw["reasons"])
+
     def test_strict_sql_does_not_filter_invalid_outer_samples(self):
         sql=ce.site_counter_rows_sql()
         for fragment in ("b.enabled=1","b.serial_number=d.serial_number",
