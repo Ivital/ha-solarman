@@ -1132,7 +1132,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   if(overviewBalance)host.insertBefore(overviewBalance,body);
   let refreshBoundaryDiagnostic=()=>{};
   if(overviewBalance){
-    const diagnostic=element("details","overview-energy-quality");
+    const diagnostic=element("details","overview-hour-boundaries");
     diagnostic.appendChild(element("summary","","Погодинна фіксація лічильників"));
     const detail=element("div","rakurs-energy-body"),read=element("button","rv7-range","Перевірити записи");
     read.type="button";

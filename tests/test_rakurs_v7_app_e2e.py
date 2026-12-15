@@ -3786,6 +3786,12 @@ def run():
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==0
                     assert section.locator(".rakurs-energy-table summary").is_visible()
                     assert "Інтервали з придатними даними: 0" in section.locator(".rakurs-energy-coverage").inner_text()
+                    assert section.locator(".overview-energy-quality").count()==1
+                    boundary=section.locator(".overview-hour-boundaries")
+                    assert boundary.count()==1 and boundary.get_attribute("open") is None
+                    boundary.locator("summary").click()
+                    assert boundary.get_by_role("button",name="Перевірити записи").is_disabled()
+                    boundary.locator("summary").click()
                     assert section.locator(".overview-energy-quality").get_attribute("open") is None
                     section.locator(".overview-energy-quality summary").click()
                     assert section.locator(".rakurs-energy-coverage-table tr").count()==8

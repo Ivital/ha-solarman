@@ -6,3 +6,5 @@ static/app-parallel-twin-20261125.js
 static/app.js
 static/app-stable-20261124.js
 templates/index.html
+static/rakurs-v7.css
+static/rakurs-overview.bundle.css
