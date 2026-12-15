@@ -25,7 +25,7 @@ POLL_SQL="""SELECT p.id AS poll_id,p.poll_uid,p.device_id,p.slave_id,p.transport
  p.exception_count,fp.poll_id AS fingerprint,f.id AS frame_id,f.device_id AS frame_device,
  f.captured_at_utc,f.status AS frame_status,f.function_code,f.start_address,
  f.requested_count,f.request_bytes,f.response_bytes
- FROM rakurs_modbus_poll_runs p
+ FROM rakurs_modbus_poll_runs p FORCE INDEX (ix_modbus_poll_device_time)
  LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id
  LEFT JOIN rakurs_modbus_frames f ON f.poll_id=p.id
  WHERE p.device_id=%s AND p.observed_at_utc BETWEEN %s AND %s
