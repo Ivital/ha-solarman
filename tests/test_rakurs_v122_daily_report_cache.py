@@ -86,5 +86,74 @@ class DailyReportCacheTests(unittest.TestCase):
                 self.assertEqual(read.call_count,2)
 
 
+
+class SiteCounterLedgerTests(unittest.TestCase):
+    def test_site_calendar_roundtrip_dst_and_unknown_revision(self):
+        from decimal import Decimal as D
+        from standalone import counter_estimates as ce
+        from standalone.counter_calendar import site_counter_calendar
+        day=datetime(2020,10,25)
+        bounds=web.profile_bounds(day,"day")
+        self.assertEqual(len(bounds),25)
+        now=datetime(2020,10,26,12,tzinfo=timezone.utc)
+        cutoff=now.replace(tzinfo=None)
+        readings={(slot,k):[dict(state="estimated",value=D(slot),covered_seconds=3600) for _ in bounds]
+                  for slot in (1,2) for k in ce.SITE_COUNTERS}
+        readings[2,"generator_energy_total"][0]=dict(state="missing",value=None,covered_seconds=0)
+        with tempfile.TemporaryDirectory() as work:
+            path=Path(work)/"daily-reports.json"
+            self.assertTrue(c.publish_site_day(path,day.date(),bounds,"signature",cutoff,readings,{}))
+            self.assertIsNone(c.read_site_day(path,day.date(),bounds,"changed",now))
+            direct=site_counter_calendar(bounds,cutoff,readings,{})
+            for period in ("month","year"):
+                report=c.site_calendar_profile(path,day,period,web.profile_bounds(day,period),
+                                               web.profile_bounds,"signature",now)
+                for scope in ("master_only","branch_sum"):
+                    rows=[r for r in report["scenarios"][scope]["hours"] if r["local_key"].startswith(day.date().isoformat())]
+                    self.assertEqual(rows,direct["scenarios"][scope]["hours"])
+                    self.assertEqual(report["scenarios"][scope]["summary"]["matched_hours"],
+                                     25 if scope=="master_only" else 24)
+                self.assertEqual(report["report_cache"]["materialized_days"],[day.date().isoformat()])
+                self.assertTrue(report["report_cache"]["missing_days"])
+                self.assertFalse(report["aggregation_verified"])
+            self.assertFalse(c.publish_site_day(path,day.date(),bounds,"signature",cutoff,readings,{(1,"pv_energy_total"):"sample_limit"}))
+            with patch.object(c,"site_ledger_code",return_value="changed"):
+                self.assertIsNone(c.read_site_day(path,day.date(),bounds,"signature",now))
+
+    def test_current_day_staleness_and_future_values(self):
+        from decimal import Decimal as D
+        from standalone import counter_estimates as ce
+        day=datetime(2020,10,25)
+        bounds=web.profile_bounds(day,"day")
+        cutoff=bounds[0][0]+timedelta(hours=2)
+        now=cutoff.replace(tzinfo=timezone.utc)
+        readings={(slot,k):[dict(state="estimated",value=D(1),covered_seconds=3600)
+                    if hi<=cutoff else dict(state="future",value=None,covered_seconds=0)
+                    for lo,hi,*_ in bounds] for slot in (1,2) for k in ce.SITE_COUNTERS}
+        with tempfile.TemporaryDirectory() as work:
+            path=Path(work)/"daily-reports.json"
+            self.assertTrue(c.publish_site_day(path,day.date(),bounds,"s",cutoff,readings,{}))
+            self.assertIsNotNone(c.read_site_day(path,day.date(),bounds,"s",now))
+            self.assertIsNone(c.read_site_day(path,day.date(),bounds,"s",now+timedelta(seconds=301)))
+            readings[1,"pv_energy_total"][2]=dict(state="estimated",value=D(1),covered_seconds=3600)
+            with self.assertRaises(ValueError):
+                c.publish_site_day(path,day.date(),bounds,"s",cutoff,readings,{})
+
+    def test_period_api_uses_cache_without_raw_scan(self):
+        from standalone import counter_estimates as ce
+        devices=[dict(id=i,slot_no=i,modbus_address=i,kind="inverter",member_verified=1,
+                      transport_verified=1,serial_number=f"serial{i}",device_key=f"device{i}") for i in (1,2)]
+        now=datetime(2020,10,26,12,tzinfo=timezone.utc)
+        with patch.object(web,"parallel_registered_devices",return_value=devices), \
+             patch.object(c,"configured_path",return_value=Path("/unused")), \
+             patch.object(c,"site_ledger_signature",return_value=("s",now)), \
+             patch.object(c,"site_calendar_profile",return_value={"source":"materialized_verified_site_counter_ledger"}) as cached, \
+             patch.object(ce,"load_estimates",side_effect=AssertionError("raw scan")):
+            for period in ("month","year"):
+                with web.app.test_request_context("/api/v1/energy/balance",query_string={
+                    "period":period,"date":"2020-10-25","method":"site-counter-v1"}):
+                    self.assertEqual(web.energy_balance().get_json()["source"],"materialized_verified_site_counter_ledger")
+            self.assertEqual(cached.call_count,2)
+
 if __name__=="__main__":
     unittest.main()
