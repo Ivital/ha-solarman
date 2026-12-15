@@ -20,6 +20,7 @@ from datetime import date,datetime,time,timedelta,timezone
 from decimal import Decimal as D
 from time import monotonic
 from zoneinfo import ZoneInfo
+from pymysql.err import OperationalError
 
 from standalone.app import open_db,parallel_registered_devices,profile_bounds
 from standalone.counter_estimates import SITE_COUNTERS,load_estimates,complete
@@ -34,8 +35,8 @@ CONTROL=datetime(2026,12,14,17)
 SCHEDULE_FIRST=date(2026,12,15)
 FIELDS=("incoming_kwh","outgoing_kwh","residual_kwh")
 
-def emit(label,**data):
-    print(label,json.dumps(data,ensure_ascii=False,default=str),flush=True)
+def emit(event,**data):
+    print(event,json.dumps(data,ensure_ascii=False,default=str),flush=True)
 
 def snapshot(fn,limit=8):
     db=open_db()
@@ -76,6 +77,22 @@ def sumrows(rows):
         balance["incoming_kwh"]-balance["outgoing_kwh"]-balance["residual_kwh"])<D("1e-18")
     return dict(channels=result,**balance)
 
+def load_bounded(hours):
+    # Keep production evidence checks and SQL limits intact. Subdivide only
+    # timed-out ranges. Every chunk uses the installed reader with brackets.
+    try:
+        cutoff,results,errors=load_estimates(open_db,None,devices,KEYS,hours,site_counters=True)
+        return [(hours,cutoff,results,errors,None)]
+    except (OperationalError,TimeoutError) as exc:
+        if isinstance(exc,OperationalError) and exc.args[0] not in (3024,2013):
+            raise
+        if len(hours)==1:
+            return [(hours,initial,{}, {},str(exc)[:180])]
+        mid=len(hours)//2
+        emit("AUDIT_RANGE_SPLIT",start=hours[0][0],end=hours[-1][1],
+             hours=len(hours),error=str(exc)[:180])
+        return load_bounded(hours[:mid])+load_bounded(hours[mid:])
+
 days={}
 technical_errors=[]
 all_history=[]
@@ -89,10 +106,31 @@ while d<=today:
     calendar=profile_bounds(datetime.combine(d,time.min),"day")
     hours=hourly_windows(calendar)
     try:
-        cutoff,results,errors=load_estimates(open_db,None,devices,KEYS,hours,site_counters=True)
+        parts=load_bounded(hours)
+        cutoff=min(part[1] for part in parts)
+        errors={}
+        failed_hours=set()
+        results={key:[] for key in KEYS}
+        for chunk,stamp,values,chunk_errors,failure in parts:
+            if failure or chunk_errors:
+                for window in chunk:failed_hours.add(window[0])
+                emit("AUDIT_CHUNK_ERROR",date=daystr,start=chunk[0][0],end=chunk[-1][1],
+                     detail=failure,stream_errors=[dict(slot=k[0],key=k[1],reason=v) for k,v in chunk_errors.items()])
+            for key in KEYS:
+                readings=values.get(key)
+                if readings is None or failure or chunk_errors:
+                    readings=[dict(state="unavailable",value=None,covered_seconds=0,
+                                   reasons=["query_failed_or_sample_limit"]) for _ in chunk]
+                assert len(readings)==len(chunk)
+                results[key].extend(readings)
         report=site_counter_calendar(calendar,cutoff,results,errors)
         scenario=report["scenarios"]["branch_sum"]
         rows=scenario["hours"]
+        for row in rows:
+            if row["start"] in failed_hours and row["end"]<=initial:
+                row["state"]="unavailable"
+        if failed_hours:
+            technical_errors.append((daystr,"history_chunk_errors"))
         assert len(rows)==len(hours)
         for i,row in enumerate(rows):
             assert row["start"]==hours[i][0] and row["end"]==hours[i][1]
@@ -124,8 +162,6 @@ while d<=today:
              matched=len(usable),states=dict(Counter(r["state"] for r in elapsed)),
              totals=sumrows(usable),errors=[dict(slot=k[0],key=k[1],reason=v) for k,v in errors.items()],
              cutoff=cutoff)
-        if errors:
-            technical_errors.append((daystr,"history_stream_errors"))
 
         # First scheduled acquisition was commissioned on December 15.
         # Compare two methods on the same closed calendar labels; never add them.
