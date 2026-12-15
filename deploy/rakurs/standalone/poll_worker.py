@@ -469,11 +469,55 @@ class FastPairedScheduler:
         self.interval=interval
         self.next_due=0.0
         self.counter_next_due=0.0
+        self.hourly_last_attempt=None
         self.counter_credits={}
         self.power_credits={}
         self.recovery_pending=None
         from .paired_capture import IdentityRefreshScheduler
         self.identity_refresh=IdentityRefreshScheduler()
+
+    def tick_hourly_counters(self, db, *, now=None):
+        """One admitted hourly attempt, only on the existing owner socket.
+
+        The UTC boundary is a schedule label, never a measurement time.
+        A late or failed capture is not retried as if it happened at HH:00.
+        """
+        if not self.interval or os.getenv("RAKURS_HOURLY_COUNTERS_APPROVED")!="YES":
+            return None
+        from .paired_capture import counter_pair_approved, capture_paired_snapshot, pair_identity
+        stamp=now if now is not None else datetime.now(timezone.utc)
+        boundary=stamp.replace(minute=0,second=0,microsecond=0)
+        if (stamp-boundary).total_seconds()>=15 or (
+                self.hourly_last_attempt is not None and boundary<=self.hourly_last_attempt):
+            return None
+        if persistent_rtu.quarantined():
+            return None
+        with db.cursor() as cur:
+            cur.execute("SELECT enabled FROM rakurs_poll_settings WHERE id=1")
+            switch=cur.fetchone()
+        if not switch or not switch["enabled"]:
+            return None
+        devices=ready_devices(db)
+        pair=pair_identity(devices)
+        if pair is None or not counter_pair_approved(devices):
+            return None
+        # Recheck the wall clock after DB admission. No catch-up after
+        # the first 15 seconds; a partial physical batch remains archived.
+        actual=datetime.now(timezone.utc) if now is None else now
+        if not 0<=(actual-boundary).total_seconds()<15:
+            return None
+        self.hourly_last_attempt=boundary
+        self.counter_credits={}
+        started=time.monotonic()
+        self.counter_next_due=started+30
+        report=capture_paired_snapshot(db,devices,counters=True,hour_boundary=boundary,
+            heartbeat=lambda did: runtime(db,"probing",device=did,attempt=True))
+        if (report.get("layout")=="counters_v100" and report["state"]=="complete"
+                and report["attempted"]==report["saved"]==report["good"]==2):
+            self.counter_credits={ident[0]:(ident,started+30) for ident in pair}
+        self.counter_next_due=max(self.counter_next_due,time.monotonic()+2)
+        LOG.info("Hourly counter boundary %s report=%s",boundary.isoformat(),report)
+        return report
 
     def power_credit(self, device_id):
         return self.power_credits.get(device_id)
@@ -529,6 +573,7 @@ class FastPairedScheduler:
             self.next_due=max(self.next_due,time.monotonic()+2)
 
     def tick(self, db):
+        self.tick_hourly_counters(db)
         if self.recovery_pending is not None:
             self.tick_recovery(db)
             return {}
@@ -621,6 +666,7 @@ def run_connected(db,capture_groups):
     background_cycle=0
     fast=FastPairedScheduler(fast_paired_interval() if capture_groups is not None else 0)
     while True:
+        fast.tick_hourly_counters(db)
         manual_tick(db,capture_groups)
         with db.cursor() as cur:
             cur.execute("SELECT enabled,interval_seconds "
