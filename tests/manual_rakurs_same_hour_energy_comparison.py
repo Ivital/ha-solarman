@@ -76,7 +76,7 @@ def accept(page,_):
     for scope in SCOPES:
         for k in CHANNELS:
             t=totals[scope,k]
-            emit("CHANNEL_COMPARISON",scope=scope,key=k,**t,signed_difference=t["counter"]-t["integral"])
+            emit("CHANNEL_COMPARISON",scope=scope,channel=k,**t,signed_difference=t["counter"]-t["integral"])
         emit("BALANCE_COMPARISON",scope=scope,**totals[scope,"balance"])
     ok=not failed and all(totals[s,"balance"]["hours"]>0 for s in SCOPES)
     emit("SAME_HOURS_AUDIT",result="COMPLETE" if ok else "INCOMPLETE",failed_days=failed,
