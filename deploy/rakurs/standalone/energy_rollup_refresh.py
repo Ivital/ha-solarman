@@ -46,7 +46,7 @@ def refresh(first,last,*,check_only=False,invoke_fn=invoke):
     if not first<=last<=first+timedelta(days=2):
         raise ValueError("Refresh limited to three consecutive calendar days")
     bundle=invoke_fn(READER,"standalone.energy_period_rollup",
-                    ["build","--from",first.isoformat(),"--through",last.isoformat()])
+                    ["build","--from",first.isoformat(),"--through",last.isoformat()],timeout=42)
     if bundle.get("schema")!=SCHEMA:
         raise ValueError("Unsupported daily bundle")
     rows=bundle["records"]
