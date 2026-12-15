@@ -805,9 +805,17 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertNotIn("pv_pair_difference",report["evaluated"])
             self.assertEqual([e["count"] for e in report["events"] if e["rule"]=="sample_conflict"],[1])
 
+    def test_inverter_analytics_api_uses_indexed_v74(self):
+        devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
+        with patch.object(module,"parallel_registered_devices",return_value=devices),patch.object(module,"analytics_sample_rows",return_value=[]) as read:
+            r=self.client.get("/api/v1/parallel/inverter-analytics?date=2026-12-15&alignment=bounded-v1")
+            self.assertEqual(r.status_code,200)
+            read.assert_called_once()
+            self.assertEqual(read.call_args.args[-3:],(False,True,False))
+
     def test_inverter_analytics_date_and_sample_limit(self):
         with patch.object(module,"parallel_registered_devices",return_value=[{"id":1,"slot_no":1,"device_key":"a"}]),patch.object(module,"INVERTER_ANALYTICS_LIMIT",1):
-            self.data_rows=lambda sql,params: [{"sample_count":2}] if "JSON_ARRAYAGG" in sql else []
+            self.data_rows=lambda sql,params: [{"t":datetime(2026,1,1)}]*2 if "m.device_id=%s" in sql and "rakurs_samples m" in sql else []
             self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=2026-01-01").get_json()["state"],"sample_limit")
             self.assertEqual(self.client.get("/api/v1/parallel/inverter-analytics?date=bad").status_code,400)
 
