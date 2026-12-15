@@ -138,3 +138,88 @@ def aggregate(records,day,period,as_of,signature):
         "source_signature":signature,"scope":"covered_segments_only",
         "sign_verified":False,"aggregation_verified":False,"physical_loss_verified":False,
         "scenarios":scenarios}
+
+
+def interval_profile(report, records, decoded_history, scope):
+    """Reduce the SAME accepted persisted snapshot as the period totals.
+
+    No raw fallback, counter substitution, extrapolation or new storage.
+    Daily detail requires the validated UTC5 payload; month/year use the
+    accepted daily summaries. Missing detail must not look like zero.
+    """
+    from bisect import bisect_right
+    from .energy_period_rollup import ZONE
+    from datetime import timezone
+
+    period=report["period"]
+    opening,closing,cutoff=(utc_value(report[k]) for k in ("first","period_end","last"))
+    granularity={"day":"hour","month":"day","year":"month"}[period]
+    scenario=report["scenarios"][scope]
+    accepted={d["date"]:d for d in scenario["days"] if finite(d["covered_seconds"])>0}
+    indexed={r["date"]:r for r in records}
+    if period=="day" and any(d not in decoded_history for d in accepted):
+        return {"state":"detail_unavailable","granularity":granularity,
+                "reason":"validated_daily_history_payload_missing","buckets":[]}
+
+    axis=[opening]
+    while axis[-1]<closing:
+        a=axis[-1]
+        if period=="day":
+            b=a+timedelta(hours=1)
+        else:
+            d=a.replace(tzinfo=timezone.utc).astimezone(ZONE).date()
+            nxt=d+timedelta(days=1) if period=="month" else (d.replace(day=1)+timedelta(days=32)).replace(day=1)
+            b=utc_midnight(nxt)
+        if not a<b<=closing:
+            raise ValueError("Invalid profile calendar")
+        axis.append(b)
+
+    buckets=[]
+    for a,b in zip(axis,axis[1:]):
+        elapsed=seconds(max(a,min(b,cutoff))-a)
+        buckets.append({"start":a,"end":b,"expected_seconds":seconds(b-a),
+                        "elapsed_seconds":elapsed,"covered_seconds":D(0),
+                        "totals":None,"incoming_kwh":None,"outgoing_kwh":None,
+                        "residual_kwh":None})
+    def add(start,end,support,totals):
+        if not support:return
+        i=bisect_right(axis,start)-1
+        if not 0<=i<len(buckets) or not axis[i]<=start<end<=axis[i+1]:
+            raise ValueError("Profile source crosses calendar bucket")
+        target=buckets[i]
+        target["covered_seconds"]+=support
+        if target["totals"] is None:
+            target["totals"]={ch:{k:D(0) for k in ("positive_kwh","negative_kwh")} for ch in CHANNELS}
+        for ch in CHANNELS:
+            for k in ("positive_kwh","negative_kwh"):
+                target["totals"][ch][k]+=finite(totals[ch][k])
+
+    for d in accepted:
+        r=indexed[d]
+        if period=="day":
+            for item in decoded_history[d][scope]:
+                add(item["start"],item["end"],item["covered_seconds"],item["channels"])
+        else:
+            s=r["scenarios"][scope]
+            add(utc_value(r["first"]),utc_value(r["last"]),finite(s["covered_seconds"]),s["totals"])
+
+    for b in buckets:
+        covered,elapsed,expected=(b[k] for k in ("covered_seconds","elapsed_seconds","expected_seconds"))
+        if not 0<=covered<=elapsed<=expected:
+            raise ValueError("Invalid interval support")
+        b["state"]="future" if not elapsed else "missing" if not covered else "full" if covered==expected else "partial"
+        if covered:
+            t=b["totals"]
+            incoming=sum((t[ch]["positive_kwh"] for ch in ("pv","grid","battery","generator")),D(0))
+            outgoing=t["load"]["positive_kwh"]+sum((t[ch]["negative_kwh"] for ch in ("grid","battery","generator")),D(0))
+            b.update(incoming_kwh=incoming,outgoing_kwh=outgoing,residual_kwh=incoming-outgoing)
+
+    if sum((b["covered_seconds"] for b in buckets),D(0))!=finite(scenario["covered_seconds"]):
+        raise ValueError("Profile/summary support mismatch")
+    if scenario["totals"] is not None:
+        for ch in CHANNELS:
+            for k in ("positive_kwh","negative_kwh"):
+                actual=sum((b["totals"][ch][k] for b in buckets if b["totals"] is not None),D(0))
+                if abs(actual-finite(scenario["totals"][ch][k]))>TOL:
+                    raise ValueError("Profile/summary energy mismatch")
+    return {"state":"available" if accepted else "unavailable","granularity":granularity,"buckets":buckets}
