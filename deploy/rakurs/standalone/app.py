@@ -5078,6 +5078,9 @@ def parallel_site_rollup():
     from .site_rollup_store import period_report
     from .site_rollup import SCHEMA
     day,period=energy_profile_request()
+    profile=request.args.get("profile")
+    if profile not in (None,"calendar"):
+        abort(400,description="Профіль: calendar")
     db=conn()
     try:
         with db.cursor() as c:
@@ -5085,7 +5088,7 @@ def parallel_site_rollup():
         def query(sql,args=()):
             if not sql.startswith("SELECT "):raise ValueError("Expected SELECT")
             return rows("SELECT /*+ MAX_EXECUTION_TIME(1500) */ "+sql[7:],args)
-        report=period_report(query,parallel_registered_devices(),day.date(),period)
+        report=period_report(query,parallel_registered_devices(),day.date(),period,include_profile=profile=="calendar")
         return jsonify(serialize({"data_source":"mysql",**report}))
     except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
         LOGGER.warning("Persisted site rollup unavailable")
