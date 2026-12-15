@@ -2542,3 +2542,8 @@ body[data-route=overview] .overview-forecast-value[data-forecast-series=total]{f
  body[data-route=overview] .rv7 .rv7-frame-values{grid-template-columns:minmax(0,1fr)}
  body[data-route=overview] .rv7 .rv7-frame-group{grid-template-rows:auto repeat(4,minmax(1.7em,auto)) auto}
 }
+
+body[data-route=overview] .overview-weather-provenance{font-size:12px;color:var(--ux-muted)}
+body[data-route=overview] .overview-weather-provenance summary{cursor:pointer;font-weight:650}
+body[data-route=overview] .overview-weather-provenance>small{display:block;margin-top:4px}
+body[data-route=overview] .overview-weather-unit{white-space:nowrap;font-size:.84em}
