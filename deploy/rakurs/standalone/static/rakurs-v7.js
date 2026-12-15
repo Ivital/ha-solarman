@@ -97,7 +97,7 @@
   const e=M.telemetryState(snap);
   return e.pair==="live_pair"?"Актуальні дані":e.pair==="archive_pair"?"Архів":snap.data_state==="live"?"Дані неповні":snap.data_state==="archive"?"Архів":"Немає даних";
  }
- function paintStatus(node,snap){node.textContent=operationalStatus(snap);node.title=M.telemetryState(snap).data;}
+ function paintStatus(node,snap){const label=operationalStatus(snap);node.textContent=label;node.title=M.telemetryState(snap).data;node.dataset.quality=label==="Дані неповні"?"partial":label==="Немає даних"?"missing":label==="Архів"?"archive":"complete";}
  function pairedEstimate(r){return ["paired_archive_estimate","paired_live_estimate"].includes(r?.scope);}
  function overviewFmt(snap,r){return M.uiReading(r);}
  function source(snap,id){
@@ -180,14 +180,15 @@
    p("M-21-18H19","none","#ffffff55",.7);
    p("M-34-25H-30M-34-20H-30M-34 20H-30M-34 25H-30","none",line,.8);r(9,24,13,3,1,"#738a95");p("M-28 29H25","none",holo?"#76dcca55":"#7e92a4",.9);
   }else if(id==="load"){
-   p("M-36-8L2-30 39-8V30H-36Z",holo?"#103447":"#b7c9d8");
-   p("M-42-8L2-37 45-8H36L2-28-33-8Z",holo?"#1a566c":"#577895");
-   r(-25,0,17,17,1,holo?"#2a93bd":"#456d92",stroke);r(10,0,17,17,1,holo?"#2a93bd":"#456d92",stroke);
-   p("M-17 0v17m-8-8h17m27-9v17m-9-8h17");r(-5,18,12,12,0,line);
-   p("M-37 30H39","none",line,1.8);p("M-35-9L2-33 39-9","none",holo?"#9bf2ff":"#dbe9f1",1.1);
-   p("M-23 3h13M12 3h13","none","#ffffff55",1.3);
-   p("M-34 23H-10M9 23H37","none",line,.6);
-   p("M-35-7H-18M20-7H37","none","#e3f1ff55",.7);p("M2-29V-20","none","#ffffff55",.8);
+   // Office building, not a domestic house. Same footprint and connection.
+   r(-39,-28,78,58,3,holo?"#103447":"#b7c9d8",stroke);
+   p("M-43-28H43V-35H-43Z",holo?"#1a566c":"#577895");
+   p("M-42 30H42","none",line,2);
+   for(const y of [-20,-3])for(const x of [-30,-10,10,30])
+    r(x-6,y,12,11,1,holo?"#2a93bd":"#456d92",stroke);
+   r(-8,13,16,17,1,line,stroke);p("M0 14V30","none",stroke,.8);
+   p("M-36 10H36M-36-23H36","none",line,.8);
+   p("M-35-30H35","none",holo?"#9bf2ff":"#dbe9f1",1.2);
   }else if(id==="generator"){
    r(-44,-27,88,55,7,fill,stroke);r(-38,-21,53,38,4,holo?"#12394b":"#50677e",stroke);
    for(const y of [-15,-9,-3,3,9])p("M-33 "+y+"H10","none",holo?"#8ae5f7":"#bccbd8",1.2);
@@ -404,7 +405,7 @@
    else if(holo)g.nodes.generator=[100,287];
    else {g.nodes.generator=[570,270];g.h=390;}
    // Logical GEN route in the existing layout; never route through a node.
-   const genPath=mobile?"M146 452H127V306Q127 290 143 290H173":holo?"M100 242V218Q100 207 112 207H477Q504 207 523 181":"M570 225V204Q570 195 576 186";
+   const genPath=mobile?"M156 486H127V306Q127 290 143 290H173":holo?"M100 242V218Q100 207 112 207H477Q504 207 523 181":"M570 225V204Q570 195 576 186";
    g.paths.push(["generator",genPath]);
   }
   const svg=s("svg",{viewBox:"0 0 "+g.w+" "+g.h,class:"rv7-diagram rv7-monitor "+(mobile?"rv7-mobile":"rv7-desktop")+(holo?" rv7-holo":""),role:"group","aria-label":(split?"Підключені MPPT, два Deye":"Два PV, два Deye")+", спільні АКБ, офіс і мережа"+(showGenerator?", генератор (звіт)":"")});
@@ -1220,7 +1221,7 @@
         group.appendChild(h("small","rv7-frame-group-name",name));
         if(parts)for(const [tone,label,value] of parts[key]){
           const row=h("div","rv7-frame-part"),dot=h("i","");dot.dataset.balanceTone=tone;
-          const caption=put(h("span","rv7-frame-part-name"),dot,h("span","",label));
+          const caption=put(h("span","rv7-frame-part-name"),dot,h("span","",label==="Генератор · зворотний потік"?"Ген. · реверс":label));
           put(row,caption,h("span","",M.uiMetric(value,"кВт")));group.appendChild(row);
         }
         group.appendChild(put(h("div","rv7-frame-total"),h("small","","Разом"),metric(M.uiMetric(v,"кВт"))));
@@ -1248,7 +1249,7 @@
         group.appendChild(h("small","rv7-frame-group-name",name));
         for(const [tone,part] of parts){
          const row=h("div","rv7-frame-part"),dot=h("i","");dot.dataset.balanceTone=tone;
-         put(row,put(h("span","rv7-frame-part-name"),dot,h("span","",part)),h("span","","—"));group.appendChild(row);
+         put(row,put(h("span","rv7-frame-part-name"),dot,h("span","",part==="Генератор · зворотний потік"?"Ген. · реверс":part)),h("span","","—"));group.appendChild(row);
         }
         group.appendChild(put(h("div","rv7-frame-total"),h("small","","Разом"),metric("—")));
         readings.appendChild(group);
