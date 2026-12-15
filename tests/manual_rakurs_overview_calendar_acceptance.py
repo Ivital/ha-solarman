@@ -35,37 +35,37 @@ def accept(page,_):
                     date.dispatch_event("change")
                 else:
                     period.select_option(mode)
-            assert p.value.status==q.value.status==200
+            assert p.value.status==q.value.status==200, f"HTTP V1={p.value.status} V2={q.value.status}"
             profile=p.value.json()
             rollup=q.value.json()
-            assert profile["counter_scope"]=="branch_gross_sum" and profile["physical_scope_verified"] is False
-            assert profile["date"]==DAY and profile["period"]==mode and len(profile["buckets"])==n
-            assert profile["state"] not in ("unavailable","sample_limit")
-            assert profile["summary"]["matched_intervals"]>0
+            assert profile["counter_scope"]=="branch_gross_sum" and profile["physical_scope_verified"] is False, "V1 source scope"
+            assert profile["date"]==DAY and profile["period"]==mode and len(profile["buckets"])==n, "V1 calendar selection/bucket count"
+            assert profile["state"] not in ("unavailable","sample_limit"), "V1 unavailable"
+            assert profile["summary"]["matched_intervals"]>0, "V1 no matched intervals"
             if mode=="day":
                 closed=profile["summary"]["channels"]
-                assert profile["summary"]["matched_intervals"]==24
+                assert profile["summary"]["matched_intervals"]==24, f"Closed day V1 coverage: {profile[\"summary\"][\"matched_intervals\"]}/24"
             elif mode=="month":
                 selected=next(b for b in profile["buckets"] if b["local_key"]==DAY)
-                assert selected["common"]["matched_hours"]==24
-                assert all(D(str(selected["common"]["channels"][k]))==D(str(v)) for k,v in closed.items())
+                assert selected["common"]["matched_hours"]==24, "Month V1 closed-day coverage: %s/24"%selected["common"]["matched_hours"]
+                assert closed is not None and all(D(str(selected["common"]["channels"][k]))==D(str(v)) for k,v in closed.items()), "V1 day/month channel parity"
             cache=profile.get("report_cache",{})
             if mode!="day":
-                assert all("2026-12-%02d"%i in cache["materialized_days"] for i in range(4,15))
-            assert rollup["cache"]=="persisted_v2" and rollup["period"]==mode and rollup["date"]==DAY
+                assert all("2026-12-%02d"%i in cache["materialized_days"] for i in range(4,15)), "Missing materialized V1 days"
+            assert rollup["cache"]=="persisted_v2" and rollup["period"]==mode and rollup["date"]==DAY, "V2 selection/source"
             scenario=rollup["scenarios"]["native_branch_sum"]
-            assert D(str(scenario["covered_seconds"]))>0
-            assert scenario["totals"] is not None
+            assert D(str(scenario["covered_seconds"]))>0, "V2 no coverage"
+            assert scenario["totals"] is not None, "V2 no totals"
             box=root.locator(".overview-site-balance")
             box.locator(".overview-v2-total").first.wait_for(timeout=30000)
             box.locator(".overview-v2-residual strong").first.wait_for(timeout=30000)
             root.locator(".rakurs-energy-coverage").wait_for(timeout=30000)
             totals=box.locator(".overview-v2-total").all_text_contents()
-            assert len(totals)==2
+            assert len(totals)==2, "V2 DOM total count"
             for label,key in zip(totals,("incoming_kwh","outgoing_kwh")):
-                assert abs(number(label)-D(str(scenario[key])))<=D(".000501")
+                assert abs(number(label)-D(str(scenario[key])))<=D(".000501"), "V2 DOM "+key
             residual=box.locator(".overview-v2-residual strong").first.inner_text()
-            assert abs(number(residual)-D(str(scenario["residual_kwh"])))<=D(".000501")
+            assert abs(number(residual)-D(str(scenario["residual_kwh"])))<=D(".000501"), "V2 DOM residual"
             emit("OVERVIEW_CALENDAR_RESULT",period=mode,result="PASS",seconds=round(monotonic()-start,3),
                  v1_hours=profile["summary"]["matched_intervals"],v2_covered_seconds=scenario["covered_seconds"],
                  v2_incoming=scenario["incoming_kwh"],v2_outgoing=scenario["outgoing_kwh"],
@@ -82,10 +82,10 @@ def accept(page,_):
         with page.expect_response(lambda r:matches(r,BOUNDARY,"day","2026-12-15"),timeout=30000) as p:
             diagnostic.get_by_role("button",name="Перевірити записи",exact=True).click()
         data=p.value.json()
-        assert p.value.status==200 and data["method"]=="hour_boundary_counter_ledger_v1"
-        assert len(data["streams"])==14
+        assert p.value.status==200 and data["method"]=="hour_boundary_counter_ledger_v1", "Boundary HTTP/source"
+        assert len(data["streams"])==14, "Boundary streams"
         diagnostic.locator(".overview-hour-common").wait_for(timeout=20000)
-        assert diagnostic.locator("tbody tr").count()==7
+        assert diagnostic.locator("tbody tr").count()==7, "Boundary DOM rows"
         summary=data["common_balance"]["summary"]
         emit("OVERVIEW_HOUR_BOUNDARY_RESULT",result="PASS",accepted=len(data["accepted_boundaries"]),supported_hours=summary["supported_hours"])
     except Exception as exc:
