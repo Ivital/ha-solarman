@@ -89,6 +89,40 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(stream["summary"]["observed_delta_kwh"],D(10))
             self.assertIsNone(stream["summary"]["continuity_supported_delta_kwh"])
 
+    def test_same_rule_identity_variants_keep_boundary_continuity(self):
+        from standalone.verified_decode import rule_revision
+        from standalone import counter_estimates as ce
+        frames=[frame(d,h)[0] for h in (0,1) for d in (1,2)]
+        def binding(did,key):
+            identity={str(a):a for a in (3,4,5,6,7,11,12,14,15,17,18,19,20)}
+            candidate={**identity,"15":4486}
+            rule={"mode":"numeric","signed":False,"scale":"0.1"}
+            args=(f"serial{did}",3,reader.STARTS[key],2)
+            base=rule_revision(rule,identity,*args)
+            variant=rule_revision(rule,candidate,*args)
+            return dict(mapping_revision=base,identity_words_json=identity,rule_json=rule,
+                serial_number=args[0],function_code=3,start_address=args[2],word_count=2,
+                identity_variants_json=[dict(base_revision=base,identity=candidate,mapping_revision=variant)])
+        def query(sql,args):
+            if sql==reader.POLL_SQL:
+                return [f for f in frames if f["device_id"]==args[0]]
+            if sql==reader.SITE_COUNTER_BINDING_SQL:
+                return [binding(args[0],args[2])]
+            revisions=args[:2]
+            did,lo,hi,key,limit=args[2:]
+            self.assertEqual(sql,ce.site_counter_rows_sql(revisions))
+            return [dict(observed_at_utc=lo+timedelta(minutes=i),value_decimal=D(100)+D(i)/6,
+                         unit="kWh",quality="good",archive_evidence_state="recorded",
+                         mapping_revision=revisions[int(i>=30)]) for i in range(61)]
+        def qualify(query,f,device):
+            hour=f["poll_id"]//10
+            return {key:(D(100+hour*10),ce.site_counter_binding_revisions([binding(device["id"],key)])[hour])
+                    for key in reader.SITE_COUNTERS}
+        with patch.object(reader,"qualify_frame",side_effect=qualify):
+            result=reader.read_day(query,DEVICES,START,START+timedelta(hours=24),START+timedelta(hours=2))
+        for stream in result["streams"]:
+            self.assertEqual(stream["summary"]["continuity_supported_delta_kwh"],D(10))
+
     def test_incomplete_decoder_pair_rejects_both_devices(self):
         frames=[frame(1)[0],frame(2)[0]]
         def query(sql,args):
