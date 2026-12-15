@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Compatibility test of the existing bulk planner only. No apply mode.
 set -Eeuo pipefail
-[[ $EUID == 0 && $# == 1 && -f "$1" ]]
+[[ $EUID == 0 && $# == 2 && -f "$1" && -f "$2/standalone/historical_bulk.py" ]]
+SOURCE=$(realpath "$2")
 PID=$(systemctl show rakurs-standalone.service -p MainPID --value)
 [[ "$PID" =~ ^[1-9][0-9]*$ ]]
 ENV_ARGS=()
@@ -10,13 +11,18 @@ while IFS= read -r -d '' ENTRY; do
         RAKURS_DB_USER=*|RAKURS_DB_PASSWORD_FILE=*|RAKURS_MYSQL_*=*) ENV_ARGS+=("$ENTRY");;
     esac
 done < "/proc/$PID/environ"
-runuser -u rakurs -- env "${ENV_ARGS[@]}" PYTHONPATH=/opt/rakurs \
+runuser -u rakurs -- env "${ENV_ARGS[@]}" PYTHONPATH="$SOURCE" RAKURS_AUDIT_SOURCE="$SOURCE" \
  /var/lib/rakurs/.venv/bin/python -B -u - 3<"$1" <<'PY'
-import os,json
+import os,json,sys
+from pathlib import Path
+sys.path.insert(0,os.environ["RAKURS_AUDIT_SOURCE"])
 from datetime import datetime
 from collections import Counter
 from standalone.app import open_db
+from standalone import historical_bulk
 from standalone.historical_bulk import groups,plan
+assert Path(historical_bulk.__file__).resolve().is_relative_to(Path(os.environ["RAKURS_AUDIT_SOURCE"]).resolve())
+print("BULK_PLANNER_SOURCE="+historical_bulk.__file__,flush=True)
 
 expected={}
 queue=[]
