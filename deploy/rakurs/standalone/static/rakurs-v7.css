@@ -1459,3 +1459,45 @@ body[data-route=overview] .rakurs-energy-body .balance-scroll:fullscreen{box-siz
 body[data-route=overview] .rakurs-energy-body .balance-scroll>.data-table{width:100%;min-width:650px}
 body[data-route=overview] .rakurs-energy-body .overview-table-actions{flex-wrap:wrap}
 body[data-route=overview] .rakurs-energy-body .overview-v2-coverage-legend>span{min-width:0;overflow-wrap:anywhere}
+
+/* Mobile Overview acceptance: compact controls and aligned flow summaries. */
+body[data-route=overview] .rv7 .rv7-pill[data-quality=partial]{
+ color:var(--ux-warn,#b45309);background:var(--ux-warn-bg,rgba(245,158,11,.12));
+ border:1px solid currentColor
+}
+body[data-route=overview] .rv7 .rv7-frame-group{grid-template-rows:auto repeat(4,minmax(2.3em,auto)) auto}
+body[data-route=overview] .rv7 .rv7-frame-part{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px}
+body[data-route=overview] .rv7 .rv7-frame-part-name{min-width:0;line-height:1.25;overflow-wrap:normal}
+body[data-route=overview] .rv7 .rv7-frame-part>span:last-child{margin-left:0;text-align:right;white-space:nowrap}
+body[data-route=overview] .rv7 .rv7-frame-total{align-self:end}
+body[data-route=overview] .overview-weather-metric strong,body[data-route=overview] .overview-forecast-value strong{overflow-wrap:normal}
+body[data-route=overview] .overview-forecast-value[data-forecast-series=total]{font-variant-numeric:tabular-nums}
+@media(max-width:650px){
+ body[data-route=overview] .rv7 .rv7-diagram-card .rv7-card-head{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+ body[data-route=overview] .rv7 .rv7-flow-head-actions{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:5px;width:100%}
+ body[data-route=overview] .rv7 .rv7-scene-picker{flex:0 1 auto;padding:2px}
+ body[data-route=overview] .rv7 .rv7-scene-picker .rv7-range,body[data-route=overview] .rv7 .rv7-motion-toggle{min-height:40px;padding:5px 7px;font-size:12px!important}
+ body[data-route=overview] .rv7 .rv7-frame-values{gap:6px}
+ body[data-route=overview] .rv7 .rv7-frame-group{padding:8px;gap:3px;grid-template-rows:auto repeat(4,minmax(2.6em,auto)) auto}
+ body[data-route=overview] .rv7 .rv7-frame-part{font-size:12px;grid-template-columns:minmax(0,1fr) auto;gap:3px}
+ body[data-route=overview] .rv7 .rv7-frame-part-name{gap:4px}
+ body[data-route=overview] .rv7 .rv7-frame-total strong{font-size:18px}
+ body[data-route=overview] .rv7 .rv7-chart-stat{padding:5px 7px;gap:2px}
+ body[data-route=overview] .rv7 .rv7-chart-stat small{font-size:12px}
+ body[data-route=overview] .rv7 .rv7-chart-stat strong{font-size:17px}
+ body[data-route=overview] .overview-weather-day{padding:8px}
+ body[data-route=overview] .overview-weather-metric,body[data-route=overview] .overview-forecast-value{padding:6px 7px;gap:2px}
+ body[data-route=overview] .overview-weather-metric strong,body[data-route=overview] .overview-forecast-value strong{font-size:clamp(13px,3.6vw,16px)}
+ body[data-route=overview] .overview-forecast-value[data-forecast-series=total]{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+ body[data-route=overview] .overview-forecast-value[data-forecast-series=total]>small:last-child{grid-column:1/-1}
+ body[data-route=overview] .overview-v2-coverage-legend{gap:3px 9px}
+}
+@media(max-width:370px){
+ body[data-route=overview] .rv7 .rv7-frame-values{grid-template-columns:minmax(0,1fr)}
+ body[data-route=overview] .rv7 .rv7-frame-group{grid-template-rows:auto repeat(4,minmax(1.7em,auto)) auto}
+}
+
+body[data-route=overview] .overview-weather-provenance{font-size:12px;color:var(--ux-muted)}
+body[data-route=overview] .overview-weather-provenance summary{cursor:pointer;font-weight:650}
+body[data-route=overview] .overview-weather-provenance>small{display:block;margin-top:4px}
+body[data-route=overview] .overview-weather-unit{white-space:nowrap;font-size:.84em}

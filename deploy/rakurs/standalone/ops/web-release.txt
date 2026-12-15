@@ -1,2 +1,8 @@
-base=05eddc0b7df98ac377c7dae0a6eeca6bca74cde4
-gen_history.py
+base=067f83183d09bc29b0302cab11563da431608e98
+static/rakurs-v7.js
+static/rakurs-v7.css
+static/rakurs-overview.bundle.css
+static/app-parallel-twin-20261125.js
+static/app.js
+static/app-stable-20261124.js
+templates/index.html
