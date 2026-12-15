@@ -64,6 +64,26 @@ class NetAnalyticsTests(unittest.TestCase):
             self.assertEqual(m.load_day(lambda:db,DEVICES,T,END,None)["reason"],"future_or_empty_day")
             audit.assert_not_called()
 
+    def test_background_rollup_budget_is_explicit_and_bounded(self):
+        db=MagicMock()
+        db.cursor.return_value.__enter__.return_value.fetchall.return_value=[{"utc":END}]
+        payload={**result(),"streams":[],"load_profile":{}}
+        from standalone import energy_period_rollup as roll
+        for seconds,background,passes in ((9,False,False),(9,True,True),(14,True,False)):
+            with patch.object(m,"monotonic",side_effect=[0,0,0,0,0,seconds]), \
+                 patch.object(m,"audit",return_value=payload), \
+                 patch.object(roll,"source_signature",return_value="a"*64):
+                if passes:
+                    report=m.load_day(lambda:db,DEVICES,T,END,None,include_provenance=True,include_load_profile=True,background_rollup=background)
+                    self.assertEqual(report["state"],"estimated")
+                else:
+                    with self.assertRaises(TimeoutError):
+                        m.load_day(lambda:db,DEVICES,T,END,None,include_provenance=True,include_load_profile=True,background_rollup=background)
+        with self.assertRaises(ValueError):
+            m.load_day(lambda:db,DEVICES,T,END,None,background_rollup=True)
+        self.assertEqual(m.INTERACTIVE_DAY_BUDGET_SECONDS,8)
+        self.assertEqual(m.ROLLUP_DAY_BUDGET_SECONDS,13)
+
     def test_api_opt_in_period_and_failure_preserves_old_report(self):
         with patch.object(web,"parallel_registered_devices",return_value=DEVICES), \
              patch.object(web,"hourly_counter_rows",return_value=[]), \

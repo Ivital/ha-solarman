@@ -106,13 +106,19 @@ def battery_common_hours(streams, calendar, lo, cutoff):
                 totals=totals if matched else None)
 
 
-def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False,include_load_profile=False,battery_only=False,counter_hours=None):
+INTERACTIVE_DAY_BUDGET_SECONDS=8
+ROLLUP_DAY_BUDGET_SECONDS=13
+
+
+def load_day(open_db,devices,lo,hi,capacity,*,include_provenance=False,include_load_profile=False,battery_only=False,counter_hours=None,background_rollup=False):
     """Isolated read-only consistent snapshot; bounded query and row budgets.
 
     Keep the ordinary battery endpoint's transaction and counters untouched.
     """
+    if background_rollup and (not include_provenance or not include_load_profile or battery_only):
+        raise ValueError("Background budget reserved for full daily rollup")
     started=monotonic()
-    deadline=started+8
+    deadline=started+(ROLLUP_DAY_BUDGET_SECONDS if background_rollup else INTERACTIVE_DAY_BUDGET_SECONDS)
     db=open_db()
     connected=monotonic()
     sql_seconds=0.
