@@ -187,8 +187,8 @@ def ledger_path(path,day):
 def ledger_code_signature():
     root=Path(__file__).resolve().parent
     digest=hashlib.sha256()
-    for name in ("daily_report_cache.py","counter_estimates.py",
-                 "counter_calendar.py","temporal_alignment.py"):
+    for name in ("app.py","daily_report_cache.py","counter_estimates.py",
+                 "counter_calendar.py","temporal_alignment.py","paired_snapshot.py","verified_decode.py"):
         digest.update(name.encode()+b"\\0"+(root/name).read_bytes()+b"\\0")
     return digest.hexdigest()
 

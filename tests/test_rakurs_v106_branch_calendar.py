@@ -42,3 +42,23 @@ class BranchCalendarTest(unittest.TestCase):
         self.assertIsNone(branch_sum_reading(reading(0),reading(None,"missing"))["value"])
         self.assertEqual(branch_sum_reading(reading(1),reading(None,"reset"))["state"],"reset")
         self.assertIsNone(branch_sum_reading(reading(1),dict(reading(2),covered_seconds=3599))["value"])
+
+    def test_branch_profile_reads_strict_12_streams_not_legacy_or_generator(self):
+        from unittest.mock import patch
+        from standalone import app as web
+        day=datetime(2026,12,14)
+        bounds=web.profile_bounds(day,"day")
+        devices=[{"slot_no":i,"id":i,"device_key":str(i)} for i in (1,2)]
+        data={(slot,key):[reading(slot) for _ in bounds]
+              for slot in (1,2) for key in ce.COUNTERS}
+        with patch.object(web,"parallel_registered_devices",return_value=devices), \
+             patch.object(ce,"load_estimates",return_value=(bounds[-1][1],data,{})) as load:
+            result=web.bounded_counter_profile(day,"day",compare=True,calendar=True,branch_sum=True)
+            self.assertEqual(result["summary"]["matched_intervals"],24)
+            self.assertTrue(load.call_args.kwargs["site_counters"])
+            self.assertEqual(set(load.call_args.args[3]),set(data))
+            self.assertNotIn("generator_energy_total",ce.COUNTERS)
+            self.assertEqual(len(load.call_args.args[3]),12)
+            legacy=web.bounded_counter_profile(day,"day",compare=True,calendar=True,branch_sum=False)
+            self.assertNotIn("site_counters",load.call_args.kwargs)
+            self.assertEqual(legacy["summary"]["matched_intervals"],24)
