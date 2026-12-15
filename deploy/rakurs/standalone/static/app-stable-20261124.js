@@ -1160,11 +1160,12 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
         for(const d of last.devices||[])detail.appendChild(element("p","subtle","Deye №"+d.device_id+" · "+window.RakursV7Model.uiTime(d.read_at)));
         if(accepted.length===1)detail.appendChild(element("p","subtle","Для приросту потрібні дві прийняті межі."));
         const table=element("table","data-table"),thead=element("thead",""),hr=element("tr","");
-        for(const h of ["Лічильник","Deye №1","Deye №2"])hr.appendChild(element("th","",h));
+        for(const h of ["Лічильник","Deye №1 · показ","Deye №2 · показ","Deye №1 · приріст","Deye №2 · приріст"])hr.appendChild(element("th","",h));
         thead.appendChild(hr);table.appendChild(thead);
         const tbody=element("tbody","");
         for(const [key,label] of Object.entries(labels)){
           const row=element("tr","");row.appendChild(element("th","",label));
+          for(const slot of [1,2])row.appendChild(element("td","",num(last.devices?.find(d=>d.device_id===slot)?.counters_kwh?.[key])));
           for(const slot of [1,2]){
             const s=streams.find(x=>x.slot===slot&&x.signal_key===key)?.summary;
             const cell=element("td","",num(s?.continuity_supported_delta_kwh));
@@ -1175,7 +1176,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
         }
         table.appendChild(tbody);
         const wrap=element("div","balance-scroll");wrap.appendChild(table);detail.appendChild(wrap);
-        detail.appendChild(element("p","subtle","Наведено лише прирости з підтвердженою спостереженнями безперервністю. Нерозподілені проміжки не підміняються нулями. Значення різних інверторів не підсумовано."));
+        detail.appendChild(element("p","subtle","Покази — остання прийнята межа. Прирости — лише інтервали з підтвердженою спостереженнями безперервністю. Нерозподілені проміжки не підміняються нулями. Значення різних інверторів не підсумовано."));
       }catch(_error){
         if(token===readRevision&&diagnostic.isConnected)detail.replaceChildren(element("p","subtle","Не вдалося перевірити погодинний архів."));
       }finally{if(token===readRevision&&diagnostic.isConnected)read.disabled=periodSelect.value!=="day";}
