@@ -8,6 +8,7 @@ batch is never represented as a complete or simultaneous measurement.
 import logging
 import os
 import secrets
+from datetime import datetime, timezone
 from time import monotonic
 
 from .poll_worker import (poll_probe, ready_devices, POWER_SNAPSHOT_SPANS, WIDE_PAIRED_SPANS,
@@ -61,7 +62,7 @@ def pair_identity(devices):
     return tuple(identity(d) for d in pair)
 
 
-def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False):
+def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False, hour_boundary=None):
     """One bounded best-effort batch; abort on any failed read or admission.
 
     Persist every physical response (including a real timeout) individually.
@@ -69,6 +70,12 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False):
     The 12-second admission budget includes configured network timeouts;
     it is not a hard timeout on SQL calls.
     """
+    if hour_boundary is not None:
+        if (not counters or not isinstance(hour_boundary,datetime)
+                or hour_boundary.tzinfo != timezone.utc
+                or hour_boundary.minute or hour_boundary.second or hour_boundary.microsecond
+                or os.getenv("RAKURS_HOURLY_COUNTERS_APPROVED")!="YES"):
+            raise ValueError("Invalid or unapproved hourly counter boundary")
     if not approved():
         return {"state": "not_approved", "attempted": 0, "saved": 0, "good": 0}
     expected = pair_identity(devices)
@@ -78,7 +85,8 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False):
     if counters and not counter_pair_approved(devices):
         return {"state":"not_approved","attempted":0,"saved":0,"good":0,"layout":"counters_v100"}
     spans=(COUNTER_SNAPSHOT_SPAN,) if counters else WIDE_SPANS if wide else SPANS
-    batch = ("v100c_" if counters else "v100p_" if wide else "v96p_") + secrets.token_hex(16)
+    batch = (("v200h_"+hour_boundary.strftime("%Y%m%d%H")+"_") if hour_boundary is not None else
+             ("v100c_" if counters else "v100p_" if wide else "v96p_")) + secrets.token_hex(16)
     report = {"batch": batch, "state": "complete", "attempted": 0, "saved": 0, "good": 0,
               "layout":"counters_v100" if counters else "wide_v100" if wide else "legacy_v96"}
     deadline = monotonic() + MAX_SECONDS
@@ -92,6 +100,8 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False):
         fresh = ready_devices(db)
         if pair_identity(fresh) != expected or wide_approved(fresh)!=wide:
             return None, "configuration_changed"
+        if hour_boundary is not None and os.getenv("RAKURS_HOURLY_COUNTERS_APPROVED")!="YES":
+            return None, "approval_revoked"
         if counters and not counter_pair_approved(fresh):
             return None, "approval_revoked"
         return {d["id"]: d for d in fresh}, None
@@ -113,6 +123,10 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False):
             if state:
                 return finish(state)
             device = fresh[did]
+            if hour_boundary is not None:
+                age=(datetime.now(timezone.utc)-hour_boundary).total_seconds()
+                if not 0<=age<30:
+                    return finish("hour_window_expired")
             if monotonic() + int(device["timeout_ms"]) / 1000 > deadline:
                 return finish("deadline")
             if persistent_rtu.quarantined(device["transport"]):
