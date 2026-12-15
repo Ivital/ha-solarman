@@ -162,6 +162,11 @@ def refresh(path,days=None):
                 reports[key][kind]={"generated_utc":generated.isoformat(),"report":report}
             print(canonical({"day":key,"kind":kind,"state":report.get("state"),
                              "stored":kind in reports[key],"ms":round((monotonic()-started)*1000,3)}),flush=True)
+        try:
+            site_ok=refresh_site_day(path,day,devices)
+            print(canonical({"site_calendar_day":key,"stored":site_ok}),flush=True)
+        except Exception as exc:
+            print(canonical({"site_calendar_day":key,"stored":False,"error":type(exc).__name__}),flush=True)
     with web.app.app_context():
         if identity(web.parallel_registered_devices())!=signature:
             raise ValueError("Registration changed during refresh")
@@ -347,13 +352,189 @@ def refresh_calendar(path,first,last):
     return not failed
 
 
+# Independent strict GEN-inclusive ledger. Never reuse the 12-stream legacy
+# branch cache or the integrated-power energy rollup for these counter deltas.
+SITE_LEDGER_SCHEMA="rakurs-verified-site-counter-day-v1"
+
+def site_ledger_path(path,day):
+    return Path(path).with_name("site-counter-calendar")/(day.isoformat()+".json")
+
+@lru_cache(maxsize=1)
+def site_ledger_code():
+    root=Path(__file__).resolve().parent
+    digest=hashlib.sha256()
+    for name in ("daily_report_cache.py","counter_estimates.py","counter_calendar.py",
+                 "temporal_alignment.py","paired_snapshot.py","verified_decode.py"):
+        digest.update(name.encode()+b"\\0"+(root/name).read_bytes()+b"\\0")
+    return digest.hexdigest()
+
+def site_ledger_signature(open_db,devices):
+    from .counter_estimates import SITE_COUNTERS,site_counter_revisions
+    from .paired_snapshot import physical_pair
+    if physical_pair(devices) is None:
+        raise ValueError("Unverified physical counter pair")
+    db=open_db()
+    try:
+        with db.cursor() as cur:
+            cur.execute("SET SESSION MAX_EXECUTION_TIME=1500")
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+            cur.execute("SELECT UTC_TIMESTAMP(6) AS cutoff")
+            now=cur.fetchone()["cutoff"]
+            revisions=[]
+            for d in sorted(devices,key=lambda x:x["slot_no"]):
+                for key in SITE_COUNTERS:
+                    family=site_counter_revisions(cur,d,key)
+                    if not family:raise ValueError("Missing commissioned counter binding")
+                    revisions.append([d["id"],key,family[0],sorted(family[1:])])
+        signature=hashlib.sha256(canonical([identity(devices),revisions]).encode()).hexdigest()
+        return signature,now.replace(tzinfo=timezone.utc)
+    finally:
+        try:db.rollback()
+        finally:db.close()
+
+def publish_site_day(path,day,bounds,signature,cutoff,results,errors):
+    from .counter_estimates import SITE_COUNTERS
+    keys=[(slot,key) for slot in (1,2) for key in SITE_COUNTERS]
+    if errors or set(results)!=set(keys) or any(len(results[k])!=len(bounds) for k in keys):
+        return False
+    if cutoff.tzinfo is not None or not bounds or cutoff>datetime.now(timezone.utc).replace(tzinfo=None):
+        raise ValueError("Invalid site ledger cutoff")
+    hours=[]
+    for i,(lo,hi,*_) in enumerate(bounds):
+        readings=[compact_reading(results[k][i]) for k in keys]
+        if any(r[0] in ("exact","estimated") and hi>cutoff for r in readings):
+            raise ValueError("Complete reading beyond source cutoff")
+        hours.append(readings)
+    dest=site_ledger_path(path,day)
+    dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    payload=canonical({"schema":SITE_LEDGER_SCHEMA,"code":site_ledger_code(),
+        "signature":signature,"day":day.isoformat(),"cutoff":utc(cutoff),
+        "bounds":[[utc(lo),utc(hi)] for lo,hi,*_ in bounds],"hours":hours}).encode()
+    if len(payload)>LEDGER_MAX_BYTES:raise ValueError("Site counter ledger size limit")
+    fd,name=tempfile.mkstemp(prefix=".site-day-",dir=dest.parent)
+    try:
+        with os.fdopen(fd,"wb") as out:
+            out.write(payload);out.flush();os.fsync(out.fileno())
+        os.replace(name,dest)
+    finally:
+        if os.path.exists(name):os.unlink(name)
+    return True
+
+def read_site_day(path,day,bounds,signature,now):
+    from decimal import Decimal
+    from .temporal_alignment import MAX_COUNTER_GAP_SECONDS
+    try:
+        with site_ledger_path(path,day).open("rb") as f:raw=f.read(LEDGER_MAX_BYTES+1)
+        if len(raw)>LEDGER_MAX_BYTES:return None
+        entry=json.loads(raw)
+        if (entry["schema"]!=SITE_LEDGER_SCHEMA or entry["code"]!=site_ledger_code()
+                or entry["signature"]!=signature or entry["day"]!=day.isoformat()
+                or entry["bounds"]!=[[utc(lo),utc(hi)] for lo,hi,*_ in bounds]
+                or len(entry["hours"])!=len(bounds)):
+            return None
+        cutoff=datetime.fromisoformat(entry["cutoff"].replace("Z","+00:00"))
+        if cutoff.tzinfo is None or cutoff>now:return None
+        closing=bounds[-1][1].replace(tzinfo=timezone.utc)
+        if cutoff<closing+timedelta(seconds=MAX_COUNTER_GAP_SECONDS) and (now-cutoff).total_seconds()>MAX_AGE:
+            return None
+        result=[]
+        for values,(lo,hi,*_) in zip(entry["hours"],bounds):
+            if len(values)!=14:return None
+            readings=[]
+            for state,value,seconds in values:
+                state,value,seconds=compact_reading(dict(state=state,value=value,covered_seconds=seconds))
+                if state in ("exact","estimated") and hi>cutoff.replace(tzinfo=None):return None
+                if lo>=cutoff.replace(tzinfo=None) and (value is not None or seconds):return None
+                if state=="future" and lo<now.replace(tzinfo=None):state="missing"
+                readings.append(dict(state=state,value=Decimal(value) if value is not None else None,
+                                     covered_seconds=seconds))
+            result.append(readings)
+        return result,cutoff
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
+        return None
+
+def site_calendar_profile(path,day,period,calendar,day_bounds,signature,now):
+    from .counter_estimates import SITE_COUNTERS
+    from .counter_calendar import hourly_windows,site_counter_calendar
+    if period not in ("month","year"):raise ValueError("Expected month or year")
+    hours=hourly_windows(calendar)
+    keys=[(slot,k) for slot in (1,2) for k in SITE_COUNTERS]
+    missing=dict(state="missing",value=None,covered_seconds=0)
+    results={k:[missing]*len(hours) for k in keys}
+    zone=ZoneInfo("Europe/Kyiv")
+    d=hours[0][0].replace(tzinfo=timezone.utc).astimezone(zone).date()
+    today=now.astimezone(zone).date()
+    offset=0
+    present=[];absent=[];cutoffs={}
+    while offset<len(hours):
+        bounds=day_bounds(datetime.combine(d,datetime.min.time()),"day")
+        n=len(bounds)
+        if [(lo,hi) for lo,hi,*_ in hours[offset:offset+n]]!=[(lo,hi) for lo,hi,*_ in bounds]:
+            raise ValueError("Site calendar partition mismatch")
+        if d<=today:
+            cached=read_site_day(path,d,bounds,signature,now)
+            if cached is None:
+                absent.append(d.isoformat())
+            else:
+                rows,cutoff=cached
+                present.append(d.isoformat());cutoffs[d.isoformat()]=cutoff.isoformat()
+                for i,row in enumerate(rows):
+                    for key,value in zip(keys,row):results[key][offset+i]=value
+        offset+=n;d+=timedelta(days=1)
+    report=site_counter_calendar(calendar,now.replace(tzinfo=None),results,{})
+    return {**report,"period":period,"date":day.date().isoformat(),
+            "source":"materialized_verified_site_counter_ledger",
+            "report_cache":{"materialized_days":present,"missing_days":absent,"source_cutoffs":cutoffs,
+                            "historical_replay_requires_explicit_rebuild":True}}
+
+def refresh_site_day(path,day,devices):
+    from . import app as web
+    from .counter_estimates import SITE_COUNTERS,load_estimates
+    signature,_=site_ledger_signature(web.open_db,devices)
+    bounds=web.profile_bounds(datetime.combine(day,datetime.min.time()),"day")
+    keys=[(slot,key) for slot in (1,2) for key in SITE_COUNTERS]
+    cutoff,results,errors=load_estimates(web.open_db,None,devices,keys,bounds,site_counters=True)
+    with web.app.app_context():
+        fresh=web.parallel_registered_devices()
+    if site_ledger_signature(web.open_db,fresh)[0]!=signature:
+        raise ValueError("Site counter source changed during refresh")
+    return publish_site_day(path,day,bounds,signature,cutoff,results,errors)
+
+def refresh_site_calendar(path,first,last):
+    from . import app as web
+    today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    if not first<=last<=today or (last-first).days>365:
+        raise ValueError("Site calendar refresh limited to 366 nonfuture days")
+    with web.app.app_context():devices=web.parallel_registered_devices()
+    failed=[]
+    for i in range((last-first).days+1):
+        day=first+timedelta(days=i)
+        try:
+            ok=refresh_site_day(path,day,devices)
+        except Exception as exc:
+            ok=False
+            print(canonical({"site_calendar_day":day.isoformat(),"error":type(exc).__name__}),flush=True)
+        if not ok:failed.append(day.isoformat())
+        print(canonical({"site_calendar_day":day.isoformat(),"stored":ok}),flush=True)
+    print(canonical({"site_calendar_days_stored":(last-first).days+1-len(failed),"failed_days":failed}),flush=True)
+    return not failed
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output",type=Path,default=DEFAULT_PATH)
     parser.add_argument("--day",type=date.fromisoformat,action="append")
     parser.add_argument("--calendar-from",type=date.fromisoformat)
     parser.add_argument("--calendar-through",type=date.fromisoformat)
+    parser.add_argument("--site-calendar-from",type=date.fromisoformat)
+    parser.add_argument("--site-calendar-through",type=date.fromisoformat)
     args=parser.parse_args()
+    if args.site_calendar_from is not None or args.site_calendar_through is not None:
+        if args.day or args.calendar_from or args.calendar_through or args.site_calendar_from is None or args.site_calendar_through is None:
+            parser.error("Provide both site calendar dates only")
+        if not refresh_site_calendar(args.output,args.site_calendar_from,args.site_calendar_through):
+            raise SystemExit(2)
+        return
     if args.calendar_from is not None or args.calendar_through is not None:
         if args.day or args.calendar_from is None or args.calendar_through is None:
             parser.error("Provide both calendar dates without --day")
