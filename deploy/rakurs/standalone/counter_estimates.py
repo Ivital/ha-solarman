@@ -94,16 +94,36 @@ def site_counter_rows_sql(revisions=None):
     return sql
 
 
-def site_counter_revisions(cur,device,key):
-    """Only the current commissioned binding and explicitly approved variants."""
-    cur.execute("SELECT b.* FROM rakurs_decoder_bindings b "
-                "JOIN rakurs_signals s ON s.id=b.signal_id "
-                "WHERE b.device_id=%s AND b.enabled=1 AND b.serial_number=%s "
-                "AND s.signal_key=%s",(device["id"],device["serial_number"],key))
-    bindings=cur.fetchall()
+SITE_COUNTER_BINDING_SQL=("SELECT b.* FROM rakurs_decoder_bindings b "
+    "JOIN rakurs_signals s ON s.id=b.signal_id "
+    "WHERE b.device_id=%s AND b.enabled=1 AND b.serial_number=%s "
+    "AND s.signal_key=%s")
+
+
+def site_counter_binding_revisions(bindings):
+    """One commissioned physical stream; same-rule variants only."""
     if len(bindings)!=1:
         return ()
     return approved_mapping_revisions(bindings[0])
+
+
+def site_counter_revisions(cur,device,key):
+    cur.execute(SITE_COUNTER_BINDING_SQL,(device["id"],device["serial_number"],key))
+    return site_counter_binding_revisions(cur.fetchall())
+
+
+def site_counter_continuity_points(rows,revisions):
+    """Canonicalize the comparison key only after strict archive validation."""
+    if not revisions:
+        raise ValueError("No commissioned counter mapping")
+    approved=set(revisions)
+    points=[]
+    for r in rows:
+        valid=(r["quality"]=="good" and r["archive_evidence_state"]=="recorded"
+               and r["mapping_revision"] in approved)
+        value=counter_value(r["value_decimal"],r["unit"]) if valid else None
+        points.append((r["observed_at_utc"],value,revisions[0] if value is not None else None))
+    return points
 
 
 def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_counters=False):
@@ -167,10 +187,13 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_co
                     errors[slot,key]="sample_limit"
                     results[slot,key]=missing_intervals(buckets,cutoff,"sample_limit")
                     continue
-                points=[(r["observed_at_utc"],counter_value(r["value_decimal"],r["unit"])
-                         if r["quality"]=="good" and r["archive_evidence_state"]=="recorded"
-                         and r["mapping_revision"] is not None else None,r["mapping_revision"])
-                        for r in raw]
+                if site_counters:
+                    points=site_counter_continuity_points(raw,revisions)
+                else:
+                    points=[(r["observed_at_utc"],counter_value(r["value_decimal"],r["unit"])
+                             if r["quality"]=="good" and r["archive_evidence_state"]=="recorded"
+                             and r["mapping_revision"] is not None else None,r["mapping_revision"])
+                            for r in raw]
                 results[slot,key]=counter_intervals(points,buckets,cutoff)
                 del raw,points
                 if monotonic()-started>BUDGET_SECONDS:
