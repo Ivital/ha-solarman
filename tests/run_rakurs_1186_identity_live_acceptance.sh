@@ -21,10 +21,27 @@ from standalone.decoder_worker import FRAME_SQL,verified_frame,identity_for
 from standalone.verified_decode import (parse_json,approved_mapping_revisions,
     approved_identity_variants,binding_span,decode_binding,rule_revision,dashboard_value)
 from standalone.counter_estimates import SITE_COUNTERS
-from standalone.historical_replay import existing_evidence
 
 EXPECTED_COUNTS={1:220,2:206}
 ADDR={str(a) for a in (3,4,5,6,7,11,12,14,15,17,18,19,20)}
+def existing_evidence(cur,ids):
+    if not ids:
+        return set()
+    cur.execute("SELECT e.frame_id,e.field_id,e.mapping_revision,e.signal_id,"
+                "e.poll_id,e.device_id,e.observed_at_utc "
+                "FROM rakurs_decoded_evidence e FORCE INDEX (fk_decoder_evidence_frame) "
+                "STRAIGHT_JOIN rakurs_modbus_field_samples s ON s.device_id=e.device_id "
+                "AND s.field_id=e.field_id AND s.observed_at_utc=e.observed_at_utc "
+                "WHERE e.frame_id IN ("+",".join(["%s"]*len(ids))+") AND s.quality='good' "
+                "AND s.ingest_source='rakurs_verified_decoder' LIMIT "+str(len(ids)*624+1),ids)
+    rows=cur.fetchall()
+    if len(rows)>len(ids)*624:
+        raise ValueError("Evidence overflow")
+    return {(r["frame_id"],r["field_id"],r["mapping_revision"],r["signal_id"],
+             r["poll_id"],r["device_id"],r["observed_at_utc"]) for r in rows}
+
+
+
 def emit(event,**data):
     print(event,json.dumps(data,default=str,ensure_ascii=False),flush=True)
 
