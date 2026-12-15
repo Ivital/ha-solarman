@@ -3807,6 +3807,33 @@ def run():
                     assert page.get_by_label("Дата за Києвом").input_value()=="2026-10-01"
                     section.locator(".product-energy-profile[data-engine=echarts]").wait_for()
                     assert section.locator(".rakurs-energy-empty").count()==0
+                    page.get_by_label("Період профілю енергії").select_option("day")
+                    page.get_by_label("Дата за Києвом").fill("2026-11-25")
+                    keys=("pv_energy_total","load_energy_total","grid_import_total","grid_export_total",
+                          "battery_charge_total","battery_discharge_total","generator_energy_total")
+                    deltas=("7.6","2.6","0","0","4.9","0","0")
+                    common=dict(supported_hours=1,elapsed_hours=10,conditional_hours=0,
+                                blocked_hours=0,missing_elapsed_hours=9,unallocated_hours=0,
+                                supported_balance=dict(channels=dict(zip(keys,deltas)),
+                                    incoming_kwh="7.6",outgoing_kwh="7.5",
+                                    residual_kwh="0.1",residual_pct="1.315789"))
+                    fixture=dict(method="hour_boundary_counter_ledger_v1",date="2026-11-25",
+                        state="available",accepted_boundaries=[dict(devices=[
+                            dict(device_id=i,read_at="2026-11-25T08:00:02Z",
+                                 counters_kwh=dict.fromkeys(keys,"100")) for i in (1,2)])],
+                        rejected_boundaries=[],streams=[],common_balance=dict(
+                            method="common_hour_boundary_counter_v1",summary=common))
+                    page.route("**/api/v1/energy/hour-boundaries?*",lambda route:route.fulfill(json=fixture))
+                    boundary.locator("summary").click()
+                    boundary.get_by_role("button",name="Перевірити записи").click()
+                    summary=boundary.locator(".overview-hour-common")
+                    summary.wait_for()
+                    assert "Придатні години: 1 / 10" in summary.inner_text()
+                    assert "7,600" in summary.inner_text() and "7,500" in summary.inner_text()
+                    assert "0,100" in summary.inner_text()
+                    assert boundary.locator("tbody tr").count()==7
+                    assert boundary.locator("tbody tr").first.locator("td").last.inner_text()=="7,600 кВт·год"
+                    assert "Фізичний облік спільних потоків ще не підтверджено" in summary.inner_text()
                     context.close()
                 print("RAKURS_SIGNED_ENERGY_PROFILE_OVERLAY_SOC_EXPORT_LAYOUT=PASS")
                 # Direct History navigation must establish the API's entire query

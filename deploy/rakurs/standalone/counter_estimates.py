@@ -7,6 +7,8 @@ segments with maximum 120s gap. No interpolation over resets or bad samples.
 from datetime import timedelta
 from decimal import Decimal
 from time import monotonic
+import re
+from .verified_decode import approved_mapping_revisions
 
 from .temporal_alignment import counter_intervals, counter_value, MAX_COUNTER_GAP_SECONDS
 
@@ -55,7 +57,7 @@ def joined_counter_rows_sql():
         "WHERE s.signal_key=%s ORDER BY m.observed_at_utc LIMIT %s")
 
 
-def site_counter_rows_sql():
+def site_counter_rows_sql(revisions=None):
     """Strict current physical evidence, retaining invalid samples as barriers.
 
     A GEN energy counter reports nonnegative accumulated input, not reverse
@@ -81,7 +83,27 @@ def site_counter_rows_sql():
         "AND p.transport IN ('gateway','modbus-tcp') "
         "AND p.request_count=p.response_count AND p.response_count>0 AND p.exception_count=0 "
         "AND p.ingest_source")
+    if revisions is not None:
+        revisions=tuple(revisions)
+        if not 1<=len(revisions)<=9 or any(not isinstance(r,str) or not re.fullmatch(r"[0-9a-f]{64}",r) for r in revisions):
+            raise ValueError("Invalid approved counter revision inventory")
+        anchor="AND e.mapping_revision=b.mapping_revision AND b.signal_id=m.signal_id"
+        if sql.count(anchor)!=1:
+            raise ValueError("Counter evidence predicate changed")
+        sql=sql.replace(anchor,"AND e.mapping_revision IN ("+",".join(["%s"]*len(revisions))+") AND b.signal_id=m.signal_id")
     return sql
+
+
+def site_counter_revisions(cur,device,key):
+    """Only the current commissioned binding and explicitly approved variants."""
+    cur.execute("SELECT b.* FROM rakurs_decoder_bindings b "
+                "JOIN rakurs_signals s ON s.id=b.signal_id "
+                "WHERE b.device_id=%s AND b.enabled=1 AND b.serial_number=%s "
+                "AND s.signal_key=%s",(device["id"],device["serial_number"],key))
+    bindings=cur.fetchall()
+    if len(bindings)!=1:
+        return ()
+    return approved_mapping_revisions(bindings[0])
 
 
 def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_counters=False):
@@ -126,11 +148,20 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_co
                      "LEFT JOIN rakurs_decoded_evidence e ON e.device_id=m.device_id "
                      "AND e.signal_id=m.signal_id AND e.observed_at_utc=m.observed_at_utc "
                      "WHERE s.signal_key=%s LIMIT %s")
-                if evidence_sql is None:
-                    sql=site_counter_rows_sql() if site_counters else joined_counter_rows_sql()
+                params=(d["id"],lo,hi,key,MAX_STREAM_POINTS+1)
+                if site_counters:
+                    revisions=site_counter_revisions(cur,d,key)
+                    if not revisions:
+                        errors[slot,key]="missing_or_ambiguous_binding"
+                        results[slot,key]=missing_intervals(buckets,cutoff,errors[slot,key])
+                        continue
+                    sql=site_counter_rows_sql(revisions)
+                    params=(*revisions,*params)
+                elif evidence_sql is None:
+                    sql=joined_counter_rows_sql()
                 else:
                     sql=evidence_sql(sql)+" ORDER BY observed_at_utc"
-                cur.execute(sql,(d["id"],lo,hi,key,MAX_STREAM_POINTS+1))
+                cur.execute(sql,params)
                 raw=cur.fetchall()
                 if len(raw)>MAX_STREAM_POINTS:
                     errors[slot,key]="sample_limit"

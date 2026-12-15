@@ -9,7 +9,7 @@ from collections import defaultdict
 from datetime import datetime,timedelta
 from decimal import Decimal
 import re
-from .counter_boundary_ledger import ledger,HOUR,WINDOW
+from .counter_boundary_ledger import ledger,HOUR,WINDOW,common_balance
 from .counter_estimates import SITE_COUNTERS,joined_counter_rows_sql
 from .temporal_alignment import counter_value
 from .paired_snapshot import physical_pair
@@ -162,4 +162,4 @@ def read_day(query,devices,opening,closing,cutoff):
             reports.append({"device_id":did,"slot":pair[did]["slot_no"],"signal_key":key,**result})
     return {"method":METHOD,"state":"available" if accepted else "no_boundary",
             "cutoff_utc":cutoff,"accepted_boundaries":accepted,"rejected_boundaries":rejected,
-            "streams":reports,"aggregation_verified":False}
+            "streams":reports,"common_balance":common_balance(reports),"aggregation_verified":False}

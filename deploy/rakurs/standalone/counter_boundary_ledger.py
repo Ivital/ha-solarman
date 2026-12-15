@@ -159,3 +159,115 @@ def ledger(opening,closing,cutoff,boundaries,observations=()):
                        "period_delta_kwh":total if observed_hours==len(rows) else None,
                        "period_continuity_supported":bool(supported_hours==len(rows)),
                        "boundary_time_exact":bool(points) and all(at==label for label,(at,_,_) in points.items())}}
+
+
+# One common inventory, not a second measurement source. The branch sum is
+# deliberately a hypothesis until shared-flow semantics are qualified across
+# operating modes. GEN accumulated input is summed, reverse energy is unknown.
+SITE_KEYS=("pv_energy_total","load_energy_total","grid_import_total",
+           "grid_export_total","battery_charge_total","battery_discharge_total",
+           "generator_energy_total")
+
+
+def common_balance(streams):
+    """Aggregate only identical disjoint boundary spans across all 14 streams.
+
+    A multi-hour delta can contribute to a supported period subtotal once,
+    but never to an individual hour. Conditional deltas remain separately
+    identifiable; a blocked channel cannot be silently substituted by zero.
+    """
+    required={(slot,key) for slot in (1,2) for key in SITE_KEYS}
+    index={}
+    for stream in streams:
+        k=(stream["slot"],stream["signal_key"])
+        if k in index or k not in required:
+            raise ValueError("Unexpected common counter stream")
+        index[k]=stream
+    if set(index)!=required:
+        raise ValueError("Incomplete common counter inventory")
+    first=index[1,SITE_KEYS[0]]
+    opening,closing,cutoff=first["opening"],first["closing"],first["cutoff_utc"]
+    indexed={}
+    for k,s in index.items():
+        if (s["opening"],s["closing"],s["cutoff_utc"])!=(opening,closing,cutoff):
+            raise ValueError("Incompatible counter calendars")
+        prior=opening
+        spans={}
+        for span in s["spans"]:
+            lo,hi=_hour(span["start"]),_hour(span["end"])
+            if not prior<=lo<hi<=closing or span["hours"]!=(hi-lo)//HOUR:
+                raise ValueError("Overlapping or invalid counter spans")
+            prior=hi
+            if span["state"] not in ("blocked","continuity_unverified","continuity_supported"):
+                raise ValueError("Invalid counter continuity state")
+            if span["state"]=="blocked":
+                if span["delta_kwh"] is not None:
+                    raise ValueError("Blocked counter contains a delta")
+            else:
+                _value(span["delta_kwh"])
+            spans[lo,hi]=span
+        indexed[k]=spans
+    # Reader uses one qualified pair per boundary, shared by every stream.
+    # Reject a mismatched inventory rather than summing mismatched supports.
+    windows=set(indexed[1,SITE_KEYS[0]])
+    if any(set(v)!=windows for v in indexed.values()):
+        raise ValueError("Mismatched common counter spans")
+
+    def totals(values):
+        v={key:sum((values[slot,key] for slot in (1,2)),ZERO) for key in SITE_KEYS}
+        v["pv1"]=values[1,"pv_energy_total"]
+        v["pv2"]=values[2,"pv_energy_total"]
+        incoming=v["pv_energy_total"]+v["grid_import_total"]+v["battery_discharge_total"]+v["generator_energy_total"]
+        outgoing=v["load_energy_total"]+v["grid_export_total"]+v["battery_charge_total"]
+        return {"channels":v,"incoming_kwh":incoming,"outgoing_kwh":outgoing,
+                "residual_kwh":incoming-outgoing,
+                "residual_pct":100*(incoming-outgoing)/max(incoming,outgoing) if max(incoming,outgoing)>0 else None}
+
+    rows=[]
+    supported={k:ZERO for k in required}
+    conditional={k:ZERO for k in required}
+    hours_supported=hours_conditional=hours_unallocated=hours_blocked=0
+    for lo,hi in sorted(windows):
+        spans={k:indexed[k][lo,hi] for k in required}
+        for slot in (1,2):
+            timestamps={(spans[slot,key]["first_read_at"],spans[slot,key]["last_read_at"]) for key in SITE_KEYS}
+            if len(timestamps)!=1:
+                raise ValueError("Counter fields do not share physical endpoints")
+        n=(hi-lo)//HOUR
+        states={s["state"] for s in spans.values()}
+        state=("blocked" if "blocked" in states else
+               "continuity_unverified" if "continuity_unverified" in states else "continuity_supported")
+        row={"start":lo,"end":hi,"hours":n,"state":state,
+             "allocation":"single_hour" if n==1 else "unallocated_multi_hour",
+             "balance":None,"branch_deltas":None,
+             "affected_streams":[{"slot":slot,"signal_key":key,"state":s["state"],"reasons":s["reasons"]}
+                                 for (slot,key),s in sorted(spans.items()) if s["state"]!="continuity_supported"]}
+        if state=="blocked":
+            hours_blocked+=n
+        else:
+            values={k:s["delta_kwh"] for k,s in spans.items()}
+            row["balance"]=totals(values)
+            row["branch_deltas"]={str(slot):{key:values[slot,key] for key in SITE_KEYS} for slot in (1,2)}
+            target=supported if state=="continuity_supported" else conditional
+            for k,v in values.items():target[k]+=v
+            if state=="continuity_supported":
+                hours_supported+=n
+            else:
+                hours_conditional+=n
+            if n>1:hours_unallocated+=n
+        rows.append(row)
+    elapsed=sum(r["end"]<=cutoff for r in first["hours"])
+    calendar_hours=(closing-opening)//HOUR
+    return {"method":"common_hour_boundary_counter_v1","counter_scope":"branch_gross_sum_hypothesis",
+            "generator_source":"both_cumulative_reports","generator_reverse_measured":False,
+            "aggregation_verified":False,"physical_loss_verified":False,
+            "opening":opening,"closing":closing,"cutoff_utc":cutoff,"spans":rows,
+            "summary":{"supported_hours":hours_supported,"conditional_hours":hours_conditional,
+                       "blocked_hours":hours_blocked,"unallocated_hours":hours_unallocated,
+                       "missing_elapsed_hours":max(0,elapsed-hours_supported-hours_conditional-hours_blocked),
+                       "elapsed_hours":elapsed,"calendar_hours":calendar_hours,
+                       "coverage_pct":100*hours_supported/elapsed if elapsed else None,
+                       "supported_balance":totals(supported) if hours_supported else None,
+                       "conditional_balance":totals(conditional) if hours_conditional else None,
+                       "elapsed_complete":bool(elapsed and hours_supported==elapsed),
+                       "period_complete":hours_supported==calendar_hours}}
