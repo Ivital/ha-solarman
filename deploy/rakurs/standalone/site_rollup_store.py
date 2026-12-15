@@ -112,7 +112,10 @@ def period_report(query,devices,day,period,*,include_profile=False):
     signature=source_signature(devices,select_bindings(query,devices,common_only=True,site_balance=True))
     start,end=site_period_dates(day,period)
     decoded={} if include_profile and period=="day" else None
-    rows,dirty=read_records(query,start,end,cutoff,signature,include_history=decoded is not None,decoded_history=decoded)
+    if decoded is not None:
+        rows,dirty=read_records(query,start,end,cutoff,signature,include_history=True,decoded_history=decoded)
+    else:
+        rows,dirty=read_records(query,start,end,cutoff,signature)
     report=aggregate(rows,day,period,cutoff,signature)
     for s in report["scenarios"].values():
         for d in s["days"]:
