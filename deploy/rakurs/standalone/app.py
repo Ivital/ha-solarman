@@ -2356,6 +2356,17 @@ def bounded_site_counter_balance(day,period):
         return {"state":"unavailable","method":"site_counter_calendar_v1",
                 "reason":"unverified_physical_pair","scenarios":{},"aggregation_verified":False}
     calendar=profile_bounds(day,period)
+    if period in ("month","year"):
+        from . import daily_report_cache as cache
+        path=cache.configured_path()
+        if path is None:
+            return {"state":"unavailable","method":"site_counter_calendar_v1",
+                    "reason":"site_counter_ledger_not_configured","scenarios":{},
+                    "aggregation_verified":False}
+        signature,now=cache.site_ledger_signature(open_db,devices)
+        report=cache.site_calendar_profile(path,day,period,calendar,profile_bounds,signature,now)
+        g.read_cache_state="materialized_verified_site_counter_ledger"
+        return report
     requests=[(slot,k) for slot in (1,2) for k in ce.SITE_COUNTERS]
     cutoff,results,errors=ce.load_estimates(open_db,None,devices,requests,
                                           hourly_windows(calendar),site_counters=True)
@@ -2403,7 +2414,7 @@ def energy_balance():
     if method=="site-counter-v1":
         try:
             return jsonify(serialize(bounded_site_counter_balance(day,period)))
-        except (TimeoutError,pymysql.MySQLError):
+        except (TimeoutError,pymysql.MySQLError,ValueError):
             LOGGER.warning("Site counter balance unavailable")
             return jsonify({"state":"unavailable","method":"site_counter_calendar_v1",
                             "reason":"archive_read_or_budget_unavailable","scenarios":{},"aggregation_verified":False})
