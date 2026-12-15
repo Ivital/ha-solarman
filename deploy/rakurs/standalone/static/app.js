@@ -1159,8 +1159,19 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
         const last=accepted.at(-1);
         for(const d of last.devices||[])detail.appendChild(element("p","subtle","Deye №"+d.device_id+" · "+window.RakursV7Model.uiTime(d.read_at)));
         if(accepted.length===1)detail.appendChild(element("p","subtle","Для приросту потрібні дві прийняті межі."));
+        const common=r.common_balance?.method==="common_hour_boundary_counter_v1"?r.common_balance.summary:null;
+        const balance=common?.supported_balance;
+        if(common){
+          const commonBox=element("div","overview-hour-common");
+          commonBox.appendChild(element("h4","","Спільний підсумок за лічильниками"));
+          commonBox.appendChild(element("p","subtle","Придатні години: "+common.supported_hours+" / "+common.elapsed_hours+" · умовні: "+common.conditional_hours+" · заблоковані: "+common.blocked_hours+" · відсутні: "+common.missing_elapsed_hours+" · нерозподілені: "+common.unallocated_hours));
+          commonBox.appendChild(element("p","subtle","Надходження: "+num(balance?.incoming_kwh)+" · використання: "+num(balance?.outgoing_kwh)+" · небаланс: "+num(balance?.residual_kwh)+(balance?.residual_pct==null?"":" ("+pretty(Number(balance.residual_pct),2)+"%)")));
+          if(common.conditional_hours)commonBox.appendChild(element("p","subtle","Умовні прирости не включено до підсумку: "+num(common.conditional_balance?.incoming_kwh)+" / "+num(common.conditional_balance?.outgoing_kwh)+" (надходження / використання)."));
+          commonBox.appendChild(element("p","subtle","Сума гілок двох інверторів за однаковими інтервалами. Фізичний облік спільних потоків ще не підтверджено; зворотну енергію генератора лічильник не вимірює."));
+          detail.appendChild(commonBox);
+        }
         const table=element("table","data-table"),thead=element("thead",""),hr=element("tr","");
-        for(const h of ["Лічильник","Deye №1 · показ","Deye №2 · показ","Deye №1 · приріст","Deye №2 · приріст"])hr.appendChild(element("th","",h));
+        for(const h of ["Лічильник","Deye №1 · показ","Deye №2 · показ","Deye №1 · приріст","Deye №2 · приріст",...(common?["Спільний приріст"]:[])])hr.appendChild(element("th","",h));
         thead.appendChild(hr);table.appendChild(thead);
         const tbody=element("tbody","");
         for(const [key,label] of Object.entries(labels)){
@@ -1172,11 +1183,12 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
             if(s){cell.title="Приріст із підтвердженою спостереженнями безперервністю: "+num(s.continuity_supported_delta_kwh)+" · годин: "+s.continuity_supported_hours+"; умовний приріст: "+num(s.observed_delta_kwh)+" · нерозподілених годин: "+s.unallocated_hours;}
             row.appendChild(cell);
           }
+          if(common)row.appendChild(element("td","",num(balance?.channels?.[key])));
           tbody.appendChild(row);
         }
         table.appendChild(tbody);
         const wrap=element("div","balance-scroll");wrap.appendChild(table);detail.appendChild(wrap);
-        detail.appendChild(element("p","subtle","Покази — остання прийнята межа. Прирости — лише інтервали з підтвердженою спостереженнями безперервністю. Нерозподілені проміжки не підміняються нулями. Значення різних інверторів не підсумовано."));
+        detail.appendChild(element("p","subtle","Покази — остання прийнята межа. Прирости — лише інтервали з підтвердженою спостереженнями безперервністю. Нерозподілені проміжки не підміняються нулями. Спільний приріст включає лише інтервали, придатні одночасно для всіх 14 лічильників."));
       }catch(_error){
         if(token===readRevision&&diagnostic.isConnected)detail.replaceChildren(element("p","subtle","Не вдалося перевірити погодинний архів."));
       }finally{if(token===readRevision&&diagnostic.isConnected)read.disabled=periodSelect.value!=="day";}
