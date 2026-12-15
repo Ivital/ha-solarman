@@ -44,7 +44,7 @@ def accept(page,_):
             assert profile["summary"]["matched_intervals"]>0, "V1 no matched intervals"
             if mode=="day":
                 closed=profile["summary"]["channels"]
-                assert profile["summary"]["matched_intervals"]==24, f"Closed day V1 coverage: {profile[\"summary\"][\"matched_intervals\"]}/24"
+                assert profile["summary"]["matched_intervals"]==24, "Closed day V1 coverage: %s/24"%profile["summary"]["matched_intervals"]
             elif mode=="month":
                 selected=next(b for b in profile["buckets"] if b["local_key"]==DAY)
                 assert selected["common"]["matched_hours"]==24, "Month V1 closed-day coverage: %s/24"%selected["common"]["matched_hours"]
