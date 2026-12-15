@@ -18,6 +18,9 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(out["unavailable_days"],[next_day.isoformat()])
         self.assertEqual(f.call_args_list[0].args[0],r.READER)
         self.assertEqual(f.call_args_list[1].args[0],r.WRITER)
+        self.assertEqual(f.call_args_list[0].kwargs["timeout"],42)
+        self.assertEqual(f.call_args_list[1].kwargs["timeout"],20)
+        self.assertLess(42+20,65)
         self.assertEqual(json.loads(f.call_args_list[1].kwargs["payload"])["records"],[b["records"][0]])
 
     def test_check_never_invokes_writer(self):
