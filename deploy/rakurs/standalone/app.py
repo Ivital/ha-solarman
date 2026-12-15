@@ -5088,7 +5088,9 @@ def parallel_site_rollup():
         def query(sql,args=()):
             if not sql.startswith("SELECT "):raise ValueError("Expected SELECT")
             return rows("SELECT /*+ MAX_EXECUTION_TIME(1500) */ "+sql[7:],args)
-        report=period_report(query,parallel_registered_devices(),day.date(),period,include_profile=profile=="calendar")
+        devices=parallel_registered_devices()
+        report=(period_report(query,devices,day.date(),period,include_profile=True)
+                if profile=="calendar" else period_report(query,devices,day.date(),period))
         return jsonify(serialize({"data_source":"mysql",**report}))
     except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
         LOGGER.warning("Persisted site rollup unavailable")
