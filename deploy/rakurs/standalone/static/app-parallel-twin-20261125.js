@@ -664,10 +664,11 @@ function renderOverviewWeather(cycle,host){
       const retry=element("button","rv7-range","Оновити");retry.type="button";retry.onclick=refresh;
       add(heading,element("strong","","Погода та сонячна генерація"),status,retry);
       const sourceStatus={available:"доступний",stale:"застарів",unavailable:"недоступний"};
+      const sourceDetails=element("details","overview-weather-provenance");sourceDetails.appendChild(element("summary","","Джерела та час оновлення"));sourceDetails.open=model.weatherState!=="available"||model.pvState!=="available";
       for(const [label,provider,stamp,sourceState] of [["Погода",model.weatherProvider,model.weatherUpdated,model.weatherState],["Прогноз PV",model.pvProvider,model.pvUpdated,model.pvState]]){
-        const row=element("small","subtle",label+": "+(provider||"—")+" · "+(sourceStatus[sourceState]||"недоступний")+(stamp!=null?" · Оновлено: "+M.uiTime(new Date(stamp).toISOString()):""));heading.appendChild(row);
+        const row=element("small","subtle",label+": "+(provider||"—")+" · "+(sourceStatus[sourceState]||"недоступний")+(stamp!=null?" · Оновлено: "+M.uiTime(new Date(stamp).toISOString()):""));sourceDetails.appendChild(row);
       }
-      panel.replaceChildren(heading);
+      panel.replaceChildren(heading,sourceDetails);
       if(model.state==="available"){
         const days=element("div","overview-weather-days");
         const unit=(n,u,d=1)=>n===null?"—":M.uiNumber(n,d)+" "+u;
@@ -676,16 +677,16 @@ function renderOverviewWeather(cycle,host){
           add(day,element("h3","",(i===0?"Сьогодні":"Завтра")+" · "+d.date.split("-").reverse().join(".")),
             element("p","subtle",(d.remaining<d.expected?"Лише майбутні повні години доби":"Повна календарна доба")+" · "+d.weatherHours+" / "+d.remaining+" год метеоданих"));
           const metrics=element("div","overview-weather-metrics");
-          const tile=(label,value,count)=>{const item=element("div","overview-weather-metric");add(item,element("small","",label),element("strong","",value),element("small","subtle",count+" / "+d.remaining+" год"));metrics.appendChild(item);};
+          const tile=(label,value,count)=>{const item=element("div","overview-weather-metric"),number=element("strong",""),match=String(value).match(/^(.*) (кВт·год\/м²|°C|м\/с|мм|см|%)$/);if(match){number.append(document.createTextNode(match[1]+" "),element("span","overview-weather-unit",match[2]));}else number.textContent=value;add(item,element("small","",label),number,element("small","subtle",count+" / "+d.remaining+" год"));metrics.appendChild(item);};
           tile("Температура",d.tempMin===null||d.tempMax===null?"—":M.uiNumber(d.tempMin,1)+"…"+M.uiNumber(d.tempMax,1)+" °C",d.coverage.temp);
           tile("Хмарність",unit(d.cloud,"%"),d.coverage.cloud);
           tile("Опади",unit(d.precip,"мм"),d.coverage.precip);
           tile("Вітер, макс.",unit(d.wind,"м/с"),d.coverage.wind);
           tile("Сніг",unit(d.snow,"см"),d.coverage.snow);
-          tile("Опромінення PV 1",unit(d.gti,"кВт·год/м²",3),d.coverage.gti);
+          tile("Опромінення площини PV 1",unit(d.gti,"кВт·год/м²",3),d.coverage.gti);
           day.appendChild(metrics);
           const energy=element("div","overview-forecast-energy");
-          for(const [key,label,value,count,color] of [["pv1","PV №1",d.pv1,d.pv1Hours,M.SERIES_COLORS.pv1],["pv2","PV №2",d.pv2,d.pv2Hours,M.SERIES_COLORS.pv2],["total","Разом · спільні години",d.total,d.commonHours,M.SERIES_COLORS.load]]){
+          for(const [key,label,value,count,color] of [["pv1","PV №1",d.pv1,d.pv1Hours,M.SERIES_COLORS.pv1],["pv2","PV №2",d.pv2,d.pv2Hours,M.SERIES_COLORS.pv2],["total","Разом за спільні години",d.total,d.commonHours,M.SERIES_COLORS.load]]){
             const cell=element("div","overview-forecast-value");cell.dataset.forecastSeries=key;cell.style.borderInlineStartColor=color;add(cell,element("small","",label),element("strong","",M.uiMetric(value,"кВт·год")),element("small","subtle",count+" / "+d.remaining+" год"));energy.appendChild(cell);
           }
           day.appendChild(energy);days.appendChild(day);
@@ -1208,7 +1209,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       overviewBalance.replaceChildren(element("h3","","Енергобаланс · V2"));
       const pct=elapsed>0?pretty(100*covered/elapsed,2)+"%":"—";
       const coverageState=elapsed===0?"future":covered===0?"missing":covered===elapsed?"full":"partial";
-      const coverageText=element("p","subtle","Фактично покрито "+pretty(covered/3600,2)+" із "+pretty(elapsed/3600,2)+" год · до "+M.uiTime(r.last));coverageText.title="Точний час: "+time(r.last);coverageText.dataset.coverageState=coverageState;
+      const coverageText=element("p","subtle","Розрахункове покриття "+pretty(covered/3600,2)+" із "+pretty(elapsed/3600,2)+" год · до "+M.uiTime(r.last));coverageText.title="Точний час: "+time(r.last);coverageText.dataset.coverageState=coverageState;
       const coverBox=element("div","overview-v2-coverage");
       const coverTitle=element("div","overview-v2-coverage-title");add(coverTitle,element("span","","Покриття V2"),element("strong","",pct));coverTitle.dataset.coverageState=coverageState;
       add(coverBox,coverTitle,coverageText);
@@ -1260,7 +1261,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       add(relative,element("span","","Відносна нев’язка"),element("strong","",s.residual_kwh!=null&&Number(s.incoming_kwh)>0?sign+pretty(100*Number(s.residual_kwh)/Number(s.incoming_kwh),2)+"%":"—"));
       add(residual,absolute,relative);overviewBalance.appendChild(residual);
       const method=element("details","overview-energy-method-note");
-      add(method,element("summary","","Методика розрахунку"),element("p","subtle","Енергобаланс V2: оцінка за спільними покритими відрізками, включно з генератором. Мережа — сума нативних гілок. Майбутній час не входить до знаменника; нові виміри після межі готового архіву не враховані. Не підсумовувати з окремим профілем лічильників. Фізичну межу і знак CT ще не підтверджено; нев’язка не є виміряними втратами."));
+      add(method,element("summary","","Методика розрахунку"),element("p","subtle","Енергобаланс V2: інтегрування потужності зі спільним покриттям, включно з генератором. Допустима лінійна інтерполяція між вимірами до 120 с. 100% розрахункового покриття не означає безперервності первинного архіву. Мережа — сума нативних гілок. Майбутній час не входить до знаменника; нові виміри після межі готового архіву не враховані. Не підсумовувати з окремим профілем лічильників. Фізичну межу і знак CT ще не підтверджено; нев’язка не є виміряними втратами."));
       overviewBalance.appendChild(method);
     }catch(_error){if(current(cycle)&&token===revision&&host.isConnected)overviewBalance.replaceChildren(element("h3","","Енергобаланс"),createEmpty("Енергобаланс недоступний","Немає даних за вибраний період."));}
   }
