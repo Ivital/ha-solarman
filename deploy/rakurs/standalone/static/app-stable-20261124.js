@@ -1130,6 +1130,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   add(head,element("h2","",state.route==="overview"?"Енергія за вибраний період":"Профіль енергії"),tools);add(host,head,body);
   const overviewBalance=state.route==="overview"?element("section","rakurs-energy-shares overview-site-balance"):null;
   if(overviewBalance)host.insertBefore(overviewBalance,body);
+  let refreshBoundaryDiagnostic=()=>{};
   if(overviewBalance){
     const diagnostic=element("details","overview-energy-quality");
     diagnostic.appendChild(element("summary","","Погодинна фіксація лічильників"));
@@ -1137,8 +1138,8 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     read.type="button";
     diagnostic.append(read,detail);
     host.insertBefore(diagnostic,body);
-    let readRevision=0;
-    const reset=()=>{readRevision++;read.disabled=periodSelect.value!=="day";detail.replaceChildren(element("p","subtle",read.disabled?"Виберіть добу.":"Покази двох інверторів окремо. Системні підсумки ще не переключено."));};
+    let readRevision=0,diagnosticSelection="";
+    const reset=()=>{diagnosticSelection=periodSelect.value+":"+date.value;readRevision++;read.disabled=periodSelect.value!=="day";detail.replaceChildren(element("p","subtle",read.disabled?"Виберіть добу.":"Покази двох інверторів окремо. Системні підсумки ще не переключено."));};
     const num=v=>v==null?"—":window.RakursV7Model.uiMetric(Number(v),"кВт·год");
     const labels={pv_energy_total:"Сонце",load_energy_total:"Споживання",grid_import_total:"Імпорт",grid_export_total:"Експорт",battery_charge_total:"Заряд АКБ",battery_discharge_total:"Розряд АКБ",generator_energy_total:"Генератор"};
     read.onclick=async()=>{
@@ -1148,12 +1149,12 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       detail.replaceChildren(element("p","subtle","Перевірка погодинних пакетів…"));
       try{
         const r=await api("/energy/hour-boundaries?"+new URLSearchParams({period:"day",date:value}));
-        if(token!==readRevision||!current(cycle)||!diagnostic.isConnected)return;
+        if(token!==readRevision||!current(cycle)||!diagnostic.isConnected||date.value!==value||periodSelect.value!=="day")return;
         if(r?.method!=="hour_boundary_counter_ledger_v1"||r.date!==value||r.state==="unavailable"){
           detail.replaceChildren(element("p","subtle","Погодинний архів недоступний."));return;
         }
         const accepted=r.accepted_boundaries||[],rejected=r.rejected_boundaries||[],streams=r.streams||[];
-        detail.replaceChildren(element("p","subtle","Прийняті межі годин: "+accepted.length+" · відхилені: "+rejected.length));
+        detail.replaceChildren(element("p","subtle",value.split("-").reverse().join(".")+" · Прийняті межі годин: "+accepted.length+" · відхилені: "+rejected.length));
         if(!accepted.length){detail.appendChild(element("p","subtle","Підтверджених погодинних пакетів за цю добу немає."));return;}
         const last=accepted.at(-1);
         for(const d of last.devices||[])detail.appendChild(element("p","subtle","Deye №"+d.device_id+" · "+window.RakursV7Model.uiTime(d.read_at)));
@@ -1180,6 +1181,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       }finally{if(token===readRevision&&diagnostic.isConnected)read.disabled=periodSelect.value!=="day";}
     };
     periodSelect.addEventListener("change",reset);date.addEventListener("change",reset);
+    refreshBoundaryDiagnostic=()=>{if(diagnosticSelection!==periodSelect.value+":"+date.value)reset();};
     reset();
   }
 
@@ -1321,6 +1323,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   async function refresh(){
     if(!current(cycle)||!host.isConnected)return;
     started=true;focusGraph=null;const token=++revision,mode=periodSelect.value||"day",value=date.value;
+    refreshBoundaryDiagnostic();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return;
     body.replaceChildren(element("p","subtle","Читання енергетичних лічильників…"));
     if(overviewBalance)refreshOverviewBalance(mode,value,token);
