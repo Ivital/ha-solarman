@@ -221,7 +221,7 @@ def build(first,last):
         hi=min(utc_midnight(d+timedelta(days=1)),as_of)
         if hi<=lo:
             raise ValueError("Future date")
-        report=load_day(open_db,devices,lo,hi,None,include_provenance=True,include_load_profile=True)
+        report=load_day(open_db,devices,lo,hi,None,include_provenance=True,include_load_profile=True,background_rollup=True)
         records.append(day_record(d,report))
         d+=timedelta(days=1)
     # Do not silently combine dates observed under different mapping revisions.
