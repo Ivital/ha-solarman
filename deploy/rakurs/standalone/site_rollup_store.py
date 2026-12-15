@@ -7,7 +7,7 @@ import sys
 import re
 from pathlib import Path
 
-from .site_rollup import SCHEMA,validate,record,aggregate,site_period_dates
+from .site_rollup import SCHEMA,validate,record,aggregate,site_period_dates,interval_profile
 from .site_history import load,source_signature
 from .energy_period_rollup import utc_midnight,utc_value,period_dates,ZONE
 from .energy_integral_audit import select_bindings
@@ -107,15 +107,22 @@ def read_records(query,start,end,as_of,signature,*,include_history=False,decoded
             if decoded_history is not None and decoded:decoded_history[day.isoformat()]=decoded
     return valid,dirty
 
-def period_report(query,devices,day,period):
+def period_report(query,devices,day,period,*,include_profile=False):
     cutoff=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
     signature=source_signature(devices,select_bindings(query,devices,common_only=True,site_balance=True))
     start,end=site_period_dates(day,period)
-    rows,dirty=read_records(query,start,end,cutoff,signature)
+    decoded={} if include_profile and period=="day" else None
+    rows,dirty=read_records(query,start,end,cutoff,signature,include_history=decoded is not None,decoded_history=decoded)
     report=aggregate(rows,day,period,cutoff,signature)
     for s in report["scenarios"].values():
         for d in s["days"]:
             if d["date"] in dirty:d["state"]="replay_rebuild_required"
+    if include_profile:
+        for scope,s in report["scenarios"].items():
+            s["profile"]=interval_profile(report,rows,decoded or {},scope)
+        report["profile_method"]="same_persisted_site_snapshot_calendar_v1"
+        report["coverage_basis"]="common_interpolated_power_segments"
+        report["maximum_interpolation_gap_seconds"]=120
     return dict(report,cache="persisted_v2",replay_dirty_days=dirty,
                 historical_replay_guard="recorded_provenance_and_120s_brackets",
                 unlogged_replay_requires_explicit_rebuild=True)
