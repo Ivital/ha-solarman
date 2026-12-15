@@ -501,6 +501,16 @@ class FastPairedScheduler:
         pair=pair_identity(devices)
         if pair is None or not counter_pair_approved(devices):
             return None
+        # Reconnect/restart after an archived attempt must not generate
+        # another boundary batch. An outbox replay precedes this check.
+        pattern="v200h!_"+boundary.strftime("%Y%m%d%H")+"!_%"
+        with db.cursor() as cur:
+            cur.execute("SELECT id FROM rakurs_modbus_poll_runs "
+                        "WHERE poll_uid LIKE %s ESCAPE '!' LIMIT 1",(pattern,))
+            existing=cur.fetchone()
+        if existing:
+            self.hourly_last_attempt=boundary
+            return None
         # Recheck the wall clock after DB admission. No catch-up after
         # the first 15 seconds; a partial physical batch remains archived.
         actual=datetime.now(timezone.utc) if now is None else now
@@ -515,7 +525,9 @@ class FastPairedScheduler:
         if (report.get("layout")=="counters_v100" and report["state"]=="complete"
                 and report["attempted"]==report["saved"]==report["good"]==2):
             self.counter_credits={ident[0]:(ident,started+30) for ident in pair}
-        self.counter_next_due=max(self.counter_next_due,time.monotonic()+2)
+            self.counter_next_due=max(self.counter_next_due,time.monotonic()+2)
+        else:
+            self.counter_next_due=time.monotonic()+30
         LOG.info("Hourly counter boundary %s report=%s",boundary.isoformat(),report)
         return report
 
