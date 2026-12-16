@@ -2184,12 +2184,38 @@ def run():
                 page.unroute("**/api/v1/parallel/snapshot?*",transient_read)
                 page.unroute("**/api/v1/parallel/frame?*",transient_read)
                 server.scenario="minute-pair-boundary"
+                completed="2026-11-24T10:30:59.526284Z"
+                # Hold the exact completed-frame response while chart history
+                # and physical-pair evidence arrive. Inspect the interim DOM,
+                # not only the final available state.
+                held_frames=[]
+                def delay_completed_frame(route):
+                    at=parse_qs(urlsplit(route.request.url).query).get("at")
+                    if at==[completed]:
+                        held_frames.append(route)
+                    else:
+                        route.continue_()
+                page.route("**/api/v1/parallel/frame?*",delay_completed_frame)
                 minute.fill("2026-11-24T12:30")
                 page.locator("#archive-minute-form button").click()
-                completed="2026-11-24T10:30:59.526284Z"
+                page.locator('.rv7-diagram-card[data-frame-state="loading"]').wait_for(timeout=20000)
+                for _ in range(200):
+                    if held_frames:break
+                    page.wait_for_timeout(100)
+                assert len(held_frames)==1,held_frames
+                for selector in (".rv7-monitor-kpis",".rv7-schema-wrap",".rv7-frame-balance",".rv7-history-time",".rv7-status-date"):
+                    assert not page.locator(selector).is_visible(),selector
+                assert page.locator(".rv7-diagram-card").get_attribute("aria-busy")=="true"
+                page.wait_for_timeout(300)
+                assert page.locator(".rv7-diagram-card").get_attribute("data-frame-state")=="loading"
+                held_frames[0].continue_()
+                page.unroute("**/api/v1/parallel/frame?*",delay_completed_frame)
                 def assert_completed_packet():
                     page.wait_for_function("t=>RakursProductCharts.getCursor()===t && document.querySelector('.rv7-status-date')?.title==='Вибрана координата UTC: '+t && document.querySelector('.rv7-frame-balance')?.dataset.state==='available'",arg=completed,timeout=20000)
+                    page.locator('.rv7-diagram-card[data-frame-state="ready"][aria-busy="false"]').wait_for(timeout=20000)
                     assert page.locator(".rv7-frame-balance").get_attribute("data-batch-id") is None
+                    for selector in (".rv7-monitor-kpis",".rv7-schema-wrap",".rv7-frame-balance",".rv7-history-time",".rv7-status-date"):
+                        assert page.locator(selector).is_visible(),selector
                     kpis=page.locator(".rv7-monitor-kpi strong").all_text_contents()
                     assert len(kpis)==5 and all(v!="—" for v in kpis),kpis
                     assert page.locator(".rv7-desktop [data-flow=load]").get_attribute("data-flow-kw")=="4.794"
@@ -2203,6 +2229,7 @@ def run():
                     page.get_by_text("Подій обладнання поки немає",exact=True).wait_for(timeout=20000)
                     page.locator('.nav a[href="#/overview"]').click()
                     assert_completed_packet()
+                print("RAKURS_ARCHIVE_ATOMIC_PUBLICATION_DELAYED_FRAME=PASS")
                 print("RAKURS_ARCHIVE_COMPLETED_PACKET_BOUNDARY_AND_SPA=PASS")
                 context.close();server.scenario="normal";print("RAKURS_ARCHIVE_DAY_ENERGY_PROFILE_SYNC=PASS")
 
