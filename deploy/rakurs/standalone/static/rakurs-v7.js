@@ -1187,10 +1187,10 @@
   scope.refreshHistory=next=>{
    snap=next;
    const at=Date.parse(next.updated_at_utc);
-   if(!hasRange||!Number.isFinite(at)||at<=latest)return;
+   if(!hasRange||!Number.isFinite(at)||at<latest)return;
    latest=at;day.max=kyivDay(latest);
    // Five-minute aligned history is not re-read on each 30-second live
-   // snapshot. Refresh at the next bucket or when a previous read failed.
+   // snapshot. Refresh after 5 minutes of new data or a previous failure.
    if(latest-endTime>=300000||failedHistoryRequests||historyError.textContent.startsWith("Не вдалося оновити графік"))
     fetchSeries(false,{start:latest-hours*3600000,end:latest});
   };
