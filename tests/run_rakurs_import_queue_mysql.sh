@@ -26,3 +26,7 @@ export RAKURS_TEST_MYSQL_PORT=$(docker port "$NAME" 3306/tcp | awk -F: 'NR==1 {p
 export RAKURS_TEST_MYSQL_PASSWORD=$MYSQL_ROOT_PASSWORD
 [[ "$RAKURS_TEST_MYSQL_PORT" =~ ^[0-9]+$ ]]
 python tests/integration_rakurs_import_queue_mysql.py
+
+# Add API procedures and event triggers only after the baseline queue tests.
+mysql_exec < deploy/rakurs/standalone/import_job_api_schema.sql >/dev/null
+python tests/integration_rakurs_import_job_api_mysql.py
