@@ -22,6 +22,10 @@ function reviewJsonl(input) {
   }
   return {lines:lines.length,valid,invalid,errors,fields:Array.from(fields,([key,count])=>({key,count})).sort((a,b)=>b.count-a.count).slice(0,30)};
 }
+function importJobProgress(steps){
+  const total=steps.length,done=steps.filter(s=>s.state==="done").length;
+  return {total,done,failed:steps.filter(s=>s.state==="failed").length};
+}
   function create({main,state,api,current,addStatusMessage,section,panel,element,add,time,createEmpty,displayDeviceKey,deviceLabel,settingsField,message,fetchInitialStatus}){
 async function renderTable(path, sectionName, headings, fields, cycle) {
   addStatusMessage();
@@ -139,10 +143,6 @@ function pollingState(cfg){
 const JOB_PHASE={audit:"Перевірка архіву",approval:"Погодження плану",apply:"Запис в архів",verify:"Незалежна перевірка",plan_refresh:"Планування перерахунку",refresh:"Перерахунок",complete:"Завершено"};
 const JOB_STATE={queued:"У черзі",running:"Виконується",waiting:"Очікує підтвердження",failed:"Помилка",done:"Завершено"};
 const JOB_STEP={site:"Баланс об’єкта",energy:"Енергетика",mppt:"MPPT",calendar:"Календар інверторів",site_calendar:"Календар об’єкта"};
-function importJobProgress(steps){
-  const total=steps.length,done=steps.filter(s=>s.state==="done").length;
-  return {total,done,failed:steps.filter(s=>s.state==="failed").length};
-}
 function renderImportJobs(cycle){
   const pane=panel("Відновлення історії","Підтверджені архівні JSONL-пакети. Звичайні CSV/XLSX залишаються окремими імпортованими даними.");
   const summary=element("p","subtle","Завантаження завдань…"),selector=element("select","");
