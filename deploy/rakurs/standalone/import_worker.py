@@ -107,8 +107,8 @@ def next_refresh_batch(db):
 def run_once(db, backend):
     """At most one job phase or derived step. Never auto-reapply.
 
-    backend.archive(mode,batch,plan=None) returns verified tool stdout on
-    successful execution; backend.derived(batch,day,subsystem) returns
+    backend.archive(mode,batch,plan=None,*,token) returns verified tool stdout on
+    successful execution; backend.derived(batch,day,subsystem,*,token) returns
     the corresponding worker's JSON stdout. Nonzero exit raises.
     """
     claimed = queue.claim(db)
@@ -117,13 +117,13 @@ def run_once(db, backend):
         success, error, outcome = False, "BACKEND_FAILED", {}
         try:
             if phase == "audit":
-                outcome["plan"] = audit_result(backend.archive("audit", batch))
+                outcome["plan"] = audit_result(backend.archive("audit", batch, token=token))
             elif phase == "apply":
                 queue.digest(plan)
                 # Even a successful apply is followed by an independent verify.
-                backend.archive("apply", batch, plan)
+                backend.archive("apply", batch, plan, token=token)
             elif phase in ("verify", "plan_refresh"):
-                days = verify_result(backend.archive("verify", batch))
+                days = verify_result(backend.archive("verify", batch, token=token))
                 if phase == "plan_refresh":
                     outcome["days"] = days
             else:
@@ -143,7 +143,7 @@ def run_once(db, backend):
     day, subsystem, token = step
     success, error = False, "DERIVED_FAILED"
     try:
-        stage_result(backend.derived(batch, day, subsystem), day, subsystem)
+        stage_result(backend.derived(batch, day, subsystem, token=token), day, subsystem)
         success, error = True, None
     except Exception:
         pass
