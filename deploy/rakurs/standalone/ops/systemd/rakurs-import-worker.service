@@ -15,7 +15,7 @@ RuntimeDirectoryPreserve=yes
 LoadCredential=queue-password:/etc/rakurs-import-worker/mysql_password
 Environment=RAKURS_MYSQL_REQUIRE_TLS=1
 Environment=RAKURS_MYSQL_CA_FILE=/etc/rakurs-import-worker/mysql-ca.pem
-Environment=PYTHONPATH=/opt/rakurs-import-worker/deploy/rakurs:/opt/rakurs-rollup/packages
+Environment=PYTHONPATH=/opt/rakurs-import-worker/deploy/rakurs:/opt/rakurs-import-worker/packages
 ExecStart=/usr/bin/python3 -B -S -m standalone.import_worker_service
 TimeoutStartSec=660s
 TimeoutStopSec=20s
