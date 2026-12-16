@@ -1,0 +1,29 @@
+[Unit]
+Description=RAKURS fixed-operation archive import dispatcher
+Requires=rakurs-import-dispatch.socket
+After=rakurs-import-dispatch.socket network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/rakurs-import-dispatch
+Environment=RAKURS_MYSQL_REQUIRE_TLS=1
+Environment=RAKURS_MYSQL_CA_FILE=/etc/rakurs-import-dispatch/mysql-ca.pem
+Environment=PYTHONPATH=/opt/rakurs-import-dispatch/deploy/rakurs:/opt/rakurs-rollup/packages
+LoadCredential=dispatch-password:/etc/rakurs-import-dispatch/mysql_password
+ExecStart=/usr/bin/python3 -B -S -m standalone.import_dispatch
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+KillMode=control-group
+TimeoutStopSec=20s
+Restart=on-failure
+RestartSec=5s
