@@ -2025,8 +2025,29 @@ function settingsField(form, label, value, kind = "text", choices = []) {
 
 async function render() {
   const cycle = ++state.cycle;
+  state.renderBusyCycle=cycle;
+  try { await renderRoute(cycle); }
+  finally { if(state.renderBusyCycle===cycle)state.renderBusyCycle=null; }
+}
+function disposeRouteViews(){
+  window.RakursV7?.disposeAll?.();
+  energyProfileObserver?.disconnect();energyProfileObserver=null;
+  overviewWeatherObserver?.disconnect();overviewWeatherObserver=null;
+  if(overviewWeatherExpiry!==null){clearTimeout(overviewWeatherExpiry);overviewWeatherExpiry=null;}
+  productCharts()?.disposeAll?.();
+}
+async function renderRoute(cycle) {
   abortObsoleteReads(cycle);
+  const previousRoute=state.route;
   state.route = activeRoute();
+  // Release the previous view before awaiting the next route's preflight.
+  // Otherwise its chart/playback callbacks can create requests in the new cycle.
+  disposeRouteViews();
+  if(previousRoute!==state.route){
+    clear(main);
+    const pending=element("p","subtle","Завантаження розділу…");
+    pending.setAttribute("role","status");main.appendChild(pending);
+  }
   const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input");
   if(minuteInput){minuteForm.hidden=true;minuteForm.onsubmit=null;minuteInput.oninput=null;minuteInput.setCustomValidity("");const result=minuteForm.querySelector("output");if(result)result.textContent="";}
   if(document.body?.setAttribute)document.body.setAttribute("data-route",state.route);
@@ -2052,13 +2073,24 @@ async function render() {
   // Other routes and V6 retain their original presentation.
   if (typeof document.body?.classList?.toggle === "function")
     document.body.classList.toggle("rakurs-v7-overview",v7Overview);
+  // Recover missing boot metadata on internal navigation, not only on F5.
+  if(!state.catalog||!state.signalsRead){
+    const reads=await Promise.allSettled([
+      state.catalog?Promise.resolve(state.catalog):api("/catalog"),
+      state.signalsRead?Promise.resolve({signals:state.verified}):api("/signals")
+    ]);
+    if(!current(cycle))return;
+    if(reads[0].status==="fulfilled")state.catalog=reads[0].value;
+    if(reads[1].status==="fulfilled"){state.verified=reads[1].value.signals||[];state.signalsRead=true;}
+  }
   if (v7Overview) {
     const statusRead=bootStatus?Promise.resolve(bootStatus):api("/status").catch(()=>null);
     try { preparedV7Devices = await fetchParallelDevices(cycle); }
     catch (_error) { v7PreflightFailed = true; }
     const routeStatus=await statusRead;
     if (!current(cycle)) return;
-    if(routeStatus){state.status=routeStatus;updateConnection(true);}
+    if(routeStatus)state.status=routeStatus;
+    updateConnection(routeStatus!==null);
     if (!preparedV7Devices || preparedV7Devices.length === 0 ||
         preparedV7Devices.every(device => device.telemetry_error === true)) {
       v7PreflightFailed = true;
@@ -2117,11 +2149,6 @@ async function render() {
   }
   if (!current(cycle)) return;
   state.twinFallbackCycle = null;
-  // A route change must release V7 archive timers and dialog listeners.
-  if (window.RakursV7?.disposeAll) window.RakursV7.disposeAll();
-  energyProfileObserver?.disconnect();energyProfileObserver=null;
-  overviewWeatherObserver?.disconnect();overviewWeatherObserver=null;if(overviewWeatherExpiry!==null){clearTimeout(overviewWeatherExpiry);overviewWeatherExpiry=null;}
-  productCharts()?.disposeAll?.();
   clear(main);
   switch (state.route) {
     case "overview":
@@ -2156,16 +2183,17 @@ function overviewSignature(devices,status){
   return JSON.stringify([dataState,paired,status?.collector?.enabled,status?.collector_active,status?.physical_topology_verified,status?.register_semantics_verified,(devices||[]).map(d=>[d.device_key,d.slot_no,d.telemetry_error,Object.entries(d.values||{}).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,v.value_decimal,v.unit,v.observed_at_utc,v.quality,v.sign_verified,v.register_verified])])]);
 }
 async function refreshOverviewInPlace(){
-  if(state.autoBusy||state.route!=="overview"||document.hidden||!window.RakursV7?.canAutoRefresh?.())return;
-  state.autoBusy=true;
   const cycle=state.cycle;
+  if(state.renderBusyCycle===cycle||state.autoBusyCycle===cycle||state.route!=="overview"||document.hidden||!window.RakursV7?.canAutoRefresh?.())return;
+  state.autoBusyCycle=cycle;
   try{
     const results=await Promise.allSettled([fetchParallelDevices(cycle),api("/status")]);
     if(!current(cycle))return;
     const devices=results[0].status==="fulfilled"?results[0].value:null;
     const nextStatus=results[1].status==="fulfilled"?results[1].value:null;
-    state.status=nextStatus;updateConnection(nextStatus!==null);
-    if(!devices?.length||devices.some(d=>d.telemetry_error)||!window.RakursV7.canAutoRefresh())return;
+    if(nextStatus)state.status=nextStatus;
+    updateConnection(nextStatus!==null);
+    if(!nextStatus||!devices?.length||devices.some(d=>d.telemetry_error)||!window.RakursV7.canAutoRefresh())return;
     const signature=overviewSignature(devices,nextStatus);
     if(signature!==state.overviewSignature){
       // Commit the signature only after the view has actually accepted the update.
@@ -2174,14 +2202,17 @@ async function refreshOverviewInPlace(){
       if(host&&window.RakursV7.updateDevices(host,devices,nextStatus))state.overviewSignature=signature;
     }
   }catch(_error){/* Keep last successfully displayed readings. */}
-  finally{state.autoBusy=false;}
+  finally{if(state.autoBusyCycle===cycle)state.autoBusyCycle=null;}
 }
 async function refreshSystemMetadata(){
+  const cycle=state.cycle;
   const results=await Promise.allSettled([api("/status"),api("/signals"),api("/catalog")]);
+  if(!current(cycle))return false;
   if(results[0].status==="fulfilled")state.status=results[0].value;
-  if(results[1].status==="fulfilled")state.verified=results[1].value.signals||[];
+  if(results[1].status==="fulfilled"){state.verified=results[1].value.signals||[];state.signalsRead=true;}
   if(results[2].status==="fulfilled")state.catalog=results[2].value;
   updateConnection(results[0].status==="fulfilled");
+  return true;
 }
 async function boot() {
   // Start fetching the selected chart module alongside boot metadata.
@@ -2192,7 +2223,8 @@ async function boot() {
   ]);
   state.catalog = results[0].status === "fulfilled" ? results[0].value : null;
   state.status = results[1].status === "fulfilled" ? results[1].value : null;
-  state.verified = results[2].status === "fulfilled" ? results[2].value.signals : [];
+  state.signalsRead=results[2].status==="fulfilled";
+  state.verified = state.signalsRead ? results[2].value.signals||[] : [];
   // One operational MySQL view; show every stored measurement.
 
   // Styling and data selection use the same operational mode.
@@ -2243,7 +2275,7 @@ async function boot() {
       if(refresh.disabled)return;
       refresh.disabled=true;
       refresh.textContent="◌ Оновлення…";
-      try{await refreshSystemMetadata();await render();}
+      try{if(await refreshSystemMetadata())await render();}
       finally{
         refresh.disabled=false;
         refresh.textContent="↻ Оновити";
@@ -2260,6 +2292,9 @@ async function boot() {
   if(typeof window.setInterval==="function")window.setInterval(refreshOverviewInPlace,30000);
 }
 window.addEventListener("hashchange", () => { window.scrollTo?.(0,0); if(metadataReady)return render(); });
+// Restoring browser visibility refreshes live Overview without resetting the
+// selected archive cursor, range, open controls or any other route's form.
+document.addEventListener?.("visibilitychange",()=>{if(metadataReady&&!document.hidden)refreshOverviewInPlace();});
 boot();
 // An installable, network-only shell; never store authenticated telemetry.
 if(typeof navigator!=="undefined"&&navigator.serviceWorker&&window.isSecureContext){navigator.serviceWorker.register("/static/rakurs-sw.js",{scope:"/"}).catch(()=>{});}
