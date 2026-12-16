@@ -210,18 +210,20 @@ def persist(db, records, digest, filename, settings, uid, token, signer):
         return dict(summary, written=len(new))
 
 
-def handle_import(raw, digest):
-    name = request.headers.get('X-Import-Name', '')
-    from urllib.parse import unquote
-    try:
-        name = unquote(name, errors='strict')
-    except UnicodeError as exc:
-        raise InvalidFile("Некоректна назва файлу") from exc
+def handle_import(raw, digest, *, stored_name=None):
+    name = stored_name
+    if name is None:
+        from urllib.parse import unquote
+        try:
+            name = unquote(request.headers.get('X-Import-Name', ''), errors='strict')
+        except UnicodeError as exc:
+            raise InvalidFile("Некоректна назва файлу") from exc
     ext = name.rsplit('.', 1)[-1].lower()
     if (ext not in ('csv', 'xlsx', 'jsonl') or '.' not in name or len(name) > 200
             or re.search(r'[\\/\x00-\x1f\x7f]', name) or not 0 < len(raw) <= MAX_BYTES):
         raise InvalidFile("Потрібен файл CSV, XLSX або JSONL")
-    settings = [request.headers.get('X-Import-'+k, '') for k in ('Device', 'Column', 'Zone')]
+    settings = (['stored-jsonl'] if stored_name is not None else
+                [request.headers.get('X-Import-'+k, '') for k in ('Device', 'Column', 'Zone')])
     try:
         records = parse(raw, ext, settings)
     except InvalidFile:

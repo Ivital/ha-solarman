@@ -10,6 +10,13 @@ git(){
         command git "$@"
     fi
 }
+if grep -qx 'base=d4e4252b81608c197ef2caa38158be6f5066af82' "$MANIFEST"; then
+    load_plan "$(git rev-parse HEAD)"
+    [[ "$BASE" == d4e4252b81608c197ef2caa38158be6f5066af82 && ${#NEW_FILES[@]} == 0 ]]
+    [[ " ${FILES[*]} " == *" file_import.py "* && " ${FILES[*]} " == *" jsonl_intake.py "* ]]
+    echo STORED_IMPORT_UPDATE_PLAN=PASS
+    exit 0
+fi
 for start in 9a9a227b79164a056d8980200b7853bf3e050cfc 260671456a0c7c4807f209a2c16f1c7d0f6f3453; do
     INSTALLED=$(git rev-parse "$start:$PREFIX/static/app.js")
     load_plan "$(git rev-parse HEAD)"

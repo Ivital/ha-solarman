@@ -138,3 +138,58 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.send(data, token, **headers).json['written'], 1)
         self.assertEqual(self.db.execute('SELECT value_text,value_decimal FROM rakurs_import_values').fetchone(),
                          ('0000', None))
+
+    def stored(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import os
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = patch.dict(os.environ, RAKURS_JSONL_INBOX=temp.name)
+        env.start()
+        self.addCleanup(env.stop)
+        data = json.dumps(dict(device=2, frame_id=42, poll_id=41, field_id=2,
+                               mapping_revision='b'*64, raw_words=[9], value='9',
+                               text_value=None, at='2026-12-06 11:00:00.000123')).encode()
+        digest = hashlib.sha256(data).hexdigest()
+        response = self.client.post('/api/v1/jsonl-intake', data=data, content_type='application/x-ndjson',
+                                    headers={'X-CSRF-Token':'csrf', 'X-File-SHA256':digest,
+                                             'X-File-Name':'fixture.jsonl'})
+        self.assertEqual(response.status_code, 201)
+        return '/api/v1/jsonl-intake/'+digest+'/import', Path(temp.name)/digest, data
+
+    def test_from_storage(self):
+        url, folder, data = self.stored()
+        headers = {'X-CSRF-Token':'csrf', 'X-Import-Name':'spoof.csv'}
+        preview = self.client.post(url, headers=headers)
+        self.assertEqual(preview.json['new'], 1)
+        self.assertEqual(preview.headers['Cache-Control'], 'no-store')
+        self.assertEqual(self.count(), 0)
+        headers['X-Import-Confirm'] = preview.json['token']
+        self.assertEqual(self.send(data, preview.json['token'], **{'X-Import-Name':'fixture.jsonl'}).status_code, 422)
+        self.assertEqual(self.client.post(url, headers=headers).json['written'], 1)
+        self.assertEqual(self.client.post(url, headers=headers).status_code, 422)
+        self.assertEqual(self.count(), 1)
+        self.assertEqual(self.db.execute('SELECT filename FROM rakurs_import_batches').fetchone()[0], 'fixture.jsonl')
+        self.assertEqual((folder/'source.jsonl').read_bytes(), data)
+
+    def test_storage_integrity_before_commit(self):
+        url, folder, data = self.stored()
+        headers = {'X-CSRF-Token':'csrf'}
+        headers['X-Import-Confirm'] = self.client.post(url, headers=headers).json['token']
+        (folder/'source.jsonl').write_bytes(data.replace(b'42', b'43'))
+        self.assertEqual(self.client.post(url, headers=headers).status_code, 422)
+        (folder/'source.jsonl').write_bytes(data)
+        (folder/'receipt.json').write_text('{}')
+        self.assertEqual(self.client.post(url, headers=headers).status_code, 422)
+        self.assertEqual(self.count(), 0)
+
+    def test_storage_auth_and_missing(self):
+        url, folder, data = self.stored()
+        headers = {'X-CSRF-Token':'csrf'}
+        self.assertEqual(self.client.post(url).status_code, 403)
+        self.assertEqual(self.client.post(url, headers=headers, data=data).status_code, 400)
+        (folder/'source.jsonl').unlink()
+        self.assertEqual(self.client.post(url, headers=headers).status_code, 404)
+        self.app.config['ROLE'] = 'viewer'
+        self.assertEqual(self.client.post(url, headers=headers).status_code, 403)
