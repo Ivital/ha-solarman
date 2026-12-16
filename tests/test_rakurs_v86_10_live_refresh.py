@@ -47,7 +47,7 @@ if __name__ == "__main__":
                 devices:fixtureDevices,status:fixtureStatus,historyLoader:delayed,
                 historyRangeLoader:delayed,commonHistoryLoader:async(a,b)=>{
                   historyCalls++;
-                  if(holdHistory)await new Promise(r=>{window.releaseHistory=r;});
+                  if(holdHistory)await window.historyGate;
                   await new Promise(r=>setTimeout(r,250));
                   if(failHistory)throw Error("injected history failure");
                   const buckets=[];
@@ -81,8 +81,8 @@ if __name__ == "__main__":
             assert page.locator('[data-kpi=load] strong').inner_text()=="1,350 кВт"
             assert page.evaluate("frameCalls")==0
             assert page.evaluate("savedCard===document.querySelector('.rv7-chart-card') && savedSlider===document.querySelector('.rv7-time-control input[type=range]') && savedGraph===document.querySelector('.rv7-chart-box svg') && historyCalls===savedCalls")
-            assert page.evaluate("()=>{holdHistory=true;return advanceFixture(1.45)}")
-            page.wait_for_function("typeof releaseHistory==='function'")
+            assert page.evaluate("()=>{holdHistory=true;window.historyGate=new Promise(r=>{window.releaseHistory=r});return advanceFixture(1.45)}")
+            page.wait_for_function("historyCalls>savedCalls")
             assert page.locator('[data-kpi=load] strong').inner_text()=="1,450 кВт"
             assert page.evaluate("savedCard===document.querySelector('.rv7-chart-card') && savedGraph===document.querySelector('.rv7-chart-box svg') && savedSlider===document.querySelector('.rv7-time-control input[type=range]')")
             assert page.locator(".rv7-chart-status").count()==0
