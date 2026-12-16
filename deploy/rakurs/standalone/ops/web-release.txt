@@ -1,3 +1,6 @@
-base=2a6aaf877487b4712ef6d920b8eb1d74a39a9095
-app.py
-daily_report_cache.py
+base=6b83f16aeade2622bc4f45469a16a0a9bf071e8e
+static/app.js
+static/app-stable-20261124.js
+static/app-parallel-twin-20261125.js
+static/rakurs-v7.js
+templates/index.html
