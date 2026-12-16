@@ -10,7 +10,7 @@ Group=root
 WorkingDirectory=/opt/rakurs-import-dispatch
 Environment=RAKURS_MYSQL_REQUIRE_TLS=1
 Environment=RAKURS_MYSQL_CA_FILE=/etc/rakurs-import-dispatch/mysql-ca.pem
-Environment=PYTHONPATH=/opt/rakurs-import-dispatch/deploy/rakurs:/opt/rakurs-rollup/packages
+Environment=PYTHONPATH=/opt/rakurs-import-dispatch/deploy/rakurs:/opt/rakurs-import-worker/packages
 LoadCredential=dispatch-password:/etc/rakurs-import-dispatch/mysql_password
 ExecStart=/usr/bin/python3 -B -S -m standalone.import_dispatch
 UMask=0077
