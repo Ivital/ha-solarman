@@ -1,7 +1,7 @@
 USE rakurs;
 -- DBA-only migration, during maintenance before activating worker/API.
--- Definer must be a dedicated locked account with exact table privileges;
--- run with that DEFINER explicitly provisioned by the DBA. No auto startup DDL.
+-- Explicit locked definer; verify exact grants/account state before deployment.
+-- No auto startup DDL.
 CREATE TABLE IF NOT EXISTS rakurs_import_job_events (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   batch_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
@@ -17,15 +17,23 @@ CREATE TABLE IF NOT EXISTS rakurs_import_job_events (
   INDEX ix_import_events_batch (batch_sha256,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE USER IF NOT EXISTS 'rakurs_import_api_definer'@'localhost'
+  IDENTIFIED BY RANDOM PASSWORD ACCOUNT LOCK;
+GRANT SELECT ON rakurs.rakurs_import_batches TO 'rakurs_import_api_definer'@'localhost';
+GRANT SELECT ON rakurs.rakurs_import_values TO 'rakurs_import_api_definer'@'localhost';
+GRANT SELECT,INSERT,UPDATE,TRIGGER ON rakurs.rakurs_import_jobs TO 'rakurs_import_api_definer'@'localhost';
+GRANT SELECT,UPDATE,TRIGGER ON rakurs.rakurs_import_job_steps TO 'rakurs_import_api_definer'@'localhost';
+GRANT SELECT,INSERT ON rakurs.rakurs_import_job_events TO 'rakurs_import_api_definer'@'localhost';
+
 DELIMITER //
-CREATE TRIGGER rakurs_import_job_insert_event AFTER INSERT ON rakurs_import_jobs
+CREATE DEFINER='rakurs_import_api_definer'@'localhost' TRIGGER rakurs_import_job_insert_event AFTER INSERT ON rakurs_import_jobs
 FOR EACH ROW
 BEGIN
   INSERT INTO rakurs_import_job_events
   (batch_sha256,event_kind,phase,state,attempt,error_code,created_utc)
   VALUES (NEW.batch_sha256,'job',NEW.phase,NEW.state,NEW.attempt,NEW.error_code,UTC_TIMESTAMP(6));
 END//
-CREATE TRIGGER rakurs_import_job_update_event AFTER UPDATE ON rakurs_import_jobs
+CREATE DEFINER='rakurs_import_api_definer'@'localhost' TRIGGER rakurs_import_job_update_event AFTER UPDATE ON rakurs_import_jobs
 FOR EACH ROW
 BEGIN
   IF OLD.phase<>NEW.phase OR OLD.state<>NEW.state OR OLD.attempt<>NEW.attempt
@@ -35,14 +43,14 @@ BEGIN
     VALUES (NEW.batch_sha256,'job',NEW.phase,NEW.state,NEW.attempt,NEW.error_code,UTC_TIMESTAMP(6));
   END IF;
 END//
-CREATE TRIGGER rakurs_import_step_insert_event AFTER INSERT ON rakurs_import_job_steps
+CREATE DEFINER='rakurs_import_api_definer'@'localhost' TRIGGER rakurs_import_step_insert_event AFTER INSERT ON rakurs_import_job_steps
 FOR EACH ROW
 BEGIN
   INSERT INTO rakurs_import_job_events
   (batch_sha256,event_kind,phase,state,local_day,subsystem,attempt,error_code,created_utc)
   VALUES (NEW.batch_sha256,'step','refresh',NEW.state,NEW.local_day,NEW.subsystem,NEW.attempt,NEW.error_code,UTC_TIMESTAMP(6));
 END//
-CREATE TRIGGER rakurs_import_step_update_event AFTER UPDATE ON rakurs_import_job_steps
+CREATE DEFINER='rakurs_import_api_definer'@'localhost' TRIGGER rakurs_import_step_update_event AFTER UPDATE ON rakurs_import_job_steps
 FOR EACH ROW
 BEGIN
   IF OLD.state<>NEW.state OR OLD.attempt<>NEW.attempt OR NOT (OLD.error_code <=> NEW.error_code) THEN
@@ -52,7 +60,7 @@ BEGIN
   END IF;
 END//
 
-CREATE PROCEDURE rakurs_import_job_mutate(
+CREATE DEFINER='rakurs_import_api_definer'@'localhost' PROCEDURE rakurs_import_job_mutate(
   IN p_actor BIGINT UNSIGNED, IN p_batch VARCHAR(64) CHARACTER SET ascii,
   IN p_action VARCHAR(16) CHARACTER SET ascii, IN p_plan VARCHAR(64) CHARACTER SET ascii)
 SQL SECURITY DEFINER
@@ -124,7 +132,7 @@ BEGIN
   SELECT batch_sha256,phase,state FROM rakurs_import_jobs WHERE batch_sha256=p_batch AND requested_by=p_actor;
 END//
 
-CREATE PROCEDURE rakurs_import_job_read(
+CREATE DEFINER='rakurs_import_api_definer'@'localhost' PROCEDURE rakurs_import_job_read(
   IN p_actor BIGINT UNSIGNED, IN p_batch VARCHAR(64) CHARACTER SET ascii, IN p_after BIGINT UNSIGNED)
 SQL SECURITY DEFINER
 READS SQL DATA
