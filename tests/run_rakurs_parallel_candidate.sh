@@ -12,10 +12,13 @@ trap 'rm -rf -- "$WORK"' EXIT
 git show "$BASE:deploy/rakurs/standalone/app.py" > "$WORK/base.py"
 git show "$SHA:deploy/rakurs/standalone/app.py" > "$WORK/candidate.py"
 git show "$SHA:tests/manual_rakurs_parallel_candidate.py" > "$WORK/probe.py"
+git show "$BASE:deploy/rakurs/standalone/gen_history.py" > "$WORK/base-gen.py"
+git show "$SHA:deploy/rakurs/standalone/gen_history.py" > "$WORK/candidate-gen.py"
 chmod 755 "$WORK"
 chmod 644 "$WORK/"*.py
 sudo -v
 sudo cmp "$WORK/base.py" /opt/rakurs/standalone/app.py
+sudo cmp "$WORK/base-gen.py" /opt/rakurs/standalone/gen_history.py
 echo INSTALLED_BACKEND_BASELINE=PASS
 echo "CANDIDATE_SHA=$SHA"
 sudo bash -c '
@@ -30,5 +33,5 @@ sudo bash -c '
         esac
     done < "/proc/$PID/environ"
     exec runuser -u rakurs -- env "${ARGS[@]}" PYTHONPATH=/opt/rakurs \
-        /var/lib/rakurs/.venv/bin/python -u "$1/probe.py" "$1/candidate.py"
+        /var/lib/rakurs/.venv/bin/python -u "$1/probe.py" "$1/candidate.py" "$1/candidate-gen.py"
 ' bash "$WORK"
