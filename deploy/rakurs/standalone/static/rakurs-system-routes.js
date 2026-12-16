@@ -1,6 +1,27 @@
 "use strict";
 /* Route-local UI; uses the existing authenticated API and injected helpers. */
 (function(root){
+function reviewJsonl(input) {
+  const lines=input.replace(/^\uFEFF/,"").split(/\r?\n/);
+  if(lines.at(-1)==="")lines.pop();
+  if(lines.length>100000)throw Error("Ліміт рядків");
+  const errors=[],fields=new Map();let valid=0,invalid=0;
+  const reject=(line,reason)=>{invalid++;if(errors.length<20)errors.push({line,reason});};
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i];
+    if(!line.trim()){reject(i+1,"Порожній рядок");continue;}
+    if(line.length>1048576){reject(i+1,"Завеликий рядок");continue;}
+    let row;
+    try{row=JSON.parse(line);}catch(_){reject(i+1,"Некоректний JSON");continue;}
+    if(row===null||typeof row!=="object"||Array.isArray(row)){reject(i+1,"Очікується JSON-об’єкт");continue;}
+    valid++;
+    for(const key of Object.keys(row)){
+      if(fields.has(key))fields.set(key,fields.get(key)+1);
+      else if(fields.size<1000)fields.set(key,1);
+    }
+  }
+  return {lines:lines.length,valid,invalid,errors,fields:Array.from(fields,([key,count])=>({key,count})).sort((a,b)=>b.count-a.count).slice(0,30)};
+}
   function create({main,state,api,current,addStatusMessage,section,panel,element,add,time,createEmpty,displayDeviceKey,deviceLabel,settingsField,message,fetchInitialStatus}){
 async function renderTable(path, sectionName, headings, fields, cycle) {
   addStatusMessage();
@@ -114,7 +135,121 @@ function pollingState(cfg){
   return "Увімкнено · стан циклу не підтверджено";
 }
 
+
+async function renderJsonlReview(cycle){
+  section("Приймання JSONL","Локальна перевірка і приватне серверне сховище · без запису до MySQL");
+  if(state.role!=="admin"){
+    main.appendChild(createEmpty("Потрібні права адміністратора","Увійдіть з адміністративним обліковим записом."));return;
+  }
+  const box=panel("Файл JSONL","Спочатку перевірте файл у браузері, потім окремо підтвердьте приймання на сервер.");
+  box.className+=" settings-panel";
+  const controls=element("div","settings-fields"),label=element("label","settings-field"),picker=element("input","");
+  picker.type="file";picker.accept=".jsonl,application/x-ndjson";picker.setAttribute("aria-label","Вибрати файл JSONL");
+  add(label,element("span","","Файл до 20 МіБ"),picker);controls.appendChild(label);box.appendChild(controls);
+  const result=element("div","");result.setAttribute("aria-live","polite");box.appendChild(result);
+  box.appendChild(element("p","subtle","Перевіряється лише формат файлу. Відповідність архіву, унікальність вимірювань і можливість імпорту не підтверджуються. Запис до БД відсутній."));
+  main.appendChild(box);
+  const history=panel("Історія приймання","Звірка числових сигналів: формат rakurs.signal-audit.v1, до 1000 рядків. Не є дозволом на імпорт.");
+  main.appendChild(history);
+  async function refreshHistory(){
+    try{
+      const response=await api("/jsonl-intake");if(!current(cycle))return;
+      const previous=history.querySelector(".jsonl-history");if(previous)previous.remove();
+      const list=element("ul","jsonl-history");
+      for(const receipt of response.receipts||[]){
+        const item=element("li","",receipt.filename+" · "+receipt.rows+" рядків · "+receipt.received_at_utc+" · SHA-256 "+receipt.sha256);
+        if(/^[0-9a-f]{64}$/.test(receipt.sha256)&&receipt.rows<=1000){
+          const check=element("button","settings-save","Звірити числові сигнали");
+          check.type="button";const report=element("p","subtle","");report.setAttribute("aria-live","polite");
+          add(item,check,report);
+          check.addEventListener("click",async()=>{
+            if(check.disabled||!current(cycle))return;check.disabled=true;report.textContent="Звірка…";
+            try{
+              const r=await api("/jsonl-intake/"+receipt.sha256+"/reconcile");
+              if(current(cycle))report.textContent="Збіги: "+r.matched+" · Відсутні: "+r.missing+" · Конфлікти: "+r.conflicting+" · Походження не підтверджено. Записів у БД: 0.";
+            }catch(error){if(current(cycle))report.textContent=error.message||"Звірка недоступна";}
+            finally{if(current(cycle))check.disabled=false;}
+          });
+        }
+        list.appendChild(item);
+      }
+      if(!list.childNodes.length)list.appendChild(element("li","","Файлів ще немає."));history.appendChild(list);
+    }catch(_){if(current(cycle)&&!history.querySelector(".jsonl-history"))history.appendChild(element("p","jsonl-history parallel-warning","Сховище приймання недоступне."));}
+  }
+  refreshHistory();
+  const schemaPane=panel("Сумісність структури MySQL","Тільки метадані таблиць. Не є підтвердженням готовності до імпорту.");
+  const schemaResult=element("div","");
+  schemaResult.setAttribute("aria-live","polite");
+  const schemaButton=element("button","settings-save","Перевірити структуру архіву");
+  schemaButton.type="button";add(schemaPane,schemaButton,schemaResult);main.appendChild(schemaPane);
+  schemaButton.addEventListener("click",async()=>{
+    if(schemaButton.disabled||!current(cycle))return;
+    schemaButton.disabled=true;schemaResult.textContent="Перевірка…";
+    try{
+      const report=await api("/jsonl-intake/schema");if(!current(cycle))return;
+      schemaResult.replaceChildren(element("p","subtle","Таблиць із видимими обов’язковими колонками: "+report.visible+" / "+report.expected));
+      const list=element("ul","");
+      const labels={visible:"Видима",not_visible:"Відсутня або недоступна",incompatible:"Несумісна структура"};
+      for(const item of report.tables||[]){
+        list.appendChild(element("li","",item.table+" · "+(labels[item.state]||"Невідомо")+
+          (item.missing_columns?.length?" · відсутні/невидимі колонки: "+item.missing_columns.join(", "):"")));
+      }
+      schemaResult.appendChild(list);
+      schemaResult.appendChild(element("p","subtle","Вміст вимірювань не зіставлявся; запис до MySQL відсутній."));
+    }catch(_){if(current(cycle))schemaResult.textContent="Не вдалося прочитати метадані архіву.";}
+    finally{if(current(cycle))schemaButton.disabled=false;}
+  });
+  let generation=0;
+  picker.addEventListener("change",async()=>{
+    const token=++generation,file=picker.files?.[0];result.replaceChildren();
+    if(!file)return;
+    if(!/\.jsonl$/i.test(file.name)||file.size>20*1024*1024||file.size===0){
+      result.appendChild(element("p","parallel-warning","Потрібен непорожній файл .jsonl до 20 МіБ."));return;
+    }
+    result.appendChild(element("p","subtle","Перевірка файлу…"));
+    try{
+      const bytes=await file.arrayBuffer();
+      const digest=await window.crypto.subtle.digest("SHA-256",bytes);
+      const hash=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
+      const r=reviewJsonl(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+      if(!current(cycle)||generation!==token)return;
+      result.replaceChildren();
+      const info=element("div","kv");
+      for(const [name,value] of [["Файл",file.name],["Байтів",file.size],["Рядків",r.lines],["Коректних об’єктів",r.valid],["Некоректних рядків",r.invalid]]){
+        const item=element("div","");add(item,element("strong","",String(value)),element("small","",name));info.appendChild(item);
+      }
+      result.appendChild(info);
+      const hashText=element("p","subtle","SHA-256: "+hash);hashText.style.overflowWrap="anywhere";result.appendChild(hashText);
+      result.appendChild(element("p",r.invalid||!r.valid?"parallel-warning":"subtle",r.invalid||!r.valid?"Синтаксична перевірка не пройдена.":"Формат перевірено. База не змінена."));
+      if(r.valid&&!r.invalid&&state.csrf){
+        const upload=element("button","settings-save","Прийняти файл на сервер");upload.type="button";result.appendChild(upload);
+        const feedback=element("p","subtle","");result.appendChild(feedback);
+        upload.addEventListener("click",async()=>{
+          if(upload.disabled||generation!==token||!current(cycle))return;upload.disabled=true;picker.disabled=true;
+          try{
+            const response=await fetch("/api/v1/jsonl-intake",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-ndjson","X-CSRF-Token":state.csrf,"X-File-SHA256":hash,"X-File-Name":encodeURIComponent(file.name)},body:file});
+            if(!current(cycle)||generation!==token)return;
+            const payload=await response.json().catch(()=>({}));
+            if(!response.ok)throw Error(payload.error||"Приймання не виконано ("+response.status+")");
+            feedback.textContent="Файл прийнято в приватне сховище. Запису до MySQL не було.";await refreshHistory();
+          }catch(error){if(current(cycle)&&generation===token){feedback.textContent=error.message;upload.disabled=false;}}
+          finally{if(current(cycle)&&generation===token)picker.disabled=false;}
+        });
+      }
+      if(r.errors.length){const list=element("ul","");for(const e of r.errors)list.appendChild(element("li","","Рядок "+e.line+": "+e.reason));result.appendChild(list);}
+      if(r.fields.length){result.appendChild(element("h3","","Поля (до 30 найчастіших)"));const list=element("ul","");for(const f of r.fields)list.appendChild(element("li","",f.key.slice(0,200)+": "+f.count));result.appendChild(list);}
+    }catch(_){
+      if(current(cycle)&&generation===token)result.replaceChildren(element("p","parallel-warning","Не вдалося перевірити файл: UTF-8, ліміт рядків або SHA-256."));
+    }
+  });
+}
+
 async function renderSettings(cycle) {
+  if(state.role==="admin"){
+    const intake=panel("Приймання JSONL","Попередня перевірка файлів без зміни архіву.");
+    const link=element("a","parallel-open-link","Відкрити приймання JSONL");link.href="#/jsonl-review";
+    intake.appendChild(link);main.appendChild(intake);
+  }
   section("Керування інверторами та опитуванням",
     "Налаштування зберігаються в MySQL · лише читання FC03/FC04");
   let cfg;
@@ -492,7 +627,7 @@ async function renderSystem(cycle) {
   await renderTable("/devices", "Реєстр пристроїв", ["Ключ", "Тип", "Модель", "Зареєстровано"],
     ["device_key", "kind", "model", "commissioned_at_utc"], cycle);
 }
-    return Object.freeze({renderSystem,renderSettings});
+    return Object.freeze({renderSystem,renderSettings,renderJsonlReview});
   }
-  root.RakursSystemRoutes=Object.freeze({create});
+  root.RakursSystemRoutes=Object.freeze({create,reviewJsonl});
 })(window);

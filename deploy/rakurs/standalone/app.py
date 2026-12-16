@@ -6698,6 +6698,10 @@ def modbus_fields():
 from .config_api import register as register_config_api
 register_config_api(app, rows=rows, one=one, conn=conn)
 
+# JSONL file intake is filesystem-only and uses the existing authorization.
+from .jsonl_intake import register as register_jsonl_intake
+register_jsonl_intake(app, rows=rows)
+
 # Register MySQL-backed authorization after all application routes exist.
 from .auth import init_auth
 init_auth(app, lambda sql, params=(): one(sql, params), lambda: conn())
