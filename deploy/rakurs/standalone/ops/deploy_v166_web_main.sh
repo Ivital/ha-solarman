@@ -43,6 +43,13 @@ load_plan(){
     for entry in "${FILES[@]}"; do
         case "$entry" in
             file_import.py)
+                if gituser cat-file -e "$BASE:$PREFIX/$entry" 2>/dev/null; then
+                    [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'M\t'"$PREFIX/$entry" ]]
+                    for change in "$BASE" "$target"; do
+                        [[ "$(gituser ls-tree "$change" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
+                    done
+                    continue
+                fi
                 [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'A\t'"$PREFIX/$entry" ]]
                 [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
                 NEW_FILES+=("$entry")
@@ -312,7 +319,7 @@ trap 'exit 143' TERM
 for f in "${FILES[@]}"; do
     mkdir -p "$WORK/base/$(dirname "$f")" "$WORK/new/$(dirname "$f")"
     gituser show "$EXPECTED:$PREFIX/$f" > "$WORK/new/$f"
-    if [[ "$f" == file_import.py || "$BASE" == cb7db9e5e9bbcec006903d4fbe16d16b6d30fb60 && ( "$f" == counter_boundary_ledger.py || "$f" == counter_boundary_reader.py ) ]]; then
+    if [[ " ${NEW_FILES[*]} " == *" $f "* || "$BASE" == cb7db9e5e9bbcec006903d4fbe16d16b6d30fb60 && ( "$f" == counter_boundary_ledger.py || "$f" == counter_boundary_reader.py ) ]]; then
         [[ ! -e "$WEB/$f" && ! -L "$WEB/$f" ]]
         /var/lib/rakurs/.venv/bin/python -c 'import sys; p=sys.argv[1]; compile(open(p,"rb").read(),p,"exec")' "$WORK/new/$f"
         continue

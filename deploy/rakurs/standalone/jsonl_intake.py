@@ -357,6 +357,40 @@ def register(app, *, rows):
         except Exception:
             return _error("Історія недоступна. Перевірте налаштування імпорту MySQL", 503)
 
+    @app.post("/api/v1/jsonl-intake/<digest>/import")
+    def stored_file_import(digest):
+        if g.get("rakurs_user", {}).get("role") != "admin":
+            return _error("Тільки адміністратор RAKURS", 403)
+        token = session.get("csrf", "")
+        supplied = request.headers.get("X-CSRF-Token", "")
+        if not token or not supplied.isascii() or not hmac.compare_digest(token, supplied):
+            return _error("Недійсний CSRF токен", 403)
+        if not DIGEST.fullmatch(digest) or request.content_length or request.get_data(cache=False):
+            return _error("Потрібен SHA-256 збереженого файлу без вкладення", 400)
+        from .file_import import handle_import
+        try:
+            root = _inbox()
+            receipt = json.loads(_read_received(root, digest, "receipt.json", 4096),
+                                 object_pairs_hook=_unique)
+            if (not isinstance(receipt, dict) or receipt.get("sha256") != digest
+                    or receipt.get("state") != "received_only"
+                    or not isinstance(receipt.get("filename"), str)
+                    or not receipt["filename"].lower().endswith(".jsonl")):
+                return _error("Не підтверджено квитанцію файлу", 422)
+            raw = _read_received(root, digest, "source.jsonl", MAX_BYTES)
+            if (receipt.get("bytes") != len(raw)
+                    or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), digest)):
+                return _error("Збережений файл змінився. Імпорт заблоковано", 422)
+            return handle_import(raw, digest, stored_name=receipt["filename"])
+        except FileNotFoundError:
+            return _error("Файл або квитанцію не знайдено", 404)
+        except InvalidFile as exc:
+            return _error(str(exc), 422)
+        except (ValueError, RecursionError):
+            return _error("Некоректна квитанція файлу", 422)
+        except OSError:
+            return _error("Сховище приймання недоступне", 503)
+
     @app.post("/api/v1/jsonl-intake")
     def jsonl_intake_upload():
         if g.get("rakurs_user", {}).get("role") != "admin":
@@ -407,12 +441,12 @@ def register(app, *, rows):
 
     @app.after_request
     def jsonl_intake_audit(response):
-        if request.endpoint in {"file_import_history", "jsonl_intake_upload", "jsonl_intake_history", "jsonl_intake_schema", "jsonl_intake_reconcile"}:
+        if request.endpoint in {"stored_file_import", "file_import_history", "jsonl_intake_upload", "jsonl_intake_history", "jsonl_intake_schema", "jsonl_intake_reconcile"}:
             response.headers["Cache-Control"] = "no-store"
             if request.method == "POST":
                 status = response.status_code
                 event = "jsonl_file_intake"
-                if request.args.get("action") == "import":
+                if request.endpoint == "stored_file_import" or request.args.get("action") == "import":
                     event = "file_import_commit" if request.headers.get("X-Import-Confirm") else "file_import_preview"
                 audit_event(event, "success" if 200 <= status < 300 else
                             "denied" if status < 500 else "error", status=status)

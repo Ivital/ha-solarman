@@ -177,6 +177,47 @@ async function renderJsonlReview(cycle){
   }
   picker.addEventListener("change",resetPlan);
   for(const field of [device,column,zone])field.addEventListener("input",resetPlan);
+  function showImport(response,r,name,report,apply){
+      if(!response.ok||!r.total)throw Error(r.error||"Не вдалося отримати результат. Перевірте історію імпортів.");
+      report.replaceChildren(element("p","",name+" · Deye #"+r.devices.join(", #")+" · "+r.first+" — "+r.last),
+        element("p","","Вимірювань: "+r.total+" · Нових: "+r.new+" · Дублікатів: "+r.duplicates+" · Конфліктів: "+r.conflicts));
+      if(r.written){
+        report.appendChild(element("strong","","Записано в MySQL: "+r.written));refreshImports();return;
+      }
+      for(const [d,t,k,v] of r.examples)report.appendChild(element("p","subtle","#"+d+" · "+t+" · "+k+" = "+v));
+      if(r.token){
+        apply.textContent="Імпортувати в MySQL ("+r.new+")";apply.hidden=false;return r.token;
+      }else report.appendChild(element("p","parallel-warning",r.conflicts?"Конфлікт значень. Запис заблоковано.":"Нових вимірювань немає."));
+  }
+  function storedImport(item,receipt){
+    const check=element("button","settings-save","Перевірити перед імпортом");
+    const confirm=element("button","settings-save","Підтвердити імпорт");
+    const output=element("div","");
+    output.setAttribute("aria-live","polite");
+    check.type=confirm.type="button";confirm.hidden=true;
+    const controls=element("div","");
+    add(controls,check,output,confirm);item.appendChild(controls);
+    let ticket="";
+    async function submit(write){
+      if(check.disabled||!current(cycle)||!item.isConnected||(write&&!ticket))return;
+      const headers={"X-CSRF-Token":state.csrf};
+      if(write)headers["X-Import-Confirm"]=ticket;
+      ticket="";confirm.hidden=true;check.disabled=true;
+      output.textContent=write?"Запис у MySQL…":"Перевірка збереженого файлу…";
+      try{
+        const response=await fetch("/api/v1/jsonl-intake/"+receipt.sha256+"/import",
+          {method:"POST",credentials:"same-origin",headers});
+        const r=await response.json().catch(()=>({}));
+        if(!current(cycle))return;
+        ticket=showImport(response,r,receipt.filename,output,confirm)||"";
+        if(r.written){check.hidden=true;confirm.hidden=true;}
+      }catch(e){
+        if(current(cycle)){output.textContent=e.message;if(write)refreshImports();}
+      }finally{check.disabled=false;}
+    }
+    check.onclick=()=>submit(false);
+    confirm.onclick=()=>submit(true);
+  }
   async function submitImport(confirm){
     const file=picker.files?.[0],id=revision,token=confirm?plan:"";
     if(!file||preview.disabled||(confirm&&!token))return;
@@ -198,16 +239,7 @@ async function renderJsonlReview(cycle){
       const response=await fetch("/api/v1/jsonl-intake?action=import",{method:"POST",credentials:"same-origin",headers,body:file});
       const r=await response.json().catch(()=>({}));
       if(!current(cycle)||id!==revision)return;
-      if(!response.ok||!r.total)throw Error(r.error||"Не вдалося отримати результат. Перевірте історію імпортів.");
-      report.replaceChildren(element("p","",file.name+" · Deye #"+r.devices.join(", #")+" · "+r.first+" — "+r.last),
-        element("p","","Вимірювань: "+r.total+" · Нових: "+r.new+" · Дублікатів: "+r.duplicates+" · Конфліктів: "+r.conflicts));
-      if(r.written){
-        report.appendChild(element("strong","","Записано в MySQL: "+r.written));refreshImports();return;
-      }
-      for(const [d,t,k,v] of r.examples)report.appendChild(element("p","subtle","#"+d+" · "+t+" · "+k+" = "+v));
-      if(r.token){
-        plan=r.token;apply.textContent="Імпортувати "+r.new+" вимірювань у MySQL";apply.hidden=false;
-      }else report.appendChild(element("p","parallel-warning",r.conflicts?"Конфлікт значень. Запис заблоковано.":"Нових вимірювань немає."));
+      plan=showImport(response,r,file.name,report,apply)||"";
     }catch(e){
       if(current(cycle)&&id===revision){report.textContent=e.message;if(confirm)refreshImports();}
     }finally{
@@ -219,7 +251,7 @@ async function renderJsonlReview(cycle){
   const result=element("div","");result.setAttribute("aria-live","polite");box.appendChild(result);
   box.appendChild(element("p","subtle","До 50 000 вимірювань. У таблиці перший рядок містить назви стовпців з одиницями. Один файл на інвертор. CSV у UTF-8, XLSX з одним аркушем без формул."));
   add(main,box,batchLog);
-  const history=panel("Приватне сховище JSONL","Звірка числових сигналів: формат rakurs.signal-audit.v1, до 1000 рядків. Не є дозволом на імпорт.");
+  const history=panel("Приватне сховище JSONL","Перевірте збережений файл без повторного завантаження. Запис у MySQL потребує окремого підтвердження.");
   main.appendChild(history);
   async function refreshHistory(){
     try{
@@ -227,9 +259,11 @@ async function renderJsonlReview(cycle){
       const previous=history.querySelector(".jsonl-history");if(previous)previous.remove();
       const list=element("ul","jsonl-history");
       for(const receipt of response.receipts||[]){
-        const item=element("li","",receipt.filename+" · "+receipt.rows+" рядків · "+receipt.received_at_utc+" · SHA-256 "+receipt.sha256);
+        const item=element("li","",receipt.filename+" · Рядків: "+receipt.rows+" · "+receipt.received_at_utc+" · SHA-256 "+receipt.sha256);
+        item.style.overflowWrap="anywhere";
+        if(/^[0-9a-f]{64}$/.test(receipt.sha256)&&receipt.rows<=50000)storedImport(item,receipt);
         if(/^[0-9a-f]{64}$/.test(receipt.sha256)&&receipt.rows<=1000){
-          const check=element("button","settings-save","Звірити числові сигнали");
+          const check=element("button","settings-save","Звірити сигнали (signal-audit.v1)");
           check.type="button";const report=element("p","subtle","");report.setAttribute("aria-live","polite");
           add(item,check,report);
           check.addEventListener("click",async()=>{
