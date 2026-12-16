@@ -864,8 +864,12 @@
     }
    const frameToken=++frameRevision,selectedStamp=chosenTime;
    if(explicitSelection&&typeof onFrame==="function"){
+    // Keep strict plot coordinates exact. A typed minute may also select
+    // the exact completion timestamp of a verified packet in that report.
+    const priorPair=activePaired?M.archivePairAt(activePairReport,selectedStamp,"prior"):null;
     const pairContext={requested:typeof config.pairedHistoryLoader==="function",strict:activePaired,
-      pair:activePaired?(M.archivePairAt(activePairReport,selectedStamp)||M.archivePairAt(activePairReport,selectedStamp,"prior")):null};
+      pair:activePaired?(M.archivePairAt(activePairReport,selectedStamp)||
+       (priorPair&&M.historyMicros(priorPair.lastAt)===M.historyMicros(selectedStamp)?priorPair:null)):null};
     paintFrameCards(onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired),typeof config.frameLoader==="function",pairContext));
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
