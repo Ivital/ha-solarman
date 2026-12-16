@@ -51,9 +51,44 @@ finally:
     db.close()
 print('IMPORT_TLS_TABLES_AND_GRANTS=PASS')
 PY
-if ! "$PY" -I -B -c 'import openpyxl, defusedxml; assert openpyxl.DEFUSEDXML and openpyxl.__version__=="3.1.5" and defusedxml.__version__=="0.7.1"' 2>/dev/null; then
-    "$PY" -I -m pip install --only-binary=:all: openpyxl==3.1.5 defusedxml==0.7.1
+check_import_xlsx(){
+    runuser -u rakurs -- "$PY" -I -B - <<'CHECK_XLSX'
+from io import BytesIO
+from importlib.metadata import version
+import openpyxl
+from openpyxl.xml import DEFUSEDXML
+from defusedxml.ElementTree import fromstring
+from et_xmlfile import xmlfile
+
+if not DEFUSEDXML or not openpyxl.DEFUSEDXML:
+    raise SystemExit('XLSX_XML_PROTECTION_DISABLED')
+for name, expected in [('openpyxl', '3.1.5'), ('defusedxml', '0.7.1'), ('et-xmlfile', '2.0.0')]:
+    if version(name) != expected:
+        raise SystemExit('XLSX_VERSION_MISMATCH=' + name)
+buf = BytesIO()
+book = openpyxl.Workbook()
+book.active.append(['PV', 0])
+book.save(buf)
+buf.seek(0)
+loaded = openpyxl.load_workbook(buf, read_only=True, keep_links=False)
+try:
+    if next(loaded.active.values) != ('PV', 0):
+        raise SystemExit('XLSX_ROUNDTRIP_FAILED')
+finally:
+    loaded.close()
+CHECK_XLSX
+}
+if ! check_import_xlsx >/dev/null 2>&1; then
+    echo IMPORT_XLSX_REPAIR=START
+    # The surrounding 077 protects passwords. Only public package files
+    # need to be readable by the unprivileged web service.
+    (
+        umask 022
+        "$PY" -I -m pip install --only-binary=:all: --force-reinstall --no-deps \
+            openpyxl==3.1.5 defusedxml==0.7.1 et-xmlfile==2.0.0
+    )
+    check_import_xlsx
 fi
-runuser -u rakurs -- "$PY" -I -B -c 'import openpyxl; assert openpyxl.DEFUSEDXML'
+echo IMPORT_XLSX_AS_RAKURS=PASS
 if [[ -n "$TEMP" ]]; then ln "$TEMP" "$TARGET"; fi
 echo IMPORT_PREPARED=PASS

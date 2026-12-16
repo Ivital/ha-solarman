@@ -142,6 +142,11 @@ if [[ "${1:-}" != --root ]]; then
         "$BASE"|"$EXPECTED") ;;
         260671456a0c7c4807f209a2c16f1c7d0f6f3453)
             [[ "$BASE" == 9a9a227b79164a056d8980200b7853bf3e050cfc && " ${NEW_FILES[*]} " == *" file_import.py "* ]] ;;
+        ea15ebb1e8635966c46221d94c5516ec85329a71)
+            # The initial import release advanced the checkout before
+            # dependency preparation failed. Keep the installed file gate.
+            [[ " ${NEW_FILES[*]} " == *" file_import.py "* ]]
+            [[ "$(git rev-parse "$EXPECTED^")" == "$(git rev-parse HEAD)" ]] ;;
         *) echo UNEXPECTED_LOCAL_HEAD; exit 1 ;;
     esac
     for RUN in "$RELEASE_RUN" "$INFRA_RUN"; do
