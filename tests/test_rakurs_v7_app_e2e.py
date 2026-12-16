@@ -361,6 +361,8 @@ class Handler(BaseHTTPRequestHandler):
                     if mode=="prior" and scenario=="minute-prior":
                         requested=datetime.fromisoformat(at.replace("Z","+00:00"))
                         stamp=requested.replace(hour=(requested.hour//2)*2,minute=0,second=0,microsecond=0).isoformat(timespec="microseconds").replace("+00:00","Z")
+                    if mode=="prior" and scenario=="minute-pair-boundary":
+                        stamp="2026-11-24T10:30:57.611526Z" if i==1 else "2026-11-24T10:30:58.346738Z"
                     if lag:
                         stamp=(datetime.fromisoformat(at.replace("Z","+00:00"))-timedelta(seconds=lag)).isoformat(timespec="microseconds").replace("+00:00","Z")
                     values[k]={**v,"observed_at_utc":stamp}
@@ -942,6 +944,30 @@ class Handler(BaseHTTPRequestHandler):
                                    "estimated":True,"aggregation_verified":False,"frame_ids":[1,2,3,4],
                                    "devices":devices,"totals":{"pv_power":3,"load_power":6,"grid_power":-1.5,"battery_power":.75},
                                    "generator_power_master":{"value":1234,"unit":"W","frame_id":1,"mapping_revision":"a"*64,"observed_at_utc":utc(t)} if i==0 else None})
+            if scenario=="minute-pair-boundary":
+                # Reproduce the live 16 December failure: both core reads fit,
+                # but two supplemental frames finish beyond the newest raw field.
+                t=datetime.fromisoformat("2026-11-24T10:30:57.611526+00:00")
+                t2=datetime.fromisoformat("2026-11-24T10:30:58.346738+00:00")
+                last=datetime.fromisoformat("2026-11-24T10:30:59.526284+00:00")
+                if start<=t<=end:
+                    batch="v100p_"+"f"*32
+                    if last>end:
+                        points.append(dict(batch_id=batch,at=utc(t),state="boundary_incomplete",
+                                           devices=[],totals=None,aggregation_verified=False))
+                    else:
+                        devices=[]
+                        for d,stamp,vals in [(1,t,(503,2386,0,1970,87)),(2,t2,(880,2408,0,1663,87))]:
+                            channels={k:{"value":v,"unit":"%" if k=="battery_soc" else "W",
+                                         "frame_id":d,"mapping_revision":"a"*64,"observed_at_utc":utc(stamp)}
+                                      for k,v in zip(("pv_power","load_power","grid_power","battery_power","battery_soc"),vals)}
+                            devices.append({"device_id":d,"channels":channels})
+                        points.append(dict(batch_id=batch,at=utc(t),last_at=utc(last),state="available",
+                            capture_layout="wide_v100",wire_verified=True,estimated=True,aggregation_verified=False,
+                            frame_ids=[1,2,3,4],devices=devices,
+                            totals=dict(pv_power=1.383,load_power=4.794,grid_power=0,battery_power=3.633),
+                            generator_power_master=dict(value=0,unit="W",frame_id=1,
+                                mapping_revision="a"*64,observed_at_utc=utc(t))))
             complete=sum(p["state"]=="available" for p in points)
             self.reply({"scope":"physical_paired_history","method":"physical_batch_v1","time_axis":"first_request_utc",
                         "start":utc(start),"end":utc(end),"aggregation_verified":False,"physical_loss_verified":False,
@@ -2153,6 +2179,31 @@ def run():
                 assert attempts["snapshot"]==snapshot_count,attempts
                 assert page.evaluate("RakursProductCharts.getCursor()")==cursor
                 print("RAKURS_SPA_ARCHIVE_CURSOR_AND_TRANSIENT_RETRY=PASS")
+                # Reproduce production minute selection when the newest decoded
+                # field is earlier than completion of the same four-frame batch.
+                page.unroute("**/api/v1/parallel/snapshot?*",transient_read)
+                page.unroute("**/api/v1/parallel/frame?*",transient_read)
+                server.scenario="minute-pair-boundary"
+                minute.fill("2026-11-24T12:30")
+                page.locator("#archive-minute-form button").click()
+                completed="2026-11-24T10:30:59.526284Z"
+                def assert_completed_packet():
+                    page.wait_for_function("t=>RakursProductCharts.getCursor()===t && document.querySelector('.rv7-status-date')?.title==='Вибрана координата UTC: '+t && document.querySelector('.rv7-frame-balance')?.dataset.state==='available'",arg=completed,timeout=20000)
+                    assert page.locator(".rv7-frame-balance").get_attribute("data-batch-id") is None
+                    kpis=page.locator(".rv7-monitor-kpi strong").all_text_contents()
+                    assert len(kpis)==5 and all(v!="—" for v in kpis),kpis
+                    assert page.locator(".rv7-desktop [data-flow=load]").get_attribute("data-flow-kw")=="4.794"
+                    assert page.locator(".rv7-desktop [data-flow=battery]").get_attribute("data-flow-kw")=="3.633"
+                    assert page.locator(".rv7-desktop [data-flow=grid]").get_attribute("data-flow-kw")=="0"
+                    assert page.locator(".rv7-desktop [data-flow=generator]").get_attribute("data-flow-kw")=="0"
+                    assert page.evaluate("performance.timeOrigin")==time_origin
+                assert_completed_packet()
+                for _ in range(2):
+                    page.locator('.nav a[href="#/events"]').click()
+                    page.get_by_text("Подій обладнання поки немає",exact=True).wait_for(timeout=20000)
+                    page.locator('.nav a[href="#/overview"]').click()
+                    assert_completed_packet()
+                print("RAKURS_ARCHIVE_COMPLETED_PACKET_BOUNDARY_AND_SPA=PASS")
                 context.close();server.scenario="normal";print("RAKURS_ARCHIVE_DAY_ENERGY_PROFILE_SYNC=PASS")
 
                 # Regression: animated page ancestors used to capture fixed modal coordinates.

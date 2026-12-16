@@ -864,8 +864,12 @@
     }
    const frameToken=++frameRevision,selectedStamp=chosenTime;
    if(explicitSelection&&typeof onFrame==="function"){
+    // Keep strict plot coordinates exact. A typed minute may also select
+    // the exact completion timestamp of a verified packet in that report.
+    const priorPair=activePaired?M.archivePairAt(activePairReport,selectedStamp,"prior"):null;
     const pairContext={requested:typeof config.pairedHistoryLoader==="function",strict:activePaired,
-      pair:activePaired?M.archivePairAt(activePairReport,selectedStamp):null};
+      pair:activePaired?(M.archivePairAt(activePairReport,selectedStamp)||
+       (priorPair&&M.historyMicros(priorPair.lastAt)===M.historyMicros(selectedStamp)?priorPair:null)):null};
     paintFrameCards(onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired),typeof config.frameLoader==="function",pairContext));
     // Decimation only reduces plotted points. A real archive frame is fetched
     // independently so omitted samples are not misrepresented as absent.
@@ -1082,8 +1086,23 @@
       chosenTime=stamps.at(-1)||requested;
      }catch(_error){if(scope.cancelled||current!==revision)return;}
     }
-    // With no observed record, keep the requested instant as a cursor only.
-    // Do not silently move it to an estimated bucket midpoint.
+    // A minute selection represents the latest completed physical batch at
+    // or before the requested cutoff, not the newest individual field time.
+    // A wide batch may finish after both core inverter reads (BMS/extra
+    // frames). Truncating the cursor to a core reading cuts that same batch
+    // at the right boundary and removes every paired KPI on re-entry.
+    if(typeof config.pairedHistoryLoader==="function"){
+     try{
+      const cancelled=()=>scope.cancelled||current!==revision;
+      const pair=usePaired?M.archivePairAt(paired,requested,"prior"):
+       await M.loadArchivePair(config.pairedHistoryLoader,requested,cancelled);
+      if(cancelled())return;
+      const completed=M.historyStamp(pair?.lastAt);
+      if(completed&&M.historyMicros(completed)<=M.historyMicros(requested))chosenTime=completed;
+     }catch(_error){if(scope.cancelled||current!==revision)return;}
+    }
+    // Without a verified pair retain the observed/raw cursor only. No
+    // estimated bucket midpoint or fabricated synchronized values.
     if(!baseTimes.includes(chosenTime))baseTimes=[...baseTimes,chosenTime].sort();
     // Persist the resolved archive instant, not a synthetic chart coordinate.
     config.onCursor?.(chosenTime);
