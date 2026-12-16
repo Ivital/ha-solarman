@@ -158,6 +158,10 @@ BEGIN
   COMMIT;
 END//
 DELIMITER ;
+-- SQL SECURITY DEFINER requires the locked definer to have EXECUTE too.
+GRANT EXECUTE ON PROCEDURE rakurs.rakurs_import_job_mutate TO 'rakurs_import_api_definer'@'localhost';
+GRANT EXECUTE ON PROCEDURE rakurs.rakurs_import_job_read TO 'rakurs_import_api_definer'@'localhost';
+
 -- Provision dedicated API account separately: grant only EXECUTE on these two
 -- procedures. No direct SELECT/INSERT/UPDATE/DELETE on queue/event tables.
 -- Do not DROP/recreate live triggers or routines automatically. A second
