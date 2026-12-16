@@ -90,7 +90,7 @@ for(const route of nestedAdminRoutes){
 assert.deepEqual([...routes,...nestedAdminRoutes].sort(),dashboardRoutes.sort(),
   "Mobile navigation plus nested admin routes must cover exactly the desktop router's routes");
 win.location.hash="#/jsonl-review";events.hashchange();
-assert(more.getAttribute("aria-label").includes("Приймання JSONL"));
+assert(more.getAttribute("aria-label").includes("Імпорт даних"));
 back.trigger("click");events.hashchange();
 assert.equal(win.location.hash,"#/overview");
 assert(back.hidden&&back.disabled);

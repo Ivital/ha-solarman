@@ -137,19 +137,89 @@ function pollingState(cfg){
 
 
 async function renderJsonlReview(cycle){
-  section("Приймання JSONL","Локальна перевірка і приватне серверне сховище · без запису до MySQL");
+  section("Імпорт даних","JSONL RAKURS · CSV та XLSX Deye / Solarman");
   if(state.role!=="admin"){
     main.appendChild(createEmpty("Потрібні права адміністратора","Увійдіть з адміністративним обліковим записом."));return;
   }
-  const box=panel("Файл JSONL","Спочатку перевірте файл у браузері, потім окремо підтвердьте приймання на сервер.");
+  const box=panel("Завантаження файлу","Імпортовані вимірювання зберігаються окремо від показників на графіках. Запис відбудеться після підтвердження.");
   box.className+=" settings-panel";
   const controls=element("div","settings-fields"),label=element("label","settings-field"),picker=element("input","");
-  picker.type="file";picker.accept=".jsonl,application/x-ndjson";picker.setAttribute("aria-label","Вибрати файл JSONL");
-  add(label,element("span","","Файл до 20 МіБ"),picker);controls.appendChild(label);box.appendChild(controls);
+  picker.type="file";picker.accept=".jsonl,.csv,.xlsx";picker.setAttribute("aria-label","Вибрати файл");
+  add(label,element("span","","CSV або JSONL до 20 МіБ · XLSX до 5 МіБ"),picker);controls.appendChild(label);box.appendChild(controls);
+  const batchLog=panel("Останні імпорти в MySQL","Час запису в UTC · до 20 файлів");
+  const batches=element("div","");batchLog.appendChild(batches);
+  async function refreshImports(){
+    try{
+      const data=await api("/jsonl-intake/imports");
+      if(!current(cycle))return;
+      batches.replaceChildren();
+      for(const b of data.batches)batches.appendChild(element("p","",b.filename+" · "+b.count+" вимірювань · "+b.at));
+      if(!data.batches.length)batches.textContent="Поки немає імпортів.";
+    }catch(e){if(current(cycle))batches.textContent=e.message||"Історія недоступна";}
+  }
+  const options=element("div","settings-fields");
+  const device=settingsField(options,"Інвертор","","select",[["","Виберіть"],["1","Deye #1"],["2","Deye #2"]]);
+  const column=settingsField(options,"Номер стовпця часу","1","number");
+  const zone=settingsField(options,"Час у файлі","Europe/Kyiv","select",[["Europe/Kyiv","Київ"],["UTC","UTC"]]);
+  options.style.display="none";options.hidden=true;box.appendChild(options);
+  const preview=element("button","settings-save","Перевірити перед імпортом");
+  const apply=element("button","settings-save","Підтвердити імпорт");
+  preview.type=apply.type="button";preview.disabled=true;apply.hidden=true;
+  const report=element("div","");report.setAttribute("aria-live","polite");
+  add(box,preview,report,apply);
+  let plan="",revision=0;
+  function resetPlan(){
+    revision++;plan="";apply.hidden=true;report.replaceChildren();
+    const file=picker.files?.[0];
+    const table=!!file&&/\.(csv|xlsx)$/i.test(file.name);
+    options.hidden=!table;options.style.display=table?"":"none";
+    preview.disabled=!file||(!table&&!/\.jsonl$/i.test(file.name))||(table&&!device.value);
+  }
+  picker.addEventListener("change",resetPlan);
+  for(const field of [device,column,zone])field.addEventListener("input",resetPlan);
+  async function submitImport(confirm){
+    const file=picker.files?.[0],id=revision,token=confirm?plan:"";
+    if(!file||preview.disabled||(confirm&&!token))return;
+    const table=/\.(csv|xlsx)$/i.test(file.name);
+    if(!file.size||file.size>(/\.xlsx$/i.test(file.name)?5:20)*1024*1024){
+      report.textContent="Перевірте розмір файлу.";return;
+    }
+    plan="";apply.hidden=true;
+    for(const f of [picker,device,column,zone,preview])f.disabled=true;
+    report.textContent=confirm?"Запис у MySQL…":"Перевірка файлу та пошук дублікатів…";
+    try{
+      const hash=await window.crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+      if(!current(cycle)||id!==revision)return;
+      const headers={"Content-Type":"application/octet-stream","X-CSRF-Token":state.csrf,
+        "X-File-SHA256":Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join(""),
+        "X-Import-Name":encodeURIComponent(file.name)};
+      if(table)Object.assign(headers,{"X-Import-Device":device.value,"X-Import-Column":column.value,"X-Import-Zone":zone.value});
+      if(token)headers["X-Import-Confirm"]=token;
+      const response=await fetch("/api/v1/jsonl-intake?action=import",{method:"POST",credentials:"same-origin",headers,body:file});
+      const r=await response.json().catch(()=>({}));
+      if(!current(cycle)||id!==revision)return;
+      if(!response.ok||!r.total)throw Error(r.error||"Не вдалося отримати результат. Перевірте історію імпортів.");
+      report.replaceChildren(element("p","",file.name+" · Deye #"+r.devices.join(", #")+" · "+r.first+" — "+r.last),
+        element("p","","Вимірювань: "+r.total+" · Нових: "+r.new+" · Дублікатів: "+r.duplicates+" · Конфліктів: "+r.conflicts));
+      if(r.written){
+        report.appendChild(element("strong","","Записано в MySQL: "+r.written));refreshImports();return;
+      }
+      for(const [d,t,k,v] of r.examples)report.appendChild(element("p","subtle","#"+d+" · "+t+" · "+k+" = "+v));
+      if(r.token){
+        plan=r.token;apply.textContent="Імпортувати "+r.new+" вимірювань у MySQL";apply.hidden=false;
+      }else report.appendChild(element("p","parallel-warning",r.conflicts?"Конфлікт значень. Запис заблоковано.":"Нових вимірювань немає."));
+    }catch(e){
+      if(current(cycle)&&id===revision){report.textContent=e.message;if(confirm)refreshImports();}
+    }finally{
+      if(current(cycle))for(const f of [picker,device,column,zone,preview])f.disabled=false;
+    }
+  }
+  preview.onclick=()=>submitImport(false);apply.onclick=()=>submitImport(true);
+  refreshImports();
   const result=element("div","");result.setAttribute("aria-live","polite");box.appendChild(result);
-  box.appendChild(element("p","subtle","Перевіряється лише формат файлу. Відповідність архіву, унікальність вимірювань і можливість імпорту не підтверджуються. Запис до БД відсутній."));
-  main.appendChild(box);
-  const history=panel("Історія приймання","Звірка числових сигналів: формат rakurs.signal-audit.v1, до 1000 рядків. Не є дозволом на імпорт.");
+  box.appendChild(element("p","subtle","До 50 000 вимірювань. У таблиці перший рядок містить назви стовпців з одиницями. Один файл на інвертор. CSV у UTF-8, XLSX з одним аркушем без формул."));
+  add(main,box,batchLog);
+  const history=panel("Приватне сховище JSONL","Звірка числових сигналів: формат rakurs.signal-audit.v1, до 1000 рядків. Не є дозволом на імпорт.");
   main.appendChild(history);
   async function refreshHistory(){
     try{
@@ -202,7 +272,7 @@ async function renderJsonlReview(cycle){
   let generation=0;
   picker.addEventListener("change",async()=>{
     const token=++generation,file=picker.files?.[0];result.replaceChildren();
-    if(!file)return;
+    if(!file||/\.(csv|xlsx)$/i.test(file.name))return;
     if(!/\.jsonl$/i.test(file.name)||file.size>20*1024*1024||file.size===0){
       result.appendChild(element("p","parallel-warning","Потрібен непорожній файл .jsonl до 20 МіБ."));return;
     }
@@ -220,9 +290,9 @@ async function renderJsonlReview(cycle){
       }
       result.appendChild(info);
       const hashText=element("p","subtle","SHA-256: "+hash);hashText.style.overflowWrap="anywhere";result.appendChild(hashText);
-      result.appendChild(element("p",r.invalid||!r.valid?"parallel-warning":"subtle",r.invalid||!r.valid?"Синтаксична перевірка не пройдена.":"Формат перевірено. База не змінена."));
+      result.appendChild(element("p",r.invalid||!r.valid?"parallel-warning":"subtle",r.invalid||!r.valid?"Синтаксична перевірка не пройдена.":"Локальну перевірку JSONL пройдено."));
       if(r.valid&&!r.invalid&&state.csrf){
-        const upload=element("button","settings-save","Прийняти файл на сервер");upload.type="button";result.appendChild(upload);
+        const upload=element("button","settings-save","Зберегти JSONL без імпорту");upload.type="button";result.appendChild(upload);
         const feedback=element("p","subtle","");result.appendChild(feedback);
         upload.addEventListener("click",async()=>{
           if(upload.disabled||generation!==token||!current(cycle))return;upload.disabled=true;picker.disabled=true;
@@ -231,7 +301,7 @@ async function renderJsonlReview(cycle){
             if(!current(cycle)||generation!==token)return;
             const payload=await response.json().catch(()=>({}));
             if(!response.ok)throw Error(payload.error||"Приймання не виконано ("+response.status+")");
-            feedback.textContent="Файл прийнято в приватне сховище. Запису до MySQL не було.";await refreshHistory();
+            feedback.textContent="Копію збережено в приватному сховищі.";await refreshHistory();
           }catch(error){if(current(cycle)&&generation===token){feedback.textContent=error.message;upload.disabled=false;}}
           finally{if(current(cycle)&&generation===token)picker.disabled=false;}
         });
@@ -246,8 +316,8 @@ async function renderJsonlReview(cycle){
 
 async function renderSettings(cycle) {
   if(state.role==="admin"){
-    const intake=panel("Приймання JSONL","Попередня перевірка файлів без зміни архіву.");
-    const link=element("a","parallel-open-link","Відкрити приймання JSONL");link.href="#/jsonl-review";
+    const intake=panel("Імпорт даних","Архів RAKURS і таблиці Deye / Solarman.");
+    const link=element("a","parallel-open-link","Відкрити імпорт даних");link.href="#/jsonl-review";
     intake.appendChild(link);main.appendChild(intake);
   }
   section("Керування інверторами та опитуванням",

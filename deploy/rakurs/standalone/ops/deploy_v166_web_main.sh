@@ -16,12 +16,26 @@ load_plan(){
     sha_ok "$BASE"
     gituser merge-base --is-ancestor "$BASE" "$target"
     FILES=("${plan[@]:1}")
+    # The import release may follow the last archive UI directly. The root
+    # phase still compares every installed file and public alias before stop.
+    if [[ "$BASE" == 260671456a0c7c4807f209a2c16f1c7d0f6f3453 &&
+          " ${FILES[*]} " == *" file_import.py "* &&
+          "$(git hash-object --no-filters /var/www/rakurs-static/app.js)" == c2eb4eb1bfb6de1d804e442631d5053819ccb295 ]]; then
+        BASE=9a9a227b79164a056d8980200b7853bf3e050cfc
+        gituser merge-base --is-ancestor "$BASE" "$target"
+        FILES+=(static/rakurs-v7.js)
+    fi
     MONITOR=0
     INCIDENT_STORE=0
     NEW_FILES=()
     for entry in "${FILES[@]}"; do
         case "$entry" in
-            app.py|counter_estimates.py|gen_history.py|common_power_history.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
+            file_import.py)
+                [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'A\t'"$PREFIX/$entry" ]]
+                [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
+                NEW_FILES+=("$entry")
+                continue ;;
+            app.py|jsonl_intake.py|counter_estimates.py|gen_history.py|common_power_history.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             counter_boundary_ledger.py|counter_boundary_reader.py)
                 # Existing modules in subsequent releases follow the ordinary
                 # exact M/baseline/backup checks. Additions remain pinned.
@@ -93,7 +107,7 @@ load_plan(){
                 [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 echo "OFFLINE_TOOL_NOT_DEPLOYED=$entry"
                 continue ;;
-            docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service") continue ;;
+            "$PREFIX/ops/prepare_file_import.sh"|"$PREFIX/release_manifest.txt"|"$PREFIX/import_schema.sql"|"$PREFIX/requirements.txt"|docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service") continue ;;
         esac
         [[ "$entry" == "$PREFIX/"* ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
         printf '%s\n' "${FILES[@]}" | grep -Fxq "${entry#"$PREFIX/"}" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
@@ -124,7 +138,12 @@ if [[ "${1:-}" != --root ]]; then
     test "$(git branch --show-current)" = main
     test -z "$(git status --porcelain)"
     load_plan "$EXPECTED"
-    case "$(git rev-parse HEAD)" in "$BASE"|"$EXPECTED") ;; *) echo UNEXPECTED_LOCAL_HEAD; exit 1;; esac
+    case "$(git rev-parse HEAD)" in
+        "$BASE"|"$EXPECTED") ;;
+        260671456a0c7c4807f209a2c16f1c7d0f6f3453)
+            [[ "$BASE" == 9a9a227b79164a056d8980200b7853bf3e050cfc && " ${NEW_FILES[*]} " == *" file_import.py "* ]] ;;
+        *) echo UNEXPECTED_LOCAL_HEAD; exit 1 ;;
+    esac
     for RUN in "$RELEASE_RUN" "$INFRA_RUN"; do
         if [[ "$RUN" == "$RELEASE_RUN" ]]; then NAME="RAKURS release gate"; else NAME="RAKURS infrastructure and protocol"; fi
         META=$(gh run view "$RUN" --repo Ivital/ha-solarman --json workflowName,headSha,headBranch,event,status --jq '[.workflowName,.headSha,.headBranch,.event,.status]|join("|")')
@@ -278,7 +297,7 @@ trap 'exit 143' TERM
 for f in "${FILES[@]}"; do
     mkdir -p "$WORK/base/$(dirname "$f")" "$WORK/new/$(dirname "$f")"
     gituser show "$EXPECTED:$PREFIX/$f" > "$WORK/new/$f"
-    if [[ "$BASE" == cb7db9e5e9bbcec006903d4fbe16d16b6d30fb60 && ( "$f" == counter_boundary_ledger.py || "$f" == counter_boundary_reader.py ) ]]; then
+    if [[ "$f" == file_import.py || "$BASE" == cb7db9e5e9bbcec006903d4fbe16d16b6d30fb60 && ( "$f" == counter_boundary_ledger.py || "$f" == counter_boundary_reader.py ) ]]; then
         [[ ! -e "$WEB/$f" && ! -L "$WEB/$f" ]]
         /var/lib/rakurs/.venv/bin/python -c 'import sys; p=sys.argv[1]; compile(open(p,"rb").read(),p,"exec")' "$WORK/new/$f"
         continue
@@ -320,6 +339,10 @@ tar -cpf "$BACKUP/files.tar" -C / "${PATHS[@]}"
 tar -dpf "$BACKUP/files.tar" -C /
 echo "BACKUP=$BACKUP"
 echo BASELINE=PASS
+if [[ " ${NEW_FILES[*]} " == *" file_import.py "* ]]; then
+    gituser show "$EXPECTED:$PREFIX/ops/prepare_file_import.sh" > "$WORK/prepare_file_import.sh"
+    bash "$WORK/prepare_file_import.sh"
+fi
 replace(){
     local src=$1 dst=$2 tmp
     tmp=$(mktemp "$(dirname "$dst")/.deploy.XXXXXXXX")
