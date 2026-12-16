@@ -2130,7 +2130,9 @@ def run():
                         route.continue_()
                 page.route("**/api/v1/parallel/snapshot?*",transient_read)
                 page.route("**/api/v1/parallel/frame?*",transient_read)
-                page.locator('.nav a[href="#/overview"]').click()
+                with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/parallel/frame" and r.status==200,timeout=20000) as recovered_frame:
+                    page.locator('.nav a[href="#/overview"]').click()
+                assert parse_qs(urlsplit(recovered_frame.value.url).query).get("at")==[cursor]
                 page.wait_for_function("document.querySelector('.rv7-status-date')?.title==='Вибрана координата UTC: '+RakursProductCharts.getCursor()",timeout=20000)
                 page.wait_for_function("document.querySelector('.rv7-card-meta')?.textContent.startsWith('Архів · ')",timeout=20000)
                 assert page.evaluate("RakursProductCharts.getCursor()")==cursor
@@ -2142,7 +2144,7 @@ def run():
                     page.wait_for_timeout(100)
                 assert attempts["frame"]>=2,attempts
                 assert page.evaluate("performance.timeOrigin")==time_origin
-                assert page.locator(".rv7-host").count()==1
+                assert page.locator(".v7-host").count()==1
                 # Visibility restoration must not replace an explicit archive
                 # cursor with the newest live frame.
                 snapshot_count=attempts["snapshot"]
@@ -2223,7 +2225,7 @@ def run():
                     navigate_spa(route,selector)
                 server.projected_reports=False
                 navigate_spa("overview",None)
-                assert tab.locator(".rv7-host").count()==1
+                assert tab.locator(".v7-host").count()==1
                 # The live (not explicitly archived) view may refresh upon
                 # becoming visible. Verify a read without document reload.
                 tab.wait_for_function("RakursV7.canAutoRefresh()",timeout=20000).dispose()
@@ -2236,7 +2238,7 @@ def run():
                     route="events" if i%2==0 else "system"
                     navigate_spa(route,route_targets[route])
                 navigate_spa("overview",None)
-                assert tab.locator(".rv7-host").count()==1
+                assert tab.locator(".v7-host").count()==1
                 assert not spa_errors,spa_errors
                 spa.close()
                 print("RAKURS_SPA_ALL_15_ROUTES_100_TRANSITIONS_WITHOUT_RELOAD=PASS")
