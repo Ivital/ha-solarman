@@ -16,6 +16,15 @@ load_plan(){
     sha_ok "$BASE"
     gituser merge-base --is-ancestor "$BASE" "$target"
     FILES=("${plan[@]:1}")
+    # The import release may follow the last archive UI directly. The root
+    # phase still compares every installed file and public alias before stop.
+    if [[ "$BASE" == 260671456a0c7c4807f209a2c16f1c7d0f6f3453 &&
+          " ${FILES[*]} " == *" file_import.py "* &&
+          "$(git hash-object --no-filters /var/www/rakurs-static/app.js)" == c2eb4eb1bfb6de1d804e442631d5053819ccb295 ]]; then
+        BASE=9a9a227b79164a056d8980200b7853bf3e050cfc
+        gituser merge-base --is-ancestor "$BASE" "$target"
+        FILES+=(static/rakurs-v7.js)
+    fi
     MONITOR=0
     INCIDENT_STORE=0
     NEW_FILES=()
@@ -129,7 +138,12 @@ if [[ "${1:-}" != --root ]]; then
     test "$(git branch --show-current)" = main
     test -z "$(git status --porcelain)"
     load_plan "$EXPECTED"
-    case "$(git rev-parse HEAD)" in "$BASE"|"$EXPECTED") ;; *) echo UNEXPECTED_LOCAL_HEAD; exit 1;; esac
+    case "$(git rev-parse HEAD)" in
+        "$BASE"|"$EXPECTED") ;;
+        260671456a0c7c4807f209a2c16f1c7d0f6f3453)
+            [[ "$BASE" == 9a9a227b79164a056d8980200b7853bf3e050cfc && " ${NEW_FILES[*]} " == *" file_import.py "* ]] ;;
+        *) echo UNEXPECTED_LOCAL_HEAD; exit 1 ;;
+    esac
     for RUN in "$RELEASE_RUN" "$INFRA_RUN"; do
         if [[ "$RUN" == "$RELEASE_RUN" ]]; then NAME="RAKURS release gate"; else NAME="RAKURS infrastructure and protocol"; fi
         META=$(gh run view "$RUN" --repo Ivital/ha-solarman --json workflowName,headSha,headBranch,event,status --jq '[.workflowName,.headSha,.headBranch,.event,.status]|join("|")')
