@@ -234,20 +234,43 @@ async function api(path, options = {}) {
   }
 }
 async function performRequest(url, options, controller) {
-  const timer=controller&&typeof window.setTimeout==="function"?window.setTimeout(()=>controller.abort(),15000):null;
-  try {
-  const response = await fetch(url, {cache:"no-store",credentials:"same-origin",signal:controller?.signal,
-    method:options.body ? "POST" : "GET",
-    headers:options.body ? {"Content-Type":"application/json",
-      "X-CSRF-Token":state.csrf || ""} : {},
-    body:options.body ? JSON.stringify(options.body) : undefined});
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.error || "Помилка API RAKURS (" + response.status + ")");
+  // The outer controller belongs to the route; each attempt has its own timeout.
+  const parent=controller?.signal;
+  const read=!options.body;
+  for(let attempt=0;;attempt++){
+    if(parent?.aborted)throw Error("Запит скасовано.");
+    const request=controller?new AbortController():null;
+    const cancel=()=>request?.abort();
+    parent?.addEventListener("abort",cancel,{once:true});
+    let timedOut=false;
+    const timer=request&&typeof window.setTimeout==="function"?window.setTimeout(()=>{timedOut=true;request.abort();},15000):null;
+    let retryable=false,networkFailure=false;
+    try {
+      const response = await fetch(url, {cache:"no-store",credentials:"same-origin",signal:request?.signal,
+        method:options.body ? "POST" : "GET",
+        headers:options.body ? {"Content-Type":"application/json",
+          "X-CSRF-Token":state.csrf || ""} : {},
+        body:options.body ? JSON.stringify(options.body) : undefined}).catch(error=>{networkFailure=error instanceof TypeError;throw error;});
+      if (!response.ok) {
+        retryable=[408,500,502,503,504].includes(response.status);
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.error || "Помилка API RAKURS (" + response.status + ")");
+      }
+      const data=decodeChartPayload(await response.json());
+      if(parent?.aborted)throw Error("Запит скасовано.");
+      return data;
+    } catch(error){
+      if(parent?.aborted)throw Error("Запит скасовано.");
+      // Never retry a POST, invalid payload, permission error or obsolete route.
+      if(!read||attempt!==0||!(retryable||timedOut||networkFailure)){
+        if(timedOut||error.name==="AbortError")throw Error("Час очікування API вичерпано. Повторіть запит.");
+        throw error;
+      }
+    } finally {
+      if(timer!==null)window.clearTimeout(timer);
+      parent?.removeEventListener("abort",cancel);
+    }
   }
-  return decodeChartPayload(await response.json());
-  } catch(error){if(error.name==="AbortError")throw Error("Час очікування API вичерпано. Повторіть запит.");throw error;}
-  finally{if(timer!==null)window.clearTimeout(timer);}
 }
 function createLogout(auth) {
   const actions = document.querySelector(".top-actions");
@@ -2030,9 +2053,12 @@ async function render() {
   if (typeof document.body?.classList?.toggle === "function")
     document.body.classList.toggle("rakurs-v7-overview",v7Overview);
   if (v7Overview) {
+    const statusRead=bootStatus?Promise.resolve(bootStatus):api("/status").catch(()=>null);
     try { preparedV7Devices = await fetchParallelDevices(cycle); }
     catch (_error) { v7PreflightFailed = true; }
+    const routeStatus=await statusRead;
     if (!current(cycle)) return;
+    if(routeStatus){state.status=routeStatus;updateConnection(true);}
     if (!preparedV7Devices || preparedV7Devices.length === 0 ||
         preparedV7Devices.every(device => device.telemetry_error === true)) {
       v7PreflightFailed = true;
@@ -2152,10 +2178,10 @@ async function refreshOverviewInPlace(){
 }
 async function refreshSystemMetadata(){
   const results=await Promise.allSettled([api("/status"),api("/signals"),api("/catalog")]);
-  state.status=results[0].status==="fulfilled"?results[0].value:null;
+  if(results[0].status==="fulfilled")state.status=results[0].value;
   if(results[1].status==="fulfilled")state.verified=results[1].value.signals||[];
   if(results[2].status==="fulfilled")state.catalog=results[2].value;
-  updateConnection(state.status!==null);
+  updateConnection(results[0].status==="fulfilled");
 }
 async function boot() {
   // Start fetching the selected chart module alongside boot metadata.
