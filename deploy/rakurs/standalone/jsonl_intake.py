@@ -96,13 +96,48 @@ def _error(message, status):
     return jsonify(error=message), status
 
 
+def _read_received(root, digest, filename, limit):
+    """Read only regular files in the private digest directory, without following links."""
+    if not DIGEST.fullmatch(digest) or filename not in {"source.jsonl", "receipt.json"}:
+        raise InvalidFile("Некоректний ідентифікатор файлу")
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        directory_fd = os.open(digest, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                               dir_fd=root_fd)
+        try:
+            directory_meta = os.fstat(directory_fd)
+            if directory_meta.st_uid != os.geteuid() or directory_meta.st_mode & 0o077:
+                raise OSError("Unsafe receipt directory")
+            fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                         dir_fd=directory_fd)
+            try:
+                meta = os.fstat(fd)
+                if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+                        or meta.st_size > limit):
+                    raise OSError("Unsafe receipt file")
+                with os.fdopen(fd, "rb", closefd=False) as stream:
+                    raw = stream.read(limit + 1)
+                if len(raw) > limit:
+                    raise OSError("Receipt file exceeds limit")
+                return raw
+            finally:
+                os.close(fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        os.close(root_fd)
+
+
 def _receipts(root):
     entries = []
     for path in root.iterdir():
         if not DIGEST.fullmatch(path.name):
             continue
-        with (path / "receipt.json").open(encoding="utf-8") as stream:
-            entries.append(json.load(stream))
+        receipt = json.loads(_read_received(root, path.name, "receipt.json", 4096))
+        if (not isinstance(receipt, dict) or receipt.get("sha256") != path.name
+                or not isinstance(receipt.get("received_at_utc"), str)):
+            raise InvalidFile("Некоректний протокол приймання")
+        entries.append(receipt)
     return sorted(entries, key=lambda item: item["received_at_utc"], reverse=True)
 
 
@@ -125,7 +160,8 @@ def _store(root, raw, receipt):
                 ("source.jsonl", raw),
                 ("receipt.json", json.dumps(receipt, ensure_ascii=False).encode("utf-8")),
             ):
-                with (pending / name).open("xb") as stream:
+                fd = os.open(pending / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "wb") as stream:
                     stream.write(payload)
                     stream.flush()
                     os.fsync(stream.fileno())
@@ -271,8 +307,7 @@ def register(app, *, rows):
             return _error("Некоректний SHA-256", 400)
         try:
             root = _inbox()
-            with (root / digest / "source.jsonl").open("rb") as stream:
-                raw = stream.read(MAX_BYTES + 1)
+            raw = _read_received(root, digest, "source.jsonl", MAX_BYTES)
             if len(raw) > MAX_BYTES or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), digest):
                 return _error("Цілісність файлу не підтверджено", 422)
             return jsonify(signal_audit_report(raw, rows))
