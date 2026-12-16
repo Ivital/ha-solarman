@@ -60,7 +60,7 @@
   // reached by a native observer or an archive request finishing later.
   scope.disposeMotion=null;scope.onDispose=null;scope.dialogClose=null;
   scope.pausePlayback=null;scope.canAutoRefresh=null;scope.selectProfile=null;scope.highlightInterval=null;scope.energyInterval=null;
-  scope.config=null;scope.host=null;
+  scope.updateLive=null;scope.refreshHistory=null;scope.config=null;scope.host=null;
  }
  const classes={pv1:"pv",pv2:"pv",inv1:"bus",inv2:"bus",bus:"bus",load:"load",battery:"battery",grid:"grid"};
  const labels={pv1:"PV · Deye №1",pv2:"PV · Deye №2",bus:"Спільні енергетичні вузли",inv1:"Deye №1",inv2:"Deye №2",
@@ -653,7 +653,7 @@
   // individual-device fallback. This is a query boundary, not a sample time.
   const latestObserved=Date.parse(snap.updated_at_utc);
   const archiveBoundary=typeof config.commonHistoryLoader==="function"&&snap.devices.length===2&&Number.isFinite(snap.now_utc_ms)?snap.now_utc_ms:NaN;
-  const latest=Number.isFinite(latestObserved)?latestObserved:archiveBoundary;
+  let latest=Number.isFinite(latestObserved)?latestObserved:archiveBoundary;
   const hasRange=Number.isFinite(latest)&&typeof config.historyRangeLoader==="function";
   let endTime=config.range?.end??(hasRange?latest:null);
   let startTime=config.range?.start??(endTime-hours*3600000);
@@ -1007,8 +1007,14 @@
    }
    else control.querySelector("label").replaceChildren(...Array.from(row.childNodes));
   }
-  async function fetchSeries(seekObserved=false){
-   const current=++revision;frameRevision++;scope.historyBusy=true;activePaired=false;activePairReport=null;
+  async function fetchSeries(seekObserved=false,rolling=null){
+   // Background rolling-window updates must not clear the currently
+   // confirmed chart, controls, range or selected frame.
+   const preserve=!!rolling;
+   const readStart=rolling?.start??startTime,readEnd=rolling?.end??endTime;
+   const current=++revision,ownerFrame=++frameRevision;
+   scope.historyBusy=true;
+   if(!preserve){activePaired=false;activePairReport=null;}
    prefetchedPair=null;
    if(explicitSelection)setFramePending(true);
    else setFramePending(false);
@@ -1016,8 +1022,8 @@
    // typed minute the original cutoff must stay intact until pair validation.
    const requested=seekObserved?M.historyStamp(new Date(endTime).toISOString()):null;
    const pointStamp=requested||(explicitSelection?chosenTime:null);
-   const owned=()=>scope.cancelled||current!==revision;
-   const pairedMode=hasRange&&endTime-startTime<=600000&&typeof config.pairedHistoryLoader==="function";
+   const owned=()=>scope.cancelled||current!==revision||(preserve&&(explicitSelection||frameRevision!==ownerFrame));
+   const pairedMode=hasRange&&readEnd-readStart<=600000&&typeof config.pairedHistoryLoader==="function";
    const rawRead=pointStamp&&typeof config.frameLoader==="function"?loadExactFrame(pointStamp).catch(()=>null):Promise.resolve(null);
    const pairRead=pointStamp&&!pairedMode&&typeof config.pairedHistoryLoader==="function"?
     M.loadArchivePair(config.pairedHistoryLoader,pointStamp,owned).catch(()=>null):Promise.resolve(null);
@@ -1032,10 +1038,12 @@
     const stamp=M.historyStamp(pair.lastAt);
     if(stamp&&M.historyMicros(stamp)<=M.historyMicros(requested))loadExactFrame(stamp).catch(()=>{});
    });
-   stopPlayback();disposeChart();
-   chartbox.replaceChildren(h("div","rv7-chart-status","Завантаження архіву…"));
-   failedHistoryRequests=0;historyError.textContent="";
-   legend.replaceChildren();time.textContent="";control.replaceChildren();
+   if(!preserve){
+    stopPlayback();disposeChart();
+    chartbox.replaceChildren(h("div","rv7-chart-status","Завантаження архіву…"));
+    failedHistoryRequests=0;historyError.textContent="";
+    legend.replaceChildren();time.textContent="";control.replaceChildren();
+   }
    if(typeof config.historyLoader!=="function"){
     chartbox.replaceChildren(h("div","rv7-chart-status",
      "Історія доступна після підключення до архіву MySQL"));
@@ -1058,20 +1066,17 @@
    if(master)for(const key of ["grid_l1_voltage","grid_l2_voltage","grid_l3_voltage","bms_soc","bms_voltage","bms_current","bms_temperature"])planned.push({id:key+"-"+master.device_key,label:key,key,device:master,diagnostic:true,frameOnly:true});
    const other=snap.devices.find(d=>d.device_key!==snap.sharedDevice?.device_key);
    if(other)planned.push({id:"soc-other",label:"SOC",key:"battery_soc",color:"var(--v7-soc)",device:other,diagnostic:true});
-   if(hasRange){
+   if(hasRange&&!preserve){
     periodLabel.textContent=kyivDay(endTime-hours*3600000)+" — "+kyivDay(endTime);
     editor?.syncRange?.(startTime,endTime);
    }
    let paired=null,pairedFailed=false;
-   if(pairedMode){try{paired=await M.loadPairedHistory(config.pairedHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision);}catch(_error){pairedFailed=true;}}
-   if(scope.cancelled||current!==revision)return;
+   if(pairedMode){try{paired=await M.loadPairedHistory(config.pairedHistoryLoader,readStart,readEnd,owned);}catch(_error){pairedFailed=true;}}
+   if(owned()){if(!scope.cancelled&&current===revision)scope.historyBusy=false;return;}
    const usePaired=pairedMode;
-   activePaired=usePaired;activePairReport=paired;
-   historyNote.dataset.historyMode=usePaired?"physical_batch_v1":hasRange?"common_bucket_mean":"independent_archive";
-   historyNote.textContent="Час за Києвом · SOC та генератор — Deye №1";
    const commonRequest=usePaired||!hasRange||!planned.some(item=>!item.frameOnly)?null:Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
-    return M.loadAlignedHistory(config.commonHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision,(done,total)=>{const progress=chartbox.querySelector(".rv7-chart-status");if(!scope.cancelled&&current===revision&&progress)progress.textContent="Завантаження архіву… "+done+" / "+total;},2);
+    return M.loadAlignedHistory(config.commonHistoryLoader,readStart,readEnd,owned,(done,total)=>{const progress=chartbox.querySelector(".rv7-chart-status");if(!scope.cancelled&&current===revision&&progress)progress.textContent="Завантаження архіву… "+done+" / "+total;},2);
    });
    const got=await Promise.allSettled(planned.map(async item=>{
     if(usePaired){
@@ -1083,13 +1088,29 @@
     if(item.id==="generator")return {points:[],truncated:false};
     if(item.frameOnly||!item.device?.device_key)return {points:[],truncated:false};
     if(typeof config.commonHistoryLoader==="function")throw Error("Shared history range unavailable");
-    const r=hasRange?await config.historyRangeLoader(item.device.device_key,item.key,new Date(startTime).toISOString(),new Date(endTime).toISOString().replace(/Z$/,"999Z")):await config.historyLoader(item.device.device_key,item.key,hours);
+    const r=hasRange?await config.historyRangeLoader(item.device.device_key,item.key,new Date(readStart).toISOString(),new Date(readEnd).toISOString().replace(/Z$/,"999Z")):await config.historyLoader(item.device.device_key,item.key,hours);
     const unit=M.read(item.device.values,item.key,item.device).unit||(item.id==="soc"?"%":"кВт");
     return {points:M.normalizeHistory((r?.points||[]).map(p=>({...p,unit:p.unit||unit}))),truncated:!!r?.truncated,resolution:r?.resolution,sampleCount:r?.sample_count};
    }));
-   if(scope.cancelled||current!==revision)return;
+   if(owned()){if(!scope.cancelled&&current===revision)scope.historyBusy=false;return;}
    scope.historyBusy=false;
-   failedHistoryRequests=got.filter(item=>item.status==="rejected").length;
+   const failures=got.filter(item=>item.status==="rejected").length;
+   if(preserve&&(failures||!got.some((r,i)=>!planned[i].diagnostic&&r.status==="fulfilled"&&r.value.points.some(p=>Number.isFinite(p.number))))){
+    historyError.textContent="Не вдалося оновити графік. Збережено попередній підтверджений період.";
+    return;
+   }
+   if(preserve){
+    startTime=readStart;endTime=readEnd;chosenTime=null;
+    config.rememberRange?.(startTime,endTime);
+    day.value=kyivDay(endTime);
+    periodLabel.textContent=kyivDay(startTime)+" — "+kyivDay(endTime);
+    editor?.syncRange?.(startTime,endTime);
+    legend.replaceChildren();
+   }
+   activePaired=usePaired;activePairReport=paired;
+   historyNote.dataset.historyMode=usePaired?"physical_batch_v1":hasRange?"common_bucket_mean":"independent_archive";
+   historyNote.textContent="Час за Києвом · SOC та генератор — Deye №1";
+   failedHistoryRequests=failures;
    historyError.textContent=failedHistoryRequests ?
     "Не вдалося прочитати частину архіву ("+failedHistoryRequests+"). Повторіть запит.":"";
    if(usePaired&&paired?.excluded)historyError.textContent+=(historyError.textContent?" · ":"")+"Неповних пакетів: "+paired.excluded+". Значення не підставляються.";
@@ -1163,6 +1184,16 @@
    }
    chart();
   }
+  scope.refreshHistory=next=>{
+   snap=next;
+   const at=Date.parse(next.updated_at_utc);
+   if(!hasRange||!Number.isFinite(at)||at<=latest)return;
+   latest=at;day.max=kyivDay(latest);
+   // Five-minute aligned history is not re-read on each 30-second live
+   // snapshot. Refresh at the next bucket or when a previous read failed.
+   if(latest-endTime>=300000||failedHistoryRequests||historyError.textContent.startsWith("Не вдалося оновити графік"))
+    fetchSeries(false,{start:latest-hours*3600000,end:latest});
+  };
   scope.seekMinute=at=>{if(!hasRange||!Number.isFinite(at)||at>latest+59999)return false;stopPlayback();endTime=Math.min(at,latest);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);config.onCursor?.(null);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=true;fetchSeries(true);return true;};
   function drawRanges(){
    ranges.replaceChildren();
@@ -1187,7 +1218,9 @@
   if(last)disposeScope(last);
   const scope={cancelled:false,dialogClose:null,config,host};handlers.set(host,scope);
   activeScopes.add(scope);
-  const snap=M.snapshot(config),app=h("div","rv7"+(motionEnabled?"":" rv7-motion-paused"));
+  config={...config};scope.config=config;
+  let snap=M.snapshot(config);
+  const app=h("div","rv7"+(motionEnabled?"":" rv7-motion-paused"));
   app.setAttribute("aria-label","Енергосистема Rakurs V7");
   const top=h("header","rv7-top"),heading=h("div","rv7-heading");
   const copy=h("div");
@@ -1479,6 +1512,8 @@
    put(panel,settingsRows,reset,thresholdBox);options.appendChild(panel);chartCard.appendChild(options);applyDensity();drawSettings();
    layout.appendChild(shell);
    // Shared report discrepancies are engineering details, not overview notifications.
+   function refreshWarnings(){
+   foot.querySelector(".rv7-warnings")?.remove();
    const operationalWarnings=snap.warnings.filter(reason=>!reason.startsWith("Покази вузла «"));
    if(operationalWarnings.length){
     const notices=h("section","rv7-warnings");
@@ -1497,6 +1532,29 @@
      details.appendChild(reasons);notices.appendChild(details);
      foot.appendChild(notices);
    }
+   }
+   refreshWarnings();
+   scope.updateLive=(devices,status)=>{
+    const nextConfig={...config,devices,status:status===undefined?config.status:status};
+    const next=M.snapshot(nextConfig);
+    const identity=frame=>frame.devices.map(d=>Number(d.slot_no)+":"+d.device_key).join("|");
+    // Device inventory changes require a new chart workspace. Routine
+    // telemetry changes never replace the existing chart or its controls.
+    if(identity(next)!==identity(snap)||!snap.updated_at_utc&&next.updated_at_utc){
+     chosenTime=null;render(host,{...nextConfig,range:null,sharedCursor:null,energyInterval:scope.energyInterval});return true;
+    }
+    Object.assign(config,nextConfig);snap=next;displayed=next;
+    const link=M.telemetryState(next);
+    linkState.classList.toggle("is-polling-off",config.status?.collector?.enabled===false);
+    linkState.textContent=config.status?.collector?.enabled===false?"Опитування вимкнено":link.link;
+    statusDate.textContent=next.updated_at_utc?M.uiTime(next.updated_at_utc):"";
+    statusDate.title=next.updated_at_utc||"";
+    frameMeta.textContent=frameCaption(next);
+    paint();refreshWarnings();
+    if(next.updated_at_utc)config.onArchiveDay?.(kyivDay(next.updated_at_utc),next.updated_at_utc,true,true);
+    scope.refreshHistory?.(next);
+    return true;
+   };
   }
   host.replaceChildren(app);
   return Object.freeze({snapshot:snap,root:app,dispose:()=>disposeScope(scope)});
@@ -1524,7 +1582,7 @@
    seekMinute:at=>Array.from(activeScopes).some(s=>s.seekMinute?.(at)),
    highlightEnergyInterval:(host,range)=>handlers.get(host)?.highlightInterval?.(range)===true,
    canAutoRefresh:()=>mode==="overview"&&Array.from(activeScopes).some(s=>s.canAutoRefresh?.()),
-   updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return false;chosenTime=null;render(host,{...scope.config,devices,range:null,sharedCursor:null,energyInterval:scope.energyInterval,status:status===undefined?scope.config.status:status});return true;},
+   updateDevices:(host,devices,status)=>{const scope=handlers.get(host);if(!scope?.canAutoRefresh?.()||mode!=="overview")return false;return scope.updateLive?.(devices,status)===true;},
    disposeAll:()=>{for(const scope of Array.from(activeScopes))disposeScope(scope);for(const svg of observedCharts)chartSizeObserver?.unobserve(svg);observedCharts.clear();},
    releaseDetachedCharts,
    diagnostics:()=>({scopes:activeScopes.size,flowFrames:[...activeScopes].filter(s=>!!s.flowFrame).length,observedCharts:observedCharts.size}),
