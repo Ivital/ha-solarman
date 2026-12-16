@@ -1,0 +1,33 @@
+[Unit]
+Description=RAKURS isolated archive import queue tick
+After=network-online.target
+Wants=network-online.target
+ConditionPathIsSocket=/run/rakurs-import-dispatch/dispatch.sock
+
+[Service]
+Type=oneshot
+User=rakurs-import-worker
+Group=rakurs-import-worker
+WorkingDirectory=/opt/rakurs-import-worker
+RuntimeDirectory=rakurs-import-worker
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+LoadCredential=queue-password:/etc/rakurs-import-worker/mysql_password
+Environment=RAKURS_MYSQL_REQUIRE_TLS=1
+Environment=RAKURS_MYSQL_CA_FILE=/etc/rakurs-import-worker/mysql-ca.pem
+Environment=PYTHONPATH=/opt/rakurs-import-worker/deploy/rakurs:/opt/rakurs-rollup/packages
+ExecStart=/usr/bin/python3 -B -S -m standalone.import_worker_service
+TimeoutStartSec=660s
+TimeoutStopSec=20s
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+CapabilityBoundingSet=
