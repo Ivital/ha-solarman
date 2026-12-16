@@ -12,7 +12,8 @@ import io
 import json
 from time import monotonic
 
-from .energy_integral_audit import seconds,select_bindings,query_common_points
+from .energy_integral_audit import (seconds,select_bindings,query_common_points,
+    query_points,MAX_POWER_GAP,MAX_COMMON_ROWS)
 from .energy_common_window import estimate_window
 from .paired_snapshot import physical_pair
 
@@ -98,9 +99,47 @@ def source_signature(devices,selected):
               [(slot,ch,b["field_key"],b["mapping_revision"]) for (slot,ch),b in sorted(selected.items())]]
     return hashlib.sha256(json.dumps(identity,separators=(",",":"),sort_keys=True).encode()).hexdigest()
 
-def load(open_db,devices,lo,hi,*,budget_seconds=8,use_materialized=False):
+ROLLUP_BUDGET_SECONDS=45
+ROLLUP_MIN_SLICE=timedelta(minutes=15)
+ROLLUP_MAX_SLICE=timedelta(hours=6)
+MICROSECOND=timedelta(microseconds=1)
+
+def rollup_stream(query,binding,lo,hi,cutoff):
+    """Read the identical strict stream in disjoint inclusive SQL ranges.
+
+    Split only 3024 timeouts, within one read-only snapshot and the caller's
+    overall budget. No interpolation or missing-value substitution here.
+    """
+    from pymysql.err import OperationalError
+    first=lo-timedelta(seconds=MAX_POWER_GAP)
+    last=min(hi+timedelta(seconds=MAX_POWER_GAP),cutoff)
+    points=[]
+    def read(a,b):
+        try:
+            part=query_points(query,binding,a,b,max_rows=MAX_COMMON_ROWS,strict_span=True)
+        except OperationalError as error:
+            if error.args[0]!=3024 or b-a<=ROLLUP_MIN_SLICE:raise
+            middle=a+(b-a)//2
+            read(a,middle)
+            read(middle+MICROSECOND,b)
+            return
+        if len(points)+len(part)>MAX_COMMON_ROWS:
+            raise ValueError("Bounded stream row limit exceeded")
+        if points and part and part[0][0]<=points[-1][0]:
+            raise ValueError("Overlapping rollup stream slices")
+        points.extend(part)
+    while first<=last:
+        end=min(last,first+ROLLUP_MAX_SLICE-MICROSECOND)
+        read(first,end)
+        first=end+MICROSECOND
+    return points
+
+def load(open_db,devices,lo,hi,*,budget_seconds=8,use_materialized=False,background=False):
     if not lo<hi<=lo+MAX_WINDOW:raise ValueError("Bounded site history required")
-    if not 8<=budget_seconds<=20:raise ValueError("Invalid history budget")
+    if background:
+        if use_materialized or budget_seconds!=ROLLUP_BUDGET_SECONDS:
+            raise ValueError("Invalid background history mode")
+    elif not 8<=budget_seconds<=20:raise ValueError("Invalid history budget")
     pair=physical_pair(devices)
     if pair is None:raise ValueError("Unverified pair")
     started=monotonic()
@@ -124,7 +163,9 @@ def load(open_db,devices,lo,hi,*,budget_seconds=8,use_materialized=False):
         selected=select_bindings(query,devices,common_only=True,site_balance=True)
         signature=source_signature(devices,selected)
         def raw(a,b):
-            streams={k:query_common_points(query,binding,a,b,cutoff,strict_span=True) for k,binding in selected.items()}
+            streams={k:(rollup_stream(query,binding,a,b,cutoff) if background else
+                        query_common_points(query,binding,a,b,cutoff,strict_span=True))
+                     for k,binding in selected.items()}
             sources=[{"slot":k[0],"channel":k[1],"field_key":binding["field_key"],
                       "mapping_revision":binding["mapping_revision"],"rows":len(streams[k]),
                       "rejected_rows":sum(not v.is_finite() for _,v in streams[k])}
