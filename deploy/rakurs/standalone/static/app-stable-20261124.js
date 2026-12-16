@@ -1859,6 +1859,13 @@ async function fetchRegisteredProfile() {
   return initial||await api("/parallel");
 }
 async function fetchParallelDevices(cycle,pairedRequested=state.route==="overview",siteRequested=false) {
+  // A failed boot registration must not permanently disable the paired API.
+  let profile=null;
+  if(!snapshotSupported){
+    profile=await fetchRegisteredProfile();
+    if(!current(cycle))return null;
+    snapshotSupported=profile?.snapshot_api===1;
+  }
   // A snapshot is a single fresh read, not a client-side telemetry cache.
   if(snapshotSupported){
     try{
@@ -1874,7 +1881,7 @@ async function fetchParallelDevices(cycle,pairedRequested=state.route==="overvie
       // Preserve per-device isolation if the batch endpoint fails.
     }
   }
-  const profile=await fetchRegisteredProfile();
+  profile=profile||await fetchRegisteredProfile();
   if (!current(cycle)) return null;
   const devices = normalizedTwinDevices(profile.devices);
   const responses = await Promise.allSettled(devices.map(d =>
@@ -1978,7 +1985,9 @@ async function renderLazyRoute(cycle,key,name,...args){
   const loading=element("p","subtle","Завантаження розділу…");
   loading.setAttribute("role","status");main.appendChild(loading);
   try{
-    const routes=await loadRouteModule(key);
+    let routes;
+    try{routes=await loadRouteModule(key);}
+    catch(error){if(!current(cycle))return;routes=await loadRouteModule(key);}
     if(!current(cycle))return;
     clear(main);
     await routes[name](cycle,...args);
