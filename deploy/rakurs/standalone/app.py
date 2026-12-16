@@ -3710,7 +3710,7 @@ def energy_period(anchor, period):
 
 
 def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
-    """One bounded SQL statement instead of one request per Kyiv calendar day.
+    """One signal lookup and one bounded indexed query for Kyiv calendar days.
 
     Keep the latest non-NULL actual reading, including zero. The lower and
     upper limits are exact UTC instants, preserving partial days and DST.
@@ -3730,49 +3730,59 @@ def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
         local = following
     if not bounds:
         return []
-    # Half-open days with the selected range's inclusive upper boundary.
-    sql_bounds = " UNION ALL ".join(
-        "SELECT %s AS day,CAST(%s AS DATETIME(6)) AS lo,CAST(%s AS DATETIME(6)) AS hi"
-        for _ in bounds)
-    params = tuple(x for item in bounds for x in item)
+    # Resolve the unique signal once. Do not let the optimizer decorrelate
+    # the day bounds from ORDER BY ... LIMIT 1 in a scalar subquery: live
+    # MySQL 8.0.45 returned a 4 Dec row for both 15 and 16 Dec on slot 2.
+    # Each UNION branch has constant device, signal and exact UTC bounds.
+    # The clustered primary key is (device_id, signal_id, observed_at_utc).
+    signal=one("SELECT id,unit FROM rakurs_signals WHERE signal_key=%s",("pv_energy_today",))
     if details:
         now=datetime.now(timezone.utc).replace(tzinfo=None) if now is None else now
-        result=rows("WITH bounds AS ("+sql_bounds+") "
-            "SELECT b.day,(SELECT JSON_OBJECT('value',CAST(m.value_decimal AS CHAR),"
-            "'observed_at',CAST(m.observed_at_utc AS CHAR)) FROM rakurs_signals s "
-            "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
-            "WHERE s.signal_key='pv_energy_today' AND m.quality='good' AND m.value_decimal>=0 "
-            "AND s.unit IN ('кВт·год','кВт⋅год','кВт*год','kWh','кВт·г') "
-            "AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
-            "AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 1) AS reading "
-            "FROM bounds b ORDER BY b.day",params+(device_id,min(anchor,now)))
-        by_day={item["day"]:item["reading"] for item in result}
-        out=[]
+    cutoff=min(anchor,now) if details else anchor
+    units={"кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"}
+    eligible=signal is not None and (not details or signal["unit"] in units)
+    query_parts=[]
+    params=[]
+    if eligible:
         for day,lower,upper in bounds:
-            day_start,day_end=calendar_bounds[day]
-            state="future" if lower>now else "ongoing" if day_end>now else "partial" if lower>day_start or anchor<day_end-timedelta(microseconds=1) else "elapsed"
-            raw=by_day.get(day)
-            reading=json.loads(raw) if isinstance(raw,str) else raw
-            value=None;stamp=None
-            if reading is not None and state!="future":
-                value=Decimal(str(reading["value"]));stamp=datetime.fromisoformat(reading["observed_at"])
-                if not value.is_finite() or value<0 or not lower<=stamp<upper or stamp>min(anchor,now):
-                    raise ValueError("Invalid daily PV reading")
-            if state=="elapsed" and value is None:state="missing"
-            out.append(dict(day=day,value=value,observed_at_utc=stamp,state=state,
-                            start=lower,end=min(anchor,upper),calendar_start=day_start,calendar_end=day_end,
-                            coverage_verified=False,source="daily_counter_last_report"))
-        return out
-    result = rows(
-        "WITH bounds AS (" + sql_bounds + ") "
-        "SELECT b.day,(SELECT m.value_decimal FROM rakurs_signals s "
-        "STRAIGHT_JOIN rakurs_samples m ON m.device_id=%s AND m.signal_id=s.id "
-        "WHERE s.signal_key='pv_energy_today' AND m.quality='good' AND m.value_decimal>=0 "
-        "AND m.observed_at_utc>=b.lo AND m.observed_at_utc<b.hi "
-        "AND m.observed_at_utc<=%s ORDER BY m.observed_at_utc DESC LIMIT 1) AS value "
-        "FROM bounds b ORDER BY b.day",
-        params+(device_id,anchor))
-    return [item for item in result if item["value"] is not None]
+            if lower>cutoff:
+                continue
+            query_parts.append(
+                "(SELECT %s AS day,m.value_decimal AS value,m.observed_at_utc "
+                "FROM rakurs_samples m FORCE INDEX (PRIMARY) "
+                "WHERE m.device_id=%s AND m.signal_id=%s "
+                "AND m.observed_at_utc>=%s AND m.observed_at_utc<%s "
+                "AND m.observed_at_utc<=%s AND m.quality='good' "
+                "AND m.value_decimal>=0 ORDER BY m.observed_at_utc DESC LIMIT 1)")
+            params.extend((day,device_id,signal["id"],lower,upper,cutoff))
+    result=rows(" UNION ALL ".join(query_parts),tuple(params)) if query_parts else []
+    by_day={}
+    for item in result:
+        day=item["day"]
+        if day in by_day or day not in calendar_bounds:
+            raise ValueError("Invalid daily PV day")
+        by_day[day]=item
+    out=[]
+    for day,lower,upper in bounds:
+        day_start,day_end=calendar_bounds[day]
+        reading=by_day.get(day)
+        value=None;stamp=None
+        if reading is not None:
+            value=Decimal(str(reading["value"]))
+            stamp=reading["observed_at_utc"]
+            if (not isinstance(stamp,datetime) or not value.is_finite() or value<0
+                    or not lower<=stamp<upper or stamp>cutoff):
+                raise ValueError("Invalid daily PV reading")
+        if not details:
+            if value is not None:
+                out.append(dict(day=day,value=value))
+            continue
+        state="future" if lower>now else "ongoing" if day_end>now else "partial" if lower>day_start or anchor<day_end-timedelta(microseconds=1) else "elapsed"
+        if state=="elapsed" and value is None:state="missing"
+        out.append(dict(day=day,value=value,observed_at_utc=stamp,state=state,
+                        start=lower,end=min(anchor,upper),calendar_start=day_start,calendar_end=day_end,
+                        coverage_verified=False,source="daily_counter_last_report"))
+    return out
 
 
 @app.get("/api/v1/energy")
@@ -3797,27 +3807,31 @@ def energy():
     device_id = selected_overview_device_id()
     if device_id is None:
         return jsonify(serialize(empty))
-    latest_row = one("SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples "
-                     "WHERE device_id=%s", (device_id,))
-    anchor = latest_row.get("stamp") if latest_row else None
-    if not isinstance(anchor, datetime):
-        return jsonify(serialize(empty))
-    if anchor.tzinfo is not None:
-        anchor = anchor.astimezone(timezone.utc).replace(tzinfo=None)
-    if "date" in meta:
-        # SQL BETWEEN is inclusive at DATETIME(6) resolution.
-        anchor = min(anchor, exclusive-timedelta(microseconds=1))
-        if anchor < start:
-            return jsonify(serialize(empty))
-    elif period == "range":
+    if period == "range" and "date" not in meta:
+        # An explicit range does not require the global latest-sample scan.
+        # Bounds are supplied by the operator and no readings are fabricated
+        # for an empty archive or a future part of that range.
         start, anchor = checked_utc("start"), checked_utc("end")
         if not 0 < (anchor-start).total_seconds() <= 31*86400:
             abort(400, description="Некоректний часовий інтервал")
-    elif period == "all":
-        opening = one("SELECT MIN(observed_at_utc) AS stamp FROM rakurs_samples WHERE device_id=%s",(device_id,))
-        start = (opening or {}).get("stamp") or anchor
     else:
-        start = energy_period(anchor, period)
+        latest_row = one("SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples "
+                         "WHERE device_id=%s", (device_id,))
+        anchor = latest_row.get("stamp") if latest_row else None
+        if not isinstance(anchor, datetime):
+            return jsonify(serialize(empty))
+        if anchor.tzinfo is not None:
+            anchor = anchor.astimezone(timezone.utc).replace(tzinfo=None)
+        if "date" in meta:
+            # SQL BETWEEN is inclusive at DATETIME(6) resolution.
+            anchor = min(anchor, exclusive-timedelta(microseconds=1))
+            if anchor < start:
+                return jsonify(serialize(empty))
+        elif period == "all":
+            opening = one("SELECT MIN(observed_at_utc) AS stamp FROM rakurs_samples WHERE device_id=%s",(device_id,))
+            start = (opening or {}).get("stamp") or anchor
+        else:
+            start = energy_period(anchor, period)
     placeholders = ",".join("%s" for _ in ENERGY_COUNTERS)
     # MySQL 8 window functions: inspect all stored numeric counter samples
     # within the requested period, including any decreases/resets.
