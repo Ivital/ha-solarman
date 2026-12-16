@@ -65,6 +65,14 @@ load_plan(){
     mapfile -t changed < <(gituser diff --name-only "$BASE" "$target")
     for entry in "${changed[@]}"; do
         case "$entry" in
+            .github/workflows/rakurs-release-gate.yml)
+                # Reviewed frontend browser CI transition; repository-only,
+                # never installed into WEB/PUBLIC. Keep this exception exact.
+                [[ "$BASE" == 6b83f16aeade2622bc4f45469a16a0a9bf071e8e ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
+                [[ "$(gituser rev-parse "$target:$entry")" == 7f8fd09b05d0f7709cf9faffe7bacc75deca08d0 ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                echo "CI_ONLY_NOT_DEPLOYED=$entry"
+                continue ;;
             tools/ci_changed.py)
                 # Reviewed CI-only transition: repository checkout only, never
                 # part of FILES or copied to WEB/PUBLIC. Pin the exact blob.
