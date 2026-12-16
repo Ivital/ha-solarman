@@ -47,6 +47,35 @@ class ReplayTests(unittest.TestCase):
             replay.main()
             run.assert_called_once_with(connect.return_value, digest, [ROW], ['vacant'], None)
 
+    def test_affected_days_are_dynamic_deduplicated_and_kyiv_local(self):
+        rows = [dict(ROW, at=t) for t in (
+            '2025-01-02 21:58:00', '2025-01-02 22:03:00',
+            '2025-07-03 20:55:00', '2025-07-03 21:05:00.000001',
+            '2025-10-26 00:15:00')]
+        self.assertEqual(replay.affected_days(rows + rows), [
+            '2025-01-02', '2025-01-03', '2025-07-03',
+            '2025-07-04', '2025-10-26'])
+        with self.assertRaisesRegex(ValueError, 'FUTURE_LOCAL_DAY'):
+            replay.affected_days([dict(ROW, at='2099-01-01 12:00:00')])
+
+    def test_verify_emits_dates_only_after_success(self):
+        raw = json.dumps(dict(ROW, at='2025-01-02 21:58:00')).encode()
+        digest = replay.sha256(raw).hexdigest()
+        for states in (b'["present"]', b'["vacant"]'):
+            stream = MagicMock(buffer=io.BytesIO(states + b'\n' + raw))
+            with patch.object(sys, 'argv', ['tool', 'verify', digest]), \
+                 patch.object(sys, 'stdin', stream), patch.object(replay.worker, 'connect'), \
+                 patch.object(replay, 'run') as run, patch('builtins.print') as printer:
+                if states == b'["present"]':
+                    replay.main()
+                    run.assert_called_once()
+                    printer.assert_any_call('AFFECTED_DAYS=["2025-01-02","2025-01-03"]')
+                else:
+                    with self.assertRaisesRegex(ValueError, 'READBACK_INCOMPLETE'):
+                        replay.main()
+                    run.assert_not_called()
+                    self.assertFalse(any('AFFECTED_DAYS=' in str(c) for c in printer.call_args_list))
+
     def test_direct_grants(self):
         cur = MagicMock()
         cur.fetchall.return_value = [{'g':'GRANT SELECT, INSERT ON `rakurs`.`rakurs_samples` TO user'}]
