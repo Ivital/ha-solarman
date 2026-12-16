@@ -812,7 +812,7 @@
    let timestamps=baseTimes;
    // A cursor inherited from a different signal can be a real sample omitted
    // by this chart's decimation. Preserve its exact time, not a synthetic value.
-   if(config.sharedCursor&&explicitSelection&&chosenTime===config.sharedCursor&&timestamps.length){
+   if(explicitSelection&&chosenTime&&(hasRange||timestamps.length)){
     const t=Date.parse(chosenTime),lo=hasRange?startTime:Date.parse(timestamps[0]),hi=hasRange?endTime:Date.parse(timestamps.at(-1));
     if(t>=lo&&t<=hi&&!timestamps.includes(chosenTime)){timestamps=[...timestamps,chosenTime].sort();}
    }
@@ -1085,6 +1085,8 @@
     // With no observed record, keep the requested instant as a cursor only.
     // Do not silently move it to an estimated bucket midpoint.
     if(!baseTimes.includes(chosenTime))baseTimes=[...baseTimes,chosenTime].sort();
+    // Persist the resolved archive instant, not a synthetic chart coordinate.
+    config.onCursor?.(chosenTime);
    }
    for(const line of series.filter(item=>!item.diagnostic)){
     const button=h("button","rv7-series-button");button.type="button";button.dataset.series=line.id;button.style.setProperty("--series-color",line.color);
