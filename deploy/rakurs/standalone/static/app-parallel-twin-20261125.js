@@ -772,7 +772,10 @@ function overviewModuleControls(weatherHost,energyHost){
   fields.appendChild(reset);settings.appendChild(fields);main.appendChild(settings);apply();
   return settings;
 }
-async function renderOverview(cycle, primedValues = null, preparedDevices = null) {
+function readOverviewTopology(){
+  return api("/weather/pv-profile").then(p=>p?.topology?.state==="configured"?p.topology:null).catch(()=>null);
+}
+async function renderOverview(cycle, primedValues = null, preparedDevices = null, preparedTopology = null) {
   addStatusMessage();
   const v7 = Boolean(window.RakursV7 && window.RakursV7.enabled());
   const keys = ["pv_power", "load_power", "grid_power", "battery_soc",
@@ -793,7 +796,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   main.appendChild(boardHost);
   const twinPromise = preparedDevices !== null ? Promise.resolve(preparedDevices) :
     fetchParallelDevices(cycle).catch(() => null);
-  const pvTopologyPromise=v7?api("/weather/pv-profile").then(p=>p?.topology?.state==="configured"?p.topology:null).catch(()=>null):Promise.resolve(null);
+  const pvTopologyPromise=v7?(preparedTopology||readOverviewTopology()):Promise.resolve(null);
   let pvTopology=null;
   let boardDevices = [], boardDay=null, boardStamp=null, boardFollowLatest=false, followEnergyDay=null, requestedMinute=null;
   const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input"),minuteResult=minuteForm?.querySelector?.("output");
@@ -2070,7 +2073,7 @@ async function renderRoute(cycle) {
   }
   document.getElementById("view-title").textContent = views.find(v => v[0] === state.route)[1];
   let primedValues = null;
-  let preparedV7Devices = null;
+  let preparedV7Devices = null, preparedTopology = null;
   let v7PreflightFailed = false;
   const v7Overview = state.route === "overview" &&
     Boolean(window.RakursV7 && window.RakursV7.enabled());
@@ -2094,6 +2097,9 @@ async function renderRoute(cycle) {
     if(reads[1].status==="fulfilled"){state.verified=reads[1].value.signals||[];state.signalsRead=true;}
   }
   if (v7Overview) {
+    // Topology is required for the installed MPPT inventory but independent
+    // of the telemetry/status read. Start all three before awaiting any.
+    preparedTopology=readOverviewTopology();
     const statusRead=bootStatus?Promise.resolve(bootStatus):api("/status").catch(()=>null);
     try { preparedV7Devices = await fetchParallelDevices(cycle); }
     catch (_error) { v7PreflightFailed = true; }
@@ -2162,7 +2168,7 @@ async function renderRoute(cycle) {
   clear(main);
   switch (state.route) {
     case "overview":
-      await renderOverview(cycle, primedValues, preparedV7Devices);
+      await renderOverview(cycle, primedValues, preparedV7Devices, preparedTopology);
       if (v7Overview && v7PreflightFailed && current(cycle))
         message("Дані двох Deye недоступні",
           "Не вдалося прочитати MySQL через API. Показники не підмінено.", true);
