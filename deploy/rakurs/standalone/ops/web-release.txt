@@ -1,6 +1,3 @@
-base=9a9a227b79164a056d8980200b7853bf3e050cfc
-static/app.js
-static/app-stable-20261124.js
-static/app-parallel-twin-20261125.js
+base=260671456a0c7c4807f209a2c16f1c7d0f6f3453
 static/rakurs-v7.js
 templates/index.html
