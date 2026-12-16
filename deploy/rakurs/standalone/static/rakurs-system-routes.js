@@ -136,6 +136,122 @@ function pollingState(cfg){
 }
 
 
+const JOB_PHASE={audit:"Перевірка архіву",approval:"Погодження плану",apply:"Запис в архів",verify:"Незалежна перевірка",plan_refresh:"Планування перерахунку",refresh:"Перерахунок",complete:"Завершено"};
+const JOB_STATE={queued:"У черзі",running:"Виконується",waiting:"Очікує підтвердження",failed:"Помилка",done:"Завершено"};
+const JOB_STEP={site:"Баланс об’єкта",energy:"Енергетика",mppt:"MPPT",calendar:"Календар інверторів",site_calendar:"Календар об’єкта"};
+function importJobProgress(steps){
+  const total=steps.length,done=steps.filter(s=>s.state==="done").length;
+  return {total,done,failed:steps.filter(s=>s.state==="failed").length};
+}
+function renderImportJobs(cycle){
+  const pane=panel("Відновлення історії","Підтверджені архівні JSONL-пакети. Звичайні CSV/XLSX залишаються окремими імпортованими даними.");
+  const summary=element("p","subtle","Завантаження завдань…"),selector=element("select","");
+  selector.setAttribute("aria-label","Вибрати завдання імпорту");
+  const reload=element("button","settings-save","Оновити стан");reload.type="button";
+  const detail=element("div",""),feedback=element("p","subtle","");
+  feedback.setAttribute("aria-live","polite");
+  const controls=element("div","settings-fields"),field=element("label","settings-field");
+  add(field,element("span","","Завдання"),selector);add(controls,field,reload);
+  add(pane,summary,controls,feedback,detail);main.appendChild(pane);
+  let selected="",busy=false,mutating=false,serial=0,timer=null,eventCursor=null,eventRows=[];
+  const active=()=>current(cycle)&&pane.isConnected;
+  const hash=v=>typeof v==="string"&&/^[0-9a-f]{64}$/.test(v);
+  function schedule(){
+    if(timer!==null)window.clearTimeout(timer);
+    if(active())timer=window.setTimeout(()=>{timer=null;if(active())refresh();},5000);
+  }
+  function table(headings,rows){
+    const wrap=element("div","table-wrap"),t=element("table","data-table"),head=element("thead",""),hr=element("tr","");
+    headings.forEach(x=>hr.appendChild(element("th","",x)));head.appendChild(hr);
+    const body=element("tbody","");
+    for(const cells of rows){const tr=element("tr","");cells.forEach(x=>tr.appendChild(element("td","",String(x??"—"))));body.appendChild(tr);}
+    add(t,head,body);wrap.appendChild(t);return wrap;
+  }
+  async function mutate(batch,action,body={}){
+    if(!active()||mutating||!hash(batch)||!state.csrf)return;
+    mutating=true;serial++;feedback.textContent="Надсилання запиту…";
+    try{
+      await api("/import-jobs/"+batch+"/"+action,{body});
+      if(!active())return;
+      selected=batch;eventRows=[];eventCursor=null;
+      feedback.textContent="Запит прийнято. Фактичний стан визначає виконавець.";
+    }catch(e){if(active())feedback.textContent=e.message||"Не вдалося виконати операцію.";}
+    finally{mutating=false;if(active())refresh();}
+  }
+  function show(data){
+    const j=data.job,steps=data.steps||[],events=data.events||[];
+    if(!j||j.batch_sha256!==selected)throw Error("Некоректна відповідь черги.");
+    eventRows=events;eventCursor=data.next_after;
+    detail.replaceChildren();
+    const p=importJobProgress(steps);
+    add(detail,element("p","","Фаза: "+(JOB_PHASE[j.phase]||"Невідомо")+" · "+(JOB_STATE[j.state]||"Невідомо")),
+        element("p","subtle","Спроб: "+j.attempt+" · Оновлено: "+time(j.updated_utc)));
+    if(j.error_code)detail.appendChild(element("p","parallel-warning","Код помилки: "+j.error_code));
+    if(p.total){
+      const progress=element("progress","");progress.max=p.total;progress.value=p.done;
+      progress.setAttribute("aria-label","Виконані етапи перерахунку");
+      add(detail,element("p","","Перераховано: "+p.done+" / "+p.total+" · Помилки: "+p.failed),progress);
+    }
+    if(j.phase==="approval"&&j.state==="waiting"&&hash(j.plan_sha256)){
+      const confirm=element("button","settings-save","Погодити відновлення архіву");confirm.type="button";confirm.disabled=mutating;
+      const proof=element("p","subtle","SHA-256 плану: "+j.plan_sha256);proof.style.overflowWrap="anywhere";
+      const check=element("input","");check.type="checkbox";check.setAttribute("aria-label","Підтвердити запис перевірених даних");
+      const label=element("label","");add(label,check,element("span",""," Підтверджую транзакційний запис перевірених даних у первинний архів."));
+      confirm.disabled=true;check.onchange=()=>{confirm.disabled=!check.checked||mutating;};
+      confirm.onclick=()=>{if(check.checked){confirm.disabled=true;mutate(j.batch_sha256,"approve",{plan_sha256:j.plan_sha256});}};
+      add(detail,proof,label,confirm);
+    }
+    if(j.state==="failed"){
+      const retry=element("button","settings-save","Повторити невдалі етапи");retry.type="button";retry.disabled=mutating;
+      retry.onclick=()=>{retry.disabled=true;mutate(j.batch_sha256,"retry");};detail.appendChild(retry);
+      if(j.phase==="verify")detail.appendChild(element("p","subtle","Повторна перевірка не виконує повторного архівного запису."));
+    }
+    if(steps.length){
+      const d=element("details","settings-instructions");d.appendChild(element("summary","","Етапи за датами ("+steps.length+")"));
+      d.appendChild(table(["Дата","Підсистема","Стан","Спроб","Помилка"],steps.map(s=>[s.local_day,JOB_STEP[s.subsystem]||s.subsystem,JOB_STATE[s.state]||s.state,s.attempt,s.error_code])));detail.appendChild(d);
+    }
+    const log=element("details","settings-instructions");log.appendChild(element("summary","","Журнал операцій"));detail.appendChild(log);
+    function renderEvents(){
+      while(log.childNodes.length>1)log.removeChild(log.lastChild);
+      log.appendChild(table(["Час","Фаза / підсистема","Дата","Стан","Спроб","Помилка"],eventRows.map(e=>[time(e.created_utc),e.event_kind==="step"?(JOB_STEP[e.subsystem]||e.subsystem):(JOB_PHASE[e.phase]||e.phase),e.local_day,JOB_STATE[e.state]||e.state,e.attempt,e.error_code])));
+      if(eventCursor!==null&&eventCursor!==undefined&&eventRows.length<1000){
+        const more=element("button","settings-save","Наступні події");more.type="button";
+        more.onclick=async()=>{const batch=selected,cursor=eventCursor;more.disabled=true;
+          try{const next=await api("/import-jobs/"+batch+"?after="+encodeURIComponent(cursor));
+            if(active()&&selected===batch&&log.isConnected){eventRows=eventRows.concat(next.events||[]);eventCursor=next.next_after;renderEvents();}}
+          catch(e){if(active())feedback.textContent=e.message||"Журнал недоступний";}
+          finally{if(more.isConnected)more.disabled=false;}
+        };log.appendChild(more);
+      }
+    }
+    renderEvents();
+  }
+  async function refresh(){
+    if(!active()||busy||mutating){schedule();return;}
+    // Preserve approval interaction and opened history while the user reads.
+    if(detail.querySelector("input:checked")||detail.querySelector("details[open]")){schedule();return;}
+    busy=true;const id=++serial;reload.disabled=true;
+    try{
+      const data=await api("/import-jobs");
+      if(!active()||serial!==id)return;
+      const jobs=(data.jobs||[]).filter(j=>hash(j.batch_sha256));
+      if(!jobs.some(j=>j.batch_sha256===selected))selected=jobs[0]?.batch_sha256||"";
+      selector.replaceChildren();
+      for(const j of jobs){const option=element("option","",j.batch_sha256.slice(0,12)+" · "+(JOB_PHASE[j.phase]||j.phase)+" · "+(JOB_STATE[j.state]||j.state));option.value=j.batch_sha256;selector.appendChild(option);}
+      selector.value=selected;selector.disabled=!jobs.length;
+      summary.textContent=jobs.length?"Завдань: "+jobs.length:"Завдань ще немає. Почніть із підтвердженого імпорту з приватного сховища.";
+      if(!selected){detail.replaceChildren();return;}
+      const batch=selected,view=await api("/import-jobs/"+batch);
+      if(active()&&serial===id&&selected===batch)show(view);
+    }catch(e){if(active()&&serial===id){summary.textContent="Стан черги недоступний: "+(e.message||"помилка API");}}
+    finally{busy=false;if(active()){reload.disabled=false;schedule();}}
+  }
+  selector.onchange=()=>{selected=selector.value;serial++;detail.replaceChildren();refresh();};
+  reload.onclick=()=>{detail.replaceChildren();refresh();};
+  refresh();
+  return {enqueue:batch=>mutate(batch,"enqueue")};
+}
+
 async function renderJsonlReview(cycle){
   section("Імпорт даних","JSONL RAKURS · CSV та XLSX Deye / Solarman");
   if(state.role!=="admin"){
@@ -217,6 +333,12 @@ async function renderJsonlReview(cycle){
     }
     check.onclick=()=>submit(false);
     confirm.onclick=()=>submit(true);
+    if(receipt.rows<=1000){
+      const queueButton=element("button","settings-save","Перевірити для відновлення архіву");queueButton.type="button";
+      queueButton.onclick=()=>{if(current(cycle)&&item.isConnected)jobs.enqueue(receipt.sha256);};
+      controls.appendChild(queueButton);
+      controls.appendChild(element("p","subtle","Після проміжного імпорту. Запис у первинний архів потребує окремого погодження."));
+    }
   }
   async function submitImport(confirm){
     const file=picker.files?.[0],id=revision,token=confirm?plan:"";
@@ -251,6 +373,7 @@ async function renderJsonlReview(cycle){
   const result=element("div","");result.setAttribute("aria-live","polite");box.appendChild(result);
   box.appendChild(element("p","subtle","До 50 000 вимірювань. У таблиці перший рядок містить назви стовпців з одиницями. Один файл на інвертор. CSV у UTF-8, XLSX з одним аркушем без формул."));
   add(main,box,batchLog);
+  const jobs=renderImportJobs(cycle);
   const history=panel("Приватне сховище JSONL","Перевірте збережений файл без повторного завантаження. Запис у MySQL потребує окремого підтвердження.");
   main.appendChild(history);
   async function refreshHistory(){
@@ -733,5 +856,5 @@ async function renderSystem(cycle) {
 }
     return Object.freeze({renderSystem,renderSettings,renderJsonlReview});
   }
-  root.RakursSystemRoutes=Object.freeze({create,reviewJsonl});
+  root.RakursSystemRoutes=Object.freeze({create,reviewJsonl,importJobProgress});
 })(window);
