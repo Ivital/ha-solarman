@@ -1,5 +1,6 @@
 """Offline verified archive recovery. No HTTP write route or device access."""
 import argparse
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime
@@ -177,6 +178,30 @@ def expected_identity(binding, revision):
     return {int(k): v for k, v in matches[0].items()}
 
 
+def independent_brackets(timeline, frame, expected):
+    # Timeline.strict must still check words from the target itself. For
+    # retrospective proof neither side may use the target timestamp.
+    stamp = frame['captured_at_utc']
+    proof = []
+    fid = frame['frame_id']
+    for addr, value in sorted(expected.items()):
+        times = timeline.times[addr]
+        item = {'address': addr}
+        left, right = bisect_left(times, stamp), bisect_right(times, stamp)
+        for row in timeline.rows[addr][left:right]:
+            require(timeline.source(frame, addr, row) == value,
+                    f'IDENTITY_CONFLICT frame={fid} address={addr}')
+        for side, index in [('before', left - 1), ('after', right)]:
+            where = f'frame={fid} address={addr} side={side}'
+            require(0 <= index < len(times) and abs(times[index] - stamp) <= bulk.HORIZON,
+                    'MISSING_NEIGHBOR ' + where)
+            row = timeline.rows[addr][index]
+            require(timeline.source(frame, addr, row) == value, 'NEIGHBOR_CONFLICT ' + where)
+            item[side] = {'frame_id': row['frame_id'], 'matches': True}
+        proof.append(item)
+    return retro.accepted_identity(frame, expected, proof, timeline.sources)
+
+
 def prepare(cur, data, states):
     require(len(data) == len(states) and set(states) <= {'vacant','present','conflict'}, 'STATES')
     cur.execute('SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1')
@@ -217,12 +242,12 @@ def prepare(cur, data, states):
                 selected.append((r, state, binding))
             strict = timeline.strict(frame, expected)
             require(all(expected[int(k)] == v for k, v in strict.items()), 'IDENTITY_CONFLICT')
-            accepted = timeline.brackets(frame, expected)
-            require(accepted, 'BRACKETS_REJECTED')
+            accepted = independent_brackets(timeline, frame, expected)
+            require(accepted, f'BRACKETS_REJECTED frame={fid}')
             identity, proof = accepted
             decoded = []
             for r, state, binding in selected:
-                require(proof == r['proof'], 'BRACKET_PROOF_MISMATCH')
+                require(proof == r['proof'], f'BRACKET_PROOF_MISMATCH frame={fid}')
                 value = verified_value(r, binding, frame, identity)
                 if state == 'vacant':
                     decoded.append((binding, value))
