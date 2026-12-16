@@ -3,12 +3,13 @@ import argparse
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 import json
 import sys
 import stat
+import re
 import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -57,6 +58,25 @@ def packet(raw, digest):
             signals.add(key)
     require(len(frames) <= 64, 'FRAME_LIMIT')
     return data, lines
+
+
+def affected_days(data):
+    """Conservative Kyiv days for power/counter brackets (up to 300 s).
+
+    Called only after successful independent verification. All stages may
+    rebuild the same day; future days are never scheduled.
+    """
+    today = datetime.now(ZONE).date()
+    days = set()
+    for r in data:
+        stamp = datetime.fromisoformat(r['at']).replace(tzinfo=ZoneInfo('UTC'))
+        first = (stamp - timedelta(seconds=300)).astimezone(ZONE).date()
+        last = (stamp + timedelta(seconds=300)).astimezone(ZONE).date()
+        require(stamp.astimezone(ZONE).date() <= today, 'FUTURE_LOCAL_DAY')
+        while first <= min(last, today):
+            days.add(first.isoformat())
+            first += timedelta(days=1)
+    return sorted(days)
 
 
 def check_batch(cur, digest, data, lines):
@@ -333,7 +353,10 @@ def main():
     p.add_argument('sha256')
     p.add_argument('approval', nargs='?')
     args = p.parse_args()
+    require(re.fullmatch(r'[0-9a-f]{64}', args.sha256), 'INVALID_DIGEST')
     require((args.mode == 'apply') == (args.approval is not None), 'MODE')
+    if args.approval is not None:
+        require(re.fullmatch(r'[0-9a-f]{64}', args.approval), 'INVALID_APPROVAL')
     if args.mode == 'export':
         export(args.sha256)
         return
@@ -353,6 +376,8 @@ def main():
               for r, state in zip(data, states) if state == 'conflict'][:20]))
     with closing(worker.connect()) as db:
         run(db, args.sha256, data, states, args.approval)
+    if args.mode == 'verify':
+        print('AFFECTED_DAYS=' + canonical(affected_days(data)))
 
 
 if __name__ == '__main__':
