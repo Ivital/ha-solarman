@@ -6701,6 +6701,8 @@ register_config_api(app, rows=rows, one=one, conn=conn)
 # JSONL file intake is filesystem-only and uses the existing authorization.
 from .jsonl_intake import register as register_jsonl_intake
 register_jsonl_intake(app, rows=rows)
+from .import_job_api import register as register_import_job_api
+register_import_job_api(app)
 
 # Register MySQL-backed authorization after all application routes exist.
 from .auth import init_auth
