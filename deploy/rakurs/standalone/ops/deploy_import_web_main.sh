@@ -77,7 +77,7 @@ HTTP_BASE=$(http_status)
 verify_http(){
     local ver=$1 f
     for f in "${ASSETS[@]}"; do
-        https -f "https://$DOMAIN/static/$f" -o "$WORK/http"
+        https -f "https://$DOMAIN/static/$f" -o "$WORK/http" || return 1
         cmp "$WORK/$ver/static/$f" "$WORK/http" || return 1
     done
 }
