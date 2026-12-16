@@ -16,6 +16,8 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      browser_required: ${{ steps.browser_scope.outputs.required }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -27,6 +29,17 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python tools/ci_changed.py
+      - name: Detect changes requiring browser integration
+        id: browser_scope
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$PR_BASE_SHA"...HEAD)
+          if grep -Eq '^(deploy/rakurs/standalone/(static/|templates/)|tests/test_rakurs_v7_app_e2e\.py$|tests/test_rakurs_v86_10_live_refresh\.py$|\.github/workflows/rakurs-release-gate\.yml$)' <<< "$changed"; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "required=false" >> "$GITHUB_OUTPUT"
+          fi
   regression:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
@@ -48,7 +61,8 @@ jobs:
           python -m compileall -q deploy/rakurs/standalone/ops
           for file in deploy/rakurs/standalone/static/*.js; do node --check "$file"; done
   browser:
-    if: github.event_name != 'pull_request'
+    needs: changed-files
+    if: ${{ always() && (github.event_name != 'pull_request' || (needs.changed-files.result == 'success' && needs.changed-files.outputs.browser_required == 'true')) }}
     strategy:
       fail-fast: false
       max-parallel: 2
