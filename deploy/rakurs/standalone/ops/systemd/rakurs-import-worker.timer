@@ -1,0 +1,11 @@
+[Unit]
+Description=RAKURS import queue polling (enable only after dispatch acceptance)
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+Unit=rakurs-import-worker.service
+
+[Install]
+WantedBy=timers.target

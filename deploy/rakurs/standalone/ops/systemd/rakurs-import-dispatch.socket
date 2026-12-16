@@ -1,0 +1,16 @@
+[Unit]
+Description=RAKURS privileged import dispatch socket
+
+[Socket]
+ListenStream=/run/rakurs-import-dispatch/dispatch.sock
+SocketUser=root
+SocketGroup=rakurs-import-worker
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+RemoveOnStop=yes
+Backlog=4
+Service=rakurs-import-dispatch.service
+
+[Install]
+WantedBy=sockets.target
