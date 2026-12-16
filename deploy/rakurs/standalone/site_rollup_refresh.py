@@ -8,12 +8,13 @@ import json
 from .energy_period_rollup import ZONE
 from .energy_rollup_refresh import READER,WRITER,invoke
 from .site_rollup_store import prepare,MAX_BUNDLE_BYTES
+from .site_history import ROLLUP_BUDGET_SECONDS
 
 def refresh(first,last,*,apply=False,invoke_fn=invoke):
     if not first<=last<=first+timedelta(days=2) or last>datetime.now(ZONE).date():
         raise ValueError("One to three nonfuture calendar days")
     bundle=invoke_fn(READER,"standalone.site_rollup_store",
-                    ["build","--from",first.isoformat(),"--through",last.isoformat()],timeout=70)
+                    ["build","--from",first.isoformat(),"--through",last.isoformat()],timeout=max(70,(ROLLUP_BUDGET_SECONDS+10)*((last-first).days+1)))
     rows=prepare(bundle)
     expected=[first+timedelta(days=i) for i in range((last-first).days+1)]
     if [r[0] for r in rows]!=expected:raise ValueError("Unexpected bundle dates")

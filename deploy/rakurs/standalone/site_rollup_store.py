@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 from .site_rollup import SCHEMA,validate,record,aggregate,site_period_dates
-from .site_history import load,source_signature
+from .site_history import load,source_signature,ROLLUP_BUDGET_SECONDS
 from .energy_period_rollup import utc_midnight,utc_value,period_dates,ZONE
 from .energy_integral_audit import select_bindings
 from .energy_rollup_store import canonical,MAX_BUNDLE_BYTES,MAX_DAYS,WRITER
@@ -133,7 +133,7 @@ def build(first,last):
     rows=[]
     d=first
     while d<=last:
-        report=load(open_db,devices,utc_midnight(d),utc_midnight(d+timedelta(days=1)),budget_seconds=20)
+        report=load(open_db,devices,utc_midnight(d),utc_midnight(d+timedelta(days=1)),budget_seconds=ROLLUP_BUDGET_SECONDS,background=True)
         rows.append(record(d,report))
         d+=timedelta(days=1)
     bundle={"schema":SCHEMA,"records":rows}
