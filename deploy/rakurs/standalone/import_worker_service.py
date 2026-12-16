@@ -48,22 +48,22 @@ class Backend:
         if self.request({"operation": "ready"}) != "RAKURS_IMPORT_DISPATCH_V1_IDLE":
             raise RuntimeError("DISPATCH_NOT_READY")
 
-    def archive(self, mode, batch, plan=None):
+    def archive(self, mode, batch, plan=None, *, token):
         queue.digest(batch)
         if mode not in ("audit", "verify", "apply") or (mode == "apply") != (plan is not None):
             raise ValueError("INVALID_OPERATION")
-        request = {"operation": mode, "batch": batch}
+        request = {"operation": mode, "batch": batch, "token": queue.digest(token)}
         if plan is not None:
             request["plan"] = queue.digest(plan)
         return self.request(request)
 
-    def derived(self, batch, day, subsystem):
+    def derived(self, batch, day, subsystem, *, token):
         queue.digest(batch)
         queue.affected_days([day])
         if subsystem not in queue.SUBSYSTEMS:
             raise ValueError("INVALID_SUBSYSTEM")
         return self.request({"operation": "derived", "batch": batch,
-                             "day": day.isoformat(), "subsystem": subsystem})
+                             "day": day.isoformat(), "subsystem": subsystem, "token": queue.digest(token)})
 
 
 def connect():
