@@ -2226,9 +2226,12 @@ def run():
                 server.projected_reports=False
                 navigate_spa("overview",None)
                 assert tab.locator(".v7-host").count()==1
-                # The live (not explicitly archived) view may refresh upon
-                # becoming visible. Verify a read without document reload.
-                tab.wait_for_function("RakursV7.canAutoRefresh()",timeout=20000).dispose()
+                # Archive and History deliberately share their selected range
+                # with Overview. Do not assume that visiting them leaves the
+                # view in live mode. Explicitly restore the latest record.
+                tab.get_by_role("button",name="Останній запис",exact=True).click()
+                tab.wait_for_function("RakursProductCharts.getCursor()===null && RakursV7.canAutoRefresh()",timeout=20000).dispose()
+                # Verify a live visibility refresh without document reload.
                 with tab.expect_request(lambda req:urlsplit(req.url).path=="/api/v1/parallel/snapshot",timeout=10000):
                     tab.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 assert tab.evaluate("performance.timeOrigin")==origin
