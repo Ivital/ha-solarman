@@ -1,4 +1,4 @@
-"""Bounded administrator JSONL intake. Private filesystem only; no database mutations."""
+"""Bounded administrator JSONL intake. Private storage and explicit isolated import dispatch."""
 from __future__ import annotations
 
 import fcntl
@@ -339,6 +339,24 @@ def register(app, *, rows):
             return _error("Сховище приймання недоступне", 503)
         return jsonify(receipts=receipts, stage="file_intake_only")
 
+    @app.get("/api/v1/jsonl-intake/imports")
+    def file_import_history():
+        if g.get("rakurs_user", {}).get("role") != "admin":
+            return _error("Тільки адміністратор RAKURS", 403)
+        from .file_import import connect
+        try:
+            db = connect()
+            try:
+                with db.cursor() as cur:
+                    cur.execute("SELECT filename,row_count,created_utc FROM rakurs_import_batches "
+                                "ORDER BY created_utc DESC LIMIT 20")
+                    return jsonify(batches=[dict(filename=name, count=count, at=at.isoformat()+"Z")
+                                            for name, count, at in cur.fetchall()])
+            finally:
+                db.close()
+        except Exception:
+            return _error("Історія недоступна. Перевірте налаштування імпорту MySQL", 503)
+
     @app.post("/api/v1/jsonl-intake")
     def jsonl_intake_upload():
         if g.get("rakurs_user", {}).get("role") != "admin":
@@ -347,7 +365,11 @@ def register(app, *, rows):
         supplied = request.headers.get("X-CSRF-Token", "")
         if not token or not supplied or not hmac.compare_digest(token, supplied):
             return _error("Недійсний CSRF токен", 403)
-        if request.mimetype != "application/x-ndjson":
+        importing = request.args.get("action") == "import"
+        if importing:
+            if request.mimetype != "application/octet-stream":
+                return _error("Очікується файл", 415)
+        elif request.mimetype != "application/x-ndjson":
             return _error("Очікується application/x-ndjson", 415)
         request.max_content_length = MAX_BYTES
         if request.content_length is None:
@@ -358,6 +380,12 @@ def register(app, *, rows):
         if not DIGEST.fullmatch(expected):
             return _error("Потрібен SHA-256", 400)
         try:
+            if importing:
+                from .file_import import handle_import
+                raw = request.get_data(cache=False)
+                if not hmac.compare_digest(expected, hashlib.sha256(raw).hexdigest()):
+                    return _error("SHA-256 не збігається", 422)
+                return handle_import(raw, expected)
             root = _inbox()
             name = _filename(request.headers.get("X-File-Name", ""))
             raw = request.get_data(cache=False)
@@ -379,10 +407,13 @@ def register(app, *, rows):
 
     @app.after_request
     def jsonl_intake_audit(response):
-        if request.endpoint in {"jsonl_intake_upload", "jsonl_intake_history", "jsonl_intake_schema", "jsonl_intake_reconcile"}:
+        if request.endpoint in {"file_import_history", "jsonl_intake_upload", "jsonl_intake_history", "jsonl_intake_schema", "jsonl_intake_reconcile"}:
             response.headers["Cache-Control"] = "no-store"
             if request.method == "POST":
                 status = response.status_code
-                audit_event("jsonl_file_intake", "success" if status == 201 else
+                event = "jsonl_file_intake"
+                if request.args.get("action") == "import":
+                    event = "file_import_commit" if request.headers.get("X-Import-Confirm") else "file_import_preview"
+                audit_event(event, "success" if 200 <= status < 300 else
                             "denied" if status < 500 else "error", status=status)
         return response

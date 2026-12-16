@@ -3,6 +3,7 @@
 __init__.py
 app.py
 jsonl_intake.py
+file_import.py
 auth.py
 config_api.py
 poll_worker.py
