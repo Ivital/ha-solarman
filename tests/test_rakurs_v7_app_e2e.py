@@ -2110,6 +2110,49 @@ def run():
                 minute.fill("2026-11-24T12:15");page.locator("#archive-minute-form button").click()
                 page.wait_for_function("document.querySelector('#archive-minute-result').textContent.includes('найближчий попередній')")
                 assert "12:00" in page.locator("#archive-minute-result").text_content()
+
+                # Regression: a resolved typed minute survives real SPA navigation.
+                # Inject one transient failure into both snapshot and exact frame
+                # reads on re-entry; no reload or fabricated archive data allowed.
+                cursor=page.evaluate("RakursProductCharts.getCursor()")
+                assert cursor and "2026-11-24T10:00" in cursor,cursor
+                time_origin=page.evaluate("performance.timeOrigin")
+                page.locator('.nav a[href="#/events"]').click()
+                page.get_by_text("Подій обладнання поки немає",exact=True).wait_for(timeout=20000)
+                attempts={"snapshot":0,"frame":0}
+                def transient_read(route):
+                    path=urlsplit(route.request.url).path
+                    key="snapshot" if path.endswith("/snapshot") else "frame"
+                    attempts[key]+=1
+                    if attempts[key]==1:
+                        route.fulfill(status=503,content_type="application/json",body='{"error":"temporary fixture failure"}')
+                    else:
+                        route.continue_()
+                page.route("**/api/v1/parallel/snapshot?*",transient_read)
+                page.route("**/api/v1/parallel/frame?*",transient_read)
+                with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/parallel/frame" and r.status==200,timeout=20000) as recovered_frame:
+                    page.locator('.nav a[href="#/overview"]').click()
+                assert parse_qs(urlsplit(recovered_frame.value.url).query).get("at")==[cursor]
+                page.wait_for_function("document.querySelector('.rv7-status-date')?.title==='Вибрана координата UTC: '+RakursProductCharts.getCursor()",timeout=20000)
+                page.wait_for_function("document.querySelector('.rv7-card-meta')?.textContent.startsWith('Архів · ')",timeout=20000)
+                assert page.evaluate("RakursProductCharts.getCursor()")==cursor
+                assert attempts["snapshot"]>=2,attempts
+                # The selected cursor is painted provisionally before the exact
+                # read finishes; wait explicitly for its successful retry.
+                for _ in range(100):
+                    if attempts["frame"]>=2: break
+                    page.wait_for_timeout(100)
+                assert attempts["frame"]>=2,attempts
+                assert page.evaluate("performance.timeOrigin")==time_origin
+                assert page.locator(".v7-host").count()==1
+                # Visibility restoration must not replace an explicit archive
+                # cursor with the newest live frame.
+                snapshot_count=attempts["snapshot"]
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                page.wait_for_timeout(200)
+                assert attempts["snapshot"]==snapshot_count,attempts
+                assert page.evaluate("RakursProductCharts.getCursor()")==cursor
+                print("RAKURS_SPA_ARCHIVE_CURSOR_AND_TRANSIENT_RETRY=PASS")
                 context.close();server.scenario="normal";print("RAKURS_ARCHIVE_DAY_ENERGY_PROFILE_SYNC=PASS")
 
                 # Regression: animated page ancestors used to capture fixed modal coordinates.
@@ -2159,6 +2202,46 @@ def run():
                     "system": ".kv",
                     "settings": ".settings-panel"
                 }
+                # Exercise actual hash navigation on one document. The
+                # independent layout matrix below intentionally reloads each
+                # route and cannot detect SPA re-entry regressions.
+                spa=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",timezone_id="Europe/Kyiv",reduced_motion="reduce")
+                tab=spa.new_page()
+                spa_errors=[]
+                tab.on("pageerror",lambda error:spa_errors.append(str(error)))
+                tab.goto(base+"/",wait_until="load")
+                wait_rendered(tab)
+                origin=tab.evaluate("performance.timeOrigin")
+                def navigate_spa(route,selector):
+                    tab.evaluate("(route)=>{location.hash='#/'+route;}",route)
+                    tab.wait_for_function("route=>document.body.dataset.route===route",arg=route,timeout=20000).dispose()
+                    if selector:
+                        tab.wait_for_function("selector=>!!document.querySelector('#content '+selector)",arg=selector,timeout=20000).dispose()
+                    else:
+                        wait_rendered(tab)
+                    assert tab.evaluate("performance.timeOrigin")==origin
+                for route,selector in route_targets.items():
+                    server.projected_reports=route in {"battery","inverter"}
+                    navigate_spa(route,selector)
+                server.projected_reports=False
+                navigate_spa("overview",None)
+                assert tab.locator(".v7-host").count()==1
+                # The live (not explicitly archived) view may refresh upon
+                # becoming visible. Verify a read without document reload.
+                tab.wait_for_function("RakursV7.canAutoRefresh()",timeout=20000).dispose()
+                with tab.expect_request(lambda req:urlsplit(req.url).path=="/api/v1/parallel/snapshot",timeout=10000):
+                    tab.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                assert tab.evaluate("performance.timeOrigin")==origin
+                # 100 real route changes in a single document. Use cheap
+                # non-mutating routes to avoid inflating the browser CI budget.
+                for i in range(100):
+                    route="events" if i%2==0 else "system"
+                    navigate_spa(route,route_targets[route])
+                navigate_spa("overview",None)
+                assert tab.locator(".v7-host").count()==1
+                assert not spa_errors,spa_errors
+                spa.close()
+                print("RAKURS_SPA_ALL_15_ROUTES_100_TRANSITIONS_WITHOUT_RELOAD=PASS")
                 for width,height,theme in [(390,844,"light"),(390,844,"dark"),(1440,900,"light"),(1440,900,"dark")]:
                     server.scenario = "normal"
                     context = browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",timezone_id="America/New_York",reduced_motion="reduce")
