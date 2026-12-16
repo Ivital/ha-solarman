@@ -34,7 +34,7 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           changed=$(git diff --name-only "$PR_BASE_SHA"...HEAD)
-          if grep -Eq '^(deploy/rakurs/standalone/import_(jobs.*|schema\.sql)|tests/(integration_rakurs_import_queue_mysql\.py|run_rakurs_import_queue_mysql\.sh))$' <<< "$changed"; then
+          if grep -Eq '^(deploy/rakurs/standalone/import_(jobs.*|schema\.sql|job_api.*)|tests/(integration_rakurs_import_queue_mysql\.py|integration_rakurs_import_job_api_mysql\.py|run_rakurs_import_queue_mysql\.sh))$' <<< "$changed"; then
             python -m pip install -r deploy/rakurs/standalone/requirements.txt
             bash tests/run_rakurs_import_queue_mysql.sh
           fi
