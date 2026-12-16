@@ -10,9 +10,10 @@ PASS="rakurs-only-ci-archive-20261125"
 NAME="rakurs-history-ci-$$"
 trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 
-docker run -d --name "$NAME" --network none \
+IMAGE=$(bash "$ROOT/tests/resolve_rakurs_ci_mysql_image.sh")
+docker run --pull=never -d --name "$NAME" --network none \
   -e MYSQL_ROOT_PASSWORD="$PASS" -e MYSQL_DATABASE="$DBNAME" \
-  mysql:8.0 >/dev/null
+  "$IMAGE" >/dev/null
 # No docker network means no MySQL port even on the runner.
 ready=0
 for attempt in $(seq 1 90); do
@@ -34,6 +35,7 @@ if [[ "$ready" != 1 ]]; then
 fi
 echo 'INTEGRATION_MYSQL_FINAL_SERVER_READY=PASS'
 query() { docker exec -i "$NAME" mysql -uroot "-p$PASS" "$DBNAME" "$@"; }
+[[ "$(query -N -B -e 'SELECT VERSION()')" == 8.0.45* ]]
 
 query < "$ROOT/deploy/rakurs/archive_mysql_schema.sql"
 query < "$ROOT/deploy/rakurs/standalone/auth_schema.sql"
