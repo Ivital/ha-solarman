@@ -1,4 +1,6 @@
 USE rakurs;
+-- MySQL 8.0.45. Save the generated password directly in the local secret prompt.
+CREATE USER IF NOT EXISTS 'rakurs_import'@'192.168.5.31' IDENTIFIED BY RANDOM PASSWORD REQUIRE SSL;
 CREATE TABLE IF NOT EXISTS rakurs_import_batches (
   sha256 CHAR(64) CHARACTER SET ascii PRIMARY KEY,
   filename VARCHAR(200) NOT NULL, options_json JSON NOT NULL,
@@ -16,6 +18,7 @@ CREATE TABLE IF NOT EXISTS rakurs_import_values (
   FOREIGN KEY (batch_sha256) REFERENCES rakurs_import_batches(sha256),
   INDEX (device_id,metric,observed_at_utc)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
--- Provision a separate TLS account before applying the grants.
+-- Only the import account receives these two table grants.
 GRANT SELECT, INSERT ON rakurs.rakurs_import_batches TO 'rakurs_import'@'192.168.5.31';
 GRANT SELECT, INSERT ON rakurs.rakurs_import_values TO 'rakurs_import'@'192.168.5.31';
+SHOW GRANTS FOR 'rakurs_import'@'192.168.5.31';

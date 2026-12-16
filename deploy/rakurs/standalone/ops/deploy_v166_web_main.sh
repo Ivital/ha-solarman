@@ -98,7 +98,7 @@ load_plan(){
                 [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 echo "OFFLINE_TOOL_NOT_DEPLOYED=$entry"
                 continue ;;
-            "$PREFIX/release_manifest.txt"|"$PREFIX/import_schema.sql"|"$PREFIX/requirements.txt"|docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service") continue ;;
+            "$PREFIX/ops/prepare_file_import.sh"|"$PREFIX/release_manifest.txt"|"$PREFIX/import_schema.sql"|"$PREFIX/requirements.txt"|docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service") continue ;;
         esac
         [[ "$entry" == "$PREFIX/"* ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
         printf '%s\n' "${FILES[@]}" | grep -Fxq "${entry#"$PREFIX/"}" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
@@ -325,6 +325,10 @@ tar -cpf "$BACKUP/files.tar" -C / "${PATHS[@]}"
 tar -dpf "$BACKUP/files.tar" -C /
 echo "BACKUP=$BACKUP"
 echo BASELINE=PASS
+if [[ " ${NEW_FILES[*]} " == *" file_import.py "* ]]; then
+    gituser show "$EXPECTED:$PREFIX/ops/prepare_file_import.sh" > "$WORK/prepare_file_import.sh"
+    bash "$WORK/prepare_file_import.sh"
+fi
 replace(){
     local src=$1 dst=$2 tmp
     tmp=$(mktemp "$(dirname "$dst")/.deploy.XXXXXXXX")

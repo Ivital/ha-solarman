@@ -155,7 +155,7 @@ def parse(raw, ext, options):
 
 
 def connect():
-    path = Path(os.environ['RAKURS_IMPORT_PASSWORD_FILE'])
+    path = Path(os.environ.get('RAKURS_IMPORT_PASSWORD_FILE', '/etc/rakurs/import_password'))
     meta = path.lstat()
     if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
         raise PermissionError
