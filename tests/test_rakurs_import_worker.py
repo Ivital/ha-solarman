@@ -38,7 +38,7 @@ class WorkerTests(unittest.TestCase):
         self.backend.archive.return_value = VACANT
         self.assertTrue(w.run_once(self.db, self.backend))
         finish.assert_called_once_with(self.db, BATCH, "audit", TOKEN, True, error=None, plan=PLAN)
-        self.backend.archive.assert_called_once_with("audit", BATCH)
+        self.backend.archive.assert_called_once_with("audit", BATCH, token=TOKEN)
         self.backend.reset_mock()
         finish.reset_mock()
         claim.return_value = (BATCH, "plan_refresh", PLAN, TOKEN)
@@ -46,14 +46,14 @@ class WorkerTests(unittest.TestCase):
         w.run_once(self.db, self.backend)
         finish.assert_called_once_with(self.db, BATCH, "plan_refresh", TOKEN, True,
                                        error=None, days=(DAY,))
-        self.backend.archive.assert_called_once_with("verify", BATCH)
+        self.backend.archive.assert_called_once_with("verify", BATCH, token=TOKEN)
 
     @patch.object(w.queue, "finish")
     @patch.object(w.queue, "claim", return_value=(BATCH, "apply", PLAN, TOKEN))
     def test_ambiguous_apply_not_retried(self, claim, finish):
         self.backend.archive.side_effect = TimeoutError("not logged")
         w.run_once(self.db, self.backend)
-        self.backend.archive.assert_called_once_with("apply", BATCH, PLAN)
+        self.backend.archive.assert_called_once_with("apply", BATCH, PLAN, token=TOKEN)
         finish.assert_called_once_with(self.db, BATCH, "apply", TOKEN, False, error="BACKEND_FAILED")
 
     @patch.object(w.queue, "finish")
