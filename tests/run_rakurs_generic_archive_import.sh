@@ -3,10 +3,18 @@
 set -Eeuo pipefail
 umask 077
 REV=${1:?expected origin/main SHA}
-[[ "$REV" =~ ^[a-f0-9]{40}$ && "$REV" == "$(git rev-parse origin/main)" ]]
+[[ "$REV" =~ ^[a-f0-9]{40}$ ]]
 DIGEST=${2:?verified upload SHA-256}
 [[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
 ACTION=${3:-audit}
+if [[ "$ACTION" == candidate-verify ]]; then
+    [[ $# == 3 && "$REV" == "$(git rev-parse FETCH_HEAD)" ]]
+    git merge-base --is-ancestor "$(git rev-parse origin/main)" "$REV"
+    ACTION=verify
+    echo CANDIDATE_CHECK_ONLY=YES
+else
+    test "$REV" = "$(git rev-parse origin/main)"
+fi
 case "$ACTION" in
     audit|verify|refresh) [[ $# -le 3 ]] ;;
     apply) [[ $# == 4 && "$4" =~ ^[a-f0-9]{64}$ ]] ;;
