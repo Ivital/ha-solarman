@@ -62,6 +62,39 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(b["state"],"partial")
         self.assertIsNone(b["channels"]["pv"]["mean_kw"])
         self.assertEqual(b["channels"]["pv"]["covered_max_kw"],3)
+    def test_rollup_stream_exact_boundaries_and_retry(self):
+        from pymysql.err import OperationalError
+        lo,hi=at(0),at(8*3600)
+        cutoff=hi+timedelta(seconds=45)
+        first=lo-timedelta(seconds=120)
+        # Include both sides of a slice boundary and a rejected observation.
+        edge=first+history.ROLLUP_MAX_SLICE
+        rows=[(first,D(0)),(edge-timedelta(microseconds=1),D("NaN")),
+              (edge,D(2)),(cutoff,D(3))]
+        calls=[]
+        def read(q,b,a,z,**kwargs):
+            self.assertTrue(kwargs["strict_span"])
+            self.assertEqual(kwargs["max_rows"],audit.MAX_COMMON_ROWS)
+            calls.append((a,z))
+            if z-a>timedelta(hours=3):raise OperationalError(3024,"timeout")
+            return [(t,v) for t,v in rows if a<=t<=z]
+        with patch.object(history,"query_points",side_effect=read):
+            actual=history.rollup_stream(None,{},lo,hi,cutoff)
+        self.assertEqual([(t,str(v)) for t,v in actual],[(t,str(v)) for t,v in rows])
+        self.assertEqual(calls[0][0],first)
+        self.assertGreater(len(calls),2)
+    def test_rollup_stream_failure_and_total_limit(self):
+        from pymysql.err import OperationalError
+        lo,hi=at(0),at(300)
+        for code in (3024,1142):
+            with patch.object(history,"query_points",side_effect=OperationalError(code,"failure")) as q:
+                with self.assertRaises(OperationalError):
+                    history.rollup_stream(None,{},lo,hi,hi)
+                q.assert_called_once()
+        with patch.object(history,"MAX_COMMON_ROWS",2), patch.object(history,"query_points",
+                side_effect=lambda q,b,a,z,**kw:[(a,D(1)),(z,D(2))]):
+            with self.assertRaisesRegex(ValueError,"row limit"):
+                history.rollup_stream(None,{},lo,at(8*3600),at(8*3600))
     def test_csv_parity_and_distinct_gen_grid_scopes(self):
         s=streams()
         s[1,"generator"]=[(at(n),D(2)) for n in range(0,301,60)]
