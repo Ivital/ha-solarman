@@ -2,6 +2,7 @@
 # Paths are relative to deploy/rakurs/standalone.
 __init__.py
 app.py
+jsonl_intake.py
 auth.py
 config_api.py
 poll_worker.py

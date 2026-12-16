@@ -81,8 +81,19 @@ assert.equal(new Set(routes).size,15);
 const dashboardRoutes=Array.from(
   dashboard.match(/const views = \[([\s\S]*?)\];/)[1].matchAll(/\["([^"]+)",/g),
   m=>m[1]);
-assert.deepEqual([...routes].sort(),dashboardRoutes.sort(),
-  "Mobile navigation must cover exactly the desktop router's routes");
+// The admin-only intake is reached through Settings, not the public menu.
+const nestedAdminRoutes=["jsonl-review"];
+for(const route of nestedAdminRoutes){
+  assert.equal(nav.routeOf("#/"+route),route,"Nested admin route must resolve");
+  assert(!menuLinks.some(a=>a.dataset.route===route),"Admin route must stay out of public menu");
+}
+assert.deepEqual([...routes,...nestedAdminRoutes].sort(),dashboardRoutes.sort(),
+  "Mobile navigation plus nested admin routes must cover exactly the desktop router's routes");
+win.location.hash="#/jsonl-review";events.hashchange();
+assert(more.getAttribute("aria-label").includes("Приймання JSONL"));
+back.trigger("click");events.hashchange();
+assert.equal(win.location.hash,"#/overview");
+assert(back.hidden&&back.disabled);
 assert.equal(tabs.childNodes.filter(e=>e.tagName==="a").length,4);
 assert(tabs.childNodes[0].classList.contains("is-active"));
 assert.equal(tabs.childNodes[0].getAttribute("aria-current"),"page");

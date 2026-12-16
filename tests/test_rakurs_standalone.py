@@ -521,7 +521,7 @@ class StandaloneMySqlTests(unittest.TestCase):
             env={k:v for k,v in os.environ.items() if not k.startswith("RAKURS_")}
             env.update(PYTHONPATH=str(root),PYTHONDONTWRITEBYTECODE="1")
             proc=subprocess.run([sys.executable,"-c",
-                "from standalone import app,mfa,solar_forecast,weather_history,solar_resource,alert_monitor; assert app.app.url_map"],
+                "from standalone import app,mfa,solar_forecast,weather_history,solar_resource,alert_monitor,jsonl_intake; assert any(r.rule == '/api/v1/jsonl-intake' for r in app.app.url_map.iter_rules())"],
                 cwd=root,env=env,capture_output=True,text=True,timeout=20)
             self.assertEqual(proc.returncode,0,proc.stderr)
 
