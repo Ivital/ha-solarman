@@ -161,6 +161,28 @@ async function renderJsonlReview(cycle){
     }catch(_){if(current(cycle)&&!history.querySelector(".jsonl-history"))history.appendChild(element("p","jsonl-history parallel-warning","Сховище приймання недоступне."));}
   }
   refreshHistory();
+  const schemaPane=panel("Сумісність структури MySQL","Тільки метадані таблиць. Не є підтвердженням готовності до імпорту.");
+  const schemaResult=element("div","");
+  schemaResult.setAttribute("aria-live","polite");
+  const schemaButton=element("button","settings-save","Перевірити структуру архіву");
+  schemaButton.type="button";add(schemaPane,schemaButton,schemaResult);main.appendChild(schemaPane);
+  schemaButton.addEventListener("click",async()=>{
+    if(schemaButton.disabled||!current(cycle))return;
+    schemaButton.disabled=true;schemaResult.textContent="Перевірка…";
+    try{
+      const report=await api("/jsonl-intake/schema");if(!current(cycle))return;
+      schemaResult.replaceChildren(element("p","subtle","Таблиць із видимими обов’язковими колонками: "+report.visible+" / "+report.expected));
+      const list=element("ul","");
+      const labels={visible:"Видима",not_visible:"Відсутня або недоступна",incompatible:"Несумісна структура"};
+      for(const item of report.tables||[]){
+        list.appendChild(element("li","",item.table+" · "+(labels[item.state]||"Невідомо")+
+          (item.missing_columns?.length?" · відсутні/невидимі колонки: "+item.missing_columns.join(", "):"")));
+      }
+      schemaResult.appendChild(list);
+      schemaResult.appendChild(element("p","subtle","Вміст вимірювань не зіставлявся; запис до MySQL відсутній."));
+    }catch(_){if(current(cycle))schemaResult.textContent="Не вдалося прочитати метадані архіву.";}
+    finally{if(current(cycle))schemaButton.disabled=false;}
+  });
   let generation=0;
   picker.addEventListener("change",async()=>{
     const token=++generation,file=picker.files?.[0];result.replaceChildren();

@@ -148,8 +148,67 @@ def _store(root, raw, receipt):
         os.close(lock)
 
 
-def register(app):
+
+# Fixed metadata allowlist; no record values, dynamic SQL, or import permission.
+ARCHIVE_COLUMNS = {
+    "rakurs_devices": {"id", "serial_number"},
+    "rakurs_signals": {"id", "signal_key"},
+    "rakurs_modbus_fields": {"id"},
+    "rakurs_modbus_frames": {"id", "device_id", "poll_id", "captured_at_utc"},
+    "rakurs_modbus_poll_runs": {"id", "device_id", "observed_at_utc"},
+    "rakurs_decoder_bindings": {"device_id", "field_id", "mapping_revision", "enabled"},
+    "rakurs_modbus_field_samples": {"device_id", "field_id", "observed_at_utc"},
+    "rakurs_samples": {"device_id", "signal_id", "observed_at_utc"},
+    "rakurs_decoded_evidence": {"device_id", "field_id", "observed_at_utc", "frame_id"},
+    "rakurs_historical_replay_evidence": {"frame_id", "field_id", "policy", "proof_json"},
+}
+
+
+def archive_schema_report(rows):
+    names = tuple(sorted(ARCHIVE_COLUMNS))
+    sql = (
+        "SELECT c.TABLE_NAME AS table_name, c.COLUMN_NAME AS column_name, "
+        "t.ENGINE AS engine FROM information_schema.COLUMNS c "
+        "JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA "
+        "AND t.TABLE_NAME=c.TABLE_NAME "
+        "WHERE c.TABLE_SCHEMA=DATABASE() AND c.TABLE_NAME IN ("
+        + ",".join(["%s"] * len(names)) + ")"
+    )
+    found = {}
+    engines = {}
+    for item in rows(sql, names):
+        name = item["table_name"]
+        if name not in ARCHIVE_COLUMNS:
+            continue
+        found.setdefault(name, set()).add(item["column_name"])
+        engines[name] = item["engine"]
+    tables = []
+    for name in names:
+        missing = sorted(ARCHIVE_COLUMNS[name] - found.get(name, set()))
+        engine = engines.get(name)
+        state = ("not_visible" if name not in found else
+                 "incompatible" if missing or engine != "InnoDB" else "visible")
+        tables.append({"table": name, "state": state, "engine": engine,
+                       "missing_columns": missing})
+    return {"scope": "schema_metadata_only", "tables": tables,
+            "visible": sum(t["state"] == "visible" for t in tables),
+            "expected": len(tables), "database_writes": 0,
+            "record_validation": "not_performed", "import_available": False}
+
+
+def register(app, *, rows):
     from .auth import audit_event
+
+    @app.get("/api/v1/jsonl-intake/schema")
+    def jsonl_intake_schema():
+        if g.get("rakurs_user", {}).get("role") != "admin":
+            return _error("Тільки адміністратор RAKURS", 403)
+        try:
+            report = archive_schema_report(rows)
+        except Exception:
+            # Do not disclose connection strings or SQL errors to the client.
+            return _error("Не вдалося прочитати метадані архіву", 503)
+        return jsonify(report)
 
     @app.get("/api/v1/jsonl-intake")
     def jsonl_intake_history():
@@ -201,7 +260,7 @@ def register(app):
 
     @app.after_request
     def jsonl_intake_audit(response):
-        if request.endpoint in {"jsonl_intake_upload", "jsonl_intake_history"}:
+        if request.endpoint in {"jsonl_intake_upload", "jsonl_intake_history", "jsonl_intake_schema"}:
             response.headers["Cache-Control"] = "no-store"
             if request.method == "POST":
                 status = response.status_code
