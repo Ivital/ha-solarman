@@ -1,0 +1,7 @@
+# Dedicated JSONL intake deployment helper
+
+The live preflight supplied by the operator confirmed the application files match f879e80aa321bc387f020118d09741377076a299, the public three app aliases share an inode, monitoring units are active, the inbox and new module are absent, and the HTTPS vhost is /etc/nginx/sites-enabled/rakurs-https.conf. The live HTTPS config blob has not yet been supplied.
+
+The helper ops/deploy_jsonl_intake_main.sh accepts --plan TARGET ivital or --apply TARGET ivital RELEASE_RUN INFRA_RUN. Plan stages temporary copies only. It rejects any custom HTTPS baseline that does not match a repository variant, changes outside the explicit scope, pre-existing inbox or drop-in, or hardlink groups extending outside its manifest. Apply requires clean local main at pinned origin/main and both successful push CI gates, acquires the release lock, backs up the exact installed files and preserves hardlinks, installs the dedicated drop-in rather than replacing the service fragment, verifies aliases and HTTPS, and attempts rollback on failure. No database mutation or Modbus commands are executed.
+
+Use plan before merging; a custom vhost requires reviewed baseline-specific transition. Full CI and authenticated browser acceptance are required before declaring the release accepted. The helper verifies anonymous denial and explicitly reports authenticated acceptance pending. The backup and inbox are retained after rollback. This release is only file receipt and read-only diagnostics; no measurement import.
