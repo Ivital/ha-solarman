@@ -2,7 +2,7 @@ USE rakurs;
 -- Explicit DBA migration; do not run automatically during web startup.
 -- Roles/credentials are provisioned and accepted separately before deployment.
 CREATE TABLE IF NOT EXISTS rakurs_import_jobs (
-  batch_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  batch_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_general_ci PRIMARY KEY,
   requested_by BIGINT UNSIGNED NOT NULL,
   phase ENUM('audit','approval','apply','verify','plan_refresh','refresh','complete') NOT NULL,
   state ENUM('queued','running','waiting','failed','done') NOT NULL,
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS rakurs_import_jobs (
   CHECK (phase<>'apply' OR plan_sha256 IS NOT NULL)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE IF NOT EXISTS rakurs_import_job_steps (
-  batch_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  batch_sha256 CHAR(64) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
   local_day DATE NOT NULL,
   subsystem ENUM('site','energy','mppt','calendar','site_calendar') NOT NULL,
   state ENUM('queued','running','failed','done') NOT NULL,
