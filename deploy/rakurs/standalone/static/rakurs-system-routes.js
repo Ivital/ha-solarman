@@ -176,7 +176,7 @@ function renderImportJobs(cycle){
       selected=batch;eventRows=[];eventCursor=null;
       feedback.textContent="Запит прийнято. Фактичний стан визначає виконавець.";
     }catch(e){if(active())feedback.textContent=e.message||"Не вдалося виконати операцію.";}
-    finally{mutating=false;if(active())refresh();}
+    finally{mutating=false;if(active()){detail.replaceChildren();refresh();}}
   }
   function show(data){
     const j=data.job,steps=data.steps||[],events=data.events||[];
@@ -243,7 +243,7 @@ function renderImportJobs(cycle){
       if(!selected){detail.replaceChildren();return;}
       const batch=selected,view=await api("/import-jobs/"+batch);
       if(active()&&serial===id&&selected===batch)show(view);
-    }catch(e){if(active()&&serial===id){summary.textContent="Стан черги недоступний: "+(e.message||"помилка API");}}
+    }catch(e){if(active()&&serial===id){detail.replaceChildren();summary.textContent="Стан черги недоступний: "+(e.message||"помилка API");}}
     finally{busy=false;if(active()){reload.disabled=false;schedule();}}
   }
   selector.onchange=()=>{selected=selector.value;serial++;detail.replaceChildren();refresh();};
