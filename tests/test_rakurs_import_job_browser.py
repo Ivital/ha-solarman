@@ -4,7 +4,6 @@ import json
 import threading
 from urllib.parse import urlsplit
 from jinja2 import Environment, FileSystemLoader
-from playwright.sync_api import sync_playwright
 import test_rakurs_v7_app_e2e as fixture
 
 BATCH="a"*64
@@ -13,6 +12,7 @@ AT="2025-01-01T12:00:00Z"
 
 
 def run():
+    from playwright.sync_api import sync_playwright
     env=Environment(loader=FileSystemLoader(str(fixture.TEMPLATES)),autoescape=True)
     fixture.TEMPLATE=env.get_template("index.html")
     server=fixture.TestServer()
