@@ -12,8 +12,8 @@ import json
 import sys
 from standalone import app as m
 
-def emit(name, **values):
-    print(name, json.dumps(values, default=str, ensure_ascii=False), flush=True)
+def emit(event, **values):
+    print(event, json.dumps(values, default=str, ensure_ascii=False), flush=True)
 
 def timed(name, fn, **meta):
     begin=perf_counter()
