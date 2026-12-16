@@ -1,0 +1,210 @@
+"""Bounded administrator JSONL intake. Private filesystem only; no database mutations."""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+import re
+import shutil
+import stat
+import tempfile
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from urllib.parse import unquote
+
+from flask import g, jsonify, request, session
+
+MAX_BYTES = 20 * 1024 * 1024
+MAX_ROWS = 100_000
+MAX_LINE = 1024 * 1024
+MAX_FILES = 20
+MAX_TOTAL = 200 * 1024 * 1024
+DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+
+
+class InvalidFile(ValueError):
+    pass
+
+
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise InvalidFile("Повторний ключ JSON")
+        result[key] = value
+    return result
+
+
+def _constant(_value):
+    raise InvalidFile("Недопустима числова константа")
+
+
+def inspect_jsonl(raw):
+    if not raw or len(raw) > MAX_BYTES:
+        raise InvalidFile("Некоректний розмір файлу")
+    try:
+        raw.decode("utf-8-sig", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise InvalidFile("Потрібне кодування UTF-8") from exc
+    lines = raw.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
+    if not lines or len(lines) > MAX_ROWS:
+        raise InvalidFile("Некоректна кількість рядків")
+    for number, line in enumerate(lines, 1):
+        if number == 1 and line.startswith(b"\xef\xbb\xbf"):
+            line = line[3:]
+        if not line.strip() or len(line) > MAX_LINE:
+            raise InvalidFile(f"Рядок {number}: порожній або завеликий")
+        try:
+            value = json.loads(line.decode("utf-8"), object_pairs_hook=_unique,
+                               parse_float=Decimal, parse_constant=_constant)
+            if not isinstance(value, dict):
+                raise InvalidFile("Очікується JSON-об'єкт")
+        except (ValueError, RecursionError, InvalidOperation) as exc:
+            raise InvalidFile(f"Рядок {number}: некоректний JSON-об'єкт") from exc
+    return {"bytes": len(raw), "rows": len(lines),
+            "sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def _inbox():
+    configured = os.environ.get("RAKURS_JSONL_INBOX")
+    if not configured:
+        raise OSError("Intake is not provisioned")
+    root = Path(configured)
+    meta = root.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o077:
+        raise OSError("Unsafe intake directory")
+    return root
+
+
+def _filename(header):
+    try:
+        name = unquote(header, encoding="utf-8", errors="strict")
+    except UnicodeError as exc:
+        raise InvalidFile("Некоректна назва файлу") from exc
+    if (not name.lower().endswith(".jsonl") or len(name) > 200 or
+            "/" in name or "\\" in name or any(ord(c) < 32 or ord(c) == 127 for c in name)):
+        raise InvalidFile("Некоректна назва файлу")
+    return name
+
+
+def _error(message, status):
+    return jsonify(error=message), status
+
+
+def _receipts(root):
+    entries = []
+    for path in root.iterdir():
+        if not DIGEST.fullmatch(path.name):
+            continue
+        with (path / "receipt.json").open(encoding="utf-8") as stream:
+            entries.append(json.load(stream))
+    return sorted(entries, key=lambda item: item["received_at_utc"], reverse=True)
+
+
+def _store(root, raw, receipt):
+    lock = os.open(root / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        destination = root / receipt["sha256"]
+        if destination.exists():
+            return False
+        directories = [item for item in root.iterdir() if item.is_dir()]
+        # Include abandoned temporary directories in the quota: fail closed.
+        total = sum(entry.stat().st_size for folder in directories for entry in folder.iterdir()
+                    if entry.is_file())
+        if len(directories) >= MAX_FILES or total + len(raw) + 4096 > MAX_TOTAL:
+            raise InvalidFile("Вичерпано квоту сховища приймання")
+        pending = Path(tempfile.mkdtemp(prefix=".pending-", dir=root))
+        try:
+            for name, payload in (
+                ("source.jsonl", raw),
+                ("receipt.json", json.dumps(receipt, ensure_ascii=False).encode("utf-8")),
+            ):
+                with (pending / name).open("xb") as stream:
+                    stream.write(payload)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            dir_fd = os.open(pending, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+            pending.rename(destination)
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(root_fd)
+            finally:
+                os.close(root_fd)
+        finally:
+            if pending.exists():
+                shutil.rmtree(pending)
+        return True
+    finally:
+        os.close(lock)
+
+
+def register(app):
+    from .auth import audit_event
+
+    @app.get("/api/v1/jsonl-intake")
+    def jsonl_intake_history():
+        if g.get("rakurs_user", {}).get("role") != "admin":
+            return _error("Тільки адміністратор RAKURS", 403)
+        try:
+            receipts = _receipts(_inbox())
+        except (OSError, ValueError, KeyError, TypeError):
+            return _error("Сховище приймання недоступне", 503)
+        return jsonify(receipts=receipts, stage="file_intake_only")
+
+    @app.post("/api/v1/jsonl-intake")
+    def jsonl_intake_upload():
+        if g.get("rakurs_user", {}).get("role") != "admin":
+            return _error("Тільки адміністратор RAKURS", 403)
+        token = session.get("csrf", "")
+        supplied = request.headers.get("X-CSRF-Token", "")
+        if not token or not supplied or not hmac.compare_digest(token, supplied):
+            return _error("Недійсний CSRF токен", 403)
+        if request.mimetype != "application/x-ndjson":
+            return _error("Очікується application/x-ndjson", 415)
+        request.max_content_length = MAX_BYTES
+        if request.content_length is None:
+            return _error("Потрібен Content-Length", 411)
+        if not 0 < request.content_length <= MAX_BYTES:
+            return _error("Файл перевищує ліміт або порожній", 413)
+        expected = request.headers.get("X-File-SHA256", "")
+        if not DIGEST.fullmatch(expected):
+            return _error("Потрібен SHA-256", 400)
+        try:
+            root = _inbox()
+            name = _filename(request.headers.get("X-File-Name", ""))
+            raw = request.get_data(cache=False)
+            checked = inspect_jsonl(raw)
+            if not hmac.compare_digest(expected, checked["sha256"]):
+                return _error("SHA-256 не збігається", 422)
+            receipt = dict(checked, filename=name,
+                           received_at_utc=datetime.now(timezone.utc).isoformat(),
+                           user_id=int(g.rakurs_user["id"]), state="received_only")
+            if not _store(root, raw, receipt):
+                return _error("Файл із таким SHA-256 уже прийнято", 409)
+        except InvalidFile as exc:
+            return _error(str(exc), 422)
+        except BlockingIOError:
+            return _error("Приймання зайняте, повторіть запит", 409)
+        except OSError:
+            return _error("Сховище приймання недоступне", 503)
+        return jsonify(receipt=receipt), 201
+
+    @app.after_request
+    def jsonl_intake_audit(response):
+        if request.endpoint in {"jsonl_intake_upload", "jsonl_intake_history"}:
+            response.headers["Cache-Control"] = "no-store"
+            if request.method == "POST":
+                status = response.status_code
+                audit_event("jsonl_file_intake", "success" if status == 201 else
+                            "denied" if status < 500 else "error", status=status)
+        return response

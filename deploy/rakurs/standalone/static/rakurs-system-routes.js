@@ -137,11 +137,11 @@ function pollingState(cfg){
 
 
 async function renderJsonlReview(cycle){
-  section("Приймання JSONL","Попередня локальна перевірка файлу · без запису до MySQL");
+  section("Приймання JSONL","Локальна перевірка і приватне серверне сховище · без запису до MySQL");
   if(state.role!=="admin"){
     main.appendChild(createEmpty("Потрібні права адміністратора","Увійдіть з адміністративним обліковим записом."));return;
   }
-  const box=panel("Файл JSONL","Файл обробляється у браузері й не надсилається на сервер.");
+  const box=panel("Файл JSONL","Спочатку перевірте файл у браузері, потім окремо підтвердьте приймання на сервер.");
   box.className+=" settings-panel";
   const controls=element("div","settings-fields"),label=element("label","settings-field"),picker=element("input","");
   picker.type="file";picker.accept=".jsonl,application/x-ndjson";picker.setAttribute("aria-label","Вибрати файл JSONL");
@@ -149,6 +149,18 @@ async function renderJsonlReview(cycle){
   const result=element("div","");result.setAttribute("aria-live","polite");box.appendChild(result);
   box.appendChild(element("p","subtle","Перевіряється лише формат файлу. Відповідність архіву, унікальність вимірювань і можливість імпорту не підтверджуються. Запис до БД відсутній."));
   main.appendChild(box);
+  const history=panel("Історія приймання","Метадані файлів; це не історія записів до MySQL.");
+  main.appendChild(history);
+  async function refreshHistory(){
+    try{
+      const response=await api("/jsonl-intake");if(!current(cycle))return;
+      const previous=history.querySelector(".jsonl-history");if(previous)previous.remove();
+      const list=element("ul","jsonl-history");
+      for(const receipt of response.receipts||[])list.appendChild(element("li","",receipt.filename+" · "+receipt.rows+" рядків · "+receipt.received_at_utc+" · SHA-256 "+receipt.sha256));
+      if(!list.childNodes.length)list.appendChild(element("li","","Файлів ще немає."));history.appendChild(list);
+    }catch(_){if(current(cycle)&&!history.querySelector(".jsonl-history"))history.appendChild(element("p","jsonl-history parallel-warning","Сховище приймання недоступне."));}
+  }
+  refreshHistory();
   let generation=0;
   picker.addEventListener("change",async()=>{
     const token=++generation,file=picker.files?.[0];result.replaceChildren();
@@ -171,6 +183,21 @@ async function renderJsonlReview(cycle){
       result.appendChild(info);
       const hashText=element("p","subtle","SHA-256: "+hash);hashText.style.overflowWrap="anywhere";result.appendChild(hashText);
       result.appendChild(element("p",r.invalid||!r.valid?"parallel-warning":"subtle",r.invalid||!r.valid?"Синтаксична перевірка не пройдена.":"Формат перевірено. База не змінена."));
+      if(r.valid&&!r.invalid&&state.csrf){
+        const upload=element("button","settings-save","Прийняти файл на сервер");upload.type="button";result.appendChild(upload);
+        const feedback=element("p","subtle","");result.appendChild(feedback);
+        upload.addEventListener("click",async()=>{
+          if(upload.disabled||generation!==token||!current(cycle))return;upload.disabled=true;picker.disabled=true;
+          try{
+            const response=await fetch("/api/v1/jsonl-intake",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-ndjson","X-CSRF-Token":state.csrf,"X-File-SHA256":hash,"X-File-Name":encodeURIComponent(file.name)},body:file});
+            if(!current(cycle)||generation!==token)return;
+            const payload=await response.json().catch(()=>({}));
+            if(!response.ok)throw Error(payload.error||"Приймання не виконано ("+response.status+")");
+            feedback.textContent="Файл прийнято в приватне сховище. Запису до MySQL не було.";await refreshHistory();
+          }catch(error){if(current(cycle)&&generation===token){feedback.textContent=error.message;upload.disabled=false;}}
+          finally{if(current(cycle)&&generation===token)picker.disabled=false;}
+        });
+      }
       if(r.errors.length){const list=element("ul","");for(const e of r.errors)list.appendChild(element("li","","Рядок "+e.line+": "+e.reason));result.appendChild(list);}
       if(r.fields.length){result.appendChild(element("h3","","Поля (до 30 найчастіших)"));const list=element("ul","");for(const f of r.fields)list.appendChild(element("li","",f.key.slice(0,200)+": "+f.count));result.appendChild(list);}
     }catch(_){

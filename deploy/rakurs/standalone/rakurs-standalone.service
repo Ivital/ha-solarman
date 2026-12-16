@@ -19,6 +19,9 @@ NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
+StateDirectory=rakurs-jsonl-inbox
+StateDirectoryMode=0700
+Environment=RAKURS_JSONL_INBOX=/var/lib/rakurs-jsonl-inbox
 CacheDirectory=rakurs-weather
 CacheDirectoryMode=0750
 ProtectHome=true
