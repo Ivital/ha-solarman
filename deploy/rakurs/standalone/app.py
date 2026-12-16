@@ -3608,8 +3608,15 @@ def hourly_balance():
             # The existing daily report contains exactly the hourly branch
             # ledger consumed here. Use only the already validated, bounded
             # cache, never a partially materialized or mixed-source comparison.
-            cached=materialized_daily_report("energy",day)
-            prior_cached=materialized_daily_report("energy",day-timedelta(days=1)) if compare and cached is not None else None
+            cached=prior_cached=None
+            if not app.testing and request.args.get("fresh")!="1":
+                from .daily_report_cache import configured_path
+                path=configured_path()
+                if path is not None and path.is_file():
+                    registered=parallel_registered_devices()
+                    cached=materialized_daily_report("energy",day,registered)
+                    if compare and cached is not None:
+                        prior_cached=materialized_daily_report("energy",day-timedelta(days=1),registered)
             if cached is not None and (not compare or prior_cached is not None):
                 try:
                     from .counter_calendar import hourly_cached_branch_report
