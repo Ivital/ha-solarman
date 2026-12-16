@@ -46,25 +46,31 @@ class GeneratorHistoryTests(unittest.TestCase):
                  dict(self.row("29.1","V"),device_id=1,field_key="p3_0213"),
                  dict(self.row("99","V"),device_id=2,field_key="p3_0213",evidence_verified=0)]
         calls=[]
+        catalog={f:i for i,(f,_,_) in enumerate(FIELDS.values(),1)}
         def read_rows(sql,params):
-            self.assertIn("MAX(x.observed_at_utc) AS stamp",sql)
-            self.assertIn("x.observed_at_utc BETWEEN %s AND %s GROUP BY k.id",sql)
-            self.assertIn("m.observed_at_utc=b.stamp",sql)
+            if sql.startswith("SELECT id,field_key FROM rakurs_modbus_fields"):
+                self.assertEqual(set(params),set(catalog))
+                calls.append("catalog")
+                return [{"id":i,"field_key":f} for f,i in catalog.items()]
+            self.assertIn("x.device_id=%s AND x.field_id=%s AND x.observed_at_utc BETWEEN %s AND %s",sql)
+            self.assertIn("ORDER BY x.observed_at_utc DESC LIMIT 1",sql)
+            self.assertEqual(sql.count("FORCE INDEX (PRIMARY)"),len(catalog))
+            self.assertNotIn("MAX(x.observed_at_utc)",sql)
+            self.assertNotIn("x.quality=",sql)
             self.assertIn("e.mapping_revision=z.mapping_revision OR COALESCE(JSON_CONTAINS(z.identity_variants_json,JSON_OBJECT('base_revision',z.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1",sql)
             self.assertIn("e.signal_id <=> z.signal_id",sql)
             self.assertIn("e.observed_at_utc=m.observed_at_utc",sql)
             self.assertIn("z.enabled=1",sql)
             self.assertIn("z.serial_number=%s",sql)
             self.assertIn("rakurs_modbus_poll_fingerprints",sql)
-            self.assertNotIn("UNION ALL",sql)
+            self.assertEqual(sql.count("UNION ALL"),len(catalog)-1)
             did=params[1]
             self.assertEqual(params[0],f"serial-{did}")
-            self.assertEqual(set(params[2:-3]),{f for f,_,_ in FIELDS.values()})
-            self.assertEqual(params[-3:],(self.lo-timedelta(seconds=90),self.lo,did))
+            self.assertEqual(params[1:],tuple(v for i in catalog.values() for v in (did,i,self.lo-timedelta(seconds=90),self.lo)))
             calls.append(did)
             return [r for r in samples if r["device_id"]==did]
         result=archive_frame(read_rows,devices,self.lo,"prior")
-        self.assertEqual(calls,[1,2])
+        self.assertEqual(calls,["catalog",1,2])
         self.assertEqual(result[1]["generator_power"]["value_decimal"],Decimal("1.234"))
         self.assertEqual(result[1]["generator_power"]["cursor_lag_us"],0)
         self.assertEqual(result[1]["generator_power"]["archive_evidence_state"],"recorded")
@@ -78,8 +84,9 @@ class GeneratorHistoryTests(unittest.TestCase):
         for mode,age,expected in (("exact",0,True),("exact",1,False),("prior",90,True),("prior",91,False),("prior",-1,False)):
             with self.subTest(mode=mode,age=age):
                 def read_rows(sql,params):
-                    self.assertEqual(params[-3],self.lo if mode=="exact" else self.lo-timedelta(seconds=90))
-                    self.assertEqual(params[-2],self.lo)
+                    if sql.startswith("SELECT id,field_key FROM rakurs_modbus_fields"):
+                        return [{"id":91,"field_key":"p3_0219"}]
+                    self.assertEqual(params,("serial-1",1,91,self.lo if mode=="exact" else self.lo-timedelta(seconds=90),self.lo))
                     return [dict(self.row("0","W"),device_id=1,field_key="p3_0219",
                                  observed_at_utc=self.lo-timedelta(seconds=age))]
                 result=archive_frame(read_rows,[device],self.lo,mode)
@@ -89,6 +96,14 @@ class GeneratorHistoryTests(unittest.TestCase):
                     self.assertEqual(result[1]["generator_power"]["cursor_lag_us"],age*1000000)
         self.assertEqual(archive_frame(lambda *a:self.fail("Unregistered query"),
                          [dict(device,member_verified=0)],self.lo,"prior"),{})
+
+    def test_archive_missing_and_ambiguous_catalog(self):
+        device={"id":1,"kind":"inverter","slot_no":1,"member_verified":1,"transport_verified":1,
+                "device_key":"deye_inverter_1","serial_number":"serial-1"}
+        self.assertEqual(archive_frame(lambda *args:[],[device],self.lo,"prior"),{})
+        with self.assertRaisesRegex(ValueError,"Ambiguous GEN archive catalog"):
+            archive_frame(lambda *args:[{"id":1,"field_key":"p3_0219"},
+                                         {"id":2,"field_key":"p3_0219"}],[device],self.lo,"prior")
 
     def test_history_identity_variant_predicate(self):
         test=self
