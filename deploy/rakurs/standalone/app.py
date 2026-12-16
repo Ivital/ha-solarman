@@ -652,19 +652,24 @@ def parallel_comparison():
                "AND ((s.signal_key='inverter_temperature' AND s.unit IN ('°C','°С')) "
                "OR (s.signal_key<>'inverter_temperature' AND s.unit IN ('кВт','kW'))) ")
     args = tuple(ids) + keys
-    end = one("SELECT MAX(m.observed_at_utc) AS t" + filters, args)["t"]
-    if end is None:
-        return jsonify(empty)
-    start = end - timedelta(hours=24)
-    # Optional bounded archive window from the shared product time selection.
-    # Keep this inspector at <=24h; longer historical ranges use /history/range.
-    if request.args.get("start") or request.args.get("end"):
+    # Explicit windows already define the end. Preserve the default latest
+    # anchor only when no window was supplied; never scan the full archive
+    # before a bounded read whose end is known.
+    explicit = bool(request.args.get("start") or request.args.get("end"))
+    if explicit:
         start, end = checked_utc("start"), checked_utc("end")
         if not 0 < (end-start).total_seconds() <= 86400:
             abort(400, description="Порівняння інверторів: період до 24 годин")
+    else:
+        end = one("SELECT MAX(m.observed_at_utc) AS t" + filters, args)["t"]
+        if end is None:
+            return jsonify(empty)
+        start = end - timedelta(hours=24)
     samples = rows("SELECT m.observed_at_utc AS t,m.device_id,s.signal_key,m.value_decimal AS v" +
                    filters + "AND m.observed_at_utc BETWEEN %s AND %s ORDER BY m.observed_at_utc",
                    args + (start, end))
+    if explicit and not samples and not one("SELECT 1 AS present" + filters + "LIMIT 1", args):
+        return jsonify(empty)
     slots = {d["id"]: int(d["slot_no"]) for d in devices}
     frames, conflicts = {}, set()
     for row in samples:
@@ -5263,17 +5268,26 @@ def parallel_archive_frame():
             # correlated scalar subquery: production MySQL returned an older
             # row despite an exact sample at the cursor. One round trip, at
             # most 2 x len(keys) results, no window scan or interpolation.
+            keys=tuple(dict.fromkeys(keys))
+            catalog=rows("SELECT id,signal_key FROM rakurs_signals WHERE signal_key IN ("+
+                         ",".join(["%s"]*len(keys))+")",keys)
+            lookup={r["signal_key"]:r["id"] for r in catalog}
+            pairs=[(device_id,lookup[key]) for device_id in ids for key in keys if key in lookup]
+            # Numeric PK seeks, as in parallel_latest_batch. Resolve the
+            # latest row first, including NULL/bad quality, then annotate
+            # its original evidence. Never search backwards for a good row.
             branch_sql=(
-                "(SELECT x.device_id,s.id AS signal_id,s.signal_key,s.unit,x.value_decimal,x.quality,"
+                "(SELECT x.device_id,x.signal_id,x.value_decimal,x.quality,"
                 "x.observed_at_utc,x.ingest_source FROM rakurs_samples x "
-                "JOIN rakurs_signals s ON s.id=x.signal_id "
-                "WHERE x.device_id=%s AND s.signal_key=%s "
+                "FORCE INDEX (PRIMARY) WHERE x.device_id=%s AND x.signal_id=%s "
                 "AND x.observed_at_utc BETWEEN %s AND %s "
                 "ORDER BY x.observed_at_utc DESC LIMIT 1)")
-            pairs=[(device_id,key) for device_id in ids for key in keys]
             lower=at-timedelta(seconds=90)
-            params=tuple(v for device_id,key in pairs for v in (device_id,key,lower,at))
-            samples=rows(archive_signal_evidence("SELECT * FROM ("+" UNION ALL ".join(branch_sql for _ in pairs)+") AS cursor_rows"),params)
+            params=tuple(v for device_id,signal_id in pairs for v in (device_id,signal_id,lower,at))
+            cursor_sql=("SELECT x.*,s.signal_key,s.unit FROM ("+
+                        " UNION ALL ".join(branch_sql for _ in pairs)+
+                        ") AS x STRAIGHT_JOIN rakurs_signals s ON s.id=x.signal_id")
+            samples=rows(archive_signal_evidence(cursor_sql),params) if pairs else []
         else:
             samples = rows(
             archive_signal_evidence("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.value_decimal,m.quality,m.observed_at_utc,m.ingest_source "
