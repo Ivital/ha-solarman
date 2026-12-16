@@ -45,6 +45,8 @@ fi
 while IFS= read -r path; do
     case "$path" in
         "$PREFIX/app.py"|"$PREFIX/jsonl_intake.py"|"$PREFIX/templates/index.html"|\
+        "$PREFIX/audit_unified_mysql_readonly.sh"|"$PREFIX/release_manifest.txt"|\
+        tests/test_rakurs_mobile_nav.js|tests/test_rakurs_standalone.py|\
         "$PREFIX/nginx-standalone.conf"|"$PREFIX/nginx-standalone-static.conf"|\
         "$PREFIX/rakurs-standalone.service"|"$PREFIX/ops/deploy_jsonl_intake_main.sh"|\
         "$PREFIX/ops/jsonl-intake.conf"|"$PREFIX/static/app.js"|\
