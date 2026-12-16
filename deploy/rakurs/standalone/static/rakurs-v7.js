@@ -703,9 +703,7 @@
    time.style.visibility=pending?"hidden":"";
    scope.setFramePending?.(pending);
   }
-  function finishFrame(frame){paintedFrame(frame);setFramePending(false);}
-  // The current chart installs its frame-card painter before issuing reads.
-  let paintedFrame=()=>{};
+  // Frame publication is scoped to the chart that initiated the request.
   // Bounded per-view archive cache; coalesce concurrent requests for one timestamp.
   const exactFrames=new Map(),pendingFrames=new Map();
   function loadExactFrame(stamp){
@@ -874,7 +872,7 @@
       }
      });
     }
-   paintedFrame=paintFrameCards;
+   const finishFrame=frame=>{paintFrameCards(frame);setFramePending(false);};
    const frameToken=++frameRevision,selectedStamp=chosenTime;
    if(explicitSelection&&typeof onFrame==="function"){
     // Keep strict plot coordinates exact. A typed minute may also select
@@ -1023,7 +1021,10 @@
    const rawRead=pointStamp&&typeof config.frameLoader==="function"?loadExactFrame(pointStamp).catch(()=>null):Promise.resolve(null);
    const pairRead=pointStamp&&!pairedMode&&typeof config.pairedHistoryLoader==="function"?
     M.loadArchivePair(config.pairedHistoryLoader,pointStamp,owned).catch(()=>null):Promise.resolve(null);
-   if(pointStamp&&!pairedMode)prefetchedPair={stamp:pointStamp,promise:pairRead};
+   if(pointStamp&&!pairedMode){
+    prefetchedPair={stamp:pointStamp,promise:pairRead};
+    pairRead.then(pair=>{if(!pair&&prefetchedPair?.promise===pairRead)prefetchedPair=null;});
+   }
    // Preload the definitive cutoff as soon as the packet lookup resolves.
    // The chart will join this same per-view promise rather than read twice.
    if(seekObserved&&!pairedMode)pairRead.then(pair=>{
@@ -1037,7 +1038,11 @@
    legend.replaceChildren();time.textContent="";control.replaceChildren();
    if(typeof config.historyLoader!=="function"){
     chartbox.replaceChildren(h("div","rv7-chart-status",
-     "Історія доступна після підключення до архіву MySQL"));scope.historyBusy=false;return;
+     "Історія доступна після підключення до архіву MySQL"));
+    scope.historyBusy=false;
+    if(explicitSelection)onFrame?.(chosenTime||requested||new Date(endTime).toISOString(),[]);
+    else onRestore?.();
+    setFramePending(false);return;
    }
    const commonIds=new Set(["load","battery","grid"]);
    const planned=metadata.map(([id,label,key,slot,color])=>({
@@ -1114,7 +1119,8 @@
      try{
       const frame=await rawRead;
       if(scope.cancelled||current!==revision)return;
-      const stamps=(frame?.devices||[]).flatMap(d=>Object.values(d.values||{}))
+      if(!frame)throw Error("Exact minute lookup unavailable");
+      const stamps=(frame.devices||[]).flatMap(d=>Object.values(d.values||{}))
         .filter(v=>v.value_decimal!==null&&v.value_decimal!==undefined&&Number.isFinite(Number(v.value_decimal)))
         .map(v=>M.historyStamp(v.observed_at_utc)).filter(t=>t&&t<=requested).sort();
       chosenTime=stamps.at(-1)||requested;
