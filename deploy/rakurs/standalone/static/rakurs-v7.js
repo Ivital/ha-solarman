@@ -696,6 +696,16 @@
   let series=[],revision=0,explicitSelection=!!config.sharedCursor||hasRange&&endTime!==latest,timer=null,availableTimes=[];
   if(config.sharedCursor)chosenTime=config.sharedCursor;
   let failedHistoryRequests=0,frameRevision=0,baseTimes=[],activePaired=false,activePairReport=null;
+  // One owned prefetch per chart revision. Never carry an unverified pair
+  // across a selection change or a disposed route.
+  let prefetchedPair=null;
+  function setFramePending(pending){
+   time.style.visibility=pending?"hidden":"";
+   scope.setFramePending?.(pending);
+  }
+  function finishFrame(frame){paintedFrame(frame);setFramePending(false);}
+  // The current chart installs its frame-card painter before issuing reads.
+  let paintedFrame=()=>{};
   // Bounded per-view archive cache; coalesce concurrent requests for one timestamp.
   const exactFrames=new Map(),pendingFrames=new Map();
   function loadExactFrame(stamp){
@@ -825,7 +835,9 @@
     const emptyRestore=h("button","rv7-latest","Останній запис");emptyRestore.type="button";
     emptyRestore.addEventListener("click",()=>{explicitSelection=false;chosenTime=null;config.onCursor?.(null);onRestore?.();if(hasRange){endTime=latest;startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(latest);}fetchSeries();});
     control.replaceChildren(emptyRestore);time.textContent="";
-    if(explicitSelection&&hasRange)onFrame?.(new Date(endTime).toISOString(),[]);
+    if(explicitSelection&&hasRange)onFrame?.(chosenTime||new Date(endTime).toISOString(),[]);
+    else onRestore?.();
+    setFramePending(false);
     return;
    }
    if(!chosenTime||!timestamps.includes(chosenTime)){
@@ -862,6 +874,7 @@
       }
      });
     }
+   paintedFrame=paintFrameCards;
    const frameToken=++frameRevision,selectedStamp=chosenTime;
    if(explicitSelection&&typeof onFrame==="function"){
     // Keep strict plot coordinates exact. A typed minute may also select
@@ -870,16 +883,19 @@
     const pairContext={requested:typeof config.pairedHistoryLoader==="function",strict:activePaired,
       pair:activePaired?(M.archivePairAt(activePairReport,selectedStamp)||
        (priorPair&&M.historyMicros(priorPair.lastAt)===M.historyMicros(selectedStamp)?priorPair:null)):null};
-    paintFrameCards(onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired),typeof config.frameLoader==="function",pairContext));
-    // Decimation only reduces plotted points. A real archive frame is fetched
-    // independently so omitted samples are not misrepresented as absent.
+    // Never publish a provisional archive frame (or relabel the live frame)
+    // while either of the two authoritative reads is still pending.
     if(typeof config.frameLoader==="function"){
+     setFramePending(true);
      const cancelled=()=>scope.cancelled||frameToken!==frameRevision||selectedStamp!==chosenTime;
-     const pairRequest=pairContext.requested&&!pairContext.strict?M.loadArchivePair(config.pairedHistoryLoader,selectedStamp,cancelled).catch(()=>null):Promise.resolve(pairContext.pair);
+     const pairRequest=pairContext.requested&&!pairContext.strict?
+      (prefetchedPair?.stamp===selectedStamp?prefetchedPair.promise:
+       M.loadArchivePair(config.pairedHistoryLoader,selectedStamp,cancelled).catch(()=>null)):
+      Promise.resolve(pairContext.pair);
      Promise.all([loadExactFrame(selectedStamp).catch(()=>null),pairRequest]).then(([result,pair])=>{
       if(cancelled())return;
       const context={...pairContext,pair};
-      if(!result){paintFrameCards(onFrame(selectedStamp,[],false,context));historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";return;}
+      if(!result){finishFrame(onFrame(selectedStamp,[],false,context));historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";return;}
       const exact=series.filter(l=>l.device).map(l=>{const d=(result.devices||[]).find(d=>d.device_key===l.device?.device_key),r=d?.values?.[l.key];const tracker=/^pv[12]_(power|voltage|current)$|^generator_|^grid_l[123]_voltage$|^bms_/.test(l.key);const points=result.frame_mode==='prior'?M.normalizeHistory(r?[r]:[]):r?M.normalizeHistory([r]):l.paired?[]:l.points;return {...l,points:tracker?points.map(p=>({...p,tracker_verified:r?.archive_evidence_state==="recorded"&&r?.ingest_source==="rakurs_verified_decoder"&&r?.quality==="good"&&Number.isSafeInteger(r.cursor_lag_us)&&r.cursor_lag_us>=0&&r.cursor_lag_us<=90000000})):points};});
       // Preserve exact retained register evidence for the independent AC
       // output reports. Never promote an unsigned report to a verified direction.
@@ -895,10 +911,10 @@
         r.cursor_lag_us>=0&&r.cursor_lag_us<=90000000;
        return [{device:d,key:"output_power",points:M.normalizeHistory([r]).map(p=>({...p,tracker_verified:verified}))}];
       });
-      paintFrameCards(onFrame(selectedStamp,[...exact,...outputs],false,context));
-     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision){paintFrameCards(onFrame(selectedStamp,[],false,pairContext));historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";}});
-    }
-   }else if(!explicitSelection)onRestore?.();
+      finishFrame(onFrame(selectedStamp,[...exact,...outputs],false,context));
+     }).catch(()=>{if(!scope.cancelled&&frameToken===frameRevision){finishFrame(onFrame(selectedStamp,[],false,pairContext));historyError.textContent="Архівний кадр недоступний. Показано лише підтверджені дані.";}});
+    }else finishFrame(onFrame(selectedStamp,series.filter(l=>!l.common&&!l.paired),false,pairContext));
+   }else if(!explicitSelection){onRestore?.();setFramePending(false);}
    function select(index){
     scope.highlightInterval(null);explicitSelection=true;
     chosenTime=timestamps[Math.max(0,Math.min(timestamps.length-1,index))];config.onCursor?.(chosenTime);
@@ -995,6 +1011,26 @@
   }
   async function fetchSeries(seekObserved=false){
    const current=++revision;frameRevision++;scope.historyBusy=true;activePaired=false;activePairReport=null;
+   prefetchedPair=null;
+   if(explicitSelection)setFramePending(true);
+   else setFramePending(false);
+   // Run bounded point reads concurrently with the chart-range read. On a
+   // typed minute the original cutoff must stay intact until pair validation.
+   const requested=seekObserved?M.historyStamp(new Date(endTime).toISOString()):null;
+   const pointStamp=requested||(explicitSelection?chosenTime:null);
+   const owned=()=>scope.cancelled||current!==revision;
+   const pairedMode=hasRange&&endTime-startTime<=600000&&typeof config.pairedHistoryLoader==="function";
+   const rawRead=pointStamp&&typeof config.frameLoader==="function"?loadExactFrame(pointStamp).catch(()=>null):Promise.resolve(null);
+   const pairRead=pointStamp&&!pairedMode&&typeof config.pairedHistoryLoader==="function"?
+    M.loadArchivePair(config.pairedHistoryLoader,pointStamp,owned).catch(()=>null):Promise.resolve(null);
+   if(pointStamp&&!pairedMode)prefetchedPair={stamp:pointStamp,promise:pairRead};
+   // Preload the definitive cutoff as soon as the packet lookup resolves.
+   // The chart will join this same per-view promise rather than read twice.
+   if(seekObserved&&!pairedMode)pairRead.then(pair=>{
+    if(owned()||!pair||typeof config.frameLoader!=="function")return;
+    const stamp=M.historyStamp(pair.lastAt);
+    if(stamp&&M.historyMicros(stamp)<=M.historyMicros(requested))loadExactFrame(stamp).catch(()=>{});
+   });
    stopPlayback();disposeChart();
    chartbox.replaceChildren(h("div","rv7-chart-status","Завантаження архіву…"));
    failedHistoryRequests=0;historyError.textContent="";
@@ -1021,7 +1057,6 @@
     periodLabel.textContent=kyivDay(endTime-hours*3600000)+" — "+kyivDay(endTime);
     editor?.syncRange?.(startTime,endTime);
    }
-   const pairedMode=hasRange&&endTime-startTime<=600000&&typeof config.pairedHistoryLoader==="function";
    let paired=null,pairedFailed=false;
    if(pairedMode){try{paired=await M.loadPairedHistory(config.pairedHistoryLoader,startTime,endTime,()=>scope.cancelled||current!==revision);}catch(_error){pairedFailed=true;}}
    if(scope.cancelled||current!==revision)return;
@@ -1074,13 +1109,12 @@
     const observed=series.filter(line=>!line.diagnostic&&!line.common).flatMap(line=>line.points)
       .filter(p=>Number.isFinite(p.number)&&Date.parse(p.timestamp)<=endTime)
       .map(p=>p.timestamp).sort();
-    const requested=M.historyStamp(new Date(endTime).toISOString());
     chosenTime=observed.at(-1)||requested;
     if(typeof config.frameLoader==="function"){
      try{
-      const frame=await loadExactFrame(requested);
+      const frame=await rawRead;
       if(scope.cancelled||current!==revision)return;
-      const stamps=(frame.devices||[]).flatMap(d=>Object.values(d.values||{}))
+      const stamps=(frame?.devices||[]).flatMap(d=>Object.values(d.values||{}))
         .filter(v=>v.value_decimal!==null&&v.value_decimal!==undefined&&Number.isFinite(Number(v.value_decimal)))
         .map(v=>M.historyStamp(v.observed_at_utc)).filter(t=>t&&t<=requested).sort();
       chosenTime=stamps.at(-1)||requested;
@@ -1093,12 +1127,13 @@
     // at the right boundary and removes every paired KPI on re-entry.
     if(typeof config.pairedHistoryLoader==="function"){
      try{
-      const cancelled=()=>scope.cancelled||current!==revision;
-      const pair=usePaired?M.archivePairAt(paired,requested,"prior"):
-       await M.loadArchivePair(config.pairedHistoryLoader,requested,cancelled);
-      if(cancelled())return;
+      const pair=usePaired?M.archivePairAt(paired,requested,"prior"):await pairRead;
+      if(owned())return;
       const completed=M.historyStamp(pair?.lastAt);
-      if(completed&&M.historyMicros(completed)<=M.historyMicros(requested))chosenTime=completed;
+      if(completed&&M.historyMicros(completed)<=M.historyMicros(requested)){
+       chosenTime=completed;
+       if(!usePaired)prefetchedPair={stamp:completed,promise:Promise.resolve(pair)};
+      }
      }catch(_error){if(scope.cancelled||current!==revision)return;}
     }
     // Without a verified pair retain the observed/raw cursor only. No
@@ -1204,6 +1239,16 @@
    const solarTotal=h("span","rv7-solar-total");
    const frameQuality=h("section","rv7-frame-balance");frameQuality.setAttribute("aria-label","Узгодженість поточного кадру");
    const kpis=h("div","rv7-monitor-kpis");
+   // Preserve geometry and preferences; publish the five KPI, both SVGs,
+   // status date and balance in one browser task after the frame resolves.
+   // A clear loading state is not a fake zero or an incomplete measurement.
+   scope.setFramePending=pending=>{
+    diagramCard.dataset.frameState=pending?"loading":"ready";
+    diagramCard.setAttribute("aria-busy",String(pending));
+    for(const node of [kpis,solarTotal,wrapped,frameQuality,statusDate])node.style.visibility=pending?"hidden":"";
+    if(pending){frameMeta.textContent="Читання архівного кадру…";statuses.firstChild.textContent="Завантаження архіву…";statuses.firstChild.className="rv7-pill";statuses.firstChild.title="";}
+   };
+   scope.setFramePending(false);
    function applyKpis(){kpis.dataset.mobileKpis=String(mobileKpis);for(const key of kpiOrder){const node=Array.from(kpis.children).find(el=>el.dataset.kpi===key);if(node){node.hidden=hiddenKpis.has(key);kpis.appendChild(node);}}}
    const show=(id,trigger)=>modal(app,displayed,id,trigger,scope);
    diagramCard.appendChild(kpis);
