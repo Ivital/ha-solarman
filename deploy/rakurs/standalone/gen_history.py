@@ -164,10 +164,24 @@ def archive_frame(rows, devices, at, mode):
                 and d.get("slot_no") in (1,2)
                 and d.get("device_key")==f'deye_inverter_{d["slot_no"]}'}
     keys={f:key for key,(f,_,_) in FIELDS.items()}
-    # Use the same bounded catalog/sample/evidence query shape as load_history.
-    # The old 24-way UNION with an outer evidence filter could lose the entire
-    # frame. Group only the selected device and the at-most-90-second window,
-    # then verify the latest original sample, never an earlier passing sample.
+    if not registered:
+        return {}
+    # Resolve field IDs once. Seek the latest original row by numeric
+    # primary-key prefix, then apply exactly the same evidence predicate.
+    # No filtering by quality before the seek and no older-row fallback.
+    catalog=rows("SELECT id,field_key FROM rakurs_modbus_fields WHERE field_key IN ("+
+                 ",".join(["%s"]*len(keys))+")",tuple(keys))
+    lookup={}
+    for row in catalog:
+        if row["field_key"] not in keys or row["field_key"] in lookup:
+            raise ValueError("Ambiguous GEN archive catalog")
+        lookup[row["field_key"]]=row["id"]
+    if not lookup:
+        return {}
+    branch=("(SELECT x.device_id,x.field_id,x.observed_at_utc,x.value_decimal,x.quality,x.ingest_source "
+            "FROM rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
+            "WHERE x.device_id=%s AND x.field_id=%s AND x.observed_at_utc BETWEEN %s AND %s "
+            "ORDER BY x.observed_at_utc DESC LIMIT 1)")
     sql=("SELECT /*+ MAX_EXECUTION_TIME(1500) */ m.device_id,m.field_id,k.field_key,k.unit,"
          "m.observed_at_utc,m.value_decimal,m.quality,m.ingest_source,"
          "EXISTS (SELECT 1 FROM rakurs_decoder_bindings z "
@@ -183,19 +197,13 @@ def archive_frame(rows, devices, at, mode):
          "STRAIGHT_JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
          "WHERE z.device_id=m.device_id AND z.field_id=m.field_id AND z.enabled=1 "
          "AND z.serial_number=%s) AS evidence_verified "
-         "FROM (SELECT k.id AS field_id,MAX(x.observed_at_utc) AS stamp "
-         "FROM rakurs_modbus_fields k "
-         "STRAIGHT_JOIN rakurs_modbus_field_samples x FORCE INDEX (PRIMARY) "
-         "ON x.device_id=%s AND x.field_id=k.id "
-         "WHERE k.field_key IN ("+",".join(["%s"]*len(keys))+") "
-         "AND x.observed_at_utc BETWEEN %s AND %s GROUP BY k.id) b "
-         "JOIN rakurs_modbus_field_samples m FORCE INDEX (PRIMARY) "
-         "ON m.device_id=%s AND m.field_id=b.field_id AND m.observed_at_utc=b.stamp "
-         "JOIN rakurs_modbus_fields k ON k.id=m.field_id")
+         "FROM ("+" UNION ALL ".join(branch for _ in lookup)+") m "
+         "STRAIGHT_JOIN rakurs_modbus_fields k ON k.id=m.field_id")
     output={}
     for slot,d in sorted(registered.items()):
         seen=set()
-        for row in rows(sql,(d["serial_number"],d["id"],*keys,lower,at,d["id"])):
+        params=(d["serial_number"],)+tuple(v for field_id in lookup.values() for v in (d["id"],field_id,lower,at))
+        for row in rows(sql,params):
             if row["device_id"]!=d["id"] or row["field_key"] not in keys:
                 raise ValueError("GEN archive row outside registered device/catalog")
             key=keys[row["field_key"]]
