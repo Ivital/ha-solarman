@@ -1,0 +1,15 @@
+"use strict";
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const vm=require("node:vm");
+const source=fs.readFileSync("deploy/rakurs/standalone/static/rakurs-system-routes.js","utf8");
+const context={window:{}};
+vm.runInNewContext(source,context);
+const progress=context.window.RakursSystemRoutes.importJobProgress;
+assert.equal(JSON.stringify(progress([])),JSON.stringify({total:0,done:0,failed:0}));
+assert.equal(JSON.stringify(progress([{state:"done"},{state:"failed"},{state:"running"},{state:"queued"}])),JSON.stringify({total:4,done:1,failed:1}));
+assert.equal(JSON.stringify(progress([{state:"failed"},{state:"failed"}])),JSON.stringify({total:2,done:0,failed:2}));
+assert.match(source,/current\(cycle\)&&pane\.isConnected/);
+assert.match(source,/j\.phase==="approval"&&j\.state==="waiting"&&hash\(j\.plan_sha256\)/);
+assert.match(source,/if\(check\.checked\).*mutate\(j\.batch_sha256,"approve"/);
+console.log("IMPORT_JOB_UI_PROGRESS_AND_GUARDS=PASS");
