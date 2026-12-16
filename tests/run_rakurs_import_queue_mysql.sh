@@ -32,3 +32,5 @@ python tests/integration_rakurs_import_queue_mysql.py
 # Add API procedures and event triggers only after the baseline queue tests.
 mysql_exec < deploy/rakurs/standalone/import_job_api_schema.sql >/dev/null
 python tests/integration_rakurs_import_job_api_mysql.py
+
+python tests/integration_rakurs_import_worker_grants_mysql.py
