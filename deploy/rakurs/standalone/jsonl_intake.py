@@ -196,8 +196,92 @@ def archive_schema_report(rows):
             "record_validation": "not_performed", "import_available": False}
 
 
+
+# Independent versioned format for read-only numeric signal reconciliation.
+# No raw frame replay, decoder approval, SQL generation or import decisions.
+AUDIT_FORMAT = "rakurs.signal-audit.v1"
+AUDIT_MAX_ROWS = 1000
+AUDIT_KEYS = {"format", "device_id", "signal_id", "observed_at_utc", "value_decimal"}
+AUDIT_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\Z")
+AUDIT_DECIMAL = re.compile(r"-?(?:0|[1-9]\d{0,14})(?:\.\d{1,9})?\Z")
+
+
+def signal_audit_rows(raw):
+    info = inspect_jsonl(raw)
+    if info["rows"] > AUDIT_MAX_ROWS:
+        raise InvalidFile("Для звірки дозволено до 1000 рядків")
+    expected = {}
+    for number, line in enumerate(raw.decode("utf-8-sig").split("\n"), 1):
+        if not line and number == info["rows"] + 1:
+            continue
+        item = json.loads(line, object_pairs_hook=_unique,
+                          parse_float=Decimal, parse_constant=_constant)
+        if set(item) != AUDIT_KEYS or item["format"] != AUDIT_FORMAT:
+            raise InvalidFile(f"Рядок {number}: непідтримуваний формат звірки")
+        device, signal = item["device_id"], item["signal_id"]
+        if any(type(v) is not int or not 0 < v < 2**64 for v in (device, signal)):
+            raise InvalidFile(f"Рядок {number}: некоректний ідентифікатор")
+        stamp, value = item["observed_at_utc"], item["value_decimal"]
+        if not isinstance(stamp, str) or not AUDIT_TIMESTAMP.fullmatch(stamp):
+            raise InvalidFile(f"Рядок {number}: потрібен точний час UTC")
+        try:
+            at = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S.%fZ")
+        except ValueError as exc:
+            raise InvalidFile(f"Рядок {number}: некоректна дата") from exc
+        if at.year < 1000:
+            raise InvalidFile(f"Рядок {number}: дата поза діапазоном MySQL")
+        if value is not None and (not isinstance(value, str) or not AUDIT_DECIMAL.fullmatch(value)):
+            raise InvalidFile(f"Рядок {number}: потрібен десятковий рядок або null")
+        key = (device, signal, at)
+        if key in expected:
+            raise InvalidFile(f"Рядок {number}: повторний ключ вимірювання")
+        expected[key] = None if value is None else Decimal(value)
+    return expected
+
+
+def signal_audit_report(raw, rows):
+    expected = signal_audit_rows(raw)
+    keys = list(expected)
+    # Single bounded query; exact primary keys only, no time-range scans.
+    sql = ("SELECT device_id, signal_id, observed_at_utc, value_decimal "
+           "FROM rakurs_samples WHERE (device_id,signal_id,observed_at_utc) IN ("
+           + ",".join(["(%s,%s,%s)"] * len(keys)) + ")")
+    actual = {}
+    for item in rows(sql, tuple(value for key in keys for value in key)):
+        key = (item["device_id"], item["signal_id"], item["observed_at_utc"])
+        if key not in expected or key in actual:
+            raise InvalidFile("Неочікуваний результат звірки")
+        actual[key] = item["value_decimal"]
+    matched = sum(key in actual and actual[key] == value for key, value in expected.items())
+    missing = len(expected) - len(actual)
+    return {"format": AUDIT_FORMAT, "scope": "numeric_signal_value_only",
+            "rows": len(expected), "matched": matched, "missing": missing,
+            "conflicting": len(actual) - matched, "database_writes": 0,
+            "provenance_verified": False, "import_available": False}
+
+
 def register(app, *, rows):
     from .auth import audit_event
+
+    @app.get("/api/v1/jsonl-intake/<digest>/reconcile")
+    def jsonl_intake_reconcile(digest):
+        if g.get("rakurs_user", {}).get("role") != "admin":
+            return _error("Тільки адміністратор RAKURS", 403)
+        if not DIGEST.fullmatch(digest):
+            return _error("Некоректний SHA-256", 400)
+        try:
+            root = _inbox()
+            with (root / digest / "source.jsonl").open("rb") as stream:
+                raw = stream.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), digest):
+                return _error("Цілісність файлу не підтверджено", 422)
+            return jsonify(signal_audit_report(raw, rows))
+        except FileNotFoundError:
+            return _error("Файл або сховище недоступні", 404)
+        except InvalidFile as exc:
+            return _error(str(exc), 422)
+        except Exception:
+            return _error("Не вдалося виконати звірку", 503)
 
     @app.get("/api/v1/jsonl-intake/schema")
     def jsonl_intake_schema():
@@ -260,7 +344,7 @@ def register(app, *, rows):
 
     @app.after_request
     def jsonl_intake_audit(response):
-        if request.endpoint in {"jsonl_intake_upload", "jsonl_intake_history", "jsonl_intake_schema"}:
+        if request.endpoint in {"jsonl_intake_upload", "jsonl_intake_history", "jsonl_intake_schema", "jsonl_intake_reconcile"}:
             response.headers["Cache-Control"] = "no-store"
             if request.method == "POST":
                 status = response.status_code

@@ -149,14 +149,30 @@ async function renderJsonlReview(cycle){
   const result=element("div","");result.setAttribute("aria-live","polite");box.appendChild(result);
   box.appendChild(element("p","subtle","Перевіряється лише формат файлу. Відповідність архіву, унікальність вимірювань і можливість імпорту не підтверджуються. Запис до БД відсутній."));
   main.appendChild(box);
-  const history=panel("Історія приймання","Метадані файлів; це не історія записів до MySQL.");
+  const history=panel("Історія приймання","Звірка числових сигналів: формат rakurs.signal-audit.v1, до 1000 рядків. Не є дозволом на імпорт.");
   main.appendChild(history);
   async function refreshHistory(){
     try{
       const response=await api("/jsonl-intake");if(!current(cycle))return;
       const previous=history.querySelector(".jsonl-history");if(previous)previous.remove();
       const list=element("ul","jsonl-history");
-      for(const receipt of response.receipts||[])list.appendChild(element("li","",receipt.filename+" · "+receipt.rows+" рядків · "+receipt.received_at_utc+" · SHA-256 "+receipt.sha256));
+      for(const receipt of response.receipts||[]){
+        const item=element("li","",receipt.filename+" · "+receipt.rows+" рядків · "+receipt.received_at_utc+" · SHA-256 "+receipt.sha256);
+        if(/^[0-9a-f]{64}$/.test(receipt.sha256)&&receipt.rows<=1000){
+          const check=element("button","settings-save","Звірити числові сигнали");
+          check.type="button";const report=element("p","subtle","");report.setAttribute("aria-live","polite");
+          add(item,check,report);
+          check.addEventListener("click",async()=>{
+            if(check.disabled||!current(cycle))return;check.disabled=true;report.textContent="Звірка…";
+            try{
+              const r=await api("/jsonl-intake/"+receipt.sha256+"/reconcile");
+              if(current(cycle))report.textContent="Збіги: "+r.matched+" · Відсутні: "+r.missing+" · Конфлікти: "+r.conflicting+" · Походження не підтверджено. Записів у БД: 0.";
+            }catch(error){if(current(cycle))report.textContent=error.message||"Звірка недоступна";}
+            finally{if(current(cycle))check.disabled=false;}
+          });
+        }
+        list.appendChild(item);
+      }
       if(!list.childNodes.length)list.appendChild(element("li","","Файлів ще немає."));history.appendChild(list);
     }catch(_){if(current(cycle)&&!history.querySelector(".jsonl-history"))history.appendChild(element("p","jsonl-history parallel-warning","Сховище приймання недоступне."));}
   }
