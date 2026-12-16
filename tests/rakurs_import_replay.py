@@ -1,0 +1,341 @@
+"""Offline verified archive recovery. No HTTP write route or device access."""
+import argparse
+from collections import Counter, defaultdict
+from contextlib import closing
+from datetime import datetime
+from decimal import Decimal
+from hashlib import sha256
+import json
+import sys
+import stat
+import os
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from standalone import historical_bulk as bulk, historical_replay as replay
+from standalone import historical_identity_replay as retro, decoder_worker as worker
+from standalone.verified_decode import (SOURCE, approved_identity_variants, dashboard_value,
+                                        decode_binding, parse_json, write_decoded_frame)
+
+LIMIT = 20 * 1024 * 1024
+ZONE = ZoneInfo('Europe/Kyiv')
+BINDINGS = replay.BINDINGS_SQL.replace('SELECT b.*,', 'SELECT b.*,s.signal_key,')
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+
+
+def number(value):
+    return None if value is None else Decimal(value)
+
+
+def packet(raw, digest):
+    require(0 < len(raw) <= LIMIT and sha256(raw).hexdigest() == digest, 'SOURCE_HASH')
+    lines = raw.decode('utf-8-sig').splitlines()
+    require(1 <= len(lines) <= 1000, 'ROW_LIMIT')
+    data = [json.loads(line) for line in lines]
+    fields, signals, frames = set(), set(), set()
+    for r in data:
+        require(r['policy'] == 'bracket_good_vacant' and r['proof']['policy'] == retro.POLICY,
+                'UNSUPPORTED_POLICY')
+        device, stamp = r['device'], datetime.fromisoformat(r['at'])
+        require(device in (1, 2) and stamp.tzinfo is None, 'DEVICE_OR_TIME')
+        key = (device, stamp, r['field_id'])
+        require(key not in fields, 'DUPLICATE_FIELD')
+        fields.add(key)
+        frames.add(r['frame_id'])
+        if r['signal_id'] is not None:
+            key = (device, stamp, r['signal_id'])
+            require(key not in signals, 'DUPLICATE_SIGNAL')
+            signals.add(key)
+    require(len(frames) <= 64, 'FRAME_LIMIT')
+    return data, lines
+
+
+def check_batch(cur, digest, data, lines):
+    cur.execute('SELECT row_count FROM rakurs_import_batches WHERE sha256=%s', (digest,))
+    require(cur.fetchone() == (len(data),), 'BATCH_INCOMPLETE')
+    cur.execute('SELECT source_row,device_id,observed_at_utc,metric,value_text,original_json,'
+                'fingerprint,source_kind,sample_key FROM rakurs_import_values '
+                'WHERE batch_sha256=%s ORDER BY source_row LIMIT 1001', (digest,))
+    rows = cur.fetchall()
+    require(len(rows) == len(data), 'BATCH_COUNT')
+    for i, (r, row, line) in enumerate(zip(data, rows, lines), 1):
+        at = datetime.fromisoformat(r['at'])
+        name = 'field:' + str(r['field_id'])
+        key = sha256(json.dumps(['archive', r['device'], at.isoformat(), name]).encode()).hexdigest()
+        value = r['text_value'] if r['value'] is None else r['value']
+        require(row[:5] == (i, r['device'], at, name, value) and
+                canonical(parse_json(row[5])) == canonical(r) and
+                row[6:] == (sha256(line.encode()).hexdigest(), 'archive', key),
+                'IMPORT_MISMATCH_LINE_' + str(i))
+
+
+def indexed(cur, query, keys, width):
+    out = {}
+    for i in range(0, len(keys), 200):
+        part = keys[i:i+200]
+        marks = ','.join(['(' + replay.marks(range(width)) + ')'] * len(part))
+        cur.execute(query + ' IN (' + marks + ')', tuple(v for k in part for v in k))
+        for row in cur.fetchall():
+            key = tuple(row[:width])
+            require(key in part and key not in out, 'AMBIGUOUS_KEY')
+            out[key] = row[width:]
+    return out
+
+
+def occupancy(cur, data):
+    fields = [(r['device'], r['field_id'], datetime.fromisoformat(r['at'])) for r in data]
+    signals = [(r['device'], r['signal_id'], k[2]) for k, r in zip(fields, data)
+               if r['signal_id'] is not None]
+    fk = 'device_id,field_id,observed_at_utc'
+    sk = 'device_id,signal_id,observed_at_utc'
+    measurements = indexed(cur, f'SELECT {fk},value_decimal,value_text,raw_registers_json,quality,'
+                           f'ingest_source FROM rakurs_modbus_field_samples WHERE ({fk})', fields, 3)
+    evidence = indexed(cur, f'SELECT {fk},frame_id,poll_id,signal_id,mapping_revision '
+                       f'FROM rakurs_decoded_evidence WHERE ({fk})', fields, 3)
+    samples = indexed(cur, f'SELECT {sk},value_decimal,quality,ingest_source '
+                      f'FROM rakurs_samples WHERE ({sk})', signals, 3)
+    proofs = indexed(cur, 'SELECT frame_id,field_id,device_id,poll_id,observed_at_utc,mapping_revision,'
+                     'policy,proof_json FROM rakurs_historical_replay_evidence WHERE (frame_id,field_id)',
+                     [(r['frame_id'], r['field_id']) for r in data], 2)
+    states = []
+    for k, r in zip(fields, data):
+        f, e = measurements.get(k), evidence.get(k)
+        s = samples.get((k[0], r['signal_id'], k[2]))
+        proof = proofs.get((r['frame_id'], k[1]))
+        if not any((f, e, s, proof)):
+            states.append('vacant')
+            continue
+        matches = (f is not None and f[:2] == (number(r['value']), r['text_value'])
+                   and parse_json(f[2]) == r['raw_words'] and f[3:] == ('good', SOURCE)
+                   and e == (r['frame_id'], r['poll_id'], r['signal_id'], r['mapping_revision'])
+                   and (r['signal_id'] is None or s == (number(r['signal_value']), 'good', SOURCE)))
+        if proof:
+            actual = parse_json(proof[5])
+            if isinstance(actual, dict):
+                actual.pop('import_batch_sha256', None)
+            matches = matches and proof[:5] == (k[0], r['poll_id'], k[2], r['mapping_revision'],
+                                                retro.POLICY) and actual == r['proof']
+        states.append('present' if matches else 'conflict')
+    return states
+
+
+def export(digest):
+    from standalone import file_import, jsonl_intake
+    from standalone.mysql_transport import VerifiedTLSConnection, mysql_tls_options
+    raw = jsonl_intake._read_received(jsonl_intake._inbox(), digest, 'source.jsonl', LIMIT)
+    data, lines = packet(raw, digest)
+    with closing(file_import.connect()) as db, db.cursor() as cur:
+        cur.execute('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY')
+        check_batch(cur, digest, data, lines)
+        db.rollback()
+    path = Path('/etc/rakurs/mysql_password')
+    meta = path.lstat()
+    require(stat.S_ISREG(meta.st_mode) and meta.st_uid == os.geteuid()
+            and not meta.st_mode & 0o077, 'WEB_CREDENTIAL_PERMISSIONS')
+    with closing(VerifiedTLSConnection(host='192.168.5.30', database='rakurs', user='rakurs_web',
+                 password=path.read_text().rstrip('\r\n'), autocommit=False, connect_timeout=4,
+                 read_timeout=12, **mysql_tls_options(require_verified=True))) as db, db.cursor() as cur:
+        cur.execute('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY')
+        cur.execute("SELECT TABLE_NAME,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
+                    "AND TABLE_NAME IN ('rakurs_modbus_field_samples','rakurs_samples',"
+                    "'rakurs_decoded_evidence','rakurs_historical_replay_evidence')")
+        engines = cur.fetchall()
+        require(len(engines) == 4 and all(row[1] == 'InnoDB' for row in engines), 'ENGINE')
+        states = occupancy(cur, data)
+        db.rollback()
+    require(not sys.stdout.isatty(), 'PIPE_REQUIRED')
+    sys.stdout.buffer.write(canonical(states).encode() + b'\n' + raw)
+
+
+def verified_value(r, binding, frame, identity):
+    result = decode_binding(binding, frame, identity)
+    require(result and result['state'] == 'good', 'REJECTED_VALUE')
+    signal = binding['signal_id']
+    value = (dashboard_value(result['value_decimal'], binding['field_unit'], binding['signal_unit'])
+             if signal is not None else None)
+    require((binding['field_id'], signal, binding['signal_key'], result['mapping_revision'],
+             result['words'], result['value_decimal'], result['value_text'], value) ==
+            (r['field_id'], r['signal_id'], r['signal_key'], r['mapping_revision'],
+             r['raw_words'], number(r['value']), r['text_value'], number(r['signal_value'])),
+            'DECODE_MISMATCH')
+    return result
+
+
+def expected_identity(binding, revision):
+    variants = [(parse_json(binding['identity_words_json']), binding['mapping_revision']),
+                *approved_identity_variants(binding)]
+    matches = [words for words, rev in variants if rev == revision]
+    require(len(matches) == 1, 'UNAPPROVED_REVISION')
+    return {int(k): v for k, v in matches[0].items()}
+
+
+def prepare(cur, data, states):
+    require(len(data) == len(states) and set(states) <= {'vacant','present','conflict'}, 'STATES')
+    cur.execute('SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1')
+    checkpoint = cur.fetchone()['last_poll_id']
+    by_frame = defaultdict(list)
+    for r, state in zip(data, states):
+        by_frame[r['frame_id']].append((r, state))
+    cur.execute(worker.FRAME_SQL + 'WHERE f.id IN (' + replay.marks(by_frame) + ')', tuple(by_frame))
+    frames = {f['frame_id']: f for f in cur.fetchall()}
+    require(frames.keys() == by_frame.keys(), 'MISSING_RAW_FRAME')
+    bindings = {}
+    for device in sorted({r['device'] for r in data}):
+        cur.execute(BINDINGS + ' AND b.device_id=%s', (device,))
+        for b in cur.fetchall():
+            key = (device, b['field_id'])
+            require(key not in bindings, 'DUPLICATE_BINDING')
+            bindings[key] = b
+    ordered = sorted((dict(f, at=f['captured_at_utc']) for f in frames.values()),
+                     key=lambda f: (f['device_id'], f['at'], f['frame_id']))
+    pending = []
+    for group in bulk.groups(ordered):
+        device = group[0]['device_id']
+        timeline = bulk.Timeline(cur, device, group[0]['at'], group[-1]['at'], retro.IDENTITY_ADDRESSES)
+        for raw in group:
+            fid = raw['frame_id']
+            require(raw['poll_id'] <= checkpoint, 'AHEAD_OF_DECODER')
+            frame = worker.verified_frame(cur, raw)
+            selected = []
+            expected = None
+            for r, state in by_frame[fid]:
+                require((device, frame['poll_id'], frame['at']) ==
+                        (r['device'], r['poll_id'], datetime.fromisoformat(r['at'])), 'FRAME_METADATA')
+                binding = bindings.get((device, r['field_id']))
+                require(binding, 'MISSING_BINDING')
+                words = expected_identity(binding, r['mapping_revision'])
+                require(expected is None or expected == words, 'MIXED_IDENTITY')
+                expected = words
+                selected.append((r, state, binding))
+            strict = timeline.strict(frame, expected)
+            require(all(expected[int(k)] == v for k, v in strict.items()), 'IDENTITY_CONFLICT')
+            accepted = timeline.brackets(frame, expected)
+            require(accepted, 'BRACKETS_REJECTED')
+            identity, proof = accepted
+            decoded = []
+            for r, state, binding in selected:
+                require(proof == r['proof'], 'BRACKET_PROOF_MISMATCH')
+                value = verified_value(r, binding, frame, identity)
+                if state == 'vacant':
+                    decoded.append((binding, value))
+            if decoded:
+                pending.append((frame, decoded, proof))
+    return pending
+
+
+def commit_packet(db, pending, digest):
+    # Do not block live checkpoint updates during the timeline reads.
+    with db.cursor() as cur:
+        cur.execute('SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1 FOR UPDATE')
+        checkpoint = cur.fetchone()['last_poll_id']
+        wanted = defaultdict(dict)
+        for frame, pairs, proof in pending:
+            require(frame['poll_id'] <= checkpoint, 'CHECKPOINT_MOVED')
+            for b, _ in pairs:
+                wanted[b['device_id']][b['field_id']] = b
+        for device, bindings in sorted(wanted.items()):
+            cur.execute(BINDINGS + ' AND b.device_id=%s AND b.field_id IN (' +
+                        replay.marks(bindings) + ') FOR SHARE', (device, *bindings))
+            fresh = cur.fetchall()
+            require(len(fresh) == len(bindings) and {b['field_id']: b for b in fresh} == bindings,
+                    'BINDINGS_CHANGED')
+        for frame, pairs, proof in pending:
+            require(write_decoded_frame(db, frame, pairs) == len(pairs), 'INSERT_CONFLICT')
+            encoded = canonical(dict(proof, import_batch_sha256=digest))
+            cur.executemany('INSERT INTO rakurs_historical_replay_evidence '
+                            '(frame_id,field_id,device_id,poll_id,observed_at_utc,mapping_revision,'
+                            'policy,proof_json,replayed_at_utc) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP(6))',
+                            [(frame['frame_id'], b['field_id'], frame['device_id'], frame['poll_id'],
+                              frame['at'], v['mapping_revision'], retro.POLICY, encoded) for b, v in pairs])
+            require(cur.rowcount == len(pairs), 'INCOMPLETE_PROVENANCE')
+    db.commit()
+
+
+def missing_grants(cur):
+    cur.execute('SHOW GRANTS')
+    scopes = set()
+    for row in cur.fetchall():
+        grant = next(iter(row.values())).replace(chr(96), '')
+        privileges, sep, target = grant.partition(' ON ')
+        if sep and 'INSERT' in privileges.removeprefix('GRANT ').split(', '):
+            scopes.add(target.split(' TO ')[0])
+    tables = {'rakurs_modbus_field_samples', 'rakurs_samples', 'rakurs_decoded_evidence',
+              'rakurs_historical_replay_evidence'}
+    return sorted(t for t in tables if 'rakurs.' + t not in scopes)
+
+
+def run(db, digest, data, states, approval=None):
+    plan = sha256(canonical([digest, states]).encode()).hexdigest()
+    try:
+        with db.cursor() as cur:
+            cur.execute('SET SESSION MAX_EXECUTION_TIME=5000')
+            cur.execute('SET SESSION innodb_lock_wait_timeout=4')
+            cur.execute('START TRANSACTION WITH CONSISTENT SNAPSHOT' +
+                        (', READ ONLY' if approval is None else ''))
+            missing = missing_grants(cur)
+            print('DECODER_DIRECT_INSERT=' + (','.join(missing) + ' MISSING' if missing else 'PASS'))
+            pending = prepare(cur, data, states)
+        require('conflict' not in states, 'OCCUPIED_OR_INCOMPLETE_KEYS')
+        count = sum(len(pairs) for _, pairs, _ in pending)
+        require(count == states.count('vacant'), 'INCOMPLETE_PLAN')
+        signals = sum(b['signal_id'] is not None for _, pairs, _ in pending for b, _ in pairs)
+        print('VERIFIED_FIELDS=%d PENDING_FIELDS=%d PENDING_SIGNALS=%d' % (len(data), count, signals))
+        if approval is None or not pending:
+            db.rollback()
+            print('ARCHIVE_WRITES=0')
+            print('PLAN_SHA256=' + plan if pending else 'ARCHIVE_COMPLETE=PASS')
+            return
+        require(approval == plan, 'PLAN_CHANGED')
+        require(not missing, 'MISSING_DIRECT_INSERT')
+        commit_packet(db, pending, digest)
+        print('ARCHIVE_COMMIT=PASS FIELDS=%d SIGNALS=%d' % (count, signals))
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('mode', choices=['export','audit','apply','verify'])
+    p.add_argument('sha256')
+    p.add_argument('approval', nargs='?')
+    args = p.parse_args()
+    require((args.mode == 'apply') == (args.approval is not None), 'MODE')
+    if args.mode == 'export':
+        export(args.sha256)
+        return
+    header = sys.stdin.buffer.readline(65536)
+    require(header, 'SOURCE_UNAVAILABLE')
+    states = json.loads(header)
+    data, _ = packet(sys.stdin.buffer.read(LIMIT+1), args.sha256)
+    print('BATCH_ROWS=%d FRAMES=%d SIGNALS=%d' % (len(data), len({r['frame_id'] for r in data}),
+                                               sum(r['signal_id'] is not None for r in data)))
+    print('ARCHIVE_KEYS=' + canonical(Counter(states)))
+    print('LOCAL_DAYS=' + canonical(Counter(datetime.fromisoformat(r['at']).replace(
+        tzinfo=ZoneInfo('UTC')).astimezone(ZONE).date().isoformat() for r in data)))
+    if args.mode == 'verify':
+        require(set(states) == {'present'} and len(states) == len(data), 'READBACK_INCOMPLETE')
+    if 'conflict' in states:
+        print('CONFLICT_KEYS=' + canonical([[r['device'], r['frame_id'], r['field_id']]
+              for r, state in zip(data, states) if state == 'conflict'][:20]))
+    with closing(worker.connect()) as db:
+        run(db, args.sha256, data, states, args.approval)
+
+
+if __name__ == '__main__':
+    import pymysql
+    try:
+        main()
+    except pymysql.MySQLError as error:
+        print('MYSQL_ERROR=' + str(error.args[0]), file=sys.stderr)
+        if error.args[0] in (1142, 1143, 1146, 1054):
+            print(str(error.args[1])[:240], file=sys.stderr)
+        raise SystemExit(1)

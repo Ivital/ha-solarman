@@ -1,0 +1,137 @@
+"""No production secrets, SQL server, or hardware required."""
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+import io
+import json
+import sys
+import unittest
+from unittest.mock import MagicMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deploy/rakurs'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rakurs_import_replay as replay
+from standalone.verified_decode import rule_revision
+
+AT = datetime(2026, 12, 9, 10, 0, 0, 12)
+IDENTITY = {str(address): address for address in replay.retro.IDENTITY_ADDRESSES}
+RULE = dict(mode='numeric', signed=False, scale='1')
+REV = rule_revision(RULE, IDENTITY, 'fixture', 3, 100, 1)
+FRAME = dict(device_id=1, serial_number='fixture', frame_id=101, poll_id=99,
+             slave_id=1, captured_at_utc=AT, at=AT, start_address=100, words=[730],
+             quality='good', status='ok', ingest_source='rakurs_poll_worker', function_code=3)
+BINDING = dict(device_id=1, field_id=7, field_unit='W', signal_id=2, signal_unit='kW',
+               signal_key='pv_power', function_code=3, start_address=100, word_count=1,
+               rule_json=RULE, mapping_revision=REV, serial_number='fixture', identity_words_json=IDENTITY)
+ROW = dict(device=1, field_id=7, signal_id=2, signal_key='pv_power', mapping_revision=REV,
+           at=str(AT), poll_id=99, frame_id=101, raw_words=[730], value='730',
+           text_value=None, signal_value='0.73', policy='bracket_good_vacant',
+           proof={'policy': replay.retro.POLICY})
+VALUE = dict(value_decimal=Decimal('730'), value_text=None, state='good', words=[730], mapping_revision=REV)
+DIGEST = 'a'*64
+PENDING = [(FRAME, [(BINDING, VALUE)], ROW['proof'])]
+
+
+class ReplayTests(unittest.TestCase):
+    def setUp(self):
+        printer = patch('builtins.print')
+        printer.start()
+        self.addCleanup(printer.stop)
+
+    def test_default_audit(self):
+        raw = json.dumps(ROW).encode()
+        digest = replay.sha256(raw).hexdigest()
+        stream = MagicMock(buffer=io.BytesIO(b'["vacant"]\n' + raw))
+        with patch.object(sys, 'argv', ['tool', 'audit', digest]), patch.object(sys, 'stdin', stream), \
+             patch.object(replay.worker, 'connect') as connect, patch.object(replay, 'run') as run:
+            replay.main()
+            run.assert_called_once_with(connect.return_value, digest, [ROW], ['vacant'], None)
+
+    def test_direct_grants(self):
+        cur = MagicMock()
+        cur.fetchall.return_value = [{'g':'GRANT SELECT, INSERT ON `rakurs`.`rakurs_samples` TO user'}]
+        missing = replay.missing_grants(cur)
+        self.assertEqual(len(missing), 3)
+        self.assertNotIn('rakurs_samples', missing)
+
+    def test_hash_duplicate_and_policy(self):
+        raw = json.dumps(ROW).encode()
+        self.assertEqual(replay.packet(raw, replay.sha256(raw).hexdigest())[0], [ROW])
+        for payload in (raw+b'\n'+raw, json.dumps(dict(ROW, policy='external')).encode()):
+            with self.assertRaises(ValueError):
+                replay.packet(payload, replay.sha256(payload).hexdigest())
+        with self.assertRaises(ValueError):
+            replay.packet(raw, DIGEST)
+
+    def test_real_decode_checks_words_units_and_revision(self):
+        self.assertEqual(replay.verified_value(ROW, BINDING, FRAME, IDENTITY), VALUE)
+        for change in [dict(signal_value='730'), dict(value='0'), dict(raw_words=[731]),
+                       dict(mapping_revision='b'*64), dict(signal_key='grid_power')]:
+            with self.assertRaises(ValueError):
+                replay.verified_value(dict(ROW, **change), BINDING, FRAME, IDENTITY)
+
+    def test_readback_requires_all_layers(self):
+        field = (1, 7, AT, Decimal('730'), None, '[730]', 'good', replay.SOURCE)
+        ev = (1, 7, AT, 101, 99, 2, REV)
+        signal = (1, 2, AT, Decimal('.730'), 'good', replay.SOURCE)
+        proof = (101, 7, 1, 99, AT, REV, replay.retro.POLICY, json.dumps(ROW['proof']))
+        for rows, expected in [
+            ([[], [], [], []], 'vacant'),
+            ([[field], [ev], [signal], [proof]], 'present'),
+            ([[field], [ev], [], [proof]], 'conflict'),
+            ([[field], [], [signal], []], 'conflict'),
+            ([[], [], [signal], []], 'conflict'),
+            ([[], [], [], [proof]], 'conflict'),
+            ([[field], [ev], [signal], [(*proof[:-1], '{}')]], 'conflict'),
+        ]:
+            cur = MagicMock()
+            cur.fetchall.side_effect = rows
+            self.assertEqual(replay.occupancy(cur, [ROW]), [expected])
+
+    def test_timeline_and_frame_proof(self):
+        cur = MagicMock()
+        cur.fetchone.return_value = {'last_poll_id':100}
+        with patch.object(replay.worker, 'verified_frame', return_value=FRAME), \
+             patch.object(replay.bulk, 'Timeline') as cls:
+            cls.return_value.strict.return_value = {}
+            cls.return_value.brackets.return_value = (IDENTITY, ROW['proof'])
+            for state in ('vacant','present'):
+                cur.fetchall.side_effect = [[FRAME], [BINDING]]
+                self.assertEqual(replay.prepare(cur, [ROW], [state]), PENDING if state == 'vacant' else [])
+            cls.return_value.brackets.return_value = None
+            cur.fetchall.side_effect = [[FRAME], [BINDING]]
+            with self.assertRaisesRegex(ValueError, 'BRACKETS_REJECTED'):
+                replay.prepare(cur, [ROW], ['vacant'])
+
+    def test_read_only_plan_and_stale_plan(self):
+        db = MagicMock()
+        with patch.object(replay, 'prepare', return_value=PENDING), patch.object(replay,'commit_packet') as writer:
+            replay.run(db, DIGEST, [ROW], ['vacant'])
+            with self.assertRaisesRegex(ValueError, 'PLAN_CHANGED'):
+                replay.run(db, DIGEST, [ROW], ['vacant'], 'b'*64)
+            with self.assertRaisesRegex(ValueError, 'OCCUPIED'):
+                replay.run(db, DIGEST, [ROW], ['conflict'], 'c'*64)
+            writer.assert_not_called()
+            db.commit.assert_not_called()
+
+    @patch.object(replay, 'missing_grants', return_value=[])
+    def test_atomic_provenance_and_rollback(self, grants):
+        approval = replay.sha256(replay.canonical([DIGEST, ['vacant']]).encode()).hexdigest()
+        for rowcount in (0, 1):
+            db = MagicMock()
+            cur = db.cursor.return_value.__enter__.return_value
+            cur.fetchone.return_value = {'last_poll_id':100}
+            cur.fetchall.return_value = [BINDING]
+            cur.rowcount = rowcount
+            with patch.object(replay, 'prepare', return_value=PENDING), \
+                 patch.object(replay, 'write_decoded_frame', return_value=1):
+                if rowcount:
+                    replay.run(db, DIGEST, [ROW], ['vacant'], approval)
+                    db.commit.assert_called_once()
+                    proof = json.loads(cur.executemany.call_args.args[1][0][-1])
+                    self.assertEqual(proof['import_batch_sha256'], DIGEST)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'INCOMPLETE_PROVENANCE'):
+                        replay.run(db, DIGEST, [ROW], ['vacant'], approval)
+                    db.commit.assert_not_called()
+                    db.rollback.assert_called_once()
