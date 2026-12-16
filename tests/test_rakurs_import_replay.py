@@ -62,9 +62,9 @@ class ReplayTests(unittest.TestCase):
         raw = json.dumps(dict(ROW, at='2025-01-02 21:58:00')).encode()
         digest = replay.sha256(raw).hexdigest()
         for states in (b'["present"]', b'["vacant"]'):
-            stream = MagicMock(buffer=io.BytesIO(states + b'\\n' + raw))
-            with patch.object(sys, 'argv', ['tool', 'verify', digest]), \\
-                 patch.object(sys, 'stdin', stream), patch.object(replay.worker, 'connect'), \\
+            stream = MagicMock(buffer=io.BytesIO(states + b'\n' + raw))
+            with patch.object(sys, 'argv', ['tool', 'verify', digest]), \
+                 patch.object(sys, 'stdin', stream), patch.object(replay.worker, 'connect'), \
                  patch.object(replay, 'run') as run, patch('builtins.print') as printer:
                 if states == b'["present"]':
                     replay.main()
