@@ -3605,6 +3605,19 @@ def hourly_balance():
     if request.args.get("method")=="branch-calendar-v1":
         from .counter_calendar import hourly_branch_report
         try:
+            # The existing daily report contains exactly the hourly branch
+            # ledger consumed here. Use only the already validated, bounded
+            # cache, never a partially materialized or mixed-source comparison.
+            cached=materialized_daily_report("energy",day)
+            prior_cached=materialized_daily_report("energy",day-timedelta(days=1)) if compare and cached is not None else None
+            if cached is not None and (not compare or prior_cached is not None):
+                try:
+                    from .counter_calendar import hourly_cached_branch_report
+                    return jsonify(serialize(hourly_cached_branch_report(cached,prior_cached)))
+                except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
+                    LOGGER.warning("Cached hourly balance rejected; reading archive")
+            if g.get("read_cache_state")=="materialized_daily_report":
+                g.pop("read_cache_state",None)
             report=bounded_counter_profile(day,"day",compare=True,calendar=True,branch_sum=True)
             previous=bounded_counter_profile(day-timedelta(days=1),"day",compare=True,calendar=True,branch_sum=True) if compare else None
             return jsonify(serialize(hourly_branch_report(report,previous)))
