@@ -2143,6 +2143,13 @@ def run():
                 assert attempts["frame"]>=2,attempts
                 assert page.evaluate("performance.timeOrigin")==time_origin
                 assert page.locator(".rv7-host").count()==1
+                # Visibility restoration must not replace an explicit archive
+                # cursor with the newest live frame.
+                snapshot_count=attempts["snapshot"]
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                page.wait_for_timeout(200)
+                assert attempts["snapshot"]==snapshot_count,attempts
+                assert page.evaluate("RakursProductCharts.getCursor()")==cursor
                 print("RAKURS_SPA_ARCHIVE_CURSOR_AND_TRANSIENT_RETRY=PASS")
                 context.close();server.scenario="normal";print("RAKURS_ARCHIVE_DAY_ENERGY_PROFILE_SYNC=PASS")
 
@@ -2193,6 +2200,46 @@ def run():
                     "system": ".kv",
                     "settings": ".settings-panel"
                 }
+                # Exercise actual hash navigation on one document. The
+                # independent layout matrix below intentionally reloads each
+                # route and cannot detect SPA re-entry regressions.
+                spa=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",timezone_id="Europe/Kyiv",reduced_motion="reduce")
+                tab=spa.new_page()
+                spa_errors=[]
+                tab.on("pageerror",lambda error:spa_errors.append(str(error)))
+                tab.goto(base+"/",wait_until="load")
+                wait_rendered(tab)
+                origin=tab.evaluate("performance.timeOrigin")
+                def navigate_spa(route,selector):
+                    tab.evaluate("(route)=>{location.hash='#/'+route;}",route)
+                    tab.wait_for_function("route=>document.body.dataset.route===route",arg=route,timeout=20000).dispose()
+                    if selector:
+                        tab.wait_for_function("selector=>!!document.querySelector('#content '+selector)",arg=selector,timeout=20000).dispose()
+                    else:
+                        wait_rendered(tab)
+                    assert tab.evaluate("performance.timeOrigin")==origin
+                for route,selector in route_targets.items():
+                    server.projected_reports=route in {"battery","inverter"}
+                    navigate_spa(route,selector)
+                server.projected_reports=False
+                navigate_spa("overview",None)
+                assert tab.locator(".rv7-host").count()==1
+                # The live (not explicitly archived) view may refresh upon
+                # becoming visible. Verify a read without document reload.
+                tab.wait_for_function("RakursV7.canAutoRefresh()",timeout=20000).dispose()
+                with tab.expect_request(lambda req:urlsplit(req.url).path=="/api/v1/parallel/snapshot",timeout=10000):
+                    tab.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                assert tab.evaluate("performance.timeOrigin")==origin
+                # 100 real route changes in a single document. Use cheap
+                # non-mutating routes to avoid inflating the browser CI budget.
+                for i in range(100):
+                    route="events" if i%2==0 else "system"
+                    navigate_spa(route,route_targets[route])
+                navigate_spa("overview",None)
+                assert tab.locator(".rv7-host").count()==1
+                assert not spa_errors,spa_errors
+                spa.close()
+                print("RAKURS_SPA_ALL_15_ROUTES_100_TRANSITIONS_WITHOUT_RELOAD=PASS")
                 for width,height,theme in [(390,844,"light"),(390,844,"dark"),(1440,900,"light"),(1440,900,"dark")]:
                     server.scenario = "normal"
                     context = browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",timezone_id="America/New_York",reduced_motion="reduce")
