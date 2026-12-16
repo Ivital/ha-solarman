@@ -48,7 +48,7 @@ def main():
     password=secrets.token_hex(24)
     with connect("root",ROOT_PASSWORD) as root:
         with root.cursor() as cur:
-            cur.execute("CREATE USER 'queue_api_fixture'@'%' IDENTIFIED BY %s",(password,))
+            cur.execute("CREATE USER 'queue_api_fixture'@'%%' IDENTIFIED BY %s",(password,))
             for proc in ("rakurs_import_job_mutate","rakurs_import_job_read"):
                 cur.execute("GRANT EXECUTE ON PROCEDURE rakurs."+proc+" TO 'queue_api_fixture'@'%'")
             for batch,owner in ((BATCH,7),(OTHER,8)):
