@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 from unittest.mock import patch
 
 from standalone import app as m
+from standalone import gen_history as gen
 
 START="2026-12-15T15:49:41.894999Z"
 END="2026-12-16T15:49:41.894999Z"
@@ -46,11 +47,20 @@ def load_candidate(path):
     exec(compile(ast.Module(body=selected,type_ignores=[]),path,"exec"),ns)
     return ns
 
+def load_gen_candidate(path):
+    tree=ast.parse(Path(path).read_text(encoding="utf-8"),filename=path)
+    node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="archive_frame")
+    ns=dict(vars(gen))
+    exec(compile(ast.Module(body=[node],type_ignores=[]),path,"exec"),ns)
+    return ns["archive_frame"]
+
 def query_type(sql):
     if sql.startswith("SELECT MAX(m.observed_at_utc)"):return "full_archive_max"
     if "AS present" in sql:return "presence"
     if sql.startswith("SELECT id,signal_key FROM rakurs_signals"):return "signal_catalog"
     if "archive_evidence_state" in sql:return "archive_rows_with_evidence"
+    if "FROM rakurs_modbus_fields WHERE field_key IN" in sql:return "gen_field_catalog"
+    if "AS evidence_verified" in sql and "rakurs_modbus_field_samples" in sql:return "gen_archive_evidence"
     if "m.observed_at_utc AS t,m.device_id" in sql:return "comparison_samples"
     return "other_read"
 
@@ -75,7 +85,7 @@ def validate(case,data):
                 assert row["cursor_lag_us"]==(at-stamp)//timedelta(microseconds=1)
     return {"fields_by_slot":counts}
 
-def run(case,fn_name,url,params,version,ns,round_no):
+def run(case,fn_name,url,params,version,ns,round_no,gen_candidate):
     timings=[]
     original_rows,original_one=m.rows,m.one
     def instrument(kind,read):
@@ -95,7 +105,8 @@ def run(case,fn_name,url,params,version,ns,round_no):
                 cur.execute("SET SESSION TRANSACTION READ ONLY")
                 cur.execute("SET SESSION max_execution_time=4500")
             started=perf_counter()
-            with patch.object(m,"rows",rr),patch.object(m,"one",oo):
+            generator=gen_candidate if version=="candidate" else gen.archive_frame
+            with patch.object(m,"rows",rr),patch.object(m,"one",oo),patch.object(gen,"archive_frame",generator):
                 fn=ns[fn_name] if version=="candidate" else getattr(m,fn_name)
                 data=fn().get_json()
             elapsed=round((perf_counter()-started)*1000,1)
@@ -112,15 +123,19 @@ def run(case,fn_name,url,params,version,ns,round_no):
 
 def main():
     ns=load_candidate(sys.argv[1])
-    emit("AUDIT_SCOPE",base_module=m.__file__,cases=[x[0] for x in CASES],
+    generator=load_gen_candidate(sys.argv[2])
+    # Isolate the remaining GEN cost: compare just Overview at the same
+    # cursor and keep every value, quality and evidence attribute intact.
+    cases=[case for case in CASES if case[0]=="frame_overview"]
+    emit("AUDIT_SCOPE",base_module=m.__file__,cases=[x[0] for x in cases],
          statement_limit_ms=4500,rounds=2,concurrency=1)
     failed=[]
-    for case,fn_name,url,params in CASES:
+    for case,fn_name,url,params in cases:
         data={"installed":[],"candidate":[]}
         ms={"installed":[],"candidate":[]}
         for round_no in (1,2):
             for version in (("installed","candidate") if round_no==1 else ("candidate","installed")):
-                payload,elapsed=run(case,fn_name,url,params,version,ns,round_no)
+                payload,elapsed=run(case,fn_name,url,params,version,ns,round_no,generator)
                 if payload is not None:
                     data[version].append(payload)
                     ms[version].append(elapsed)
@@ -132,7 +147,7 @@ def main():
              installed_ms=ms["installed"],candidate_ms=ms["candidate"])
     print("MYSQL_PERSISTENT_WRITES=0\nMODBUS_COMMANDS_SENT=0",flush=True)
     emit("PARALLEL_ACCEPTANCE",failed=failed,state="FAIL" if failed else "PASS")
-    print("RAKURS_PARALLEL_CANDIDATE="+("FAIL" if failed else "PASS"),flush=True)
+    print("RAKURS_GEN_ARCHIVE_CANDIDATE="+("FAIL" if failed else "PASS"),flush=True)
     if failed:sys.exit(1)
 
 if __name__=="__main__":
