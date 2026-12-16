@@ -786,9 +786,91 @@ def grid_timeline(frames, lo, hi):
                 physical_verified=False, continuous_outage_verified=False)
 
 
+def grid_day_indexed_frames(query, slot, bindings, lo, hi):
+    """Retain the original poll denominator; attach exact accepted field evidence.
+
+    The metadata pass has no per-field joins. Numeric field ranges are
+    independently bounded by the same UTC day, and can only contribute to
+    an already accepted poll/frame at its original capture coordinate.
+    """
+    from .verified_decode import revision_filter
+    if slot not in (1,2) or not lo < hi <= lo+timedelta(hours=25):
+        raise ValueError("Invalid indexed grid day")
+    sql="""SELECT /*+ MAX_EXECUTION_TIME(1800) */ p.id AS poll_id,p.poll_uid,p.observed_at_utc,
+        CASE WHEN p.status='complete' AND p.quality='good' AND p.ingest_source='rakurs_full_scan'
+        AND p.transport IN ('gateway','modbus-tcp') AND p.slave_id=p.device_id
+        AND p.request_count=1 AND p.response_count=1 AND p.exception_count=0
+        AND fp.poll_id IS NOT NULL AND f.status='ok' AND f.function_code=3
+        AND f.start_address=%s AND f.requested_count=%s AND f.captured_at_utc=p.observed_at_utc
+        THEN f.id END AS frame_id
+        FROM rakurs_modbus_poll_runs p FORCE INDEX (ix_modbus_poll_device_time)
+        LEFT JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id
+        LEFT JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id AND f.sequence_no=1
+        WHERE p.device_id=%s AND p.observed_at_utc >= %s AND p.observed_at_utc < %s
+        AND LEFT(p.poll_uid,6)='v100p_' AND RIGHT(p.poll_uid,3)=%s
+        ORDER BY p.observed_at_utc,p.id LIMIT %s"""
+    result, accepted = {}, {}
+    suffix=f"_{slot:02d}"
+    start=lo
+    chunks=0
+    while start<hi:
+        end=min(hi,start+timedelta(hours=2))
+        batch=query(sql,(584,125,slot,start,end,suffix,CHANNEL_ROWS+1))
+        chunks+=1
+        if len(batch)>CHANNEL_ROWS:
+            raise ValueError("Daily frames overflow")
+        for raw in batch:
+            uid=raw["poll_uid"]
+            stamp=raw["observed_at_utc"]
+            if (not UID.fullmatch(uid) or not uid.startswith("v100p_") or not uid.endswith(suffix)
+                    or uid[:-3] in result or not start<=stamp<end):
+                raise ValueError("Inconsistent daily cycle")
+            row={**raw,**dict.fromkeys(GRID_DAY_FIELDS)}
+            result[uid[:-3]]=row
+            if row["frame_id"] is not None:
+                identity=(row["poll_id"],row["frame_id"],stamp)
+                if identity in accepted:
+                    raise ValueError("Duplicate daily frame")
+                accepted[identity]=row
+        start=end
+    if accepted:
+        # The original per-field join is unique at (device, field, time).
+        # Keep the same revision, signal, quality and ingest predicates.
+        # Reject overflow rather than publish a truncated day.
+        limit=CHANNEL_ROWS*chunks
+        for name,(key,*_) in GRID_DAY_FIELDS.items():
+            binding=bindings.get(key)
+            if not binding:
+                continue
+            rev_sql,revisions=revision_filter("e.mapping_revision",binding)
+            field_sql=("SELECT /*+ MAX_EXECUTION_TIME(1800) */ e.poll_id,e.frame_id,"
+                "s.observed_at_utc,s.value_decimal "
+                "FROM rakurs_modbus_field_samples s FORCE INDEX (PRIMARY) "
+                "STRAIGHT_JOIN rakurs_decoded_evidence e FORCE INDEX (PRIMARY) "
+                "ON e.device_id=s.device_id AND e.field_id=s.field_id "
+                "AND e.observed_at_utc=s.observed_at_utc AND "+rev_sql+" AND e.signal_id <=> %s "
+                "WHERE s.device_id=%s AND s.field_id=%s "
+                "AND s.observed_at_utc >= %s AND s.observed_at_utc < %s "
+                "AND s.quality='good' AND s.ingest_source='rakurs_verified_decoder' "
+                "ORDER BY s.observed_at_utc LIMIT %s")
+            rows=query(field_sql,(*revisions,binding["signal_id"],slot,binding["field_id"],lo,hi,limit+1))
+            if len(rows)>limit:
+                raise ValueError("Daily field evidence overflow")
+            seen=set()
+            for field in rows:
+                identity=(field["poll_id"],field["frame_id"],field["observed_at_utc"])
+                if identity not in accepted:
+                    continue
+                if identity in seen:
+                    raise ValueError("Duplicate daily field evidence")
+                seen.add(identity)
+                accepted[identity][name]=field["value_decimal"]
+    return result
+
+
 def grid_day_records(query, device, lo, hi):
     bindings = day_bindings(query,device,GRID_DAY_FIELDS)
-    records = day_frames(query,device["slot_no"],bindings,lo,hi,fields=GRID_DAY_FIELDS)
+    records = grid_day_indexed_frames(query,device["slot_no"],bindings,lo,hi)
     report = grid_records(records.values())
     report["timeline"] = grid_timeline(report["records"], lo, hi)
     return report
