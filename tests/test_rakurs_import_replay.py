@@ -1,5 +1,5 @@
 """No production secrets, SQL server, or hardware required."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 import io
@@ -88,17 +88,55 @@ class ReplayTests(unittest.TestCase):
             cur.fetchall.side_effect = rows
             self.assertEqual(replay.occupancy(cur, [ROW]), [expected])
 
+    def test_independent_identity_frames(self):
+        timeline = object.__new__(replay.bulk.Timeline)
+        expected = {int(k): v for k, v in IDENTITY.items()}
+        target = dict(FRAME, transport='gateway', start_address=0, words=list(range(21)))
+        rows = []
+        timeline.sources = {}
+        for offset in (-302, -300, 0, 300, 302):
+            at = AT + timedelta(seconds=offset)
+            fid = 1000 + offset if offset else target['frame_id']
+            poll = 98 if offset < 0 else 100 if offset > 0 else 99
+            timeline.sources[fid] = dict(target, captured_at_utc=at, frame_id=fid, poll_id=poll)
+            rows.append(dict(frame_id=fid, poll_id=poll, observed_at_utc=at))
+        timeline.rows = {addr: rows for addr in expected}
+        timeline.times = {addr: [r['observed_at_utc'] for r in rows] for addr in expected}
+        self.assertIsNone(timeline.brackets(target, expected))
+        identity, proof = replay.independent_brackets(timeline, target, expected)
+        self.assertEqual(identity, IDENTITY)
+        self.assertEqual(proof['span_seconds'], 600)
+        for source in proof['sources']:
+            self.assertEqual(source['before']['frame_id'], 700)
+            self.assertEqual(source['after']['frame_id'], 1300)
+        timeline.sources[1300]['words'] = [0] * 21
+        with self.assertRaisesRegex(ValueError, 'NEIGHBOR_CONFLICT'):
+            replay.independent_brackets(timeline, target, expected)
+        timeline.sources[1300]['words'] = target['words']
+        timeline.sources[101]['words'] = [0] * 21
+        with self.assertRaisesRegex(ValueError, 'IDENTITY_CONFLICT'):
+            replay.independent_brackets(timeline, target, expected)
+        timeline.sources[101]['words'] = target['words']
+        timeline.rows[3] = rows[:3] + rows[4:]
+        timeline.times[3] = [r['observed_at_utc'] for r in timeline.rows[3]]
+        self.assertIsNone(replay.independent_brackets(timeline, target, expected))
+        timeline.rows[3] = rows[:3]
+        timeline.times[3] = timeline.times[3][:3]
+        with self.assertRaisesRegex(ValueError, 'MISSING_NEIGHBOR'):
+            replay.independent_brackets(timeline, target, expected)
+
     def test_timeline_and_frame_proof(self):
         cur = MagicMock()
         cur.fetchone.return_value = {'last_poll_id':100}
         with patch.object(replay.worker, 'verified_frame', return_value=FRAME), \
-             patch.object(replay.bulk, 'Timeline') as cls:
+             patch.object(replay.bulk, 'Timeline') as cls, \
+             patch.object(replay, 'independent_brackets') as brackets:
             cls.return_value.strict.return_value = {}
-            cls.return_value.brackets.return_value = (IDENTITY, ROW['proof'])
+            brackets.return_value = (IDENTITY, ROW['proof'])
             for state in ('vacant','present'):
                 cur.fetchall.side_effect = [[FRAME], [BINDING]]
                 self.assertEqual(replay.prepare(cur, [ROW], [state]), PENDING if state == 'vacant' else [])
-            cls.return_value.brackets.return_value = None
+            brackets.return_value = None
             cur.fetchall.side_effect = [[FRAME], [BINDING]]
             with self.assertRaisesRegex(ValueError, 'BRACKETS_REJECTED'):
                 replay.prepare(cur, [ROW], ['vacant'])
