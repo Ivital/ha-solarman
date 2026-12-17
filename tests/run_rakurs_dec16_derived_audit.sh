@@ -13,7 +13,8 @@ import json
 from datetime import datetime,timedelta
 from collections import Counter,defaultdict
 from standalone import app as web
-from standalone.mppt_rollup import validate
+from decimal import Decimal
+from datetime import timezone
 
 DAY="2026-12-16"
 Q={"date":DAY,"period":"day"}
@@ -71,23 +72,59 @@ def mppt_store():
             if row is None:
                 emit("DEC16_MPPT_STORED",state="missing");return
             report=json.loads(row.pop("report_json"))
-            validate(report)
-            emit("DEC16_MPPT_STORED",**row,common_hours=report["common_hours"],completed_hours=report["completed_hours"],
+            # The full rollup validator lives in the isolated MPPT tree, not
+            # in the web installation. Audit stored coverage without importing
+            # the writer or modifying either deployment.
+            if report["date"]!=DAY or report["schema"]!="rakurs-mppt-daily-rollup-v1":
+                raise ValueError("MPPT report identity mismatch")
+            def stamp(value):
+                return datetime.fromisoformat(value.replace("Z","+00:00")).astimezone(timezone.utc).replace(tzinfo=None)
+            hours=report["hours"];trackers=report["trackers"]
+            keys=[(t["slot"],t["mppt"]) for t in trackers]
+            if not keys or len(keys)!=len(set(keys)) or len(hours)!=report["completed_hours"] or len(hours)>24:
+                raise ValueError("MPPT inventory mismatch")
+            if row["window_start_utc"]!=LO or row["window_end_utc"]!=LO+timedelta(hours=len(hours)):
+                raise ValueError("MPPT stored window mismatch")
+            common=0;counts=Counter()
+            for i,h in enumerate(hours):
+                if stamp(h["start_utc"])!=LO+timedelta(hours=i) or stamp(h["end_utc"])!=LO+timedelta(hours=i+1):
+                    raise ValueError("MPPT hour axis mismatch")
+                values=h["values_kwh"]
+                if len(values)!=len(keys):raise ValueError("MPPT tracker count mismatch")
+                nums=[None if v is None else Decimal(v) for v in values]
+                if any(v is not None and (not v.is_finite() or v<0) for v in nums):
+                    raise ValueError("Invalid MPPT value")
+                for k,v in zip(keys,nums):
+                    if v is not None:counts[k]+=1
+                if all(v is not None for v in nums):
+                    if h["common_kwh"] is None or Decimal(h["common_kwh"])!=sum(nums,Decimal(0)):
+                        raise ValueError("MPPT common total mismatch")
+                    common+=1
+                elif h["common_kwh"] is not None:raise ValueError("MPPT false full hour")
+            if common!=report["common_hours"] or any(counts[k]!=t["covered_hours"] for k,t in zip(keys,trackers)):
+                raise ValueError("MPPT coverage summary mismatch")
+            emit("DEC16_MPPT_STORED",**row,validation="coverage_structure",common_hours=report["common_hours"],completed_hours=report["completed_hours"],
                  trackers=report["trackers"],missing_hours=[h for h in report["hours"] if h["common_kwh"] is None])
     finally:
         db.rollback();db.close()
 def mppt_history():
     totals=defaultdict(Counter)
+    expected_keys=None
     for h in range(0,24,4):
         a=LO+timedelta(hours=h);b=a+timedelta(hours=4)
         r=api(web.parallel_mppt_history,{"start":a.isoformat()+"Z","end":b.isoformat()+"Z"})
         buckets=r.get("buckets",[])
         emit("DEC16_MPPT_WINDOW",start=a,end=b,state=r.get("state"),reason=r.get("reason"),buckets=len(buckets))
         if len(buckets)!=48 or not r.get("trackers"):raise ValueError("Incomplete MPPT history response")
+        keys={t["id"] for t in r["trackers"]}
+        if expected_keys is None:expected_keys=keys
+        if keys!=expected_keys:raise ValueError("MPPT tracker inventory changed")
         for bucket in buckets:
+            if set(bucket["trackers"])!=keys:raise ValueError("MPPT bucket tracker mismatch")
             for key,t in bucket["trackers"].items():
                 totals[key][t["state"]]+=1
                 if t["state"]!="recorded":emit("DEC16_MPPT_GAP",tracker=key,start=bucket["start"],end=bucket["end"])
+    if any(sum(v.values())!=288 for v in totals.values()):raise ValueError("MPPT total bucket count mismatch")
     emit("DEC16_MPPT_HISTORY",trackers={k:dict(v) for k,v in totals.items()},expected_per_tracker=288)
 for name,fn in (("boundaries",boundaries),("site",site),("energy",energy),
                 ("branch_calendar",lambda:calendar("branch-calendar-v1")),
