@@ -62,8 +62,7 @@ def residual(c,rows,checkpoint):
         f=verified_frame(c,raw);stamp=f["captured_at_utc"];d=f["device_id"]
         require(f["poll_id"]<=checkpoint and f["slave_id"]==d,"frame admission")
         # Wider diagnostic window than V1062; no authorization to extrapolate.
-        timeline=bulk.Timeline(c,d,stamp-timedelta(minutes=15),stamp+timedelta(minutes=15),ADDRESSES,
-            horizon=timedelta(seconds=900))
+        timeline=bulk.Timeline(c,d,stamp-timedelta(minutes=15),stamp+timedelta(minutes=15),ADDRESSES)
         sides,proof=observed(timeline,f)
         strict=identity_for(c,f,set(ADDRESSES))
         all_ts=[x["at"] for a in proof.values() for x in a.values()]
