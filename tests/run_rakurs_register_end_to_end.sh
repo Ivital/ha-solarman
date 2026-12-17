@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Register chain audit: full catalog, latest observations, bounded exact archive inventory.
-# No acquisition changes, no wire requests, no writes. Default: last 2 complete hours.
+# No acquisition changes, no wire requests, no writes. Default: point-read matrix only.
 set -Eeuo pipefail
 # The operator tees stdout; include diagnostics and tracebacks in the same log.
 exec 2>&1
@@ -278,42 +278,43 @@ try:
     emit("PLAN_CATALOG_CROSSCHECK",planned=len(planned),reference=len(reference),
          reference_without_plan=sorted(reference-planned),planned_without_reference=sorted(planned-reference))
     chain_errors=[]
+    # No LATERAL, no recursive fan-out, no historical full-table GROUP BY.
+    chain_start=time.monotonic()
+    def budget():
+        if time.monotonic()-chain_start>180:
+            raise RuntimeError("Register chain time budget exceeded (180 s); incomplete audit")
+    raw_sql=("SELECT frame_id,observed_at_utc,function_code,register_address,raw_uint16 "
+             "FROM rakurs_modbus_register_samples WHERE device_id=%s AND function_code=%s "
+             "AND register_address=%s AND quality='good' "
+             "AND ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
+             "ORDER BY observed_at_utc DESC,poll_id DESC,frame_id DESC LIMIT 1")
     def latest_raw(c,did,batch):
-        """Try bounded indexed lookups; subdivide only transient query timeouts."""
-        payload=json.dumps([{"fc":fc,"address":a} for fc,a in batch])
+        found=[]
         begin(c)
         try:
-            if len(batch)==1:
-                fc,address=batch[0]
-                return read(c,"SELECT frame_id,observed_at_utc,function_code,register_address,raw_uint16 "
-                    "FROM rakurs_modbus_register_samples WHERE device_id=%s AND function_code=%s "
-                    "AND register_address=%s AND quality='good' "
-                    "AND ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
-                    "ORDER BY observed_at_utc DESC,poll_id DESC,frame_id DESC LIMIT 1",(did,fc,address))
-            return read(c,"SELECT latest.frame_id,latest.observed_at_utc,latest.function_code,latest.register_address,latest.raw_uint16 "
-                "FROM JSON_TABLE(%s,'$[*]' COLUMNS (fc INT PATH '$.fc',address INT PATH '$.address')) AS cat "
-                "JOIN LATERAL (SELECT r.frame_id,r.observed_at_utc,r.function_code,r.register_address,r.raw_uint16 "
-                "FROM rakurs_modbus_register_samples r WHERE r.device_id=%s AND r.function_code=cat.fc "
-                "AND r.register_address=cat.address AND r.quality='good' "
-                "AND r.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
-                "ORDER BY r.observed_at_utc DESC,r.poll_id DESC,r.frame_id DESC LIMIT 1) AS latest ON TRUE",(payload,did))
-        except OperationalError as exc:
-            db.rollback()
-            if exc.args[0] not in (1205,1213,3024):raise
-            if len(batch)==1:
-                entry=dict(stage="raw_latest",device=did,fc=batch[0][0],address=batch[0][1],error=repr(exc))
-                chain_errors.append(entry);emit("CHAIN_ERROR",**entry)
-                if len(chain_errors)>=16:raise RuntimeError("Too many individual lookup failures")
-                return []
-            mid=len(batch)//2
-            emit("LOOKUP_SPLIT",device=did,first=batch[0],last=batch[-1],size=len(batch),error=repr(exc))
-            return latest_raw(c,did,batch[:mid])+latest_raw(c,did,batch[mid:])
+            for fc,address in batch:
+                budget()
+                try:
+                    found.extend(read(c,raw_sql,(did,fc,address)))
+                except OperationalError as exc:
+                    if exc.args[0] not in (1205,1213,3024):raise
+                    entry=dict(stage="raw_latest",device=did,fc=fc,address=address,error=repr(exc))
+                    chain_errors.append(entry);emit("CHAIN_ERROR",**entry)
+                    db.rollback()
+                    if len(chain_errors)>=3:raise RuntimeError("Point lookup failures: stop before more database load")
+                    begin(c)
+            return found
         finally:db.rollback()
     with db.cursor() as c:
         c.execute("SHOW INDEX FROM rakurs_modbus_register_samples")
         indexes=defaultdict(list)
         for item in c.fetchall():indexes[item["Key_name"]].append((item["Seq_in_index"],item["Column_name"]))
         emit("RAW_INDEXES",indexes={k:[col for _,col in sorted(v)] for k,v in indexes.items()})
+        c.execute("SET SESSION MAX_EXECUTION_TIME=1500")
+        for address in (22,588,610,10000,20000):
+            c.execute("EXPLAIN "+raw_sql,(1,3,address))
+            emit("RAW_POINT_EXPLAIN",address=address,plan=c.fetchall())
+        db.rollback()
     for did in (1,2):
         emit("CHAIN_STAGE",device=did,stage="raw_latest_begin")
         bound=defaultdict(list)
@@ -328,7 +329,7 @@ try:
                 batch=addresses[i:i+32]
                 found=latest_raw(c,did,batch)
                 for row in found:raw_latest[row["function_code"],row["register_address"]]=row
-                if i%128==0:emit("CHAIN_PROGRESS",device=did,stage="raw_latest",processed=i+len(batch),total=len(addresses),observed=len(raw_latest))
+                if i%64==0:emit("CHAIN_PROGRESS",device=did,stage="raw_latest",processed=i+len(batch),total=len(addresses),observed=len(raw_latest),elapsed=round(time.monotonic()-chain_start,2))
         failed_keys={(e["fc"],e["address"]) for e in chain_errors if e["device"]==did and e["stage"]=="raw_latest"}
         counts=Counter()
         for fc,a in addresses:
@@ -347,17 +348,17 @@ try:
                 c.execute("SET SESSION MAX_EXECUTION_TIME=3000")
                 begin(c)
             try:
-                try:latest=web.latest_modbus_fields(did)
-                except OperationalError as exc:
-                    ro.rollback()
-                    if exc.args[0] not in (1205,1213,3024):raise
-                    emit("FIELD_LOOKUP_FALLBACK",device=did,error=repr(exc))
-                    latest=[]
-                    for i,f in enumerate(catalog):
+                latest=[]
+                for i,f in enumerate(catalog):
+                    budget()
+                    try:latest.extend(web.latest_modbus_fields(did,field_key=f["field_key"]))
+                    except OperationalError as exc:
+                        emit("CHAIN_ERROR",stage="field_latest",device=did,field_key=f["field_key"],error=repr(exc))
+                        raise
+                    if (i+1)%64==0:
+                        ro.rollback()
+                        emit("CHAIN_PROGRESS",device=did,stage="field_latest",processed=i+1,total=len(catalog),elapsed=round(time.monotonic()-chain_start,2))
                         with ro.cursor() as c:begin(c)
-                        try:latest.extend(web.latest_modbus_fields(did,field_key=f["field_key"]))
-                        finally:ro.rollback()
-                        if (i+1)%100==0:emit("CHAIN_PROGRESS",device=did,stage="field_latest",processed=i+1,total=len(catalog))
             finally:ro.rollback()
         if len(latest)!=len(catalog):raise ValueError("Latest field catalog incomplete")
         latest={f["field_key"]:f for f in latest}
@@ -391,15 +392,16 @@ try:
         with db.cursor() as c:
             for i in range(0,len(signals),128):
                 batch=signals[i:i+128]
-                ids=json.dumps([s["id"] for s in batch])
                 begin(c)
                 try:
-                    vals=read(c,"SELECT s.signal_id,s.observed_at_utc,s.value_decimal,s.quality,s.ingest_source "
-                          "FROM JSON_TABLE(%s,'$[*]' COLUMNS (id BIGINT PATH '$')) cat "
-                          "JOIN LATERAL (SELECT signal_id,observed_at_utc,value_decimal,quality,ingest_source "
-                          "FROM rakurs_samples FORCE INDEX (PRIMARY) WHERE device_id=%s AND signal_id=cat.id "
-                          "ORDER BY observed_at_utc DESC LIMIT 1) s ON TRUE",(ids,did))
+                    vals=[]
+                    for sig in batch:
+                        budget()
+                        vals.extend(read(c,"SELECT signal_id,observed_at_utc,value_decimal,quality,ingest_source "
+                            "FROM rakurs_samples FORCE INDEX (PRIMARY) WHERE device_id=%s AND signal_id=%s "
+                            "ORDER BY observed_at_utc DESC LIMIT 1",(did,sig["id"])))
                 finally:db.rollback()
+                emit("CHAIN_PROGRESS",device=did,stage="signal_latest",processed=i+len(batch),total=len(signals),elapsed=round(time.monotonic()-chain_start,2))
                 vals={v["signal_id"]:v for v in vals}
                 for sig in batch:
                     sid=sig["id"];val=vals.get(sid);binding=sig_bindings.get(sid)
@@ -410,6 +412,14 @@ try:
         emit("DEVICE_CHAIN_SUMMARY",device=did,addresses=dict(counts),fields=dict(fcounts),signals=dict(sig_counts),
              plan_reference_union=len(addresses),active_binding_words=len(bound))
 
+    emit("REGISTER_CHAIN_RESULT",complete=not chain_errors,errors=chain_errors,elapsed=round(time.monotonic()-chain_start,2),mode="read_only")
+    # Default is a standalone catalog/point-read pass. Do not start the
+    # expensive historical audit until the matrix has been inspected.
+    if len(sys.argv)==1 or chain_errors:
+        print("MYSQL_WRITES=0")
+        print("MODBUS_COMMANDS_SENT=0")
+        print("REGISTER_CHAIN="+("INCOMPLETE" if chain_errors else "COMPLETE"))
+        raise SystemExit(bool(chain_errors))
     last=utc(sys.argv[2]) if len(sys.argv)>2 else (now-timedelta(minutes=5)).replace(minute=0,second=0,microsecond=0)
     first=utc(sys.argv[1]) if len(sys.argv)>1 else last-timedelta(hours=2)
     if not first<last<=now or last-first>timedelta(hours=6):raise ValueError("Unexpected archive range")
