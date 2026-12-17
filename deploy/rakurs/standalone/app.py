@@ -4507,10 +4507,11 @@ def history_range():
                 report=None
                 cache_file=os.environ.get("RAKURS_HISTORY_CACHE_FILE")
                 if cache_file:
-                    from .history_cache import cached_report
+                    from .history_cache import cached_report,replay_events
                     report=cached_report(cache_file,live,start,end,
                                          one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"],
-                                         utc_grid=request.args.get("grid")=="utc5")
+                                         utc_grid=request.args.get("grid")=="utc5",
+                                         replay_probe=lambda a,b,t:replay_events(open_db,a,b,t))
                 if report is None:
                     # A cache miss must preserve the requested UTC grid, too.
                     report=(load_history(open_db,devices,start,end,aligned=True,utc_grid=True)

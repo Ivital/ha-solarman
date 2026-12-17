@@ -70,7 +70,58 @@ def ranges(lo,hi,step=RECHECK):
         lo=end
 
 
-def refresh(db,loader,now,days=MAX_DAYS):
+# The import worker records historical replay provenance in the same MySQL
+# transaction as primary data. A V1 bucket depends on both adjacent 120s
+# brackets, not only measurements inside its five-minute interval.
+REPLAY_BRACKET=timedelta(seconds=120)
+REPLAY_EVENT_LIMIT=10000
+
+def replay_events(open_db,lo,hi,oldest):
+    from pymysql import MySQLError
+    db=open_db()
+    try:
+        with db.cursor() as cur:
+            cur.execute("START TRANSACTION READ ONLY")
+            cur.execute("SELECT /*+ MAX_EXECUTION_TIME(1500) */ observed_at_utc, "
+                        "MAX(replayed_at_utc) AS replayed_at_utc "
+                        "FROM rakurs_historical_replay_evidence "
+                        "WHERE device_id IN (1,2) AND observed_at_utc BETWEEN %s AND %s "
+                        "AND replayed_at_utc >= %s GROUP BY observed_at_utc "
+                        "ORDER BY observed_at_utc LIMIT 10001",
+                        (lo-REPLAY_BRACKET,hi+REPLAY_BRACKET,
+                         m.EPOCH+timedelta(seconds=oldest)))
+            events=list(cur.fetchall())
+        if len(events)>REPLAY_EVENT_LIMIT:raise ValueError("Replay event limit")
+        return events
+    except MySQLError as exc:
+        raise ValueError("Replay provenance unavailable") from exc
+    finally:
+        try:db.rollback()
+        finally:db.close()
+
+def dirty_ticks(entries,events):
+    """Conservative comparison at the cache's whole-second precision."""
+    versions=dict(entries)
+    dirty=set()
+    for event in events:
+        observed,replayed=event["observed_at_utc"],event["replayed_at_utc"]
+        first=m.tick(m.floor_grid(observed-REPLAY_BRACKET-timedelta(microseconds=1)))
+        last=m.tick(m.floor_grid(observed+REPLAY_BRACKET))
+        for key in range(first,last+S,S):
+            if key in versions and epoch(replayed)>=versions[key]:
+                dirty.add(key)
+    return sorted(dirty)
+
+def replay_spans(keys,max_buckets=12):
+    """Coalesce adjacent canonical buckets, at most one hour per source read."""
+    spans=[]
+    for key in keys:
+        if spans and key==spans[-1][1] and spans[-1][1]-spans[-1][0]<max_buckets*S:
+            spans[-1]=(spans[-1][0],key+S)
+        else:spans.append((key,key+S))
+    return [(m.EPOCH+timedelta(seconds=a),m.EPOCH+timedelta(seconds=b)) for a,b in spans]
+
+def refresh(db,loader,now,days=MAX_DAYS,*,replay_probe=None):
     if not 1<=days<=MAX_DAYS:
         raise ValueError("Invalid retention")
     hi=m.floor_grid(now-timedelta(minutes=3))
@@ -121,15 +172,28 @@ def refresh(db,loader,now,days=MAX_DAYS):
             pending.extend(rows)
         # Revalidate oldest historical buckets, even after backfill completes.
         # Late decoder writes are picked up on this bounded rotating scan.
-        item=db.execute("SELECT tick FROM cache_bucket WHERE tick>=? AND tick<? "
-                        "ORDER BY refreshed,tick LIMIT 1",
-                        (m.tick(lo),m.tick(tail_start))).fetchone()
-        if item:
-            a=m.EPOCH+timedelta(seconds=item[0])
-            b=min(tail_start,a+RECHECK)
+        priority=[]
+        if replay_probe is not None:
+            entries=db.execute("SELECT tick,refreshed FROM cache_bucket WHERE tick>=? AND tick<? ORDER BY tick",
+                               (m.tick(lo),m.tick(tail_start))).fetchall()
+            if entries:
+                events=replay_probe(lo,tail_start,min(v for _,v in entries))
+                priority=replay_spans(dirty_ticks(entries,events))
+        if priority:
+            a,b=priority[0]
             s,rows=build(a,b)
-            if s!=sig: raise ValueError("Mapping changed during recheck")
+            if s!=sig:raise ValueError("Mapping changed during replay repair")
             pending.extend(rows)
+        else:
+            item=db.execute("SELECT tick FROM cache_bucket WHERE tick>=? AND tick<? "
+                            "ORDER BY refreshed,tick LIMIT 1",
+                            (m.tick(lo),m.tick(tail_start))).fetchone()
+            if item:
+                a=m.EPOCH+timedelta(seconds=item[0])
+                b=min(tail_start,a+RECHECK)
+                s,rows=build(a,b)
+                if s!=sig: raise ValueError("Mapping changed during recheck")
+                pending.extend(rows)
     # All source reads have succeeded before any visible update.
     with db:
         if replace:
@@ -145,7 +209,7 @@ def refresh(db,loader,now,days=MAX_DAYS):
             "refreshed_buckets":len({key for key,_ in pending}),"mapping_rebuilt":replace}
 
 
-def read_fresh(db,lo,hi,signature,now):
+def read_fresh(db,lo,hi,signature,now,*,include_refresh=False):
     first,last=m.tick(lo),m.tick(hi)
     if not first<last or last-first>MAX_DAYS*86400:
         raise ValueError("Invalid cache range")
@@ -160,7 +224,8 @@ def read_fresh(db,lo,hi,signature,now):
         if len(rows)!=len(expected) or any(r[0]!=key or not cutoff<=r[1]<=epoch(now)
                                            for r,key in zip(rows,expected)):
             raise ValueError("Missing or expired cache coverage")
-        return [json.loads(r[2]) for r in rows], min(r[1] for r in rows)
+        result=([json.loads(r[2]) for r in rows], min(r[1] for r in rows))
+        return (*result,[(r[0],r[1]) for r in rows]) if include_refresh else result
     finally:
         db.rollback()
 
@@ -187,7 +252,7 @@ def restored_bucket(row):
     return b
 
 
-def cached_report(path,loader,lo,hi,now,*,utc_grid=False):
+def cached_report(path,loader,lo,hi,now,*,utc_grid=False,replay_probe=None):
     """Return None for cache miss; never round operator-selected bounds.
 
     The caller supplies a live bounded loader, so the source mapping is checked
@@ -220,7 +285,11 @@ def cached_report(path,loader,lo,hi,now,*,utc_grid=False):
             tail=loader(split,hi)
             if tail["first"]!=split or tail["last"]!=hi:
                 return None
-            rows,oldest=read_fresh(db,grid_lo,split,tail["source_signature"],now)
+            if replay_probe is None:
+                rows,oldest=read_fresh(db,grid_lo,split,tail["source_signature"],now)
+                entries=[]
+            else:
+                rows,oldest,entries=read_fresh(db,grid_lo,split,tail["source_signature"],now,include_refresh=True)
         finally:
             db.close()
         head=[]
@@ -249,6 +318,19 @@ def cached_report(path,loader,lo,hi,now,*,utc_grid=False):
                         raise ValueError("Invalid cached power")
             if any(v is not None and not v.is_finite() for v in b["aligned_values"].values()):
                 raise ValueError("Invalid cached aligned value")
+        dirty=[]
+        if replay_probe is not None:
+            dirty=dirty_ticks(entries,replay_probe(grid_lo,split,oldest))
+            spans=replay_spans(dirty)
+            # Do not hide a large replay behind an unbounded HTTP request.
+            # Returning None requests the existing direct MySQL fallback.
+            if len(dirty)>72 or len(spans)>6:return None
+            for a,b in spans:
+                fresh=loader(a,b)
+                signature,_=m.checked_rows(fresh,a,b)
+                if signature!=tail["source_signature"]:return None
+                offset=(m.tick(a)-m.tick(grid_lo))//S
+                restored[offset:offset+len(fresh["buckets"])]=fresh["buckets"]
         buckets=head+restored+tail["buckets"]
         covered=sum((b["covered_seconds"] for b in buckets),D(0))
         duration=sum((b["expected_seconds"] for b in buckets),D(0))
@@ -257,7 +339,8 @@ def cached_report(path,loader,lo,hi,now,*,utc_grid=False):
              "coverage_pct":covered*100/duration,
              "state":"estimated" if covered else "unavailable",
              "history_origin":"materialized_with_live_tail",
-             "materialized_buckets":len(rows),
+             "materialized_buckets":len(rows)-len(dirty),
+             **({"replay_revalidated_buckets":len(dirty)} if replay_probe is not None else {}),
              "materialized_oldest_refresh_utc":m.EPOCH+timedelta(seconds=oldest)}
         if utc_grid:
             out["history_grid"]="utc5_clipped_v1"
@@ -291,7 +374,7 @@ def main():
         cache=connect(args.sqlite)
         try:
             t=monotonic()
-            info=refresh(cache,loader,now,args.days)
+            info=refresh(cache,loader,now,args.days,replay_probe=lambda a,b,t:replay_events(open_db,a,b,t))
             print(m.canonical_json({**info,"refresh_seconds":round(monotonic()-t,3)}),flush=True)
             if args.benchmark:
                 hi=m.floor_grid(now-timedelta(minutes=3))
