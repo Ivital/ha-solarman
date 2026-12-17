@@ -26,6 +26,13 @@ V1062_MANIFEST_SHA256 = 'c4f443bf4a8e3f97719177a8b776dd56629b0a0db14f593b6ec18b3
 V1062_SCOPE_SHA256 = 'bdb6b40b0665842f987a2709d34685a9415b0a9d11ec3ffd7e1976bb6c380ddc'
 V1062_KEYS = ('device','field_id','signal_id','signal_key','mapping_revision','at',
               'poll_id','frame_id','raw_words','value','text_value','signal_value')
+# Only the reviewed nine physical frames. Reference revision is the actual
+# rule/profile used for decoding, not a claim of firmware at capture time.
+V1064_POLICY = 'historical_firmware_equivalent_v1064'
+V1064_SCOPE_SHA256 = '574ec28a1d97e4f8dd27ece15b67cb1d6d29348efff249316f2cb167a3255f9e'
+V1064_KEYS = tuple(k for k in V1062_KEYS if k!='signal_key')
+V1064_STARTUP = frozenset((247,251,290,294))
+V1064_TRANSITION = frozenset((1335288,1335292,1335296,1335297,1335323))
 
 
 def require(ok, message):
@@ -46,13 +53,25 @@ def v1062_scope(data):
             'V1062_SCOPE_MISMATCH')
 
 
+def v1064_scope(data):
+    selected=sorted(({k:r[k] for k in V1064_KEYS} for r in data),
+                    key=lambda r:(r['device'],r['at'],r['field_id']))
+    require(len(selected)==81 and {r['frame_id'] for r in selected}==V1064_STARTUP|V1064_TRANSITION
+            and sum(r['signal_id'] is not None for r in selected)==77
+            and sum(r['frame_id'] in V1064_STARTUP for r in selected)==14
+            and sha256(canonical(selected).encode()).hexdigest()==V1064_SCOPE_SHA256,
+            'V1064_SCOPE_MISMATCH')
+
+
 def packet_policy(data):
     policies={r['proof']['policy'] for r in data}
-    require(len(policies)==1 and policies <= {retro.POLICY,retro.V1062_POLICY},
+    require(len(policies)==1 and policies <= {retro.POLICY,retro.V1062_POLICY,V1064_POLICY},
             'UNSUPPORTED_POLICY')
     policy=next(iter(policies))
     if policy==retro.V1062_POLICY:
         v1062_scope(data)
+    elif policy==V1064_POLICY:
+        v1064_scope(data)
     return policy
 
 
@@ -67,7 +86,7 @@ def packet(raw, digest):
     data = [json.loads(line) for line in lines]
     fields, signals, frames = set(), set(), set()
     for r in data:
-        require(r['policy'] == 'bracket_good_vacant' and r['proof']['policy'] in (retro.POLICY,retro.V1062_POLICY),
+        require(r['policy'] == 'bracket_good_vacant' and r['proof']['policy'] in (retro.POLICY,retro.V1062_POLICY,V1064_POLICY),
                 'UNSUPPORTED_POLICY')
         device, stamp = r['device'], datetime.fromisoformat(r['at'])
         require(device in (1, 2) and stamp.tzinfo is None, 'DEVICE_OR_TIME')
@@ -162,7 +181,7 @@ def occupancy(cur, data):
                    and parse_json(f[2]) == r['raw_words'] and f[3:] == ('good', SOURCE)
                    and e == (r['frame_id'], r['poll_id'], r['signal_id'], r['mapping_revision'])
                    and (r['signal_id'] is None or s == (number(r['signal_value']), 'good', SOURCE)))
-        if r['proof']['policy']==retro.V1062_POLICY and proof is None:
+        if r['proof']['policy'] in (retro.V1062_POLICY,V1064_POLICY) and proof is None:
             matches=False
         if proof:
             actual = parse_json(proof[5])
@@ -249,9 +268,93 @@ def independent_brackets(timeline, frame, expected, *, policy=retro.POLICY):
     return retro.accepted_identity(frame, expected, proof, timeline.sources, policy=policy)
 
 
-def prepare(cur, data, states):
+def firmware_proof(cur,timeline,frame,expected):
+    """A bounded value-equivalence proof, never an inferred captured identity."""
+    fid=frame['frame_id']; stamp=frame['captured_at_utc']; startup=fid in V1064_STARTUP
+    require(startup or fid in V1064_TRANSITION,'V1064_FRAME_SCOPE')
+    require(frame['device_id'] in (1,2) and frame['slave_id']==frame['device_id']
+            and frame['transport'] in ('gateway','modbus-tcp')
+            and set(expected)==retro.IDENTITY_ADDRESSES,'V1064_TARGET_IDENTITY')
+    before={}; after={}; sources={}; oldest=latest=stamp
+    def source(a,row):
+        word=timeline.source(frame,a,row)
+        src=timeline.sources[row['frame_id']]
+        require(all(src[k]==frame[k] for k in ('device_id','slave_id','serial_number','transport')),
+                'V1064_SOURCE_IDENTITY')
+        return word,src
+    for a in sorted(expected):
+        times=timeline.times[a]; left=bisect_left(times,stamp);right=bisect_right(times,stamp)
+        detail={};sources[str(a)]=detail
+        if startup:
+            # Not just absent from the local timeline: no earlier good physical
+            # identity observation in the retained archive for this address.
+            cur.execute("SELECT frame_id FROM rakurs_modbus_register_samples "
+                "WHERE device_id=%s AND function_code=3 AND register_address=%s "
+                "AND observed_at_utc<=%s AND quality='good' AND ingest_source IN "+worker.SOURCE_SQL+
+                " ORDER BY observed_at_utc DESC,poll_id DESC,frame_id DESC LIMIT 1",
+                (frame['device_id'],a,stamp))
+            require(cur.fetchone() is None,'V1064_STARTUP_PRIOR_IDENTITY')
+        else:
+            require(left>0,'V1064_NO_BEFORE')
+            row=timeline.rows[a][left-1];word,src=source(a,row)
+            require(src['captured_at_utc']<stamp and src['poll_id']<frame['poll_id'],'V1064_BEFORE_ORDER')
+            before[a]=word;oldest=min(oldest,src['captured_at_utc'])
+            detail['before']={'frame_id':src['frame_id'],'poll_id':src['poll_id']}
+        require(right<len(times),'V1064_NO_AFTER')
+        row=timeline.rows[a][right];word,src=source(a,row)
+        require(src['captured_at_utc']>stamp and src['poll_id']>frame['poll_id'],'V1064_AFTER_ORDER')
+        after[a]=word;latest=max(latest,src['captured_at_utc'])
+        detail['after']={'frame_id':src['frame_id'],'poll_id':src['poll_id']}
+    require(after==expected,'V1064_AFTER_PROFILE')
+    span=(latest-oldest).total_seconds()
+    if startup:
+        require(0<span<=6,'V1064_STARTUP_AGE')
+    else:
+        require(0<span<=900 and {a for a in expected if before[a]!=after[a]}=={15}
+                and (before[15],after[15])==(4485,4486),'V1064_TRANSITION_BOUNDS')
+    observations=0
+    # Check all observations in the entire bracket, not just nearest endpoints.
+    for a in sorted(expected):
+        changed=False
+        for row in timeline.rows[a]:
+            if not oldest<=row['observed_at_utc']<=latest:continue
+            word,src=source(a,row);observations+=1
+            if not startup and a==15:
+                require(word in (4485,4486),'V1064_THIRD_PROFILE')
+                if word==4486:changed=True
+                require(not changed or word==4486,'V1064_PROFILE_REVERSION')
+            else:
+                require(word==after[a],'V1064_INTERVENING_CONFLICT')
+    identity={str(k):v for k,v in after.items()}
+    prior={str(k):v for k,v in before.items()}
+    proof=dict(policy=V1064_POLICY,mode='startup_future_only' if startup else 'approved_r15_transition',
+        captured_identity_status='not_established',mapping_revision_role='after_profile_decoding_reference_only',
+        device_id=frame['device_id'],frame_id=fid,poll_id=frame['poll_id'],
+        observed_at_utc=stamp.isoformat()+'Z',span_seconds=span,
+        before_profile_sha256=sha256(canonical(prior).encode()).hexdigest() if prior else None,
+        after_profile_sha256=sha256(canonical(identity).encode()).hexdigest(),
+        sources=sources,intervening_observations=observations)
+    return identity,prior,proof
+
+
+def firmware_value(r,binding,frame,identity,prior):
+    variants=[(parse_json(binding['identity_words_json']),binding['mapping_revision']),
+              *approved_identity_variants(binding)]
+    require(len(variants)>=2 and any(words==identity for words,_ in variants)
+            and (not prior or any(words==prior for words,_ in variants)),'V1064_UNAPPROVED_ENDPOINT')
+    reference=verified_value(r,binding,frame,identity)
+    keys=('value_decimal','value_text','state','words')
+    for words,rev in variants:
+        result=decode_binding(binding,frame,words)
+        require(result is not None and result['mapping_revision']==rev
+                and all(result[k]==reference[k] for k in keys),'V1064_NON_EQUIVALENT_RULE')
+    return reference
+
+
+def prepare(cur, data, states, *, build_proof=False):
     require(len(data) == len(states) and set(states) <= {'vacant','present','conflict'}, 'STATES')
     policy=packet_policy(data)
+    require(not build_proof or policy==V1064_POLICY,'PROOF_BUILD_POLICY')
     cur.execute('SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1')
     checkpoint = cur.fetchone()['last_poll_id']
     by_frame = defaultdict(list)
@@ -273,7 +376,7 @@ def prepare(cur, data, states):
     for group in bulk.groups(ordered):
         device = group[0]['device_id']
         timeline = bulk.Timeline(cur, device, group[0]['at'], group[-1]['at'], retro.IDENTITY_ADDRESSES,
-                                 **({'horizon':timedelta(seconds=retro.V1062_LIMIT_SECONDS)} if policy==retro.V1062_POLICY else {}))
+                                 **({'horizon':timedelta(seconds=retro.V1062_LIMIT_SECONDS)} if policy in (retro.V1062_POLICY,V1064_POLICY) else {}))
         for raw in group:
             fid = raw['frame_id']
             require(raw['poll_id'] <= checkpoint, 'AHEAD_OF_DECODER')
@@ -289,16 +392,22 @@ def prepare(cur, data, states):
                 require(expected is None or expected == words, 'MIXED_IDENTITY')
                 expected = words
                 selected.append((r, state, binding))
-            strict = timeline.strict(frame, expected)
-            require(all(expected[int(k)] == v for k, v in strict.items()), 'IDENTITY_CONFLICT')
-            accepted = independent_brackets(timeline, frame, expected,
-                                            **({'policy':policy} if policy==retro.V1062_POLICY else {}))
-            require(accepted, f'BRACKETS_REJECTED frame={fid}')
-            identity, proof = accepted
+            if policy==V1064_POLICY:
+                identity,prior,proof=firmware_proof(cur,timeline,frame,expected)
+            else:
+                strict = timeline.strict(frame, expected)
+                require(all(expected[int(k)] == v for k, v in strict.items()), 'IDENTITY_CONFLICT')
+                accepted = independent_brackets(timeline, frame, expected,
+                                                **({'policy':policy} if policy==retro.V1062_POLICY else {}))
+                require(accepted, f'BRACKETS_REJECTED frame={fid}')
+                identity, proof = accepted
             decoded = []
             for r, state, binding in selected:
+                if build_proof:
+                    r['proof']=proof
                 require(proof == r['proof'], f'BRACKET_PROOF_MISMATCH frame={fid}')
-                value = verified_value(r, binding, frame, identity)
+                value = (firmware_value(r,binding,frame,identity,prior) if policy==V1064_POLICY
+                         else verified_value(r, binding, frame, identity))
                 if state == 'vacant':
                     decoded.append((binding, value))
             if decoded:
