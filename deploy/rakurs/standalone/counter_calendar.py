@@ -183,6 +183,52 @@ def hourly_branch_report(current,previous=None):
             "aggregation_verified":False,"prior_day":previous["date"] if previous is not None else None}
 
 
+def hourly_cached_branch_report(current, previous=None):
+    """Project the already validated serialized daily report without new estimates.
+
+    Caller must use daily_report_cache.read_report for identity, age, code,
+    and calendar checks. Only hour coordinates need decoding for the existing
+    projection; all counter decimals and evidence/coverage fields stay intact.
+    """
+    from datetime import datetime, timezone
+
+    def restore(report):
+        if (report.get("state") != "available" or report.get("period") != "day"
+                or report.get("method") != METHOD or report.get("errors") != []
+                or report.get("counter_scope") != "branch_gross_sum"
+                or report.get("physical_scope_verified") is not False
+                or report.get("aggregation_verified") is not False):
+            raise ValueError("Unexpected cached hourly report")
+        meta=report["report_cache"]
+        if meta["origin"]!="materialized_daily_report":
+            raise ValueError("Unexpected cache origin")
+        def utc_stamp(value):
+            stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
+            if stamp.tzinfo is None or stamp.utcoffset()!=timedelta(0):
+                raise ValueError("Cached hourly coordinate is not UTC")
+            return stamp.astimezone(timezone.utc).replace(tzinfo=None)
+        cutoff=utc_stamp(report["cutoff_utc"])
+        rows=[]
+        for row in report["buckets"]:
+            lo,hi=utc_stamp(row["start"]),utc_stamp(row["end"])
+            if hi-lo!=timedelta(hours=1) or (rows and rows[-1]["end"]!=lo):
+                raise ValueError("Invalid cached hour boundary")
+            rows.append({**row,"start":lo,"end":hi})
+        if len(rows) not in (23,24,25):
+            raise ValueError("Invalid cached day length")
+        return {**report,"buckets":rows}, {**meta,"source_cutoff_utc":cutoff}
+
+    report, current_meta=restore(current)
+    prior,prior_meta=restore(previous) if previous is not None else (None,None)
+    if prior is not None and (report["buckets"][0]["start"]!=prior["buckets"][-1]["end"]):
+        raise ValueError("Cached comparison days are not adjacent")
+    result=hourly_branch_report(report,prior)
+    if result["state"]!="available":
+        raise ValueError("Cached hourly projection unavailable")
+    return {**result,"report_cache":{"origin":"materialized_daily_report",
+                    "current":current_meta,"previous":prior_meta}}
+
+
 def battery_branch_calendar(calendar,results,errors,capacity=None,*,cutoff=None):
     """Gross battery counter energy on the intersection of four streams.
 
