@@ -16,27 +16,14 @@ from pathlib import Path
 DIGEST = "c4f443bf4a8e3f97719177a8b776dd56629b0a0db14f593b6ec18b301dc70395"
 CHECKPOINT = 1619199
 POLICY = "v1062_same_approved_profile_brackets_900s"
-JOURNAL = "rakurs_retrospective_decode_evidence"
+JOURNAL = "rakurs_historical_replay_evidence"
 SOURCE = "rakurs_verified_decoder"
 COUNTS = {"proposed_same_profile":350, "startup_future_only_review":14,
           "equivalent_values_revision_ambiguous":67,
           "unapproved_identity_quarantine":68, "pf_document_only":5}
-SCHEMA = """
-CREATE TABLE rakurs_retrospective_decode_evidence (
- device_id BIGINT UNSIGNED NOT NULL,
- field_id BIGINT UNSIGNED NOT NULL,
- observed_at_utc DATETIME(6) NOT NULL,
- frame_id BIGINT UNSIGNED NOT NULL,
- poll_id BIGINT UNSIGNED NOT NULL,
- signal_id BIGINT UNSIGNED NULL,
- mapping_revision CHAR(64) CHARACTER SET ascii NOT NULL,
- manifest_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
- policy VARCHAR(80) CHARACTER SET ascii NOT NULL,
- proof_json JSON NOT NULL,
- proof_sha256 CHAR(64) CHARACTER SET ascii NOT NULL,
- created_at_utc DATETIME(6) NOT NULL,
- PRIMARY KEY(device_id,field_id,observed_at_utc)
-) ENGINE=InnoDB;
+SCHEMA = """-- Use existing ops/v141_historical_replay_evidence.sql.
+-- Do not create a second provenance table.
+-- DBA must verify exact table schema and narrowly scoped grants.
 """.strip()
 
 def canonical(x):
@@ -84,6 +71,7 @@ def recheck(c,rows,*,journal_exists):
     from standalone.verified_decode import (decode_binding, dashboard_value, parse_json,
         approved_mapping_revisions)
     cache={}
+    identity_cache={}
     def frame(fid):
         if fid not in cache:
             c.execute(FRAME_SQL+"WHERE f.id=%s",(fid,))
@@ -99,6 +87,8 @@ def recheck(c,rows,*,journal_exists):
         "AND p.member_verified=1 AND p.transport_verified=1")
     bindings={(b["device_id"],b["field_id"]):b for b in c.fetchall()}
     def nearest(target,source_ids,before):
+        key=(target["frame_id"],before,tuple(sorted(source_ids.items())))
+        if key in identity_cache:return identity_cache[key]
         ts=target["captured_at_utc"]
         lo,hi=(ts-timedelta(seconds=900),ts) if before else (ts,ts+timedelta(seconds=900))
         order="DESC" if before else "ASC"
@@ -117,12 +107,17 @@ def recheck(c,rows,*,journal_exists):
             if (src["device_id"],src["slave_id"],src["serial_number"],src["function_code"],src["captured_at_utc"])!=(
                 target["device_id"],target["slave_id"],target["serial_number"],3,r["observed_at_utc"]):
                 raise ValueError("Identity source differs")
+            if src["transport"]!=target["transport"] or (
+                before and not (src["captured_at_utc"]<ts and src["poll_id"]<target["poll_id"])) or (
+                not before and not (src["captured_at_utc"]>ts and src["poll_id"]>target["poll_id"])):
+                raise ValueError("Identity source order/transport mismatch")
             off=a-src["start_address"]
             if not 0<=off<len(src["words"]) or src["words"][off]!=r["raw_uint16"]:
                 raise ValueError("Identity raw mismatch")
             words[address]=src["words"][off]
             ages.append(abs((src["captured_at_utc"]-ts).total_seconds()))
-        return words,max(ages,default=None)
+        identity_cache[key]=(words,max(ages,default=None))
+        return identity_cache[key]
     plan=[]
     for r in rows:
         target=frame(r["frame"])
@@ -158,12 +153,12 @@ def recheck(c,rows,*,journal_exists):
             c.execute("SELECT value_decimal,quality,ingest_source FROM rakurs_samples "
                 "WHERE device_id=%s AND signal_id=%s AND observed_at_utc=%s",(d,b["signal_id"],ts))
             ss=c.fetchone()
-        proof=dict(manifest_row=r,policy=POLICY,identity_equal=True)
+        proof=dict(manifest_row=r,manifest_sha256=DIGEST,policy=POLICY,identity_equal=True)
         ph=digest(proof)
         j=None
         if journal_exists:
-            c.execute("SELECT frame_id,poll_id,signal_id,mapping_revision,manifest_sha256,policy,proof_sha256,proof_json "
-                "FROM "+JOURNAL+" WHERE device_id=%s AND field_id=%s AND observed_at_utc=%s",(d,field,ts))
+            c.execute("SELECT frame_id,poll_id,device_id,observed_at_utc,mapping_revision,policy,proof_json "
+                "FROM "+JOURNAL+" WHERE frame_id=%s AND field_id=%s",(r["frame"],field))
             j=c.fetchone()
         status="insert"
         if any(x is not None for x in (ev,fs,ss,j)):
@@ -171,8 +166,8 @@ def recheck(c,rows,*,journal_exists):
                 (ev["frame_id"],ev["poll_id"],ev["signal_id"],ev["mapping_revision"])!=(r["frame"],r["poll"],b["signal_id"],a["mapping_revision"]) or
                 fs["quality"]!="good" or fs["ingest_source"]!=SOURCE or not exact_value(fs["value_decimal"],a["value_decimal"]) or
                 fs["value_text"]!=a["value_text"] or parse_json(fs["raw_registers_json"])!=a["words"] or
-                (j["frame_id"],j["poll_id"],j["signal_id"],j["mapping_revision"],j["manifest_sha256"],j["policy"],j["proof_sha256"])!=(
-                    r["frame"],r["poll"],b["signal_id"],a["mapping_revision"],DIGEST,POLICY,ph) or digest(parse_json(j["proof_json"]))!=ph or
+                (j["frame_id"],j["poll_id"],j["device_id"],j["observed_at_utc"],j["mapping_revision"],j["policy"])!=(
+                    r["frame"],r["poll"],d,ts,a["mapping_revision"],POLICY) or digest(parse_json(j["proof_json"]))!=ph or
                 (b["signal_id"] is not None and (not ss or ss["quality"]!="good" or ss["ingest_source"]!=SOURCE or not exact_value(ss["value_decimal"],value)))):
                 raise ValueError("Existing or partial/conflicting publication; no overwrite: "+str((d,field,ts)))
             status="already_applied"
@@ -184,6 +179,7 @@ def main():
     p.add_argument("--schema",action="store_true")
     p.add_argument("--manifest")
     p.add_argument("--apply",action="store_true")
+    p.add_argument("--decoder-preflight",action="store_true")
     p.add_argument("--approve-manifest")
     p.add_argument("--receipt")
     args=p.parse_args()
@@ -195,7 +191,7 @@ def main():
     rows=load_manifest(args.manifest)
     if args.apply and (args.approve_manifest!=DIGEST or not args.receipt):
         raise PermissionError("Exact manifest approval and exclusive receipt required")
-    if args.apply:
+    if args.apply or args.decoder_preflight:
         from standalone.decoder_worker import connect
         db=connect()
     else:
@@ -204,6 +200,7 @@ def main():
     try:
         with db.cursor() as c:
             c.execute("SET SESSION MAX_EXECUTION_TIME=5000")
+            c.execute("SET SESSION innodb_lock_wait_timeout=5")
             if not args.apply:
                 c.execute("SET SESSION TRANSACTION READ ONLY")
                 c.execute("START TRANSACTION READ ONLY")
@@ -218,8 +215,19 @@ def main():
             if any(engines.get(t)!="InnoDB" for t in ("rakurs_modbus_field_samples","rakurs_samples","rakurs_decoded_evidence")):
                 raise ValueError("Transactional storage required")
             exists=JOURNAL in engines
-            if args.apply and engines.get(JOURNAL)!="InnoDB":
+            if (args.apply or args.decoder_preflight) and engines.get(JOURNAL)!="InnoDB":
                 raise ValueError("Install and review journal schema first")
+            if exists:
+                c.execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s",(JOURNAL,))
+                if {x["COLUMN_NAME"] for x in c.fetchall()}!={"frame_id","field_id","device_id","poll_id","observed_at_utc","mapping_revision","policy","proof_json","replayed_at_utc"}:
+                    raise ValueError("Unexpected V141 journal schema")
+                c.execute("SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=%s AND INDEX_NAME='PRIMARY' ORDER BY SEQ_IN_INDEX",(JOURNAL,))
+                if [x["COLUMN_NAME"] for x in c.fetchall()]!=["frame_id","field_id"]:
+                    raise ValueError("Unexpected journal primary key")
+            if args.decoder_preflight:
+                c.execute("SHOW GRANTS FOR CURRENT_USER")
+                grants=[str(next(iter(x.values()))) for x in c.fetchall()]
+                emit("V1062_DECODER_GRANTS",grants=grants)
             plan=recheck(c,rows,journal_exists=exists)
             counts=Counter(x["status"] for x in plan)
             emit("V1062_APPLY_PLAN",manifest_sha256=DIGEST,counts=dict(counts),
@@ -229,6 +237,13 @@ def main():
                 print("MYSQL_WRITES=0\nMODBUS_COMMANDS_SENT=0\nV1062_APPLY_PREFLIGHT=COMPLETE")
                 return
             pending=[x for x in plan if x["status"]=="insert"]
+            # Lock exact binding rows; reject any concurrent rule/identity change.
+            for d,f in sorted({(x["binding"]["device_id"],x["binding"]["field_id"]) for x in plan}):
+                expected=next(x["binding"] for x in plan if (x["binding"]["device_id"],x["binding"]["field_id"])==(d,f))
+                c.execute("SELECT * FROM rakurs_decoder_bindings WHERE device_id=%s AND field_id=%s FOR SHARE",(d,f))
+                actual=c.fetchone()
+                if not actual or any(actual[k]!=expected[k] for k in actual):
+                    raise ValueError("Binding changed during recovery")
             save_receipt(args.receipt,dict(manifest_sha256=DIGEST,policy=POLICY,
                 state="precommit",targets=[dict(row=x["row"],proof_sha256=x["proof_hash"],
                 prior_state="absent" if x["status"]=="insert" else "already_applied") for x in plan]))
@@ -236,11 +251,11 @@ def main():
             for x in pending:
                 r,b,t,a=x["row"],x["binding"],x["target"],x["decoded"]
                 if not write_decoded(db,b,t,a):raise ValueError("Unexpected existing decoded evidence")
-                c.execute("INSERT INTO "+JOURNAL+" (device_id,field_id,observed_at_utc,frame_id,poll_id,signal_id,"
-                    "mapping_revision,manifest_sha256,policy,proof_json,proof_sha256,created_at_utc) "
-                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP(6))",
-                    (r["device"],r["field_id"],t["captured_at_utc"],r["frame"],r["poll"],b["signal_id"],
-                    a["mapping_revision"],DIGEST,POLICY,canonical(x["proof"]),x["proof_hash"]))
+                c.execute("INSERT INTO "+JOURNAL+" (frame_id,field_id,device_id,poll_id,observed_at_utc,"
+                    "mapping_revision,policy,proof_json,replayed_at_utc) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP(6))",
+                    (r["frame"],r["field_id"],r["device"],r["poll"],t["captured_at_utc"],
+                    a["mapping_revision"],POLICY,canonical(x["proof"])))
                 if c.rowcount!=1:raise ValueError("Journal insert failed")
             checked=recheck(c,rows,journal_exists=True)
             if any(x["status"]!="already_applied" for x in checked):
