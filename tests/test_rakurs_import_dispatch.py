@@ -1,6 +1,7 @@
 """Fail-closed dispatch authorization and command boundary regressions."""
 from datetime import date
 import json
+import io
 from pathlib import Path
 import sys
 import unittest
@@ -16,6 +17,20 @@ DERIVED = dict(AUDIT,operation="derived",day="2025-01-01",subsystem="mppt")
 
 
 class DispatchTests(unittest.TestCase):
+    def test_diagnostic_does_not_leak_exception_text_or_child_stderr(self):
+        err = io.StringIO()
+        with patch.object(d.sys, "stderr", err):
+            with self.assertRaises(RuntimeError):
+                d.checked("authorize", MagicMock(side_effect=RuntimeError("PRIVATE_TOKEN")))
+        row = json.loads(err.getvalue().split("=", 1)[1])
+        self.assertEqual(row, {"stage":"authorize", "exception":"RuntimeError"})
+        self.assertNotIn("PRIVATE_TOKEN", err.getvalue())
+        for raw, expected in ((b"password PRIVATE_TOKEN", "UNCLASSIFIED"),
+                              (b"MYSQL_ERROR=1045\nPRIVATE_TOKEN", "MYSQL_1045"),
+                              (b"setpriv: PRIVATE_TOKEN", "setpriv"),
+                              (b"", "EMPTY")):
+            self.assertEqual(d.child_error(io.BytesIO(raw)), expected)
+
     def test_closed_request_schema(self):
         for item in (AUDIT, APPLY, DERIVED, {"operation":"ready"}):
             self.assertEqual(d.request(json.dumps(item).encode()+b"\n"),item)
