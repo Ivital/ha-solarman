@@ -22,6 +22,28 @@ function reviewJsonl(input) {
   }
   return {lines:lines.length,valid,invalid,errors,fields:Array.from(fields,([key,count])=>({key,count})).sort((a,b)=>b.count-a.count).slice(0,30)};
 }
+// UI hint only: the API and dispatcher independently validate the full packet.
+function archiveReplayCandidate(text){
+  try{
+    const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/);
+    if(lines.at(-1)==="")lines.pop();
+    if(!lines.length||lines.length>1000)return false;
+    const frames=new Set();
+    for(const line of lines){
+      const r=JSON.parse(line);
+      if(!r||r.policy!=="bracket_good_vacant"||r.proof?.policy!=="historical_bracket_600_v1"||
+         !Number.isSafeInteger(r.frame_id)||r.frame_id<=0||![1,2].includes(r.device))return false;
+      frames.add(r.frame_id);
+    }
+    return frames.size<=64;
+  }catch(_){return false;}
+}
+const JOB_PHASE={audit:"Перевірка архіву",approval:"Погодження плану",apply:"Запис в архів",verify:"Незалежна перевірка",plan_refresh:"Планування перерахунку",refresh:"Перерахунок",complete:"Завершено"};
+const JOB_STATE={queued:"У черзі",running:"Виконується",waiting:"Очікує підтвердження",failed:"Помилка",done:"Завершено"};
+function importJobLabel(j){
+  const phase=JOB_PHASE[j.phase]||"Невідомо",state=JOB_STATE[j.state]||"Невідомо";
+  return phase===state?phase:phase+" · "+state;
+}
 function importJobProgress(steps){
   const total=steps.length,done=steps.filter(s=>s.state==="done").length;
   return {total,done,failed:steps.filter(s=>s.state==="failed").length};
@@ -140,8 +162,6 @@ function pollingState(cfg){
 }
 
 
-const JOB_PHASE={audit:"Перевірка архіву",approval:"Погодження плану",apply:"Запис в архів",verify:"Незалежна перевірка",plan_refresh:"Планування перерахунку",refresh:"Перерахунок",complete:"Завершено"};
-const JOB_STATE={queued:"У черзі",running:"Виконується",waiting:"Очікує підтвердження",failed:"Помилка",done:"Завершено"};
 const JOB_STEP={site:"Баланс об’єкта",energy:"Енергетика",mppt:"MPPT",calendar:"Календар інверторів",site_calendar:"Календар об’єкта"};
 function renderImportJobs(cycle){
   const pane=panel("Відновлення історії","Підтверджені архівні JSONL-пакети. Звичайні CSV/XLSX залишаються окремими імпортованими даними.");
@@ -168,14 +188,15 @@ function renderImportJobs(cycle){
     add(t,head,body);wrap.appendChild(t);return wrap;
   }
   async function mutate(batch,action,body={}){
-    if(!active()||mutating||!hash(batch)||!state.csrf)return;
+    if(!active()||mutating||!hash(batch)||!state.csrf)return false;
     mutating=true;serial++;feedback.textContent="Надсилання запиту…";
     try{
       await api("/import-jobs/"+batch+"/"+action,{body});
-      if(!active())return;
+      if(!active())return false;
       selected=batch;eventRows=[];eventCursor=null;
       feedback.textContent="Запит прийнято. Фактичний стан визначає виконавець.";
-    }catch(e){if(active())feedback.textContent=e.message||"Не вдалося виконати операцію.";}
+      return true;
+    }catch(e){if(active())feedback.textContent=e.message||"Не вдалося виконати операцію.";return false;}
     finally{mutating=false;if(active()){detail.replaceChildren();refresh();}}
   }
   function show(data){
@@ -184,7 +205,7 @@ function renderImportJobs(cycle){
     eventRows=events;eventCursor=data.next_after;
     detail.replaceChildren();
     const p=importJobProgress(steps);
-    add(detail,element("p","","Фаза: "+(JOB_PHASE[j.phase]||"Невідомо")+" · "+(JOB_STATE[j.state]||"Невідомо")),
+    add(detail,element("p","","Стан: "+importJobLabel(j)),
         element("p","subtle","Спроб: "+j.attempt+" · Оновлено: "+time(j.updated_utc)));
     if(j.error_code)detail.appendChild(element("p","parallel-warning","Код помилки: "+j.error_code));
     if(p.total){
@@ -237,7 +258,7 @@ function renderImportJobs(cycle){
       const jobs=(data.jobs||[]).filter(j=>hash(j.batch_sha256));
       if(!jobs.some(j=>j.batch_sha256===selected))selected=jobs[0]?.batch_sha256||"";
       selector.replaceChildren();
-      for(const j of jobs){const option=element("option","",j.batch_sha256.slice(0,12)+" · "+(JOB_PHASE[j.phase]||j.phase)+" · "+(JOB_STATE[j.state]||j.state));option.value=j.batch_sha256;selector.appendChild(option);}
+      for(const j of jobs){const option=element("option","",j.batch_sha256.slice(0,12)+" · "+importJobLabel(j));option.value=j.batch_sha256;selector.appendChild(option);}
       selector.value=selected;selector.disabled=!jobs.length;
       summary.textContent=jobs.length?"Завдань: "+jobs.length:"Завдань ще немає. Почніть із підтвердженого імпорту з приватного сховища.";
       if(!selected){detail.replaceChildren();return;}
@@ -257,7 +278,7 @@ async function renderJsonlReview(cycle){
   if(state.role!=="admin"){
     main.appendChild(createEmpty("Потрібні права адміністратора","Увійдіть з адміністративним обліковим записом."));return;
   }
-  const box=panel("Завантаження файлу","Імпортовані вимірювання зберігаються окремо від показників на графіках. Запис відбудеться після підтвердження.");
+  const box=panel("Завантаження файлу","Виберіть файл, перевірте та підтвердьте імпорт. Відновлення первинного архіву RAKURS потребує окремої перевірки й погодження запису. CSV/XLSX не змінюють первинний архів.");
   box.className+=" settings-panel";
   const controls=element("div","settings-fields"),label=element("label","settings-field"),picker=element("input","");
   picker.type="file";picker.accept=".jsonl,.csv,.xlsx";picker.setAttribute("aria-label","Вибрати файл");
@@ -282,10 +303,56 @@ async function renderJsonlReview(cycle){
   const apply=element("button","settings-save","Підтвердити імпорт");
   preview.type=apply.type="button";preview.disabled=true;apply.hidden=true;
   const report=element("div","");report.setAttribute("aria-live","polite");
-  add(box,preview,report,apply);
-  let plan="",revision=0;
+  const archiveAction=element("button","settings-save","Перевірити для відновлення архіву");
+  archiveAction.type="button";archiveAction.hidden=true;
+  const archiveFeedback=element("p","subtle","");archiveFeedback.setAttribute("aria-live","polite");
+  add(box,preview,report,apply,archiveAction,archiveFeedback);
+  let plan="",revision=0,flowBusy=false;
+  function setBusy(busy){
+    flowBusy=busy;
+    for(const f of [picker,device,column,zone,preview,apply,archiveAction])f.disabled=busy;
+    if(!busy){
+      const file=picker.files?.[0],table=!!file&&/\.(csv|xlsx)$/i.test(file.name);
+      preview.disabled=!file||(!table&&!/\.jsonl$/i.test(file.name))||(table&&!device.value);
+    }
+  }
+  async function ensureReceipt(file,hash,rowCount){
+    const matches=r=>r?.sha256===hash&&r.bytes===file.size&&r.rows===rowCount&&r.state==="received_only";
+    const existing=await api("/jsonl-intake");
+    if((existing.receipts||[]).some(matches))return;
+    const response=await fetch("/api/v1/jsonl-intake",{method:"POST",credentials:"same-origin",headers:{
+      "Content-Type":"application/x-ndjson","X-CSRF-Token":state.csrf,
+      "X-File-SHA256":hash,"X-File-Name":encodeURIComponent(file.name)},body:file});
+    const payload=await response.json().catch(()=>({}));
+    if(response.ok&&matches(payload.receipt))return;
+    if(response.status===409){
+      const readback=await api("/jsonl-intake");
+      if((readback.receipts||[]).some(matches))return;
+    }
+    throw Error(payload.error||"Не підтверджено збереження JSONL.");
+  }
+  function offerArchive(file,hash,rowCount,id){
+    archiveAction.hidden=false;
+    archiveFeedback.textContent="Пакет можна передати на перевірку первинного архіву. Запис відсутніх вимірювань потребуватиме окремого погодження.";
+    archiveAction.onclick=async()=>{
+      if(flowBusy||!current(cycle)||id!==revision)return;
+      setBusy(true);
+      try{
+        await ensureReceipt(file,hash,rowCount);
+        if(!current(cycle)||id!==revision)return;
+        const accepted=await jobs.enqueue(hash);
+        if(!current(cycle)||id!==revision)return;
+        if(accepted){
+          archiveAction.hidden=true;
+          archiveFeedback.textContent="Запит прийнято. Дивіться стан у розділі «Відновлення історії».";
+        }else archiveFeedback.textContent="Не вдалося поставити пакет у чергу. Дивіться повідомлення в розділі «Відновлення історії».";
+        await refreshHistory();
+      }catch(e){if(current(cycle)&&id===revision)archiveFeedback.textContent=e.message;}
+      finally{if(current(cycle)&&id===revision)setBusy(false);}
+    };
+  }
   function resetPlan(){
-    revision++;plan="";apply.hidden=true;report.replaceChildren();
+    revision++;plan="";apply.hidden=true;report.replaceChildren();archiveAction.hidden=true;archiveAction.onclick=null;archiveFeedback.textContent="";
     const file=picker.files?.[0];
     const table=!!file&&/\.(csv|xlsx)$/i.test(file.name);
     options.hidden=!table;options.style.display=table?"":"none";
@@ -342,30 +409,49 @@ async function renderJsonlReview(cycle){
   }
   async function submitImport(confirm){
     const file=picker.files?.[0],id=revision,token=confirm?plan:"";
-    if(!file||preview.disabled||(confirm&&!token))return;
+    if(flowBusy||!file||preview.disabled||(confirm&&!token))return;
     const table=/\.(csv|xlsx)$/i.test(file.name);
     if(!file.size||file.size>(/\.xlsx$/i.test(file.name)?5:20)*1024*1024){
       report.textContent="Перевірте розмір файлу.";return;
     }
-    plan="";apply.hidden=true;
-    for(const f of [picker,device,column,zone,preview])f.disabled=true;
+    plan="";apply.hidden=true;archiveAction.hidden=true;archiveFeedback.textContent="";setBusy(true);
     report.textContent=confirm?"Запис у MySQL…":"Перевірка файлу та пошук дублікатів…";
     try{
-      const hash=await window.crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+      const bytes=await file.arrayBuffer();
+      const hash=await window.crypto.subtle.digest("SHA-256",bytes);
+      const digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
+      const decoded=table?"":new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+      const candidate=!table&&archiveReplayCandidate(decoded);
+      const rowCount=candidate?reviewJsonl(decoded).valid:0;
       if(!current(cycle)||id!==revision)return;
+      if(confirm&&candidate){
+        await ensureReceipt(file,digest,rowCount);
+        if(!current(cycle)||id!==revision)return;
+      }
       const headers={"Content-Type":"application/octet-stream","X-CSRF-Token":state.csrf,
-        "X-File-SHA256":Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join(""),
+        "X-File-SHA256":digest,
         "X-Import-Name":encodeURIComponent(file.name)};
       if(table)Object.assign(headers,{"X-Import-Device":device.value,"X-Import-Column":column.value,"X-Import-Zone":zone.value});
       if(token)headers["X-Import-Confirm"]=token;
       const response=await fetch("/api/v1/jsonl-intake?action=import",{method:"POST",credentials:"same-origin",headers,body:file});
       const r=await response.json().catch(()=>({}));
       if(!current(cycle)||id!==revision)return;
-      plan=showImport(response,r,file.name,report,apply)||"";
+      if(candidate&&response.status===422&&r.error==="Цей файл уже імпортовано"){
+        report.textContent=r.error;
+        offerArchive(file,digest,rowCount,id);
+      }else{
+        plan=showImport(response,r,file.name,report,apply)||"";
+        if(candidate&&plan)apply.textContent="Зберегти та імпортувати в MySQL ("+r.new+")";
+        if(candidate&&r.written){
+          if(r.written===rowCount&&r.total===rowCount)offerArchive(file,digest,rowCount,id);
+          else archiveFeedback.textContent="Частковий імпорт: пакет не можна передати на відновлення первинного архіву.";
+          await refreshHistory();
+        }
+      }
     }catch(e){
       if(current(cycle)&&id===revision){report.textContent=e.message;if(confirm)refreshImports();}
     }finally{
-      if(current(cycle))for(const f of [picker,device,column,zone,preview])f.disabled=false;
+      if(current(cycle)&&id===revision)setBusy(false);
     }
   }
   preview.onclick=()=>submitImport(false);apply.onclick=()=>submitImport(true);
@@ -452,7 +538,7 @@ async function renderJsonlReview(cycle){
         const upload=element("button","settings-save","Зберегти JSONL без імпорту");upload.type="button";result.appendChild(upload);
         const feedback=element("p","subtle","");result.appendChild(feedback);
         upload.addEventListener("click",async()=>{
-          if(upload.disabled||generation!==token||!current(cycle))return;upload.disabled=true;picker.disabled=true;
+          if(flowBusy||upload.disabled||generation!==token||!current(cycle))return;upload.disabled=true;setBusy(true);
           try{
             const response=await fetch("/api/v1/jsonl-intake",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-ndjson","X-CSRF-Token":state.csrf,"X-File-SHA256":hash,"X-File-Name":encodeURIComponent(file.name)},body:file});
             if(!current(cycle)||generation!==token)return;
@@ -460,11 +546,11 @@ async function renderJsonlReview(cycle){
             if(!response.ok)throw Error(payload.error||"Приймання не виконано ("+response.status+")");
             feedback.textContent="Копію збережено в приватному сховищі.";await refreshHistory();
           }catch(error){if(current(cycle)&&generation===token){feedback.textContent=error.message;upload.disabled=false;}}
-          finally{if(current(cycle)&&generation===token)picker.disabled=false;}
+          finally{if(current(cycle)&&generation===token)setBusy(false);}
         });
       }
       if(r.errors.length){const list=element("ul","");for(const e of r.errors)list.appendChild(element("li","","Рядок "+e.line+": "+e.reason));result.appendChild(list);}
-      if(r.fields.length){result.appendChild(element("h3","","Поля (до 30 найчастіших)"));const list=element("ul","");for(const f of r.fields)list.appendChild(element("li","",f.key.slice(0,200)+": "+f.count));result.appendChild(list);}
+      if(r.fields.length){const technical=element("details","settings-instructions");technical.appendChild(element("summary","","Поля (до 30 найчастіших)"));const list=element("ul","");for(const f of r.fields)list.appendChild(element("li","",f.key.slice(0,200)+": "+f.count));technical.appendChild(list);result.appendChild(technical);}
     }catch(_){
       if(current(cycle)&&generation===token)result.replaceChildren(element("p","parallel-warning","Не вдалося перевірити файл: UTF-8, ліміт рядків або SHA-256."));
     }
@@ -856,5 +942,5 @@ async function renderSystem(cycle) {
 }
     return Object.freeze({renderSystem,renderSettings,renderJsonlReview});
   }
-  root.RakursSystemRoutes=Object.freeze({create,reviewJsonl,importJobProgress});
+  root.RakursSystemRoutes=Object.freeze({create,reviewJsonl,importJobProgress,archiveReplayCandidate,importJobLabel});
 })(window);

@@ -44,7 +44,9 @@ def run():
                     elif path=="/api/v1/import-jobs/"+BATCH:
                         steps=[] if state["phase"]=="approval" else [
                             {"local_day":"2025-01-01","subsystem":"site","state":"done","attempt":1},
-                            {"local_day":"2025-01-01","subsystem":"mppt","state":"failed","attempt":1,"error_code":"DERIVED_FAILED"}]
+                            {"local_day":"2025-01-01","subsystem":"mppt",
+                             "state":"done" if state["phase"]=="complete" else "failed","attempt":1,
+                             "error_code":None if state["phase"]=="complete" else "DERIVED_FAILED"}]
                         payload={"job":job,"steps":steps,"events":[],"next_after":None}
                     elif path.endswith("/approve") or path.endswith("/retry") or path.endswith("/enqueue"):
                         assert req.method=="POST" and req.headers["x-csrf-token"]=="fixture-only"
@@ -74,8 +76,13 @@ def run():
                 assert page.get_by_text("Перераховано: 1 / 2 · Помилки: 1",exact=True).is_visible()
                 assert page.locator("progress").get_attribute("value")=="1"
                 retry.click()
-                page.wait_for_function("()=>document.body.innerText.includes('Фаза: Перерахунок · У черзі')")
+                page.wait_for_function("()=>document.body.innerText.includes('Стан: Перерахунок · У черзі')")
                 assert posts==[("approve",{"plan_sha256":PLAN}),("retry",{})],posts
+                state.update(phase="complete",state="done")
+                page.get_by_role("button",name="Оновити стан").click()
+                page.get_by_text("Стан: Завершено",exact=True).wait_for(timeout=15000)
+                assert page.get_by_text("Перераховано: 2 / 2 · Помилки: 0",exact=True).is_visible()
+                assert "Завершено · Завершено" not in page.locator("body").inner_text()
                 assert not errors,errors
                 page.goto(base+"/#/overview",wait_until="load")
                 page.wait_for_timeout(5500)
