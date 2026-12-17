@@ -5,8 +5,8 @@ After=rakurs-import-dispatch.socket network-online.target
 
 [Service]
 Type=simple
-User=root
-Group=root
+# System services default to root. Explicit User=root can drop CAP_SETUID
+# under systemd 255/257 with NoNewPrivileges and syscall filtering.
 WorkingDirectory=/opt/rakurs-import-dispatch
 Environment=RAKURS_MYSQL_REQUIRE_TLS=1
 Environment=RAKURS_MYSQL_CA_FILE=/etc/rakurs-import-dispatch/mysql-ca.pem
