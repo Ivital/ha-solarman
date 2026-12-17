@@ -306,22 +306,26 @@ def voltage_state(values):
     if set(values)!=set(GRID_FIELDS):
         return "unknown"
     try:
-        v=[D(str(values[k])) for k in ("p3_0162","p3_0163","p3_0164")]
-        hz=D(str(values["p3_0169"]))
-        if not all(x.is_finite() and 0<=x<=400 for x in v) or not hz.is_finite() or not 0<=hz<=100:
+        # MySQL DECIMAL readings are already exact. Preserve the original
+        # string conversion for all other input types.
+        a,b,c,hz=(values[k] for k in ("p3_0162","p3_0163","p3_0164","p3_0169"))
+        if a is None or b is None or c is None or hz is None:
+            return "unknown"
+        a,b,c,hz=(x if type(x) is D else D(str(x)) for x in (a,b,c,hz))
+        if not (a.is_finite() and b.is_finite() and c.is_finite() and hz.is_finite()
+                and 0<=a<=400 and 0<=b<=400 and 0<=c<=400 and 0<=hz<=100):
             return "unknown"
     except (ArithmeticError,ValueError,TypeError):
         return "unknown"
-    low=[x<=30 for x in v]
-    nominal=[180<=x<=260 for x in v]
-    if all(low):
+    al,bl,cl=a<=30,b<=30,c<=30
+    an,bn,cn=180<=a<=260,180<=b<=260,180<=c<=260
+    if al and bl and cl:
         return "all_low"
-    if any(low) and all(a or b for a,b in zip(low,nominal)):
+    if (al or bl or cl) and (al or an) and (bl or bn) and (cl or cn):
         return "partial_low"
-    if all(nominal) and 45<=hz<=55:
+    if an and bn and cn and 45<=hz<=55:
         return "normal_window"
     return "outside_window"
-
 
 def grid_state_report(records,history,lo,hi,as_of):
     """Attribute full UTC5 load intervals only; no allocation over transitions."""
@@ -331,13 +335,14 @@ def grid_state_report(records,history,lo,hi,as_of):
     end=max(lo,min(hi,as_of))
     grouped={}
     invalid=set()
+    lower,upper=lo-GRID_GAP,min(hi+GRID_GAP,as_of)
     for r in records:
         fid=r["frame_id"]
         stamp=r["at_utc"]
         # Invalid or missing frame evidence is an explicit barrier at its time.
         if fid is None:
             fid=("unverified",stamp)
-        if not lo-GRID_GAP<=stamp<=min(hi+GRID_GAP,as_of):
+        if not lower<=stamp<=upper:
             continue
         key=r["field_key"]
         frame=grouped.setdefault(fid,{"stamp":stamp,"values":{}})
