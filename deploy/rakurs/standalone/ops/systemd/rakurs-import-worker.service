@@ -2,7 +2,6 @@
 Description=RAKURS isolated archive import queue tick
 After=network-online.target
 Wants=network-online.target
-ConditionPathIsSocket=/run/rakurs-import-dispatch/dispatch.sock
 
 [Service]
 Type=oneshot
@@ -16,6 +15,7 @@ LoadCredential=queue-password:/etc/rakurs-import-worker/mysql_password
 Environment=RAKURS_MYSQL_REQUIRE_TLS=1
 Environment=RAKURS_MYSQL_CA_FILE=/etc/rakurs-import-worker/mysql-ca.pem
 Environment=PYTHONPATH=/opt/rakurs-import-worker/deploy/rakurs:/opt/rakurs-import-worker/packages
+ExecCondition=/usr/bin/test -S /run/rakurs-import-dispatch/dispatch.sock
 ExecStart=/usr/bin/python3 -B -S -m standalone.import_worker_service
 TimeoutStartSec=660s
 TimeoutStopSec=20s

@@ -55,7 +55,13 @@ for u in "$UNIT" "${CORE[@]}"; do systemctl is-active --quiet "$u"; done
 for u in "$SOCKET" "$DISPATCH" "$TIMER" "$WORKER"; do
     [[ "$(systemctl show "$u" -p LoadState --value)" == loaded ]]
     [[ "$(systemctl show "$u" -p ActiveState --value)" == inactive ]]
-    if systemctl is-enabled --quiet "$u"; then echo "UNEXPECTED_ENABLED=$u"; exit 1; fi
+    # Static services have no [Install] section; is-enabled returns 0 for static.
+    # Only disabled activation units and static service units are allowed.
+    state=$(systemctl is-enabled "$u" 2>/dev/null || true)
+    case "$u:$state" in
+        rakurs-import-worker.service:static|rakurs-import-dispatch.service:static|rakurs-import-worker.timer:disabled|rakurs-import-dispatch.socket:disabled) ;;
+        *) echo "UNEXPECTED_ENABLE_STATE=$u:$state"; exit 1 ;;
+    esac
     gituser show "$REV:$P/ops/systemd/$u" | cmp -s - "/etc/systemd/system/$u"
 done
 # Prepared code must be the exact same release, not an older worker.
