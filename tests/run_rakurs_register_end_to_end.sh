@@ -10,13 +10,40 @@ for root in /opt/rakurs /opt/rakurs-poller /opt/rakurs-decoder; do
     done
 done
 systemctl show rakurs-poller.service rakurs-decoder.service -p Id -p ActiveState -p MainPID -p WorkingDirectory
+# Extract only static plan metadata from the live poller installation.
+# Isolate imports under its own user, without service credentials or approval flags.
+PLAN=$(runuser -u rakurs-poller -- env -i PATH=/usr/bin:/bin PYTHONPATH=/opt/rakurs-poller \
+ /opt/rakurs-poller/.venv/bin/python -B -P - <<'PLAN_PY'
+import json
+from pathlib import Path
+from standalone import full_register_scan as scan, register_decoder as decoder, paired_capture as pair, poll_worker as poll
+for module in (scan,decoder,pair,poll):
+    assert Path(module.__file__).resolve().is_relative_to(Path("/opt/rakurs-poller"))
+names=("PRIORITY","POWER_PRIORITY","ATOMIC_SPANS","CONFIG_SPANS","FAST","SLOW","FRESHNESS_SPANS")
+print(json.dumps(dict(
+    basis="installed poller static plan; enabled runtime modes not inferred",
+    core=decoder.plan_candidate_reads()["requests"],
+    supplemental=scan.supplemental_plan(),
+    catalog_addresses=sorted(scan.catalog_addresses()),
+    supplementary_spans={n:list(getattr(scan,n,())) for n in names},
+    paired_wide=list(getattr(pair,"WIDE_SPANS",())),
+    paired_legacy=list(getattr(pair,"SPANS",())),
+    identity=list(getattr(pair,"IDENTITY_SPANS",())),
+    counter_span=getattr(poll,"COUNTER_SNAPSHOT_SPAN",None),
+    power_spans=sorted(getattr(poll,"POWER_SNAPSHOT_SPANS",())),
+    wide_spans=sorted(getattr(poll,"WIDE_PAIRED_SPANS",()))
+),sort_keys=True))
+PLAN_PY
+)
+printf 'LIVE_POLLER_PLAN=%s\n' "$PLAN"
 runuser -u rakurs -- env \
+ RAKURS_AUDIT_PLAN="$PLAN" \
  PYTHONPATH=/opt/rakurs RAKURS_DB_USER=rakurs_web \
  RAKURS_DB_PASSWORD_FILE=/etc/rakurs/mysql_password \
  RAKURS_SESSION_SECRET_FILE=/etc/rakurs/session_secret \
  RAKURS_MYSQL_REQUIRE_TLS=1 RAKURS_MYSQL_CA_FILE=/etc/rakurs/mysql-ca.pem \
  /var/lib/rakurs/.venv/bin/python -B -P -u - "$@" <<'PY'
-import json, sys, time
+import json, os, sys, time
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -24,9 +51,6 @@ from pymysql.err import OperationalError
 from standalone import app as web
 from standalone.verified_decode import approved_mapping_revisions, binding_span, binding_offsets, parse_json
 from standalone.archive_integrity import register_numbers, reference_register_class
-from standalone.full_register_scan import catalog_addresses, supplemental_plan
-from standalone.register_decoder import plan_candidate_reads
-from standalone.paired_capture import WIDE_SPANS, SPANS, IDENTITY_SPANS
 from standalone.decoder_worker import SOURCE_SQL
 from standalone.counter_estimates import SITE_COUNTERS
 
@@ -228,15 +252,15 @@ try:
     for item in inventory:emit("CATALOG_REGISTER",**item)
     for item in catalog:emit("CATALOG_FIELD",**item)
     for item in signals:emit("CATALOG_SIGNAL",**item)
-    core=plan_candidate_reads()["requests"]
-    supplemental=supplemental_plan()
-    emit("PLAN",basis="installed web copy; compare module hashes to poller",
-         core=core,supplemental=supplemental,paired_wide=WIDE_SPANS,paired_legacy=SPANS,identity=IDENTITY_SPANS)
-    planned={(3,a) for a in catalog_addresses()}
-    planned.update((g["function_code"],a) for g in core
+    plan=json.loads(os.environ["RAKURS_AUDIT_PLAN"])
+    emit("PLAN",**plan)
+    planned={(3,a) for a in plan["catalog_addresses"]}
+    planned.update((g["function_code"],a) for g in plan["core"]
                    for a in range(g["start_address"],g["start_address"]+g["register_count"]))
-    planned.update((3,a) for start,count in (*WIDE_SPANS,*SPANS,*IDENTITY_SPANS)
-                   for a in range(start,start+count))
+    spans=[span for k in ("supplemental","paired_wide","paired_legacy","identity","power_spans","wide_spans") for span in plan[k]]
+    spans.extend(span for group in plan["supplementary_spans"].values() for span in group)
+    if plan["counter_span"]:spans.append(plan["counter_span"])
+    planned.update((3,a) for start,count in spans for a in range(start,start+count))
     field_words={f["id"]:register_numbers(f["registers_json"]) for f in catalog}
     reference={(3,a) for words in field_words.values() for a in words or ()}
     for item in inventory:
