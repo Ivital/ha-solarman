@@ -1,6 +1,6 @@
-base=4dc2ff47e4273305deda292ad8c632d66d4b939c
-jsonl_intake.py
-static/rakurs-system-routes.js
+base=722e36dbe3d67c37f8c453a1adda4610d2e311a9
+static/rakurs-archive-routes.js
+static/rakurs-product-charts.js
 static/app.js
 static/app-stable-20261124.js
 static/app-parallel-twin-20261125.js
