@@ -57,6 +57,16 @@ def accept(page, _):
         age=(datetime.now(timezone.utc)-stamp).total_seconds()
         emit("CURRENT_DAY_CUTOFF",case=label,age_seconds=round(age,1),cutoff=end)
         check(-60 <= age <= 600,label+" current cutoff outside 10min bound")
+        if label != "grid_state":
+            frames=data.get("frames",[])
+            check(bool(frames),label+" no current frames")
+            last=frames[-1].get("t")
+            check(isinstance(last,str),label+" missing last frame time")
+            observed=datetime.fromisoformat(last.replace("Z","+00:00"))
+            check(observed.tzinfo is not None,label+" naive frame time")
+            lag=(datetime.now(timezone.utc)-observed).total_seconds()
+            emit("CURRENT_DAY_FRAME",case=label,age_seconds=round(lag,1),at=last)
+            check(-60 <= lag <= 600,label+" current frame outside 10min bound")
     jobs,_=get("/api/v1/import-jobs","import_jobs")
     check(isinstance(jobs.get("jobs"),list),"import jobs contract")
     emit("IMPORT_READ_API",state="PASS",jobs=len(jobs["jobs"]))
@@ -68,7 +78,7 @@ def accept(page, _):
             if route=="grid":
                 page.wait_for_function("""()=>{const x=document.querySelector('.grid-day-body');return !!x?.textContent && !x.textContent.includes('Читання архіву');}""",timeout=60000)
             emit("LIVE_NAVIGATION",cycle=n+1,route=route,ms=round((perf_counter()-t)*1000,2))
-    print("GRID_IMPORT_LIVE_ACCEPTANCE=PASS",flush=True)
 
 if __name__=="__main__":
     main(accept)
+    print("GRID_IMPORT_LIVE_ACCEPTANCE=PASS",flush=True)
