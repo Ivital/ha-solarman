@@ -99,7 +99,7 @@ class ReplayTests(unittest.TestCase):
         scope=[{k:r[k] for k in replay.V1062_KEYS} for r in rows]
         digest=replay.sha256(replay.canonical(scope).encode()).hexdigest()
         def check(data):
-            raw=('\\n'.join(replay.canonical(r) for r in data)).encode()
+            raw=('\n'.join(replay.canonical(r) for r in data)).encode()
             return replay.packet(raw,replay.sha256(raw).hexdigest())[0]
         # An arbitrary packet cannot gain the extended policy.
         with self.assertRaisesRegex(ValueError,'V1062_SCOPE_MISMATCH'):
