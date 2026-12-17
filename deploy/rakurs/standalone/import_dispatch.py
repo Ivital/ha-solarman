@@ -168,6 +168,17 @@ def as_user(user, env, python, args):
             python, *args]
 
 
+def privilege_ready():
+    """Prove the same fixed UID transitions as archive(), before claiming a lease."""
+    for user in ("rakurs", "rakurs-decoder"):
+        account = pwd.getpwnam(user)
+        command = as_user(user, {}, "/usr/bin/id", ["-u"])
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=5, check=True, cwd="/", env=ENV)
+        if account.pw_uid == 0 or result.stdout.strip() != str(account.pw_uid).encode("ascii"):
+            raise PermissionError("CHILD_UID_MISMATCH")
+
+
 def stop_process(proc):
     if proc is None:
         return
@@ -281,6 +292,7 @@ def derived(item):
 def dispatch(item):
     checked("idle", idle)
     if item["operation"] == "ready":
+        checked("privilege_ready", privilege_ready)
         return "RAKURS_IMPORT_DISPATCH_V1_IDLE"
     with closing(checked("connect", connect)) as db:
         checked("authorize", authorize, db, item)
