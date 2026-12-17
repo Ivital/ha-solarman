@@ -17,11 +17,16 @@ from .verified_decode import decode_binding, parse_json, write_decoded_frame
 
 POLICY="historical_bracket_600_v1"
 LIMIT_SECONDS=600
+V1062_POLICY="historical_bracket_v1062_900_v1"
+V1062_LIMIT_SECONDS=900
 IDENTITY_ADDRESSES=frozenset((3,4,5,6,7,11,12,14,15,17,18,19,20))
 
 
-def accepted_identity(frame,expected,proof,cache):
+def accepted_identity(frame,expected,proof,cache,*,policy=POLICY):
     """Check actual source frames, not the diagnostic flags alone."""
+    # Extended policy is admitted only by the exact-manifest web import gate.
+    limits={POLICY:LIMIT_SECONDS,V1062_POLICY:V1062_LIMIT_SECONDS}
+    if policy not in limits:return None
     if set(expected)!=IDENTITY_ADDRESSES or any(type(v) is not int or not 0<=v<=65535
                                                for v in expected.values()):
         return None
@@ -64,9 +69,9 @@ def accepted_identity(frame,expected,proof,cache):
         sources.append(detail)
         identity[str(address)]=expected[address]
     span=(latest-oldest).total_seconds()
-    if not 0<span<=LIMIT_SECONDS:
+    if not 0<span<=limits[policy]:
         return None
-    return identity,{"policy":POLICY,"span_seconds":span,"frame_id":frame["frame_id"],
+    return identity,{"policy":policy,"span_seconds":span,"frame_id":frame["frame_id"],
                      "poll_id":frame["poll_id"],"device_id":frame["device_id"],
                      "slave_id":frame["slave_id"],"observed_at_utc":stamp.isoformat()+"Z",
                      "sources":sources}
