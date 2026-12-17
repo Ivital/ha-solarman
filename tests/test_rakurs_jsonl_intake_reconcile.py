@@ -1,6 +1,8 @@
 """Independent synthetic signal reconciliation tests; no database connection."""
 import json
 import unittest
+from unittest.mock import patch
+from hashlib import sha256
 from datetime import datetime
 from decimal import Decimal
 from deploy.rakurs.standalone import jsonl_intake as intake
@@ -43,6 +45,40 @@ class ReconciliationTests(unittest.TestCase):
         for item in cases:
             with self.subTest(item=item), self.assertRaises(intake.InvalidFile):
                 intake.signal_audit_report(item,forbidden)
+
+    def test_conditional_review_only_exact_complete_packet(self):
+        data = []
+        for frame in sorted(intake.V1066_FRAMES):
+            for field in sorted(intake.V1066_FIELDS):
+                data.append(dict(format=intake.CONDITIONAL_FORMAT, scope="V1066_R12_TRANSIENT",
+                    device_id=1, frame_id=frame, field_id=field, field_key="field:"+str(field),
+                    signal_id=None if field==180 else field, signal_key=None if field==180 else "s",
+                    observed_at_utc="2026-12-14T21:46:27.717512Z", raw_words=[123],
+                    candidate_value_decimal="123",candidate_value_text=None,
+                    candidate_signal_value=None if field==180 else "123",
+                    quality="conditional_unapproved",archive_write_authorized=False,
+                    aggregate_eligible=False,firmware_compatibility_proven=False,
+                    captured_identity_status="unapproved",observed_r12=256,reference_r12=53770))
+        payload=raw(*data)
+        with self.assertRaises(intake.InvalidFile):
+            intake.conditional_review(payload)
+        with patch.object(intake,"V1066_DIGEST",sha256(payload).hexdigest()):
+            report=intake.conditional_review(payload)
+            self.assertEqual((report["rows"],report["signals"],report["frames"]),(68,64,4))
+            self.assertFalse(report["import_available"])
+            self.assertFalse(report["aggregate_eligible"])
+            self.assertEqual(report["database_writes"],0)
+            with self.assertRaises(intake.InvalidFile):
+                intake.conditional_review(payload+b" ")
+        for broken in (data[:-1],data[:-1]+[data[0]],data[:-1]+[dict(data[-1],quality="good")],
+                       data[:-1]+[dict(data[-1],archive_write_authorized=True)],
+                       data[:-1]+[dict(data[-1],aggregate_eligible=True)]):
+            payload=raw(*broken)
+            with patch.object(intake,"V1066_DIGEST",sha256(payload).hexdigest()):
+                with self.assertRaises(intake.InvalidFile):
+                    intake.conditional_review(payload)
+        with self.assertRaises(intake.InvalidFile):
+            intake.signal_audit_rows(raw(*data))
 
     def test_null_is_not_missing(self):
         def rows(*_):
