@@ -15,12 +15,8 @@ from standalone import app as m, archive_integrity as archive, common_load_profi
 def emit(label, **data):
     print(label,json.dumps(data,default=str,ensure_ascii=False),flush=True)
 
-def compile_functions(path, module, names, *, four_hours=False):
+def compile_functions(path, module, names):
     text=Path(path).read_text()
-    if four_hours:
-        old="hours=2 if fields is GRID_DAY_FIELDS else 3"
-        assert text.count(old)==1
-        text=text.replace(old,"hours=4 if fields is GRID_DAY_FIELDS else 3")
     tree=ast.parse(text,filename=path)
     nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names]
     assert {n.name for n in nodes}==set(names)
@@ -84,7 +80,7 @@ def main():
     cpu=compile_functions(profile_path,profile,{"voltage_state","grid_state_report"})
     cpu.update(compile_functions(archive_path,archive,{"grid_records"}))
     four=dict(cpu)
-    four.update(compile_functions(archive_path,archive,{"day_frames"},four_hours=True))
+    four.update(compile_functions(archive_path,archive,{"day_frames"}))
     variants={"baseline":{},"cpu":cpu,"cpu_4h":four}
     # Check threshold, missing, non-finite, Decimal and string semantics.
     from decimal import Decimal as D
