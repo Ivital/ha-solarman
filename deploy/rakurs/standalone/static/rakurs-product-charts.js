@@ -639,7 +639,7 @@
    });
    if(conditional.length)series.push({id:"conditional-v1066",name:conditionalName,type:"scatter",data:conditional,
     symbol:"diamond",symbolSize:10,z:12,itemStyle:{color:"#eab308",borderColor:dark?"#fef3c7":"#92400e",borderWidth:1.5},
-    tooltip:{trigger:"item",formatter:p=>{const d=p.data;return conditionalName+" · не підтверджено\n"+timeText(d.stamp)+"\n"+d.label+": "+d.value[1]+" "+config.unit+"\nКадр "+d.frame_id;}});
+    tooltip:{trigger:"item",formatter:p=>{const d=p.data;return conditionalName+" · не підтверджено\n"+timeText(d.stamp)+"\n"+d.label+": "+d.value[1]+" "+config.unit+"\nКадр "+d.frame_id;}}});
    const x=micros(selected)-origin;
    series.push({id:"shared-cursor",type:"line",data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:dark?"#dce9ff":"#35516a",width:1.5,type:"dashed"},data:Number.isFinite(x)&&x>=0&&x<=max?[{xAxis:x}]:[]}});
    series.push({id:"shared-hover",type:"line",data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:muted,width:1,type:"dotted"},data:[]}});
