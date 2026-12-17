@@ -38,6 +38,8 @@ function archiveReplayCandidate(text){
     return frames.size<=64;
   }catch(_){return false;}
 }
+const JOB_PHASE={audit:"Перевірка архіву",approval:"Погодження плану",apply:"Запис в архів",verify:"Незалежна перевірка",plan_refresh:"Планування перерахунку",refresh:"Перерахунок",complete:"Завершено"};
+const JOB_STATE={queued:"У черзі",running:"Виконується",waiting:"Очікує підтвердження",failed:"Помилка",done:"Завершено"};
 function importJobLabel(j){
   const phase=JOB_PHASE[j.phase]||"Невідомо",state=JOB_STATE[j.state]||"Невідомо";
   return phase===state?phase:phase+" · "+state;
@@ -160,8 +162,6 @@ function pollingState(cfg){
 }
 
 
-const JOB_PHASE={audit:"Перевірка архіву",approval:"Погодження плану",apply:"Запис в архів",verify:"Незалежна перевірка",plan_refresh:"Планування перерахунку",refresh:"Перерахунок",complete:"Завершено"};
-const JOB_STATE={queued:"У черзі",running:"Виконується",waiting:"Очікує підтвердження",failed:"Помилка",done:"Завершено"};
 const JOB_STEP={site:"Баланс об’єкта",energy:"Енергетика",mppt:"MPPT",calendar:"Календар інверторів",site_calendar:"Календар об’єкта"};
 function renderImportJobs(cycle){
   const pane=panel("Відновлення історії","Підтверджені архівні JSONL-пакети. Звичайні CSV/XLSX залишаються окремими імпортованими даними.");
