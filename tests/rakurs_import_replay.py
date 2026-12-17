@@ -22,6 +22,10 @@ from standalone.verified_decode import (SOURCE, approved_identity_variants, dash
 LIMIT = 20 * 1024 * 1024
 ZONE = ZoneInfo('Europe/Kyiv')
 BINDINGS = replay.BINDINGS_SQL.replace('SELECT b.*,', 'SELECT b.*,s.signal_key,')
+V1062_MANIFEST_SHA256 = 'c4f443bf4a8e3f97719177a8b776dd56629b0a0db14f593b6ec18b301dc70395'
+V1062_SCOPE_SHA256 = 'bdb6b40b0665842f987a2709d34685a9415b0a9d11ec3ffd7e1976bb6c380ddc'
+V1062_KEYS = ('device','field_id','signal_id','signal_key','mapping_revision','at',
+              'poll_id','frame_id','raw_words','value','text_value','signal_value')
 
 
 def require(ok, message):
@@ -31,6 +35,25 @@ def require(ok, message):
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+
+
+def v1062_scope(data):
+    selected = sorted(({k:r[k] for k in V1062_KEYS} for r in data),
+                      key=lambda r:(r['device'],r['at'],r['field_id']))
+    require(len(selected)==350 and len({r['frame_id'] for r in selected})==36
+            and sum(r['signal_id'] is not None for r in selected)==332
+            and sha256(canonical(selected).encode()).hexdigest()==V1062_SCOPE_SHA256,
+            'V1062_SCOPE_MISMATCH')
+
+
+def packet_policy(data):
+    policies={r['proof']['policy'] for r in data}
+    require(len(policies)==1 and policies <= {retro.POLICY,retro.V1062_POLICY},
+            'UNSUPPORTED_POLICY')
+    policy=next(iter(policies))
+    if policy==retro.V1062_POLICY:
+        v1062_scope(data)
+    return policy
 
 
 def number(value):
@@ -44,7 +67,7 @@ def packet(raw, digest):
     data = [json.loads(line) for line in lines]
     fields, signals, frames = set(), set(), set()
     for r in data:
-        require(r['policy'] == 'bracket_good_vacant' and r['proof']['policy'] == retro.POLICY,
+        require(r['policy'] == 'bracket_good_vacant' and r['proof']['policy'] in (retro.POLICY,retro.V1062_POLICY),
                 'UNSUPPORTED_POLICY')
         device, stamp = r['device'], datetime.fromisoformat(r['at'])
         require(device in (1, 2) and stamp.tzinfo is None, 'DEVICE_OR_TIME')
@@ -57,6 +80,7 @@ def packet(raw, digest):
             require(key not in signals, 'DUPLICATE_SIGNAL')
             signals.add(key)
     require(len(frames) <= 64, 'FRAME_LIMIT')
+    packet_policy(data)
     return data, lines
 
 
@@ -138,12 +162,14 @@ def occupancy(cur, data):
                    and parse_json(f[2]) == r['raw_words'] and f[3:] == ('good', SOURCE)
                    and e == (r['frame_id'], r['poll_id'], r['signal_id'], r['mapping_revision'])
                    and (r['signal_id'] is None or s == (number(r['signal_value']), 'good', SOURCE)))
+        if r['proof']['policy']==retro.V1062_POLICY and proof is None:
+            matches=False
         if proof:
             actual = parse_json(proof[5])
             if isinstance(actual, dict):
                 actual.pop('import_batch_sha256', None)
             matches = matches and proof[:5] == (k[0], r['poll_id'], k[2], r['mapping_revision'],
-                                                retro.POLICY) and actual == r['proof']
+                                                r['proof']['policy']) and actual == r['proof']
         states.append('present' if matches else 'conflict')
     return states
 
@@ -198,10 +224,11 @@ def expected_identity(binding, revision):
     return {int(k): v for k, v in matches[0].items()}
 
 
-def independent_brackets(timeline, frame, expected):
+def independent_brackets(timeline, frame, expected, *, policy=retro.POLICY):
     # Timeline.strict must still check words from the target itself. For
     # retrospective proof neither side may use the target timestamp.
     stamp = frame['captured_at_utc']
+    horizon=bulk.HORIZON if policy==retro.POLICY else timedelta(seconds=retro.V1062_LIMIT_SECONDS)
     proof = []
     fid = frame['frame_id']
     for addr, value in sorted(expected.items()):
@@ -213,17 +240,18 @@ def independent_brackets(timeline, frame, expected):
                     f'IDENTITY_CONFLICT frame={fid} address={addr}')
         for side, index in [('before', left - 1), ('after', right)]:
             where = f'frame={fid} address={addr} side={side}'
-            require(0 <= index < len(times) and abs(times[index] - stamp) <= bulk.HORIZON,
+            require(0 <= index < len(times) and abs(times[index] - stamp) <= horizon,
                     'MISSING_NEIGHBOR ' + where)
             row = timeline.rows[addr][index]
             require(timeline.source(frame, addr, row) == value, 'NEIGHBOR_CONFLICT ' + where)
             item[side] = {'frame_id': row['frame_id'], 'matches': True}
         proof.append(item)
-    return retro.accepted_identity(frame, expected, proof, timeline.sources)
+    return retro.accepted_identity(frame, expected, proof, timeline.sources, policy=policy)
 
 
 def prepare(cur, data, states):
     require(len(data) == len(states) and set(states) <= {'vacant','present','conflict'}, 'STATES')
+    policy=packet_policy(data)
     cur.execute('SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1')
     checkpoint = cur.fetchone()['last_poll_id']
     by_frame = defaultdict(list)
@@ -244,7 +272,8 @@ def prepare(cur, data, states):
     pending = []
     for group in bulk.groups(ordered):
         device = group[0]['device_id']
-        timeline = bulk.Timeline(cur, device, group[0]['at'], group[-1]['at'], retro.IDENTITY_ADDRESSES)
+        timeline = bulk.Timeline(cur, device, group[0]['at'], group[-1]['at'], retro.IDENTITY_ADDRESSES,
+                                 **({'horizon':timedelta(seconds=retro.V1062_LIMIT_SECONDS)} if policy==retro.V1062_POLICY else {}))
         for raw in group:
             fid = raw['frame_id']
             require(raw['poll_id'] <= checkpoint, 'AHEAD_OF_DECODER')
@@ -262,7 +291,8 @@ def prepare(cur, data, states):
                 selected.append((r, state, binding))
             strict = timeline.strict(frame, expected)
             require(all(expected[int(k)] == v for k, v in strict.items()), 'IDENTITY_CONFLICT')
-            accepted = independent_brackets(timeline, frame, expected)
+            accepted = independent_brackets(timeline, frame, expected,
+                                            **({'policy':policy} if policy==retro.V1062_POLICY else {}))
             require(accepted, f'BRACKETS_REJECTED frame={fid}')
             identity, proof = accepted
             decoded = []
@@ -299,7 +329,7 @@ def commit_packet(db, pending, digest):
                             '(frame_id,field_id,device_id,poll_id,observed_at_utc,mapping_revision,'
                             'policy,proof_json,replayed_at_utc) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP(6))',
                             [(frame['frame_id'], b['field_id'], frame['device_id'], frame['poll_id'],
-                              frame['at'], v['mapping_revision'], retro.POLICY, encoded) for b, v in pairs])
+                              frame['at'], v['mapping_revision'], proof['policy'], encoded) for b, v in pairs])
             require(cur.rowcount == len(pairs), 'INCOMPLETE_PROVENANCE')
     db.commit()
 
