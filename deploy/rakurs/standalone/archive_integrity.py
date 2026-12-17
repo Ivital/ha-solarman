@@ -451,8 +451,13 @@ def day_frames(query, seq, bindings, lo, hi, *, fields=None):
     result = {}
     suffix = f"_{seq:02d}"
     while lo < hi:
-        end = min(hi,lo+timedelta(hours=2 if fields is GRID_DAY_FIELDS else 3))
+        end = min(hi,lo+timedelta(hours=4 if fields is GRID_DAY_FIELDS else 3))
         rows = query(sql,(address,count,*params,slot,lo,end,suffix,CHANNEL_ROWS+1))
+        # A dense imported archive can exceed the existing row bound over
+        # four hours. Retry the original two-hour window, never truncate.
+        if len(rows)>CHANNEL_ROWS and fields is GRID_DAY_FIELDS and end-lo>timedelta(hours=2):
+            end = lo+timedelta(hours=2)
+            rows = query(sql,(address,count,*params,slot,lo,end,suffix,CHANNEL_ROWS+1))
         if len(rows)>CHANNEL_ROWS:
             raise ValueError("Daily frames overflow")
         for row in rows:
