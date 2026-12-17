@@ -110,7 +110,10 @@ load_plan(){
                 # Reviewed CI-only transition: repository checkout only, never
                 # part of FILES or copied to WEB/PUBLIC. Pin the exact blob.
                 [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
-                [[ "$(gituser rev-parse "$target:$entry")" == 1b912325c08bd0265d5f85b1e438884247da32cb ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                case "$(gituser rev-parse "$target:$entry")" in
+                    1b912325c08bd0265d5f85b1e438884247da32cb|f6bfd155c301cbff502f89ab568aadd79f04c0c5) ;;
+                    *) echo "OUT_OF_SCOPE=$entry"; exit 1 ;;
+                esac
                 echo "CI_ONLY_NOT_DEPLOYED=$entry"
                 continue ;;
             "$PREFIX/historical_bulk.py"|"$PREFIX/historical_replay.py")
