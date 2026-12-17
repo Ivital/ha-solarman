@@ -31,6 +31,41 @@ class DispatchTests(unittest.TestCase):
                               (b"", "EMPTY")):
             self.assertEqual(d.child_error(io.BytesIO(raw)), expected)
 
+    def test_dispatch_unit_uses_implicit_root_and_preserves_sandbox(self):
+        unit = (Path(__file__).resolve().parents[1] /
+                "deploy/rakurs/standalone/ops/systemd/rakurs-import-dispatch.service").read_text()
+        directives = {line.split("=",1)[0]:line.split("=",1)[1]
+                      for line in unit.splitlines() if "=" in line and not line.startswith("#")}
+        for key in ("User", "Group", "AmbientCapabilities", "DynamicUser"):
+            self.assertNotIn(key, directives)
+        for key in ("NoNewPrivileges", "PrivateDevices", "PrivateTmp", "ProtectHome",
+                    "ProtectKernelTunables", "ProtectKernelModules", "ProtectControlGroups"):
+            self.assertEqual(directives[key], "yes")
+        self.assertEqual(directives["ProtectSystem"], "strict")
+        self.assertEqual(directives["RestrictAddressFamilies"], "AF_UNIX AF_INET")
+
+    @patch.object(d, "idle")
+    @patch.object(d, "privilege_ready")
+    def test_ready_requires_real_child_identity_check(self, check, idle):
+        self.assertEqual(d.dispatch({"operation":"ready"}), "RAKURS_IMPORT_DISPATCH_V1_IDLE")
+        check.assert_called_once_with()
+        check.side_effect = PermissionError("CHILD_UID_MISMATCH")
+        with self.assertRaises(PermissionError):
+            d.dispatch({"operation":"ready"})
+
+    @patch.object(d, "as_user")
+    @patch.object(d.pwd, "getpwnam")
+    @patch.object(d.subprocess, "run")
+    def test_privilege_probe_checks_both_fixed_accounts(self, run, pwd, as_user):
+        pwd.return_value.pw_uid = 992
+        run.return_value.stdout = b"992\n"
+        d.privilege_ready()
+        self.assertEqual([c.args[0] for c in as_user.call_args_list], ["rakurs","rakurs-decoder"])
+        self.assertEqual(run.call_count,2)
+        run.return_value.stdout = b"0\n"
+        with self.assertRaises(PermissionError):
+            d.privilege_ready()
+
     def test_closed_request_schema(self):
         for item in (AUDIT, APPLY, DERIVED, {"operation":"ready"}):
             self.assertEqual(d.request(json.dumps(item).encode()+b"\n"),item)
