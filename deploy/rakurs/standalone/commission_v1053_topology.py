@@ -5,7 +5,7 @@ devices. No Modbus I/O, no existing mapping changes, no checkpoint reset, no
 dashboard signal publication. Only the exact currently witnessed identity is
 authorized; past firmware identities are not automatically approved.
 
-V105.3 (2024-07-10): register 336 parallel word, 344 grid source word,
+V105.3 (2024-07-10), cross-checked against the supplied V105.7 revision log and pp.23–24,32: register 336 parallel word, 344 grid source word,
 550 LCD test flag word. The archived wave-1 observations were respectively
 0x0403/0x0801, 0/0, 0x0a00/0x0800. Independent site evidence: parallel
 master/slave configuration with unit IDs 1/2, CT configuration and BMS CAN
@@ -36,7 +36,7 @@ FIELDS = {
             **{str(i): "Modbus SN bit "+str(i-10) for i in range(10,16)},
         }}),
     344: ("Grid measurement source configuration (V105.3)", "Grid configuration", {
-        "mode": "bitmask", "lookup": {"0": "Meter selected (0 = CT)", "1": "Extra meter2 enable"}}),
+        "mode": "bitmask", "lookup": {"0": "Meter selected (0 = CT)", "1": "Extra meter2 for grid tie enable", "2": "Extra meter2 for load enable"}}),
     550: ("LCD interface test flags (V105.3)", "Diagnostics", {
         "mode": "bitmask", "lookup": {
             "8": "Lithium interface RS485 test flag", "9": "Lithium interface CAN test flag",
@@ -47,7 +47,7 @@ BASE_FIELDS=627
 BASE_BINDINGS=426
 NEW_FIELDS=len(FIELDS)
 NEW_BINDINGS=2*NEW_FIELDS
-SOURCE="V105.3 2024-07-10 registers 336,344,550; wave1 archived CRC/MBAP and identity verification; physical pair/CT/CAN topology corroboration; configuration/test flags only"
+SOURCE="V105.3 2024-07-10 / V105.7 2025-01-13 pp23-24,32 registers 336,344,550; wave1 archived CRC/MBAP and identity verification; physical pair/CT/CAN topology corroboration; configuration/test flags only"
 RAW_SQL=(
     "SELECT frame_id,raw_uint16 FROM rakurs_modbus_register_samples "
     "FORCE INDEX (ix_raw_register_device_time) WHERE device_id=%s "
