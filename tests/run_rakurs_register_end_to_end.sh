@@ -2,6 +2,8 @@
 # Register chain audit: full catalog, latest observations, bounded exact archive inventory.
 # No acquisition changes, no wire requests, no writes. Default: last 2 complete hours.
 set -Eeuo pipefail
+# The operator tees stdout; include diagnostics and tracebacks in the same log.
+exec 2>&1
 [[ $EUID == 0 && $# -le 2 ]]
 echo "=== Installed acquisition / decoder modules ==="
 for root in /opt/rakurs /opt/rakurs-poller /opt/rakurs-decoder; do
@@ -167,8 +169,8 @@ def inspect(db,polls,bindings_by_device,shapes,revisions):
                           "AND s.field_id=e.field_id AND s.observed_at_utc=e.observed_at_utc "
                           "LEFT JOIN rakurs_samples m ON m.device_id=e.device_id AND m.signal_id=e.signal_id "
                           "AND m.observed_at_utc=e.observed_at_utc "
-                          "WHERE e.frame_id IN ("+marks(frame_ids)+") LIMIT "+str(len(frame_ids)*624+1),frame_ids)
-            if len(evidence)>len(frame_ids)*624:raise ValueError("Evidence page bound exceeded")
+                          "WHERE e.frame_id IN ("+marks(frame_ids)+") LIMIT "+str(len(frame_ids)*1000+1),frame_ids)
+            if len(evidence)>len(frame_ids)*1000:raise ValueError("Evidence page bound exceeded")
             by_key=defaultdict(list)
             for e in evidence:by_key[e["frame_id"],e["field_id"]].append(e)
             for f,bs in eligible:
@@ -249,9 +251,10 @@ try:
     if any(len(rows)>10000 for rows in (catalog,inventory,signals)):raise ValueError("Catalog limit")
     emit("CATALOG_COUNTS",fields=len(catalog),inventory_rows=len(inventory),signals=len(signals),
          all_bindings=len(all_bindings),active_bindings=len(bindings),poll_settings=settings)
-    for item in inventory:emit("CATALOG_REGISTER",**item)
+    # Catalog was already emitted by the earlier run, but keep a compact
+    # reproducible snapshot here with the same stable IDs.
+    emit("CATALOG_PROFILES",counts=dict(Counter(x["profile_name"] for x in inventory)))
     for item in catalog:emit("CATALOG_FIELD",**item)
-    for item in signals:emit("CATALOG_SIGNAL",**item)
     plan=json.loads(os.environ["RAKURS_AUDIT_PLAN"])
     emit("PLAN",**plan)
     planned={(3,a) for a in plan["catalog_addresses"]}
@@ -272,7 +275,47 @@ try:
     addr_fields=defaultdict(list)
     for f in catalog:
         for a in field_words[f["id"]] or ():addr_fields[a].append(f["field_key"])
+    emit("PLAN_CATALOG_CROSSCHECK",planned=len(planned),reference=len(reference),
+         reference_without_plan=sorted(reference-planned),planned_without_reference=sorted(planned-reference))
+    chain_errors=[]
+    def latest_raw(c,did,batch):
+        """Try bounded indexed lookups; subdivide only transient query timeouts."""
+        payload=json.dumps([{"fc":fc,"address":a} for fc,a in batch])
+        begin(c)
+        try:
+            if len(batch)==1:
+                fc,address=batch[0]
+                return read(c,"SELECT frame_id,observed_at_utc,function_code,register_address,raw_uint16 "
+                    "FROM rakurs_modbus_register_samples WHERE device_id=%s AND function_code=%s "
+                    "AND register_address=%s AND quality='good' "
+                    "AND ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
+                    "ORDER BY observed_at_utc DESC,poll_id DESC,frame_id DESC LIMIT 1",(did,fc,address))
+            return read(c,"SELECT latest.frame_id,latest.observed_at_utc,latest.function_code,latest.register_address,latest.raw_uint16 "
+                "FROM JSON_TABLE(%s,'$[*]' COLUMNS (fc INT PATH '$.fc',address INT PATH '$.address')) AS cat "
+                "JOIN LATERAL (SELECT r.frame_id,r.observed_at_utc,r.function_code,r.register_address,r.raw_uint16 "
+                "FROM rakurs_modbus_register_samples r WHERE r.device_id=%s AND r.function_code=cat.fc "
+                "AND r.register_address=cat.address AND r.quality='good' "
+                "AND r.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
+                "ORDER BY r.observed_at_utc DESC,r.poll_id DESC,r.frame_id DESC LIMIT 1) AS latest ON TRUE",(payload,did))
+        except OperationalError as exc:
+            db.rollback()
+            if exc.args[0] not in (1205,1213,3024):raise
+            if len(batch)==1:
+                entry=dict(stage="raw_latest",device=did,fc=batch[0][0],address=batch[0][1],error=repr(exc))
+                chain_errors.append(entry);emit("CHAIN_ERROR",**entry)
+                if len(chain_errors)>=16:raise RuntimeError("Too many individual lookup failures")
+                return []
+            mid=len(batch)//2
+            emit("LOOKUP_SPLIT",device=did,first=batch[0],last=batch[-1],size=len(batch),error=repr(exc))
+            return latest_raw(c,did,batch[:mid])+latest_raw(c,did,batch[mid:])
+        finally:db.rollback()
+    with db.cursor() as c:
+        c.execute("SHOW INDEX FROM rakurs_modbus_register_samples")
+        indexes=defaultdict(list)
+        for item in c.fetchall():indexes[item["Key_name"]].append((item["Seq_in_index"],item["Column_name"]))
+        emit("RAW_INDEXES",indexes={k:[col for _,col in sorted(v)] for k,v in indexes.items()})
     for did in (1,2):
+        emit("CHAIN_STAGE",device=did,stage="raw_latest_begin")
         bound=defaultdict(list)
         for b in by_device[did]:
             for off in binding_offsets(b):
@@ -281,36 +324,40 @@ try:
         raw_latest={}
         # Small, indexed latest-address lookups independent of archive age.
         with db.cursor() as c:
-            for i in range(0,len(addresses),128):
-                batch=addresses[i:i+128]
-                payload=json.dumps([{"fc":fc,"address":a} for fc,a in batch])
-                begin(c)
-                try:
-                    found=read(c,"SELECT latest.frame_id,latest.observed_at_utc,latest.function_code,latest.register_address,latest.raw_uint16 "
-                          "FROM JSON_TABLE(%s,'$[*]' COLUMNS (fc INT PATH '$.fc',address INT PATH '$.address')) AS cat "
-                          "JOIN LATERAL (SELECT r.frame_id,r.observed_at_utc,r.function_code,r.register_address,r.raw_uint16 "
-                          "FROM rakurs_modbus_register_samples r WHERE r.device_id=%s AND r.function_code=cat.fc "
-                          "AND r.register_address=cat.address AND r.quality='good' "
-                          "AND r.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
-                          "ORDER BY r.observed_at_utc DESC,r.poll_id DESC,r.frame_id DESC LIMIT 1) AS latest ON TRUE",
-                          (payload,did))
-                finally:db.rollback()
+            for i in range(0,len(addresses),32):
+                batch=addresses[i:i+32]
+                found=latest_raw(c,did,batch)
                 for row in found:raw_latest[row["function_code"],row["register_address"]]=row
+                if i%128==0:emit("CHAIN_PROGRESS",device=did,stage="raw_latest",processed=i+len(batch),total=len(addresses),observed=len(raw_latest))
+        failed_keys={(e["fc"],e["address"]) for e in chain_errors if e["device"]==did and e["stage"]=="raw_latest"}
         counts=Counter()
         for fc,a in addresses:
             row=raw_latest.get((fc,a))
             state=("raw_and_bound" if bound[fc,a] else "raw_without_binding") if row else ("bound_not_observed" if bound[fc,a] else "not_observed")
+            if (fc,a) in failed_keys:state="lookup_error"
             counts[state]+=1
             emit("REGISTER_CHAIN",device=did,fc=fc,address=a,hex_address=f"0x{a:04X}",
                  planned=(fc,a) in planned,reference_fields=addr_fields[a],active_fields=bound[fc,a],
                  state=state,latest=row,age_seconds=(now-row["observed_at_utc"]).total_seconds() if row else None)
         # Reuse the production provenance validator for all latest fields.
+        emit("CHAIN_STAGE",device=did,stage="field_latest_begin")
         with web.app.app_context():
             ro=web.conn()
             with ro.cursor() as c:
                 c.execute("SET SESSION MAX_EXECUTION_TIME=3000")
                 begin(c)
-            try:latest=web.latest_modbus_fields(did)
+            try:
+                try:latest=web.latest_modbus_fields(did)
+                except OperationalError as exc:
+                    ro.rollback()
+                    if exc.args[0] not in (1205,1213,3024):raise
+                    emit("FIELD_LOOKUP_FALLBACK",device=did,error=repr(exc))
+                    latest=[]
+                    for i,f in enumerate(catalog):
+                        with ro.cursor() as c:begin(c)
+                        try:latest.extend(web.latest_modbus_fields(did,field_key=f["field_key"]))
+                        finally:ro.rollback()
+                        if (i+1)%100==0:emit("CHAIN_PROGRESS",device=did,stage="field_latest",processed=i+1,total=len(catalog))
             finally:ro.rollback()
         if len(latest)!=len(catalog):raise ValueError("Latest field catalog incomplete")
         latest={f["field_key"]:f for f in latest}
@@ -338,6 +385,7 @@ try:
                  mapping_revision=cfg["mapping_revision"] if cfg else None,
                  age_class=reference_register_class(needed or []),latest=item)
         # Exact indexed lookup of latest value for every signal, including unbound.
+        emit("CHAIN_STAGE",device=did,stage="signal_latest_begin")
         sig_counts=Counter()
         sig_bindings={b["signal_id"]:b["field_key"] for b in by_device[did] if b["signal_id"] is not None}
         with db.cursor() as c:
@@ -370,7 +418,7 @@ try:
          binding_counts={k:len(v) for k,v in by_device.items()},mode="read_only",
          basis="good physical frame metadata and approved current variants; not value re-decode")
     a=first;total=Counter();all_fields=Counter();day_totals=defaultdict(Counter)
-    errors=[];completed_hours=0;shapes={};span_counts=Counter();word_spans=Counter()
+    errors=list(chain_errors);completed_hours=0;shapes={};span_counts=Counter();word_spans=Counter()
     with db.cursor() as c:
         begin(c)
         try:
