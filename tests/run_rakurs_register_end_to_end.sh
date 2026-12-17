@@ -68,6 +68,7 @@ def inspect(db,polls,bindings_by_device,shapes,revisions):
             stats["good_polls"]=sum(r["quality"]=="good" for r in polls)
             frames=read(c,"SELECT f.id AS frame_id,p.id AS poll_id,p.device_id,p.slave_id,"
                         "p.quality AS poll_quality,p.status AS poll_status,p.transport,p.ingest_source,"
+                        "p.request_count,p.response_count,p.exception_count,"
                         "f.captured_at_utc,f.function_code,f.start_address,f.requested_count,"
                         "f.status AS frame_status,fp.poll_id AS fingerprint "
                         "FROM rakurs_modbus_poll_runs p STRAIGHT_JOIN rakurs_modbus_frames f "
@@ -94,6 +95,9 @@ def inspect(db,polls,bindings_by_device,shapes,revisions):
                     complete=bool(row and row["n"]==row["distinct_n"]==count
                                   and row["lo"]==start and row["hi"]==start+count-1)
                     stats["raw_word_complete_frames"]+=complete
+                    if complete:
+                        shape_key="|".join(str(f[k]) for k in ("device_id","function_code","start_address","requested_count"))
+                        stats["complete_words|"+shape_key]+=1
                     if not complete:
                         stats["raw_word_mismatch_frames"]+=1
                         emit("RAW_WORD_MISMATCH",device=f["device_id"],frame_id=f["frame_id"],
@@ -102,10 +106,14 @@ def inspect(db,polls,bindings_by_device,shapes,revisions):
             eligible=[]
             for f in frames:
                 stats["frames"]+=1
+                shape_key="|".join(str(f[k]) for k in ("device_id","function_code","start_address","requested_count"))
+                stats["span|"+shape_key+"|"+f["frame_status"]]+=1
                 if f["frame_status"]!="ok":
                     stats["failed_frames"]+=1
                     continue
-                if (f["poll_quality"]!="good" or f["fingerprint"] is None
+                if (f["poll_quality"]!="good" or f["poll_status"]!="complete"
+                    or f["request_count"]!=f["response_count"] or not f["response_count"] or f["exception_count"]!=0
+                    or f["fingerprint"] is None
                     or f["slave_id"]!=f["device_id"] or f["device_id"] not in (1,2)
                     or f["function_code"] not in (3,4)
                     or f["transport"] not in ("gateway","modbus-tcp")
@@ -338,7 +346,14 @@ try:
          binding_counts={k:len(v) for k,v in by_device.items()},mode="read_only",
          basis="good physical frame metadata and approved current variants; not value re-decode")
     a=first;total=Counter();all_fields=Counter();day_totals=defaultdict(Counter)
-    errors=[];completed_hours=0;shapes={}
+    errors=[];completed_hours=0;shapes={};span_counts=Counter();word_spans=Counter()
+    with db.cursor() as c:
+        begin(c)
+        try:
+            for did in (1,2):
+                n=read(c,"SELECT COUNT(*) AS n FROM rakurs_modbus_poll_runs FORCE INDEX (ix_modbus_poll_device_time) WHERE device_id=%s AND observed_at_utc >= %s AND observed_at_utc < %s AND id>%s",(did,first,last,upper))[0]["n"]
+                emit("POLLS_AFTER_CHECKPOINT",device=did,count=n)
+        finally:db.rollback()
     while a<last:
         b=min(a+timedelta(hours=1),last)
         for slot in (1,2):
@@ -363,11 +378,31 @@ try:
                 db.rollback();ok=False
                 errors.append({"hour":local(a),"device":slot,"error":repr(exc)})
                 emit("FULL_INVENTORY_ERROR",**errors[-1])
+            for k in list(hour):
+                if k.startswith("span|"):
+                    span_counts[k[5:]]+=hour.pop(k)
+                elif k.startswith("complete_words|"):
+                    word_spans[k[15:]]+=hour.pop(k)
             total.update(hour);all_fields.update(hf)
             day_totals[local(a)[:10],slot].update(hour)
             emit("FULL_INVENTORY_HOUR",hour=local(a),device=slot,complete=ok,
                  seconds=round(time.monotonic()-t0,3),stats=dict(hour))
         a=b
+    address_counts=defaultdict(Counter)
+    for key,n in sorted(span_counts.items()):
+        did,fc,start,count,status=key.split("|",4)
+        did,fc,start,count=map(int,(did,fc,start,count))
+        emit("CAPTURE_SPAN",device=did,fc=fc,start=start,count=count,status=status,frames=n)
+        if fc in (3,4):
+            for address in range(start,start+count):
+                address_counts[did,fc,address]["requested_frames"]+=n
+                address_counts[did,fc,address]["successful_frames" if status=="ok" else "failed_frames"]+=n
+    for key,n in word_spans.items():
+        did,fc,start,count=map(int,key.split("|"))
+        for address in range(start,start+count):
+            address_counts[did,fc,address]["complete_word_frames"]+=n
+    for (did,fc,address),counts in sorted(address_counts.items()):
+        emit("CAPTURE_ADDRESS_WINDOW",device=did,fc=fc,address=address,counts=dict(counts))
     for (d,slot),counts in sorted(day_totals.items()):
         emit("FULL_INVENTORY_DAY",date=d,device=slot,stats=dict(counts))
     for (slot,fid,key,signal,state),count in sorted(all_fields.items(),key=lambda x:(x[0][0],x[0][1],x[0][4])):
