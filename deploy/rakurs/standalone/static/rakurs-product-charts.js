@@ -532,6 +532,16 @@
   host.addEventListener("keydown",event=>{if(event.target!==host||!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;event.preventDefault();choose(event.key==="Home"?0:event.key==="End"?config.buckets.length-1:Math.max(0,Math.min(config.buckets.length-1,selected+(event.key==="ArrowLeft"?-1:1))));});
   watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();return host;
  }
+ // Conditional points are a visual-only scatter, never line/cursor/CSV input.
+ function conditionalScatter(rows,origin,end){
+  if(!Array.isArray(rows)||rows.length>32)return [];
+  return rows.flatMap(p=>{
+   const t=micros(p.observed_at_utc),v=validNumber(p.value_decimal);
+   if(p.quality!=="conditional_unapproved"||!Number.isFinite(t)||t<origin||t>end||v===null||
+      ![1271477,1271506,1271534,1271538].includes(p.frame_id))return [];
+   return [{value:[t-origin,v],stamp:canonical(p.observed_at_utc),frame_id:p.frame_id,label:String(p.label||"Показник")}];
+  });
+ }
  function create(config){
   if(!available())return null;
   const host=document.createElement("div");host.className="chart product-timeseries product-echarts";host.tabIndex=0;host.setAttribute("role","group");host.setAttribute("aria-label",config.label||"Інтерактивний графік · стрілки вибирають запис");
@@ -553,6 +563,8 @@
   if(!stamps.length)return null;
   const {origin,end}=config.calendarIntervals&&Number.isFinite(config.start)&&Number.isFinite(config.end)&&config.end>config.start?{origin:config.start*1000,end:config.end*1000}:chartDomain([stamps[0][0],stamps.at(-1)[0]],config.start,config.end);
   const max=Math.max(1,end-origin),coords=stamps.map(([, ,t])=>t-origin);
+  const conditional=config.calendarIntervals?[]:conditionalScatter(config.conditionalPoints,origin,end);
+  const conditionalName="Умовні точки V1066";
   const preparedData=prepared.map(l=>indexedPoints(l.cursorIndex.indexed,origin,config.maxGap));
   let selected=config.preserveEmptySelection?canonical(config.initialStamp):config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
   const names=prepared.map(l=>l.label||config.unit||"Показник"),prefKey=legendKey(names);
@@ -625,6 +637,9 @@
     // The isolated-point overlay must be governed by the same legend item.
     if(p.single.length)series.push({id:"single-"+i,name:l.label||config.unit||"Показник",type:"scatter",data:p.single,symbolSize:5,itemStyle:{color:c},silent:true,tooltip:{show:false}});
    });
+   if(conditional.length)series.push({id:"conditional-v1066",name:conditionalName,type:"scatter",data:conditional,
+    symbol:"diamond",symbolSize:10,z:12,itemStyle:{color:"#eab308",borderColor:dark?"#fef3c7":"#92400e",borderWidth:1.5},
+    tooltip:{trigger:"item",formatter:p=>{const d=p.data;return conditionalName+" · не підтверджено\n"+timeText(d.stamp)+"\n"+d.label+": "+d.value[1]+" "+config.unit+"\nКадр "+d.frame_id;}});
    const x=micros(selected)-origin;
    series.push({id:"shared-cursor",type:"line",data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:dark?"#dce9ff":"#35516a",width:1.5,type:"dashed"},data:Number.isFinite(x)&&x>=0&&x<=max?[{xAxis:x}]:[]}});
    series.push({id:"shared-hover",type:"line",data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:muted,width:1,type:"dotted"},data:[]}});
@@ -645,7 +660,7 @@
    };
    const ticks=[1,5,10,15,30,60,120,180,360,720,1440,2880,4320,10080].map(m=>m*60000000);
    const interval=ticks.find(t=>t>=max/(canvas.clientWidth<500?3:7))||ticks.at(-1);
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1?{top:0,left:8,right:8,type:"scroll",data:prepared.map(l=>l.label||config.unit||"Показник"),textStyle:{color:ink,fontSize:11},itemWidth:14,itemHeight:8,selectedMode:true,selected:legendSelection}:undefined,grid:{left:51,right:14,top:prepared.length>1?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,interval,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted,formatter:v=>new Intl.NumberFormat("uk-UA",{maximumSignificantDigits:5,useGrouping:false}).format(v)},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,showDataShadow:false,...zoom}]}:{}),series},{notMerge:true});
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1||conditional.length?{top:0,left:8,right:8,type:"scroll",data:[...names,...(conditional.length?[conditionalName]:[])],textStyle:{color:ink,fontSize:11},itemWidth:14,itemHeight:8,selectedMode:true,selected:legendSelection}:undefined,grid:{left:51,right:14,top:prepared.length>1||conditional.length?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,interval,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted,formatter:v=>new Intl.NumberFormat("uk-UA",{maximumSignificantDigits:5,useGrouping:false}).format(v)},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,showDataShadow:false,...zoom}]}:{}),series},{notMerge:true});
    drawPreview(dark);host.dataset.engine="echarts";hoverStamp=null;paintedCursor=selected;
   }
   function mount(){
@@ -679,9 +694,10 @@
   };
   const resetLegend=prefKey?()=>{legendSelection={};saveLegend(prefKey,names,legendSelection);for(const name of names)chart?.dispatchAction({type:"legendSelect",name});}:null;
   const exportInfo=exportContext(prepared,config.unit,origin,end,root.location?.hash||"");
+  if(conditional.length){exportInfo.series.push(conditionalName+" · не підтверджено");exportInfo.title+=" · умовні точки";}
   host.appendChild(chartActions(host,()=>chart,exportInfo.filename,config.zoom?host.resetZoom:null,config.zoom&&config.zoomButtons!==false?zoomBy:null,()=>seriesCSV(prepared,config.unit),resetLegend,exportInfo));
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,linkedZoom,csvCell,seriesCSV,energyCSV,downloadCSV,exportContext,previewColumns,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
+ return Object.freeze({canonical,micros,points,conditionalScatter,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,linkedZoom,csvCell,seriesCSV,energyCSV,downloadCSV,exportContext,previewColumns,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });
