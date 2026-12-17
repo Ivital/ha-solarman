@@ -38,6 +38,8 @@ function archiveReplayCandidate(text){
     return frames.size<=64;
   }catch(_){return false;}
 }
+const V1066_DIGEST="bfafc001ea655db79d851b8cac8975e7153289255e2a4ccccd2f3c480dac1314";
+function conditionalReceipt(hash){return hash===V1066_DIGEST;}
 const JOB_PHASE={audit:"Перевірка архіву",approval:"Погодження плану",apply:"Запис в архів",verify:"Незалежна перевірка",plan_refresh:"Планування перерахунку",refresh:"Перерахунок",complete:"Завершено"};
 const JOB_STATE={queued:"У черзі",running:"Виконується",waiting:"Очікує підтвердження",failed:"Помилка",done:"Завершено"};
 function importJobLabel(j){
@@ -421,6 +423,10 @@ async function renderJsonlReview(cycle){
       const hash=await window.crypto.subtle.digest("SHA-256",bytes);
       const digest=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
       const decoded=table?"":new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+      if(!table&&conditionalReceipt(digest)){
+        if(current(cycle)&&id===revision)report.textContent="Умовні вимірювання V1066: лише приватне зберігання та перегляд. Імпорт і статистику заблоковано.";
+        return;
+      }
       const candidate=!table&&archiveReplayCandidate(decoded);
       const rowCount=candidate?reviewJsonl(decoded).valid:0;
       if(!current(cycle)||id!==revision)return;
@@ -470,6 +476,40 @@ async function renderJsonlReview(cycle){
       for(const receipt of response.receipts||[]){
         const item=element("li","",receipt.filename+" · Рядків: "+receipt.rows+" · "+receipt.received_at_utc+" · SHA-256 "+receipt.sha256);
         item.style.overflowWrap="anywhere";
+        if(conditionalReceipt(receipt.sha256)){
+          const check=element("button","settings-save","Переглянути умовні вимірювання V1066");
+          const output=element("div","");
+          output.setAttribute("aria-live","polite");check.type="button";
+          add(item,element("p","subtle","Умовно декодовані дані · не включено до підтвердженої історії та статистики."),check,output);
+          check.onclick=async()=>{
+            if(check.disabled||!current(cycle)||!item.isConnected)return;
+            check.disabled=true;output.textContent="Перевірка цілісності…";
+            try{
+              const r=await api("/jsonl-intake/"+receipt.sha256+"/reconcile");
+              if(!current(cycle)||!item.isConnected)return;
+              if(r.format!=="rakurs.conditional-candidate.v1"||r.rows!==68||r.frames!==4||r.signals!==64||
+                 r.import_available!==false||r.aggregate_eligible!==false||r.firmware_compatibility_proven!==false||
+                 r.database_writes!==0||r.candidates?.length!==68)throw Error("Не підтверджено умовний пакет");
+              output.replaceChildren(element("p","","68 полів · 64 сигнали · 4 кадри · Deye №1"),
+                element("p","subtle","Цілісність підтверджено. Сумісність перехідної ідентичності R12 не доведена. Час UTC; значення у вихідних одиницях декодування."));
+              const frames=new Map();
+              for(const row of r.candidates){
+                if(!frames.has(row.frame_id)){
+                  const detail=element("details","");
+                  detail.appendChild(element("summary","","Кадр "+row.frame_id+" · "+row.observed_at_utc));
+                  const list=element("ul","");
+                  detail.appendChild(list);output.appendChild(detail);frames.set(row.frame_id,list);
+                }
+                const value=row.candidate_value_decimal??row.candidate_value_text??"—";
+                frames.get(row.frame_id).appendChild(element("li","",row.field_key+
+                  (row.signal_key?" · "+row.signal_key:"")+" = "+value+
+                  " · raw: "+row.raw_words.join(", ")+" · умовне"));
+              }
+            }catch(e){if(current(cycle)&&item.isConnected)output.textContent=e.message||"Перегляд недоступний";}
+            finally{check.disabled=false;}
+          };
+          list.appendChild(item);continue;
+        }
         if(/^[0-9a-f]{64}$/.test(receipt.sha256)&&receipt.rows<=50000)storedImport(item,receipt);
         if(/^[0-9a-f]{64}$/.test(receipt.sha256)&&receipt.rows<=1000){
           const check=element("button","settings-save","Звірити сигнали (signal-audit.v1)");
@@ -942,5 +982,5 @@ async function renderSystem(cycle) {
 }
     return Object.freeze({renderSystem,renderSettings,renderJsonlReview});
   }
-  root.RakursSystemRoutes=Object.freeze({create,reviewJsonl,importJobProgress,archiveReplayCandidate,importJobLabel});
+  root.RakursSystemRoutes=Object.freeze({create,reviewJsonl,importJobProgress,archiveReplayCandidate,conditionalReceipt,importJobLabel});
 })(window);
