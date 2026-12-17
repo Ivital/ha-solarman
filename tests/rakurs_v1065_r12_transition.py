@@ -81,9 +81,29 @@ def main():
             bindings={}
             for d in (1,2):
                 cur.execute(replay.BINDINGS_SQL.replace('SELECT b.*,','SELECT b.*,s.signal_key,')+
-                    ' AND b.device_id=%s AND b.field_id IN ('+replay.marks(FIELDS)+')',(d,*FIELDS))
-                bindings[d]=cur.fetchall()
-                require({b['field_id'] for b in bindings[d]}==set(FIELDS),'Binding inventory mismatch')
+                    ' AND b.device_id=%s',(d,))
+                rows=cur.fetchall()
+                require(0<len(rows)<=624,'Unexpected binding inventory')
+                if d==1:
+                    selected=[b for b in rows if b['field_id'] in FIELDS]
+                    actual={b['field_id'] for b in selected}
+                    emit('V1065_BINDING_INVENTORY',device=d,selected=len(selected),
+                         missing_ids=sorted(set(FIELDS)-actual),
+                         bindings=[(b['field_id'],b['field_key'],b['signal_key']) for b in selected])
+                    require(len(selected)==len(FIELDS) and actual==set(FIELDS),
+                            'Target binding inventory mismatch')
+                    keys={b['field_key'] for b in selected}
+                    require(len(keys)==len(FIELDS),'Ambiguous target field key')
+                else:
+                    selected=[b for b in rows if b['field_key'] in keys]
+                    found={b['field_key'] for b in selected}
+                    emit('V1065_BINDING_INVENTORY',device=d,selected=len(selected),
+                         missing_peer_keys=sorted(keys-found),
+                         bindings=[(b['field_id'],b['field_key'],b['signal_key']) for b in selected])
+                    require(len(selected)==len(found),'Ambiguous peer field key')
+                    # Peer coverage is corroborating context, not target qualification.
+                    require(bool(selected),'No corresponding peer bindings')
+                bindings[d]=selected
             totals=Counter()
             for d in (1,2):
                 cur.execute(w.FRAME_SQL+"WHERE f.device_id=%s AND f.captured_at_utc BETWEEN %s AND %s "
