@@ -242,6 +242,47 @@ AUDIT_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\Z")
 AUDIT_DECIMAL = re.compile(r"-?(?:0|[1-9]\d{0,14})(?:\.\d{1,9})?\Z")
 
 
+# Exact retained evidence package, not a decoder mapping or an import policy.
+CONDITIONAL_FORMAT = "rakurs.conditional-candidate.v1"
+V1066_DIGEST = "bfafc001ea655db79d851b8cac8975e7153289255e2a4ccccd2f3c480dac1314"
+V1066_FRAMES = {1271477, 1271506, 1271534, 1271538}
+V1066_FIELDS = {153,154,155,156,160,161,180,185,186,187,188,189,190,191,192,193,194}
+
+
+def conditional_review(raw):
+    """Inspect only the pinned private V1066 evidence. Never access MySQL."""
+    info = inspect_jsonl(raw)
+    if info["sha256"] != V1066_DIGEST or info["rows"] != 68:
+        raise InvalidFile("Не підтверджено цілісність умовного пакета V1066")
+    seen = set()
+    candidates = []
+    signal_count = 0
+    for line in raw.decode("utf-8").splitlines():
+        r = json.loads(line, object_pairs_hook=_unique, parse_constant=_constant)
+        pair = (r.get("frame_id"), r.get("field_id"))
+        if (r.get("format") != CONDITIONAL_FORMAT or r.get("scope") != "V1066_R12_TRANSIENT"
+                or r.get("device_id") != 1 or pair[0] not in V1066_FRAMES or pair[1] not in V1066_FIELDS
+                or pair in seen or r.get("quality") != "conditional_unapproved"
+                or r.get("archive_write_authorized") is not False or r.get("aggregate_eligible") is not False
+                or r.get("firmware_compatibility_proven") is not False
+                or r.get("captured_identity_status") != "unapproved"
+                or r.get("observed_r12") != 256 or r.get("reference_r12") != 53770):
+            raise InvalidFile("Некоректний умовний запис V1066")
+        seen.add(pair)
+        signal_count += r["signal_id"] is not None
+        candidates.append({k:r[k] for k in (
+            "frame_id", "field_id", "field_key", "signal_id", "signal_key",
+            "observed_at_utc", "raw_words", "candidate_value_decimal", "candidate_value_text",
+            "candidate_signal_value", "quality")})
+    if seen != {(f, k) for f in V1066_FRAMES for k in V1066_FIELDS} or signal_count != 64:
+        raise InvalidFile("Неповний умовний пакет V1066")
+    return {"format": CONDITIONAL_FORMAT, "scope": "V1066_R12_TRANSIENT",
+            "rows": len(candidates), "frames": len(V1066_FRAMES), "signals": signal_count,
+            "quality": "conditional_unapproved", "database_writes": 0, "import_available": False,
+            "aggregate_eligible": False, "firmware_compatibility_proven": False,
+            "candidates": sorted(candidates, key=lambda r:(r["observed_at_utc"],r["field_id"]))}
+
+
 def signal_audit_rows(raw):
     info = inspect_jsonl(raw)
     if info["rows"] > AUDIT_MAX_ROWS:
@@ -310,6 +351,8 @@ def register(app, *, rows):
             raw = _read_received(root, digest, "source.jsonl", MAX_BYTES)
             if len(raw) > MAX_BYTES or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), digest):
                 return _error("Цілісність файлу не підтверджено", 422)
+            if digest == V1066_DIGEST:
+                return jsonify(conditional_review(raw))
             return jsonify(signal_audit_report(raw, rows))
         except FileNotFoundError:
             return _error("Файл або сховище недоступні", 404)
