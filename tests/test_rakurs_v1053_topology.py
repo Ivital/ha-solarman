@@ -31,6 +31,16 @@ class TopologyTests(unittest.TestCase):
         self.assertEqual(state,"good")
         self.assertEqual(json.loads(value)["bits"],[0,9,11])
         self.assertIn("bit 0",json.loads(value)["labels"])
+    def test_meter2_grid_and_load_flags_v1057(self):
+        _,value,state=decode_words([6],m.FIELDS[344][2])
+        self.assertEqual(state,"good")
+        self.assertEqual(json.loads(value)["bits"],[1,2])
+        self.assertEqual(json.loads(value)["labels"],[
+            "Extra meter2 for grid tie enable","Extra meter2 for load enable"])
+        self.assertTrue(m.topology_ok(1,344,6))
+        _,value,state=decode_words([8],m.FIELDS[344][2])
+        self.assertEqual(state,"good")
+        self.assertEqual(json.loads(value)["labels"],["bit 3"])
     def test_scope(self):
         self.assertEqual(set(m.FIELDS),{336,344,550})
         self.assertEqual(m.NEW_FIELDS,3)
