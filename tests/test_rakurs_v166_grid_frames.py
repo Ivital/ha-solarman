@@ -58,3 +58,37 @@ class GridFrames(unittest.TestCase):
         for slot in [1,2]:
             r=ai.grid_records([row(frame_id=slot,l2=D("210.1"),l3=D("221.2"),hz=D("49.97"))])
             self.assertEqual(reference[slot],(r["voltage_digest"],r["voltage_counts"]))
+
+    def test_grid_chunks_fall_back_without_truncating(self):
+        lo=datetime(2026,12,16)
+        hi=lo+timedelta(hours=4)
+        calls=[]
+        def query(sql,args):
+            start,end=args[-4:-2]
+            calls.append((start,end))
+            if end-start>timedelta(hours=2):
+                return [None]*(ai.CHANNEL_ROWS+1)
+            return []
+        self.assertEqual(ai.day_frames(query,1,{},lo,hi,fields=ai.GRID_DAY_FIELDS),{})
+        self.assertEqual(calls,[(lo,hi),(lo,lo+timedelta(hours=2)),
+                                (lo+timedelta(hours=2),hi)])
+
+    def test_dense_two_hour_chunk_is_not_truncated(self):
+        lo=datetime(2026,12,16)
+        calls=[]
+        def query(sql,args):
+            calls.append(args[-4:-2])
+            return [None]*(ai.CHANNEL_ROWS+1)
+        with self.assertRaisesRegex(ValueError,"Daily frames overflow"):
+            ai.day_frames(query,1,{},lo,lo+timedelta(hours=4),fields=ai.GRID_DAY_FIELDS)
+        self.assertEqual(len(calls),2)
+
+    def test_battery_chunk_size_unchanged(self):
+        lo=datetime(2026,12,16)
+        calls=[]
+        def query(sql,args):
+            calls.append(args[-4:-2])
+            return []
+        ai.day_frames(query,1,{},lo,lo+timedelta(hours=4))
+        self.assertEqual(calls,[(lo,lo+timedelta(hours=3)),
+                                (lo+timedelta(hours=3),lo+timedelta(hours=4))])
