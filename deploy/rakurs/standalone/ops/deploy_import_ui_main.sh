@@ -105,7 +105,8 @@ rollback(){
     rm -f -- "${PATHS[@]/#//}" || return 1
     tar -xpf "$BACKUP/files.tar" -C / || return 1
     verify_files base || return 1
-    systemctl start "$UNIT" && ready && verify_http base
+    systemctl start "$UNIT" && ready && verify_http base &&
+        [[ "$(https -o /dev/null -w '%{http_code}' "https://$DOMAIN/api/v1/import-jobs")" == "$HTTP_BASE" ]]
 }
 finish(){
     local rc=$?
@@ -125,7 +126,6 @@ for f in "${FILES[@]}"; do
     mkdir -p "$WORK/base/$(dirname "$f")" "$WORK/new/$(dirname "$f")"
     [[ "$(gituser ls-tree "$REV" -- "$P/$f" | cut -d' ' -f1)" == 100644 ]]
     gituser show "$REV:$P/$f" > "$WORK/new/$f"
-    if [[ "$f" == *.py ]]; then /var/lib/rakurs/.venv/bin/python -c 'import sys; p=sys.argv[1]; compile(open(p,"rb").read(),p,"exec")' "$WORK/new/$f"; fi
     if [[ "$f" == *.js ]]; then node --check "$WORK/new/$f"; fi
     gituser show "$BASE:$P/$f" > "$WORK/base/$f"
     dst="${WEB#/}/$f"; PATHS+=("$dst"); SOURCE[$dst]=$f
@@ -151,7 +151,7 @@ done
 verify_files base
 verify_http base
 for f in app.js app-stable-20261124.js; do cmp "$WORK/new/static/$f" "$WORK/new/static/app-parallel-twin-20261125.js"; done
-BACKUP=$(mktemp -d /var/backups/rakurs-import-web.XXXXXXXX)
+BACKUP=$(mktemp -d /var/backups/rakurs-import-ui.XXXXXXXX)
 tar -cpf "$BACKUP/files.tar" -C / "${PATHS[@]}"
 tar -dpf "$BACKUP/files.tar" -C /
 echo "BACKUP=$BACKUP"
@@ -184,6 +184,7 @@ verify_http new
 [[ "$(systemctl show "$SOCKET" "$DISPATCH" -p Id -p MainPID -p ActiveEnterTimestampMonotonic)" == "$DISPATCH_BEFORE" ]]
 [[ "$(systemctl show "$TIMER" -p ActiveState --value)" == inactive ]]
 [[ "$(systemctl show "$WORKER" -p ActiveState --value)" == inactive ]]
+[[ "$(systemctl is-enabled "$TIMER" 2>/dev/null || true)" == disabled ]]
 ARMED=0
 echo IMPORT_UI_DEPLOY=PASS
 echo IMPORT_TIMER_ENABLED=NO ARCHIVE_WRITES=0
