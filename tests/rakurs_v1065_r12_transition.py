@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import datetime,timedelta
 from decimal import Decimal
 import json
-from standalone import decoder_worker as w, historical_bulk as bulk, historical_replay as replay
+from standalone import app, decoder_worker as w, historical_bulk as bulk, historical_replay as replay
 from standalone.verified_decode import (parse_json,approved_identity_variants,decode_binding,dashboard_value)
 
 TARGET=(1271477,1271506,1271534,1271538)
@@ -63,14 +63,30 @@ def identity_context(cur,f):
     return timeline
 
 def sample(cur,table,key,device,ident,stamp):
-    cur.execute('SELECT * FROM '+table+' WHERE device_id=%s AND '+key+'=%s AND observed_at_utc=%s',
+    columns={
+        'rakurs_decoded_evidence':'frame_id,mapping_revision',
+        'rakurs_modbus_field_samples':'value_decimal,value_text,raw_registers_json,quality',
+        'rakurs_samples':'value_decimal,quality',
+    }
+    cur.execute('SELECT '+columns[table]+' FROM '+table+' WHERE device_id=%s AND '+key+'=%s AND observed_at_utc=%s',
                 (device,ident,stamp))
     return cur.fetchone()
 
 def main():
-    with closing(w.connect()) as db,db.cursor() as cur:
+    with closing(app.open_db()) as db,db.cursor() as cur:
         cur.execute('SET SESSION MAX_EXECUTION_TIME=5000')
+        cur.execute('SET SESSION TRANSACTION READ ONLY')
         cur.execute('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY')
+        cur.execute('SELECT CURRENT_USER() AS db_user')
+        principal=cur.fetchone()['db_user']
+        require(principal.split('@',1)[0]=='rakurs_web','Use existing read-side account')
+        for table,cols in (
+            ('rakurs_decoded_evidence','device_id,field_id,observed_at_utc,frame_id,mapping_revision'),
+            ('rakurs_modbus_field_samples','device_id,field_id,observed_at_utc,value_decimal,value_text,raw_registers_json,quality'),
+            ('rakurs_samples','device_id,signal_id,observed_at_utc,value_decimal,quality'),
+        ):
+            cur.execute('SELECT '+cols+' FROM '+table+' LIMIT 0')
+        emit('V1065_READ_PERMISSIONS',principal='rakurs_web',tables=3,state='PASS')
         try:
             cur.execute('SELECT last_poll_id FROM rakurs_decoder_progress WHERE id=1')
             checkpoint=cur.fetchone()['last_poll_id']
