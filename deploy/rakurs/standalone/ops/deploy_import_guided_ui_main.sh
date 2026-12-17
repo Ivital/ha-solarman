@@ -25,7 +25,7 @@ gituser(){ runuser -u "$OPERATOR" -- git -C "$REPO" "$@"; }
 [[ "$REV" =~ ^[a-f0-9]{40}$ && "$(gituser rev-parse origin/main)" == "$REV" ]]
 gituser merge-base --is-ancestor "$BASE" "$REV"
 gituser diff --name-only "$BASE" "$REV" | while IFS= read -r path; do
-    case "$path" in "$P/templates/index.html"|"$P/static/rakurs-system-routes.js"|"$P/static/app.js"|"$P/static/app-stable-20261124.js"|"$P/static/app-parallel-twin-20261125.js"|"$P/ops/deploy_import_guided_ui_main.sh"|tests/test_rakurs_guided_import.cjs|tests/test_rakurs_guided_import.py) ;; *) echo "OUT_OF_SCOPE=$path"; exit 1 ;; esac
+    case "$path" in "$P/templates/index.html"|"$P/static/rakurs-system-routes.js"|"$P/static/app.js"|"$P/static/app-stable-20261124.js"|"$P/static/app-parallel-twin-20261125.js"|"$P/ops/deploy_import_guided_ui_main.sh"|tests/test_rakurs_guided_import.cjs|tests/test_rakurs_guided_import.py|tests/test_rakurs_import_job_browser.py) ;; *) echo "OUT_OF_SCOPE=$path"; exit 1 ;; esac
 done
 WEB=/opt/rakurs/standalone
 PUBLIC=/var/www/rakurs-static
