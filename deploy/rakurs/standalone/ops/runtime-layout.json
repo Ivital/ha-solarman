@@ -8,6 +8,7 @@
       "files": [
         "__init__.py",
         "alerts_events_blueprint.py",
+        "domain_blueprints.py",
         "alert_monitor.py",
         "app.py",
         "auth.py",
