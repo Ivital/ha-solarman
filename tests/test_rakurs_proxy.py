@@ -22,6 +22,7 @@ class RakursProxyTest(unittest.TestCase):
                 self.assertIn("ssl_certificate_key", s)
                 self.assertIn("proxy_set_header X-Forwarded-For $remote_addr;", s)
                 self.assertIn("proxy_set_header X-Forwarded-Proto https;", s)
+                self.assertIn('add_header Strict-Transport-Security "max-age=31536000" always;', s)
                 self.assertNotIn("$proxy_add_x_forwarded_for", s)
                 self.assertNotIn(":8123", s)
 

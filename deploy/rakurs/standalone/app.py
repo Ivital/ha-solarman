@@ -77,19 +77,109 @@ def open_db():
         raise ConfigurationError('MySQL trust anchor or transport policy invalid') from exc
 
 
+import fcntl
+import tempfile
+import threading
+
+_DB_LOCAL = threading.local()
+_DB_POOL_ENABLED = os.environ.get("RAKURS_DB_POOL", "1") != "0"
+_DB_MAX_IDLE_SECONDS = 240.0
+
+
+def _export_lock_path() -> Path:
+    base = os.environ.get("RUNTIME_DIRECTORY") or tempfile.gettempdir()
+    return Path(base) / "rakurs-engineering-export.lock"
+
+
+def _acquire_engineering_export_lock():
+    if not _ENGINEERING_EXPORT_LOCK.acquire(blocking=False):
+        return None
+    fd = None
+    try:
+        fd = os.open(str(_export_lock_path()), os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except OSError:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        _ENGINEERING_EXPORT_LOCK.release()
+        return None
+
+
+def _release_engineering_export_lock(fd):
+    try:
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+    except OSError:
+        pass
+    finally:
+        _ENGINEERING_EXPORT_LOCK.release()
+
+
+def _pooled_db():
+    db = getattr(_DB_LOCAL, "conn", None)
+    last_used = getattr(_DB_LOCAL, "last_used", 0.0)
+    if db is not None:
+        try:
+            if db.open and (monotonic() - last_used) <= _DB_MAX_IDLE_SECONDS:
+                db.ping(reconnect=False)
+                return db, True
+        except (pymysql.MySQLError, OSError):
+            pass
+        try:
+            if db.open:
+                db.close()
+        except (pymysql.MySQLError, OSError):
+            pass
+        _DB_LOCAL.conn = None
+    db = open_db()
+    _DB_LOCAL.conn = db
+    _DB_LOCAL.last_used = monotonic()
+    return db, False
+
+
 def conn():
     if "mysql" not in g:
         started = perf_counter()
-        g.mysql = open_db()
-        g.db_connect_ms = (perf_counter()-started)*1000
+        if _DB_POOL_ENABLED and not app.testing:
+            db, reused = _pooled_db()
+            g.mysql = db
+            g.mysql_pooled = True
+            g.db_connect_ms = 0.0 if reused else (perf_counter()-started)*1000
+        else:
+            g.mysql = open_db()
+            g.mysql_pooled = False
+            g.db_connect_ms = (perf_counter()-started)*1000
     return g.mysql
 
 
 @app.teardown_appcontext
-def close_connection(_error):
+def close_connection(error):
     db = g.pop("mysql", None)
-    if db is not None:
-        db.close()
+    pooled = g.pop("mysql_pooled", False)
+    if db is None:
+        return
+    if pooled and db is getattr(_DB_LOCAL, "conn", None) and error is None and db.open:
+        try:
+            db.rollback()
+            db.autocommit(True)
+            _DB_LOCAL.last_used = monotonic()
+            return
+        except (pymysql.MySQLError, OSError):
+            _DB_LOCAL.conn = None
+    elif db is getattr(_DB_LOCAL, "conn", None):
+        _DB_LOCAL.conn = None
+    try:
+        if getattr(db, "open", True):
+            db.close()
+    except (pymysql.MySQLError, OSError):
+        pass
 
 
 def _read_query(sql, params, single=False):
@@ -4982,7 +5072,8 @@ def engineering_archive_export():
         if len(parts)!=2 or not all(KEY_RE.fullmatch(x) for x in parts):
             abort(400,description="Некоректна архівна серія")
         pairs.append(parts)
-    if not _ENGINEERING_EXPORT_LOCK.acquire(blocking=False):
+    export_lock_fd=_acquire_engineering_export_lock()
+    if export_lock_fd is None:
         abort(429,description="Інший інженерний експорт уже виконується")
     # The WSGI response may outlive the Flask request/app context. The stream
     # owns this dedicated connection and never reads via g.mysql.
@@ -5005,7 +5096,7 @@ def engineering_archive_export():
                     except (pymysql.MySQLError,OSError):
                         LOGGER.warning("Engineering export connection close unavailable")
         finally:
-            _ENGINEERING_EXPORT_LOCK.release()
+            _release_engineering_export_lock(export_lock_fd)
     def query(sql,params=(),single=False):
         with db.cursor() as c:
             c.execute(sql,params)
