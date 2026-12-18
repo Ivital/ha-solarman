@@ -489,9 +489,6 @@ def current_selected_signal_rows(device_id, keys=None):
             and item.get("value_decimal") is not None
         )
     return result
-
-
-@app.get("/")
 def index():
     if "ux" in request.args:
         from urllib.parse import urlencode
@@ -532,8 +529,6 @@ def _display_decimal(value):
     if isinstance(value, Decimal):
         return format(value.normalize(), "f")
     return str(value)
-
-@app.get("/deye")
 def deye_snapshot():
     device_id = selected_overview_device_id()
     result = current_selected_signal_rows(device_id)
@@ -550,9 +545,6 @@ def deye_snapshot():
         summary=summary, fields=result, count=len(result),
         timestamp=result[0]["observed_at_utc"] if result else None,
     )
-
-
-@app.get("/deye/modbus")
 def deye_modbus_snapshot():
     device_id = selected_overview_device_id()
     result=latest_modbus_fields(device_id if device_id is not None else -1)
@@ -575,9 +567,6 @@ def deye_modbus_snapshot():
 def catalog_data():
     with CATALOG_FILE.open("r", encoding="utf-8") as source:
         return json.load(source)
-
-
-@app.get("/api/v1/catalog")
 def catalog():
     return jsonify(catalog_data())
 
@@ -700,9 +689,6 @@ def status_inventory():
     )
     sample = one("SELECT 1 AS n FROM rakurs_samples LIMIT 1")
     return (devices, signals, sample)
-
-
-@app.get("/api/v1/status")
 def status():
     devices, signals, sample = cached_read(
         ("status_inventory",), read_cache_ttl("RAKURS_STATUS_CACHE_SECONDS", 5),
@@ -742,14 +728,8 @@ def signal_catalog_rows(legacy=False):
     return rows("SELECT DISTINCT s.signal_key,s.label_uk,s.unit "
                 "FROM rakurs_signals AS s WHERE " + predicate +
                 " ORDER BY s.label_uk,s.signal_key,s.unit LIMIT 500")
-
-
-@app.get("/api/v1/signals")
 def signals():
     return jsonify({"data_source": "mysql", "signals": serialize(signal_catalog_rows())})
-
-
-@app.get("/api/v1/parallel/comparison")
 def parallel_comparison():
     devices = parallel_registered_devices()
     empty = {"frames": [], "peak": None, "start": None, "end": None}
@@ -1013,9 +993,6 @@ def materialized_daily_report(kind,day,devices=None):
     if report is not None:
         g.read_cache_state="materialized_daily_report"
     return report
-
-
-@app.get("/api/v1/parallel/inverter-analytics")
 def inverter_analytics():
     day=request.args.get("date","")
     try:
@@ -1043,9 +1020,6 @@ def inverter_analytics():
 
 
 LOAD_KEYS = ("load_power", "load_consumption_l1_power", "load_consumption_l2_power", "load_consumption_l3_power")
-
-
-@app.get("/api/v1/load/profile")
 def load_profile():
     try:
         day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
@@ -1146,9 +1120,6 @@ GRID_ANALYSIS_SIGNALS = (
 # The overview uses these same real grid voltage channels, never GEN or UPS
 # voltage and never a power-derived presence indication.
 OVERVIEW_GRID_KEYS = tuple(key for key, _, _ in GRID_ANALYSIS_SIGNALS[:4])
-
-
-@app.get("/api/v1/load/phase-history")
 def load_phase_history():
     from .common_load_profile import read_phase_history,LOAD_PHASE_METHOD
     lo,hi=checked_utc("start"),checked_utc("end")
@@ -1161,9 +1132,6 @@ def load_phase_history():
         report={"method":LOAD_PHASE_METHOD,"state":"unavailable","reason":"archive_read_or_evidence_error",
                 "start":lo,"end":hi,"buckets":[],"aggregation_verified":False}
     return jsonify(serialize(report))
-
-
-@app.get("/api/v1/load/phase-frame")
 def load_phase_frame():
     from .common_load_profile import load_comparison_report,read_load_interval_comparison
     try:
@@ -1183,9 +1151,6 @@ def load_phase_frame():
         LOGGER.warning("Load phase frame unavailable")
         report=load_comparison_report({"state":"database_read_unavailable"},lo,hi)
     return jsonify(serialize(report))
-
-
-@app.get("/api/v1/grid/ct-evidence")
 def grid_ct_evidence():
     from .common_load_profile import read_ct_signed,zero_export_setting,CT_METHOD
     from .paired_snapshot import physical_pair
@@ -1218,9 +1183,6 @@ def grid_ct_evidence():
                 LOGGER.warning("Zero Export setpoint unavailable: %s",type(exc).__name__)
     return jsonify(serialize({**result,"settings":settings,"settings_scope":"latest_observed_not_historical",
                              "mode_verified":False,"selected_day":day.date().isoformat(),"window":int(window)}))
-
-
-@app.get("/api/v1/grid/day")
 def grid_day():
     try:
         day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
@@ -1376,9 +1338,6 @@ def module_sample_issue(row):
     if (name.endswith("voltage") or name=="capacity") and value<0:
         return "range"
     return None
-
-
-@app.get("/api/v1/bms/history")
 def battery_history():
     master=bms_archive_master()
     device_id=master["id"]
@@ -1449,9 +1408,6 @@ def bms_latest_records(device_id,pattern,limit):
                                 value_decimal=record["value_decimal"],quality=record["quality"],
                                 observed_at_utc=record["observed_at_utc"]))
     return samples,[r['signal_key'] for r in catalog]
-
-
-@app.get("/api/v1/bms/cells")
 def bms_cells():
     """Stored cell-level readings only, independent of the generic signal list limit."""
     scope=request.args.getlist("scope")
@@ -1485,9 +1441,6 @@ def bms_cells():
                        groups=sorted({int(k.split("_")[1]) for k in values}))
     return jsonify({"values":{r["signal_key"]:serialize(r) for r in samples},
                     "primary_device_id":device_id})
-
-
-@app.get("/api/v1/bms/report-history")
 def bms_report_history():
     """Exact stored MASTER reports; no inferred transitions, alarm meanings or SOH."""
     master=bms_archive_master()
@@ -1708,9 +1661,6 @@ def physical_metadata_reports(device_id,keys):
                          quality=item["quality"],observed_at_utc=item["observed_at_utc"],
                          ingest_source=item["ingest_source"],metadata_report=True)
     return result
-
-
-@app.get("/api/v1/latest")
 def latest():
     value = request.args.get("keys", "")
     keys = list(dict.fromkeys(k.strip() for k in value.split(",") if k.strip()))
@@ -1993,9 +1943,6 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
     points=read_rows(sql,(unit,start,bucket_us)+params)
     return finish(dict(meta,points=serialize(points),sample_count=n,resolution="extrema",
                        bucket_seconds=bucket_us/1000000))
-
-
-@app.get("/api/v1/history")
 def history():
     key = checked_key()
     try:
@@ -2272,9 +2219,6 @@ def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=F
         return calendar_report(hourly,buckets,branch_sum=branch_sum)
     cutoff,result,errors=ce.load_estimates(open_db,None,devices,requests,buckets)
     return ce.profile(devices,buckets,cutoff,result,errors,period,day.date().isoformat(),compare)
-
-
-@app.get("/api/v1/energy/profile")
 def energy_profile():
     day,period=energy_profile_request()
     method=request.args.get("method")
@@ -2500,9 +2444,6 @@ def bounded_site_counter_balance(day,period):
                                           hourly_windows(calendar),site_counters=True)
     report=site_counter_calendar(calendar,cutoff,results,errors)
     return {"period":period,"date":day.date().isoformat(),**report}
-
-
-@app.get("/api/v1/energy/hour-boundaries")
 def energy_hour_boundaries():
     """Day diagnostic: independent counter deltas, not a physical site total."""
     from .counter_boundary_reader import read_day, METHOD
@@ -2533,9 +2474,6 @@ def energy_hour_boundaries():
     finally:
         try:db.rollback()
         finally:db.close()
-
-
-@app.get("/api/v1/energy/balance")
 def energy_balance():
     day,period=energy_profile_request()
     method=request.args.get("method")
@@ -2706,9 +2644,6 @@ def battery_counter_comparison(primary, secondary):
         old=result["max_boundary_skew_seconds"]
         result["max_boundary_skew_seconds"]=skew if old is None else max(old,skew)
     return result
-
-
-@app.get("/api/v1/battery/profile")
 def battery_engineering_profile():
     from .battery_profile import public_profile
     return jsonify(public_profile())
@@ -2747,9 +2682,6 @@ def battery_period_rollup_view(devices,day,period,capacity,detail_state="not_req
         LOGGER.warning("Stored battery period estimate unavailable")
         return {**base,"state":"unavailable","reason":"rollup_read_or_budget_unavailable",
                 "common_energy_estimate":None,"daily_rows":[]}
-
-
-@app.get("/api/v1/battery/analytics")
 def battery_analytics():
     day,period=energy_profile_request()
     raw=request.args.get("capacity_kwh","")
@@ -2939,9 +2871,6 @@ def night_plan(hours,params):
                        "window_feasible":feasible_window,"load_kwh":sum(h["load_kwh"]*params["load_factor"] for h in hours),
                        "pv_kwh":sum(h["pv_kwh"] for h in hours),"grid_support_kwh":unserved,
                        "excess_pv_kwh":spill,"end_soc":100*energy/capacity},"hours":trajectory}
-
-
-@app.get("/api/v1/battery/night-plan")
 def battery_night_plan():
     import math
     from .pv_forecast import peek_forecast, planning_energy
@@ -3407,9 +3336,6 @@ def anomaly_counter_inputs(day,buckets,devices,today,legacy=False):
             baseline[i]=r
     return (build_energy_profile(day,"day",compare_shared=True,devices=devices,hourly=True,preloaded=daily),
             night_history_profile(day,buckets,primary,today,preloaded=baseline))
-
-
-@app.get("/api/v1/parallel/anomalies")
 def parallel_anomalies():
     day,period=energy_profile_request()
     if period!="day":abort(400,description="Діагностика аномалій: оберіть добу")
@@ -3667,9 +3593,6 @@ def compact_heatmap_report(report):
     return {**{k:v for k,v in report.items() if k!="cells"},
             "format":"compact-v1","start":cells[0]["start"] if cells else None,
             "members":members,"cells":packed}
-
-
-@app.get("/api/v1/energy/heatmap")
 def energy_heatmap():
     month=request.args.get("month","")
     metric=request.args.get("metric","pv")
@@ -3709,9 +3632,6 @@ def energy_heatmap():
         found[(by_id[r["device_id"]],r["signal_key"],int(r["bucket"]))]=r
     report={"month":month,**timed_stage("report",energy_heatmap_report,buckets,metric,devices,found,compact=wire_format=="compact-v1")}
     return timed_stage("encoding",exact_heatmap_json,report)
-
-
-@app.get("/api/v1/energy/hourly")
 def hourly_balance():
     try:
         day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
@@ -3925,9 +3845,6 @@ def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
                         start=lower, end=min(anchor,upper), calendar_start=day_start, calendar_end=day_end,
                         coverage_verified=False, source="daily_counter_last_report"))
     return out
-
-
-@app.get("/api/v1/energy")
 def energy():
     """Read-only observed counter differences; never sum shared device reports."""
     period = request.args.get("period", "day")
@@ -4011,9 +3928,6 @@ def energy():
     return jsonify(serialize({**meta, "anchor": anchor, "start": start,
                               "daily": [{"day":r["day"],"value":r["value"]} for r in daily if r["value"] is not None] if detail else daily,
                               **({"daily_details":daily} if detail else {}), "counters": result, "aggregate_verified": False}))
-
-
-@app.get("/api/v1/solar/calendar")
 def solar_calendar():
     month = request.args.get("month", "")
     if not re.fullmatch(r"(?:19|20)\d{2}-(?:0[1-9]|1[0-2])", month):
@@ -4081,9 +3995,6 @@ def solar_calendar():
         coverage[key]={"state":state,"calendar_hours":expected,"completed_hours":elapsed,"slots":slots}
     return jsonify(serialize({"days":days,"kwp":kwp,"coverage":coverage,"as_of_utc":now,
         "method":"latest_daily_counter_observation_v1","physical_energy_verified":False}))
-
-
-@app.get("/api/v1/weather/status")
 def weather_source_status():
     from .weather_status import report
     from .pv_forecast import forecast_readiness,peek_forecast,load_config as load_pv_config
@@ -4100,9 +4011,6 @@ def weather_source_status():
     result["pv_forecast"]["configured_provider"]=provider
     result["pv_forecast"]["provider_requests"]=False
     return jsonify(result)
-
-
-@app.get("/api/v1/weather/history")
 def weather_history():
     import sqlite3
     from .weather_history import report
@@ -4120,9 +4028,6 @@ def weather_history():
         return jsonify(report(day,period))
     except (OSError,ValueError,sqlite3.Error):
         return jsonify({"state":"unavailable","source":"NASA POWER","buckets":[]})
-
-
-@app.get("/api/v1/weather/solar")
 def solar_resource():
     import sqlite3
     from .solar_resource import report
@@ -4140,15 +4045,9 @@ def solar_resource():
         return jsonify(report(day,period))
     except (OSError,ValueError,sqlite3.Error):
         return jsonify({"state":"unavailable","buckets":[]})
-
-
-@app.get("/api/v1/weather/pv-profile")
 def pv_engineering_profile():
     from .pv_profile import public_profile
     return jsonify(public_profile())
-
-
-@app.get("/api/v1/weather/poa")
 def solar_poa():
     import sqlite3
     from .solar_resource import scenario_parameters,scenario_report
@@ -4173,9 +4072,6 @@ def solar_poa():
         return jsonify(scenario_report(day,period,params))
     except (OSError,ValueError,sqlite3.Error,KeyError):
         return jsonify({"state":"unavailable","buckets":[]})
-
-
-@app.get("/api/v1/weather/poa/optimize")
 def solar_poa_optimize():
     import sqlite3
     from .solar_resource import optimization_parameters,optimization_report
@@ -4278,9 +4174,6 @@ def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None
                        **({"counter_only":counter_finish(counter_sums[s],s),"common_counter_only":counter_finish(counter_common[s],s)} if cutoff is not None else {})} for s in (1,2)],
             **({"coverage_contract":"completed_intervals_v1","as_of_utc":cutoff,"completed_hours":completed,"ongoing_interval_hours":ongoing,"future_interval_hours":future} if cutoff is not None else {}),
             "buckets":result}
-
-
-@app.get("/api/v1/weather/pv-comparison")
 def solar_pv_comparison():
     import sqlite3
     from .solar_resource import optimization_parameters,hourly_potential
@@ -4322,9 +4215,6 @@ def solar_pv_comparison():
     return jsonify(serialize({"period":period,"date":day.date().isoformat(),
         **({"resource_state":resource_state} if cutoff is not None else {}),
         **pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=cutoff)}))
-
-
-@app.get("/api/v1/weather/pv-topology-history")
 def solar_pv_topology_history():
     """Fixed installed-topology reference; separate from editable scenarios."""
     import sqlite3
@@ -4378,9 +4268,6 @@ def solar_pv_topology_history():
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
             LOGGER.warning("Physical PV historical counter comparison unavailable")
     return jsonify(serialize({**base,**report,"counter_comparison":comparison}))
-
-
-@app.get("/api/v1/weather/poa/multiyear")
 def solar_poa_multiyear():
     import sqlite3
     from .solar_resource import optimization_parameters,multiyear_optimization
@@ -4399,9 +4286,6 @@ def solar_poa_multiyear():
         return jsonify(multiyear_optimization(years,params))
     except (OSError,ValueError,sqlite3.Error,KeyError):
         return jsonify({"state":"unavailable","arrays":[]})
-
-
-@app.get("/api/v1/weather/poa/compare")
 def solar_poa_compare():
     import sqlite3
     from .solar_resource import optimization_parameters,matched_year_report
@@ -4552,8 +4436,6 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_ba
     return {"state":"available" if any(a["matched_hours"] for a in result) else "no_matched_hours",
             "minimum_lead_hours":3,"lead_band":lead_band,"archive_provenance_verified":False,"arrays":result,
             "site":pv_site_accuracy(result,buckets,devices,predictions,now,diagnostics or {},site_location)}
-
-@app.get("/api/v1/weather/pv-forecast/accuracy")
 def independent_pv_forecast_accuracy():
     from .pv_forecast import forecast_history_details,LEAD_BANDS
     day,period=energy_profile_request()
@@ -4582,8 +4464,6 @@ def independent_pv_forecast_accuracy():
     report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band,diagnostics,location)
     return jsonify(serialize({"date":day.date().isoformat(),"from_date":first.date().isoformat(),
         "days":days,"history_state":state,"history_diagnostics":diagnostics,**report}))
-
-@app.get("/api/v1/weather/pv-forecast")
 def independent_pv_forecast():
     from .pv_forecast import forecast, peek_forecast
     if request.args.get("cached") == "1":
@@ -4592,15 +4472,9 @@ def independent_pv_forecast():
         result = peek_forecast()
         return jsonify({**result, "arrays": result.get("arrays", [])})
     return jsonify(forecast())
-
-
-@app.get("/api/v1/solar-forecast")
 def solar_forecast():
     from .solar_forecast import forecast
     return jsonify(forecast())
-
-
-@app.get("/api/v1/history/range")
 def history_range():
     """Bounded historical export, preserving the selected Deye device."""
     key = checked_key()
@@ -4754,9 +4628,6 @@ def channel_incidents():
     except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
         LOGGER.warning("Channel incident journal unavailable")
         return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable"})
-
-
-@app.get("/api/v1/battery/paired-day")
 def battery_paired_day():
     from .archive_integrity import channel_day
     try:
@@ -4840,18 +4711,12 @@ def events():
     )
     return jsonify({"data_source": "mysql", "events": serialize(result[:limit]),
                     "limit":limit,"offset":offset,"has_more":len(result)>limit})
-
-
-@app.get("/api/v1/devices")
 def devices():
     result = rows(
         "SELECT device_key,kind,model,commissioned_at_utc "
         "FROM rakurs_devices ORDER BY device_key LIMIT 100"
     )
     return jsonify({"data_source": "mysql", "devices": serialize(result)})
-
-
-@app.get("/api/v1/batches")
 def batches():
     result = rows(
         "SELECT b.started_at_utc,b.finished_at_utc,b.received_count,"
@@ -4894,9 +4759,6 @@ def parallel_registered_devices(read_rows=None):
             result.append(item)
             seen.add(slot)
     return result
-
-
-@app.get("/api/v1/parallel")
 def parallel_topology():
     devices = parallel_registered_devices()
     return jsonify({
@@ -5050,9 +4912,6 @@ def engineering_csv_stream(sources,expected,read_page,clock=monotonic,deadline=N
         LOGGER.warning("Engineering archive export incomplete")
         reason="incomplete"
     yield line(["export_end"]+[""]*(len(ENGINEERING_EXPORT_COLUMNS)-4)+[reason,expected,written])
-
-
-@app.get("/api/v1/archive/engineering.csv")
 def engineering_archive_export():
     from flask import Response
     if request.method!="GET":abort(405)
@@ -5219,9 +5078,6 @@ def archive_series_coverage(points,start,end,gap_seconds):
             "interior_gap_count":gap_count,"interior_gap_duration_us":gap_duration_us,
             "longest_interior_gap_us":longest_us,"largest_gaps":gaps,
             "physical_verified":False,"expected_poll_count":None}
-
-
-@app.get("/api/v1/archive/series-coverage")
 def archive_series_coverage_route():
     key=checked_key()
     start,end=checked_utc("start"),checked_utc("end")
@@ -5262,9 +5118,6 @@ def archive_series_coverage_route():
     finally:
         if db.open:
             db.rollback()
-
-
-@app.get("/api/v1/archive/gaps")
 def archive_gap_report():
     from .archive_integrity import load, MAX_WINDOW
     start,end=checked_utc("start"),checked_utc("end")
@@ -5275,9 +5128,6 @@ def archive_gap_report():
     except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
         LOGGER.warning("Archive gap diagnostics unavailable")
         return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable","gaps":[],"batches":[]})
-
-
-@app.get("/api/v1/parallel/site-rollup")
 def parallel_site_rollup():
     from .site_rollup_store import period_report
     from .site_rollup import SCHEMA
@@ -5296,9 +5146,6 @@ def parallel_site_rollup():
         return jsonify({"state":"unavailable","schema":SCHEMA,"reason":"rollup_unavailable_or_not_provisioned","scenarios":{}})
     finally:
         db.rollback()
-
-
-@app.get("/api/v1/parallel/site-history")
 def parallel_site_history():
     from .site_history import load,csv_rows,MAX_WINDOW,METHOD,data_revision
     from flask import Response
@@ -5324,9 +5171,6 @@ def parallel_site_history():
                         headers={"Content-Disposition":"attachment; filename=rakurs-site-history.csv","Cache-Control":"no-store",
                                  "X-RAKURS-Data-Revision":report["data_revision"]})
     return jsonify(serialize({"data_source":"mysql",**report}))
-
-
-@app.get("/api/v1/parallel/gen-history")
 def parallel_gen_history():
     from .gen_history import load_history, FIELDS, MAX_WINDOW
     key=checked_key()
@@ -5339,9 +5183,6 @@ def parallel_gen_history():
         LOGGER.warning("GEN history unavailable")
         report={"state":"unavailable","reason":"archive_read_or_budget_unavailable","devices":[],"buckets":[]}
     return jsonify(serialize({"data_source":"mysql",**report}))
-
-
-@app.get("/api/v1/parallel/mppt-yield")
 def parallel_mppt_yield():
     """Opt-in strict DC power integral; independent of forecast and chart samples."""
     from .energy_net_analytics import load_mppt_yield, MPPT_YIELD_METHOD
@@ -5362,9 +5203,6 @@ def parallel_mppt_yield():
     except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError,OSError):
         LOGGER.warning("MPPT yield unavailable")
         return jsonify({**base,"state":"unavailable","reason":"archive_read_or_budget_unavailable","trackers":[]})
-
-
-@app.get("/api/v1/parallel/mppt-history")
 def parallel_mppt_history():
     from .mppt_history import load_history, MAX_WINDOW
     from .pv_profile import public_profile
@@ -5380,9 +5218,6 @@ def parallel_mppt_history():
         LOGGER.warning("MPPT history unavailable")
         report = {"state":"unavailable","reason":"archive_read_or_budget_unavailable","trackers":[],"buckets":[]}
     return jsonify(serialize({"data_source":"mysql",**report}))
-
-
-@app.get("/api/v1/parallel/frame")
 def parallel_archive_frame():
     """Exact by default; opt-in bounded prior samples retain measured timestamps."""
     at = checked_utc("at")
@@ -5666,9 +5501,6 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
     # commissioned shared-BMS report, in particular on the secondary slot.
     return reports+[r for r in signals if (r["device_key"],r["signal_key"]) not in projected
                     and not r["signal_key"].startswith("bms_")]
-
-
-@app.get("/api/v1/parallel/snapshot")
 def parallel_snapshot():
     devices = parallel_registered_devices()
     output = describe_topology(devices)["devices"]
@@ -5734,9 +5566,6 @@ def annotate_freshness(sample, now_utc):
     else:
         sample["age_seconds"] = None
         sample["freshness_state"] = "unknown"
-
-
-@app.get("/api/v1/parallel/latest")
 def parallel_device_latest():
     selected = parallel_selected_device()
     options = {**({"include_mppt": True} if request.args.get("mppt")=="1" else {}), **({"include_generator": True} if request.args.get("generator")=="1" else {})}
@@ -5755,9 +5584,6 @@ def parallel_device_latest():
         "shared_battery_soc": None,
         "aggregation_verified": False,
     })
-
-
-@app.get("/api/v1/parallel/events")
 def parallel_device_events():
     selected = parallel_selected_device()
     entries = rows(
@@ -5772,9 +5598,6 @@ def parallel_device_events():
         "data_source": "mysql", "device_key": selected["device_key"],
         "events": serialize(entries),
     })
-
-
-@app.get("/api/v1/parallel/history")
 def parallel_device_history():
     selected = parallel_selected_device()
     key = checked_key()
@@ -5960,9 +5783,6 @@ def latest_physical_read(device, now):
     return {"state":state,"last_poll":serialize(last),
             "age_seconds":int(age) if age is not None and age>=0 else None,
             "freshness_state":freshness}
-
-
-@app.get("/api/v1/parallel/health")
 def parallel_live_health():
     """Observation-only health: no connection/collector activity is inferred.
 
@@ -6073,9 +5893,6 @@ def archived_candidate_review(device, cycle_id):
             raise ValueError("Archived capture fingerprint mismatch")
         polls.append(payload)
     return candidate_cycle_review(polls)
-
-
-@app.get("/api/v1/parallel/candidate-review")
 def parallel_candidate_review():
     selected=parallel_selected_device()
     cycle_id=request.args.get("cycle_id","")
@@ -6085,9 +5902,6 @@ def parallel_candidate_review():
         abort(400,description="Некоректний або непідтверджений цикл Modbus")
     return jsonify(serialize(result or {"capture_state":"not_found",
                     "profile_verified":False,"live_ingest_allowed":False,"database_writes":0}))
-
-
-@app.get("/api/v1/parallel/wide-review")
 def parallel_wide_review():
     """Authenticated read-only archive evidence; never a live reading.
 
@@ -6112,9 +5926,6 @@ def parallel_wide_review():
         result={"state":"PARTIAL","reason":"archive_read_or_evidence_unavailable",
                 "cycle":cycle}
     return jsonify(serialize(result))
-
-
-@app.get("/api/v1/parallel/polls")
 def parallel_live_polls():
     selected = parallel_selected_device()
     offset, limit = parallel_page_options(100)
@@ -6160,9 +5971,6 @@ def latest_raw_register_rows(device_id):
         "ORDER BY r.observed_at_utc DESC,r.poll_id DESC,r.frame_id DESC LIMIT 1) AS latest ON TRUE "
         "ORDER BY latest.function_code,latest.register_address",
         (catalog,device_id))
-
-
-@app.get("/api/v1/parallel/raw-latest")
 def parallel_raw_latest():
     from .full_register_scan import catalog_addresses
     selected=parallel_selected_device()
@@ -6172,9 +5980,6 @@ def parallel_raw_latest():
     return jsonify({"device_key":selected["device_key"],"total":len(values),
                     "catalog_addresses":len(planned),"observed_addresses":len(found),
                     "raw_registers":serialize(values)})
-
-
-@app.get("/api/v1/parallel/raw")
 def parallel_live_raw():
     selected, poll = parallel_live_poll()
     offset, limit = parallel_page_options(500)
@@ -6198,9 +6003,6 @@ def parallel_live_raw():
                     "poll":serialize(poll),"offset":offset,"limit":limit,
                     "total":total["n"] if total else 0,
                     "raw_registers":serialize(records)})
-
-
-@app.get("/api/v1/parallel/bits")
 def parallel_live_bits():
     selected, poll = parallel_live_poll()
     offset, limit = parallel_page_options(500)
@@ -6222,9 +6024,6 @@ def parallel_live_bits():
     return jsonify({"device_key":selected["device_key"],
                     "poll":serialize(poll),"offset":offset,"limit":limit,
                     "total":total["n"] if total else 0,"bits":serialize(records)})
-
-
-@app.get("/api/v1/parallel/frames")
 def parallel_live_frames():
     selected, poll = parallel_live_poll()
     offset, limit = parallel_page_options(100)
@@ -6340,9 +6139,6 @@ def annotate_modbus_availability(data,device):
         row["missing_reason_uk"]=label
         counts[code]=counts.get(code,0)+1
     return counts
-
-
-@app.get("/api/v1/parallel/modbus-fields")
 def parallel_device_modbus():
     device = parallel_selected_device()
     return modbus_inventory_response(device,device["id"])
@@ -6363,9 +6159,6 @@ def modbus_inventory_response(device, selected):
         fields=data,count=len(data),coverage=coverage,missing_reasons=reasons,
         catalog=modbus_catalog_counts(data),address_inventory=inventory,register_policy=policy,
         verified_only=False,aggregate_verified=False,aggregation_verified=False)))
-
-
-@app.get("/api/v1/modbus/extended-day")
 def modbus_extended_day():
     from .archive_integrity import channel_day
     device = parallel_selected_device()
@@ -6530,9 +6323,6 @@ def grid_protection_comparisons(slots):
         result[key] = dict(state=("equal" if a["value"] == b["value"] else "different") if fresh else "unavailable",
                            capture_skew_seconds=abs((a["observed_at_utc"]-b["observed_at_utc"]).total_seconds()) if fresh else None)
     return result
-
-
-@app.get("/api/v1/grid/protection-settings")
 def grid_protection_settings():
     slots = {}
     for d in parallel_registered_devices():
@@ -6667,9 +6457,6 @@ def device_diagnostic_fields(records, device, scope):
                     observed_at_utc=r["observed_at_utc"],frame_id=r["evidence_frame_id"],
                     poll_id=r["evidence_poll_id"],mapping_revision=r["evidence_mapping_revision"])
     return result
-
-
-@app.get("/api/v1/device/diagnostics")
 def device_diagnostics():
     scope=request.args.get("scope","inverter")
     if scope not in ("inverter","bms"):
@@ -6810,9 +6597,6 @@ def tou_archive_report():
         "clock_verified":False,"physical_limits_verified":False,"control_commands":False,
         "grid_availability_verified":False,"scenario_reserve_candidate_pct":reserve,
         "setting_pairs":comparisons,"physical_capacity_verified":False}
-
-
-@app.get("/api/v1/battery/tou-settings")
 def battery_tou_settings():
     return jsonify(serialize(tou_archive_report()))
 
@@ -6846,9 +6630,6 @@ def modbus_catalog_counts(fields):
         if isinstance(value,list):
             addresses.update(n for n in value if type(n) is int and 0<=n<=65535)
     return {"field_count":len(fields),"unique_field_addresses":len(addresses)}
-
-
-@app.get("/api/v1/modbus-fields")
 def modbus_fields():
     if request.args.get("summary")=="1":
         fields=rows("SELECT registers_json FROM rakurs_modbus_fields")
@@ -6870,6 +6651,8 @@ from .import_job_api import register as register_import_job_api
 register_import_job_api(app)
 from .alerts_events_blueprint import register as register_alerts_events
 register_alerts_events(app)
+from .domain_blueprints import register as register_domain_blueprints
+register_domain_blueprints(app)
 
 # Register MySQL-backed authorization after all application routes exist.
 from .auth import init_auth
