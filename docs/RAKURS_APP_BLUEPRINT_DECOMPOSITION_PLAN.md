@@ -10,13 +10,8 @@ layout.
 
 ## Current route contract
 
-The current source contains 89 explicitly decorated routes:
-
-- `app.py`: 79
-- `auth.py`: 4
-- `config_api.py`: 6
-
-The implicit Flask `static` route is excluded. This baseline is guarded by
+The current source contains **98 explicitly decorated routes**. The implicit
+Flask `static` route is excluded. This baseline is guarded by
 `tests/test_rakurs_route_contract.py`.
 
 ## Migration rules
