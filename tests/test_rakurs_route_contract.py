@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "deploy/rakurs/standalone"
-EXPECTED_ROUTE_COUNT = 89
+EXPECTED_ROUTE_COUNT = 98
 
 
 def route_inventory():
