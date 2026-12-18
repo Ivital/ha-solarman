@@ -210,7 +210,7 @@ async function renderArchive(cycle) {
   const micros=s=>{const k=stampKey(s);return k?Date.parse(k)*1000+Number(k.slice(23,26)):NaN;};
   selected=stampKey(selected);
   const wa=Date.parse(params.get("wa")),wb=Date.parse(params.get("wb"));if(validRange(wa,wb)&&wa<=range.start&&wb>=range.end)whole={start:wa,end:wb};
-  const fullTime=s=>time(s)+(s.slice(20,26)!=="000000"?"."+s.slice(20,26):"");
+  const fullTime=time;
   const begin=settingsField(fields,"Від (час Києва)",localValue(new Date(range.start)),"datetime-local");
   const end=settingsField(fields,"До (час Києва)",localValue(new Date(range.end)),"datetime-local");
   const action=(label,fn)=>{const b=element("button","rv7-range",label);b.type="button";b.onclick=fn;return b;};
