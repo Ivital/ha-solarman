@@ -136,7 +136,7 @@ function time(value) {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? "Некоректна дата" :
     d.toLocaleString("uk-UA", { timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit",
-      day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) + (String(value).match(/\.(?!000000Z)(\d{6})Z$/)?.[0].slice(0,-1) || "");
 }
 function number(value) {
   if(window.RakursV7Model?.formatNumber)return window.RakursV7Model.formatNumber(value,4);
@@ -1113,7 +1113,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
         const group=grid.querySelectorAll(".product-timeseries");
         for(const graph of group)graph.showStamp?.(stamp,key,exact);
         const exactStamp=window.RakursV7Model.historyStamp(exact||new Date(stamp).toISOString());
-        const cursorText=time(exactStamp||new Date(stamp).toISOString())+(exactStamp&&exactStamp.slice(20,26)!=="000000"?"."+exactStamp.slice(20,26):"");
+        const cursorText=time(exactStamp||new Date(stamp).toISOString());
         tooltip.replaceChildren(element("strong","",cursorText));
         for(const [j,peer] of bodies.entries()){
           const readout=peer.querySelector(".period-reading");
@@ -1977,7 +1977,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-232c2e91690fb0df":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-70242907fa7b5b26":key==="archive"?"git-2007d74bdea0aebf":key==="equipment"?"git-b72df809a6b46ca6":key==="parallel"?"git-e2935f4b62d81dfb":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-232c2e91690fb0df":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-70242907fa7b5b26":key==="archive"?"git-561edee1e14a7deb":key==="equipment"?"git-b72df809a6b46ca6":key==="parallel"?"git-e2935f4b62d81dfb":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

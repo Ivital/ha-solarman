@@ -232,3 +232,22 @@ console.log("RAKURS_V166_ABSOLUTE_LINKED_ZOOM=PASS");
  assert(!A.seriesCSV([{label:"Verified",key:"signal0",points:normal}],"kW").includes("conditional_unapproved"));
  console.log("RAKURS_V1067_CONDITIONAL_SCATTER_SCOPE_AND_VERIFIED_SERIES_ISOLATION=PASS");
 }
+
+{
+ const fs=require("node:fs"), path=require("node:path"), vm=require("node:vm");
+ const dir=path.join(__dirname,"../deploy/rakurs/standalone/static");
+ const M=require(path.join(dir,"rakurs-v7-model.js"));
+ const app=fs.readFileSync(path.join(dir,"app.js"),"utf8");
+ const archive=fs.readFileSync(path.join(dir,"rakurs-archive-routes.js"),"utf8");
+ const format=app.slice(app.indexOf("function time(value)"),app.indexOf("function number(value)"));
+ const alias=archive.match(/const fullTime=.*?;/)[0];
+ const cursor=app.match(/const cursorText=time.*?;/)[0];
+ for(const model of [M,undefined]){
+  for(const fraction of ["717512","000001","000000"]){
+   const exactStamp="2026-12-14T21:46:27."+fraction+"Z";
+   const result=vm.runInNewContext(format+alias+cursor+"[fullTime(exactStamp),cursorText]",{window:{RakursV7Model:model},exactStamp});
+   for(const value of result)assert.equal(value.slice(value.indexOf("23:46:27")),"23:46:27"+(fraction==="000000"?"":"."+fraction));
+  }
+ }
+ console.log("V1068_SINGLE_FRACTION=PASS");
+}
