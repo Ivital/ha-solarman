@@ -350,13 +350,17 @@ class ParallelApiTests(unittest.TestCase):
               sample(22,"grid_power",timedelta(microseconds=-1),Decimal("1")),
               sample(21,"battery_power",timedelta(seconds=1),None)]
         original=module.rows.side_effect
+        signal_ids={key:idx for idx,key in enumerate(module.PARALLEL_SIGNAL_KEYS,1)}
         def query(sql,params=()):
+            if sql.startswith("SELECT id,signal_key FROM rakurs_signals"):
+                return [{"id":signal_ids[k],"signal_key":k} for k in params if k in signal_ids]
             if "x.observed_at_utc BETWEEN %s AND %s" in sql:
-                pairs=[(did,key) for did in (21,22) for key in module.PARALLEL_SIGNAL_KEYS]
-                self.assertEqual(params,tuple(v for did,key in pairs for v in (did,key,at-timedelta(seconds=90),at)))
+                pairs=[(did,signal_ids[key]) for did in (21,22) for key in module.PARALLEL_SIGNAL_KEYS]
+                self.assertEqual(params,tuple(v for did,sid in pairs for v in (did,sid,at-timedelta(seconds=90),at)))
                 self.assertEqual(sql.count("ORDER BY x.observed_at_utc DESC LIMIT 1"),len(pairs))
                 self.assertEqual(sql.count("UNION ALL"),len(pairs)-1)
-                self.assertEqual(sql.count("WHERE x.device_id=%s AND s.signal_key=%s"),len(pairs))
+                self.assertEqual(sql.count("WHERE x.device_id=%s AND x.signal_id=%s"),len(pairs))
+                self.assertEqual(sql.count("FORCE INDEX (PRIMARY)"),len(pairs))
                 self.assertNotIn("x.device_id=d.id",sql)
                 return data
             return original(sql,params)
