@@ -23,7 +23,7 @@ class LegacyDeyeRetirementTests(unittest.TestCase):
             ("/api/v1/parallel/latest", "parallel_device_latest"),
             ("/api/v1/parallel/history", "parallel_device_history"),
             ("/api/v1/parallel/raw", "parallel_live_raw"),
-            ("/api/v1/parallel/modbus-fields", "parallel_modbus_fields"),
+            ("/api/v1/parallel/modbus-fields", "parallel_device_modbus"),
         ):
             self.assertIn(f'("{path}", "{endpoint}", "GET")', contract)
         self.assertNotIn("PARALLEL_DEMO_KEYS",s)
