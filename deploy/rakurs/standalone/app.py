@@ -493,7 +493,7 @@ def index():
     if "ux" in request.args:
         from urllib.parse import urlencode
         args = [(key, value) for key, value in request.args.items(multi=True) if key != "ux" and not key.startswith("utm_")]
-        return redirect(url_for("index") + ("?" + urlencode(args) if args else ""), code=302)
+        return redirect(url_for("rakurs_core.index") + ("?" + urlencode(args) if args else ""), code=302)
     selected = selected_overview_device_id()
     readings = current_selected_signal_rows(selected,tuple(key for key, _, _ in HOME_METRICS))
     latest = {item["signal_key"]: item for item in readings}
