@@ -2,6 +2,8 @@
 # Paths are relative to deploy/rakurs/standalone.
 __init__.py
 app.py
+alerts_events_blueprint.py
+domain_blueprints.py
 jsonl_intake.py
 import_job_api.py
 file_import.py
