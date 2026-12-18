@@ -26,7 +26,7 @@ REFERENCE = tuple(map(int, "1,2,3,4,5,6,7,10,11,13,14,15,16,17,18,20,21,22,36,62
 TARGET = set(PENDING) | set(REFERENCE)
 MASK = set(range(3, 8)) | set(range(10032, 10040))
 START = datetime(2026, 12, 3, 22)
-MAX_SECONDS = 1200
+MAX_SECONDS = 1800
 MAX_SHAPES_PER_WINDOW = 160
 assert len(PENDING) == len(set(PENDING)) == 473
 assert len(REFERENCE) == len(set(REFERENCE)) == 228
@@ -87,7 +87,7 @@ def classify(latest, stats):
     if stats.unapproved:
         return "wire_observed_identity_not_approved"
     if latest == "not_found":
-        return "no_successful_sample_found_in_scope"
+        return "no_successful_sample_in_scanned_windows"
     return "insufficient_or_unverified_evidence"
 
 def selftest():
@@ -99,7 +99,7 @@ def selftest():
     assert d["approved_frames"] == 2 and d["unapproved_identity_frames"] == 1
     assert d["raw_min"] == 0 and d["raw_max"] == 65535 and d["s16_min"] == -1
     assert d["zero_frames"] == 1 and d["ffff_frames"] == 1 and not d["semantic_approved"]
-    assert classify("not_found", Stats()) == "no_successful_sample_found_in_scope"
+    assert classify("not_found", Stats()) == "no_successful_sample_in_scanned_windows"
     assert classify("not_attempted", Stats()) == "insufficient_or_unverified_evidence"
     m = Stats(); m.add(1234, datetime(2026,12,4), True, 10032)
     assert m.report()["last_approved_raw"] is None and m.report()["approved_frames"] == 1
@@ -125,41 +125,45 @@ def audit():
     counters = Counter()
     done = False
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None)
-    # 12h anchors, first 20 minutes per anchor; add last closed 20 minute slice.
-    windows = []
-    t = START
-    while t + timedelta(minutes=20) <= cutoff:
-        windows.append((t,t+timedelta(minutes=20)))
-        t += timedelta(hours=12)
-    # Bound runtime even if replayed in a future month.
-    if len(windows)>60:
-        windows=windows[:30]+windows[-30:]
+    # Recent coverage first; then seven evenly spaced 20-minute historical slices.
+    # This is a finite sample, never an exhaustive search of the archive.
     recent_end = cutoff.replace(second=0,microsecond=0)
-    if recent_end-timedelta(minutes=20)>=START:
-        windows.append((recent_end-timedelta(minutes=20),recent_end))
+    width = timedelta(minutes=20)
+    last_start = recent_end-width
+    windows = []
+    if last_start >= START:
+        windows.append((last_start,recent_end))
+        for j in range(7):
+            lo = START+(last_start-START)*j/7
+            lo = lo.replace(second=0,microsecond=0)
+            if lo != last_start and (lo,lo+width) not in windows:
+                windows.append((lo,lo+width))
+    if not windows:
+        raise ValueError("No closed audit window")
     emit("BULK_SCOPE", pending=len(PENDING),reference=len(REFERENCE),manifest_sha256=digest_addresses(),
          pending_addresses=PENDING,scope_start_utc=START,scope_end_utc=cutoff,devices=[1,2],
-         historical_windows=len(windows),strategy="latest indexed point per candidate plus first eligible frame per shape per bounded window",
-         semantic_approval=False,mode="read_only")
-    point_sql = (
-        "SELECT frame_id,observed_at_utc,raw_uint16 FROM rakurs_modbus_register_samples "
-        "WHERE device_id=%s AND function_code=3 AND register_address=%s "
-        "AND observed_at_utc>=%s AND observed_at_utc<%s AND quality='good' "
-        "AND ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
-        "ORDER BY observed_at_utc DESC,poll_id DESC,frame_id DESC LIMIT 1"
+         historical_windows=len(windows),sample_windows=windows,
+         strategy="bounded indexed poll windows; frames via explicit poll ids; newest eligible frame per shape per window",
+         exhaustive_archive=False,semantic_approval=False,mode="read_only",version=2)
+    poll_sql = (
+        "SELECT id FROM rakurs_modbus_poll_runs FORCE INDEX (ix_modbus_poll_device_time) "
+        "WHERE device_id=%s AND observed_at_utc>=%s AND observed_at_utc<%s "
+        "ORDER BY observed_at_utc,id LIMIT 257"
     )
-    shape_sql = (
-        "SELECT f.start_address,f.requested_count,MIN(f.id) AS frame_id "
-        "FROM rakurs_modbus_poll_runs p FORCE INDEX (ix_modbus_poll_device_time) "
-        "STRAIGHT_JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id "
-        "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
-        "WHERE p.device_id=%s AND p.slave_id=%s AND p.observed_at_utc>=%s AND p.observed_at_utc<%s "
-        "AND p.quality='good' AND p.status='complete' AND p.request_count=p.response_count "
-        "AND p.exception_count=0 AND p.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
-        "AND f.function_code=3 AND f.status='ok' "
-        "GROUP BY f.start_address,f.requested_count ORDER BY f.start_address,f.requested_count "
-        "LIMIT "+str(MAX_SHAPES_PER_WINDOW+1)
-    )
+    def frame_meta_sql(n):
+        return (
+            "SELECT f.id AS frame_id,f.start_address,f.requested_count,f.captured_at_utc "
+            "FROM rakurs_modbus_poll_runs p FORCE INDEX (PRIMARY) "
+            "STRAIGHT_JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id "
+            "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+            "WHERE p.id IN ("+",".join(["%s"]*n)+") AND p.device_id=%s AND p.slave_id=%s "
+            "AND p.quality='good' AND p.status='complete' AND p.request_count=p.response_count "
+            "AND p.response_count>0 AND p.exception_count=0 "
+            "AND p.ingest_source IN ('rakurs_poll_worker','rakurs_full_scan') "
+            "AND f.function_code=3 AND f.status='ok' LIMIT 2049"
+        )
+    def timeout_error(exc):
+        return bool(exc.args and exc.args[0] in (3024,1205,1213))
     try:
         with db.cursor() as c:
             c.execute("SET SESSION MAX_EXECUTION_TIME=1500")
@@ -185,12 +189,11 @@ def audit():
                             if a in TARGET: active[did,a].add(b["field_key"])
                 if set(known) != {1,2}: raise ValueError("Unexpected physical pair")
                 addrs={did:{int(k) for ident in known[did].values() for k in ident} for did in (1,2)}
-                for a in (22,591,10000,20000):
-                    c.execute("EXPLAIN "+point_sql,(1,a,START,cutoff))
-                    plan=c.fetchall()
-                    if not plan or any(q.get("type")=="ALL" or not q.get("key") for q in plan):
-                        raise RuntimeError("Unindexed point lookup; abort to protect live DB")
-                    emit("BULK_POINT_PLAN",address=a,keys=[q.get("key") for q in plan])
+                c.execute("EXPLAIN "+poll_sql,(1,windows[0][0],windows[0][1]))
+                plan=c.fetchall()
+                if not plan or any(q.get("type")=="ALL" or not q.get("key") for q in plan):
+                    raise RuntimeError("Unindexed poll lookup; abort to protect live DB")
+                emit("BULK_POLL_PLAN",keys=[q.get("key") for q in plan])
             finally:
                 db.rollback()
             def capture(did, fid):
@@ -217,7 +220,13 @@ def audit():
                         for a in intersect(f["start_address"],len(f["words"]))}
                 seen[cachekey]=(f["captured_at_utc"],values,approved)
                 for a,val in values.items():
-                    if a in PENDING: stats[did,a].add(val,f["captured_at_utc"],approved,a)
+                    if a in PENDING:
+                        stats[did,a].add(val,f["captured_at_utc"],approved,a)
+                        key=(did,a)
+                        detail=latest_detail.get(key)
+                        if detail is None or (f["captured_at_utc"],fid)>(detail["utc"],detail["frame"]):
+                            latest[key]="approved_identity" if approved else "unapproved_identity"
+                            latest_detail[key]=dict(frame=fid,utc=f["captured_at_utc"],raw=None if a in MASK else val)
                 counters["approved_identity_frames" if approved else "unapproved_identity_frames"]+=1
                 emit("BULK_FRAME",device=did,frame=fid,poll=f["poll_id"],utc=f["captured_at_utc"],
                      start=f["start_address"],count=len(f["words"]),approved_identity=approved,
@@ -225,65 +234,107 @@ def audit():
                      redacted_addresses=sorted(MASK.intersection(values)))
                 return seen[cachekey]
 
-            # Point reads for every target, independent of historical sampling windows.
-            for did in (1,2):
-                for i,a in enumerate(PENDING):
+            def read(sql, params):
+                budget()
+                c.execute("START TRANSACTION READ ONLY")
+                try:
+                    c.execute(sql,params)
+                    return c.fetchall()
+                finally:
+                    db.rollback()
+
+            class DiscoveryGap(RuntimeError): pass
+
+            def poll_ids(did,lo,hi):
+                try:
+                    rows=read(poll_sql,(did,lo,hi))
+                    if len(rows)<257:
+                        return [r["id"] for r in rows]
+                except Exception as exc:
+                    if not timeout_error(exc): raise
+                    counters["retried_sql_timeouts"]+=1
+                if hi-lo<=timedelta(seconds=1):
+                    raise DiscoveryGap("Poll slice limit/timeout at minimum interval")
+                mid=lo+(hi-lo)/2
+                return poll_ids(did,lo,mid)+poll_ids(did,mid,hi)
+
+            def frame_rows(did,ids):
+                if not ids: return []
+                try:
+                    rows=read(frame_meta_sql(len(ids)),(*ids,did,did))
+                    if len(rows)<2049: return rows
+                except Exception as exc:
+                    if not timeout_error(exc): raise
+                    counters["retried_sql_timeouts"]+=1
+                if len(ids)==1:
+                    raise DiscoveryGap("Frame batch limit/timeout for single poll")
+                mid=len(ids)//2
+                return frame_rows(did,ids[:mid])+frame_rows(did,ids[mid:])
+
+            for i,(lo,hi) in enumerate(windows):
+                for did in (1,2):
                     budget()
-                    c.execute("START TRANSACTION READ ONLY")
-                    try:
-                        c.execute(point_sql,(did,a,START,cutoff))
-                        row=c.fetchone()
-                        if not row:
-                            latest[did,a]="not_found"
-                        else:
-                            evidence=capture(did,row["frame_id"])
-                            if evidence is None:
-                                latest[did,a]="wire_or_identity_integrity_error"
-                            else:
-                                stamp,values,approved=evidence
-                                if values.get(a)!=row["raw_uint16"] or stamp!=row["observed_at_utc"]:
-                                    raise ValueError("Point/frame raw mismatch")
-                                latest[did,a]="approved_identity" if approved else "unapproved_identity"
-                                latest_detail[did,a]=dict(frame=row["frame_id"],utc=row["observed_at_utc"],
-                                                          raw=None if a in MASK else row["raw_uint16"])
-                    finally:
-                        db.rollback()
-                    if (i+1)%64==0 or i+1==len(PENDING):
-                        emit("BULK_PROGRESS",stage="latest",device=did,done=i+1,total=len(PENDING),
-                             elapsed=round(time.monotonic()-begun,1))
-            # Per-window shape discovery in the indexed poll table; deduplicate physical frames.
-            for did in (1,2):
-                for i,(lo,hi) in enumerate(windows):
-                    budget()
-                    c.execute("START TRANSACTION READ ONLY")
-                    try:
-                        c.execute(shape_sql,(did,did,lo,hi))
-                        shapes=c.fetchall()
-                        if len(shapes)>MAX_SHAPES_PER_WINDOW:
-                            raise ValueError("Shape limit exceeded; partial audit")
-                        for shape in shapes:
-                            if intersect(shape["start_address"],shape["requested_count"]):
-                                capture(did,shape["frame_id"])
-                    finally:
-                        db.rollback()
+                    shapes={}
+                    # Index ranges never exceed two minutes; the frame query sees at most 16 poll IDs.
+                    t=lo
+                    window_errors=0
+                    while t<hi:
+                        stop=min(hi,t+timedelta(minutes=2))
+                        try:
+                            ids=poll_ids(did,t,stop)
+                            counters["poll_ids_scanned"]+=len(ids)
+                            for offset in range(0,len(ids),16):
+                                for row in frame_rows(did,ids[offset:offset+16]):
+                                    shape=(row["start_address"],row["requested_count"])
+                                    if not intersect(*shape): continue
+                                    if not lo<=row["captured_at_utc"]<hi: continue
+                                    old=shapes.get(shape)
+                                    if old is None or (row["captured_at_utc"],row["frame_id"])>(old["captured_at_utc"],old["frame_id"]):
+                                        shapes[shape]=row
+                        except DiscoveryGap as exc:
+                            window_errors+=1
+                            counters["discovery_gaps"]+=1
+                            emit("BULK_WINDOW_GAP",device=did,lo=t,hi=stop,reason=str(exc))
+                        t=stop
+                    if len(shapes)>MAX_SHAPES_PER_WINDOW:
+                        raise ValueError("Shape limit exceeded; partial audit")
+                    for shape_index,row in enumerate(shapes.values(),1):
+                        budget()
+                        c.execute("START TRANSACTION READ ONLY")
+                        try:
+                            if capture(did,row["frame_id"]) is None:
+                                window_errors+=1
+                        except Exception as exc:
+                            if not timeout_error(exc): raise
+                            window_errors+=1
+                            counters["capture_sql_timeouts"]+=1
+                            emit("BULK_FRAME_REJECTED",device=did,frame=row["frame_id"],reason="SQL timeout",code=exc.args[0])
+                        finally:
+                            db.rollback()
+                        if shape_index%32==0:
+                            emit("BULK_PROGRESS",stage="verify_frames",device=did,window=i+1,
+                                 done=shape_index,total=len(shapes),elapsed=round(time.monotonic()-begun,1))
                     counters["completed_device_windows"]+=1
-                    if (i+1)%4==0 or i+1==len(windows):
-                        emit("BULK_PROGRESS",stage="history",device=did,done=i+1,total=len(windows),
-                             elapsed=round(time.monotonic()-begun,1))
-            done=True
+                    if window_errors: counters["device_windows_with_gaps"]+=1
+                    emit("BULK_PROGRESS",stage="sample_windows",device=did,done=i+1,total=len(windows),
+                         lo=lo,hi=hi,shapes=len(shapes),gaps=window_errors,
+                         elapsed=round(time.monotonic()-begun,1))
+            done=not counters["device_windows_with_gaps"]
     finally:
         db.close()
         for a in PENDING:
             for did in (1,2):
                 s=stats[did,a]
-                state=latest.get((did,a),"not_attempted")
+                state=latest.get((did,a),"not_found" if done else "not_attempted")
                 emit("BULK_REGISTER",address=a,device=did,latest_lookup=state,
                      latest=latest_detail.get((did,a)),active_fields=sorted(active[did,a]),
                      observation_class=classify(state,s),audit_complete=done,**s.report())
         emit("BULK_SUMMARY",complete=done,targets=len(PENDING),device_rows=2*len(PENDING),
-             point_lookups=len(latest),expected_point_lookups=2*len(PENDING),
+             observed_device_addresses=len(latest),expected_device_windows=2*len(windows),exhaustive_archive=False,
              elapsed=round(time.monotonic()-begun,1),semantic_approval=False,**counters)
         print("MYSQL_WRITES=0\nMODBUS_COMMANDS_SENT=0\nBULK_REGISTER_AUDIT="+("COMPLETE" if done else "INCOMPLETE"),flush=True)
+    if not done:
+        raise SystemExit(2)
 
 if __name__=="__main__":
     if sys.argv[1:]==["--self-test"]:
