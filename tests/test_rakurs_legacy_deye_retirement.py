@@ -17,12 +17,15 @@ class LegacyDeyeRetirementTests(unittest.TestCase):
             "/api/v1/parallel/simulation/fields",
         ):
             self.assertNotIn('@app.get("'+path+'")',s)
-        for path in (
-            "/api/v1/parallel", "/api/v1/parallel/latest",
-            "/api/v1/parallel/history", "/api/v1/parallel/raw",
-            "/api/v1/parallel/modbus-fields",
+        contract=(BASE/"domain_blueprints.py").read_text(encoding="utf-8")
+        for path, endpoint in (
+            ("/api/v1/parallel", "parallel_topology"),
+            ("/api/v1/parallel/latest", "parallel_device_latest"),
+            ("/api/v1/parallel/history", "parallel_device_history"),
+            ("/api/v1/parallel/raw", "parallel_live_raw"),
+            ("/api/v1/parallel/modbus-fields", "parallel_modbus_fields"),
         ):
-            self.assertIn('@app.get("'+path+'")',s)
+            self.assertIn(f'("{path}", "{endpoint}", "GET")', contract)
         self.assertNotIn("PARALLEL_DEMO_KEYS",s)
         self.assertIn("def selected_overview_device_id():",s)
         self.assertIn("pm.slot_no IN (1,2)",s)
