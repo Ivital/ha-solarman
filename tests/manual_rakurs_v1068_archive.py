@@ -10,7 +10,10 @@ def accept(page, _):
     page.set_default_timeout(60000)
     url = BASE + "/#/archive?a=2026-12-14T21:45:00Z&b=2026-12-14T21:48:00Z&s=deye_inverter_1/battery_power"
     toggle = page.get_by_label("Показати умовні вимірювання V1066", exact=True)
-    button = lambda name: page.get_by_role("button", name=name, exact=True)
+
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
     plot = page.locator(".archive-plots")
     details = page.locator(".archive-coverage-details")
 
@@ -21,6 +24,7 @@ def accept(page, _):
         button("Перевірити первинні прогалини").click()
         stats = details.locator(".archive-series-summary")
         stats.wait_for()
+        check("Записів: 13 · числових: 13" in stats.inner_text(), "diagnostics unavailable or changed")
         summary = page.locator(".archive-series-summary").all_inner_texts()
         check(len(summary) >= 2 and "13 отриманих записів" in summary[0], "coverage")
         check(not re.search(r"\.\d{6}\.\d{6}", page.locator("body").inner_text()), "duplicate fraction")
@@ -54,6 +58,7 @@ def accept(page, _):
     check(len(rows) == 4, "point count")
     for row, (frame, stamp, value) in zip(rows, expected):
         check("23:46:" + stamp in row and str(frame) in row and value + " кВт" in row, row)
+    plot.scroll_into_view_if_needed()
     plot.locator("canvas").first.wait_for()
     page.wait_for_function("""() => Array.from(document.querySelectorAll('.archive-plots *'))
         .some(el=>el.__rakursProductEntry?.chart?.getOption().series.some(s=>
