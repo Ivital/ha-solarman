@@ -1,4 +1,6 @@
 app.py
+alerts_events_blueprint.py
+domain_blueprints.py
 mppt_history.py
 gen_history.py
 auth.py
