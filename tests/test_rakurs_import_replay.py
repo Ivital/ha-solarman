@@ -92,6 +92,118 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay.packet(raw, DIGEST)
 
+    def test_v1062_scope_is_exact_and_cannot_mix_policies(self):
+        rows=[dict(ROW, field_id=i+1, signal_id=i+1 if i<332 else None,
+                   frame_id=100+i%36, proof={'policy':replay.retro.V1062_POLICY})
+              for i in range(350)]
+        scope=[{k:r[k] for k in replay.V1062_KEYS} for r in rows]
+        digest=replay.sha256(replay.canonical(scope).encode()).hexdigest()
+        def check(data):
+            raw=('\n'.join(replay.canonical(r) for r in data)).encode()
+            return replay.packet(raw,replay.sha256(raw).hexdigest())[0]
+        # An arbitrary packet cannot gain the extended policy.
+        with self.assertRaisesRegex(ValueError,'V1062_SCOPE_MISMATCH'):
+            check(rows)
+        with patch.object(replay,'V1062_SCOPE_SHA256',digest):
+            self.assertEqual(check(rows),rows)
+            for changed in (rows[:-1], [dict(rows[0],value='731')]+rows[1:]):
+                with self.assertRaisesRegex(ValueError,'V1062_SCOPE_MISMATCH'):
+                    check(changed)
+            with self.assertRaisesRegex(ValueError,'UNSUPPORTED_POLICY'):
+                check([dict(rows[0],proof={'policy':replay.retro.POLICY})]+rows[1:])
+
+    def test_v1062_extended_proof_preserves_default_limit(self):
+        timeline=object.__new__(replay.bulk.Timeline)
+        expected={int(k):v for k,v in IDENTITY.items()}
+        target=dict(FRAME,transport='gateway',start_address=0,words=list(range(21)))
+        def build(before,after):
+            timeline.sources={}
+            rows=[]
+            for offset,fid,poll in ((-before,1000,98),(after,1001,100)):
+                at=AT+timedelta(seconds=offset)
+                timeline.sources[fid]=dict(target,captured_at_utc=at,frame_id=fid,poll_id=poll)
+                rows.append(dict(frame_id=fid,poll_id=poll,observed_at_utc=at))
+            timeline.rows={addr:rows for addr in expected}
+            timeline.times={addr:[r['observed_at_utc'] for r in rows] for addr in expected}
+        build(400,300)
+        self.assertIsNone(replay.independent_brackets(timeline,target,expected))
+        identity,proof=replay.independent_brackets(timeline,target,expected,policy=replay.retro.V1062_POLICY)
+        self.assertEqual(identity,IDENTITY)
+        self.assertEqual(proof['policy'],replay.retro.V1062_POLICY)
+        self.assertEqual(proof['span_seconds'],700)
+        build(600,300)
+        self.assertIsNotNone(replay.independent_brackets(timeline,target,expected,policy=replay.retro.V1062_POLICY))
+        build(601,300)
+        self.assertIsNone(replay.independent_brackets(timeline,target,expected,policy=replay.retro.V1062_POLICY))
+        build(400,300)
+        timeline.sources[1001]['words']=[0]*21
+        with self.assertRaisesRegex(ValueError,'NEIGHBOR_CONFLICT'):
+            replay.independent_brackets(timeline,target,expected,policy=replay.retro.V1062_POLICY)
+
+    def test_v1064_exact_scope_excludes_unknown_profile_frames(self):
+        frames=list(sorted(replay.V1064_STARTUP))+list(sorted(replay.V1064_TRANSITION))
+        ids=[frames[i%4] for i in range(14)]+[frames[4+i%5] for i in range(67)]
+        rows=[dict(ROW, field_id=i+1, signal_id=i+1 if i<77 else None,
+                   frame_id=fid, proof={'policy':replay.V1064_POLICY})
+              for i,fid in enumerate(ids)]
+        scope=[{k:r[k] for k in replay.V1064_KEYS} for r in rows]
+        digest=replay.sha256(replay.canonical(scope).encode()).hexdigest()
+        def check(data):
+            raw=chr(10).join(replay.canonical(r) for r in data).encode()
+            return replay.packet(raw,replay.sha256(raw).hexdigest())[0]
+        with self.assertRaisesRegex(ValueError,'V1064_SCOPE_MISMATCH'):
+            check(rows)
+        with patch.object(replay,'V1064_SCOPE_SHA256',digest):
+            self.assertEqual(check(rows),rows)
+            for changed in (rows[:-1], [dict(rows[0],frame_id=1271477)]+rows[1:],
+                            [dict(rows[0],mapping_revision='b'*64)]+rows[1:]):
+                with self.assertRaisesRegex(ValueError,'V1064_SCOPE_MISMATCH'):
+                    check(changed)
+
+    def test_v1064_firmware_transition_proof(self):
+        timeline=object.__new__(replay.bulk.Timeline)
+        target=dict(FRAME,frame_id=1335288,transport='gateway',start_address=0,
+                    words=list(range(21)))
+        expected={int(k):v for k,v in IDENTITY.items()}
+        expected[15]=4486
+        def build(items):
+            timeline.sources={}
+            rows=[]
+            for offset,fid,poll,value in items:
+                at=AT+timedelta(seconds=offset)
+                words=list(range(21));words[15]=value
+                timeline.sources[fid]=dict(target,frame_id=fid,poll_id=poll,
+                                           captured_at_utc=at,words=words)
+                rows.append(dict(frame_id=fid,poll_id=poll,observed_at_utc=at))
+            timeline.rows={addr:rows for addr in expected}
+            timeline.times={addr:[r['observed_at_utc'] for r in rows] for addr in expected}
+        build([(-650,1000,97,4485),(5,1001,100,4486)])
+        cur=MagicMock()
+        ident,prior,proof=replay.firmware_proof(cur,timeline,target,expected)
+        self.assertEqual((prior['15'],ident['15']),(4485,4486))
+        self.assertEqual(proof['captured_identity_status'],'not_established')
+        self.assertEqual(proof['mapping_revision_role'],'after_profile_decoding_reference_only')
+        self.assertEqual(proof['span_seconds'],655)
+        build([(-650,1000,97,4485),(5,1001,100,256)])
+        with self.assertRaisesRegex(ValueError,'V1064_AFTER_PROFILE'):
+            replay.firmware_proof(cur,timeline,target,expected)
+        build([(-900,1000,97,4485),(5,1001,100,4486)])
+        with self.assertRaisesRegex(ValueError,'V1064_TRANSITION_BOUNDS'):
+            replay.firmware_proof(cur,timeline,target,expected)
+        target['frame_id']=247
+        build([(5,1001,100,4486)])
+        cur.fetchone.return_value=None
+        ident,prior,proof=replay.firmware_proof(cur,timeline,target,expected)
+        self.assertEqual(prior,{})
+        self.assertEqual(proof['mode'],'startup_future_only')
+        cur.fetchone.return_value={'frame_id':12}
+        with self.assertRaisesRegex(ValueError,'V1064_STARTUP_PRIOR_IDENTITY'):
+            replay.firmware_proof(cur,timeline,target,expected)
+        cur.fetchone.return_value=None
+        build([(7,1001,100,4486)])
+        with self.assertRaisesRegex(ValueError,'V1064_STARTUP_AGE'):
+            replay.firmware_proof(cur,timeline,target,expected)
+
     def test_real_decode_checks_words_units_and_revision(self):
         self.assertEqual(replay.verified_value(ROW, BINDING, FRAME, IDENTITY), VALUE)
         for change in [dict(signal_value='730'), dict(value='0'), dict(raw_words=[731]),

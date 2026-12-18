@@ -128,7 +128,7 @@ def read_cache_ttl(name, default):
         return 0
 
 
-def cached_read(key, ttl, loader):
+def cached_read(key, ttl, loader, *, cacheable=None):
     if not ttl:
         g.read_cache_state = "bypass"
         return loader()
@@ -144,6 +144,8 @@ def cached_read(key, ttl, loader):
     # Never hold the cache lock across a database operation. Errors are
     # propagated; expired values are not returned as a fallback.
     result = loader()
+    if cacheable is not None and not cacheable(result):
+        return result
     with _READ_CACHE_LOCK:
         # An overlapping slower read must not replace a newer result.
         existing = _READ_CACHE.get(key)
@@ -153,6 +155,25 @@ def cached_read(key, ttl, loader):
         while len(_READ_CACHE) > _READ_CACHE_MAX:
             _READ_CACHE.popitem(last=False)
     return result
+
+
+def cached_grid_report(kind, day, devices, loader, *, slot=None):
+    """Short-lived successful archive reports only; never cache failures.
+
+    The live registration is read on every request. The original cutoff
+    remains in the returned report, and fresh=1 bypasses the cache.
+    """
+    if kind not in ("verified_grid_day","verified_grid_state"):
+        raise ValueError("Unknown grid report kind")
+    from .paired_snapshot import physical_pair
+    ttl=read_cache_ttl("RAKURS_GRID_REPORT_CACHE_SECONDS",15)
+    if request.args.get("fresh")=="1" or physical_pair(devices) is None:
+        ttl=0
+    identity=json.dumps(serialize(sorted(devices,key=lambda d:d["slot_no"])),
+                        sort_keys=True,separators=(",",":"))
+    key=("grid_archive_v1",kind,day.isoformat(),slot,identity)
+    return cached_read(key,ttl,loader,cacheable=lambda r:(
+        isinstance(r,dict) and r.get("state")=="available"))
 
 
 def serialize(value):
@@ -952,9 +973,13 @@ def load_profile():
         from .common_load_profile import load_profile as common_profile, METHOD
         try:
             grid_only=request.args.get("grid_state")=="only"
-            report=timed_stage("load_grid_state" if grid_only else "load_profile",
-                common_profile,open_db,parallel_registered_devices(),day.date(),
-                **({"grid_state":True} if grid_only else {}))
+            devices=parallel_registered_devices()
+            if grid_only:
+                report=timed_stage("load_grid_state",cached_grid_report,
+                    "verified_grid_state",day.date(),devices,
+                    lambda:common_profile(open_db,devices,day.date(),grid_state=True))
+            else:
+                report=timed_stage("load_profile",common_profile,open_db,devices,day.date())
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
             LOGGER.warning("Common load profile unavailable")
             if request.args.get("grid_state")=="only":
@@ -964,7 +989,7 @@ def load_profile():
                     "start":start,"end":end,"method":METHOD,"scope":"common_eight_stream_estimate",
                     "estimated":True,"aggregation_verified":False,"frames":[],"hours":[],"band":[],
                     "days":[(day-timedelta(days=n)).date().isoformat() for n in range(6,-1,-1)]}
-        if grid_only:
+        if grid_only and g.get("read_cache_state")!="hit":
             perf=report.get("archive_performance") or {}
             timings=g.setdefault("analytics_timings",{})
             for label,key in (("grid_history","history_ms"),("grid_evidence","evidence_ms"),
@@ -1128,10 +1153,14 @@ def grid_day():
     if request.args.get("method") == "verified-v1":
         from .archive_integrity import channel_day
         try:
-            report = channel_day(conn(),devices,day.date(),grid_slot=int(slot))
-            frames = report.pop("records",[])
-            result.update(report)
-            result.update(data_source="mysql", cutoff=result["end"], end=end)
+            def read_verified():
+                report = channel_day(conn(),devices,day.date(),grid_slot=int(slot))
+                frames = report.pop("records",[])
+                result.update(report)
+                result.update(data_source="mysql", cutoff=result["end"], end=end)
+                return grid_plot(result,frames)
+            return jsonify(serialize(cached_grid_report("verified_grid_day",
+                day.date(),devices,read_verified,slot=int(slot))))
         except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
             LOGGER.warning("Verified phase archive unavailable")
             return jsonify({"state":"unavailable","slot_no":int(slot)})
@@ -4518,10 +4547,11 @@ def history_range():
                 report=None
                 cache_file=os.environ.get("RAKURS_HISTORY_CACHE_FILE")
                 if cache_file:
-                    from .history_cache import cached_report
+                    from .history_cache import cached_report,replay_events
                     report=cached_report(cache_file,live,start,end,
                                          one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"],
-                                         utc_grid=request.args.get("grid")=="utc5")
+                                         utc_grid=request.args.get("grid")=="utc5",
+                                         replay_probe=lambda a,b,t:replay_events(open_db,a,b,t))
                 if report is None:
                     # A cache miss must preserve the requested UTC grid, too.
                     report=(load_history(open_db,devices,start,end,aligned=True,utc_grid=True)

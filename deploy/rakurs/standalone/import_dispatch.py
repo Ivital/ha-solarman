@@ -9,11 +9,14 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import signal
 import socket
 import stat
 import struct
 import subprocess
+import tempfile
+import sys
 
 from . import import_jobs as queue
 from .mysql_transport import VerifiedTLSConnection, mysql_tls_options
@@ -26,6 +29,43 @@ ENTRY = ('import runpy,sys; root=sys.argv.pop(1); '
          'sys.path.insert(0,root+"/deploy/rakurs"); '
          'runpy.run_path(root+"/tests/rakurs_import_replay.py",run_name="__main__")')
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+
+
+def diagnostic(stage, exc=None, **fields):
+    """Only fixed stage names, exception classes and numeric status; no payloads."""
+    row = {"stage": stage, **fields}
+    if exc is not None:
+        row["exception"] = type(exc).__name__
+        if isinstance(exc, OSError) and type(exc.errno) is int:
+            row["errno"] = exc.errno
+        elif type(exc).__module__.startswith("pymysql.") and exc.args and type(exc.args[0]) is int:
+            row["mysql_code"] = exc.args[0]
+    print("IMPORT_DISPATCH_DIAGNOSTIC=" + json.dumps(row, sort_keys=True),
+          file=sys.stderr, flush=True)
+
+
+def child_error(stream):
+    # Never include child stderr itself. Extract only bounded known categories.
+    stream.seek(0, os.SEEK_END)
+    stream.seek(max(0, stream.tell() - 8192))
+    data = stream.read(8192)
+    match = re.search(rb"(?m)^MYSQL_ERROR=([0-9]{1,5})\s*$", data)
+    if match:
+        return "MYSQL_" + match.group(1).decode("ascii")
+    for label in (b"PermissionError", b"FileNotFoundError", b"ModuleNotFoundError",
+                  b"TimeoutError", b"RuntimeError", b"ValueError", b"AssertionError",
+                  b"OperationalError", b"setpriv:", b"Traceback"):
+        if label in data:
+            return label.decode("ascii").rstrip(":")
+    return "UNCLASSIFIED" if data else "EMPTY"
+
+
+def checked(stage, fn, *args):
+    try:
+        return fn(*args)
+    except Exception as exc:
+        diagnostic(stage, exc)
+        raise
 
 
 def unique(items):
@@ -128,6 +168,17 @@ def as_user(user, env, python, args):
             python, *args]
 
 
+def privilege_ready():
+    """Prove the same fixed UID transitions as archive(), before claiming a lease."""
+    for user in ("rakurs", "rakurs-decoder"):
+        account = pwd.getpwnam(user)
+        command = as_user(user, {}, "/usr/bin/id", ["-u"])
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=5, check=True, cwd="/", env=ENV)
+        if account.pw_uid == 0 or result.stdout.strip() != str(account.pw_uid).encode("ascii"):
+            raise PermissionError("CHILD_UID_MISMATCH")
+
+
 def stop_process(proc):
     if proc is None:
         return
@@ -157,23 +208,28 @@ def archive(item):
         "RAKURS_MYSQL_CA_FILE": "/etc/rakurs-decoder/mysql-ca.pem"},
         "/opt/rakurs-decoder/.venv/bin/python", args)
     reader = decoder = None
-    try:
-        reader = subprocess.Popen(export, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, start_new_session=True, cwd="/", env=ENV)
-        decoder = subprocess.Popen(decode, stdin=reader.stdout, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, start_new_session=True, cwd="/", env=ENV)
-        reader.stdout.close()
-        raw, _ = decoder.communicate(timeout=240)
-        if decoder.returncode != 0 or reader.wait(timeout=10) != 0 or len(raw)>MAX_OUTPUT:
-            raise RuntimeError("ARCHIVE_BACKEND_FAILED")
-        return raw.decode("utf-8", errors="strict")
-    finally:
-        if reader is not None and reader.stdout is not None:
-            reader.stdout.close()
+    with tempfile.TemporaryFile() as export_err, tempfile.TemporaryFile() as decode_err:
         try:
-            stop_process(decoder)
+            reader = subprocess.Popen(export, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                      stderr=export_err, start_new_session=True, cwd="/", env=ENV)
+            decoder = subprocess.Popen(decode, stdin=reader.stdout, stdout=subprocess.PIPE,
+                                       stderr=decode_err, start_new_session=True, cwd="/", env=ENV)
+            reader.stdout.close()
+            raw, _ = decoder.communicate(timeout=240)
+            export_rc = reader.wait(timeout=10)
+            if decoder.returncode != 0 or export_rc != 0 or len(raw)>MAX_OUTPUT:
+                diagnostic("archive_children", export_rc=export_rc, decoder_rc=decoder.returncode,
+                           export_error=child_error(export_err), decoder_error=child_error(decode_err),
+                           output_limit=len(raw)>MAX_OUTPUT)
+                raise RuntimeError("ARCHIVE_BACKEND_FAILED")
+            return raw.decode("utf-8", errors="strict")
         finally:
-            stop_process(reader)
+            if reader is not None and reader.stdout is not None:
+                reader.stdout.close()
+            try:
+                stop_process(decoder)
+            finally:
+                stop_process(reader)
 
 
 def idle():
@@ -234,12 +290,14 @@ def derived(item):
 
 
 def dispatch(item):
-    idle()
+    checked("idle", idle)
     if item["operation"] == "ready":
+        checked("privilege_ready", privilege_ready)
         return "RAKURS_IMPORT_DISPATCH_V1_IDLE"
-    with closing(connect()) as db:
-        authorize(db,item)
-    return derived(item) if item["operation"] == "derived" else archive(item)
+    with closing(checked("connect", connect)) as db:
+        checked("authorize", authorize, db, item)
+    return (checked("derived", derived, item) if item["operation"] == "derived"
+            else checked("archive", archive, item))
 
 
 def handle(conn, uid):
@@ -252,7 +310,8 @@ def handle(conn, uid):
             item = request(stream.readline(LIMIT+1))
         result = dispatch(item)
         response = {"ok":True,"output":result}
-    except Exception:
+    except Exception as exc:
+        diagnostic("handle", exc)
         response = {"ok":False,"output":"DISPATCH_FAILED"}
     try:
         conn.sendall(json.dumps(response,separators=(",",":")).encode()+b"\n")

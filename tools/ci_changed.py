@@ -17,7 +17,7 @@ def main():
     paths=[Path(os.fsdecode(x)) for x in raw.split(b"\0") if x]
     pytests=set()
     jstests=set()
-    browser={"test_rakurs_v7_visual.py","test_rakurs_v87_flow_directions.py","test_rakurs_v7_app_e2e.py","test_rakurs_v86_10_live_refresh.py"}
+    browser={"test_rakurs_v7_visual.py","test_rakurs_v87_flow_directions.py","test_rakurs_v7_app_e2e.py","test_rakurs_v86_10_live_refresh.py","test_rakurs_import_job_browser.py"}
     yaml=[]
     for path in paths:
         if path.is_absolute() or ".." in path.parts or not path.is_file():

@@ -45,6 +45,12 @@ printf 'RUNTIME=%s\n' "${FILES[@]}"
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             self.assertIn("CI_ONLY_NOT_DEPLOYED=tools/ci_changed.py",result.stdout)
             self.assertEqual([line for line in result.stdout.splitlines() if line.startswith("RUNTIME=")],["RUNTIME=app.py"])
+            # Even a reviewed blob must remain a non-executable repository tool.
+            git("update-index","--chmod=+x","tools/ci_changed.py")
+            git("commit","-qm","unreviewed executable mode")
+            result=guard(git("rev-parse","HEAD"))
+            self.assertNotEqual(result.returncode,0)
+            git("reset","--hard",good)
             put("tools/other.py","not allowed\n")
             bad=commit("unreviewed tool")
             result=guard(bad)

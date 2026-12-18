@@ -1,6 +1,26 @@
 "use strict";
 /* History and archive UI; shared range and cursor ownership stays in the router. */
 (function(root){
+  const CONDITIONAL_DIGEST="bfafc001ea655db79d851b8cac8975e7153289255e2a4ccccd2f3c480dac1314";
+  const CONDITIONAL_START=Date.parse("2026-12-14T21:46:27.717512Z"),CONDITIONAL_END=Date.parse("2026-12-14T21:46:59.439631Z");
+  function conditionalArchivePoints(report,key,slot,start,end){
+    if(slot!==1||!Number.isFinite(start)||!Number.isFinite(end)||start>end||
+       report?.format!=="rakurs.conditional-candidate.v1"||report.scope!=="V1066_R12_TRANSIENT"||
+       report.rows!==68||report.frames!==4||report.signals!==64||report.import_available!==false||
+       report.aggregate_eligible!==false||report.firmware_compatibility_proven!==false||
+       report.database_writes!==0||report.quality!=="conditional_unapproved"||report.candidates?.length!==68)return [];
+    const frames=new Set([1271477,1271506,1271534,1271538]);
+    const points=[];
+    for(const row of report.candidates){
+      if(row.signal_key!==key||row.signal_id==null||row.quality!=="conditional_unapproved"||!frames.has(row.frame_id))continue;
+      const t=Date.parse(row.observed_at_utc),v=row.candidate_signal_value;
+      if(typeof v!=="string"||!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(v)||!Number.isFinite(Number(v))||
+         !Number.isFinite(t)||t<start||t>end||t<CONDITIONAL_START||t>CONDITIONAL_END)continue;
+      points.push({observed_at_utc:row.observed_at_utc,value_decimal:v,frame_id:row.frame_id,quality:"conditional_unapproved"});
+    }
+    if(points.length>4||new Set(points.map(p=>p.frame_id)).size!==points.length)return [];
+    return points.sort((a,b)=>a.observed_at_utc.localeCompare(b.observed_at_utc));
+  }
   function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty,fetchParallelDevices,deviceLabel,settingsField,localValue,parseKyiv,setRange,rangeQuery,rangeEditor,sharedCursor,productCharts,makeProductChart,interactiveChart,ranges}){
 // Decimal records must be finite numbers; blank text, booleans and
 // malformed values are not zero. Preserve raw precision for valid records.
@@ -163,6 +183,8 @@ async function renderArchive(cycle) {
   const focus=ranges.takeFocus();
   const params=new URLSearchParams(location.hash.split("?")[1]||"");
   const systemMode=params.get("mode")==="system";
+  let showConditional=false,conditionalReport=null,conditionalBySeries=[];
+  const conditionalAllowed=!systemMode&&state.role==="admin";
   let systemScope=params.get("scope")==="master_external_ct"?"master_external_ct":"native_branch_sum",siteReport=null;
   const fields=element("div","settings-fields"),actions=element("div","archive-actions"),chips=element("div","archive-chips"),coverage=element("div","archive-series-summary"),plot=element("div","archive-plots"),inspect=element("div","archive-inspect"),status=element("p","subtle");
   const search=settingsField(fields,"Пошук показника","","search"),picker=settingsField(fields,"Показник","","select",[]);
@@ -188,7 +210,7 @@ async function renderArchive(cycle) {
   const micros=s=>{const k=stampKey(s);return k?Date.parse(k)*1000+Number(k.slice(23,26)):NaN;};
   selected=stampKey(selected);
   const wa=Date.parse(params.get("wa")),wb=Date.parse(params.get("wb"));if(validRange(wa,wb)&&wa<=range.start&&wb>=range.end)whole={start:wa,end:wb};
-  const fullTime=s=>time(s)+(s.slice(20,26)!=="000000"?"."+s.slice(20,26):"");
+  const fullTime=time;
   const begin=settingsField(fields,"Від (час Києва)",localValue(new Date(range.start)),"datetime-local");
   const end=settingsField(fields,"До (час Києва)",localValue(new Date(range.end)),"datetime-local");
   const action=(label,fn)=>{const b=element("button","rv7-range",label);b.type="button";b.onclick=fn;return b;};
@@ -366,8 +388,17 @@ async function renderArchive(cycle) {
   for(const n of [60,120,300,900]){const o=element("option","",n+" с");o.value=String(n);threshold.appendChild(o);}threshold.value="120";
   add(diagnostic,element("summary","","Покриття первинних записів"),element("p","subtle","Діагностика за фактичними часовими мітками до 25 годин; поріг не є доказом пропущеного опитування."),threshold,diagnosticButton,diagnosticBody);
   diagnostic.hidden=systemMode;
+  const conditionalControl=element("label",""),conditionalCheck=element("input",""),conditionalStatus=element("p","subtle","");
+  conditionalCheck.type="checkbox";
+  conditionalCheck.setAttribute("aria-label","Показати умовні вимірювання V1066");
+  conditionalStatus.setAttribute("aria-live","polite");
+  add(conditionalControl,conditionalCheck,element("span",""," Показати умовні вимірювання V1066"));
+  conditionalCheck.onchange=()=>{showConditional=conditionalCheck.checked;refresh();};
+  conditionalControl.hidden=!conditionalAllowed;conditionalStatus.hidden=!conditionalAllowed;
   if(systemMode)root.appendChild(element("p","subtle","Системний архів V2 · розрахункові спільні UTC5-інтервали; лише повні інтервали мають середню потужність. SOC доступний у локальному архіві MASTER. Фізична топологія та знаки не підтверджені."));
-  add(actions,modeSwitch,prevPeriod,nextPeriod,zoom,commitZoom,reset,share,graphDownload);if(!systemMode)add(actions,download,engineeringDownload,cancelExport);add(root,chooser,actions,chips,status,coverage,diagnostic,plot,inspect);
+  add(actions,modeSwitch,prevPeriod,nextPeriod,zoom,commitZoom,reset,share,graphDownload);if(!systemMode)add(actions,download,engineeringDownload,cancelExport);add(root,chooser,actions,chips,status,coverage,diagnostic);
+  if(conditionalAllowed)add(root,conditionalControl,conditionalStatus);
+  add(root,plot,inspect);
   async function loadCoverage(){
     if(systemMode||range.end-range.start>25*3600000){diagnosticBody.textContent="Виберіть проміжок до 25 годин.";return;}
     const token=revision,requested=[...series],windowRange={...range},limit=threshold.value;
@@ -452,7 +483,16 @@ async function renderArchive(cycle) {
     const svgNode=(tag,attrs={},txt)=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(txt!==undefined)n.textContent=txt;return n;};
     for(const [unit,ids] of groups){
       const legend=element("div","archive-legend");for(const i of ids){const label=element("strong","",series[i].label);label.style.borderColor=palette[i%palette.length];legend.appendChild(label);}if(series.length>1)plot.appendChild(legend);
+      const conditional=ids.flatMap(i=>(conditionalBySeries[i]||[]).map(p=>({...p,label:series[i].label})));
+      if(conditional.length){
+        plot.appendChild(element("p","subtle","◇ Умовні точки V1066 · не підтверджені вимірювання · не включено до CSV та статистики"));
+        const detail=element("details","");detail.appendChild(element("summary","","Умовні значення ("+conditional.length+")"));
+        const list=element("ul","");
+        for(const p of conditional)list.appendChild(element("li","",fullTime(stampKey(p.observed_at_utc))+" · "+p.label+" = "+exactFmt(p.value_decimal)+" "+unit+" · кадр "+p.frame_id));
+        detail.appendChild(list);plot.appendChild(detail);
+      }
       const values=ids.flatMap(i=>display[i].points.map(p=>numericValue(p.value_decimal)).filter(v=>v!==null));
+      for(const p of conditional)values.push(Number(p.value_decimal));
       if(!values.length){plot.appendChild(element("p","subtle","Немає числових вимірювань за цей період."));continue;}
       const min=values.reduce((a,b)=>Math.min(a,b)),max=values.reduce((a,b)=>Math.max(a,b)),pad=Math.max(.01,(max-min)*.08);
       const svg=svgNode("svg",{class:"chart product-timeseries",viewBox:"0 0 640 194",tabindex:0,role:"group","aria-label":"Архів · "+unit+" · стрілки переміщують курсор"});
@@ -469,6 +509,12 @@ async function renderArchive(cycle) {
           path+=(first?" M":" L")+x(t)+" "+y(v);if(first)svg.appendChild(svgNode("circle",{cx:x(t),cy:y(v),r:2,fill:color}));prev=t;}
         svg.appendChild(svgNode("path",{d:path,stroke:color,fill:"none","stroke-width":2.5,"stroke-dasharray":i%2?"7 3":"none"}));
       }
+      for(const p of conditional){
+        const px=x(micros(p.observed_at_utc)),py=y(Number(p.value_decimal));
+        const mark=svgNode("path",{d:"M "+px+" "+(py-5)+" L "+(px+5)+" "+py+" L "+px+" "+(py+5)+" L "+(px-5)+" "+py+" Z",fill:"#eab308",stroke:"#92400e","stroke-width":1.5,"data-conditional":"V1066"});
+        mark.appendChild(svgNode("title",{},"Умовне V1066 · "+p.label+" · "+fullTime(stampKey(p.observed_at_utc))+" · "+p.value_decimal+" "+unit+" · кадр "+p.frame_id));
+        svg.appendChild(mark);
+      }
       const cursor=svgNode("line",{y1:22,y2:155,class:"product-cursor"}),caption=svgNode("text",{x:625,y:16,"text-anchor":"end",class:"product-chart-label"});add(svg,cursor,caption);
       cursors.push(t=>{svg.dataset.stamp=t;cursor.setAttribute("x1",x(micros(t)));cursor.setAttribute("x2",x(micros(t)));caption.textContent=fullTime(t);});
       const eventX=e=>{const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return Math.max(0,Math.min(1,(p.matrixTransform(svg.getScreenCTM().inverse()).x-49)/576));};
@@ -482,9 +528,9 @@ async function renderArchive(cycle) {
         if(moved&&Math.abs(point(f)-point(g))>=1){stageZoom(point(Math.min(f,g)),point(Math.max(f,g)));if(pendingZoom){brush.setAttribute("x",49+Math.min(f,g)*576);brush.setAttribute("width",Math.abs(f-g)*576);}}
         else {const target=range.start*1000+f*(range.end-range.start)*1000;
           if(systemMode){const p=display[ids[0]].points.find(p=>micros(p.interval_start_utc)<=target&&target<micros(p.interval_end_utc));if(p)select(p.observed_at_utc);}
-          else select(times.reduce((a,b)=>Math.abs(micros(a)-target)<=Math.abs(micros(b)-target)?a:b));}};
+          else if(times.length)select(times.reduce((a,b)=>Math.abs(micros(a)-target)<=Math.abs(micros(b)-target)?a:b));}};
       svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();navigate(e.key);}};
-      const modern=makeProductChart({lines:ids.map(i=>({label:series[i].label,key:series[i].key,device_key:series[i].d,slot:Number(devices.find(d=>d.device_key===series[i].d)?.slot_no||1),dashed:i%2===1,points:display[i].points.map(p=>numericValue(p.value_decimal)===null?{...p,value_decimal:null}:p)})),unit,start:range.start,end:range.end,zoom:true,calendarIntervals:systemMode,initialStamp:selected,onSelect:stamp=>select(stamp),onNavigate:key=>navigate(key),onZoomChange:(a,b)=>{if(current(cycle)&&plot.contains(modern))stageZoom(a,b);},fallback:()=>svg});
+      const modern=makeProductChart({lines:ids.map(i=>({label:series[i].label,key:series[i].key,device_key:series[i].d,slot:Number(devices.find(d=>d.device_key===series[i].d)?.slot_no||1),dashed:i%2===1,points:display[i].points.map(p=>numericValue(p.value_decimal)===null?{...p,value_decimal:null}:p)})),conditionalPoints:conditional,unit,start:range.start,end:range.end,zoom:true,calendarIntervals:systemMode,initialStamp:selected,onSelect:stamp=>select(stamp),onNavigate:key=>navigate(key),onZoomChange:(a,b)=>{if(current(cycle)&&plot.contains(modern))stageZoom(a,b);},fallback:()=>svg});
       if(modern)cursors.push(t=>modern.showStamp(Date.parse(t),null,t));
       plot.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
     }
@@ -495,7 +541,7 @@ async function renderArchive(cycle) {
     // interval; publish it before fetching graph/table/export data.
     if(selected&&(Date.parse(selected)<range.start||Date.parse(selected)>range.end))selected=null;
     stopExport();const token=++revision;++detailRevision;
-    display=[];times=[];cursors=[];siteReport=null;pendingZoom=null;commitZoom.disabled=true;diagnosticButton.disabled=false;diagnosticBody.replaceChildren();updateActions();
+    display=[];times=[];cursors=[];conditionalBySeries=[];conditionalStatus.textContent="";siteReport=null;pendingZoom=null;commitZoom.disabled=true;diagnosticButton.disabled=false;diagnosticBody.replaceChildren();updateActions();
     plot.replaceChildren();inspect.replaceChildren();chips.replaceChildren();coverage.replaceChildren();status.textContent="Читання архіву…";download.disabled=true;graphDownload.disabled=true;engineeringDownload.disabled=true;
     for(const s of (!systemMode&&series.length>1?series:[])){const chip=action(s.label+" ×",()=>{series=series.filter(v=>v!==s);refresh();});chip.disabled=series.length===1;chip.setAttribute("aria-label","Прибрати "+s.label);chips.appendChild(chip);}
     try{
@@ -522,13 +568,29 @@ async function renderArchive(cycle) {
       }
       const invalidTimes=loaded.reduce((n,l,i)=>n+(l.points||[]).length-display[i].points.length,0);
       status.textContent=invalidTimes?"Записи з некоректним часом виключено з графіка: "+invalidTimes:times.length?(shortened?"Системний режим обмежено останніми 24 годинами вибраного проміжку.":clippedLink?"Посилання обмежено першими "+MAX_SERIES+" серіями.":""):"За вибраний період немає записів.";download.disabled=!times.length;graphDownload.disabled=!times.length;engineeringDownload.disabled=!times.length;
-      if(!times.length)return;
-      draw();await select(selected&&(systemMode?times.includes(selected):Date.parse(selected)>=range.start&&Date.parse(selected)<=range.end)?selected:times.at(-1));
+      if(conditionalAllowed&&showConditional){
+        if(range.end<CONDITIONAL_START||range.start>CONDITIONAL_END)conditionalStatus.textContent="У вибраному періоді немає умовних точок V1066.";
+        else if(!requested.some(s=>Number(devices.find(d=>d.device_key===s.d)?.slot_no)===1))conditionalStatus.textContent="Пакет V1066 стосується лише Deye №1.";
+        else try{
+          const report=conditionalReport||await api("/jsonl-intake/"+CONDITIONAL_DIGEST+"/reconcile");
+          if(!current(cycle)||token!==revision)return;
+          if(report?.format!=="rakurs.conditional-candidate.v1"||report.scope!=="V1066_R12_TRANSIENT"||report.rows!==68||
+             report.frames!==4||report.signals!==64||report.quality!=="conditional_unapproved"||
+             report.import_available!==false||report.aggregate_eligible!==false||report.firmware_compatibility_proven!==false||
+             report.database_writes!==0||report.candidates?.length!==68)throw Error("Цілісність пакета не підтверджено");
+          conditionalReport=report;
+          conditionalBySeries=requested.map(s=>conditionalArchivePoints(report,s.key,Number(devices.find(d=>d.device_key===s.d)?.slot_no),range.start,range.end));
+          const count=conditionalBySeries.reduce((n,p)=>n+p.length,0);
+          conditionalStatus.textContent=count?"Умовних точок: "+count+". Окремий шар; підтверджена історія, CSV і статистика незмінні.":"У вибраних показниках немає умовних точок.";
+        }catch(e){if(!current(cycle)||token!==revision)return;conditionalStatus.textContent="Умовні дані недоступні: "+(e.message||"помилка API");}
+      }
+      if(!times.length&&!conditionalBySeries.some(p=>p.length))return;
+      draw();if(!times.length)return;await select(selected&&(systemMode?times.includes(selected):Date.parse(selected)>=range.start&&Date.parse(selected)<=range.end)?selected:times.at(-1));
     }catch(e){if(current(cycle)&&token===revision)status.textContent="Архів недоступний: "+e.message;}
   }
   await refresh();
 }
     return Object.freeze({renderHistory,renderArchive});
   }
-  root.RakursArchiveRoutes=Object.freeze({create});
+  root.RakursArchiveRoutes=Object.freeze({create,conditionalArchivePoints});
 })(window);

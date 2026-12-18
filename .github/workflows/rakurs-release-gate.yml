@@ -44,7 +44,7 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           changed=$(git diff --name-only "$PR_BASE_SHA"...HEAD)
-          if grep -Eq '^(deploy/rakurs/standalone/(static/|templates/)|tests/test_rakurs_v7_app_e2e\.py$|tests/test_rakurs_v86_10_live_refresh\.py$|\.github/workflows/rakurs-release-gate\.yml$)' <<< "$changed"; then
+          if grep -Eq '^(deploy/rakurs/standalone/(static/|templates/)|tests/test_rakurs_import_job_browser\.py$|tests/test_rakurs_v7_app_e2e\.py$|tests/test_rakurs_v86_10_live_refresh\.py$|\.github/workflows/rakurs-release-gate\.yml$)' <<< "$changed"; then
             echo "required=true" >> "$GITHUB_OUTPUT"
           else
             echo "required=false" >> "$GITHUB_OUTPUT"
@@ -82,7 +82,7 @@ jobs:
           - shard: visual-and-flow
             tests: test_rakurs_v7_visual.py test_rakurs_v87_flow_directions.py
           - shard: application-and-refresh
-            tests: test_rakurs_v7_app_e2e.py test_rakurs_v86_10_live_refresh.py
+            tests: test_rakurs_v7_app_e2e.py test_rakurs_v86_10_live_refresh.py test_rakurs_import_job_browser.py
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

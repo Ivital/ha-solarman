@@ -54,7 +54,7 @@ load_plan(){
                 [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
                 NEW_FILES+=("$entry")
                 continue ;;
-            app.py|jsonl_intake.py|counter_estimates.py|counter_calendar.py|gen_history.py|common_power_history.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
+            app.py|jsonl_intake.py|counter_estimates.py|counter_calendar.py|gen_history.py|common_power_history.py|history_cache.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             counter_boundary_ledger.py|counter_boundary_reader.py)
                 # Existing modules in subsequent releases follow the ordinary
                 # exact M/baseline/backup checks. Additions remain pinned.
@@ -110,7 +110,10 @@ load_plan(){
                 # Reviewed CI-only transition: repository checkout only, never
                 # part of FILES or copied to WEB/PUBLIC. Pin the exact blob.
                 [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
-                [[ "$(gituser rev-parse "$target:$entry")" == 1b912325c08bd0265d5f85b1e438884247da32cb ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                case "$(gituser rev-parse "$target:$entry")" in
+                    1b912325c08bd0265d5f85b1e438884247da32cb|f6bfd155c301cbff502f89ab568aadd79f04c0c5) ;;
+                    *) echo "OUT_OF_SCOPE=$entry"; exit 1 ;;
+                esac
                 echo "CI_ONLY_NOT_DEPLOYED=$entry"
                 continue ;;
             "$PREFIX/historical_bulk.py"|"$PREFIX/historical_replay.py")

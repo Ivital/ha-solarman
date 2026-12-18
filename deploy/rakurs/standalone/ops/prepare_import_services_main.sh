@@ -118,7 +118,13 @@ runuser -u rakurs -- env PYTHONPATH="$W/deploy/rakurs" RAKURS_MYSQL_REQUIRE_TLS=
     /var/lib/rakurs/.venv/bin/python -B -P "$W/tests/rakurs_import_credentials_probe.py" api
 for u in "${UNITS[@]}"; do
     [[ "$(systemctl show "$u" -p ActiveState --value)" == inactive ]]
-    if systemctl is-enabled --quiet "$u"; then echo "UNEXPECTED_ENABLED=$u"; exit 1; fi
+    # Static services have no [Install] section; is-enabled returns 0 for static.
+    # Only disabled activation units and static service units are allowed.
+    state=$(systemctl is-enabled "$u" 2>/dev/null || true)
+    case "$u:$state" in
+        rakurs-import-worker.service:static|rakurs-import-dispatch.service:static|rakurs-import-worker.timer:disabled|rakurs-import-dispatch.socket:disabled) ;;
+        *) echo "UNEXPECTED_ENABLE_STATE=$u:$state"; exit 1 ;;
+    esac
 done
 [[ "$(identity)" == "$BEFORE" ]]
 COMMITTED=1

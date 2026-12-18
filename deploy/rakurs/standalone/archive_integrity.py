@@ -451,8 +451,13 @@ def day_frames(query, seq, bindings, lo, hi, *, fields=None):
     result = {}
     suffix = f"_{seq:02d}"
     while lo < hi:
-        end = min(hi,lo+timedelta(hours=2 if fields is GRID_DAY_FIELDS else 3))
+        end = min(hi,lo+timedelta(hours=4 if fields is GRID_DAY_FIELDS else 3))
         rows = query(sql,(address,count,*params,slot,lo,end,suffix,CHANNEL_ROWS+1))
+        # A dense imported archive can exceed the existing row bound over
+        # four hours. Retry the original two-hour window, never truncate.
+        if len(rows)>CHANNEL_ROWS and fields is GRID_DAY_FIELDS and end-lo>timedelta(hours=2):
+            end = lo+timedelta(hours=2)
+            rows = query(sql,(address,count,*params,slot,lo,end,suffix,CHANNEL_ROWS+1))
         if len(rows)>CHANNEL_ROWS:
             raise ValueError("Daily frames overflow")
         for row in rows:
@@ -684,35 +689,38 @@ def grid_records(records):
     counts = Counter()
     frames = []
     zeros = 0
+    rejected = 0
     previous = None
+    divisor = Decimal(1000)
+    def bounded(v, low, high):
+        return v if v is not None and low <= v <= high else None
     for row in records:
         stamp = row["observed_at_utc"]
         if previous is not None and stamp <= previous:
             raise ValueError("Non-unique grid sample time")
         previous = stamp
         fid = row["frame_id"]
-        def bounded(name, low, high):
-            v = row[name] if fid else None
-            return v if v is not None and low <= v <= high else None
-        phase = [bounded(k,0,400) for k in ("l1","l2","l3")]
-        hz = bounded("hz",0,70)
-        values = phase+[hz]
-        state = voltage_state(dict(zip(("p3_0162","p3_0163","p3_0164","p3_0169"),values)))
-        counts[state] += 1
-        if all(v == 0 for v in phase):
-            zeros += 1
-        for name,limit in (("load_w",120000),("battery_w",32000)):
-            w = bounded(name,-limit,limit)
-            values.append(w/Decimal(1000) if w is not None else None)
         if fid:
-            # Canonical tenths of V and hundredths of Hz for independent comparison.
+            a,b,c = (bounded(row[k],0,400) for k in ("l1","l2","l3"))
+            hz = bounded(row["hz"],0,70)
+            load = bounded(row["load_w"],-120000,120000)
+            battery = bounded(row["battery_w"],-32000,32000)
             words = [str(int(v*scale)) if v is not None else "-"
-                     for v,scale in zip(values[:4],(10,10,10,100))]
+                     for v,scale in ((a,10),(b,10),(c,10),(hz,100))]
             digest.update((str(fid)+","+",".join(words)+"\n").encode("ascii"))
+        else:
+            a=b=c=hz=load=battery=None
+            rejected += 1
+        state = voltage_state({"p3_0162":a,"p3_0163":b,"p3_0164":c,"p3_0169":hz})
+        counts[state] += 1
+        if a == b == c == 0:
+            zeros += 1
         frames.append(dict(t=stamp,frame_id=fid,voltage_state=state,
-                           **{f"v{i}":v for i,v in enumerate(values)}))
+                           v0=a,v1=b,v2=c,v3=hz,
+                           v4=load/divisor if load is not None else None,
+                           v5=battery/divisor if battery is not None else None))
     return dict(records=frames, observed=len(frames), voltage_counts=dict(counts),
-                zero_triplets=zeros, rejected=sum(not r["frame_id"] for r in frames),
+                zero_triplets=zeros, rejected=rejected,
                 voltage_digest=digest.hexdigest(), scope="grid_wide_frame_v1",
                 state="available" if frames else "empty", physical_verified=False)
 

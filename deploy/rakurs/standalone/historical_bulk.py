@@ -40,7 +40,9 @@ def groups(rows):
 
 
 class Timeline:
-    def __init__(self,cur,device,lo,hi,addresses):
+    def __init__(self,cur,device,lo,hi,addresses,*,horizon=HORIZON):
+        if horizon not in (HORIZON,timedelta(seconds=retro.V1062_LIMIT_SECONDS)):
+            raise ValueError("Unsupported identity horizon")
         self.cur=cur
         self.device=device
         self.sources={}
@@ -53,7 +55,7 @@ class Timeline:
                         "AND r.observed_at_utc BETWEEN %s AND %s AND r.quality='good' "
                         "AND r.ingest_source IN "+worker.SOURCE_SQL+
                         " ORDER BY r.observed_at_utc,r.poll_id,r.frame_id LIMIT "+str(MAX_OBSERVATIONS+1),
-                        (device,addr,lo-HORIZON,hi+HORIZON))
+                        (device,addr,lo-horizon,hi+horizon))
             rows=list(cur.fetchall())
             if len(rows)>MAX_OBSERVATIONS:
                 raise ValueError("Identity timeline exceeds bounded observation count")

@@ -194,3 +194,60 @@ console.log("RAKURS_V166_ABSOLUTE_LINKED_ZOOM=PASS");
  assert.deepEqual(A.points(rows,origin).data,[[0,0],[1,null],[1,4],[2,-2]]);
  assert.equal(A.cursorReading(A.cursorIndex(rows),local).point,rows[4]);
 }
+
+{
+ const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
+ const context={window:{}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/rakurs-archive-routes.js"),"utf8"),context);
+ const filter=context.window.RakursArchiveRoutes.conditionalArchivePoints;
+ const times=["2026-12-14T21:46:27.717512Z","2026-12-14T21:46:37.758466Z","2026-12-14T21:46:48.741095Z","2026-12-14T21:46:59.439631Z"];
+ const ids=[1271477,1271506,1271534,1271538];
+ const candidates=ids.flatMap((frame_id,i)=>Array.from({length:17},(_,j)=>({
+   frame_id,signal_id:j===16?null:j+1,signal_key:j===16?null:"signal"+j,
+   observed_at_utc:times[i],candidate_signal_value:j===16?null:String(i),quality:"conditional_unapproved"
+ })));
+ const report={format:"rakurs.conditional-candidate.v1",scope:"V1066_R12_TRANSIENT",rows:68,signals:64,frames:4,
+    import_available:false,aggregate_eligible:false,firmware_compatibility_proven:false,database_writes:0,quality:"conditional_unapproved",candidates};
+ const lo=Date.parse(times[0]),hi=Date.parse(times[3]);
+ const pts=filter(report,"signal0",1,lo,hi);
+ assert.equal(pts.length,4);
+ assert.equal(pts[0].value_decimal,"0");
+ assert.equal(filter(report,"signal0",2,lo,hi).length,0);
+ assert.equal(filter(report,"signal0",1,lo-10000,lo-1).length,0);
+ assert.equal(filter(report,"signal0",1,lo,lo).length,1);
+ assert.equal(filter(report,"absent",1,lo,hi).length,0);
+ assert.equal(filter({...report,aggregate_eligible:true},"signal0",1,lo,hi).length,0);
+ assert.equal(filter({...report,import_available:true},"signal0",1,lo,hi).length,0);
+ assert.equal(filter({...report,candidates:candidates.slice(1)},"signal0",1,lo,hi).length,0);
+ const scatter=A.conditionalScatter(Array.from(pts,x=>({...x,label:"Deye 1"})),lo*1000,hi*1000+999);
+ assert.equal(scatter.length,4);
+ assert.deepEqual(scatter[0].value,[512,0]);
+ assert.equal(scatter[0].stamp,times[0]);
+ assert.equal(scatter[0].frame_id,ids[0]);
+ assert.equal(A.conditionalScatter([{...pts[0],quality:"good"}],lo*1000,hi*1000+999).length,0);
+ assert.equal(A.conditionalScatter([{...pts[0],value_decimal:"NaN"}],lo*1000,hi*1000+999).length,0);
+ assert.equal(A.conditionalScatter(pts,lo*1000,lo*1000+999).length,1);
+ const normal=[p(times[0],"2",{quality:"good"})];
+ assert.equal(A.cursorIndex(normal).indexed.length,1);
+ assert(!A.seriesCSV([{label:"Verified",key:"signal0",points:normal}],"kW").includes("conditional_unapproved"));
+ console.log("RAKURS_V1067_CONDITIONAL_SCATTER_SCOPE_AND_VERIFIED_SERIES_ISOLATION=PASS");
+}
+
+{
+ const fs=require("node:fs"), path=require("node:path"), vm=require("node:vm");
+ const dir=path.join(__dirname,"../deploy/rakurs/standalone/static");
+ const M=require(path.join(dir,"rakurs-v7-model.js"));
+ const app=fs.readFileSync(path.join(dir,"app.js"),"utf8");
+ const archive=fs.readFileSync(path.join(dir,"rakurs-archive-routes.js"),"utf8");
+ const format=app.slice(app.indexOf("function time(value)"),app.indexOf("function number(value)"));
+ const alias=archive.match(/const fullTime=.*?;/)[0];
+ const cursor=app.match(/const cursorText=time.*?;/)[0];
+ for(const model of [M,undefined]){
+  for(const fraction of ["717512","000001","000000"]){
+   const exactStamp="2026-12-14T21:46:27."+fraction+"Z";
+   const result=vm.runInNewContext(format+alias+cursor+"[fullTime(exactStamp),cursorText]",{window:{RakursV7Model:model},exactStamp});
+   for(const value of result)assert.equal(value.slice(value.indexOf("23:46:27")),"23:46:27"+(fraction==="000000"?"":"."+fraction));
+  }
+ }
+ console.log("V1068_SINGLE_FRACTION=PASS");
+}
