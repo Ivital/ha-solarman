@@ -54,7 +54,7 @@ load_plan(){
                 [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
                 NEW_FILES+=("$entry")
                 continue ;;
-            app.py|jsonl_intake.py|counter_estimates.py|gen_history.py|common_power_history.py|history_cache.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
+            app.py|jsonl_intake.py|counter_estimates.py|counter_calendar.py|gen_history.py|common_power_history.py|history_cache.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             counter_boundary_ledger.py|counter_boundary_reader.py)
                 # Existing modules in subsequent releases follow the ordinary
                 # exact M/baseline/backup checks. Additions remain pinned.

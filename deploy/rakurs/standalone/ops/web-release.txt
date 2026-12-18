@@ -1,6 +1,4 @@
-base=00b84bb70c5e24aceb47abcf5d987fdf020eac06
-static/rakurs-archive-routes.js
-static/app.js
-static/app-stable-20261124.js
-static/app-parallel-twin-20261125.js
-templates/index.html
+base=92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e
+app.py
+gen_history.py
+counter_calendar.py
