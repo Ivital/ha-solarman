@@ -29,7 +29,7 @@ class ThreadLocalPoolTests(unittest.TestCase):
 
     def test_reuses_healthy_connection_and_resets_transaction_on_teardown(self):
         db1 = _fake_db()
-        with patch.object(a.app, "testing", False), patch.object(a, "open_db", return_value=db1) as opener:
+        with patch.dict(a.app.config, {"TESTING": False}), patch.object(a, "open_db", return_value=db1) as opener:
             with a.app.app_context():
                 self.assertIs(a.conn(), db1)
             db1.rollback.assert_called_once()
@@ -44,7 +44,7 @@ class ThreadLocalPoolTests(unittest.TestCase):
     def test_replaces_stale_or_failed_connection(self):
         db1, db2 = _fake_db(), _fake_db()
         db1.ping.side_effect = a.pymysql.err.OperationalError(2006, "gone away")
-        with patch.object(a.app, "testing", False), patch.object(a, "open_db", side_effect=[db1, db2]) as opener:
+        with patch.dict(a.app.config, {"TESTING": False}), patch.object(a, "open_db", side_effect=[db1, db2]) as opener:
             with a.app.app_context():
                 self.assertIs(a.conn(), db1)
             with a.app.app_context():
@@ -54,7 +54,7 @@ class ThreadLocalPoolTests(unittest.TestCase):
 
     def test_closes_connection_when_request_raises(self):
         db1 = _fake_db()
-        with patch.object(a.app, "testing", False), patch.object(a, "open_db", return_value=db1):
+        with patch.dict(a.app.config, {"TESTING": False}), patch.object(a, "open_db", return_value=db1):
             with self.assertRaises(RuntimeError):
                 with a.app.app_context():
                     self.assertIs(a.conn(), db1)
