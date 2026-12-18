@@ -4709,19 +4709,16 @@ def history_range():
                     "start":serialize(start),"end":serialize(end)})
 
 
-@app.get("/api/v1/alerts/timeline-rules")
 def timeline_rules():
     from .alert_monitor import load_rules
     return jsonify({"rules":list(load_rules().values())})
 
 
-@app.get("/api/v1/alerts")
 def alerts():
     from .alert_monitor import public_status
     return jsonify(public_status())
 
 
-@app.get("/api/v1/alerts/incidents")
 def operational_incidents():
     import sqlite3
     from .alert_monitor import incident_history
@@ -4743,7 +4740,6 @@ def operational_incidents():
         return jsonify({"state":"unavailable","events":[]}),503
 
 
-@app.get("/api/v1/alerts/channels")
 def channel_incidents():
     from .archive_integrity import channel_day
     try:
@@ -4777,7 +4773,6 @@ def battery_paired_day():
         return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable"})
 
 
-@app.get("/api/v1/events")
 def events():
     offset, limit = parallel_page_options(100)
     severity = request.args.get("severity","")
@@ -6873,6 +6868,8 @@ from .jsonl_intake import register as register_jsonl_intake
 register_jsonl_intake(app, rows=rows)
 from .import_job_api import register as register_import_job_api
 register_import_job_api(app)
+from .alerts_events_blueprint import register as register_alerts_events
+register_alerts_events(app)
 
 # Register MySQL-backed authorization after all application routes exist.
 from .auth import init_auth
