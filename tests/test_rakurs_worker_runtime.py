@@ -147,6 +147,19 @@ if fd is not None:
                 a._release_engineering_export_lock(fd)
             self.assertEqual(target.read_text(), "untouched")
 
+    def test_release_helper_pins_and_installs_the_runtime_unit_transactionally(self):
+        root = Path(__file__).resolve().parents[1]
+        helper = (root / "deploy/rakurs/standalone/ops/deploy_v166_web_main.sh").read_text()
+        manifest = (root / "deploy/rakurs/standalone/ops/web-release.txt").read_text()
+        self.assertIn("rakurs-standalone.service", manifest.splitlines())
+        self.assertIn("f2a924654fc0e3027d3af8610536b165066b10d5", helper)
+        self.assertIn("217a6e95113845df71514b7f743d712c06926f54", helper)
+        self.assertIn("8fb6d951704be58f83904de8b2221003e447cd97", helper)
+        self.assertIn("systemd-analyze verify", helper)
+        self.assertIn('SYSTEMD_UNIT=/etc/systemd/system/rakurs-standalone.service', helper)
+        self.assertIn("systemctl daemon-reload", helper)
+        self.assertIn("RUNTIME_DIRECTORY=PASS", helper)
+
     def test_systemd_unit_provides_dedicated_runtime_directory(self):
         service = (
             Path(__file__).resolve().parents[1]
