@@ -1,5 +1,6 @@
 """Exercise the exact web release scope guard without sudo, services or MySQL."""
 from pathlib import Path
+import json
 import subprocess
 import tempfile
 import unittest
@@ -62,6 +63,70 @@ printf 'RUNTIME=%s\n' "${FILES[@]}"
             result=guard(bad)
             self.assertNotEqual(result.returncode,0)
             self.assertIn("OUT_OF_SCOPE=tools/ci_changed.py",result.stdout)
+
+    def test_blueprint_files_are_allowed_only_as_regular_additions_or_modifications(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo=Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git","-C",tmp,*args],text=True,stderr=subprocess.STDOUT).strip()
+            def put(path,content):
+                p=repo/path
+                p.parent.mkdir(parents=True,exist_ok=True)
+                p.write_text(content,encoding="utf-8")
+            def commit(message):
+                git("add",".")
+                git("commit","-qm",message)
+                return git("rev-parse","HEAD")
+            def guard(sha):
+                return subprocess.run(["bash",str(HELPER),"--check-plan",sha],cwd=tmp,text=True,capture_output=True)
+            git("init","-q")
+            git("config","user.name","RAKURS CI")
+            git("config","user.email","ci@example.invalid")
+            put(PREFIX+"/app.py","old\n")
+            put(PREFIX+"/core_blueprint.py","old\n")
+            base=commit("baseline")
+            put(PREFIX+"/app.py","new\n")
+            put(PREFIX+"/core_blueprint.py","new\n")
+            put(PREFIX+"/parallel_blueprint.py","new\n")
+            put(PREFIX+"/ops/web-release.txt",f"base={base}\napp.py\ncore_blueprint.py\nparallel_blueprint.py\n")
+            good=commit("blueprint release")
+            result=guard(good)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            self.assertIn("NEW_WEB_FILE=parallel_blueprint.py",result.stdout)
+            self.assertNotIn("NEW_WEB_FILE=core_blueprint.py",result.stdout)
+            self.assertIn("WEB_RELEASE_PLAN=PASS",result.stdout)
+            git("update-index","--chmod=+x",PREFIX+"/parallel_blueprint.py")
+            git("commit","-qm","unapproved executable")
+            self.assertNotEqual(guard(git("rev-parse","HEAD")).returncode,0)
+            git("reset","--hard",good)
+            put(PREFIX+"/unknown_blueprint.py","new\n")
+            put(PREFIX+"/ops/web-release.txt",f"base={base}\napp.py\ncore_blueprint.py\nparallel_blueprint.py\nunknown_blueprint.py\n")
+            result=guard(commit("unapproved module"))
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn("UNSUPPORTED_WEB_FILE=unknown_blueprint.py",result.stdout)
+
+    def test_runtime_layout_names_all_blueprint_modules(self):
+        layout=json.loads((ROOT/PREFIX/"ops/runtime-layout.json").read_text())
+        expected={p.name for p in (ROOT/PREFIX).glob("*_blueprint.py")}
+        expected.add("domain_blueprints.py")
+        self.assertTrue(expected.issubset(set(layout["roles"]["web"]["files"])))
+
+    def test_current_blueprint_release_plan_from_full_git_history(self):
+        manifest=(ROOT/PREFIX/"ops/web-release.txt").read_text().splitlines()
+        base=manifest[0].removeprefix("base=")
+        if base!="92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e":
+            self.skipTest("Later release manifest")
+        head=subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"],text=True).strip()
+        available=subprocess.run(["git","-C",str(ROOT),"cat-file","-e",base],capture_output=True)
+        if available.returncode:
+            self.skipTest("Shallow checkout; the pull request gate uses complete history")
+        result=subprocess.run(["bash",str(HELPER),"--check-plan",head],cwd=ROOT,text=True,capture_output=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertIn("WEB_RELEASE_PLAN=PASS",result.stdout)
+        lines=result.stdout.splitlines()
+        self.assertEqual(sum(line.startswith("NEW_WEB_FILE=") for line in lines),8)
+        self.assertIn("PROXY_TEMPLATE=nginx-standalone.conf",lines)
+        self.assertIn("PROXY_TEMPLATE=nginx-standalone-static.conf",lines)
 
 if __name__=="__main__":
     unittest.main()
