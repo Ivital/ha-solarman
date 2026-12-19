@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
 from standalone import daily_report_cache as c
-from standalone import app as web
+from standalone import app as web, grid_load_blueprint as grid_load
 
 
 class DailyReportCacheTests(unittest.TestCase):
@@ -152,7 +152,7 @@ class SiteCounterLedgerTests(unittest.TestCase):
             for period in ("month","year"):
                 with web.app.test_request_context("/api/v1/energy/balance",query_string={
                     "period":period,"date":"2020-10-25","method":"site-counter-v1"}):
-                    self.assertEqual(web.energy_balance().get_json()["source"],"materialized_verified_site_counter_ledger")
+                    self.assertEqual(grid_load.energy_balance().get_json()["source"],"materialized_verified_site_counter_ledger")
             self.assertEqual(cached.call_count,2)
 
 if __name__=="__main__":

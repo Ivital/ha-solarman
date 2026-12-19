@@ -6,7 +6,7 @@ process; this is not browser or authenticated HTTPS acceptance.
 import json
 from decimal import Decimal
 from datetime import datetime
-from standalone import app as m
+from standalone import app as m, core_blueprint as core
 from standalone.verified_decode import parse_json, decode_words, rule_revision
 
 CAPTURES = (
@@ -61,7 +61,7 @@ def main():
                 stored_word_replay_matches=replay,physical_pf_verified=False)
         for slot in (1,2):
             with m.app.test_request_context(f"/api/v1/latest?keys=grid_power_factor,battery_soh&device=deye_inverter_{slot}"):
-                report=m.latest().get_json()
+                report=core.latest().get_json()
             check(report["data_source"]=="mysql" and report["primary_device_id"]==slot,"source")
             for key,r in report["values"].items():
                 v=Decimal(str(r["value_decimal"]))

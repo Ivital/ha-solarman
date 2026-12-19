@@ -46,7 +46,7 @@ class WideCycleEvidenceTest(unittest.TestCase):
         self.assertEqual(self.compare(),"FAIL")
 class WideReviewEndpointTest(unittest.TestCase):
     def test_read_only_roles_and_explicit_archive_scope(self):
-        from standalone import app as m,paired_snapshot as pair
+        from standalone import app as m,paired_snapshot as pair, parallel_blueprint as parallel
         from flask import g
         uid="v100p_"+"a"*32+"_04"
         for query,role,status in (("",None,403),("","unknown",403),
@@ -57,7 +57,7 @@ class WideReviewEndpointTest(unittest.TestCase):
                     g.rakurs_user={"role":role}
                 with patch.object(pair,"wide_cycle_report") as read:
                     with self.assertRaises(Exception) as error:
-                        m.parallel_wide_review()
+                        parallel.parallel_wide_review()
                     self.assertEqual(error.exception.code,status)
                     read.assert_not_called()
         for role in ("viewer","admin"):
@@ -65,12 +65,12 @@ class WideReviewEndpointTest(unittest.TestCase):
                 with m.app.test_request_context("/api/v1/parallel/wide-review"+query):
                     g.rakurs_user={"role":role}
                     with patch.object(pair,"wide_cycle_report",return_value={"state":"PARTIAL","reason":"no_cycle"}) as read:
-                        result=m.parallel_wide_review().get_json()
+                        result=parallel.parallel_wide_review().get_json()
                     self.assertEqual(result["state"],"PARTIAL")
                     read.assert_called_once_with(m,cycle,archived=archived)
 
     def test_missing_archive_is_not_a_live_claim(self):
-        from standalone import app as m,paired_snapshot as pair
+        from standalone import app as m,paired_snapshot as pair, parallel_blueprint as parallel
         from unittest.mock import MagicMock
         cursor=MagicMock()
         cursor.fetchone.return_value={"limit_ms":0}

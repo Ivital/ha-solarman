@@ -10,7 +10,7 @@ from standalone.energy_common_window import battery_net_report
 from standalone.counter_calendar import battery_branch_calendar
 from standalone import energy_net_analytics as net
 from standalone import energy_integral_audit as audit
-from standalone import app as web
+from standalone import app as web, battery_blueprint as battery
 
 T=datetime(2026,12,10)
 def at(s):return T+timedelta(seconds=s)
@@ -127,7 +127,7 @@ class BatteryNetTests(unittest.TestCase):
     def test_api_separate_net_mode(self):
         with patch.object(web,"parallel_registered_devices",return_value=DEVICES),patch.object(web,"hourly_counter_rows",return_value=[]),patch.object(web,"hourly_battery_sample_rows",return_value=[]),patch.object(net,"load_day",return_value={"state":"estimated","method":"battery_two_branch_net_v1"}) as load:
             with web.app.test_request_context("/api/v1/battery/analytics?date=2026-12-10&period=day&net=battery-v1"):
-                r=web.battery_analytics().get_json()
+                r=battery.battery_analytics().get_json()
         self.assertEqual(r["battery_net_estimate"]["state"],"estimated")
         self.assertNotIn("common_energy_estimate",r)
         self.assertTrue(load.call_args.kwargs["battery_only"])

@@ -14,7 +14,7 @@ import pymysql
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"deploy/rakurs"))
-from standalone import app as module
+from standalone import app as module, parallel_blueprint as parallel
 
 OUT=Path(sys.argv[1]).resolve()
 OUT.mkdir(parents=True,exist_ok=True)
@@ -78,7 +78,7 @@ def old():
 def new():
     with patch.object(module,"parallel_registered_devices",return_value=devices):
         with module.app.test_request_context("/api/v1/parallel/snapshot"):
-            return {d["device_key"]:d["values"] for d in module.parallel_snapshot().get_json()["devices"]}
+            return {d["device_key"]:d["values"] for d in parallel.parallel_snapshot().get_json()["devices"]}
 
 def stable(data):
     return {d:{k:{f:v for f,v in r.items() if f not in {"age_seconds","freshness_state"}} for k,r in rs.items()} for d,rs in data.items()}

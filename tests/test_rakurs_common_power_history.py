@@ -7,7 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
 from standalone.common_power_history import build_history
 from standalone.energy_common_window import KEYS,estimate_window
-from standalone import app as web
+from standalone import app as web, weather_pv_blueprint as weather_pv
 
 T=datetime(2026,12,6,12)
 
@@ -137,7 +137,7 @@ class CommonHistoryTests(unittest.TestCase):
         report={"state":"estimated","history_grid":"utc5_clipped_v1","buckets":[]}
         for cache_file in ("","/tmp/test-rakurs-cache.sqlite"):
             with self.subTest(cache=bool(cache_file)), web.app.test_request_context(url),patch.dict(os.environ,{"RAKURS_HISTORY_CACHE_FILE":cache_file}),patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(web,"one",return_value={"utc":at(600)}),patch("standalone.history_cache.cached_report",return_value=None),patch("standalone.common_power_history.load_history",return_value=report) as load:
-                r=web.history_range().get_json()
+                r=weather_pv.history_range().get_json()
                 self.assertEqual(r["history_grid"],"utc5_clipped_v1")
                 load.assert_called_once_with(web.open_db,[],at(3),at(597),aligned=True,utc_grid=True)
 
@@ -161,7 +161,7 @@ class CommonHistoryTests(unittest.TestCase):
     def test_opt_in_dispatch_and_no_local_fallback(self):
         url="/api/v1/history/range?net=1&key=battery_power&start=2026-12-06T12:00:00Z&end=2026-12-06T12:10:00Z"
         with web.app.test_request_context(url),patch.object(web,"parallel_registered_devices",return_value=[]),patch("standalone.common_power_history.load_history",side_effect=ValueError("no pair")),patch.object(web,"selected_overview_device_id") as local:
-            r=web.history_range().get_json()
+            r=weather_pv.history_range().get_json()
             self.assertEqual(r["state"],"unavailable")
             self.assertEqual(r["buckets"],[])
             local.assert_not_called()

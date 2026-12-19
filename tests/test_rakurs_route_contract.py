@@ -55,6 +55,18 @@ class RakursRouteContractTest(unittest.TestCase):
                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                         self.assertNotEqual(node.func.id, "globals")
 
+    def test_app_module_has_no_legacy_route_delegates(self):
+        tree = ast.parse(Path(app_module.__file__).read_text(encoding="utf-8"))
+        variadic_routes = [
+            node.name for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.args.vararg is not None
+            and node.args.vararg.arg == "args"
+            and node.args.kwarg is not None
+            and node.args.kwarg.arg == "kwargs"
+        ]
+        self.assertEqual(variadic_routes, [])
+
     def test_direct_route_reads_current_helpers_without_mutating_module(self):
         module = domain_module("parallel")
         before = vars(module).copy()

@@ -200,7 +200,7 @@ class PairedSnapshotTests(unittest.TestCase):
         self.assertEqual(q.call_count,2)
 
     def test_existing_endpoint_opt_in(self):
-        from standalone import app as web
+        from standalone import app as web, parallel_blueprint as parallel
         from test_rakurs_v132_coherent_snapshot import report
         old_stamp=NOW-timedelta(seconds=12)
         old=[dict(device_key=d["device_key"],signal_key=key,
@@ -214,12 +214,12 @@ class PairedSnapshotTests(unittest.TestCase):
              patch.object(web,"cached_read",side_effect=lambda _k,_t,load:load()), \
              patch.object(ps,"load_paired_snapshot",return_value=valid) as loader:
             with web.app.test_request_context("/api/v1/parallel/snapshot"):
-                result=web.parallel_snapshot().get_json()
+                result=parallel.parallel_snapshot().get_json()
                 self.assertNotIn("paired_snapshot",result)
                 self.assertEqual(result["devices"][0]["values"]["battery_soc"]["value_decimal"],"999")
                 loader.assert_not_called()
             with web.app.test_request_context("/api/v1/parallel/snapshot?paired=1"):
-                result=web.parallel_snapshot().get_json()
+                result=parallel.parallel_snapshot().get_json()
                 pair=result["paired_snapshot"]
                 self.assertEqual(pair["state"],"available")
                 self.assertEqual(pair["core_state"],"available")
@@ -237,7 +237,7 @@ class PairedSnapshotTests(unittest.TestCase):
             loader.return_value=ps.unavailable("incomplete_batch",valid["batch_id"])
             with patch("time.sleep") as pause:
                 with web.app.test_request_context("/api/v1/parallel/snapshot?paired=1"):
-                    result=web.parallel_snapshot().get_json()
+                    result=parallel.parallel_snapshot().get_json()
                 self.assertEqual(result["paired_snapshot"]["state"],"incomplete_batch")
                 self.assertEqual(result["paired_snapshot"]["core_state"],"unavailable")
                 self.assertEqual(loader.call_count,6)

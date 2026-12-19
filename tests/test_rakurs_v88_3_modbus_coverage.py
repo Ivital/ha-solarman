@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"deploy/rakurs"))
-from standalone import app as m
+from standalone import app as m, parallel_blueprint as parallel, archive_modbus_blueprint as archive_modbus
 
 class CoverageTests(unittest.TestCase):
     def test_coverage_partitions_and_binding_counts(self):
@@ -54,9 +54,9 @@ class CoverageTests(unittest.TestCase):
             return [dict(field_key="p3_0117",group_name="BMS"),dict(field_key="p3_0233",group_name="PV"),
                     dict(field_key="p3_0030",group_name="Control")]
         with m.app.test_request_context("/api/v1/modbus-fields"),patch.object(m,"selected_overview_device_id",return_value=2),patch.object(m,"parallel_registered_devices",return_value=[d]),patch.object(m,"latest_modbus_fields",side_effect=fields),patch.object(m,"one",return_value={"n":819}):
-            legacy=m.modbus_fields().get_json()
+            legacy=archive_modbus.modbus_fields().get_json()
         with m.app.test_request_context("/api/v1/parallel/modbus-fields"),patch.object(m,"parallel_selected_device",return_value=d),patch.object(m,"latest_modbus_fields",side_effect=fields),patch.object(m,"one",return_value={"n":819}):
-            parallel=m.parallel_device_modbus().get_json()
+            parallel=parallel.parallel_device_modbus().get_json()
         self.assertEqual(legacy,parallel)
         self.assertEqual(legacy["missing_reasons"],parallel["missing_reasons"])
         self.assertEqual(legacy["fields"],parallel["fields"])

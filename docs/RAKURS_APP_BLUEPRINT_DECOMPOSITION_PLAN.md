@@ -72,19 +72,18 @@ imports are explicit; the shared application helpers used by each handler
 are named in local imports. These imports resolve at call time, preserving
 the existing test patch points without changing shared module state.
 
-The 74 compatibility delegates in `app.py` remain as simple forwards while
-existing callers migrate. This phase makes the next extraction safe and
-reviewable; the shared database, cache, validation, analytics and archive
-helpers are still implemented in `app.py`.
+All 74 compatibility delegates have been removed after direct test and manual
+acceptance calls were migrated to their owning Blueprint modules. The daily
+report refresh service also imports its route handlers from the Blueprint
+owners. The shared database, cache, validation, analytics and archive helpers
+remain in `app.py`.
 
 ### Remaining work
 
-1. Inventory the callers of the 74 delegates, migrate direct tests to their
-   route owners, and retire the delegates with no remaining callers.
-2. Extract shared services by responsibility (database access, cache and
+1. Extract shared services by responsibility (database access, cache and
    instrumentation, validation/serialization, analytics and archive reads),
    preserving explicitly identified patch points during each move.
-3. Update the runtime file inventory for new modules and keep deployment,
+2. Update the runtime file inventory for new modules and keep deployment,
    authorization, SQL and API behavior covered by the release gates.
 
 The goal remains an `app.py` containing application construction, middleware,
