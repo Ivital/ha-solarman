@@ -26,7 +26,7 @@ def handler(web,func,path,params):
     return data,round((perf_counter()-began)*1000,2)
 
 def phase_window(web,lo,hi):
-    r,ms=handler(web,web.load_phase_history,"/api/v1/load/phase-history",{"start":utc(lo),"end":utc(hi)})
+    r,ms=handler(web,grid_load_routes.load_phase_history,"/api/v1/load/phase-history",{"start":utc(lo),"end":utc(hi)})
     emit("PHASE_HISTORY",{"start":utc(lo),"end":utc(hi),"state":r.get("state"),"reason":r.get("reason"),
                           "complete":r.get("complete_buckets"),"expected":r.get("expected_completed_buckets"),
                           "valid_pairs":r.get("valid_pairs"),"rejected_times":r.get("rejected_times"),
@@ -72,8 +72,8 @@ def phase_window(web,lo,hi):
 
 def catalog(web,slot):
     params={"device":"deye_inverter_"+str(slot)}
-    legacy,ms=handler(web,web.modbus_fields,"/api/v1/modbus-fields",params)
-    parallel,ms2=handler(web,web.parallel_device_modbus,"/api/v1/parallel/modbus-fields",params)
+    legacy,ms=handler(web,archive_modbus_routes.modbus_fields,"/api/v1/modbus-fields",params)
+    parallel,ms2=handler(web,parallel_routes.parallel_device_modbus,"/api/v1/parallel/modbus-fields",params)
     def check_payload(r):
         check(r["coverage"]["catalog"]==r["count"]==len(r["fields"]),"Catalog count")
         check(sum(r["missing_reasons"].values())==r["coverage"]["missing"],"Missing reason partition")
@@ -93,7 +93,7 @@ def catalog(web,slot):
                           "legacy_ms":ms,"parallel_ms":ms2,"state":"PASS"})
 
 def main():
-    from standalone import app as web
+    from standalone import app as web, grid_load_blueprint as grid_load_routes, core_blueprint as core_routes, parallel_blueprint as parallel_routes, archive_modbus_blueprint as archive_modbus_routes
     now=datetime.now(timezone.utc)
     edge=now.replace(minute=0,second=0,microsecond=0)
     full=[]
@@ -103,7 +103,7 @@ def main():
     for slot in (1,2):catalog(web,slot)
     bms_keys=["bms_current","battery_alarm","battery_fault","battery_bms_type"]
     for slot in (1,2):
-        r,ms=handler(web,web.latest,"/api/v1/latest",{"keys":",".join(bms_keys),"device":"deye_inverter_"+str(slot)})
+        r,ms=handler(web,core_routes.latest,"/api/v1/latest",{"keys":",".join(bms_keys),"device":"deye_inverter_"+str(slot)})
         vals=r["values"]
         if slot==2:check(not vals,"Shared BMS fallback on secondary")
         else:
@@ -112,7 +112,7 @@ def main():
         emit("BMS_PROJECTION",{"slot":slot,"keys":sorted(vals),"elapsed_ms":ms,"state":"PASS"})
     check(bool(full),"No fully supported phase interval")
     lo=max(full)
-    r,ms=handler(web,web.load_phase_frame,"/api/v1/load/phase-frame",{"start":utc(lo),"end":utc(lo+timedelta(minutes=5))})
+    r,ms=handler(web,grid_load_routes.load_phase_frame,"/api/v1/load/phase-frame",{"start":utc(lo),"end":utc(lo+timedelta(minutes=5))})
     check(r.get("state")=="available" and r.get("wire_verified") is True,"AC primary frame")
     available=0
     for d in r["devices"]:

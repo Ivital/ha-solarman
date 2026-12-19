@@ -64,7 +64,8 @@ def validate(r,lo,hi):
     return negatives
 
 def main():
-    from standalone.app import app,load_phase_frame
+    from standalone.app import app
+    from standalone.grid_load_blueprint import load_phase_frame
     now=datetime.now(timezone.utc)
     edge=now.replace(minute=now.minute//5*5,second=0,microsecond=0)
     negatives=0

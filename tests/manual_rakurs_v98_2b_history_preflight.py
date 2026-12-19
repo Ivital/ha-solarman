@@ -7,7 +7,7 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 from time import monotonic
-from standalone import app as web
+from standalone import app as web, core_blueprint as core_routes, parallel_blueprint as parallel_routes
 
 def emit(label,data):
     print(label,json.dumps(data,default=str,ensure_ascii=False),flush=True)
@@ -67,8 +67,8 @@ def main():
         for dev in devices:
             for hours in (24,168):
                 args={"device":dev["device_key"],"key":"pv_power","hours":hours,"anchor":"latest","resolution":"auto","format":"compact-v1"}
-                a=invoke(web.history,"/api/v1/history",args)
-                b=invoke(web.parallel_device_history,"/api/v1/parallel/history",args)
+                a=invoke(core_routes.history,"/api/v1/history",args)
+                b=invoke(parallel_routes.parallel_device_history,"/api/v1/parallel/history",args)
                 assert a["primary_device_id"]==dev["id"] and b["device_key"]==dev["device_key"]
                 for field in ("points","columns","resolution","start","end","sample_count"):
                     assert a[field]==b[field],field

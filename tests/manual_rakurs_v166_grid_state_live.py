@@ -95,7 +95,8 @@ def run():
     else:
         os.environ.pop("RAKURS_HISTORY_CACHE_FILE",None)
     emit("CACHE_CONFIGURATION",{"configured":bool(cache)})
-    from standalone.app import app,load_profile
+    from standalone.app import app
+    from standalone.grid_load_blueprint import load_profile
     def request(day,grid):
         url="/api/v1/load/profile?net=1&day="+day.isoformat()+("&grid_state=only" if grid else "")
         start=perf_counter()

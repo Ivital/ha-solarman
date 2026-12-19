@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 REPO = Path(__file__).resolve().parents[1]
 RAKURS = REPO / "deploy" / "rakurs"
 sys.path.insert(0, str(RAKURS))
-from standalone import app as module
+from standalone import app as module, parallel_blueprint as parallel_routes, grid_load_blueprint as grid_load_routes
 
 
 AUTH_ACCOUNT = {"id": 123, "username": "admin", "role": "admin",
@@ -817,7 +817,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(cache.read_daily_handler(module,"/test",handler,{}),{"state":"available"})
         self.assertEqual(len(calls),2)
         self.assertIsNot(calls[0],calls[1])
-        with patch.object(module,"inverter_analytics",side_effect=ValueError("bad data")) as bad:
+        with patch.object(parallel_routes,"inverter_analytics",side_effect=ValueError("bad data")) as bad:
             with self.assertRaises(ValueError):
                 cache.read_daily_handler(module,"/test",bad,{})
             bad.assert_called_once()
@@ -829,8 +829,8 @@ class StandaloneMySqlTests(unittest.TestCase):
         devices=[{"id":1,"slot_no":1,"device_key":"a"},{"id":2,"slot_no":2,"device_key":"b"}]
         prior={"state":"available","report_cache":{"generated_utc":"2026-12-15T10:00:00+00:00"}}
         with patch.object(module,"parallel_registered_devices",return_value=devices), \
-             patch.object(module,"inverter_analytics",side_effect=OperationalError(2013,"read timeout")) as inv, \
-             patch.object(module,"energy_profile",side_effect=lambda:module.jsonify({"state":"available"})) as energy, \
+             patch.object(parallel_routes,"inverter_analytics",side_effect=OperationalError(2013,"read timeout")) as inv, \
+             patch.object(grid_load_routes,"energy_profile",side_effect=lambda:module.jsonify({"state":"available"})) as energy, \
              patch.object(cache,"valid_report",return_value=True), \
              patch.object(cache,"publish_calendar_day",return_value=True), \
              patch.object(cache,"refresh_site_day",return_value=True) as site, \
