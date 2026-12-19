@@ -1338,45 +1338,13 @@ def module_sample_issue(row):
     if (name.endswith("voltage") or name=="capacity") and value<0:
         return "range"
     return None
-def battery_history():
-    master=bms_archive_master()
-    device_id=master["id"]
-    scope=dict(source_slot=1,device_key=master["device_key"],module_identity_verified=False)
-    # Convert each original unit before comparing synchronous values.
-    criteria = (" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-                "WHERE m.device_id=%s AND REGEXP_LIKE(s.signal_key,%s,'c') "
-                "AND BINARY s.unit IN ('В','V','мВ','mV') AND m.quality='good' AND m.value_decimal>=0 ")
-    scale = "m.value_decimal * CASE WHEN s.unit IN ('В','V') THEN 1000 ELSE 1 END"
-    if request.args.get("at"):
-        stamp = checked_utc("at")
-        records = rows("SELECT s.signal_key," + scale + " AS mv" + criteria +
-                       "AND m.observed_at_utc=%s", (device_id, CELL_FRAME_PATTERN, stamp))
-        modules = {}
-        for record in records:
-            _, module, key = record["signal_key"].split("_", 2)
-            modules.setdefault(module, {})[key] = record["mv"]
-        return jsonify(serialize({**scope,"at": stamp, "modules": modules}))
-    start, end = checked_utc("start"), checked_utc("end")
-    if not 0 < (end-start).total_seconds() <= 25*3600:
-        abort(400, description="Оберіть одну добу")
-    peak = one(
-        "WITH samples AS (SELECT m.observed_at_utc AS stamp,"
-        "SUBSTRING_INDEX(SUBSTRING_INDEX(s.signal_key,'_',2),'_',-1) AS module,"
-        "SUBSTRING(s.signal_key,LOCATE('_',s.signal_key,5)+1) AS field_key,"
-        + scale + " AS mv" + criteria + "AND m.observed_at_utc BETWEEN %s AND %s),"
-        "frames AS (SELECT stamp,module,"
-        "MIN(CASE WHEN field_key='min_cell_voltage' THEN mv END) AS lo,"
-        "MAX(CASE WHEN field_key='max_cell_voltage' THEN mv END) AS hi,"
-        "COUNT(DISTINCT CASE WHEN LEFT(field_key,5)='cell_' THEN field_key END) AS n,"
-        "MIN(CASE WHEN LEFT(field_key,5)='cell_' THEN mv END) AS cell_lo,"
-        "MAX(CASE WHEN LEFT(field_key,5)='cell_' THEN mv END) AS cell_hi "
-        "FROM samples GROUP BY stamp,module),"
-        "spreads AS (SELECT stamp,module,CASE WHEN hi>=lo THEN hi-lo "
-        "WHEN n>=2 THEN cell_hi-cell_lo END AS spread FROM frames) "
-        "SELECT stamp,module,spread FROM spreads WHERE spread IS NOT NULL "
-        "ORDER BY spread DESC,stamp DESC,CAST(module AS UNSIGNED) LIMIT 1",
-        (device_id, CELL_FRAME_PATTERN, start, end))
-    return jsonify(serialize({**scope,"peak": peak}))
+def battery_history(*args, **kwargs):
+    """Compatibility entry point for legacy direct unit tests."""
+    from . import battery_blueprint as module
+    for helper in ("bms_archive_master", "checked_utc", "rows", "serialize", "request", "abort", "jsonify", "selected_overview_device_id", "bms_latest_records", "module_sample_issue"):
+        if helper in globals():
+            setattr(module, helper, globals()[helper])
+    return module.battery_history(*args, **kwargs)
 
 
 def bms_latest_records(device_id,pattern,limit):
@@ -1408,39 +1376,15 @@ def bms_latest_records(device_id,pattern,limit):
                                 value_decimal=record["value_decimal"],quality=record["quality"],
                                 observed_at_utc=record["observed_at_utc"]))
     return samples,[r['signal_key'] for r in catalog]
-def bms_cells():
-    """Stored cell-level readings only, independent of the generic signal list limit."""
-    scope=request.args.getlist("scope")
-    if scope and scope!=["modules-v1"]:
-        abort(400,description="Невідомий режим архіву BMS")
-    master=bms_archive_master() if scope else None
-    device_id=master["id"] if master else selected_overview_device_id()
-    if device_id is None:
-        return jsonify({"values":{}})
-    pattern=MODULE_KEY if master else r"^bms_([1-9]|1[0-9]|20)_"+CELL_KEY+"$"
-    limit=20*(64+len(MODULE_FIELDS)) if master else 1280
-    samples,catalog_keys=bms_latest_records(device_id,pattern,limit)
-    catalog_count=len(catalog_keys)
-    if master:
-        # Validate the latest row only. Never substitute an older good reading.
-        from collections import Counter
-        values,excluded={},Counter()
-        inventory={key:{'state':'missing'} for key in catalog_keys}
-        for row in samples:
-            issue=module_sample_issue(row)
-            if issue:
-                excluded[issue]+=1
-                inventory[row['signal_key']]={'state':'excluded','reason':issue}
-            else:
-                values[row["signal_key"]]=serialize(row)
-                inventory[row['signal_key']]={'state':'observed'}
-        return jsonify(scope="modules-v1",source_slot=1,device_key=master["device_key"],
-                       primary_device_id=device_id,module_identity_verified=False,
-                       catalog_count=catalog_count,without_sample=catalog_count-len(samples),
-                       observed=len(samples),excluded=dict(excluded),values=values,inventory=inventory,
-                       groups=sorted({int(k.split("_")[1]) for k in values}))
-    return jsonify({"values":{r["signal_key"]:serialize(r) for r in samples},
-                    "primary_device_id":device_id})
+def bms_cells(*args, **kwargs):
+    """Compatibility entry point for legacy direct unit tests."""
+    from . import battery_blueprint as module
+    for helper in ("bms_archive_master", "checked_utc", "rows", "serialize", "request", "abort", "jsonify", "selected_overview_device_id", "bms_latest_records", "module_sample_issue"):
+        if helper in globals():
+            setattr(module, helper, globals()[helper])
+    return module.bms_cells(*args, **kwargs)
+
+
 def bms_report_history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
     from .battery_blueprint import bms_report_history as blueprint_handler
