@@ -389,16 +389,40 @@ blueprint.add_url_rule(
     view_func=bms_report_history,
     methods=["GET"],
 )
+def _sync_advanced_helpers():
+    from . import app as legacy_app
+
+    for name in (
+        "parallel_registered_devices", "battery_sample_rows",
+        "profile_counter_rows", "hourly_battery_sample_rows",
+        "hourly_counter_rows", "battery_analytics_report",
+        "battery_period_rollup_view", "open_db", "serialize",
+        "rows", "request", "abort", "jsonify",
+        "night_history_profile",
+    ):
+        if name in vars(legacy_app):
+            globals()[name] = getattr(legacy_app, name)
+
+
+def _advanced_route(name):
+    def dispatch(*args, **kwargs):
+        _sync_advanced_helpers()
+        return globals()[name](*args, **kwargs)
+
+    dispatch.__name__ = name
+    return dispatch
+
+
 blueprint.add_url_rule(
     "/api/v1/battery/analytics",
     endpoint="battery_analytics",
-    view_func=battery_analytics,
+    view_func=_advanced_route("battery_analytics"),
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/battery/night-plan",
     endpoint="battery_night_plan",
-    view_func=battery_night_plan,
+    view_func=_advanced_route("battery_night_plan"),
     methods=["GET"],
 )
 blueprint.add_url_rule(
