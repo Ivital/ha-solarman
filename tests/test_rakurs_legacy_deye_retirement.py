@@ -25,8 +25,8 @@ class LegacyDeyeRetirementTests(unittest.TestCase):
             ("/api/v1/parallel/raw", "parallel_live_raw"),
             ("/api/v1/parallel/modbus-fields", "parallel_device_modbus"),
         ):
-            self.assertIn(JSON.stringify(path), contract)
-            self.assertIn(f'endpoint={JSON.stringify(endpoint)}', contract)
+            self.assertIn(f'"{path}"', contract)
+            self.assertIn(f'endpoint="{endpoint}"', contract)
         self.assertNotIn("PARALLEL_DEMO_KEYS",s)
         self.assertIn("def selected_overview_device_id():",s)
         self.assertIn("pm.slot_no IN (1,2)",s)
