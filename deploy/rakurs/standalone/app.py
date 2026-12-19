@@ -4583,16 +4583,6 @@ def history_range():
                     "start":serialize(start),"end":serialize(end)})
 
 
-def timeline_rules():
-    from .alert_monitor import load_rules
-    return jsonify({"rules":list(load_rules().values())})
-
-
-def alerts():
-    from .alert_monitor import public_status
-    return jsonify(public_status())
-
-
 def operational_incidents():
     import sqlite3
     from .alert_monitor import incident_history
