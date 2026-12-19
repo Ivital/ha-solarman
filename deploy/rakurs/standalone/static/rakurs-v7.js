@@ -200,12 +200,12 @@
   }
   group.appendChild(art);
  }
- function modal(parent,snap,id,trigger,scope,pointerPosition=null){
+ function modal(parent,snap,id,trigger,scope){
   scope?.pausePlayback?.();
   if(scope?.dialogClose)scope.dialogClose();
   // Mount outside the animated content tree: transformed ancestors change the containing block of fixed descendants.
   const portal=h("div","rv7 rv7-dialog-root");
-  const scrollPosition=pointerPosition||{left:root.scrollX,top:root.scrollY};
+  const scrollPosition={left:root.scrollX,top:root.scrollY};
   const restoreScroll=()=>{if(root.scrollX!==scrollPosition.left||root.scrollY!==scrollPosition.top)root.scrollTo({...scrollPosition,behavior:"instant"});};
   const background=document.querySelector(".layout");
   const wasInert=background?.inert||false;
@@ -478,21 +478,7 @@
   hub.appendChild(s("circle",{cx:hx,cy:hy,r:hubRadius,class:"rv7-monitor-hub"}));
   hub.appendChild(s("circle",{cx:hx,cy:hy,r:5,class:"rv7-monitor-hub-core"}));
   hub.appendChild(s("text",{x:hx,y:hy+(holo&&!mobile?23:-23),"text-anchor":"middle",class:"rv7-monitor-sub"},"Баланс"));
-  // SVG tabindex focus on a touch-generated mousedown can scroll the
-  // whole document before the click handler opens the fixed inspector.
-  // Record the actual pointer activation coordinate; keyboard keeps its
-  // native focus and the modal restores that coordinate on dismissal.
-  const pointerPositions=new WeakMap();
-  function retainPointerPosition(group){
-   group.addEventListener("pointerdown",e=>{if(e.isPrimary&&e.button===0)pointerPositions.set(group,{left:root.scrollX,top:root.scrollY});});
-   group.addEventListener("pointercancel",()=>pointerPositions.delete(group));
-   group.addEventListener("mousedown",e=>{if(e.button===0)e.preventDefault();});
-  }
-  function openNode(id,group,event){
-   const position=event.type==="click"&&event.detail!==0?pointerPositions.get(group):null;
-   pointerPositions.delete(group);onDetails(id,group,position);
-  }
-  function activate(group,id){retainPointerPosition(group);group.addEventListener("click",e=>openNode(id,group,e));group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openNode(id,group,e);}});}
+  function activate(group,id){const action=()=>onDetails(id,group);group.addEventListener("click",action);group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();action();}});}
   activate(hub,"bus");svg.appendChild(hub);
   for(const [id,[x,y]] of Object.entries(g.nodes)){
    const reading=source(snap,id),inv=id.startsWith("inv"),dev=inv?snap.sources[Number(id.slice(-1))-1].device:null;
@@ -505,8 +491,8 @@
     for(const tr of connected){
      const n=tr.mppt,r=trackerReading(snap,slot,n),dy=connected.length>1?(n===1?-23:23):0;
      const mini=s("g",{"data-pv-tracker":slot+"-"+n,"data-connected":"true",role:"button",tabindex:"0","aria-label":"Deye №"+slot+" MPPT "+n,transform:"translate(0 "+dy+")"});
-     const open=e=>{e.stopPropagation();openNode(id,mini,e);const detail=document.querySelector(".rv7-panel [data-mppt-detail=\""+slot+"-"+n+"\"]");detail?.scrollIntoView({block:"nearest"});};
-     retainPointerPosition(mini);mini.addEventListener("click",open);mini.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open(e);}});
+     const open=e=>{e.stopPropagation();onDetails(id,mini);const detail=document.querySelector(".rv7-panel [data-mppt-detail=\""+slot+"-"+n+"\"]");detail?.scrollIntoView({block:"nearest"});};
+     mini.addEventListener("click",open);mini.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open(e);}});
      mini.appendChild(s("rect",{x:mobile?-69:-87,y:-21,width:mobile?145:179,height:43,fill:"transparent",class:"rv7-mppt-target","pointer-events":"all"}));
      panelArtwork(mini,tr,uid,holo,mobile);
      const tx=mobile?19:32;
@@ -1343,7 +1329,7 @@
    };
    scope.setFramePending(false);
    function applyKpis(){kpis.dataset.mobileKpis=String(mobileKpis);for(const key of kpiOrder){const node=Array.from(kpis.children).find(el=>el.dataset.kpi===key);if(node){node.hidden=hiddenKpis.has(key);kpis.appendChild(node);}}}
-   const show=(id,trigger,position)=>modal(app,displayed,id,trigger,scope,position);
+   const show=(id,trigger)=>modal(app,displayed,id,trigger,scope);
    diagramCard.appendChild(kpis);
    diagramCard.appendChild(solarTotal);
    let paintedSnapshot=null,paintedScene=null,notifyMotion=null;

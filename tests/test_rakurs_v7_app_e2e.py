@@ -2273,10 +2273,24 @@ def run():
                 wait_rendered(motion_page)
                 motion_page.wait_for_timeout(400)
                 grid=motion_page.locator(".rv7-mobile [data-node=grid]")
-                grid.scroll_into_view_if_needed()
+                # Locator.tap() may scroll its target again to avoid a fixed
+                # mobile navigation bar. Position the actual visible node first,
+                # hit-test it, then use a hardware-like touchscreen coordinate.
+                # No scrolling is permitted once the operator's tap begins.
+                grid.evaluate("el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})")
+                motion_page.wait_for_timeout(100)
+                point=grid.evaluate("""el=>{
+                  const r=el.getBoundingClientRect();
+                  for(const fy of [.5,.32,.68,.16,.84])for(const fx of [.5,.32,.68]){
+                    const x=r.left+r.width*fx,y=r.top+r.height*fy;
+                    if(x>=0&&x<innerWidth&&y>=0&&y<innerHeight&&document.elementFromPoint(x,y)?.closest('[data-node=grid]')===el)return [x,y];
+                  }
+                  return null;
+                }""")
+                assert point is not None,"Grid node must have a directly tappable visible point"
                 scroll_before=motion_page.evaluate("window.scrollY")
                 motion_page.evaluate("""()=>{window.inspectorScrollEvents=[];for(const type of ['pointerdown','mousedown','click','focusin'])document.addEventListener(type,e=>window.inspectorScrollEvents.push([type,scrollY,e.target?.getAttribute?.('data-node')||e.target?.tagName]),{capture:true});}""")
-                grid.tap()
+                motion_page.touchscreen.tap(*point)
                 assert motion_page.locator('[data-profile="load"]').get_attribute("aria-pressed")=="true"
                 assert motion_page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                 assert motion_page.locator(".rv7-series-button[data-series=battery]").get_attribute("aria-pressed")=="true"
@@ -2290,7 +2304,9 @@ def run():
                 close=sheet.get_by_role("button",name="Закрити деталі")
                 assert close.is_visible()
                 assert close.bounding_box()["y"]>=0
-                close.tap()
+                bounds=close.bounding_box()
+                assert bounds is not None
+                motion_page.touchscreen.tap(bounds["x"]+bounds["width"]/2,bounds["y"]+bounds["height"]/2)
                 assert motion_page.locator(".rv7-dialog-root").count()==0
                 assert motion_page.evaluate("window.scrollY")==scroll_before,(scroll_before,motion_page.evaluate("window.scrollY"),motion_page.evaluate("window.inspectorScrollEvents"))
                 motion_context.close()
