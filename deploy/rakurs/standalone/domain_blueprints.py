@@ -46,8 +46,6 @@ DOMAIN_ROUTES = {
     "battery": (
         ("/api/v1/bms/history", "battery_history", "GET"),
         ("/api/v1/bms/cells", "bms_cells", "GET"),
-        ("/api/v1/battery/analytics", "battery_analytics", "GET"),
-        ("/api/v1/battery/night-plan", "battery_night_plan", "GET"),
     ),
     "weather_pv": (
         ("/api/v1/solar/calendar", "solar_calendar", "GET"),
