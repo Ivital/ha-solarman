@@ -2,59 +2,25 @@
 
 Route implementations remain contract-compatible with app.py while HTTP
 ownership moves into this domain Blueprint.
+
+Shared application helpers are imported explicitly inside handlers.
 """
 from __future__ import annotations
 
-from flask import Blueprint
-from .app import *
+import os
+import re
+from datetime import timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pymysql
+from flask import Blueprint, abort, jsonify, request
 
 
-_HANDLER_NAMES = frozenset((
-    "solar_calendar",
-    "weather_source_status",
-    "weather_history",
-    "solar_resource",
-    "pv_engineering_profile",
-    "solar_poa",
-    "solar_poa_optimize",
-    "solar_pv_comparison",
-    "solar_pv_topology_history",
-    "solar_poa_multiyear",
-    "solar_poa_compare",
-    "independent_pv_forecast_accuracy",
-    "independent_pv_forecast",
-    "solar_forecast",
-    "history_range"
-))
 blueprint = Blueprint("rakurs_weather_pv_api", __name__)
 
 
-def _sync_weather_pv_helpers():
-    """Use current app-level helpers so direct tests can monkeypatch them."""
-    from . import app as legacy_app
-
-    for name in tuple(globals()):
-        if name in _HANDLER_NAMES or name in {
-            "blueprint",
-            "register",
-            "_sync_weather_pv_helpers",
-            "_domain_route",
-        }:
-            continue
-        if name in vars(legacy_app):
-            globals()[name] = getattr(legacy_app, name)
-
-
-def _domain_route(name):
-    def dispatch(*args, **kwargs):
-        _sync_weather_pv_helpers()
-        return globals()[name](*args, **kwargs)
-
-    dispatch.__name__ = name
-    return dispatch
-
-
 def solar_calendar():
+    from .app import datetime, parallel_registered_devices, rows, serialize
     month = request.args.get("month", "")
     if not re.fullmatch(r"(?:19|20)\d{2}-(?:0[1-9]|1[0-2])", month):
         abort(400, description="Некоректний місяць")
@@ -140,6 +106,7 @@ def weather_source_status():
     return jsonify(result)
 
 def weather_history():
+    from .app import datetime
     import sqlite3
     from .weather_history import report
     period=request.args.get("period","day")
@@ -158,6 +125,7 @@ def weather_history():
         return jsonify({"state":"unavailable","source":"NASA POWER","buckets":[]})
 
 def solar_resource():
+    from .app import datetime
     import sqlite3
     from .solar_resource import report
     period=request.args.get("period","day")
@@ -180,6 +148,7 @@ def pv_engineering_profile():
     return jsonify(public_profile())
 
 def solar_poa():
+    from .app import datetime
     import sqlite3
     from .solar_resource import scenario_parameters,scenario_report
     period=request.args.get("period","day")
@@ -205,6 +174,7 @@ def solar_poa():
         return jsonify({"state":"unavailable","buckets":[]})
 
 def solar_poa_optimize():
+    from .app import datetime
     import sqlite3
     from .solar_resource import optimization_parameters,optimization_report
     period=request.args.get("period","month")
@@ -225,6 +195,10 @@ def solar_poa_optimize():
         return jsonify({"state":"unavailable","arrays":[]})
 
 def solar_pv_comparison():
+    from .app import (
+        datetime, energy_profile_request, hourly_counter_rows, parallel_registered_devices,
+        profile_bounds, profile_counter_rows, pv_resource_comparison, serialize,
+    )
     import sqlite3
     from .solar_resource import optimization_parameters,hourly_potential
     from .pv_profile import arguments
@@ -268,6 +242,10 @@ def solar_pv_comparison():
 
 def solar_pv_topology_history():
     """Fixed installed-topology reference; separate from editable scenarios."""
+    from .app import (
+        LOGGER, datetime, energy_profile_request, hourly_counter_batch_rows,
+        parallel_registered_devices, profile_bounds, pv_resource_comparison, serialize,
+    )
     import sqlite3
     from . import pv_topology_forecast as tf, pv_profile as pv, solar_forecast as weather
     day,period=energy_profile_request()
@@ -360,6 +338,10 @@ def solar_poa_compare():
         return jsonify({"state":"unavailable","years":list(years)})
 
 def independent_pv_forecast_accuracy():
+    from .app import (
+        datetime, energy_profile_request, hourly_counter_rows, parallel_registered_devices,
+        profile_bounds, pv_forecast_accuracy_report, serialize,
+    )
     from .pv_forecast import forecast_history_details,LEAD_BANDS
     day,period=energy_profile_request()
     if period!="day":abort(400,description="Оцінка прогнозу: лише доба")
@@ -403,6 +385,11 @@ def solar_forecast():
 
 def history_range():
     """Bounded historical export, preserving the selected Deye device."""
+    from .app import (
+        FIELD_HISTORY_KEYS, LOGGER, MAX_HISTORY, chart_payload, checked_key, checked_utc,
+        compact_common_history, field_history_device, field_history_payload, one, open_db,
+        parallel_registered_devices, rows, selected_overview_device_id, serialize, timed_stage,
+    )
     key = checked_key()
     start = checked_utc("start")
     end = checked_utc("end")
@@ -512,91 +499,91 @@ def history_range():
 blueprint.add_url_rule(
     "/api/v1/solar/calendar",
     endpoint="solar_calendar",
-    view_func=_domain_route("solar_calendar"),
+    view_func=solar_calendar,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/status",
     endpoint="weather_source_status",
-    view_func=_domain_route("weather_source_status"),
+    view_func=weather_source_status,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/history",
     endpoint="weather_history",
-    view_func=_domain_route("weather_history"),
+    view_func=weather_history,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/solar",
     endpoint="solar_resource",
-    view_func=_domain_route("solar_resource"),
+    view_func=solar_resource,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/pv-profile",
     endpoint="pv_engineering_profile",
-    view_func=_domain_route("pv_engineering_profile"),
+    view_func=pv_engineering_profile,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/poa",
     endpoint="solar_poa",
-    view_func=_domain_route("solar_poa"),
+    view_func=solar_poa,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/poa/optimize",
     endpoint="solar_poa_optimize",
-    view_func=_domain_route("solar_poa_optimize"),
+    view_func=solar_poa_optimize,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/pv-comparison",
     endpoint="solar_pv_comparison",
-    view_func=_domain_route("solar_pv_comparison"),
+    view_func=solar_pv_comparison,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/pv-topology-history",
     endpoint="solar_pv_topology_history",
-    view_func=_domain_route("solar_pv_topology_history"),
+    view_func=solar_pv_topology_history,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/poa/multiyear",
     endpoint="solar_poa_multiyear",
-    view_func=_domain_route("solar_poa_multiyear"),
+    view_func=solar_poa_multiyear,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/poa/compare",
     endpoint="solar_poa_compare",
-    view_func=_domain_route("solar_poa_compare"),
+    view_func=solar_poa_compare,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/pv-forecast/accuracy",
     endpoint="independent_pv_forecast_accuracy",
-    view_func=_domain_route("independent_pv_forecast_accuracy"),
+    view_func=independent_pv_forecast_accuracy,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/weather/pv-forecast",
     endpoint="independent_pv_forecast",
-    view_func=_domain_route("independent_pv_forecast"),
+    view_func=independent_pv_forecast,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/solar-forecast",
     endpoint="solar_forecast",
-    view_func=_domain_route("solar_forecast"),
+    view_func=solar_forecast,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/history/range",
     endpoint="history_range",
-    view_func=_domain_route("history_range"),
+    view_func=history_range,
     methods=["GET"],
 )
 

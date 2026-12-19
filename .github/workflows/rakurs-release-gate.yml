@@ -17,7 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      browser_required: ${{ steps.browser_scope.outputs.required }}
+      browser_required: ${{ steps.release_scope.outputs.browser_required }}
+      backend_required: ${{ steps.release_scope.outputs.backend_required }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -38,19 +39,26 @@ jobs:
             python -m pip install -r deploy/rakurs/standalone/requirements.txt
             bash tests/run_rakurs_import_queue_mysql.sh
           fi
-      - name: Detect changes requiring browser integration
-        id: browser_scope
+      - name: Detect changes requiring full regression and browser integration
+        id: release_scope
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           changed=$(git diff --name-only "$PR_BASE_SHA"...HEAD)
-          if grep -Eq '^(deploy/rakurs/standalone/(static/|templates/)|tests/test_rakurs_import_job_browser\.py$|tests/test_rakurs_v7_app_e2e\.py$|tests/test_rakurs_v86_10_live_refresh\.py$|\.github/workflows/rakurs-release-gate\.yml$)' <<< "$changed"; then
-            echo "required=true" >> "$GITHUB_OUTPUT"
+          if grep -Eq '^(deploy/rakurs/standalone/(app\.py|[^/]+_blueprint\.py)|\.github/workflows/rakurs-release-gate\.yml)$' <<< "$changed"; then
+            echo "backend_required=true" >> "$GITHUB_OUTPUT"
+            echo "browser_required=true" >> "$GITHUB_OUTPUT"
           else
-            echo "required=false" >> "$GITHUB_OUTPUT"
+            echo "backend_required=false" >> "$GITHUB_OUTPUT"
+            if grep -Eq '^(deploy/rakurs/standalone/(static/|templates/)|tests/test_rakurs_import_job_browser\.py$|tests/test_rakurs_v7_app_e2e\.py$|tests/test_rakurs_v86_10_live_refresh\.py$)' <<< "$changed"; then
+              echo "browser_required=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "browser_required=false" >> "$GITHUB_OUTPUT"
+            fi
           fi
   regression:
-    if: github.event_name != 'pull_request'
+    needs: changed-files
+    if: ${{ always() && (github.event_name != 'pull_request' || (needs.changed-files.result == 'success' && needs.changed-files.outputs.backend_required == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

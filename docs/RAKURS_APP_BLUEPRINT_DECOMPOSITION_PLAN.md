@@ -10,19 +10,20 @@ layout.
 
 ## Current route contract
 
-The current source contains **98 explicitly decorated routes**. The implicit
-Flask `static` route is excluded. This baseline is guarded by
-`tests/test_rakurs_route_contract.py`.
+The runtime exposes **98 non-static route/method pairs**, including 79 routes
+owned by seven domain Blueprints. The contract and direct handler ownership
+are guarded by `tests/test_rakurs_route_contract.py`.
 
 ## Migration rules
 
 1. Keep `deploy.rakurs.standalone.app.app` as the compatibility entry point.
-2. Move one bounded domain per release.
+2. Group related changes into reviewable releases with full regression coverage.
 3. Preserve endpoint names, decorators, methods, status codes, headers, error
    mapping, and `g`/cache instrumentation.
 4. Move HTTP orchestration first; keep existing SQL/query modules unchanged.
-5. Run the route guard, Python/JS tests, Nginx CI, security DB CI, and browser
-   gate for every migrated slice.
+5. Run the route guard and full Python/JS and browser regression in GitHub
+   Actions before merging changes to `app.py` or domain Blueprints; run the
+   infrastructure gate on main.
 
 ## Target layout
 
@@ -56,24 +57,35 @@ dependency wiring, and Blueprint registration. All route contracts remain
 unchanged and the existing runtime layout deploys without special cases.
 
 
-## Implementation status (GitHub main `6677270551fd069613d68adb7e9f5166d6ff2b33`)
+## Implementation status
 
-The route ownership migration is complete. The runtime contract still exposes
-98 non-static route/method pairs, guarded by `tests/test_rakurs_route_contract.py`.
-All seven domain Blueprints register their routes; `app.py` has no direct route
-decorators and is now 4,615 lines.
+The initial route migration is complete: all 79 application-domain routes
+are implemented by seven dedicated Blueprint modules. `app.py` has no direct
+route decorators and the 98-route runtime contract is unchanged.
 
-The remaining work is the dependency cleanup after moving the routes:
+### Explicit dependency phase
 
-1. Replace the six Blueprint modules' `from .app import *` imports and runtime
-   helper synchronization with an explicit shared dependency interface. The
-   alerts/events Blueprint also calls shared helpers through `app.py`.
-2. Move direct tests from `app.py` compatibility delegates to their owning
-   Blueprint modules. There are currently 74 delegates; remove each one after
-   its callers have migrated. The `events()` bridge has a forwarding contract
-   test while it remains in place.
-3. Reduce `app.py` to application setup, middleware, shared dependencies, and
-   Blueprint registration without changing the frozen route contract.
+All seven Blueprints now register their own handler functions directly.
+The six wildcard imports from `app.py` and the runtime synchronization of
+Blueprint module globals have been removed. Standard-library and Flask
+imports are explicit; the shared application helpers used by each handler
+are named in local imports. These imports resolve at call time, preserving
+the existing test patch points without changing shared module state.
 
-Keep each dependency and test migration bounded by domain, and run the existing
-GitHub Actions checks for each change.
+The 74 compatibility delegates in `app.py` remain as simple forwards while
+existing callers migrate. This phase makes the next extraction safe and
+reviewable; the shared database, cache, validation, analytics and archive
+helpers are still implemented in `app.py`.
+
+### Remaining work
+
+1. Inventory the callers of the 74 delegates, migrate direct tests to their
+   route owners, and retire the delegates with no remaining callers.
+2. Extract shared services by responsibility (database access, cache and
+   instrumentation, validation/serialization, analytics and archive reads),
+   preserving explicitly identified patch points during each move.
+3. Update the runtime file inventory for new modules and keep deployment,
+   authorization, SQL and API behavior covered by the release gates.
+
+The goal remains an `app.py` containing application construction, middleware,
+error mapping, dependency wiring and Blueprint registration.

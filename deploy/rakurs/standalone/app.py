@@ -491,9 +491,8 @@ def current_selected_signal_rows(device_id, keys=None):
     return result
 def index(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import core_blueprint as module
-    module._sync_core_helpers()
-    return module.index(*args, **kwargs)
+    from .core_blueprint import index as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 # Standalone HTML snapshot sourced from the same MySQL device as the overview.
 DEYE_SUMMARY = (
@@ -516,15 +515,13 @@ def _display_decimal(value):
     return str(value)
 def deye_snapshot(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import core_blueprint as module
-    module._sync_core_helpers()
-    return module.deye_snapshot(*args, **kwargs)
+    from .core_blueprint import deye_snapshot as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def deye_modbus_snapshot(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import core_blueprint as module
-    module._sync_core_helpers()
-    return module.deye_modbus_snapshot(*args, **kwargs)
+    from .core_blueprint import deye_modbus_snapshot as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 @lru_cache(maxsize=1)
 def catalog_data():
@@ -532,9 +529,8 @@ def catalog_data():
         return json.load(source)
 def catalog(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import core_blueprint as module
-    module._sync_core_helpers()
-    return module.catalog(*args, **kwargs)
+    from .core_blueprint import catalog as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def collector_health():
     """Distinguish a running probe from decoded, verified system telemetry."""
@@ -656,9 +652,8 @@ def status_inventory():
     return (devices, signals, sample)
 def status(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import core_blueprint as module
-    module._sync_core_helpers()
-    return module.status(*args, **kwargs)
+    from .core_blueprint import status as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def signal_catalog_rows(legacy=False):
     # V76: measured scalar existence probe avoids the costly semi-join plan.
@@ -670,15 +665,13 @@ def signal_catalog_rows(legacy=False):
                 " ORDER BY s.label_uk,s.signal_key,s.unit LIMIT 500")
 def signals(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import core_blueprint as module
-    module._sync_core_helpers()
-    return module.signals(*args, **kwargs)
+    from .core_blueprint import signals as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_comparison(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_comparison(*args, **kwargs)
+    from .parallel_blueprint import parallel_comparison as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 # Sample statistics deliberately not integrated over time. Only exact timestamps
 # enter comparisons; no inferred DC/AC efficiency or string-fault diagnosis.
@@ -898,16 +891,14 @@ def materialized_daily_report(kind,day,devices=None):
     return report
 def inverter_analytics(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.inverter_analytics(*args, **kwargs)
+    from .parallel_blueprint import inverter_analytics as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 LOAD_KEYS = ("load_power", "load_consumption_l1_power", "load_consumption_l2_power", "load_consumption_l3_power")
 def load_profile(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.load_profile(*args, **kwargs)
+    from .grid_load_blueprint import load_profile as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 GRID_ANALYSIS_SIGNALS = (
     ("grid_l1_voltage", "В", "V"), ("grid_l2_voltage", "В", "V"),
@@ -919,27 +910,23 @@ GRID_ANALYSIS_SIGNALS = (
 OVERVIEW_GRID_KEYS = tuple(key for key, _, _ in GRID_ANALYSIS_SIGNALS[:4])
 def load_phase_history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.load_phase_history(*args, **kwargs)
+    from .grid_load_blueprint import load_phase_history as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def load_phase_frame(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.load_phase_frame(*args, **kwargs)
+    from .grid_load_blueprint import load_phase_frame as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def grid_ct_evidence(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.grid_ct_evidence(*args, **kwargs)
+    from .grid_load_blueprint import grid_ct_evidence as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def grid_day(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.grid_day(*args, **kwargs)
+    from .grid_load_blueprint import grid_day as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def grid_plot(result, frames):
     verified = result.get("scope")=="grid_wide_frame_v1"
@@ -1049,11 +1036,8 @@ def module_sample_issue(row):
     return None
 def battery_history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import battery_blueprint as module
-    for helper in ("bms_archive_master", "checked_utc", "rows", "one", "serialize", "request", "abort", "jsonify", "selected_overview_device_id", "bms_latest_records", "module_sample_issue"):
-        if helper in globals():
-            setattr(module, helper, globals()[helper])
-    return module.battery_history(*args, **kwargs)
+    from .battery_blueprint import battery_history as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 
 def bms_latest_records(device_id,pattern,limit):
@@ -1087,11 +1071,8 @@ def bms_latest_records(device_id,pattern,limit):
     return samples,[r['signal_key'] for r in catalog]
 def bms_cells(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import battery_blueprint as module
-    for helper in ("bms_archive_master", "checked_utc", "rows", "serialize", "request", "abort", "jsonify", "selected_overview_device_id", "bms_latest_records", "module_sample_issue"):
-        if helper in globals():
-            setattr(module, helper, globals()[helper])
-    return module.bms_cells(*args, **kwargs)
+    from .battery_blueprint import bms_cells as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 
 def bms_report_history(*args, **kwargs):
@@ -1255,9 +1236,8 @@ def physical_metadata_reports(device_id,keys):
     return result
 def latest(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import core_blueprint as module
-    module._sync_core_helpers()
-    return module.latest(*args, **kwargs)
+    from .core_blueprint import latest as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def checked_key():
     key = request.args.get("key", "")
@@ -1504,9 +1484,8 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
                        bucket_seconds=bucket_us/1000000))
 def history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import core_blueprint as module
-    module._sync_core_helpers()
-    return module.history(*args, **kwargs)
+    from .core_blueprint import history as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 ENERGY_COUNTERS = ("pv_energy_total", "load_energy_total", "grid_import_total",
                    "grid_export_total", "battery_charge_total", "battery_discharge_total")
@@ -1724,9 +1703,8 @@ def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=F
     return ce.profile(devices,buckets,cutoff,result,errors,period,day.date().isoformat(),compare)
 def energy_profile(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.energy_profile(*args, **kwargs)
+    from .grid_load_blueprint import energy_profile as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 BALANCE_CHANNELS=("pv1","pv2",*ENERGY_COUNTERS[1:])
 
@@ -1938,15 +1916,13 @@ def bounded_site_counter_balance(day,period):
     return {"period":period,"date":day.date().isoformat(),**report}
 def energy_hour_boundaries(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.energy_hour_boundaries(*args, **kwargs)
+    from .grid_load_blueprint import energy_hour_boundaries as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def energy_balance(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.energy_balance(*args, **kwargs)
+    from .grid_load_blueprint import energy_balance as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 BATTERY_COUNTERS=("battery_charge_total","battery_discharge_total")
 BATTERY_STATS=("battery_soc","battery_soh","battery_temperature","battery_power","battery_voltage","battery_current")
@@ -2132,17 +2108,8 @@ def battery_period_rollup_view(devices,day,period,capacity,detail_state="not_req
                 "common_energy_estimate":None,"daily_rows":[]}
 def battery_analytics(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import battery_blueprint as module
-    for name in (
-        "parallel_registered_devices", "battery_sample_rows",
-        "profile_counter_rows", "hourly_battery_sample_rows",
-        "hourly_counter_rows", "battery_analytics_report",
-        "battery_period_rollup_view", "open_db", "serialize",
-        "rows", "request", "abort", "jsonify",
-    ):
-        if name in globals():
-            setattr(module, name, globals()[name])
-    return module.battery_analytics(*args, **kwargs)
+    from .battery_blueprint import battery_analytics as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 
 # Advisory-only planning. No settings changes, live control or implicit forecast.
@@ -2246,16 +2213,8 @@ def night_plan(hours,params):
                        "excess_pv_kwh":spill,"end_soc":100*energy/capacity},"hours":trajectory}
 def battery_night_plan(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import battery_blueprint as module
-    for name in (
-        "parallel_registered_devices", "hourly_battery_sample_rows",
-        "hourly_counter_rows", "battery_sample_rows",
-        "profile_counter_rows", "open_db", "serialize",
-        "request", "abort", "jsonify", "night_history_profile",
-    ):
-        if name in globals():
-            setattr(module, name, globals()[name])
-    return module.battery_night_plan(*args, **kwargs)
+    from .battery_blueprint import battery_night_plan as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 
 # V62 screening thresholds, not manufacturer limits or fault diagnoses.
@@ -2570,9 +2529,8 @@ def anomaly_counter_inputs(day,buckets,devices,today,legacy=False):
             night_history_profile(day,buckets,primary,today,preloaded=baseline))
 def parallel_anomalies(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_anomalies(*args, **kwargs)
+    from .parallel_blueprint import parallel_anomalies as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 # Month heatmap: one metric per request, bounded SQL batches, real Kyiv hours.
 HEATMAP_METRICS={"pv":((1,"pv_energy_total"),(2,"pv_energy_total")),
@@ -2814,15 +2772,13 @@ def compact_heatmap_report(report):
             "members":members,"cells":packed}
 def energy_heatmap(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.energy_heatmap(*args, **kwargs)
+    from .grid_load_blueprint import energy_heatmap as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def hourly_balance(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.hourly_balance(*args, **kwargs)
+    from .grid_load_blueprint import hourly_balance as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def energy_period(anchor, period):
     local = anchor.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Kyiv"))
@@ -2908,51 +2864,43 @@ def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
     return out
 def energy(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.energy(*args, **kwargs)
+    from .grid_load_blueprint import energy as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def solar_calendar(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.solar_calendar(*args, **kwargs)
+    from .weather_pv_blueprint import solar_calendar as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def weather_source_status(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.weather_source_status(*args, **kwargs)
+    from .weather_pv_blueprint import weather_source_status as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def weather_history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.weather_history(*args, **kwargs)
+    from .weather_pv_blueprint import weather_history as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def solar_resource(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.solar_resource(*args, **kwargs)
+    from .weather_pv_blueprint import solar_resource as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def pv_engineering_profile(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.pv_engineering_profile(*args, **kwargs)
+    from .weather_pv_blueprint import pv_engineering_profile as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def solar_poa(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.solar_poa(*args, **kwargs)
+    from .weather_pv_blueprint import solar_poa as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def solar_poa_optimize(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.solar_poa_optimize(*args, **kwargs)
+    from .weather_pv_blueprint import solar_poa_optimize as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None):
     """Compare only complete UTC-aligned calendar intervals, not estimated losses."""
@@ -3037,27 +2985,23 @@ def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None
             "buckets":result}
 def solar_pv_comparison(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.solar_pv_comparison(*args, **kwargs)
+    from .weather_pv_blueprint import solar_pv_comparison as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def solar_pv_topology_history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.solar_pv_topology_history(*args, **kwargs)
+    from .weather_pv_blueprint import solar_pv_topology_history as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def solar_poa_multiyear(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.solar_poa_multiyear(*args, **kwargs)
+    from .weather_pv_blueprint import solar_poa_multiyear as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def solar_poa_compare(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.solar_poa_compare(*args, **kwargs)
+    from .weather_pv_blueprint import solar_poa_compare as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_location=None):
     """Provisional site totals on the intersection of exact hourly windows.
@@ -3190,27 +3134,23 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_ba
             "site":pv_site_accuracy(result,buckets,devices,predictions,now,diagnostics or {},site_location)}
 def independent_pv_forecast_accuracy(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.independent_pv_forecast_accuracy(*args, **kwargs)
+    from .weather_pv_blueprint import independent_pv_forecast_accuracy as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def independent_pv_forecast(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.independent_pv_forecast(*args, **kwargs)
+    from .weather_pv_blueprint import independent_pv_forecast as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def solar_forecast(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.solar_forecast(*args, **kwargs)
+    from .weather_pv_blueprint import solar_forecast as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def history_range(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import weather_pv_blueprint as module
-    module._sync_weather_pv_helpers()
-    return module.history_range(*args, **kwargs)
+    from .weather_pv_blueprint import history_range as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def battery_paired_day(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
@@ -3264,9 +3204,8 @@ def parallel_registered_devices(read_rows=None):
     return result
 def parallel_topology(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_topology(*args, **kwargs)
+    from .parallel_blueprint import parallel_topology as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_selected_device():
     key = request.args.get("device", "")
@@ -3413,9 +3352,8 @@ def engineering_csv_stream(sources,expected,read_page,clock=monotonic,deadline=N
     yield line(["export_end"]+[""]*(len(ENGINEERING_EXPORT_COLUMNS)-4)+[reason,expected,written])
 def engineering_archive_export(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import archive_modbus_blueprint as module
-    module._sync_archive_modbus_helpers()
-    return module.engineering_archive_export(*args, **kwargs)
+    from .archive_modbus_blueprint import engineering_archive_export as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 # Local-series diagnostics use actual stored records, never downsampled
 # chart points. The caller-selected threshold is diagnostic, not a universal
@@ -3472,51 +3410,43 @@ def archive_series_coverage(points,start,end,gap_seconds):
             "physical_verified":False,"expected_poll_count":None}
 def archive_series_coverage_route(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import archive_modbus_blueprint as module
-    module._sync_archive_modbus_helpers()
-    return module.archive_series_coverage_route(*args, **kwargs)
+    from .archive_modbus_blueprint import archive_series_coverage_route as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def archive_gap_report(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import archive_modbus_blueprint as module
-    module._sync_archive_modbus_helpers()
-    return module.archive_gap_report(*args, **kwargs)
+    from .archive_modbus_blueprint import archive_gap_report as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_site_rollup(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_site_rollup(*args, **kwargs)
+    from .parallel_blueprint import parallel_site_rollup as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_site_history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_site_history(*args, **kwargs)
+    from .parallel_blueprint import parallel_site_history as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_gen_history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_gen_history(*args, **kwargs)
+    from .parallel_blueprint import parallel_gen_history as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_mppt_yield(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_mppt_yield(*args, **kwargs)
+    from .parallel_blueprint import parallel_mppt_yield as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_mppt_history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_mppt_history(*args, **kwargs)
+    from .parallel_blueprint import parallel_mppt_history as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_archive_frame(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_archive_frame(*args, **kwargs)
+    from .parallel_blueprint import parallel_archive_frame as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 # Read-only live projection of commissioned physical fields. No synthetic archive
 # rows and no assumption that external CT reports are independent site totals.
@@ -3726,9 +3656,8 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
                     and not r["signal_key"].startswith("bms_")]
 def parallel_snapshot(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_snapshot(*args, **kwargs)
+    from .parallel_blueprint import parallel_snapshot as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def annotate_freshness(sample, now_utc):
     if sample.get("ingest_source")=="rakurs_verified_decoder" and sample.get("quality")=="good":
@@ -3746,21 +3675,18 @@ def annotate_freshness(sample, now_utc):
         sample["freshness_state"] = "unknown"
 def parallel_device_latest(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_device_latest(*args, **kwargs)
+    from .parallel_blueprint import parallel_device_latest as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_device_events(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_device_events(*args, **kwargs)
+    from .parallel_blueprint import parallel_device_events as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_device_history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_device_history(*args, **kwargs)
+    from .parallel_blueprint import parallel_device_history as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 POLL_UID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
@@ -3901,9 +3827,8 @@ def latest_physical_read(device, now):
             "freshness_state":freshness}
 def parallel_live_health(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_live_health(*args, **kwargs)
+    from .parallel_blueprint import parallel_live_health as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def archived_candidate_review(device, cycle_id):
     """Reconstruct an exact V64 cycle from MySQL and verify saved fingerprints."""
@@ -3968,21 +3893,18 @@ def archived_candidate_review(device, cycle_id):
     return candidate_cycle_review(polls)
 def parallel_candidate_review(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_candidate_review(*args, **kwargs)
+    from .parallel_blueprint import parallel_candidate_review as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_wide_review(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_wide_review(*args, **kwargs)
+    from .parallel_blueprint import parallel_wide_review as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_live_polls(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_live_polls(*args, **kwargs)
+    from .parallel_blueprint import parallel_live_polls as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def latest_raw_register_rows(device_id):
     # The catalog bounds the number of indexed point lookups regardless of
@@ -4009,27 +3931,23 @@ def latest_raw_register_rows(device_id):
         (catalog,device_id))
 def parallel_raw_latest(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_raw_latest(*args, **kwargs)
+    from .parallel_blueprint import parallel_raw_latest as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_live_raw(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_live_raw(*args, **kwargs)
+    from .parallel_blueprint import parallel_live_raw as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_live_bits(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_live_bits(*args, **kwargs)
+    from .parallel_blueprint import parallel_live_bits as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def parallel_live_frames(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_live_frames(*args, **kwargs)
+    from .parallel_blueprint import parallel_live_frames as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 # Site-specific explanations, not new decoder rules. Coverage remains an
 # evidence partition; applicability is a separate, non-destructive annotation.
@@ -4124,9 +4042,8 @@ def annotate_modbus_availability(data,device):
     return counts
 def parallel_device_modbus(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import parallel_blueprint as module
-    module._sync_parallel_helpers()
-    return module.parallel_device_modbus(*args, **kwargs)
+    from .parallel_blueprint import parallel_device_modbus as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def modbus_inventory_response(device, selected):
     """Both register views use the same underlying device and annotation contract."""
@@ -4145,9 +4062,8 @@ def modbus_inventory_response(device, selected):
         verified_only=False,aggregate_verified=False,aggregation_verified=False)))
 def modbus_extended_day(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import archive_modbus_blueprint as module
-    module._sync_archive_modbus_helpers()
-    return module.modbus_extended_day(*args, **kwargs)
+    from .archive_modbus_blueprint import modbus_extended_day as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 def latest_modbus_fields(device_id,*,field_key=None):
     """Indexed exact latest-row lookup; preserve legacy records but label provenance.
@@ -4294,9 +4210,8 @@ def grid_protection_comparisons(slots):
     return result
 def grid_protection_settings(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import grid_load_blueprint as module
-    module._sync_grid_load_helpers()
-    return module.grid_protection_settings(*args, **kwargs)
+    from .grid_load_blueprint import grid_protection_settings as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 # Exact commissioned field addresses, not an alternative source of live status.
 DEVICE_DIAGNOSTIC_FIELDS = {
@@ -4415,9 +4330,8 @@ def device_diagnostic_fields(records, device, scope):
     return result
 def device_diagnostics(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import archive_modbus_blueprint as module
-    module._sync_archive_modbus_helpers()
-    return module.device_diagnostics(*args, **kwargs)
+    from .archive_modbus_blueprint import device_diagnostics as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 # TOU is an observed configuration, not a forecast of grid availability.
 TOU_SETTINGS_KEYS = tuple(f"p3_{n:04d}" for n in (17,21,27,28,29,33,34,35,43,45,46,47,48,*range(65,96),161))
@@ -4578,9 +4492,8 @@ def modbus_catalog_counts(fields):
     return {"field_count":len(fields),"unique_field_addresses":len(addresses)}
 def modbus_fields(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from . import archive_modbus_blueprint as module
-    module._sync_archive_modbus_helpers()
-    return module.modbus_fields(*args, **kwargs)
+    from .archive_modbus_blueprint import modbus_fields as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 # Administrative configuration writes are restricted to dedicated config
 # tables; the web service never writes measurement or Modbus register tables.

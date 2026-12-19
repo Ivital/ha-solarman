@@ -2,54 +2,28 @@
 
 Route implementations remain contract-compatible with app.py while HTTP
 ownership moves into this domain Blueprint.
+
+Shared application helpers are imported explicitly inside handlers.
 """
 from __future__ import annotations
 
-from flask import Blueprint
-from .app import *
+from datetime import timedelta
+
+import pymysql
+from flask import Blueprint, abort, jsonify, request
 
 
-_HANDLER_NAMES = frozenset((
-    "engineering_archive_export",
-    "archive_series_coverage_route",
-    "archive_gap_report",
-    "modbus_extended_day",
-    "device_diagnostics",
-    "modbus_fields"
-))
 blueprint = Blueprint("rakurs_archive_modbus_api", __name__)
 
 
-def _sync_archive_modbus_helpers():
-    """Use current app-level helpers so direct tests can monkeypatch them."""
-    from . import app as legacy_app
-
-    for name in tuple(globals()):
-        if name in _HANDLER_NAMES or name in {
-            "blueprint",
-            "register",
-            "_sync_archive_modbus_helpers",
-            "_domain_route",
-        }:
-            continue
-        if name in vars(legacy_app):
-            globals()[name] = getattr(legacy_app, name)
-
-    for name in ["_acquire_engineering_export_lock","_release_engineering_export_lock"]:
-        if name in vars(legacy_app):
-            globals()[name] = getattr(legacy_app, name)
-
-
-def _domain_route(name):
-    def dispatch(*args, **kwargs):
-        _sync_archive_modbus_helpers()
-        return globals()[name](*args, **kwargs)
-
-    dispatch.__name__ = name
-    return dispatch
-
-
 def engineering_archive_export():
+    from .app import (
+        ENGINEERING_EXPORT_LIMIT, ENGINEERING_EXPORT_PAGE, ENGINEERING_EXPORT_SECONDS,
+        FIELD_HISTORY_KEYS, KEY_RE, LOGGER, _acquire_engineering_export_lock,
+        _release_engineering_export_lock, archive_signal_evidence, checked_utc,
+        engineering_csv_stream, field_history_payload, monotonic, open_db,
+        parallel_registered_devices, serialize,
+    )
     from flask import Response
     if request.method!="GET":abort(405)
     start,end=checked_utc("start"),checked_utc("end")
@@ -162,6 +136,11 @@ def engineering_archive_export():
         raise
 
 def archive_series_coverage_route():
+    from .app import (
+        ARCHIVE_COVERAGE_MAX_HOURS, ARCHIVE_COVERAGE_MAX_ROWS, FIELD_HISTORY_KEYS, LOGGER,
+        archive_series_coverage, checked_key, checked_utc, conn, field_history_device,
+        field_history_payload, rows, selected_overview_device_id, serialize,
+    )
     key=checked_key()
     start,end=checked_utc("start"),checked_utc("end")
     raw_threshold=request.args.get("gap_seconds","120")
@@ -203,6 +182,7 @@ def archive_series_coverage_route():
             db.rollback()
 
 def archive_gap_report():
+    from .app import LOGGER, checked_utc, open_db, parallel_registered_devices, serialize
     from .archive_integrity import load, MAX_WINDOW
     start,end=checked_utc("start"),checked_utc("end")
     if not start<end<=start+MAX_WINDOW:
@@ -214,6 +194,10 @@ def archive_gap_report():
         return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable","gaps":[],"batches":[]})
 
 def modbus_extended_day():
+    from .app import (
+        LOGGER, conn, datetime, parallel_registered_devices, parallel_selected_device,
+        serialize,
+    )
     from .archive_integrity import channel_day
     device = parallel_selected_device()
     try:
@@ -234,6 +218,9 @@ def modbus_extended_day():
         return jsonify(dict(state="unavailable",reason="archive_read_or_budget_unavailable"))
 
 def device_diagnostics():
+    from .app import (
+        device_diagnostic_fields, latest_modbus_fields, parallel_selected_device, serialize,
+    )
     scope=request.args.get("scope","inverter")
     if scope not in ("inverter","bms"):
         abort(400,description="Некоректна область діагностики")
@@ -251,6 +238,10 @@ def device_diagnostics():
         control_commands=False)))
 
 def modbus_fields():
+    from .app import (
+        modbus_catalog_counts, modbus_inventory_response, parallel_registered_devices, rows,
+        selected_overview_device_id,
+    )
     if request.args.get("summary")=="1":
         fields=rows("SELECT registers_json FROM rakurs_modbus_fields")
         return jsonify({"data_source":"mysql","catalog":modbus_catalog_counts(fields)})
@@ -262,37 +253,37 @@ def modbus_fields():
 blueprint.add_url_rule(
     "/api/v1/archive/engineering.csv",
     endpoint="engineering_archive_export",
-    view_func=_domain_route("engineering_archive_export"),
+    view_func=engineering_archive_export,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/archive/series-coverage",
     endpoint="archive_series_coverage_route",
-    view_func=_domain_route("archive_series_coverage_route"),
+    view_func=archive_series_coverage_route,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/archive/gaps",
     endpoint="archive_gap_report",
-    view_func=_domain_route("archive_gap_report"),
+    view_func=archive_gap_report,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/modbus/extended-day",
     endpoint="modbus_extended_day",
-    view_func=_domain_route("modbus_extended_day"),
+    view_func=modbus_extended_day,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/device/diagnostics",
     endpoint="device_diagnostics",
-    view_func=_domain_route("device_diagnostics"),
+    view_func=device_diagnostics,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/modbus-fields",
     endpoint="modbus_fields",
-    view_func=_domain_route("modbus_fields"),
+    view_func=modbus_fields,
     methods=["GET"],
 )
 

@@ -1,10 +1,10 @@
-"""Battery-domain Blueprint for small, read-only API handlers."""
-from datetime import datetime
-from flask import Blueprint, abort, jsonify
+"""Battery-domain Blueprint for read-only API handlers."""
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
 
-# The advanced handlers are copied here while the app module still owns their
-# shared read helpers; app.py imports this module only after definitions exist.
-from .app import *
+import pymysql
+from flask import Blueprint, abort, jsonify, request
 
 
 blueprint = Blueprint("rakurs_battery_api", __name__)
@@ -16,9 +16,8 @@ def battery_engineering_profile():
 
 
 def battery_paired_day():
-    import pymysql
     from .archive_integrity import channel_day
-    from . import app as legacy_app
+    from .app import LOGGER, conn, parallel_registered_devices, serialize
     from flask import request
 
     try:
@@ -29,14 +28,14 @@ def battery_paired_day():
         abort(400, description="Оберіть добу для статистики АКБ")
     try:
         report = channel_day(
-            legacy_app.conn(),
-            legacy_app.parallel_registered_devices(),
+            conn(),
+            parallel_registered_devices(),
             day,
             battery=True,
         )
-        return jsonify(legacy_app.serialize({"data_source": "mysql", **report}))
+        return jsonify(serialize({"data_source": "mysql", **report}))
     except (pymysql.MySQLError, TimeoutError, ValueError, TypeError, KeyError, ArithmeticError):
-        legacy_app.LOGGER.warning("Paired battery day unavailable")
+        LOGGER.warning("Paired battery day unavailable")
         return jsonify({
             "state": "unavailable",
             "reason": "archive_read_or_budget_unavailable",
@@ -47,10 +46,10 @@ def bms_report_history():
     from decimal import Decimal
     import re
     from flask import abort, jsonify, request
-    from . import app as legacy_app
+    from .app import bms_archive_master, checked_utc, rows, serialize
     """Exact stored MASTER reports; no inferred transitions, alarm meanings or SOH."""
-    master=legacy_app.bms_archive_master()
-    start,end=legacy_app.checked_utc("start"),legacy_app.checked_utc("end")
+    master=bms_archive_master()
+    start,end=checked_utc("start"),checked_utc("end")
     if not 0 < (end-start).total_seconds() <= 25*3600:
         abort(400,description="Оберіть інтервал до 25 годин")
     field=request.args.get("field","")
@@ -60,7 +59,7 @@ def bms_report_history():
     # Fetch a bounded, newest-first sample inventory. Rejected samples are
     # retained as gaps, rather than carrying an earlier valid word forward.
     limit=12000
-    data=legacy_app.rows(
+    data=rows(
         "SELECT /*+ MAX_EXECUTION_TIME(2500) */ m.observed_at_utc,m.value_decimal,m.value_text,"
         "e.frame_id,e.poll_id,e.mapping_revision,"
         "CASE WHEN m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
@@ -109,13 +108,19 @@ def bms_report_history():
                        "mapping_revision":r["mapping_revision"] if value is not None else None})
     # Render bounded actual observations: first/last, code changes and rejected
     # boundaries. Full samples are exported; a code is not an alarm diagnosis.
-    return jsonify(legacy_app.serialize(dict(method="bms_report_history_v1",source_slot=1,device_key=master["device_key"],
+    return jsonify(serialize(dict(method="bms_report_history_v1",source_slot=1,device_key=master["device_key"],
         field=field,address=address,unit="А·год" if field=="p3_0161" else "",
         start=start,end=end,points=points,observed=len(points),rejected=rejected,truncated=truncated,
         physical_meaning_verified=False,control_commands=False)))
 
 
 def battery_analytics():
+    from .app import (
+        BATTERY_COUNTERS, LOGGER, battery_analytics_report, battery_counter_comparison,
+        battery_period_rollup_view, battery_sample_rows, energy_profile_request,
+        hourly_battery_sample_rows, hourly_counter_rows, open_db, parallel_registered_devices,
+        profile_bounds, profile_counter_rows, serialize,
+    )
     day,period=energy_profile_request()
     raw=request.args.get("capacity_kwh","")
     try:
@@ -206,11 +211,11 @@ def battery_analytics():
 
 
 # Advisory-only planning. No settings changes, live control or implicit forecast.
-NIGHT_HISTORY_DAYS=7
-NIGHT_MIN_HISTORY=3
-
-
 def battery_night_plan():
+    from .app import (
+        NIGHT_MIN_HISTORY, energy_profile_request, night_history_bounds, night_history_profile, night_plan,
+        open_db, parallel_registered_devices, profile_bounds, serialize, tou_archive_report,
+    )
     import math
     from .pv_forecast import peek_forecast, planning_energy
     day,period=energy_profile_request()
@@ -363,22 +368,8 @@ def battery_night_plan():
             **({"counter_scope":"branch_gross_sum","physical_scope_verified":False,"aggregation_verified":False,"source_slots":[1,2]} if branch else {}),**night_plan(hours,params)}))
 
 
-
-
-# V62 screening thresholds, not manufacturer limits or fault diagnoses.
-ANOMALY_RULES={
-    "balance_residual":{"absolute":Decimal("0.5"),"relative":Decimal("0.10"),"unit":"kWh"},
-    "shared_counter_difference":{"absolute":Decimal("0.1"),"relative":Decimal("0.05"),"unit":"kWh"},
-    "mppt_power_residual":{"absolute":Decimal("0.2"),"relative":Decimal("0.10"),"unit":"kW"},
-    "pv_sum_residual":{"absolute":Decimal("0.3"),"relative":Decimal("0.10"),"unit":"kW"},
-    "pv_pair_difference":{"absolute":Decimal("1"),"relative":Decimal("0.50"),"unit":"kW"},
-    "soc_pair_difference":{"absolute":Decimal("5"),"relative":Decimal("0"),"unit":"percentage_points"},
-    "load_above_history":{"absolute":Decimal("1"),"relative":Decimal("1"),"unit":"kWh"},
-}
-ANOMALY_SAMPLE_KEYS=(*INVERTER_ANALYTICS_KEYS,"battery_soc")
-
-
 def battery_history():
+    from .app import CELL_FRAME_PATTERN, bms_archive_master, checked_utc, one, rows, serialize
     master=bms_archive_master()
     device_id=master["id"]
     scope=dict(source_slot=1,device_key=master["device_key"],module_identity_verified=False)
@@ -423,6 +414,10 @@ def battery_history():
 
 def bms_cells():
     """Stored cell-level readings only, independent of the generic signal list limit."""
+    from .app import (
+        CELL_KEY, MODULE_FIELDS, MODULE_KEY, bms_archive_master, bms_latest_records,
+        module_sample_issue, selected_overview_device_id, serialize,
+    )
     scope=request.args.getlist("scope")
     if scope and scope!=["modules-v1"]:
         abort(400,description="Невідомий режим архіву BMS")
@@ -457,8 +452,8 @@ def bms_cells():
 
 
 def battery_tou_settings():
-    from . import app as legacy_app
-    return jsonify(legacy_app.serialize(legacy_app.tou_archive_report()))
+    from .app import serialize, tou_archive_report
+    return jsonify(serialize(tou_archive_report()))
 
 
 blueprint.add_url_rule(
@@ -467,88 +462,49 @@ blueprint.add_url_rule(
     view_func=bms_report_history,
     methods=["GET"],
 )
-def _sync_battery_helpers():
-    from . import app as legacy_app
-
-    for name in (
-        "bms_archive_master", "checked_utc", "rows", "one", "serialize",
-        "request", "abort", "jsonify", "selected_overview_device_id",
-        "bms_latest_records", "module_sample_issue",
-        "parallel_registered_devices",
-    ):
-        if name in vars(legacy_app):
-            globals()[name] = getattr(legacy_app, name)
-
-
-def _battery_route(name):
-    def dispatch(*args, **kwargs):
-        _sync_battery_helpers()
-        return globals()[name](*args, **kwargs)
-
-    dispatch.__name__ = name
-    return dispatch
-
-
-def _sync_advanced_helpers():
-    from . import app as legacy_app
-
-    for name in (
-        "parallel_registered_devices", "battery_sample_rows",
-        "profile_counter_rows", "hourly_battery_sample_rows",
-        "hourly_counter_rows", "battery_analytics_report",
-        "battery_period_rollup_view", "open_db", "serialize",
-        "rows", "request", "abort", "jsonify",
-        "night_history_profile",
-    ):
-        if name in vars(legacy_app):
-            globals()[name] = getattr(legacy_app, name)
-
-
-def _advanced_route(name):
-    def dispatch(*args, **kwargs):
-        _sync_advanced_helpers()
-        return globals()[name](*args, **kwargs)
-
-    dispatch.__name__ = name
-    return dispatch
-
 
 blueprint.add_url_rule(
     "/api/v1/bms/history",
     endpoint="battery_history",
-    view_func=_battery_route("battery_history"),
+    view_func=battery_history,
     methods=["GET"],
 )
+
 blueprint.add_url_rule(
     "/api/v1/bms/cells",
     endpoint="bms_cells",
-    view_func=_battery_route("bms_cells"),
+    view_func=bms_cells,
     methods=["GET"],
 )
+
 blueprint.add_url_rule(
     "/api/v1/battery/analytics",
     endpoint="battery_analytics",
-    view_func=_advanced_route("battery_analytics"),
+    view_func=battery_analytics,
     methods=["GET"],
 )
+
 blueprint.add_url_rule(
     "/api/v1/battery/night-plan",
     endpoint="battery_night_plan",
-    view_func=_advanced_route("battery_night_plan"),
+    view_func=battery_night_plan,
     methods=["GET"],
 )
+
 blueprint.add_url_rule(
     "/api/v1/battery/profile",
     endpoint="battery_engineering_profile",
     view_func=battery_engineering_profile,
     methods=["GET"],
 )
+
 blueprint.add_url_rule(
     "/api/v1/battery/paired-day",
     endpoint="battery_paired_day",
     view_func=battery_paired_day,
     methods=["GET"],
 )
+
 blueprint.add_url_rule(
     "/api/v1/battery/tou-settings",
     endpoint="battery_tou_settings",

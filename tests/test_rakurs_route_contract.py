@@ -1,9 +1,23 @@
 """Freeze the runtime route surface during Blueprint migration."""
+import ast
+import importlib
+from pathlib import Path
 import unittest
+from unittest.mock import patch
 
+from deploy.rakurs.standalone import app as app_module
 from deploy.rakurs.standalone.app import app
 
 EXPECTED_ROUTE_COUNT = 98
+DOMAIN_MODULES = (
+    "alerts_events", "archive_modbus", "battery", "core", "grid_load",
+    "parallel", "weather_pv",
+)
+EXPECTED_DOMAIN_ROUTE_COUNT = 79
+
+
+def domain_module(name):
+    return importlib.import_module(f"deploy.rakurs.standalone.{name}_blueprint")
 
 
 class RakursRouteContractTest(unittest.TestCase):
@@ -16,3 +30,41 @@ class RakursRouteContractTest(unittest.TestCase):
                 rows.append((rule.rule, method))
         self.assertEqual(len(rows), EXPECTED_ROUTE_COUNT)
         self.assertEqual(len(set(rows)), len(rows))
+
+    def test_domain_routes_use_their_own_handler_functions(self):
+        owners = {module.blueprint.name: module for module in map(domain_module, DOMAIN_MODULES)}
+        self.assertEqual(len(owners), len(DOMAIN_MODULES))
+        count = 0
+        for rule in app.url_map.iter_rules():
+            owner, separator, handler = rule.endpoint.partition(".")
+            if not separator or owner not in owners:
+                continue
+            with self.subTest(endpoint=rule.endpoint):
+                self.assertIs(app.view_functions[rule.endpoint], getattr(owners[owner], handler))
+            count += 1
+        self.assertEqual(count, EXPECTED_DOMAIN_ROUTE_COUNT)
+
+    def test_domain_modules_have_no_wildcard_imports_or_global_sync(self):
+        for name in DOMAIN_MODULES:
+            module = domain_module(name)
+            tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+            with self.subTest(module=name):
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ImportFrom):
+                        self.assertNotIn("*", (alias.name for alias in node.names))
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                        self.assertNotEqual(node.func.id, "globals")
+
+    def test_direct_route_reads_current_helpers_without_mutating_module(self):
+        module = domain_module("parallel")
+        before = vars(module).copy()
+        for devices in ([{"id": 1}], [{"id": 2}]):
+            with app.test_request_context("/api/v1/parallel/topology"):
+                with patch.object(app_module, "parallel_registered_devices", return_value=devices):
+                    with patch.object(app_module, "describe_topology", return_value={"devices": devices}) as describe:
+                        response = module.parallel_topology()
+                self.assertEqual(response.get_json()["devices"], devices)
+                describe.assert_called_once_with(devices)
+        self.assertEqual(set(vars(module)), set(before))
+        for name, original in before.items():
+            self.assertIs(vars(module)[name], original)
