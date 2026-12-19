@@ -489,27 +489,7 @@ def current_selected_signal_rows(device_id, keys=None):
             and item.get("value_decimal") is not None
         )
     return result
-def index():
-    if "ux" in request.args:
-        from urllib.parse import urlencode
-        args = [(key, value) for key, value in request.args.items(multi=True) if key != "ux" and not key.startswith("utm_")]
-        return redirect(url_for("rakurs_core.index") + ("?" + urlencode(args) if args else ""), code=302)
-    selected = selected_overview_device_id()
-    readings = current_selected_signal_rows(selected,tuple(key for key, _, _ in HOME_METRICS))
-    latest = {item["signal_key"]: item for item in readings}
-    cards = []
-    for key, label, icon in HOME_METRICS:
-        item = latest.get(key)
-        cards.append({
-            "label": label, "icon": icon,
-            "value": _display_decimal(item["value_decimal"])
-            if item and item["value_decimal"] is not None else "—",
-            "unit": (item["unit"] or "") if item else "",
-            "quality": item["quality"] if item else None,
-        })
-    return render_template("index.html", initial_cards=cards)
-
-
+def index(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import core_blueprint as module,    module._sync_core_helpers(),    return module.index(*args, **kwargs),
 # Standalone HTML snapshot sourced from the same MySQL device as the overview.
 DEYE_SUMMARY = (
     ("pv_power", "Сонячна генерація"),
@@ -529,48 +509,13 @@ def _display_decimal(value):
     if isinstance(value, Decimal):
         return format(value.normalize(), "f")
     return str(value)
-def deye_snapshot():
-    device_id = selected_overview_device_id()
-    result = current_selected_signal_rows(device_id)
-    lookup = {item["signal_key"]: item for item in result}
-    summary = [{
-        "label": label,
-        "value": _display_decimal(lookup[key]["value_decimal"]) if key in lookup else "—",
-        "unit": (lookup[key]["unit"] or "") if key in lookup else "",
-    } for key, label in DEYE_SUMMARY]
-    for item in result:
-        item["display_value"] = _display_decimal(item["value_decimal"])
-    return render_template(
-        "deye_server.html", section="overview", title="Огляд Deye",
-        summary=summary, fields=result, count=len(result),
-        timestamp=result[0]["observed_at_utc"] if result else None,
-    )
-def deye_modbus_snapshot():
-    device_id = selected_overview_device_id()
-    result=latest_modbus_fields(device_id if device_id is not None else -1)
-    modbus_coverage(result)
-    for item in result:
-        addresses = json.loads(item["registers_json"] or "[]")
-        item["register_display"] = ", ".join(
-            f"0x{int(address):04X}" for address in addresses
-        ) or "Розрахунковий"
-        item["display_value"] = (
-            str(item["value_text"]) if item["value_text"] is not None
-            else _display_decimal(item["value_decimal"])
-        )
-    return render_template(
-        "deye_server.html", section="modbus", title="Усі параметри Modbus",
-        fields=result, count=len(result), summary=[], timestamp=None,
-    )
-
+def deye_snapshot(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import core_blueprint as module,    module._sync_core_helpers(),    return module.deye_snapshot(*args, **kwargs),
+def deye_modbus_snapshot(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import core_blueprint as module,    module._sync_core_helpers(),    return module.deye_modbus_snapshot(*args, **kwargs),
 @lru_cache(maxsize=1)
 def catalog_data():
     with CATALOG_FILE.open("r", encoding="utf-8") as source:
         return json.load(source)
-def catalog():
-    return jsonify(catalog_data())
-
-
+def catalog(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import core_blueprint as module,    module._sync_core_helpers(),    return module.catalog(*args, **kwargs),
 def collector_health():
     """Distinguish a running probe from decoded, verified system telemetry."""
     try:
@@ -689,37 +634,7 @@ def status_inventory():
     )
     sample = one("SELECT 1 AS n FROM rakurs_samples LIMIT 1")
     return (devices, signals, sample)
-def status():
-    devices, signals, sample = cached_read(
-        ("status_inventory",), read_cache_ttl("RAKURS_STATUS_CACHE_SECONDS", 5),
-        status_inventory)
-    total_signals = signals["n"] if signals else 0
-    # Always check live collector health, even on an inventory cache hit.
-    collector = collector_health()
-    observation = telemetry_observations()
-    collector["telemetry_decoder_ready"]=observation["decoder_ready"]
-    return jsonify({
-        "data_source": "mysql", "mode": "real", "database": SCHEMA,
-        "mysql_host": HOST,
-        "registered_devices": devices["n"] if devices else 0,
-        # Legacy aliases describe stored inventory only, not physical verification.
-        "verified_signals": total_signals,
-        "displayed_signals": total_signals,
-        "has_real_samples": bool(sample),
-        "has_stored_samples": bool(sample),
-        "stored_signal_count": total_signals,
-        # The current archive mixes unverified sources; raw probes are not decoded ingest.
-        "stored_samples_provenance_verified": False,
-        "live_telemetry_ready": observation["live_ready"],
-        "telemetry_observation":serialize(observation),
-        "collector_active": collector["collector_active"],
-        "collector": serialize(collector), "physical_topology_verified": False,
-        "register_semantics_verified": False,
-        "home_assistant_dependency": False,
-        "mysql_transport": mysql_transport_state(),
-    })
-
-
+def status(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import core_blueprint as module,    module._sync_core_helpers(),    return module.status(*args, **kwargs),
 def signal_catalog_rows(legacy=False):
     # V76: measured scalar existence probe avoids the costly semi-join plan.
     predicate = ("EXISTS (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id)"
@@ -728,8 +643,7 @@ def signal_catalog_rows(legacy=False):
     return rows("SELECT DISTINCT s.signal_key,s.label_uk,s.unit "
                 "FROM rakurs_signals AS s WHERE " + predicate +
                 " ORDER BY s.label_uk,s.signal_key,s.unit LIMIT 500")
-def signals():
-    return jsonify({"data_source": "mysql", "signals": serialize(signal_catalog_rows())})
+def signals(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import core_blueprint as module,    module._sync_core_helpers(),    return module.signals(*args, **kwargs),
 def parallel_comparison(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
     from . import parallel_blueprint as module
@@ -959,98 +873,7 @@ def inverter_analytics(*args, **kwargs):
     return module.inverter_analytics(*args, **kwargs)
 
 LOAD_KEYS = ("load_power", "load_consumption_l1_power", "load_consumption_l2_power", "load_consumption_l3_power")
-def load_profile():
-    try:
-        day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
-    except ValueError:
-        abort(400, description="Оберіть добу")
-    zone = ZoneInfo("Europe/Kyiv")
-
-    def utc_start(local_day):
-        return local_day.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
-
-    start, end = utc_start(day), utc_start(day + timedelta(days=1))
-    if request.args.get("net")=="1":
-        if request.args.get("device"):
-            abort(400,description="Спільний профіль без вибору окремого пристрою")
-        from .common_load_profile import load_profile as common_profile, METHOD
-        try:
-            grid_only=request.args.get("grid_state")=="only"
-            devices=parallel_registered_devices()
-            if grid_only:
-                report=timed_stage("load_grid_state",cached_grid_report,
-                    "verified_grid_state",day.date(),devices,
-                    lambda:common_profile(open_db,devices,day.date(),grid_state=True))
-            else:
-                report=timed_stage("load_profile",common_profile,open_db,devices,day.date())
-        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
-            LOGGER.warning("Common load profile unavailable")
-            if request.args.get("grid_state")=="only":
-                from .common_load_profile import GRID_STATE_METHOD
-                return jsonify({"method":GRID_STATE_METHOD,"state":"unavailable","reason":"archive_read_or_budget_unavailable"})
-            report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
-                    "start":start,"end":end,"method":METHOD,"scope":"common_eight_stream_estimate",
-                    "estimated":True,"aggregation_verified":False,"frames":[],"hours":[],"band":[],
-                    "days":[(day-timedelta(days=n)).date().isoformat() for n in range(6,-1,-1)]}
-        if grid_only and g.get("read_cache_state")!="hit":
-            perf=report.get("archive_performance") or {}
-            timings=g.setdefault("analytics_timings",{})
-            for label,key in (("grid_history","history_ms"),("grid_evidence","evidence_ms"),
-                              ("grid_classify","classification_ms")):
-                value=perf.get(key)
-                if isinstance(value,(int,float)) and value>=0:
-                    timings[label]=value
-        return jsonify(serialize(report))
-    days = [(day - timedelta(days=n)).date().isoformat() for n in range(6, -1, -1)]
-    result = {"start": start, "end": end, "days": days, "hours": [], "band": [], "frames": []}
-    devices = parallel_registered_devices()
-    if not devices:
-        return jsonify(serialize(result))
-    device = devices[0]["id"]
-    source = (" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-              "WHERE m.device_id=%s AND m.observed_at_utc >= %s AND m.observed_at_utc < %s "
-              "AND s.unit IN ('кВт','kW') AND m.quality='good' AND m.value_decimal IS NOT NULL ")
-    hourly = rows("SELECT DATE(m.observed_at_utc) AS d,HOUR(m.observed_at_utc) AS h,"
-                  "MAX(m.value_decimal) AS peak,AVG(m.value_decimal) AS avg_kw" + source +
-                  "AND s.signal_key='load_power' GROUP BY DATE(m.observed_at_utc),HOUR(m.observed_at_utc)",
-                  (device, utc_start(day - timedelta(days=28)), end))
-    maxima, references = {}, {}
-    for row in hourly:
-        stamp = datetime.combine(row["d"], datetime.min.time()).replace(hour=row["h"], tzinfo=timezone.utc)
-        local = stamp.astimezone(zone)
-        key = local.date().isoformat(), local.hour
-        if key[0] in days:
-            maxima[key] = max(maxima.get(key, row["peak"]), row["peak"])
-        if local.date() < day.date() and (local.weekday() < 5) == (day.weekday() < 5):
-            references.setdefault(local.hour, {}).setdefault(local.date(), []).append(float(row["avg_kw"]))
-    result["hours"] = [dict(day=d, hour=h, peak=v) for (d, h), v in sorted(maxima.items())]
-    hour = start
-    while hour < end:
-        h = hour.replace(tzinfo=timezone.utc).astimezone(zone).hour
-        values = sorted(sum(v)/len(v) for v in references.get(h, {}).values())
-        if len(values) >= 3:
-            from statistics import quantiles
-            q1, _, q3 = quantiles(values, method="inclusive")
-            result["band"].append(dict(start=hour, end=hour+timedelta(hours=1), low=q1, high=q3))
-        hour += timedelta(hours=1)
-    columns = ",".join("MAX(CASE WHEN s.signal_key=%s THEN m.value_decimal END) AS v"+str(i)
-                       for i in range(len(LOAD_KEYS)))
-    frames = rows("SELECT m.observed_at_utc AS t," + columns + source +
-                  "AND s.signal_key IN (%s,%s,%s,%s) GROUP BY m.observed_at_utc "
-                  "HAVING v0 IS NOT NULL ORDER BY m.observed_at_utc",
-                  LOAD_KEYS + (device, start, end) + LOAD_KEYS)
-    # Preserve the actual timestamp and phase readings of every retained extremum.
-    buckets = {}
-    for row in frames:
-        bucket = row["t"].replace(second=0, microsecond=0)
-        buckets.setdefault(bucket, []).append(row)
-    for group in buckets.values():
-        chosen = [group[0], min(group, key=lambda r:r["v0"]), max(group, key=lambda r:r["v0"]), group[-1]]
-        for t, row in sorted({r["t"]:r for r in chosen}.items()):
-            result["frames"].append(dict(t=t, v=[row["v"+str(i)] for i in range(4)]))
-    return jsonify(serialize(result))
-
-
+def load_profile(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.load_profile(*args, **kwargs),
 GRID_ANALYSIS_SIGNALS = (
     ("grid_l1_voltage", "В", "V"), ("grid_l2_voltage", "В", "V"),
     ("grid_l3_voltage", "В", "V"), ("grid_frequency", "Гц", "Hz"),
@@ -1059,118 +882,10 @@ GRID_ANALYSIS_SIGNALS = (
 # The overview uses these same real grid voltage channels, never GEN or UPS
 # voltage and never a power-derived presence indication.
 OVERVIEW_GRID_KEYS = tuple(key for key, _, _ in GRID_ANALYSIS_SIGNALS[:4])
-def load_phase_history():
-    from .common_load_profile import read_phase_history,LOAD_PHASE_METHOD
-    lo,hi=checked_utc("start"),checked_utc("end")
-    if not lo<hi<=lo+timedelta(hours=1) or lo.minute%5 or lo.second or lo.microsecond or hi.minute%5 or hi.second or hi.microsecond:
-        abort(400,description="Оберіть UTC5 інтервал до однієї години")
-    try:
-        report=read_phase_history(open_db,parallel_registered_devices(),lo,hi)
-    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError) as exc:
-        LOGGER.warning("Load phase history unavailable: %s",type(exc).__name__)
-        report={"method":LOAD_PHASE_METHOD,"state":"unavailable","reason":"archive_read_or_evidence_error",
-                "start":lo,"end":hi,"buckets":[],"aggregation_verified":False}
-    return jsonify(serialize(report))
-def load_phase_frame():
-    from .common_load_profile import load_comparison_report,read_load_interval_comparison
-    try:
-        def utc(name):
-            value=request.args.get(name,"")
-            if len(value)>40 or not value.endswith("Z"):
-                raise ValueError("UTC required")
-            return datetime.fromisoformat(value[:-1]+"+00:00").astimezone(timezone.utc).replace(tzinfo=None)
-        lo,hi=utc("start"),utc("end")
-        if hi-lo!=timedelta(minutes=5) or lo.minute%5 or lo.second or lo.microsecond or hi>datetime.now(timezone.utc).replace(tzinfo=None) or lo.year<2000:
-            raise ValueError("Invalid interval")
-    except (ValueError,OverflowError):
-        abort(400,description="Оберіть завершений п’ятихвилинний інтервал UTC")
-    try:
-        report=read_load_interval_comparison(rows,parallel_registered_devices(),lo,hi)
-    except pymysql.MySQLError:
-        LOGGER.warning("Load phase frame unavailable")
-        report=load_comparison_report({"state":"database_read_unavailable"},lo,hi)
-    return jsonify(serialize(report))
-def grid_ct_evidence():
-    from .common_load_profile import read_ct_signed,zero_export_setting,CT_METHOD
-    from .paired_snapshot import physical_pair
-    try:
-        day=datetime.strptime(request.args.get("day",""),"%Y-%m-%d")
-        window=request.args.get("window","0")
-        if window not in ("0","1","2","3") or not 2000<=day.year<=2100:
-            raise ValueError("window")
-    except ValueError:
-        abort(400,description="Оберіть добу та шестигодинний інтервал")
-    zone=ZoneInfo("Europe/Kyiv")
-    lo,hi=((day+timedelta(hours=h)).replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
-           for h in (6*int(window),6*(int(window)+1)))
-    devices=parallel_registered_devices()
-    pair=physical_pair(devices)
-    result={"method":CT_METHOD,"state":"unavailable","reason":"pair_unverified",
-            "source_slot":1,"physical_direction_verified":False,"continuous_compliance_established":False}
-    settings=[zero_export_setting([],slot) for slot in (1,2)]
-    if pair is not None:
-        try:
-            result=read_ct_signed(open_db,devices,lo,hi)
-        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError) as exc:
-            errno=exc.args[0] if isinstance(exc,pymysql.MySQLError) and exc.args and isinstance(exc.args[0],int) else None
-            result["reason"]="sql_timeout" if errno in (3024,1317) else "query_budget" if isinstance(exc,TimeoutError) else "archive_read_or_evidence_error"
-            LOGGER.warning("CT evidence unavailable: %s type=%s errno=%s",result["reason"],type(exc).__name__,errno)
-        for index,slot in enumerate((1,2)):
-            try:
-                settings[index]=zero_export_setting(latest_modbus_fields(pair[slot]["id"],field_key="p3_0023"),slot)
-            except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError) as exc:
-                LOGGER.warning("Zero Export setpoint unavailable: %s",type(exc).__name__)
-    return jsonify(serialize({**result,"settings":settings,"settings_scope":"latest_observed_not_historical",
-                             "mode_verified":False,"selected_day":day.date().isoformat(),"window":int(window)}))
-def grid_day():
-    try:
-        day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
-        if not 2000<=day.year<=2100:
-            raise ValueError
-    except ValueError:
-        abort(400, description="Оберіть добу")
-    zone = ZoneInfo("Europe/Kyiv")
-    start, end = (d.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
-                  for d in (day, day+timedelta(days=1)))
-    devices = parallel_registered_devices()
-    slot=request.args.get("slot","1")
-    if slot not in ("1","2"):
-        abort(400,description="Некоректне джерело напруги")
-    device=next((d for d in devices if str(d["slot_no"])==slot),None)
-    result = {"start":start, "end":end, "frames":[], "plot":[], "gaps":[], "peak":None,
-              "slot_no":int(slot),"device_key":device["device_key"] if device else None}
-    if not device:
-        return jsonify(serialize(result))
-    if request.args.get("method") == "verified-v1":
-        from .archive_integrity import channel_day
-        try:
-            def read_verified():
-                report = channel_day(conn(),devices,day.date(),grid_slot=int(slot))
-                frames = report.pop("records",[])
-                result.update(report)
-                result.update(data_source="mysql", cutoff=result["end"], end=end)
-                return grid_plot(result,frames)
-            return jsonify(serialize(cached_grid_report("verified_grid_day",
-                day.date(),devices,read_verified,slot=int(slot))))
-        except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
-            LOGGER.warning("Verified phase archive unavailable")
-            return jsonify({"state":"unavailable","slot_no":int(slot)})
-    else:
-        result["scope"]="legacy_signal_archive"
-        # A row is one exact UTC timestamp. Each value keeps its physical unit.
-        columns = ",".join("MAX(CASE WHEN s.signal_key=%s AND s.unit IN (%s,%s) "
-                           "THEN m.value_decimal END) AS v"+str(i) for i in range(6))
-        keys = tuple(entry[0] for entry in GRID_ANALYSIS_SIGNALS)
-        frames = rows("SELECT m.observed_at_utc AS t,"+columns+
-                      " FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-                      "WHERE m.device_id=%s AND m.observed_at_utc >= %s AND m.observed_at_utc < %s "
-                      "AND s.signal_key IN (%s,%s,%s,%s,%s,%s) AND m.quality='good' AND m.value_decimal IS NOT NULL "
-                      "GROUP BY m.observed_at_utc HAVING v0 IS NOT NULL OR v1 IS NOT NULL OR v2 IS NOT NULL "
-                      "ORDER BY m.observed_at_utc",
-                      tuple(v for entry in GRID_ANALYSIS_SIGNALS for v in entry)+(device["id"],start,end)+keys)
-    return jsonify(serialize(grid_plot(result, frames)))
-
-
+def load_phase_history(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.load_phase_history(*args, **kwargs),
+def load_phase_frame(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.load_phase_frame(*args, **kwargs),
+def grid_ct_evidence(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.grid_ct_evidence(*args, **kwargs),
+def grid_day(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.grid_day(*args, **kwargs),
 def grid_plot(result, frames):
     verified = result.get("scope")=="grid_wide_frame_v1"
     if not frames:
@@ -1483,45 +1198,7 @@ def physical_metadata_reports(device_id,keys):
                          quality=item["quality"],observed_at_utc=item["observed_at_utc"],
                          ingest_source=item["ingest_source"],metadata_report=True)
     return result
-def latest():
-    value = request.args.get("keys", "")
-    keys = list(dict.fromkeys(k.strip() for k in value.split(",") if k.strip()))
-    if not keys or len(keys) > MAX_KEYS or any(not KEY_RE.fullmatch(k) for k in keys):
-        return jsonify({"error": "Некоректний перелік сигналів"}), 400
-    device_id = selected_overview_device_id()
-    # Shared BMS metadata is obtained only by the proven metadata path;
-    # skip unrelated legacy signal history lookup entirely for these keys.
-    shared_metadata={"bms_current","battery_alarm","battery_fault","battery_bms_type"}
-    # Grid status and PF may only come from current exact local field reports.
-    signal_keys=tuple(k for k in keys if k not in shared_metadata and k not in ("grid_power_factor","grid_status"))
-    found = {item["signal_key"]:serialize(item)
-             for item in timed_stage("latest_signals",current_selected_signal_rows,device_id,signal_keys)} if signal_keys else {}
-    for key,item in timed_stage("latest_metadata",physical_metadata_reports,device_id,keys).items():
-        if key not in found or found[key].get("ingest_source")!="rakurs_verified_decoder":
-            found[key]=serialize(item)
-    # An unverified or absent SOH is not a numeric health estimate.
-    if "battery_soh" in found:
-        soh=found["battery_soh"]
-        try:
-            value=Decimal(str(soh.get("value_decimal")))
-            valid=(soh.get("register_verified") is True and soh.get("quality")=="good" and
-                   soh.get("ingest_source")=="rakurs_verified_decoder" and soh.get("unit")=="%" and
-                   value.is_finite() and 0<value<=100)
-        except (ArithmeticError,ValueError,TypeError):
-            valid=False
-        if not valid:
-            del found["battery_soh"]
-        else:
-            soh.update(report_only=True,system_soh_verified=False,capacity_weighted_soh_verified=False)
-    for key,item in found.items():
-        if key in ("grid_power","load_power","battery_power","battery_current") and item.get("ingest_source")=="rakurs_verified_decoder":
-            item["report_only"]=True
-            item["sign_verified"]=False
-    return jsonify({"data_source": "mysql", "values": found,
-                    "primary_device_id": device_id,
-                    "aggregate_verified": False})
-
-
+def latest(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import core_blueprint as module,    module._sync_core_helpers(),    return module.latest(*args, **kwargs),
 def checked_key():
     key = request.args.get("key", "")
     if not KEY_RE.fullmatch(key):
@@ -1765,68 +1442,7 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
     points=read_rows(sql,(unit,start,bucket_us)+params)
     return finish(dict(meta,points=serialize(points),sample_count=n,resolution="extrema",
                        bucket_seconds=bucket_us/1000000))
-def history():
-    key = checked_key()
-    try:
-        hours = int(request.args.get("hours", "24"))
-    except ValueError:
-        return jsonify({"error": "Некоректний проміжок часу"}), 400
-    if not 1 <= hours <= 168:
-        return jsonify({"error": "Доступно 1–168 годин"}), 400
-    anchor = request.args.get("anchor", "now")
-    if anchor not in {"now", "latest"}:
-        abort(400, description="Некоректна прив'язка періоду")
-    if key in FIELD_HISTORY_KEYS:
-        device=field_history_device()
-        end=device_archive_end(device["id"]) if device and anchor=="latest" else datetime.now(timezone.utc).replace(tzinfo=None)
-        return jsonify({"data_source":"mysql","hours":hours,
-                        **field_history_payload(device,key,end-timedelta(hours=hours) if end else None,end,
-                                                auto=request.args.get("resolution")=="auto")})
-    device_id = selected_overview_device_id()
-    if device_id is None:
-        return jsonify({"data_source": "mysql", "signal": None,
-                        "hours": hours, "points": [], "truncated": False})
-    signal = one(
-        "SELECT s.signal_key,s.label_uk,s.unit FROM rakurs_signals AS s "
-        "JOIN rakurs_samples AS m ON m.signal_id=s.id "
-        "WHERE m.device_id=%s AND s.signal_key=%s LIMIT 1",
-        (device_id, key),
-    )
-    if signal is None:
-        return jsonify({"data_source": "mysql", "signal": None,
-                        "hours": hours, "points": [], "truncated": False,
-                        "primary_device_id": device_id,
-                        "aggregate_verified": False})
-    if request.args.get("resolution") == "auto":
-        end = device_archive_end(device_id) if anchor == "latest" else datetime.now(timezone.utc).replace(tzinfo=None)
-        start = end-timedelta(hours=hours) if end else None
-        return jsonify({"data_source":"mysql","signal":signal,"hours":hours,
-                        "primary_device_id":device_id,"aggregate_verified":False,
-                        **chart_payload(device_id,key,start,end)})
-    # All signals of the selected device share one archive endpoint; do not
-    # move the window independently for every graph.
-    cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
-    end = device_archive_end(device_id) if anchor == "latest" else None
-    cutoff_args = (end,) if anchor == "latest" else ()
-    data = rows(
-        "SELECT m.observed_at_utc,m.received_at_utc,m.value_decimal,"
-        "m.raw_value,m.quality,m.ingest_source FROM rakurs_samples AS m "
-        "JOIN rakurs_signals AS s ON s.id=m.signal_id "
-        "WHERE m.device_id=%s AND s.signal_key=%s "
-        "AND m.observed_at_utc>=" + cutoff + "-INTERVAL %s HOUR "
-        "ORDER BY m.observed_at_utc DESC LIMIT %s",
-        (device_id, key) + cutoff_args + (hours, MAX_HISTORY + 1),
-    )
-    truncated = len(data) > MAX_HISTORY
-    points = data[:MAX_HISTORY]
-    points.reverse()
-    return jsonify({
-        "data_source": "mysql", "signal": signal, "hours": hours,
-        "points": serialize(points), "truncated": truncated,
-        "primary_device_id": device_id, "aggregate_verified": False,
-    })
-
-
+def history(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import core_blueprint as module,    module._sync_core_helpers(),    return module.history(*args, **kwargs),
 ENERGY_COUNTERS = ("pv_energy_total", "load_energy_total", "grid_import_total",
                    "grid_export_total", "battery_charge_total", "battery_discharge_total")
 
@@ -2041,23 +1657,7 @@ def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=F
         return calendar_report(hourly,buckets,branch_sum=branch_sum)
     cutoff,result,errors=ce.load_estimates(open_db,None,devices,requests,buckets)
     return ce.profile(devices,buckets,cutoff,result,errors,period,day.date().isoformat(),compare)
-def energy_profile():
-    day,period=energy_profile_request()
-    method=request.args.get("method")
-    if method in ("bounded-v1","calendar-v1","branch-calendar-v1"):
-        branch=method=="branch-calendar-v1"
-        try:
-            if branch and period=="day":
-                cached=materialized_daily_report("energy",day)
-                if cached is not None:return jsonify(cached)
-            return jsonify(serialize(bounded_counter_profile(day,period,compare=branch,calendar=method!="bounded-v1",branch_sum=branch)))
-        except (TimeoutError,pymysql.MySQLError,ValueError):
-            LOGGER.warning("Bounded counter profile unavailable")
-            return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
-                            "reason":"archive_read_or_budget_unavailable","buckets":[],"aggregation_verified":False})
-    return jsonify(serialize(build_energy_profile(day,period)))
-
-
+def energy_profile(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.energy_profile(*args, **kwargs),
 BALANCE_CHANNELS=("pv1","pv2",*ENERGY_COUNTERS[1:])
 
 def counter_window(reading):
@@ -2266,63 +1866,8 @@ def bounded_site_counter_balance(day,period):
                                           hourly_windows(calendar),site_counters=True)
     report=site_counter_calendar(calendar,cutoff,results,errors)
     return {"period":period,"date":day.date().isoformat(),**report}
-def energy_hour_boundaries():
-    """Day diagnostic: independent counter deltas, not a physical site total."""
-    from .counter_boundary_reader import read_day, METHOD
-    day,period=energy_profile_request()
-    if period!="day":
-        abort(400,description="Погодинні записи: виберіть добу")
-    calendar=profile_bounds(day,"day")
-    db=open_db()
-    started=monotonic()
-    try:
-        with db.cursor() as c:
-            c.execute("SET SESSION MAX_EXECUTION_TIME=1500")
-            c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
-            c.execute("SELECT UTC_TIMESTAMP(6) AS cutoff")
-            cutoff=c.fetchone()["cutoff"]
-            def query(sql,args=()):
-                if not sql.startswith("SELECT ") or monotonic()-started>8:
-                    raise TimeoutError("Boundary archive read budget")
-                c.execute(sql,args)
-                return c.fetchall()
-            devices=parallel_registered_devices(query)
-            report=read_day(query,devices,calendar[0][0],calendar[-1][1],cutoff)
-        return jsonify(serialize({"date":day.date().isoformat(),**report}))
-    except (ValueError,TimeoutError,pymysql.MySQLError):
-        LOGGER.warning("Hourly boundary inventory unavailable")
-        return jsonify({"date":day.date().isoformat(),"method":METHOD,"state":"unavailable",
-                        "reason":"archive_read_or_validation_unavailable","aggregation_verified":False})
-    finally:
-        try:db.rollback()
-        finally:db.close()
-def energy_balance():
-    day,period=energy_profile_request()
-    method=request.args.get("method")
-    if method=="site-counter-v1":
-        try:
-            return jsonify(serialize(bounded_site_counter_balance(day,period)))
-        except (TimeoutError,pymysql.MySQLError,ValueError):
-            LOGGER.warning("Site counter balance unavailable")
-            return jsonify({"state":"unavailable","method":"site_counter_calendar_v1",
-                            "reason":"archive_read_or_budget_unavailable","scenarios":{},"aggregation_verified":False})
-    if method in ("bounded-v1","calendar-v1","branch-calendar-v1"):
-        from .counter_estimates import balance
-        try:
-            calendar=method in ("calendar-v1","branch-calendar-v1")
-            if method=="branch-calendar-v1" and period=="day":
-                cached=materialized_daily_report("energy",day)
-                if cached is not None:return jsonify(cached)
-            report=bounded_counter_profile(day,period,compare=True,calendar=calendar,branch_sum=method=="branch-calendar-v1")
-            return jsonify(serialize(report if calendar else balance(report)))
-        except (TimeoutError,pymysql.MySQLError,ValueError):
-            LOGGER.warning("Bounded counter balance unavailable")
-            return jsonify({"state":"unavailable","method":"bounded_linear_counter_boundary_v1",
-                            "reason":"archive_read_or_budget_unavailable","buckets":[],"aggregation_verified":False})
-    return jsonify(serialize(balance_report(build_energy_profile(day,period,compare_shared=True))))
-
-
-
+def energy_hour_boundaries(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.energy_hour_boundaries(*args, **kwargs),
+def energy_balance(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.energy_balance(*args, **kwargs),
 BATTERY_COUNTERS=("battery_charge_total","battery_discharge_total")
 BATTERY_STATS=("battery_soc","battery_soh","battery_temperature","battery_power","battery_voltage","battery_current")
 
@@ -3187,176 +2732,8 @@ def compact_heatmap_report(report):
     return {**{k:v for k,v in report.items() if k!="cells"},
             "format":"compact-v1","start":cells[0]["start"] if cells else None,
             "members":members,"cells":packed}
-def energy_heatmap():
-    month=request.args.get("month","")
-    metric=request.args.get("metric","pv")
-    wire_format=request.args.get("format","full")
-    if wire_format not in {"full","compact-v1"}:
-        abort(400,description="Некоректний формат теплової карти")
-    try:
-        if not re.fullmatch(r"\d{4}-\d{2}",month) or metric not in HEATMAP_METRICS:raise ValueError("parameters")
-        opening=datetime.strptime(month,"%Y-%m")
-        if not 2000<=opening.year<=2100:raise ValueError("year")
-    except ValueError:
-        abort(400,description="Некоректний місяць або показник")
-    buckets=heatmap_month_bounds(month)
-    devices=timed_stage("inventory",parallel_registered_devices)
-    method=request.args.get("method")
-    if method in ("bounded-v1","branch-bounded-v1"):
-        if wire_format!="full":abort(400,description="Оцінки меж: використовуйте повний формат")
-        from . import counter_estimates as ce
-        branch=method=="branch-bounded-v1"
-        members=ce.branch_heatmap_members(metric) if branch else HEATMAP_METRICS[metric]
-        try:
-            cutoff,result,errors=ce.load_estimates(open_db,None,devices,members,buckets)
-            report=ce.heatmap(devices,buckets,cutoff,result,errors,metric,members)
-            if branch:
-                report.update(counter_scope="branch_gross_sum" if len(members)==2 else "single_branch",
-                              physical_scope_verified=False,source_slots=[slot for slot,_ in members])
-            return jsonify(serialize({"month":month,**report}))
-        except (TimeoutError,pymysql.MySQLError):
-            LOGGER.warning("Bounded counter heatmap unavailable")
-            return jsonify({"state":"unavailable","method":ce.METHOD,"reason":"archive_read_or_budget_unavailable",
-                            "cells":[],"aggregation_verified":False})
-    slots={int(d["slot_no"]):d for d in devices}
-    found={}
-    selected=[(slot,key,slots[slot]["id"]) for slot,key in HEATMAP_METRICS[metric] if slot in slots]
-    by_id={device_id:slot for slot,_,device_id in selected}
-    for r in timed_stage("counters",heatmap_range_rows,[(device_id,[key]) for _,key,device_id in selected],buckets):
-        found[(by_id[r["device_id"]],r["signal_key"],int(r["bucket"]))]=r
-    report={"month":month,**timed_stage("report",energy_heatmap_report,buckets,metric,devices,found,compact=wire_format=="compact-v1")}
-    return timed_stage("encoding",exact_heatmap_json,report)
-def hourly_balance():
-    try:
-        day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
-    except ValueError:
-        abort(400, description="Оберіть добу")
-    if not 2000 <= day.year <= 2100:
-        abort(400, description="Дата поза діапазоном")
-    zone = ZoneInfo("Europe/Kyiv")
-    hour = timedelta(hours=1)
-    def midnight(d):
-        return d.replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
-    start, end = midnight(day), midnight(day+timedelta(days=1))
-    prior = midnight(day-timedelta(days=1))
-    compare = request.args.get("compare") == "1"
-    if request.args.get("method")=="branch-calendar-v1":
-        from .counter_calendar import hourly_branch_report
-        try:
-            # The existing daily report contains exactly the hourly branch
-            # ledger consumed here. Use only the already validated, bounded
-            # cache, never a partially materialized or mixed-source comparison.
-            cached=prior_cached=None
-            if not app.testing and request.args.get("fresh")!="1":
-                from .daily_report_cache import configured_path
-                path=configured_path()
-                if path is not None and path.is_file():
-                    registered=parallel_registered_devices()
-                    cached=materialized_daily_report("energy",day,registered)
-                    if compare and cached is not None:
-                        prior_cached=materialized_daily_report("energy",day-timedelta(days=1),registered)
-            if cached is not None and (not compare or prior_cached is not None):
-                try:
-                    from .counter_calendar import hourly_cached_branch_report
-                    return jsonify(serialize(hourly_cached_branch_report(cached,prior_cached)))
-                except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
-                    LOGGER.warning("Cached hourly balance rejected; reading archive")
-            if g.get("read_cache_state")=="materialized_daily_report":
-                g.pop("read_cache_state",None)
-            report=bounded_counter_profile(day,"day",compare=True,calendar=True,branch_sum=True)
-            previous=bounded_counter_profile(day-timedelta(days=1),"day",compare=True,calendar=True,branch_sum=True) if compare else None
-            return jsonify(serialize(hourly_branch_report(report,previous)))
-        except (TimeoutError,pymysql.MySQLError):
-            LOGGER.warning("Branch hourly balance unavailable")
-            return jsonify({"state":"unavailable","hours":[],"aggregation_verified":False})
-    devices = parallel_registered_devices()
-    channels = {"pv1":None,"pv2":None}
-    for d in devices:
-        channels["pv"+str(d["slot_no"])] = (d,"pv_energy_total")
-    for k in ENERGY_COUNTERS[1:]:
-        channels[k] = (devices[0], k) if devices else None
-    first = prior if compare else start
-    by_hour = {}
-    for device in devices:
-        keys = [source[1] for source in channels.values() if source and source[0]["id"]==device["id"]]
-        marks = ",".join(["%s"]*len(keys))
-        samples = rows("SELECT s.signal_key,s.unit,m.observed_at_utc AS t,CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END AS v "
-                       "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-                       "WHERE m.device_id=%s AND s.signal_key IN ("+marks+") "
-                       "AND m.observed_at_utc BETWEEN %s AND %s ORDER BY m.observed_at_utc",
-                       (device["id"],)+tuple(keys)+(first,end))
-        for r in samples:
-            t = r["t"]
-            h = t.replace(minute=0,second=0,microsecond=0)
-            channel = "pv"+str(device["slot_no"]) if r["signal_key"]=="pv_energy_total" else r["signal_key"]
-            value = None
-            if r["unit"] in {"кВт·год","кВт⋅год","кВт*год","kWh","кВт·г"} and r["v"] is not None:
-                try:
-                    candidate = Decimal(str(r["v"]))
-                    if candidate.is_finite() and candidate >= 0:
-                        value = candidate
-                except (ValueError, ArithmeticError):
-                    pass
-            for bucket in ([h-hour,h] if t==h else [h]):
-                by_hour.setdefault((bucket,channel),{})[t-bucket] = value
-
-    def delta(samples, lo=None, hi=None):
-        items = [(t,v) for t,v in samples.items() if lo is None or lo<=t<=hi]
-        result = {"value":None,"status":"missing"}
-        if not items:
-            return result
-        a,opening = items[0]
-        b,closing = items[-1]
-        result.update(opening=opening,closing=closing)
-        if any(v is None for t,v in items):
-            result["status"]="invalid"
-        elif any(y[1]<x[1] for x,y in zip(items,items[1:])):
-            result["status"]="reset"
-        elif b>a:
-            result.update(value=closing-opening,status="full" if a==timedelta() and b==hour else "partial")
-        return result
-
-    # Match Kyiv wall-clock hours, including the fold on the autumn transition.
-    def key(h):
-        local = h.replace(tzinfo=timezone.utc).astimezone(zone)
-        return local.hour,local.fold
-    prior_hours = {}
-    h = prior
-    while h<start:
-        prior_hours[key(h)] = h
-        h += hour
-    output = []
-    h = start
-    while h<end:
-        local = h.replace(tzinfo=timezone.utc).astimezone(zone)
-        bucket = {"start":h,"end":h+hour,"label":local.strftime("%H:%M"),"offset":local.strftime("%z"),
-                  "channels":{},"comparison":{}}
-        previous = prior_hours.get(key(h))
-        for channel in channels:
-            samples = by_hour.get((h,channel),{})
-            reading = delta(samples)
-            if samples:
-                reading.update(first_at=h+min(samples),last_at=h+max(samples))
-            bucket["channels"][channel] = reading
-        if compare and previous is not None:
-            for name,members in [("pv",["pv1","pv2"])]+[(c,[c]) for c in ENERGY_COUNTERS[1:]]:
-                sets = [by_hour.get((base,c),{}) for base in (h,previous) for c in members]
-                common = set.intersection(*(set(s) for s in sets))
-                if len(common)<2:
-                    continue
-                lo,hi = min(common),max(common)
-                vals = [delta(s,lo,hi)["value"] for s in sets]
-                if None not in vals:
-                    n=len(members)
-                    bucket["comparison"][name]={"current":sum(vals[:n]),"previous":sum(vals[n:]),
-                        "seconds":(hi-lo).total_seconds(),"first_at":h+lo,"last_at":h+hi,
-                        "prior_first":previous+lo,"prior_last":previous+hi}
-        output.append(bucket)
-        h += hour
-    sources = {c:{"device":d[0]["device_key"],"key":d[1]} for c,d in channels.items() if d}
-    return jsonify(serialize({"hours":output,"sources":sources,"prior_day":(day-timedelta(days=1)).date().isoformat()}))
-
-
+def energy_heatmap(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.energy_heatmap(*args, **kwargs),
+def hourly_balance(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.hourly_balance(*args, **kwargs),
 def energy_period(anchor, period):
     local = anchor.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Kyiv"))
     start = local.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -3439,254 +2816,14 @@ def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
                         start=lower, end=min(anchor,upper), calendar_start=day_start, calendar_end=day_end,
                         coverage_verified=False, source="daily_counter_last_report"))
     return out
-def energy():
-    """Read-only observed counter differences; never sum shared device reports."""
-    period = request.args.get("period", "day")
-    if period not in {"day", "month", "year", "all", "range"}:
-        abort(400, description="Некоректний період енергії")
-    # Explicit calendar selection follows the same Kyiv period as site V2.
-    # Undated clients retain their latest-device anchor.
-    meta = {"period": period}
-    if "date" in request.args:
-        from .site_rollup import site_period_dates
-        from .energy_period_rollup import utc_midnight
-        if len(request.args.getlist("date")) != 1 or "start" in request.args or "end" in request.args:
-            abort(400, description="Неоднозначні межі календарного звіту")
-        day, _ = energy_profile_request()
-        first, following = site_period_dates(day.date(), period)
-        start, exclusive = utc_midnight(first), utc_midnight(following)
-        meta.update(date=day.date().isoformat(), start=start, period_end=exclusive)
-    empty = {**meta, "counters": [], "anchor": None, "aggregate_verified": False}
-    device_id = selected_overview_device_id()
-    if device_id is None:
-        return jsonify(serialize(empty))
-    if period == "range":
-        start, anchor = checked_utc("start"), checked_utc("end")
-        if not 0 < (anchor-start).total_seconds() <= 31*86400:
-            abort(400, description="Некоректний часовий інтервал")
-        # The explicit range already supplies the anchor. Keep the former
-        # empty-device contract using an indexed existence read, not MAX
-        # over millions of observations whose result would be discarded.
-        if not one("SELECT 1 AS present FROM rakurs_samples FORCE INDEX (PRIMARY) "
-                   "WHERE device_id=%s LIMIT 1", (device_id,)):
-            return jsonify(serialize(empty))
-    else:
-        latest_row = one("SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples "
-                         "WHERE device_id=%s", (device_id,))
-        anchor = latest_row.get("stamp") if latest_row else None
-        if not isinstance(anchor, datetime):
-            return jsonify(serialize(empty))
-        if anchor.tzinfo is not None:
-            anchor = anchor.astimezone(timezone.utc).replace(tzinfo=None)
-        if "date" in meta:
-            # SQL BETWEEN is inclusive at DATETIME(6) resolution.
-            anchor = min(anchor, exclusive-timedelta(microseconds=1))
-            if anchor < start:
-                return jsonify(serialize(empty))
-        elif period == "all":
-            opening = one("SELECT MIN(observed_at_utc) AS stamp FROM rakurs_samples WHERE device_id=%s",(device_id,))
-            start = (opening or {}).get("stamp") or anchor
-        else:
-            start = energy_period(anchor, period)
-    placeholders = ",".join("%s" for _ in ENERGY_COUNTERS)
-    # MySQL 8 window functions: inspect all stored numeric counter samples
-    # within the requested period, including any decreases/resets.
-    data = rows(
-        "WITH ordered AS ("
-        "SELECT s.signal_key,s.unit,m.observed_at_utc,CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END AS value_decimal,"
-        "LAG(CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END) OVER (PARTITION BY s.id ORDER BY m.observed_at_utc) AS prev,"
-        "FIRST_VALUE(CASE WHEN m.quality='good' AND m.value_decimal>=0 THEN m.value_decimal ELSE NULL END) OVER (PARTITION BY s.id ORDER BY m.observed_at_utc) AS opening_value,"
-        "ROW_NUMBER() OVER (PARTITION BY s.id ORDER BY m.observed_at_utc DESC) AS last_rank "
-        "FROM rakurs_signals s JOIN rakurs_samples m ON m.signal_id=s.id "
-        "WHERE m.device_id=%s AND s.signal_key IN (" + placeholders + ") "
-        "AND m.observed_at_utc BETWEEN %s AND %s) "
-        "SELECT signal_key,unit,COUNT(*) AS samples,COUNT(value_decimal) AS valid_samples,MIN(observed_at_utc) AS first_at,"
-        "MAX(observed_at_utc) AS last_at,MAX(CASE WHEN last_rank=1 THEN value_decimal END) AS closing_value,"
-        "MAX(opening_value) AS opening_value,SUM(CASE WHEN prev>value_decimal THEN 1 ELSE 0 END) AS decreases "
-        "FROM ordered GROUP BY signal_key,unit",
-        (device_id,) + ENERGY_COUNTERS + (start, anchor))
-    result = []
-    for item in data:
-        first, last = item["opening_value"], item["closing_value"]
-        valid = (item["samples"] >= 2 and item["valid_samples"] == item["samples"] and not item["decreases"] and
-                 first is not None and last is not None and last >= first and
-                 item["unit"] in {"кВт·год", "кВт⋅год", "кВт*год", "kWh", "кВт·г"})
-        result.append({"key": item["signal_key"], "unit": item["unit"],
-                       "value": last-first if valid else None,
-                       "samples": item["samples"], "first_at": item["first_at"],
-                       "last_at": item["last_at"], "decreases": item["decreases"],
-                       "coverage_seconds": max(0,(item["last_at"]-item["first_at"]).total_seconds()),
-                       "requested_seconds": max(0,(anchor-start).total_seconds())})
-    detail=request.args.get("daily_details")=="1" and period=="range"
-    daily = daily_pv_readings(device_id,start,anchor,details=True) if detail else daily_pv_readings(device_id,start,anchor) if period=="range" else []
-    return jsonify(serialize({**meta, "anchor": anchor, "start": start,
-                              "daily": [{"day":r["day"],"value":r["value"]} for r in daily if r["value"] is not None] if detail else daily,
-                              **({"daily_details":daily} if detail else {}), "counters": result, "aggregate_verified": False}))
-def solar_calendar():
-    month = request.args.get("month", "")
-    if not re.fullmatch(r"(?:19|20)\d{2}-(?:0[1-9]|1[0-2])", month):
-        abort(400, description="Некоректний місяць")
-    zone = ZoneInfo("Europe/Kyiv")
-    opening = datetime.strptime(month, "%Y-%m").replace(tzinfo=zone)
-    following = (opening + timedelta(days=32)).replace(day=1)
-    devices = parallel_registered_devices()
-    ids = tuple(d["id"] for d in devices)
-    days = {}
-    now=datetime.now(timezone.utc).replace(tzinfo=None)
-    if ids:
-        # UTC hour buckets remain distinct during the autumn clock change.
-        utc_bounds = tuple(d.astimezone(timezone.utc).replace(tzinfo=None) for d in (opening, following))
-        hourly = rows(
-            "WITH ranked AS (SELECT m.device_id,m.observed_at_utc,m.value_decimal,"
-            "ROW_NUMBER() OVER (PARTITION BY m.device_id,DATE(m.observed_at_utc),"
-            "HOUR(m.observed_at_utc) ORDER BY m.observed_at_utc DESC) AS ordinal "
-            "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-            "WHERE s.signal_key='pv_energy_today' AND m.quality='good' AND m.value_decimal>=0 "
-            "AND m.observed_at_utc >= %s AND m.observed_at_utc < %s AND m.observed_at_utc <= %s AND m.device_id IN ("
-            + ",".join(["%s"]*len(ids)) + ")) SELECT device_id,observed_at_utc,value_decimal "
-            "FROM ranked WHERE ordinal=1 ORDER BY observed_at_utc", utc_bounds + (now,) + ids)
-        slots = {d["id"]:str(d["slot_no"]) for d in devices}
-        for row in hourly:
-            local_day = row["observed_at_utc"].replace(tzinfo=timezone.utc).astimezone(zone).date().isoformat()
-            item = days.setdefault(local_day, {}).setdefault(slots[row["device_id"]], {"hours":0})
-            item["hours"] += 1
-            item["kwh"] = row["value_decimal"]
-            item["last_at_utc"] = row["observed_at_utc"]
-    # Historical specific yield depends on confirmed physical DC capacity,
-    # not on permission to send coordinates to an external weather provider.
-    from .pv_profile import load as load_profile
-    try:
-        profile = load_profile()
-    except (OSError, ValueError, TypeError, KeyError):
-        profile = None
-    kwp = {str(a["slot"]):a["kwp"] for a in (profile or {}).get("arrays", [])
-           if "kwp" in a["confirmed"] and a["kwp"] is not None}
-    from .pv_profile import load_topology,topology_summary
-    try:
-        topology=load_topology()
-        if topology is not None:
-            kwp={str(i["slot"]):i["kwp"] for i in topology_summary(topology)["inverters"] if i["kwp"]>0}
-    except (OSError,ValueError,TypeError,KeyError):
-        kwp={}
-    coverage={}
-    for i in range((following.date()-opening.date()).days):
-        local=opening+timedelta(days=i)
-        lo=local.astimezone(timezone.utc).replace(tzinfo=None)
-        hi=(local+timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
-        key=local.date().isoformat()
-        expected=int((hi-lo).total_seconds()/3600)
-        elapsed=max(0,min(expected,int((now-lo).total_seconds()//3600)))
-        row=days.get(key,{})
-        # A present partial UTC hour is not a completed hour.
-        slots={}
-        for slot in ("1","2"):
-            r=row.get(slot,{})
-            last=r.get("last_at_utc")
-            active=last is not None and last.replace(minute=0,second=0,microsecond=0)+timedelta(hours=1)>now
-            count=max(0,r.get("hours",0)-int(active))
-            slots[slot]={"recorded_completed_hours":count,"missing_completed_hours":max(0,elapsed-count)}
-        state="future" if lo>now else "ongoing" if now<hi else "complete" if all(x["recorded_completed_hours"]==expected for x in slots.values()) else "missing" if not row else "partial"
-        coverage[key]={"state":state,"calendar_hours":expected,"completed_hours":elapsed,"slots":slots}
-    return jsonify(serialize({"days":days,"kwp":kwp,"coverage":coverage,"as_of_utc":now,
-        "method":"latest_daily_counter_observation_v1","physical_energy_verified":False}))
-def weather_source_status():
-    from .weather_status import report
-    from .pv_forecast import forecast_readiness,peek_forecast,load_config as load_pv_config
-    result=report()
-    result["pv_forecast_readiness"]=forecast_readiness()
-    forecast=peek_forecast()
-    try:
-        config=load_pv_config()
-        provider=config.get("provider") if config else None
-    except (OSError,ValueError,TypeError,KeyError):
-        provider=None
-    # Never return configuration, credentials or raw payloads.
-    result["pv_forecast"]={k:forecast.get(k) for k in ("state","provider","common_hours","complete","updated_at_utc","model_cycle_utc","cache_age_seconds","refresh_error")}
-    result["pv_forecast"]["configured_provider"]=provider
-    result["pv_forecast"]["provider_requests"]=False
-    return jsonify(result)
-def weather_history():
-    import sqlite3
-    from .weather_history import report
-    period=request.args.get("period","day")
-    raw=request.args.get("date","")
-    try:
-        if period not in {"day","month","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
-            raise ValueError("Invalid period or date")
-        day=datetime.strptime(raw,"%Y-%m-%d").date()
-        if not 2025<=day.year<=2100:
-            raise ValueError("Invalid year")
-    except ValueError:
-        abort(400,description="Некоректна дата погодного архіву")
-    try:
-        return jsonify(report(day,period))
-    except (OSError,ValueError,sqlite3.Error):
-        return jsonify({"state":"unavailable","source":"NASA POWER","buckets":[]})
-def solar_resource():
-    import sqlite3
-    from .solar_resource import report
-    period=request.args.get("period","day")
-    raw=request.args.get("date","")
-    try:
-        if period not in {"day","month","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
-            raise ValueError("Invalid period or date")
-        day=datetime.strptime(raw,"%Y-%m-%d").date()
-        if not 2025<=day.year<=2100:
-            raise ValueError("Invalid year")
-    except ValueError:
-        abort(400,description="Некоректна дата сонячного архіву")
-    try:
-        return jsonify(report(day,period))
-    except (OSError,ValueError,sqlite3.Error):
-        return jsonify({"state":"unavailable","buckets":[]})
-def pv_engineering_profile():
-    from .pv_profile import public_profile
-    return jsonify(public_profile())
-def solar_poa():
-    import sqlite3
-    from .solar_resource import scenario_parameters,scenario_report
-    period=request.args.get("period","day")
-    raw=request.args.get("date","")
-    try:
-        if period not in {"day","month","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
-            raise ValueError("Invalid period or date")
-        day=datetime.strptime(raw,"%Y-%m-%d").date()
-        if not 2025<=day.year<=2100:
-            raise ValueError("Invalid year")
-        from .pv_profile import arguments
-        args=arguments(request.args)
-        if args.get("basis")=="geometry_plane":
-            from .solar_resource import optimization_parameters
-            params=optimization_parameters(args)
-        else:
-            params=scenario_parameters(args)
-    except (ValueError,TypeError,OverflowError):
-        abort(400,description="Некоректні параметри сонячного сценарію")
-    try:
-        return jsonify(scenario_report(day,period,params))
-    except (OSError,ValueError,sqlite3.Error,KeyError):
-        return jsonify({"state":"unavailable","buckets":[]})
-def solar_poa_optimize():
-    import sqlite3
-    from .solar_resource import optimization_parameters,optimization_report
-    period=request.args.get("period","month")
-    raw=request.args.get("date","")
-    try:
-        if period not in {"month","season","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
-            raise ValueError("Invalid period or date")
-        day=datetime.strptime(raw,"%Y-%m-%d").date()
-        if not 2025<=day.year<=2100:
-            raise ValueError("Invalid year")
-        from .pv_profile import arguments
-        params=optimization_parameters(arguments(request.args))
-    except (ValueError,TypeError,OverflowError):
-        abort(400,description="Некоректні параметри оптимізації нахилу")
-    try:
-        return jsonify(optimization_report(day,period,params))
-    except (OSError,ValueError,sqlite3.Error,KeyError):
-        return jsonify({"state":"unavailable","arrays":[]})
-
-
+def energy(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.energy(*args, **kwargs),
+def solar_calendar(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.solar_calendar(*args, **kwargs),
+def weather_source_status(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.weather_source_status(*args, **kwargs),
+def weather_history(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.weather_history(*args, **kwargs),
+def solar_resource(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.solar_resource(*args, **kwargs),
+def pv_engineering_profile(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.pv_engineering_profile(*args, **kwargs),
+def solar_poa(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.solar_poa(*args, **kwargs),
+def solar_poa_optimize(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.solar_poa_optimize(*args, **kwargs),
 def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None):
     """Compare only complete UTC-aligned calendar intervals, not estimated losses."""
     arrays={a["slot"]:a for a in params["arrays"]}
@@ -3768,139 +2905,10 @@ def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None
                        **({"counter_only":counter_finish(counter_sums[s],s),"common_counter_only":counter_finish(counter_common[s],s)} if cutoff is not None else {})} for s in (1,2)],
             **({"coverage_contract":"completed_intervals_v1","as_of_utc":cutoff,"completed_hours":completed,"ongoing_interval_hours":ongoing,"future_interval_hours":future} if cutoff is not None else {}),
             "buckets":result}
-def solar_pv_comparison():
-    import sqlite3
-    from .solar_resource import optimization_parameters,hourly_potential
-    from .pv_profile import arguments
-    day,period=energy_profile_request()
-    try:
-        if day.year<2025:raise ValueError("year")
-        params=optimization_parameters(arguments(request.args))
-    except (OSError,ValueError,TypeError,OverflowError):
-        abort(400,description="Некоректні параметри сценарію PV")
-    buckets=profile_bounds(day,period)
-    lo=int(buckets[0][0].replace(tzinfo=timezone.utc).timestamp())
-    hi=int(buckets[-1][1].replace(tzinfo=timezone.utc).timestamp())
-    cutoff=datetime.now(timezone.utc).replace(tzinfo=None) if request.args.get("coverage")=="completed-v1" else None
-    resource_state="available"
-    try:potential=hourly_potential(lo,hi,params)
-    except (OSError,ValueError,sqlite3.Error,KeyError):
-        if cutoff is None:return jsonify({"state":"unavailable","buckets":[]})
-        potential={}
-        resource_state="unavailable"
-    # Geometry plane IDs are not physical device IDs.
-    from .pv_profile import load_topology,inverter_potential
-    try:
-        topology=load_topology()
-        if topology is not None:
-            if request.args.get("basis")!="geometry_plane":
-                abort(400,description="Потрібна явна геометрична модель PV")
-            params,potential=inverter_potential(topology,params,potential)
-        elif request.args.get("basis")=="geometry_plane":
-            abort(400,description="Фізична топологія PV не налаштована")
-    except (OSError,ValueError,TypeError,KeyError):
-        abort(400,description="Для порівняння потрібні паспортні DC потужності площин без AC-лімітів площин")
-    devices=parallel_registered_devices()
-    counters={}
-    read=hourly_counter_rows if period=="day" else profile_counter_rows
-    for d in devices:
-        for r in read(d["id"],["pv_energy_total"],buckets):
-            counters[(d["id"],int(r["bucket"]))]=r
-    return jsonify(serialize({"period":period,"date":day.date().isoformat(),
-        **({"resource_state":resource_state} if cutoff is not None else {}),
-        **pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=cutoff)}))
-def solar_pv_topology_history():
-    """Fixed installed-topology reference; separate from editable scenarios."""
-    import sqlite3
-    from . import pv_topology_forecast as tf, pv_profile as pv, solar_forecast as weather
-    day,period=energy_profile_request()
-    if period!="day" or day.year<2025:
-        abort(400,description="Фізична модель PV: лише доба від 2025 року")
-    buckets=profile_bounds(day,"day")
-    cutoff=datetime.now(timezone.utc).replace(tzinfo=None)
-    completed=[b for b in buckets if b[1]<=cutoff]
-    base={"date":day.date().isoformat(),"period":"day","calendar_hours":len(buckets),
-          "completed_hours":len(completed),"future_or_ongoing_hours":len(buckets)-len(completed),
-          "model_basis":"physical_topology","physical_boundary_verified":False,
-          "actual_mppt_energy_verified":False,"archive_provenance_verified":False,
-          "provider_requests":False}
-    if not completed:
-        return jsonify({**base,"state":"unavailable","reason":"no_completed_hours","hours":[],"tracker_summary":[]})
-    lo=int(completed[0][0].replace(tzinfo=timezone.utc).timestamp())
-    hi=int(completed[-1][1].replace(tzinfo=timezone.utc).timestamp())
-    try:
-        topology,profile,site=pv.load_topology(),pv.load(),weather.load_config()
-        if topology is None or profile is None or site is None:
-            return jsonify({**base,"state":"unavailable","reason":"configuration_missing","hours":[],"tracker_summary":[]})
-        report=tf.historical_model(topology,profile,site,lo,hi)
-    except (OSError,ValueError,TypeError,sqlite3.Error,KeyError,ArithmeticError):
-        return jsonify({**base,"state":"unavailable","reason":"resource_or_configuration_invalid","hours":[],"tracker_summary":[]})
-    # Preserve per-inverter counter comparison separately from DC model.
-    # No estimated MPPT energy is ever relabelled as measured output.
-    comparison=None
-    if report["state"]=="available":
-        summary=pv.topology_summary(topology)
-        params={"arrays":[{"slot":a["slot"],"kwp":a["kwp"]} for a in summary["inverters"]],
-                "thermal":True,"basis":"physical_inverter","power_scope":"dc_pv_potential"}
-        potential={}
-        for h in report["hours"]:
-            if h["state"]!="available":continue
-            stamp=int(datetime.fromisoformat(h["start_utc"].replace("Z","+00:00")).timestamp())
-            planes={p["plane"]:p["poa_wh_m2"] for p in h["planes"]}
-            potential[stamp]={}
-            for inv in h["inverters"]:
-                slot=inv["slot"];kwp=params["arrays"][slot-1]["kwp"]
-                poa=sum(planes[t["plane"]]*t["kwp"] for t in h["trackers"] if t["slot"]==slot)/kwp
-                energy=inv["estimated_kwh"]
-                potential[stamp][slot]={"poa_wh_m2":poa,"specific_kwh_kwp":energy/kwp,"scenario_kwh":energy}
-        try:
-            devices=parallel_registered_devices()
-            counters={}
-            for r in hourly_counter_batch_rows([(d["id"],["pv_energy_total"]) for d in devices],completed):
-                counters[(r["device_id"],int(r["bucket"]))]=r
-            comparison=pv_resource_comparison(completed,devices,counters,potential,params,cutoff=cutoff)
-        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
-            LOGGER.warning("Physical PV historical counter comparison unavailable")
-    return jsonify(serialize({**base,**report,"counter_comparison":comparison}))
-def solar_poa_multiyear():
-    import sqlite3
-    from .solar_resource import optimization_parameters,multiyear_optimization
-    try:
-        raw=request.args.get("years","")
-        if not re.fullmatch(r"[0-9]{4}(?:,[0-9]{4}){1,2}",raw):
-            raise ValueError("Invalid years")
-        years=list(map(int,raw.split(",")))
-        if years!=sorted(set(years)) or not all(2025<=y<=2100 for y in years):
-            raise ValueError("Invalid years")
-        from .pv_profile import arguments
-        params=optimization_parameters(arguments(request.args))
-    except (ValueError,TypeError,OverflowError):
-        abort(400,description="Некоректні параметри багаторічної оптимізації")
-    try:
-        return jsonify(multiyear_optimization(years,params))
-    except (OSError,ValueError,sqlite3.Error,KeyError):
-        return jsonify({"state":"unavailable","arrays":[]})
-def solar_poa_compare():
-    import sqlite3
-    from .solar_resource import optimization_parameters,matched_year_report
-    try:
-        first=request.args.get("year","")
-        second=request.args.get("compare_year","")
-        if not re.fullmatch(r"[0-9]{4}",first) or not re.fullmatch(r"[0-9]{4}",second):
-            raise ValueError("Invalid comparison years")
-        years=int(first),int(second)
-        if not all(2025<=y<=2100 for y in years) or years[0]==years[1]:
-            raise ValueError("Invalid comparison years")
-        from .pv_profile import arguments
-        params=optimization_parameters(arguments(request.args))
-    except (ValueError,TypeError,OverflowError):
-        abort(400,description="Некоректні параметри міжрічного порівняння")
-    try:
-        return jsonify(matched_year_report(*years,params))
-    except (OSError,ValueError,sqlite3.Error,KeyError):
-        return jsonify({"state":"unavailable","years":list(years)})
-
-
+def solar_pv_comparison(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.solar_pv_comparison(*args, **kwargs),
+def solar_pv_topology_history(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.solar_pv_topology_history(*args, **kwargs),
+def solar_poa_multiyear(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.solar_poa_multiyear(*args, **kwargs),
+def solar_poa_compare(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.solar_poa_compare(*args, **kwargs),
 def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_location=None):
     """Provisional site totals on the intersection of exact hourly windows.
 
@@ -4030,153 +3038,10 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_ba
     return {"state":"available" if any(a["matched_hours"] for a in result) else "no_matched_hours",
             "minimum_lead_hours":3,"lead_band":lead_band,"archive_provenance_verified":False,"arrays":result,
             "site":pv_site_accuracy(result,buckets,devices,predictions,now,diagnostics or {},site_location)}
-def independent_pv_forecast_accuracy():
-    from .pv_forecast import forecast_history_details,LEAD_BANDS
-    day,period=energy_profile_request()
-    if period!="day":abort(400,description="Оцінка прогнозу: лише доба")
-    now=datetime.now(timezone.utc).timestamp()
-    lead_band=request.args.get("lead_band","all")
-    if lead_band not in LEAD_BANDS:abort(400,description="Некоректний горизонт прогнозу")
-    days=request.args.get("days","1")
-    if days not in ("1","7"):abort(400,description="Оцінка прогнозу: 1 або 7 діб")
-    days=int(days)
-    first=day-timedelta(days=days-1)
-    state,predictions,diagnostics=forecast_history_details(now,lead_band=lead_band)
-    buckets=[b for i in range(days) for b in profile_bounds(first+timedelta(days=i),"day")]
-    devices=parallel_registered_devices() if predictions else []
-    counters={}
-    if any((slot,int(lo.replace(tzinfo=timezone.utc).timestamp())) in predictions for slot in (1,2) for lo,_,_,_ in buckets):
-        for d in devices:
-            for r in hourly_counter_rows(d["id"],["pv_energy_total"],buckets):
-                counters[(d["id"],int(r["bucket"]))]=r
-    from .solar_forecast import load_config as load_site_config
-    try:
-        site=load_site_config()
-        location=(site["latitude"],site["longitude"]) if site else None
-    except (OSError,ValueError,TypeError,KeyError):
-        location=None
-    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band,diagnostics,location)
-    return jsonify(serialize({"date":day.date().isoformat(),"from_date":first.date().isoformat(),
-        "days":days,"history_state":state,"history_diagnostics":diagnostics,**report}))
-def independent_pv_forecast():
-    from .pv_forecast import forecast, peek_forecast
-    if request.args.get("cached") == "1":
-        # Overview consumes only the existing scheduled publication; no provider
-        # refresh, cache lock or cache write is allowed on this request.
-        result = peek_forecast()
-        return jsonify({**result, "arrays": result.get("arrays", [])})
-    return jsonify(forecast())
-def solar_forecast():
-    from .solar_forecast import forecast
-    return jsonify(forecast())
-def history_range():
-    """Bounded historical export, preserving the selected Deye device."""
-    key = checked_key()
-    start = checked_utc("start")
-    end = checked_utc("end")
-    seconds = (end-start).total_seconds()
-    if seconds <= 0 or seconds > 31*86400:
-        abort(400, description="Діапазон має бути 1 секунда — 31 доба")
-    if request.args.get("net")=="1" and request.args.get("method")=="paired-v1":
-        from .paired_history import load_history as load_paired_history, MAX_WINDOW
-        if key not in ("pv_power","battery_power","grid_power","load_power","battery_soc"):
-            abort(400,description="Непідтримуваний парний показник")
-        if end-start>MAX_WINDOW or any(request.args.get(k) for k in ("device","around","before")):
-            abort(400,description="Парний архів: до 10 хвилин, без вибору пристрою")
-        try:
-            report=load_paired_history(open_db,parallel_registered_devices(),start,end)
-        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
-            LOGGER.warning("Paired history unavailable")
-            report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
-                    "points":[],"aggregation_verified":False,"physical_loss_verified":False}
-        return jsonify(serialize({"data_source":"mysql","signal_key":key,
-                                  "scope":"physical_paired_history",**report}))
-    if request.args.get("net")=="1":
-        from .common_power_history import load_history, MAX_WINDOW
-        if key not in ("pv_power","battery_power","grid_power","load_power"):
-            abort(400,description="Непідтримуваний спільний показник")
-        if end-start>MAX_WINDOW or any(request.args.get(k) for k in ("device","around","before")):
-            abort(400,description="Спільний архів: до 25 годин, без вибору окремого пристрою")
-        try:
-            if request.args.get("method")=="aligned-v1":
-                devices=parallel_registered_devices()
-                def live(lo,hi):
-                    return load_history(open_db,devices,lo,hi,aligned=True)
-                report=None
-                cache_file=os.environ.get("RAKURS_HISTORY_CACHE_FILE")
-                if cache_file:
-                    from .history_cache import cached_report,replay_events
-                    report=cached_report(cache_file,live,start,end,
-                                         one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"],
-                                         utc_grid=request.args.get("grid")=="utc5",
-                                         replay_probe=lambda a,b,t:replay_events(open_db,a,b,t))
-                if report is None:
-                    # A cache miss must preserve the requested UTC grid, too.
-                    report=(load_history(open_db,devices,start,end,aligned=True,utc_grid=True)
-                            if request.args.get("grid")=="utc5" else live(start,end))
-            else:
-                report=load_history(open_db,parallel_registered_devices(),start,end)
-        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
-            LOGGER.warning("Common power history unavailable")
-            report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
-                    "buckets":[],"estimated":True,"aggregation_verified":False,
-                    "physical_loss_verified":False}
-        payload=serialize({"data_source":"mysql","signal_key":key,
-                           "scope":"common_eight_stream_history",**report})
-        if request.args.get("method")=="aligned-v1" and request.args.get("format")=="common-compact-v1":
-            payload=timed_stage("commonpack",compact_common_history,payload)
-        return jsonify(payload)
-    timeline = request.args.get("purpose") == "state-timeline-v1"
-    if timeline and (seconds > 7*86400+0.001 or request.args.get("around") or request.args.get("resolution") or request.args.get("net")):
-        abort(400,description="Історія станів: сирі записи, до 7 діб")
-    page_size = 5000 if timeline else MAX_HISTORY
-    around=checked_utc("around") if request.args.get("around") else None
-    before=checked_utc("before") if request.args.get("before") else None
-    if before is not None and not start<before<=end:
-        abort(400,description="Некоректний курсор архіву")
-    if around is not None and (before is not None or not start<=around<=end):
-        abort(400,description="Некоректний центр архіву")
-    if key in FIELD_HISTORY_KEYS:
-        return jsonify({"data_source":"mysql",**field_history_payload(
-            field_history_device(),key,start,end,auto=request.args.get("resolution")=="auto" and before is None,
-            before=before,around=around,page_size=page_size)})
-    selected = selected_overview_device_id()
-    if selected is None:
-        return jsonify({"data_source":"mysql","signal_key":key,
-                        "points":[],"truncated":False})
-    if around is not None:
-        at = around
-        sql = ("SELECT m.observed_at_utc,m.value_decimal,m.quality,s.unit,m.ingest_source FROM rakurs_samples m "
-               "JOIN rakurs_signals s ON s.id=m.signal_id WHERE m.device_id=%s AND s.signal_key=%s ")
-        preceding = rows(sql+"AND m.observed_at_utc BETWEEN %s AND %s AND m.observed_at_utc<=%s "
-                         "ORDER BY m.observed_at_utc DESC LIMIT 4",(selected,key,start,end,at))
-        following = rows(sql+"AND m.observed_at_utc BETWEEN %s AND %s AND m.observed_at_utc>%s "
-                         "ORDER BY m.observed_at_utc LIMIT 3",(selected,key,start,end,at))
-        return jsonify({"data_source":"mysql","signal_key":key,"primary_device_id":selected,
-                        "start":serialize(start),"end":serialize(end),"resolution":"raw_neighbors",
-                        "points":serialize(preceding[::-1]+following)})
-    if request.args.get("resolution") == "auto" and before is None:
-        return jsonify({"data_source":"mysql","signal_key":key,"primary_device_id":selected,
-                        **chart_payload(selected,key,start,end)})
-    data=rows(
-        "SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit,m.ingest_source "
-        "FROM rakurs_samples AS m "
-        "JOIN rakurs_signals AS s ON s.id=m.signal_id "
-        "WHERE m.device_id=%s AND s.signal_key=%s "
-        "AND m.observed_at_utc >= %s AND m.observed_at_utc <= %s "
-        + ("AND m.observed_at_utc < %s " if before is not None else "") +
-        "ORDER BY m.observed_at_utc DESC LIMIT %s",
-        (selected,key,start,end)+((before,) if before is not None else ())+(page_size+1,))
-    truncated=len(data)>page_size
-    result=data[:page_size]
-    result.reverse()
-    return jsonify({"data_source":"mysql","signal_key":key,
-                    "points":serialize(result),"truncated":truncated,
-                    "next_before":serialize(result[0]["observed_at_utc"]) if truncated and result else None,
-                    "primary_device_id":selected,
-                    "start":serialize(start),"end":serialize(end)})
-
-
+def independent_pv_forecast_accuracy(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.independent_pv_forecast_accuracy(*args, **kwargs),
+def independent_pv_forecast(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.independent_pv_forecast(*args, **kwargs),
+def solar_forecast(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.solar_forecast(*args, **kwargs),
+def history_range(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import weather_pv_blueprint as module,    module._sync_weather_pv_helpers(),    return module.history_range(*args, **kwargs),
 def battery_paired_day(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
     from .battery_blueprint import battery_paired_day as blueprint_handler
@@ -4376,119 +3241,7 @@ def engineering_csv_stream(sources,expected,read_page,clock=monotonic,deadline=N
         LOGGER.warning("Engineering archive export incomplete")
         reason="incomplete"
     yield line(["export_end"]+[""]*(len(ENGINEERING_EXPORT_COLUMNS)-4)+[reason,expected,written])
-def engineering_archive_export():
-    from flask import Response
-    if request.method!="GET":abort(405)
-    start,end=checked_utc("start"),checked_utc("end")
-    requested=request.args.getlist("s")
-    if (not start<end<=start+timedelta(days=31) or not 1<=len(requested)<=8
-            or len(set(requested))!=len(requested)):
-        abort(400,description="Експорт: 1–8 унікальних серій, до 31 доби")
-    pairs=[]
-    for item in requested:
-        parts=item.split("/")
-        if len(parts)!=2 or not all(KEY_RE.fullmatch(x) for x in parts):
-            abort(400,description="Некоректна архівна серія")
-        pairs.append(parts)
-    export_lock_fd=_acquire_engineering_export_lock()
-    if export_lock_fd is None:
-        abort(429,description="Інший інженерний експорт уже виконується")
-    # The WSGI response may outlive the Flask request/app context. The stream
-    # owns this dedicated connection and never reads via g.mysql.
-    db=None
-    released=False
-    def release():
-        nonlocal released
-        if released:
-            return
-        released=True
-        try:
-            if db is not None and db.open:
-                try:
-                    db.rollback()
-                except (pymysql.MySQLError,OSError):
-                    LOGGER.warning("Engineering export read-only rollback unavailable")
-                finally:
-                    try:
-                        if db.open:db.close()
-                    except (pymysql.MySQLError,OSError):
-                        LOGGER.warning("Engineering export connection close unavailable")
-        finally:
-            _release_engineering_export_lock(export_lock_fd)
-    def query(sql,params=(),single=False):
-        with db.cursor() as c:
-            c.execute(sql,params)
-            return c.fetchone() if single else list(c.fetchall())
-    def read_rows(sql,params=()):
-        return query(sql,params)
-    def read_one(sql,params=()):
-        return query(sql,params,True)
-    started=monotonic()
-    try:
-        db=open_db()
-        # Keep one consistent read-only snapshot for counts and cursor pages.
-        with db.cursor() as c:
-            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
-        devices={d["device_key"]:d for d in parallel_registered_devices(read_rows=read_rows)}
-        sources=[]
-        expected=0
-        def raw_where(device,key,before=None):
-            sql=(" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-                 "WHERE m.device_id=%s AND s.signal_key=%s AND m.observed_at_utc BETWEEN %s AND %s")
-            params=(device["id"],key,start,end)
-            if before is not None:
-                sql+=" AND m.observed_at_utc<%s"
-                params+=(before,)
-            return sql,params
-        for dk,key in pairs:
-            d=devices.get(dk)
-            if d is None or (key.startswith("bms_") and d["slot_no"]!=1):
-                abort(400,description="Неприпустиме джерело архівної серії")
-            if key in FIELD_HISTORY_KEYS:
-                count_report=field_history_payload(d,key,start,end,count_only=True,read_rows=read_rows,read_one=read_one)
-                if count_report.get("state") in ("unavailable","not_applicable"):
-                    abort(409,description="Непідтверджене джерело поля")
-                count=count_report["sample_count"]
-            else:
-                if not read_one("SELECT id FROM rakurs_signals WHERE signal_key=%s",(key,)):
-                    abort(400,description="Невідомий сигнал")
-                where,args=raw_where(d,key)
-                count=int(read_one("SELECT /*+ MAX_EXECUTION_TIME(1500) */ COUNT(*) AS n"+where,args)["n"])
-            expected+=count
-            if expected>ENGINEERING_EXPORT_LIMIT:
-                abort(413,description="Зменште період: до 250 000 записів")
-            if monotonic()-started>8:
-                abort(503,description="Ліміт підготовки експорту")
-            sources.append((d,key,count))
-        def page(device,key,before):
-            if key in FIELD_HISTORY_KEYS:
-                return field_history_payload(device,key,start,end,before=before,page_size=ENGINEERING_EXPORT_PAGE,engineering=True,read_rows=read_rows,read_one=read_one)
-            where,args=raw_where(device,key,before)
-            sql=("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.observed_at_utc,"
-                 "m.value_decimal,m.raw_value,m.quality,m.ingest_source"+where+
-                 " ORDER BY m.observed_at_utc DESC LIMIT %s")
-            data=read_rows(archive_signal_evidence(sql,include_reference=True)+" ORDER BY observed_at_utc DESC",args+(ENGINEERING_EXPORT_PAGE+1,))
-            truncated=len(data)>ENGINEERING_EXPORT_PAGE
-            points=list(reversed(data[:ENGINEERING_EXPORT_PAGE]))
-            return {"points":points,"truncated":truncated,
-                    "next_before":serialize(points[0]["observed_at_utc"]) if truncated else None}
-        def body():
-            try:
-                yield from engineering_csv_stream(sources,expected,page,deadline=started+ENGINEERING_EXPORT_SECONDS)
-            finally:
-                release()
-        response=Response(body(),mimetype="text/csv",
-                    headers={"Content-Disposition":"attachment; filename=rakurs-engineering-archive.csv",
-                             "X-Accel-Buffering":"no","X-RAKURS-Expected-Records":str(expected)})
-        # Also release if a WSGI server closes an unstarted generator.
-        response.call_on_close(release)
-        return response
-    except BaseException:
-        release()
-        raise
-
-
+def engineering_archive_export(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import archive_modbus_blueprint as module,    module._sync_archive_modbus_helpers(),    return module.engineering_archive_export(*args, **kwargs),
 # Local-series diagnostics use actual stored records, never downsampled
 # chart points. The caller-selected threshold is diagnostic, not a universal
 # expected polling cadence or a physical communications verdict.
@@ -4542,56 +3295,8 @@ def archive_series_coverage(points,start,end,gap_seconds):
             "interior_gap_count":gap_count,"interior_gap_duration_us":gap_duration_us,
             "longest_interior_gap_us":longest_us,"largest_gaps":gaps,
             "physical_verified":False,"expected_poll_count":None}
-def archive_series_coverage_route():
-    key=checked_key()
-    start,end=checked_utc("start"),checked_utc("end")
-    raw_threshold=request.args.get("gap_seconds","120")
-    if raw_threshold not in ("60","120","300","900") or not start<end<=start+timedelta(hours=ARCHIVE_COVERAGE_MAX_HOURS):
-        abort(400,description="Покриття: до 25 годин; поріг 60, 120, 300 або 900 секунд")
-    threshold=int(raw_threshold)
-    db=conn()
-    try:
-        with db.cursor() as c:
-            c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
-        if key in FIELD_HISTORY_KEYS:
-            data=field_history_payload(field_history_device(),key,start,end,page_size=ARCHIVE_COVERAGE_MAX_ROWS)
-            if data.get("state") in ("unavailable","not_applicable"):
-                return jsonify({"state":"unavailable","reason":data.get("reason")}),409
-            if data["truncated"]:
-                abort(413,description="Покриття: скоротіть період")
-            points=data["points"]
-            source="current_binding_filtered_fields"
-        else:
-            device=selected_overview_device_id()
-            if device is None:
-                return jsonify({"state":"unavailable","reason":"device_missing"}),409
-            points=rows("SELECT /*+ MAX_EXECUTION_TIME(2500) */ m.observed_at_utc,m.value_decimal,m.quality "
-                        "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-                        "WHERE m.device_id=%s AND s.signal_key=%s AND m.observed_at_utc BETWEEN %s AND %s "
-                        "ORDER BY m.observed_at_utc LIMIT %s",
-                        (device,key,start,end,ARCHIVE_COVERAGE_MAX_ROWS+1))
-            if len(points)>ARCHIVE_COVERAGE_MAX_ROWS:
-                abort(413,description="Покриття: скоротіть період")
-            source="stored_signal_samples"
-        result=archive_series_coverage(points,start,end,threshold)
-        return jsonify(serialize({"state":"available" if points else "empty","data_source":"mysql",
-                                  "source":source,"signal_key":key,**result}))
-    except (pymysql.MySQLError,ValueError,TypeError,KeyError,ArithmeticError):
-        LOGGER.warning("Archive series coverage unavailable")
-        return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable"}),503
-    finally:
-        if db.open:
-            db.rollback()
-def archive_gap_report():
-    from .archive_integrity import load, MAX_WINDOW
-    start,end=checked_utc("start"),checked_utc("end")
-    if not start<end<=start+MAX_WINDOW:
-        abort(400,description="Діагностика архіву: до 10 хвилин")
-    try:
-        return jsonify(serialize({"data_source":"mysql",**load(open_db,parallel_registered_devices(),start,end)}))
-    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
-        LOGGER.warning("Archive gap diagnostics unavailable")
-        return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable","gaps":[],"batches":[]})
+def archive_series_coverage_route(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import archive_modbus_blueprint as module,    module._sync_archive_modbus_helpers(),    return module.archive_series_coverage_route(*args, **kwargs),
+def archive_gap_report(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import archive_modbus_blueprint as module,    module._sync_archive_modbus_helpers(),    return module.archive_gap_report(*args, **kwargs),
 def parallel_site_rollup(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
     from . import parallel_blueprint as module
@@ -5253,27 +3958,7 @@ def modbus_inventory_response(device, selected):
         fields=data,count=len(data),coverage=coverage,missing_reasons=reasons,
         catalog=modbus_catalog_counts(data),address_inventory=inventory,register_policy=policy,
         verified_only=False,aggregate_verified=False,aggregation_verified=False)))
-def modbus_extended_day():
-    from .archive_integrity import channel_day
-    device = parallel_selected_device()
-    try:
-        day = datetime.strptime(request.args.get("day",""),"%Y-%m-%d").date()
-        if not 2000<=day.year<=2100:
-            raise ValueError
-    except ValueError:
-        abort(400,description="Оберіть добу для аналізу розширених адрес")
-    try:
-        devices = parallel_registered_devices()
-        if not any(d["slot_no"]==device["slot_no"] and d["id"]==device["id"]
-                   and d["device_key"]==device["device_key"] for d in devices):
-            raise ValueError("Device changed")
-        report = channel_day(conn(),devices,day,extended_slot=device["slot_no"])
-        return jsonify(serialize(dict(report,data_source="mysql",device_key=device["device_key"])))
-    except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
-        LOGGER.warning("Extended register history unavailable")
-        return jsonify(dict(state="unavailable",reason="archive_read_or_budget_unavailable"))
-
-
+def modbus_extended_day(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import archive_modbus_blueprint as module,    module._sync_archive_modbus_helpers(),    return module.modbus_extended_day(*args, **kwargs),
 def latest_modbus_fields(device_id,*,field_key=None):
     """Indexed exact latest-row lookup; preserve legacy records but label provenance.
 
@@ -5417,25 +4102,7 @@ def grid_protection_comparisons(slots):
         result[key] = dict(state=("equal" if a["value"] == b["value"] else "different") if fresh else "unavailable",
                            capture_skew_seconds=abs((a["observed_at_utc"]-b["observed_at_utc"]).total_seconds()) if fresh else None)
     return result
-def grid_protection_settings():
-    slots = {}
-    for d in parallel_registered_devices():
-        slot = d["slot_no"]
-        if (slot not in (1,2) or d["device_key"] != f"deye_inverter_{slot}" or
-                d["kind"] != "inverter" or d["model"] != "SUN-20K-SG05LP3-EU-SM2" or
-                d["member_verified"] != 1 or d["transport_verified"] != 1):
-            continue
-        key = str(slot)
-        if key in slots:
-            raise ValueError("Duplicate verified grid protection slot")
-        slots[key] = grid_protection_fields(latest_modbus_fields(d["id"]))
-    return jsonify(serialize(dict(method="grid-protection-archive-v1", data_source="mysql",
-        slots=slots, comparisons=grid_protection_comparisons(slots), age_limit_seconds=600,
-        atomic_snapshot=False, voltage_basis_verified=False, firmware_semantics_verified=False,
-        physical_protection_verified=False, reconnect_observed=False,
-        history_thresholds_changed=False, control_commands=False)))
-
-
+def grid_protection_settings(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import grid_load_blueprint as module,    module._sync_grid_load_helpers(),    return module.grid_protection_settings(*args, **kwargs),
 # Exact commissioned field addresses, not an alternative source of live status.
 DEVICE_DIAGNOSTIC_FIELDS = {
     "p3_0001": ([0], None, "text"),
@@ -5551,24 +4218,7 @@ def device_diagnostic_fields(records, device, scope):
                     observed_at_utc=r["observed_at_utc"],frame_id=r["evidence_frame_id"],
                     poll_id=r["evidence_poll_id"],mapping_revision=r["evidence_mapping_revision"])
     return result
-def device_diagnostics():
-    scope=request.args.get("scope","inverter")
-    if scope not in ("inverter","bms"):
-        abort(400,description="Некоректна область діагностики")
-    d=parallel_selected_device()
-    slot=d["slot_no"]
-    if (slot not in (1,2) or d["device_key"]!=f"deye_inverter_{slot}" or
-            d["kind"]!="inverter" or d["model"]!="SUN-20K-SG05LP3-EU-SM2" or
-            d["member_verified"]!=1 or d["transport_verified"]!=1 or
-            (scope=="bms" and slot!=1)):
-        abort(404,description="Немає підтвердженого джерела діагностики")
-    return jsonify(serialize(dict(method="device-diagnostics-archive-v1",data_source="mysql",
-        scope=scope,slot=slot,device_key=d["device_key"],transport_unit_id=d["modbus_address"],
-        fields=device_diagnostic_fields(latest_modbus_fields(d["id"]),d,scope),
-        atomic_snapshot=False,firmware_semantics_verified=False,physical_state_verified=False,
-        control_commands=False)))
-
-
+def device_diagnostics(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import archive_modbus_blueprint as module,    module._sync_archive_modbus_helpers(),    return module.device_diagnostics(*args, **kwargs),
 # TOU is an observed configuration, not a forecast of grid availability.
 TOU_SETTINGS_KEYS = tuple(f"p3_{n:04d}" for n in (17,21,27,28,29,33,34,35,43,45,46,47,48,*range(65,96),161))
 TOU_BMS_KEYS = tuple(f"p3_{n:04d}" for n in range(113,126))
@@ -5726,15 +4376,7 @@ def modbus_catalog_counts(fields):
         if isinstance(value,list):
             addresses.update(n for n in value if type(n) is int and 0<=n<=65535)
     return {"field_count":len(fields),"unique_field_addresses":len(addresses)}
-def modbus_fields():
-    if request.args.get("summary")=="1":
-        fields=rows("SELECT registers_json FROM rakurs_modbus_fields")
-        return jsonify({"data_source":"mysql","catalog":modbus_catalog_counts(fields)})
-    selected = selected_overview_device_id()
-    device=next((d for d in parallel_registered_devices() if d.get("id")==selected),{}) if selected is not None else {}
-    return modbus_inventory_response(device,selected)
-
-
+def modbus_fields(*args, **kwargs):,    """Compatibility entry point for legacy direct unit tests.""",    from . import archive_modbus_blueprint as module,    module._sync_archive_modbus_helpers(),    return module.modbus_fields(*args, **kwargs),
 # Administrative configuration writes are restricted to dedicated config
 # tables; the web service never writes measurement or Modbus register tables.
 from .config_api import register as register_config_api
@@ -5753,6 +4395,12 @@ from .core_blueprint import register as register_core_blueprint
 register_core_blueprint(app)
 from .parallel_blueprint import register as register_parallel_blueprint
 register_parallel_blueprint(app)
+from .weather_pv_blueprint import register as register_weather_pv_blueprint
+register_weather_pv_blueprint(app)
+from .grid_load_blueprint import register as register_grid_load_blueprint
+register_grid_load_blueprint(app)
+from .archive_modbus_blueprint import register as register_archive_modbus_blueprint
+register_archive_modbus_blueprint(app)
 from .domain_blueprints import register as register_domain_blueprints
 register_domain_blueprints(app)
 
