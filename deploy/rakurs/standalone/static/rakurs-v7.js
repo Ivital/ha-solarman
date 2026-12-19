@@ -646,7 +646,7 @@
  function paintHistory(container,snap,config,scope,onFrame,onRestore){
   const card=h("section","rv7-card rv7-chart-card"),heading=h("div","rv7-card-head");
   heading.appendChild(h("strong","rv7-card-title","Потужність, кВт · SOC, %"));
-  const ranges=h("div","rv7-ranges");
+  const ranges=h("div","rv7-ranges");ranges.setAttribute("role","group");ranges.setAttribute("aria-label","Період графіка потужності");
   heading.appendChild(ranges);card.appendChild(heading);
   // The archive is independent of the newest physical pair. A missing or
   // rejected live batch must not disable the historical range or trigger
@@ -669,7 +669,7 @@
   if(hasRange){day.max=kyivDay(latest);day.value=kyivDay(endTime);put(calendar,h("label","","До дати"),day,periodLabel);card.appendChild(calendar);}
   day.addEventListener("change",()=>{const selected=kyivDayEnd(day.value);if(!Number.isFinite(selected)){day.value=kyivDay(endTime);return;}endTime=Math.min(latest,selected);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=endTime!==latest;if(!explicitSelection)onRestore?.();fetchSeries();});
   const profiles=[["load","Усі показники",[...defaultViews]],["power","Потужність",defaultViews.filter(key=>key!=="soc")],["soc","SOC",["soc"]],["grid","Мережа",["grid","load","soc"]],["battery","АКБ",["battery","soc"]]];
-  const profileBar=h("div","rv7-profiles");
+  const profileBar=h("div","rv7-profiles");profileBar.setAttribute("role","group");profileBar.setAttribute("aria-label","Показники графіка потужності");
   const applyProfile=(id,persist=true)=>{
    const profile=profiles.find(row=>row[0]===id);
    if(!profile)return;
@@ -1268,7 +1268,7 @@
   put(top,heading,statuses);app.appendChild(top);
   const tabs=h("div","rv7-tabs");tabs.setAttribute("role","tablist");
   for(const [value,label] of [["overview","Огляд"],["engineer","Інженерний режим"]]){
-   const button=h("button","rv7-tab",label);button.type="button";
+   const button=h("button","rv7-tab",label);button.type="button";button.dataset.rv7Mode=value;
    button.setAttribute("role","tab");
    button.setAttribute("aria-selected",String(mode===value));
    button.addEventListener("click",()=>{mode=value;render(host,config);});
@@ -1277,6 +1277,7 @@
   const workspaceNav=h("div","rv7-workspace-nav"),shortcuts=h("nav","rv7-shortcuts");shortcuts.setAttribute("aria-label","Швидкий доступ");
   for(const [route,label] of [["events","Події"],["system","Стан"]]){const link=h("a","rv7-shortcut",label);link.href="#/"+route;shortcuts.appendChild(link);}
   put(workspaceNav,tabs,shortcuts);app.appendChild(workspaceNav);
+  const sectionNav=config.overviewNavigation?.();if(sectionNav)app.appendChild(sectionNav);
   const layout=h("div","rv7-layout");app.appendChild(layout);
   if(mode==="engineer")engineering(layout,snap);
   else{
@@ -1308,6 +1309,7 @@
    const wrapped=h("div","rv7-schema-wrap");
    let displayed=snap;
    const solarTotal=h("span","rv7-solar-total");
+   const autonomy=h("section","rv7-autonomy");autonomy.setAttribute("aria-label","Оцінка автономності АКБ");
    const frameQuality=h("section","rv7-frame-balance");frameQuality.setAttribute("aria-label","Узгодженість поточного кадру");
    const kpis=h("div","rv7-monitor-kpis");
    // Preserve geometry and preferences; publish the five KPI, both SVGs,
@@ -1316,7 +1318,7 @@
    scope.setFramePending=pending=>{
     diagramCard.dataset.frameState=pending?"loading":"ready";
     diagramCard.setAttribute("aria-busy",String(pending));
-    for(const node of [kpis,solarTotal,wrapped,frameQuality,statusDate])node.style.visibility=pending?"hidden":"";
+    for(const node of [kpis,solarTotal,wrapped,frameQuality,autonomy,statusDate])node.style.visibility=pending?"hidden":"";
     if(pending){frameMeta.textContent="Читання архівного кадру…";statuses.firstChild.textContent="Завантаження архіву…";statuses.firstChild.className="rv7-pill";statuses.firstChild.title="";}
    };
    scope.setFramePending(false);
@@ -1325,17 +1327,20 @@
    diagramCard.appendChild(kpis);
    diagramCard.appendChild(solarTotal);
    let paintedSnapshot=null,paintedScene=null,notifyMotion=null;
-   const autonomy=h("div","rv7-autonomy");
    function paintAutonomy(){
     let saved={};try{saved=JSON.parse(root.localStorage.getItem("rakurs.battery.estimate")||"{}")||{};}catch(_error){}
     const values=displayed.sources.find(x=>x.slot===1)?.device?.values;
     const estimate=M.batteryEstimate(values,saved.capacity,saved.reserve,displayed,Date.now());
-    const usable=displayed.data_state==="live"&&estimate.batch!==null;
+    const fresh=displayed.data_state==="live"&&estimate.batch!==null,usable=fresh&&estimate.energyKwh!==null;
+    autonomy.dataset.estimateState=usable?"available":fresh?"unconfigured":"unavailable";
     const link=h("a","rv7-link","Налаштування оцінки АКБ");link.href="#/battery";
     const timeText=usable&&estimate.hours!==null?M.uiNumber(estimate.hours,2)+" год":usable&&estimate.state==="charge"?"Триває заряд":usable&&estimate.state==="idle"?"Нульовий розряд":"—";
-    const energy=usable&&estimate.energyKwh!==null?M.uiMetric(estimate.energyKwh,"кВт·год"):"—";
-    autonomy.replaceChildren(put(h("div",""),h("small","","Доступна енергія DC до резерву"),h("strong","",energy)),put(h("div",""),h("small","","За поточного розряду"),h("strong","",timeText)),link);
-    autonomy.appendChild(h("p","rv7-frame-explanation",usable?"Оцінка за введеною ємністю та резервом; без втрат перетворення в AC.":"Потрібен актуальний парний пакет і задані параметри АКБ; архівний кадр не є оцінкою автономності."));
+    const energy=usable?M.uiMetric(estimate.energyKwh,"кВт·год"):"—";
+    const heading=put(h("div","rv7-autonomy-heading"),h("strong","","Оцінка автономності АКБ"),link);
+    autonomy.replaceChildren(heading,
+      put(h("div","rv7-autonomy-metric"),h("small","","Доступна енергія DC до резерву"),h("strong","",energy)),
+      put(h("div","rv7-autonomy-metric"),h("small","","За поточного розряду"),h("strong","",timeText)));
+    autonomy.appendChild(h("p","rv7-frame-explanation",usable?"За введеною ємністю та резервом, без втрат перетворення в AC.":fresh?"У налаштуваннях задайте ємність АКБ та резерв SOC.":"Потрібен свіжий парний пакет. Архівний кадр не є оцінкою автономності."));
    }
    function paintBalance(){
     if(scope.balanceTimer!=null){root.clearTimeout(scope.balanceTimer);scope.balanceTimer=null;}

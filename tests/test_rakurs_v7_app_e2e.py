@@ -1476,6 +1476,7 @@ def run():
                     assert balance.locator(".overview-v2-total").count()==2
                     assert balance.locator(".overview-v2-row .overview-energy-share-percent").count()==8
                     assert balance.locator(".overview-v2-coverage-title strong").text_content()=="91,67%"
+                    assert balance.locator(".overview-v2-coverage-legend [data-segment=partial]").evaluate("el=>getComputedStyle(el,'::before').backgroundImage.includes('repeating-linear-gradient')")
                     method=balance.locator("details.overview-energy-method-note")
                     assert method.get_attribute("open") is None
                     method.locator("summary").click()
@@ -1627,6 +1628,9 @@ def run():
                     assert "NOAA GFS" in page.locator(".overview-weather").inner_text()
                     assert "DC-потенціал" in page.locator(".overview-weather").inner_text()
                     assert page.locator(".overview-section-nav [data-overview-jump]").count()==4
+                    assert page.locator(".rv7-workspace-nav + .overview-section-nav").count()==1
+                    assert page.locator(".rv7-autonomy-heading strong").inner_text()=="Оцінка автономності АКБ"
+                    assert page.locator(".overview-weather-day[data-day-role=tomorrow]").count()==1
                     assert page.locator(".overview-forecast-peak").count()==2
                     assert page.locator(".overview-forecast-updated").count()==1
                     assert page.locator(".rv7-autonomy").count()==1
@@ -1644,6 +1648,10 @@ def run():
                         grid_report.get_by_role("button",name="Перевірити доступність",exact=True).click()
                         grid_report.locator(".overview-grid-stats").wait_for(timeout=15000)
                         assert "Невідомо" in grid_report.inner_text() and "не підтверджений журнал" in grid_report.inner_text()
+                        assert grid_report.locator(".overview-grid-stats [data-grid-state]").count()==6
+                        bar=grid_report.locator(".overview-grid-distribution")
+                        assert bar.count()==1 and "Невідомо" in bar.get_attribute("aria-label")
+                        assert bar.locator("span").evaluate_all("els=>els.every(e=>Number(e.style.flexGrow)>0)")
                         grid_report.locator("summary").click()
                         compare.locator("summary").click()
 
@@ -1749,7 +1757,10 @@ def run():
                         assert page.locator(".rv7-panel").count() == 0
                         page.get_by_role("tab", name="Інженерний режим").click()
                         assert page.locator(".rv7-engineer tbody tr").count() == 5
-                        page.get_by_role("tab", name="Огляд").click()
+                        assert page.locator(".rv7-workspace-nav + .overview-section-nav").count()==1
+                        page.locator("[data-overview-jump=flow]").click()
+                        assert page.get_by_role("tab",name="Огляд").get_attribute("aria-selected")=="true"
+                        assert page.locator(".rv7-workspace-nav + .overview-section-nav").count()==1
                         page.locator(".rv7-mobile [data-node='inv1']").click()
                         page.locator(".rv7-panel a[href='#/parallel']").click()
                         page.wait_for_function("location.hash === '#/parallel'")
@@ -3953,6 +3964,20 @@ def run():
                                         el.scrollWidth>el.clientWidth&&
                                         ['auto','scroll'].includes(s.overflowX);
                                     }"""),(w,theme,box.get_attribute("class"))
+                                records=table.locator(".rakurs-energy-records")
+                                assert records.evaluate("""el=>{
+                                  el.scrollLeft=el.scrollWidth;
+                                  el.scrollTop=el.scrollHeight;
+                                  const view=el.getBoundingClientRect(),first=el.querySelector('thead th[rowspan]'),second=el.querySelector('thead tr:nth-child(2) th');
+                                  const a=first.getBoundingClientRect(),b=second.getBoundingClientRect();
+                                  const row=Array.from(el.querySelectorAll('tbody tr>th:first-child')).find(x=>{
+                                    const r=x.getBoundingClientRect();return r.top>=b.bottom&&r.bottom<=view.bottom-32;
+                                  });
+                                  const stable=Math.abs(a.left-view.left)<=3&&Math.abs(a.top-view.top)<=3&&b.top>=view.top+35&&b.top<=view.top+45;
+                                  const visible=row&&Math.abs(row.getBoundingClientRect().left-view.left)<=3;
+                                  el.scrollLeft=0;el.scrollTop=0;
+                                  return stable&&!!visible&&getComputedStyle(first).position==='sticky';
+                                }"""),(w,theme,"sticky interval header and column")
                         page.set_viewport_size({"width":width,"height":height})
                         quality.locator("summary").click()
                         table.locator("summary").click()
