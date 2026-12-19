@@ -2743,7 +2743,7 @@ def battery_night_plan(*args, **kwargs):
         "parallel_registered_devices", "hourly_battery_sample_rows",
         "hourly_counter_rows", "battery_sample_rows",
         "profile_counter_rows", "open_db", "serialize",
-        "request", "abort", "jsonify",
+        "request", "abort", "jsonify", "night_history_profile",
     ):
         if name in globals():
             setattr(module, name, globals()[name])
