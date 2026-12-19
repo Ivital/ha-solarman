@@ -17,7 +17,7 @@ class LegacyDeyeRetirementTests(unittest.TestCase):
             "/api/v1/parallel/simulation/fields",
         ):
             self.assertNotIn('@app.get("'+path+'")',s)
-        contract=(BASE/"domain_blueprints.py").read_text(encoding="utf-8")
+        contract=(BASE/"parallel_blueprint.py").read_text(encoding="utf-8")
         for path, endpoint in (
             ("/api/v1/parallel", "parallel_topology"),
             ("/api/v1/parallel/latest", "parallel_device_latest"),
@@ -25,7 +25,8 @@ class LegacyDeyeRetirementTests(unittest.TestCase):
             ("/api/v1/parallel/raw", "parallel_live_raw"),
             ("/api/v1/parallel/modbus-fields", "parallel_device_modbus"),
         ):
-            self.assertIn(f'("{path}", "{endpoint}", "GET")', contract)
+            self.assertIn(f'"{path}"', contract)
+            self.assertIn(f'endpoint="{endpoint}"', contract)
         self.assertNotIn("PARALLEL_DEMO_KEYS",s)
         self.assertIn("def selected_overview_device_id():",s)
         self.assertIn("pm.slot_no IN (1,2)",s)
