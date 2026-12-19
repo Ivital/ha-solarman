@@ -1634,11 +1634,13 @@ def run():
                     if width>=1200 and theme=="light":
                         compare=page.locator(".overview-forecast-comparison")
                         compare.locator("summary").click()
+                        assert compare.get_by_label("Доба звірки прогнозу (Київ)",exact=True).count()==1
                         compare.get_by_role("button",name="Порівняти",exact=True).click()
                         compare.locator(".overview-forecast-compare-row").first.wait_for(timeout=15000)
                         assert "PV №1" in compare.inner_text() and "WAPE" in compare.inner_text()
                         grid_report=page.locator(".overview-grid-report")
                         grid_report.locator("summary").click()
+                        assert grid_report.get_by_label("Доба доступності мережі (Київ)",exact=True).count()==1
                         grid_report.get_by_role("button",name="Перевірити доступність",exact=True).click()
                         grid_report.locator(".overview-grid-stats").wait_for(timeout=15000)
                         assert "Невідомо" in grid_report.inner_text() and "не підтверджений журнал" in grid_report.inner_text()

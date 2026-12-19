@@ -736,7 +736,7 @@ function renderOverviewWeather(cycle,host){
       const comparison=element("details","overview-forecast-comparison");
       const summary=element("summary","","Фактична генерація та точність попереднього прогнозу");
       const form=element("div","product-analytics-controls"),out=element("div","overview-forecast-comparison-result");
-      const date=settingsField(form,"Дата за Києвом",localValue(new Date()).slice(0,10),"date");
+      const date=settingsField(form,"Доба звірки прогнозу (Київ)",localValue(new Date()).slice(0,10),"date");
       const run=element("button","rv7-range","Порівняти");run.type="button";form.appendChild(run);
       let compareRevision=0;
       date.onchange=()=>{compareRevision++;run.disabled=false;out.replaceChildren();};
@@ -908,7 +908,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
     overviewModuleControls(weatherHost,host);
     const gridReport=element("details","product-analytics overview-grid-report");
     const gridForm=element("div","product-analytics-controls"),gridOut=element("div","overview-grid-result");
-    const gridDate=settingsField(gridForm,"Дата за Києвом",sharedDay(anchor),"date");
+    const gridDate=settingsField(gridForm,"Доба доступності мережі (Київ)",sharedDay(anchor),"date");
     const gridRun=element("button","rv7-range","Перевірити доступність");gridRun.type="button";gridForm.appendChild(gridRun);
     let gridRevision=0;
     gridDate.onchange=()=>{gridRevision++;gridRun.disabled=false;gridOut.replaceChildren();};
