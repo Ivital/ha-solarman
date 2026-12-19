@@ -17,8 +17,6 @@ DOMAIN_ROUTES = {
         ("/api/v1/signals", "signals", "GET"),
         ("/api/v1/latest", "latest", "GET"),
         ("/api/v1/history", "history", "GET"),
-        ("/api/v1/devices", "devices", "GET"),
-        ("/api/v1/batches", "batches", "GET"),
     ),
     "parallel": (
         ("/api/v1/parallel/comparison", "parallel_comparison", "GET"),

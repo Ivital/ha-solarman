@@ -4605,15 +4605,11 @@ def events(*args, **kwargs):
     return blueprint_events(*args, **kwargs)
 
 
-def batches():
-    result = rows(
-        "SELECT b.started_at_utc,b.finished_at_utc,b.received_count,"
-        "b.accepted_count,b.rejected_count,b.status,b.error_code,d.device_key "
-        "FROM rakurs_ingest_batches AS b "
-        "JOIN rakurs_devices AS d ON d.id=b.device_id "
-        "ORDER BY b.started_at_utc DESC LIMIT 50"
-    )
-    return jsonify({"data_source": "mysql", "batches": serialize(result)})
+def batches(*args, **kwargs):
+    """Compatibility entry point for legacy direct unit tests."""
+    from .core_blueprint import batches as blueprint_batches
+    return blueprint_batches(*args, **kwargs)
+
 
 # Parallel group: observation only. Do not infer physical wiring from Modbus
 # addresses, and do not sum values across devices until provenance is verified.
@@ -6539,6 +6535,8 @@ from .import_job_api import register as register_import_job_api
 register_import_job_api(app)
 from .alerts_events_blueprint import register as register_alerts_events
 register_alerts_events(app)
+from .core_blueprint import register as register_core_blueprint
+register_core_blueprint(app)
 from .domain_blueprints import register as register_domain_blueprints
 register_domain_blueprints(app)
 
