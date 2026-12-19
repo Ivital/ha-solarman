@@ -45,6 +45,7 @@ def monitor_preview(monitor):
 
 
 def measure_handler(web, verify, day):
+    from standalone import parallel_blueprint as parallel_routes
     # No network or login. Each wrapped loader runs exactly once per original call.
     query = {"date": day, "alignment":"bounded-v1", "diagnostics":"context-v1"}
     telemetry = web.telemetry_observations
