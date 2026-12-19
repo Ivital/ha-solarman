@@ -1,11 +1,9 @@
-base=84e62a91c71528dddc3b2fc2fb8f0a2196dbd68e
-app.py
-archive_modbus_blueprint.py
+base=fc2ac61198d1715ac2a6a1f90807b3938352c88b
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
 static/app.js
 static/rakurs-equipment-routes.js
 static/rakurs-overview.bundle.css
-static/rakurs-product-charts.js
+static/rakurs-parallel-routes.js
 static/rakurs-v7.css
 templates/index.html

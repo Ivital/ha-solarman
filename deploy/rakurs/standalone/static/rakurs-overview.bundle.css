@@ -2799,3 +2799,71 @@ body[data-route=overview] .rakurs-energy-empty{font-size:13px}
  body[data-route=inverter] .catalog-controls input{min-height:44px}
  body[data-route=inverter] .product-metric-catalog .metric{padding:10px 12px;grid-template-columns:minmax(0,1fr) minmax(0,44%);}
 }
+
+/* Equipment workspace: operational values first, evidence and catalogs on demand. */
+body[data-theme]:is([data-route=pv],[data-route=battery],[data-route=grid],[data-route=load],[data-route=inverter],[data-route=parallel]) #content{
+  --equipment-solar:#d59a32;--equipment-power:#3b82f6;--equipment-battery:#22a879;
+  --equipment-grid:#9271db;--equipment-generator:#ae70c4;
+}
+body[data-theme]:is([data-route=pv],[data-route=battery],[data-route=grid],[data-route=load],[data-route=inverter]) .product-metric-summary{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,172px),1fr));gap:8px;background:transparent;border:0;
+}
+body[data-theme]:is([data-route=pv],[data-route=battery],[data-route=grid],[data-route=load],[data-route=inverter]) .product-metric-highlight{
+  background:var(--ux-surface);border:1px solid var(--ux-line);border-inline-start:3px solid var(--equipment-power);border-radius:10px;min-width:0;
+}
+body[data-route=pv] .product-metric-highlight{border-inline-start-color:var(--equipment-solar)!important}
+body[data-route=battery] .product-metric-highlight{border-inline-start-color:var(--equipment-battery)!important}
+body[data-route=grid] .product-metric-highlight{border-inline-start-color:var(--equipment-grid)!important}
+body[data-theme] .product-metric-highlight[data-freshness=stale],
+body[data-theme] .product-metric-highlight[data-freshness=missing],
+body[data-theme] .product-metric-highlight[data-freshness=excluded]{border-inline-start-color:var(--ux-line)!important}
+body[data-theme] .product-metric-highlight strong,
+body[data-theme] .equipment-history-stats strong,
+body[data-theme] .equipment-identity-grid strong,
+body[data-theme] .equipment-pair-stats strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+body[data-theme] .phase-summary .product-phase-card{border:1px solid var(--ux-line);border-block-start:3px solid var(--phase-color)}
+body[data-theme] .phase-summary [data-phase="1"]{--phase-color:#3b82f6}
+body[data-theme] .phase-summary [data-phase="2"]{--phase-color:#e6a23c}
+body[data-theme] .phase-summary [data-phase="3"]{--phase-color:#22a879}
+body[data-theme] .phase-summary .product-phase-row{gap:6px;flex-wrap:wrap}
+body[data-theme] .equipment-section-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-block-end:10px}
+body[data-theme] .equipment-section-head h2{margin:0}
+body[data-theme] :is(.equipment-identity-grid,.equipment-history-stats,.equipment-pair-stats){display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,156px),1fr));margin-block:8px}
+body[data-theme] :is(.equipment-identity-grid,.equipment-history-stats,.equipment-pair-stats) .product-phase-card{
+  display:flex;flex-direction:column;gap:4px;min-width:0;padding:10px 12px;border:1px solid var(--ux-line);border-radius:8px;background:var(--ux-subtle);
+}
+body[data-theme] .equipment-identity-grid strong{font-size:15px;letter-spacing:0}
+body[data-theme] .equipment-identity-grid [data-freshness=recorded]{border-inline-start:3px solid var(--equipment-battery)}
+body[data-theme] .equipment-identity-grid [data-freshness=stale]{border-inline-start:3px solid #d59a32}
+body[data-theme] .equipment-history-stats strong,body[data-theme] .equipment-pair-stats strong{font-size:clamp(16px,1.5vw,22px)}
+body[data-theme] .equipment-pair-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+body[data-theme] .equipment-pair-stats [data-slot="1"]{border-inline-start:3px solid #3b82f6}
+body[data-theme] .equipment-pair-stats [data-slot="2"]{border-inline-start:3px solid #d47a13}
+body[data-theme] :is(.equipment-catalog-details,.equipment-generator-history,.product-equipment-history,.device-diagnostics)>summary{
+  cursor:pointer;font-weight:700;font-size:15px;padding-block:4px;overflow-wrap:anywhere
+}
+body[data-theme] :is(.equipment-catalog-details,.equipment-generator-history,.product-equipment-history,.device-diagnostics)[open]>summary{margin-bottom:10px}
+body[data-theme] .equipment-history-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+body[data-theme] .equipment-history-controls select{min-width:0;max-width:100%;flex:1 1 150px}
+body[data-theme] .equipment-history-source{font-size:12px;color:var(--ux-muted);margin-block:8px;overflow-wrap:anywhere}
+body[data-theme] .equipment-history-body{min-width:0}
+body[data-theme] .equipment-catalog-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+body[data-theme] .equipment-catalog-controls input{flex:1 1 200px;min-width:0;max-width:100%}
+body[data-theme] .equipment-catalog-controls select{max-width:100%;min-width:0}
+body[data-theme] .product-metric-catalog .metric{min-width:0;gap:8px 12px}
+body[data-theme] .product-metric-catalog .metric-info{min-width:0;overflow-wrap:anywhere}
+body[data-theme] .product-metric-catalog .metric-reading{min-width:0;max-width:48%;overflow-wrap:anywhere}
+body[data-theme] .product-metric-catalog .metric-reading .number{font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
+body[data-route=inverter] .product-metric-catalog .metric-reading{max-width:100%}
+body[data-route=inverter] .product-metric-catalog[data-evidence=compact] :is(.equipment-metric-evidence,.equipment-metric-source){display:none}
+body[data-route=inverter] .product-metric-catalog[data-evidence=compact] .metric{min-height:60px}
+body[data-theme] .equipment-metric-graph{display:block;margin:4px 0 0 auto;padding:3px 7px;font-size:11px;min-height:28px}
+body[data-theme] .equipment-open-inverter{display:inline-flex;margin-block:8px;align-items:center;text-decoration:none}
+body[data-theme] :is(.equipment-evidence-toggle,.equipment-open-inverter,.equipment-metric-graph,.equipment-section-head a):focus-visible{outline:2px solid var(--ux-link);outline-offset:2px}
+@media(max-width:760px){
+  body[data-theme]:is([data-route=pv],[data-route=battery],[data-route=grid],[data-route=load],[data-route=inverter]) .product-metric-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body[data-theme] .equipment-identity-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  body[data-theme] :is(.equipment-history-controls,.equipment-catalog-controls) :is(select,button,input){min-height:44px}
+  body[data-theme] .equipment-metric-graph{min-height:36px}
+  body[data-theme] .equipment-section-head a{min-height:44px;display:inline-flex;align-items:center}
+}

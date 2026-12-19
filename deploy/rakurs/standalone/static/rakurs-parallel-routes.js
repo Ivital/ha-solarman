@@ -2,7 +2,8 @@
 /* Route-local analytics, with shared range and API ownership in the core. */
 (function(root){
   function create({main,state,api,current,addStatusMessage,section,element,add,time,number,pretty,createEmpty,localValue,productCharts,sharedCursor,makeProductChart,openArchivePoint,deviceLabel,deviceReading,storedDeviceNote,fetchParallelDevices,ranges}){
-async function renderPairComparison(host,devices,cycle){
+async function renderPairComparison(host,devices,cycle,mode="latest"){
+  host.replaceChildren();host.dataset.comparisonMode=mode;
   const controls=element("div","grid-day-controls"), plots=element("div","pair-plots"), detail=element("section","pair-detail");
   const power=element("select","");
   power.setAttribute("aria-label","Показник потужності");
@@ -10,17 +11,31 @@ async function renderPairComparison(host,devices,cycle){
     const opt=element("option","",label);opt.value=key;power.appendChild(opt);
   }
   const peak=element("button","rv7-range","Найбільша різниця температур");
-  peak.type="button";peak.disabled=true;add(controls,power,peak);
-  add(host,element("h2","","Порівняння інверторів · 24 години"),controls,plots,detail);
+  peak.type="button";peak.disabled=true;
+  const chosen=ranges.analysis||ranges.overview,rangeMode=element("select","");
+  rangeMode.setAttribute("aria-label","Період порівняння інверторів");
+  for(const [value,name] of [["latest","Останні 24 години"],["shared","Спільний інтервал (до 24 годин)"]]){
+    const opt=element("option","",name);opt.value=value;opt.disabled=value==="shared"&&!chosen;rangeMode.appendChild(opt);
+  }
+  rangeMode.value=mode;rangeMode.disabled=true;
+  const note=element("p","subtle pair-comparison-range");
+  const reload=element("button","rv7-range","Оновити порівняння");reload.type="button";reload.disabled=true;
+  const request=()=>renderPairComparison(host,devices,cycle,rangeMode.value).catch(()=>{if(current(cycle)&&host.isConnected)plots.replaceChildren(createEmpty("Історія порівняння недоступна","Повторіть запит."));});
+  rangeMode.onchange=reload.onclick=request;
+  add(controls,rangeMode,power,peak,reload);
+  add(host,element("h2","","Порівняння інверторів · температура та потужність"),controls,note,plots,detail);
   plots.textContent="Читання архіву…";
-  const chosen=ranges.analysis||ranges.overview,selected=productCharts()?.getCursor();
-  const end=chosen?.end??(selected?Date.parse(selected):null);
-  const query=Number.isFinite(end)?"?"+new URLSearchParams({start:new Date(Math.max(chosen?.start??end-86400000,end-86400000)).toISOString(),end:new Date(end).toISOString()}):"";
-  const data=await api("/parallel/comparison"+query);
-  if(!current(cycle))return;
+  const end=mode==="shared"?chosen?.end:null;
+  const query=Number.isFinite(end)?"?"+new URLSearchParams({start:new Date(Math.max(chosen.start,end-86400000)).toISOString(),end:new Date(end).toISOString()}):"";
+  let data;
+  try{data=await api("/parallel/comparison"+query);}catch(_error){
+    if(current(cycle)&&host.isConnected)plots.replaceChildren(createEmpty("Історія порівняння недоступна","Повторіть запит."));return;
+  }finally{rangeMode.disabled=reload.disabled=false;}
+  if(!current(cycle)||!host.isConnected)return;
   const frames=data.frames||[];
-  if(!frames.length){plots.textContent="За цей період немає вимірювань.";return;}
   const ts=frames.map(f=>Date.parse(f.t)),fullStart=Date.parse(data.start),fullEnd=Date.parse(data.end);
+  note.textContent=Number.isFinite(fullStart)&&Number.isFinite(fullEnd)?"Період · "+time(data.start)+" — "+time(data.end):"Період архіву недоступний";
+  if(!frames.length||!Number.isFinite(fullStart)||!Number.isFinite(fullEnd)||fullEnd<=fullStart){plots.textContent="За цей період немає вимірювань.";return;}
   let from=fullStart,to=fullEnd,active=frames.length-1,markers=[];
   const inherited=productCharts()?.getCursor(),exact=inherited?frames.findIndex(f=>productCharts().canonical(f.t)===inherited):-1;if(exact>=0)active=exact;
   function action(label,fn){
@@ -55,8 +70,15 @@ async function renderPairComparison(host,devices,cycle){
     const node=(tag,attrs={},txt)=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(txt!==undefined)n.textContent=txt;return n;};
     for(const [offset,title,unit] of [[0,"Температура інверторів","°C"],[Number(power.value),power.selectedOptions[0].textContent,"кВт"]]){
       const titlebar=element("div","grid-day-head"),legend=element("div","pair-legend");
+      const stats=element("div","equipment-pair-stats");
+      for(const d of devices){
+        const col=offset+Number(d.slot_no)-1,values=indices.map(i=>frames[i].v[col]).filter(v=>v!=null&&v!==""&&Number.isFinite(Number(v))).map(Number);
+        const card=element("div","product-phase-card");card.dataset.slot=String(d.slot_no);
+        add(card,element("small","",deviceLabel(d)+" · межі "+values.length+" точок"),element("strong","",values.length?pretty(Math.min(...values),3)+" — "+pretty(Math.max(...values),3)+" "+unit:"—"));
+        stats.appendChild(card);
+      }
       for(const d of devices)legend.appendChild(element("span","pair-slot-"+d.slot_no,deviceLabel(d)));
-      titlebar.appendChild(element("h3","",title+" · "+unit));plots.appendChild(titlebar);
+      titlebar.appendChild(element("h3","",title+" · "+unit));add(plots,titlebar,stats);
       const series=indices.flatMap(i=>frames[i].v.slice(offset,offset+2)).filter(v=>v!=null).map(Number);
       if(!series.length){plots.appendChild(element("p","subtle","За вибраний період немає вимірювань."));continue;}
       const low=series.reduce((a,b)=>Math.min(a,b)),high=series.reduce((a,b)=>Math.max(a,b)),pad=Math.max((high-low)*.12,.1);
@@ -582,7 +604,13 @@ async function renderParallel(cycle) {
     }
     paintDevice(device);liveDevicePainters.set(device.device_key,paintDevice);
     card.appendChild(metrics);
-    grid.appendChild(card);
+    const open=element("a","rv7-range equipment-open-inverter","Сторінка інвертора");open.href="#/inverter";
+    open.addEventListener("click",event=>{
+      if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+      state.selectedDeviceKey=device.device_key;state.selectedSlotNo=Number(device.slot_no);state.energyBoardMode=String(device.slot_no);
+      try{root.localStorage.setItem("rakurs.selectedDeye",device.device_key);}catch(_error){}
+    });
+    card.appendChild(open);grid.appendChild(card);
     const result = await Promise.allSettled([
       api("/parallel/modbus-fields" + query),
       api("/parallel/raw" + query + "&limit=1"),
