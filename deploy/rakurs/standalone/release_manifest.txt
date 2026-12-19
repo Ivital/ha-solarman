@@ -2,6 +2,7 @@
 # Paths are relative to deploy/rakurs/standalone.
 __init__.py
 app.py
+parallel_blueprint.py
 battery_blueprint.py
 core_blueprint.py
 alerts_events_blueprint.py
