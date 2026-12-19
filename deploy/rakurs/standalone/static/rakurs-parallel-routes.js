@@ -604,11 +604,11 @@ async function renderParallel(cycle) {
     }
     paintDevice(device);liveDevicePainters.set(device.device_key,paintDevice);
     card.appendChild(metrics);
-    const open=element("a","rv7-range equipment-open-inverter","Сторінка інвертора");open.href="#/inverter";
-    open.addEventListener("click",event=>{
-      if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    const open=element("button","rv7-range equipment-open-inverter","Сторінка інвертора");open.type="button";
+    open.addEventListener("click",()=>{
       state.selectedDeviceKey=device.device_key;state.selectedSlotNo=Number(device.slot_no);state.energyBoardMode=String(device.slot_no);
       try{root.localStorage.setItem("rakurs.selectedDeye",device.device_key);}catch(_error){}
+      root.location.hash="#/inverter";
     });
     card.appendChild(open);grid.appendChild(card);
     const result = await Promise.allSettled([

@@ -22,7 +22,7 @@ TARGETS={
     "battery":".battery-history",
     "grid":".product-metric-catalog .metric",
     "load":".grid-day-head",
-    "inverter":".product-metric-catalog .metric",
+    "inverter":".equipment-catalog-details, .product-metric-catalog .metric",
     "trends":".trend-card",
     "history":".history-workspace",
     "archive":".history-workspace",

@@ -333,7 +333,7 @@
   function stampOrder(t){return t.replace(/(\.\d{6})?Z$/,(_,us)=>(us||".000000")+"Z");}
 function equipmentHistorySummary(raw,resolution,range=null){
   const points=(Array.isArray(raw)?raw:[]).filter(p=>p&&Number.isFinite(Date.parse(p.observed_at_utc))).map(p=>{
-    const n=typeof p.value_decimal==="number"||typeof p.value_decimal==="string"&&p.value_decimal.trim()!==""?Number(p.value_decimal):NaN;
+    const n=typeof p.value_decimal==="number"||typeof p.value_decimal==="string"&&/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(p.value_decimal.trim())?Number(p.value_decimal):NaN;
     const good=["good","valid"].includes(p.quality)||(resolution==="common_bucket_mean"&&p.quality==="estimated");
     return {...p,value_decimal:good&&Number.isFinite(n)?n:null};
   }).filter(p=>!range||Date.parse(p.observed_at_utc)>=range.start&&Date.parse(p.observed_at_utc)<=range.end);
@@ -3427,7 +3427,7 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,
     const shared=period.value==="custom",active=shared?activeRange():null;
     const hours=Number(period.value),range=active||(common&&Number.isFinite(anchor)?{start:anchor-hours*3600000,end:anchor}:null);
     const source=common?"Спільний вузол · обидва Deye":localDevice?"Deye №"+(sharedDevice?1:state.selectedSlotNo):"Обладнання";
-    panel.dataset.historyState="loading";panel.dataset.historyKey=key;panel.dataset.historyMode=shared?"shared":"latest";
+    panel.dataset.historyState="loading";panel.dataset.historyPoints="0";panel.dataset.historyKey=key;panel.dataset.historyMode=shared?"shared":"latest";
     info.textContent=source+" · "+(shared?"Спільний інтервал":"Останні записи архіву");
     body.replaceChildren(element("p","subtle","Читання історії…"));reload.disabled=true;
     const stillCurrent=()=>current(cycle)&&token===revision&&panel.open&&panel.isConnected;
