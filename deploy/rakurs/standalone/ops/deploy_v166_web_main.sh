@@ -113,7 +113,7 @@ load_plan(){
                 # never installed into WEB/PUBLIC. Keep this exception exact.
                 [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
                 case "$BASE:$(gituser rev-parse "$target:$entry")" in
-                    6b83f16aeade2622bc4f45469a16a0a9bf071e8e:7f8fd09b05d0f7709cf9faffe7bacc75deca08d0|92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e:09ae90c9d0292567ab828baaf418c1853d588b1b) ;;
+                    6b83f16aeade2622bc4f45469a16a0a9bf071e8e:7f8fd09b05d0f7709cf9faffe7bacc75deca08d0|92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e:09ae90c9d0292567ab828baaf418c1853d588b1b|92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e:8fb6d951704be58f83904de8b2221003e447cd97) ;;
                     *) echo "OUT_OF_SCOPE=$entry"; exit 1 ;;
                 esac
                 echo "CI_ONLY_NOT_DEPLOYED=$entry"
@@ -445,6 +445,8 @@ for f in "${FILES[@]}"; do
             if [[ "$f" == *.js ]]; then node --check "$WORK/new/$f"; fi ;;
         *.py)
             /var/lib/rakurs/.venv/bin/python -c 'import sys; p=sys.argv[1]; compile(open(p,"rb").read(),p,"exec")' "$WORK/new/$f" ;;
+        *.service)
+            systemd-analyze verify "$WORK/new/$f" ;;
     esac
 done
 if (("${#PROXY_FILES[@]}")); then
