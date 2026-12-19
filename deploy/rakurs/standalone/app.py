@@ -4599,6 +4599,12 @@ def battery_paired_day():
         return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable"})
 
 
+def events(*args, **kwargs):
+    """Compatibility entry point for legacy direct unit tests."""
+    from .alerts_events_blueprint import events as blueprint_events
+    return blueprint_events(*args, **kwargs)
+
+
 def batches():
     result = rows(
         "SELECT b.started_at_utc,b.finished_at_utc,b.received_count,"
