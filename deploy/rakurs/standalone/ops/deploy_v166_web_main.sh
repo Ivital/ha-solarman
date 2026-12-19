@@ -244,7 +244,9 @@ if [[ "${1:-}" != --root ]]; then
         ea15ebb1e8635966c46221d94c5516ec85329a71|a49005bd10e868a9946eeec56c3d95368f7cd5ca|5b2d322152d923cac6d6cee482e22693b1f4b9dd)
             [[ " ${NEW_FILES[*]} " == *" file_import.py "* || "$BASE" == ea15ebb1e8635966c46221d94c5516ec85329a71 ]]
             git merge-base --is-ancestor HEAD "$EXPECTED" ;;
-        *) echo UNEXPECTED_LOCAL_HEAD; exit 1 ;;
+        *)
+            gituser merge-base --is-ancestor "$BASE" HEAD &&
+                gituser merge-base --is-ancestor HEAD "$EXPECTED" || { echo UNEXPECTED_LOCAL_HEAD; exit 1; } ;;
     esac
     for RUN in "$RELEASE_RUN" "$INFRA_RUN"; do
         if [[ "$RUN" == "$RELEASE_RUN" ]]; then NAME="RAKURS release gate"; else NAME="RAKURS infrastructure and protocol"; fi
