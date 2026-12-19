@@ -205,6 +205,8 @@
   if(scope?.dialogClose)scope.dialogClose();
   // Mount outside the animated content tree: transformed ancestors change the containing block of fixed descendants.
   const portal=h("div","rv7 rv7-dialog-root");
+  const scrollPosition={left:root.scrollX,top:root.scrollY};
+  const restoreScroll=()=>{if(root.scrollX!==scrollPosition.left||root.scrollY!==scrollPosition.top)root.scrollTo({...scrollPosition,behavior:"instant"});};
   const background=document.querySelector(".layout");
   const wasInert=background?.inert||false;
   if(background)background.inert=true;
@@ -298,6 +300,8 @@
    document.removeEventListener("keydown",keyHandler);
    if(scope?.dialogClose===dismiss)scope.dialogClose=null;
    if(trigger?.isConnected&&trigger.focus)trigger.focus({preventScroll:true});
+   // Removing inert/overflow locks can cause Chromium to re-anchor the page.
+   if(!scope?.cancelled&&trigger?.isConnected)restoreScroll();
   };
   if(scope)scope.dialogClose=dismiss;
   function keyHandler(e){
@@ -310,6 +314,8 @@
   backdrop.addEventListener("click",dismiss);close.addEventListener("click",dismiss);
   document.addEventListener("keydown",keyHandler);
   put(portal,backdrop,sheet);document.body.appendChild(portal);close.focus({preventScroll:true});
+  restoreScroll();
+  root.requestAnimationFrame(()=>{if(portal.isConnected)restoreScroll();});
  }
  let sceneSerial=0;
  function reportIssue(reports){

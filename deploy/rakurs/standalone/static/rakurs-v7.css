@@ -1689,8 +1689,8 @@ body[data-route=overview] .overview-grid-stats strong{font-size:18px}
  body[data-route=overview] .overview-grid-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media(max-width:650px){
- body[data-route=overview] .rv7 .overview-section-nav{flex-wrap:nowrap;overflow-x:auto;gap:4px;overscroll-behavior-inline:contain;padding-bottom:6px}
- body[data-route=overview] .rv7 .overview-section-nav button{white-space:nowrap;flex:0 0 auto;min-height:38px;font-size:12px!important;padding:5px 9px}
+ body[data-route=overview] .rv7 .overview-section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding-bottom:6px}
+ body[data-route=overview] .rv7 .overview-section-nav button{white-space:normal;min-width:0;min-height:32px;font-size:12px!important;padding:4px 8px}
  body[data-route=overview] .rv7-autonomy{padding:7px 8px;gap:4px}
  body[data-route=overview] .rv7-autonomy-heading>strong{font-size:13px}
  body[data-route=overview] .rv7-autonomy-metric{padding:5px 6px}
@@ -1700,3 +1700,6 @@ body[data-route=overview] .overview-grid-stats strong{font-size:18px}
  body[data-route=overview] .overview-forecast-value[data-forecast-series=total]{grid-column:1/-1;order:-1}
  body[data-route=overview] .overview-grid-stats strong{font-size:16px}
 }
+
+/* The background scroll position is authoritative while an inspector is open. */
+html.rv7-dialog-open,html.rv7-dialog-open .layout{overflow-anchor:none;scroll-behavior:auto}

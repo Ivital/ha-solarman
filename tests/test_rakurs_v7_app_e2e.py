@@ -2285,13 +2285,13 @@ def run():
                 bounds=sheet.bounding_box()
                 assert bounds and bounds["y"]>=-1 and bounds["y"]+bounds["height"]<=681,bounds
                 assert motion_page.locator("body > .rv7-dialog-root").count()==1
-                assert motion_page.evaluate("window.scrollY")==scroll_before
+                assert motion_page.evaluate("window.scrollY")==scroll_before,(scroll_before,motion_page.evaluate("window.scrollY"))
                 close=sheet.get_by_role("button",name="Закрити деталі")
                 assert close.is_visible()
                 assert close.bounding_box()["y"]>=0
                 close.tap()
                 assert motion_page.locator(".rv7-dialog-root").count()==0
-                assert motion_page.evaluate("window.scrollY")==scroll_before
+                assert motion_page.evaluate("window.scrollY")==scroll_before,(scroll_before,motion_page.evaluate("window.scrollY"))
                 motion_context.close()
                 print("RAKURS_MOBILE_INSPECTOR_VIEWPORT_NO_PAGE_SCROLL=PASS")
 
