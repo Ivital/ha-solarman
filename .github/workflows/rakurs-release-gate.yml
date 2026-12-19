@@ -45,19 +45,26 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           changed=$(git diff --name-only "$PR_BASE_SHA"...HEAD)
+          backend=false
+          browser=false
           if grep -Eq '^(deploy/rakurs/standalone/(app\.py|[^/]+_blueprint\.py)|\.github/workflows/rakurs-release-gate\.yml)$' <<< "$changed"; then
-            echo "backend_required=true" >> "$GITHUB_OUTPUT"
-            echo "browser_required=true" >> "$GITHUB_OUTPUT"
-          elif grep -Eq '^(deploy/rakurs/standalone/ops/(deploy_v166_web_main\.sh|web-release\.txt)|deploy/rakurs/standalone/rakurs-standalone\.service|tests/test_rakurs_worker_runtime\.py)$' <<< "$changed"; then
-            echo "backend_required=true" >> "$GITHUB_OUTPUT"
-            echo "browser_required=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "backend_required=false" >> "$GITHUB_OUTPUT"
-            if grep -Eq '^(deploy/rakurs/standalone/(static/|templates/)|tests/test_rakurs_import_job_browser\.py$|tests/test_rakurs_v7_app_e2e\.py$|tests/test_rakurs_v86_10_live_refresh\.py$)' <<< "$changed"; then
-              echo "browser_required=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "browser_required=false" >> "$GITHUB_OUTPUT"
-            fi
+            backend=true
+            browser=true
+          fi
+          if grep -Eq '^(deploy/rakurs/standalone/ops/(deploy_v166_web_main\.sh|web-release\.txt)|deploy/rakurs/standalone/rakurs-standalone\.service|tests/test_rakurs_worker_runtime\.py)$' <<< "$changed"; then
+            backend=true
+          fi
+          if grep -Eq '^(deploy/rakurs/standalone/(static/|templates/)|tests/test_rakurs_import_job_browser\.py$|tests/test_rakurs_v7_(visual|app_e2e)\.py$|tests/test_rakurs_v86_10_live_refresh\.py$|tests/test_rakurs_v87_flow_directions\.py$)' <<< "$changed"; then
+            browser=true
+          fi
+          echo "backend_required=$backend" >> "$GITHUB_OUTPUT"
+          echo "browser_required=$browser" >> "$GITHUB_OUTPUT"
+      - name: Validate changed web release plan
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --name-only "$PR_BASE_SHA"...HEAD | grep -Fx 'deploy/rakurs/standalone/ops/web-release.txt'; then
+            bash deploy/rakurs/standalone/ops/deploy_v166_web_main.sh --check-plan "$(git rev-parse HEAD)"
           fi
   regression:
     needs: changed-files

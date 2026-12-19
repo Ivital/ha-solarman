@@ -253,6 +253,15 @@ if __name__ == '__main__':
             assert board.locator("canvas").count()>=1
             assert board.evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();return echarts.version==="6.1.0"&&o.grid.length===2&&o.axisPointer[0].link[0].xAxisIndex==="all"&&o.dataZoom.length===2&&o.series.some(s=>s.id==="pv1"&&s.connectNulls===false)}""")
             assert board.evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();const s=o.series.filter(x=>['pv1','pv2','load'].includes(x.id));return s.length===3&&new Set(s.map(x=>x.lineStyle.color)).size===3}""")
+            page.locator("[data-profile=soc]").click()
+            assert board.evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();return o.grid.length===1&&o.yAxis.length===1&&o.yAxis[0].name==="SOC, %"&&o.series.some(s=>s.id==="soc"&&s.yAxisIndex===0)}""")
+            page.locator("[data-profile=power]").click()
+            assert board.evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption();return o.grid.length===1&&o.yAxis[0].name==="кВт"&&!o.series.some(s=>s.id==="soc")}""")
+            page.locator("[data-profile=load]").click()
+            page.locator(".rv7-sample-statistics summary").click()
+            assert page.locator(".rv7-sample-table tbody tr").count()>0
+            page.locator(".rv7-sample-statistics summary").click()
+            print("RAKURS_OVERVIEW_SOC_POWER_AND_SAMPLE_STATISTICS=PASS")
             assert page.locator(".rv7-chart-card .rv7-ranges .rv7-range").evaluate_all("els=>els.every(e=>getComputedStyle(e).whiteSpace==='nowrap')")
             before=board.get_attribute("data-selected")
             pos=board.evaluate("""el=>{const c=echarts.getInstanceByDom(el),o=c.getOption(),points=o.series.find(s=>s.id==='pv1').data.filter(p=>p[1]!==null),p=points[Math.floor(points.length/2)],xy=c.convertToPixel({gridIndex:0},p),r=el.getBoundingClientRect();return [r.left+xy[0],r.top+xy[1]]}""")

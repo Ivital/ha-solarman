@@ -1626,6 +1626,25 @@ def run():
                     assert "40,0 %" in page.locator(".overview-weather").inner_text()
                     assert "NOAA GFS" in page.locator(".overview-weather").inner_text()
                     assert "DC-потенціал" in page.locator(".overview-weather").inner_text()
+                    assert page.locator(".overview-section-nav [data-overview-jump]").count()==4
+                    assert page.locator(".overview-forecast-peak").count()==2
+                    assert page.locator(".overview-forecast-updated").count()==1
+                    assert page.locator(".rv7-autonomy").count()==1
+                    assert page.locator(".rv7-board-fullscreen").count()==1
+                    if width>=1200 and theme=="light":
+                        compare=page.locator(".overview-forecast-comparison")
+                        compare.locator("summary").click()
+                        compare.get_by_role("button",name="Порівняти",exact=True).click()
+                        compare.locator(".overview-forecast-compare-row").first.wait_for(timeout=15000)
+                        assert "PV №1" in compare.inner_text() and "WAPE" in compare.inner_text()
+                        grid_report=page.locator(".overview-grid-report")
+                        grid_report.locator("summary").click()
+                        grid_report.get_by_role("button",name="Перевірити доступність",exact=True).click()
+                        grid_report.locator(".overview-grid-stats").wait_for(timeout=15000)
+                        assert "Невідомо" in grid_report.inner_text() and "не підтверджений журнал" in grid_report.inner_text()
+                        grid_report.locator("summary").click()
+                        compare.locator("summary").click()
+
                     assert page.locator(".overview-forecast-value[data-forecast-series=total] strong").first.inner_text()!="—" or page.locator(".overview-forecast-value[data-forecast-series=total] strong").last.inner_text()!="—"
                     startup_paths=[urlsplit(path).path for verb,path in server.calls]
                     assert startup_paths.count("/api/v1/parallel/snapshot")==1,startup_paths

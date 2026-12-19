@@ -668,7 +668,7 @@
   const periodLabel=h("span","rv7-period-label");
   if(hasRange){day.max=kyivDay(latest);day.value=kyivDay(endTime);put(calendar,h("label","","До дати"),day,periodLabel);card.appendChild(calendar);}
   day.addEventListener("change",()=>{const selected=kyivDayEnd(day.value);if(!Number.isFinite(selected)){day.value=kyivDay(endTime);return;}endTime=Math.min(latest,selected);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=endTime!==latest;if(!explicitSelection)onRestore?.();fetchSeries();});
-  const profiles=[["load","Усі показники",[...defaultViews]],["grid","Мережа",["grid","load","soc"]],["battery","АКБ",["battery","soc"]]];
+  const profiles=[["load","Усі показники",[...defaultViews]],["power","Потужність",defaultViews.filter(key=>key!=="soc")],["soc","SOC",["soc"]],["grid","Мережа",["grid","load","soc"]],["battery","АКБ",["battery","soc"]]];
   const profileBar=h("div","rv7-profiles");
   const applyProfile=(id,persist=true)=>{
    const profile=profiles.find(row=>row[0]===id);
@@ -690,6 +690,27 @@
   const intervalInfo=h("p","rv7-energy-range-info");intervalInfo.hidden=true;card.appendChild(intervalInfo);
   card.appendChild(chartbox);card.appendChild(legend);
   card.appendChild(time);card.appendChild(control);
+  const sampleStats=h("details","rv7-sample-statistics"),statsTable=h("div","rv7-sample-statistics-body");
+  put(sampleStats,h("summary","","Мінімум, максимум та середнє за період"),statsTable);
+  card.appendChild(sampleStats);
+  const statsCache=new WeakMap();let statsLines=null;
+  function paintStats(lines){
+   if(statsLines&&statsLines.length===lines.length&&lines.every((line,i)=>line===statsLines[i]))return;
+   statsLines=lines;
+   const table=h("table","rv7-sample-table"),head=h("thead"),tr=h("tr");
+   for(const name of ["Показник","Мінімум","Максимум","Середнє","Точок"]){const th=h("th","",name);th.scope="col";tr.appendChild(th);}
+   head.appendChild(tr);table.appendChild(head);
+   const body=h("tbody");
+   for(const line of lines){
+    if(!statsCache.has(line.points))statsCache.set(line.points,M.uiSampleStats(line.points,line.id));
+    const stat=statsCache.get(line.points),unit=line.id==="soc"?"%":"кВт",row=h("tr"),name=h("th","",line.label);name.scope="row";
+    row.appendChild(name);
+    for(const key of ["min","max","mean"])row.appendChild(h("td","",stat?M.uiMetric(stat[key],unit):"—"));
+    row.appendChild(h("td","",stat?String(stat.count):"0"));body.appendChild(row);
+   }
+   table.appendChild(body);
+   statsTable.replaceChildren(h("p","rv7-frame-explanation","Статистика показаних точок за весь завантажений період. Пропуски виключено; середнє арифметичне не є середньозваженим за часом."),table);
+  }
   const historyNote=h("p","rv7-note","Час за Києвом · SOC — Deye №1");
   card.appendChild(historyNote);
   container.appendChild(card);
@@ -772,7 +793,7 @@
         interval_start_utc:l.common?fromMicros(p.intervalStart):undefined,interval_end_utc:l.common?fromMicros(p.intervalEnd):undefined,
         batch_id:p.batchId,sample_times_utc:p.observedTimes}))})),units);
     }
-    chartHost.classList.toggle("has-soc",present.some(l=>l.id==="soc")&&!overlaySoc);
+    chartHost.classList.toggle("has-soc",present.some(l=>l.id==="soc")&&present.some(l=>l.id!=="soc")&&!overlaySoc);
     chartAdapter.update(present,timestamps,chosenTime);
     if(scope.energyInterval)scope.highlightInterval(scope.energyInterval);
     return true;
@@ -816,7 +837,7 @@
   }
   function chart(){
    for(const [id,,keys] of profiles)profileBar.querySelector('[data-profile="'+id+'"]').setAttribute("aria-pressed",String(keys.length===views.size&&keys.every(k=>views.has(k))));
-   const present=series.filter(line=>!line.diagnostic&&views.has(line.id)&&line.points.length);
+   const present=series.filter(line=>!line.diagnostic&&views.has(line.id)&&line.points.length);paintStats(present);
    let timestamps=baseTimes;
    // A cursor inherited from a different signal can be a real sample omitted
    // by this chart's decimation. Preserve its exact time, not a synthetic value.
@@ -830,7 +851,7 @@
     chartbox.replaceChildren(h("div","rv7-chart-status",
      failedHistoryRequests?"Архів тимчасово недоступний — помилка API":
        "За цей період немає архівних вимірювань"));
-    const emptyRestore=h("button","rv7-latest","Останній запис");emptyRestore.type="button";
+    const emptyRestore=h("button","rv7-latest","Останній запис");emptyRestore.type="button";emptyRestore.title="Повернутися до поточних даних";
     emptyRestore.addEventListener("click",()=>{explicitSelection=false;chosenTime=null;config.onCursor?.(null);onRestore?.();if(hasRange){endTime=latest;startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(latest);}fetchSeries();});
     control.replaceChildren(emptyRestore);time.textContent="";
     if(explicitSelection&&hasRange)onFrame?.(chosenTime||new Date(endTime).toISOString(),[]);
@@ -849,6 +870,10 @@
     const stat=h("div","rv7-chart-stat");stat.style.setProperty("--series-color",line.color);
     const label=h("small","",line.label);label.style.color=line.color;
     put(stat,label,metric(cursorValue(v,line,chosenTime)));
+    if(["battery","grid"].includes(line.id)){
+      const direction=h("span","rv7-cursor-direction",M.uiPowerSign(v?.number,line.id));
+      direction.title="Напрямок за знаком значення графіка";stat.appendChild(direction);
+    }
     if(config.openArchivePoint && v && !line.common && !line.paired){
       activateArchiveCard(stat,line,v);
     }
@@ -862,7 +887,9 @@
       const r=frame?(line.id==="battery"?M.overviewReading(frame,"battery_power"):
         line.id==="soc"?frame.reports.battery_soc.reading:source(frame,line.id)):null;
       const stat=active[i],value=stat.querySelector("strong");
-      if(value)value.textContent=M.uiReading(r);
+      if(value)value.replaceWith(metric(M.uiReading(r)));
+      const direction=stat.querySelector(".rv7-cursor-direction");
+      if(direction)direction.textContent=frame&&r?.valid?operationalFlow(frame,line.id==="battery"?"battery_power":"grid_power"):"";
       activateArchiveCard(stat,line,null);
       if(r?.valid){
        const stamps=r.sample_times_utc||[r.observed_at_utc].filter(Boolean);
@@ -998,7 +1025,7 @@
    const row=h("label");
    put(row,h("span","","Час архіву"),
     h("span","",timestamps.length+" позицій"));
-   const restore=h("button","rv7-latest","Останній запис");restore.type="button";
+   const restore=h("button","rv7-latest","Останній запис");restore.type="button";restore.title="Повернутися до поточних даних";
    restore.addEventListener("click",()=>{stopPlayback();explicitSelection=false;config.onCursor?.(null);onRestore?.();if(hasRange&&endTime!==latest){endTime=latest;startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);day.value=kyivDay(latest);chosenTime=null;fetchSeries();}else{chosenTime=null;chart();}});
    if(!control.contains(slider)){
     const step=(name,glyph,index)=>{const b=h("button","rv7-range rv7-time-step",glyph);b.type="button";b.setAttribute("aria-label",name);b.title=name;b.onclick=()=>{stopPlayback();select(index());};return b;};
@@ -1197,11 +1224,11 @@
   scope.seekMinute=at=>{if(!hasRange||!Number.isFinite(at)||at>latest+59999)return false;stopPlayback();endTime=Math.min(at,latest);startTime=endTime-hours*3600000;config.setRange?.(startTime,endTime);config.onCursor?.(null);day.value=kyivDay(endTime);chosenTime=null;explicitSelection=true;fetchSeries(true);return true;};
   function drawRanges(){
    ranges.replaceChildren();
-   for(const [value,label] of [[24,"24 год"],[72,"3 дні"],[168,"7 днів"]]){
+   for(const [value,label] of [[1,"1 год"],[3,"3 год"],[6,"6 год"],[12,"12 год"],[24,"24 год"],[72,"3 дні"],[168,"7 днів"]]){
     const button=h("button","rv7-range",label);
     button.type="button";button.setAttribute("aria-pressed",String(hours===value));
     button.addEventListener("click",()=>{
-     hours=value;startTime=endTime-hours*3600000;if(hasRange)config.setRange?.(startTime,endTime);savePreferences();chosenTime=null;explicitSelection=hasRange&&endTime!==latest;
+     stopPlayback();hours=value;startTime=endTime-hours*3600000;if(hasRange)config.setRange?.(startTime,endTime);config.onCursor?.(null);savePreferences();chosenTime=null;explicitSelection=hasRange&&endTime!==latest;
      if(!explicitSelection&&typeof onRestore==="function")onRestore();
      drawRanges();fetchSeries();
     });
@@ -1257,6 +1284,11 @@
    const diagramCard=h("section","rv7-card rv7-diagram-card");
    const dh=h("div","rv7-card-head");
    const headActions=h("div","rv7-flow-head-actions");
+   const full=h("button","rv7-range rv7-board-fullscreen","На весь екран");
+   full.type="button";full.onclick=async()=>{try{if(document.fullscreenElement===diagramCard)await document.exitFullscreen();else await diagramCard.requestFullscreen();}catch(_error){full.title="Повноекранний режим недоступний";}};
+   const fullscreenChange=()=>{const active=document.fullscreenElement===diagramCard;full.textContent=active?"Вийти з повного екрана":"На весь екран";full.setAttribute("aria-pressed",String(active));};
+   diagramCard.addEventListener("fullscreenchange",fullscreenChange);
+   fullscreenChange();
    const motion=h("button","rv7-motion-toggle",motionEnabled?"Пауза руху":"Увімкнути рух");
    motion.type="button";motion.setAttribute("aria-pressed",String(motionEnabled));
    motion.setAttribute("aria-label","Анімація енергопотоків");
@@ -1270,7 +1302,7 @@
     btn.addEventListener("click",()=>{sceneMode=value;savePreferences();for(const [key,control] of styleButtons)control.setAttribute("aria-pressed",String(key===value));paint();});
     styleButtons.push([value,btn]);stylePicker.appendChild(btn);
    }
-   put(headActions,frameMeta,stylePicker,motion);
+   put(headActions,frameMeta,stylePicker,motion,full);
    put(dh,h("strong","rv7-card-title","Енергопотоки · уся система"),headActions);
    diagramCard.appendChild(dh);
    const wrapped=h("div","rv7-schema-wrap");
@@ -1293,6 +1325,18 @@
    diagramCard.appendChild(kpis);
    diagramCard.appendChild(solarTotal);
    let paintedSnapshot=null,paintedScene=null,notifyMotion=null;
+   const autonomy=h("div","rv7-autonomy");
+   function paintAutonomy(){
+    let saved={};try{saved=JSON.parse(root.localStorage.getItem("rakurs.battery.estimate")||"{}")||{};}catch(_error){}
+    const values=displayed.sources.find(x=>x.slot===1)?.device?.values;
+    const estimate=M.batteryEstimate(values,saved.capacity,saved.reserve,displayed,Date.now());
+    const usable=displayed.data_state==="live"&&estimate.batch!==null;
+    const link=h("a","rv7-link","Налаштування оцінки АКБ");link.href="#/battery";
+    const timeText=usable&&estimate.hours!==null?M.uiNumber(estimate.hours,2)+" год":usable&&estimate.state==="charge"?"Триває заряд":usable&&estimate.state==="idle"?"Нульовий розряд":"—";
+    const energy=usable&&estimate.energyKwh!==null?M.uiMetric(estimate.energyKwh,"кВт·год"):"—";
+    autonomy.replaceChildren(put(h("div",""),h("small","","Доступна енергія DC до резерву"),h("strong","",energy)),put(h("div",""),h("small","","За поточного розряду"),h("strong","",timeText)),link);
+    autonomy.appendChild(h("p","rv7-frame-explanation",usable?"Оцінка за введеною ємністю та резервом; без втрат перетворення в AC.":"Потрібен актуальний парний пакет і задані параметри АКБ; архівний кадр не є оцінкою автономності."));
+   }
    function paintBalance(){
     if(scope.balanceTimer!=null){root.clearTimeout(scope.balanceTimer);scope.balanceTimer=null;}
     if(scope.cancelled)return;
@@ -1316,7 +1360,7 @@
       frameQuality.appendChild(h("p","rv7-frame-note","Баланс без генератора"));
     }
     if(balance.state==="available"){
-      note.textContent=["warning","danger"].includes(indication.severity)?"Потрібна перевірка":balance.estimated?"Розрахункові значення":"";
+      note.textContent=["warning","danger"].includes(indication.severity)?"Потрібна перевірка":indication.severity==="normal"?"У межах заданих порогів":"Статус невідомий";
       note.title=balance.estimated?((balance.archive?"Архівний парний пакет":balance.paired?"Узгоджена сума звітів":"Сума звітів")+" · Δt "+M.pretty(balance.span_seconds,1)+" с · не підтверджений підсумок"):M.uiTime(balance.at);
       const readings=h("div","rv7-frame-values");
       const fallback=balance===exactBalance?{pv_power:displayed.sources.reduce((sum,x)=>sum+x.reading.number,0),load_power:displayed.reports.load_power.reading.number,battery_power:displayed.reports.battery_power.reading.number,grid_power:displayed.reports.grid_power.reading.number}:null;
@@ -1337,6 +1381,20 @@
       if(indication.pct!==null)residualNumber.appendChild(h("span","rv7-residual-percent"," · "+signed(indication.pct,2)+"%"));
       const residual=put(h("div","rv7-frame-value rv7-frame-residual"),h("small","","Нев’язка"),residualNumber);
       residual.title="Діагностичні пороги: "+M.uiNumber(indication.settings.warnPct,1)+"% / "+M.uiNumber(indication.settings.dangerPct,1)+"%; абсолютний поріг "+M.uiMetric(indication.settings.floorKw,"кВт")+". Нев’язка не є виміряними втратами.";
+      const comparison=M.uiBalanceComparison(balance.incoming,balance.outgoing);
+      if(comparison){
+        const visualization=h("div","rv7-balance-comparison");
+        visualization.setAttribute("role","img");
+        visualization.setAttribute("aria-label","Надходження "+M.uiMetric(balance.incoming,"кВт")+"; використання "+M.uiMetric(balance.outgoing,"кВт")+". Спільний масштаб.");
+        for(const [key,label,width] of [["incoming","Надходження",comparison.incomingWidth],["outgoing","Використання",comparison.outgoingWidth]]){
+          const track=h("span","rv7-balance-track"),fill=h("span","rv7-balance-fill");
+          fill.dataset.flowSide=key;fill.style.width=width+"%";track.appendChild(fill);
+          visualization.appendChild(put(h("div","rv7-balance-bar-row"),h("small","",label),track));
+        }
+        residual.appendChild(visualization);
+      }
+      const explanation=balance.residual>0?"Надходження більше за використання.":balance.residual<0?"Використання більше за надходження.":"Надходження та використання збігаються.";
+      residual.appendChild(h("p","rv7-frame-explanation",explanation+" Відсоток від надходження; нев’язка не є виміряними втратами."));
       readings.appendChild(residual);
       frameQuality.appendChild(readings);
       frameQuality.title=(balance.estimated?"Оцінка суми звітів двох Deye. PV "+M.pretty(balance.totals.pv_power,3)+" кВт; офіс "+M.pretty(balance.totals.load_power,3)+" кВт; АКБ "+M.pretty(balance.totals.battery_power,3)+" кВт; мережа "+M.pretty(balance.totals.grid_power,3)+" кВт. Нев’язка не є виміряними втратами. ":"Нев’язка збережених потужностей, не виміряні втрати. ")+"Поріг: "+M.pretty(balance.threshold,3)+" кВт."+(balance.generator_source==="master_only"?" Генератор: "+M.pretty(balance.totals.generator_power,3)+" кВт · напрямок та фізичний підсумок не підтверджені.":"");
@@ -1361,6 +1419,7 @@
        }
        readings.appendChild(put(h("div","rv7-frame-value rv7-frame-residual"),h("small","","Нев’язка"),metric("—","rv7-residual-numbers")));
        frameQuality.appendChild(readings);
+       frameQuality.appendChild(h("p","rv7-frame-explanation","Без узгоджених показів нев’язку не можна визначити."));
     }
     // Expire even when the next network refresh fails. No archive substitution.
     if(balance.paired&&!balance.archive&&balance.state==="available"){
@@ -1387,7 +1446,7 @@
       ["generator","Генератор",generatorSummary(displayed),generatorNodeReading(displayed).valid?(generatorNodeReading(displayed).number===0?"Потік відсутній":generatorNodeReading(displayed).number>0?"Надходження":"Зворотний потік"):"Немає даних"]
     ];
     kpis.replaceChildren(...rows.map(([tone,label,value,sub])=>{const node=put(h("div","rv7-monitor-kpi flow-"+tone),h("small","",label),metric(value),...(sub?[h("span","",sub)]:[]));node.dataset.kpi=tone;return node;}));applyKpis();
-    paintBalance();
+    paintBalance();paintAutonomy();
     wrapped.replaceChildren(diagram(displayed,show,false,sceneMode,config.pvTopology),mobile);
     notifyMotion?.();
    }
@@ -1422,6 +1481,11 @@
    // The engineering tab and equipment inspectors already provide details.
    diagramCard.appendChild(foot);
    diagramCard.appendChild(frameQuality);
+   const diagLinks=h("nav","rv7-diagnostic-links");diagLinks.setAttribute("aria-label","Детальна діагностика обладнання");
+   for(const [route,label] of [["grid","Доступність мережі"],["battery","Автономність АКБ"],["load","Пікове навантаження"],["parallel","Стан інверторів"]]){
+    const link=h("a","rv7-link",label);link.href="#/"+route;diagLinks.appendChild(link);
+   }
+   diagramCard.appendChild(autonomy);diagramCard.appendChild(diagLinks);
    leftColumn.appendChild(diagramCard);
    shell.appendChild(leftColumn);
    paintHistory(shell,snap,config,scope,(timestamp,series,pending=false,pairContext={})=>{
