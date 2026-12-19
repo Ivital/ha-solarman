@@ -1341,7 +1341,7 @@ def module_sample_issue(row):
 def battery_history(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
     from . import battery_blueprint as module
-    for helper in ("bms_archive_master", "checked_utc", "rows", "serialize", "request", "abort", "jsonify", "selected_overview_device_id", "bms_latest_records", "module_sample_issue"):
+    for helper in ("bms_archive_master", "checked_utc", "rows", "one", "serialize", "request", "abort", "jsonify", "selected_overview_device_id", "bms_latest_records", "module_sample_issue"):
         if helper in globals():
             setattr(module, helper, globals()[helper])
     return module.battery_history(*args, **kwargs)
