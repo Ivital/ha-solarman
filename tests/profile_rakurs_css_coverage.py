@@ -19,7 +19,7 @@ ROUTES = {
     "battery": ".battery-history .battery-plots .product-timeseries",
     "grid": ".product-metric-catalog .metric",
     "load": ".product-metric-catalog .metric",
-    "inverter": ".product-metric-catalog .metric",
+    "inverter": ".equipment-catalog-details, .product-metric-catalog .metric",
     "parallel": ".pair-comparison .product-timeseries",
     "trends": ".trend-card .product-timeseries",
     "history": ".history-workspace .product-timeseries",
@@ -73,6 +73,14 @@ def run():
                             page.wait_for_function("(route)=>document.body.dataset.route===route", arg=route)
                             page.wait_for_selector("#content " + selector, timeout=20000)
                             routes.append(route)
+                            if route == "inverter" and page.locator(".equipment-catalog-details").count():
+                                catalog=page.locator(".equipment-catalog-details")
+                                if catalog.get_attribute("open") is None:
+                                    catalog.locator("summary").click()
+                                catalog.locator(".product-metric-catalog .metric").first.wait_for(state="visible")
+                                page.locator(".equipment-evidence-toggle").click()
+                                page.locator(".equipment-evidence-toggle").click()
+                                catalog.locator("summary").click()
                             if route == "pv":
                                 tabs = page.locator(".solar-tabs")
                                 for label, pane, detail in (

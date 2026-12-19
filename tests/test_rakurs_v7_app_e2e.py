@@ -1071,6 +1071,24 @@ class Handler(BaseHTTPRequestHandler):
                     + ([b["generator_mean_kw"]] if "generator_history" in payload else [])
                     for b in buckets]
             self.reply(payload)
+        elif path in {"/api/v1/history","/api/v1/history/range"} and scenario=="inverter-diagnostic":
+            key=args.get("key",[""])[0]
+            device=args.get("device",[D1])[0]
+            if device not in {D1,D2}:
+                self.reply({"error":"wrong source"},400)
+                return
+            end=datetime.now(timezone.utc)
+            start=end-timedelta(hours=int(args.get("hours",["24"])[0]))
+            unit="°C" if key=="inverter_temperature" else "Гц" if key=="output_frequency" else "кВт"
+            offset=0 if device==D1 else 5
+            values=[40+offset,41+offset,42+offset] if key=="inverter_temperature" else [50,50,50] if key=="output_frequency" else [-.010,0,.120]
+            points=[dict(reading(v,unit,(end-timedelta(minutes=10-i*3)).isoformat()),quality="good") for i,v in enumerate(values)]
+            # Never promote generated data or an inherited empty range to a real measurement.
+            points.append(reading(999,unit,(end-timedelta(minutes=1)).isoformat()))
+            if path.endswith("/range"):
+                points=[]; start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00")); end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
+            self.reply(dict(data_source="mysql",device_key=device,signal=dict(signal_key=key,unit=unit),
+                            start=start.isoformat(),end=end.isoformat(),resolution="raw",points=points,sample_count=len(points),truncated=False))
         elif path == "/api/v1/history/range" and args.get("device") and "start" in args:
             key=args.get("key",[""])[0]
             device=args["device"][0]
@@ -1428,7 +1446,25 @@ def run():
                     page.goto(base+"/#/inverter",wait_until="load")
                     catalog=page.locator(".product-metric-catalog")
                     serial=catalog.locator("[data-signal-key=inverter_serial] .metric-reading .number")
+                    page.locator(".equipment-catalog-details > summary").click()
                     serial.wait_for()
+                    assert catalog.get_attribute("data-evidence")=="compact"
+                    history=page.locator(".product-equipment-history")
+                    assert history.get_attribute("open") is not None
+                    page.wait_for_function("document.querySelector('.product-equipment-history')?.dataset.historyState==='available'")
+                    assert history.get_attribute("data-history-points")=="3"
+                    assert history.get_attribute("data-history-mode")=="latest"
+                    assert history.get_by_label("Період обладнання").input_value()=="24"
+                    assert "999" not in history.locator(".equipment-history-stats").inner_text()
+                    assert history.locator(".equipment-history-stats .product-phase-card").count()==3
+                    assert "40 °C" in history.locator(".equipment-history-stats").inner_text()
+                    history.locator(".product-echarts").first.scroll_into_view_if_needed()
+                    page.wait_for_function("document.querySelector('.product-equipment-history .product-echarts')?.dataset.engine==='echarts'")
+                    catalog.locator("[data-signal-key=output_frequency] .equipment-metric-graph").click()
+                    page.wait_for_function("document.querySelector('.product-equipment-history')?.dataset.historyKey==='output_frequency'&&document.querySelector('.product-equipment-history')?.dataset.historyState==='available'")
+                    assert "50 Гц" in history.locator(".equipment-history-stats").inner_text()
+                    page.locator(".equipment-evidence-toggle").click()
+                    assert catalog.get_attribute("data-evidence")=="full"
                     assert serial.inner_text()=="DEYE-SERIAL-1"
                     assert catalog.locator("[data-signal-key=inverter_mppts] .number").inner_text()=="2"
                     assert catalog.locator("[data-signal-key=inverter_phases] .number").inner_text()=="3"
@@ -1440,19 +1476,42 @@ def run():
                     assert catalog.locator("[data-signal-key=power_losses] .number").inner_text()=="—"
                     assert catalog.locator("[data-signal-key=total_losses_today] .number").inner_text()=="—"
                     assert page.locator(".inverter-generator-grid [data-generator-key]").count()==4
-                    inspector=page.locator("[data-gen-history=true] .solar-trackers")
+                    generator=page.locator("[data-gen-history=true]")
+                    assert generator.get_attribute("open") is None
+                    assert not any(urlsplit(path).path=="/api/v1/parallel/gen-history" for _,path in server.calls)
+                    generator.locator("summary").click()
+                    inspector=generator.locator(".solar-trackers")
                     inspector.wait_for()
                     assert inspector.locator(".product-phase-card").count()==1
                     page.get_by_label("Показник генератора").select_option("generator_energy_total")
                     page.wait_for_function("document.querySelectorAll('[data-gen-history=true] .solar-trackers .product-phase-card').length===3")
+                    # A stale shared date is explicit, not the default of a new local chart.
+                    page.evaluate("setRange(Date.parse('2026-11-01T00:00:00Z'),Date.parse('2026-11-02T00:00:00Z'))")
                     picker=page.locator("#device-select")
                     picker.select_option(D2)
                     page.wait_for_function("document.querySelector('[data-signal-key=inverter_serial] .number')?.textContent==='DEYE-SERIAL-2'")
                     assert page.locator(".phase-summary").get_attribute("data-source-slot")=="2"
+                    page.wait_for_function("document.querySelector('.product-equipment-history')?.dataset.historyState==='available'")
+                    assert history.get_by_label("Період обладнання").input_value()=="24"
+                    assert "45 °C" in history.locator(".equipment-history-stats").inner_text()
+                    with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/history/range" and parse_qs(urlsplit(r.url).query).get("device")==[D2]):
+                        history.get_by_label("Період обладнання").select_option("custom")
+                    page.wait_for_function("document.querySelector('.product-equipment-history')?.dataset.historyState==='empty'")
+                    assert history.get_attribute("data-history-points")=="0"
+                    history.get_by_role("button",name="Останні 24 години",exact=True).click()
+                    page.wait_for_function("document.querySelector('.product-equipment-history')?.dataset.historyState==='available'")
+                    page.locator(".equipment-catalog-details > summary").click()
                     page.get_by_label("Доступність параметрів інвертора").select_option("excluded")
                     assert catalog.locator("[data-signal-key=power_losses]").is_visible()
                     assert not catalog.locator("[data-signal-key=inverter_serial]").is_visible()
                     page.get_by_label("Доступність параметрів інвертора").select_option("")
+                    diagnostics=page.locator(".device-diagnostics")
+                    diagnostics.locator("summary").click()
+                    assert diagnostics.locator("[data-diagnostic-key=p3_0010] .number").inner_text()=="20,000 кВт"
+                    assert diagnostics.locator("[data-diagnostic-key=p3_0152] .number").inner_text()=="0x8000000000000001"
+                    diagnostics.locator("summary").click()
+                    page.locator(".equipment-catalog-details > summary").click()
+                    print("RAKURS_EQUIPMENT_ROLLING_SHARED_HISTORY_AND_LAZY_DETAILS=PASS")
                     for width,height in [(1440,900),(390,844)]:
                         page.set_viewport_size({"width":width,"height":height})
                         for theme in ("light","dark"):
@@ -2403,7 +2462,7 @@ def run():
                     "battery": ".battery-history .battery-plots .product-timeseries",
                     "grid": ".product-metric-catalog .metric",
                     "load": ".product-metric-catalog .metric",
-                    "inverter": ".product-metric-catalog .metric",
+                    "inverter": ".equipment-catalog-details",
                     "parallel": ".pair-comparison .product-timeseries",
                     "trends": ".trend-card .product-timeseries",
                     "history": ".history-workspace .product-timeseries",
@@ -2908,6 +2967,8 @@ def run():
                                 review.locator("summary").first.click()
                                 print("RAKURS_WIDE_REVIEW_BROWSER_CONTROLS=PASS")
                         if route=="inverter":
+                            page.locator(".equipment-catalog-details > summary").click()
+                            page.locator(".equipment-evidence-toggle").click()
                             options=page.get_by_label("Показник обладнання").locator("option").evaluate_all("els=>els.map(e=>e.value)")
                             assert all(k in options for k in ["output_l1_voltage","output_l2_voltage","output_l3_voltage","output_frequency"])
                             hours=page.locator(".product-metric-catalog .metric").filter(has_text="generator_total_hours")
@@ -3442,6 +3503,8 @@ def run():
                             if route=="battery":
                                 page.locator(".battery-tabs").get_by_role("button",name="Усі параметри",exact=True).click()
                             search=page.locator(".catalog-controls input")
+                            if route in {"pv","grid","load","inverter"}:
+                                assert page.locator(".equipment-metric-graph:visible").count()>0
                             search.fill("неможливий_ключ")
                             assert page.locator(".product-metric-catalog .metric:visible").count() == 0
                             search.fill("")
@@ -3541,6 +3604,9 @@ def run():
                             anomalies.screenshot(path=str(OUT/f"anomalies-{width}-{theme}.png"))
                             assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2
                             panel=page.locator(".pair-comparison")
+                            assert panel.get_by_label("Період порівняння інверторів").input_value()=="latest"
+                            assert page.locator(".equipment-open-inverter").count()==2
+                            assert panel.locator(".equipment-pair-stats .product-phase-card").count()==4
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
                             assert "4 °C" in panel.locator(".pair-detail > strong").inner_text()
                             evidence=panel.locator(".pair-temperature-evidence")

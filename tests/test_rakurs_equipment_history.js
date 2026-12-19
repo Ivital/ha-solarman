@@ -1,0 +1,17 @@
+"use strict";
+const assert=require("node:assert/strict");
+globalThis.window=globalThis;
+require("../deploy/rakurs/standalone/static/rakurs-equipment-routes.js");
+const {equipmentHistorySummary}=globalThis.RakursEquipmentRoutes;
+const time=i=>new Date(Date.UTC(2026,11,20,0,i)).toISOString();
+const row=(i,v,quality="good")=>({observed_at_utc:time(i),value_decimal:v,quality});
+let r=equipmentHistorySummary([row(0,-.010),row(1,0),row(2,"0.120"),row(3,999,"generated"),row(4,null),row(5,true),row(6," "),row(7,1,"bad"),row(8,"0xFF")],"raw");
+assert.equal(r.count,3);assert.equal(r.min,-.01);assert.equal(r.max,.12);assert.ok(Math.abs(r.mean-.11/3)<1e-12);
+assert.equal(r.points.length,9);assert.equal(r.points[1].value_decimal,0);assert.equal(r.points[3].value_decimal,null);
+assert.equal(equipmentHistorySummary([row(0,1),row(1,3)],"extrema").mean,null);
+assert.equal(equipmentHistorySummary([row(0,1,"estimated")],"raw").count,0);
+assert.equal(equipmentHistorySummary([row(0,1,"estimated")],"common_bucket_mean").count,1);
+assert.equal(equipmentHistorySummary([row(0,1),row(1,2)],"raw",{start:Date.parse(time(1)),end:Date.parse(time(2))}).count,1);
+assert.deepEqual(equipmentHistorySummary(undefined,"raw"),{points:[],count:0,min:null,max:null,mean:null});
+assert.equal(equipmentHistorySummary([{...row(0,10),observed_at_utc:"not a date"}],"raw").count,0);
+console.log("RAKURS_EQUIPMENT_HISTORY_STATS=PASS");

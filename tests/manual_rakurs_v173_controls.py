@@ -341,10 +341,12 @@ def actions(page,route,day,responses,record,nav_start,windows_only=False):
         record("HISTORY_PERIOD",dict(hours=6))
     elif route=="inverter":
         panel=page.locator(".product-equipment-history")
-        panel.locator("summary").first.click()
+        if panel.get_attribute("open") is None:
+            panel.locator("summary").first.click()
         picker=panel.get_by_label("Показник обладнання",exact=True)
         picker.select_option("output_frequency")
         require(picker.input_value()=="output_frequency","inverter metric")
+        panel.locator(".product-echarts").first.scroll_into_view_if_needed(timeout=15000)
         panel.locator(".product-echarts[data-engine=echarts]").first.wait_for(timeout=15000)
         record("METRIC_PICKER",dict(metric=picker.input_value()))
     elif route=="load":
