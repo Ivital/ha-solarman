@@ -166,9 +166,9 @@
     if(!e.chart)e.mount();
     else{
      if(!e.size||e.size[0]!==width||e.size[1]!==height)e.chart.resize();
-     if(e.theme!==nextTheme)e.redraw();
+     if(e.theme!==nextTheme||(e.responsiveAxis&&e.axisCompact!==(width<520)))e.redraw();
     }
-    e.theme=nextTheme;e.size=[width,height];
+    e.theme=nextTheme;e.size=[width,height];if(e.responsiveAxis)e.axisCompact=width<520;
    }
    catch(error){console.warn("RAKURS product chart fallback",error);e.fallback();}
   }
@@ -491,7 +491,7 @@
    legend.appendChild(b);
   }
   host.prepend(legend);
-  const e={host,canvas,chart:null,sync:false,created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
+  const e={host,canvas,chart:null,sync:false,responsiveAxis:config.route==="overview",created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
   const resetLegend=()=>{legendSelection={};saveLegend(prefKey,names,legendSelection);for(const b of legend.children)b.setAttribute("aria-pressed","true");for(const name of names)chart?.dispatchAction({type:"legendSelect",name});};
   const zoomBy=factor=>{
    const z=chart?.getOption().dataZoom?.[0];if(!z)return;
@@ -502,6 +502,7 @@
   function redraw(){
    if(!chart)return;
    const dark=document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
+   const overviewAxis=config.route==="overview",axisInk=overviewAxis?ink:muted,axisGrid=overviewAxis?(dark?"#52697f":"#a9bbcd"):grid;
    const labels=config.buckets.map((b,i)=>String(i));
    const duplicates=new Set(),seen=new Set();for(const b of config.buckets){if(seen.has(b.label))duplicates.add(b.label);seen.add(b.label);}
    const labelAt=i=>{const b=config.buckets[Number(i)];if(!b)return "";return duplicates.has(b.label)?b.local_key:b.label;};
@@ -514,7 +515,7 @@
     })
    }));
    series[0].markLine={silent:true,symbol:"none",label:{show:false},lineStyle:{color:ink,width:1.5,type:"dashed"},data:[{xAxis:String(selected)}]};
-   chart.setOption({animation:false,legend:{show:false,data:metrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:muted,hideOverlap:true,formatter:labelAt,...(config.route==="overview"?{fontSize:12}:{})},axisLine:{lineStyle:{color:grid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:muted,...(config.route==="overview"?{fontSize:12}:{})},axisLabel:{color:muted,...(config.route==="overview"?{fontSize:12}:{})},splitLine:{lineStyle:{color:grid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";const overview=config.route==="overview";
+   chart.setOption({animation:false,legend:{show:false,data:metrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:axisInk,hideOverlap:true,formatter:labelAt,...(config.route==="overview"?{fontSize:canvas.clientWidth<520?12:13}:{})},axisLine:{lineStyle:{color:axisGrid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:axisInk,...(config.route==="overview"?{fontSize:canvas.clientWidth<520?12:13}:{})},axisLabel:{color:axisInk,...(config.route==="overview"?{fontSize:canvas.clientWidth<520?12:13}:{})},splitLine:{lineStyle:{color:axisGrid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";const overview=config.route==="overview";
     const heading=overview&&config.intervalLabel?config.intervalLabel(b):b.label;
     return [heading,...metrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":(overview?root.RakursV7Model.uiMetric(r.value,"кВт·год"):r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год")+(r.status==="partial"?" · частково":"")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
    host.dataset.engine="echarts";
@@ -569,7 +570,7 @@
   let selected=config.preserveEmptySelection?canonical(config.initialStamp):config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
   const names=prepared.map(l=>l.label||config.unit||"Показник"),prefKey=legendKey(names);
   let chart=null,disposed=false,zoom=null,hoverStamp=null,paintedCursor=undefined,legendSelection=loadLegend(prefKey,names);
-  const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover,domain:origin+"|"+end,timeDomain:[origin,end],applyZoom:applyLinkedZoom,onLinkedSelect:config.onLinkedSelect};
+  const e={host,canvas,chart:null,sync:config.sync!==false,responsiveAxis:config.overviewPresentation===true,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover,domain:origin+"|"+end,timeDomain:[origin,end],applyZoom:applyLinkedZoom,onLinkedSelect:config.onLinkedSelect};
   function show(stamp){
    selected=canonical(stamp);
    host.dataset.stamp=selected||"";
@@ -629,6 +630,7 @@
   function redraw(){
    if(!chart||disposed)return;
    const dark=root.document.body.dataset.theme==="dark",style=getComputedStyle(host),ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2",bg=dark?"#14293e":"#fff";
+   const overviewAxis=config.overviewPresentation===true,axisInk=overviewAxis?ink:muted,axisGrid=overviewAxis?(dark?"#52697f":"#a9bbcd"):grid,axisSize=overviewAxis?(canvas.clientWidth<520?12:13):12;
    const fmt=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(max>86400000000?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit"});
    const series=[];
    prepared.forEach((l,i)=>{
@@ -660,7 +662,7 @@
    };
    const ticks=[1,5,10,15,30,60,120,180,360,720,1440,2880,4320,10080].map(m=>m*60000000);
    const interval=ticks.find(t=>t>=max/(canvas.clientWidth<500?3:7))||ticks.at(-1);
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1||conditional.length?{top:0,left:8,right:8,type:"scroll",data:[...names,...(conditional.length?[conditionalName]:[])],textStyle:{color:ink,fontSize:11},itemWidth:14,itemHeight:8,selectedMode:true,selected:legendSelection}:undefined,grid:{left:51,right:14,top:prepared.length>1||conditional.length?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,interval,axisLabel:{color:muted,hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:grid}},splitLine:{lineStyle:{color:grid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:muted},axisLabel:{color:muted,formatter:v=>new Intl.NumberFormat("uk-UA",{maximumSignificantDigits:5,useGrouping:false}).format(v)},splitLine:{lineStyle:{color:grid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,showDataShadow:false,...zoom}]}:{}),series},{notMerge:true});
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1||conditional.length?{top:0,left:8,right:8,type:"scroll",data:[...names,...(conditional.length?[conditionalName]:[])],textStyle:{color:ink,fontSize:overviewAxis?axisSize:11},itemWidth:14,itemHeight:8,selectedMode:true,selected:legendSelection}:undefined,grid:{left:51,right:14,top:prepared.length>1||conditional.length?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,interval,axisLabel:{color:axisInk,...(overviewAxis?{fontSize:axisSize}:{}),hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:axisGrid}},splitLine:{lineStyle:{color:axisGrid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:axisInk,...(overviewAxis?{fontSize:axisSize}:{})},axisLabel:{color:axisInk,...(overviewAxis?{fontSize:axisSize}:{}),formatter:v=>new Intl.NumberFormat("uk-UA",{maximumSignificantDigits:5,useGrouping:false}).format(v)},splitLine:{lineStyle:{color:axisGrid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,showDataShadow:false,...zoom}]}:{}),series},{notMerge:true});
    drawPreview(dark);host.dataset.engine="echarts";hoverStamp=null;paintedCursor=selected;
   }
   function mount(){

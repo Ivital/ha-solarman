@@ -133,14 +133,15 @@
    const css=getComputedStyle(host),color=name=>css.getPropertyValue(name).trim();
    const resolve=value=>value.startsWith("var(")?color(value.slice(4,-1)):value;
    const ink=color("--v7-ink"),muted=color("--v7-muted"),border=color("--v7-line"),bg=color("--v7-card"),accent=color("--v7-primary");
+   const axisGrid=color("--ov-chart-grid")||border;
    const timeText=t=>M?.uiTime(t)||t;
    const width=host.clientWidth||400,small=width<520;
-   const left=small?47:62,right=small?13:24;
+   const fontSize=small?12:13,left=small?47:62,right=small?13:24;
    const combined=overlay&&hasSoc&&hasPower,split=hasSoc&&hasPower&&!combined;
    const grids=split?[{left,right,top:23,height:"48%"},{left,right,top:"63%",bottom:64}]:[{left,right:combined?(small?45:54):right,top:23,bottom:64}];
    const spec=timeAxisSpec(origin,last,width,zoom),label=spec.formatter,step=spec.interval;
-   const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:border}},axisTick:{show:false},axisLabel:{show,color:muted,formatter:label,hideOverlap:true,fontSize:12},splitLine:{show:true,lineStyle:{color:border,opacity:.72}},axisPointer:{show:true,snap:false,label:{show:false}}});
-   const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:muted,fontSize:12},axisLabel:{color:muted,fontSize:12,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:border,type:"dashed",opacity:.8}}});
+   const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:axisGrid}},axisTick:{show:false},axisLabel:{show,color:ink,formatter:label,hideOverlap:true,fontSize},splitLine:{show:true,lineStyle:{color:axisGrid,opacity:.48}},axisPointer:{show:true,snap:false,label:{show:false}}});
+   const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:ink,fontSize},axisLabel:{color:ink,fontSize,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:axisGrid,type:"dashed",opacity:.58}}});
    const lines=[],markers=[],isolated=[];
    for(const l of present){
     const i=l.id==="soc"&&hasPower?1:0,xi=combined?0:i,clr=resolve(l.color);
@@ -171,7 +172,7 @@
     return [(stamp===host.dataset.selected?"Вибраний час · ":"Наведення · ")+timeText(stamp),...present.map(l=>{const p=(l.common||l.paired)?M?.historyPoint(l,stamp,priorPoint):priorPoint(l.points,stamp),v=displayNumber(p,l.id);return l.label+"  "+fmt(v,l.id)+(v===null?"":(l.paired||l.common)?"":lagLabel(p,stamp));})].join("\n");
    };
    const axes=grids.map((_,i)=>axis(i,i===grids.length-1));
-   const layout={key,combined,timestamps:[...timestamps],theme:[ink,muted,border,bg,accent].join("|"),small,lines:present.map(l=>({id:l.id,color:l.color,points:l.points}))};
+   const layout={key,combined,timestamps:[...timestamps],theme:[ink,muted,border,bg,accent,axisGrid].join("|"),small,lines:present.map(l=>({id:l.id,color:l.color,points:l.points}))};
    const cursorOnly=lastLayout&&layout.combined===lastLayout.combined&&layout.key===lastLayout.key&&layout.timestamps.length===lastLayout.timestamps.length&&layout.timestamps.every((t,i)=>t===lastLayout.timestamps[i])&&layout.theme===lastLayout.theme&&layout.small===lastLayout.small&&layout.lines.length===lastLayout.lines.length&&layout.lines.every((l,i)=>l.id===lastLayout.lines[i].id&&l.color===lastLayout.lines[i].color&&l.points===lastLayout.lines[i].points);
    if(cursorOnly){chart.setOption({series:[...markers,...cursorSeries]},{notMerge:false,lazyUpdate:false});}
    else{

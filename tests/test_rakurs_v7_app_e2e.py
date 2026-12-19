@@ -1476,6 +1476,7 @@ def run():
                     assert balance.locator(".overview-v2-total").count()==2
                     assert balance.locator(".overview-v2-row .overview-energy-share-percent").count()==8
                     assert balance.locator(".overview-v2-coverage-title strong").text_content()=="91,67%"
+                    assert balance.locator(".overview-v2-coverage-legend [data-segment=partial]").evaluate("el=>getComputedStyle(el,'::before').backgroundImage.includes('repeating-linear-gradient')")
                     method=balance.locator("details.overview-energy-method-note")
                     assert method.get_attribute("open") is None
                     method.locator("summary").click()
@@ -1627,6 +1628,9 @@ def run():
                     assert "NOAA GFS" in page.locator(".overview-weather").inner_text()
                     assert "DC-потенціал" in page.locator(".overview-weather").inner_text()
                     assert page.locator(".overview-section-nav [data-overview-jump]").count()==4
+                    assert page.locator(".rv7-workspace-nav + .overview-section-nav").count()==1
+                    assert page.locator(".rv7-autonomy-heading strong").inner_text()=="Оцінка автономності АКБ"
+                    assert page.locator(".overview-weather-day[data-day-role=tomorrow]").count()==1
                     assert page.locator(".overview-forecast-peak").count()==2
                     assert page.locator(".overview-forecast-updated").count()==1
                     assert page.locator(".rv7-autonomy").count()==1
@@ -1644,6 +1648,10 @@ def run():
                         grid_report.get_by_role("button",name="Перевірити доступність",exact=True).click()
                         grid_report.locator(".overview-grid-stats").wait_for(timeout=15000)
                         assert "Невідомо" in grid_report.inner_text() and "не підтверджений журнал" in grid_report.inner_text()
+                        assert grid_report.locator(".overview-grid-stats [data-grid-state]").count()==6
+                        bar=grid_report.locator(".overview-grid-distribution")
+                        assert bar.count()==1 and "Невідомо" in bar.get_attribute("aria-label")
+                        assert bar.locator("span").evaluate_all("els=>els.every(e=>Number(e.style.flexGrow)>0)")
                         grid_report.locator("summary").click()
                         compare.locator("summary").click()
 
@@ -1749,7 +1757,10 @@ def run():
                         assert page.locator(".rv7-panel").count() == 0
                         page.get_by_role("tab", name="Інженерний режим").click()
                         assert page.locator(".rv7-engineer tbody tr").count() == 5
-                        page.get_by_role("tab", name="Огляд").click()
+                        assert page.locator(".rv7-workspace-nav + .overview-section-nav").count()==1
+                        page.locator("[data-overview-jump=flow]").click()
+                        assert page.get_by_role("tab",name="Огляд").get_attribute("aria-selected")=="true"
+                        assert page.locator(".rv7-workspace-nav + .overview-section-nav").count()==1
                         page.locator(".rv7-mobile [data-node='inv1']").click()
                         page.locator(".rv7-panel a[href='#/parallel']").click()
                         page.wait_for_function("location.hash === '#/parallel'")
@@ -2262,9 +2273,24 @@ def run():
                 wait_rendered(motion_page)
                 motion_page.wait_for_timeout(400)
                 grid=motion_page.locator(".rv7-mobile [data-node=grid]")
-                grid.scroll_into_view_if_needed()
+                # Locator.tap() may scroll its target again to avoid a fixed
+                # mobile navigation bar. Position the actual visible node first,
+                # hit-test it, then use a hardware-like touchscreen coordinate.
+                # No scrolling is permitted once the operator's tap begins.
+                grid.evaluate("el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})")
+                motion_page.wait_for_timeout(100)
+                point=grid.evaluate("""el=>{
+                  const r=el.getBoundingClientRect();
+                  for(const fy of [.5,.32,.68,.16,.84])for(const fx of [.5,.32,.68]){
+                    const x=r.left+r.width*fx,y=r.top+r.height*fy;
+                    if(x>=0&&x<innerWidth&&y>=0&&y<innerHeight&&document.elementFromPoint(x,y)?.closest('[data-node=grid]')===el)return [x,y];
+                  }
+                  return null;
+                }""")
+                assert point is not None,"Grid node must have a directly tappable visible point"
                 scroll_before=motion_page.evaluate("window.scrollY")
-                grid.tap()
+                motion_page.evaluate("""()=>{window.inspectorScrollEvents=[];for(const type of ['pointerdown','mousedown','click','focusin'])document.addEventListener(type,e=>window.inspectorScrollEvents.push([type,scrollY,e.target?.getAttribute?.('data-node')||e.target?.tagName]),{capture:true});}""")
+                motion_page.touchscreen.tap(*point)
                 assert motion_page.locator('[data-profile="load"]').get_attribute("aria-pressed")=="true"
                 assert motion_page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                 assert motion_page.locator(".rv7-series-button[data-series=battery]").get_attribute("aria-pressed")=="true"
@@ -2274,13 +2300,15 @@ def run():
                 bounds=sheet.bounding_box()
                 assert bounds and bounds["y"]>=-1 and bounds["y"]+bounds["height"]<=681,bounds
                 assert motion_page.locator("body > .rv7-dialog-root").count()==1
-                assert motion_page.evaluate("window.scrollY")==scroll_before
+                assert motion_page.evaluate("window.scrollY")==scroll_before,(scroll_before,motion_page.evaluate("window.scrollY"),motion_page.evaluate("window.inspectorScrollEvents"))
                 close=sheet.get_by_role("button",name="Закрити деталі")
                 assert close.is_visible()
                 assert close.bounding_box()["y"]>=0
-                close.tap()
+                bounds=close.bounding_box()
+                assert bounds is not None
+                motion_page.touchscreen.tap(bounds["x"]+bounds["width"]/2,bounds["y"]+bounds["height"]/2)
                 assert motion_page.locator(".rv7-dialog-root").count()==0
-                assert motion_page.evaluate("window.scrollY")==scroll_before
+                assert motion_page.evaluate("window.scrollY")==scroll_before,(scroll_before,motion_page.evaluate("window.scrollY"),motion_page.evaluate("window.inspectorScrollEvents"))
                 motion_context.close()
                 print("RAKURS_MOBILE_INSPECTOR_VIEWPORT_NO_PAGE_SCROLL=PASS")
 
@@ -3868,7 +3896,18 @@ def run():
                     assert section.locator(".rakurs-energy-legend button").count()==6
                     assert section.locator(".overview-v1-coverage").count()==1
                     assert section.locator(".overview-v1-coverage [data-segment]").count()>=4
-                    assert section.locator(".product-echarts-canvas").evaluate("el=>{const o=echarts.getInstanceByDom(el).getOption();return o.xAxis[0].axisLabel.fontSize===12&&o.yAxis[0].axisLabel.fontSize===12}")
+                    axis_sizes=section.locator(".product-echarts-canvas").evaluate("""el=>{
+                      const o=echarts.getInstanceByDom(el).getOption(),expected=el.clientWidth<520?12:13;
+                      return {expected,x:o.xAxis[0].axisLabel.fontSize,y:o.yAxis[0].axisLabel.fontSize};
+                    }""")
+                    assert axis_sizes["x"]==axis_sizes["y"]==axis_sizes["expected"],axis_sizes
+                    # A resize must also update the responsive axis typography,
+                    # not merely resize the canvas using the previous options.
+                    if width==1440:
+                        page.set_viewport_size({"width":390,"height":844})
+                        page.wait_for_function("""()=>{const el=document.querySelector('.product-energy-profile .product-echarts-canvas'),o=el&&echarts.getInstanceByDom(el)?.getOption();return el&&el.clientWidth<520&&o?.xAxis[0].axisLabel.fontSize===12&&o?.yAxis[0].axisLabel.fontSize===12}""")
+                        page.set_viewport_size({"width":width,"height":height})
+                        page.wait_for_function("""()=>{const el=document.querySelector('.product-energy-profile .product-echarts-canvas'),o=el&&echarts.getInstanceByDom(el)?.getOption();return el&&el.clientWidth>=520&&o?.xAxis[0].axisLabel.fontSize===13&&o?.yAxis[0].axisLabel.fontSize===13}""")
                     toggle=section.locator(".rakurs-energy-legend button[data-energy-series=pv]")
                     toggle.click()
                     assert toggle.get_attribute("aria-pressed")=="false"
@@ -3953,6 +3992,24 @@ def run():
                                         el.scrollWidth>el.clientWidth&&
                                         ['auto','scroll'].includes(s.overflowX);
                                     }"""),(w,theme,box.get_attribute("class"))
+                                records=table.locator(".rakurs-energy-records")
+                                sticky_geometry=records.evaluate("""el=>{
+                                  el.scrollLeft=el.scrollWidth;
+                                  el.scrollTop=el.scrollHeight;
+                                  const view=el.getBoundingClientRect(),first=el.querySelector('thead th[rowspan]'),second=el.querySelector('thead tr:nth-child(2) th');
+                                  const a=first.getBoundingClientRect(),b=second.getBoundingClientRect();
+                                  const row=Array.from(el.querySelectorAll('tbody tr>th:first-child')).find(x=>{
+                                    const r=x.getBoundingClientRect();return r.top>=b.bottom&&r.bottom<=view.bottom-32;
+                                  });
+                                  const stable=Math.abs(a.left-view.left)<=3&&Math.abs(a.top-view.top)<=3&&b.top>=view.top+35&&b.top<=view.top+45;
+                                  const rowLeft=row?row.getBoundingClientRect().left-view.left:null,visible=rowLeft!==null&&Math.abs(rowLeft)<=3;
+                                  el.scrollLeft=0;el.scrollTop=0;
+                                  return {stable,visible:!!visible,position:getComputedStyle(first).position,
+                                    headerLeft:a.left-view.left,headerTop:a.top-view.top,secondTop:b.top-view.top,
+                                    rowLeft,
+                                    width:el.clientWidth,height:el.clientHeight};
+                                }""")
+                                assert sticky_geometry["stable"] and sticky_geometry["visible"] and sticky_geometry["position"]=="sticky",(w,theme,sticky_geometry)
                         page.set_viewport_size({"width":width,"height":height})
                         quality.locator("summary").click()
                         table.locator("summary").click()
