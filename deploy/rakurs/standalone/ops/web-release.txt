@@ -10,3 +10,4 @@ domain_blueprints.py
 grid_load_blueprint.py
 parallel_blueprint.py
 weather_pv_blueprint.py
+rakurs-standalone.service

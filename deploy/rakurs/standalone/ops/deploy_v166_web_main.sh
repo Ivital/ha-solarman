@@ -41,6 +41,7 @@ load_plan(){
     INCIDENT_STORE=0
     NEW_FILES=()
     PROXY_FILES=()
+    SERVICE_FILES=()
     for entry in "${FILES[@]}"; do
         case "$entry" in
             alerts_events_blueprint.py|archive_modbus_blueprint.py|battery_blueprint.py|core_blueprint.py|domain_blueprints.py|grid_load_blueprint.py|parallel_blueprint.py|weather_pv_blueprint.py)
@@ -140,6 +141,17 @@ load_plan(){
                 [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 echo "OFFLINE_TOOL_NOT_DEPLOYED=$entry"
                 continue ;;
+            rakurs-standalone.service)
+                # Pin the exact service transition represented in this release.
+                [[ "$BASE" == 92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'M\t'"$PREFIX/$entry" ]]
+                for change in "$BASE" "$target"; do
+                    [[ "$(gituser ls-tree "$change" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
+                done
+                [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == f2a924654fc0e3027d3af8610536b165066b10d5 ]]
+                [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == 217a6e95113845df71514b7f743d712c06926f54 ]]
+                SERVICE_FILES+=("$entry")
+                continue ;;
             "$PREFIX/nginx-standalone.conf"|"$PREFIX/nginx-standalone-static.conf")
                 # Exact HSTS-only template transition. Select the installed vhost
                 # by its baseline bytes before touching it; never install two vhosts.
@@ -155,6 +167,13 @@ load_plan(){
                 esac
                 [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 PROXY_FILES+=("${entry#"$PREFIX/"}")
+                continue ;;
+            "$PREFIX/rakurs-standalone.service")
+                [[ "$BASE" == 92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$(gituser diff --name-status "$BASE" "$target" -- "$entry")" == $'M\t'"$entry" ]]
+                [[ "$(gituser rev-parse "$target:$entry")" == 217a6e95113845df71514b7f743d712c06926f54 ]]
+                printf '%s\n' "${FILES[@]}" | grep -Fxq "rakurs-standalone.service" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                echo SYSTEMD_UNIT_DEPLOYED=rakurs-standalone.service
                 continue ;;
             "$PREFIX/audit_unified_mysql_readonly.sh"|"$PREFIX/deploy_parallel_ui.sh"|"$PREFIX/ops/runtime-layout.json"|"$PREFIX/parallel_release_manifest.txt")
                 # These reviewed inventory and installer changes are repository-only.
@@ -175,6 +194,7 @@ load_plan(){
         printf '%s\n' "${FILES[@]}" | grep -Fxq "${entry#"$PREFIX/"}" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
     done
     [[ ${#PROXY_FILES[@]} == 0 || ${#PROXY_FILES[@]} == 2 ]]
+    [[ ${#SERVICE_FILES[@]} == 0 || ${#SERVICE_FILES[@]} == 1 ]]
     # All three app aliases must be updated together.
     local a count=0
     for a in app-parallel-twin-20261125.js app.js app-stable-20261124.js; do
@@ -194,6 +214,7 @@ if [[ "${1:-}" == --check-plan ]]; then
     printf 'WEB_FILE=%s\n' "${FILES[@]}"
     if (("${#NEW_FILES[@]}")); then printf 'NEW_WEB_FILE=%s\n' "${NEW_FILES[@]}"; fi
     if (("${#PROXY_FILES[@]}")); then printf 'PROXY_TEMPLATE=%s\n' "${PROXY_FILES[@]}"; fi
+    if (("${#SERVICE_FILES[@]}")); then printf 'SYSTEMD_UNIT=%s\n' "${SERVICE_FILES[@]}"; fi
     echo WEB_RELEASE_PLAN=PASS
     exit 0
 fi
@@ -249,6 +270,7 @@ sha_ok "$EXPECTED"
 WEB=/opt/rakurs/standalone PUBLIC=/var/www/rakurs-static
 VHOST=/etc/nginx/sites-available/rakurs-https.conf
 DOMAIN=rakurs.zakryttya.org.ua UNIT=rakurs-standalone.service
+SYSTEMD_UNIT=/etc/systemd/system/rakurs-standalone.service
 UNITS=(rakurs-poller.service rakurs-decoder.service nginx.service rakurs-rollup.timer rakurs-site-rollup.timer rakurs-history-cache.timer)
 gituser(){ runuser -u "$OPERATOR" -- git -C "$REPO" "$@"; }
 test "$(gituser rev-parse HEAD)" = "$EXPECTED"
@@ -374,6 +396,7 @@ restore(){
     rm -f -- "${PATHS[@]/#//}" &&
         tar -xpf "$BACKUP/files.tar" -C / &&
         verify_installed base || return 1
+    if (("${#SERVICE_FILES[@]}")); then systemctl daemon-reload || return 1; fi
     if (("${#PROXY_FILES[@]}")); then
         nginx -t && systemctl reload nginx || return 1
     fi
@@ -409,7 +432,11 @@ for f in "${FILES[@]}"; do
         continue
     fi
     gituser show "$BASE:$PREFIX/$f" > "$WORK/base/$f"
-    dst="${WEB#/}/$f"; PATHS+=("$dst"); SOURCE[$dst]=$f
+    if [[ "$f" == rakurs-standalone.service ]]; then
+        dst="${SYSTEMD_UNIT#/}"; PATHS+=("$dst"); SOURCE[$dst]=$f
+    else
+        dst="${WEB#/}/$f"; PATHS+=("$dst"); SOURCE[$dst]=$f
+    fi
     case "$f" in
         static/*)
             name=${f#static/}
@@ -507,8 +534,17 @@ done
 verify_installed new
 echo ALIASES_PRESERVED=PASS
 if (("${#PROXY_FILES[@]}")); then nginx -t; fi
+if (("${#SERVICE_FILES[@]}")); then
+    systemctl daemon-reload
+    echo SYSTEMD_DAEMON_RELOAD=PASS
+fi
 systemctl start "$UNIT"
 ready
+if (("${#SERVICE_FILES[@]}")); then
+    [[ -d /run/rakurs-standalone && ! -L /run/rakurs-standalone ]]
+    [[ "$(stat -c '%U:%G:%a' /run/rakurs-standalone)" == rakurs:rakurs:750 ]]
+    echo RUNTIME_DIRECTORY=PASS
+fi
 if (("${#PROXY_FILES[@]}")); then
     systemctl reload nginx
     ready
