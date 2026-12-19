@@ -1,6 +1,6 @@
 # RAKURS `app.py` decomposition plan
 
-Baseline: GitHub `main` at `6ea3eaa76b8e949e4888d9cceb20fbd4c1826970`.
+Initial planning baseline: GitHub `main` at `6ea3eaa76b8e949e4888d9cceb20fbd4c1826970`.
 
 ## Goal
 
@@ -54,3 +54,26 @@ deploy/rakurs/standalone/
 `app.py` contains only application setup, middleware, shared error handling,
 dependency wiring, and Blueprint registration. All route contracts remain
 unchanged and the existing runtime layout deploys without special cases.
+
+
+## Implementation status (GitHub main `6677270551fd069613d68adb7e9f5166d6ff2b33`)
+
+The route ownership migration is complete. The runtime contract still exposes
+98 non-static route/method pairs, guarded by `tests/test_rakurs_route_contract.py`.
+All seven domain Blueprints register their routes; `app.py` has no direct route
+decorators and is now 4,615 lines.
+
+The remaining work is the dependency cleanup after moving the routes:
+
+1. Replace the six Blueprint modules' `from .app import *` imports and runtime
+   helper synchronization with an explicit shared dependency interface. The
+   alerts/events Blueprint also calls shared helpers through `app.py`.
+2. Move direct tests from `app.py` compatibility delegates to their owning
+   Blueprint modules. There are currently 74 delegates; remove each one after
+   its callers have migrated. The `events()` bridge has a forwarding contract
+   test while it remains in place.
+3. Reduce `app.py` to application setup, middleware, shared dependencies, and
+   Blueprint registration without changing the frozen route contract.
+
+Keep each dependency and test migration bounded by domain, and run the existing
+GitHub Actions checks for each change.
