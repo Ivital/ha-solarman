@@ -52,6 +52,15 @@ load_plan(){
                     NEW_FILES+=("$entry")
                     continue
                 fi ;;
+            rakurs-standalone.service)
+                # This exact systemd transition is part of the web release.
+                [[ "$BASE" == 92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == f2a924654fc0e3027d3af8610536b165066b10d5 ]]
+                [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == 217a6e95113845df71514b7f743d712c06926f54 ]]
+                for change in "$BASE" "$target"; do
+                    [[ "$(gituser ls-tree "$change" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
+                done
+                continue ;;
             file_import.py)
                 if gituser cat-file -e "$BASE:$PREFIX/$entry" 2>/dev/null; then
                     [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'M\t'"$PREFIX/$entry" ]]

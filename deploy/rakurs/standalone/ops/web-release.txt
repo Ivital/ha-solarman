@@ -1,5 +1,6 @@
 base=92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e
 app.py
+daily_report_cache.py
 gen_history.py
 counter_calendar.py
 alerts_events_blueprint.py
