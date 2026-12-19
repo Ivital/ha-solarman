@@ -55,16 +55,11 @@ load_plan(){
             rakurs-standalone.service)
                 # This exact systemd transition is part of the web release.
                 [[ "$BASE" == 92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
-                [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == 
-                    [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'M\t'"$PREFIX/$entry" ]]
-                    for change in "$BASE" "$target"; do
-                        [[ "$(gituser ls-tree "$change" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
-                    done
-                    continue
-                fi
-                [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'A\t'"$PREFIX/$entry" ]]
-                [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
-                NEW_FILES+=("$entry")
+                [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == f2a924654fc0e3027d3af8610536b165066b10d5 ]]
+                [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == 217a6e95113845df71514b7f743d712c06926f54 ]]
+                for change in "$BASE" "$target"; do
+                    [[ "$(gituser ls-tree "$change" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
+                done
                 continue ;;
             app.py|jsonl_intake.py|counter_estimates.py|counter_calendar.py|gen_history.py|common_power_history.py|history_cache.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             counter_boundary_ledger.py|counter_boundary_reader.py)
