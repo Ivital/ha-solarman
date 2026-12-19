@@ -9,8 +9,6 @@ from datetime import datetime
 import re
 
 def timeline_rules():
-
-def timeline_rules():
     from .alert_monitor import load_rules
     return jsonify({"rules": list(load_rules().values())})
 
