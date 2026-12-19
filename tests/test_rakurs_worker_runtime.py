@@ -151,7 +151,11 @@ if fd is not None:
         root = Path(__file__).resolve().parents[1]
         helper = (root / "deploy/rakurs/standalone/ops/deploy_v166_web_main.sh").read_text()
         manifest = (root / "deploy/rakurs/standalone/ops/web-release.txt").read_text()
-        self.assertIn("rakurs-standalone.service", manifest.splitlines())
+        # Only the historical runtime-directory transition installs the unit.
+        # Later web-only releases must not reinstall that already deployed unit.
+        lines = manifest.splitlines()
+        pinned_base = "base=92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e"
+        self.assertEqual("rakurs-standalone.service" in lines[1:], lines[0] == pinned_base)
         self.assertIn("f2a924654fc0e3027d3af8610536b165066b10d5", helper)
         self.assertIn("217a6e95113845df71514b7f743d712c06926f54", helper)
         self.assertIn("8fb6d951704be58f83904de8b2221003e447cd97", helper)
