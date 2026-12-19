@@ -48,6 +48,9 @@ jobs:
           if grep -Eq '^(deploy/rakurs/standalone/(app\.py|[^/]+_blueprint\.py)|\.github/workflows/rakurs-release-gate\.yml)$' <<< "$changed"; then
             echo "backend_required=true" >> "$GITHUB_OUTPUT"
             echo "browser_required=true" >> "$GITHUB_OUTPUT"
+          elif grep -Eq '^(deploy/rakurs/standalone/ops/(deploy_v166_web_main\.sh|web-release\.txt)|deploy/rakurs/standalone/rakurs-standalone\.service|tests/test_rakurs_worker_runtime\.py)$' <<< "$changed"; then
+            echo "backend_required=true" >> "$GITHUB_OUTPUT"
+            echo "browser_required=false" >> "$GITHUB_OUTPUT"
           else
             echo "backend_required=false" >> "$GITHUB_OUTPUT"
             if grep -Eq '^(deploy/rakurs/standalone/(static/|templates/)|tests/test_rakurs_import_job_browser\.py$|tests/test_rakurs_v7_app_e2e\.py$|tests/test_rakurs_v86_10_live_refresh\.py$)' <<< "$changed"; then
