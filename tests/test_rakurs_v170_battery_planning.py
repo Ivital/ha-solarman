@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
 from standalone.battery_planning import plan
-from standalone import app as web, battery_blueprint as battery
+from standalone import app as web, battery_blueprint as battery_routes
 from standalone import counter_estimates as ce
 T=datetime(2026,12,10)
 def fixture(load,pv):
@@ -94,7 +94,7 @@ class PlanningTests(unittest.TestCase):
         with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(ce,"load_estimates",return_value=(T,{},{})),patch.object(cc,"branch_night_history",side_effect=history):
             for suffix in ("",",1:0"):
                 with web.app.test_request_context(q+suffix):
-                    r=battery.battery_night_plan().get_json()
+                    r=battery_routes.battery_night_plan().get_json()
                 self.assertEqual(r["hours"][0]["load_kwh"],0)
                 self.assertEqual(r["hours"][0]["load_source"],"explicit_hourly_override")
                 self.assertEqual(r["input_coverage"]["manual_load_hours"],1)
@@ -110,7 +110,7 @@ class PlanningTests(unittest.TestCase):
            "&grid_windows=0-1:3,2-3:4&hourly_load=0:0,1:2,2:3&hourly_pv=0:0,1:0,2:1")
         with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(ce,"load_estimates") as load:
             with web.app.test_request_context(q):
-                r=battery.battery_night_plan().get_json()
+                r=battery_routes.battery_night_plan().get_json()
         load.assert_not_called()
         self.assertEqual(r["input_coverage"],{"history_hours":0,"manual_load_hours":3,"missing_load_hours":0,"missing_pv_hours":0})
         self.assertEqual(r["summary"]["grid_window_hours"],2)
@@ -140,7 +140,7 @@ class PlanningTests(unittest.TestCase):
            "&start_hour=18&horizon_hours=30&history_days=14&pv_mode=zero")
         with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(ce,"load_estimates",return_value=(T,{},{})) as load,patch.object(cc,"branch_night_history",side_effect=history):
             with web.app.test_request_context(q):
-                r=battery.battery_night_plan().get_json()
+                r=battery_routes.battery_night_plan().get_json()
         self.assertTrue(load.call_args.kwargs["site_counters"])
         self.assertEqual(len(load.call_args.args[4]),336)
         self.assertEqual(r["summary"]["horizon_hours"],30)
@@ -161,7 +161,7 @@ class PlanningTests(unittest.TestCase):
         with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(ce,"load_estimates",return_value=(T,{},{})),patch.object(cc,"branch_night_history",side_effect=history),patch.object(forecast,"peek_forecast",return_value={"state":"not_configured"}):
             for suffix in ("zero","zero&missing_load_kw=4","cached&missing_load_kw=4"):
                 with web.app.test_request_context(q+suffix):
-                    r=battery.battery_night_plan().get_json()
+                    r=battery_routes.battery_night_plan().get_json()
                 self.assertEqual(r["input_coverage"]["history_hours"],23)
                 if suffix=="zero":
                     self.assertIsNone(r["summary"])
@@ -192,7 +192,7 @@ class PlanningTests(unittest.TestCase):
                     for k in (*web.TOU_SETTINGS_KEYS,*web.TOU_BMS_KEYS)]
         with patch.object(web,"parallel_registered_devices",return_value=devices),patch.object(web,"latest_modbus_fields",side_effect=records):
             with web.app.test_request_context("/api/v1/battery/tou-settings"):
-                r=battery.battery_tou_settings().get_json()
+                r=battery_routes.battery_tou_settings().get_json()
         self.assertTrue(r["schedule_values_match"])
         self.assertFalse(r["schedule_verified"])
         self.assertFalse(r["grid_availability_verified"])
@@ -232,7 +232,7 @@ class PlanningTests(unittest.TestCase):
                     dict(field_key="p3_0065",physical_verified=0,value_text="00FF")]
         with patch.object(web,"parallel_registered_devices",return_value=devices),patch.object(web,"latest_modbus_fields",side_effect=records):
             with web.app.test_request_context("/api/v1/battery/tou-settings"):
-                r=battery.battery_tou_settings().get_json()
+                r=battery_routes.battery_tou_settings().get_json()
         self.assertIsNone(r["schedule_values_match"])
         self.assertIsNone(r["scenario_reserve_candidate_pct"])
         self.assertNotIn("p3_0065",r["slots"]["1"]["settings"])
@@ -294,7 +294,7 @@ class PlanningTests(unittest.TestCase):
                      for i,(lo,hi,*_) in enumerate(buckets)],"a"*64)
         with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(cp,"read_planning_profile",side_effect=profile),patch.object(ce,"load_estimates") as counter:
             with web.app.test_request_context(q):
-                r=battery.battery_night_plan().get_json()
+                r=battery_routes.battery_night_plan().get_json()
         counter.assert_not_called()
         self.assertEqual(r["counter_scope"],"common_eight_stream_estimate")
         self.assertEqual(r["load_source_signature"],"a"*64)
@@ -344,7 +344,7 @@ class PlanningTests(unittest.TestCase):
            "&start_hour=6&horizon_hours=2&history_days=7&pv_mode=cached&hourly_load=0:2,1:2")
         with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(pf,"peek_forecast",return_value={"state":"not_configured"}) as peek:
             with web.app.test_request_context(q):
-                result=battery.battery_night_plan().get_json()
+                result=battery_routes.battery_night_plan().get_json()
         self.assertTrue(peek.call_args.kwargs["planning"])
         self.assertIsNone(result["summary"])
         self.assertEqual(result["input_coverage"]["missing_pv_hours"],2)

@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
-from standalone import app as web, parallel_blueprint as parallel
+from standalone import app as web, parallel_blueprint as parallel_routes
 
 DEVICES=[{"id":1,"device_key":"deye_inverter_1","slot_no":1},
          {"id":2,"device_key":"deye_inverter_2","slot_no":2}]
@@ -20,7 +20,7 @@ class ParallelIndexedReadsTests(unittest.TestCase):
              patch.object(web,"parallel_registered_devices",return_value=DEVICES), \
              patch.object(web,"one",side_effect=AssertionError("full archive scan")), \
              patch.object(web,"rows",return_value=data) as read:
-            result=parallel.parallel_comparison().get_json()
+            result=parallel_routes.parallel_comparison().get_json()
         self.assertEqual(result["end"],AT.isoformat()+"Z")
         self.assertEqual(result["start"],START.isoformat()+"Z")
         self.assertEqual(len(result["frames"]),1)
@@ -34,7 +34,7 @@ class ParallelIndexedReadsTests(unittest.TestCase):
                  patch.object(web,"parallel_registered_devices",return_value=DEVICES), \
                  patch.object(web,"rows",return_value=[]), \
                  patch.object(web,"one",return_value=present) as one:
-                result=parallel.parallel_comparison().get_json()
+                result=parallel_routes.parallel_comparison().get_json()
             self.assertIn("LIMIT 1",one.call_args.args[0])
             self.assertNotIn("MAX(",one.call_args.args[0])
             self.assertEqual(result["frames"],[])
@@ -48,7 +48,7 @@ class ParallelIndexedReadsTests(unittest.TestCase):
         with web.app.test_request_context("/api/v1/parallel/frame?group=mppt&mode=prior&at="+AT.isoformat()+"Z"), \
              patch.object(web,"parallel_registered_devices",return_value=DEVICES), \
              patch.object(web,"rows",side_effect=[[{"id":91,"signal_key":"pv1_power"}],[dict(sample)]]) as read:
-            result=parallel.parallel_archive_frame().get_json()
+            result=parallel_routes.parallel_archive_frame().get_json()
         self.assertEqual(read.call_count,2)
         sql,params=read.call_args.args
         self.assertEqual(sql.count("FORCE INDEX (PRIMARY)"),2)
@@ -66,7 +66,7 @@ class ParallelIndexedReadsTests(unittest.TestCase):
         with web.app.test_request_context("/api/v1/parallel/frame?group=mppt&mode=prior&at="+AT.isoformat()+"Z"), \
              patch.object(web,"parallel_registered_devices",return_value=DEVICES), \
              patch.object(web,"rows",return_value=[]) as read:
-            result=parallel.parallel_archive_frame().get_json()
+            result=parallel_routes.parallel_archive_frame().get_json()
         read.assert_called_once()
         self.assertEqual([d["values"] for d in result["devices"]],[{},{}])
 

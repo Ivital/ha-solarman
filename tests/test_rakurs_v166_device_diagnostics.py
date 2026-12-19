@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 from werkzeug.exceptions import NotFound
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
-from standalone import app as m, archive_modbus_blueprint as archive_modbus
+from standalone import app as m, archive_modbus_blueprint as archive_modbus_routes
 
 DEVICE=dict(id=1,slot_no=1,device_key="deye_inverter_1",kind="inverter",
             model="SUN-20K-SG05LP3-EU-SM2",member_verified=1,transport_verified=1,
@@ -72,14 +72,14 @@ class DeviceDiagnosticsTest(unittest.TestCase):
 
     def test_master_only_bms(self):
         with m.app.test_request_context("/api/v1/device/diagnostics?scope=bms"),patch.object(m,"parallel_selected_device",return_value=DEVICE),patch.object(m,"latest_modbus_fields",return_value=[row("p3_0122",txt="0000")]):
-            report=archive_modbus.device_diagnostics().get_json()
+            report=archive_modbus_routes.device_diagnostics().get_json()
         self.assertEqual(set(report["fields"]),m.DEVICE_DIAGNOSTIC_BMS)
         self.assertEqual(report["fields"]["p3_0122"]["value"],"0x0000")
         self.assertFalse(report["physical_state_verified"])
         self.assertFalse(report["atomic_snapshot"])
         with m.app.test_request_context("/api/v1/device/diagnostics?scope=bms"),patch.object(m,"parallel_selected_device",return_value=DEVICE|dict(slot_no=2,device_key="deye_inverter_2")),patch.object(m,"latest_modbus_fields") as read:
             with self.assertRaises(NotFound):
-                archive_modbus.device_diagnostics()
+                archive_modbus_routes.device_diagnostics()
             read.assert_not_called()
 
 

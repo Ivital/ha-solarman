@@ -6,7 +6,7 @@ from unittest.mock import patch
 from pathlib import Path
 import sys,json,copy
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
-from standalone import app as web,site_history as h,site_rollup as roll,site_rollup_store as store,site_history_materialized as m, weather_pv_blueprint as weather_pv, parallel_blueprint as parallel
+from standalone import app as web,site_history as h,site_rollup as roll,site_rollup_store as store,site_history_materialized as m, weather_pv_blueprint as weather_pv_routes, parallel_blueprint as parallel_routes
 T=datetime(2026,12,10)
 SIG="a"*64
 def sample():
@@ -18,7 +18,7 @@ class G5Tests(unittest.TestCase):
     def test_cursor_not_ignored_by_auto(self):
         with web.app.test_request_context("/api/v1/history/range",query_string={"key":"load_power","start":T.isoformat()+"Z","end":(T+timedelta(hours=1)).isoformat()+"Z","before":(T+timedelta(minutes=30)).isoformat()+"Z","resolution":"auto"}):
             with patch.object(web,"selected_overview_device_id",return_value=2),patch.object(web,"chart_payload") as chart,patch.object(web,"rows",return_value=[]) as rows:
-                r=weather_pv.history_range().get_json()
+                r=weather_pv_routes.history_range().get_json()
                 chart.assert_not_called()
                 self.assertIn("m.observed_at_utc < %s",rows.call_args.args[0])
                 self.assertEqual(r["primary_device_id"],2)
@@ -36,7 +36,7 @@ class G5Tests(unittest.TestCase):
         for expected,status in ((rev,200),("b"*64,409)):
             with web.app.test_request_context("/api/v1/parallel/site-history",query_string={**q,"data_revision":expected}):
                 with patch.object(web,"parallel_registered_devices",return_value=[]),patch.object(h,"load",return_value=r):
-                    response=parallel.parallel_site_history()
+                    response=parallel_routes.parallel_site_history()
                     if status==200:self.assertEqual(response.headers["X-RAKURS-Data-Revision"],rev)
                     else:self.assertEqual(response[1],409)
     def test_decode_once_and_replay_dirty_never_reused(self):

@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pymysql
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"deploy/rakurs"))
-from standalone import app as module, core_blueprint as core, battery_blueprint as battery, parallel_blueprint as parallel
+from standalone import app as module, core_blueprint as core_routes, battery_blueprint as battery_routes, parallel_blueprint as parallel_routes
 OUT=Path(sys.argv[1]).resolve()
 OUT.mkdir(parents=True,exist_ok=True)
 db=pymysql.connect(host="127.0.0.1",port=3307,user="bench",password="rakurs-isolated-ci-only",
@@ -62,7 +62,7 @@ try:
     def candidate():
         with patch.object(module,"parallel_selected_device",return_value={"id":1,"device_key":"fixture_deye_1"}),patch.object(module,"rows",side_effect=record):
             with module.app.test_request_context("/api/v1/parallel/modbus-fields"):
-                return parallel.parallel_device_modbus().get_json()["fields"]
+                return parallel_routes.parallel_device_modbus().get_json()["fields"]
     old=module.serialize(query(old_sql,(1,1)));new=candidate()
     assert old==new
     assert new[0]["value_decimal"] is None and Decimal(new[1]["value_decimal"])==0 and new[-1]["observed_at_utc"] is None
@@ -189,7 +189,7 @@ try:
     def bms_candidate(device):
         with patch.object(module,"selected_overview_device_id",return_value=device),patch.object(module,"rows",side_effect=record):
             with module.app.test_request_context("/api/v1/bms/cells"):
-                return battery.bms_cells().get_json()["values"]
+                return battery_routes.bms_cells().get_json()["values"]
     first_bms_read=len(observed)
     bms=bms_candidate(1)
     bms_reads=observed[first_bms_read:]
@@ -304,7 +304,7 @@ try:
     # cannot accidentally invalidate the parity assertion.
     with patch.object(module,"rows",side_effect=record):
         with module.app.test_request_context("/api/v1/signals"):
-            core.signals()
+            core_routes.signals()
     signal_sql,signal_params=observed[-1]
     with patch.object(module,"rows",side_effect=query):
         assert module.signal_catalog_rows()==module.signal_catalog_rows(legacy=True)

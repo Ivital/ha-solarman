@@ -5,7 +5,7 @@ from unittest.mock import MagicMock,patch
 from test_rakurs_energy_period_rollup import DAY,record,devices,bindings
 from standalone import energy_period_api as api
 from standalone import energy_period_rollup as rollup
-from standalone import app as web, battery_blueprint as battery, parallel_blueprint as parallel
+from standalone import app as web, battery_blueprint as battery_routes, parallel_blueprint as parallel_routes
 
 
 class PeriodAPITests(unittest.TestCase):
@@ -51,7 +51,7 @@ class PeriodAPITests(unittest.TestCase):
              patch.object(web,"profile_counter_rows",side_effect=AssertionError("raw counters")), \
              patch.object(api,"load_period",return_value=result) as read:
             with web.app.test_request_context("/api/v1/battery/analytics?date=2026-12-01&period=month&rollup_only=1&capacity_kwh=30"):
-                data=battery.battery_analytics().get_json()
+                data=battery_routes.battery_analytics().get_json()
             self.assertEqual(data["method"],"battery_period_rollup_view_v1")
             self.assertEqual(data["counter_scope"],"not_included")
             self.assertEqual(data["statistics_scope"],"not_included")
@@ -68,7 +68,7 @@ class PeriodAPITests(unittest.TestCase):
                  patch.object(web,"battery_sample_rows",side_effect=TimeoutError), \
                  patch.object(api,"load_period",return_value=result):
                 with web.app.test_request_context(f"/api/v1/battery/analytics?date=2026-12-01&period={period}&net=1&method=branch-calendar-v1"):
-                    data=battery.battery_analytics().get_json()
+                    data=battery_routes.battery_analytics().get_json()
                 self.assertEqual(data["detail_state"],"statistics_unavailable")
                 self.assertEqual(data["state"],"estimated")
 
@@ -105,7 +105,7 @@ class OverviewGridSourceTests(unittest.TestCase):
                 with web.app.test_request_context(
                     "/api/v1/parallel/frame?group=overview&mode="+mode+"&at=2026-12-14T22:27:17Z"
                 ):
-                    payload=parallel.parallel_archive_frame().get_json()
+                    payload=parallel_routes.parallel_archive_frame().get_json()
                 self.assertTrue(set(self.KEYS) <= set(read.call_args_list[0].args[1]))
                 self.assertEqual(payload["devices"][0]["values"], {})
                 self.assertFalse(payload["aggregate_verified"])

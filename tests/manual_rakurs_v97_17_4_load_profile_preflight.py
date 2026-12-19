@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from decimal import Decimal as D
 from time import monotonic
 
-from standalone import app as web, grid_load_blueprint as grid_load
+from standalone import app as web, grid_load_blueprint as grid_load_routes
 from standalone.common_load_profile import (
     METHOD, hourly_profile, validated_hours, references,
 )
@@ -110,7 +110,7 @@ def main():
     # Check the staged route, without making a production HTTP request.
     with web.app.test_request_context("/api/v1/load/profile",
             query_string={"day":day.isoformat(),"net":"1"}):
-        response=grid_load.load_profile()
+        response=grid_load_routes.load_profile()
         assert response.status_code==200
         data=response.get_json()
     assert data["state"]=="estimated",data

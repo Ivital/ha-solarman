@@ -37,7 +37,7 @@ class FieldTargetsTests(unittest.TestCase):
 class SolarSourceAndDaylightTests(unittest.TestCase):
     def test_daylight_keeps_zero_prediction_and_excludes_night(self):
         from datetime import datetime,timezone,timedelta
-        from standalone import app as web, weather_pv_blueprint as weather_pv
+        from standalone import app as web, weather_pv_blueprint as weather_pv_routes
         lo=datetime(2026,12,12,10)
         night=lo.replace(hour=0)
         buckets=[(t,t+timedelta(hours=1),"","") for t in (night,lo)]
@@ -57,10 +57,10 @@ class SolarSourceAndDaylightTests(unittest.TestCase):
         self.assertEqual(r["daylight"]["mae_kwh"],2)
 
     def test_source_status_exposes_only_readonly_cache_summary(self):
-        from standalone import app as web,pv_forecast as pv, weather_pv_blueprint as weather_pv
+        from standalone import app as web,pv_forecast as pv, weather_pv_blueprint as weather_pv_routes
         with web.app.test_request_context("/api/v1/weather/status"):
             with patch.object(w,"report",return_value={}),patch.object(pv,"forecast_readiness",return_value={}),patch.object(pv,"peek_forecast",return_value={"state":"available","common_hours":48,"provider":"Open-Meteo","payloads":["private"]}),patch.object(pv,"load_config",return_value={"provider":"open_meteo_customer","api_key":"secret"}),patch.object(pv,"forecast") as fetch:
-                r=weather_pv.weather_source_status().get_json()
+                r=weather_pv_routes.weather_source_status().get_json()
         self.assertEqual(r["pv_forecast"]["common_hours"],48)
         self.assertFalse(r["pv_forecast"]["provider_requests"])
         self.assertNotIn("payloads",r["pv_forecast"])
@@ -69,11 +69,11 @@ class SolarSourceAndDaylightTests(unittest.TestCase):
 
     def test_calendar_future_and_missing_not_zero(self):
         from datetime import datetime
-        from standalone import app as web,pv_profile as pv, weather_pv_blueprint as weather_pv
+        from standalone import app as web,pv_profile as pv, weather_pv_blueprint as weather_pv_routes
         devices=[dict(id=s,slot_no=s) for s in (1,2)]
         with web.app.test_request_context("/api/v1/solar/calendar?month=2099-12"):
             with patch.object(web,"parallel_registered_devices",return_value=devices),patch.object(web,"rows",return_value=[]) as query,patch.object(pv,"load",return_value=None),patch.object(pv,"load_topology",return_value=None):
-                r=weather_pv.solar_calendar().get_json()
+                r=weather_pv_routes.solar_calendar().get_json()
         self.assertEqual(r["days"],{})
         self.assertEqual(len(r["coverage"]),31)
         self.assertEqual(r["coverage"]["2099-12-01"]["state"],"future")

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
-from standalone import app as m, weather_pv_blueprint as weather_pv
+from standalone import app as m, weather_pv_blueprint as weather_pv_routes
 
 T=datetime(2026,12,8,17,32,42,751786)
 D=dict(id=1,slot_no=1,device_key="deye_inverter_1",kind="inverter",
@@ -68,7 +68,7 @@ class FieldHistoryTests(unittest.TestCase):
             key="bms_temperature",device=D["device_key"],start=T.isoformat()+"Z",
             end=(T+timedelta(minutes=15)).isoformat()+"Z",resolution="auto")):
             with patch.object(m,"parallel_registered_devices",return_value=[D]),patch.object(m,"one",return_value={"n":1}),patch.object(m,"rows",return_value=[dict(P,unit="°C",value_decimal=Decimal(22))]),patch.object(m,"chart_payload") as legacy:
-                r=weather_pv.history_range().get_json()
+                r=weather_pv_routes.history_range().get_json()
         self.assertEqual(r["points"][0]["value_decimal"],"22")
         self.assertEqual(r["field_key"],"v1053_0217")
         legacy.assert_not_called()

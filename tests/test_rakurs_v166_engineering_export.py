@@ -11,7 +11,7 @@ from unittest.mock import MagicMock,patch
 from werkzeug.exceptions import HTTPException
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
-from standalone import app as a, archive_modbus_blueprint as archive_modbus
+from standalone import app as a, archive_modbus_blueprint as archive_modbus_routes
 
 T=datetime(2026,12,11,10,0,0,123456)
 DEVICE={"id":1,"slot_no":1,"device_key":"deye_inverter_1","kind":"inverter",
@@ -89,7 +89,7 @@ class EngineeringExportTests(unittest.TestCase):
             patch.object(a,"parallel_registered_devices",return_value=[DEVICE]):
             with a.app.test_request_context(self.url):
                 a.g.mysql=auth_db
-                response=archive_modbus.engineering_archive_export()
+                response=archive_modbus_routes.engineering_archive_export()
                 self.assertTrue(response.is_streamed)
                 self.assertEqual(response.headers["X-Accel-Buffering"],"no")
             # Real WSGI lifecycle: request teardown has already occurred.
@@ -117,7 +117,7 @@ class EngineeringExportTests(unittest.TestCase):
         with patch.object(a,"open_db",return_value=db),\
             patch.object(a,"parallel_registered_devices",return_value=[DEVICE]):
             with a.app.test_request_context(self.url):
-                response=archive_modbus.engineering_archive_export()
+                response=archive_modbus_routes.engineering_archive_export()
             with self.assertLogs(a.LOGGER,level="WARNING"):
                 data=records([response.get_data(as_text=True)])
             response.close()
@@ -133,7 +133,7 @@ class EngineeringExportTests(unittest.TestCase):
                 with patch.object(a,"open_db",return_value=db),\
                     patch.object(a,"parallel_registered_devices",return_value=[DEVICE]):
                     with a.app.test_request_context(self.url):
-                        response=archive_modbus.engineering_archive_export()
+                        response=archive_modbus_routes.engineering_archive_export()
                     if started:
                         next(iter(response.response))
                     response.close()
@@ -148,7 +148,7 @@ class EngineeringExportTests(unittest.TestCase):
         with patch.object(a,"open_db",return_value=db),\
             patch.object(a,"parallel_registered_devices",return_value=[DEVICE]):
             with a.app.test_request_context(self.url):
-                response=archive_modbus.engineering_archive_export()
+                response=archive_modbus_routes.engineering_archive_export()
             data=records([response.get_data(as_text=True)])
             response.close()
         self.assertEqual(data[-1]["export_state"],"incomplete")
@@ -158,12 +158,12 @@ class EngineeringExportTests(unittest.TestCase):
 
     def test_reject_duplicate_series_and_over_budget(self):
         with a.app.test_request_context(self.url+"&s=deye_inverter_1/pv_power"):
-            with self.assertRaises(HTTPException) as e:archive_modbus.engineering_archive_export()
+            with self.assertRaises(HTTPException) as e:archive_modbus_routes.engineering_archive_export()
             self.assertEqual(e.exception.code,400)
         db,cur=self.mock_db(a.ENGINEERING_EXPORT_LIMIT+1)
         with a.app.test_request_context(self.url),patch.object(a,"open_db",return_value=db),\
             patch.object(a,"parallel_registered_devices",return_value=[DEVICE]):
-            with self.assertRaises(HTTPException) as e:archive_modbus.engineering_archive_export()
+            with self.assertRaises(HTTPException) as e:archive_modbus_routes.engineering_archive_export()
             self.assertEqual(e.exception.code,413)
         db.close.assert_called_once()
         self.assertFalse(a._ENGINEERING_EXPORT_LOCK.locked())

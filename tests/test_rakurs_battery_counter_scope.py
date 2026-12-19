@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
-from standalone import app as web, battery_blueprint as battery
+from standalone import app as web, battery_blueprint as battery_routes
 
 T=datetime(2026,12,6,10)
 
@@ -63,7 +63,7 @@ class BatteryCounterScopeTests(unittest.TestCase):
              patch.object(web,"profile_counter_rows",return_value=[]) as counters, \
              patch.object(web,"battery_sample_rows",return_value=[]):
             with web.app.test_request_context("/api/v1/battery/analytics?date=2026-12-06&period=month"):
-                out=battery.battery_analytics().get_json()
+                out=battery_routes.battery_analytics().get_json()
                 self.assertEqual(out["counter_scope"],"single_device_report")
                 self.assertFalse(out["aggregation_verified"])
                 self.assertIsNone(out["system_equivalent_full_cycles"])
@@ -71,7 +71,7 @@ class BatteryCounterScopeTests(unittest.TestCase):
                 self.assertEqual(counters.call_count,1)
             counters.reset_mock()
             with web.app.test_request_context("/api/v1/battery/analytics?date=2026-12-06&period=month&compare=1"):
-                out=battery.battery_analytics().get_json()
+                out=battery_routes.battery_analytics().get_json()
                 self.assertEqual(counters.call_count,2)
                 self.assertEqual(out["counter_comparison"]["secondary"]["source_slot"],2)
                 self.assertIsNone(out["counter_comparison"]["system_charge_kwh"])

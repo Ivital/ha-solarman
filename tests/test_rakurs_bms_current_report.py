@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
-from standalone import app as web, battery_blueprint as battery, core_blueprint as core
+from standalone import app as web, battery_blueprint as battery_routes, core_blueprint as core_routes
 
 
 class BMSCurrentReportTests(unittest.TestCase):
@@ -43,7 +43,7 @@ class BMSCurrentReportTests(unittest.TestCase):
     def test_no_legacy_substitution_when_no_physical_report(self):
         with web.app.test_request_context("/api/v1/latest?keys=bms_current"):
             with patch.object(web,"selected_overview_device_id",return_value=2),patch.object(web,"one",return_value={"signal_key":"bms_current","value_decimal":0,"ingest_source":"legacy"}),patch.object(web,"rows",return_value=[]):
-                result=core.latest().get_json()
+                result=core_routes.latest().get_json()
         self.assertNotIn("bms_current",result["values"])
 
     def test_secondary_cannot_project_shared_bms_metadata(self):
@@ -56,7 +56,7 @@ class BMSCurrentReportTests(unittest.TestCase):
              patch.object(web,"selected_overview_device_id",return_value=1), \
              patch.object(web,"current_selected_signal_rows") as legacy, \
              patch.object(web,"physical_metadata_reports",return_value={}):
-            self.assertEqual(core.latest().get_json()["values"],{})
+            self.assertEqual(core_routes.latest().get_json()["values"],{})
             legacy.assert_not_called()
 
     def test_unrequested_report_does_not_query(self):
@@ -72,7 +72,7 @@ class BMSCurrentReportTests(unittest.TestCase):
         result=[rec("000F",1,3),rec("0000",0,2),rec("0000",1,1)]
         with web.app.test_request_context("/api/v1/bms/report-history?field=p3_0122&start=2026-12-12T00:00:00Z&end=2026-12-13T00:00:00Z"):
             with patch.object(web,"bms_archive_master",return_value=master),patch.object(web,"rows",return_value=result) as read:
-                report=battery.bms_report_history().get_json()
+                report=battery_routes.bms_report_history().get_json()
         self.assertEqual([x["value_decimal"] for x in report["points"]],[0,None,15])
         self.assertEqual(report["rejected"],1)
         self.assertFalse(report["physical_meaning_verified"])
@@ -87,7 +87,7 @@ class BMSCurrentReportTests(unittest.TestCase):
         keys=["bms_1_voltage","bms_2_voltage","bms_3_voltage"]
         with web.app.test_request_context("/api/v1/bms/cells?scope=modules-v1&device=master"):
             with patch.object(web,"bms_archive_master",return_value=dict(id=1,device_key="master")),patch.object(web,"bms_latest_records",return_value=([row,rejected],keys)):
-                report=battery.bms_cells().get_json()
+                report=battery_routes.bms_cells().get_json()
         self.assertEqual(report["catalog_count"],3)
         self.assertEqual(report["without_sample"],1)
         self.assertEqual(report["inventory"],{"bms_1_voltage":{"state":"observed"},
