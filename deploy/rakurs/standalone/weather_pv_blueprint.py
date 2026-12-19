@@ -29,7 +29,7 @@ _HANDLER_NAMES = frozenset((
 blueprint = Blueprint("rakurs_weather_pv_api", __name__)
 
 
-def _sync_domain_helpers():
+def _sync_weather_pv_helpers():
     """Use current app-level helpers so direct tests can monkeypatch them."""
     from . import app as legacy_app
 
@@ -37,7 +37,7 @@ def _sync_domain_helpers():
         if name in _HANDLER_NAMES or name in {
             "blueprint",
             "register",
-            "_sync_domain_helpers",
+            "_sync_weather_pv_helpers",
             "_domain_route",
         }:
             continue
@@ -47,7 +47,7 @@ def _sync_domain_helpers():
 
 def _domain_route(name):
     def dispatch(*args, **kwargs):
-        _sync_domain_helpers()
+        _sync_weather_pv_helpers()
         return globals()[name](*args, **kwargs)
 
     dispatch.__name__ = name
