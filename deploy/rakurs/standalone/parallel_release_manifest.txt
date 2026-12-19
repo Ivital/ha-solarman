@@ -1,5 +1,8 @@
 app.py
 parallel_blueprint.py
+weather_pv_blueprint.py
+grid_load_blueprint.py
+archive_modbus_blueprint.py
 battery_blueprint.py
 core_blueprint.py
 alerts_events_blueprint.py
