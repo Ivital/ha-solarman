@@ -1,8 +1,14 @@
 """Blueprint registration for the alerts/events HTTP surface.
 
-The first migration slice deliberately delegates to the existing handlers.
-This keeps SQL, validation, response schemas, and instrumentation unchanged
-while moving route ownership out of app.py.
+This Blueprint owns the alerts and events routes. The temporary
+`standalone.app.events` compatibility delegate remains for direct tests that
+still import the old module entry point. It must pass positional and keyword
+arguments through unchanged and return the Blueprint handler's result
+unchanged.
+
+TODO (post-route-migration cleanup): after direct tests import `events` from
+this module, remove the `standalone.app.events` delegate and its compatibility
+contract test in `tests/test_rakurs_events_compat.py`.
 """
 from flask import Blueprint, abort, jsonify, request
 from datetime import datetime
