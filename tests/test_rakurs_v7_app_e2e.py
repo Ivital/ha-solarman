@@ -3896,7 +3896,18 @@ def run():
                     assert section.locator(".rakurs-energy-legend button").count()==6
                     assert section.locator(".overview-v1-coverage").count()==1
                     assert section.locator(".overview-v1-coverage [data-segment]").count()>=4
-                    assert section.locator(".product-echarts-canvas").evaluate("el=>{const o=echarts.getInstanceByDom(el).getOption();return o.xAxis[0].axisLabel.fontSize===12&&o.yAxis[0].axisLabel.fontSize===12}")
+                    axis_sizes=section.locator(".product-echarts-canvas").evaluate("""el=>{
+                      const o=echarts.getInstanceByDom(el).getOption(),expected=el.clientWidth<520?12:13;
+                      return {expected,x:o.xAxis[0].axisLabel.fontSize,y:o.yAxis[0].axisLabel.fontSize};
+                    }""")
+                    assert axis_sizes["x"]==axis_sizes["y"]==axis_sizes["expected"],axis_sizes
+                    # A resize must also update the responsive axis typography,
+                    # not merely resize the canvas using the previous options.
+                    if width==1440:
+                        page.set_viewport_size({"width":390,"height":844})
+                        page.wait_for_function("""()=>{const el=document.querySelector('.product-energy-profile .product-echarts-canvas'),o=el&&echarts.getInstanceByDom(el)?.getOption();return el&&el.clientWidth<520&&o?.xAxis[0].axisLabel.fontSize===12&&o?.yAxis[0].axisLabel.fontSize===12}""")
+                        page.set_viewport_size({"width":width,"height":height})
+                        page.wait_for_function("""()=>{const el=document.querySelector('.product-energy-profile .product-echarts-canvas'),o=el&&echarts.getInstanceByDom(el)?.getOption();return el&&el.clientWidth>=520&&o?.xAxis[0].axisLabel.fontSize===13&&o?.yAxis[0].axisLabel.fontSize===13}""")
                     toggle=section.locator(".rakurs-energy-legend button[data-energy-series=pv]")
                     toggle.click()
                     assert toggle.get_attribute("aria-pressed")=="false"
@@ -3982,7 +3993,7 @@ def run():
                                         ['auto','scroll'].includes(s.overflowX);
                                     }"""),(w,theme,box.get_attribute("class"))
                                 records=table.locator(".rakurs-energy-records")
-                                assert records.evaluate("""el=>{
+                                sticky_geometry=records.evaluate("""el=>{
                                   el.scrollLeft=el.scrollWidth;
                                   el.scrollTop=el.scrollHeight;
                                   const view=el.getBoundingClientRect(),first=el.querySelector('thead th[rowspan]'),second=el.querySelector('thead tr:nth-child(2) th');
@@ -3991,10 +4002,14 @@ def run():
                                     const r=x.getBoundingClientRect();return r.top>=b.bottom&&r.bottom<=view.bottom-32;
                                   });
                                   const stable=Math.abs(a.left-view.left)<=3&&Math.abs(a.top-view.top)<=3&&b.top>=view.top+35&&b.top<=view.top+45;
-                                  const visible=row&&Math.abs(row.getBoundingClientRect().left-view.left)<=3;
+                                  const rowLeft=row?row.getBoundingClientRect().left-view.left:null,visible=rowLeft!==null&&Math.abs(rowLeft)<=3;
                                   el.scrollLeft=0;el.scrollTop=0;
-                                  return stable&&!!visible&&getComputedStyle(first).position==='sticky';
-                                }"""),(w,theme,"sticky interval header and column")
+                                  return {stable,visible:!!visible,position:getComputedStyle(first).position,
+                                    headerLeft:a.left-view.left,headerTop:a.top-view.top,secondTop:b.top-view.top,
+                                    rowLeft,
+                                    width:el.clientWidth,height:el.clientHeight};
+                                }""")
+                                assert sticky_geometry["stable"] and sticky_geometry["visible"] and sticky_geometry["position"]=="sticky",(w,theme,sticky_geometry)
                         page.set_viewport_size({"width":width,"height":height})
                         quality.locator("summary").click()
                         table.locator("summary").click()

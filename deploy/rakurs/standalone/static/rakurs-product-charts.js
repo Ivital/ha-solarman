@@ -166,9 +166,9 @@
     if(!e.chart)e.mount();
     else{
      if(!e.size||e.size[0]!==width||e.size[1]!==height)e.chart.resize();
-     if(e.theme!==nextTheme)e.redraw();
+     if(e.theme!==nextTheme||(e.responsiveAxis&&e.axisCompact!==(width<520)))e.redraw();
     }
-    e.theme=nextTheme;e.size=[width,height];
+    e.theme=nextTheme;e.size=[width,height];if(e.responsiveAxis)e.axisCompact=width<520;
    }
    catch(error){console.warn("RAKURS product chart fallback",error);e.fallback();}
   }
@@ -491,7 +491,7 @@
    legend.appendChild(b);
   }
   host.prepend(legend);
-  const e={host,canvas,chart:null,sync:false,created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
+  const e={host,canvas,chart:null,sync:false,responsiveAxis:config.route==="overview",created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
   const resetLegend=()=>{legendSelection={};saveLegend(prefKey,names,legendSelection);for(const b of legend.children)b.setAttribute("aria-pressed","true");for(const name of names)chart?.dispatchAction({type:"legendSelect",name});};
   const zoomBy=factor=>{
    const z=chart?.getOption().dataZoom?.[0];if(!z)return;
@@ -570,7 +570,7 @@
   let selected=config.preserveEmptySelection?canonical(config.initialStamp):config.initialStamp?canonical(config.initialStamp):config.sync!==false&&cursor&&micros(cursor)>=origin&&micros(cursor)<=end?cursor:stamps.at(-1)[0];
   const names=prepared.map(l=>l.label||config.unit||"Показник"),prefKey=legendKey(names);
   let chart=null,disposed=false,zoom=null,hoverStamp=null,paintedCursor=undefined,legendSelection=loadLegend(prefKey,names);
-  const e={host,canvas,chart:null,sync:config.sync!==false,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover,domain:origin+"|"+end,timeDomain:[origin,end],applyZoom:applyLinkedZoom,onLinkedSelect:config.onLinkedSelect};
+  const e={host,canvas,chart:null,sync:config.sync!==false,responsiveAxis:config.overviewPresentation===true,created:performance.now(),seen:false,mount,redraw,show,dispose,fallback,hover:showHover,domain:origin+"|"+end,timeDomain:[origin,end],applyZoom:applyLinkedZoom,onLinkedSelect:config.onLinkedSelect};
   function show(stamp){
    selected=canonical(stamp);
    host.dataset.stamp=selected||"";
