@@ -1,9 +1,8 @@
 """Domain Blueprints for the legacy RAKURS handlers.
 
-This module moves ownership of the HTTP route table out of app.py in one
-mechanical, contract-preserving pass. Handlers remain in app.py temporarily;
-dispatch wrappers keep their SQL, validation, JSON and instrumentation behavior
-unchanged while the next pass moves implementations into domain modules.
+This module owns the remaining legacy domain route table. Parallel, battery,
+core and alert routes are registered by their dedicated Blueprints while the
+remaining handlers still dispatch through app.py for compatibility.
 """
 from flask import Blueprint
 
@@ -17,31 +16,6 @@ DOMAIN_ROUTES = {
         ("/api/v1/signals", "signals", "GET"),
         ("/api/v1/latest", "latest", "GET"),
         ("/api/v1/history", "history", "GET"),
-    ),
-    "parallel": (
-        ("/api/v1/parallel/comparison", "parallel_comparison", "GET"),
-        ("/api/v1/parallel/inverter-analytics", "inverter_analytics", "GET"),
-        ("/api/v1/parallel/anomalies", "parallel_anomalies", "GET"),
-        ("/api/v1/parallel", "parallel_topology", "GET"),
-        ("/api/v1/parallel/site-rollup", "parallel_site_rollup", "GET"),
-        ("/api/v1/parallel/site-history", "parallel_site_history", "GET"),
-        ("/api/v1/parallel/gen-history", "parallel_gen_history", "GET"),
-        ("/api/v1/parallel/mppt-yield", "parallel_mppt_yield", "GET"),
-        ("/api/v1/parallel/mppt-history", "parallel_mppt_history", "GET"),
-        ("/api/v1/parallel/frame", "parallel_archive_frame", "GET"),
-        ("/api/v1/parallel/snapshot", "parallel_snapshot", "GET"),
-        ("/api/v1/parallel/latest", "parallel_device_latest", "GET"),
-        ("/api/v1/parallel/events", "parallel_device_events", "GET"),
-        ("/api/v1/parallel/history", "parallel_device_history", "GET"),
-        ("/api/v1/parallel/health", "parallel_live_health", "GET"),
-        ("/api/v1/parallel/candidate-review", "parallel_candidate_review", "GET"),
-        ("/api/v1/parallel/wide-review", "parallel_wide_review", "GET"),
-        ("/api/v1/parallel/polls", "parallel_live_polls", "GET"),
-        ("/api/v1/parallel/raw-latest", "parallel_raw_latest", "GET"),
-        ("/api/v1/parallel/raw", "parallel_live_raw", "GET"),
-        ("/api/v1/parallel/bits", "parallel_live_bits", "GET"),
-        ("/api/v1/parallel/frames", "parallel_live_frames", "GET"),
-        ("/api/v1/parallel/modbus-fields", "parallel_device_modbus", "GET"),
     ),
     "battery": (
     ),
