@@ -389,7 +389,7 @@ import subprocess
 from datetime import datetime
 from decimal import Decimal
 from unittest.mock import patch
-from standalone import app as module
+from standalone import app as module, core_blueprint as core_routes, grid_load_blueprint as grid_load_routes, weather_pv_blueprint as weather_pv_routes, parallel_blueprint as parallel_routes, battery_blueprint as battery_routes
 
 def literal(value):
     if value is None:
@@ -526,7 +526,7 @@ def cursor_query(sql,params=()):
 
 def archive_frame(mode,at):
     with module.app.test_request_context("/api/v1/parallel/frame?"+urlencode({"mode":mode,"at":module.serialize(at)})):
-        result=module.parallel_archive_frame().get_json()
+        result=parallel_routes.parallel_archive_frame().get_json()
     assert result["frame_mode"]==mode and result["aggregate_verified"] is False
     assert len(result["devices"])==2
     for device in result["devices"]:
@@ -586,7 +586,7 @@ print("INTEGRATION_MYSQL_V89_CURSOR_ORACLE_AND_ADJACENT_MICROSECONDS=PASS")
 
 with patch.object(module, "selected_overview_device_id", return_value=2), patch.object(module, "one", side_effect=one), patch.object(module, "rows", side_effect=query):
     with module.app.test_request_context("/api/v1/energy?period=day"):
-        data = module.energy().get_json()
+        data = grid_load_routes.energy().get_json()
         items = {r["key"]: r for r in data["counters"]}
         assert items["pv_energy_total"]["value"] is not None, (data,items)
         assert Decimal(items["pv_energy_total"]["value"]) == Decimal("3.2"), items
@@ -595,16 +595,16 @@ with patch.object(module, "selected_overview_device_id", return_value=2), patch.
         assert data["start"] == "2026-11-24T22:00:00Z", data
     # Generated archival values must never become accepted counter energy.
     with module.app.test_request_context("/api/v1/energy?period=range&start=2026-10-25T04:00:00Z&end=2026-10-25T06:00:00Z"):
-        generated = {r["key"]: r for r in module.energy().get_json()["counters"]}
+        generated = {r["key"]: r for r in grid_load_routes.energy().get_json()["counters"]}
         assert generated["pv_energy_total"]["samples"] == 2, generated
         assert generated["pv_energy_total"]["value"] is None, generated
         assert generated["grid_import_total"]["value"] is None, generated
     with module.app.test_request_context("/api/v1/latest?keys=pv_energy_total,grid_import_total"):
-        result = module.latest().get_json()
+        result = core_routes.latest().get_json()
         assert Decimal(result["values"]["pv_energy_total"]["value_decimal"]) == Decimal("13.7")
         assert Decimal(result["values"]["grid_import_total"]["value_decimal"]) == Decimal("4")
     with module.app.test_request_context("/api/v1/history?key=pv_energy_total&hours=24&anchor=latest"):
-        data = module.history().get_json()
+        data = core_routes.history().get_json()
         assert len(data["points"]) == 3, data
     from datetime import timedelta
     start=datetime(2026,11,24,12,30,0,123456)
@@ -624,11 +624,11 @@ with patch.object(module, "selected_overview_device_id", return_value=2), patch.
     from urllib.parse import urlencode
     params={"key":"ci_dense_signal","start":module.serialize(start),"end":module.serialize(end)}
     with module.app.test_request_context("/api/v1/history/range?"+urlencode(params)):
-        first=module.history_range().get_json()
+        first=weather_pv_routes.history_range().get_json()
     assert len(first["points"])==1000 and first["truncated"]
     params["before"]=first["next_before"]
     with module.app.test_request_context("/api/v1/history/range?"+urlencode(params)):
-        second=module.history_range().get_json()
+        second=weather_pv_routes.history_range().get_json()
     assert len(second["points"])==200 and not second["truncated"]
     assert len({r["observed_at_utc"] for r in first["points"]+second["points"]})==1200
 with patch.object(module,"rows",side_effect=query),module.app.test_request_context():
@@ -753,13 +753,13 @@ def bms_query(sql,params):
     return result
 with patch.object(module,"bms_archive_master",return_value=dict(id=2,device_key="fixture")),patch.object(module,"rows",side_effect=bms_query),patch.object(module,"one",side_effect=one):
     with module.app.test_request_context("/api/v1/bms/cells?scope=modules-v1"):
-        data=module.bms_cells().get_json()
+        data=battery_routes.bms_cells().get_json()
         assert (data["catalog_count"],data["without_sample"],data["observed"])==(65,60,5),data
         assert data["groups"]==[20] and data["excluded"]=={"quality":1},data
         assert Decimal(data["values"]["bms_20_cycles"]["value_decimal"])==0
         assert "bms_20_cell_65_voltage" not in data["values"]
     with module.app.test_request_context("/api/v1/bms/history?start=2026-12-07T13:00:00Z&end=2026-12-07T14:00:00Z"):
-        peak=module.battery_history().get_json()["peak"]
+        peak=battery_routes.battery_history().get_json()["peak"]
         assert Decimal(peak["spread"])==40 and peak["stamp"]=="2026-12-07T13:01:02.654321Z",peak
 print("INTEGRATION_MYSQL_V166_BMS_GROUPS=PASS")
 
