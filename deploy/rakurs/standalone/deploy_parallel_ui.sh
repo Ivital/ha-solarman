@@ -70,8 +70,10 @@ RAKURS_ASSET_VERSIONS
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app.js"
 cmp "$HERE/static/app-parallel-twin-20261125.js" "$HERE/static/app-stable-20261124.js"
 python3 "$HERE/build_overview_css.py" --check
-grep -Fq '("/api/v1/parallel", "parallel_topology", "GET")' "$HERE/domain_blueprints.py"
-grep -Fq '("/api/v1/parallel/snapshot", "parallel_snapshot", "GET")' "$HERE/domain_blueprints.py"
+grep -Fq '"/api/v1/parallel",' "$HERE/parallel_blueprint.py"
+grep -Fq 'endpoint="parallel_topology"' "$HERE/parallel_blueprint.py"
+grep -Fq '"/api/v1/parallel/snapshot"' "$HERE/parallel_blueprint.py"
+grep -Fq 'endpoint="parallel_snapshot"' "$HERE/parallel_blueprint.py"
 grep -Fq '("/api/v1/energy/profile", "energy_profile", "GET")' "$HERE/domain_blueprints.py"
 grep -Fq 'from .parallel_support import' "$HERE/app.py"
 grep -Fq 'case "parallel": await renderParallel(cycle)' "$HERE/static/app-parallel-twin-20261125.js"
