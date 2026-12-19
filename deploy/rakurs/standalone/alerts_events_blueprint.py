@@ -25,7 +25,7 @@ def alerts():
 def operational_incidents():
     import sqlite3
     from .alert_monitor import incident_history
-    from . import app as legacy_app
+    from .app import LOGGER
 
     def number(name):
         raw = request.args.get(name)
@@ -46,14 +46,14 @@ def operational_incidents():
     except ValueError:
         abort(400, description="Некоректні параметри журналу інцидентів")
     except (OSError, sqlite3.Error, TypeError, KeyError):
-        legacy_app.LOGGER.warning("Operational incident journal unavailable")
+        LOGGER.warning("Operational incident journal unavailable")
         return jsonify({"state": "unavailable", "events": []}), 503
 
 
 def channel_incidents():
     import pymysql
     from .archive_integrity import channel_day
-    from . import app as legacy_app
+    from .app import LOGGER, conn, parallel_registered_devices, serialize
 
     try:
         day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d").date()
@@ -63,27 +63,27 @@ def channel_incidents():
         abort(400, description="Оберіть добу для аналізу опитувань")
     try:
         report = channel_day(
-            legacy_app.conn(),
-            legacy_app.parallel_registered_devices(),
+            conn(),
+            parallel_registered_devices(),
             day,
         )
-        return jsonify(legacy_app.serialize({"data_source": "mysql", **report}))
+        return jsonify(serialize({"data_source": "mysql", **report}))
     except (pymysql.MySQLError, TimeoutError, ValueError, TypeError, KeyError, ArithmeticError):
-        legacy_app.LOGGER.warning("Channel incident journal unavailable")
+        LOGGER.warning("Channel incident journal unavailable")
         return jsonify({"state": "unavailable", "reason": "archive_read_or_budget_unavailable"})
 
 
 blueprint = Blueprint("alerts_events", __name__)
 
 def events():
-    from . import app as legacy_app
+    from .app import KEY_RE, checked_utc, one, parallel_page_options, rows, serialize
 
-    offset, limit = legacy_app.parallel_page_options(100)
+    offset, limit = parallel_page_options(100)
     severity = request.args.get("severity", "")
     if severity not in {"", "info", "warning", "critical"}:
         abort(400, description="Некоректний рівень події")
     device = request.args.get("device", "")
-    if device and not legacy_app.KEY_RE.fullmatch(device):
+    if device and not KEY_RE.fullmatch(device):
         abort(400, description="Некоректний пристрій")
     cursor_mode = request.args.get("method") == "keyset-v1"
     if cursor_mode and offset:
@@ -107,10 +107,10 @@ def events():
         args.extend(levels)
     if request.args.get("start"):
         filters.append("e.observed_at_utc >= %s")
-        args.append(legacy_app.checked_utc("start"))
+        args.append(checked_utc("start"))
     if request.args.get("end"):
         filters.append("e.observed_at_utc <= %s")
-        args.append(legacy_app.checked_utc("end"))
+        args.append(checked_utc("end"))
     if cursor_mode:
         def unsigned(name, minimum):
             raw = request.args.get(name, "")
@@ -127,7 +127,7 @@ def events():
         snapshot = (
             unsigned("snapshot", 0)
             if has_snapshot
-            else int(legacy_app.one(
+            else int(one(
                 "SELECT COALESCE(MAX(id),0) AS id FROM rakurs_device_events"
             )["id"])
         )
@@ -137,14 +137,14 @@ def events():
             before_id = unsigned("before_id", 1)
             if before_id > snapshot:
                 abort(400, description="Курсор поза межами вибірки")
-            before = legacy_app.checked_utc("before_at")
+            before = checked_utc("before_at")
             filters.append(
                 "(e.observed_at_utc < %s OR "
                 "(e.observed_at_utc = %s AND e.id < %s))"
             )
             args.extend((before, before, before_id))
         where = "WHERE " + " AND ".join(filters) + " "
-        result = legacy_app.rows(
+        result = rows(
             "SELECT /*+ MAX_EXECUTION_TIME(3500) */ "
             "e.id,e.observed_at_utc,e.severity,e.event_code,e.message,d.device_key "
             "FROM rakurs_device_events AS e "
@@ -160,7 +160,7 @@ def events():
              "before_id": items[-1]["id"]}
             if more else None
         )
-        return jsonify(legacy_app.serialize(dict(
+        return jsonify(serialize(dict(
             data_source="mysql",
             method="keyset-v1",
             events=items,
@@ -171,7 +171,7 @@ def events():
         )))
 
     where = "WHERE " + " AND ".join(filters) + " " if filters else ""
-    result = legacy_app.rows(
+    result = rows(
         "SELECT e.observed_at_utc,e.severity,e.event_code,e.message,"
         "d.device_key FROM rakurs_device_events AS e "
         "JOIN rakurs_devices AS d ON d.id=e.device_id "
@@ -181,7 +181,7 @@ def events():
     )
     return jsonify({
         "data_source": "mysql",
-        "events": legacy_app.serialize(result[:limit]),
+        "events": serialize(result[:limit]),
         "limit": limit,
         "offset": offset,
         "has_more": len(result) > limit,
@@ -205,24 +205,11 @@ _ROUTES = (
 )
 
 
-def _legacy_handler(name):
-    def dispatch(*args, **kwargs):
-        from . import app as legacy_app
-        return getattr(legacy_app, name)(*args, **kwargs)
-
-    dispatch.__name__ = name
-    dispatch.__doc__ = f"Compatibility dispatch for {name}."
-    return dispatch
-
-
-def _handler(name):
-    return _LOCAL_HANDLERS.get(name) or _legacy_handler(name)
-
 for _path, _endpoint in _ROUTES:
     blueprint.add_url_rule(
         _path,
         endpoint=_endpoint,
-        view_func=_handler(_endpoint),
+        view_func=_LOCAL_HANDLERS[_endpoint],
         methods=["GET"],
     )
 

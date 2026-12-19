@@ -2,56 +2,28 @@
 
 Route implementations remain contract-compatible with app.py while HTTP
 ownership moves into this domain Blueprint.
+
+Shared application helpers are imported explicitly inside handlers.
 """
 from __future__ import annotations
 
-from flask import Blueprint
-from .app import *
+import re
+from datetime import timedelta, timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+import pymysql
+from flask import Blueprint, abort, g, jsonify, request
 
 
-_HANDLER_NAMES = frozenset((
-    "load_profile",
-    "load_phase_history",
-    "load_phase_frame",
-    "grid_ct_evidence",
-    "grid_day",
-    "energy_profile",
-    "energy_hour_boundaries",
-    "energy_balance",
-    "energy_heatmap",
-    "hourly_balance",
-    "energy",
-    "grid_protection_settings"
-))
 blueprint = Blueprint("rakurs_grid_load_api", __name__)
 
 
-def _sync_grid_load_helpers():
-    """Use current app-level helpers so direct tests can monkeypatch them."""
-    from . import app as legacy_app
-
-    for name in tuple(globals()):
-        if name in _HANDLER_NAMES or name in {
-            "blueprint",
-            "register",
-            "_sync_grid_load_helpers",
-            "_domain_route",
-        }:
-            continue
-        if name in vars(legacy_app):
-            globals()[name] = getattr(legacy_app, name)
-
-
-def _domain_route(name):
-    def dispatch(*args, **kwargs):
-        _sync_grid_load_helpers()
-        return globals()[name](*args, **kwargs)
-
-    dispatch.__name__ = name
-    return dispatch
-
-
 def load_profile():
+    from .app import (
+        LOAD_KEYS, LOGGER, cached_grid_report, datetime, open_db, parallel_registered_devices,
+        rows, serialize, timed_stage,
+    )
     try:
         day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
     except ValueError:
@@ -143,6 +115,7 @@ def load_profile():
     return jsonify(serialize(result))
 
 def load_phase_history():
+    from .app import LOGGER, checked_utc, open_db, parallel_registered_devices, serialize
     from .common_load_profile import read_phase_history,LOAD_PHASE_METHOD
     lo,hi=checked_utc("start"),checked_utc("end")
     if not lo<hi<=lo+timedelta(hours=1) or lo.minute%5 or lo.second or lo.microsecond or hi.minute%5 or hi.second or hi.microsecond:
@@ -156,6 +129,7 @@ def load_phase_history():
     return jsonify(serialize(report))
 
 def load_phase_frame():
+    from .app import LOGGER, datetime, parallel_registered_devices, rows, serialize
     from .common_load_profile import load_comparison_report,read_load_interval_comparison
     try:
         def utc(name):
@@ -176,6 +150,9 @@ def load_phase_frame():
     return jsonify(serialize(report))
 
 def grid_ct_evidence():
+    from .app import (
+        LOGGER, datetime, latest_modbus_fields, open_db, parallel_registered_devices, serialize,
+    )
     from .common_load_profile import read_ct_signed,zero_export_setting,CT_METHOD
     from .paired_snapshot import physical_pair
     try:
@@ -209,6 +186,10 @@ def grid_ct_evidence():
                              "mode_verified":False,"selected_day":day.date().isoformat(),"window":int(window)}))
 
 def grid_day():
+    from .app import (
+        GRID_ANALYSIS_SIGNALS, LOGGER, cached_grid_report, conn, datetime, grid_plot,
+        parallel_registered_devices, rows, serialize,
+    )
     try:
         day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
         if not 2000<=day.year<=2100:
@@ -257,6 +238,10 @@ def grid_day():
     return jsonify(serialize(grid_plot(result, frames)))
 
 def energy_profile():
+    from .app import (
+        LOGGER, bounded_counter_profile, build_energy_profile, energy_profile_request,
+        materialized_daily_report, serialize,
+    )
     day,period=energy_profile_request()
     method=request.args.get("method")
     if method in ("bounded-v1","calendar-v1","branch-calendar-v1"):
@@ -274,6 +259,10 @@ def energy_profile():
 
 def energy_hour_boundaries():
     """Day diagnostic: independent counter deltas, not a physical site total."""
+    from .app import (
+        LOGGER, energy_profile_request, monotonic, open_db, parallel_registered_devices,
+        profile_bounds, serialize,
+    )
     from .counter_boundary_reader import read_day, METHOD
     day,period=energy_profile_request()
     if period!="day":
@@ -304,6 +293,10 @@ def energy_hour_boundaries():
         finally:db.close()
 
 def energy_balance():
+    from .app import (
+        LOGGER, balance_report, bounded_counter_profile, bounded_site_counter_balance,
+        build_energy_profile, energy_profile_request, materialized_daily_report, serialize,
+    )
     day,period=energy_profile_request()
     method=request.args.get("method")
     if method=="site-counter-v1":
@@ -329,6 +322,11 @@ def energy_balance():
     return jsonify(serialize(balance_report(build_energy_profile(day,period,compare_shared=True))))
 
 def energy_heatmap():
+    from .app import (
+        HEATMAP_METRICS, LOGGER, datetime, energy_heatmap_report, exact_heatmap_json,
+        heatmap_month_bounds, heatmap_range_rows, open_db, parallel_registered_devices,
+        serialize, timed_stage,
+    )
     month=request.args.get("month","")
     metric=request.args.get("metric","pv")
     wire_format=request.args.get("format","full")
@@ -369,6 +367,10 @@ def energy_heatmap():
     return timed_stage("encoding",exact_heatmap_json,report)
 
 def hourly_balance():
+    from .app import (
+        ENERGY_COUNTERS, LOGGER, app, bounded_counter_profile, datetime,
+        materialized_daily_report, parallel_registered_devices, rows, serialize,
+    )
     try:
         day = datetime.strptime(request.args.get("day", ""), "%Y-%m-%d")
     except ValueError:
@@ -500,6 +502,10 @@ def hourly_balance():
 
 def energy():
     """Read-only observed counter differences; never sum shared device reports."""
+    from .app import (
+        ENERGY_COUNTERS, checked_utc, daily_pv_readings, datetime, energy_period,
+        energy_profile_request, one, rows, selected_overview_device_id, serialize,
+    )
     period = request.args.get("period", "day")
     if period not in {"day", "month", "year", "all", "range"}:
         abort(400, description="Некоректний період енергії")
@@ -583,6 +589,10 @@ def energy():
                               **({"daily_details":daily} if detail else {}), "counters": result, "aggregate_verified": False}))
 
 def grid_protection_settings():
+    from .app import (
+        grid_protection_comparisons, grid_protection_fields, latest_modbus_fields,
+        parallel_registered_devices, serialize,
+    )
     slots = {}
     for d in parallel_registered_devices():
         slot = d["slot_no"]
@@ -604,73 +614,73 @@ def grid_protection_settings():
 blueprint.add_url_rule(
     "/api/v1/load/profile",
     endpoint="load_profile",
-    view_func=_domain_route("load_profile"),
+    view_func=load_profile,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/load/phase-history",
     endpoint="load_phase_history",
-    view_func=_domain_route("load_phase_history"),
+    view_func=load_phase_history,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/load/phase-frame",
     endpoint="load_phase_frame",
-    view_func=_domain_route("load_phase_frame"),
+    view_func=load_phase_frame,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/grid/ct-evidence",
     endpoint="grid_ct_evidence",
-    view_func=_domain_route("grid_ct_evidence"),
+    view_func=grid_ct_evidence,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/grid/day",
     endpoint="grid_day",
-    view_func=_domain_route("grid_day"),
+    view_func=grid_day,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/energy/profile",
     endpoint="energy_profile",
-    view_func=_domain_route("energy_profile"),
+    view_func=energy_profile,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/energy/hour-boundaries",
     endpoint="energy_hour_boundaries",
-    view_func=_domain_route("energy_hour_boundaries"),
+    view_func=energy_hour_boundaries,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/energy/balance",
     endpoint="energy_balance",
-    view_func=_domain_route("energy_balance"),
+    view_func=energy_balance,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/energy/heatmap",
     endpoint="energy_heatmap",
-    view_func=_domain_route("energy_heatmap"),
+    view_func=energy_heatmap,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/energy/hourly",
     endpoint="hourly_balance",
-    view_func=_domain_route("hourly_balance"),
+    view_func=hourly_balance,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/energy",
     endpoint="energy",
-    view_func=_domain_route("energy"),
+    view_func=energy,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/grid/protection-settings",
     endpoint="grid_protection_settings",
-    view_func=_domain_route("grid_protection_settings"),
+    view_func=grid_protection_settings,
     methods=["GET"],
 )
 
