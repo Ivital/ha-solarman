@@ -465,7 +465,7 @@ def history_range():
                         "points":[],"truncated":False})
     if around is not None:
         at = around
-        sql = ("SELECT m.observed_at_utc,m.value_decimal,m.quality,s.unit,m.ingest_source FROM rakurs_samples m "
+        sql = ("SELECT m.observed_at_utc,m.value_decimal,m.quality,s.unit,m.ingest_source FROM rakurs_samples m FORCE INDEX (PRIMARY) "
                "JOIN rakurs_signals s ON s.id=m.signal_id WHERE m.device_id=%s AND s.signal_key=%s ")
         preceding = rows(sql+"AND m.observed_at_utc BETWEEN %s AND %s AND m.observed_at_utc<=%s "
                          "ORDER BY m.observed_at_utc DESC LIMIT 4",(selected,key,start,end,at))
@@ -479,7 +479,7 @@ def history_range():
                         **chart_payload(selected,key,start,end)})
     data=rows(
         "SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit,m.ingest_source "
-        "FROM rakurs_samples AS m "
+        "FROM rakurs_samples AS m FORCE INDEX (PRIMARY) "
         "JOIN rakurs_signals AS s ON s.id=m.signal_id "
         "WHERE m.device_id=%s AND s.signal_key=%s "
         "AND m.observed_at_utc >= %s AND m.observed_at_utc <= %s "

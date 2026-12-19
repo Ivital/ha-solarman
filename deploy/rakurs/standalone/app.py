@@ -21,7 +21,7 @@ from collections import OrderedDict
 from copy import deepcopy
 
 import pymysql
-from flask import Flask, abort, g, jsonify, render_template, request, redirect, url_for
+from flask import Flask, abort, g, has_app_context, jsonify, render_template, request, redirect, url_for
 from .parallel_support import MODEL as PARALLEL_MODEL, SIGNAL_KEYS as PARALLEL_SIGNAL_KEYS, describe_topology
 from .mysql_transport import mysql_connect, mysql_transport_state
 
@@ -290,8 +290,9 @@ def timed_stage(name,loader,*args,**kwargs):
     started=perf_counter()
     try:return loader(*args,**kwargs)
     finally:
-        timings=g.setdefault("analytics_timings",{})
-        timings[name]=timings.get(name,0)+(perf_counter()-started)*1000
+        if has_app_context():
+            timings=g.setdefault("analytics_timings",{})
+            timings[name]=timings.get(name,0)+(perf_counter()-started)*1000
 
 
 @app.before_request
@@ -341,7 +342,9 @@ def secure_headers(response):
 def database_error(error):
     # Log actionable error number and route, not SQL, credentials or payload.
     code = error.args[0] if isinstance(error, pymysql.MySQLError) and error.args and isinstance(error.args[0], int) else None
-    LOGGER.warning("Database failure: type=%s mysql_errno=%s endpoint=%s", type(error).__name__, code, request.endpoint)
+    LOGGER.warning("Database failure: type=%s mysql_errno=%s endpoint=%s dbread_ms=%.1f dbread_count=%s stages=%s",
+                   type(error).__name__, code, request.endpoint, g.get("db_read_ms",0),
+                   g.get("db_read_count",0), ",".join(f"{k}:{v:.1f}ms" for k,v in g.get("analytics_timings",{}).items()))
     return jsonify({"data_source": "mysql", "error": "База Rakurs недоступна"}), 503
 
 
@@ -1195,14 +1198,17 @@ def chart_points(device_id, key, start, end):
              "bucket_seconds": None, "start": serialize(start), "end": serialize(end)}
     if device_id is None or not start or not end or end < start:
         return empty
-    where = (" FROM rakurs_samples AS m JOIN rakurs_signals AS s ON s.id=m.signal_id "
+    # signal_key is unique. Force the existing (device_id, signal_id,
+    # observed_at_utc) primary key rather than the optimizer's time-only
+    # index, which can traverse unrelated devices/signals on a large archive.
+    where = (" FROM rakurs_samples AS m FORCE INDEX (PRIMARY) JOIN rakurs_signals AS s ON s.id=m.signal_id "
              "WHERE m.device_id=%s AND s.signal_key=%s "
              "AND m.observed_at_utc >= %s AND m.observed_at_utc <= %s")
     params = (device_id,key,start,end)
-    count = one("SELECT COUNT(*) AS n" + where,params)
+    count = timed_stage("history_count",one,"SELECT COUNT(*) AS n" + where,params)
     n = int(count["n"]) if count else 0
     if n <= MAX_HISTORY:
-        data = rows("SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit" +
+        data = timed_stage("history_raw",rows,"SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit" +
                     where + " ORDER BY m.observed_at_utc ASC LIMIT %s",params+(MAX_HISTORY,))
         return {**empty,"points":serialize(data),"sample_count":n}
     bucket_us = max(1, (int((end-start).total_seconds()*1000000)+240)//240)
@@ -1216,7 +1222,7 @@ def chart_points(device_id, key, start, end):
         "ROW_NUMBER() OVER (PARTITION BY bucket_id ORDER BY value_decimal IS NULL,value_decimal DESC,observed_at_utc) AS max_rank "
         "FROM samples) SELECT observed_at_utc,value_decimal,raw_value,quality,unit,bucket_id "
         "FROM ranked WHERE first_rank=1 OR last_rank=1 OR min_rank=1 OR max_rank=1 ORDER BY observed_at_utc")
-    data = rows(sql,(start,bucket_us)+params)
+    data = timed_stage("history_extrema",rows,sql,(start,bucket_us)+params)
     return {**empty,"points":serialize(data),"sample_count":n,"resolution":"extrema",
             "bucket_seconds":bucket_us/1000000}
 

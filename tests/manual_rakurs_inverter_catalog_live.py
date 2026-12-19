@@ -46,11 +46,14 @@ def accept(page, _):
         history=page.evaluate("""async device=>{
             const q=new URLSearchParams({key:"inverter_temperature",hours:"24",anchor:"latest",
                 resolution:"auto",format:"full",device});
+            const started=performance.now();
             const r=await fetch("/api/v1/history?"+q,{cache:"no-store"});
-            if(!r.ok)return {http:r.status};
+            const timing={elapsed_ms:Math.round(performance.now()-started),
+                server_timing:r.headers.get("Server-Timing")};
+            if(!r.ok)return {http:r.status,...timing};
             const j=await r.json(),points=j.points||[],counts={};
             for(const p of points)counts[p.quality||"unknown"]=(counts[p.quality||"unknown"]||0)+1;
-            return {http:r.status,source:j.data_source,signal:j.signal?.signal_key||null,
+            return {http:r.status,...timing,source:j.data_source,signal:j.signal?.signal_key||null,
                 start:j.start,end:j.end,resolution:j.resolution,sample_count:j.sample_count,
                 returned:points.length,quality:counts,usable:points.filter(p=>["good","valid"].includes(p.quality)
                 && p.value_decimal!==null&&p.value_decimal!==""&&Number.isFinite(Number(p.value_decimal))
