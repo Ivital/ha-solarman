@@ -44,8 +44,6 @@ DOMAIN_ROUTES = {
         ("/api/v1/parallel/modbus-fields", "parallel_device_modbus", "GET"),
     ),
     "battery": (
-        ("/api/v1/bms/history", "battery_history", "GET"),
-        ("/api/v1/bms/cells", "bms_cells", "GET"),
     ),
     "weather_pv": (
         ("/api/v1/solar/calendar", "solar_calendar", "GET"),
