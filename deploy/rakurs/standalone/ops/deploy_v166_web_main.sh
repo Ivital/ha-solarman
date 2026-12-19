@@ -7,6 +7,25 @@ HELPER=$PREFIX/ops/deploy_v166_web_main.sh
 MANIFEST=$PREFIX/ops/web-release.txt
 sha_ok(){ [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 
+prepare_service_baseline(){
+    local base_file=$1 installed=$2 accepted=$3
+    if cmp -s "$base_file" "$installed"; then
+        cp -- "$base_file" "$accepted"
+        return 0
+    fi
+    awk '
+        $0 == "StateDirectory=rakurs-jsonl-inbox" { next }
+        $0 == "StateDirectoryMode=0700" { next }
+        $0 == "Environment=RAKURS_JSONL_INBOX=/var/lib/rakurs-jsonl-inbox" { next }
+        { print }
+    ' "$base_file" > "$accepted"
+    if cmp -s "$accepted" "$installed"; then
+        return 0
+    fi
+    rm -f -- "$accepted"
+    return 1
+}
+
 load_plan(){
     local target=$1 entry change expected_blob
     local -a plan changed
@@ -478,6 +497,16 @@ if (("${#PROXY_FILES[@]}")); then
 fi
 for dst in "${PATHS[@]}"; do
     [[ -f "/$dst" && ! -L "/$dst" && "$(realpath "/$dst")" == "/$dst" ]] || { echo "INVALID_BASELINE_PATH=/$dst"; exit 1; }
+    if [[ "$dst" == etc/systemd/system/rakurs-standalone.service ]]; then
+        if ! prepare_service_baseline "$WORK/base/rakurs-standalone.service" "/$dst" "$WORK/service-baseline.accepted"; then
+            echo SYSTEMD_BASELINE_MISMATCH
+            exit 1
+        fi
+        if ! cmp -s "$WORK/service-baseline.accepted" "$WORK/base/rakurs-standalone.service"; then
+            echo SYSTEMD_BASELINE_VARIANT=JSONL_INBOX_DIRECTIVES_ABSENT
+        fi
+        mv -fT "$WORK/service-baseline.accepted" "$WORK/base/rakurs-standalone.service"
+    fi
     cmp "$WORK/base/${SOURCE[$dst]}" "/$dst"
     key=$(stat -c '%d:%i' "/$dst")
     INODE[$dst]=$key
