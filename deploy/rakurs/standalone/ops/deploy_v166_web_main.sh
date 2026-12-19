@@ -250,7 +250,7 @@ if [[ "${1:-}" == --check-plan ]]; then
     printf 'WEB_FILE=%s\n' "${FILES[@]}"
     if (("${#NEW_FILES[@]}")); then printf 'NEW_WEB_FILE=%s\n' "${NEW_FILES[@]}"; fi
     if (("${#PROXY_FILES[@]}")); then printf 'PROXY_TEMPLATE=%s\n' "${PROXY_FILES[@]}"; fi
-    if service_unit_in_plan; then printf 'SYSTEMD_UNIT=%s\n' "${SERVICE_FILES[@]}"; fi
+    if service_unit_in_plan; then printf 'SYSTEMD_UNIT=rakurs-standalone.service\n'; fi
     echo WEB_RELEASE_PLAN=PASS
     exit 0
 fi
