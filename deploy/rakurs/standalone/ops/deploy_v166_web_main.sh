@@ -7,6 +7,14 @@ HELPER=$PREFIX/ops/deploy_v166_web_main.sh
 MANIFEST=$PREFIX/ops/web-release.txt
 sha_ok(){ [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 
+service_unit_in_plan(){
+    local f
+    for f in "${FILES[@]}"; do
+        [[ "$f" == rakurs-standalone.service ]] && return 0
+    done
+    return 1
+}
+
 prepare_service_baseline(){
     local base_file=$1 installed=$2 accepted=$3
     if cmp -s "$base_file" "$installed"; then
@@ -242,7 +250,7 @@ if [[ "${1:-}" == --check-plan ]]; then
     printf 'WEB_FILE=%s\n' "${FILES[@]}"
     if (("${#NEW_FILES[@]}")); then printf 'NEW_WEB_FILE=%s\n' "${NEW_FILES[@]}"; fi
     if (("${#PROXY_FILES[@]}")); then printf 'PROXY_TEMPLATE=%s\n' "${PROXY_FILES[@]}"; fi
-    if (("${#SERVICE_FILES[@]}")); then printf 'SYSTEMD_UNIT=%s\n' "${SERVICE_FILES[@]}"; fi
+    if service_unit_in_plan; then printf 'SYSTEMD_UNIT=rakurs-standalone.service\n'; fi
     echo WEB_RELEASE_PLAN=PASS
     exit 0
 fi
@@ -426,7 +434,7 @@ restore(){
     rm -f -- "${PATHS[@]/#//}" &&
         tar -xpf "$BACKUP/files.tar" -C / &&
         verify_installed base || return 1
-    if (("${#SERVICE_FILES[@]}")); then systemctl daemon-reload || return 1; fi
+    if service_unit_in_plan; then systemctl daemon-reload || return 1; fi
     if (("${#PROXY_FILES[@]}")); then
         nginx -t && systemctl reload nginx || return 1
     fi
@@ -576,13 +584,16 @@ done
 verify_installed new
 echo ALIASES_PRESERVED=PASS
 if (("${#PROXY_FILES[@]}")); then nginx -t; fi
-if (("${#SERVICE_FILES[@]}")); then
+if service_unit_in_plan; then
     systemctl daemon-reload
+    [[ "$(systemctl show "$UNIT" -p NeedDaemonReload --value)" == no ]] || { echo SYSTEMD_DAEMON_RELOAD=FAIL; exit 1; }
     echo SYSTEMD_DAEMON_RELOAD=PASS
 fi
 systemctl start "$UNIT"
 ready
-if (("${#SERVICE_FILES[@]}")); then
+if service_unit_in_plan; then
+    [[ "$(systemctl show "$UNIT" -p RuntimeDirectory --value)" == rakurs-standalone ]]
+    [[ "$(systemctl show "$UNIT" -p NeedDaemonReload --value)" == no ]]
     [[ -d /run/rakurs-standalone && ! -L /run/rakurs-standalone ]]
     [[ "$(stat -c '%U:%G:%a' /run/rakurs-standalone)" == rakurs:rakurs:750 ]]
     echo RUNTIME_DIRECTORY=PASS
