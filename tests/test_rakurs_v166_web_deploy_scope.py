@@ -134,6 +134,7 @@ printf 'RUNTIME=%s\n' "${FILES[@]}"
         self.assertEqual(sum(line.startswith("NEW_WEB_FILE=") for line in lines),8)
         self.assertIn("PROXY_TEMPLATE=nginx-standalone.conf",lines)
         self.assertIn("PROXY_TEMPLATE=nginx-standalone-static.conf",lines)
+        self.assertIn("WEB_FILE=daily_report_cache.py",lines)
 
 if __name__=="__main__":
     unittest.main()
