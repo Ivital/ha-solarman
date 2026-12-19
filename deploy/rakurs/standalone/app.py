@@ -2624,8 +2624,17 @@ def battery_period_rollup_view(devices,day,period,capacity,detail_state="not_req
                 "common_energy_estimate":None,"daily_rows":[]}
 def battery_analytics(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from .battery_blueprint import battery_analytics as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
+    from . import battery_blueprint as module
+    for name in (
+        "parallel_registered_devices", "battery_sample_rows",
+        "profile_counter_rows", "hourly_battery_sample_rows",
+        "hourly_counter_rows", "battery_analytics_report",
+        "battery_period_rollup_view", "open_db", "serialize",
+        "rows", "request", "abort", "jsonify",
+    ):
+        if name in globals():
+            setattr(module, name, globals()[name])
+    return module.battery_analytics(*args, **kwargs)
 
 
 # Advisory-only planning. No settings changes, live control or implicit forecast.
@@ -2729,8 +2738,16 @@ def night_plan(hours,params):
                        "excess_pv_kwh":spill,"end_soc":100*energy/capacity},"hours":trajectory}
 def battery_night_plan(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
-    from .battery_blueprint import battery_night_plan as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
+    from . import battery_blueprint as module
+    for name in (
+        "parallel_registered_devices", "hourly_battery_sample_rows",
+        "hourly_counter_rows", "battery_sample_rows",
+        "profile_counter_rows", "open_db", "serialize",
+        "request", "abort", "jsonify",
+    ):
+        if name in globals():
+            setattr(module, name, globals()[name])
+    return module.battery_night_plan(*args, **kwargs)
 
 
 # V62 screening thresholds, not manufacturer limits or fault diagnoses.
