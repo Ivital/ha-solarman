@@ -1,69 +1,26 @@
 """Parallel-domain Blueprint for the standalone RAKURS API.
 
-The route implementations are kept byte-for-byte compatible with the legacy
-app module while their HTTP ownership moves into a dedicated Blueprint.
-Shared SQL, validation and serialization helpers remain centralized in app.py.
+HTTP contracts are preserved after the route migration. Shared SQL, validation
+and serialization helpers are imported explicitly inside handlers.
 """
 from __future__ import annotations
 
-from flask import Blueprint
-from .app import *
+import re
+from datetime import timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pymysql
+from flask import Blueprint, abort, g, jsonify, request
 
 
-_HANDLER_NAMES = frozenset((
-    "parallel_comparison",
-    "inverter_analytics",
-    "parallel_anomalies",
-    "parallel_topology",
-    "parallel_site_rollup",
-    "parallel_site_history",
-    "parallel_gen_history",
-    "parallel_mppt_yield",
-    "parallel_mppt_history",
-    "parallel_archive_frame",
-    "parallel_snapshot",
-    "parallel_device_latest",
-    "parallel_device_events",
-    "parallel_device_history",
-    "parallel_live_health",
-    "parallel_candidate_review",
-    "parallel_wide_review",
-    "parallel_live_polls",
-    "parallel_raw_latest",
-    "parallel_live_raw",
-    "parallel_live_bits",
-    "parallel_live_frames",
-    "parallel_device_modbus"
-))
 blueprint = Blueprint("rakurs_parallel_api", __name__)
 
 
-def _sync_parallel_helpers():
-    """Use current app-level helpers so direct tests can still monkeypatch them."""
-    from . import app as legacy_app
-
-    for name in tuple(globals()):
-        if name in _HANDLER_NAMES or name in {
-            "blueprint",
-            "register",
-            "_sync_parallel_helpers",
-            "_parallel_route",
-        }:
-            continue
-        if name in vars(legacy_app):
-            globals()[name] = getattr(legacy_app, name)
-
-
-def _parallel_route(name):
-    def dispatch(*args, **kwargs):
-        _sync_parallel_helpers()
-        return globals()[name](*args, **kwargs)
-
-    dispatch.__name__ = name
-    return dispatch
-
-
 def parallel_comparison():
+    from .app import (
+        checked_utc, insert_exact_sample, inverter_sample_value, one,
+        parallel_registered_devices, rows, serialize,
+    )
     devices = parallel_registered_devices()
     empty = {"frames": [], "peak": None, "start": None, "end": None}
     if not devices:
@@ -109,6 +66,11 @@ def parallel_comparison():
     return jsonify(serialize({"start":start,"end":end,**preview}))
 
 def inverter_analytics():
+    from .app import (
+        INVERTER_ANALYTICS_KEYS, INVERTER_ANALYTICS_LIMIT, analytics_sample_rows, datetime,
+        inverter_analytics_report, materialized_daily_report, parallel_registered_devices,
+        profile_bounds, serialize, timed_stage,
+    )
     day=request.args.get("date","")
     try:
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",day):
@@ -134,6 +96,12 @@ def inverter_analytics():
     return timed_stage("encoding",lambda:jsonify(serialize(report)))
 
 def parallel_anomalies():
+    from .app import (
+        INVERTER_ANALYTICS_LIMIT, anomaly_counter_inputs, anomaly_diagnostic_context,
+        anomaly_report, anomaly_sample_rows, datetime, energy_profile_request,
+        parallel_registered_devices, profile_bounds, serialize, telemetry_observations,
+        timed_stage,
+    )
     day,period=energy_profile_request()
     if period!="day":abort(400,description="Діагностика аномалій: оберіть добу")
     buckets=profile_bounds(day,"day")
@@ -152,6 +120,7 @@ def parallel_anomalies():
     return timed_stage("encoding",lambda:jsonify(serialize(report)))
 
 def parallel_topology():
+    from .app import describe_topology, parallel_registered_devices
     devices = parallel_registered_devices()
     return jsonify({
         "data_source": "mysql",
@@ -161,6 +130,9 @@ def parallel_topology():
     })
 
 def parallel_site_rollup():
+    from .app import (
+        LOGGER, conn, energy_profile_request, parallel_registered_devices, rows, serialize,
+    )
     from .site_rollup_store import period_report
     from .site_rollup import SCHEMA
     day,period=energy_profile_request()
@@ -180,6 +152,7 @@ def parallel_site_rollup():
         db.rollback()
 
 def parallel_site_history():
+    from .app import LOGGER, checked_utc, open_db, parallel_registered_devices, serialize
     from .site_history import load,csv_rows,MAX_WINDOW,METHOD,data_revision
     from flask import Response
     start,end=checked_utc("start"),checked_utc("end")
@@ -206,6 +179,9 @@ def parallel_site_history():
     return jsonify(serialize({"data_source":"mysql",**report}))
 
 def parallel_gen_history():
+    from .app import (
+        LOGGER, checked_key, checked_utc, open_db, parallel_registered_devices, serialize,
+    )
     from .gen_history import load_history, FIELDS, MAX_WINDOW
     key=checked_key()
     start,end=checked_utc("start"),checked_utc("end")
@@ -220,6 +196,10 @@ def parallel_gen_history():
 
 def parallel_mppt_yield():
     """Opt-in strict DC power integral; independent of forecast and chart samples."""
+    from .app import (
+        LOGGER, energy_profile_request, open_db, parallel_registered_devices, profile_bounds,
+        serialize,
+    )
     from .energy_net_analytics import load_mppt_yield, MPPT_YIELD_METHOD
     from .pv_profile import load_topology
     day,period=energy_profile_request()
@@ -240,6 +220,10 @@ def parallel_mppt_yield():
         return jsonify({**base,"state":"unavailable","reason":"archive_read_or_budget_unavailable","trackers":[]})
 
 def parallel_mppt_history():
+    from .app import (
+        LOGGER, archive_signal_evidence, checked_utc, open_db, parallel_registered_devices,
+        serialize,
+    )
     from .mppt_history import load_history, MAX_WINDOW
     from .pv_profile import public_profile
     start, end = checked_utc("start"), checked_utc("end")
@@ -257,6 +241,11 @@ def parallel_mppt_history():
 
 def parallel_archive_frame():
     """Exact by default; opt-in bounded prior samples retain measured timestamps."""
+    from .app import (
+        GEN_OVERVIEW_KEYS, LOGGER, OVERVIEW_GRID_KEYS, PARALLEL_SIGNAL_KEYS,
+        archive_signal_evidence, checked_utc, datetime, parallel_registered_devices, rows,
+        serialize,
+    )
     at = checked_utc("at")
     mode=request.args.get("mode","exact")
     if mode not in ("exact","prior"):
@@ -332,6 +321,11 @@ def parallel_archive_frame():
                               "aggregate_verified":False,"frame_mode":mode}))
 
 def parallel_snapshot():
+    from .app import (
+        LOGGER, annotate_freshness, cached_read, datetime, describe_topology,
+        parallel_latest_batch, parallel_registered_devices, read_cache_ttl, rows, serialize,
+        timed_stage,
+    )
     devices = parallel_registered_devices()
     output = describe_topology(devices)["devices"]
     by_key = {d["device_key"]:dict(d, values={}, telemetry_error=False) for d in output}
@@ -382,6 +376,10 @@ def parallel_snapshot():
     return jsonify(serialize(response))
 
 def parallel_device_latest():
+    from .app import (
+        annotate_freshness, datetime, parallel_latest_batch, parallel_selected_device,
+        serialize,
+    )
     selected = parallel_selected_device()
     options = {**({"include_mppt": True} if request.args.get("mppt")=="1" else {}), **({"include_generator": True} if request.args.get("generator")=="1" else {})}
     samples = parallel_latest_batch([selected], **options)
@@ -401,6 +399,7 @@ def parallel_device_latest():
     })
 
 def parallel_device_events():
+    from .app import parallel_selected_device, rows, serialize
     selected = parallel_selected_device()
     entries = rows(
         "SELECT e.observed_at_utc, e.severity, e.event_code, e.message, "
@@ -416,6 +415,11 @@ def parallel_device_events():
     })
 
 def parallel_device_history():
+    from .app import (
+        FIELD_HISTORY_KEYS, MAX_HISTORY, PARALLEL_SIGNAL_KEYS, chart_payload, checked_key,
+        datetime, device_archive_end, field_history_payload, parallel_selected_device, rows,
+        serialize,
+    )
     selected = parallel_selected_device()
     key = checked_key()
     if key not in PARALLEL_SIGNAL_KEYS and key not in FIELD_HISTORY_KEYS:
@@ -468,6 +472,10 @@ def parallel_live_health():
     A recent poll is evidence of archived communication, NOT proof that a
     continuously running collector process is healthy.
     """
+    from .app import (
+        datetime, latest_physical_read, one, parallel_registered_devices, raw_capture_health,
+        serialize,
+    )
     devices = parallel_registered_devices()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     entries = []
@@ -511,6 +519,7 @@ def parallel_live_health():
     })
 
 def parallel_candidate_review():
+    from .app import archived_candidate_review, parallel_selected_device, serialize
     selected=parallel_selected_device()
     cycle_id=request.args.get("cycle_id","")
     try:
@@ -527,6 +536,7 @@ def parallel_wide_review():
     account roles may inspect the commissioned pair; no control permission
     is granted. Unknown or absent roles fail closed before any evidence read.
     """
+    from .app import LOGGER, serialize, timed_stage
     if (g.get("rakurs_user") or {}).get("role") not in ("viewer","admin"):
         abort(403,description="Інженерний перегляд потребує авторизованого доступу")
     from .paired_snapshot import wide_cycle_report,WIDE_REVIEW_UID
@@ -546,6 +556,7 @@ def parallel_wide_review():
     return jsonify(serialize(result))
 
 def parallel_live_polls():
+    from .app import one, parallel_page_options, parallel_selected_device, rows, serialize
     selected = parallel_selected_device()
     offset, limit = parallel_page_options(100)
     total = one(
@@ -567,6 +578,7 @@ def parallel_live_polls():
     })
 
 def parallel_raw_latest():
+    from .app import latest_raw_register_rows, parallel_selected_device, serialize
     from .full_register_scan import catalog_addresses
     selected=parallel_selected_device()
     values=latest_raw_register_rows(selected["id"])
@@ -577,6 +589,7 @@ def parallel_raw_latest():
                     "raw_registers":serialize(values)})
 
 def parallel_live_raw():
+    from .app import one, parallel_live_poll, parallel_page_options, rows, serialize
     selected, poll = parallel_live_poll()
     offset, limit = parallel_page_options(500)
     if not poll:
@@ -601,6 +614,7 @@ def parallel_live_raw():
                     "raw_registers":serialize(records)})
 
 def parallel_live_bits():
+    from .app import one, parallel_live_poll, parallel_page_options, rows, serialize
     selected, poll = parallel_live_poll()
     offset, limit = parallel_page_options(500)
     if not poll:
@@ -623,6 +637,7 @@ def parallel_live_bits():
                     "total":total["n"] if total else 0,"bits":serialize(records)})
 
 def parallel_live_frames():
+    from .app import one, parallel_live_poll, parallel_page_options, rows, serialize
     selected, poll = parallel_live_poll()
     offset, limit = parallel_page_options(100)
     if not poll:
@@ -646,6 +661,7 @@ def parallel_live_frames():
                     "total":total["n"] if total else 0,"frames":serialize(records)})
 
 def parallel_device_modbus():
+    from .app import modbus_inventory_response, parallel_selected_device
     device = parallel_selected_device()
     return modbus_inventory_response(device,device["id"])
 
@@ -653,139 +669,139 @@ def parallel_device_modbus():
 blueprint.add_url_rule(
     "/api/v1/parallel/comparison",
     endpoint="parallel_comparison",
-    view_func=_parallel_route("parallel_comparison"),
+    view_func=parallel_comparison,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/inverter-analytics",
     endpoint="inverter_analytics",
-    view_func=_parallel_route("inverter_analytics"),
+    view_func=inverter_analytics,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/anomalies",
     endpoint="parallel_anomalies",
-    view_func=_parallel_route("parallel_anomalies"),
+    view_func=parallel_anomalies,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel",
     endpoint="parallel_topology",
-    view_func=_parallel_route("parallel_topology"),
+    view_func=parallel_topology,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/site-rollup",
     endpoint="parallel_site_rollup",
-    view_func=_parallel_route("parallel_site_rollup"),
+    view_func=parallel_site_rollup,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/site-history",
     endpoint="parallel_site_history",
-    view_func=_parallel_route("parallel_site_history"),
+    view_func=parallel_site_history,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/gen-history",
     endpoint="parallel_gen_history",
-    view_func=_parallel_route("parallel_gen_history"),
+    view_func=parallel_gen_history,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/mppt-yield",
     endpoint="parallel_mppt_yield",
-    view_func=_parallel_route("parallel_mppt_yield"),
+    view_func=parallel_mppt_yield,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/mppt-history",
     endpoint="parallel_mppt_history",
-    view_func=_parallel_route("parallel_mppt_history"),
+    view_func=parallel_mppt_history,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/frame",
     endpoint="parallel_archive_frame",
-    view_func=_parallel_route("parallel_archive_frame"),
+    view_func=parallel_archive_frame,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/snapshot",
     endpoint="parallel_snapshot",
-    view_func=_parallel_route("parallel_snapshot"),
+    view_func=parallel_snapshot,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/latest",
     endpoint="parallel_device_latest",
-    view_func=_parallel_route("parallel_device_latest"),
+    view_func=parallel_device_latest,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/events",
     endpoint="parallel_device_events",
-    view_func=_parallel_route("parallel_device_events"),
+    view_func=parallel_device_events,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/history",
     endpoint="parallel_device_history",
-    view_func=_parallel_route("parallel_device_history"),
+    view_func=parallel_device_history,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/health",
     endpoint="parallel_live_health",
-    view_func=_parallel_route("parallel_live_health"),
+    view_func=parallel_live_health,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/candidate-review",
     endpoint="parallel_candidate_review",
-    view_func=_parallel_route("parallel_candidate_review"),
+    view_func=parallel_candidate_review,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/wide-review",
     endpoint="parallel_wide_review",
-    view_func=_parallel_route("parallel_wide_review"),
+    view_func=parallel_wide_review,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/polls",
     endpoint="parallel_live_polls",
-    view_func=_parallel_route("parallel_live_polls"),
+    view_func=parallel_live_polls,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/raw-latest",
     endpoint="parallel_raw_latest",
-    view_func=_parallel_route("parallel_raw_latest"),
+    view_func=parallel_raw_latest,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/raw",
     endpoint="parallel_live_raw",
-    view_func=_parallel_route("parallel_live_raw"),
+    view_func=parallel_live_raw,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/bits",
     endpoint="parallel_live_bits",
-    view_func=_parallel_route("parallel_live_bits"),
+    view_func=parallel_live_bits,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/frames",
     endpoint="parallel_live_frames",
-    view_func=_parallel_route("parallel_live_frames"),
+    view_func=parallel_live_frames,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/parallel/modbus-fields",
     endpoint="parallel_device_modbus",
-    view_func=_parallel_route("parallel_device_modbus"),
+    view_func=parallel_device_modbus,
     methods=["GET"],
 )
 

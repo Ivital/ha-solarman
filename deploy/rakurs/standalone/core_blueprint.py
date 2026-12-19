@@ -2,73 +2,37 @@
 
 The handlers use the existing app data helpers so SQL, serialization and
 database transport policy remain centralized during the migration.
+
+Shared application helpers are imported explicitly inside handlers.
 """
 from __future__ import annotations
 
-from flask import Blueprint
-from .app import *
+import json
+from datetime import timedelta, timezone
+from decimal import Decimal
+
+from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
 
 
-_HANDLER_NAMES = frozenset((
-    "devices",
-    "batches",
-    "index",
-    "deye_snapshot",
-    "deye_modbus_snapshot",
-    "catalog",
-    "status",
-    "signals",
-    "latest",
-    "history"
-))
 blueprint = Blueprint("rakurs_core", __name__)
 
 
-def _sync_core_helpers():
-    """Use current app-level helpers so direct tests can monkeypatch them."""
-    from . import app as legacy_app
-
-    for name in tuple(globals()):
-        if name in _HANDLER_NAMES or name in {
-            "blueprint",
-            "register",
-            "_sync_core_helpers",
-            "_core_route",
-        }:
-            continue
-        if name in vars(legacy_app):
-            globals()[name] = getattr(legacy_app, name)
-
-    for name in ["_display_decimal"]:
-        if name in vars(legacy_app):
-            globals()[name] = getattr(legacy_app, name)
-
-
-def _core_route(name):
-    def dispatch(*args, **kwargs):
-        _sync_core_helpers()
-        return globals()[name](*args, **kwargs)
-
-    dispatch.__name__ = name
-    return dispatch
-
-
 def devices():
-    from . import app as legacy_app
+    from .app import rows, serialize
 
-    result = legacy_app.rows(
+    result = rows(
         "SELECT device_key,kind,model,commissioned_at_utc "
         "FROM rakurs_devices ORDER BY device_key LIMIT 100"
     )
     return jsonify({
         "data_source": "mysql",
-        "devices": legacy_app.serialize(result),
+        "devices": serialize(result),
     })
 
 def batches():
-    from . import app as legacy_app
+    from .app import rows, serialize
 
-    result = legacy_app.rows(
+    result = rows(
         "SELECT b.started_at_utc,b.finished_at_utc,b.received_count,"
         "b.accepted_count,b.rejected_count,b.status,b.error_code,d.device_key "
         "FROM rakurs_ingest_batches AS b "
@@ -77,10 +41,14 @@ def batches():
     )
     return jsonify({
         "data_source": "mysql",
-        "batches": legacy_app.serialize(result),
+        "batches": serialize(result),
     })
 
 def index():
+    from .app import (
+        HOME_METRICS, _display_decimal, current_selected_signal_rows,
+        selected_overview_device_id,
+    )
     if "ux" in request.args:
         from urllib.parse import urlencode
         args = [(key, value) for key, value in request.args.items(multi=True) if key != "ux" and not key.startswith("utm_")]
@@ -101,6 +69,10 @@ def index():
     return render_template("index.html", initial_cards=cards)
 
 def deye_snapshot():
+    from .app import (
+        DEYE_SUMMARY, _display_decimal, current_selected_signal_rows,
+        selected_overview_device_id,
+    )
     device_id = selected_overview_device_id()
     result = current_selected_signal_rows(device_id)
     lookup = {item["signal_key"]: item for item in result}
@@ -118,6 +90,9 @@ def deye_snapshot():
     )
 
 def deye_modbus_snapshot():
+    from .app import (
+        _display_decimal, latest_modbus_fields, modbus_coverage, selected_overview_device_id,
+    )
     device_id = selected_overview_device_id()
     result=latest_modbus_fields(device_id if device_id is not None else -1)
     modbus_coverage(result)
@@ -136,9 +111,14 @@ def deye_modbus_snapshot():
     )
 
 def catalog():
+    from .app import catalog_data
     return jsonify(catalog_data())
 
 def status():
+    from .app import (
+        HOST, SCHEMA, cached_read, collector_health, mysql_transport_state, read_cache_ttl,
+        serialize, status_inventory, telemetry_observations,
+    )
     devices, signals, sample = cached_read(
         ("status_inventory",), read_cache_ttl("RAKURS_STATUS_CACHE_SECONDS", 5),
         status_inventory)
@@ -169,9 +149,14 @@ def status():
     })
 
 def signals():
+    from .app import serialize, signal_catalog_rows
     return jsonify({"data_source": "mysql", "signals": serialize(signal_catalog_rows())})
 
 def latest():
+    from .app import (
+        KEY_RE, MAX_KEYS, current_selected_signal_rows, physical_metadata_reports,
+        selected_overview_device_id, serialize, timed_stage,
+    )
     value = request.args.get("keys", "")
     keys = list(dict.fromkeys(k.strip() for k in value.split(",") if k.strip()))
     if not keys or len(keys) > MAX_KEYS or any(not KEY_RE.fullmatch(k) for k in keys):
@@ -210,6 +195,11 @@ def latest():
                     "aggregate_verified": False})
 
 def history():
+    from .app import (
+        FIELD_HISTORY_KEYS, MAX_HISTORY, chart_payload, checked_key, datetime,
+        device_archive_end, field_history_device, field_history_payload, one, rows,
+        selected_overview_device_id, serialize,
+    )
     key = checked_key()
     try:
         hours = int(request.args.get("hours", "24"))
@@ -274,61 +264,61 @@ def history():
 blueprint.add_url_rule(
     "/api/v1/devices",
     endpoint="devices",
-    view_func=_core_route("devices"),
+    view_func=devices,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/batches",
     endpoint="batches",
-    view_func=_core_route("batches"),
+    view_func=batches,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/",
     endpoint="index",
-    view_func=_core_route("index"),
+    view_func=index,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/deye",
     endpoint="deye_snapshot",
-    view_func=_core_route("deye_snapshot"),
+    view_func=deye_snapshot,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/deye/modbus",
     endpoint="deye_modbus_snapshot",
-    view_func=_core_route("deye_modbus_snapshot"),
+    view_func=deye_modbus_snapshot,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/catalog",
     endpoint="catalog",
-    view_func=_core_route("catalog"),
+    view_func=catalog,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/status",
     endpoint="status",
-    view_func=_core_route("status"),
+    view_func=status,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/signals",
     endpoint="signals",
-    view_func=_core_route("signals"),
+    view_func=signals,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/latest",
     endpoint="latest",
-    view_func=_core_route("latest"),
+    view_func=latest,
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/history",
     endpoint="history",
-    view_func=_core_route("history"),
+    view_func=history,
     methods=["GET"],
 )
 
