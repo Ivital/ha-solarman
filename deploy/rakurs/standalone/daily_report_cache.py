@@ -158,6 +158,8 @@ def read_daily_handler(web,route,handler,params):
 
 def refresh(path,days=None):
     from . import app as web
+    from .parallel_blueprint import inverter_analytics
+    from .grid_load_blueprint import energy_profile
     today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
     days=list(days or [today,today-timedelta(days=1)])
     if not 1<=len(days)<=MAX_DAYS or len(set(days))!=len(days) or any(d>today for d in days):
@@ -175,8 +177,8 @@ def refresh(path,days=None):
         key=day.isoformat()
         reports[key]={}
         for kind,route,handler,params in (
-            ("inverter","/api/v1/parallel/inverter-analytics",web.inverter_analytics,{"alignment":"bounded-v1"}),
-            ("energy","/api/v1/energy/profile",web.energy_profile,{"period":"day","method":"branch-calendar-v1"})):
+            ("inverter","/api/v1/parallel/inverter-analytics",inverter_analytics,{"alignment":"bounded-v1"}),
+            ("energy","/api/v1/energy/profile",energy_profile,{"period":"day","method":"branch-calendar-v1"})):
             generated=datetime.now(timezone.utc)
             started=monotonic()
             try:
@@ -370,6 +372,7 @@ def calendar_profile(path,day,period,devices,calendar,day_bounds,now=None):
 
 def refresh_calendar(path,first,last):
     from . import app as web
+    from .grid_load_blueprint import energy_profile
     today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
     if not first<=last<=today or (last-first).days>365:
         raise ValueError("Calendar refresh limited to 366 nonfuture days")
@@ -383,7 +386,7 @@ def refresh_calendar(path,first,last):
         selected=datetime.combine(day,datetime.min.time())
         with web.app.test_request_context("/api/v1/energy/profile",
              query_string={"date":day.isoformat(),"period":"day","method":"branch-calendar-v1","fresh":"1"}):
-            report=web.energy_profile().get_json()
+            report=energy_profile().get_json()
         with web.app.app_context():
             if identity(web.parallel_registered_devices())!=expected:
                 raise ValueError("Registration changed during calendar refresh")

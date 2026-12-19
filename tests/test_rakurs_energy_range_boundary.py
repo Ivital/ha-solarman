@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy" / "rakurs"))
-from standalone import app as web
+from standalone import app as web, grid_load_blueprint as grid_load_routes
 
 START = datetime(2026, 12, 15, 15, 49, 41, 894999)
 END = START + timedelta(days=1)
@@ -79,7 +79,7 @@ class EnergyRangeBoundaryTests(unittest.TestCase):
              patch.object(web,"one",return_value={"present":1}) as one, \
              patch.object(web,"rows",return_value=[]) as rows, \
              patch.object(web,"daily_pv_readings",return_value=[]) as daily:
-            data=web.energy().get_json()
+            data=grid_load_routes.energy().get_json()
         self.assertEqual(data["anchor"],END.isoformat()+"Z")
         self.assertEqual(data["start"],START.isoformat()+"Z")
         one.assert_called_once()
@@ -89,7 +89,7 @@ class EnergyRangeBoundaryTests(unittest.TestCase):
         daily.assert_called_once_with(2,START,END,details=True)
         with web.app.test_request_context(url), patch.object(web,"selected_overview_device_id",return_value=2), \
              patch.object(web,"one",return_value=None), patch.object(web,"rows") as rows:
-            data=web.energy().get_json()
+            data=grid_load_routes.energy().get_json()
             self.assertIsNone(data["anchor"])
             self.assertEqual(data["counters"],[])
             rows.assert_not_called()

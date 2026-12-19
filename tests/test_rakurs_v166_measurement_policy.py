@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
-from standalone import app as m
+from standalone import app as m, core_blueprint as core_routes
 
 
 class MeasurementPolicyTests(unittest.TestCase):
@@ -46,16 +46,16 @@ class MeasurementPolicyTests(unittest.TestCase):
 
     def test_no_legacy_pf_and_no_unverified_soh(self):
         with m.app.test_request_context("/api/v1/latest?keys=grid_power_factor"),patch.object(m,"selected_overview_device_id",return_value=1),patch.object(m,"current_selected_signal_rows") as read,patch.object(m,"physical_metadata_reports",return_value={}):
-            self.assertEqual(m.latest().get_json()["values"],{})
+            self.assertEqual(core_routes.latest().get_json()["values"],{})
             read.assert_not_called()
         base=dict(signal_key="battery_soh",value_decimal=Decimal(98),unit="%",quality="good",
                   ingest_source="rakurs_verified_decoder",register_verified=True)
         for changes in (dict(ingest_source="legacy"),dict(register_verified=False),dict(unit="V"),
                         dict(value_decimal=0),dict(value_decimal=101),dict(value_decimal=None)):
             with m.app.test_request_context("/api/v1/latest?keys=battery_soh"),patch.object(m,"selected_overview_device_id",return_value=1),patch.object(m,"current_selected_signal_rows",return_value=[base|changes]),patch.object(m,"physical_metadata_reports",return_value={}):
-                self.assertEqual(m.latest().get_json()["values"],{})
+                self.assertEqual(core_routes.latest().get_json()["values"],{})
         with m.app.test_request_context("/api/v1/latest?keys=battery_soh"),patch.object(m,"selected_overview_device_id",return_value=1),patch.object(m,"current_selected_signal_rows",return_value=[base]),patch.object(m,"physical_metadata_reports",return_value={}):
-            soh=m.latest().get_json()["values"]["battery_soh"]
+            soh=core_routes.latest().get_json()["values"]["battery_soh"]
             self.assertFalse(soh["system_soh_verified"])
             self.assertFalse(soh["capacity_weighted_soh_verified"])
 

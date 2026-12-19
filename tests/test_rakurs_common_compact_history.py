@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
-from standalone.app import app,serialize,compact_common_history,history_range
+from standalone.app import app, serialize, compact_common_history
+from standalone.weather_pv_blueprint import history_range
 
 START=datetime(2026,12,10)
 END=START+timedelta(minutes=10)

@@ -19,11 +19,11 @@ def handler(web,func,path,params):
     return result,round((perf_counter()-began)*1000,2)
 
 def main():
-    from standalone import app as web
+    from standalone import app as web, core_blueprint as core_routes, battery_blueprint as battery_routes
     keys=("battery_alarm","battery_bms_type","battery_fault","bms_current")
     timings=[]
     for slot in (1,2):
-        r,ms=handler(web,web.latest,"/api/v1/latest",{"device":"deye_inverter_"+str(slot),"keys":",".join(keys)})
+        r,ms=handler(web,core_routes.latest,"/api/v1/latest",{"device":"deye_inverter_"+str(slot),"keys":",".join(keys)})
         values=r["values"]
         check(set(values)==(set(keys) if slot==1 else set()),"Shared BMS source")
         for v in values.values():
@@ -38,7 +38,7 @@ def main():
        "discharge_efficiency":.9,"load_factor":1,"start_hour":6,"horizon_hours":4,
        "history_days":7,"pv_mode":"hourly","hourly_load":"0:2,1:2,2:3,3:2",
        "grid_windows":"0-1:5,2-3:4","hourly_pv":"0:0,1:0,2:0,3:0"}
-    r,ms=handler(web,web.battery_night_plan,"/api/v1/battery/night-plan",q)
+    r,ms=handler(web,battery_routes.battery_night_plan,"/api/v1/battery/night-plan",q)
     check(r["scenario_only"] and not r["control_commands"] and not r["physical_limits_verified"],"Safety scope")
     check(r["input_coverage"]=={"history_hours":0,"manual_load_hours":4,"missing_load_hours":0,"missing_pv_hours":0},"Manual source")
     s=r["summary"]
@@ -53,7 +53,7 @@ def main():
         check(h["load_source"]=="explicit_hourly_override","Load provenance")
     emit("MULTI_WINDOW_PLAN",{"elapsed_ms":ms,"summary":s,"coverage":r["input_coverage"],"state":"PASS"})
     q["hourly_pv"]="0:0,1:0,2:0"
-    r,ms=handler(web,web.battery_night_plan,"/api/v1/battery/night-plan",q)
+    r,ms=handler(web,battery_routes.battery_night_plan,"/api/v1/battery/night-plan",q)
     check(r["state"]=="insufficient_data" and r["summary"] is None and r["input_coverage"]["missing_pv_hours"]==1,"Missing PV preservation")
     emit("MISSING_PV",{"elapsed_ms":ms,"state":"PASS"})
     print("MYSQL_WRITES=0\nMODBUS_COMMANDS_SENT=0\nV170_V171_BATTERY_INTEGRATED_LIVE_ACCEPTANCE=PASS")

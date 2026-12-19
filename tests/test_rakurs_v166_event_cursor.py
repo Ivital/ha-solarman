@@ -7,7 +7,7 @@ from unittest.mock import patch
 from werkzeug.exceptions import BadRequest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
-from standalone import app as web
+from standalone import app as web, weather_pv_blueprint as weather_pv_routes, alerts_events_blueprint as alerts_events_routes
 
 
 class EventCursorTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class EventCursorTests(unittest.TestCase):
         with patch.object(web,"one",return_value={"id":anchor}) as high, \
              patch.object(web,"rows",return_value=source) as query:
             with web.app.test_request_context("/api/v1/events?method=keyset-v1&limit=2&q=%25_%21"):
-                first=web.events().get_json()
+                first=alerts_events_routes.events().get_json()
             sql,args=query.call_args.args
             self.assertIn("LIKE %s ESCAPE '!'",sql)
             self.assertEqual(args[:2],("%!%!_!!%","%!%!_!!%"))
@@ -32,7 +32,7 @@ class EventCursorTests(unittest.TestCase):
             query.return_value=source[2:]
             with web.app.test_request_context("/api/v1/events",query_string={
                     "method":"keyset-v1","limit":2,"snapshot":first["snapshot"],**first["next_cursor"]}):
-                second=web.events().get_json()
+                second=alerts_events_routes.events().get_json()
             sql,args=query.call_args.args
             self.assertIn("e.observed_at_utc = %s AND e.id < %s",sql)
             self.assertEqual(args,(anchor,stamp,stamp,anchor-1,3))
@@ -47,7 +47,7 @@ class EventCursorTests(unittest.TestCase):
             with self.subTest(args=args),patch.object(web,"one") as one,patch.object(web,"rows") as rows:
                 with web.app.test_request_context("/api/v1/events?method=keyset-v1&"+args):
                     with self.assertRaises(BadRequest):
-                        web.events()
+                        alerts_events_routes.events()
                 one.assert_not_called()
                 rows.assert_not_called()
 
@@ -58,13 +58,13 @@ class EventCursorTests(unittest.TestCase):
             for purpose,limit in (("state-timeline-v1",5001),("",1001)):
                 with web.app.test_request_context("/api/v1/history/range",query_string={
                     "key":"battery_soc","device":"deye_inverter_1","start":start,"end":end,"purpose":purpose}):
-                    result=web.history_range().get_json()
+                    result=weather_pv_routes.history_range().get_json()
                 self.assertEqual(result["points"],[])
                 self.assertEqual(query.call_args.args[1][-1],limit)
             with web.app.test_request_context("/api/v1/history/range",query_string={
                 "key":"battery_soc","start":"2026-12-04T00:00:00Z","end":end,"purpose":"state-timeline-v1"}):
                 with self.assertRaises(BadRequest):
-                    web.history_range()
+                    weather_pv_routes.history_range()
 
 
 if __name__=="__main__":

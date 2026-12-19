@@ -74,7 +74,8 @@ def validate(report,day,window,closed):
     emit("CT_WINDOW_ACCEPTED",{"day":day.isoformat(),"window":window,"coverage_pct":covered*100/elapsed,"state":"PASS"})
 
 def main():
-    from standalone.app import app,grid_ct_evidence
+    from standalone.app import app
+    from standalone.grid_load_blueprint import grid_ct_evidence
     zone=ZoneInfo("Europe/Kyiv")
     now=datetime.now(zone)
     today=now.date()

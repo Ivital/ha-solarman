@@ -11,7 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from time import monotonic
 
-from standalone import app as web
+from standalone import app as web, grid_load_blueprint as grid_load_routes, battery_blueprint as battery_routes, weather_pv_blueprint as weather_pv_routes, parallel_blueprint as parallel_routes
 from standalone.common_load_profile import validated_hours, METHOD
 from standalone.energy_period_rollup import utc_midnight, utc_value, validate_report
 
@@ -138,17 +138,17 @@ def main():
         result=invoke(fn,path,args)
         checks+=1
         return result
-    snapshot=run(web.parallel_snapshot,"/api/v1/parallel/snapshot",{"paired":"1"})
+    snapshot=run(parallel_routes.parallel_snapshot,"/api/v1/parallel/snapshot",{"paired":"1"})
     assert len(snapshot["devices"])==2 and snapshot["aggregation_verified"] is False
     emit("PAIRED_STATE",snapshot.get("paired_snapshot",{}).get("state"))
     for d in devices:
         args={"device":d["device_key"]}
-        fields=run(web.parallel_device_modbus,"/api/v1/parallel/modbus-fields",args)
+        fields=run(parallel_routes.parallel_device_modbus,"/api/v1/parallel/modbus-fields",args)
         c=fields["coverage"]
         assert c["catalog"]==624 and c["active"]==c["verified"]==({1:215,2:202}[d["id"]])
         assert c["active_without_evidence"]==0
         emit("MODBUS_COVERAGE",{"slot":d["slot_no"],**c})
-    load=run(web.load_profile,"/api/v1/load/profile",{**dargs,"net":"1"})
+    load=run(grid_load_routes.load_profile,"/api/v1/load/profile",{**dargs,"net":"1"})
     assert load["method"]==METHOD and load["state"]=="estimated"
     assert load["aggregation_verified"] is False and load["estimated"] is True
     assert len(load["frames"])==int((hi-lo).total_seconds()/300)
@@ -156,19 +156,19 @@ def main():
     emit("COMMON_PROFILE",{"states":Counter(f["state"] for f in load["frames"]),
          "historical_profile_days":load["historical_profile_days"],"week_cells":len(load["hours"]),
          "reference_hours":len(load["band"])})
-    grid=run(web.grid_day,"/api/v1/grid/day",dargs)
+    grid=run(grid_load_routes.grid_day,"/api/v1/grid/day",dargs)
     assert all(len(f["v"])==6 for f in grid["frames"])
     assert all(0<=i<len(grid["frames"]) for i in grid["plot"])
     assert grid["peak"] is None or 0<=grid["peak"]<len(grid["frames"])
-    cells=run(web.battery_history,"/api/v1/bms/history",ranges)
+    cells=run(battery_routes.battery_history,"/api/v1/bms/history",ranges)
     assert "peak" in cells
-    solar=run(web.solar_calendar,"/api/v1/solar/calendar",{"month":day.strftime("%Y-%m")})
+    solar=run(weather_pv_routes.solar_calendar,"/api/v1/solar/calendar",{"month":day.strftime("%Y-%m")})
     assert "days" in solar and "kwp" in solar
-    energy=run(web.energy_profile,"/api/v1/energy/profile",params)
+    energy=run(grid_load_routes.energy_profile,"/api/v1/energy/profile",params)
     assert len(energy["buckets"])==int((hi-lo).total_seconds()/3600)
     assert energy["aggregation_verified"] is False
-    balance=run(web.energy_balance,"/api/v1/energy/balance",params)
-    battery=run(web.battery_analytics,"/api/v1/battery/analytics",{**params,"net":"1","compare":"1"})
+    balance=run(grid_load_routes.energy_balance,"/api/v1/energy/balance",params)
+    battery=run(battery_routes.battery_analytics,"/api/v1/battery/analytics",{**params,"net":"1","compare":"1"})
     assert battery["common_energy_estimate"]["state"]=="estimated"
     assert battery["common_energy_estimate"]["aggregation_verified"] is False
     emit("ACCEPTANCE_SUMMARY",{"view_checks":checks,"elapsed_seconds":round(monotonic()-started,3),

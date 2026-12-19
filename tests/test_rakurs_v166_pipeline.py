@@ -2,14 +2,19 @@
 from contextlib import nullcontext, redirect_stdout
 from io import StringIO
 import json
+from pathlib import Path
+import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
 from manual_rakurs_v166_pipeline import measure_handler, monitor_preview
 
 
 class PipelineTests(unittest.TestCase):
     def test_instrument_only_once_and_restore_on_failure(self):
+        from standalone import parallel_blueprint as parallel_routes
         web = SimpleNamespace(g={}, timed_stage=Mock(), telemetry_observations=Mock(return_value={}),
                               app=SimpleNamespace(test_request_context=lambda *a, **kw: nullcontext()))
         original = web.timed_stage
@@ -21,9 +26,9 @@ class PipelineTests(unittest.TestCase):
             web.timed_stage("samples", samples)
             web.telemetry_observations()
             return response
-        web.parallel_anomalies = handler
         verify = Mock(return_value={"trackers":[1,2,3],"pv_sums":[1,2]})
-        with redirect_stdout(StringIO()) as output:
+        with patch.object(parallel_routes,"parallel_anomalies",side_effect=handler), \
+             redirect_stdout(StringIO()) as output:
             self.assertTrue(measure_handler(web,verify,"2026-12-13"))
         samples.assert_called_once_with()
         telemetry.assert_called_once_with()
@@ -32,7 +37,8 @@ class PipelineTests(unittest.TestCase):
         self.assertIs(web.telemetry_observations, telemetry)
         self.assertEqual(output.getvalue().count("STAGE_END"),2)
         samples.side_effect=RuntimeError(3024,"private SQL")
-        with redirect_stdout(StringIO()) as output, self.assertRaises(RuntimeError):
+        with patch.object(parallel_routes,"parallel_anomalies",side_effect=handler), \
+             redirect_stdout(StringIO()) as output, self.assertRaises(RuntimeError):
             measure_handler(web,verify,"2026-12-13")
         self.assertNotIn("private SQL",output.getvalue())
         event=json.loads(output.getvalue().split("STAGE_END ")[-1])

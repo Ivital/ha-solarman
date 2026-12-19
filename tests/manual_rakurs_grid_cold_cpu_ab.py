@@ -10,7 +10,7 @@ from statistics import median
 from time import perf_counter
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
-from standalone import app as m, archive_integrity as archive, common_load_profile as profile
+from standalone import app as m, archive_integrity as archive, common_load_profile as profile, grid_load_blueprint as grid_load_routes
 
 def emit(label, **data):
     print(label,json.dumps(data,default=str,ensure_ascii=False),flush=True)
@@ -62,7 +62,7 @@ def run(day,slot,mode,trial,variants):
              if slot else f"/api/v1/load/profile?day={day}&net=1&grid_state=only&fresh=1")
         t=perf_counter()
         with m.app.test_request_context(url):
-            response=(m.grid_day if slot else m.load_profile)()
+            response=(grid_load_routes.grid_day if slot else grid_load_routes.load_profile)()
             data=response.get_json()
             cache=m.g.get("read_cache_state")
         elapsed=round((perf_counter()-t)*1000,2)

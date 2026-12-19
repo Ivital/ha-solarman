@@ -243,12 +243,12 @@ class GridStateLoadTests(unittest.TestCase):
         self.assertEqual(report["buckets"][0]["covered_seconds"],300)
         # Exercise the actual Flask handler/JSON serializer, including
         # fractional seconds on both nested source timestamps.
-        from standalone import app as web
+        from standalone import app as web, grid_load_blueprint as grid_load_routes
         from unittest.mock import patch
         with web.app.test_request_context("/api/v1/load/phase-history?start=2026-12-12T00:00:00Z&end=2026-12-12T00:10:00Z"), \
              patch.object(web,"parallel_registered_devices",return_value=[]), \
              patch("standalone.common_load_profile.read_phase_history",return_value=report):
-            payload=web.load_phase_history().get_json()
+            payload=grid_load_routes.load_phase_history().get_json()
         for b in payload["buckets"]:
             for label in ("first_support","last_support"):
                 support=b[label]

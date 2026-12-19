@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
 from standalone import energy_net_analytics as m
-from standalone import app as app
+from standalone import app as app, parallel_blueprint as parallel_routes
 from standalone import energy_integral_audit as audit
 
 T=datetime(2026,12,14)
@@ -117,7 +117,7 @@ class MpptYieldTests(unittest.TestCase):
 
     def test_route_explicit_day_and_contract(self):
         with app.app.test_request_context("/api/v1/parallel/mppt-yield?date=2026-12-14&period=day"),patch("standalone.pv_profile.load_topology",return_value=None):
-            r=app.parallel_mppt_yield().get_json()
+            r=parallel_routes.parallel_mppt_yield().get_json()
         self.assertEqual(r["reason"],"pv_topology_missing")
         self.assertEqual(r["method"],m.MPPT_YIELD_METHOD)
         self.assertEqual(r["data_source"],"mysql")

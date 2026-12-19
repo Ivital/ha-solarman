@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
 from standalone import daily_report_cache as c
-from standalone import app as web
+from standalone import app as web, grid_load_blueprint as grid_load_routes
 
 
 class DailyReportCacheTests(unittest.TestCase):
@@ -77,7 +77,7 @@ class DailyReportCacheTests(unittest.TestCase):
         with patch.dict(web.app.config,{"TESTING":False}),patch.object(c,"configured_path",return_value=self.path),patch.object(web,"parallel_registered_devices",return_value=self.devices):
             self.write()
             with patch.object(c,"read_report",return_value={"state":"available","report_cache":{}}) as read:
-                for handler,route in ((web.energy_profile,"/api/v1/energy/profile"),(web.energy_balance,"/api/v1/energy/balance")):
+                for handler,route in ((grid_load_routes.energy_profile,"/api/v1/energy/profile"),(grid_load_routes.energy_balance,"/api/v1/energy/balance")):
                     with web.app.test_request_context(route,query_string={"date":self.key,"period":"day","method":"branch-calendar-v1"}):
                         self.assertEqual(handler().get_json()["state"],"available")
                         self.assertEqual(read.call_args.args[1],"energy")
@@ -152,7 +152,7 @@ class SiteCounterLedgerTests(unittest.TestCase):
             for period in ("month","year"):
                 with web.app.test_request_context("/api/v1/energy/balance",query_string={
                     "period":period,"date":"2020-10-25","method":"site-counter-v1"}):
-                    self.assertEqual(web.energy_balance().get_json()["source"],"materialized_verified_site_counter_ledger")
+                    self.assertEqual(grid_load_routes.energy_balance().get_json()["source"],"materialized_verified_site_counter_ledger")
             self.assertEqual(cached.call_count,2)
 
 if __name__=="__main__":

@@ -126,7 +126,7 @@ def reconcile(query, valid, rejected):
 def handler(web, start, end, target=None):
     with web.app.test_request_context("/api/v1/archive/gaps", query_string={
             "start": start.isoformat()+"Z", "end": end.isoformat()+"Z"}):
-        response = web.archive_gap_report()
+        response = archive_modbus_routes.archive_gap_report()
         r = response.get_json()
         require(response.status_code == 200 and r.get("state") == "available" and
                 r.get("data_source") == "mysql" and r["energy_coverage_claimed"] is False,
@@ -151,7 +151,7 @@ def handler(web, start, end, target=None):
 
 
 def main():
-    from standalone import app as web
+    from standalone import app as web, archive_modbus_blueprint as archive_modbus_routes
     valid, rejected, gaps = read_export(sys.stdin)
     missing, skew = split(valid)
     require([len(valid[s]) for s in (1,2)] == [7976,7960] and len(rejected) == 56 and

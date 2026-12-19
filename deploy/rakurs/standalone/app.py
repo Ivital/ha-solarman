@@ -489,11 +489,6 @@ def current_selected_signal_rows(device_id, keys=None):
             and item.get("value_decimal") is not None
         )
     return result
-def index(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .core_blueprint import index as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 # Standalone HTML snapshot sourced from the same MySQL device as the overview.
 DEYE_SUMMARY = (
     ("pv_power", "Сонячна генерація"),
@@ -513,25 +508,10 @@ def _display_decimal(value):
     if isinstance(value, Decimal):
         return format(value.normalize(), "f")
     return str(value)
-def deye_snapshot(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .core_blueprint import deye_snapshot as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def deye_modbus_snapshot(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .core_blueprint import deye_modbus_snapshot as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 @lru_cache(maxsize=1)
 def catalog_data():
     with CATALOG_FILE.open("r", encoding="utf-8") as source:
         return json.load(source)
-def catalog(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .core_blueprint import catalog as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def collector_health():
     """Distinguish a running probe from decoded, verified system telemetry."""
     try:
@@ -650,11 +630,6 @@ def status_inventory():
     )
     sample = one("SELECT 1 AS n FROM rakurs_samples LIMIT 1")
     return (devices, signals, sample)
-def status(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .core_blueprint import status as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def signal_catalog_rows(legacy=False):
     # V76: measured scalar existence probe avoids the costly semi-join plan.
     predicate = ("EXISTS (SELECT 1 FROM rakurs_samples AS m WHERE m.signal_id=s.id)"
@@ -663,16 +638,6 @@ def signal_catalog_rows(legacy=False):
     return rows("SELECT DISTINCT s.signal_key,s.label_uk,s.unit "
                 "FROM rakurs_signals AS s WHERE " + predicate +
                 " ORDER BY s.label_uk,s.signal_key,s.unit LIMIT 500")
-def signals(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .core_blueprint import signals as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_comparison(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_comparison as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 # Sample statistics deliberately not integrated over time. Only exact timestamps
 # enter comparisons; no inferred DC/AC efficiency or string-fault diagnosis.
 INVERTER_ANALYTICS_KEYS=("pv_power","output_power","inverter_temperature",
@@ -889,17 +854,7 @@ def materialized_daily_report(kind,day,devices=None):
     if report is not None:
         g.read_cache_state="materialized_daily_report"
     return report
-def inverter_analytics(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import inverter_analytics as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 LOAD_KEYS = ("load_power", "load_consumption_l1_power", "load_consumption_l2_power", "load_consumption_l3_power")
-def load_profile(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import load_profile as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 GRID_ANALYSIS_SIGNALS = (
     ("grid_l1_voltage", "В", "V"), ("grid_l2_voltage", "В", "V"),
     ("grid_l3_voltage", "В", "V"), ("grid_frequency", "Гц", "Hz"),
@@ -908,26 +863,6 @@ GRID_ANALYSIS_SIGNALS = (
 # The overview uses these same real grid voltage channels, never GEN or UPS
 # voltage and never a power-derived presence indication.
 OVERVIEW_GRID_KEYS = tuple(key for key, _, _ in GRID_ANALYSIS_SIGNALS[:4])
-def load_phase_history(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import load_phase_history as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def load_phase_frame(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import load_phase_frame as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def grid_ct_evidence(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import grid_ct_evidence as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def grid_day(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import grid_day as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def grid_plot(result, frames):
     verified = result.get("scope")=="grid_wide_frame_v1"
     if not frames:
@@ -1034,12 +969,6 @@ def module_sample_issue(row):
     if (name.endswith("voltage") or name=="capacity") and value<0:
         return "range"
     return None
-def battery_history(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .battery_blueprint import battery_history as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-
 def bms_latest_records(device_id,pattern,limit):
     # The correlated latest timestamp lookup can walk the time-only index
     # when a catalog signal has no samples. Bind both leading PK columns.
@@ -1069,19 +998,6 @@ def bms_latest_records(device_id,pattern,limit):
                                 value_decimal=record["value_decimal"],quality=record["quality"],
                                 observed_at_utc=record["observed_at_utc"]))
     return samples,[r['signal_key'] for r in catalog]
-def bms_cells(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .battery_blueprint import bms_cells as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-
-def bms_report_history(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .battery_blueprint import bms_report_history as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-
-
 # Project physical identity and status reports into the existing equipment list.
 # Do not write derived samples, and do not interpret unknown codes as alarms.
 METADATA_REPORTS={
@@ -1234,11 +1150,6 @@ def physical_metadata_reports(device_id,keys):
                          quality=item["quality"],observed_at_utc=item["observed_at_utc"],
                          ingest_source=item["ingest_source"],metadata_report=True)
     return result
-def latest(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .core_blueprint import latest as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def checked_key():
     key = request.args.get("key", "")
     if not KEY_RE.fullmatch(key):
@@ -1482,11 +1393,6 @@ def field_history_payload(device,key,start,end,*,auto=False,before=None,around=N
     points=read_rows(sql,(unit,start,bucket_us)+params)
     return finish(dict(meta,points=serialize(points),sample_count=n,resolution="extrema",
                        bucket_seconds=bucket_us/1000000))
-def history(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .core_blueprint import history as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 ENERGY_COUNTERS = ("pv_energy_total", "load_energy_total", "grid_import_total",
                    "grid_export_total", "battery_charge_total", "battery_discharge_total")
 
@@ -1701,11 +1607,6 @@ def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=F
         return calendar_report(hourly,buckets,branch_sum=branch_sum)
     cutoff,result,errors=ce.load_estimates(open_db,None,devices,requests,buckets)
     return ce.profile(devices,buckets,cutoff,result,errors,period,day.date().isoformat(),compare)
-def energy_profile(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import energy_profile as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 BALANCE_CHANNELS=("pv1","pv2",*ENERGY_COUNTERS[1:])
 
 def counter_window(reading):
@@ -1914,16 +1815,6 @@ def bounded_site_counter_balance(day,period):
                                           hourly_windows(calendar),site_counters=True)
     report=site_counter_calendar(calendar,cutoff,results,errors)
     return {"period":period,"date":day.date().isoformat(),**report}
-def energy_hour_boundaries(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import energy_hour_boundaries as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def energy_balance(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import energy_balance as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 BATTERY_COUNTERS=("battery_charge_total","battery_discharge_total")
 BATTERY_STATS=("battery_soc","battery_soh","battery_temperature","battery_power","battery_voltage","battery_current")
 
@@ -2067,12 +1958,6 @@ def battery_counter_comparison(primary, secondary):
         old=result["max_boundary_skew_seconds"]
         result["max_boundary_skew_seconds"]=skew if old is None else max(old,skew)
     return result
-def battery_engineering_profile(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .battery_blueprint import battery_engineering_profile as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-
 def battery_period_rollup_view(devices,day,period,capacity,detail_state="not_requested"):
     """Bounded net estimate from the existing daily cache, no raw history scan.
 
@@ -2106,12 +1991,6 @@ def battery_period_rollup_view(devices,day,period,capacity,detail_state="not_req
         LOGGER.warning("Stored battery period estimate unavailable")
         return {**base,"state":"unavailable","reason":"rollup_read_or_budget_unavailable",
                 "common_energy_estimate":None,"daily_rows":[]}
-def battery_analytics(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .battery_blueprint import battery_analytics as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-
 # Advisory-only planning. No settings changes, live control or implicit forecast.
 NIGHT_HISTORY_DAYS=7
 NIGHT_MIN_HISTORY=3
@@ -2211,12 +2090,6 @@ def night_plan(hours,params):
                        "window_feasible":feasible_window,"load_kwh":sum(h["load_kwh"]*params["load_factor"] for h in hours),
                        "pv_kwh":sum(h["pv_kwh"] for h in hours),"grid_support_kwh":unserved,
                        "excess_pv_kwh":spill,"end_soc":100*energy/capacity},"hours":trajectory}
-def battery_night_plan(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .battery_blueprint import battery_night_plan as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-
 # V62 screening thresholds, not manufacturer limits or fault diagnoses.
 ANOMALY_RULES={
     "balance_residual":{"absolute":Decimal("0.5"),"relative":Decimal("0.10"),"unit":"kWh"},
@@ -2527,11 +2400,6 @@ def anomaly_counter_inputs(day,buckets,devices,today,legacy=False):
             baseline[i]=r
     return (build_energy_profile(day,"day",compare_shared=True,devices=devices,hourly=True,preloaded=daily),
             night_history_profile(day,buckets,primary,today,preloaded=baseline))
-def parallel_anomalies(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_anomalies as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 # Month heatmap: one metric per request, bounded SQL batches, real Kyiv hours.
 HEATMAP_METRICS={"pv":((1,"pv_energy_total"),(2,"pv_energy_total")),
                  "pv1":((1,"pv_energy_total"),),"pv2":((2,"pv_energy_total"),),
@@ -2770,16 +2638,6 @@ def compact_heatmap_report(report):
     return {**{k:v for k,v in report.items() if k!="cells"},
             "format":"compact-v1","start":cells[0]["start"] if cells else None,
             "members":members,"cells":packed}
-def energy_heatmap(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import energy_heatmap as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def hourly_balance(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import hourly_balance as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def energy_period(anchor, period):
     local = anchor.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Kyiv"))
     start = local.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -2862,46 +2720,6 @@ def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
                         start=lower, end=min(anchor,upper), calendar_start=day_start, calendar_end=day_end,
                         coverage_verified=False, source="daily_counter_last_report"))
     return out
-def energy(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import energy as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def solar_calendar(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import solar_calendar as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def weather_source_status(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import weather_source_status as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def weather_history(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import weather_history as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def solar_resource(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import solar_resource as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def pv_engineering_profile(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import pv_engineering_profile as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def solar_poa(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import solar_poa as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def solar_poa_optimize(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import solar_poa_optimize as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None):
     """Compare only complete UTC-aligned calendar intervals, not estimated losses."""
     arrays={a["slot"]:a for a in params["arrays"]}
@@ -2983,26 +2801,6 @@ def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None
                        **({"counter_only":counter_finish(counter_sums[s],s),"common_counter_only":counter_finish(counter_common[s],s)} if cutoff is not None else {})} for s in (1,2)],
             **({"coverage_contract":"completed_intervals_v1","as_of_utc":cutoff,"completed_hours":completed,"ongoing_interval_hours":ongoing,"future_interval_hours":future} if cutoff is not None else {}),
             "buckets":result}
-def solar_pv_comparison(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import solar_pv_comparison as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def solar_pv_topology_history(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import solar_pv_topology_history as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def solar_poa_multiyear(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import solar_poa_multiyear as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def solar_poa_compare(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import solar_poa_compare as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_location=None):
     """Provisional site totals on the intersection of exact hourly windows.
 
@@ -3132,44 +2930,6 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_ba
     return {"state":"available" if any(a["matched_hours"] for a in result) else "no_matched_hours",
             "minimum_lead_hours":3,"lead_band":lead_band,"archive_provenance_verified":False,"arrays":result,
             "site":pv_site_accuracy(result,buckets,devices,predictions,now,diagnostics or {},site_location)}
-def independent_pv_forecast_accuracy(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import independent_pv_forecast_accuracy as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def independent_pv_forecast(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import independent_pv_forecast as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def solar_forecast(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import solar_forecast as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def history_range(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .weather_pv_blueprint import history_range as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def battery_paired_day(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .battery_blueprint import battery_paired_day as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-
-def events(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .alerts_events_blueprint import events as blueprint_events
-    return blueprint_events(*args, **kwargs)
-
-
-def batches(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .core_blueprint import batches as blueprint_batches
-    return blueprint_batches(*args, **kwargs)
-
-
 # Parallel group: observation only. Do not infer physical wiring from Modbus
 # addresses, and do not sum values across devices until provenance is verified.
 def parallel_registered_devices(read_rows=None):
@@ -3202,11 +2962,6 @@ def parallel_registered_devices(read_rows=None):
             result.append(item)
             seen.add(slot)
     return result
-def parallel_topology(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_topology as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def parallel_selected_device():
     key = request.args.get("device", "")
     if not KEY_RE.fullmatch(key):
@@ -3350,11 +3105,6 @@ def engineering_csv_stream(sources,expected,read_page,clock=monotonic,deadline=N
         LOGGER.warning("Engineering archive export incomplete")
         reason="incomplete"
     yield line(["export_end"]+[""]*(len(ENGINEERING_EXPORT_COLUMNS)-4)+[reason,expected,written])
-def engineering_archive_export(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .archive_modbus_blueprint import engineering_archive_export as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 # Local-series diagnostics use actual stored records, never downsampled
 # chart points. The caller-selected threshold is diagnostic, not a universal
 # expected polling cadence or a physical communications verdict.
@@ -3408,46 +3158,6 @@ def archive_series_coverage(points,start,end,gap_seconds):
             "interior_gap_count":gap_count,"interior_gap_duration_us":gap_duration_us,
             "longest_interior_gap_us":longest_us,"largest_gaps":gaps,
             "physical_verified":False,"expected_poll_count":None}
-def archive_series_coverage_route(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .archive_modbus_blueprint import archive_series_coverage_route as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def archive_gap_report(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .archive_modbus_blueprint import archive_gap_report as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_site_rollup(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_site_rollup as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_site_history(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_site_history as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_gen_history(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_gen_history as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_mppt_yield(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_mppt_yield as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_mppt_history(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_mppt_history as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_archive_frame(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_archive_frame as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 # Read-only live projection of commissioned physical fields. No synthetic archive
 # rows and no assumption that external CT reports are independent site totals.
 LIVE_FIELD_REPORTS={
@@ -3654,11 +3364,6 @@ def parallel_latest_batch(devices, include_mppt=False, include_generator=False):
     # commissioned shared-BMS report, in particular on the secondary slot.
     return reports+[r for r in signals if (r["device_key"],r["signal_key"]) not in projected
                     and not r["signal_key"].startswith("bms_")]
-def parallel_snapshot(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_snapshot as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def annotate_freshness(sample, now_utc):
     if sample.get("ingest_source")=="rakurs_verified_decoder" and sample.get("quality")=="good":
         sample["register_verified"]=True
@@ -3673,21 +3378,6 @@ def annotate_freshness(sample, now_utc):
     else:
         sample["age_seconds"] = None
         sample["freshness_state"] = "unknown"
-def parallel_device_latest(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_device_latest as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_device_events(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_device_events as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_device_history(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_device_history as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 POLL_UID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
@@ -3825,11 +3515,6 @@ def latest_physical_read(device, now):
     return {"state":state,"last_poll":serialize(last),
             "age_seconds":int(age) if age is not None and age>=0 else None,
             "freshness_state":freshness}
-def parallel_live_health(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_live_health as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def archived_candidate_review(device, cycle_id):
     """Reconstruct an exact V64 cycle from MySQL and verify saved fingerprints."""
     from .register_decoder import candidate_cycle_review, plan_candidate_reads
@@ -3891,21 +3576,6 @@ def archived_candidate_review(device, cycle_id):
             raise ValueError("Archived capture fingerprint mismatch")
         polls.append(payload)
     return candidate_cycle_review(polls)
-def parallel_candidate_review(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_candidate_review as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_wide_review(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_wide_review as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_live_polls(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_live_polls as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def latest_raw_register_rows(device_id):
     # The catalog bounds the number of indexed point lookups regardless of
     # archive age. Each lookup retains its own observation timestamp.
@@ -3929,26 +3599,6 @@ def latest_raw_register_rows(device_id):
         "ORDER BY r.observed_at_utc DESC,r.poll_id DESC,r.frame_id DESC LIMIT 1) AS latest ON TRUE "
         "ORDER BY latest.function_code,latest.register_address",
         (catalog,device_id))
-def parallel_raw_latest(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_raw_latest as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_live_raw(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_live_raw as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_live_bits(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_live_bits as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-def parallel_live_frames(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_live_frames as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 # Site-specific explanations, not new decoder rules. Coverage remains an
 # evidence partition; applicability is a separate, non-destructive annotation.
 MODBUS_GROUP_UK={
@@ -4040,11 +3690,6 @@ def annotate_modbus_availability(data,device):
         row["missing_reason_uk"]=label
         counts[code]=counts.get(code,0)+1
     return counts
-def parallel_device_modbus(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .parallel_blueprint import parallel_device_modbus as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def modbus_inventory_response(device, selected):
     """Both register views use the same underlying device and annotation contract."""
     from .archive_integrity import address_inventory, register_policy_report
@@ -4060,11 +3705,6 @@ def modbus_inventory_response(device, selected):
         fields=data,count=len(data),coverage=coverage,missing_reasons=reasons,
         catalog=modbus_catalog_counts(data),address_inventory=inventory,register_policy=policy,
         verified_only=False,aggregate_verified=False,aggregation_verified=False)))
-def modbus_extended_day(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .archive_modbus_blueprint import modbus_extended_day as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 def latest_modbus_fields(device_id,*,field_key=None):
     """Indexed exact latest-row lookup; preserve legacy records but label provenance.
 
@@ -4208,11 +3848,6 @@ def grid_protection_comparisons(slots):
         result[key] = dict(state=("equal" if a["value"] == b["value"] else "different") if fresh else "unavailable",
                            capture_skew_seconds=abs((a["observed_at_utc"]-b["observed_at_utc"]).total_seconds()) if fresh else None)
     return result
-def grid_protection_settings(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .grid_load_blueprint import grid_protection_settings as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 # Exact commissioned field addresses, not an alternative source of live status.
 DEVICE_DIAGNOSTIC_FIELDS = {
     "p3_0001": ([0], None, "text"),
@@ -4328,11 +3963,6 @@ def device_diagnostic_fields(records, device, scope):
                     observed_at_utc=r["observed_at_utc"],frame_id=r["evidence_frame_id"],
                     poll_id=r["evidence_poll_id"],mapping_revision=r["evidence_mapping_revision"])
     return result
-def device_diagnostics(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .archive_modbus_blueprint import device_diagnostics as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 # TOU is an observed configuration, not a forecast of grid availability.
 TOU_SETTINGS_KEYS = tuple(f"p3_{n:04d}" for n in (17,21,27,28,29,33,34,35,43,45,46,47,48,*range(65,96),161))
 TOU_BMS_KEYS = tuple(f"p3_{n:04d}" for n in range(113,126))
@@ -4455,12 +4085,6 @@ def tou_archive_report():
         "clock_verified":False,"physical_limits_verified":False,"control_commands":False,
         "grid_availability_verified":False,"scenario_reserve_candidate_pct":reserve,
         "setting_pairs":comparisons,"physical_capacity_verified":False}
-def battery_tou_settings(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .battery_blueprint import battery_tou_settings as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
-
 def modbus_coverage(data):
     result=dict(catalog=len(data),active=0,verified=0,fresh=0,archived=0,unverified=0,missing=0,active_without_evidence=0)
     for row in data:
@@ -4490,11 +4114,6 @@ def modbus_catalog_counts(fields):
         if isinstance(value,list):
             addresses.update(n for n in value if type(n) is int and 0<=n<=65535)
     return {"field_count":len(fields),"unique_field_addresses":len(addresses)}
-def modbus_fields(*args, **kwargs):
-    """Compatibility entry point for legacy direct unit tests."""
-    from .archive_modbus_blueprint import modbus_fields as blueprint_handler
-    return blueprint_handler(*args, **kwargs)
-
 # Administrative configuration writes are restricted to dedicated config
 # tables; the web service never writes measurement or Modbus register tables.
 from .config_api import register as register_config_api

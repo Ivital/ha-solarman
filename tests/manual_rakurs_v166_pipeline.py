@@ -45,6 +45,7 @@ def monitor_preview(monitor):
 
 
 def measure_handler(web, verify, day):
+    from standalone import parallel_blueprint as parallel_routes
     # No network or login. Each wrapped loader runs exactly once per original call.
     query = {"date": day, "alignment":"bounded-v1", "diagnostics":"context-v1"}
     telemetry = web.telemetry_observations
@@ -70,7 +71,7 @@ def measure_handler(web, verify, day):
          patch.object(web, "timed_stage", timed), \
          patch.object(web, "telemetry_observations", lambda: timed("telemetry",telemetry)):
         start = perf_counter()
-        response = web.parallel_anomalies()
+        response = parallel_routes.parallel_anomalies()
         ms = round((perf_counter()-start)*1000)
         report = response.get_json()
         emit("HANDLER", date=day, http=response.status_code, elapsed_ms=ms,
@@ -87,7 +88,7 @@ def measure_handler(web, verify, day):
 def main():
     root = Path(__file__).resolve().parents[1]
     sys.path[:0] = ["/opt/rakurs", str(root/"tests")]
-    from standalone import app as web
+    from standalone import app as web, parallel_blueprint as parallel_routes
     from manual_rakurs_v173_pv_screen import verify
     spec = importlib.util.spec_from_file_location("standalone.preview_monitor",
         root/"deploy/rakurs/standalone/alert_monitor.py")

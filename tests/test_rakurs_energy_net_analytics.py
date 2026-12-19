@@ -7,7 +7,7 @@ from unittest.mock import MagicMock,patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
 from standalone import energy_net_analytics as m, energy_common_window as common
-from standalone import app as web, energy_period_api as period_api
+from standalone import app as web, energy_period_api as period_api, battery_blueprint as battery_routes
 
 T=datetime(2026,12,6)
 END=T+timedelta(hours=1)
@@ -94,7 +94,7 @@ class NetAnalyticsTests(unittest.TestCase):
              patch.object(period_api,"load_period",return_value={"state":"estimated","source":"stored_daily_rollups"}) as load_period:
             for period,opt_in in (("day",False),("month",True),("year",True),("day",True)):
                 with web.app.test_request_context("/api/v1/battery/analytics?date=2026-12-06&period="+period+("&net=1" if opt_in else "")):
-                    r=web.battery_analytics().get_json()
+                    r=battery_routes.battery_analytics().get_json()
                     self.assertEqual(r["counter_scope"],"single_device_report")
                     self.assertFalse(r["aggregation_verified"])
                     self.assertIsNone(r["system_equivalent_full_cycles"])
@@ -108,7 +108,7 @@ class NetAnalyticsTests(unittest.TestCase):
             self.assertEqual([c.args[3] for c in load_period.call_args_list],["month","year"])
             load.side_effect=TimeoutError("test budget")
             with web.app.test_request_context("/api/v1/battery/analytics?date=2026-12-06&period=day&net=1"):
-                r=web.battery_analytics().get_json()
+                r=battery_routes.battery_analytics().get_json()
                 self.assertEqual(r["common_energy_estimate"]["state"],"unavailable")
                 self.assertIsNone(r["summary"]["charge_kwh"])
 
