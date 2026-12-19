@@ -1,0 +1,605 @@
+"""Weather and PV Blueprint for the standalone RAKURS API
+
+Route implementations remain contract-compatible with app.py while HTTP
+ownership moves into this domain Blueprint.
+"""
+from __future__ import annotations
+
+from flask import Blueprint
+from .app import *
+
+
+_HANDLER_NAMES = frozenset((
+    "solar_calendar",
+    "weather_source_status",
+    "weather_history",
+    "solar_resource",
+    "pv_engineering_profile",
+    "solar_poa",
+    "solar_poa_optimize",
+    "solar_pv_comparison",
+    "solar_pv_topology_history",
+    "solar_poa_multiyear",
+    "solar_poa_compare",
+    "independent_pv_forecast_accuracy",
+    "independent_pv_forecast",
+    "solar_forecast",
+    "history_range"
+))
+blueprint = Blueprint("rakurs_weather_pv_api", __name__)
+
+
+def _sync_domain_helpers():
+    """Use current app-level helpers so direct tests can monkeypatch them."""
+    from . import app as legacy_app
+
+    for name in tuple(globals()):
+        if name in _HANDLER_NAMES or name in {
+            "blueprint",
+            "register",
+            "_sync_domain_helpers",
+            "_domain_route",
+        }:
+            continue
+        if name in vars(legacy_app):
+            globals()[name] = getattr(legacy_app, name)
+
+
+def _domain_route(name):
+    def dispatch(*args, **kwargs):
+        _sync_domain_helpers()
+        return globals()[name](*args, **kwargs)
+
+    dispatch.__name__ = name
+    return dispatch
+
+
+def solar_calendar():
+    month = request.args.get("month", "")
+    if not re.fullmatch(r"(?:19|20)\d{2}-(?:0[1-9]|1[0-2])", month):
+        abort(400, description="Некоректний місяць")
+    zone = ZoneInfo("Europe/Kyiv")
+    opening = datetime.strptime(month, "%Y-%m").replace(tzinfo=zone)
+    following = (opening + timedelta(days=32)).replace(day=1)
+    devices = parallel_registered_devices()
+    ids = tuple(d["id"] for d in devices)
+    days = {}
+    now=datetime.now(timezone.utc).replace(tzinfo=None)
+    if ids:
+        # UTC hour buckets remain distinct during the autumn clock change.
+        utc_bounds = tuple(d.astimezone(timezone.utc).replace(tzinfo=None) for d in (opening, following))
+        hourly = rows(
+            "WITH ranked AS (SELECT m.device_id,m.observed_at_utc,m.value_decimal,"
+            "ROW_NUMBER() OVER (PARTITION BY m.device_id,DATE(m.observed_at_utc),"
+            "HOUR(m.observed_at_utc) ORDER BY m.observed_at_utc DESC) AS ordinal "
+            "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+            "WHERE s.signal_key='pv_energy_today' AND m.quality='good' AND m.value_decimal>=0 "
+            "AND m.observed_at_utc >= %s AND m.observed_at_utc < %s AND m.observed_at_utc <= %s AND m.device_id IN ("
+            + ",".join(["%s"]*len(ids)) + ")) SELECT device_id,observed_at_utc,value_decimal "
+            "FROM ranked WHERE ordinal=1 ORDER BY observed_at_utc", utc_bounds + (now,) + ids)
+        slots = {d["id"]:str(d["slot_no"]) for d in devices}
+        for row in hourly:
+            local_day = row["observed_at_utc"].replace(tzinfo=timezone.utc).astimezone(zone).date().isoformat()
+            item = days.setdefault(local_day, {}).setdefault(slots[row["device_id"]], {"hours":0})
+            item["hours"] += 1
+            item["kwh"] = row["value_decimal"]
+            item["last_at_utc"] = row["observed_at_utc"]
+    # Historical specific yield depends on confirmed physical DC capacity,
+    # not on permission to send coordinates to an external weather provider.
+    from .pv_profile import load as load_profile
+    try:
+        profile = load_profile()
+    except (OSError, ValueError, TypeError, KeyError):
+        profile = None
+    kwp = {str(a["slot"]):a["kwp"] for a in (profile or {}).get("arrays", [])
+           if "kwp" in a["confirmed"] and a["kwp"] is not None}
+    from .pv_profile import load_topology,topology_summary
+    try:
+        topology=load_topology()
+        if topology is not None:
+            kwp={str(i["slot"]):i["kwp"] for i in topology_summary(topology)["inverters"] if i["kwp"]>0}
+    except (OSError,ValueError,TypeError,KeyError):
+        kwp={}
+    coverage={}
+    for i in range((following.date()-opening.date()).days):
+        local=opening+timedelta(days=i)
+        lo=local.astimezone(timezone.utc).replace(tzinfo=None)
+        hi=(local+timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
+        key=local.date().isoformat()
+        expected=int((hi-lo).total_seconds()/3600)
+        elapsed=max(0,min(expected,int((now-lo).total_seconds()//3600)))
+        row=days.get(key,{})
+        # A present partial UTC hour is not a completed hour.
+        slots={}
+        for slot in ("1","2"):
+            r=row.get(slot,{})
+            last=r.get("last_at_utc")
+            active=last is not None and last.replace(minute=0,second=0,microsecond=0)+timedelta(hours=1)>now
+            count=max(0,r.get("hours",0)-int(active))
+            slots[slot]={"recorded_completed_hours":count,"missing_completed_hours":max(0,elapsed-count)}
+        state="future" if lo>now else "ongoing" if now<hi else "complete" if all(x["recorded_completed_hours"]==expected for x in slots.values()) else "missing" if not row else "partial"
+        coverage[key]={"state":state,"calendar_hours":expected,"completed_hours":elapsed,"slots":slots}
+    return jsonify(serialize({"days":days,"kwp":kwp,"coverage":coverage,"as_of_utc":now,
+        "method":"latest_daily_counter_observation_v1","physical_energy_verified":False}))
+
+def weather_source_status():
+    from .weather_status import report
+    from .pv_forecast import forecast_readiness,peek_forecast,load_config as load_pv_config
+    result=report()
+    result["pv_forecast_readiness"]=forecast_readiness()
+    forecast=peek_forecast()
+    try:
+        config=load_pv_config()
+        provider=config.get("provider") if config else None
+    except (OSError,ValueError,TypeError,KeyError):
+        provider=None
+    # Never return configuration, credentials or raw payloads.
+    result["pv_forecast"]={k:forecast.get(k) for k in ("state","provider","common_hours","complete","updated_at_utc","model_cycle_utc","cache_age_seconds","refresh_error")}
+    result["pv_forecast"]["configured_provider"]=provider
+    result["pv_forecast"]["provider_requests"]=False
+    return jsonify(result)
+
+def weather_history():
+    import sqlite3
+    from .weather_history import report
+    period=request.args.get("period","day")
+    raw=request.args.get("date","")
+    try:
+        if period not in {"day","month","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("Invalid period or date")
+        day=datetime.strptime(raw,"%Y-%m-%d").date()
+        if not 2025<=day.year<=2100:
+            raise ValueError("Invalid year")
+    except ValueError:
+        abort(400,description="Некоректна дата погодного архіву")
+    try:
+        return jsonify(report(day,period))
+    except (OSError,ValueError,sqlite3.Error):
+        return jsonify({"state":"unavailable","source":"NASA POWER","buckets":[]})
+
+def solar_resource():
+    import sqlite3
+    from .solar_resource import report
+    period=request.args.get("period","day")
+    raw=request.args.get("date","")
+    try:
+        if period not in {"day","month","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("Invalid period or date")
+        day=datetime.strptime(raw,"%Y-%m-%d").date()
+        if not 2025<=day.year<=2100:
+            raise ValueError("Invalid year")
+    except ValueError:
+        abort(400,description="Некоректна дата сонячного архіву")
+    try:
+        return jsonify(report(day,period))
+    except (OSError,ValueError,sqlite3.Error):
+        return jsonify({"state":"unavailable","buckets":[]})
+
+def pv_engineering_profile():
+    from .pv_profile import public_profile
+    return jsonify(public_profile())
+
+def solar_poa():
+    import sqlite3
+    from .solar_resource import scenario_parameters,scenario_report
+    period=request.args.get("period","day")
+    raw=request.args.get("date","")
+    try:
+        if period not in {"day","month","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("Invalid period or date")
+        day=datetime.strptime(raw,"%Y-%m-%d").date()
+        if not 2025<=day.year<=2100:
+            raise ValueError("Invalid year")
+        from .pv_profile import arguments
+        args=arguments(request.args)
+        if args.get("basis")=="geometry_plane":
+            from .solar_resource import optimization_parameters
+            params=optimization_parameters(args)
+        else:
+            params=scenario_parameters(args)
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри сонячного сценарію")
+    try:
+        return jsonify(scenario_report(day,period,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","buckets":[]})
+
+def solar_poa_optimize():
+    import sqlite3
+    from .solar_resource import optimization_parameters,optimization_report
+    period=request.args.get("period","month")
+    raw=request.args.get("date","")
+    try:
+        if period not in {"month","season","year"} or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):
+            raise ValueError("Invalid period or date")
+        day=datetime.strptime(raw,"%Y-%m-%d").date()
+        if not 2025<=day.year<=2100:
+            raise ValueError("Invalid year")
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри оптимізації нахилу")
+    try:
+        return jsonify(optimization_report(day,period,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","arrays":[]})
+
+def solar_pv_comparison():
+    import sqlite3
+    from .solar_resource import optimization_parameters,hourly_potential
+    from .pv_profile import arguments
+    day,period=energy_profile_request()
+    try:
+        if day.year<2025:raise ValueError("year")
+        params=optimization_parameters(arguments(request.args))
+    except (OSError,ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри сценарію PV")
+    buckets=profile_bounds(day,period)
+    lo=int(buckets[0][0].replace(tzinfo=timezone.utc).timestamp())
+    hi=int(buckets[-1][1].replace(tzinfo=timezone.utc).timestamp())
+    cutoff=datetime.now(timezone.utc).replace(tzinfo=None) if request.args.get("coverage")=="completed-v1" else None
+    resource_state="available"
+    try:potential=hourly_potential(lo,hi,params)
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        if cutoff is None:return jsonify({"state":"unavailable","buckets":[]})
+        potential={}
+        resource_state="unavailable"
+    # Geometry plane IDs are not physical device IDs.
+    from .pv_profile import load_topology,inverter_potential
+    try:
+        topology=load_topology()
+        if topology is not None:
+            if request.args.get("basis")!="geometry_plane":
+                abort(400,description="Потрібна явна геометрична модель PV")
+            params,potential=inverter_potential(topology,params,potential)
+        elif request.args.get("basis")=="geometry_plane":
+            abort(400,description="Фізична топологія PV не налаштована")
+    except (OSError,ValueError,TypeError,KeyError):
+        abort(400,description="Для порівняння потрібні паспортні DC потужності площин без AC-лімітів площин")
+    devices=parallel_registered_devices()
+    counters={}
+    read=hourly_counter_rows if period=="day" else profile_counter_rows
+    for d in devices:
+        for r in read(d["id"],["pv_energy_total"],buckets):
+            counters[(d["id"],int(r["bucket"]))]=r
+    return jsonify(serialize({"period":period,"date":day.date().isoformat(),
+        **({"resource_state":resource_state} if cutoff is not None else {}),
+        **pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=cutoff)}))
+
+def solar_pv_topology_history():
+    """Fixed installed-topology reference; separate from editable scenarios."""
+    import sqlite3
+    from . import pv_topology_forecast as tf, pv_profile as pv, solar_forecast as weather
+    day,period=energy_profile_request()
+    if period!="day" or day.year<2025:
+        abort(400,description="Фізична модель PV: лише доба від 2025 року")
+    buckets=profile_bounds(day,"day")
+    cutoff=datetime.now(timezone.utc).replace(tzinfo=None)
+    completed=[b for b in buckets if b[1]<=cutoff]
+    base={"date":day.date().isoformat(),"period":"day","calendar_hours":len(buckets),
+          "completed_hours":len(completed),"future_or_ongoing_hours":len(buckets)-len(completed),
+          "model_basis":"physical_topology","physical_boundary_verified":False,
+          "actual_mppt_energy_verified":False,"archive_provenance_verified":False,
+          "provider_requests":False}
+    if not completed:
+        return jsonify({**base,"state":"unavailable","reason":"no_completed_hours","hours":[],"tracker_summary":[]})
+    lo=int(completed[0][0].replace(tzinfo=timezone.utc).timestamp())
+    hi=int(completed[-1][1].replace(tzinfo=timezone.utc).timestamp())
+    try:
+        topology,profile,site=pv.load_topology(),pv.load(),weather.load_config()
+        if topology is None or profile is None or site is None:
+            return jsonify({**base,"state":"unavailable","reason":"configuration_missing","hours":[],"tracker_summary":[]})
+        report=tf.historical_model(topology,profile,site,lo,hi)
+    except (OSError,ValueError,TypeError,sqlite3.Error,KeyError,ArithmeticError):
+        return jsonify({**base,"state":"unavailable","reason":"resource_or_configuration_invalid","hours":[],"tracker_summary":[]})
+    # Preserve per-inverter counter comparison separately from DC model.
+    # No estimated MPPT energy is ever relabelled as measured output.
+    comparison=None
+    if report["state"]=="available":
+        summary=pv.topology_summary(topology)
+        params={"arrays":[{"slot":a["slot"],"kwp":a["kwp"]} for a in summary["inverters"]],
+                "thermal":True,"basis":"physical_inverter","power_scope":"dc_pv_potential"}
+        potential={}
+        for h in report["hours"]:
+            if h["state"]!="available":continue
+            stamp=int(datetime.fromisoformat(h["start_utc"].replace("Z","+00:00")).timestamp())
+            planes={p["plane"]:p["poa_wh_m2"] for p in h["planes"]}
+            potential[stamp]={}
+            for inv in h["inverters"]:
+                slot=inv["slot"];kwp=params["arrays"][slot-1]["kwp"]
+                poa=sum(planes[t["plane"]]*t["kwp"] for t in h["trackers"] if t["slot"]==slot)/kwp
+                energy=inv["estimated_kwh"]
+                potential[stamp][slot]={"poa_wh_m2":poa,"specific_kwh_kwp":energy/kwp,"scenario_kwh":energy}
+        try:
+            devices=parallel_registered_devices()
+            counters={}
+            for r in hourly_counter_batch_rows([(d["id"],["pv_energy_total"]) for d in devices],completed):
+                counters[(r["device_id"],int(r["bucket"]))]=r
+            comparison=pv_resource_comparison(completed,devices,counters,potential,params,cutoff=cutoff)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            LOGGER.warning("Physical PV historical counter comparison unavailable")
+    return jsonify(serialize({**base,**report,"counter_comparison":comparison}))
+
+def solar_poa_multiyear():
+    import sqlite3
+    from .solar_resource import optimization_parameters,multiyear_optimization
+    try:
+        raw=request.args.get("years","")
+        if not re.fullmatch(r"[0-9]{4}(?:,[0-9]{4}){1,2}",raw):
+            raise ValueError("Invalid years")
+        years=list(map(int,raw.split(",")))
+        if years!=sorted(set(years)) or not all(2025<=y<=2100 for y in years):
+            raise ValueError("Invalid years")
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри багаторічної оптимізації")
+    try:
+        return jsonify(multiyear_optimization(years,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","arrays":[]})
+
+def solar_poa_compare():
+    import sqlite3
+    from .solar_resource import optimization_parameters,matched_year_report
+    try:
+        first=request.args.get("year","")
+        second=request.args.get("compare_year","")
+        if not re.fullmatch(r"[0-9]{4}",first) or not re.fullmatch(r"[0-9]{4}",second):
+            raise ValueError("Invalid comparison years")
+        years=int(first),int(second)
+        if not all(2025<=y<=2100 for y in years) or years[0]==years[1]:
+            raise ValueError("Invalid comparison years")
+        from .pv_profile import arguments
+        params=optimization_parameters(arguments(request.args))
+    except (ValueError,TypeError,OverflowError):
+        abort(400,description="Некоректні параметри міжрічного порівняння")
+    try:
+        return jsonify(matched_year_report(*years,params))
+    except (OSError,ValueError,sqlite3.Error,KeyError):
+        return jsonify({"state":"unavailable","years":list(years)})
+
+def independent_pv_forecast_accuracy():
+    from .pv_forecast import forecast_history_details,LEAD_BANDS
+    day,period=energy_profile_request()
+    if period!="day":abort(400,description="Оцінка прогнозу: лише доба")
+    now=datetime.now(timezone.utc).timestamp()
+    lead_band=request.args.get("lead_band","all")
+    if lead_band not in LEAD_BANDS:abort(400,description="Некоректний горизонт прогнозу")
+    days=request.args.get("days","1")
+    if days not in ("1","7"):abort(400,description="Оцінка прогнозу: 1 або 7 діб")
+    days=int(days)
+    first=day-timedelta(days=days-1)
+    state,predictions,diagnostics=forecast_history_details(now,lead_band=lead_band)
+    buckets=[b for i in range(days) for b in profile_bounds(first+timedelta(days=i),"day")]
+    devices=parallel_registered_devices() if predictions else []
+    counters={}
+    if any((slot,int(lo.replace(tzinfo=timezone.utc).timestamp())) in predictions for slot in (1,2) for lo,_,_,_ in buckets):
+        for d in devices:
+            for r in hourly_counter_rows(d["id"],["pv_energy_total"],buckets):
+                counters[(d["id"],int(r["bucket"]))]=r
+    from .solar_forecast import load_config as load_site_config
+    try:
+        site=load_site_config()
+        location=(site["latitude"],site["longitude"]) if site else None
+    except (OSError,ValueError,TypeError,KeyError):
+        location=None
+    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band,diagnostics,location)
+    return jsonify(serialize({"date":day.date().isoformat(),"from_date":first.date().isoformat(),
+        "days":days,"history_state":state,"history_diagnostics":diagnostics,**report}))
+
+def independent_pv_forecast():
+    from .pv_forecast import forecast, peek_forecast
+    if request.args.get("cached") == "1":
+        # Overview consumes only the existing scheduled publication; no provider
+        # refresh, cache lock or cache write is allowed on this request.
+        result = peek_forecast()
+        return jsonify({**result, "arrays": result.get("arrays", [])})
+    return jsonify(forecast())
+
+def solar_forecast():
+    from .solar_forecast import forecast
+    return jsonify(forecast())
+
+def history_range():
+    """Bounded historical export, preserving the selected Deye device."""
+    key = checked_key()
+    start = checked_utc("start")
+    end = checked_utc("end")
+    seconds = (end-start).total_seconds()
+    if seconds <= 0 or seconds > 31*86400:
+        abort(400, description="Діапазон має бути 1 секунда — 31 доба")
+    if request.args.get("net")=="1" and request.args.get("method")=="paired-v1":
+        from .paired_history import load_history as load_paired_history, MAX_WINDOW
+        if key not in ("pv_power","battery_power","grid_power","load_power","battery_soc"):
+            abort(400,description="Непідтримуваний парний показник")
+        if end-start>MAX_WINDOW or any(request.args.get(k) for k in ("device","around","before")):
+            abort(400,description="Парний архів: до 10 хвилин, без вибору пристрою")
+        try:
+            report=load_paired_history(open_db,parallel_registered_devices(),start,end)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            LOGGER.warning("Paired history unavailable")
+            report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
+                    "points":[],"aggregation_verified":False,"physical_loss_verified":False}
+        return jsonify(serialize({"data_source":"mysql","signal_key":key,
+                                  "scope":"physical_paired_history",**report}))
+    if request.args.get("net")=="1":
+        from .common_power_history import load_history, MAX_WINDOW
+        if key not in ("pv_power","battery_power","grid_power","load_power"):
+            abort(400,description="Непідтримуваний спільний показник")
+        if end-start>MAX_WINDOW or any(request.args.get(k) for k in ("device","around","before")):
+            abort(400,description="Спільний архів: до 25 годин, без вибору окремого пристрою")
+        try:
+            if request.args.get("method")=="aligned-v1":
+                devices=parallel_registered_devices()
+                def live(lo,hi):
+                    return load_history(open_db,devices,lo,hi,aligned=True)
+                report=None
+                cache_file=os.environ.get("RAKURS_HISTORY_CACHE_FILE")
+                if cache_file:
+                    from .history_cache import cached_report,replay_events
+                    report=cached_report(cache_file,live,start,end,
+                                         one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"],
+                                         utc_grid=request.args.get("grid")=="utc5",
+                                         replay_probe=lambda a,b,t:replay_events(open_db,a,b,t))
+                if report is None:
+                    # A cache miss must preserve the requested UTC grid, too.
+                    report=(load_history(open_db,devices,start,end,aligned=True,utc_grid=True)
+                            if request.args.get("grid")=="utc5" else live(start,end))
+            else:
+                report=load_history(open_db,parallel_registered_devices(),start,end)
+        except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+            LOGGER.warning("Common power history unavailable")
+            report={"state":"unavailable","reason":"archive_read_or_budget_unavailable",
+                    "buckets":[],"estimated":True,"aggregation_verified":False,
+                    "physical_loss_verified":False}
+        payload=serialize({"data_source":"mysql","signal_key":key,
+                           "scope":"common_eight_stream_history",**report})
+        if request.args.get("method")=="aligned-v1" and request.args.get("format")=="common-compact-v1":
+            payload=timed_stage("commonpack",compact_common_history,payload)
+        return jsonify(payload)
+    timeline = request.args.get("purpose") == "state-timeline-v1"
+    if timeline and (seconds > 7*86400+0.001 or request.args.get("around") or request.args.get("resolution") or request.args.get("net")):
+        abort(400,description="Історія станів: сирі записи, до 7 діб")
+    page_size = 5000 if timeline else MAX_HISTORY
+    around=checked_utc("around") if request.args.get("around") else None
+    before=checked_utc("before") if request.args.get("before") else None
+    if before is not None and not start<before<=end:
+        abort(400,description="Некоректний курсор архіву")
+    if around is not None and (before is not None or not start<=around<=end):
+        abort(400,description="Некоректний центр архіву")
+    if key in FIELD_HISTORY_KEYS:
+        return jsonify({"data_source":"mysql",**field_history_payload(
+            field_history_device(),key,start,end,auto=request.args.get("resolution")=="auto" and before is None,
+            before=before,around=around,page_size=page_size)})
+    selected = selected_overview_device_id()
+    if selected is None:
+        return jsonify({"data_source":"mysql","signal_key":key,
+                        "points":[],"truncated":False})
+    if around is not None:
+        at = around
+        sql = ("SELECT m.observed_at_utc,m.value_decimal,m.quality,s.unit,m.ingest_source FROM rakurs_samples m "
+               "JOIN rakurs_signals s ON s.id=m.signal_id WHERE m.device_id=%s AND s.signal_key=%s ")
+        preceding = rows(sql+"AND m.observed_at_utc BETWEEN %s AND %s AND m.observed_at_utc<=%s "
+                         "ORDER BY m.observed_at_utc DESC LIMIT 4",(selected,key,start,end,at))
+        following = rows(sql+"AND m.observed_at_utc BETWEEN %s AND %s AND m.observed_at_utc>%s "
+                         "ORDER BY m.observed_at_utc LIMIT 3",(selected,key,start,end,at))
+        return jsonify({"data_source":"mysql","signal_key":key,"primary_device_id":selected,
+                        "start":serialize(start),"end":serialize(end),"resolution":"raw_neighbors",
+                        "points":serialize(preceding[::-1]+following)})
+    if request.args.get("resolution") == "auto" and before is None:
+        return jsonify({"data_source":"mysql","signal_key":key,"primary_device_id":selected,
+                        **chart_payload(selected,key,start,end)})
+    data=rows(
+        "SELECT m.observed_at_utc,m.value_decimal,m.raw_value,m.quality,s.unit,m.ingest_source "
+        "FROM rakurs_samples AS m "
+        "JOIN rakurs_signals AS s ON s.id=m.signal_id "
+        "WHERE m.device_id=%s AND s.signal_key=%s "
+        "AND m.observed_at_utc >= %s AND m.observed_at_utc <= %s "
+        + ("AND m.observed_at_utc < %s " if before is not None else "") +
+        "ORDER BY m.observed_at_utc DESC LIMIT %s",
+        (selected,key,start,end)+((before,) if before is not None else ())+(page_size+1,))
+    truncated=len(data)>page_size
+    result=data[:page_size]
+    result.reverse()
+    return jsonify({"data_source":"mysql","signal_key":key,
+                    "points":serialize(result),"truncated":truncated,
+                    "next_before":serialize(result[0]["observed_at_utc"]) if truncated and result else None,
+                    "primary_device_id":selected,
+                    "start":serialize(start),"end":serialize(end)})
+
+
+blueprint.add_url_rule(
+    "/api/v1/solar/calendar",
+    endpoint="solar_calendar",
+    view_func=_domain_route("solar_calendar"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/status",
+    endpoint="weather_source_status",
+    view_func=_domain_route("weather_source_status"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/history",
+    endpoint="weather_history",
+    view_func=_domain_route("weather_history"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/solar",
+    endpoint="solar_resource",
+    view_func=_domain_route("solar_resource"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/pv-profile",
+    endpoint="pv_engineering_profile",
+    view_func=_domain_route("pv_engineering_profile"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/poa",
+    endpoint="solar_poa",
+    view_func=_domain_route("solar_poa"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/poa/optimize",
+    endpoint="solar_poa_optimize",
+    view_func=_domain_route("solar_poa_optimize"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/pv-comparison",
+    endpoint="solar_pv_comparison",
+    view_func=_domain_route("solar_pv_comparison"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/pv-topology-history",
+    endpoint="solar_pv_topology_history",
+    view_func=_domain_route("solar_pv_topology_history"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/poa/multiyear",
+    endpoint="solar_poa_multiyear",
+    view_func=_domain_route("solar_poa_multiyear"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/poa/compare",
+    endpoint="solar_poa_compare",
+    view_func=_domain_route("solar_poa_compare"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/pv-forecast/accuracy",
+    endpoint="independent_pv_forecast_accuracy",
+    view_func=_domain_route("independent_pv_forecast_accuracy"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/pv-forecast",
+    endpoint="independent_pv_forecast",
+    view_func=_domain_route("independent_pv_forecast"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/solar-forecast",
+    endpoint="solar_forecast",
+    view_func=_domain_route("solar_forecast"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/history/range",
+    endpoint="history_range",
+    view_func=_domain_route("history_range"),
+    methods=["GET"],
+)
+
+
+def register(app):
+    app.register_blueprint(blueprint)
