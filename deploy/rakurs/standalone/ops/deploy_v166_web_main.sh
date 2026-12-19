@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Web manifest plus exact reviewed monitor transitions. No other worker changes.
+# Web manifest plus exact reviewed monitor and HTTPS-header transitions. No other worker changes.
 set -Eeuo pipefail
 umask 077
 PREFIX=deploy/rakurs/standalone
@@ -40,8 +40,17 @@ load_plan(){
     MONITOR=0
     INCIDENT_STORE=0
     NEW_FILES=()
+    PROXY_FILES=()
     for entry in "${FILES[@]}"; do
         case "$entry" in
+            alerts_events_blueprint.py|archive_modbus_blueprint.py|battery_blueprint.py|core_blueprint.py|domain_blueprints.py|grid_load_blueprint.py|parallel_blueprint.py|weather_pv_blueprint.py)
+                # Web-only Python modules. All additions must be regular tracked files.
+                if ! gituser cat-file -e "$BASE:$PREFIX/$entry" 2>/dev/null; then
+                    [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'A\t'"$PREFIX/$entry" ]]
+                    [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
+                    NEW_FILES+=("$entry")
+                    continue
+                fi ;;
             file_import.py)
                 if gituser cat-file -e "$BASE:$PREFIX/$entry" 2>/dev/null; then
                     [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'M\t'"$PREFIX/$entry" ]]
@@ -101,9 +110,11 @@ load_plan(){
             .github/workflows/rakurs-release-gate.yml)
                 # Reviewed frontend browser CI transition; repository-only,
                 # never installed into WEB/PUBLIC. Keep this exception exact.
-                [[ "$BASE" == 6b83f16aeade2622bc4f45469a16a0a9bf071e8e ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
-                [[ "$(gituser rev-parse "$target:$entry")" == 7f8fd09b05d0f7709cf9faffe7bacc75deca08d0 ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                case "$BASE:$(gituser rev-parse "$target:$entry")" in
+                    6b83f16aeade2622bc4f45469a16a0a9bf071e8e:7f8fd09b05d0f7709cf9faffe7bacc75deca08d0|92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e:09ae90c9d0292567ab828baaf418c1853d588b1b) ;;
+                    *) echo "OUT_OF_SCOPE=$entry"; exit 1 ;;
+                esac
                 echo "CI_ONLY_NOT_DEPLOYED=$entry"
                 continue ;;
             tools/ci_changed.py)
@@ -129,11 +140,41 @@ load_plan(){
                 [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 echo "OFFLINE_TOOL_NOT_DEPLOYED=$entry"
                 continue ;;
+            "$PREFIX/nginx-standalone.conf"|"$PREFIX/nginx-standalone-static.conf")
+                # Exact HSTS-only template transition. Select the installed vhost
+                # by its baseline bytes before touching it; never install two vhosts.
+                [[ "$BASE" == 92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
+                case "$entry" in
+                    "$PREFIX/nginx-standalone.conf")
+                        [[ "$(gituser rev-parse "$BASE:$entry")" == 082f4f6d858030fd0aaa93e729624d3b56fefd66 ]]
+                        expected_blob=187ef468ebae4da8f1b52456c87b522a29437eab ;;
+                    "$PREFIX/nginx-standalone-static.conf")
+                        [[ "$(gituser rev-parse "$BASE:$entry")" == 4e80b83607d9a6807742238b64be26dddabb4d37 ]]
+                        expected_blob=bca7f0e846747559989df308c23acf50f7bb74b4 ;;
+                esac
+                [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                PROXY_FILES+=("${entry#"$PREFIX/"}")
+                continue ;;
+            "$PREFIX/audit_unified_mysql_readonly.sh"|"$PREFIX/deploy_parallel_ui.sh"|"$PREFIX/ops/runtime-layout.json"|"$PREFIX/parallel_release_manifest.txt")
+                # These reviewed inventory and installer changes are repository-only.
+                [[ "$BASE" == 92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
+                case "$entry" in
+                    "$PREFIX/audit_unified_mysql_readonly.sh") expected_blob=b332af883ec5cf4deacd9c70c0316512a3f71a08 ;;
+                    "$PREFIX/deploy_parallel_ui.sh") expected_blob=65330df43bd6f2b378567d345bd79b401f22bc26 ;;
+                    "$PREFIX/ops/runtime-layout.json") expected_blob=58252e3158698cd5346c7d5d6c5be9102b101aab ;;
+                    "$PREFIX/parallel_release_manifest.txt") expected_blob=dc2d1b36618fd4258d7dbb31b8b5e0cd03e51016 ;;
+                esac
+                [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                echo "REPO_ONLY_NOT_DEPLOYED=$entry"
+                continue ;;
             "$PREFIX/ops/prepare_file_import.sh"|"$PREFIX/release_manifest.txt"|"$PREFIX/import_schema.sql"|"$PREFIX/requirements.txt"|docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service") continue ;;
         esac
         [[ "$entry" == "$PREFIX/"* ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
         printf '%s\n' "${FILES[@]}" | grep -Fxq "${entry#"$PREFIX/"}" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
     done
+    [[ ${#PROXY_FILES[@]} == 0 || ${#PROXY_FILES[@]} == 2 ]]
     # All three app aliases must be updated together.
     local a count=0
     for a in app-parallel-twin-20261125.js app.js app-stable-20261124.js; do
@@ -141,6 +182,21 @@ load_plan(){
     done
     [[ "$count" == 0 || "$count" == 3 ]]
 }
+
+# Read-only preflight for the exact Git manifest; no sudo, services or MySQL.
+if [[ "${1:-}" == --check-plan ]]; then
+    [[ $# == 2 ]]
+    EXPECTED=$2
+    sha_ok "$EXPECTED"
+    REPO=$(git rev-parse --show-toplevel)
+    gituser(){ git -C "$REPO" "$@"; }
+    load_plan "$EXPECTED"
+    printf 'WEB_FILE=%s\n' "${FILES[@]}"
+    if (("${#NEW_FILES[@]}")); then printf 'NEW_WEB_FILE=%s\n' "${NEW_FILES[@]}"; fi
+    if (("${#PROXY_FILES[@]}")); then printf 'PROXY_TEMPLATE=%s\n' "${PROXY_FILES[@]}"; fi
+    echo WEB_RELEASE_PLAN=PASS
+    exit 0
+fi
 
 if [[ "${1:-}" != --root ]]; then
     EXPECTED=${1:?Expected green main SHA}
@@ -191,6 +247,7 @@ fi
 REPO=$2 OPERATOR=$3 EXPECTED=$4
 sha_ok "$EXPECTED"
 WEB=/opt/rakurs/standalone PUBLIC=/var/www/rakurs-static
+VHOST=/etc/nginx/sites-available/rakurs-https.conf
 DOMAIN=rakurs.zakryttya.org.ua UNIT=rakurs-standalone.service
 UNITS=(rakurs-poller.service rakurs-decoder.service nginx.service rakurs-rollup.timer rakurs-site-rollup.timer rakurs-history-cache.timer)
 gituser(){ runuser -u "$OPERATOR" -- git -C "$REPO" "$@"; }
@@ -249,7 +306,16 @@ restore_monitor(){
 }
 PATHS=() ASSETS=()
 declare -A SOURCE INODE LINK_COUNT GROUP_FIRST
-identity(){ systemctl show "${UNITS[@]}" -p Id -p MainPID -p ExecMainStartTimestampMonotonic -p ActiveEnterTimestampMonotonic; }
+identity(){
+    # Reloading Nginx is allowed only for the pinned HSTS transition. Check
+    # its master PID and start timestamp, and keep all other identities exact.
+    if (("${#PROXY_FILES[@]}")); then
+        systemctl show rakurs-poller.service rakurs-decoder.service rakurs-rollup.timer rakurs-site-rollup.timer rakurs-history-cache.timer -p Id -p MainPID -p ExecMainStartTimestampMonotonic -p ActiveEnterTimestampMonotonic
+        systemctl show nginx.service -p Id -p MainPID -p ExecMainStartTimestampMonotonic
+    else
+        systemctl show "${UNITS[@]}" -p Id -p MainPID -p ExecMainStartTimestampMonotonic -p ActiveEnterTimestampMonotonic
+    fi
+}
 https(){ curl --noproxy '*' --resolve "$DOMAIN:443:127.0.0.1" --max-time 8 -sS "$@"; }
 http_status(){ https -o /dev/null -w '%{http_code}' "https://$DOMAIN/api/v1/status"; }
 ready(){
@@ -265,6 +331,18 @@ verify_http(){
         https -f "https://$DOMAIN/static/$f" -o "$WORK/http.tmp" || return 1
         cmp "$WORK/http.tmp" "$WORK/$version/static/$f" || return 1
         echo "HTTPS_MATCH=$f"
+    done
+}
+verify_hsts(){
+    local path status
+    for path in /login /api/v1/status /static/rakurs-v7.js; do
+        status=$(https -D "$WORK/hsts.headers" -o /dev/null -w '%{http_code}' "https://$DOMAIN$path") || return 1
+        case "$path:$status" in
+            /login:200|/api/v1/status:303|/api/v1/status:401|/static/rakurs-v7.js:200) ;;
+            *) echo "HSTS_UNEXPECTED_STATUS=$path:$status"; return 1 ;;
+        esac
+        tr -d '\r' < "$WORK/hsts.headers" | grep -Fxi 'Strict-Transport-Security: max-age=31536000' >/dev/null || return 1
+        echo "HSTS_MATCH=$path"
     done
 }
 verify_installed(){
@@ -295,8 +373,11 @@ restore(){
     for f in "${NEW_FILES[@]}"; do rm -f -- "$WEB/$f" || return 1; done
     rm -f -- "${PATHS[@]/#//}" &&
         tar -xpf "$BACKUP/files.tar" -C / &&
-        verify_installed base &&
-        systemctl start "$UNIT" && ready && verify_http base && [[ $monitor_rc == 0 ]]
+        verify_installed base || return 1
+    if (("${#PROXY_FILES[@]}")); then
+        nginx -t && systemctl reload nginx || return 1
+    fi
+    systemctl start "$UNIT" && ready && verify_http base && [[ $monitor_rc == 0 ]]
 }
 finish(){
     local rc=$?
@@ -339,6 +420,22 @@ for f in "${FILES[@]}"; do
             /var/lib/rakurs/.venv/bin/python -c 'import sys; p=sys.argv[1]; compile(open(p,"rb").read(),p,"exec")' "$WORK/new/$f" ;;
     esac
 done
+if (("${#PROXY_FILES[@]}")); then
+    [[ -f "$VHOST" && ! -L "$VHOST" && "$(realpath "$VHOST")" == "$VHOST" ]]
+    proxy_match=
+    for f in "${PROXY_FILES[@]}"; do
+        gituser show "$BASE:$PREFIX/$f" > "$WORK/base/$f"
+        gituser show "$EXPECTED:$PREFIX/$f" > "$WORK/new/$f"
+        if cmp -s "$WORK/base/$f" "$VHOST"; then
+            [[ -z "$proxy_match" ]]
+            proxy_match=$f
+        fi
+    done
+    [[ -n "$proxy_match" ]] || { echo UNRECOGNIZED_NGINX_BASELINE; exit 1; }
+    nginx -t
+    dst="${VHOST#/}"; PATHS+=("$dst"); SOURCE[$dst]=$proxy_match
+    echo "PROXY_BASELINE_TEMPLATE=$proxy_match"
+fi
 for dst in "${PATHS[@]}"; do
     [[ -f "/$dst" && ! -L "/$dst" && "$(realpath "/$dst")" == "/$dst" ]] || { echo "INVALID_BASELINE_PATH=/$dst"; exit 1; }
     cmp "$WORK/base/${SOURCE[$dst]}" "/$dst"
@@ -409,8 +506,14 @@ for dst in "${PATHS[@]}"; do
 done
 verify_installed new
 echo ALIASES_PRESERVED=PASS
+if (("${#PROXY_FILES[@]}")); then nginx -t; fi
 systemctl start "$UNIT"
 ready
+if (("${#PROXY_FILES[@]}")); then
+    systemctl reload nginx
+    ready
+    verify_hsts
+fi
 verify_http new
 if [[ $MONITOR == 1 ]]; then
     systemctl start "$ALERT_UNIT"
@@ -465,7 +568,12 @@ fi
 ARMED=0
 TIMER_PAUSED=0
 echo "RELEASE_ACCEPTED_SHA=$EXPECTED"
-echo POLLER_DECODER_NGINX_UNCHANGED=PASS
+if (("${#PROXY_FILES[@]}")); then
+    echo POLLER_DECODER_UNCHANGED=PASS
+    echo NGINX_HSTS_RELOAD=PASS
+else
+    echo POLLER_DECODER_NGINX_UNCHANGED=PASS
+fi
 echo MYSQL_WRITES=0
 echo MODBUS_COMMANDS_SENT=0
 echo V166_WEB_MAIN_DEPLOY=PASS

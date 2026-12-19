@@ -2,3 +2,11 @@ base=92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e
 app.py
 gen_history.py
 counter_calendar.py
+alerts_events_blueprint.py
+archive_modbus_blueprint.py
+battery_blueprint.py
+core_blueprint.py
+domain_blueprints.py
+grid_load_blueprint.py
+parallel_blueprint.py
+weather_pv_blueprint.py
