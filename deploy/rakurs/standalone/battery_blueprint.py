@@ -471,7 +471,7 @@ def _sync_battery_helpers():
     from . import app as legacy_app
 
     for name in (
-        "bms_archive_master", "checked_utc", "rows", "serialize",
+        "bms_archive_master", "checked_utc", "rows", "one", "serialize",
         "request", "abort", "jsonify", "selected_overview_device_id",
         "bms_latest_records", "module_sample_issue",
         "parallel_registered_devices",
