@@ -1,0 +1,297 @@
+"""Archive and Modbus Blueprint for the standalone RAKURS API
+
+Route implementations remain contract-compatible with app.py while HTTP
+ownership moves into this domain Blueprint.
+"""
+from __future__ import annotations
+
+from flask import Blueprint
+from .app import *
+
+
+_HANDLER_NAMES = frozenset((
+    "engineering_archive_export",
+    "archive_series_coverage_route",
+    "archive_gap_report",
+    "modbus_extended_day",
+    "device_diagnostics",
+    "modbus_fields"
+))
+blueprint = Blueprint("rakurs_archive_modbus_api", __name__)
+
+
+def _sync_domain_helpers():
+    """Use current app-level helpers so direct tests can monkeypatch them."""
+    from . import app as legacy_app
+
+    for name in tuple(globals()):
+        if name in _HANDLER_NAMES or name in {
+            "blueprint",
+            "register",
+            "_sync_domain_helpers",
+            "_domain_route",
+        }:
+            continue
+        if name in vars(legacy_app):
+            globals()[name] = getattr(legacy_app, name)
+
+
+def _domain_route(name):
+    def dispatch(*args, **kwargs):
+        _sync_domain_helpers()
+        return globals()[name](*args, **kwargs)
+
+    dispatch.__name__ = name
+    return dispatch
+
+
+def engineering_archive_export():
+    from flask import Response
+    if request.method!="GET":abort(405)
+    start,end=checked_utc("start"),checked_utc("end")
+    requested=request.args.getlist("s")
+    if (not start<end<=start+timedelta(days=31) or not 1<=len(requested)<=8
+            or len(set(requested))!=len(requested)):
+        abort(400,description="Експорт: 1–8 унікальних серій, до 31 доби")
+    pairs=[]
+    for item in requested:
+        parts=item.split("/")
+        if len(parts)!=2 or not all(KEY_RE.fullmatch(x) for x in parts):
+            abort(400,description="Некоректна архівна серія")
+        pairs.append(parts)
+    export_lock_fd=_acquire_engineering_export_lock()
+    if export_lock_fd is None:
+        abort(429,description="Інший інженерний експорт уже виконується")
+    # The WSGI response may outlive the Flask request/app context. The stream
+    # owns this dedicated connection and never reads via g.mysql.
+    db=None
+    released=False
+    def release():
+        nonlocal released
+        if released:
+            return
+        released=True
+        try:
+            if db is not None and db.open:
+                try:
+                    db.rollback()
+                except (pymysql.MySQLError,OSError):
+                    LOGGER.warning("Engineering export read-only rollback unavailable")
+                finally:
+                    try:
+                        if db.open:db.close()
+                    except (pymysql.MySQLError,OSError):
+                        LOGGER.warning("Engineering export connection close unavailable")
+        finally:
+            _release_engineering_export_lock(export_lock_fd)
+    def query(sql,params=(),single=False):
+        with db.cursor() as c:
+            c.execute(sql,params)
+            return c.fetchone() if single else list(c.fetchall())
+    def read_rows(sql,params=()):
+        return query(sql,params)
+    def read_one(sql,params=()):
+        return query(sql,params,True)
+    started=monotonic()
+    try:
+        db=open_db()
+        # Keep one consistent read-only snapshot for counts and cursor pages.
+        with db.cursor() as c:
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        devices={d["device_key"]:d for d in parallel_registered_devices(read_rows=read_rows)}
+        sources=[]
+        expected=0
+        def raw_where(device,key,before=None):
+            sql=(" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+                 "WHERE m.device_id=%s AND s.signal_key=%s AND m.observed_at_utc BETWEEN %s AND %s")
+            params=(device["id"],key,start,end)
+            if before is not None:
+                sql+=" AND m.observed_at_utc<%s"
+                params+=(before,)
+            return sql,params
+        for dk,key in pairs:
+            d=devices.get(dk)
+            if d is None or (key.startswith("bms_") and d["slot_no"]!=1):
+                abort(400,description="Неприпустиме джерело архівної серії")
+            if key in FIELD_HISTORY_KEYS:
+                count_report=field_history_payload(d,key,start,end,count_only=True,read_rows=read_rows,read_one=read_one)
+                if count_report.get("state") in ("unavailable","not_applicable"):
+                    abort(409,description="Непідтверджене джерело поля")
+                count=count_report["sample_count"]
+            else:
+                if not read_one("SELECT id FROM rakurs_signals WHERE signal_key=%s",(key,)):
+                    abort(400,description="Невідомий сигнал")
+                where,args=raw_where(d,key)
+                count=int(read_one("SELECT /*+ MAX_EXECUTION_TIME(1500) */ COUNT(*) AS n"+where,args)["n"])
+            expected+=count
+            if expected>ENGINEERING_EXPORT_LIMIT:
+                abort(413,description="Зменште період: до 250 000 записів")
+            if monotonic()-started>8:
+                abort(503,description="Ліміт підготовки експорту")
+            sources.append((d,key,count))
+        def page(device,key,before):
+            if key in FIELD_HISTORY_KEYS:
+                return field_history_payload(device,key,start,end,before=before,page_size=ENGINEERING_EXPORT_PAGE,engineering=True,read_rows=read_rows,read_one=read_one)
+            where,args=raw_where(device,key,before)
+            sql=("SELECT m.device_id,s.id AS signal_id,s.signal_key,s.unit,m.observed_at_utc,"
+                 "m.value_decimal,m.raw_value,m.quality,m.ingest_source"+where+
+                 " ORDER BY m.observed_at_utc DESC LIMIT %s")
+            data=read_rows(archive_signal_evidence(sql,include_reference=True)+" ORDER BY observed_at_utc DESC",args+(ENGINEERING_EXPORT_PAGE+1,))
+            truncated=len(data)>ENGINEERING_EXPORT_PAGE
+            points=list(reversed(data[:ENGINEERING_EXPORT_PAGE]))
+            return {"points":points,"truncated":truncated,
+                    "next_before":serialize(points[0]["observed_at_utc"]) if truncated else None}
+        def body():
+            try:
+                yield from engineering_csv_stream(sources,expected,page,deadline=started+ENGINEERING_EXPORT_SECONDS)
+            finally:
+                release()
+        response=Response(body(),mimetype="text/csv",
+                    headers={"Content-Disposition":"attachment; filename=rakurs-engineering-archive.csv",
+                             "X-Accel-Buffering":"no","X-RAKURS-Expected-Records":str(expected)})
+        # Also release if a WSGI server closes an unstarted generator.
+        response.call_on_close(release)
+        return response
+    except BaseException:
+        release()
+        raise
+
+def archive_series_coverage_route():
+    key=checked_key()
+    start,end=checked_utc("start"),checked_utc("end")
+    raw_threshold=request.args.get("gap_seconds","120")
+    if raw_threshold not in ("60","120","300","900") or not start<end<=start+timedelta(hours=ARCHIVE_COVERAGE_MAX_HOURS):
+        abort(400,description="Покриття: до 25 годин; поріг 60, 120, 300 або 900 секунд")
+    threshold=int(raw_threshold)
+    db=conn()
+    try:
+        with db.cursor() as c:
+            c.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        if key in FIELD_HISTORY_KEYS:
+            data=field_history_payload(field_history_device(),key,start,end,page_size=ARCHIVE_COVERAGE_MAX_ROWS)
+            if data.get("state") in ("unavailable","not_applicable"):
+                return jsonify({"state":"unavailable","reason":data.get("reason")}),409
+            if data["truncated"]:
+                abort(413,description="Покриття: скоротіть період")
+            points=data["points"]
+            source="current_binding_filtered_fields"
+        else:
+            device=selected_overview_device_id()
+            if device is None:
+                return jsonify({"state":"unavailable","reason":"device_missing"}),409
+            points=rows("SELECT /*+ MAX_EXECUTION_TIME(2500) */ m.observed_at_utc,m.value_decimal,m.quality "
+                        "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
+                        "WHERE m.device_id=%s AND s.signal_key=%s AND m.observed_at_utc BETWEEN %s AND %s "
+                        "ORDER BY m.observed_at_utc LIMIT %s",
+                        (device,key,start,end,ARCHIVE_COVERAGE_MAX_ROWS+1))
+            if len(points)>ARCHIVE_COVERAGE_MAX_ROWS:
+                abort(413,description="Покриття: скоротіть період")
+            source="stored_signal_samples"
+        result=archive_series_coverage(points,start,end,threshold)
+        return jsonify(serialize({"state":"available" if points else "empty","data_source":"mysql",
+                                  "source":source,"signal_key":key,**result}))
+    except (pymysql.MySQLError,ValueError,TypeError,KeyError,ArithmeticError):
+        LOGGER.warning("Archive series coverage unavailable")
+        return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable"}),503
+    finally:
+        if db.open:
+            db.rollback()
+
+def archive_gap_report():
+    from .archive_integrity import load, MAX_WINDOW
+    start,end=checked_utc("start"),checked_utc("end")
+    if not start<end<=start+MAX_WINDOW:
+        abort(400,description="Діагностика архіву: до 10 хвилин")
+    try:
+        return jsonify(serialize({"data_source":"mysql",**load(open_db,parallel_registered_devices(),start,end)}))
+    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+        LOGGER.warning("Archive gap diagnostics unavailable")
+        return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable","gaps":[],"batches":[]})
+
+def modbus_extended_day():
+    from .archive_integrity import channel_day
+    device = parallel_selected_device()
+    try:
+        day = datetime.strptime(request.args.get("day",""),"%Y-%m-%d").date()
+        if not 2000<=day.year<=2100:
+            raise ValueError
+    except ValueError:
+        abort(400,description="Оберіть добу для аналізу розширених адрес")
+    try:
+        devices = parallel_registered_devices()
+        if not any(d["slot_no"]==device["slot_no"] and d["id"]==device["id"]
+                   and d["device_key"]==device["device_key"] for d in devices):
+            raise ValueError("Device changed")
+        report = channel_day(conn(),devices,day,extended_slot=device["slot_no"])
+        return jsonify(serialize(dict(report,data_source="mysql",device_key=device["device_key"])))
+    except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
+        LOGGER.warning("Extended register history unavailable")
+        return jsonify(dict(state="unavailable",reason="archive_read_or_budget_unavailable"))
+
+def device_diagnostics():
+    scope=request.args.get("scope","inverter")
+    if scope not in ("inverter","bms"):
+        abort(400,description="Некоректна область діагностики")
+    d=parallel_selected_device()
+    slot=d["slot_no"]
+    if (slot not in (1,2) or d["device_key"]!=f"deye_inverter_{slot}" or
+            d["kind"]!="inverter" or d["model"]!="SUN-20K-SG05LP3-EU-SM2" or
+            d["member_verified"]!=1 or d["transport_verified"]!=1 or
+            (scope=="bms" and slot!=1)):
+        abort(404,description="Немає підтвердженого джерела діагностики")
+    return jsonify(serialize(dict(method="device-diagnostics-archive-v1",data_source="mysql",
+        scope=scope,slot=slot,device_key=d["device_key"],transport_unit_id=d["modbus_address"],
+        fields=device_diagnostic_fields(latest_modbus_fields(d["id"]),d,scope),
+        atomic_snapshot=False,firmware_semantics_verified=False,physical_state_verified=False,
+        control_commands=False)))
+
+def modbus_fields():
+    if request.args.get("summary")=="1":
+        fields=rows("SELECT registers_json FROM rakurs_modbus_fields")
+        return jsonify({"data_source":"mysql","catalog":modbus_catalog_counts(fields)})
+    selected = selected_overview_device_id()
+    device=next((d for d in parallel_registered_devices() if d.get("id")==selected),{}) if selected is not None else {}
+    return modbus_inventory_response(device,selected)
+
+
+blueprint.add_url_rule(
+    "/api/v1/archive/engineering.csv",
+    endpoint="engineering_archive_export",
+    view_func=_domain_route("engineering_archive_export"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/archive/series-coverage",
+    endpoint="archive_series_coverage_route",
+    view_func=_domain_route("archive_series_coverage_route"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/archive/gaps",
+    endpoint="archive_gap_report",
+    view_func=_domain_route("archive_gap_report"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/modbus/extended-day",
+    endpoint="modbus_extended_day",
+    view_func=_domain_route("modbus_extended_day"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/device/diagnostics",
+    endpoint="device_diagnostics",
+    view_func=_domain_route("device_diagnostics"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/modbus-fields",
+    endpoint="modbus_fields",
+    view_func=_domain_route("modbus_fields"),
+    methods=["GET"],
+)
+
+
+def register(app):
+    app.register_blueprint(blueprint)
