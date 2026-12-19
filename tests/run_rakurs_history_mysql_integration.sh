@@ -311,6 +311,13 @@ WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n<1199)
 SELECT 2,s.id,TIMESTAMPADD(SECOND,n,'2026-11-24 12:30:00.123456'),
 '2026-11-24 13:00:00',CASE WHEN n=600 THEN 10000 WHEN n=601 THEN -9000 ELSE MOD(n,9) END,'generated','ci_chart_resolution'
 FROM rakurs_signals s CROSS JOIN seq WHERE s.signal_key='ci_dense_signal';
+-- Independent slot 2, distinct extrema, zero and NULL at the same time.
+INSERT INTO rakurs_samples(device_id,signal_id,observed_at_utc,received_at_utc,value_decimal,quality,ingest_source)
+WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n<1199)
+SELECT 3,s.id,TIMESTAMPADD(SECOND,n,'2026-11-24 12:30:00.123456'),
+'2026-11-24 13:00:00',CASE WHEN n=600 THEN 20000 WHEN n=601 THEN -18000 WHEN n=0 THEN NULL ELSE MOD(n,9) END,
+'good','ci_chart_resolution'
+FROM rakurs_signals s CROSS JOIN seq WHERE s.signal_key='ci_dense_signal';
 SQL
 # V71 exact boundary, null, reset, multi-device and missing-hour fixtures.
 # Outside the existing history count and cursor tests' time range.
@@ -403,7 +410,7 @@ def literal(value):
     return "'" + value.replace("'", "''") + "'"
 
 def query(sql, params=()):
-    assert sql.lstrip().upper().startswith(("SELECT ", "WITH "))
+    assert sql.lstrip().upper().startswith(("SELECT ", "WITH ", "EXPLAIN SELECT ", "EXPLAIN WITH "))
     statement = sql % tuple(literal(p) for p in params)
     cmd = ["docker", "exec", "-i", os.environ["RAKURS_CI_CONTAINER"], "mysql",
            "-uroot", "-p" + os.environ["RAKURS_CI_PASSWORD"], "rakurs", "--batch", "--raw"]
@@ -621,6 +628,55 @@ with patch.object(module, "selected_overview_device_id", return_value=2), patch.
     assert [dict(zip(packed["columns"],r)) for r in packed["points"]]==points
     import json
     print("INTEGRATION_MYSQL_V71_CHART_WIRE=PASS",len(json.dumps(overview)),len(json.dumps(packed)))
+    # Reproduce both slots through the real full and compact API queries.
+    # Verify the exact composite-key plan and wire parity with the original
+    # SQL (without the hint), not just a string check in a unit test.
+    checked=[]
+    def indexed_query(sql, params=()):
+        got=query(sql,params)
+        if "rakurs_samples AS m FORCE INDEX (PRIMARY)" in sql:
+            plan=query("EXPLAIN "+sql,params)
+            matches=[r for r in plan if r.get("table")=="m"]
+            if matches:
+                assert all(r["key"]=="PRIMARY" and int(r["key_len"])>=16 for r in matches),plan
+            else:
+                # For provably empty intervals MySQL may reduce the query to
+                # an impossible range before accessing table m at all.
+                assert not got or got==[{"n":"0"}],plan
+            old=sql.replace(" FORCE INDEX (PRIMARY)","").replace("STRAIGHT_JOIN","JOIN")
+            assert got==query(old,params),sql
+            checked.append(sql)
+        return got
+    def indexed_one(sql,params=()):
+        data=indexed_query(sql,params)
+        return data[0] if data else None
+    with patch.object(module,"rows",side_effect=indexed_query),patch.object(module,"one",side_effect=indexed_one):
+        for did,low,high in ((2,-9000,10000),(3,-18000,20000)):
+            with patch.object(module,"selected_overview_device_id",return_value=did):
+                with module.app.test_request_context("/api/v1/history?key=ci_dense_signal&hours=24&anchor=latest&resolution=auto"):
+                    # Freeze the same anchor as the dense fixture; the other
+                    # tests above check the real latest-device archive query.
+                    with patch.object(module,"device_archive_end",return_value=end):
+                        full=core_routes.history().get_json()
+                with module.app.test_request_context("/api/v1/history?key=ci_dense_signal&hours=24&anchor=latest&resolution=auto&format=compact-v1"):
+                    with patch.object(module,"device_archive_end",return_value=end):
+                        compact=core_routes.history().get_json()
+                assert full["primary_device_id"]==compact["primary_device_id"]==did
+                assert full["sample_count"]==1200 and full["resolution"]=="extrema"
+                assert [dict(zip(compact["columns"],r)) for r in compact["points"]]==full["points"]
+                nums=[Decimal(r["value_decimal"]) for r in full["points"] if r["value_decimal"] is not None]
+                assert min(nums)==low and max(nums)==high
+                if did==3: assert full["points"][0]["value_decimal"] is None
+                # A small interval uses the raw path with a valid zero and
+                # distinct boundary NULL; neither is substituted for the other.
+                raw=module.chart_points(did,"ci_dense_signal",start,start+timedelta(seconds=10))
+                assert raw["sample_count"]==11 and raw["resolution"]=="raw"
+                assert any(r["value_decimal"] is not None and Decimal(r["value_decimal"])==0 for r in raw["points"])
+                absent=module.chart_points(did,"ci_dense_signal",end+timedelta(days=1),end+timedelta(days=2))
+                assert absent["sample_count"]==0 and absent["points"]==[]
+    assert len(checked)>=12,len(checked)
+    print("INTEGRATION_MYSQL_TWO_DEYE_INDEXED_HISTORY=PASS",len(checked))
+
     from urllib.parse import urlencode
     params={"key":"ci_dense_signal","start":module.serialize(start),"end":module.serialize(end)}
     with module.app.test_request_context("/api/v1/history/range?"+urlencode(params)):

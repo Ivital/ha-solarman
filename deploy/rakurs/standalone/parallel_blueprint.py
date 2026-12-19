@@ -448,7 +448,7 @@ def parallel_device_history():
     cutoff_args = (end,) if anchor == "latest" else ()
     data = rows(
         "SELECT m.observed_at_utc, m.value_decimal, m.quality, s.unit, m.ingest_source "
-        "FROM rakurs_samples AS m "
+        "FROM rakurs_samples AS m FORCE INDEX (PRIMARY) "
         "JOIN rakurs_signals AS s ON s.id=m.signal_id "
         "WHERE m.device_id=%s AND s.signal_key=%s "
         ""

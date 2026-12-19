@@ -1,9 +1,5 @@
-base=fc2ac61198d1715ac2a6a1f90807b3938352c88b
-static/app-parallel-twin-20261125.js
-static/app-stable-20261124.js
-static/app.js
-static/rakurs-equipment-routes.js
-static/rakurs-overview.bundle.css
-static/rakurs-parallel-routes.js
-static/rakurs-v7.css
-templates/index.html
+base=27f473b154dcb3ebe49ff9508c14d866d7831561
+app.py
+core_blueprint.py
+parallel_blueprint.py
+weather_pv_blueprint.py

@@ -198,7 +198,7 @@ def history():
     from .app import (
         FIELD_HISTORY_KEYS, MAX_HISTORY, chart_payload, checked_key, datetime,
         device_archive_end, field_history_device, field_history_payload, one, rows,
-        selected_overview_device_id, serialize,
+        selected_overview_device_id, serialize, timed_stage,
     )
     key = checked_key()
     try:
@@ -216,13 +216,13 @@ def history():
         return jsonify({"data_source":"mysql","hours":hours,
                         **field_history_payload(device,key,end-timedelta(hours=hours) if end else None,end,
                                                 auto=request.args.get("resolution")=="auto")})
-    device_id = selected_overview_device_id()
+    device_id = timed_stage("history_device",selected_overview_device_id)
     if device_id is None:
         return jsonify({"data_source": "mysql", "signal": None,
                         "hours": hours, "points": [], "truncated": False})
-    signal = one(
+    signal = timed_stage("history_signal",one,
         "SELECT s.signal_key,s.label_uk,s.unit FROM rakurs_signals AS s "
-        "JOIN rakurs_samples AS m ON m.signal_id=s.id "
+        "STRAIGHT_JOIN rakurs_samples AS m FORCE INDEX (PRIMARY) ON m.signal_id=s.id "
         "WHERE m.device_id=%s AND s.signal_key=%s LIMIT 1",
         (device_id, key),
     )
@@ -232,7 +232,7 @@ def history():
                         "primary_device_id": device_id,
                         "aggregate_verified": False})
     if request.args.get("resolution") == "auto":
-        end = device_archive_end(device_id) if anchor == "latest" else datetime.now(timezone.utc).replace(tzinfo=None)
+        end = timed_stage("history_anchor",device_archive_end,device_id) if anchor == "latest" else datetime.now(timezone.utc).replace(tzinfo=None)
         start = end-timedelta(hours=hours) if end else None
         return jsonify({"data_source":"mysql","signal":signal,"hours":hours,
                         "primary_device_id":device_id,"aggregate_verified":False,
@@ -240,11 +240,11 @@ def history():
     # All signals of the selected device share one archive endpoint; do not
     # move the window independently for every graph.
     cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
-    end = device_archive_end(device_id) if anchor == "latest" else None
+    end = timed_stage("history_anchor",device_archive_end,device_id) if anchor == "latest" else None
     cutoff_args = (end,) if anchor == "latest" else ()
-    data = rows(
+    data = timed_stage("history_raw",rows,
         "SELECT m.observed_at_utc,m.received_at_utc,m.value_decimal,"
-        "m.raw_value,m.quality,m.ingest_source FROM rakurs_samples AS m "
+        "m.raw_value,m.quality,m.ingest_source FROM rakurs_samples AS m FORCE INDEX (PRIMARY) "
         "JOIN rakurs_signals AS s ON s.id=m.signal_id "
         "WHERE m.device_id=%s AND s.signal_key=%s "
         "AND m.observed_at_utc>=" + cutoff + "-INTERVAL %s HOUR "
