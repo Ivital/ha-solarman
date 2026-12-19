@@ -2,7 +2,7 @@
 from datetime import datetime
 from flask import Blueprint, abort, jsonify
 
-blueprint = Blueprint("rakurs_battery", __name__)
+blueprint = Blueprint("rakurs_battery_api", __name__)
 
 
 def battery_engineering_profile():
