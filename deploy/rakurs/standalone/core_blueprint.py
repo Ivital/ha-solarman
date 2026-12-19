@@ -3,9 +3,50 @@
 The handlers use the existing app data helpers so SQL, serialization and
 database transport policy remain centralized during the migration.
 """
-from flask import Blueprint, jsonify
+from __future__ import annotations
 
+from flask import Blueprint
+from .app import *
+
+
+_HANDLER_NAMES = frozenset((
+    "devices",
+    "batches",
+    "index",
+    "deye_snapshot",
+    "deye_modbus_snapshot",
+    "catalog",
+    "status",
+    "signals",
+    "latest",
+    "history"
+))
 blueprint = Blueprint("rakurs_core_api", __name__)
+
+
+def _sync_core_helpers():
+    """Use current app-level helpers so direct tests can monkeypatch them."""
+    from . import app as legacy_app
+
+    for name in tuple(globals()):
+        if name in _HANDLER_NAMES or name in {
+            "blueprint",
+            "register",
+            "_sync_core_helpers",
+            "_core_route",
+        }:
+            continue
+        if name in vars(legacy_app):
+            globals()[name] = getattr(legacy_app, name)
+
+
+def _core_route(name):
+    def dispatch(*args, **kwargs):
+        _sync_core_helpers()
+        return globals()[name](*args, **kwargs)
+
+    dispatch.__name__ = name
+    return dispatch
 
 
 def devices():
@@ -19,7 +60,6 @@ def devices():
         "data_source": "mysql",
         "devices": legacy_app.serialize(result),
     })
-
 
 def batches():
     from . import app as legacy_app
@@ -36,17 +76,255 @@ def batches():
         "batches": legacy_app.serialize(result),
     })
 
+def index():
+    if "ux" in request.args:
+        from urllib.parse import urlencode
+        args = [(key, value) for key, value in request.args.items(multi=True) if key != "ux" and not key.startswith("utm_")]
+        return redirect(url_for("rakurs_core.index") + ("?" + urlencode(args) if args else ""), code=302)
+    selected = selected_overview_device_id()
+    readings = current_selected_signal_rows(selected,tuple(key for key, _, _ in HOME_METRICS))
+    latest = {item["signal_key"]: item for item in readings}
+    cards = []
+    for key, label, icon in HOME_METRICS:
+        item = latest.get(key)
+        cards.append({
+            "label": label, "icon": icon,
+            "value": _display_decimal(item["value_decimal"])
+            if item and item["value_decimal"] is not None else "—",
+            "unit": (item["unit"] or "") if item else "",
+            "quality": item["quality"] if item else None,
+        })
+    return render_template("index.html", initial_cards=cards)
+
+def deye_snapshot():
+    device_id = selected_overview_device_id()
+    result = current_selected_signal_rows(device_id)
+    lookup = {item["signal_key"]: item for item in result}
+    summary = [{
+        "label": label,
+        "value": _display_decimal(lookup[key]["value_decimal"]) if key in lookup else "—",
+        "unit": (lookup[key]["unit"] or "") if key in lookup else "",
+    } for key, label in DEYE_SUMMARY]
+    for item in result:
+        item["display_value"] = _display_decimal(item["value_decimal"])
+    return render_template(
+        "deye_server.html", section="overview", title="Огляд Deye",
+        summary=summary, fields=result, count=len(result),
+        timestamp=result[0]["observed_at_utc"] if result else None,
+    )
+
+def deye_modbus_snapshot():
+    device_id = selected_overview_device_id()
+    result=latest_modbus_fields(device_id if device_id is not None else -1)
+    modbus_coverage(result)
+    for item in result:
+        addresses = json.loads(item["registers_json"] or "[]")
+        item["register_display"] = ", ".join(
+            f"0x{int(address):04X}" for address in addresses
+        ) or "Розрахунковий"
+        item["display_value"] = (
+            str(item["value_text"]) if item["value_text"] is not None
+            else _display_decimal(item["value_decimal"])
+        )
+    return render_template(
+        "deye_server.html", section="modbus", title="Усі параметри Modbus",
+        fields=result, count=len(result), summary=[], timestamp=None,
+    )
+
+def catalog():
+    return jsonify(catalog_data())
+
+def status():
+    devices, signals, sample = cached_read(
+        ("status_inventory",), read_cache_ttl("RAKURS_STATUS_CACHE_SECONDS", 5),
+        status_inventory)
+    total_signals = signals["n"] if signals else 0
+    # Always check live collector health, even on an inventory cache hit.
+    collector = collector_health()
+    observation = telemetry_observations()
+    collector["telemetry_decoder_ready"]=observation["decoder_ready"]
+    return jsonify({
+        "data_source": "mysql", "mode": "real", "database": SCHEMA,
+        "mysql_host": HOST,
+        "registered_devices": devices["n"] if devices else 0,
+        # Legacy aliases describe stored inventory only, not physical verification.
+        "verified_signals": total_signals,
+        "displayed_signals": total_signals,
+        "has_real_samples": bool(sample),
+        "has_stored_samples": bool(sample),
+        "stored_signal_count": total_signals,
+        # The current archive mixes unverified sources; raw probes are not decoded ingest.
+        "stored_samples_provenance_verified": False,
+        "live_telemetry_ready": observation["live_ready"],
+        "telemetry_observation":serialize(observation),
+        "collector_active": collector["collector_active"],
+        "collector": serialize(collector), "physical_topology_verified": False,
+        "register_semantics_verified": False,
+        "home_assistant_dependency": False,
+        "mysql_transport": mysql_transport_state(),
+    })
+
+def signals():
+    return jsonify({"data_source": "mysql", "signals": serialize(signal_catalog_rows())})
+
+def latest():
+    value = request.args.get("keys", "")
+    keys = list(dict.fromkeys(k.strip() for k in value.split(",") if k.strip()))
+    if not keys or len(keys) > MAX_KEYS or any(not KEY_RE.fullmatch(k) for k in keys):
+        return jsonify({"error": "Некоректний перелік сигналів"}), 400
+    device_id = selected_overview_device_id()
+    # Shared BMS metadata is obtained only by the proven metadata path;
+    # skip unrelated legacy signal history lookup entirely for these keys.
+    shared_metadata={"bms_current","battery_alarm","battery_fault","battery_bms_type"}
+    # Grid status and PF may only come from current exact local field reports.
+    signal_keys=tuple(k for k in keys if k not in shared_metadata and k not in ("grid_power_factor","grid_status"))
+    found = {item["signal_key"]:serialize(item)
+             for item in timed_stage("latest_signals",current_selected_signal_rows,device_id,signal_keys)} if signal_keys else {}
+    for key,item in timed_stage("latest_metadata",physical_metadata_reports,device_id,keys).items():
+        if key not in found or found[key].get("ingest_source")!="rakurs_verified_decoder":
+            found[key]=serialize(item)
+    # An unverified or absent SOH is not a numeric health estimate.
+    if "battery_soh" in found:
+        soh=found["battery_soh"]
+        try:
+            value=Decimal(str(soh.get("value_decimal")))
+            valid=(soh.get("register_verified") is True and soh.get("quality")=="good" and
+                   soh.get("ingest_source")=="rakurs_verified_decoder" and soh.get("unit")=="%" and
+                   value.is_finite() and 0<value<=100)
+        except (ArithmeticError,ValueError,TypeError):
+            valid=False
+        if not valid:
+            del found["battery_soh"]
+        else:
+            soh.update(report_only=True,system_soh_verified=False,capacity_weighted_soh_verified=False)
+    for key,item in found.items():
+        if key in ("grid_power","load_power","battery_power","battery_current") and item.get("ingest_source")=="rakurs_verified_decoder":
+            item["report_only"]=True
+            item["sign_verified"]=False
+    return jsonify({"data_source": "mysql", "values": found,
+                    "primary_device_id": device_id,
+                    "aggregate_verified": False})
+
+def history():
+    key = checked_key()
+    try:
+        hours = int(request.args.get("hours", "24"))
+    except ValueError:
+        return jsonify({"error": "Некоректний проміжок часу"}), 400
+    if not 1 <= hours <= 168:
+        return jsonify({"error": "Доступно 1–168 годин"}), 400
+    anchor = request.args.get("anchor", "now")
+    if anchor not in {"now", "latest"}:
+        abort(400, description="Некоректна прив'язка періоду")
+    if key in FIELD_HISTORY_KEYS:
+        device=field_history_device()
+        end=device_archive_end(device["id"]) if device and anchor=="latest" else datetime.now(timezone.utc).replace(tzinfo=None)
+        return jsonify({"data_source":"mysql","hours":hours,
+                        **field_history_payload(device,key,end-timedelta(hours=hours) if end else None,end,
+                                                auto=request.args.get("resolution")=="auto")})
+    device_id = selected_overview_device_id()
+    if device_id is None:
+        return jsonify({"data_source": "mysql", "signal": None,
+                        "hours": hours, "points": [], "truncated": False})
+    signal = one(
+        "SELECT s.signal_key,s.label_uk,s.unit FROM rakurs_signals AS s "
+        "JOIN rakurs_samples AS m ON m.signal_id=s.id "
+        "WHERE m.device_id=%s AND s.signal_key=%s LIMIT 1",
+        (device_id, key),
+    )
+    if signal is None:
+        return jsonify({"data_source": "mysql", "signal": None,
+                        "hours": hours, "points": [], "truncated": False,
+                        "primary_device_id": device_id,
+                        "aggregate_verified": False})
+    if request.args.get("resolution") == "auto":
+        end = device_archive_end(device_id) if anchor == "latest" else datetime.now(timezone.utc).replace(tzinfo=None)
+        start = end-timedelta(hours=hours) if end else None
+        return jsonify({"data_source":"mysql","signal":signal,"hours":hours,
+                        "primary_device_id":device_id,"aggregate_verified":False,
+                        **chart_payload(device_id,key,start,end)})
+    # All signals of the selected device share one archive endpoint; do not
+    # move the window independently for every graph.
+    cutoff = "%s" if anchor == "latest" else "UTC_TIMESTAMP(6)"
+    end = device_archive_end(device_id) if anchor == "latest" else None
+    cutoff_args = (end,) if anchor == "latest" else ()
+    data = rows(
+        "SELECT m.observed_at_utc,m.received_at_utc,m.value_decimal,"
+        "m.raw_value,m.quality,m.ingest_source FROM rakurs_samples AS m "
+        "JOIN rakurs_signals AS s ON s.id=m.signal_id "
+        "WHERE m.device_id=%s AND s.signal_key=%s "
+        "AND m.observed_at_utc>=" + cutoff + "-INTERVAL %s HOUR "
+        "ORDER BY m.observed_at_utc DESC LIMIT %s",
+        (device_id, key) + cutoff_args + (hours, MAX_HISTORY + 1),
+    )
+    truncated = len(data) > MAX_HISTORY
+    points = data[:MAX_HISTORY]
+    points.reverse()
+    return jsonify({
+        "data_source": "mysql", "signal": signal, "hours": hours,
+        "points": serialize(points), "truncated": truncated,
+        "primary_device_id": device_id, "aggregate_verified": False,
+    })
+
 
 blueprint.add_url_rule(
     "/api/v1/devices",
     endpoint="devices",
-    view_func=devices,
+    view_func=_core_route("devices"),
     methods=["GET"],
 )
 blueprint.add_url_rule(
     "/api/v1/batches",
     endpoint="batches",
-    view_func=batches,
+    view_func=_core_route("batches"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/",
+    endpoint="index",
+    view_func=_core_route("index"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/deye",
+    endpoint="deye_snapshot",
+    view_func=_core_route("deye_snapshot"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/deye/modbus",
+    endpoint="deye_modbus_snapshot",
+    view_func=_core_route("deye_modbus_snapshot"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/catalog",
+    endpoint="catalog",
+    view_func=_core_route("catalog"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/status",
+    endpoint="status",
+    view_func=_core_route("status"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/signals",
+    endpoint="signals",
+    view_func=_core_route("signals"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/latest",
+    endpoint="latest",
+    view_func=_core_route("latest"),
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/history",
+    endpoint="history",
+    view_func=_core_route("history"),
     methods=["GET"],
 )
 
