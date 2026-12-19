@@ -21,7 +21,7 @@ _HANDLER_NAMES = frozenset((
     "latest",
     "history"
 ))
-blueprint = Blueprint("rakurs_core_api", __name__)
+blueprint = Blueprint("rakurs_core", __name__)
 
 
 def _sync_core_helpers():
