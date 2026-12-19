@@ -171,7 +171,14 @@ class Handler(BaseHTTPRequestHandler):
         scenario = self.server.scenario
         if path == "/api/v1/catalog":
             self.server.startup_gate.wait(timeout=15)
-            self.reply({"groups": {group: [{"key": key, "label": label} for key,label in items] for group,items in PAGE_GROUPS.items()}, "all_metric_count": 8})
+            groups={group: [{"key": key, "label": label} for key,label in items] for group,items in PAGE_GROUPS.items()}
+            if scenario=="inverter-diagnostic":
+                groups["inverter"] += [{"key":k,"label":label} for k,label in (
+                    ("inverter_serial","Серійний номер"),("inverter_status","Стан інвертора"),
+                    ("inverter_alarm","Тривога"),("inverter_fault","Маска помилки"),("inverter_power_rated","Номінальна потужність"),
+                    ("inverter_mppts","Кількість MPPT"),("inverter_phases","Кількість фаз"),("inverter_control_fw","Прошивка"))]
+                groups["output"]=[{"key":k,"label":label} for k,label in (("output_power","Вихідна потужність"),("power_losses","Втрати потужності"),("total_losses_today","Втрати за добу"))]
+            self.reply({"groups": groups, "all_metric_count": 8})
         elif path == "/api/v1/status":
             self.reply({"mode": "real", "registered_devices": 2,
                         "displayed_signals": 10, "has_real_samples": True,
@@ -405,9 +412,44 @@ class Handler(BaseHTTPRequestHandler):
                 values.append(reading(value, "%" if key == "battery_soc" else "кВт", stamp))
             self.reply({"points": [] if scenario == "empty" else values,
                         "device_key": device, "signal_key": key, "hours": hours})
+        elif path == "/api/v1/device/diagnostics":
+            slot=int(args.get("device",["deye_inverter_1"])[0][-1])
+            scope=args.get("scope",["inverter"])[0]
+            now=datetime.now(timezone.utc)
+            def report(key,kind,addresses,value,**extra):
+                return dict(key=key,kind=kind,addresses=addresses,value=value,fc=3,unit="W" if kind=="power" else None,
+                    age_seconds=10,age_limit_seconds=300 if key<"p3_0100" else 120,state="fresh",
+                    frame_id=100+slot,poll_id=200+slot,mapping_revision="a"*64,
+                    observed_at_utc=(now-timedelta(seconds=10)).isoformat().replace("+00:00","Z"))|extra
+            fields={} if scenario!="inverter-diagnostic" else {
+                "p3_0004":report("p3_0004","serial",[3,4,5,6,7],"DEYE-SERIAL-"+str(slot)),
+                "p3_0010":report("p3_0010","power",[20,21],"20000"),
+                "p3_0011":report("p3_0011","count",[22],"2"),
+                "p3_0012":report("p3_0012","count",[22],"3"),
+                "p3_0146":report("p3_0146","state",[500],"99"),
+                "p3_0151":report("p3_0151","mask",[553,554],"0x00000000",active_bits=[]),
+                "p3_0152":report("p3_0152","mask",[555,556,557,558],"0x8000000000000001",active_bits=[0,63]),
+                "p3_0008":dict(state="unverified")
+            }
+            self.reply(dict(method="device-diagnostics-archive-v1",data_source="mysql",scope=scope,slot=slot,
+                device_key="deye_inverter_"+str(slot),transport_unit_id=slot,fields=fields,atomic_snapshot=False,
+                firmware_semantics_verified=False,physical_state_verified=False,control_commands=False))
+        elif path == "/api/v1/parallel/gen-history" and scenario=="inverter-diagnostic":
+            key=args.get("key",["generator_power"])[0];summed=key in ("generator_energy_today","generator_energy_total","generator_total_hours","generator_day_hours")
+            start=args["start"][0];end=args["end"][0];r=dict(value_decimal=0,state="recorded",sample_at_utc=end)
+            self.reply(dict(devices=[dict(slot=1),*([dict(slot=2)] if summed else [])],unit="кВт·год" if summed else "кВт",
+                source_policy="sum_counters" if summed else "master_only",buckets=[dict(start=start,end=end,coordinate=end,value=r,reports={"1":r,"2":r})]))
         elif path == "/api/v1/latest":
             requested=set(args.get("keys",[""])[0].split(","))
-            if self.server.load_phase_fixture and requested.intersection({"load_power",*(f"load_consumption_l{n}_power" for n in (1,2,3))}):
+            if scenario=="inverter-diagnostic":
+                stamp=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
+                def local(value,unit):
+                    return dict(reading(value,unit,stamp),quality="good",register_verified=True,ingest_source="rakurs_verified_decoder")
+                reports={"inverter_temperature":local(41.5,"°C"),"output_frequency":local(50,"Гц"),"power_losses":reading(0,"кВт",stamp),
+                         "total_losses_today":reading(0,"кВт·год",stamp),
+                         **{f"output_l{n}_voltage":local(v,"В") for n,v in enumerate((231.6,233,237.9),1)}}
+                self.reply({"values":{k:v for k,v in reports.items() if k in requested}})
+            elif self.server.load_phase_fixture and requested.intersection({"load_power",*(f"load_consumption_l{n}_power" for n in (1,2,3))}):
                 stamp=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
                 def local(value):
                     return dict(reading(value,"кВт",stamp),quality="good",register_verified=True,ingest_source="rakurs_verified_decoder")
@@ -1379,6 +1421,49 @@ def run():
             browser = p.chromium.launch(
                 headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
             try:
+                server.scenario="inverter-diagnostic"
+                ctx=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
+                try:
+                    page=ctx.new_page()
+                    page.goto(base+"/#/inverter",wait_until="load")
+                    catalog=page.locator(".product-metric-catalog")
+                    serial=catalog.locator("[data-signal-key=inverter_serial] .metric-reading .number")
+                    serial.wait_for()
+                    assert serial.inner_text()=="DEYE-SERIAL-1"
+                    assert catalog.locator("[data-signal-key=inverter_mppts] .number").inner_text()=="2"
+                    assert catalog.locator("[data-signal-key=inverter_phases] .number").inner_text()=="3"
+                    assert catalog.locator("[data-signal-key=inverter_power_rated] .number").inner_text()=="20,000"
+                    assert catalog.locator("[data-signal-key=inverter_status] .number").inner_text()=="Код 99"
+                    assert catalog.locator("[data-signal-key=inverter_fault] .number").inner_text()=="0x8000000000000001"
+                    assert catalog.locator("[data-signal-key=inverter_alarm] .number").inner_text()=="0x00000000"
+                    assert catalog.locator("[data-signal-key=inverter_control_fw] .number").inner_text()=="—"
+                    assert catalog.locator("[data-signal-key=power_losses] .number").inner_text()=="—"
+                    assert catalog.locator("[data-signal-key=total_losses_today] .number").inner_text()=="—"
+                    assert page.locator(".inverter-generator-grid [data-generator-key]").count()==4
+                    inspector=page.locator("[data-gen-history=true] .solar-trackers")
+                    inspector.wait_for()
+                    assert inspector.locator(".product-phase-card").count()==1
+                    page.get_by_label("Показник генератора").select_option("generator_energy_total")
+                    page.wait_for_function("document.querySelectorAll('[data-gen-history=true] .solar-trackers .product-phase-card').length===3")
+                    picker=page.locator("#device-select")
+                    picker.select_option(D2)
+                    page.wait_for_function("document.querySelector('[data-signal-key=inverter_serial] .number')?.textContent==='DEYE-SERIAL-2'")
+                    assert page.locator(".phase-summary").get_attribute("data-source-slot")=="2"
+                    page.get_by_label("Доступність параметрів інвертора").select_option("excluded")
+                    assert catalog.locator("[data-signal-key=power_losses]").is_visible()
+                    assert not catalog.locator("[data-signal-key=inverter_serial]").is_visible()
+                    page.get_by_label("Доступність параметрів інвертора").select_option("")
+                    for width,height in [(1440,900),(390,844)]:
+                        page.set_viewport_size({"width":width,"height":height})
+                        for theme in ("light","dark"):
+                            if page.locator("body").get_attribute("data-theme")!=theme:page.locator("#theme-toggle").click()
+                            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2"),(width,theme)
+                            page.screenshot(path=str(OUT/f"inverter_diagnostic_{width}_{theme}.png"),full_page=True)
+                    assert not any(method=="POST" for method,path in server.calls)
+                    print("RAKURS_INVERTER_DIAGNOSTIC_CATALOG_AND_SLOT=PASS")
+                finally:
+                    ctx.close()
+                    server.scenario="normal"
                 # Verify actual visibility before JavaScript and while the API is delayed.
                 for width,height in [(390,844),(1440,900)]:
                     server.scenario = "normal"
@@ -4023,7 +4108,10 @@ def run():
                     server.scenario="energy-empty"
                     page.get_by_label("Дата за Києвом").fill("2026-11-26")
                     section.locator(".rakurs-energy-empty").wait_for()
-                    assert section.locator(".product-energy-profile").count()==0
+                    section.locator(".product-energy-profile[data-empty=true][data-engine=echarts]").wait_for()
+                    assert section.locator(".product-echarts-canvas").evaluate("""el=>{
+                      const o=echarts.getInstanceByDom(el).getOption();return o.xAxis[0].data.length===30&&o.series.length===6&&o.series.every(s=>s.data.every(v=>v.value===null));
+                    }""")
                     assert section.locator(".rakurs-energy-share-bar").count()==0
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==0
                     assert section.locator(".rakurs-energy-table summary").is_visible()
@@ -4049,8 +4137,16 @@ def run():
                     assert page.get_by_label("Дата за Києвом").input_value()=="2026-10-01"
                     section.locator(".product-energy-profile[data-engine=echarts]").wait_for()
                     assert section.locator(".rakurs-energy-empty").count()==0
+                    server.scenario="energy-empty"
                     page.get_by_label("Період профілю енергії").select_option("day")
+                    page.get_by_label("Дата за Києвом").fill("2026-11-26")
+                    section.locator(".product-energy-profile[data-empty=true][data-engine=echarts]").wait_for()
+                    assert section.locator(".product-echarts-canvas").evaluate("""el=>{
+                      const o=echarts.getInstanceByDom(el).getOption();return o.xAxis[0].data.length===24&&o.series.every(s=>s.data.every(v=>v.value===null));
+                    }""")
+                    server.scenario="normal"
                     page.get_by_label("Дата за Києвом").fill("2026-11-25")
+                    section.locator(".product-energy-profile[data-empty=false][data-engine=echarts]").wait_for()
                     keys=("pv_energy_total","load_energy_total","grid_import_total","grid_export_total",
                           "battery_charge_total","battery_discharge_total","generator_energy_total")
                     deltas=("7.6","2.6","0","0","4.9","0","0")

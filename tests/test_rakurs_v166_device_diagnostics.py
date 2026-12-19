@@ -70,9 +70,23 @@ class DeviceDiagnosticsTest(unittest.TestCase):
         self.assertEqual(m.device_diagnostic_fields([base,base],DEVICE,"inverter")["p3_0146"]["state"],"ambiguous")
         self.assertEqual(m.device_diagnostic_fields([],DEVICE,"inverter")["p3_0146"]["state"],"missing")
 
+    def test_bounded_latest_field_query_keeps_rejected_latest_records(self):
+        fields=[{"id":7,"field_key":"p3_0004"},{"id":19,"field_key":"p3_0146"}]
+        with patch.object(m,"rows",side_effect=[fields,[]]) as read:
+            self.assertEqual(m.latest_modbus_fields(2,field_keys=("p3_0004","p3_0146")),[])
+        sql,args=read.call_args.args
+        self.assertEqual(args,(2,2,7,2,19,7,19))
+        self.assertEqual(sql.count("ORDER BY observed_at_utc DESC LIMIT 1"),2)
+        self.assertIn(" UNION ALL ",sql)
+        self.assertNotIn("GROUP BY device_id,field_id",sql)
+        # Qualification is applied to the newest row, not to candidate selection.
+        candidate=sql.split("LEFT JOIN (SELECT * FROM",1)[1].split(") AS newest",1)[0]
+        self.assertNotIn("quality='good'",candidate)
+
     def test_master_only_bms(self):
-        with m.app.test_request_context("/api/v1/device/diagnostics?scope=bms"),patch.object(m,"parallel_selected_device",return_value=DEVICE),patch.object(m,"latest_modbus_fields",return_value=[row("p3_0122",txt="0000")]):
+        with m.app.test_request_context("/api/v1/device/diagnostics?scope=bms"),patch.object(m,"parallel_selected_device",return_value=DEVICE),patch.object(m,"latest_modbus_fields",return_value=[row("p3_0122",txt="0000")]) as read:
             report=archive_modbus_routes.device_diagnostics().get_json()
+        self.assertEqual(set(read.call_args.kwargs["field_keys"]),m.DEVICE_DIAGNOSTIC_BMS)
         self.assertEqual(set(report["fields"]),m.DEVICE_DIAGNOSTIC_BMS)
         self.assertEqual(report["fields"]["p3_0122"]["value"],"0x0000")
         self.assertFalse(report["physical_state_verified"])

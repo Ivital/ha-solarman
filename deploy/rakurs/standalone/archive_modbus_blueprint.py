@@ -219,6 +219,7 @@ def modbus_extended_day():
 
 def device_diagnostics():
     from .app import (
+        DEVICE_DIAGNOSTIC_FIELDS, DEVICE_DIAGNOSTIC_BMS,
         device_diagnostic_fields, latest_modbus_fields, parallel_selected_device, serialize,
     )
     scope=request.args.get("scope","inverter")
@@ -233,7 +234,8 @@ def device_diagnostics():
         abort(404,description="Немає підтвердженого джерела діагностики")
     return jsonify(serialize(dict(method="device-diagnostics-archive-v1",data_source="mysql",
         scope=scope,slot=slot,device_key=d["device_key"],transport_unit_id=d["modbus_address"],
-        fields=device_diagnostic_fields(latest_modbus_fields(d["id"]),d,scope),
+        fields=device_diagnostic_fields(latest_modbus_fields(d["id"],field_keys=tuple(
+            key for key in DEVICE_DIAGNOSTIC_FIELDS if (key in DEVICE_DIAGNOSTIC_BMS)==(scope=="bms"))),d,scope),
         atomic_snapshot=False,firmware_semantics_verified=False,physical_state_verified=False,
         control_commands=False)))
 

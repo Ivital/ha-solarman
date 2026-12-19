@@ -3712,7 +3712,7 @@ def modbus_inventory_response(device, selected):
         fields=data,count=len(data),coverage=coverage,missing_reasons=reasons,
         catalog=modbus_catalog_counts(data),address_inventory=inventory,register_policy=policy,
         verified_only=False,aggregate_verified=False,aggregation_verified=False)))
-def latest_modbus_fields(device_id,*,field_key=None):
+def latest_modbus_fields(device_id,*,field_key=None,field_keys=None):
     """Indexed exact latest-row lookup; preserve legacy records but label provenance.
 
     A catalog flag or good quality alone is not physical decoder evidence.
@@ -3722,7 +3722,28 @@ def latest_modbus_fields(device_id,*,field_key=None):
     # Resolve a single catalog key to a literal numeric PK prefix before
     # reading samples. GROUP BY/MAX with a scalar catalog subquery can
     # choose a growing device-wide scan even for a single field.
-    if field_key is not None:
+    if field_keys is not None:
+        if field_key is not None:
+            raise ValueError("Choose a single field or a bounded field set")
+        keys=tuple(dict.fromkeys(field_keys))
+        if not keys or len(keys)>32:
+            raise ValueError("Invalid diagnostic field set")
+        catalog=rows("SELECT id,field_key FROM rakurs_modbus_fields WHERE field_key IN ("+
+                     ",".join(["%s"]*len(keys))+")",keys)
+        ids=tuple(r["id"] for r in catalog)
+        if not ids:
+            return []
+        if len(set(ids))!=len(ids) or len({r["field_key"] for r in catalog})!=len(catalog):
+            raise ValueError("Ambiguous field catalog")
+        # Exact newest row (including bad/unverified rows), per indexed
+        # field/device prefix. Do not scan the complete device archive.
+        branch=("SELECT * FROM (SELECT device_id,field_id,observed_at_utc AS latest_at "
+                "FROM rakurs_modbus_field_samples FORCE INDEX (PRIMARY) "
+                "WHERE device_id=%s AND field_id=%s ORDER BY observed_at_utc DESC LIMIT 1) AS field_latest")
+        newest=" UNION ALL ".join(branch for _ in ids)
+        catalog_filter=" WHERE f.id IN ("+",".join(["%s"]*len(ids))+")"
+        args=(device_id,)+tuple(v for fid in ids for v in (device_id,fid))+ids
+    elif field_key is not None:
         catalog=rows("SELECT id FROM rakurs_modbus_fields WHERE field_key=%s",(field_key,))
         if not catalog:
             return []
