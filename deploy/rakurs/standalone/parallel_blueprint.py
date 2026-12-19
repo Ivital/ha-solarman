@@ -545,9 +545,9 @@ def parallel_wide_review():
             set(request.args)-{"cycle"} or
             (cycle is not None and not WIDE_REVIEW_UID.fullmatch(cycle))):
         abort(400,description="Некоректний ідентифікатор завершеного циклу")
-    import sys
+    from . import app as shared_app
     try:
-        result=timed_stage("wide_review",wide_cycle_report,sys.modules[__name__],
+        result=timed_stage("wide_review",wide_cycle_report,shared_app,
                            cycle,archived=cycle is not None)
     except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,TypeError,KeyError):
         LOGGER.warning("Wide review unavailable or invalid evidence")
