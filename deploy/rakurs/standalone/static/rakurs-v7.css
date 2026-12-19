@@ -1703,3 +1703,53 @@ body[data-route=overview] .overview-grid-stats strong{font-size:18px}
 
 /* The background scroll position is authoritative while an inspector is open. */
 html.rv7-dialog-open,html.rv7-dialog-open .layout{overflow-anchor:none;scroll-behavior:auto}
+
+/* Inverter: separate archival identity, local AC output and the common generator. */
+body[data-route=inverter] .product-section-heading{padding-bottom:8px}
+body[data-route=inverter] .product-section-copy h2{letter-spacing:-.025em}
+body[data-route=inverter] .device-context{padding-bottom:4px}
+body[data-route=inverter] .product-metric-summary{gap:8px;border:0;background:transparent;grid-template-columns:repeat(4,minmax(0,1fr))}
+body[data-route=inverter] .product-metric-highlight{min-width:0;background:var(--ux-surface);border:1px solid var(--ux-line);border-inline-start:3px solid var(--ux-link);border-radius:10px;padding:12px 14px}
+body[data-route=inverter] .product-metric-highlight strong{font-variant-numeric:tabular-nums;font-size:clamp(20px,2vw,30px)}
+body[data-route=inverter] .product-metric-highlight[data-freshness=missing],body[data-route=inverter] .product-metric-highlight[data-freshness=excluded]{border-inline-start-color:var(--ux-line)}
+body[data-route=inverter] .phase-summary .product-phase-card{border:1px solid var(--ux-line);border-block-start:3px solid var(--phase-color)}
+body[data-route=inverter] .phase-summary [data-phase="1"]{--phase-color:#3b82f6}
+body[data-route=inverter] .phase-summary [data-phase="2"]{--phase-color:#e6a23c}
+body[data-route=inverter] .phase-summary [data-phase="3"]{--phase-color:#22a879}
+body[data-route=inverter] .phase-summary .product-phase-row strong{font-size:15px;font-variant-numeric:tabular-nums}
+body[data-route=inverter] .phase-summary .product-phase-row{gap:6px;flex-wrap:wrap}
+body[data-route=inverter] .phase-summary .product-phase-row span{font-size:12px}
+body[data-route=inverter] .inverter-generator-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+body[data-route=inverter] .inverter-generator-grid .product-phase-card{display:grid;gap:5px;border:1px solid var(--ux-line);border-inline-start:3px solid #9b5bb7}
+body[data-route=inverter] .inverter-generator-grid .product-phase-card strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere;font-size:clamp(17px,1.6vw,23px)}
+body[data-route=inverter] .inverter-generator-grid [data-freshness=missing]{border-inline-start-color:var(--ux-line)}
+body[data-route=inverter] .inverter-catalog-heading{margin:16px 0 8px}
+body[data-route=inverter] .inverter-catalog-heading h2{font-size:18px;margin:0 0 5px}
+body[data-route=inverter] .catalog-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+body[data-route=inverter] .catalog-controls input{flex:1 1 200px;min-width:0;max-width:100%}
+body[data-route=inverter] .catalog-controls select{flex:0 1 auto;min-width:0;max-width:100%}
+body[data-route=inverter] .battery-catalog-coverage{padding:8px 10px;border:1px solid var(--ux-line);border-radius:8px;color:var(--ux-muted);overflow-wrap:anywhere}
+body[data-route=inverter] .product-metric-catalog .metric{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,46%);align-items:center;gap:8px 12px;min-height:72px}
+body[data-route=inverter] .product-metric-catalog .metric-info strong{font-size:14px}
+body[data-route=inverter] .product-metric-catalog .metric-info small,body[data-route=inverter] .product-metric-catalog .metric-info time{font-size:11px;overflow-wrap:anywhere}
+body[data-route=inverter] .product-metric-catalog .metric-reading{min-width:0;max-width:100%}
+body[data-route=inverter] .product-metric-catalog .metric-reading .number{font-size:clamp(16px,1.4vw,21px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;white-space:normal}
+body[data-route=inverter] .product-metric-catalog [data-diagnostic-state] .metric-reading .number{font-size:15px;letter-spacing:0}
+body[data-route=inverter] .product-metric-catalog .inverter-availability{color:var(--ux-link);font-weight:650}
+body[data-route=inverter] .product-metric-catalog [data-availability=stale] .inverter-availability,body[data-route=inverter] .product-metric-catalog [data-availability=excluded] .inverter-availability{color:var(--ux-muted)}
+body[data-route=inverter] .product-metric-catalog [data-availability=missing] .number,body[data-route=inverter] .product-metric-catalog [data-availability=not_checked] .number{color:var(--ux-muted)}
+body[data-route=inverter] .device-diagnostics .metric-reading{min-width:0;max-width:100%;overflow-wrap:anywhere}
+body[data-route=inverter] .product-equipment-history>summary,body[data-route=inverter] .device-diagnostics>summary{cursor:pointer;font-weight:700;font-size:15px}
+body[data-route=overview] .product-energy-profile[data-empty=true] .product-echarts-canvas{opacity:1}
+body[data-route=overview] .rakurs-energy-empty{font-size:13px}
+@media(max-width:900px){
+ body[data-route=inverter] .product-metric-summary,body[data-route=inverter] .inverter-generator-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:650px){
+ body[data-route=inverter] .product-metric-highlight{padding:9px 10px}
+ body[data-route=inverter] .phase-summary .product-phase-card{padding:8px}
+ body[data-route=inverter] .phase-summary .product-phase-row strong{font-size:13px}
+ body[data-route=inverter] .catalog-controls select{flex:1 1 140px;min-height:44px}
+ body[data-route=inverter] .catalog-controls input{min-height:44px}
+ body[data-route=inverter] .product-metric-catalog .metric{padding:10px 12px;grid-template-columns:minmax(0,1fr) minmax(0,44%);}
+}

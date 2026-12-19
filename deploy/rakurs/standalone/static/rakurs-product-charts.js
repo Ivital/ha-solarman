@@ -199,7 +199,7 @@
   const e={host,canvas,chart:null,sync:false,created:performance.now(),seen:false,mount,redraw,dispose,fallback,show(){}};
   function redraw(){
    if(!chart)return;const dark=root.document.body.dataset.theme==="dark",ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2";
-   chart.setOption({animation:false,grid:{left:48,right:62,top:8,bottom:27},xAxis:{type:"value",axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},yAxis:{type:"category",inverse:true,data:config.entries.map(x=>x.name),axisLabel:{color:muted}},tooltip:{trigger:"item",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>p.name+": "+p.value+" "+config.unit},series:[{type:"bar",barMaxWidth:16,data:config.entries.map((x,i)=>({value:x.value,itemStyle:{color:color("phase",i%2+1,dark),borderRadius:3}})),label:{show:true,position:"right",color:ink,fontSize:10,formatter:p=>p.value==null?"—":String(p.value).replace(".",",")+" "+config.unit}}]},{notMerge:true});
+   chart.setOption({animation:false,grid:{left:48,right:62,top:8,bottom:27},xAxis:{type:"value",axisLabel:{color:muted},splitLine:{lineStyle:{color:grid}}},yAxis:{type:"category",inverse:true,data:config.entries.map(x=>x.name),axisLabel:{color:muted}},tooltip:{trigger:"item",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>p.name+": "+p.value+" "+config.unit},series:[{type:"bar",barMaxWidth:16,data:config.entries.map((x,i)=>({value:x.value,itemStyle:{color:x.color||color("phase",i%2+1,dark),borderRadius:3}})),label:{show:true,position:"right",color:ink,fontSize:10,formatter:p=>p.value==null?"—":(config.fixedPowerDigits&&config.unit==="кВт"?root.RakursV7Model.uiNumber(p.value,3):String(p.value).replace(".",","))+" "+config.unit}}]},{notMerge:true});
    host.dataset.engine="echarts";
   }
   function mount(){chart=root.echarts.init(canvas,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});e.chart=chart;redraw();}
@@ -476,8 +476,9 @@
  function energyProfile(config){
   const metrics=config.metricKeys?energyMetrics.filter(([key])=>config.metricKeys.includes(key)):energyMetrics;
   if(!metrics.length)return null;
-  if(!available()||!config.buckets?.some(b=>metrics.some(([key])=>energyReading(b,key).value!==null)))return null;
-  const host=document.createElement("div");host.className="product-echarts product-energy-profile";
+  const hasMeasurements=config.buckets?.some(b=>metrics.some(([key])=>energyReading(b,key).value!==null));
+  if(!available()||!config.buckets?.length||(!hasMeasurements&&!(config.route==="overview"&&config.showEmpty===true)))return null;
+  const host=document.createElement("div");host.className="product-echarts product-energy-profile";host.dataset.empty=String(!hasMeasurements);
   const canvas=document.createElement("div");canvas.className="product-echarts-canvas";host.appendChild(canvas);
   const names=metrics.map(m=>m[1]),prefKey=config.preferenceKey||"energy-profile";
   let chart=null,disposed=false,selected=config.initialIndex??config.buckets.length-1,legendSelection=loadLegend(prefKey,names),zoom=null;
@@ -505,7 +506,16 @@
    const overviewAxis=config.route==="overview",axisInk=overviewAxis?ink:muted,axisGrid=overviewAxis?(dark?"#52697f":"#a9bbcd"):grid;
    const labels=config.buckets.map((b,i)=>String(i));
    const duplicates=new Set(),seen=new Set();for(const b of config.buckets){if(seen.has(b.label))duplicates.add(b.label);seen.add(b.label);}
-   const labelAt=i=>{const b=config.buckets[Number(i)];if(!b)return "";return duplicates.has(b.label)?b.local_key:b.label;};
+   const labelAt=i=>{
+     const b=config.buckets[Number(i)];if(!b)return "";
+     const label=duplicates.has(b.label)?b.local_key:b.label;
+     if(!overviewAxis)return label;
+     const now=config.asOf??Date.now(),start=Date.parse(b.start),end=Date.parse(b.end);
+     if(start>now)return "{future|"+label+"}";
+     if(end>now)return "{pending|"+label+"}";
+     if(!metrics.some(([key])=>energyReading(b,key).value!==null))return "{missing|"+label+"}";
+     return label;
+   };
    const series=metrics.map(([key,name,,sign])=>({
     name,id:key,type:"bar",stack:"energy",stackStrategy:"samesign",barMaxWidth:28,
     itemStyle:{color:energyColor(key,dark)},data:config.buckets.map(b=>{
@@ -515,7 +525,7 @@
     })
    }));
    series[0].markLine={silent:true,symbol:"none",label:{show:false},lineStyle:{color:ink,width:1.5,type:"dashed"},data:[{xAxis:String(selected)}]};
-   chart.setOption({animation:false,legend:{show:false,data:metrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:axisInk,hideOverlap:true,formatter:labelAt,...(config.route==="overview"?{fontSize:canvas.clientWidth<520?12:13}:{})},axisLine:{lineStyle:{color:axisGrid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:axisInk,...(config.route==="overview"?{fontSize:canvas.clientWidth<520?12:13}:{})},axisLabel:{color:axisInk,...(config.route==="overview"?{fontSize:canvas.clientWidth<520?12:13}:{})},splitLine:{lineStyle:{color:axisGrid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";const overview=config.route==="overview";
+   chart.setOption({animation:false,legend:{show:false,data:metrics.map(m=>m[1]),selected:legendSelection},grid:{left:48,right:12,top:28,bottom:48},xAxis:{type:"category",data:labels,axisLabel:{color:axisInk,hideOverlap:true,formatter:labelAt,...(config.route==="overview"?{fontSize:canvas.clientWidth<520?12:13,rich:{future:{color:muted},pending:{color:dark?"#f8bd63":"#92520b",fontWeight:"bold"},missing:{color:dark?"#f6a5a5":"#b42318"}}}:{})},axisLine:{lineStyle:{color:axisGrid}}},yAxis:{type:"value",name:"кВт·год",nameTextStyle:{color:axisInk,...(config.route==="overview"?{fontSize:canvas.clientWidth<520?12:13}:{})},axisLabel:{color:axisInk,...(config.route==="overview"?{fontSize:canvas.clientWidth<520?12:13}:{})},splitLine:{lineStyle:{color:axisGrid}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,backgroundColor:dark?"#152331":"#ffffff",borderColor:grid,textStyle:{color:ink},formatter:p=>{const b=config.buckets[p[0]?.dataIndex];if(!b)return "";const overview=config.route==="overview";
     const heading=overview&&config.intervalLabel?config.intervalLabel(b):b.label;
     return [heading,...metrics.filter(([,n])=>legendSelection[n]!==false).map(([k,n])=>{const r=energyReading(b,k);return n+": "+(r.value===null?"—":(overview?root.RakursV7Model.uiMetric(r.value,"кВт·год"):r.value.toLocaleString("uk-UA",{maximumFractionDigits:2})+" кВт·год")+(r.status==="partial"?" · частково":"")+(r.expected_hours!=null?" · "+r.complete_hours+"/"+r.expected_hours+" год":""));})].join("\n");}},dataZoom:[{type:"slider",height:18,bottom:7,filterMode:"none",...zoom},{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom}],series},{notMerge:true});
    host.dataset.engine="echarts";
