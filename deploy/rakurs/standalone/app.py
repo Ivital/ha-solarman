@@ -2627,6 +2627,11 @@ def battery_analytics(*args, **kwargs):
     from .battery_blueprint import battery_analytics as blueprint_handler
     return blueprint_handler(*args, **kwargs)
 
+
+# Advisory-only planning. No settings changes, live control or implicit forecast.
+NIGHT_HISTORY_DAYS=7
+NIGHT_MIN_HISTORY=3
+
 def night_history_bounds(day,today,*,days=NIGHT_HISTORY_DAYS):
     # Completed local calendar days only; no look-ahead on historical scenarios.
     cutoff=min(day.date(),today)
@@ -2726,6 +2731,19 @@ def battery_night_plan(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
     from .battery_blueprint import battery_night_plan as blueprint_handler
     return blueprint_handler(*args, **kwargs)
+
+
+# V62 screening thresholds, not manufacturer limits or fault diagnoses.
+ANOMALY_RULES={
+    "balance_residual":{"absolute":Decimal("0.5"),"relative":Decimal("0.10"),"unit":"kWh"},
+    "shared_counter_difference":{"absolute":Decimal("0.1"),"relative":Decimal("0.05"),"unit":"kWh"},
+    "mppt_power_residual":{"absolute":Decimal("0.2"),"relative":Decimal("0.10"),"unit":"kW"},
+    "pv_sum_residual":{"absolute":Decimal("0.3"),"relative":Decimal("0.10"),"unit":"kW"},
+    "pv_pair_difference":{"absolute":Decimal("1"),"relative":Decimal("0.50"),"unit":"kW"},
+    "soc_pair_difference":{"absolute":Decimal("5"),"relative":Decimal("0"),"unit":"percentage_points"},
+    "load_above_history":{"absolute":Decimal("1"),"relative":Decimal("1"),"unit":"kWh"},
+}
+ANOMALY_SAMPLE_KEYS=(*INVERTER_ANALYTICS_KEYS,"battery_soc")
 
 def anomaly_sample_rows(devices,start,end):
     return analytics_sample_rows(devices,ANOMALY_SAMPLE_KEYS,start,end)
