@@ -2627,7 +2627,6 @@ def battery_analytics(*args, **kwargs):
     from .battery_blueprint import battery_analytics as blueprint_handler
     return blueprint_handler(*args, **kwargs)
 
-
 def night_history_bounds(day,today,*,days=NIGHT_HISTORY_DAYS):
     # Completed local calendar days only; no look-ahead on historical scenarios.
     cutoff=min(day.date(),today)
@@ -2727,7 +2726,6 @@ def battery_night_plan(*args, **kwargs):
     """Compatibility entry point for legacy direct unit tests."""
     from .battery_blueprint import battery_night_plan as blueprint_handler
     return blueprint_handler(*args, **kwargs)
-
 
 def anomaly_sample_rows(devices,start,end):
     return analytics_sample_rows(devices,ANOMALY_SAMPLE_KEYS,start,end)
