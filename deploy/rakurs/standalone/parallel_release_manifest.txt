@@ -1,4 +1,5 @@
 app.py
+parallel_blueprint.py
 battery_blueprint.py
 core_blueprint.py
 alerts_events_blueprint.py
