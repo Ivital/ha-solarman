@@ -2644,9 +2644,10 @@ def battery_counter_comparison(primary, secondary):
         old=result["max_boundary_skew_seconds"]
         result["max_boundary_skew_seconds"]=skew if old is None else max(old,skew)
     return result
-def battery_engineering_profile():
-    from .battery_profile import public_profile
-    return jsonify(public_profile())
+def battery_engineering_profile(*args, **kwargs):
+    """Compatibility entry point for legacy direct unit tests."""
+    from .battery_blueprint import battery_engineering_profile as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 
 def battery_period_rollup_view(devices,day,period,capacity,detail_state="not_requested"):
@@ -4583,20 +4584,10 @@ def history_range():
                     "start":serialize(start),"end":serialize(end)})
 
 
-def battery_paired_day():
-    from .archive_integrity import channel_day
-    try:
-        day = datetime.strptime(request.args.get("day",""),"%Y-%m-%d").date()
-        if not 2000 <= day.year <= 2100:
-            raise ValueError
-    except ValueError:
-        abort(400,description="Оберіть добу для статистики АКБ")
-    try:
-        report = channel_day(conn(),parallel_registered_devices(),day,battery=True)
-        return jsonify(serialize({"data_source":"mysql",**report}))
-    except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
-        LOGGER.warning("Paired battery day unavailable")
-        return jsonify({"state":"unavailable","reason":"archive_read_or_budget_unavailable"})
+def battery_paired_day(*args, **kwargs):
+    """Compatibility entry point for legacy direct unit tests."""
+    from .battery_blueprint import battery_paired_day as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 
 def events(*args, **kwargs):
@@ -6481,8 +6472,10 @@ def tou_archive_report():
         "clock_verified":False,"physical_limits_verified":False,"control_commands":False,
         "grid_availability_verified":False,"scenario_reserve_candidate_pct":reserve,
         "setting_pairs":comparisons,"physical_capacity_verified":False}
-def battery_tou_settings():
-    return jsonify(serialize(tou_archive_report()))
+def battery_tou_settings(*args, **kwargs):
+    """Compatibility entry point for legacy direct unit tests."""
+    from .battery_blueprint import battery_tou_settings as blueprint_handler
+    return blueprint_handler(*args, **kwargs)
 
 
 def modbus_coverage(data):
@@ -6535,6 +6528,8 @@ from .import_job_api import register as register_import_job_api
 register_import_job_api(app)
 from .alerts_events_blueprint import register as register_alerts_events
 register_alerts_events(app)
+from .battery_blueprint import register as register_battery_blueprint
+register_battery_blueprint(app)
 from .core_blueprint import register as register_core_blueprint
 register_core_blueprint(app)
 from .domain_blueprints import register as register_domain_blueprints
