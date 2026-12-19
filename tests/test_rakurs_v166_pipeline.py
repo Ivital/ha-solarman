@@ -2,9 +2,13 @@
 from contextlib import nullcontext, redirect_stdout
 from io import StringIO
 import json
+from pathlib import Path
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy"/"rakurs"))
 from manual_rakurs_v166_pipeline import measure_handler, monitor_preview
 
 
