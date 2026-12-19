@@ -105,6 +105,13 @@ printf 'RUNTIME=%s\n' "${FILES[@]}"
             self.assertNotEqual(result.returncode,0)
             self.assertIn("UNSUPPORTED_WEB_FILE=unknown_blueprint.py",result.stdout)
 
+    def test_systemd_unit_is_admitted_by_manifest_preflight(self):
+        source=HELPER.read_text()
+        manifest_loop=source.split('for entry in "${FILES[@]}"; do',1)[1].split('done',1)[0]
+        self.assertIn('rakurs-standalone.service)',manifest_loop)
+        self.assertIn('f2a924654fc0e3027d3af8610536b165066b10d5',manifest_loop)
+        self.assertIn('217a6e95113845df71514b7f743d712c06926f54',manifest_loop)
+
     def test_runtime_layout_names_all_blueprint_modules(self):
         layout=json.loads((ROOT/PREFIX/"ops/runtime-layout.json").read_text())
         expected={p.name for p in (ROOT/PREFIX).glob("*_blueprint.py")}
