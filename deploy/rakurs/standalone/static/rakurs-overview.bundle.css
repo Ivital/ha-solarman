@@ -2735,8 +2735,8 @@ body[data-route=overview] .overview-grid-stats strong{font-size:18px}
  body[data-route=overview] .overview-grid-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media(max-width:650px){
- body[data-route=overview] .rv7 .overview-section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding-bottom:6px}
- body[data-route=overview] .rv7 .overview-section-nav button{white-space:normal;min-width:0;min-height:32px;font-size:12px!important;padding:4px 8px}
+ body[data-route=overview] .rv7 .overview-section-nav{flex-wrap:nowrap;overflow-x:auto;gap:4px;overscroll-behavior-inline:contain;padding-bottom:6px}
+ body[data-route=overview] .rv7 .overview-section-nav button{white-space:nowrap;flex:1 0 auto;min-height:44px;font-size:12px!important;padding:5px 7px}
  body[data-route=overview] .rv7-autonomy{padding:7px 8px;gap:4px}
  body[data-route=overview] .rv7-autonomy-heading>strong{font-size:13px}
  body[data-route=overview] .rv7-autonomy-metric{padding:5px 6px}
