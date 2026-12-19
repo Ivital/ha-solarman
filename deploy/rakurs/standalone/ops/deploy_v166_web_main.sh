@@ -149,7 +149,7 @@ load_plan(){
                 # never installed into WEB/PUBLIC. Keep this exception exact.
                 [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
                 case "$BASE:$(gituser rev-parse "$target:$entry")" in
-                    6b83f16aeade2622bc4f45469a16a0a9bf071e8e:7f8fd09b05d0f7709cf9faffe7bacc75deca08d0|92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e:09ae90c9d0292567ab828baaf418c1853d588b1b|92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e:8fb6d951704be58f83904de8b2221003e447cd97) ;;
+                    6b83f16aeade2622bc4f45469a16a0a9bf071e8e:7f8fd09b05d0f7709cf9faffe7bacc75deca08d0|92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e:09ae90c9d0292567ab828baaf418c1853d588b1b|92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e:8fb6d951704be58f83904de8b2221003e447cd97|b2005c8f7c9cfa46c96e3bab64667c0db8f8a888:381e2a97a5df3662107bdacf75a89a9c4f186bd9) ;;
                     *) echo "OUT_OF_SCOPE=$entry"; exit 1 ;;
                 esac
                 echo "CI_ONLY_NOT_DEPLOYED=$entry"

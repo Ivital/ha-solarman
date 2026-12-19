@@ -124,6 +124,39 @@
     const severity=(r===0||Math.abs(r)<p.floorKw)?"normal":pct===null?"warning":Math.abs(pct)<=p.warnPct?"normal":Math.abs(pct)<=p.dangerPct?"warning":"danger";
     return {severity,pct,settings:p};
   }
+  // Compare on one common scale. Never turn unavailable readings into zero,
+  // or imply that the residual is a measured load or loss.
+  function uiBalanceComparison(incoming,outgoing){
+    const a=NUM(incoming),b=NUM(outgoing);
+    if(a===null||b===null||a<0||b<0)return null;
+    const max=Math.max(a,b);
+    return {incomingWidth:max?100*a/max:0,outgoingWidth:max?100*b/max:0,
+      direction:a>b?"incoming":a<b?"outgoing":"equal"};
+  }
+  function uiPowerSign(value,key){
+    const n=NUM(value);
+    if(n===null)return "";
+    if(key==="battery")return n===0?"Потік відсутній":n>0?"Розряд":"Заряд";
+    if(key==="grid")return n===0?"Потік відсутній":n>0?"Імпорт":"Експорт";
+    return "";
+  }
+  function uiSampleStats(points,id){
+    let count=0,min=Infinity,max=-Infinity,sum=0;
+    for(const p of points||[]){
+      if(!Number.isFinite(p?.number))continue;
+      const n=id==="soc"?(p.unit==="%"&&p.number>=0&&p.number<=100?p.number:null):
+        ["кВт","kW"].includes(p.unit)?p.number:["Вт","W"].includes(p.unit)?p.number/1000:null;
+      if(n===null)continue;
+      count++;min=Math.min(min,n);max=Math.max(max,n);sum+=n;
+    }
+    return count?{count,min,max,mean:sum/count}:null;
+  }
+  function uiForecastPeak(hours,date){
+    const valid=(hours||[]).filter(h=>Number.isFinite(h.start)&&Number.isFinite(h.end)&&
+      h.end>h.start&&Number.isFinite(h.total)&&h.total>=0&&forecastDay(h.start)===date);
+    if(!valid.length)return null;
+    return valid.reduce((peak,h)=>h.total>peak.total?h:peak);
+  }
   function uiBalanceParts(balance,fallbackTotals){
     if(balance?.state!=="available")return null;
     const t=balance.totals||fallbackTotals;
@@ -1436,7 +1469,7 @@
     const priorFull=(p.seriesVersion??0)<4&&selected?.length===6&&OVERVIEW_SERIES.filter(k=>k!=="generator").every(k=>selected.includes(k));
     const visible=selected===null||legacyDefault||priorFull?[...OVERVIEW_SERIES]:selected;
     return {
-      hours:[24,72,168].includes(p.hours)?p.hours:24,
+      hours:[1,3,6,12,24,72,168].includes(p.hours)?p.hours:24,
       motion:typeof p.motion==="boolean"?p.motion:true,
       scene:["standard","holo"].includes(p.scene)?p.scene:"standard",
       overlaySoc:p.overlaySoc===true,chartFirst:p.chartFirst===true,mobileKpis:p.mobileKpis===true,
@@ -1527,6 +1560,6 @@
     return {order:p.order==="weather-first"?"weather-first":"energy-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyMicros,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,uiExchangeState,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyMicros,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceComparison,uiPowerSign,uiSampleStats,uiForecastPeak,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,uiExchangeState,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

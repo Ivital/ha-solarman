@@ -129,21 +129,21 @@
    if(key!==rangeKey){zoom=null;rangeKey=key;}
    const selectedIndex=timestamps.indexOf(selected),selectedX=selectedIndex>=0?coords[selectedIndex]:null;
    const hasSoc=present.some(l=>l.id==="soc"),hasPower=present.some(l=>l.id!=="soc");
-   state={timestamps,coords,indexByStamp:new Map(timestamps.map((t,i)=>[t,i])),hasSoc:hasSoc&&!overlay};
+   state={timestamps,coords,indexByStamp:new Map(timestamps.map((t,i)=>[t,i])),hasSoc:hasSoc&&hasPower&&!overlay};
    const css=getComputedStyle(host),color=name=>css.getPropertyValue(name).trim();
    const resolve=value=>value.startsWith("var(")?color(value.slice(4,-1)):value;
    const ink=color("--v7-ink"),muted=color("--v7-muted"),border=color("--v7-line"),bg=color("--v7-card"),accent=color("--v7-primary");
    const timeText=t=>M?.uiTime(t)||t;
    const width=host.clientWidth||400,small=width<520;
    const left=small?47:62,right=small?13:24;
-   const combined=overlay&&hasSoc;
-   const grids=hasSoc&&!combined?[{left,right,top:23,height:"48%"},{left,right,top:"63%",bottom:64}]:[{left,right:combined?(small?45:54):right,top:23,bottom:64}];
+   const combined=overlay&&hasSoc&&hasPower,split=hasSoc&&hasPower&&!combined;
+   const grids=split?[{left,right,top:23,height:"48%"},{left,right,top:"63%",bottom:64}]:[{left,right:combined?(small?45:54):right,top:23,bottom:64}];
    const spec=timeAxisSpec(origin,last,width,zoom),label=spec.formatter,step=spec.interval;
-   const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:border}},axisTick:{show:false},axisLabel:{show,color:muted,formatter:label,hideOverlap:true,fontSize:12},splitLine:{show:true,lineStyle:{color:border,opacity:.48}},axisPointer:{show:true,snap:false,label:{show:false}}});
-   const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:muted,fontSize:12},axisLabel:{color:muted,fontSize:12,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:border,type:"dashed",opacity:.65}}});
+   const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:border}},axisTick:{show:false},axisLabel:{show,color:muted,formatter:label,hideOverlap:true,fontSize:12},splitLine:{show:true,lineStyle:{color:border,opacity:.72}},axisPointer:{show:true,snap:false,label:{show:false}}});
+   const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:muted,fontSize:12},axisLabel:{color:muted,fontSize:12,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:border,type:"dashed",opacity:.8}}});
    const lines=[],markers=[],isolated=[];
    for(const l of present){
-    const i=l.id==="soc"?1:0,xi=combined?0:i,clr=resolve(l.color);
+    const i=l.id==="soc"&&hasPower?1:0,xi=combined?0:i,clr=resolve(l.color);
     let prepared=pointCache.get(l.points);if(!prepared||prepared.origin!==origin||prepared.id!==l.id){prepared={origin,id:l.id,...lineData(l.points,origin,l.id,l.paired?25000000:l.common?300000000:null),byStamp:new Map(l.points.map(p=>[p.timestamp,p]))};pointCache.set(l.points,prepared);}
     const {data,isolated:single}=prepared;
     lines.push({id:l.id,name:l.label,type:"line",xAxisIndex:xi,yAxisIndex:i,data,connectNulls:false,showSymbol:false,smooth:false,animation:false,lineStyle:{color:clr,width:l.id==="soc"?2:2.4,type:l.id==="soc"?"dashed":"solid"},itemStyle:{color:clr},emphasis:{disabled:true},...(l.id==="pv1"||l.id==="pv2"?{areaStyle:{color:new root.echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:clr+"25"},{offset:1,color:clr+"00"}])}}:{})});
@@ -175,10 +175,10 @@
    const cursorOnly=lastLayout&&layout.combined===lastLayout.combined&&layout.key===lastLayout.key&&layout.timestamps.length===lastLayout.timestamps.length&&layout.timestamps.every((t,i)=>t===lastLayout.timestamps[i])&&layout.theme===lastLayout.theme&&layout.small===lastLayout.small&&layout.lines.length===lastLayout.lines.length&&layout.lines.every((l,i)=>l.id===lastLayout.lines[i].id&&l.color===lastLayout.lines[i].color&&l.points===lastLayout.lines[i].points);
    if(cursorOnly){chart.setOption({series:[...markers,...cursorSeries]},{notMerge:false,lazyUpdate:false});}
    else{
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"Inter, system-ui, sans-serif",color:ink},grid:grids,xAxis:axes,yAxis:combined?[yAxis(0,false),yAxis(1,true)]:grids.map((_,i)=>yAxis(i,i===1)),axisPointer:{link:[{xAxisIndex:"all"}],lineStyle:{color:muted,width:1,type:"dashed"}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,axisPointer:{type:"line",snap:false},formatter:tooltip,backgroundColor:bg,borderColor:border,textStyle:{color:ink,fontSize:12},padding:10},dataZoom:[{type:"inside",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",zoomOnMouseWheel:"ctrl",moveOnMouseMove:true,preventDefaultMouseMove:false,...(zoom||{start:0,end:100})},{type:"slider",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",height:19,bottom:13,showDetail:false,brushSelect:false,backgroundColor:bg,borderColor:border,fillerColor:accent+"20",handleStyle:{color:accent},textStyle:{color:muted},...(zoom||{start:0,end:100})}],series:[...lines,...isolated,...markers,...cursorSeries,...calendarSeries],graphic:!hasPower?[{type:"text",left:"center",top:"18%",style:{text:"Оберіть показники потужності",fill:muted,fontSize:12}}]:[]},{notMerge:true,lazyUpdate:false});
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"Inter, system-ui, sans-serif",color:ink},grid:grids,xAxis:axes,yAxis:combined?[yAxis(0,false),yAxis(1,true)]:grids.map((_,i)=>yAxis(i,i===1||hasSoc&&!hasPower)),axisPointer:{link:[{xAxisIndex:"all"}],lineStyle:{color:muted,width:1,type:"dashed"}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,axisPointer:{type:"line",snap:false},formatter:tooltip,backgroundColor:bg,borderColor:border,textStyle:{color:ink,fontSize:12},padding:10},dataZoom:[{type:"inside",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",zoomOnMouseWheel:"ctrl",moveOnMouseMove:true,preventDefaultMouseMove:false,...(zoom||{start:0,end:100})},{type:"slider",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",height:19,bottom:13,showDetail:false,brushSelect:false,backgroundColor:bg,borderColor:border,fillerColor:accent+"20",handleStyle:{color:accent},textStyle:{color:muted},...(zoom||{start:0,end:100})}],series:[...lines,...isolated,...markers,...cursorSeries,...calendarSeries],graphic:!hasPower&&!hasSoc?[{type:"text",left:"center",top:"18%",style:{text:"Оберіть показники потужності",fill:muted,fontSize:12}}]:[]},{notMerge:true,lazyUpdate:false});
    }
    lastLayout=layout;
-   host.dataset.engine="echarts";host.dataset.selected=selected||"";host.dataset.powerSeries=String(lines.filter(l=>l.yAxisIndex===0).length);host.dataset.socLayout=combined?"overlay":"separate";host.dataset.energyInterval=energyInterval?(intervalArea().length?"visible":"outside"):"";
+   host.dataset.engine="echarts";host.dataset.selected=selected||"";host.dataset.powerSeries=String(lines.filter(l=>l.id!=="soc").length);host.dataset.socLayout=hasSoc&&!hasPower?"only":combined?"overlay":"separate";host.dataset.energyInterval=energyInterval?(intervalArea().length?"visible":"outside"):"";
    refresh=()=>{layoutInput=null;update(present,timestamps,selected);};
   }
   return {update,setInterval,setOverlay(next){overlay=!!next;lastLayout=null;layoutInput=null;refresh?.();},instance:()=>chart,resetZoom(){zoom=null;chart.dispatchAction({type:"dataZoom",start:0,end:100});},dispose(){disposed=true;observer?.disconnect();themeObserver?.disconnect();chart.dispose();refresh=null;}};
