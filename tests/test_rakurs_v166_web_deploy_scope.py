@@ -112,6 +112,32 @@ printf 'RUNTIME=%s\n' "${FILES[@]}"
         self.assertIn('f2a924654fc0e3027d3af8610536b165066b10d5',manifest_loop)
         self.assertIn('217a6e95113845df71514b7f743d712c06926f54',manifest_loop)
 
+    def test_service_baseline_accepts_only_removed_jsonl_inbox_directives(self):
+        source=HELPER.read_text()
+        start=source.index("prepare_service_baseline(){")
+        end=source.index("\n}\n",start)+2
+        function=source[start:end]
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            base=root/"base.service"
+            installed=root/"installed.service"
+            accepted=root/"accepted.service"
+            content=("Before=yes\n"
+                     "StateDirectory=rakurs-jsonl-inbox\n"
+                     "StateDirectoryMode=0700\n"
+                     "Environment=RAKURS_JSONL_INBOX=/var/lib/rakurs-jsonl-inbox\n"
+                     "After=yes\n")
+            base.write_text(content,encoding="utf-8")
+            installed.write_text("Before=yes\nAfter=yes\n",encoding="utf-8")
+            command=function+"\nprepare_service_baseline \"$1\" \"$2\" \"$3\""
+            good=subprocess.run(["bash","-c",command,"test",str(base),str(installed),str(accepted)],capture_output=True,text=True)
+            self.assertEqual(good.returncode,0,good.stdout+good.stderr)
+            self.assertEqual(accepted.read_text(encoding="utf-8"),installed.read_text(encoding="utf-8"))
+            installed.write_text("Before=yes\nUnexpected=yes\nAfter=yes\n",encoding="utf-8")
+            bad=subprocess.run(["bash","-c",command,"test",str(base),str(installed),str(accepted)],capture_output=True,text=True)
+            self.assertNotEqual(bad.returncode,0)
+            self.assertFalse(accepted.exists())
+
     def test_runtime_layout_names_all_blueprint_modules(self):
         layout=json.loads((ROOT/PREFIX/"ops/runtime-layout.json").read_text())
         expected={p.name for p in (ROOT/PREFIX).glob("*_blueprint.py")}
