@@ -1,4 +1,5 @@
 app.py
+battery_blueprint.py
 core_blueprint.py
 alerts_events_blueprint.py
 domain_blueprints.py
