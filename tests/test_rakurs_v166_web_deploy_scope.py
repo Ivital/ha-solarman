@@ -138,6 +138,15 @@ printf 'RUNTIME=%s\n' "${FILES[@]}"
             self.assertNotEqual(bad.returncode,0)
             self.assertFalse(accepted.exists())
 
+    def test_service_unit_activation_guard_reads_manifest_files(self):
+        source=HELPER.read_text()
+        start=source.index("service_unit_in_plan(){")
+        end=source.index("\n}\n",start)+2
+        function=source[start:end]
+        present=subprocess.run(["bash","-c",function+'\nFILES=(app.py rakurs-standalone.service)\nservice_unit_in_plan'],capture_output=True,text=True)
+        self.assertEqual(present.returncode,0,present.stdout+present.stderr)
+        absent=subprocess.run(["bash","-c",function+'\nFILES=(app.py)\nservice_unit_in_plan'],capture_output=True,text=True)
+        self.assertNotEqual(absent.returncode,0)
     def test_runtime_layout_names_all_blueprint_modules(self):
         layout=json.loads((ROOT/PREFIX/"ops/runtime-layout.json").read_text())
         expected={p.name for p in (ROOT/PREFIX).glob("*_blueprint.py")}
@@ -157,6 +166,7 @@ printf 'RUNTIME=%s\n' "${FILES[@]}"
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertIn("WEB_RELEASE_PLAN=PASS",result.stdout)
         lines=result.stdout.splitlines()
+        self.assertIn("SYSTEMD_UNIT=rakurs-standalone.service",lines)
         self.assertEqual(sum(line.startswith("NEW_WEB_FILE=") for line in lines),8)
         self.assertIn("PROXY_TEMPLATE=nginx-standalone.conf",lines)
         self.assertIn("PROXY_TEMPLATE=nginx-standalone-static.conf",lines)
