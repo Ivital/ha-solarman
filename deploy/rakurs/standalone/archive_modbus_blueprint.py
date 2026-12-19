@@ -20,7 +20,7 @@ _HANDLER_NAMES = frozenset((
 blueprint = Blueprint("rakurs_archive_modbus_api", __name__)
 
 
-def _sync_domain_helpers():
+def _sync_archive_modbus_helpers():
     """Use current app-level helpers so direct tests can monkeypatch them."""
     from . import app as legacy_app
 
@@ -28,17 +28,21 @@ def _sync_domain_helpers():
         if name in _HANDLER_NAMES or name in {
             "blueprint",
             "register",
-            "_sync_domain_helpers",
+            "_sync_archive_modbus_helpers",
             "_domain_route",
         }:
             continue
         if name in vars(legacy_app):
             globals()[name] = getattr(legacy_app, name)
 
+    for name in ["_acquire_engineering_export_lock","_release_engineering_export_lock"]:
+        if name in vars(legacy_app):
+            globals()[name] = getattr(legacy_app, name)
+
 
 def _domain_route(name):
     def dispatch(*args, **kwargs):
-        _sync_domain_helpers()
+        _sync_archive_modbus_helpers()
         return globals()[name](*args, **kwargs)
 
     dispatch.__name__ = name

@@ -39,6 +39,10 @@ def _sync_core_helpers():
         if name in vars(legacy_app):
             globals()[name] = getattr(legacy_app, name)
 
+    for name in ["_display_decimal"]:
+        if name in vars(legacy_app):
+            globals()[name] = getattr(legacy_app, name)
+
 
 def _core_route(name):
     def dispatch(*args, **kwargs):
