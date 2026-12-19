@@ -2275,6 +2275,7 @@ def run():
                 grid=motion_page.locator(".rv7-mobile [data-node=grid]")
                 grid.scroll_into_view_if_needed()
                 scroll_before=motion_page.evaluate("window.scrollY")
+                motion_page.evaluate("""()=>{window.inspectorScrollEvents=[];for(const type of ['pointerdown','mousedown','click','focusin'])document.addEventListener(type,e=>window.inspectorScrollEvents.push([type,scrollY,e.target?.getAttribute?.('data-node')||e.target?.tagName]),{capture:true});}""")
                 grid.tap()
                 assert motion_page.locator('[data-profile="load"]').get_attribute("aria-pressed")=="true"
                 assert motion_page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
@@ -2285,13 +2286,13 @@ def run():
                 bounds=sheet.bounding_box()
                 assert bounds and bounds["y"]>=-1 and bounds["y"]+bounds["height"]<=681,bounds
                 assert motion_page.locator("body > .rv7-dialog-root").count()==1
-                assert motion_page.evaluate("window.scrollY")==scroll_before,(scroll_before,motion_page.evaluate("window.scrollY"))
+                assert motion_page.evaluate("window.scrollY")==scroll_before,(scroll_before,motion_page.evaluate("window.scrollY"),motion_page.evaluate("window.inspectorScrollEvents"))
                 close=sheet.get_by_role("button",name="Закрити деталі")
                 assert close.is_visible()
                 assert close.bounding_box()["y"]>=0
                 close.tap()
                 assert motion_page.locator(".rv7-dialog-root").count()==0
-                assert motion_page.evaluate("window.scrollY")==scroll_before,(scroll_before,motion_page.evaluate("window.scrollY"))
+                assert motion_page.evaluate("window.scrollY")==scroll_before,(scroll_before,motion_page.evaluate("window.scrollY"),motion_page.evaluate("window.inspectorScrollEvents"))
                 motion_context.close()
                 print("RAKURS_MOBILE_INSPECTOR_VIEWPORT_NO_PAGE_SCROLL=PASS")
 
