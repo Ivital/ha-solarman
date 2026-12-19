@@ -211,13 +211,9 @@ def battery_analytics():
 
 
 # Advisory-only planning. No settings changes, live control or implicit forecast.
-NIGHT_HISTORY_DAYS=7
-NIGHT_MIN_HISTORY=3
-
-
 def battery_night_plan():
     from .app import (
-        energy_profile_request, night_history_bounds, night_history_profile, night_plan,
+        NIGHT_MIN_HISTORY, energy_profile_request, night_history_bounds, night_history_profile, night_plan,
         open_db, parallel_registered_devices, profile_bounds, serialize, tou_archive_report,
     )
     import math
@@ -370,21 +366,6 @@ def battery_night_plan():
             "forecast_orientation_state":forecast.get("orientation_state"),
             "source":None if branch else primary["device_key"] if primary else None,
             **({"counter_scope":"branch_gross_sum","physical_scope_verified":False,"aggregation_verified":False,"source_slots":[1,2]} if branch else {}),**night_plan(hours,params)}))
-
-
-
-
-# V62 screening thresholds, not manufacturer limits or fault diagnoses.
-ANOMALY_RULES={
-    "balance_residual":{"absolute":Decimal("0.5"),"relative":Decimal("0.10"),"unit":"kWh"},
-    "shared_counter_difference":{"absolute":Decimal("0.1"),"relative":Decimal("0.05"),"unit":"kWh"},
-    "mppt_power_residual":{"absolute":Decimal("0.2"),"relative":Decimal("0.10"),"unit":"kW"},
-    "pv_sum_residual":{"absolute":Decimal("0.3"),"relative":Decimal("0.10"),"unit":"kW"},
-    "pv_pair_difference":{"absolute":Decimal("1"),"relative":Decimal("0.50"),"unit":"kW"},
-    "soc_pair_difference":{"absolute":Decimal("5"),"relative":Decimal("0"),"unit":"percentage_points"},
-    "load_above_history":{"absolute":Decimal("1"),"relative":Decimal("1"),"unit":"kWh"},
-}
-ANOMALY_SAMPLE_KEYS=(*INVERTER_ANALYTICS_KEYS,"battery_soc")
 
 
 def battery_history():
