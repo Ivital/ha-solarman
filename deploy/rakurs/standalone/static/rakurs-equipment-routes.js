@@ -427,8 +427,8 @@ function renderMpptYield(host,day,active){
     finally{if(token===revision)run.disabled=false;}
   };
 }
-async function solarUiTime(stamp){return time(stamp).replace(/\.\d{6}$/,'');}
-function loadMpptHistory(host,start,end,active){
+function solarUiTime(stamp){return time(stamp).replace(/\.\d{6}$/,'');}
+async function loadMpptHistory(host,start,end,active){
   const title=element("h3","","Історія підключених MPPT"),body=element("div","");
   add(host,title,element("p","subtle","Останній підтверджений комплект P/U/I в кожному інтервалі до 5 хв. Три показники одного MPPT мають однаковий первинний час. Координата графіка спільна; інвертори можуть мати різні моменти вимірювання. Це вибірка, не середнє та не повний архів."),body);
   if(end<=start){body.textContent="Немає завершеного періоду.";return;}
