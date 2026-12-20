@@ -676,6 +676,33 @@ with patch.object(module, "selected_overview_device_id", return_value=2), patch.
                 assert absent["sample_count"]==0 and absent["points"]==[]
     assert len(checked)>=12,len(checked)
     print("INTEGRATION_MYSQL_TWO_DEYE_INDEXED_HISTORY=PASS",len(checked))
+    # The real incident is the shared latest timestamp lookup, not the chart
+    # bucket query. Check the new constant-key MIN/MAX operation against an
+    # independent unbounded MAX on this disposable archive only.
+    anchor_plans=[]
+    def anchor_one(sql,params=()):
+        assert sql.count("WHERE device_id=%s AND signal_id=%s")==len(params)//2
+        assert len(params)%2==0 and 0<len(params)<=64
+        plan=query("EXPLAIN "+sql,params)
+        samples=[r for r in plan if r.get("table")=="rakurs_samples"]
+        assert all(r["key"]=="PRIMARY" and int(r["key_len"])>=16 and
+                   r["type"] not in ("ALL","index") for r in samples),plan
+        if not samples:
+            assert any("optimized away" in (r.get("Extra") or "").lower() or
+                       "min/max" in (r.get("Extra") or "").lower() or
+                       "impossible" in (r.get("Extra") or "").lower() for r in plan),plan
+        anchor_plans.append(plan)
+        return one(sql,params)
+    total_signals=int(one("SELECT COUNT(*) AS n FROM rakurs_signals")["n"])
+    for did in (2,3,99999):
+        expected=one("SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples WHERE device_id=%s",(did,))["stamp"]
+        before=len(anchor_plans)
+        with patch.object(module,"rows",side_effect=query),patch.object(module,"one",side_effect=anchor_one):
+            actual=module.device_archive_end(did)
+        assert actual==expected,(did,actual,expected)
+        assert len(anchor_plans)-before==(total_signals+31)//32
+    print("INTEGRATION_MYSQL_ARCHIVE_ANCHOR_EXACT_CONSTANT_KEYS=PASS",len(anchor_plans))
+
 
     from urllib.parse import urlencode
     params={"key":"ci_dense_signal","start":module.serialize(start),"end":module.serialize(end)}

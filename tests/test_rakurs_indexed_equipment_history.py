@@ -18,6 +18,43 @@ SIGNAL = {"signal_key": KEY, "label_uk": "Температура", "unit": "°C"
 
 
 class EquipmentHistoryIndexTests(unittest.TestCase):
+    def test_device_archive_anchor_constant_index_seeks_all_signal_ids(self):
+        ids = list(range(1, 70))
+        for device, latest in ((21, END), (22, END + timedelta(microseconds=7))):
+            with self.subTest(device=device), \
+                 patch.object(web, "rows", return_value=[{"id":i} for i in ids]) as read, \
+                 patch.object(web, "one", side_effect=[{"stamp":None},
+                     {"stamp":latest}, {"stamp":START}]) as one:
+                self.assertEqual(web.device_archive_end(device),latest)
+            read.assert_called_once_with("SELECT id FROM rakurs_signals ORDER BY id")
+            seen=[]
+            self.assertEqual(one.call_count,3)
+            for call in one.call_args_list:
+                sql,params=call.args
+                n=len(params)//2
+                self.assertLessEqual(n,32)
+                self.assertEqual(sql.count("MAX(observed_at_utc)"),n)
+                self.assertEqual(sql.count("FORCE INDEX (PRIMARY)"),n)
+                self.assertEqual(sql.count("WHERE device_id=%s AND signal_id=%s"),n)
+                self.assertEqual(list(params[::2]),[device]*n)
+                self.assertNotIn("UTC_TIMESTAMP",sql)
+                seen.extend(params[1::2])
+            self.assertEqual(seen,ids)
+
+    def test_device_archive_anchor_empty_and_fail_closed(self):
+        with patch.object(web,"rows",return_value=[]) as rows,patch.object(web,"one") as one:
+            self.assertIsNone(web.device_archive_end(None))
+            rows.assert_not_called()
+            self.assertIsNone(web.device_archive_end(21))
+            one.assert_not_called()
+        with patch.object(web,"rows",return_value=[{"id":1}]), \
+             patch.object(web,"one",return_value={"stamp":None}):
+            self.assertIsNone(web.device_archive_end(22))
+        with patch.object(web,"rows",return_value=[{"id":1}]), \
+             patch.object(web,"one",side_effect=web.pymysql.err.OperationalError(2013,"lost")):
+            with self.assertRaises(web.pymysql.MySQLError):
+                web.device_archive_end(22)
+
     def test_both_slots_full_and_compact_use_bounded_primary_key(self):
         for device in (21, 22):
             for wire in ("full", "compact-v1"):

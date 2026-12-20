@@ -1,5 +1,2 @@
-base=27f473b154dcb3ebe49ff9508c14d866d7831561
+base=ac19aa8b4102dbd7ac5dcfde939225ed356e6a77
 app.py
-core_blueprint.py
-parallel_blueprint.py
-weather_pv_blueprint.py

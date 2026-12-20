@@ -16,7 +16,8 @@ def main():
     started=monotonic()
     with web.app.app_context():
         devices=web.parallel_registered_devices()
-    assert [(d["id"],d["slot_no"]) for d in devices]==[(1,1),(2,2)]
+    assert [d["slot_no"] for d in devices]==[1,2]
+    assert len({d["id"] for d in devices})==2
     db=web.open_db()
     timings=[]
     try:
@@ -35,23 +36,30 @@ def main():
             return next(iter(query(sql,args)),None)
         tree=ast.parse(Path(sys.argv[1]).read_text(encoding="utf-8"))
         node=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="device_archive_end")
-        ns=dict(vars(web),one=one)
+        ns=dict(vars(web),one=one,rows=query)
         exec(compile(ast.Module(body=[node],type_ignores=[]),"<candidate>","exec"),ns)
         ids=[r["id"] for r in query("SELECT id FROM rakurs_signals ORDER BY id")]
         anchors={}
         for dev in devices:
             did=dev["id"]
+            t=monotonic()
+            actual=ns["device_archive_end"](did)
+            elapsed=(monotonic()-t)*1000
+            # Independently read each signal's exact maximum in the same
+            # read-only transaction. Do not execute the known slow correlated
+            # production query again or allow a different device's timestamp.
             stamps=[]
             for offset in range(0,len(ids),32):
                 chunk=ids[offset:offset+32]
                 sql=" UNION ALL ".join("SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples FORCE INDEX (PRIMARY) WHERE device_id=%s AND signal_id=%s" for _ in chunk)
                 stamps.extend(r["stamp"] for r in query(sql,tuple(v for sid in chunk for v in (did,sid))) if r["stamp"] is not None)
-            expected=max(stamps)
-            t=monotonic()
-            actual=ns["device_archive_end"](did)
-            assert actual==expected,(did,actual,expected)
+            expected=max(stamps,default=None)
+            assert actual is not None and actual==expected,(did,actual,expected)
             anchors[did]=actual
-            emit("ANCHOR_PARITY",{"device":did,"signals":len(ids),"stamp":actual,"elapsed_ms":round((monotonic()-t)*1000,3)})
+            emit("ANCHOR_PARITY",{"slot":dev["slot_no"],"device":did,"signals":len(ids),
+                                  "stamp":actual,"elapsed_ms":round(elapsed,3),
+                                  "budget_ms":1500,"within_budget":elapsed<=1500})
+            assert elapsed<=1500,("archive anchor performance budget exceeded",did,elapsed)
         web.one=one
         web.rows=query
         web.device_archive_end=ns["device_archive_end"]
@@ -65,8 +73,8 @@ def main():
                 emit("HISTORY_VIEW",{"path":path,"hours":args.get("hours"),"key":args["key"],"points":len(data["points"]),"elapsed_ms":round((monotonic()-t)*1000,3)})
                 return data
         for dev in devices:
-            for hours in (24,168):
-                args={"device":dev["device_key"],"key":"pv_power","hours":hours,"anchor":"latest","resolution":"auto","format":"compact-v1"}
+            for key,hours in (("inverter_temperature",24),("inverter_temperature",168),("pv_power",24)):
+                args={"device":dev["device_key"],"key":key,"hours":hours,"anchor":"latest","resolution":"auto","format":"compact-v1"}
                 a=invoke(core_routes.history,"/api/v1/history",args)
                 b=invoke(parallel_routes.parallel_device_history,"/api/v1/parallel/history",args)
                 assert a["primary_device_id"]==dev["id"] and b["device_key"]==dev["device_key"]
@@ -76,9 +84,13 @@ def main():
                 assert a["start"]==web.serialize(anchors[dev["id"]]-timedelta(hours=hours))
                 assert 0<len(a["points"])<=web.MAX_HISTORY
                 assert a["point_format"]=="compact-v1"
+                if key=="inverter_temperature":
+                    quality=a["columns"].index("quality")
+                    value=a["columns"].index("value_decimal")
+                    assert any(r[quality]=="good" and r[value] is not None for r in a["points"])
                 assert [r[0] for r in a["points"]]==sorted(r[0] for r in a["points"])
         emit("PERFORMANCE",{"queries":len(timings),"max_sql_ms":round(max(timings),3),"elapsed_seconds":round(monotonic()-started,3)})
-        print("V98_2B_HISTORY_PREFLIGHT=PASS",flush=True)
+        print("V98_2B_HISTORY_PREFLIGHT=PASS MYSQL_WRITES=0 MODBUS_COMMANDS_SENT=0 RESTARTS=0",flush=True)
     finally:
         try:
             db.rollback()

@@ -1181,12 +1181,32 @@ def checked_utc(name):
 
 
 def device_archive_end(device_id):
-    item = one("SELECT MAX(observed_at_utc) AS stamp FROM ("
-               "SELECT (SELECT m.observed_at_utc FROM rakurs_samples m FORCE INDEX (PRIMARY) "
-               "WHERE m.device_id=%s AND m.signal_id=s.id "
-               "ORDER BY m.observed_at_utc DESC LIMIT 1) AS observed_at_utc "
-               "FROM rakurs_signals s) AS latest_by_signal", (device_id,))
-    return item.get("stamp") if item else None
+    """Exact latest archived observation on this device, across all signals.
+
+    A correlated ORDER BY/LIMIT query timed out on the production archive
+    (history_anchor alone took >2s for Deye 1). Resolve constant signal IDs
+    first and let MySQL perform the composite-key MIN/MAX optimization on
+    each (device_id, signal_id) prefix; no time-only scans or arbitrary cutoff.
+    Bound each UNION to 32 branches, including signals with no observations.
+    The same numeric-key MAX query is the established V98 read-only oracle.
+    """
+    if device_id is None:
+        return None
+    ids = [r["id"] for r in rows("SELECT id FROM rakurs_signals ORDER BY id")]
+    if not ids:
+        return None
+    latest = None
+    for offset in range(0, len(ids), 32):
+        chunk = ids[offset:offset+32]
+        sql = "SELECT MAX(stamp) AS stamp FROM (" + " UNION ALL ".join(
+            "SELECT MAX(observed_at_utc) AS stamp FROM rakurs_samples FORCE INDEX (PRIMARY) "
+            "WHERE device_id=%s AND signal_id=%s" for _ in chunk
+        ) + ") AS latest_by_signal"
+        item = one(sql, tuple(v for sid in chunk for v in (device_id, sid)))
+        stamp = item.get("stamp") if item else None
+        if stamp is not None and (latest is None or stamp > latest):
+            latest = stamp
+    return latest
 
 
 def chart_points(device_id, key, start, end):
