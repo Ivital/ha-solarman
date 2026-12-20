@@ -1825,3 +1825,20 @@ body[data-theme] :is(.equipment-evidence-toggle,.equipment-open-inverter,.equipm
   body[data-theme] .equipment-metric-graph{min-height:36px}
   body[data-theme] .equipment-section-head a{min-height:44px;display:inline-flex;align-items:center}
 }
+
+
+/* Keep the parallel analytics readable without stretching the full page. */
+body[data-route=parallel] .product-analytics{padding:10px;margin:8px 0}
+body[data-route=parallel] .product-analytics-controls{gap:6px;margin:6px 0}
+body[data-route=parallel] .product-analytics :is(table th,table td){padding:5px 7px;line-height:1.35}
+body[data-route=parallel] .product-analytics .weather-stats,
+body[data-route=parallel] .product-analytics .equipment-pair-stats{gap:6px;margin-block:6px}
+body[data-route=parallel] .product-analytics .product-phase-card{padding:8px}
+body[data-route=parallel] .pair-detail-note{display:block;margin-top:4px;color:var(--ux-muted);font-size:11px}
+body[data-route=parallel] .pair-detail-reading{display:grid;gap:2px;min-width:0}
+body[data-route=parallel] .pair-detail-reading small{color:var(--ux-muted);font-size:10px;white-space:nowrap}
+body[data-route=parallel] .pair-plots .product-timeseries{max-height:190px}
+@media(max-width:700px){
+ body[data-route=parallel] .pair-detail-reading small{white-space:normal}
+ body[data-route=parallel] .pair-plots .product-timeseries{max-height:150px}
+}
