@@ -461,7 +461,8 @@ async function loadMpptHistory(host,start,end,active){
       const t=b.trackers[tr.id];return {observed_at_utc:b.coordinate,interval_start_utc:b.start,interval_end_utc:b.end,sample_at_utc:t?.sample_at_utc||null,value_decimal:t?.values?.[key]??null,quality:t?.state==="recorded"?"good":"missing",source_kind:"mppt_interval_sample",unit:units[key]};
     })}));
     const box=element("section","");box.dataset.mpptHistoryMetric=key;
-    add(box,element("h4","",labels[key]+", "+units[key]));
+    const note=lines.map(l=>l.label+": "+l.points.filter(p=>p.value_decimal!=null).length+"/"+l.points.length).join(" · ");
+    add(box,element("h4","",labels[key]+", "+units[key]),element("p","subtle",note));
     const graph=makeProductChart({lines,unit:units[key],start,end,initialStamp:initial,preserveEmptySelection:true,zoom:true,sync:true,onSelect:inspect,onLinkedSelect:inspect,maxGap:301000});
     box.appendChild(graph||createEmpty("Немає вимірювань","У цьому періоді немає повного комплекту P/U/I."));body.appendChild(box);
   }
