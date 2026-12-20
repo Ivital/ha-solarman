@@ -1,4 +1,5 @@
-base=fc04a7e391ffe1e378e2da6adace6609ad1a459f
+base=19725572d072b24f04ebbea4cdd60781c81c4dcc
+parallel_blueprint.py
 templates/index.html
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
