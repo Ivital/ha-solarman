@@ -1869,7 +1869,7 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
       if(!["bounded_linear_counter_boundary_v1","exact_counter_windows_no_extrapolation"].includes(data.method)||data.state==="unavailable"||data.state==="sample_limit"||data.metric!==metric.value||data.counter_scope!==(expectedSlots.length===2?"branch_gross_sum":"single_branch")||data.physical_scope_verified!==false||JSON.stringify(data.source_slots)!==JSON.stringify(expectedSlots)){
         out.replaceChildren(createEmpty("Карта недоступна","Не вдалося отримати повну контрольовану вибірку лічильників."));return;
       }
-      const rawSummary=data.summary,allCells=data.cells,today=sharedDay(Date.now()),currentMonth=today.slice(0,7);
+      const rawSummary=data.summary,allCells=data.cells,currentMonth=today.slice(0,7);
       if(!rawSummary||!Array.isArray(allCells)||allCells.length!==rawSummary.expected_hours||allCells.some(c=>!Object.hasOwn(states,c.state)||!Array.isArray(c.readings)||JSON.stringify(c.readings.map(r=>r.slot))!==JSON.stringify(expectedSlots)||(complete(c)?c.value==null||!Number.isFinite(Number(c.value))||Number(c.value)<0:c.value!=null)))throw Error("Invalid bounded heatmap");
       const cells=allCells.filter(c=>month.value<currentMonth||c.day<=today),counts={};
       for(const c of cells)counts[c.state]=(counts[c.state]||0)+1;
