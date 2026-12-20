@@ -3620,9 +3620,10 @@ def run():
                             assert panel.locator(".equipment-pair-stats .product-phase-card").count()==4
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
                             assert "4 °C" in panel.locator(".pair-detail > strong").inner_text()
-                            evidence=panel.locator(".pair-temperature-evidence")
-                            assert "Δt 1 с" in evidence.inner_text()
-                            assert "не доказ одночасного вимірювання" in evidence.inner_text()
+                            rows=panel.locator(".pair-detail-row")
+                            assert "34 °C" in rows.nth(0).inner_text()
+                            assert "38 °C" in rows.nth(1).inner_text()
+                            assert panel.locator(".pair-temperature-evidence").count()==0
                             page_text=panel.inner_text()
                             assert "000115" not in page_text
                             assert len(set(panel.locator(".product-chart-label").all_text_contents()))==1
