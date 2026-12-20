@@ -4500,8 +4500,8 @@ def run():
                 assert load.locator("strong").text_content()=="—"
                 assert page.locator(".rv7-chart-date").text_content().startswith("Архівний кадр · ")
                 assert page.locator(".rv7-card-meta").text_content().replace("Архів · ","")==page.locator(".rv7-chart-date").text_content().replace("Архівний кадр · ","")
-                assert page.locator(".rv7-frame-group-name").all_text_contents()==["Надходження","Використання"]
-                assert page.locator(".rv7-frame-total strong,.rv7-frame-residual strong").all_text_contents()==["—","—","—"]
+                assert page.locator(".rv7-frame-value").count()==0
+                assert page.locator(".rv7-frame-balance .rv7-frame-explanation").inner_text()=="Без узгоджених показів баланс і нев’язку визначити не можна."
                 dense.close();print("RAKURS_ADAPTIVE_CHART_PRIOR_FRAME_LAG_AND_MISSING=PASS")
                 print("RAKURS_V133_UNPAIRED_PRIOR_FRAME_NOT_PUBLISHED=PASS")
                 for scenario in ["d2-down", "empty", "legacy-down"]:
