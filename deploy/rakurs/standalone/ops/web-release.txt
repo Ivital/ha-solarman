@@ -7,4 +7,3 @@ static/app-stable-20261124.js
 static/app.js
 static/rakurs-parallel-routes.js
 static/rakurs-product-charts.js
-
