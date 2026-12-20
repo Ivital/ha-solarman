@@ -2443,7 +2443,7 @@ function gridPhasorPanel(devices,now=Date.now()){
   panel.appendChild(svg);
   const cards=element("div","grid-day-stats");
   rows.forEach(r=>{
-    const card=element("div","grid-voltage");card.style.borderColor=r.color;
+    const card=element("div","grid-phasor-phase");card.style.cssText="border-left:3px solid "+r.color+";padding:.45rem .6rem;border-radius:.45rem;background:#8491a00a";
     add(card,element("strong","",r.name),element("p","",pretty(r.u,1)+" В · "+pretty(r.i,2)+" А · P "+pretty(r.w,0)+" Вт"),
       element("p","", "S "+pretty(r.s,0)+" ВА · cos φ "+pretty(r.cos,3)+" · |φ| "+pretty(r.phi,1)+"°"));
     cards.appendChild(card);
