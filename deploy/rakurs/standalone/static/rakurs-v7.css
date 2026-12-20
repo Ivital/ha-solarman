@@ -1837,8 +1837,6 @@ body[data-route=parallel] .product-analytics .product-phase-card{padding:8px}
 body[data-route=parallel] .pair-detail-note{display:block;margin-top:4px;color:var(--ux-muted);font-size:11px}
 body[data-route=parallel] .pair-detail-reading{display:grid;gap:2px;min-width:0}
 body[data-route=parallel] .pair-detail-reading small{color:var(--ux-muted);font-size:10px;white-space:nowrap}
-body[data-route=parallel] .pair-plots .product-timeseries{max-height:190px}
 @media(max-width:700px){
  body[data-route=parallel] .pair-detail-reading small{white-space:normal}
- body[data-route=parallel] .pair-plots .product-timeseries{max-height:150px}
 }
