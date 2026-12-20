@@ -24,8 +24,8 @@ Example **disabled**, scenario parameters only (not verified hardware):
   "external_location_sharing_approved": false,
   "noncommercial_use_confirmed": false,
   "arrays": [
-    {"slot": 1, "tilt": 60, "azimuth": 220, "performance_ratio": 0.8, "kwp": null, "ac_limit_kw": null},
-    {"slot": 2, "tilt": 60, "azimuth": 220, "performance_ratio": 0.8, "kwp": null, "ac_limit_kw": null}
+    {"slot": 1, "tilt": 51, "azimuth": 198, "performance_ratio": 0.8, "kwp": null, "ac_limit_kw": null},
+    {"slot": 2, "tilt": 95, "azimuth": 108, "performance_ratio": 0.8, "kwp": null, "ac_limit_kw": null}
   ]
 }
 ```

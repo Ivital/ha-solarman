@@ -14,13 +14,13 @@
   "planes": [
     {
       "plane": 1,
-      "tilt": 60,
-      "azimuth": 220
+      "tilt": 51,
+      "azimuth": 198
     },
     {
       "plane": 2,
       "tilt": 95,
-      "azimuth": 130
+      "azimuth": 108
     }
   ],
   "trackers": [

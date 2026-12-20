@@ -195,6 +195,7 @@ profile=pv.pv_profile.default_profile()
 approved={"enabled":True,"provider":"open_meteo_noncommercial","terms_accepted":True,
           "external_location_sharing_approved":True,"noncommercial_use_confirmed":True}
 for a in profile["arrays"]:
+    a["tilt"]=51
     a["kwp"]=10
     a["confirmed"]=["tilt","azimuth","kwp"]
 with patch.object(pv.weather,"retrieve") as remote:

@@ -202,7 +202,8 @@ with tempfile.TemporaryDirectory() as directory:
     with patch.object(n,"connect_read",side_effect=lambda p: (p.stat(),sqlite3.connect(p.as_uri()+"?mode=ro&immutable=1",uri=True))[1]),patch.object(m.grp,"getgrnam",return_value=SimpleNamespace(gr_gid=os.getgid())),patch.object(m.os,"chown"):
         m.publish(rows,meta,p)
         with patch.object(m,"sun_vector",return_value=(0,-.866025403784,.5)) as solar,patch.object(m,"prepared_poa",wraps=m.prepared_poa) as compute:
-            report=m.optimization_report(date(2025,1,1),"month",opt,p)
+            same_opt=dict(opt,arrays=[dict(opt["arrays"][0],tilt=60,azimuth=198),dict(opt["arrays"][0],slot=2,tilt=60,azimuth=198)])
+            report=m.optimization_report(date(2025,1,1),"month",same_opt,p)
             assert solar.call_count==12 # zero-DNI first hour does not need vectors
             assert compute.call_count==38 # 19 identical planes, two hours, not 76
             assert report["arrays"][0]["candidates"]==report["arrays"][1]["candidates"]

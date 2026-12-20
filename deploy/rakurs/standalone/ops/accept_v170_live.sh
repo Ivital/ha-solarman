@@ -77,7 +77,7 @@ params=sr.optimization_parameters(pv.arguments({"basis":"geometry_plane"}))
 emit("SOLAR_PARAMETERS",params)
 assert params["thermal"] and params["gamma_per_c"]==-.0026 and params["noct_c"]==45
 assert [a["kwp"] for a in params["arrays"]]==[18.48,5.28]
-assert [a["tilt"] for a in params["arrays"]]==[60,95]
+assert [a["tilt"] for a in params["arrays"]]==[51,95]
 assert 95 in params["candidate_tilts"]
 print("SOLAR_PARAMETER_CONTRACT=PASS")
 weather=ws.report()
