@@ -605,7 +605,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
         }catch(error){if(current(cycle)&&frame===frameRevision)trackers.textContent="Покази MPPT за цей час недоступні.";}
       },140);
     }
-    chart.replaceChildren(element("p","subtle","DC генерація Deye №1 та №2"),multiDeviceChart(lines,"кВт",start,end-1,select));
+    chart.replaceChildren(element("p","subtle","DC генерація Deye №1 та №2"),multiDeviceChart(lines,"кВт",start,end-1,select,{hideTooltipTimestamps:true}));
   }
   await Promise.all([loadMonth(),loadDay()]);
 }
