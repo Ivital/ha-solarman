@@ -1412,25 +1412,9 @@
     }else{
       note.textContent=balance.archive||balance.paired?"Недостатньо даних для балансу з генератором":reasons[balance.state]||"Недостатньо даних";
       frameQuality.title=balance.archive?"Немає підтвердженого пакета для вибраної координати або попереднього завершеного пакета в межах 15 с.":balance.paired?"Баланс не розраховано без свіжого повного парного набору.":"Баланс не розраховано без точного спільного кадру або повної вибірки свіжих фізичних звітів у межах 30 с.";
-       // Preserve the balance layout for an unavailable complete frame.
-       // Do not manufacture totals or a residual.
-       const readings=h("div","rv7-frame-values");
-       for(const [name,parts] of [
-        ["Надходження",[["pv","Сонце"],["battery","Розряд АКБ"],["grid","Імпорт"],["generator","Генератор"]]],
-        ["Використання",[["load","Офіс"],["battery","Заряд АКБ"],["grid","Експорт"],["generator","Генератор · зворотний потік"]]]
-       ]){
-        const group=h("div","rv7-frame-value rv7-frame-group");
-        group.appendChild(h("small","rv7-frame-group-name",name));
-        for(const [tone,part] of parts){
-         const row=h("div","rv7-frame-part"),dot=h("i","");dot.dataset.balanceTone=tone;
-         put(row,put(h("span","rv7-frame-part-name"),dot,h("span","",part==="Генератор · зворотний потік"?"Ген. · реверс":part)),h("span","","—"));group.appendChild(row);
-        }
-        group.appendChild(put(h("div","rv7-frame-total"),h("small","","Разом"),metric("—")));
-        readings.appendChild(group);
-       }
-       readings.appendChild(put(h("div","rv7-frame-value rv7-frame-residual"),h("small","","Нев’язка"),metric("—","rv7-residual-numbers")));
-       frameQuality.appendChild(readings);
-       frameQuality.appendChild(h("p","rv7-frame-explanation","Без узгоджених показів нев’язку не можна визначити."));
+       // Keep unavailable balance feedback concise; there are no supported
+       // totals or residual to show until a complete frame is available.
+       frameQuality.appendChild(h("p","rv7-frame-explanation","Без узгоджених показів баланс і нев’язку визначити не можна."));
     }
     // Expire even when the next network refresh fails. No archive substitution.
     if(balance.paired&&!balance.archive&&balance.state==="available"){
