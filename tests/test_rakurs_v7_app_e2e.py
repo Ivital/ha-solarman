@@ -3079,7 +3079,9 @@ def run():
                             assert heatmap.locator(".energy-heat-cell.partial").count()==1
                             assert heatmap.locator(".energy-heat-cell.missing").count()==1
                             assert heatmap.locator(".energy-heat-cell.full").count()==2
-                            assert heatmap.locator(".energy-heat-cell.full").filter(has_text="≈").count()==1
+                            assert heatmap.locator(".energy-heat-cell.full").all_inner_texts()==["0","2"]
+                            assert heatmap.locator(".energy-heat-cell.partial").inner_text()=="2"
+                            assert "≈" not in " ".join(heatmap.locator(".energy-heat-cell").all_inner_texts())
                             assert "1 точних · 1 оцінених · 1 часткових" in heatmap.inner_text()
                             assert heatmap.locator(".energy-heat-table thead th").first.inner_text()=="Дата"
                             assert heatmap.locator(".energy-heat-table thead th").last.inner_text()=="23"
