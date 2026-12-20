@@ -1,7 +1,9 @@
 "use strict";
 /* Route-local analytics, with shared range and API ownership in the core. */
 (function(root){
-  function create({main,state,api,current,addStatusMessage,section,element,add,time,number,pretty,createEmpty,localValue,productCharts,sharedCursor,makeProductChart,openArchivePoint,deviceLabel,deviceReading,storedDeviceNote,fetchParallelDevices,ranges}){
+  function create({main,state,api,current,addStatusMessage,section,element,add,time:rawTime,number,pretty,createEmpty,localValue,productCharts,sharedCursor,makeProductChart,openArchivePoint,deviceLabel,deviceReading,storedDeviceNote,fetchParallelDevices,ranges}){
+  const cleanTimestamp=value=>String(value??"").replace(/(\d{2}:\d{2}:\d{2})\.\d{1,6}(?!\d)/g,"$1");
+  const time=value=>cleanTimestamp(rawTime(value));
 async function renderPairComparison(host,devices,cycle,mode="latest"){
   host.replaceChildren();host.dataset.comparisonMode=mode;
   const controls=element("div","grid-day-controls"), plots=element("div","pair-plots"), detail=element("section","pair-detail");
@@ -32,9 +34,9 @@ async function renderPairComparison(host,devices,cycle,mode="latest"){
     if(current(cycle)&&host.isConnected)plots.replaceChildren(createEmpty("Історія порівняння недоступна","Повторіть запит."));return;
   }finally{rangeMode.disabled=reload.disabled=false;}
   if(!current(cycle)||!host.isConnected)return;
-  const frames=data.frames||[];
+  const frames=data.paired_frames||data.frames||[];
   const ts=frames.map(f=>Date.parse(f.t)),fullStart=Date.parse(data.start),fullEnd=Date.parse(data.end);
-  note.textContent=Number.isFinite(fullStart)&&Number.isFinite(fullEnd)?"Період · "+time(data.start)+" — "+time(data.end):"Період архіву недоступний";
+  note.textContent=Number.isFinite(fullStart)&&Number.isFinite(fullEnd)?"Період · "+time(data.start)+" — "+time(data.end)+" · спільна вісь за взаємно найближчими парами (температура ≤30 с, потужність ≤2 с); підказка показує час кожного виміру":"Період архіву недоступний";
   if(!frames.length||!Number.isFinite(fullStart)||!Number.isFinite(fullEnd)||fullEnd<=fullStart){plots.textContent="За цей період немає вимірювань.";return;}
   let from=fullStart,to=fullEnd,active=frames.length-1,markers=[];
   const inherited=productCharts()?.getCursor(),exact=inherited?frames.findIndex(f=>productCharts().canonical(f.t)===inherited):-1;if(exact>=0)active=exact;
@@ -50,13 +52,14 @@ async function renderPairComparison(host,devices,cycle,mode="latest"){
     const pair=f.t===data.peak?data.peak_pair:null;
     const diff=pair?pretty(Number(pair.delta_c),2)+" °C":f.v[0]!=null&&f.v[1]!=null?pretty(Math.abs(Number(f.v[0])-Number(f.v[1])),2)+" °C":"—";
     detail.replaceChildren(element("strong","",time(f.t)+" · "+(pair?"Зіставлена різниця температур ":"Різниця температур ")+diff));
-    if(pair)detail.appendChild(element("p","subtle pair-temperature-evidence","Deye №1: "+shown(pair.slot1_value)+" °C · "+time(pair.slot1_at)+"; Deye №2: "+shown(pair.slot2_value)+" °C · "+time(pair.slot2_at)+"; Δt "+pretty(Number(pair.skew_seconds),6)+" с · взаємно найближча пара, не доказ одночасного вимірювання."));
+    if(pair)detail.appendChild(element("p","subtle pair-temperature-evidence","Deye №1: "+shown(pair.slot1_value)+" °C · "+time(pair.slot1_at)+"; Deye №2: "+shown(pair.slot2_value)+" °C · "+time(pair.slot2_at)+"; Δt "+pretty(Number(pair.skew_seconds),3)+" с · взаємно найближча пара, не доказ одночасного вимірювання."));
 
     for(const d of devices){
       const slot=Number(d.slot_no)-1, row=element("div","pair-detail-row");
-      add(row,element("strong","",deviceLabel(d)),element("span","",shown(f.v[slot])+" °C"),element("span","",shown(f.v[offset+slot])+" кВт"));
+      add(row,element("strong","",deviceLabel(d)),element("span","",shown(f.v[slot])+" °C · "+time(f.sample_times?.[slot]||f.t)),element("span","",shown(f.v[offset+slot])+" кВт · "+time(f.sample_times?.[offset+slot]||f.t)));
       for(const [idx,key,label] of [[slot,"inverter_temperature","температура"],[offset+slot,offset===2?"output_power":"pv_power","потужність"]]){
-        const b=action("Архів · "+label,()=>openArchivePoint(key,f.t,d.device_key));
+        const sourceStamp=f.sample_times?.[idx]||f.t;
+        const b=action("Архів · "+label,()=>openArchivePoint(key,sourceStamp,d.device_key));
         b.disabled=f.v[idx]==null;row.appendChild(b);
       }
       detail.appendChild(row);
@@ -65,7 +68,7 @@ async function renderPairComparison(host,devices,cycle,mode="latest"){
   function draw(){
     plots.replaceChildren();markers=[];
     const indices=frames.map((_,i)=>i).filter(i=>ts[i]>=from&&ts[i]<=to);
-    // Each channel retains its own cadence; unrelated sample timestamps are not gaps.
+    // Every plotted row is a mutually nearest pair on one shared time coordinate.
     const gap=180000;
     const node=(tag,attrs={},txt)=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(txt!==undefined)n.textContent=txt;return n;};
     for(const [offset,title,unit] of [[0,"Температура інверторів","°C"],[Number(power.value),power.selectedOptions[0].textContent,"кВт"]]){
@@ -114,7 +117,7 @@ async function renderPairComparison(host,devices,cycle,mode="latest"){
       }
       svg.onclick=pick;svg.onpointermove=e=>{if(e.pointerType==="mouse")pick(e);};
       svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();if(!indices.length)return;const n=indices.indexOf(active);inspect(indices[e.key==="Home"?0:e.key==="End"?indices.length-1:Math.max(0,Math.min(indices.length-1,n+(e.key==="ArrowLeft"?-1:1)))]);sharedCursor(frames[active].t);}};
-      const modern=makeProductChart({lines:devices.map(d=>{const slot=Number(d.slot_no)-1;return {label:deviceLabel(d),slot:slot+1,key:offset===0?"inverter_temperature":offset===4?"pv_power":"output_power",dashed:slot===1,points:indices.filter(i=>frames[i].v[offset+slot]!=null).map(i=>({observed_at_utc:frames[i].t,value_decimal:frames[i].v[offset+slot]}))};}),unit,start:from,end:to,maxGap:gap,zoom:true,initialStamp:frames[active].t,onSelect:stamp=>{const idx=frames.findIndex(f=>productCharts().canonical(f.t)===productCharts().canonical(stamp));if(idx>=0)inspect(idx);},onLinkedSelect:stamp=>{const idx=frames.findIndex(f=>productCharts().canonical(f.t)===productCharts().canonical(stamp));if(idx>=0)inspect(idx);},fallback:()=>svg});
+      const modern=makeProductChart({lines:devices.map(d=>{const slot=Number(d.slot_no)-1;return {label:deviceLabel(d),slot:slot+1,key:offset===0?"inverter_temperature":offset===4?"pv_power":"output_power",dashed:slot===1,points:indices.filter(i=>frames[i].v[offset+slot]!=null).map(i=>({observed_at_utc:frames[i].t,sample_at_utc:frames[i].sample_times?.[offset+slot]||frames[i].t,pair_skew_seconds:frames[i].pair_skew_seconds?.[offset+slot]??0,source_kind:"mutual_nearest_pair",value_decimal:frames[i].v[offset+slot]}))};}),unit,start:from,end:to,maxGap:gap,zoom:true,hideSubseconds:true,initialStamp:frames[active].t,onSelect:stamp=>{const idx=frames.findIndex(f=>productCharts().canonical(f.t)===productCharts().canonical(stamp));if(idx>=0)inspect(idx);},onLinkedSelect:stamp=>{const idx=frames.findIndex(f=>productCharts().canonical(f.t)===productCharts().canonical(stamp));if(idx>=0)inspect(idx);},fallback:()=>svg});
       if(modern)markers.push(i=>modern.showStamp(ts[i],null,frames[i].t));
       if(!modern)titlebar.appendChild(legend);
       plots.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
@@ -537,13 +540,13 @@ async function renderParallel(cycle) {
   let freshnessTimer=null;
   function refreshFreshness(){
     const now=Date.now();
-    freshnessNote.textContent="Знімок: "+model.displayTime(new Date(snapshot.now_utc_ms).toISOString())+" · стан на "+model.displayTime(new Date(now).toISOString())+". Поріг 120 с. Давність за найстарішим фактичним виміром.";
+    freshnessNote.textContent="Знімок: "+cleanTimestamp(model.displayTime(new Date(snapshot.now_utc_ms).toISOString()))+" · стан на "+cleanTimestamp(model.displayTime(new Date(now).toISOString()))+". Поріг 120 с. Давність за найстарішим фактичним виміром.";
     const nextFields=fields();
     for(const [i,{tr,cells}] of freshnessRows.entries()){
       const value=nextFields[i][1];cells[1].textContent=model.pairedMetricText(value);
       const f=model.readingFreshness(value,now);
       tr.dataset.freshness=f.state;cells[2].textContent=states[f.state];
-      cells[3].textContent=f.stamps.filter(Boolean).map(model.displayTime).join(" · ")||"—";
+      cells[3].textContent=f.stamps.filter(Boolean).map(x=>cleanTimestamp(model.displayTime(x))).join(" · ")||"—";
       cells[4].textContent=model.formatNumber(f.oldest_seconds,3);
     }
   }
@@ -595,12 +598,12 @@ async function renderParallel(cycle) {
       deviceState.textContent=!next||next.telemetry_error?"Недоступно":Object.values(v).some(r=>r?.value_decimal!=null)?"Є показники":"Очікування показників";
       const stamps=new Set(fieldsToShow.map(([key])=>v[key]?.observed_at_utc));
       const sharedTime=stamps.size===1&&v.pv_power?.observed_at_utc;
-      commonStamp.hidden=!sharedTime;commonStamp.textContent=sharedTime?storedDeviceNote(v.pv_power):"";
+      commonStamp.hidden=!sharedTime;commonStamp.textContent=sharedTime?cleanTimestamp(storedDeviceNote(v.pv_power)):"";
       metrics.replaceChildren();
       for(const [key,label] of fieldsToShow){
         const tile=element("div","parallel-reading");
         add(tile,element("small","",label),element("strong","",deviceReading(v,key)));
-        if(!sharedTime)tile.appendChild(element("span","",storedDeviceNote(v[key])));
+        if(!sharedTime)tile.appendChild(element("span","",cleanTimestamp(storedDeviceNote(v[key]))));
         metrics.appendChild(tile);
       }
     }

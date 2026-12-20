@@ -46,7 +46,7 @@
   return (crossesDay?axisDateClockFmt:axisClockFmt).format(value);
  }
  const dateFmt=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});
- const timeText=s=>s?dateFmt.format(new Date(s))+(canonical(s)?.slice(20,26)!=="000000"?"."+canonical(s).slice(20,26):""):"—";
+ const timeText=(s,hideSubseconds=false)=>s?dateFmt.format(new Date(s))+(!hideSubseconds&&canonical(s)?.slice(20,26)!=="000000"?"."+canonical(s).slice(20,26):""):"—";
  function color(key,slot=1,dark=false){
   const k=String(key||"");
   if(/^pv/.test(k)||k==="solar")return slot===2?(dark?"#ff9878":"#c44d25"):(dark?"#ffca70":"#ae6808");
@@ -594,7 +594,7 @@
    selected=canonical(stamp);
    host.dataset.stamp=selected||"";
    const interval=config.calendarIntervals&&prepared[0]?.cursorIndex.byStamp.get(selected);
-   caption.textContent=interval?"Інтервал · "+timeText(canonical(interval.interval_start_utc))+" — "+timeText(canonical(interval.interval_end_utc)):timeText(selected)+(selected&&(micros(selected)<origin||micros(selected)>end||(config.calendarIntervals&&micros(selected)===end))?" · поза періодом":config.calendarIntervals&&selected?" · не межа календарного інтервалу":"");
+   caption.textContent=interval?"Інтервал · "+timeText(canonical(interval.interval_start_utc),config.hideSubseconds)+" — "+timeText(canonical(interval.interval_end_utc),config.hideSubseconds):timeText(selected,config.hideSubseconds)+(selected&&(micros(selected)<origin||micros(selected)>end||(config.calendarIntervals&&micros(selected)===end))?" · поза періодом":config.calendarIntervals&&selected?" · не межа календарного інтервалу":"");
    paintPreviewCursor();
    if(!chart||paintedCursor===selected)return;
    paintedCursor=selected;
@@ -671,10 +671,10 @@
     const idx=pointerIndex(Number(params?.[0]?.axisValue));if(idx<0)return (config.intervalSelection||config.calendarIntervals)?"Немає інтервалу":"";
     const stamp=stamps[idx][0];
     const nearby=prepared.length>1&&!config.intervalSelection&&!config.calendarIntervals&&prepared.some(l=>!l.forecast&&rawCursorPoint(l.cursorIndex.byStamp.get(stamp)));
-    return [timeText(stamp),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{
+    return [timeText(stamp,config.hideSubseconds),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{
      const r=cursorReading(l.cursorIndex,stamp,nearby&&!l.forecast),p=r?.point,v=validNumber(p?.value_decimal);
-     const kind=["mppt_interval_sample","gen_interval_sample","gen_interval_sum"].includes(p?.source_kind)&&p.sample_at_utc?" · вимір "+timeText(p.sample_at_utc):"";
-     const context=r?.offsetUs?" · сусідній вимір "+timeText(canonical(p.observed_at_utc))+" · Δt "+(r.offsetUs>0?"+":"")+(r.offsetUs/1000000).toFixed(6)+" с":"";
+     const kind=p?.source_kind==="mutual_nearest_pair"&&p.sample_at_utc?" · фактичний вимір "+timeText(p.sample_at_utc,config.hideSubseconds)+" · Δt "+Number(p.pair_skew_seconds||0).toFixed(3)+" с":["mppt_interval_sample","gen_interval_sample","gen_interval_sum"].includes(p?.source_kind)&&p.sample_at_utc?" · вимір "+timeText(p.sample_at_utc,config.hideSubseconds):"";
+     const context=r?.offsetUs?" · сусідній вимір "+timeText(canonical(p.observed_at_utc),config.hideSubseconds)+" · Δt "+(r.offsetUs>0?"+":"")+(r.offsetUs/1000000).toFixed(config.hideSubseconds?3:6)+" с":"";
      return (l.label||"Показник")+": "+(v===null?"—":new Intl.NumberFormat("uk-UA",{maximumFractionDigits:config.unit==="%"?1:Math.min(8,Math.max(3,v!==0?Math.ceil(-Math.log10(Math.abs(v)))+1:0)),useGrouping:false}).format(v)+" "+config.unit+kind+context);
     })].join("\n");
    };

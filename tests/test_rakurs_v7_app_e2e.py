@@ -387,6 +387,17 @@ class Handler(BaseHTTPRequestHandler):
                         "peak":"2026-11-24T12:16:18.000115Z",
                         "peak_pair":{"slot1_at":"2026-11-24T12:16:17.000115Z","slot2_at":"2026-11-24T12:16:18.000115Z","slot1_value":34,"slot2_value":38,"delta_c":4,"skew_seconds":1},
                         "temperature_pairs":2,"temperature_pair_tolerance_seconds":30,
+                        "pairing_method":"mutual-nearest-common-axis-v1",
+                        "paired_frames":[
+                            {"t":"2026-11-24T00:16:18Z","v":[35,35.5,2,2.1,3,3.1],
+                             "sample_times":["2026-11-24T00:16:18Z","2026-11-24T00:16:19Z","2026-11-24T00:16:18Z","2026-11-24T00:16:19Z","2026-11-24T00:16:18Z","2026-11-24T00:16:19Z"],
+                             "pair_skew_seconds":[1,1,1,1,1,1]},
+                            {"t":"2026-11-24T12:16:18.000115Z","v":[34,38,2.9,3.9,5,6],
+                             "sample_times":["2026-11-24T12:16:17.000115Z","2026-11-24T12:16:18.000115Z","2026-11-24T12:16:17.000115Z","2026-11-24T12:16:18.000115Z","2026-11-24T12:16:17.000115Z","2026-11-24T12:16:18.000115Z"],
+                             "pair_skew_seconds":[1,1,1,1,1,1]},
+                            {"t":MEASURED,"v":[37,38,3,3.1,4,5],
+                             "sample_times":[MEASURED,MEASURED,MEASURED,MEASURED,MEASURED,MEASURED],
+                             "pair_skew_seconds":[0,0,0,0,0,0]}],
                         "frames":[{"t":t,"v":v} for t,v in [
                             ("2026-11-24T00:16:18Z",[35,None,2,None,3,None]),
                             ("2026-11-24T12:16:17.000115Z",[34,None,None,None,None,None]),
@@ -3612,11 +3623,14 @@ def run():
                             evidence=panel.locator(".pair-temperature-evidence")
                             assert "Δt 1 с" in evidence.inner_text()
                             assert "не доказ одночасного вимірювання" in evidence.inner_text()
+                            page_text=panel.inner_text()
+                            assert "000115" not in page_text
                             assert len(set(panel.locator(".product-chart-label").all_text_contents()))==1
                             panel.get_by_label("Показник потужності").select_option("4")
                             assert "5 кВт" in panel.locator(".pair-detail-row").first.inner_text()
                             panel.get_by_role("button",name="Година навколо точки").click()
                             page.wait_for_function("""()=>{const graphs=[...document.querySelectorAll('.pair-comparison .product-echarts')];return graphs.length===2&&graphs.every(g=>g.dataset.engine==='echarts'&&g.chartInstance()?.getOption().series.some(s=>s.id.startsWith('line-')&&s.data.some(p=>p[1]!=null)))}""")
+                            page.evaluate("""()=>{for(const graph of document.querySelectorAll('.pair-comparison .product-echarts')){const series=graph.chartInstance().getOption().series.filter(s=>s.id.startsWith('line-'));const xs=series.map(s=>s.data.filter(p=>p[1]!=null).map(p=>p[0]));if(xs.length!==2||JSON.stringify(xs[0])!==JSON.stringify(xs[1]))throw Error('inverter chart timestamps are not paired');}}""")
                             # Screenshots are taken only after the newly mounted chart paints.
                             page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                             panel.screenshot(path=str(OUT/f"pair-{width}-{theme}.png"))
