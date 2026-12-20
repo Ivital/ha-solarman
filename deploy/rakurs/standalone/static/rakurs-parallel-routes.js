@@ -45,23 +45,44 @@ async function renderPairComparison(host,devices,cycle,mode="latest"){
   }
   const availablePeak=frames.findIndex(f=>f.t===data.peak);
   peak.disabled=availablePeak<0;peak.onclick=()=>{active=availablePeak;sharedCursor(frames[active].t);if(ts[active]<from||ts[active]>to){from=fullStart;to=fullEnd;draw();}else inspect(active);};
+  function nearestPairIndex(i,offset){
+    let best=-1,bestDelta=Infinity;
+    for(let j=0;j<frames.length;j++){
+      const values=frames[j].v||[];
+      if(values[offset]==null||values[offset+1]==null)continue;
+      const delta=Math.abs(ts[j]-ts[i]);
+      if(delta<bestDelta){best=j;bestDelta=delta;}
+    }
+    return best;
+  }
   function inspect(i){
-    active=i;const f=frames[i],offset=Number(power.value);
+    active=i;
     for(const update of markers)update(i);
     const shown=v=>v==null?"—":pretty(Number(v),3);
-    const pair=f.t===data.peak?data.peak_pair:null;
-    const diff=pair?pretty(Number(pair.delta_c),2)+" °C":f.v[0]!=null&&f.v[1]!=null?pretty(Math.abs(Number(f.v[0])-Number(f.v[1])),2)+" °C":"—";
-    detail.replaceChildren(element("strong","",time(f.t)+" · "+(pair?"Зіставлена різниця температур ":"Різниця температур ")+diff));
-
-    for(const d of devices){
-      const slot=Number(d.slot_no)-1, row=element("div","pair-detail-row");
-      add(row,element("strong","",deviceLabel(d)),element("span","",shown(f.v[slot])+" °C"),element("span","",shown(f.v[offset+slot])+" кВт"));
-      for(const [idx,key,label] of [[slot,"inverter_temperature","температура"],[offset+slot,offset===2?"output_power":"pv_power","потужність"]]){
-        const sourceStamp=f.sample_times?.[idx]||f.t;
-        const b=action("Архів · "+label,()=>openArchivePoint(key,sourceStamp,d.device_key));
-        b.disabled=f.v[idx]==null;row.appendChild(b);
+    const groups=[
+      [0,"Температура інверторів","°C","inverter_temperature"],
+      [Number(power.value),power.selectedOptions[0].textContent,"кВт",Number(power.value)===2?"output_power":"pv_power"],
+    ];
+    detail.replaceChildren();
+    for(const [offset,title,unit,key] of groups){
+      const pairIndex=nearestPairIndex(i,offset),group=element("div","pair-detail-metric");
+      if(pairIndex<0){
+        group.appendChild(element("strong","",title));
+        group.appendChild(element("p","subtle","За вибраний період немає парних значень."));
+        detail.appendChild(group);continue;
       }
-      detail.appendChild(row);
+      const pairFrame=frames[pairIndex];
+      group.appendChild(element("strong","",title+" · "+time(pairFrame.t)));
+      for(const d of devices){
+        const slot=Number(d.slot_no)-1,col=offset+slot,row=element("div","pair-detail-row");
+        add(row,element("strong","",deviceLabel(d)),element("span","",shown(pairFrame.v[col])+" "+unit));
+        const sourceStamp=pairFrame.sample_times?.[col]||pairFrame.t;
+        const archive=action("Архів",()=>openArchivePoint(key,sourceStamp,d.device_key));
+        archive.setAttribute("aria-label","Архів · "+title+" · "+deviceLabel(d));
+        archive.disabled=pairFrame.v[col]==null;
+        row.appendChild(archive);group.appendChild(row);
+      }
+      detail.appendChild(group);
     }
   }
   function draw(){
@@ -104,7 +125,7 @@ async function renderPairComparison(host,devices,cycle,mode="latest"){
         svg.appendChild(node("path",{d:path,fill:"none",stroke:color,"stroke-width":2.4,"stroke-dasharray":slot?"7 4":"none"}));
       }
       const cursor=node("line",{y1:24,y2:153,class:"product-cursor"}),label=node("text",{x:625,y:15,"text-anchor":"end",class:"product-chart-label"});
-      add(svg,cursor,label);markers.push(i=>{cursor.setAttribute("x1",x(ts[i]));cursor.setAttribute("x2",x(ts[i]));label.textContent=time(frames[i].t);});
+      add(svg,cursor,label);markers.push(i=>{const pairIndex=nearestPairIndex(i,offset);cursor.style.display=pairIndex<0?"none":"";label.textContent=pairIndex<0?"":time(frames[pairIndex].t);if(pairIndex>=0){cursor.setAttribute("x1",x(ts[pairIndex]));cursor.setAttribute("x2",x(ts[pairIndex]));}});
       function pick(e){
         const matrix=svg.getScreenCTM();if(!matrix)return;
         const point=svg.createSVGPoint();point.x=e.clientX;point.y=e.clientY;
@@ -116,8 +137,8 @@ async function renderPairComparison(host,devices,cycle,mode="latest"){
       }
       svg.onclick=pick;svg.onpointermove=e=>{if(e.pointerType==="mouse")pick(e);};
       svg.onkeydown=e=>{if(["Home","End","ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();if(!indices.length)return;const n=indices.indexOf(active);inspect(indices[e.key==="Home"?0:e.key==="End"?indices.length-1:Math.max(0,Math.min(indices.length-1,n+(e.key==="ArrowLeft"?-1:1)))]);sharedCursor(frames[active].t);}};
-      const modern=makeProductChart({lines:devices.map(d=>{const slot=Number(d.slot_no)-1;return {label:deviceLabel(d),slot:slot+1,key:offset===0?"inverter_temperature":offset===4?"pv_power":"output_power",dashed:slot===1,points:indices.filter(i=>frames[i].v[offset+slot]!=null).map(i=>({observed_at_utc:frames[i].t,sample_at_utc:frames[i].sample_times?.[offset+slot]||frames[i].t,pair_skew_seconds:frames[i].pair_skew_seconds?.[offset+slot]??0,source_kind:"mutual_nearest_pair",value_decimal:frames[i].v[offset+slot]}))};}),unit,start:from,end:to,maxGap:gap,zoom:true,hideSubseconds:true,initialStamp:frames[active].t,onSelect:stamp=>{const idx=frames.findIndex(f=>productCharts().canonical(f.t)===productCharts().canonical(stamp));if(idx>=0)inspect(idx);},onLinkedSelect:stamp=>{const idx=frames.findIndex(f=>productCharts().canonical(f.t)===productCharts().canonical(stamp));if(idx>=0)inspect(idx);},fallback:()=>svg});
-      if(modern)markers.push(i=>modern.showStamp(ts[i],null,frames[i].t));
+      const modern=makeProductChart({lines:devices.map(d=>{const slot=Number(d.slot_no)-1;return {label:deviceLabel(d),slot:slot+1,key:offset===0?"inverter_temperature":offset===4?"pv_power":"output_power",dashed:slot===1,points:indices.filter(i=>frames[i].v[offset+slot]!=null).map(i=>({observed_at_utc:frames[i].t,sample_at_utc:frames[i].sample_times?.[offset+slot]||frames[i].t,pair_skew_seconds:frames[i].pair_skew_seconds?.[offset+slot]??0,source_kind:"mutual_nearest_pair",value_decimal:frames[i].v[offset+slot]}))};}),unit,start:from,end:to,maxGap:gap,zoom:true,hideSubseconds:true,initialStamp:frames[nearestPairIndex(active,offset)]?.t||frames[active].t,onSelect:stamp=>{const idx=frames.findIndex(f=>productCharts().canonical(f.t)===productCharts().canonical(stamp));if(idx>=0)inspect(idx);},onLinkedSelect:stamp=>{const idx=frames.findIndex(f=>productCharts().canonical(f.t)===productCharts().canonical(stamp));if(idx>=0)inspect(idx);},fallback:()=>svg});
+      if(modern)markers.push(i=>{const pairIndex=nearestPairIndex(i,offset);if(pairIndex>=0)modern.showStamp(ts[pairIndex],null,frames[pairIndex].t);});
       if(!modern)titlebar.appendChild(legend);
       plots.appendChild(modern||svg);if(!modern)window.RakursV7?.fitChart?.(svg);
     }
@@ -469,7 +490,12 @@ function renderAnomalies(cycle,host,devices){
         detail.appendChild(section);
       }
       add(detail,element("p","subtle","Для числових відхилень використовується більший з абсолютного та відносного порогів. Пороги сценарні, не паспортні. Профіль споживання — медіана до "+data.history_days+" попередніх завершених діб."));out.appendChild(detail);
-    }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Діагностика недоступна","Повторіть запит."));}
+    }catch(_){
+      if(current(cycle)&&token===rev&&box.open){
+        const retry=element("button","rv7-range","Повторити діагностику");retry.type="button";retry.onclick=refresh;
+        out.replaceChildren(element("p","subtle anomaly-error-state","Не вдалося отримати дані діагностики. Перевірте з'єднання або повторіть запит."),retry);
+      }
+    }
     finally{if(token===rev)run.disabled=false;}
   }
   date.onchange=()=>{rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Дата змінена. Повторіть діагностику."));};
