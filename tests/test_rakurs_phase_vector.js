@@ -33,6 +33,23 @@ assert.equal(find(host,n=>n.className==="grid-phasor-phase").length,3);
 assert.equal(find(host,n=>n.className==="grid-phasor-total").length,5);
 assert.equal(find(host,n=>n.tag==="text"&&/^\d+°$/.test(n.textContent)).length,12);
 assert.equal(vectors("I?").length,0);
+function assertLabels(expected){
+  const labels=find(host,n=>n.attrs["data-phasor-label"]!==undefined);
+  assert.equal(labels.length,expected);
+  const boxes=labels.map(n=>n.attrs["data-label-box"].split(",").map(Number));
+  for(const [l,t,r,b] of boxes){
+    for(const x of [l,r])for(const y of [t,b])assert(Math.hypot(x-170,y-170)<=125);
+    assert(!(l<184&&r>156&&t<184&&b>156),"annotation overlaps origin");
+  }
+  for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){
+    const [l,t,r,b]=boxes[i],[x,y,z,w]=boxes[j];
+    assert(!(l<z&&r>x&&t<w&&b>y),"overlapping annotation boxes");
+  }
+}
+assertLabels(6);
+assert.equal(find(host,n=>n.className==="grid-phasor-metrics").length,3);
+assert.equal(find(find(host,n=>n.className==="grid-phasor-phases")[0],n=>n.className==="grid-phasor-total").length,5);
+
 report.phases[0].direction="ambiguous";
 report.phases[0].angle_deg=null;
 report.phases[1].direction="unavailable";
@@ -42,6 +59,27 @@ report.phases[2].i_a=0;
 sandbox.render(host,report);
 assert.equal(vectors("I").length,0);
 assert.equal(vectors("I?").length,2);
+assertLabels(5);
+// A compact current-vector cluster with two ambiguous directions per phase.
+// Keep the exact geometry, even where the labels need to move away from a tip.
+for(const [k,i,angle] of [[0,.2,80],[1,1.45,144],[2,.17,132]]){
+  const r=report.phases[k];
+  r.i_a=i;r.angle_abs_deg=angle;r.angle_deg=null;r.direction="ambiguous";
+  r.s_va=r.u_v*i;r.p_w=r.s_va*Math.cos(angle*Math.PI/180);
+}
+sandbox.render(host,report);
+assert.equal(vectors("I?").length,6);
+assertLabels(9);
+const before=vectors("I?").map(n=>Number(n.attrs["data-angle"]));
+assert.deepEqual(before,[80,-80,264,-24,372,108]);
+// Reject an unavailable phase angle without suppressing its measured U/I/P.
+// The diagnostic is explanatory only, not a replacement value.
+report.phases[2].i_a=.02;report.phases[2].s_va=4.4;report.phases[2].p_w=-10;
+report.phases[2].direction="unavailable";report.phases[2].angle_abs_deg=null;
+sandbox.render(host,report);
+assert.equal(vectors("I?").length,4);
+assertLabels(7);
+assert.equal(find(host,n=>n.className==="subtle grid-phasor-inconsistent").length,1);
 sandbox.render(host,null);
 assert.equal(host.dataset.state,"unavailable");
 assert.equal(find(host,n=>n.tag==="svg").length,0);
