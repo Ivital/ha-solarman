@@ -1935,7 +1935,7 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
       if(initial)initial.tabIndex=0;
       table.setAttribute("aria-label","Погодинна теплова карта. Стрілки переміщують між годинами й днями, Home та End — до початку й кінця дня.");
       add(table,head,body);scroll.appendChild(table);
-      add(out,scroll,detail,solarExportButton(data,"energy-heatmap"));
+      add(out,scroll,detail,solarExportButton({...data,summary:s,cells},"energy-heatmap"));
       detail.appendChild(element("p","subtle","Оберіть годину для перегляду покриття та причин виключення. Стрілки — навігація клавіатурою."));
     }catch(_){if(current(cycle)&&token===rev&&box.open)out.replaceChildren(createEmpty("Карта недоступна","Повторіть запит."));}
     finally{if(token===rev)run.disabled=false;}
