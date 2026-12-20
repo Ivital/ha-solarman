@@ -98,7 +98,7 @@ class TopologyForecastTests(unittest.TestCase):
             self.assertNotIn("api_key",path.read_text())
             with patch.object(pf,"load_config",return_value=config):
                 self.assertEqual(pf.peek_forecast(now,path)["common_hours"],2)
-            with patch.object(pf,"load_config",return_value=config),patch.object(pf,"cached_forecast") as fetch:
+            with patch.object(pf,"load_config",return_value=config),patch.object(pf.pv_profile,"load",return_value=self.profile),patch.object(pf,"cached_forecast") as fetch:
                 self.assertEqual(pf.scheduled_refresh(check=True),{"state":"ready"})
                 fetch.assert_not_called()
 

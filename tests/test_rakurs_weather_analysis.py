@@ -195,6 +195,7 @@ profile=pv.pv_profile.default_profile()
 approved={"enabled":True,"provider":"open_meteo_noncommercial","terms_accepted":True,
           "external_location_sharing_approved":True,"noncommercial_use_confirmed":True}
 for a in profile["arrays"]:
+    a["tilt"]=51
     a["kwp"]=10
     a["confirmed"]=["tilt","azimuth","kwp"]
 with patch.object(pv.weather,"retrieve") as remote:
@@ -252,3 +253,38 @@ assert pv.HISTORY_LIMIT==256 and pv.HISTORY_SECONDS==30*86400
 history=[{"issued_at":start-i*10800,"rows":[[slot,start+j*3600,999.123456] for slot in (1,2) for j in range(48)]} for i in range(256)]
 assert len(json.dumps({"history":history},separators=(",",":")).encode())<pv.MAX_CACHE_BYTES
 print("RAKURS_V77_FORECAST_RETENTION_AND_LEAD_BANDS=PASS")
+
+
+
+import unittest
+
+
+
+
+
+class WeatherAnalysisTests(unittest.TestCase):
+
+    def test_default_profile_geometry_and_retention(self):
+
+        defaults = pv.pv_profile.default_profile()
+
+        self.assertEqual(
+
+            [(a["slot"], a["tilt"], a["azimuth"]) for a in defaults["arrays"]],
+
+            [(1, 51.0, 198.0), (2, 95.0, 108.0)],
+
+        )
+
+        self.assertEqual(pv.HISTORY_LIMIT, 256)
+
+        self.assertEqual(pv.HISTORY_SECONDS, 30 * 86400)
+
+
+
+
+
+if __name__ == "__main__":
+
+    unittest.main()
+

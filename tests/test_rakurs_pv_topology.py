@@ -27,6 +27,7 @@ class PVTopologyTests(unittest.TestCase):
         self.assertTrue(all(s["telemetry_scope"]=="mppt_aggregate" for s in r["physical_strings"]))
         self.assertEqual(r["trackers"][3]["plane"],None)
         self.assertEqual(r["orientation_state"],"provisional")
+        self.assertEqual([(p["plane"],p["tilt"],p["azimuth"]) for p in r["planes"]],[(1,51,198),(2,95,108)])
         self.assertEqual(r["planes"][0]["trackers"],[{"slot":1,"mppt":1},{"slot":2,"mppt":1}])
 
     def test_bad_records_rejected(self):
@@ -57,7 +58,7 @@ class PVTopologyTests(unittest.TestCase):
             params=sr.optimization_parameters({**scenario["parameters"],"thermal":"1"})
             self.assertEqual([a["kwp"] for a in params["arrays"]],[18.48,5.28])
             self.assertIsNone(params["arrays"][0]["ac_kw"])
-            self.assertEqual(params["arrays"][1]["tilt"],95)
+            self.assertEqual([(a["tilt"],a["azimuth"]) for a in params["arrays"]],[(51,198),(95,108)])
 
     def test_geometry_mapping_preserves_energy_and_physical_capacity(self):
         scenario=pv.geometry_scenario(self.raw,pv.default_profile())

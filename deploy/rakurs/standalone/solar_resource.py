@@ -250,8 +250,8 @@ def scenario_parameters(args):
     for slot in (1,2):
         suffix=str(slot)
         cap=args.get("kwp"+suffix,"")
-        arrays.append({"slot":slot,"tilt":num("tilt"+suffix,60,0,180),
-                       "azimuth":num("azimuth"+suffix,220,0,360)%360,
+        arrays.append({"slot":slot,"tilt":num("tilt"+suffix,51 if slot==1 else 95,0,180),
+                       "azimuth":num("azimuth"+suffix,198 if slot==1 else 108,0,360)%360,
                        "kwp":None if cap in ("",None) else num("kwp"+suffix,0,0.01,1000),
                        "pr":num("pr"+suffix,.8,.1,1)})
     for a in arrays:

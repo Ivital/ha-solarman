@@ -43,7 +43,7 @@ def validate(raw):
 
 def default_profile():
     # In-memory scenario only; never auto-publish this as hardware inventory.
-    return {"version":1,"arrays":[{"slot":slot,"tilt":60.,"azimuth":220.,"kwp":None,"ac_limit_kw":None,
+    return {"version":1,"arrays":[{"slot":slot,"tilt":51. if slot==1 else 95.,"azimuth":198. if slot==1 else 108.,"kwp":None,"ac_limit_kw":None,
                                   "performance_ratio":.8,"confirmed":[]} for slot in (1,2)],
             "albedo":.2,"noct_c":45.,"gamma_per_c":-.0035}
 
