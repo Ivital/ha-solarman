@@ -673,7 +673,7 @@
     const nearby=prepared.length>1&&!config.intervalSelection&&!config.calendarIntervals&&prepared.some(l=>!l.forecast&&rawCursorPoint(l.cursorIndex.byStamp.get(stamp)));
     return [timeText(stamp,config.hideSubseconds),...prepared.filter((l,i)=>legendSelection[names[i]]!==false).map(l=>{
      const r=cursorReading(l.cursorIndex,stamp,nearby&&!l.forecast),p=r?.point,v=validNumber(p?.value_decimal);
-     const kind=p?.source_kind==="mutual_nearest_pair"&&p.sample_at_utc?" · фактичний вимір "+timeText(p.sample_at_utc,config.hideSubseconds)+" · Δt "+Number(p.pair_skew_seconds||0).toFixed(3)+" с":["mppt_interval_sample","gen_interval_sample","gen_interval_sum"].includes(p?.source_kind)&&p.sample_at_utc?" · вимір "+timeText(p.sample_at_utc,config.hideSubseconds):"";
+     const kind=["mppt_interval_sample","gen_interval_sample","gen_interval_sum"].includes(p?.source_kind)&&p.sample_at_utc?" · вимір "+timeText(p.sample_at_utc,config.hideSubseconds):"";
      const context=r?.offsetUs?" · сусідній вимір "+timeText(canonical(p.observed_at_utc),config.hideSubseconds)+" · Δt "+(r.offsetUs>0?"+":"")+(r.offsetUs/1000000).toFixed(config.hideSubseconds?3:6)+" с":"";
      return (l.label||"Показник")+": "+(v===null?"—":new Intl.NumberFormat("uk-UA",{maximumFractionDigits:config.unit==="%"?1:Math.min(8,Math.max(3,v!==0?Math.ceil(-Math.log10(Math.abs(v)))+1:0)),useGrouping:false}).format(v)+" "+config.unit+kind+context);
     })].join("\n");
