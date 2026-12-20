@@ -2889,3 +2889,7 @@ body[data-route=parallel] .pair-detail-reading small{color:var(--ux-muted);font-
 
 /* Keep MPPT history below both calendar and daily power chart. */
 body[data-route=pv] .solar-analysis>.solar-mppt-history{grid-column:1/-1}
+
+/* Avoid a duplicate selected-time label above graphs; time stays on the axis and in hover details. */
+body[data-route=pv] .product-chart-label,
+body[data-route=parallel] .product-chart-label{display:none!important}
