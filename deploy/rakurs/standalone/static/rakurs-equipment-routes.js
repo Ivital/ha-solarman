@@ -1863,6 +1863,10 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
         const stamps=sources.map(([slot,key])=>Date.parse(devices?.find(d=>Number(d.slot_no)===slot)?.values?.[key]?.observed_at_utc)).filter(Number.isFinite);
         if(stamps.length)month.value=sharedDay(Math.min(...stamps)).slice(0,7);
       }
+      if(month.value>sharedDay(Date.now()).slice(0,7)){
+        out.replaceChildren(createEmpty("Майбутній місяць","Теплова карта доступна до поточної дати."));
+        return;
+      }
       let data=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value,method:"branch-bounded-v1"}));
       if(!current(cycle)||token!==rev||!box.open)return;
       const expectedSlots=metric.value==="pv1"?[1]:metric.value==="pv2"?[2]:[1,2];
