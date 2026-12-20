@@ -218,14 +218,57 @@ class PhaseQCompanionTests(unittest.TestCase):
 
     def test_per_slot_skew_budget_preserves_second_opportunity(self):
         def capture(config):
-            self.now+=1.1 if config["register_address"]!=708 else 0.1
+            self.now+=1.4 if config["register_address"]!=708 else 0.1
             return reply(config)
         self.probe.side_effect=capture
         report=paired.capture_paired_snapshot(self.db,self.devices,phase_q_deadline=108)
         self.assertTrue(paired.complete_report(report))
-        self.assertEqual(report["phase_q"],{1:"deadline",2:"saved"})
+        self.assertEqual(report["phase_q"],{1:"skew_deadline",2:"saved"})
         self.assertEqual(self.probe.call_count,5)
         self.assertEqual(self.probe.call_args.args[0]["id"],2)
+
+    def test_start_skew_and_completion_budget_are_independent(self):
+        # Reproduce a slow-but-good four-frame core with a commissioned
+        # 2.5-second network timeout. Both Q request starts fit inside 5 s,
+        # even though reserving their timeouts against that same clock would
+        # have incorrectly skipped them.
+        for device in self.devices:
+            device["timeout_ms"]=2500
+        delays=iter((0.86,0.93,0.53,0.65,0.45,0.45))
+        starts={}
+        def capture(config):
+            starts[config["id"],config["register_address"]]=self.now
+            self.now+=next(delays)
+            return reply(config)
+        self.probe.side_effect=capture
+        report=paired.capture_paired_snapshot(self.db,self.devices,phase_q_deadline=108)
+        self.assertTrue(paired.complete_report(report))
+        self.assertEqual(report["phase_q"],{1:"saved",2:"saved"})
+        for slot in (1,2):
+            skew=starts[slot,708]-starts[slot,584]
+            self.assertGreater(skew,2.5)
+            self.assertLess(skew,5.0)
+            self.assertLessEqual(starts[slot,708]+2.5,108)
+        self.assertEqual(self.probe.call_count,6)
+
+    def test_skew_guard_rechecked_after_heartbeat(self):
+        def beat(_):
+            self.now=105.1
+        result=paired.capture_phase_q_span(
+            self.db,self.devices,1,batch=self.batch,deadline=109,
+            start_deadline=105,heartbeat=beat)
+        self.assertEqual(result,"skew_deadline")
+        self.probe.assert_not_called()
+
+    def test_completion_still_reserves_full_commissioned_timeout(self):
+        self.devices[0]["timeout_ms"]=2500
+        def beat(_):
+            self.now=102.0
+        result=paired.capture_phase_q_span(
+            self.db,self.devices,1,batch=self.batch,deadline=104,
+            start_deadline=105,heartbeat=beat)
+        self.assertEqual(result,"deadline")
+        self.probe.assert_not_called()
 
     def test_q_timeout_does_not_redefine_core_or_retry(self):
         quiet=[False]
@@ -272,11 +315,11 @@ class PhaseQCompanionTests(unittest.TestCase):
     def test_fresh_admission_and_exact_uid(self):
         self.cur.fetchone.side_effect=[{"enabled":1},{"enabled":0}]
         state=paired.capture_phase_q_span(self.db,self.devices,1,batch=self.batch,deadline=104,
-                                          heartbeat=MagicMock())
+                                          start_deadline=105,heartbeat=MagicMock())
         self.assertEqual(state,"admission_changed")
         self.probe.assert_not_called()
         with self.assertRaises(ValueError):
-            paired.capture_phase_q_span(self.db,self.devices,1,batch="v100q_"+"a"*32,deadline=104)
+            paired.capture_phase_q_span(self.db,self.devices,1,batch="v100q_"+"a"*32,deadline=104,start_deadline=105)
 
 
 class PairedPriorityCreditTests(unittest.TestCase):
