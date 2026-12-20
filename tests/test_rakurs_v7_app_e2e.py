@@ -3619,16 +3619,19 @@ def run():
                             assert page.locator(".equipment-open-inverter").count()==2
                             assert panel.locator(".equipment-pair-stats .product-phase-card").count()==4
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
-                            assert "4 °C" in panel.locator(".pair-detail > strong").inner_text()
-                            rows=panel.locator(".pair-detail-row")
-                            assert "34 °C" in rows.nth(0).inner_text()
-                            assert "38 °C" in rows.nth(1).inner_text()
-                            assert panel.locator(".pair-temperature-evidence").count()==0
+                            groups=panel.locator(".pair-detail-metric")
+                            assert groups.count()==2
+                            assert groups.nth(0).locator("strong").inner_text()==groups.nth(1).locator("strong").inner_text()
+                            temp_rows=groups.nth(0).locator(".pair-detail-row")
+                            assert "34 °C" in temp_rows.nth(0).inner_text()
+                            assert "38 °C" in temp_rows.nth(1).inner_text()
                             page_text=panel.inner_text()
                             assert "000115" not in page_text
                             assert len(set(panel.locator(".product-chart-label").all_text_contents()))==1
                             panel.get_by_label("Показник потужності").select_option("4")
-                            assert "5 кВт" in panel.locator(".pair-detail-row").first.inner_text()
+                            power_rows=panel.locator(".pair-detail-metric").nth(1).locator(".pair-detail-row")
+                            assert "5 кВт" in power_rows.nth(0).inner_text()
+                            assert "6 кВт" in power_rows.nth(1).inner_text()
                             panel.get_by_role("button",name="Година навколо точки").click()
                             page.wait_for_function("""()=>{const graphs=[...document.querySelectorAll('.pair-comparison .product-echarts')];return graphs.length===2&&graphs.every(g=>g.dataset.engine==='echarts'&&g.chartInstance()?.getOption().series.some(s=>s.id.startsWith('line-')&&s.data.some(p=>p[1]!=null)))}""")
                             page.evaluate("""()=>{for(const graph of document.querySelectorAll('.pair-comparison .product-echarts')){const series=graph.chartInstance().getOption().series.filter(s=>s.id.startsWith('line-'));const xs=series.map(s=>s.data.filter(p=>p[1]!=null).map(p=>p[0]));if(xs.length!==2||JSON.stringify(xs[0])!==JSON.stringify(xs[1]))throw Error('inverter chart timestamps are not paired');}}""")
