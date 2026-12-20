@@ -2455,8 +2455,8 @@ async function renderGridDay(host,cycle,devices){
     phasor.style.cssText="margin:.7rem 0;padding:.55rem .7rem;border:1px solid #8491a044;border-radius:.6rem;background:#8491a008";
     const phasorHead=element("div","grid-day-head"),phasorStamp=element("span","subtle");
     add(phasorHead,element("h3","","Векторна діаграма фазних напруг"),phasorStamp);
-    const phasorSvg=element("svg","grid-phasor-svg");
-    phasorSvg.setAttribute("viewBox","0 0 360 180");phasorSvg.setAttribute("role","img");
+    const phasorSvg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    phasorSvg.setAttribute("class","grid-phasor-svg");phasorSvg.setAttribute("viewBox","0 0 360 180");phasorSvg.setAttribute("role","img");
     phasorSvg.setAttribute("aria-label","Векторна діаграма виміряних діючих напруг. Кути умовні.");
     phasorSvg.style.cssText="display:block;width:100%;height:180px;max-height:180px";
     const phasorLegend=element("div","grid-phasor-legend");
