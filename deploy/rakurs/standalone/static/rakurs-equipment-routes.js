@@ -1817,7 +1817,29 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
   const run=element("button","rv7-range","Побудувати карту");run.type="button";
   add(tools,run);add(box,element("summary","","Погодинна теплова карта · місяць"),tools,out);host.appendChild(box);
   const fmt=v=>v==null?"—":pretty(Number(v),3);
-  const states={exact:"Точні межі",estimated:"Оцінені межі · повне покриття",partial:"Частковий інтервал",missing:"Недостатньо записів",invalid:"Некоректні дані",reset:"Зменшення лічильника",future:"Майбутня година"};
+  const states={exact:"Точні межі",estimated:"Оцінені межі · повне покриття",partial:"Частковий інтервал",missing:"Недостатньо записів",invalid:"Некоректні дані",reset:"Зменшення лічильника",unaligned:"Несинхронні межі",future:"Майбутня година"};
+  const exactHeatmapFallback=data=>{
+    if(data?.method!=="exact_counter_windows_no_extrapolation"||data.metric!==metric.value||!Array.isArray(data.cells)||!data.summary)return data;
+    const expectedSlots=metric.value==="pv1"?[1]:metric.value==="pv2"?[2]:[1,2];
+    if(data.cells.some(c=>!Array.isArray(c.readings)||JSON.stringify(c.readings.map(r=>r.slot))!==JSON.stringify(expectedSlots)))return data;
+    const stateMap={full:"exact",partial:"partial",missing:"missing",invalid:"invalid",reset:"reset",unaligned:"unaligned"};
+    const cells=data.cells.map(c=>{
+      const state=stateMap[c.state]||c.state;
+      const duration=Date.parse(c.end)-Date.parse(c.start);
+      const readings=c.readings.map(r=>{
+        const first=Date.parse(r.first_at),last=Date.parse(r.last_at);
+        const coverage=r.status==="full"?100:Number.isFinite(first)&&Number.isFinite(last)&&duration>0?Math.max(0,Math.min(100,(last-first)/duration*100)):null;
+        return {...r,state:stateMap[r.status]||r.status,coverage_pct:coverage,covered_kwh:r.value??null,
+          reasons:r.status==="missing"?["gap"]:r.status==="invalid"?["invalid"]:r.status==="reset"?["reset"]:[]};
+      });
+      return {...c,state,value:state==="exact"?c.value:null,readings};
+    });
+    const counts={};for(const cell of cells)counts[cell.state]=(counts[cell.state]||0)+1;
+    return {...data,state:cells.some(c=>c.state==="exact"||c.state==="partial")?"available":"no_data",
+      counter_scope:expectedSlots.length===2?"branch_gross_sum":"single_branch",physical_scope_verified:false,source_slots:expectedSlots,
+      summary:{expected_hours:cells.length,counts,exact_total_kwh:data.summary.full_total_kwh,
+        estimated_total_kwh:null,complete_total_kwh:data.summary.full_total_kwh,complete_max_kwh:data.summary.full_max_kwh},cells};
+  };
   const complete=c=>["exact","estimated"].includes(c.state);
   let rev=0,initialMonth=true;
   function invalidate(){rev++;run.disabled=false;out.replaceChildren(element("p","subtle","Параметри змінено. Побудуйте карту."));}
@@ -1836,10 +1858,15 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
         const stamps=sources.map(([slot,key])=>Date.parse(devices?.find(d=>Number(d.slot_no)===slot)?.values?.[key]?.observed_at_utc)).filter(Number.isFinite);
         if(stamps.length)month.value=sharedDay(Math.min(...stamps)).slice(0,7);
       }
-      const data=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value,method:"branch-bounded-v1"}));
+      let data=exactHeatmapFallback(await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value,method:"branch-bounded-v1"})));
       if(!current(cycle)||token!==rev||!box.open)return;
+      if(data?.method==="bounded_linear_counter_boundary_v1"&&["sample_limit","unavailable","no_data"].includes(data.state)){
+        const exact=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value}));
+        if(!current(cycle)||token!==rev||!box.open)return;
+        data=exactHeatmapFallback(exact);
+      }
       const expectedSlots=metric.value==="pv1"?[1]:metric.value==="pv2"?[2]:[1,2];
-      if(data.method!=="bounded_linear_counter_boundary_v1"||data.state==="unavailable"||data.state==="sample_limit"||data.metric!==metric.value||data.counter_scope!==(expectedSlots.length===2?"branch_gross_sum":"single_branch")||data.physical_scope_verified!==false||JSON.stringify(data.source_slots)!==JSON.stringify(expectedSlots)){
+      if(!["bounded_linear_counter_boundary_v1","exact_counter_windows_no_extrapolation"].includes(data.method)||data.state==="unavailable"||data.state==="sample_limit"||data.metric!==metric.value||data.counter_scope!==(expectedSlots.length===2?"branch_gross_sum":"single_branch")||data.physical_scope_verified!==false||JSON.stringify(data.source_slots)!==JSON.stringify(expectedSlots)){
         out.replaceChildren(createEmpty("Карта недоступна","Не вдалося отримати повну контрольовану вибірку лічильників."));return;
       }
       const s=data.summary,cells=data.cells;
