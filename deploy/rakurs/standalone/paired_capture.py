@@ -193,9 +193,13 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False, hour
     if phase_q:
         report["phase_q"]={}
         for did in (1,2):
-            q_deadline=min(deadline,phase_q_deadline,power_started[did]+PHASE_Q_MAX_SKEW)
+            # The archive timestamp denotes request start, not completion.
+            # Do not subtract a full transport timeout from the allowed
+            # timestamp skew. Reserve it against the separate scheduler
+            # completion budget, keeping both limits independently strict.
             report["phase_q"][did]=capture_phase_q_span(
-                db,devices,did,batch=batch,deadline=q_deadline,heartbeat=heartbeat)
+                db,devices,did,batch=batch,deadline=min(deadline,phase_q_deadline),
+                start_deadline=power_started[did]+PHASE_Q_MAX_SKEW,heartbeat=heartbeat)
     return finish("complete")
 
 # Existing short, commissioned FC03 reads cover all thirteen identity words.
@@ -218,20 +222,23 @@ def capture_recovery_span(db,devices,slot,*,heartbeat=None):
     return _capture_single_span(db,devices,slot,584,125,heartbeat=heartbeat,recovery=True)
 
 
-def capture_phase_q_span(db,devices,slot,*,batch,deadline,heartbeat=None):
+def capture_phase_q_span(db,devices,slot,*,batch,deadline,start_deadline,heartbeat=None):
     """One short FC03 companion on the existing owner socket, no retry/credit."""
     if slot not in (1,2) or not re.fullmatch(r"v100p_[0-9a-f]{32}",batch):
         raise ValueError("Invalid phase Q source")
-    if monotonic()>=deadline:
+    now=monotonic()
+    if now>=start_deadline:
+        return "skew_deadline"
+    if now>=deadline:
         return "deadline"
     # Distinct prefix keeps old v100p batch readers completely unchanged.
     uid=f"v100q_{batch[6:]}_{slot:02d}"
     return _capture_single_span(db,devices,slot,*PHASE_Q_SPAN,heartbeat=heartbeat,
-                                deadline=deadline,poll_uid=uid)
+                                deadline=deadline,start_deadline=start_deadline,poll_uid=uid)
 
 
 def _capture_single_span(db,devices,slot,address,count,*,heartbeat=None,recovery=False,
-                         deadline=None,poll_uid=None):
+                         deadline=None,start_deadline=None,poll_uid=None):
     expected=pair_identity(devices)
     if expected is None or not approved() or not wide_approved(devices):
         return "not_approved"
@@ -257,11 +264,16 @@ def _capture_single_span(db,devices,slot,address,count,*,heartbeat=None,recovery
         return "admission_changed"
     if persistent_rtu.quarantined(device["transport"]):
         return "transport_deferred"
-    # Reserve the configured request timeout; never squeeze a retry or an
-    # extra read into the next fast/background/counter opportunity.
-    if deadline is not None and monotonic()+int(device["timeout_ms"])/1000>deadline:
-        return "deadline"
-    label="Recovery" if recovery else "Phase Q" if (address,count)==PHASE_Q_SPAN else "Identity"
+    # Recheck after admission and heartbeat. The clock for the request
+    # start (the archived observation timestamp) is distinct from the
+    # completion budget, which still reserves the full configured timeout.
+    if start_deadline is not None or deadline is not None:
+        now=monotonic()
+        if start_deadline is not None and now>=start_deadline:
+            return "skew_deadline"
+        if deadline is not None and now+int(device["timeout_ms"])/1000>deadline:
+            return "deadline"
+    label="Recovery" if recovery else "Phase Q" if (address,count)==PHASE_Q_SPAN else "Identity refresh"
     try:
         options={"wide_snapshot":True} if recovery else {}
         payload=poll_probe(dict(device,function_code=3,register_address=address,
@@ -279,7 +291,7 @@ def _capture_single_span(db,devices,slot,address,count,*,heartbeat=None,recovery
     except persistent_rtu.ProbeDeferred:
         return "transport_deferred"
     except (OSError,ValueError,RuntimeError) as exc:
-        LOG.warning("%s read rejected slot=%s address=%s error=%s","Recovery" if recovery else "Identity refresh",slot,address,type(exc).__name__)
+        LOG.warning("%s read rejected slot=%s address=%s error=%s",label,slot,address,type(exc).__name__)
         return "read_rejected"
     if capture_outbox.active is not None:
         receipt=capture_outbox.active.archive(db,payload,device,persist,

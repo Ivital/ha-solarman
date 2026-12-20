@@ -159,7 +159,8 @@ NEW_PID=$(systemctl show "$UNIT" -p MainPID --value)
 # Observe several configured fast intervals and reject missing companions,
 # stale core data or loss of the pre-existing BMS/counter lane.
 HOLD=$((5*FAST+15))
-if (( HOLD<120 )); then HOLD=120; fi
+# Observe at least six independent 30-second counter opportunities.
+if (( HOLD<180 )); then HOLD=180; fi
 echo "PHASE_Q_ACCEPTANCE_WAIT_SECONDS=$HOLD"
 for ((i=0;i<HOLD;i++)); do
     sleep 1
