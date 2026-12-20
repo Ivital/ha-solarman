@@ -2283,18 +2283,16 @@ def run():
                 server.scenario="paired-gen-missing"
                 page.goto(base+"/",wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
-                assert page.locator(".rv7-frame-value").count()==3
-                assert page.locator(".rv7-frame-group-name").all_text_contents()==["Надходження","Використання"]
-                assert page.locator(".rv7-frame-total strong,.rv7-frame-residual strong").all_text_contents()==["—","—","—"]
+                assert page.locator(".rv7-frame-value").count()==0
+                assert page.locator(".rv7-frame-balance .rv7-frame-explanation").inner_text()=="Без узгоджених показів баланс і нев’язку визначити не можна."
                 assert "генератор" in page.locator(".rv7-frame-balance").inner_text().lower()
                 assert page.locator(".rv7-desktop [data-flow=generator]").get_attribute("data-flow-kw") is None
                 assert page.locator(".rv7-desktop [data-motion=generator]").count()==0
                 server.scenario="paired-invalid"
                 page.reload(wait_until="load")
                 page.locator('.rv7-frame-balance[data-state="missing"]').wait_for(timeout=20000)
-                assert page.locator(".rv7-frame-value").count()==3
-                assert page.locator(".rv7-frame-group-name").all_text_contents()==["Надходження","Використання"]
-                assert page.locator(".rv7-frame-total strong,.rv7-frame-residual strong").all_text_contents()==["—","—","—"]
+                assert page.locator(".rv7-frame-value").count()==0
+                assert page.locator(".rv7-frame-balance .rv7-frame-explanation").inner_text()=="Без узгоджених показів баланс і нев’язку визначити не можна."
                 assert "Недостатньо даних для балансу з генератором" in page.locator(".rv7-frame-balance").inner_text()
                 context.close();server.scenario="normal"
                 print("RAKURS_V96_6_LIVE_PAIRED_RENDER_AND_NO_FALLBACK=PASS")
