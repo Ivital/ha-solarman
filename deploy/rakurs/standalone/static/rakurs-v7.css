@@ -1840,3 +1840,6 @@ body[data-route=parallel] .pair-detail-reading small{color:var(--ux-muted);font-
 @media(max-width:700px){
  body[data-route=parallel] .pair-detail-reading small{white-space:normal}
 }
+
+/* Keep MPPT history below both calendar and daily power chart. */
+body[data-route=pv] .solar-analysis>.solar-mppt-history{grid-column:1/-1}
