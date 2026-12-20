@@ -63,7 +63,7 @@ for f in "${FILES[@]}"; do
 done
 while IFS= read -r path; do
     case "$path" in
-        "$PREFIX/paired_capture.py"|"$PREFIX/poll_worker.py"|"$HELPER"|"$ACCEPT"|tests/test_rakurs_paired_capture.py|tests/test_rakurs_fast_paired.py) ;;
+        "$PREFIX/paired_capture.py"|"$PREFIX/poll_worker.py"|"$HELPER"|"$ACCEPT"|tests/test_rakurs_paired_capture.py|tests/test_rakurs_fast_paired.py|tests/test_rakurs_v100_cadence.py) ;;
         *) echo "OUT_OF_SCOPE=$path"; exit 1;;
     esac
 done < <(gituser diff --name-only "$BASE" "$TARGET")
@@ -159,7 +159,7 @@ NEW_PID=$(systemctl show "$UNIT" -p MainPID --value)
 # Observe several configured fast intervals and reject missing companions,
 # stale core data or loss of the pre-existing BMS/counter lane.
 HOLD=$((5*FAST+15))
-if (( HOLD<75 )); then HOLD=75; fi
+if (( HOLD<120 )); then HOLD=120; fi
 echo "PHASE_Q_ACCEPTANCE_WAIT_SECONDS=$HOLD"
 for ((i=0;i<HOLD;i++)); do
     sleep 1
