@@ -287,8 +287,19 @@ class Handler(BaseHTTPRequestHandler):
                         fields=d["fields"]
                         p=[fields[f"p3_{n:04d}"] for n in (208,209,210)]
                         total=fields["p3_0211"]
-                        site_devices.append(dict(slot=d["device_id"],groups={"load_consumption":{
-                            "phases":p,"total":total,"same_frame":True,"physical_boundary_verified":False}}))
+                        report_frame=fields["p3_0211"]
+                        def site_value(value,unit):
+                            return {**report_frame,"signal_key":None,"value":value,"unit":unit}
+                        site_device=dict(slot=d["device_id"],groups={"load_consumption":{
+                            "phases":p,"total":total,"same_frame":True,"physical_boundary_verified":False}},
+                            grid_voltage=[site_value(v,"V") for v in (230,231,229)],
+                            external_ct_current=[site_value(v,"A") for v in (3,4,5)])
+                        if d["device_id"]==1:
+                            ct_phases=[site_value(v,"W") for v in (600,800,700)]
+                            site_device["groups"]["external_ct"]={"phases":ct_phases,
+                                "total":site_value(2100,"W"),"same_frame":True,
+                                "physical_boundary_verified":False}
+                        site_devices.append(site_device)
                     data["site_measurement"]={"state":"available","contract_version":1,
                         "batch_id":paired["batch_id"],"devices":site_devices}
                 self.reply(data)
@@ -2536,6 +2547,8 @@ def run():
                         # Current BMS fixtures must not move the deterministic archive clock
                         # of the independent historical graph regression to today.
                         server.projected_reports = route in {"battery","inverter"}
+                        server.scenario = "paired-live" if route=="grid" else "normal"
+                        server.load_phase_fixture = route=="grid"
                         page.goto(base + "/#/" + route, wait_until="load")
                         page.reload(wait_until="load")
                         page.wait_for_function("(route) => document.body.dataset.route === route", arg=route)
@@ -3029,7 +3042,12 @@ def run():
                             assert grid.locator(".grid-day-counts").get_attribute("open") is None
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
                             assert "209 В" in grid.locator(".grid-voltage").nth(1).inner_text()
-                            assert grid.locator(".grid-phasor").count()==0
+                            phasor=grid.locator(".grid-phasor[data-state=available]")
+                            assert phasor.count()==1
+                            assert "cos φ" in phasor.inner_text()
+                            assert "|φ|" in phasor.inner_text()
+                            assert "обидва можливі напрями" in phasor.inner_text()
+                            assert phasor.locator("svg").get_attribute("aria-label").startswith("Фазна векторна діаграма")
                             assert "22 В" in " ".join(grid.locator(".grid-selected").all_text_contents())
                             assert grid.locator(".grid-inspect tr").count()==(9 if width<=760 else 4)
                             grid.locator(".grid-gap").click()

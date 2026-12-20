@@ -2359,6 +2359,100 @@ function renderGridProtection(host,cycle){
   };
 }
 
+function gridPhasorPanel(devices,now=Date.now()){
+  const panel=element("section","grid-phasor");
+  panel.style.cssText="margin:.7rem 0;padding:.7rem;border:1px solid #8491a044;border-radius:.65rem;background:var(--panel,#fff)";
+  const head=element("div","grid-day-head"),stamp=element("span","subtle");
+  add(head,element("h3","","Векторна діаграма фаз"),stamp);
+  panel.appendChild(head);
+  const master=devices?.find(d=>Number(d.slot_no)===1);
+  const site=master?.site_measurement;
+  const record=site?.state==="available"&&site.contract_version===1&&site.batch_id
+    ?site.devices?.find(d=>Number(d.slot)===1):null;
+  const volts=record?.grid_voltage,amps=record?.external_ct_current,powers=record?.groups?.external_ct;
+  const p=[...(powers?.phases||[])];
+  const all=[...(volts||[]),...(amps||[]),...p];
+  const say=message=>panel.appendChild(element("p","subtle",message));
+  if(!record||volts?.length!==3||amps?.length!==3||p.length!==3){
+    say("Для діаграми немає повного кадру фазних напруг, струмів і активної потужності External CT.");
+    return panel;
+  }
+  const valid=(r,unit)=>r?.unit===unit&&r.value!=null&&r.value!==""&&typeof r.value!=="boolean"&&Number.isFinite(Number(r.value))&&r.frame_id!=null&&Number.isFinite(Date.parse(r.observed_at_utc));
+  if(!all.every((r,i)=>valid(r,i<3?"V":i<6?"A":"W"))){
+    say("Кадр неповний або містить некоректні виміри; вектори не побудовано.");
+    return panel;
+  }
+  const at=volts[0].observed_at_utc,frame=volts[0].frame_id,t=Date.parse(at);
+  if(powers.same_frame!==true||all.some(r=>r.frame_id!==frame||r.observed_at_utc!==at)){
+    say("Фазні U, I та P мають різні межі кадру; вектори не побудовано.");
+    panel.dataset.state="unaligned";
+    return panel;
+  }
+  if(t>now+1000||now-t>120000){
+    say("Останній узгоджений кадр застарів; вектори не показано.");
+    panel.dataset.state="stale";
+    return panel;
+  }
+  const names=["L1","L2","L3"],colors=["#3279db","#b86d0c","#148275"];
+  const rows=names.map((name,k)=>{
+    const u=Number(volts[k].value),i=Math.abs(Number(amps[k].value)),w=Number(p[k].value),s=u*i;
+    if(!(u>0)||!Number.isFinite(i)||!Number.isFinite(w)||!(s>0))return {name,color:colors[k],valid:false,u,i,w,s};
+    const cos=w/s;
+    if(cos < -1.000001||cos > 1.000001)return {name,color:colors[k],valid:false,u,i,w,s};
+    const phi=Math.acos(Math.max(-1,Math.min(1,cos)))*180/Math.PI;
+    return {name,color:colors[k],valid:true,u,i,w,s,cos,phi};
+  });
+  if(rows.some(r=>!r.valid)){
+    say("Для принаймні однієї фази P виходить за межі U·I або струм дорівнює нулю; діаграму не підмінено умовними векторами.");
+    panel.dataset.state="invalid";
+    return panel;
+  }
+  panel.dataset.state="available";panel.dataset.frame=String(frame);
+  stamp.textContent="Deye №1 · External CT · "+time(at);
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  const node=(tag,attrs={},txt)=>{const n=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(txt!==undefined)n.textContent=txt;return n;};
+  svg.setAttribute("viewBox","0 0 620 390");svg.setAttribute("role","img");svg.setAttribute("aria-label","Фазна векторна діаграма напруг і струмів з розрахованим модулем кута фі");
+  svg.style.cssText="display:block;width:100%;max-height:430px";
+  const cx=245,cy=192,ring=145,voltageRadius=118,currentRadius=75;
+  for(let deg=0;deg<360;deg+=30){
+    const a=deg*Math.PI/180,dx=Math.sin(a),dy=-Math.cos(a);
+    svg.appendChild(node("line",{x1:cx-ring*dx,y1:cy-ring*dy,x2:cx+ring*dx,y2:cy+ring*dy,stroke:deg%90===0?"#8090a066":"#8090a02e","stroke-width":deg%90===0?1.2:.7}));
+    const tx=cx+(ring+20)*dx,ty=cy+(ring+20)*dy+4;
+    svg.appendChild(node("text",{x:tx,y:ty,"text-anchor":"middle",fill:"currentColor","font-size":"12"},String(deg)));
+  }
+  svg.appendChild(node("circle",{cx,cy,r:ring,fill:"none",stroke:"#8090a077","stroke-dasharray":"3 4"}));
+  const arrow=(angle,r,color,dash,label)=>{
+    const a=angle*Math.PI/180,x=cx+Math.sin(a)*r,y=cy-Math.cos(a)*r;
+    const dx=x-cx,dy=y-cy,len=Math.hypot(dx,dy)||1,ux=dx/len,uy=dy/len,head=9,wide=4.5;
+    const bx=x-ux*head,by=y-uy*head,poly=[x,y,bx-uy*wide,by+ux*wide,bx+uy*wide,by-ux*wide].join(",");
+    svg.appendChild(node("line",{x1:cx,y1:cy,x2:x-ux*head*.7,y2:y-uy*head*.7,stroke:color,"stroke-width":dash?2:3,"stroke-dasharray":dash||"none","stroke-linecap":"round"}));
+    svg.appendChild(node("polygon",{points:poly,fill:color}));
+    svg.appendChild(node("text",{x:x+ux*13,y:y+uy*13+4,fill:color,"font-size":"13","font-weight":"700"},label));
+  };
+  const phaseBase=[0,120,240];
+  rows.forEach((r,k)=>{
+    const base=phaseBase[k];arrow(base,voltageRadius,r.color,null,"U"+(k===0?"a":k===1?"b":"c"));
+    arrow(base+r.phi,currentRadius,r.color,"6 4","I"+(k===0?"a":k===1?"b":"c")+" +");
+    if(r.phi>1)arrow(base-r.phi,currentRadius,r.color,"2 4","I"+(k===0?"a":k===1?"b":"c")+" −");
+  });
+  svg.appendChild(node("text",{x:435,y:28,fill:"currentColor","font-size":"13","font-weight":"700"},"U — фазні напруги"));
+  svg.appendChild(node("line",{x1:435,y1:49,x2:477,y2:49,stroke:"#46566a","stroke-width":3}));
+  svg.appendChild(node("text",{x:485,y:53,fill:"currentColor","font-size":"12"},"I — External CT"));
+  svg.appendChild(node("line",{x1:435,y1:73,x2:477,y2:73,stroke:"#46566a","stroke-width":2,"stroke-dasharray":"6 4"}));
+  svg.appendChild(node("text",{x:485,y:77,fill:"currentColor","font-size":"12"},"дві можливі сторони φ"));
+  panel.appendChild(svg);
+  const cards=element("div","grid-day-stats");
+  rows.forEach(r=>{
+    const card=element("div","grid-phasor-phase");card.style.cssText="border-left:3px solid "+r.color+";padding:.45rem .6rem;border-radius:.45rem;background:#8491a00a";
+    add(card,element("strong","",r.name),element("p","",pretty(r.u,1)+" В · "+pretty(r.i,2)+" А · P "+pretty(r.w,0)+" Вт"),
+      element("p","", "S "+pretty(r.s,0)+" ВА · cos φ "+pretty(r.cos,3)+" · |φ| "+pretty(r.phi,1)+"°"));
+    cards.appendChild(card);
+  });
+  panel.appendChild(cards);
+  say("Кути |φ| = acos(P/(U·I)) по синхронних вимірах фаз. Знак φ невідомий без фазного Q, тому пунктир показує обидва можливі напрями струму. Напруги розташовано за послідовністю фаз 0°/120°/240°; їхні реальні кути окремо не вимірюються цим кадром. External CT стоїть після відгалуження на КРП; фізичний напрям потужності та CT-полярність не підтверджені.");
+  return panel;
+}
+
 async function renderGridDay(host,cycle,devices){
   const device=devices?.find(d=>Number(d.slot_no)===1)||devices?.[0];
   if(!device){host.textContent="Немає зареєстрованого інвертора.";return;}
@@ -2451,7 +2545,7 @@ async function renderGridDay(host,cycle,devices){
     const stats=element("div","grid-day-stats"),plot=element("div",""),inspection=element("div","grid-inspect");
     const gapBox=element("div","grid-day-coverage"),strip=element("div","grid-gap-strip"),gapInfo=element("p","subtle");
     add(gapBox,element("strong","","Записи фазної напруги"),strip,gapInfo);
-    body.replaceChildren(description,detail,stats,plot,gapBox,inspection,gridTimelinePanel(data));
+    body.replaceChildren(description,detail,stats,plot,gridPhasorPanel(devices),gapBox,inspection,gridTimelinePanel(data));
     const names=["L1","L2","L3"],colors=["#3279db","#b86d0c","#148275"];
     const samples=indices.map(i=>frames[i]),ts=samples.map(f=>Date.parse(f.t));
     const voltage=samples.flatMap(f=>f.v.slice(0,3).filter(v=>v!=null).map(Number));

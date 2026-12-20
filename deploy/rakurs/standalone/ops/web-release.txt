@@ -1,4 +1,6 @@
-base=2b689b5904ca047eb332b63341997551e9bf093b
+base=4e6d09b2f4903328e282d61c7be774ade3477d44
 templates/index.html
-static/rakurs-overview.bundle.css
-static/rakurs-v7.css
+static/app.js
+static/app-stable-20261124.js
+static/app-parallel-twin-20261125.js
+static/rakurs-equipment-routes.js
