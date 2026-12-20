@@ -1849,6 +1849,11 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
     if(!current(cycle)||!box.open||!/^\d{4}-\d{2}$/.test(month.value))return;
     const token=++rev;run.disabled=true;out.replaceChildren(element("p","subtle","Читання погодинних лічильників…"));
     try{
+      const today=sharedDay(Date.now());
+      if(month.value>today.slice(0,7)){
+        out.replaceChildren(createEmpty("Майбутній місяць","Теплова карта доступна до поточної дати."));
+        return;
+      }
       if(initialMonth){
         const devices=preloadedDevices||await fetchParallelDevices(cycle).catch(()=>[]);
         if(!current(cycle)||token!==rev||!box.open)return;
@@ -1858,20 +1863,20 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
         const stamps=sources.map(([slot,key])=>Date.parse(devices?.find(d=>Number(d.slot_no)===slot)?.values?.[key]?.observed_at_utc)).filter(Number.isFinite);
         if(stamps.length)month.value=sharedDay(Math.min(...stamps)).slice(0,7);
       }
-      let data=exactHeatmapFallback(await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value,method:"branch-bounded-v1"})));
+      let data=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value,method:"branch-bounded-v1"}));
       if(!current(cycle)||token!==rev||!box.open)return;
-      if(data?.method==="bounded_linear_counter_boundary_v1"&&["sample_limit","unavailable","no_data"].includes(data.state)){
-        const exact=await api("/energy/heatmap?"+new URLSearchParams({month:month.value,metric:metric.value}));
-        if(!current(cycle)||token!==rev||!box.open)return;
-        data=exactHeatmapFallback(exact);
-      }
       const expectedSlots=metric.value==="pv1"?[1]:metric.value==="pv2"?[2]:[1,2];
       if(!["bounded_linear_counter_boundary_v1","exact_counter_windows_no_extrapolation"].includes(data.method)||data.state==="unavailable"||data.state==="sample_limit"||data.metric!==metric.value||data.counter_scope!==(expectedSlots.length===2?"branch_gross_sum":"single_branch")||data.physical_scope_verified!==false||JSON.stringify(data.source_slots)!==JSON.stringify(expectedSlots)){
         out.replaceChildren(createEmpty("Карта недоступна","Не вдалося отримати повну контрольовану вибірку лічильників."));return;
       }
-      const s=data.summary,cells=data.cells;
-      if(!s||!Array.isArray(cells)||cells.length!==s.expected_hours||cells.some(c=>!Object.hasOwn(states,c.state)||!Array.isArray(c.readings)||JSON.stringify(c.readings.map(r=>r.slot))!==JSON.stringify(expectedSlots)||(complete(c)?c.value==null||!Number.isFinite(Number(c.value))||Number(c.value)<0:c.value!=null)))throw Error("Invalid bounded heatmap");
-      const counts=s.counts||{},peak=Number(s.complete_max_kwh??0);
+      const rawSummary=data.summary,allCells=data.cells,today=sharedDay(Date.now()),currentMonth=today.slice(0,7);
+      if(!rawSummary||!Array.isArray(allCells)||allCells.length!==rawSummary.expected_hours||allCells.some(c=>!Object.hasOwn(states,c.state)||!Array.isArray(c.readings)||JSON.stringify(c.readings.map(r=>r.slot))!==JSON.stringify(expectedSlots)||(complete(c)?c.value==null||!Number.isFinite(Number(c.value))||Number(c.value)<0:c.value!=null)))throw Error("Invalid bounded heatmap");
+      const cells=allCells.filter(c=>month.value<currentMonth||c.day<=today),counts={};
+      for(const c of cells)counts[c.state]=(counts[c.state]||0)+1;
+      const exactCells=cells.filter(c=>c.state==="exact"),estimatedCells=cells.filter(c=>c.state==="estimated"),completeCells=cells.filter(complete);
+      const sumCells=xs=>xs.reduce((total,c)=>total+Number(c.value||0),0),peak=Math.max(0,...completeCells.map(c=>Number(c.value||0)));
+      const s={...rawSummary,expected_hours:cells.length,counts,exact_total_kwh:sumCells(exactCells),
+        estimated_total_kwh:sumCells(estimatedCells),complete_total_kwh:sumCells(completeCells),complete_max_kwh:peak};
       out.replaceChildren(element("p","subtle",labels[data.metric]+" · "+(counts.exact||0)+" точних · "+(counts.estimated||0)+" оцінених · "+(counts.partial||0)+" часткових · "+(counts.missing||0)+" без даних · "+((counts.invalid||0)+(counts.reset||0)+(counts.unaligned||0))+" відхилених · "+(counts.future||0)+" майбутніх із "+s.expected_hours+" годин."));
       add(out,element("p","subtle","Підсумок точних: "+fmt(s.exact_total_kwh)+" · оцінених: "+fmt(s.estimated_total_kwh)+" · разом лише повністю покриті: "+fmt(s.complete_total_kwh)+" кВт·год."));
       const legend=element("div","energy-heat-legend");
