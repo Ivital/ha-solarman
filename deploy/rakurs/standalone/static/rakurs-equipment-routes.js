@@ -427,6 +427,7 @@ function renderMpptYield(host,day,active){
     finally{if(token===revision)run.disabled=false;}
   };
 }
+function solarUiTime(stamp){return time(stamp).replace(/\.\d{6}$/,'');}
 async function loadMpptHistory(host,start,end,active){
   const title=element("h3","","Історія підключених MPPT"),body=element("div","");
   add(host,title,element("p","subtle","Останній підтверджений комплект P/U/I в кожному інтервалі до 5 хв. Три показники одного MPPT мають однаковий первинний час. Координата графіка спільна; інвертори можуть мати різні моменти вимірювання. Це вибірка, не середнє та не повний архів."),body);
@@ -444,11 +445,11 @@ async function loadMpptHistory(host,start,end,active){
   const coords=new Map(data.buckets.map(b=>[A?.canonical(b.coordinate)||b.coordinate,b]));
   function inspect(stamp){
     const b=coords.get(A?.canonical(stamp)||stamp);
-    inspector.replaceChildren(element("strong","solar-frame-time",b?"Інтервал · "+time(b.start)+" — "+time(b.end):"Виберіть інтервал на графіку"));
+    inspector.replaceChildren(element("strong","solar-frame-time",b?"Інтервал · "+solarUiTime(b.start)+" — "+solarUiTime(b.end):"Виберіть інтервал на графіку"));
     if(!b)return;
     for(const tr of data.trackers){
       const t=b.trackers[tr.id],row=element("article","product-phase-card");row.dataset.mpptHistoryTracker=tr.id;
-      add(row,element("h4","","Deye №"+tr.slot+" / MPPT "+tr.mppt),element("small","subtle",t?.sample_at_utc?"Вимірювання · "+time(t.sample_at_utc):"Немає синхронного комплекту"));
+      add(row,element("h4","","Deye №"+tr.slot+" / MPPT "+tr.mppt),element("small","subtle",t?.sample_at_utc?"Вимірювання · "+solarUiTime(t.sample_at_utc):"Немає синхронного комплекту"));
       for(const key of Object.keys(labels))row.appendChild(element("div","",labels[key]+": "+(t?.values?.[key]!=null?pretty(Number(t.values[key]),3)+" "+units[key]:"—")));
       inspector.appendChild(row);
     }
@@ -491,7 +492,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
   normalize.setAttribute("aria-pressed","false");
   normalize.onclick=()=>{normalize.setAttribute("aria-pressed",String(normalize.getAttribute("aria-pressed")!=="true"));showYield();};
   const mpptHistory=element("section","product-analytics solar-mppt-history");mpptHistory.dataset.mpptHistory="true";
-  add(detail,title,normalize,yieldLine,chart,mpptHistory);host.replaceChildren(calendarBox,detail);
+  add(detail,title,normalize,yieldLine,chart);host.replaceChildren(calendarBox,detail,mpptHistory);
   add(trackerHost,element("h2","","MPPT обох інверторів"),element("p","subtle","Показники за точкою, вибраною на графіку вкладки «Огляд»."),trackers);
   function bounds(key){
     const next=new Date(key+"T12:00:00Z");next.setUTCDate(next.getUTCDate()+1);
@@ -571,14 +572,14 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
     function select(stamp){
       const frame=++frameRevision;clearTimeout(timer);
       if(!stamp){trackers.textContent="MPPT · немає вибраної координати в цьому періоді.";return;}
-      trackers.textContent="MPPT · "+time(stamp)+" · завантаження…";
+      trackers.textContent="MPPT · "+solarUiTime(stamp)+" · завантаження…";
       timer=setTimeout(async()=>{
         if(!current(cycle)||frame!==frameRevision)return;
         try{
           const [data,profile]=await Promise.all([api("/parallel/frame?group=mppt&mode=prior&at="+encodeURIComponent(stamp)),profileRead]);
           const installed=root.RakursV7Model.installedMppt(profile?.topology);
           if(!current(cycle)||frame!==frameRevision)return;
-          trackers.replaceChildren(element("strong","solar-frame-time","MPPT · "+time(stamp)));
+          trackers.replaceChildren(element("strong","solar-frame-time","MPPT · "+solarUiTime(stamp)));
           if(!installed){trackers.appendChild(element("small","subtle","Паспорт підключень недоступний. Непідтверджені MPPT не відображаються."));return;}
           for(const d of devices){
             const card=element("article","product-phase-card");
@@ -594,7 +595,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
               for(const [key,unit] of [["power","кВт"],["voltage","В"],["current","А"]]){
                 const r=sample?.[key],lag=r?.cursor_lag_us,valid=!!sample;
                 const cell=element("span","",valid?pretty(Number(r.value_decimal),2)+" "+(r.unit||unit):"— "+unit);
-                if(valid){cell.title="Вимірювання · "+time(r.observed_at_utc)+" · Δt "+pretty(lag/1000000,3)+" с";cell.dataset.observedAt=r.observed_at_utc;cell.dataset.cursorLagUs=String(lag);if(lag>0)cell.appendChild(element("small","subtle"," · Δt "+pretty(lag/1000000,3)+" с"));}
+                if(valid){cell.title="Вимірювання · "+solarUiTime(r.observed_at_utc)+" · Δt "+pretty(lag/1000000,3)+" с";cell.dataset.observedAt=r.observed_at_utc;cell.dataset.cursorLagUs=String(lag);if(lag>0)cell.appendChild(element("small","subtle"," · Δt "+pretty(lag/1000000,3)+" с"));}
                 row.appendChild(cell);
               }
               card.appendChild(row);
