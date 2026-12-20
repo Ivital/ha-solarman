@@ -1,8 +1,2 @@
-base=10166a52b07512f2e7100c1fb8d0c2b899e1000d
-templates/index.html
-static/app-parallel-twin-20261125.js
-static/app-stable-20261124.js
-static/app.js
-static/rakurs-equipment-routes.js
+base=d9f14c61391b179c0fad0e8836d71beca77dd1d5
 counter_estimates.py
-grid_load_blueprint.py

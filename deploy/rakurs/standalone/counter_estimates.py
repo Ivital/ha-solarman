@@ -180,9 +180,10 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_co
             raise ValueError("Site counters require verified pair and strict evidence")
     db=open_db()
     started=monotonic()
+    budget=24 if minute_boundaries else BUDGET_SECONDS
     try:
         with db.cursor() as cur:
-            cur.execute("SET SESSION MAX_EXECUTION_TIME=1500")
+            cur.execute("SET SESSION MAX_EXECUTION_TIME="+("10000" if minute_boundaries else "1500"))
             cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
             cur.execute("SELECT UTC_TIMESTAMP(6) AS cutoff")
             cutoff=cur.fetchone()["cutoff"]
@@ -195,7 +196,7 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_co
                 if not d or lo>hi:
                     results[slot,key]=missing_intervals(buckets,cutoff,"device_missing" if not d else "future")
                     continue
-                if monotonic()-started>BUDGET_SECONDS:
+                if monotonic()-started>budget:
                     raise TimeoutError("Counter estimate read budget exhausted")
                 # Preserve rejected rows as barriers. The outer evidence check
                 # uses the archived revision rather than today's mapping.
@@ -235,7 +236,7 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_co
                             for r in raw]
                 results[slot,key]=counter_intervals(points,buckets,cutoff)
                 del raw,points
-                if monotonic()-started>BUDGET_SECONDS:
+                if monotonic()-started>budget:
                     raise TimeoutError("Counter estimate processing budget exhausted")
             return cutoff,results,errors
     finally:
