@@ -347,7 +347,7 @@ def energy_heatmap():
         branch=method=="branch-bounded-v1"
         members=ce.branch_heatmap_members(metric) if branch else HEATMAP_METRICS[metric]
         try:
-            cutoff,result,errors=ce.load_estimates(open_db,None,devices,members,buckets)
+            cutoff,result,errors=ce.load_estimates(open_db,None,devices,members,buckets,minute_boundaries=branch)
             report=ce.heatmap(devices,buckets,cutoff,result,errors,metric,members)
             if branch:
                 report.update(counter_scope="branch_gross_sum" if len(members)==2 else "single_branch",

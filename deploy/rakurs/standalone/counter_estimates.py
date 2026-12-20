@@ -57,6 +57,45 @@ def joined_counter_rows_sql():
         "WHERE s.signal_key=%s ORDER BY m.observed_at_utc LIMIT %s")
 
 
+def joined_counter_boundary_rows_sql():
+    """Compact dense counter streams without losing continuity barriers.
+
+    Keep the first and last joined sample in every UTC minute, plus every
+    sample around a duplicate, invalid evidence row, mapping change or
+    counter reset. The estimator still sees the complete stream whenever a
+    boundary could change the result, while ordinary minutes stay bounded.
+    """
+    base=joined_counter_rows_sql().rsplit(" ORDER BY m.observed_at_utc LIMIT %s",1)[0]
+    return (
+        "WITH base AS ("+base+"), ordered AS ("
+        "SELECT base.*,"
+        "LAG(value_decimal) OVER (ORDER BY observed_at_utc) AS prev_value,"
+        "LEAD(value_decimal) OVER (ORDER BY observed_at_utc) AS next_value,"
+        "LAG(quality) OVER (ORDER BY observed_at_utc) AS prev_quality,"
+        "LEAD(quality) OVER (ORDER BY observed_at_utc) AS next_quality,"
+        "LAG(archive_evidence_state) OVER (ORDER BY observed_at_utc) AS prev_evidence,"
+        "LEAD(archive_evidence_state) OVER (ORDER BY observed_at_utc) AS next_evidence,"
+        "LAG(mapping_revision) OVER (ORDER BY observed_at_utc) AS prev_revision,"
+        "LEAD(mapping_revision) OVER (ORDER BY observed_at_utc) AS next_revision,"
+        "COUNT(*) OVER (PARTITION BY observed_at_utc) AS timestamp_count,"
+        "ROW_NUMBER() OVER (PARTITION BY TIMESTAMPDIFF(MINUTE,'2000-01-01 00:00:00',observed_at_utc) "
+        "ORDER BY observed_at_utc) AS minute_first,"
+        "ROW_NUMBER() OVER (PARTITION BY TIMESTAMPDIFF(MINUTE,'2000-01-01 00:00:00',observed_at_utc) "
+        "ORDER BY observed_at_utc DESC) AS minute_last FROM base),"
+        "marked AS (SELECT ordered.* FROM ordered WHERE minute_first=1 OR minute_last=1 "
+        "OR timestamp_count>1 "
+        "OR quality<>'good' OR archive_evidence_state<>'recorded' OR value_decimal IS NULL OR mapping_revision IS NULL "
+        "OR prev_quality<>'good' OR prev_evidence<>'recorded' OR prev_value IS NULL OR prev_revision IS NULL "
+        "OR next_quality<>'good' OR next_evidence<>'recorded' OR next_value IS NULL OR next_revision IS NULL "
+        "OR (prev_revision IS NOT NULL AND mapping_revision<>prev_revision) "
+        "OR (next_revision IS NOT NULL AND mapping_revision<>next_revision) "
+        "OR (prev_value IS NOT NULL AND value_decimal<prev_value) "
+        "OR (next_value IS NOT NULL AND next_value<value_decimal)) "
+        "SELECT observed_at_utc,value_decimal,unit,quality,mapping_revision,archive_evidence_state "
+        "FROM marked ORDER BY observed_at_utc LIMIT %s"
+    )
+
+
 def site_counter_rows_sql(revisions=None):
     """Strict current physical evidence, retaining invalid samples as barriers.
 
@@ -126,7 +165,7 @@ def site_counter_continuity_points(rows,revisions):
     return points
 
 
-def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_counters=False):
+def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_counters=False, minute_boundaries=False):
     """None selects the joined production query; an explicit wrapper is the reference path."""
     if not buckets or len(buckets)>8784:raise ValueError("Invalid bucket count")
     slots={int(d["slot_no"]):d for d in devices}
@@ -178,7 +217,7 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_co
                     sql=site_counter_rows_sql(revisions)
                     params=(*revisions,*params)
                 elif evidence_sql is None:
-                    sql=joined_counter_rows_sql()
+                    sql=(joined_counter_boundary_rows_sql() if minute_boundaries else joined_counter_rows_sql())
                 else:
                     sql=evidence_sql(sql)+" ORDER BY observed_at_utc"
                 cur.execute(sql,params)

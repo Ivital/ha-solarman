@@ -3073,6 +3073,8 @@ def run():
                             panel.screenshot(path=str(OUT/f"solar-analysis-{width}-{theme}.png"))
                             heatmap=page.locator(".energy-month-heatmap")
                             heatmap.locator("summary").first.click()
+                            heatmap.locator('input[type="month"]').fill("2026-01")
+                            heatmap.get_by_role("button",name="Побудувати карту").click()
                             heatmap.locator(".energy-heat-cell.zero").wait_for()
                             assert heatmap.locator(".energy-heat-cell.partial").count()==1
                             assert heatmap.locator(".energy-heat-cell.missing").count()==1
