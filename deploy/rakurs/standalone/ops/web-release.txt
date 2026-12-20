@@ -1,6 +1,4 @@
-base=4e6d09b2f4903328e282d61c7be774ade3477d44
-archive_integrity.py
-grid_load_blueprint.py
+base=3f32c22d1aece73b751807972a4c1dd1a24b2cb4
 templates/index.html
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js

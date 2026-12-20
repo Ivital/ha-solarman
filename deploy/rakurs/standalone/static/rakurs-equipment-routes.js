@@ -2375,13 +2375,13 @@ function phaseVectorPanel(container, report){
   const names=["A","B","C"],colors=["#cca500","#16a34a","#e04444"];
   const rows=report.phases;
   const layout=element("div","grid-phasor-layout");
-  layout.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));align-items:start;gap:.7rem";
+  layout.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start;gap:.65rem";
   const visual=element("div",""),cards=element("div","grid-phasor-phases");
-  cards.style.cssText="display:grid;gap:.45rem;min-width:0";
+  cards.style.cssText="display:grid;gap:.4rem;min-width:0";
   const node=(tag,attrs={},txt)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(txt!==undefined)e.textContent=txt;return e;};
   const svg=node("svg",{viewBox:"0 0 340 340",role:"img",class:"grid-phasor-plot",
     "aria-label":"Фазна векторна діаграма U/I, розрахункова, градуси за годинниковою стрілкою"});
-  svg.style.cssText="display:block;width:100%;height:auto;max-width:540px;margin:auto";
+  svg.style.cssText="display:block;width:100%;height:auto;max-width:475px;margin:auto";
   const cx=170,cy=170,radius=130,baseAngles=[0,120,240],rad=a=>a*Math.PI/180;
   const coord=(a,r)=>[cx+r*Math.sin(rad(a)),cy-r*Math.cos(rad(a))];
   for(const r of [radius/3,radius*2/3,radius])svg.appendChild(node("circle",{cx,cy,r,fill:"none",stroke:"currentColor",opacity:r===radius?.38:.16,"stroke-dasharray":r===radius?"none":"3 3"}));
@@ -2392,6 +2392,10 @@ function phaseVectorPanel(container, report){
   }
   const maxU=Math.max(0,...rows.map(r=>n(r.u_v)||0)),maxI=Math.max(0,...rows.map(r=>n(r.i_a)||0));
   const scaleU=Math.max(1,Math.ceil(maxU/20)*20),scaleI=Math.max(1,Math.ceil(maxI*1.35*10)/10);
+  // Allocate annotation boxes after all vectors are known. Ring ticks are
+  // outside the plotting circle; vector labels stay inside it and cannot
+  // overlap one another or the origin. Do not alter vector endpoints.
+  const annotations=[];
   function arrow(kind,k,angle,length,dash,label){
     if(!Number.isFinite(length)||length<=0||!Number.isFinite(angle))return;
     const [x,y]=coord(angle,length),dx=Math.sin(rad(angle)),dy=-Math.cos(rad(angle));
@@ -2399,13 +2403,47 @@ function phaseVectorPanel(container, report){
     const g=node("g",{"data-vector":kind,"data-phase":k+1,"data-angle":angle,"data-length":length});
     add(g,node("line",{x1:cx,y1:cy,x2:bx,y2:by,stroke:color,"stroke-width":kind==="U"?2.8:2.2,"stroke-dasharray":dash||"none"}),
       node("polygon",{points:[x,y,bx-dy*wide,by+dx*wide,bx+dy*wide,by-dx*wide].join(","),fill:color}));
-    if(label){
-      const tx=Math.max(13,Math.min(327,x+dx*11-dy*6)),ty=Math.max(13,Math.min(327,y+dy*11+dx*6));
-      g.appendChild(node("text",{x:tx,y:ty+3,fill:color,"font-size":12,"font-weight":700,"text-anchor":"middle"},label));
-    }
+    if(label)annotations.push({kind,k,angle,length,label,x,y,dx,dy,color});
     svg.appendChild(g);
   }
-  const rowLine=(label,value)=>{const line=element("div","grid-phasor-value");line.style.cssText="display:flex;justify-content:space-between;align-items:baseline;gap:.4rem;flex-wrap:wrap";add(line,element("span","subtle",label),element("strong","",value));return line;};
+  function annotate(){
+    const occupied=[],omitted=[],labels=node("g",{"data-phasor-labels":"true"});
+    const overlaps=(a,b)=>a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;
+    const limit=radius-5,origin={left:cx-14,right:cx+14,top:cy-14,bottom:cy+14};
+    const within=b=>[b.left,b.right].every(x=>[b.top,b.bottom].every(y=>Math.hypot(x-cx,y-cy)<=limit));
+    const ordered=[...annotations].sort((a,b)=>(a.kind==="U"?0:1)-(b.kind==="U"?0:1)||b.length-a.length);
+    for(const a of ordered){
+      const w=a.label.length*8+6,h=18;
+      const preferred=a.kind==="U"?a.length*.80:Math.max(28,a.length+10);
+      let chosen=null;
+      // The finite search is deterministic and intentionally conservative.
+      // If the diagram is too crowded, keep the vector and list its label
+      // below instead of allowing overlapping or misleading annotations.
+      const radial=[0,-14,14,-28,28,-42,42,-56,56];
+      const tangent=[14,-14,24,-24,34,-34,44,-44,0];
+      for(const offset of radial){
+        const r=Math.max(24,Math.min(radius-20,preferred+offset));
+        for(const t of tangent){
+          const x=cx+a.dx*r-a.dy*t,y=cy+a.dy*r+a.dx*t;
+          const b={left:x-w/2,right:x+w/2,top:y-h/2,bottom:y+h/2,x,y};
+          if(!within(b)||overlaps(b,origin)||occupied.some(p=>overlaps(b,p)))continue;
+          chosen=b;break;
+        }
+        if(chosen)break;
+      }
+      if(!chosen){omitted.push(a.label);continue;}
+      occupied.push(chosen);
+      const {x,y,left,right,top,bottom}=chosen;
+      const lx=Math.max(left,Math.min(right,a.x)),ly=Math.max(top,Math.min(bottom,a.y));
+      if(a.kind!=="U"&&Math.hypot(lx-a.x,ly-a.y)>9)
+        labels.appendChild(node("line",{x1:a.x,y1:a.y,x2:lx,y2:ly,stroke:"currentColor",opacity:.35,"stroke-width":.8,"stroke-dasharray":"2 2","data-label-leader":a.label}));
+      labels.appendChild(node("text",{x,y:y+4,fill:a.color,"font-size":12,"font-weight":700,"text-anchor":"middle",
+        "data-phasor-label":a.label,"data-label-box":[left,top,right,bottom].join(",")},a.label));
+    }
+    svg.appendChild(labels);
+    return omitted;
+  }
+  const rowLine=(label,value)=>{const line=element("div","grid-phasor-value");line.style.cssText="display:flex;justify-content:space-between;align-items:baseline;gap:.3rem;flex-wrap:wrap;min-width:0;line-height:1.25;font-size:.88rem";add(line,element("span","subtle",label),element("strong","",value));return line;};
   rows.forEach((r,k)=>{
     const u=n(r.u_v),i=n(r.i_a),p=n(r.p_w),s=n(r.s_va),pf=n(r.pf),q=n(r.q_var),abs=n(r.angle_abs_deg),angle=n(r.angle_deg);
     const voltageOk=u!==null&&u>=0&&u<=400,currentOk=i!==null&&i>=0&&i<=1000;
@@ -2414,35 +2452,45 @@ function phaseVectorPanel(container, report){
       if(["native_q_provisional","axis_only"].includes(r.direction)&&angle!==null&&Math.abs(angle)<=180){
         arrow("I",k,baseAngles[k]+angle,radius*i/scaleI,"6 3","I"+names[k].toLowerCase());
       }else if(r.direction==="ambiguous"&&abs!==null&&abs>=0&&abs<=180){
-        arrow("I?",k,baseAngles[k]+abs,radius*i/scaleI,"3 4","I"+names[k].toLowerCase()+" +");
-        arrow("I?",k,baseAngles[k]-abs,radius*i/scaleI,"2 5","I"+names[k].toLowerCase()+" −");
+        arrow("I?",k,baseAngles[k]+abs,radius*i/scaleI,"3 4","I"+names[k].toLowerCase()+"+");
+        arrow("I?",k,baseAngles[k]-abs,radius*i/scaleI,"2 5","I"+names[k].toLowerCase()+"−");
       }
     }
-    const card=element("section","grid-phasor-phase");card.style.cssText="border:1px solid #8491a044;border-left:4px solid "+colors[k]+";border-radius:.5rem;padding:.45rem .65rem;min-width:0";
+    const card=element("section","grid-phasor-phase");card.style.cssText="border:1px solid #8491a044;border-left:4px solid "+colors[k]+";border-radius:.5rem;padding:.4rem .55rem;min-width:0;display:grid;gap:.28rem";
     card.dataset.phase=String(k+1);card.dataset.direction=r.direction||"unavailable";
-    const direction=r.direction==="native_q_provisional"&&angle!==null?fmt(angle,1,"°")+" (звітний знак)":
+    const direction=r.direction==="native_q_provisional"&&angle!==null?fmt(angle,1,"°")+" (звіт.)":
       r.direction==="axis_only"&&angle!==null?fmt(angle,1,"°"):abs!==null?"±"+fmt(abs,1,"°"):"—";
-    add(card,element("strong","","Фаза "+names[k]+" · L"+(k+1)),
-      rowLine("Напруга U",fmt(u,1,"В")),rowLine("Струм I",fmt(i,2,"А")),
+    const metrics=element("div","grid-phasor-metrics");
+    metrics.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));column-gap:.8rem;row-gap:.22rem;min-width:0";
+    add(metrics,rowLine("Напруга U",fmt(u,1,"В")),rowLine("Струм I",fmt(i,2,"А")),
       rowLine("Кут φ (розрах.)",direction),rowLine("PF = P/S",fmt(pf,3)),
       rowLine("Активна P",fmt(p===null?null:p/1000,3,"кВт")),
       rowLine("Реактивна Q (звіт)",fmt(q===null?null:q/1000,3,"квар")),
       rowLine("Повна S = U·I",fmt(s===null?null:s/1000,3,"кВА")));
+    add(card,element("strong","","Фаза "+names[k]+" · L"+(k+1)),metrics);
     if(q===null&&finite(r.q_raw_s16))card.appendChild(element("small","subtle","Q raw S16: "+r.q_raw_s16+" · масштаб не підтверджено"));
+    if(r.direction==="unavailable"&&p!==null&&s!==null&&Math.abs(p)>s+Math.max(1,.005*s))
+      card.appendChild(element("small","subtle grid-phasor-inconsistent","|P| > U·I — кут і PF недоступні."));
     cards.appendChild(card);
   });
+  const omitted=annotate();
   add(svg,node("circle",{cx,cy,r:2.5,fill:"currentColor"}));
-  add(visual,svg,element("p","subtle","━ U · ┄ I · пунктир ±: невідомий напрям кута"),
-    element("p","subtle","Зовнішнє коло: U "+fmt(scaleU,0,"В")+"; I "+fmt(scaleI,1,"А")+" (різні масштаби)"));
+  const legend=element("div","grid-phasor-legend");
+  legend.style.cssText="font-size:.82rem;line-height:1.3;display:grid;gap:.15rem";
+  add(legend,element("span","subtle","━ U · ┄ I · пунктир ±: невідомий напрям кута"),
+    element("span","subtle","Зовнішнє коло: U "+fmt(scaleU,0,"В")+"; I "+fmt(scaleI,1,"А")+" (різні масштаби)"));
+  if(omitted.length)legend.appendChild(element("span","subtle","Короткі або щільні вектори без підпису: "+omitted.join(", ")));
+  add(visual,svg,legend);
   add(layout,visual,cards);
   const t=report.totals,totals=element("div","grid-phasor-totals");
-  totals.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,115px),1fr));gap:.4rem;margin-top:.6rem";
+  totals.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr));gap:.3rem";
   const kw=v=>finite(v)?Number(v)/1000:null;
   for(const [label,v] of [["ΣP",fmt(kw(t.p_w),3,"кВт")],["ΣQ (звіт)",fmt(kw(t.q_var),3,"квар")],["ΣS",fmt(kw(t.s_va),3,"кВА")],
         ["PF ΣP/ΣS",fmt(t.pf,3)],["Частота",fmt(t.frequency_hz,2,"Гц")]]){
-    const box=element("div","grid-phasor-total");box.style.cssText="border:1px solid #8491a044;border-radius:.45rem;padding:.4rem;min-width:0";add(box,element("small","subtle",label),element("div","",v));totals.appendChild(box);
+    const box=element("div","grid-phasor-total");box.style.cssText="border:1px solid #8491a044;border-radius:.45rem;padding:.32rem .45rem;min-width:0;font-size:.9rem;line-height:1.3";add(box,element("small","subtle",label),element("strong","",v));totals.appendChild(box);
   }
-  add(container,layout,totals);
+  cards.appendChild(totals);
+  add(container,layout);
   const q=report.q_report;
   if(q&&finite(q.skew_seconds))container.appendChild(element("p","subtle","Кадр Q: "+time(q.at)+" · №"+q.frame_id+
     " · Δt "+fmt(q.skew_seconds,3,"с")+(report.scope==="grid"?" · масштаб 10 вар підтверджено для суми MASTER; фази і знак не повірені.":" · 713–715, фізичний масштаб не підтверджено.")));
@@ -2545,7 +2593,7 @@ async function renderGridDay(host,cycle,devices){
     add(gapBox,element("strong","","Записи фазної напруги"),strip,gapInfo);
     body.replaceChildren(description,detail,stats,plot,gapBox,inspection,gridTimelinePanel(data));
     const vector=element("section","grid-phasor"),vectorHeader=element("div","grid-phasor-header"),vectorBody=element("div","grid-phasor-body"),vectorStamp=element("p","subtle");
-    vector.style.cssText="margin:.7rem 0;padding:.7rem;border:1px solid #8491a044;border-radius:.65rem;min-width:0";
+    vector.style.cssText="margin:.7rem 0;padding:.7rem;border:1px solid #8491a044;border-radius:.65rem;min-width:0;scroll-margin-top:6rem";
     if(!vectorMode.endsWith("-"+slot))vectorMode=slot===1?"grid-1":"output-2";
     const vectorOptions=[["grid-1","Мережа · External CT MASTER"],["output-1","Deye №1 · вихід"],["output-2","Deye №2 · вихід"]].filter(([key])=>devices.some(d=>Number(d.slot_no)===Number(key.at(-1))));
     const vectorSelect=settingsField(vectorHeader,"Джерело векторів",vectorMode,"select",vectorOptions);

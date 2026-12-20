@@ -3058,6 +3058,20 @@ def run():
                             selected.wait_for()
                             assert selected.locator("svg [data-vector='U']").count()==3
                             assert selected.locator("svg [data-vector='I']").count()==3
+                            def assert_phasor_labels(panel, expected):
+                                labels=panel.locator("svg [data-phasor-label]")
+                                assert labels.count()==expected
+                                overlaps=panel.locator("svg").evaluate("""svg=>{
+                                    const all=q=>[...svg.querySelectorAll(q)];
+                                    const labels=all('[data-phasor-label]');
+                                    const ticks=all('text').filter(n=>/^\\d+°$/.test(n.textContent));
+                                    const box=n=>{const r=n.getBBox();return [r.x,r.y,r.x+r.width,r.y+r.height]};
+                                    const hits=(a,b)=>a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1];
+                                    return labels.flatMap((a,i)=>[...labels.slice(i+1),...ticks]
+                                        .filter(b=>hits(box(a),box(b))).map(b=>[a.textContent,b.textContent]));
+                                }""")
+                                assert not overlaps, overlaps
+                            assert_phasor_labels(selected,6)
                             assert selected.locator(".grid-phasor-phase").count()==3
                             assert "209 В" in selected.locator(".grid-phasor-phase").nth(1).inner_text()
                             assert len(set(selected.locator("svg [data-vector='I']").evaluate_all("(nodes)=>nodes.map(n=>n.dataset.length)")))==3
@@ -3082,6 +3096,8 @@ def run():
                                 output=phasor.locator(".grid-phasor-body[data-state=available][data-frame='11']")
                                 output.locator("svg [data-vector='I?']").first.wait_for()
                                 assert output.locator("svg [data-vector='I']").count()==0
+                                assert output.locator("svg [data-vector='I?']").count()==6
+                                assert_phasor_labels(output,9)
                                 assert "масштаб не підтверджено" in output.inner_text()
                                 phasor.locator(".grid-phasor-header select").select_option("grid-1")
                                 output.locator("svg [data-vector='I']").first.wait_for()
