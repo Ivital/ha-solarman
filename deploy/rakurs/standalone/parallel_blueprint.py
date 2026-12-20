@@ -16,13 +16,41 @@ from flask import Blueprint, abort, g, jsonify, request
 blueprint = Blueprint("rakurs_parallel_api", __name__)
 
 
+def _paired_comparison_frames(frames, keys):
+    """Create common-axis rows from mutually nearest samples.
+
+    Each plotted coordinate is the later timestamp of a valid pair. Original
+    timestamps remain attached to each value so the UI can show acquisition
+    skew and navigate to the exact archived samples.
+    """
+    from .temporal_alignment import paired_signal_frames
+
+    ordered = sorted(frames.items())
+    rows_by_stamp = {}
+    for metric_index, key in enumerate(keys):
+        for t1, v1, t2, v2 in paired_signal_frames(ordered, key):
+            stamp = max(t1, t2)
+            row = rows_by_stamp.setdefault(stamp, {
+                "t": stamp,
+                "v": [None] * (2 * len(keys)),
+                "sample_times": [None] * (2 * len(keys)),
+                "pair_skew_seconds": [None] * (2 * len(keys)),
+            })
+            col = 2 * metric_index
+            skew = abs((t1 - t2).total_seconds())
+            row["v"][col:col + 2] = [v1, v2]
+            row["sample_times"][col:col + 2] = [t1, t2]
+            row["pair_skew_seconds"][col:col + 2] = [skew, skew]
+    return [rows_by_stamp[stamp] for stamp in sorted(rows_by_stamp)]
+
+
 def parallel_comparison():
     from .app import (
         checked_utc, insert_exact_sample, inverter_sample_value, one,
         parallel_registered_devices, rows, serialize,
     )
     devices = parallel_registered_devices()
-    empty = {"frames": [], "peak": None, "start": None, "end": None}
+    empty = {"frames": [], "paired_frames": [], "peak": None, "start": None, "end": None}
     if not devices:
         return jsonify(empty)
     ids = [d["id"] for d in devices]
@@ -63,6 +91,8 @@ def parallel_comparison():
             insert_exact_sample(frames,conflicts,row["t"],slot,key,value)
     from .temporal_alignment import inverter_comparison_preview
     preview=inverter_comparison_preview(frames,keys)
+    preview["paired_frames"] = _paired_comparison_frames(frames, keys)
+    preview["pairing_method"] = "mutual-nearest-common-axis-v1"
     return jsonify(serialize({"start":start,"end":end,**preview}))
 
 def inverter_analytics():
