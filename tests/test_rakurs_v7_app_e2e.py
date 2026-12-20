@@ -3025,13 +3025,16 @@ def run():
                             panel.screenshot(path=str(OUT/f"load-profile-{width}-{theme}.png"))
                         if route=="grid":
                             grid=page.locator(".grid-day")
+                            assert "Графік — архів Deye за вибрану добу" in grid.locator(".grid-day-scope").inner_text()
+                            assert grid.locator(".grid-day-counts").get_attribute("open") is None
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
                             assert "209 В" in grid.locator(".grid-voltage").nth(1).inner_text()
                             phasor=grid.locator(".grid-phasor")
                             assert phasor.count()==1
-                            assert phasor.locator("[data-phasor-phase]").count()==3
-                            assert phasor.locator('[data-phasor-phase="L2"]').get_attribute("data-angle-assumed")=="true"
-                            assert "209 В" in phasor.inner_text() and "умовно" in phasor.inner_text()
+                            assert phasor.locator("[data-phasor-phase]").count()==0
+                            assert "фазні струми та кути φ" in phasor.inner_text()
+                            assert "Умовні вектори не малюються" in phasor.inner_text()
+                            assert "Архівний кадр" in phasor.inner_text()
                             assert "22 В" in " ".join(grid.locator(".grid-selected").all_text_contents())
                             assert grid.locator(".grid-inspect tr").count()==(9 if width<=760 else 4)
                             grid.locator(".grid-gap").click()

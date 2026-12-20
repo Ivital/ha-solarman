@@ -2368,7 +2368,7 @@ async function renderGridDay(host,cycle,devices){
   const source=settingsField(controls,"Джерело фазної напруги",String(device.slot_no),"select",devices.map(d=>[String(d.slot_no),"Deye №"+d.slot_no]));
   const peak=element("button","rv7-range","Найбільша різниця між фазами");peak.type="button";peak.disabled=true;
   const body=element("div","grid-day-body");
-  controls.appendChild(peak);add(head,element("h2","","Напруга трьох фаз"),controls);add(host,head,body);
+  controls.appendChild(peak);add(head,element("h2","","Напруга трьох фаз"),controls,element("p","subtle grid-day-scope","Графік — архів Deye за вибрану добу; значення в інших блоках можуть мати інші часові мітки."));add(host,head,body);
   renderGridProtection(host,cycle);
   const ctBox=element("details","product-analytics grid-ct-evidence");
   const ctControls=element("div","grid-day-controls"),ctBody=element("div","");
@@ -2438,8 +2438,8 @@ async function renderGridDay(host,cycle,devices){
       (data.complete_day?"":" · до "+time(data.cutoff))+" · опитувань "+data.observed+" · відхилено "+data.rejected+
       " · рівно 0 В на трьох фазах у "+data.zero_triplets+" кадрах.");
     description.dataset.slot=String(slot);description.dataset.day=data.day;
-    const detail=element("p","subtle grid-day-counts",Object.entries(gridWindowLabels).map(([k,label])=>label+" — "+(counts[k]??0)).join(" · ")+
-      ". Наведено кількість спостережень. Тривалість знеструмлення за ними не визначається.");
+    const detail=element("details","grid-day-counts"),detailBody=element("p","subtle",Object.entries(gridWindowLabels).map(([k,label])=>label+" — "+(counts[k]??0)).join(" · ")+". Це кількість спостережень, не тривалість знеструмлення.");
+    add(detail,element("summary","","Статистика архіву напруги"),detailBody);
     if(!indices.length){
       body.replaceChildren(description,detail,element("p","",data.observed?"Немає підтверджених значень напруги.":"За цю добу немає записів."),gridTimelinePanel(data));
       return;
@@ -2451,18 +2451,12 @@ async function renderGridDay(host,cycle,devices){
     const stats=element("div","grid-day-stats"),plot=element("div",""),inspection=element("div","grid-inspect");
     const gapBox=element("div","grid-day-coverage"),strip=element("div","grid-gap-strip"),gapInfo=element("p","subtle");
     add(gapBox,element("strong","","Записи фазної напруги"),strip,gapInfo);
-    const phasor=element("section","grid-phasor");
-    phasor.style.cssText="margin:.7rem 0;padding:.55rem .7rem;border:1px solid #8491a044;border-radius:.6rem;background:#8491a008";
+    const phasor=element("section","grid-phasor grid-phasor-unavailable");
+    phasor.style.cssText="margin:.45rem 0;padding:.35rem .6rem;border:1px solid #8491a044;border-radius:.6rem;background:#8491a008";
     const phasorHead=element("div","grid-day-head"),phasorStamp=element("span","subtle");
-    add(phasorHead,element("h3","","Векторна діаграма фазних напруг"),phasorStamp);
-    const phasorSvg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-    phasorSvg.setAttribute("class","grid-phasor-svg");phasorSvg.setAttribute("viewBox","0 0 360 180");phasorSvg.setAttribute("role","img");
-    phasorSvg.setAttribute("aria-label","Векторна діаграма виміряних діючих напруг. Кути умовні.");
-    phasorSvg.style.cssText="display:block;width:100%;height:180px;max-height:180px";
-    const phasorLegend=element("div","grid-phasor-legend");
-    phasorLegend.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:.35rem .7rem";
-    const phasorNote=element("p","subtle","Довжина — виміряна діюча напруга. Напрямки 0°/−120°/+120° задані умовно; фазові кути та фазні струми в цьому архівному кадрі не вимірюються.");
-    add(phasor,phasorHead,phasorSvg,phasorLegend,phasorNote);
+    add(phasorHead,element("h3","","Векторна діаграма фаз"),phasorStamp);
+    const phasorNote=element("p","subtle","Для правильної діаграми потрібні синхронні фазні напруги, струми та кути φ. Архів Deye для цього кадру містить напруги L1–L3 і частоту, але не фазні струми та кути φ. Умовні вектори не малюються.");
+    add(phasor,phasorHead,phasorNote);
     body.replaceChildren(description,detail,stats,plot,phasor,gapBox,inspection,gridTimelinePanel(data));
     const names=["L1","L2","L3"],colors=["#3279db","#b86d0c","#148275"];
     const samples=indices.map(i=>frames[i]),ts=samples.map(f=>Date.parse(f.t));
@@ -2472,32 +2466,6 @@ async function renderGridDay(host,cycle,devices){
     const svg=node("svg",{viewBox:"0 0 640 215",class:"chart product-timeseries",tabindex:0,role:"group","aria-label":"Напруга L1, L2, L3. Стрілки вибирають вимірювання."});
     const left=46,right=626,top=18,bottom=178;
     const x=t=>left+(t-start)/(end-start)*(right-left),y=v=>bottom-(v-lo)/(hi-lo)*(bottom-top);
-    function renderPhasor(f){
-      const angles=[0,-120,120],cx=180,cy=88,radius=66;
-      phasorSvg.replaceChildren();
-      phasorSvg.appendChild(node("circle",{cx,cy,r:radius,fill:"none",stroke:"#8491a066","stroke-dasharray":"3 4"}));
-      phasorSvg.appendChild(node("line",{x1:cx-radius-8,x2:cx+radius+8,y1:cy,y2:cy,stroke:"#8491a044"}));
-      phasorSvg.appendChild(node("line",{x1:cx,x2:cx,y1:cy-radius-8,y2:cy+radius+8,stroke:"#8491a044"}));
-      const valid=f.v.slice(0,3).map(v=>v!=null&&Number.isFinite(Number(v))&&Number(v)>=0?Number(v):null);
-      const max=Math.max(1,...valid.filter(v=>v!==null));
-      phasorLegend.replaceChildren();
-      for(let k=0;k<3;k++){
-        const value=valid[k],item=element("div","grid-phasor-reading");
-        item.style.cssText="border-inline-start:3px solid "+colors[k]+";padding:.2rem .45rem;font-variant-numeric:tabular-nums";
-        const angle=angles[k],label=names[k]+" · "+(value===null?"немає виміру":pretty(value,3)+" В")+" · "+(angle>0?"+"+angle:angle)+"°*";
-        item.textContent=label;phasorLegend.appendChild(item);
-        if(value===null||value===0)continue;
-        const rad=angle*Math.PI/180,dx=Math.cos(rad),dy=-Math.sin(rad),length=radius*value/max;
-        const tipX=cx+dx*length,tipY=cy+dy*length,baseX=tipX-dx*9,baseY=tipY-dy*9,px=-dy,py=dx;
-        const line=node("line",{x1:cx,y1:cy,x2:tipX,y2:tipY,stroke:colors[k],"stroke-width":"3","stroke-linecap":"round","data-phasor-phase":names[k],"data-angle-assumed":"true"});
-        const arrow=node("polygon",{points:tipX+","+tipY+" "+(baseX+px*4)+","+(baseY+py*4)+" "+(baseX-px*4)+","+(baseY-py*4),fill:colors[k]});
-        phasorSvg.appendChild(line);phasorSvg.appendChild(arrow);
-      }
-      phasorSvg.appendChild(node("circle",{cx,cy,r:3,fill:"currentColor"}));
-      phasorStamp.textContent="Кадр · "+time(f.t);
-      phasor.dataset.frame=f.frame_id==null?"":String(f.frame_id);
-      phasorSvg.setAttribute("aria-label","Діючі фазні напруги на "+time(f.t)+". Довжини виміряні; кути 0, мінус 120 і плюс 120 градусів умовні.");
-    }
     for(let i=0;i<=4;i++){
       const v=lo+(hi-lo)*i/4;
       add(svg,node("line",{x1:left,x2:right,y1:y(v),y2:y(v),class:"product-gridline"}),node("text",{x:left-5,y:y(v)+4,"text-anchor":"end",class:"product-axis"},pretty(v,1)));
@@ -2524,7 +2492,7 @@ async function renderGridDay(host,cycle,devices){
     function select(i){
       if(i<0||i===active)return;active=i;
       const f=samples[i],px=x(ts[i]);cursor.setAttribute("x1",px);cursor.setAttribute("x2",px);modern?.showStamp(ts[i],null,f.t);
-      renderPhasor(f);
+      phasorStamp.textContent="Архівний кадр · "+time(f.t);phasor.dataset.frame=f.frame_id==null?"":String(f.frame_id);
       stats.replaceChildren(...names.map((name,k)=>{const card=element("div","grid-voltage");card.style.borderColor=colors[k];add(card,element("small","",name),element("strong","",fmt(f.v[k],"В")));return card;}));
       const table=element("table","data-table"),header=element("tr","");
       const columns=["Час",...labels,"Різниця фаз"];
