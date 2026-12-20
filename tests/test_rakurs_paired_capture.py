@@ -180,6 +180,105 @@ class IdentityRefreshTests(unittest.TestCase):
             self.assertEqual(capture.call_count,7)
 
 
+
+class PhaseQCompanionTests(unittest.TestCase):
+    def setUp(self):
+        IdentityRefreshTests.setUp(self)
+        self.now=100.0
+        self.clock.side_effect=lambda:self.now
+        self.batch="v100p_"+"a"*32
+
+    def test_exact_companions_after_unchanged_wide_batch(self):
+        def capture(config):
+            self.now+=0.2
+            return reply(config)
+        self.probe.side_effect=capture
+        report=paired.capture_paired_snapshot(self.db,self.devices,phase_q_deadline=108)
+        self.assertTrue(paired.complete_report(report))
+        self.assertEqual((report["attempted"],report["good"],report["saved"]),(4,4,4))
+        self.assertEqual(report["phase_q"],{1:"saved",2:"saved"})
+        configs=[c.args[0] for c in self.probe.call_args_list]
+        self.assertEqual([(c["id"],c["register_address"],c["register_count"]) for c in configs],
+                         [(1,584,125),(2,584,125),(1,210,8),(2,210,8),(1,708,8),(2,708,8)])
+        self.assertTrue(all(c["function_code"]==3 for c in configs))
+        self.assertTrue(all(not c.get("wide_snapshot") and not c.get("power_snapshot") for c in configs[4:]))
+        payloads=[c.args[1] for c in self.persist.call_args_list]
+        self.assertEqual([p["poll_uid"] for p in payloads[:4]],
+                         [f'{report["batch"]}_{n:02d}' for n in range(1,5)])
+        self.assertEqual([p["poll_uid"] for p in payloads[4:]],
+                         [f'v100q_{report["batch"][6:]}_{n:02d}' for n in (1,2)])
+        self.assertTrue(all(p["ingest_source"]=="rakurs_full_scan" and not p["fields"] and not p["signals"]
+                            for p in payloads))
+
+    def test_no_budget_no_extra_request(self):
+        report=paired.capture_paired_snapshot(self.db,self.devices,phase_q_deadline=100.5)
+        self.assertTrue(paired.complete_report(report))
+        self.assertEqual(report["phase_q"],{1:"deadline",2:"deadline"})
+        self.assertEqual(self.probe.call_count,4)
+
+    def test_per_slot_skew_budget_preserves_second_opportunity(self):
+        def capture(config):
+            self.now+=1.1 if config["register_address"]!=708 else 0.1
+            return reply(config)
+        self.probe.side_effect=capture
+        report=paired.capture_paired_snapshot(self.db,self.devices,phase_q_deadline=108)
+        self.assertTrue(paired.complete_report(report))
+        self.assertEqual(report["phase_q"],{1:"deadline",2:"saved"})
+        self.assertEqual(self.probe.call_count,5)
+        self.assertEqual(self.probe.call_args.args[0]["id"],2)
+
+    def test_q_timeout_does_not_redefine_core_or_retry(self):
+        quiet=[False]
+        paired.persistent_rtu.quarantined.side_effect=lambda *args:quiet[0]
+        def capture(config):
+            if config["register_address"]==708:
+                quiet[0]=True
+                return reply(config,timeout=True)
+            return reply(config)
+        self.probe.side_effect=capture
+        report=paired.capture_paired_snapshot(self.db,self.devices,phase_q_deadline=108)
+        self.assertTrue(paired.complete_report(report))
+        self.assertEqual(report["phase_q"],{1:"partial",2:"transport_deferred"})
+        self.assertEqual(self.probe.call_count,5)
+        self.assertEqual(self.persist.call_args.args[1]["frames"][0]["status"],"timeout")
+
+    def test_incomplete_core_no_q_and_legacy_no_q(self):
+        self.probe.side_effect=lambda c:reply(c,timeout=True)
+        report=paired.capture_paired_snapshot(self.db,self.devices,phase_q_deadline=108)
+        self.assertNotIn("phase_q",report)
+        self.assertEqual(self.probe.call_count,1)
+        self.probe.reset_mock(side_effect=True)
+        self.probe.side_effect=reply
+        with patch.dict(os.environ,{"RAKURS_WIDE_PAIRED_APPROVED":"NO"}):
+            report=paired.capture_paired_snapshot(self.db,self.devices,phase_q_deadline=108)
+        self.assertTrue(paired.complete_report(report))
+        self.assertNotIn("phase_q",report)
+        self.assertEqual(self.probe.call_count,8)
+
+    def test_counter_pair_and_nonfast_pair_no_q(self):
+        report=paired.capture_paired_snapshot(self.db,self.devices)
+        self.assertTrue(paired.complete_report(report))
+        self.assertNotIn("phase_q",report)
+        self.assertEqual(self.probe.call_count,4)
+        self.probe.reset_mock()
+        with patch.dict(os.environ,{"RAKURS_PAIRED_COUNTERS_APPROVED":"YES",
+                                   "RAKURS_WIDE_COUNTERS_APPROVED":"YES"}):
+            report=paired.capture_paired_snapshot(self.db,self.devices,counters=True,phase_q_deadline=108)
+        self.assertEqual(report["layout"],"counters_v100")
+        self.assertEqual(report["good"],2)
+        self.assertNotIn("phase_q",report)
+        self.assertEqual(self.probe.call_count,2)
+
+    def test_fresh_admission_and_exact_uid(self):
+        self.cur.fetchone.side_effect=[{"enabled":1},{"enabled":0}]
+        state=paired.capture_phase_q_span(self.db,self.devices,1,batch=self.batch,deadline=104,
+                                          heartbeat=MagicMock())
+        self.assertEqual(state,"admission_changed")
+        self.probe.assert_not_called()
+        with self.assertRaises(ValueError):
+            paired.capture_phase_q_span(self.db,self.devices,1,batch="v100q_"+"a"*32,deadline=104)
+
+
 class PairedPriorityCreditTests(unittest.TestCase):
     def test_credit_exact_device_and_expiry(self):
         from standalone import full_register_scan as scan
