@@ -36,6 +36,15 @@
   });
   return {input,data,single};
  }
+ const axisDayFmt=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"});
+ const axisClockFmt=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+ const axisDateClockFmt=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+ function formatAxisTime(stamp,start,end){
+  const value=new Date(stamp),first=new Date(start),last=new Date(end);
+  if(!Number.isFinite(value.getTime()))return "—";
+  const crossesDay=Number.isFinite(first.getTime())&&Number.isFinite(last.getTime())&&axisDayFmt.format(first)!==axisDayFmt.format(last);
+  return (crossesDay?axisDateClockFmt:axisClockFmt).format(value);
+ }
  const dateFmt=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});
  const timeText=s=>s?dateFmt.format(new Date(s))+(canonical(s)?.slice(20,26)!=="000000"?"."+canonical(s).slice(20,26):""):"—";
  function color(key,slot=1,dark=false){
@@ -641,7 +650,6 @@
    if(!chart||disposed)return;
    const dark=root.document.body.dataset.theme==="dark",style=getComputedStyle(host),ink=dark?"#e8f2fd":"#1b304c",muted=dark?"#b6c9de":"#617891",grid=dark?"#35516a":"#dce6f2",bg=dark?"#14293e":"#fff";
    const overviewAxis=config.overviewPresentation===true,axisInk=overviewAxis?ink:muted,axisGrid=overviewAxis?(dark?"#52697f":"#a9bbcd"):grid,axisSize=overviewAxis?(canvas.clientWidth<520?12:13):12;
-   const fmt=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",...(max>86400000000?{day:"2-digit",month:"2-digit"}:{}),hour:"2-digit",minute:"2-digit"});
    const series=[];
    prepared.forEach((l,i)=>{
     const c=l.color||color(l.key||config.key,l.slot||1,dark),p=preparedData[i];
@@ -672,7 +680,7 @@
    };
    const ticks=[1,5,10,15,30,60,120,180,360,720,1440,2880,4320,10080].map(m=>m*60000000);
    const interval=ticks.find(t=>t>=max/(canvas.clientWidth<500?3:7))||ticks.at(-1);
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1||conditional.length?{top:0,left:8,right:8,type:"scroll",data:[...names,...(conditional.length?[conditionalName]:[])],textStyle:{color:ink,fontSize:overviewAxis?axisSize:11},itemWidth:14,itemHeight:8,selectedMode:true,selected:legendSelection}:undefined,grid:{left:51,right:14,top:prepared.length>1||conditional.length?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,interval,axisLabel:{color:axisInk,...(overviewAxis?{fontSize:axisSize}:{}),hideOverlap:true,formatter:v=>fmt.format(new Date((origin+v)/1000))},axisLine:{lineStyle:{color:axisGrid}},splitLine:{lineStyle:{color:axisGrid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:axisInk,...(overviewAxis?{fontSize:axisSize}:{})},axisLabel:{color:axisInk,...(overviewAxis?{fontSize:axisSize}:{}),formatter:v=>new Intl.NumberFormat("uk-UA",{maximumSignificantDigits:5,useGrouping:false}).format(v)},splitLine:{lineStyle:{color:axisGrid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,showDataShadow:false,...zoom}]}:{}),series},{notMerge:true});
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"system-ui,sans-serif",color:ink},legend:prepared.length>1||conditional.length?{top:0,left:8,right:8,type:"scroll",data:[...names,...(conditional.length?[conditionalName]:[])],textStyle:{color:ink,fontSize:overviewAxis?axisSize:11},itemWidth:14,itemHeight:8,selectedMode:true,selected:legendSelection}:undefined,grid:{left:51,right:14,top:prepared.length>1||conditional.length?43:20,bottom:config.zoom?54:30},xAxis:{type:"value",min:0,max,interval,axisLabel:{color:axisInk,...(overviewAxis?{fontSize:axisSize}:{}),hideOverlap:true,formatter:v=>formatAxisTime((origin+v)/1000,origin/1000,(origin+max)/1000)},axisLine:{lineStyle:{color:axisGrid}},splitLine:{lineStyle:{color:axisGrid,opacity:.5}}},yAxis:{type:"value",scale:!config.zero,...(config.bounds?{min:config.bounds[0],max:config.bounds[1]}:{}),name:config.unit||"",nameTextStyle:{color:axisInk,...(overviewAxis?{fontSize:axisSize}:{})},axisLabel:{color:axisInk,...(overviewAxis?{fontSize:axisSize}:{}),formatter:v=>new Intl.NumberFormat("uk-UA",{maximumSignificantDigits:5,useGrouping:false}).format(v)},splitLine:{lineStyle:{color:axisGrid,type:"dashed"}}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,formatter:tooltip,backgroundColor:bg,textStyle:{color:ink},axisPointer:{type:"line"}},...(config.zoom?{dataZoom:[{type:"inside",filterMode:"none",zoomOnMouseWheel:"ctrl",...zoom},{type:"slider",filterMode:"none",bottom:8,height:18,showDetail:false,showDataShadow:false,...zoom}]}:{}),series},{notMerge:true});
    drawPreview(dark);host.dataset.engine="echarts";hoverStamp=null;paintedCursor=selected;
   }
   function mount(){
@@ -711,5 +719,6 @@
   show(selected);watch();entries.add(e);canvas.__rakursProductEntry=e;resizer.observe(canvas);schedule();
   return host;
  }
- return Object.freeze({canonical,micros,points,conditionalScatter,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,linkedZoom,csvCell,seriesCSV,energyCSV,downloadCSV,exportContext,previewColumns,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
+ return Object.freeze({canonical,micros,formatAxisTime,points,conditionalScatter,intervalSample,cursorIndex,cursorReading,cursorInRange,archivePointAt,chartDomain,zoomWindow,linkedZoom,csvCell,seriesCSV,energyCSV,downloadCSV,exportContext,previewColumns,legendPreferences,legendKey,color,available,create,bars,chartActions,energyMetrics,energyReading,energySummary,energyColor,energyProfile,balanceFlowModel,balanceComparison,balanceDiagram,disposeAll,select,setRange,getCursor:()=>cursor,getRange:()=>range,diagnostics:()=>({instances:[...entries].filter(e=>e.chart).length,pending:[...entries].filter(e=>!e.chart).length,hoverPending:!!pendingHover,hoverFrame:!!hoverFrame})});
 });
+
