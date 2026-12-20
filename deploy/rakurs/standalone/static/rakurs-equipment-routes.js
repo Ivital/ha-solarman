@@ -1897,9 +1897,26 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
         button.focus({preventScroll:true});
         button.scrollIntoView({block:"nearest",inline:"nearest"});
       }
+      function displayEnergy(c){
+        if(complete(c))return Number(c.value);
+        if(c.state==="partial"){
+          const value=c.readings.reduce((sum,r)=>sum+(r.covered_kwh==null?0:Number(r.covered_kwh)),0);
+          return Number.isFinite(value)?value:null;
+        }
+        return null;
+      }
+      function cellValue(c){
+        const value=displayEnergy(c);
+        if(value!==null)return fmt(value);
+        return c.state==="reset"?"↺":c.state==="invalid"?"!":c.state==="future"?"–":"·";
+      }
+      function cellDescription(c){
+        const value=displayEnergy(c);
+        return states[c.state]+" · "+(value===null?"немає повного числового значення":fmt(value)+" кВт·год"+(c.state==="partial"?" у покритих частинах":""));
+      }
       function select(c,button){
         for(const b of buttons){b.setAttribute("aria-pressed",String(b===button));b.tabIndex=b===button?0:-1;}
-        detail.replaceChildren(element("h3","",c.day+" · "+String(c.hour).padStart(2,"0")+":00 · UTC"+c.offset),element("p","",states[c.state]+" · "+fmt(c.value)+" кВт·год"));
+        detail.replaceChildren(element("h3","",c.day+" · "+String(c.hour).padStart(2,"0")+":00 · UTC"+c.offset),element("p","",cellDescription(c)));
         for(const r of c.readings){
           add(detail,element("p","subtle","Deye №"+r.slot+" · "+(states[r.state]||r.state)+" · "+fmt(r.value)+" кВт·год · покриття "+fmt(r.coverage_pct)+"% · енергія покритої частини "+fmt(r.covered_kwh)+" кВт·год"));
           if(r.reasons?.length)add(detail,element("small","subtle","Причини: "+r.reasons.map(k=>({gap:"пропуск понад 120 с",invalid:"непридатні записи",reset:"зменшення лічильника",mapping_change:"зміна ревізії",device_missing:"немає пристрою",sample_limit:"ліміт вибірки"})[k]||k).join(", ")));
@@ -1910,8 +1927,8 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
       for(const [di,d] of days.entries()){const row=element("tr","");row.appendChild(element("th","",d.slice(8)+"."+d.slice(5,7)));
         for(const [ci,[h,fold]] of cols.entries()){const td=element("td",""),c=lookup.get(d+"/"+h+"/"+fold);
           if(!c){td.appendChild(element("span","energy-heat-absent","·"));td.title="Немає такої календарної години";}
-          else{const b=element("button","energy-heat-cell "+(complete(c)?"full":c.state==="future"?"missing":c.state==="unaligned"?"invalid":c.state)+(complete(c)&&Number(c.value)===0?" zero":""),c.state==="estimated"?"≈":c.state==="exact"?"":c.state==="partial"?"◐":c.state==="reset"?"↺":c.state==="invalid"?"!":c.state==="future"?"–":"·");
-            b.type="button";b.title=d+" "+String(h).padStart(2,"0")+":00 UTC"+c.offset+" · "+states[c.state]+" · "+fmt(c.value)+" кВт·год";b.setAttribute("aria-label",b.title);b.setAttribute("aria-pressed","false");
+          else{const b=element("button","energy-heat-cell "+(complete(c)?"full":c.state==="future"?"missing":c.state==="unaligned"?"invalid":c.state)+(complete(c)&&Number(c.value)===0?" zero":"")+(!complete(c)&&c.state==="partial"&&displayEnergy(c)===0?" zero":" "),cellValue(c));
+            b.type="button";b.title=d+" "+String(h).padStart(2,"0")+":00 UTC"+c.offset+" · "+cellDescription(c);b.setAttribute("aria-label",b.title);b.setAttribute("aria-pressed","false");
             if(complete(c)&&Number(c.value)>0)b.style.setProperty("--heat",Math.round(20+75*(peak?Math.min(1,Number(c.value)/peak):0))+"%");
             b.tabIndex=-1;
             b.onclick=()=>select(c,b);buttons.push(b);positions.set(di+"/"+ci,{button:b,cell:c});
