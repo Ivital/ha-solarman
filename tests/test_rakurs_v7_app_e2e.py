@@ -3027,6 +3027,11 @@ def run():
                             grid=page.locator(".grid-day")
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
                             assert "209 В" in grid.locator(".grid-voltage").nth(1).inner_text()
+                            phasor=grid.locator(".grid-phasor")
+                            assert phasor.count()==1
+                            assert phasor.locator("[data-phasor-phase]").count()==3
+                            assert phasor.locator('[data-phasor-phase="L2"]').get_attribute("data-angle-assumed")=="true"
+                            assert "209 В" in phasor.inner_text() and "умовно" in phasor.inner_text()
                             assert "22 В" in " ".join(grid.locator(".grid-selected").all_text_contents())
                             assert grid.locator(".grid-inspect tr").count()==(9 if width<=760 else 4)
                             grid.locator(".grid-gap").click()
