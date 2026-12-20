@@ -36,7 +36,7 @@ async function renderPairComparison(host,devices,cycle,mode="latest"){
   if(!current(cycle)||!host.isConnected)return;
   const frames=data.paired_frames||data.frames||[];
   const ts=frames.map(f=>Date.parse(f.t)),fullStart=Date.parse(data.start),fullEnd=Date.parse(data.end);
-  note.textContent=Number.isFinite(fullStart)&&Number.isFinite(fullEnd)?"Період · "+time(data.start)+" — "+time(data.end)+" · спільна вісь за взаємно найближчими парами (температура ≤30 с, потужність ≤2 с); підказка показує час кожного виміру":"Період архіву недоступний";
+  note.textContent=Number.isFinite(fullStart)&&Number.isFinite(fullEnd)?"Період · "+time(data.start)+" — "+time(data.end):"Період архіву недоступний";
   if(!frames.length||!Number.isFinite(fullStart)||!Number.isFinite(fullEnd)||fullEnd<=fullStart){plots.textContent="За цей період немає вимірювань.";return;}
   let from=fullStart,to=fullEnd,active=frames.length-1,markers=[];
   const inherited=productCharts()?.getCursor(),exact=inherited?frames.findIndex(f=>productCharts().canonical(f.t)===inherited):-1;if(exact>=0)active=exact;
@@ -52,11 +52,10 @@ async function renderPairComparison(host,devices,cycle,mode="latest"){
     const pair=f.t===data.peak?data.peak_pair:null;
     const diff=pair?pretty(Number(pair.delta_c),2)+" °C":f.v[0]!=null&&f.v[1]!=null?pretty(Math.abs(Number(f.v[0])-Number(f.v[1])),2)+" °C":"—";
     detail.replaceChildren(element("strong","",time(f.t)+" · "+(pair?"Зіставлена різниця температур ":"Різниця температур ")+diff));
-    if(pair)detail.appendChild(element("p","subtle pair-temperature-evidence","Deye №1: "+shown(pair.slot1_value)+" °C · "+time(pair.slot1_at)+"; Deye №2: "+shown(pair.slot2_value)+" °C · "+time(pair.slot2_at)+"; Δt "+pretty(Number(pair.skew_seconds),3)+" с · взаємно найближча пара, не доказ одночасного вимірювання."));
 
     for(const d of devices){
       const slot=Number(d.slot_no)-1, row=element("div","pair-detail-row");
-      add(row,element("strong","",deviceLabel(d)),element("span","",shown(f.v[slot])+" °C · "+time(f.sample_times?.[slot]||f.t)),element("span","",shown(f.v[offset+slot])+" кВт · "+time(f.sample_times?.[offset+slot]||f.t)));
+      add(row,element("strong","",deviceLabel(d)),element("span","",shown(f.v[slot])+" °C"),element("span","",shown(f.v[offset+slot])+" кВт"));
       for(const [idx,key,label] of [[slot,"inverter_temperature","температура"],[offset+slot,offset===2?"output_power":"pv_power","потужність"]]){
         const sourceStamp=f.sample_times?.[idx]||f.t;
         const b=action("Архів · "+label,()=>openArchivePoint(key,sourceStamp,d.device_key));
