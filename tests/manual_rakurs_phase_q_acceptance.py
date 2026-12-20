@@ -58,7 +58,7 @@ def assess(slot):
         raise ValueError("Too many physical frames in bounded window")
     good=[r for r in rows if r["status"]=="complete" and r["quality"]=="good" and r["frame_status"]=="ok"
           and re.fullmatch(r"v100p_[0-9a-f]{32}_"+f"{slot:02d}",r["poll_uid"])]
-    skews=[];bms=0;missing=0;api_ok=0;last=None
+    skews=[];bms=0;api_ok=0;mature_ok=0;last=None
     for r in good:
         batch=r["poll_uid"][:-3]
         q=one("v100q_"+batch[6:]+f"_{slot:02d}",slot,708,8)
@@ -66,13 +66,11 @@ def assess(slot):
             bms+=1
         # Permit a bounded trailing incomplete cycle while the owner is still
         # running; otherwise a missing Q is counted as missing, never zero.
+        mature=(now-r["observed_at_utc"]).total_seconds()>=6
         if not q:
-            if (now-r["observed_at_utc"]).total_seconds()>=6:
-                missing+=1
             continue
         dt=(q["observed_at_utc"]-r["observed_at_utc"]).total_seconds()
         if not 0<=dt<=5:
-            missing+=1
             continue
         scopes=("grid","output") if slot==1 else ("output",)
         reports={}
@@ -86,11 +84,15 @@ def assess(slot):
                     break
             reports[scope]=report
         if len(reports)!=len(scopes):
-            missing+=1
             continue
-        api_ok+=1;skews.append(dt);last=reports
+        api_ok+=1;mature_ok+=int(mature);skews.append(dt);last=reports
     matured=sum((now-r["observed_at_utc"]).total_seconds()>=6 for r in good)
-    ratio=api_ok/max(1,matured)
+    ratio=mature_ok/max(1,matured)
+    missing=matured-mature_ok
+    # A commissioned counter lane may intentionally take one fast interval
+    # in three. It must win over the companion, not be counted as a failure
+    # of physical Q verification. Keep the actual coverage visible.
+    minimum=0.60 if counters=="YES" else 0.75
     latest_age=(now-good[-1]["observed_at_utc"]).total_seconds() if good else math.inf
     counter=query("""SELECT COUNT(*) n FROM rakurs_modbus_poll_runs p FORCE INDEX(ix_modbus_poll_device_time)
       JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id
@@ -98,11 +100,11 @@ def assess(slot):
       AND p.quality='good' AND p.status='complete' AND f.status='ok' AND f.function_code=3
       AND f.start_address=500 AND f.requested_count=43""",(slot,start,now))[0]["n"]
     print(f"SLOT={slot} CORE_ATTEMPTS={len(rows)} CORE_GOOD={len(good)} BMS_GOOD={bms} COUNTER_GOOD={counter}")
-    print(f"SLOT={slot} Q_MATCHED={api_ok} Q_MATURED={matured} Q_MISSING={missing} COVERAGE={min(ratio,1):.3f} MAX_SKEW_SECONDS={max(skews,default=-1):.6f} CORE_AGE_SECONDS={latest_age:.3f}")
+    print(f"SLOT={slot} Q_MATCHED={api_ok} Q_MATURED_MATCHED={mature_ok} Q_MATURED={matured} Q_MISSING={missing} COVERAGE={ratio:.3f} MIN_COVERAGE={minimum:.2f} MAX_SKEW_SECONDS={max(skews,default=-1):.6f} CORE_AGE_SECONDS={latest_age:.3f}")
     if last:
         print("SLOT",slot,"VERIFIED_RAW_S16",{k:v["raw_s16"] for k,v in last.items()})
     return (matured>=2 and len(good)>=2 and len(good)>=math.ceil(0.8*len(rows)) and bms>=max(2,matured)
-            and api_ok>=2 and ratio>=0.75 and latest_age<=max(30,2*period)
+            and mature_ok>=2 and ratio>=minimum and latest_age<=max(30,2*period)
             and (counters=="NO" or counter>=1))
 
 try:

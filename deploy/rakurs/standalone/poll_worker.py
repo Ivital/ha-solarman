@@ -630,13 +630,16 @@ class FastPairedScheduler:
             return {}
         # Optional Q companions use the existing commissioned short-read
         # range and only leftover time after the unmodified core batch.
-        # Reserve the normal two-second background opportunity and, when a
-        # counter pair is due in this interval, its two configured timeouts.
-        reserve=2.0
-        if (os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES"
-                and self.counter_next_due<=started+self.interval):
-            reserve+=sum(int(d["timeout_ms"])/1000 for d in devices)
-        phase_q_deadline=started+self.interval-reserve
+        # Preserve the ordinary two-second background opportunity. If the
+        # counter lane is already due, reserve both configured timeouts; if
+        # its deadline is in the future, do not consume time past that
+        # deadline or reserve both timeouts a whole cycle prematurely.
+        phase_q_deadline=started+self.interval-2.0
+        if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
+            if self.counter_next_due<=started:
+                phase_q_deadline-=sum(int(d["timeout_ms"])/1000 for d in devices)
+            else:
+                phase_q_deadline=min(phase_q_deadline,self.counter_next_due)
         try:
             report=capture_paired_snapshot(db,devices,heartbeat=lambda did: runtime(
                 db,"probing",device=did,attempt=True),phase_q_deadline=phase_q_deadline)

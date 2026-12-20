@@ -33,8 +33,8 @@ class CadenceTest(unittest.TestCase):
     def test_independent_counter_runs_between_power_deadlines(self):
         scheduler=pw.FastPairedScheduler(10)
         calls=[]
-        def capture(db,devices,*,heartbeat=None,counters=False):
-            calls.append((self.clock[0],counters))
+        def capture(db,devices,*,heartbeat=None,counters=False,phase_q_deadline=None):
+            calls.append((self.clock[0],counters,phase_q_deadline))
             n=2 if counters else 4
             return dict(layout="counters_v100" if counters else "wide_v100",
                         state="complete",attempted=n,saved=n,good=n)
@@ -42,9 +42,20 @@ class CadenceTest(unittest.TestCase):
             for t in (100,105,111,121,130,131,140,141,160,161):
                 self.clock[0]=t
                 scheduler.tick(None)
-        self.assertEqual([t for t,c in calls if c],[100,130,160])
-        self.assertEqual([t for t,c in calls if not c],[100,111,121,131,141,160])
+        self.assertEqual([t for t,c,q in calls if c],[100,130,160])
+        self.assertEqual([t for t,c,q in calls if not c],[100,111,121,131,141,160])
+        self.assertEqual([q for t,c,q in calls if c],[None,None,None])
+        self.assertEqual([q for t,c,q in calls if not c],[103,119,129,139,149,163])
         self.assertEqual(scheduler.counter_next_due,190)
+
+    def test_phase_q_yields_to_future_counter_deadline(self):
+        scheduler=pw.FastPairedScheduler(10)
+        scheduler.counter_next_due=104
+        good=dict(layout="wide_v100",state="complete",attempted=4,saved=4,good=4)
+        with patch.object(pc,"capture_paired_snapshot",return_value=good) as capture:
+            scheduler.tick_power(None,independent=True)
+            self.assertEqual(capture.call_args.kwargs["phase_q_deadline"],104)
+            self.assertEqual(set(scheduler.power_credits),{1,2})
 
     def test_failed_power_prevents_counter_even_when_due(self):
         scheduler=pw.FastPairedScheduler(10)
