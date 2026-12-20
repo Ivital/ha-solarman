@@ -63,7 +63,7 @@ def _password() -> str:
     return password
 
 
-def open_db():
+def open_db(*, read_timeout=6):
     user = os.environ.get("RAKURS_DB_USER", "").strip()
     if not user or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", user):
         raise ConfigurationError("Dedicated read-only database user required")
@@ -71,7 +71,7 @@ def open_db():
         return mysql_connect(
             host=HOST, port=PORT, database=SCHEMA, user=user, password=_password(),
             cursorclass=pymysql.cursors.DictCursor, charset="utf8mb4",
-            autocommit=True, connect_timeout=4, read_timeout=6, write_timeout=4,
+            autocommit=True, connect_timeout=4, read_timeout=read_timeout, write_timeout=4,
         )
     except RuntimeError as exc:
         raise ConfigurationError('MySQL trust anchor or transport policy invalid') from exc
