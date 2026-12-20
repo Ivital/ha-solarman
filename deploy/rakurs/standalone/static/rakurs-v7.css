@@ -1739,6 +1739,10 @@ body[data-route=inverter] .product-metric-catalog .inverter-availability{color:v
 body[data-route=inverter] .product-metric-catalog [data-availability=stale] .inverter-availability,body[data-route=inverter] .product-metric-catalog [data-availability=excluded] .inverter-availability{color:var(--ux-muted)}
 body[data-route=inverter] .product-metric-catalog [data-availability=missing] .number,body[data-route=inverter] .product-metric-catalog [data-availability=not_checked] .number{color:var(--ux-muted)}
 body[data-route=inverter] .device-diagnostics .metric-reading{min-width:0;max-width:100%;overflow-wrap:anywhere}
+body[data-theme] .device-diagnostics .metric{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;gap:10px}
+body[data-theme] .device-diagnostics .metric-info{min-width:0;width:100%;overflow-wrap:anywhere}
+body[data-theme] .device-diagnostics .metric-reading{flex:0 1 auto;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:4px;min-width:0;max-width:100%;overflow-wrap:anywhere}
+body[data-theme] .device-diagnostics .metric-reading .number{white-space:normal;overflow-wrap:anywhere;font-size:16px;font-variant-numeric:tabular-nums}
 body[data-route=inverter] .product-equipment-history>summary,body[data-route=inverter] .device-diagnostics>summary{cursor:pointer;font-weight:700;font-size:15px}
 body[data-route=overview] .product-energy-profile[data-empty=true] .product-echarts-canvas{opacity:1}
 body[data-route=overview] .rakurs-energy-empty{font-size:13px}
