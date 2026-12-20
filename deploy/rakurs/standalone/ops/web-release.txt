@@ -1,3 +1,4 @@
-base=facb0801697b011f3336d4be8912a0747df230e4
+base=afcb52e6c56928774ff5de332c239f0703e4daee
 app.py
 grid_load_blueprint.py
+static/rakurs-equipment-routes.js
