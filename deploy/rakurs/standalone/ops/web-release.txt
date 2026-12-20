@@ -2,6 +2,9 @@ base=f15ecf418f478ff40f5eb8b04dc4a07d8f42ff9b
 static/rakurs-v7.css
 static/rakurs-overview.bundle.css
 templates/index.html
+static/app-parallel-twin-20261125.js
+static/app-stable-20261124.js
+static/app.js
 static/rakurs-parallel-routes.js
 static/rakurs-product-charts.js
 
