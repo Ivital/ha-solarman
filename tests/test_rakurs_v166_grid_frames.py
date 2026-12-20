@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import sys
 import unittest
+from unittest.mock import patch, MagicMock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"deploy/rakurs"))
 from standalone import archive_integrity as ai
@@ -92,3 +93,100 @@ class GridFrames(unittest.TestCase):
         ai.day_frames(query,1,{},lo,lo+timedelta(hours=4))
         self.assertEqual(calls,[(lo,lo+timedelta(hours=3)),
                                 (lo+timedelta(hours=3),lo+timedelta(hours=4))])
+
+
+class SelectedPhaseVector(unittest.TestCase):
+    def test_explicit_grid_and_output_maps(self):
+        grid=ai.phase_vector_fields("grid")
+        output=ai.phase_vector_fields("output")
+        self.assertEqual(grid["u0"][1],(598,))
+        self.assertEqual(grid["i2"][1],(615,))
+        self.assertEqual(grid["p2"][1],(618,707))
+        self.assertEqual(output["u2"][1],(629,))
+        self.assertEqual(output["i2"][1],(632,))
+        self.assertEqual(output["p2"][1],(635,693))
+        self.assertEqual(output["hz"][1],(638,))
+        self.assertRaises(ValueError,ai.phase_vector_fields,"ups")
+
+    def test_native_q_angle_and_unknown_direction(self):
+        row=dict(u0=200,i0=5,p0=800,u1=200,i1=5,p1=-800,u2=200,i2=0,p2=0,hz=50)
+        q={"raw_s16":[-60,60,0]}
+        phases,t=ai.phase_vector_values(row,q,"grid")
+        self.assertAlmostEqual(phases[0]["angle_deg"],-36.8698976458)
+        self.assertAlmostEqual(phases[1]["angle_deg"],143.1301023542)
+        self.assertEqual(phases[0]["direction"],"native_q_provisional")
+        self.assertEqual(phases[0]["q_var"],-600)
+        self.assertIsNone(phases[2]["angle_deg"])
+        self.assertEqual(t["s_va"],2000)
+        self.assertEqual(t["q_var"],0)
+        self.assertEqual(t["p_w"],0)
+        self.assertEqual(t["pf"],0)
+        phases,t=ai.phase_vector_values(row,q,"output")
+        self.assertTrue(all(r["q_var"] is None for r in phases))
+        self.assertIsNone(t["q_var"])
+        self.assertEqual(phases[0]["direction"],"ambiguous")
+        self.assertIsNone(phases[0]["angle_deg"])
+        self.assertEqual(phases[0]["q_raw_s16"],-60)
+
+    def test_inconsistent_and_missing_measurements_are_not_invented(self):
+        row=dict(u0=200,i0=1,p0=900,u1=200,i1=5,p1=800,u2=None,i2=3,p2=None,hz=0)
+        phases,t=ai.phase_vector_values(row,{"raw_s16":[10,900,0]},"grid")
+        self.assertEqual(phases[0]["direction"],"unavailable")
+        self.assertIsNone(phases[0]["pf"])
+        self.assertIsNone(phases[0]["angle_deg"])
+        self.assertEqual(phases[1]["direction"],"ambiguous")
+        self.assertIsNone(phases[1]["angle_deg"])
+        self.assertIsNone(t["s_va"])
+        self.assertIsNone(t["p_w"])
+        self.assertEqual(t["frequency_hz"],0)
+
+    def test_selected_frame_mismatch_cannot_fetch_q(self):
+        stamp=datetime(2026,12,18,6)
+        db=MagicMock()
+        with patch.object(ai,"physical_pair",return_value={1:{"id":1},2:{"id":2}}), \
+             patch.object(ai,"day_bindings",return_value={}), \
+             patch.object(ai,"day_frames",return_value={"batch":{"frame_id":9,"observed_at_utc":stamp}}) as day, \
+             patch.object(ai,"phase_vector_q") as q:
+            report=ai.selected_phase_vector(db,[],1,"grid",stamp,8)
+            self.assertEqual(report["state"],"unavailable")
+            q.assert_not_called()
+            self.assertEqual(day.call_args.args[2:4],({},stamp))
+            self.assertEqual(day.call_args.args[4],stamp+timedelta(microseconds=1))
+        db.rollback.assert_called_once()
+
+    def test_slave_ct_never_used(self):
+        db=MagicMock()
+        with patch.object(ai,"physical_pair",return_value={1:{},2:{}}):
+            report=ai.selected_phase_vector(db,[],2,"grid",datetime(2026,12,18),1)
+        self.assertEqual(report["state"],"unavailable")
+        db.cursor.assert_not_called()
+
+    def test_q_tie_is_not_resolved_to_an_arbitrary_sign(self):
+        stamp=datetime(2026,12,18,6)
+        def query(sql,args):
+            self.assertEqual(args[2:4],(stamp-timedelta(seconds=5),stamp+timedelta(seconds=5)))
+            return [{"captured_at_utc":stamp-timedelta(seconds=1)},
+                    {"captured_at_utc":stamp+timedelta(seconds=1)}]
+        self.assertIsNone(ai.phase_vector_q(query,1,stamp,"grid"))
+
+
+    def test_q_exact_words_and_wire_validation(self):
+        stamp=datetime(2026,12,18,6)
+        f=dict(poll_id=5,frame_id=7,transport="gateway",observed_at_utc=stamp,
+               captured_at_utc=stamp,start_address=709,requested_count=7,
+               request_bytes=b"request",response_bytes=b"response")
+        raw=[dict(poll_id=5,frame_id=7,register_address=709+k,raw_uint16=v,
+                  function_code=3,observed_at_utc=stamp,quality="good",ingest_source="rakurs_full_scan")
+             for k,v in enumerate([0,65535,2,65533,4,5,6])]
+        with patch("standalone.modbus_wire.verify_read") as wire:
+            report=ai.phase_vector_q(MagicMock(side_effect=[[f],raw]),1,stamp,"grid")
+            self.assertEqual(report["raw_s16"],[-1,2,-3])
+            self.assertEqual(report["scale_var"],10)
+            wire.assert_called_once()
+            report=ai.phase_vector_q(MagicMock(side_effect=[[f],raw]),1,stamp,"output")
+            self.assertEqual(report["raw_s16"],[4,5,6])
+            self.assertIsNone(report["scale_var"])
+            wire.side_effect=ValueError("bad wire")
+            self.assertIsNone(ai.phase_vector_q(MagicMock(side_effect=[[f],raw]),1,stamp,"grid"))
+        raw[1]["observed_at_utc"]=stamp+timedelta(microseconds=1)
+        self.assertIsNone(ai.phase_vector_q(MagicMock(side_effect=[[f],raw]),1,stamp,"grid"))

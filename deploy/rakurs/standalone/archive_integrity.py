@@ -404,7 +404,9 @@ def day_bindings(query, device, fields):
                 or tuple(b["start_address"]+n for n in binding_offsets(b)) != addresses
                 or rule["mode"] != ("sum_words" if key=="p3_0160" else "numeric")
                 or (key=="p3_0211" and rule.get("word_order") != [1,0])
-                or rule["signed"] is not signed or Decimal(str(rule["scale"])) != Decimal(scale)
+                or (signed is not None and rule["signed"] is not signed)
+                or (signed is None and type(rule["signed"]) is not bool)
+                or Decimal(str(rule["scale"])) != Decimal(scale)
                 or Decimal(str(rule.get("offset",0))) != 0):
             raise ValueError("Unexpected daily mapping")
     return bindings
@@ -800,6 +802,188 @@ def grid_day_records(query, device, lo, hi):
     report = grid_records(records.values())
     report["timeline"] = grid_timeline(report["records"], lo, hi)
     return report
+
+
+
+# Selected historical frame, not a latest-per-field snapshot. Keep this endpoint
+# independent of the daily voltage cache and do not expand its wide SQL scan.
+PHASOR_METHOD = "selected_phase_vector_v1"
+PHASOR_Q_MAX_SKEW = 5
+
+def phase_vector_fields(scope):
+    if scope == "grid":
+        u, i, p, hi, hz = (162,598), (173,613), (176,616), 705, (169,609)
+    elif scope == "output":
+        u, i, p, hi, hz = (185,627), (188,630), (191,633), 691, (196,638)
+    else:
+        raise ValueError("Unknown phase vector scope")
+    fields = {"hz":(f"p3_{hz[0]:04d}",(hz[1],),"Hz",False,"0.01")}
+    for n in range(3):
+        fields[f"u{n}"] = (f"p3_{u[0]+n:04d}",(u[1]+n,),"V",False,"0.1")
+        # Current magnitude is used, but keep the approved binding's signedness.
+        fields[f"i{n}"] = (f"p3_{i[0]+n:04d}",(i[1]+n,),"A",None,"0.01")
+        fields[f"p{n}"] = (f"p3_{p[0]+n:04d}",(p[1]+n,hi+n),"W",True,"1")
+    return fields
+
+
+def phase_vector_q(query, slot, stamp, scope):
+    """Nearest complete FC03 report, bounded to five seconds; independent frame."""
+    from .modbus_wire import verify_read
+    start = 710 if scope == "grid" else 713
+    rows = query(
+        "SELECT /*+ MAX_EXECUTION_TIME(700) */ p.id AS poll_id,f.id AS frame_id,"
+        "p.transport,p.observed_at_utc,f.captured_at_utc,f.start_address,f.requested_count,"
+        "f.request_bytes,f.response_bytes "
+        "FROM rakurs_modbus_poll_runs p FORCE INDEX (ix_modbus_poll_device_time) "
+        "JOIN rakurs_modbus_poll_fingerprints fp ON fp.poll_id=p.id "
+        "JOIN rakurs_modbus_frames f ON f.poll_id=p.id AND f.device_id=p.device_id AND f.sequence_no=1 "
+        "WHERE p.device_id=%s AND p.slave_id=%s "
+        "AND p.observed_at_utc >= %s AND p.observed_at_utc <= %s "
+        "AND p.status='complete' AND p.quality='good' AND p.ingest_source='rakurs_full_scan' "
+        "AND p.transport IN ('gateway','modbus-tcp') AND p.request_count=1 "
+        "AND p.response_count=1 AND p.exception_count=0 AND f.status='ok' "
+        "AND f.function_code=3 AND f.captured_at_utc=p.observed_at_utc "
+        "AND f.start_address<=%s AND f.start_address+f.requested_count>%s "
+        "AND f.requested_count BETWEEN 3 AND 125 "
+        "ORDER BY p.observed_at_utc,p.id LIMIT 33",
+        (slot,slot,stamp-timedelta(seconds=PHASOR_Q_MAX_SKEW),
+         stamp+timedelta(seconds=PHASOR_Q_MAX_SKEW),start,start+2))
+    if not rows or len(rows)>32:
+        return None
+    def distance(row):
+        return abs((row["captured_at_utc"]-stamp).total_seconds())
+    rows.sort(key=distance)
+    f=rows[0]
+    if distance(f)>PHASOR_Q_MAX_SKEW or (len(rows)>1 and distance(rows[1])==distance(f)):
+        return None
+    raw = query(
+        "SELECT /*+ MAX_EXECUTION_TIME(700) */ poll_id,frame_id,register_address,raw_uint16,"
+        "function_code,observed_at_utc,quality,ingest_source "
+        "FROM rakurs_modbus_register_samples WHERE device_id=%s AND frame_id=%s "
+        "ORDER BY register_address LIMIT 126", (slot,f["frame_id"]))
+    first,count = f["start_address"],f["requested_count"]
+    if ([w["register_address"] for w in raw]!=list(range(first,first+count))
+            or any(w["frame_id"]!=f["frame_id"] or w["poll_id"]!=f["poll_id"]
+                   or w["function_code"]!=3 or w["quality"]!="good"
+                   or w["ingest_source"]!="rakurs_full_scan"
+                   or w["observed_at_utc"]!=f["captured_at_utc"]
+                   or type(w["raw_uint16"]) is not int or not 0<=w["raw_uint16"]<=65535
+                   for w in raw)):
+        return None
+    words=[w["raw_uint16"] for w in raw]
+    try:
+        verify_read(transport=f["transport"],wire_format="rtu" if f["transport"]=="gateway" else None,
+                    slave=slot,fc=3,address=first,count=count,status="ok",
+                    request=bytes(f["request_bytes"]),response=bytes(f["response_bytes"]),
+                    words=words,bits=[])
+    except (ValueError,TypeError,KeyError,ArithmeticError):
+        return None
+    signed=[v-65536 if v>=32768 else v for v in words[start-first:start-first+3]]
+    return dict(frame_id=f["frame_id"],at=f["captured_at_utc"],skew_seconds=distance(f),
+                raw_s16=signed,addresses=list(range(start,start+3)),
+                scale_var=10 if scope=="grid" else None,
+                scale_evidence="sum_on_master" if scope=="grid" else "not_confirmed_on_inverters",
+                phase_accuracy_verified=False,physical_polarity_verified=False)
+
+
+def phase_vector_values(row, q_report, scope):
+    """RMS S and signed PF are not displacement angle in distorted waveforms."""
+    from math import acos, atan2, degrees, hypot, isfinite
+    def number(key, low, high):
+        v=row.get(key)
+        if v is None or isinstance(v,bool):
+            return None
+        try:
+            x=float(v)
+        except (TypeError,ValueError,OverflowError):
+            return None
+        return x if isfinite(x) and low<=x<=high else None
+    phases=[]
+    for n in range(3):
+        u=number(f"u{n}",0,400)
+        i=number(f"i{n}",-1000,1000)
+        i=abs(i) if i is not None else None
+        p=number(f"p{n}",-120000,120000)
+        s=u*i if u is not None and i is not None else None
+        q_raw=q_report["raw_s16"][n] if q_report else None
+        q=q_raw*10 if scope=="grid" and q_raw is not None else None
+        pf=abs_angle=angle=None
+        direction="unavailable"
+        # Permit only small RMS/rounding error, never force physically invalid P/S.
+        if s is not None and s>0 and p is not None and abs(p)<=s+max(1,0.005*s):
+            pf=max(-1,min(1,p/s))
+            abs_angle=degrees(acos(pf))
+            direction="ambiguous"
+            # Native Q sign is not a calibrated CT direction. Use it only as a
+            # provisional orientation when the independent RMS check also agrees.
+            if q is not None and (p or q) and abs(hypot(p,q)-s)<=max(20,0.10*s):
+                candidate=degrees(atan2(q,p))
+                if abs(abs(candidate)-abs_angle)<=10:
+                    angle=candidate
+                    direction="native_q_provisional"
+            if angle is None and (abs_angle<0.001 or abs(abs_angle-180)<0.001):
+                angle=abs_angle
+                direction="axis_only"
+        phases.append(dict(phase=n+1,u_v=u,i_a=i,p_w=p,s_va=s,pf=pf,q_var=q,
+                           q_raw_s16=q_raw,angle_abs_deg=abs_angle,angle_deg=angle,
+                           direction=direction))
+    def total(key):
+        values=[r[key] for r in phases]
+        return sum(values) if None not in values else None
+    p,s,q=total("p_w"),total("s_va"),total("q_var")
+    pf=p/s if p is not None and s and all(r["pf"] is not None or r["s_va"]==0 and r["p_w"]==0 for r in phases) and abs(p)<=s else None
+    return phases,dict(p_w=p,s_va=s,q_var=q,pf=pf,frequency_hz=number("hz",0,70))
+
+
+def selected_phase_vector(db, devices, slot, scope, stamp, frame_id):
+    from .verified_decode import parse_json
+    from time import monotonic
+    import pymysql
+    base=dict(method=PHASOR_METHOD,data_source="mysql",source_slot=slot,scope=scope,
+              at=stamp,frame_id=frame_id,state="unavailable",physical_verified=False,
+              phase_voltage_angles_measured=False,q_polarity_verified=False,
+              q_phase_accuracy_verified=False,control_commands=False)
+    pair=physical_pair(devices)
+    if pair is None or slot not in (1,2) or scope not in ("grid","output") or scope=="grid" and slot!=1:
+        return base
+    started=monotonic()
+    try:
+        with db.cursor() as cur:
+            cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        def query(sql, args):
+            if monotonic()-started>4 or not sql.startswith("SELECT "):
+                raise TimeoutError("Selected phase-vector query budget")
+            if "MAX_EXECUTION_TIME" not in sql:
+                sql="SELECT /*+ MAX_EXECUTION_TIME(700) */ "+sql[7:]
+            with db.cursor() as cur:
+                cur.execute(sql,args)
+                return list(cur.fetchall())
+        fields=phase_vector_fields(scope)
+        bindings=day_bindings(query,pair[slot],fields)
+        for n in range(3):
+            b=bindings.get(fields[f"p{n}"][0])
+            if b is not None and parse_json(b["rule_json"]).get("word_order")!=[1,0]:
+                raise ValueError("Unexpected power word order")
+        # A one-microsecond half-open interval and exact selected frame ID;
+        # do not read the nearest U/I/P or substitute today's latest report.
+        observations=day_frames(query,slot,bindings,stamp,stamp+timedelta(microseconds=1),fields=fields)
+        if len(observations)!=1:
+            return base
+        row=next(iter(observations.values()))
+        if row["frame_id"]!=frame_id or row["observed_at_utc"]!=stamp:
+            return base
+        try:
+            q_report=phase_vector_q(query,slot,stamp,scope)
+        except (pymysql.MySQLError,ValueError,TypeError,KeyError,ArithmeticError,TimeoutError):
+            q_report=None
+        phases,totals=phase_vector_values(row,q_report,scope)
+        if monotonic()-started>5:
+            return base
+        return dict(base,state="available" if any(r["u_v"] is not None or r["i_a"] is not None for r in phases) else "unavailable",
+                    phases=phases,totals=totals,q_report=q_report,
+                    scope_boundary_verified=False,angle_model="rms_and_native_q_estimate")
+    finally:
+        db.rollback()
 
 
 def grid_observation(device):
