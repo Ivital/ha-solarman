@@ -7,6 +7,7 @@ batch is never represented as a complete or simultaneous measurement.
 """
 import logging
 import os
+import re
 import secrets
 from datetime import datetime, timezone
 from time import monotonic
@@ -23,6 +24,8 @@ APPROVALS = ("RAKURS_POLL_COMMISSIONED", "RAKURS_RAW_GROUP_CAPTURE_APPROVED",
 SPANS = ((587, 8), (210, 8), (604, 105), (650, 10))
 WIDE_SPANS = ((584,125),(210,8))
 MAX_SECONDS = 12
+PHASE_Q_SPAN = (708, 8)  # already commissioned FC03 range; independent of paired batch
+PHASE_Q_MAX_SKEW = 5.0
 
 
 def approved():
@@ -62,7 +65,8 @@ def pair_identity(devices):
     return tuple(identity(d) for d in pair)
 
 
-def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False, hour_boundary=None):
+def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False, hour_boundary=None,
+                            phase_q_deadline=None):
     """One bounded best-effort batch; abort on any failed read or admission.
 
     Persist every physical response (including a real timeout) individually.
@@ -90,6 +94,10 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False, hour
     report = {"batch": batch, "state": "complete", "attempted": 0, "saved": 0, "good": 0,
               "layout":"counters_v100" if counters else "wide_v100" if wide else "legacy_v96"}
     deadline = monotonic() + MAX_SECONDS
+    # Only the fast scheduler supplies an optional budget. Never extend the
+    # four archived wide_v100 responses, counter layout, or existing deadline.
+    phase_q = wide and not counters and phase_q_deadline is not None
+    power_started = {}
 
     def current_pair():
         with db.cursor() as cur:
@@ -133,6 +141,8 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False, hour
                 return finish("transport_deferred")
             report["attempted"] += 1
             try:
+                if phase_q and (address, count)==WIDE_SPANS[0]:
+                    power_started[did]=monotonic()
                 options={"counter_snapshot":True} if counters else {}
                 payload = poll_probe(dict(device, function_code=3,
                     register_address=address, register_count=count,
@@ -178,6 +188,14 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False, hour
             if frame["status"] != "ok" or item["quality"] != "good":
                 return finish("partial")
             report["good"] += 1
+    # These requests have their own physical UIDs and report; their outcome
+    # must not redefine the completed power/BMS batch or its credits.
+    if phase_q:
+        report["phase_q"]={}
+        for did in (1,2):
+            q_deadline=min(deadline,phase_q_deadline,power_started[did]+PHASE_Q_MAX_SKEW)
+            report["phase_q"][did]=capture_phase_q_span(
+                db,devices,did,batch=batch,deadline=q_deadline,heartbeat=heartbeat)
     return finish("complete")
 
 # Existing short, commissioned FC03 reads cover all thirteen identity words.
@@ -200,7 +218,20 @@ def capture_recovery_span(db,devices,slot,*,heartbeat=None):
     return _capture_single_span(db,devices,slot,584,125,heartbeat=heartbeat,recovery=True)
 
 
-def _capture_single_span(db,devices,slot,address,count,*,heartbeat=None,recovery=False):
+def capture_phase_q_span(db,devices,slot,*,batch,deadline,heartbeat=None):
+    """One short FC03 companion on the existing owner socket, no retry/credit."""
+    if slot not in (1,2) or not re.fullmatch(r"v100p_[0-9a-f]{32}",batch):
+        raise ValueError("Invalid phase Q source")
+    if monotonic()>=deadline:
+        return "deadline"
+    # Distinct prefix keeps old v100p batch readers completely unchanged.
+    uid=f"v100q_{batch[6:]}_{slot:02d}"
+    return _capture_single_span(db,devices,slot,*PHASE_Q_SPAN,heartbeat=heartbeat,
+                                deadline=deadline,poll_uid=uid)
+
+
+def _capture_single_span(db,devices,slot,address,count,*,heartbeat=None,recovery=False,
+                         deadline=None,poll_uid=None):
     expected=pair_identity(devices)
     if expected is None or not approved() or not wide_approved(devices):
         return "not_approved"
@@ -226,18 +257,25 @@ def _capture_single_span(db,devices,slot,address,count,*,heartbeat=None,recovery
         return "admission_changed"
     if persistent_rtu.quarantined(device["transport"]):
         return "transport_deferred"
+    # Reserve the configured request timeout; never squeeze a retry or an
+    # extra read into the next fast/background/counter opportunity.
+    if deadline is not None and monotonic()+int(device["timeout_ms"])/1000>deadline:
+        return "deadline"
+    label="Recovery" if recovery else "Phase Q" if (address,count)==PHASE_Q_SPAN else "Identity"
     try:
         options={"wide_snapshot":True} if recovery else {}
         payload=poll_probe(dict(device,function_code=3,register_address=address,
                                 register_count=count,**options))
         payload=dict(payload,ingest_source=SOURCE)
+        if poll_uid is not None:
+            payload["poll_uid"]=poll_uid
         item=normalize(payload)
         if (item["device_key"]!=device["device_key"] or item["slave_id"]!=int(device["slave_id"])
                 or len(item["frames"])!=1 or item["fields"] or item["signals"]):
-            raise ValueError("Unexpected identity refresh source")
+            raise ValueError("Unexpected independent capture source")
         frame=item["frames"][0]
         if (frame["function_code"],frame["start_address"],frame["requested_count"])!=(3,address,count):
-            raise ValueError("Unexpected identity refresh span")
+            raise ValueError("Unexpected independent capture span")
     except persistent_rtu.ProbeDeferred:
         return "transport_deferred"
     except (OSError,ValueError,RuntimeError) as exc:
@@ -252,7 +290,7 @@ def _capture_single_span(db,devices,slot,address,count,*,heartbeat=None,recovery
         try:
             receipt=persist(db,payload,manage_transaction=False)
             if receipt["status"]!="saved":
-                raise ValueError("Identity capture not saved")
+                raise ValueError("Independent capture not saved")
             persist_changes(db,slot,item,receipt["poll_id"])
             db.commit()
         except Exception:
