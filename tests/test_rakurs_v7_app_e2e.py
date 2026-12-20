@@ -2547,6 +2547,8 @@ def run():
                         # Current BMS fixtures must not move the deterministic archive clock
                         # of the independent historical graph regression to today.
                         server.projected_reports = route in {"battery","inverter"}
+                        server.scenario = "paired-live" if route=="grid" else "normal"
+                        server.load_phase_fixture = route=="grid"
                         page.goto(base + "/#/" + route, wait_until="load")
                         page.reload(wait_until="load")
                         page.wait_for_function("(route) => document.body.dataset.route === route", arg=route)
