@@ -3025,6 +3025,8 @@ def run():
                             panel.screenshot(path=str(OUT/f"load-profile-{width}-{theme}.png"))
                         if route=="grid":
                             grid=page.locator(".grid-day")
+                            assert "Графік — архів Deye за вибрану добу" in grid.locator(".grid-day-scope").inner_text()
+                            assert grid.locator(".grid-day-counts").get_attribute("open") is None
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
                             assert "209 В" in grid.locator(".grid-voltage").nth(1).inner_text()
                             phasor=grid.locator(".grid-phasor")
