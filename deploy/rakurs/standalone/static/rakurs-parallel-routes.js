@@ -86,7 +86,9 @@ async function renderPairComparison(host,devices,cycle,mode="latest"){
       const x=t=>50+(t-from)/(to-from)*578,y=v=>153-(v-low+pad)/(high-low+2*pad)*123;
       for(let n=0;n<4;n++){
         const v=low-pad+(high-low+pad*2)*n/3,t=from+(to-from)*n/3;
-        add(svg,node("line",{x1:50,x2:628,y1:y(v),y2:y(v),class:"product-gridline"}),node("text",{x:44,y:y(v)+4,"text-anchor":"end",class:"product-axis"},pretty(v,2)),node("text",{x:x(t),y:180,"text-anchor":n===0?"start":n===3?"end":"middle",class:"product-axis"},localValue(new Date(t)).slice(-5)));
+        const formatAxisTime=productCharts()?.formatAxisTime;
+        const tick=formatAxisTime?formatAxisTime(t,from,to):localValue(new Date(t)).slice(-5);
+        add(svg,node("line",{x1:50,x2:628,y1:y(v),y2:y(v),class:"product-gridline"}),node("text",{x:44,y:y(v)+4,"text-anchor":"end",class:"product-axis"},pretty(v,2)),node("text",{x:x(t),y:180,"text-anchor":n===0?"start":n===3?"end":"middle",class:"product-axis"},tick));
       }
       for(const d of devices){
         const slot=Number(d.slot_no)-1,color=slot?"#d47a13":"#387de0",col=offset+slot;
@@ -775,3 +777,4 @@ async function renderParallel(cycle) {
   }
   root.RakursParallelRoutes=Object.freeze({create});
 })(window);
+
