@@ -2451,13 +2451,7 @@ async function renderGridDay(host,cycle,devices){
     const stats=element("div","grid-day-stats"),plot=element("div",""),inspection=element("div","grid-inspect");
     const gapBox=element("div","grid-day-coverage"),strip=element("div","grid-gap-strip"),gapInfo=element("p","subtle");
     add(gapBox,element("strong","","Записи фазної напруги"),strip,gapInfo);
-    const phasor=element("section","grid-phasor grid-phasor-unavailable");
-    phasor.style.cssText="margin:.45rem 0;padding:.35rem .6rem;border:1px solid #8491a044;border-radius:.6rem;background:#8491a008";
-    const phasorHead=element("div","grid-day-head"),phasorStamp=element("span","subtle");
-    add(phasorHead,element("h3","","Векторна діаграма фаз"),phasorStamp);
-    const phasorNote=element("p","subtle","Для правильної діаграми потрібні синхронні фазні напруги, струми та кути φ. Архів Deye для цього кадру містить напруги L1–L3 і частоту, але не фазні струми та кути φ. Умовні вектори не малюються.");
-    add(phasor,phasorHead,phasorNote);
-    body.replaceChildren(description,detail,stats,plot,phasor,gapBox,inspection,gridTimelinePanel(data));
+    body.replaceChildren(description,detail,stats,plot,gapBox,inspection,gridTimelinePanel(data));
     const names=["L1","L2","L3"],colors=["#3279db","#b86d0c","#148275"];
     const samples=indices.map(i=>frames[i]),ts=samples.map(f=>Date.parse(f.t));
     const voltage=samples.flatMap(f=>f.v.slice(0,3).filter(v=>v!=null).map(Number));
@@ -2492,7 +2486,6 @@ async function renderGridDay(host,cycle,devices){
     function select(i){
       if(i<0||i===active)return;active=i;
       const f=samples[i],px=x(ts[i]);cursor.setAttribute("x1",px);cursor.setAttribute("x2",px);modern?.showStamp(ts[i],null,f.t);
-      phasorStamp.textContent="Архівний кадр · "+time(f.t);phasor.dataset.frame=f.frame_id==null?"":String(f.frame_id);
       stats.replaceChildren(...names.map((name,k)=>{const card=element("div","grid-voltage");card.style.borderColor=colors[k];add(card,element("small","",name),element("strong","",fmt(f.v[k],"В")));return card;}));
       const table=element("table","data-table"),header=element("tr","");
       const columns=["Час",...labels,"Різниця фаз"];
