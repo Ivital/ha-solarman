@@ -3079,7 +3079,9 @@ def run():
                             assert heatmap.locator(".energy-heat-cell.partial").count()==1
                             assert heatmap.locator(".energy-heat-cell.missing").count()==1
                             assert heatmap.locator(".energy-heat-cell.full").count()==2
-                            assert heatmap.locator(".energy-heat-cell.full").filter(has_text="≈").count()==1
+                            assert heatmap.locator(".energy-heat-cell.full").all_inner_texts()==["0","2"]
+                            assert heatmap.locator(".energy-heat-cell.partial").inner_text()=="2"
+                            assert "≈" not in " ".join(heatmap.locator(".energy-heat-cell").all_inner_texts())
                             assert "1 точних · 1 оцінених · 1 часткових" in heatmap.inner_text()
                             assert heatmap.locator(".energy-heat-table thead th").first.inner_text()=="Дата"
                             assert heatmap.locator(".energy-heat-table thead th").last.inner_text()=="23"
@@ -3100,7 +3102,7 @@ def run():
                             heatmap.get_by_label("Показник теплової карти").select_option("load")
                             heatmap.get_by_role("button",name="Побудувати карту").click()
                             heatmap.get_by_text("Офіс · 1 точних",exact=False).wait_for()
-                            heatmap.locator(".energy-heat-cell.full").filter(has_text="≈").click()
+                            heatmap.locator(".energy-heat-cell.full[title*=\"Оцінені межі\"]").click()
                             assert "4 кВт·год" in heatmap.locator(".energy-heat-detail").inner_text()
                             assert "Deye №1" in heatmap.locator(".energy-heat-detail").inner_text()
                             assert "Deye №2" in heatmap.locator(".energy-heat-detail").inner_text()

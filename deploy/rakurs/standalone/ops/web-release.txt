@@ -1,3 +1,6 @@
-base=facb0801697b011f3336d4be8912a0747df230e4
-app.py
-grid_load_blueprint.py
+base=afcb52e6c56928774ff5de332c239f0703e4daee
+static/app-parallel-twin-20261125.js
+static/app-stable-20261124.js
+static/app.js
+static/rakurs-equipment-routes.js
+templates/index.html
