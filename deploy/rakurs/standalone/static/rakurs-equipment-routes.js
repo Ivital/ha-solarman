@@ -2368,7 +2368,7 @@ async function renderGridDay(host,cycle,devices){
   const source=settingsField(controls,"Джерело фазної напруги",String(device.slot_no),"select",devices.map(d=>[String(d.slot_no),"Deye №"+d.slot_no]));
   const peak=element("button","rv7-range","Найбільша різниця між фазами");peak.type="button";peak.disabled=true;
   const body=element("div","grid-day-body");
-  controls.appendChild(peak);add(head,element("h2","","Напруга трьох фаз"),controls);add(host,head,body);
+  controls.appendChild(peak);add(head,element("h2","","Напруга трьох фаз"),controls,element("p","subtle grid-day-scope","Графік — архів Deye за вибрану добу; значення в інших блоках можуть мати інші часові мітки."));add(host,head,body);
   renderGridProtection(host,cycle);
   const ctBox=element("details","product-analytics grid-ct-evidence");
   const ctControls=element("div","grid-day-controls"),ctBody=element("div","");
@@ -2438,8 +2438,8 @@ async function renderGridDay(host,cycle,devices){
       (data.complete_day?"":" · до "+time(data.cutoff))+" · опитувань "+data.observed+" · відхилено "+data.rejected+
       " · рівно 0 В на трьох фазах у "+data.zero_triplets+" кадрах.");
     description.dataset.slot=String(slot);description.dataset.day=data.day;
-    const detail=element("p","subtle grid-day-counts",Object.entries(gridWindowLabels).map(([k,label])=>label+" — "+(counts[k]??0)).join(" · ")+
-      ". Наведено кількість спостережень. Тривалість знеструмлення за ними не визначається.");
+    const detail=element("details","grid-day-counts"),detailBody=element("p","subtle",Object.entries(gridWindowLabels).map(([k,label])=>label+" — "+(counts[k]??0)).join(" · ")+". Це кількість спостережень, не тривалість знеструмлення.");
+    add(detail,element("summary","","Статистика архіву напруги"),detailBody);
     if(!indices.length){
       body.replaceChildren(description,detail,element("p","",data.observed?"Немає підтверджених значень напруги.":"За цю добу немає записів."),gridTimelinePanel(data));
       return;
