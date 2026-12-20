@@ -3621,7 +3621,9 @@ def run():
                             panel.get_by_role("button",name="Найбільша різниця температур").click()
                             groups=panel.locator(".pair-detail-metric")
                             assert groups.count()==2
-                            assert groups.nth(0).locator("strong").inner_text()==groups.nth(1).locator("strong").inner_text()
+                            temp_stamp=groups.nth(0).locator("strong").inner_text().split(" · ",1)[1]
+                            power_stamp=groups.nth(1).locator("strong").inner_text().split(" · ",1)[1]
+                            assert temp_stamp==power_stamp
                             temp_rows=groups.nth(0).locator(".pair-detail-row")
                             assert "34 °C" in temp_rows.nth(0).inner_text()
                             assert "38 °C" in temp_rows.nth(1).inner_text()
