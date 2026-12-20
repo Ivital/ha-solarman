@@ -3072,6 +3072,7 @@ def run():
                             page.wait_for_function("document.querySelector('.solar-frame-time')?.textContent.includes('00:02:30')")
                             panel.screenshot(path=str(OUT/f"solar-analysis-{width}-{theme}.png"))
                             heatmap=page.locator(".energy-month-heatmap")
+                            heatmap.locator('input[type="month"]').fill("2026-01")
                             heatmap.locator("summary").first.click()
                             heatmap.locator(".energy-heat-cell.zero").wait_for()
                             assert heatmap.locator(".energy-heat-cell.partial").count()==1
