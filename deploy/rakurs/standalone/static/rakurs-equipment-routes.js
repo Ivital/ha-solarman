@@ -2359,6 +2359,98 @@ function renderGridProtection(host,cycle){
   };
 }
 
+
+function phaseVectorPanel(container, report){
+  container.replaceChildren();
+  const finite=v=>v!=null&&v!==""&&typeof v!=="boolean"&&Number.isFinite(Number(v));
+  const n=v=>finite(v)?Number(v):null;
+  const fmt=(v,d,unit="")=>finite(v)?pretty(Number(v),d)+(unit?" "+unit:""):"—";
+  if(report?.state!=="available"||!Array.isArray(report.phases)||report.phases.length!==3||
+     !report.phases.every((r,k)=>r?.phase===k+1)||!report.totals){
+    container.dataset.state="unavailable";
+    container.appendChild(element("p","subtle","Немає підтверджених фазних U/I/P для вибраного кадру."));
+    return;
+  }
+  container.dataset.state="available";container.dataset.frame=String(report.frame_id);
+  const names=["A","B","C"],colors=["#cca500","#16a34a","#e04444"];
+  const rows=report.phases;
+  const layout=element("div","grid-phasor-layout");
+  layout.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));align-items:start;gap:.7rem";
+  const visual=element("div",""),cards=element("div","grid-phasor-phases");
+  cards.style.cssText="display:grid;gap:.45rem;min-width:0";
+  const node=(tag,attrs={},txt)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(txt!==undefined)e.textContent=txt;return e;};
+  const svg=node("svg",{viewBox:"0 0 340 340",role:"img",class:"grid-phasor-plot",
+    "aria-label":"Фазна векторна діаграма U/I, розрахункова, градуси за годинниковою стрілкою"});
+  svg.style.cssText="display:block;width:100%;height:auto;max-width:540px;margin:auto";
+  const cx=170,cy=170,radius=130,baseAngles=[0,120,240],rad=a=>a*Math.PI/180;
+  const coord=(a,r)=>[cx+r*Math.sin(rad(a)),cy-r*Math.cos(rad(a))];
+  for(const r of [radius/3,radius*2/3,radius])svg.appendChild(node("circle",{cx,cy,r,fill:"none",stroke:"currentColor",opacity:r===radius?.38:.16,"stroke-dasharray":r===radius?"none":"3 3"}));
+  for(let deg=0;deg<360;deg+=30){
+    const [x,y]=coord(deg,radius),[tx,ty]=coord(deg,radius+17);
+    add(svg,node("line",{x1:cx,y1:cy,x2:x,y2:y,stroke:"currentColor",opacity:deg%90===0?.28:.12}),
+      node("text",{x:tx,y:ty+4,"text-anchor":"middle",fill:"currentColor","font-size":11},deg+"°"));
+  }
+  const maxU=Math.max(0,...rows.map(r=>n(r.u_v)||0)),maxI=Math.max(0,...rows.map(r=>n(r.i_a)||0));
+  const scaleU=Math.max(1,Math.ceil(maxU/20)*20),scaleI=Math.max(1,Math.ceil(maxI*1.35*10)/10);
+  function arrow(kind,k,angle,length,dash,label){
+    if(!Number.isFinite(length)||length<=0||!Number.isFinite(angle))return;
+    const [x,y]=coord(angle,length),dx=Math.sin(rad(angle)),dy=-Math.cos(rad(angle));
+    const head=Math.min(8,length*.6),wide=head*.46,bx=x-dx*head,by=y-dy*head,color=colors[k];
+    const g=node("g",{"data-vector":kind,"data-phase":k+1,"data-angle":angle,"data-length":length});
+    add(g,node("line",{x1:cx,y1:cy,x2:bx,y2:by,stroke:color,"stroke-width":kind==="U"?2.8:2.2,"stroke-dasharray":dash||"none"}),
+      node("polygon",{points:[x,y,bx-dy*wide,by+dx*wide,bx+dy*wide,by-dx*wide].join(","),fill:color}));
+    if(label){
+      const tx=Math.max(13,Math.min(327,x+dx*11-dy*6)),ty=Math.max(13,Math.min(327,y+dy*11+dx*6));
+      g.appendChild(node("text",{x:tx,y:ty+3,fill:color,"font-size":12,"font-weight":700,"text-anchor":"middle"},label));
+    }
+    svg.appendChild(g);
+  }
+  const rowLine=(label,value)=>{const line=element("div","grid-phasor-value");line.style.cssText="display:flex;justify-content:space-between;align-items:baseline;gap:.4rem;flex-wrap:wrap";add(line,element("span","subtle",label),element("strong","",value));return line;};
+  rows.forEach((r,k)=>{
+    const u=n(r.u_v),i=n(r.i_a),p=n(r.p_w),s=n(r.s_va),pf=n(r.pf),q=n(r.q_var),abs=n(r.angle_abs_deg),angle=n(r.angle_deg);
+    const voltageOk=u!==null&&u>=0&&u<=400,currentOk=i!==null&&i>=0&&i<=1000;
+    if(voltageOk&&u>0)arrow("U",k,baseAngles[k],radius*u/scaleU,null,"U"+names[k].toLowerCase());
+    if(voltageOk&&u>0&&currentOk&&i>0){
+      if(["native_q_provisional","axis_only"].includes(r.direction)&&angle!==null&&Math.abs(angle)<=180){
+        arrow("I",k,baseAngles[k]+angle,radius*i/scaleI,"6 3","I"+names[k].toLowerCase());
+      }else if(r.direction==="ambiguous"&&abs!==null&&abs>=0&&abs<=180){
+        arrow("I?",k,baseAngles[k]+abs,radius*i/scaleI,"3 4","I"+names[k].toLowerCase()+" +");
+        arrow("I?",k,baseAngles[k]-abs,radius*i/scaleI,"2 5","I"+names[k].toLowerCase()+" −");
+      }
+    }
+    const card=element("section","grid-phasor-phase");card.style.cssText="border:1px solid #8491a044;border-left:4px solid "+colors[k]+";border-radius:.5rem;padding:.45rem .65rem;min-width:0";
+    card.dataset.phase=String(k+1);card.dataset.direction=r.direction||"unavailable";
+    const direction=r.direction==="native_q_provisional"&&angle!==null?fmt(angle,1,"°")+" (звітний знак)":
+      r.direction==="axis_only"&&angle!==null?fmt(angle,1,"°"):abs!==null?"±"+fmt(abs,1,"°"):"—";
+    add(card,element("strong","","Фаза "+names[k]+" · L"+(k+1)),
+      rowLine("Напруга U",fmt(u,1,"В")),rowLine("Струм I",fmt(i,2,"А")),
+      rowLine("Кут φ (розрах.)",direction),rowLine("PF = P/S",fmt(pf,3)),
+      rowLine("Активна P",fmt(p===null?null:p/1000,3,"кВт")),
+      rowLine("Реактивна Q (звіт)",fmt(q===null?null:q/1000,3,"квар")),
+      rowLine("Повна S = U·I",fmt(s===null?null:s/1000,3,"кВА")));
+    if(q===null&&finite(r.q_raw_s16))card.appendChild(element("small","subtle","Q raw S16: "+r.q_raw_s16+" · масштаб не підтверджено"));
+    cards.appendChild(card);
+  });
+  add(svg,node("circle",{cx,cy,r:2.5,fill:"currentColor"}));
+  add(visual,svg,element("p","subtle","━ U · ┄ I · пунктир ±: невідомий напрям кута"),
+    element("p","subtle","Зовнішнє коло: U "+fmt(scaleU,0,"В")+"; I "+fmt(scaleI,1,"А")+" (різні масштаби)"));
+  add(layout,visual,cards);
+  const t=report.totals,totals=element("div","grid-phasor-totals");
+  totals.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,115px),1fr));gap:.4rem;margin-top:.6rem";
+  const kw=v=>finite(v)?Number(v)/1000:null;
+  for(const [label,v] of [["ΣP",fmt(kw(t.p_w),3,"кВт")],["ΣQ (звіт)",fmt(kw(t.q_var),3,"квар")],["ΣS",fmt(kw(t.s_va),3,"кВА")],
+        ["PF ΣP/ΣS",fmt(t.pf,3)],["Частота",fmt(t.frequency_hz,2,"Гц")]]){
+    const box=element("div","grid-phasor-total");box.style.cssText="border:1px solid #8491a044;border-radius:.45rem;padding:.4rem;min-width:0";add(box,element("small","subtle",label),element("div","",v));totals.appendChild(box);
+  }
+  add(container,layout,totals);
+  const q=report.q_report;
+  if(q&&finite(q.skew_seconds))container.appendChild(element("p","subtle","Кадр Q: "+time(q.at)+" · №"+q.frame_id+
+    " · Δt "+fmt(q.skew_seconds,3,"с")+(report.scope==="grid"?" · масштаб 10 вар підтверджено для суми MASTER; фази і знак не повірені.":" · 713–715, фізичний масштаб не підтверджено.")));
+  else container.appendChild(element("p","subtle","Q: немає окремого підтвердженого кадру в межах ±5 с від вибраного виміру."));
+  container.appendChild(element("p","subtle","Розрахункова діаграма: осі U — 0°/120°/240°, не виміряні кути. PF=P/S; без гармонічного аналізу це не обов’язково cos φ основної гармоніки. Звітний знак Q не є підтвердженим індуктивним/ємнісним напрямом."+
+    (report.scope==="grid"?" U — Grid, I/P — зовнішні CT MASTER після відгалуження КРП. Відповідність фазного Q цій межі не повірена.":" U/I/P — вихід обраного інвертора; Q не масштабується до незалежного підтвердження.")));
+}
+
 async function renderGridDay(host,cycle,devices){
   const device=devices?.find(d=>Number(d.slot_no)===1)||devices?.[0];
   if(!device){host.textContent="Немає зареєстрованого інвертора.";return;}
@@ -2418,7 +2510,7 @@ async function renderGridDay(host,cycle,devices){
     const wrap=element("div","table-wrap");wrap.appendChild(table);ctBody.appendChild(wrap);
     ctBody.appendChild(element("p","subtle","Усі стани фазної напруги; підрахунок знаків за даними інвертора. Час — лише між сусідніми повними кадрами (≤45 с); зміни знаку не віднесені до додатних чи від’ємних. Фізичний імпорт / експорт і виконання Zero Export не підтверджені. Deye №2 не додається."));
   };
-  let rev=0;
+  let rev=0,vectorMode=Number(source.value)===1?"grid-1":"output-2",vectorPreferred=null;
   async function refresh(){
     const token=++rev;peak.disabled=true;peak.onclick=null;
     body.textContent="Читання архіву…";
@@ -2452,6 +2544,54 @@ async function renderGridDay(host,cycle,devices){
     const gapBox=element("div","grid-day-coverage"),strip=element("div","grid-gap-strip"),gapInfo=element("p","subtle");
     add(gapBox,element("strong","","Записи фазної напруги"),strip,gapInfo);
     body.replaceChildren(description,detail,stats,plot,gapBox,inspection,gridTimelinePanel(data));
+    const vector=element("section","grid-phasor"),vectorHeader=element("div","grid-phasor-header"),vectorBody=element("div","grid-phasor-body"),vectorStamp=element("p","subtle");
+    vector.style.cssText="margin:.7rem 0;padding:.7rem;border:1px solid #8491a044;border-radius:.65rem;min-width:0";
+    if(!vectorMode.endsWith("-"+slot))vectorMode=slot===1?"grid-1":"output-2";
+    const vectorOptions=[["grid-1","Мережа · External CT MASTER"],["output-1","Deye №1 · вихід"],["output-2","Deye №2 · вихід"]].filter(([key])=>devices.some(d=>Number(d.slot_no)===Number(key.at(-1))));
+    const vectorSelect=settingsField(vectorHeader,"Джерело векторів",vectorMode,"select",vectorOptions);
+    add(vector,element("h3","","Векторна діаграма фаз"),vectorHeader,vectorStamp,vectorBody);
+    body.insertBefore(vector,gapBox);
+    let vectorTimer,vectorRev=0,vectorFrame=null;
+    const vectorCache=new Map();
+    function readVector(f){
+      clearTimeout(vectorTimer);const requestRev=++vectorRev;
+      vectorFrame=f;
+      vector.dataset.frame=f.frame_id==null?"":String(f.frame_id);
+      vectorStamp.textContent="Архів · "+time(f.t)+(f.frame_id?" · кадр "+f.frame_id:" · кадр відхилено");
+      vectorBody.dataset.state="loading";delete vectorBody.dataset.frame;
+      vectorBody.textContent="Читання вибраного архівного кадру…";
+      if(!Number.isSafeInteger(f.frame_id)||f.frame_id<=0||!Number.isFinite(Date.parse(f.t))){
+        phaseVectorPanel(vectorBody,null);return;
+      }
+      const scope=vectorMode.startsWith("grid")?"grid":"output",key=scope+":"+f.frame_id+":"+f.t;
+      const valid=()=>current(cycle)&&token===rev&&requestRev===vectorRev&&vector.isConnected;
+      if(vectorCache.has(key)){phaseVectorPanel(vectorBody,vectorCache.get(key));return;}
+      vectorTimer=setTimeout(async()=>{
+        if(!valid())return;
+        let report;
+        try{report=await api("/grid/phase-vector?"+new URLSearchParams({slot:String(slot),scope,at:f.t,frame:String(f.frame_id)}));}
+        catch(error){report=null;}
+        if(!valid())return;
+        if(report?.method!=="selected_phase_vector_v1"||report.data_source!=="mysql"||report.source_slot!==slot||
+           report.scope!==scope||report.frame_id!==f.frame_id||report.at!==f.t||
+           report.physical_verified!==false||report.phase_voltage_angles_measured!==false||
+           report.q_polarity_verified!==false||report.q_phase_accuracy_verified!==false||report.control_commands!==false)report=null;
+        if(report?.state==="available"){
+          vectorCache.set(key,report);
+          if(vectorCache.size>32)vectorCache.delete(vectorCache.keys().next().value);
+        }
+        phaseVectorPanel(vectorBody,report);
+      },160);
+    }
+    vectorSelect.addEventListener("change",()=>{
+      if(!vectorOptions.some(([key])=>key===vectorSelect.value))return;
+      vectorMode=vectorSelect.value;
+      const next=Number(vectorMode.at(-1));
+      if(next!==slot){
+        vectorPreferred=vectorFrame?.t||null;
+        source.value=String(next);refresh();
+      }else if(vectorFrame)readVector(vectorFrame);
+    });
     const names=["L1","L2","L3"],colors=["#3279db","#b86d0c","#148275"];
     const samples=indices.map(i=>frames[i]),ts=samples.map(f=>Date.parse(f.t));
     const voltage=samples.flatMap(f=>f.v.slice(0,3).filter(v=>v!=null).map(Number));
@@ -2514,6 +2654,7 @@ async function renderGridDay(host,cycle,devices){
       inspection.dataset.state=f.voltage_state;
       inspection.replaceChildren(element("strong","","Архів · "+time(f.t)+(f.frame_id?" · кадр "+f.frame_id:" · кадр відхилено")),
         element("p","subtle",gridWindowLabels[f.voltage_state]||gridWindowLabels.unknown),wrap);
+      readVector(f);
     }
     function nearest(event){
       const matrix=svg.getScreenCTM();if(!matrix)return;
@@ -2538,10 +2679,11 @@ async function renderGridDay(host,cycle,devices){
     gapInfo.textContent="Від "+time(samples[0].t)+" до "+time(samples.at(-1).t)+" · Прогалин між записами: "+gaps.length;
     const peakIndex=data.peak==null?-1:indices.indexOf(data.peak);
     peak.disabled=peakIndex<0;peak.onclick=()=>{sharedCursor(samples[peakIndex].t);select(peakIndex);gapInfo.textContent="Найбільша різниця за добу · "+fmt(spread(samples[peakIndex]),"В")+" · "+time(samples[peakIndex].t);};
-    select(samples.length-1);
+    const preferred=vectorPreferred?Date.parse(vectorPreferred):NaN;vectorPreferred=null;
+    select(Number.isFinite(preferred)?ts.reduce((best,t,i)=>Math.abs(t-preferred)<Math.abs(ts[best]-preferred)?i:best,0):samples.length-1);
   }
-  source.addEventListener("change",refresh);
-  day.addEventListener("change",()=>{clearCt();chooseDay(day.value);refresh();});await refresh();
+  source.addEventListener("change",()=>{vectorMode=Number(source.value)===1?"grid-1":"output-2";vectorPreferred=null;refresh();});
+  day.addEventListener("change",()=>{vectorPreferred=null;clearCt();chooseDay(day.value);refresh();});await refresh();
 }
 
 async function renderBatteryHistory(host,cycle,devices,liveReports={}){

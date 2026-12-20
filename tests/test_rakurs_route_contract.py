@@ -8,12 +8,12 @@ from unittest.mock import patch
 from deploy.rakurs.standalone import app as app_module
 from deploy.rakurs.standalone.app import app
 
-EXPECTED_ROUTE_COUNT = 98
+EXPECTED_ROUTE_COUNT = 99
 DOMAIN_MODULES = (
     "alerts_events", "archive_modbus", "battery", "core", "grid_load",
     "parallel", "weather_pv",
 )
-EXPECTED_DOMAIN_ROUTE_COUNT = 79
+EXPECTED_DOMAIN_ROUTE_COUNT = 80
 
 
 def domain_module(name):
@@ -82,3 +82,32 @@ class RakursRouteContractTest(unittest.TestCase):
         self.assertEqual(set(vars(module)), set(before))
         for name, original in before.items():
             self.assertIs(vars(module)[name], original)
+
+
+    def test_selected_phase_vector_is_read_only_and_validates_source(self):
+        from werkzeug.exceptions import BadRequest
+        from datetime import datetime
+        module=domain_module("grid_load")
+        endpoint=[r for r in app.url_map.iter_rules() if r.rule=="/api/v1/grid/phase-vector"]
+        self.assertEqual(len(endpoint),1)
+        self.assertEqual(endpoint[0].methods-{"OPTIONS","HEAD"},{"GET"})
+        self.assertIs(app.view_functions[endpoint[0].endpoint],module.grid_phase_vector)
+        bad=[
+            "slot=2&scope=grid&at=2026-01-01T00:00:00Z&frame=5",
+            "slot=1&scope=grid&at=2026-01-01T00:00:00Z&frame=0",
+            "slot=1&scope=grid&at=2026-01-01T00:00:00Z&frame=5&frame=6",
+            "slot=1&scope=ups&at=2026-01-01T00:00:00Z&frame=5",
+            "slot=1&scope=grid&at=2026-01-01T00:00:00&frame=5",
+        ]
+        with patch.object(app_module,"conn") as conn:
+            for query in bad:
+                with self.subTest(query=query), app.test_request_context("/api/v1/grid/phase-vector?"+query):
+                    with self.assertRaises(BadRequest):
+                        module.grid_phase_vector()
+            conn.assert_not_called()
+        with app.test_request_context("/api/v1/grid/phase-vector?slot=2&scope=output&at=2026-01-01T00:00:00.123456Z&frame=55"):
+            with patch.object(app_module,"conn",return_value="db"), \
+                 patch.object(app_module,"parallel_registered_devices",return_value=[{"id":2}]), \
+                 patch("deploy.rakurs.standalone.archive_integrity.selected_phase_vector",return_value={"state":"available"}) as read:
+                self.assertEqual(module.grid_phase_vector().get_json(),{"state":"available"})
+                read.assert_called_once_with("db",[{"id":2}],2,"output",datetime(2026,1,1,0,0,0,123456),55)

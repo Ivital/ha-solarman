@@ -237,6 +237,28 @@ def grid_day():
                       tuple(v for entry in GRID_ANALYSIS_SIGNALS for v in entry)+(device["id"],start,end)+keys)
     return jsonify(serialize(grid_plot(result, frames)))
 
+
+def grid_phase_vector():
+    from .app import LOGGER, checked_utc, conn, datetime, parallel_registered_devices, serialize
+    from .archive_integrity import PHASOR_METHOD, selected_phase_vector
+    if set(request.args)!={"slot","scope","at","frame"} or any(len(request.args.getlist(k))!=1 for k in request.args):
+        abort(400,description="Оберіть один архівний кадр")
+    slot,scope,frame=request.args["slot"],request.args["scope"],request.args["frame"]
+    at=checked_utc("at")
+    if (slot not in ("1","2") or scope not in ("grid","output")
+            or scope=="grid" and slot!="1" or not re.fullmatch(r"[1-9][0-9]{0,14}",frame)
+            or not 2000<=at.year<=2100 or at>datetime.now(timezone.utc).replace(tzinfo=None)):
+        abort(400,description="Некоректне джерело або час кадру")
+    try:
+        report=selected_phase_vector(conn(),parallel_registered_devices(),int(slot),scope,at,int(frame))
+    except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
+        LOGGER.warning("Selected phase vector unavailable")
+        report={"method":PHASOR_METHOD,"state":"unavailable","data_source":"mysql","source_slot":int(slot),
+                "scope":scope,"at":at,"frame_id":int(frame),"physical_verified":False,
+                "phase_voltage_angles_measured":False,"q_polarity_verified":False,
+                "q_phase_accuracy_verified":False,"control_commands":False}
+    return jsonify(serialize(report))
+
 def energy_profile():
     from .app import (
         LOGGER, bounded_counter_profile, build_energy_profile, energy_profile_request,
@@ -634,6 +656,12 @@ blueprint.add_url_rule(
     "/api/v1/grid/ct-evidence",
     endpoint="grid_ct_evidence",
     view_func=grid_ct_evidence,
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/grid/phase-vector",
+    endpoint="grid_phase_vector",
+    view_func=grid_phase_vector,
     methods=["GET"],
 )
 blueprint.add_url_rule(

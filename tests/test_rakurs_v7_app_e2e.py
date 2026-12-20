@@ -526,6 +526,30 @@ class Handler(BaseHTTPRequestHandler):
                         "selected_day":args["day"][0],"window":int(args["window"][0]),"physical_direction_verified":False,"continuous_compliance_established":False,
                         "start":stamp,"end":args["day"][0]+"T06:00:00Z","accepted_frames":3,"rejected_timestamps":1,"mixed_phase_frames":1,"supported_seconds":20,"unsupported_seconds":21580,
                         "phases":phases,"settings":[{"slot":1,"register":104,"value_w":20,"state":"fresh","age_seconds":29,"observed_at_utc":stamp,"mode_verified":False},{"slot":2,"register":104,"value_w":20,"state":"archived","age_seconds":217,"observed_at_utc":stamp,"mode_verified":False}]})
+        elif path == "/api/v1/grid/phase-vector":
+            from math import acos, degrees
+            slot=int(args["slot"][0])
+            scope=args["scope"][0]
+            stamp=args["at"][0]
+            frame=int(args["frame"][0])
+            assert scope in ("grid","output") and (scope!="grid" or slot==1)
+            assert frame//10==slot and int(stamp[11:13])==[1,2,3,8][frame%10]
+            phases=[]
+            for k,(u,i) in enumerate(zip([231,209 if frame%10==1 else 230,230],[5,4,2])):
+                apparent=u*i
+                p=apparent*.8
+                q=apparent*-.6
+                phases.append(dict(phase=k+1,u_v=u,i_a=i,p_w=p,s_va=apparent,pf=.8,
+                    q_var=q if scope=="grid" else None,q_raw_s16=round(q/10),
+                    angle_abs_deg=degrees(acos(.8)),angle_deg=-degrees(acos(.8)) if scope=="grid" else None,
+                    direction="native_q_provisional" if scope=="grid" else "ambiguous"))
+            totals={"p_w":sum(r["p_w"] for r in phases),"s_va":sum(r["s_va"] for r in phases),
+                    "q_var":sum(r["q_var"] for r in phases) if scope=="grid" else None,"pf":.8,"frequency_hz":50}
+            self.reply(dict(method="selected_phase_vector_v1",state="available",data_source="mysql",
+                scope=scope,source_slot=slot,at=stamp,frame_id=frame,physical_verified=False,
+                phase_voltage_angles_measured=False,q_polarity_verified=False,q_phase_accuracy_verified=False,
+                control_commands=False,phases=phases,totals=totals,
+                q_report={"at":stamp,"frame_id":frame+100,"skew_seconds":0}))
         elif path == "/api/v1/grid/day":
             date=args["day"][0]
             frames=[{"t":date+"T"+hour+":00:00Z","v":[231,v,230,50,6.4,1.3],"breaks":([0,1,2] if i==3 else [])}
@@ -3029,11 +3053,21 @@ def run():
                             assert grid.locator(".grid-day-counts").get_attribute("open") is None
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
                             assert "209 В" in grid.locator(".grid-voltage").nth(1).inner_text()
-                            assert grid.locator(".grid-phasor").count()==0
+                            phasor=grid.locator(".grid-phasor")
+                            selected=phasor.locator(".grid-phasor-body[data-state=available][data-frame='11']")
+                            selected.wait_for()
+                            assert selected.locator("svg [data-vector='U']").count()==3
+                            assert selected.locator("svg [data-vector='I']").count()==3
+                            assert selected.locator(".grid-phasor-phase").count()==3
+                            assert "209 В" in selected.locator(".grid-phasor-phase").nth(1).inner_text()
+                            assert len(set(selected.locator("svg [data-vector='I']").evaluate_all("(nodes)=>nodes.map(n=>n.dataset.length)")))==3
+                            assert "ΣQ" in selected.inner_text()
+                            assert "розрахункова" in selected.locator("svg").get_attribute("aria-label")
                             assert "22 В" in " ".join(grid.locator(".grid-selected").all_text_contents())
                             assert grid.locator(".grid-inspect tr").count()==(9 if width<=760 else 4)
                             grid.locator(".grid-gap").click()
                             assert "Перший після" in grid.locator(".grid-day-coverage").inner_text()
+                            phasor.locator(".grid-phasor-body[data-state=available][data-frame='13']").wait_for()
                             timeline=grid.locator(".grid-timeline[data-grid-timeline=available]")
                             assert timeline.locator("[data-grid-hour-start]").count()==24
                             assert timeline.locator(".weather-stats [data-timeline-state=unknown]").get_attribute("data-seconds")=="86400"
@@ -3044,6 +3078,13 @@ def run():
                             if (width,theme) in ((1440,"dark"),(390,"light")):
                                 from manual_rakurs_v166_grid_frames import observe
                                 source=grid.locator(".grid-day-head select")
+                                phasor.locator(".grid-phasor-header select").select_option("output-1")
+                                output=phasor.locator(".grid-phasor-body[data-state=available][data-frame='11']")
+                                output.locator("svg [data-vector='I?']").first.wait_for()
+                                assert output.locator("svg [data-vector='I']").count()==0
+                                assert "масштаб не підтверджено" in output.inner_text()
+                                phasor.locator(".grid-phasor-header select").select_option("grid-1")
+                                output.locator("svg [data-vector='I']").first.wait_for()
                                 selected_day=grid.locator(".grid-day-head input[type=date]").input_value()
                                 observe(page,2,selected_day,lambda:source.select_option("2"))
                                 assert "0 В" in grid.locator(".grid-voltage").first.inner_text()
