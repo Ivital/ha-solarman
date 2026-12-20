@@ -463,7 +463,7 @@ async function loadMpptHistory(host,start,end,active){
     const box=element("section","");box.dataset.mpptHistoryMetric=key;
     const note=lines.map(l=>l.label+": "+l.points.filter(p=>p.value_decimal!=null).length+"/"+l.points.length).join(" · ");
     add(box,element("h4","",labels[key]+", "+units[key]),element("p","subtle",note));
-    const graph=makeProductChart({lines,unit:units[key],start,end,initialStamp:initial,preserveEmptySelection:true,zoom:true,sync:true,onSelect:inspect,onLinkedSelect:inspect,maxGap:301000});
+    const graph=makeProductChart({lines,unit:units[key],start,end,initialStamp:initial,preserveEmptySelection:true,zoom:true,sync:true,hideTooltipTimestamps:true,onSelect:inspect,onLinkedSelect:inspect,maxGap:301000});
     box.appendChild(graph||createEmpty("Немає вимірювань","У цьому періоді немає повного комплекту P/U/I."));body.appendChild(box);
   }
 }
