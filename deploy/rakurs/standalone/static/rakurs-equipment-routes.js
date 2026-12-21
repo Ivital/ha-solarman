@@ -4186,15 +4186,11 @@ async function renderGroup(groups, title, cycle) {
       info.appendChild(element("small",inverter?"inverter-availability":"subtle",availabilityNames[row.dataset.availability]));}
     const decodedMessages=inverterDiagnosticMessages(metric.key,record);
     if(decodedMessages){
-      const decodeBox=element("details","equipment-error-decode");
-      const summary=element("summary","",decodedMessages.length
-        ?decodedMessages[0].title==="Активних попереджень немає."||decodedMessages[0].title==="Активних помилок немає."
-          ?decodedMessages[0].title
-          :"Розшифрування · "+decodedMessages.length+" активн. "+(metric.key==="inverter_alarm"?"попередж.":"помил.")
-        :"Розшифрування коду");
-      decodeBox.appendChild(summary);
-      if(decodedMessages.length&&decodedMessages[0].detail)decodeBox.appendChild(element("small","subtle",decodedMessages[0].detail));
-      for(const item of decodedMessages.slice(decodedMessages[0]?.detail?1:decodedMessages[0]?.title?.startsWith("Активних ")?1:0)){
+      const decodeBox=element("details","equipment-error-decode"),first=decodedMessages[0];
+      const empty=decodedMessages.length===1&&!first?.detail&&first?.title?.startsWith("Активних ");
+      decodeBox.appendChild(element("summary","",empty?first.title:
+        "Розшифрування · "+decodedMessages.length+" активн. "+(metric.key==="inverter_alarm"?"попередж.":"помил.")));
+      if(!empty)for(const item of decodedMessages){
         const line=element("p","subtle");line.textContent=item.title+(item.detail?" · "+item.detail:"");decodeBox.appendChild(line);
       }
       info.appendChild(decodeBox);
