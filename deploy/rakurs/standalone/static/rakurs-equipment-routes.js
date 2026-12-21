@@ -77,15 +77,16 @@
     if(key==="inverter_alarm"){
       const bits=Array.from({length:32},(_,i)=>i).filter(i=>(mask&(1n<<BigInt(i)))!==0n);
       if(!bits.length)return [{title:"Активних попереджень немає."}];
-      return bits.map(bit=>{const item=INVERTER_WARNING_BITS[bit];
+      return bits.map(bit=>{const item=INVERTER_WARNING_BITS[bit],register=bit>=16?553:554,localBit=bit>=16?bit-16:bit;
         return item?{title:item.label,detail:"Регістр "+item.register+" · біт "+(item.register===553?bit-16:bit)+" · P3-карта, відповідність цій моделі потребує перевірки."}:
-          {title:"Невідомий прапорець регістра 553–554",detail:"Біт "+bit+" · назву не підтверджено."};});
+          {title:"Невідомий прапорець",detail:"Регістр "+register+" · біт "+localBit+" · назву не підтверджено."};});
     }
     const bits=Array.from({length:64},(_,i)=>i).filter(i=>(mask&(1n<<BigInt(i)))!==0n);
     if(!bits.length)return [{title:"Активних помилок немає."}];
-    return bits.map(bit=>{const code="F"+String(bit+1).padStart(2,"0"),item=INVERTER_FAULT_CODES[code];
-      return item?{title:code+" · "+item[0],detail:item[1]}:
-        {title:code+" · код не описаний у довіднику",detail:"Активний біт "+bit+" регістрів 555–558; опис і рішення ще не внесені."};});
+    return bits.map(bit=>{const code="F"+String(bit+1).padStart(2,"0"),item=INVERTER_FAULT_CODES[code],
+        register=555+3-Math.floor(bit/16),localBit=bit%16,where="Регістр "+register+" · біт "+localBit+" маски 555–558.";
+      return item?{title:code+" · "+item[0],detail:item[1]+" "+where}:
+        {title:code+" · код не описаний у довіднику",detail:where+" Опис і рішення ще не внесені."};});
   }
   const INVERTER_LOSSES=new Set(["power_losses","total_losses_today","total_losses"]);
   const DIAGNOSTIC_STATES={fresh:"Актуальний архівний запис",archived:"Застарілий архівний запис",missing:"Немає запису",
