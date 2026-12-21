@@ -3811,21 +3811,17 @@ function renderInverterLossesPanel(host,initialData,slot){
   paint(initialData);
   return paint;
 }
-function renderBatteryCyclesSummary(host,devices,passport){
+function renderBatteryCyclesSummary(host,_devices,passport){
   const p=passport?.state==="configured"?passport.profile:null;
+  const dc=passport?.derived_cycles?.method==="battery_passport_cycles_v1"?passport.derived_cycles:null;
   const nom=p&&Number.isFinite(Number(p.nominal_kwh))&&Number(p.nominal_kwh)>0?Number(p.nominal_kwh):null;
-  if(!nom||!Array.isArray(devices))return;
-  const verifiedKwh=(dev,key)=>{
-    const r=dev?.values?.[key];
-    if(!r||r.register_verified!==true||r.ingest_source!=="rakurs_verified_decoder"||r.quality!=="good")return null;
-    if(!["кВт·год","кВт⋅год","kWh"].includes(r.unit))return null;
-    const v=Number(r.value_decimal);
-    return Number.isFinite(v)&&v>=0?{v,ts:r.observed_at_utc}:null;
-  };
-  const d1=devices.find(d=>Number(d.slot_no)===1),d2=devices.find(d=>Number(d.slot_no)===2);
-  const t1=verifiedKwh(d1,"battery_charge_today"),t2=verifiedKwh(d2,"battery_charge_today");
-  const c1=verifiedKwh(d1,"battery_charge_total"),c2=verifiedKwh(d2,"battery_charge_total");
-  if(!t1&&!t2&&!c1&&!c2)return;
+  if(!nom||!dc)return;
+  const s1=dc.slots?.["1"],s2=dc.slots?.["2"];
+  const d1Today=s1?.p3_0130?.state==="available"?s1.p3_0130:null;
+  const d2Today=s2?.p3_0130?.state==="available"?s2.p3_0130:null;
+  const d1Tot=s1?.p3_0131?.state==="available"?s1.p3_0131:null;
+  const d2Tot=s2?.p3_0131?.state==="available"?s2.p3_0131:null;
+  if(!d1Today&&!d2Today&&!d1Tot&&!d2Tot)return;
   const box=element("section","product-analytics battery-cycles-summary");
   const grid=element("div","weather-stats");
   const addCard=(key,label,val,note)=>{
@@ -3835,22 +3831,22 @@ function renderBatteryCyclesSummary(host,devices,passport){
   };
   addCard("p3_0158","Паспортна база · p3_0158",pretty(nom,2)+" кВт·год",
     (p.module_count||"")+" × "+(p.model||"АКБ")+" ("+pretty(Number(p.nominal_voltage_v),1)+" В × "+pretty(Number(p.nominal_ah_if_parallel),0)+" А·год · 90% DoD: "+pretty(Number(p.nominal_window_kwh_at_recommended_dod),2)+" кВт·год)");
-  if(t1&&t2){
-    const sumChg=t1.v+t2.v;
-    addCard("shared_today","Добові цикли банку · D1 + D2",pretty(sumChg/nom,3)+" циклів",
-      "Заряд сьогодні: "+pretty(sumChg,2)+" кВт·год (D1 "+pretty(t1.v,2)+" + D2 "+pretty(t2.v,2)+") ÷ "+pretty(nom,2));
-  }else if(t1||t2){
-    const only=t1||t2,slot=t1?1:2;
-    addCard("p3_0130","Добові цикли · Deye №"+slot,pretty(only.v/nom,3)+" циклів",
-      "Заряд "+pretty(only.v,2)+" ÷ "+pretty(nom,2)+" кВт·год (частка одного Deye)");
+  if(dc.shared_today?.state==="available"){
+    const st=dc.shared_today;
+    addCard("shared_today","Добові цикли банку · D1 + D2",pretty(Number(st.cycles),3)+" циклів",
+      "Заряд сьогодні: "+pretty(Number(st.charge_kwh),2)+" кВт·год (D1 "+pretty(Number(st.d1_charge_kwh),2)+" + D2 "+pretty(Number(st.d2_charge_kwh),2)+") ÷ "+pretty(nom,2));
+  }else if(d1Today||d2Today){
+    const only=d1Today||d2Today,slot=d1Today?1:2;
+    addCard("p3_0130","Добові цикли · Deye №"+slot,pretty(Number(only.cycles),3)+" циклів",
+      "Заряд "+pretty(Number(only.charge_kwh),2)+" ÷ "+pretty(nom,2)+" кВт·год (частка одного Deye)");
   }
-  if(c1){
-    addCard("p3_0131_d1","Накопич. цикли · Deye №1",pretty(c1.v/nom,2)+" циклів",
-      "Заряд "+pretty(c1.v,1)+" ÷ "+pretty(nom,2)+" кВт·год (окремо від D2)");
+  if(d1Tot){
+    addCard("p3_0131_d1","Накопич. цикли · Deye №1",pretty(Number(d1Tot.cycles),2)+" циклів",
+      "Заряд "+pretty(Number(d1Tot.charge_kwh),1)+" ÷ "+pretty(nom,2)+" кВт·год (окремо від D2)");
   }
-  if(c2){
-    addCard("p3_0131_d2","Накопич. цикли · Deye №2",pretty(c2.v/nom,2)+" циклів",
-      "Заряд "+pretty(c2.v,1)+" ÷ "+pretty(nom,2)+" кВт·год (інша дата введення)");
+  if(d2Tot){
+    addCard("p3_0131_d2","Накопич. цикли · Deye №2",pretty(Number(d2Tot.cycles),2)+" циклів",
+      "Заряд "+pretty(Number(d2Tot.charge_kwh),1)+" ÷ "+pretty(nom,2)+" кВт·год (інша дата введення)");
   }
   add(box,element("h2","","Цикли АКБ · орієнтир за паспортом (p3_0130–p3_0131)"),grid,
     element("p","subtle","Розрахунок за паспортною базою "+pretty(nom,2)+" кВт·год (фактична ємність не вимірюється). Добові заряди двох Deye підсумовуються для спільного банку; накопичувальні цикли D1 і D2 подано окремо через різні дати введення."));

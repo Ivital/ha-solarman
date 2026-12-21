@@ -139,4 +139,35 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(empty["battery"]["p3_0130"]["state"], "missing")
         self.assertEqual(empty["battery"]["p3_0131"]["state"], "missing")
 
+    def test_battery_profile_includes_derived_cycles_from_verified_counters(self):
+        from standalone import battery_blueprint as bat_routes, battery_profile as bp
+        profile = {"state": "configured", "profile": {
+            "manufacturer": "Deye", "model": "SE-G5.1 Pro-B", "module_count": 6,
+            "nominal_voltage_v": 51.2, "nominal_ah_if_parallel": 600,
+            "nominal_kwh": 30.72, "nominal_window_kwh_at_recommended_dod": 27.648,
+        }}
+        devices = [
+            dict(id=1, slot_no=1, device_key="deye_inverter_1", kind="inverter", member_verified=1, transport_verified=1),
+            dict(id=2, slot_no=2, device_key="deye_inverter_2", kind="inverter", member_verified=1, transport_verified=1),
+        ]
+        def vrow(key, val):
+            return dict(field_key=key, binding_active=1, physical_verified=1, unit="kWh",
+                        value_decimal=val, value_text=None, observed_at_utc="2026-12-21T22:35:36Z",
+                        age_seconds=10, evidence_frame_id=100, evidence_poll_id=200)
+        def fake_latest(dev_id, *, field_keys=None):
+            self.assertEqual(field_keys, ("p3_0126", "p3_0128"))
+            return [vrow("p3_0126", "6.5"), vrow("p3_0128", "611.7")] if dev_id == 1 else [vrow("p3_0126", "6.4"), vrow("p3_0128", "3861.5")]
+        with m.app.test_request_context("/api/v1/battery/profile"), \
+             patch.object(bp, "public_profile", return_value=profile), \
+             patch.object(m, "parallel_registered_devices", return_value=devices), \
+             patch.object(m, "latest_modbus_fields", side_effect=fake_latest):
+            res = bat_routes.battery_engineering_profile().get_json()
+        dc = res["derived_cycles"]
+        self.assertEqual(dc["method"], "battery_passport_cycles_v1")
+        self.assertFalse(dc["actual_capacity_verified"])
+        self.assertEqual(dc["shared_today"]["charge_kwh"], 12.9)
+        self.assertEqual(dc["shared_today"]["cycles"], 0.4199)
+        self.assertEqual(dc["slots"]["1"]["p3_0131"]["cycles"], 19.91)
+        self.assertEqual(dc["slots"]["2"]["p3_0131"]["cycles"], 125.7)
+
 if __name__=="__main__":unittest.main()

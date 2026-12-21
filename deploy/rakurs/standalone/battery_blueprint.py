@@ -12,7 +12,55 @@ blueprint = Blueprint("rakurs_battery_api", __name__)
 
 def battery_engineering_profile():
     from .battery_profile import public_profile
-    return jsonify(public_profile())
+    from .app import latest_modbus_fields, modbus_derived_summary, parallel_registered_devices, serialize
+    result = public_profile()
+    if isinstance(result, dict) and result.get("state") == "configured":
+        try:
+            devices = [
+                d for d in parallel_registered_devices()
+                if d.get("kind") == "inverter"
+                and d.get("member_verified") == 1
+                and d.get("transport_verified") == 1
+                and d.get("slot_no") in (1, 2)
+            ]
+            slots = {}
+            for d in sorted(devices, key=lambda x: x["slot_no"]):
+                recs = latest_modbus_fields(d["id"], field_keys=("p3_0126", "p3_0128"))
+                bat = modbus_derived_summary(recs, d, profile=result).get("battery", {})
+                if bat.get("p3_0130", {}).get("state") == "available" or bat.get("p3_0131", {}).get("state") == "available":
+                    slots[str(d["slot_no"])] = {
+                        "p3_0130": bat.get("p3_0130"),
+                        "p3_0131": bat.get("p3_0131"),
+                    }
+            if slots:
+                base_kwh = float(result["profile"]["nominal_kwh"])
+                c1 = slots.get("1", {}).get("p3_0130")
+                c2 = slots.get("2", {}).get("p3_0130")
+                shared_today = None
+                if c1 and c1.get("state") == "available" and c2 and c2.get("state") == "available" and base_kwh > 0:
+                    sum_chg = round(float(c1["charge_kwh"]) + float(c2["charge_kwh"]), 3)
+                    shared_today = {
+                        "state": "available",
+                        "charge_kwh": sum_chg,
+                        "d1_charge_kwh": c1["charge_kwh"],
+                        "d2_charge_kwh": c2["charge_kwh"],
+                        "base_kwh": base_kwh,
+                        "cycles": round(sum_chg / base_kwh, 4),
+                    }
+                result = dict(
+                    result,
+                    derived_cycles={
+                        "method": "battery_passport_cycles_v1",
+                        "base_kwh": base_kwh,
+                        "actual_capacity_verified": False,
+                        "aggregation_verified": False,
+                        "shared_today": shared_today,
+                        "slots": slots,
+                    },
+                )
+        except (pymysql.MySQLError, TimeoutError, ValueError, TypeError, KeyError, ArithmeticError, RuntimeError, OSError):
+            pass
+    return jsonify(serialize(result))
 
 
 def battery_paired_day():
