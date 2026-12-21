@@ -2889,7 +2889,6 @@ body[data-route=parallel] .pair-detail-reading small{color:var(--ux-muted);font-
 
 /* Keep MPPT history below both calendar and daily power chart. */
 body[data-route=pv] .solar-analysis>.solar-mppt-history{grid-column:1/-1}
-
 .rv7-monitor [data-node="bus"][data-status="on"] .rv7-monitor-hub{stroke:#159447}
 .rv7-monitor [data-node="bus"][data-status="on"] .rv7-monitor-hub-core{fill:#e7f8ed}
 .rv7-monitor [data-node="bus"][data-status="on"] .rv7-monitor-hub-status{fill:#087a35}

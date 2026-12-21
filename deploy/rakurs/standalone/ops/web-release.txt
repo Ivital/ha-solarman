@@ -2,6 +2,7 @@ base=976875b565b9ac95c249d41068deac375387d7e1
 parallel_blueprint.py
 templates/index.html
 static/rakurs-overview.bundle.css
+static/rakurs-v7.css
 static/rakurs-v7.js
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
