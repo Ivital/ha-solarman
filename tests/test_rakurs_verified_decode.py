@@ -208,4 +208,38 @@ class VerifiedDecoderTests(unittest.TestCase):
         cur.execute.assert_not_called()
         self.assertFalse(write_decoded(db,binding,frame,dict(result,state="sentinel")))
 
+    def test_load_sum_and_losses_modes(self):
+        load_rule={"mode":"deye_sum_s32_pairs","scale":"1","minimum":"-120000",
+                   "maximum":"120000","word_offsets":[0,17,75,89]}
+        self.assertEqual(decode_words([616,65529,65535,0],load_rule),(Decimal("609"),None,"good"))
+        self.assertEqual(decode_words([63536,3500,0,65535],load_rule),(Decimal("1500"),None,"good"))
+        self.assertEqual(decode_words([0,0,10,0],load_rule)[2],"out_of_range")
+        pl_rule={"mode":"deye_power_losses","scale":"1","minimum":"-40000",
+                 "maximum":"40000","invalid_components":[65535],
+                 "word_offsets":[0,46,82,83,84,85,104]}
+        self.assertEqual(decode_words([690,1148,584,0,0,0,0],pl_rule),(Decimal("126"),None,"good"))
+        self.assertEqual(decode_words([88,65529,0,0,0,0,65535],pl_rule),(Decimal("95"),None,"good"))
+        self.assertEqual(decode_words([64536,400,1500,0,0,0,0],pl_rule),(Decimal("100"),None,"good"))
+        self.assertEqual(decode_words([88,0,65535,0,0,0,0],pl_rule)[2],"sentinel")
+        dl_rule={"mode":"deye_daily_losses","scale":"0.1","minimum":"-500",
+                 "maximum":"500","invalid_components":[65535],
+                 "word_offsets":[0,1,6,7,12,15,22]}
+        self.assertEqual(decode_words([65,67,252,0,252,16,0],dl_rule),(Decimal("1.8"),None,"good"))
+        self.assertEqual(decode_words([64,61,254,0,258,33,0],dl_rule),(Decimal("2.6"),None,"good"))
+        self.assertEqual(decode_words([65,67,65535,0,252,16,0],dl_rule)[2],"sentinel")
+        identity={str(i):i for i in (3,4,5,6,7,11)}
+        b_load=dict(device_id=1,serial_number="TEST",function_code=3,start_address=616,
+                    word_count=4,rule_json=load_rule,identity_words_json=identity,
+                    mapping_revision=rule_revision(load_rule,identity,"TEST",3,616,4))
+        words=[0]*125
+        words[616-584]=616; words[705-584]=0
+        words[633-584]=65529; words[691-584]=65535
+        frame=dict(device_id=1,serial_number="TEST",status="ok",quality="good",
+                   ingest_source="rakurs_poll_worker",function_code=3,start_address=584,words=words)
+        self.assertEqual(decode_binding(b_load,frame,identity)["value_decimal"],Decimal("609"))
+        sys.path.insert(0,str(ROOT/"deploy"/"rakurs"/"standalone"/"ops"))
+        from commission_load_losses import FIELDS,EXPECTED_NEW_BINDINGS
+        self.assertEqual(EXPECTED_NEW_BINDINGS,sum(len(f[5]) for f in FIELDS))
+        self.assertEqual(EXPECTED_NEW_BINDINGS,12)
+
 if __name__=="__main__":unittest.main()

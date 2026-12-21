@@ -224,7 +224,7 @@ load_plan(){
                 [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 echo "REPO_ONLY_NOT_DEPLOYED=$entry"
                 continue ;;
-            "$PREFIX/ops/prepare_file_import.sh"|"$PREFIX/release_manifest.txt"|"$PREFIX/import_schema.sql"|"$PREFIX/requirements.txt"|docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service"|"$PREFIX/pv_topology.example.json"|"$PREFIX/PV_PROFILE.md"|"$PREFIX/PV_FORECAST.md"|"$PREFIX/ops/accept_v170_live.sh") continue ;;
+            "$PREFIX/ops/prepare_file_import.sh"|"$PREFIX/release_manifest.txt"|"$PREFIX/import_schema.sql"|"$PREFIX/requirements.txt"|docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service"|"$PREFIX/pv_topology.example.json"|"$PREFIX/PV_PROFILE.md"|"$PREFIX/PV_FORECAST.md"|"$PREFIX/ops/accept_v170_live.sh"|"$PREFIX/ops/commission_load_losses.py"|"$PREFIX/ops/deploy_decoder_verified_decode_main.sh") continue ;;
         esac
         [[ "$entry" == "$PREFIX/"* ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
         printf '%s\n' "${FILES[@]}" | grep -Fxq "${entry#"$PREFIX/"}" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }

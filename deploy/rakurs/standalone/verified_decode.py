@@ -117,6 +117,69 @@ def decode_words(words, rule):
             raise DecodeError("Deye switch status requires one word")
         code=arranged[0]&15
         return (None,{0:"Power off",1:"Power on"}[code],"good") if code in (0,1) else (None,None,"unknown_enum")
+    if mode=="deye_sum_s32_pairs":
+        # Two sparse signed32 pairs in one atomic frame: [a_lo, b_lo, b_hi, a_hi].
+        # Verified for p3_0204..p3_0207 (External CT s32 + Inverter Output s32 = Load).
+        if len(words)!=4 or order!=[0,1,2,3]:
+            raise DecodeError("Deye signed32 pair sum requires four ordered words")
+        def _s32(lo,hi):
+            v=(hi<<16)|lo
+            return v-(1<<32) if v&(1<<31) else v
+        total=_s32(arranged[0],arranged[3])+_s32(arranged[1],arranged[2])
+        scale=decimal(rule.get("scale","1"))
+        if scale==0:
+            raise DecodeError("Zero scale")
+        value=decimal(total)*scale
+        if rule.get("minimum") is not None and value<decimal(rule["minimum"]):
+            return None,None,"out_of_range"
+        if rule.get("maximum") is not None and value>decimal(rule["maximum"]):
+            return None,None,"out_of_range"
+        if abs(value)>=Decimal("1000000000000000") or value!=value.quantize(Decimal(".000000001")):
+            return None,None,"out_of_range"
+        return value,None,"good"
+    if mode=="deye_power_losses":
+        # One-frame power balance: Battery(590 s16) + PV1..4(672..675 u16) - InvOut(636,694 s32).
+        # Words order: [bat_590, out_lo_636, pv1_672, pv2_673, pv3_674, pv4_675, out_hi_694].
+        if len(words)!=7 or order!=[0,1,2,3,4,5,6]:
+            raise DecodeError("Deye power losses requires seven ordered words")
+        invalid_comp=rule.get("invalid_components",[65535])
+        pv_words=arranged[2:6]
+        if any(w in invalid_comp for w in pv_words):
+            return None,None,"sentinel"
+        bat=arranged[0]-65536 if arranged[0]>=32768 else arranged[0]
+        out_raw=(arranged[6]<<16)|arranged[1]
+        inv_out=out_raw-(1<<32) if out_raw&(1<<31) else out_raw
+        scale=decimal(rule.get("scale","1"))
+        if scale==0:
+            raise DecodeError("Zero scale")
+        value=decimal(bat+sum(pv_words)-inv_out)*scale
+        if rule.get("minimum") is not None and value<decimal(rule["minimum"]):
+            return None,None,"out_of_range"
+        if rule.get("maximum") is not None and value>decimal(rule["maximum"]):
+            return None,None,"out_of_range"
+        if abs(value)>=Decimal("1000000000000000") or value!=value.quantize(Decimal(".000000001")):
+            return None,None,"out_of_range"
+        return value,None,"good"
+    if mode=="deye_daily_losses":
+        # One-frame daily energy balance (500..542):
+        # (-BatChg_514 + BatDis_515 + GridImp_520 - GridExp_521 - Load_526 + PV_529 + Gen_536) * 0.1 kWh.
+        if len(words)!=7 or order!=[0,1,2,3,4,5,6]:
+            raise DecodeError("Deye daily losses requires seven ordered words")
+        invalid_comp=rule.get("invalid_components",[65535])
+        if any(w in invalid_comp for w in arranged):
+            return None,None,"sentinel"
+        chg,dis,imp,exp,load,pv,gen=arranged
+        scale=decimal(rule.get("scale","0.1"))
+        if scale==0:
+            raise DecodeError("Zero scale")
+        value=decimal(-chg+dis+imp-exp-load+pv+gen)*scale
+        if rule.get("minimum") is not None and value<decimal(rule["minimum"]):
+            return None,None,"out_of_range"
+        if rule.get("maximum") is not None and value>decimal(rule["maximum"]):
+            return None,None,"out_of_range"
+        if abs(value)>=Decimal("1000000000000000") or value!=value.quantize(Decimal(".000000001")):
+            return None,None,"out_of_range"
+        return value,None,"good"
     if mode=="deye_clock":
         # Binary YY/MM, DD/HH, MM/SS; local wall clock, not archive UTC.
         if len(words)!=3 or order!=[0,1,2]:
