@@ -1,6 +1,4 @@
-base=3f32c22d1aece73b751807972a4c1dd1a24b2cb4
-pv_profile.py
-solar_resource.py
+base=39e65a142c88724431b45261604cf4f32a936e6f
 templates/index.html
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
