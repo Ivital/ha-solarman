@@ -97,5 +97,27 @@ class DeviceDiagnosticsTest(unittest.TestCase):
             read.assert_not_called()
 
 
+    def test_inverter_diagnostics_includes_derived_losses_without_altering_fields(self):
+        sample = [
+            row("p3_0004", txt="SERIAL"),
+            dict(field_key="p3_0195", binding_active=1, physical_verified=1, unit="W",
+                 value_decimal=Decimal("84"), value_text=None, observed_at_utc=datetime(2026, 12, 21),
+                 age_seconds=5, evidence_frame_id=99, evidence_poll_id=88),
+            dict(field_key="p3_0142", binding_active=1, physical_verified=1, unit="kWh",
+                 value_decimal=Decimal("1.9"), value_text=None, observed_at_utc=datetime(2026, 12, 21),
+                 age_seconds=5, evidence_frame_id=98, evidence_poll_id=88),
+        ]
+        with m.app.test_request_context("/api/v1/device/diagnostics?scope=inverter"), \
+             patch.object(m, "parallel_selected_device", return_value=DEVICE), \
+             patch.object(m, "latest_modbus_fields", return_value=sample) as read:
+            report = archive_modbus_routes.device_diagnostics().get_json()
+        self.assertEqual(len(report["fields"]), 19)
+        self.assertIn("p3_0195", read.call_args.kwargs["field_keys"])
+        self.assertIn("p3_0142", read.call_args.kwargs["field_keys"])
+        self.assertEqual(report["derived_losses"]["p3_0195"]["value"], 84.0)
+        self.assertEqual(report["derived_losses"]["p3_0142"]["value"], 1.9)
+        self.assertEqual(report["derived_losses"]["p3_0143"]["state"], "missing")
+
+
 if __name__=="__main__":
     unittest.main()

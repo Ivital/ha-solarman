@@ -1,2 +1,9 @@
-base=efe213b8fd7c275a1cbddb9b2c7d9769aa45e98e
-verified_decode.py
+base=148037c0e3b081428a1d4f8bafe291e3c445113d
+app.py
+archive_modbus_blueprint.py
+static/rakurs-register-routes.js
+static/rakurs-equipment-routes.js
+static/app-parallel-twin-20261125.js
+static/app-stable-20261124.js
+static/app.js
+templates/index.html

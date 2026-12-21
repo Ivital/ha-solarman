@@ -272,6 +272,64 @@ function registerPolicyPanel(host,response){
   host.appendChild(box);
 }
 
+function derivedBalancePanel(host,response){
+  const d=response.derived_summary;
+  if(d?.method!=="modbus_derived_summary_v1")return;
+  const L=d.losses||{},B=d.battery||{};
+  const anyReady=[L.p3_0195,L.p3_0142,L.p3_0143,B.p3_0158,B.p3_0130,B.p3_0131].some(x=>x&&(x.state==="available"||x.state==="configured"));
+  if(!anyReady)return;
+  const box=element("details","product-analytics register-derived");
+  box.open=true;
+  box.dataset.slot=String(response.slot_no??"");
+  box.appendChild(element("summary","","Розрахункові втрати (p3_0143) та цикли АКБ (p3_0130–p3_0131)"));
+  const rows=[];
+  if(L.p3_0195?.state==="available"){
+    rows.push(["p3_0195","Втрати потужності (p3_0195)",pretty(Number(L.p3_0195.value),1)+" Вт","Декодер · Bat(590) + PV1..4 − вихід AC",
+      (L.p3_0195.observed_at_utc?time(L.p3_0195.observed_at_utc):"")+(L.p3_0195.frame_id?" · кадр "+L.p3_0195.frame_id:"")]);
+  }
+  if(L.p3_0142?.state==="available"){
+    rows.push(["p3_0142","Добові втрати (p3_0142)",pretty(Number(L.p3_0142.value),2)+" кВт·год","Декодер · 514–536 (PV+Імп+Розр+Ген−Нав−Експ−Зар)",
+      (L.p3_0142.observed_at_utc?time(L.p3_0142.observed_at_utc):"")+(L.p3_0142.frame_id?" · кадр "+L.p3_0142.frame_id:"")]);
+  }
+  if(L.p3_0143?.state==="available"){
+    const pct=L.p3_0143.loss_pct_with_generator!=null?" ("+pretty(Number(L.p3_0143.loss_pct_with_generator),2)+"%)":"";
+    const noGen=Number(L.p3_0143.generator_kwh)>0?" · без ген.: "+pretty(Number(L.p3_0143.without_generator_kwh),2)+" кВт·год"+
+      (L.p3_0143.loss_pct_without_generator!=null?" ("+pretty(Number(L.p3_0143.loss_pct_without_generator),2)+"%)":""):"";
+    rows.push(["p3_0143","Сумарні втрати (p3_0143)",pretty(Number(L.p3_0143.with_generator_kwh),2)+" кВт·год"+pct+noGen,
+      "Розрахунок вебшару · 7 підтверджених 32-біт лічильників",
+      "Нуль старту й генератор не підтверджені — використовувати прирости"+(L.p3_0143.same_frame?" · один кадр":"")+
+      (L.p3_0143.observed_at_utc?" · "+time(L.p3_0143.observed_at_utc):"")]);
+  }
+  if(B.p3_0158?.state==="configured"){
+    const regs=[B.p3_0158.configured_ah_reg102!=null?"рег. 102: "+pretty(Number(B.p3_0158.configured_ah_reg102),0)+" А·год":null,
+      B.p3_0158.corrected_ah_reg592!=null?"рег. 592: "+pretty(Number(B.p3_0158.corrected_ah_reg592),0)+" А·год":null].filter(Boolean).join(" · ");
+    rows.push(["p3_0158","Паспортна ємність АКБ (p3_0158)",pretty(Number(B.p3_0158.nominal_kwh),2)+" кВт·год",
+      (B.p3_0158.module_count||"")+" × "+(B.p3_0158.model||"АКБ")+" ("+pretty(Number(B.p3_0158.nominal_voltage_v),1)+" В × "+pretty(Number(B.p3_0158.nominal_ah_if_parallel),0)+" А·год)",
+      "Паспортна оцінка (90% DoD: "+pretty(Number(B.p3_0158.nominal_window_kwh_at_recommended_dod),2)+" кВт·год)"+(regs?" · "+regs:"")]);
+  }
+  if(B.p3_0130?.state==="available"){
+    rows.push(["p3_0130","Цикли АКБ за сьогодні (p3_0130)",pretty(Number(B.p3_0130.cycles),3)+" циклів",
+      "Розрахунок · заряд "+pretty(Number(B.p3_0130.charge_kwh),2)+" ÷ "+pretty(Number(B.p3_0130.base_kwh),2)+" кВт·год",
+      "Частка Deye №"+(response.slot_no??"")+" у спільному банку АКБ"+(B.p3_0130.observed_at_utc?" · "+time(B.p3_0130.observed_at_utc):"")]);
+  }
+  if(B.p3_0131?.state==="available"){
+    rows.push(["p3_0131","Сумарні цикли АКБ (p3_0131)",pretty(Number(B.p3_0131.cycles),2)+" циклів",
+      "Розрахунок · заряд "+pretty(Number(B.p3_0131.charge_kwh),1)+" ÷ "+pretty(Number(B.p3_0131.base_kwh),2)+" кВт·год",
+      "Частка Deye №"+(response.slot_no??"")+" (різні дати введення D1/D2)"+(B.p3_0131.observed_at_utc?" · "+time(B.p3_0131.observed_at_utc):"")]);
+  }
+  const wrap=element("div","table-wrap"),t=element("table","data-table register-derived-table"),head=element("thead",""),tr=element("tr",""),body=element("tbody","");
+  ["Показник","Значення","Джерело / формула","Примітка / час"].forEach(h=>tr.appendChild(element("th","",h)));
+  head.appendChild(tr);
+  for(const [key,label,val,src,note] of rows){
+    const row=element("tr","");row.dataset.derivedKey=key;
+    [label,val,src,note].forEach(c=>row.appendChild(element("td","",c)));
+    body.appendChild(row);
+  }
+  add(t,head,body);wrap.appendChild(t);
+  add(box,element("p","subtle","Похідні показники обчислюються без зміни таблиці регістрів і фізичних лічильників покриття. p3_0195 та p3_0142 — підтверджені декодером; p3_0143, p3_0130 та p3_0131 — розрахункові."),wrap);
+  host.appendChild(box);
+}
+
 async function renderModbus(cycle) {
   addStatusMessage();
   section("Довідник Modbus · Deye №"+state.selectedSlotNo,
@@ -292,6 +350,7 @@ async function renderModbus(cycle) {
     if(coverage)root.appendChild(element("p","subtle","Активних правил: "+coverage.active+" · підтверджених: "+coverage.verified+" · до 120 с: "+coverage.fresh+" · архів: "+coverage.archived+" · непідтверджених: "+coverage.unverified+" · без запису: "+coverage.missing));
     inventoryPanel(root,cycle,response);
     registerPolicyPanel(root,response);
+    derivedBalancePanel(root,response);
     const reasons=response.missing_reasons||{};
     const breakdown=Object.entries(reasons).filter(([key,n])=>Number.isInteger(n)&&n>0&&reasonLabels[key]);
     if(breakdown.length)root.appendChild(element("p","subtle",breakdown.map(([key,n])=>reasonLabels[key]+": "+n).join(" · ")));
