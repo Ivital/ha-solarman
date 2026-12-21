@@ -353,8 +353,8 @@ def parallel_archive_frame():
 def parallel_snapshot():
     from .app import (
         LOGGER, annotate_freshness, cached_read, datetime, describe_topology,
-        parallel_latest_batch, parallel_registered_devices, read_cache_ttl, rows, serialize,
-        timed_stage,
+        parallel_latest_batch, parallel_registered_devices, physical_metadata_reports,
+        read_cache_ttl, rows, serialize, timed_stage,
     )
     devices = parallel_registered_devices()
     output = describe_topology(devices)["devices"]
@@ -377,6 +377,17 @@ def parallel_snapshot():
             continue
         annotate_freshness(sample, now)
         device["values"].setdefault(sample["signal_key"], sample)
+    if request.args.get("diagnostics") == "1":
+        for registered in devices:
+            device = by_key.get(registered["device_key"])
+            if device is None:
+                continue
+            reports = physical_metadata_reports(
+                registered["id"], {"inverter_alarm", "inverter_fault"}
+            )
+            for key, sample in reports.items():
+                annotate_freshness(sample, now)
+                device["values"][key] = sample
     response={"data_source":"mysql","snapshot_api":1,
               "devices":list(by_key.values()),"aggregation_verified":False}
     # Opt-in on the existing authenticated endpoint, so existing consumers

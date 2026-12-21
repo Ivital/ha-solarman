@@ -402,6 +402,33 @@
   const ey=iy+(count>1?(mppt===1?15:-15)*g.scale:0);
   return "M"+x+" "+y+"H"+lane+"V"+ey+"H"+end;
  }
+ function centralStatus(snap){
+  const inverters=(Array.isArray(snap.devices)?snap.devices:[])
+   .filter(d=>/^deye_inverter_[12]$/.test(String(d.device_key||"")));
+  if(inverters.length!==2)return {state:"unknown",text:"—",description:"Немає свіжих даних про помилки обох інверторів"};
+  const validMask=sample=>{
+   if(!sample||sample.metadata_report!==true||sample.quality!=="good"||
+      sample.ingest_source!=="rakurs_verified_decoder"||sample.freshness_state!=="online"||
+      typeof sample.raw_value!=="string"||!/^0x[0-9a-f]{1,16}$/i.test(sample.raw_value))return null;
+   try{return BigInt(sample.raw_value);}catch(_){return null;}
+  };
+  let complete=true,alarm=false,first=null;
+  for(const device of inverters){
+   const fault=validMask(device.values?.inverter_fault);
+   if(fault===null){complete=false;}else{
+    for(let bit=0;bit<64;bit++)if((fault&(1n<<BigInt(bit)))!==0n){
+     const code="F"+String(bit+1).padStart(2,"0");
+     if(first===null||Number(code.slice(1))<Number(first.slice(1)))first=code;
+    }
+   }
+   const warning=validMask(device.values?.inverter_alarm);
+   if(warning!==null&&warning!==0n)alarm=true;
+  }
+  if(first!==null)return {state:"fault",text:first,description:"Активна помилка інвертора "+first};
+  if(alarm)return {state:"alarm",text:"AL",description:"Активне попередження інвертора"};
+  if(complete)return {state:"on",text:"ON",description:"Помилок інверторів немає"};
+  return {state:"unknown",text:"—",description:"Немає свіжих даних про помилки обох інверторів"};
+ }
  function diagram(snap,onDetails,mobile,style=sceneMode,topology=null){
   const g=geometry(mobile,style),holo=style==="holo";
   const split=topology?.state==="configured"&&Array.isArray(topology.trackers)&&topology.trackers.length===4;
@@ -474,9 +501,11 @@
    }
    target.appendChild(arrows);
   }
-  const hub=s("g",{"data-node":"bus",role:"button",tabindex:"0","aria-label":labels.bus});
+  const status=centralStatus(snap);
+  const hub=s("g",{"data-node":"bus","data-status":status.state,role:"button",tabindex:"0","aria-label":labels.bus+": "+status.description});
   hub.appendChild(s("circle",{cx:hx,cy:hy,r:hubRadius,class:"rv7-monitor-hub"}));
-  hub.appendChild(s("circle",{cx:hx,cy:hy,r:5,class:"rv7-monitor-hub-core"}));
+  hub.appendChild(s("circle",{cx:hx,cy:hy,r:holo&&!mobile?16:9,class:"rv7-monitor-hub-core"}));
+  hub.appendChild(s("text",{x:hx,y:hy+3,"text-anchor":"middle",class:"rv7-monitor-hub-status"},status.text));
   hub.appendChild(s("text",{x:hx,y:hy+(holo&&!mobile?23:-23),"text-anchor":"middle",class:"rv7-monitor-sub"},"Баланс"));
   function activate(group,id){const action=()=>onDetails(id,group);group.addEventListener("click",action);group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();action();}});}
   activate(hub,"bus");svg.appendChild(hub);
