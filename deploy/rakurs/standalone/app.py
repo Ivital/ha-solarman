@@ -3723,6 +3723,198 @@ def annotate_modbus_availability(data,device):
         row["missing_reason_uk"]=label
         counts[code]=counts.get(code,0)+1
     return counts
+INVERTER_LOSS_FIELD_KEYS = (
+    "p3_0128", "p3_0129", "p3_0134", "p3_0135", "p3_0137",
+    "p3_0139", "p3_0141", "p3_0142", "p3_0195",
+)
+
+
+def modbus_derived_summary(data, device, *, profile=None):
+    """Read-only derived summary for p3_0143 (Total Losses) and battery cycles (p3_0130/0131/0158).
+
+    Never mutates catalog rows or coverage counts; requires verified physical decoder
+    inputs and keeps unverified zero-point / shared-bank caveats explicit.
+    """
+    from . import battery_profile as _bp
+    by_key = {r.get("field_key"): r for r in data if isinstance(r, dict) and r.get("field_key")}
+
+    def verified_num(key, expected_unit):
+        r = by_key.get(key)
+        if not r or not r.get("physical_verified") or not r.get("binding_active"):
+            return None, None
+        if r.get("value_text") is not None or r.get("value_decimal") is None:
+            return None, None
+        if expected_unit is not None and r.get("unit") != expected_unit:
+            return None, None
+        try:
+            v = Decimal(str(r["value_decimal"]))
+        except (ValueError, TypeError, ArithmeticError):
+            return None, None
+        if not v.is_finite():
+            return None, None
+        return v, r
+
+    def direct_item(key, unit):
+        v, r = verified_num(key, unit)
+        if v is None:
+            return {"key": key, "unit": unit, "state": "missing", "value": None}
+        return {
+            "key": key,
+            "unit": unit,
+            "state": "available",
+            "source": "verified_decoder",
+            "value": float(v),
+            "observed_at_utc": r.get("observed_at_utc"),
+            "age_seconds": r.get("age_seconds"),
+            "frame_id": r.get("evidence_frame_id"),
+            "poll_id": r.get("evidence_poll_id"),
+        }
+
+    loss_195 = direct_item("p3_0195", "W")
+    loss_142 = direct_item("p3_0142", "kWh")
+
+    total_keys = ("p3_0128", "p3_0129", "p3_0134", "p3_0135", "p3_0137", "p3_0139", "p3_0141")
+    total_vals = {}
+    total_rows = []
+    for k in total_keys:
+        v, r = verified_num(k, "kWh")
+        if v is not None:
+            total_vals[k] = v
+            total_rows.append(r)
+    if len(total_vals) == len(total_keys):
+        chg = total_vals["p3_0128"]
+        dis = total_vals["p3_0129"]
+        imp = total_vals["p3_0134"]
+        exp = total_vals["p3_0135"]
+        load = total_vals["p3_0137"]
+        gen = total_vals["p3_0139"]
+        pv = total_vals["p3_0141"]
+        inp_gen = pv + imp + dis + gen
+        inp_nogen = pv + imp + dis
+        out_tot = load + exp + chg
+        loss_gen = inp_gen - out_tot
+        loss_nogen = inp_nogen - out_tot
+        stamps = [r["observed_at_utc"] for r in total_rows if r.get("observed_at_utc") is not None]
+        fids = sorted({r["evidence_frame_id"] for r in total_rows if r.get("evidence_frame_id") is not None})
+        loss_143 = {
+            "key": "p3_0143",
+            "unit": "kWh",
+            "state": "available",
+            "source": "derived_read_layer",
+            "with_generator_kwh": round(float(loss_gen), 3),
+            "without_generator_kwh": round(float(loss_nogen), 3),
+            "generator_kwh": round(float(gen), 3),
+            "input_with_generator_kwh": round(float(inp_gen), 3),
+            "input_without_generator_kwh": round(float(inp_nogen), 3),
+            "loss_pct_with_generator": round(float(loss_gen / inp_gen * 100), 2) if inp_gen > 0 else None,
+            "loss_pct_without_generator": round(float(loss_nogen / inp_nogen * 100), 2) if inp_nogen > 0 else None,
+            "same_frame": len(fids) == 1,
+            "frame_ids": fids,
+            "observed_at_utc": max(stamps) if stamps else None,
+            "oldest_observed_at_utc": min(stamps) if stamps else None,
+            "zero_point_verified": False,
+            "caveat": "increment_only_unverified_zero_and_generator_accounting",
+        }
+    else:
+        loss_143 = {
+            "key": "p3_0143",
+            "unit": "kWh",
+            "state": "missing",
+            "source": "derived_read_layer",
+            "missing_components": [k for k in total_keys if k not in total_vals],
+            "zero_point_verified": False,
+        }
+
+    prof_wrap = profile if profile is not None else _bp.public_profile()
+    prof = prof_wrap.get("profile") if isinstance(prof_wrap, dict) and prof_wrap.get("state") == "configured" else None
+    nom_kwh = None
+    if isinstance(prof, dict):
+        try:
+            cand = Decimal(str(prof.get("nominal_kwh")))
+            if cand.is_finite() and cand > 0:
+                nom_kwh = cand
+        except (ValueError, TypeError, ArithmeticError):
+            nom_kwh = None
+
+    cfg_ah, _ = verified_num("p3_0021", "Ah")
+    cor_ah, _ = verified_num("p3_0161", "Ah")
+    if nom_kwh is not None:
+        cap_158 = {
+            "key": "p3_0158",
+            "unit": "kWh",
+            "state": "configured",
+            "source": "battery_passport",
+            "nominal_kwh": float(nom_kwh),
+            "nominal_window_kwh_at_recommended_dod": prof.get("nominal_window_kwh_at_recommended_dod"),
+            "nominal_voltage_v": prof.get("nominal_voltage_v"),
+            "nominal_ah_if_parallel": prof.get("nominal_ah_if_parallel"),
+            "module_count": prof.get("module_count"),
+            "manufacturer": prof.get("manufacturer"),
+            "model": prof.get("model"),
+            "configured_ah_reg102": float(cfg_ah) if cfg_ah is not None else None,
+            "corrected_ah_reg592": float(cor_ah) if cor_ah is not None else None,
+            "actual_capacity_verified": False,
+        }
+    else:
+        cap_158 = {
+            "key": "p3_0158",
+            "unit": "kWh",
+            "state": "missing",
+            "source": "battery_passport",
+            "actual_capacity_verified": False,
+        }
+
+    def cycle_item(target_key, charge_key, digits, extra):
+        chg_v, chg_r = verified_num(charge_key, "kWh")
+        if nom_kwh is None or chg_v is None:
+            return {
+                "key": target_key,
+                "unit": "cycles",
+                "state": "missing",
+                "source": "derived_read_layer",
+                "per_inverter_only": True,
+                "shared_battery_bank": True,
+            }
+        return {
+            "key": target_key,
+            "unit": "cycles",
+            "state": "available",
+            "source": "derived_read_layer",
+            "cycles": round(float(chg_v / nom_kwh), digits),
+            "charge_kwh": round(float(chg_v), 3),
+            "base_kwh": float(nom_kwh),
+            "charge_field": charge_key,
+            "observed_at_utc": chg_r.get("observed_at_utc"),
+            "age_seconds": chg_r.get("age_seconds"),
+            "frame_id": chg_r.get("evidence_frame_id"),
+            "per_inverter_only": True,
+            "shared_battery_bank": True,
+            **extra,
+        }
+
+    cyc_130 = cycle_item("p3_0130", "p3_0126", 4, {})
+    cyc_131 = cycle_item("p3_0131", "p3_0128", 2, {"commissioning_dates_differ": True})
+
+    return {
+        "method": "modbus_derived_summary_v1",
+        "slot_no": device.get("slot_no"),
+        "device_key": device.get("device_key"),
+        "physical_capacity_verified": False,
+        "zero_point_verified": False,
+        "aggregation_verified": False,
+        "losses": {
+            "p3_0195": loss_195,
+            "p3_0142": loss_142,
+            "p3_0143": loss_143,
+        },
+        "battery": {
+            "p3_0158": cap_158,
+            "p3_0130": cyc_130,
+            "p3_0131": cyc_131,
+        },
+    }
+
+
 def modbus_inventory_response(device, selected):
     """Both register views use the same underlying device and annotation contract."""
     from .archive_integrity import address_inventory, register_policy_report
@@ -3736,7 +3928,7 @@ def modbus_inventory_response(device, selected):
         data_source="mysql",device_key=device.get("device_key"),slot_no=device.get("slot_no"),
         model=device.get("model"),primary_device_id=selected,register_count=found["n"] if found else 0,
         fields=data,count=len(data),coverage=coverage,missing_reasons=reasons,
-        catalog=modbus_catalog_counts(data),address_inventory=inventory,register_policy=policy,
+        catalog=modbus_catalog_counts(data),address_inventory=inventory,register_policy=policy,derived_summary=modbus_derived_summary(data,device),
         verified_only=False,aggregate_verified=False,aggregation_verified=False)))
 def latest_modbus_fields(device_id,*,field_key=None,field_keys=None):
     """Indexed exact latest-row lookup; preserve legacy records but label provenance.

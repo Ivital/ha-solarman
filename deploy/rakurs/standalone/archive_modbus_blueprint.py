@@ -219,8 +219,9 @@ def modbus_extended_day():
 
 def device_diagnostics():
     from .app import (
-        DEVICE_DIAGNOSTIC_FIELDS, DEVICE_DIAGNOSTIC_BMS,
-        device_diagnostic_fields, latest_modbus_fields, parallel_selected_device, serialize,
+        DEVICE_DIAGNOSTIC_FIELDS, DEVICE_DIAGNOSTIC_BMS, INVERTER_LOSS_FIELD_KEYS,
+        device_diagnostic_fields, latest_modbus_fields, modbus_derived_summary,
+        parallel_selected_device, serialize,
     )
     scope=request.args.get("scope","inverter")
     if scope not in ("inverter","bms"):
@@ -232,12 +233,18 @@ def device_diagnostics():
             d["member_verified"]!=1 or d["transport_verified"]!=1 or
             (scope=="bms" and slot!=1)):
         abort(404,description="Немає підтвердженого джерела діагностики")
-    return jsonify(serialize(dict(method="device-diagnostics-archive-v1",data_source="mysql",
+    req_keys=tuple(key for key in DEVICE_DIAGNOSTIC_FIELDS if (key in DEVICE_DIAGNOSTIC_BMS)==(scope=="bms"))
+    if scope=="inverter":
+        req_keys=req_keys+INVERTER_LOSS_FIELD_KEYS
+    records=latest_modbus_fields(d["id"],field_keys=req_keys)
+    payload=dict(method="device-diagnostics-archive-v1",data_source="mysql",
         scope=scope,slot=slot,device_key=d["device_key"],transport_unit_id=d["modbus_address"],
-        fields=device_diagnostic_fields(latest_modbus_fields(d["id"],field_keys=tuple(
-            key for key in DEVICE_DIAGNOSTIC_FIELDS if (key in DEVICE_DIAGNOSTIC_BMS)==(scope=="bms"))),d,scope),
+        fields=device_diagnostic_fields(records,d,scope),
         atomic_snapshot=False,firmware_semantics_verified=False,physical_state_verified=False,
-        control_commands=False)))
+        control_commands=False)
+    if scope=="inverter":
+        payload["derived_losses"]=modbus_derived_summary(records,d)["losses"]
+    return jsonify(serialize(payload))
 
 def modbus_fields():
     from .app import (

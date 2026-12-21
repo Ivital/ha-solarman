@@ -97,4 +97,46 @@ class CoverageTests(unittest.TestCase):
         self.assertIn("e.mapping_revision=b.mapping_revision",sql)
         self.assertIn("d.serial_number=b.serial_number",sql)
 
+    def test_modbus_derived_summary_losses_and_battery_cycles(self):
+        device = dict(id=2, model="SUN-20K-SG05LP3-EU-SM2", slot_no=2, device_key="deye_inverter_2",
+                      kind="inverter", member_verified=1, transport_verified=1)
+        def vrow(key, val, unit="kWh", fid=1002):
+            return dict(field_key=key, binding_active=1, physical_verified=1, unit=unit,
+                        value_decimal=val, value_text=None, observed_at_utc="2026-12-21T19:14:11Z",
+                        age_seconds=30, evidence_frame_id=fid, evidence_poll_id=2002)
+        rows = [
+            vrow("p3_0126", "6.4"), vrow("p3_0128", "3861.5"), vrow("p3_0129", "3619.5"),
+            vrow("p3_0134", "15884.5"), vrow("p3_0135", "36.2"), vrow("p3_0137", "16842.9"),
+            vrow("p3_0139", "57.5"), vrow("p3_0141", "2246.5"),
+            vrow("p3_0142", "2.6"), vrow("p3_0195", "85", unit="W", fid=1099),
+            vrow("p3_0021", "600", unit="Ah"), vrow("p3_0161", "420", unit="Ah"),
+        ]
+        profile = {"state": "configured", "profile": {
+            "manufacturer": "Deye", "model": "SE-G5.1 Pro-B", "module_count": 6,
+            "nominal_voltage_v": 51.2, "nominal_ah_if_parallel": 600,
+            "nominal_kwh": 30.72, "nominal_window_kwh_at_recommended_dod": 27.648,
+        }}
+        summary = m.modbus_derived_summary(rows, device, profile=profile)
+        self.assertEqual(summary["method"], "modbus_derived_summary_v1")
+        self.assertFalse(summary["physical_capacity_verified"])
+        self.assertFalse(summary["zero_point_verified"])
+        self.assertEqual(summary["losses"]["p3_0195"]["value"], 85.0)
+        self.assertEqual(summary["losses"]["p3_0142"]["value"], 2.6)
+        l143 = summary["losses"]["p3_0143"]
+        self.assertEqual(l143["state"], "available")
+        self.assertEqual(l143["with_generator_kwh"], 1067.4)
+        self.assertEqual(l143["without_generator_kwh"], 1009.9)
+        self.assertEqual(l143["loss_pct_with_generator"], 4.89)
+        self.assertEqual(l143["loss_pct_without_generator"], 4.64)
+        self.assertTrue(l143["same_frame"])
+        self.assertEqual(summary["battery"]["p3_0158"]["nominal_kwh"], 30.72)
+        self.assertEqual(summary["battery"]["p3_0130"]["cycles"], 0.2083)
+        self.assertEqual(summary["battery"]["p3_0131"]["cycles"], 125.7)
+        empty = m.modbus_derived_summary([dict(vrow("p3_0128", "10"), physical_verified=0)], device,
+                                         profile={"state": "not_configured"})
+        self.assertEqual(empty["losses"]["p3_0143"]["state"], "missing")
+        self.assertEqual(empty["battery"]["p3_0158"]["state"], "missing")
+        self.assertEqual(empty["battery"]["p3_0130"]["state"], "missing")
+        self.assertEqual(empty["battery"]["p3_0131"]["state"], "missing")
+
 if __name__=="__main__":unittest.main()

@@ -3775,6 +3775,88 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,
     panel.scrollIntoView({block:"start",behavior:"auto"});select.focus({preventScroll:true});
   }};
 }
+function renderInverterLossesPanel(host,initialData,slot){
+  if(![1,2].includes(slot))return null;
+  const box=element("section","product-analytics inverter-losses-summary");
+  box.hidden=true;box.dataset.slot=String(slot);
+  host.appendChild(box);
+  function paint(diagData){
+    const L=diagData?.derived_losses;
+    if(!L||![L.p3_0195,L.p3_0142,L.p3_0143].some(x=>x?.state==="available")){box.hidden=true;return;}
+    const grid=element("div","weather-stats");
+    const addCard=(key,label,val,note)=>{
+      const card=element("div","weather-stat");card.dataset.lossKey=key;
+      add(card,element("small","",label),element("strong","",val),element("small","subtle",note));
+      grid.appendChild(card);
+    };
+    addCard("p3_0195","Втрати потужності · p3_0195",
+      L.p3_0195?.state==="available"?pretty(Number(L.p3_0195.value),1)+" Вт":"—",
+      L.p3_0195?.state==="available"?"Декодер (Bat + PV1..4 − вихід AC)"+(L.p3_0195.observed_at_utc?" · "+time(L.p3_0195.observed_at_utc):""):"Немає запису");
+    addCard("p3_0142","Добові втрати · p3_0142",
+      L.p3_0142?.state==="available"?pretty(Number(L.p3_0142.value),2)+" кВт·год":"—",
+      L.p3_0142?.state==="available"?"Декодер (баланс доби 514–536)"+(L.p3_0142.observed_at_utc?" · "+time(L.p3_0142.observed_at_utc):""):"Немає запису");
+    if(L.p3_0143?.state==="available"){
+      const pct=L.p3_0143.loss_pct_with_generator!=null?" ("+pretty(Number(L.p3_0143.loss_pct_with_generator),2)+"%)":"";
+      const noGen=Number(L.p3_0143.generator_kwh)>0?" · без ген.: "+pretty(Number(L.p3_0143.without_generator_kwh),2)+" кВт·год":"";
+      addCard("p3_0143","Сумарні втрати · p3_0143 (розрахунок)",
+        pretty(Number(L.p3_0143.with_generator_kwh),2)+" кВт·год"+pct,
+        "З 7 лічильників; використовувати прирости"+noGen);
+    }else{
+      addCard("p3_0143","Сумарні втрати · p3_0143","—","Неповний набір лічильників");
+    }
+    box.replaceChildren(element("h2","","Втрати інвертора · Deye №"+slot),grid,
+      element("p","subtle","p3_0195 та p3_0142 — підтверджені фізичні записи декодера; p3_0143 обчислено на рівні читання (нуль старту й генератор не підтверджені)."));
+    box.hidden=false;
+  }
+  paint(initialData);
+  return paint;
+}
+function renderBatteryCyclesSummary(host,devices,passport){
+  const p=passport?.state==="configured"?passport.profile:null;
+  const nom=p&&Number.isFinite(Number(p.nominal_kwh))&&Number(p.nominal_kwh)>0?Number(p.nominal_kwh):null;
+  if(!nom||!Array.isArray(devices))return;
+  const verifiedKwh=(dev,key)=>{
+    const r=dev?.values?.[key];
+    if(!r||r.register_verified!==true||r.ingest_source!=="rakurs_verified_decoder"||r.quality!=="good")return null;
+    if(!["кВт·год","кВт⋅год","kWh"].includes(r.unit))return null;
+    const v=Number(r.value_decimal);
+    return Number.isFinite(v)&&v>=0?{v,ts:r.observed_at_utc}:null;
+  };
+  const d1=devices.find(d=>Number(d.slot_no)===1),d2=devices.find(d=>Number(d.slot_no)===2);
+  const t1=verifiedKwh(d1,"battery_charge_today"),t2=verifiedKwh(d2,"battery_charge_today");
+  const c1=verifiedKwh(d1,"battery_charge_total"),c2=verifiedKwh(d2,"battery_charge_total");
+  if(!t1&&!t2&&!c1&&!c2)return;
+  const box=element("section","product-analytics battery-cycles-summary");
+  const grid=element("div","weather-stats");
+  const addCard=(key,label,val,note)=>{
+    const card=element("div","weather-stat");card.dataset.cycleKey=key;
+    add(card,element("small","",label),element("strong","",val),element("small","subtle",note));
+    grid.appendChild(card);
+  };
+  addCard("p3_0158","Паспортна база · p3_0158",pretty(nom,2)+" кВт·год",
+    (p.module_count||"")+" × "+(p.model||"АКБ")+" ("+pretty(Number(p.nominal_voltage_v),1)+" В × "+pretty(Number(p.nominal_ah_if_parallel),0)+" А·год · 90% DoD: "+pretty(Number(p.nominal_window_kwh_at_recommended_dod),2)+" кВт·год)");
+  if(t1&&t2){
+    const sumChg=t1.v+t2.v;
+    addCard("shared_today","Добові цикли банку · D1 + D2",pretty(sumChg/nom,3)+" циклів",
+      "Заряд сьогодні: "+pretty(sumChg,2)+" кВт·год (D1 "+pretty(t1.v,2)+" + D2 "+pretty(t2.v,2)+") ÷ "+pretty(nom,2));
+  }else if(t1||t2){
+    const only=t1||t2,slot=t1?1:2;
+    addCard("p3_0130","Добові цикли · Deye №"+slot,pretty(only.v/nom,3)+" циклів",
+      "Заряд "+pretty(only.v,2)+" ÷ "+pretty(nom,2)+" кВт·год (частка одного Deye)");
+  }
+  if(c1){
+    addCard("p3_0131_d1","Накопич. цикли · Deye №1",pretty(c1.v/nom,2)+" циклів",
+      "Заряд "+pretty(c1.v,1)+" ÷ "+pretty(nom,2)+" кВт·год (окремо від D2)");
+  }
+  if(c2){
+    addCard("p3_0131_d2","Накопич. цикли · Deye №2",pretty(c2.v/nom,2)+" циклів",
+      "Заряд "+pretty(c2.v,1)+" ÷ "+pretty(nom,2)+" кВт·год (інша дата введення)");
+  }
+  add(box,element("h2","","Цикли АКБ · орієнтир за паспортом (p3_0130–p3_0131)"),grid,
+    element("p","subtle","Розрахунок за паспортною базою "+pretty(nom,2)+" кВт·год (фактична ємність не вимірюється). Добові заряди двох Deye підсумовуються для спільного банку; накопичувальні цикли D1 і D2 подано окремо через різні дати введення."));
+  host.appendChild(box);
+}
+
 function renderGeneratorOverview(host,values){
   const box=element("section","product-analytics inverter-generator-overview"),grid=element("div","inverter-generator-grid");
   add(box,element("h2","","Генератор"),grid);host.appendChild(box);
@@ -3971,6 +4053,7 @@ async function renderGroup(groups, title, cycle) {
       batteryPassport=await api("/battery/profile").catch(()=>null);
       if(!current(cycle))return;
       renderPairedBatteryDay(cycle,panes.energy,context);
+      renderBatteryCyclesSummary(panes.energy,devices,batteryPassport);
       renderBatteryAnalytics(cycle,panes.energy,devices,batteryPassport,context);
       renderNightPlan(cycle,panes.planning,batteryPassport,context);
       renderBmsReportHistory(cycle,panes.bms,sharedDevice,context);
@@ -4133,6 +4216,7 @@ async function renderGroup(groups, title, cycle) {
   }
   const summaryLive=!solar?renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null,batteryPassport,siteReport,context,archive):null;
   const generatorPaint=inverter?renderGeneratorOverview(technical,genValues):null;
+  const lossesPaint=inverter?renderInverterLossesPanel(technical,diagnosticData,inverterSlot):null;
   const generatorHistory=groups.includes("generator")?renderGeneratorHistory(cycle,technical):null;
   if(solar)technical.appendChild(element("h2","","Останні параметри · Deye №"+state.selectedSlotNo));
   const historyKnown=new Set(known);
@@ -4231,7 +4315,7 @@ async function renderGroup(groups, title, cycle) {
   filter();
   function repaintDiagnostics(data){
     if(!inverter||!current(cycle)||!list.isConnected)return;
-    diagnosticData=data;diagnosticCatalog=inverterDiagnosticCatalog(data,inverterSlot);lastDiagnosticRead=Date.now();
+    diagnosticData=data;diagnosticCatalog=inverterDiagnosticCatalog(data,inverterSlot);lastDiagnosticRead=Date.now();lossesPaint?.(data);
     for(const {metric,row} of entries)if(Object.hasOwn(INVERTER_DIAGNOSTICS,metric.key))paintCatalog(metric,row,values[metric.key]);
     for(const [key,{metric,tile}] of liveTiles)if(Object.hasOwn(INVERTER_DIAGNOSTICS,key))paintHighlight(metric,tile,catalogRecord(key,values[key]));
     identityPaint?.();draw();
