@@ -34,6 +34,60 @@
     inverter_relay:["p3_0148","mask",[552]],inverter_alarm:["p3_0151","mask",[553,554]],
     inverter_fault:["p3_0152","mask",[555,556,557,558]]
   });
+  // Device Alarm spans registers 553-554. Word 553 is the high word in
+  // the combined mask; these labels follow the P3 community decoder and need
+  // model-specific verification before being treated as authoritative.
+  const INVERTER_WARNING_BITS=Object.freeze({
+    14:{register:554,label:"Втрачено зв’язок із BMS"},
+    15:{register:554,label:"Втрачено зв’язок між паралельними інверторами"},
+    17:{register:553,label:"Попередження вентилятора"},
+    18:{register:553,label:"Неправильне чергування фаз"}
+  });
+  // F-code descriptions and operator actions supplied from the inverter manual.
+  const INVERTER_FAULT_CODES=Object.freeze({
+    F01:["Зворотна полярність входу DC","Перевірити полярність входу сонячних панелей; якщо помилка лишається — звернутися до сервісу."],
+    F07:["Помилка запуску DC","Перевірити формування напруги шини від PV/АКБ; перезапустити інвертор, за потреби звернутися до сервісу."],
+    F13:["Зміна режиму роботи","Може виникнути під час зміни типу/частоти мережі або режиму без АКБ; зазвичай зникає автоматично. Якщо лишається — вимкнути AC/DC на хвилину та повторно ввімкнути."],
+    F15:["Програмне перевантаження струму AC","Перевірити, чи резервне та загальне навантаження в допустимих межах; перезапустити."],
+    F16:["Струм витоку AC","Перевірити заземлення PV; перезапустити систему 2–3 рази."],
+    F18:["Апаратне перевантаження струму AC","Перевірити потужність резервного та загального навантаження; перезапустити."],
+    F20:["Апаратне перевантаження струму DC","Перевірити з’єднання PV та АКБ; в автономному режимі зменшити навантаження; вимкнути AC/DC на хвилину й увімкнути знову."],
+    F21:["Надструм шини високої напруги","Перевірити струм PV і налаштування струму АКБ; перезапустити 2–3 рази."],
+    F22:["Аварійна зупинка","Інвертор вимкнений дистанційною системою керування."],
+    F23:["Короткочасний надструм витоку (GFCI)","Перевірити заземлення PV; перезапустити систему 2–3 рази."],
+    F24:["Низький опір ізоляції DC","Перевірити підключення PV та з’єднання PE інвертора із шиною заземлення."],
+    F26:["Розбалансування шини DC","Перевірити фазний дисбаланс навантаження та можливий витік DC; зачекати або перезапустити 2–3 рази."],
+    F29:["Помилка паралельної шини CAN","Перевірити кабелі паралельного зв’язку й адреси інверторів; під час запуску помилка може зникнути після переходу всіх пристроїв у ON."],
+    F34:["Перевантаження струму AC","Перевірити резервне навантаження та його допустиму потужність."],
+    F41:["Зупинка паралельної системи","Перевірити стан усіх інверторів; вимкнений інвертор у ланцюзі може спричинити F41 на інших."],
+    F42:["Низька напруга мережі AC","Перевірити напругу мережі та надійність підключення AC."],
+    F46:["Помилка резервної АКБ","Перевірити напругу, SOC і параметри кожної АКБ; параметри батарей мають збігатися."],
+    F47:["Завелика частота мережі AC","Перевірити частоту мережі та підключення AC."],
+    F48:["Замала частота мережі AC","Перевірити частоту мережі та підключення AC."],
+    F55:["Завелика напруга шини DC","Перевірити напругу АКБ і вхідну напругу PV."],
+    F56:["Замала напруга шини DC","Перевірити напругу АКБ і вхідну напругу PV."],
+    F58:["Помилка зв’язку з BMS","Перевірити зв’язок інвертора з BMS і параметр BMS_Err-Stop згідно з керівництвом."],
+    F62:["Зупинка через DRM S0","Перевірити, чи активована функція DRM."],
+    F63:["Дуговий пробій","Перевірити кабелі PV, усунути причину дуги та скинути помилку."],
+    F64:["Перегрів радіатора","Перевірити температуру довкілля; за керівництвом вимкнути інвертор на 10 хвилин і перезапустити."]
+  });
+  function inverterDiagnosticMessages(key,record){
+    if(!["inverter_alarm","inverter_fault"].includes(key)||!/^0x[0-9A-F]+$/.test(record?.raw_value||""))return null;
+    let mask;try{mask=BigInt(record.raw_value);}catch{return null;}
+    if(key==="inverter_alarm"){
+      const bits=Array.from({length:32},(_,i)=>i).filter(i=>(mask&(1n<<BigInt(i)))!==0n);
+      if(!bits.length)return [{title:"Активних попереджень немає."}];
+      return bits.map(bit=>{const item=INVERTER_WARNING_BITS[bit],register=bit>=16?553:554,localBit=bit>=16?bit-16:bit;
+        return item?{title:item.label,detail:"Регістр "+item.register+" · біт "+(item.register===553?bit-16:bit)+" · P3-карта, відповідність цій моделі потребує перевірки."}:
+          {title:"Невідомий прапорець",detail:"Регістр "+register+" · біт "+localBit+" · назву не підтверджено."};});
+    }
+    const bits=Array.from({length:64},(_,i)=>i).filter(i=>(mask&(1n<<BigInt(i)))!==0n);
+    if(!bits.length)return [{title:"Активних помилок немає."}];
+    return bits.map(bit=>{const code="F"+String(bit+1).padStart(2,"0"),item=INVERTER_FAULT_CODES[code],
+        register=555+3-Math.floor(bit/16),localBit=bit%16,where="Регістр "+register+" · біт "+localBit+" маски 555–558.";
+      return item?{title:code+" · "+item[0],detail:item[1]+" "+where}:
+        {title:code+" · код не описаний у довіднику",detail:where+" Опис і рішення ще не внесені."};});
+  }
   const INVERTER_LOSSES=new Set(["power_losses","total_losses_today","total_losses"]);
   const DIAGNOSTIC_STATES={fresh:"Актуальний архівний запис",archived:"Застарілий архівний запис",missing:"Немає запису",
     unverified:"Непідтверджений запис",ambiguous:"Неоднозначний запис",binding_mismatch:"Невідповідна прив’язка",
@@ -4131,6 +4185,17 @@ async function renderGroup(groups, title, cycle) {
       if(inverter&&!record&&((diagnosticKey&&["unverified","ambiguous","binding_mismatch","invalid_timestamp","invalid_value"].includes(diagnosticCatalog.states[k]))||
          INVERTER_LOSSES.has(k)&&supplied))row.dataset.availability="excluded";
       info.appendChild(element("small",inverter?"inverter-availability":"subtle",availabilityNames[row.dataset.availability]));}
+    const decodedMessages=inverterDiagnosticMessages(metric.key,record);
+    if(decodedMessages){
+      const decodeBox=element("details","equipment-error-decode"),first=decodedMessages[0];
+      const empty=decodedMessages.length===1&&!first?.detail&&first?.title?.startsWith("Активних ");
+      decodeBox.appendChild(element("summary","",empty?first.title:
+        "Розшифрування · "+decodedMessages.length+" активн. "+(metric.key==="inverter_alarm"?"попередж.":"помил.")));
+      if(!empty)for(const item of decodedMessages){
+        const line=element("p","subtle");line.textContent=item.title+(item.detail?" · "+item.detail:"");decodeBox.appendChild(line);
+      }
+      info.appendChild(decodeBox);
+    }
     const controller=historyController?.can(metric.key)?historyController:generatorHistory?.can(metric.key)?generatorHistory:null;
     if(controller){const chartButton=element("button","equipment-metric-graph rv7-range","Графік");
       chartButton.type="button";chartButton.setAttribute("aria-label","Графік · "+safeLabel);chartButton.onclick=()=>controller.show(metric.key);val.appendChild(chartButton);}
