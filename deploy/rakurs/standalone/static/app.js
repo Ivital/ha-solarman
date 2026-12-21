@@ -1986,7 +1986,7 @@ async function fetchParallelDevices(cycle,pairedRequested=state.route==="overvie
   // A snapshot is a single fresh read, not a client-side telemetry cache.
   if(snapshotSupported){
     try{
-      const snap=await api("/parallel/snapshot"+(pairedRequested?"?paired=1&mppt=1&generator=1"+(siteRequested?"&site=1":""):""));
+      const snap=await api("/parallel/snapshot"+(pairedRequested?"?paired=1&mppt=1&generator=1&diagnostics=1"+(siteRequested?"&site=1":""):""));
       if(!current(cycle))return null;
       if(snap.snapshot_api!==1||!Array.isArray(snap.devices))throw Error("Invalid snapshot");
       return normalizedTwinDevices(snap.devices).map(d=>({...d,values:d.values||{},

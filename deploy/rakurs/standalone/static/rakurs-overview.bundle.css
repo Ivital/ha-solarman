@@ -2889,3 +2889,16 @@ body[data-route=parallel] .pair-detail-reading small{color:var(--ux-muted);font-
 
 /* Keep MPPT history below both calendar and daily power chart. */
 body[data-route=pv] .solar-analysis>.solar-mppt-history{grid-column:1/-1}
+
+.rv7-monitor [data-node="bus"][data-status="on"] .rv7-monitor-hub{stroke:#159447}
+.rv7-monitor [data-node="bus"][data-status="on"] .rv7-monitor-hub-core{fill:#e7f8ed}
+.rv7-monitor [data-node="bus"][data-status="on"] .rv7-monitor-hub-status{fill:#087a35}
+.rv7-monitor [data-node="bus"][data-status="fault"] .rv7-monitor-hub{stroke:#d93025}
+.rv7-monitor [data-node="bus"][data-status="fault"] .rv7-monitor-hub-core{fill:#fff0ef}
+.rv7-monitor [data-node="bus"][data-status="fault"] .rv7-monitor-hub-status{fill:#c5221f}
+.rv7-monitor [data-node="bus"][data-status="alarm"] .rv7-monitor-hub{stroke:#c28a00}
+.rv7-monitor [data-node="bus"][data-status="alarm"] .rv7-monitor-hub-core{fill:#fff8db}
+.rv7-monitor [data-node="bus"][data-status="alarm"] .rv7-monitor-hub-status{fill:#865d00}
+.rv7-monitor [data-node="bus"][data-status="unknown"] .rv7-monitor-hub-status{fill:var(--v7-muted)}
+.rv7-monitor-hub-status{font-size:7px;font-weight:800;pointer-events:none}
+.rv7-holo .rv7-monitor-hub-status{font-size:13px}
