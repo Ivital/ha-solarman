@@ -435,7 +435,7 @@
 
   const paired=Boolean(snap.paired_mode||(Array.isArray(snap.devices)&&snap.devices.length>1));
 
-  const maxKw={pv:paired?52:26,grid:paired?40:20,battery:paired?40:20,load:paired?40:20};
+  const maxKw={pv:26,grid:20,battery:20,load:20};
 
   const svg=s("svg",{viewBox:"0 0 "+w+" "+h,class:"rv7-diagram rv7-monitor rv7-deye "+(mobile?"rv7-mobile":"rv7-desktop"),role:"group","aria-label":"Схема у стилі дисплея Deye: PV, мережа, АКБ, навантаження"});
 
