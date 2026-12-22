@@ -321,6 +321,26 @@ class PhaseQCompanionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             paired.capture_phase_q_span(self.db,self.devices,1,batch="v100q_"+"a"*32,deadline=104,start_deadline=105)
 
+    def test_deferred_phase_q_companions_respect_skew_and_deadline(self):
+        for device in self.devices:
+            device["timeout_ms"]=2500
+        def capture(config):
+            self.now+=0.45
+            return reply(config)
+        self.probe.side_effect=capture
+        report=paired.capture_paired_snapshot(self.db,self.devices,phase_q_deadline=None)
+        self.assertTrue(paired.complete_report(report))
+        self.assertNotIn("phase_q",report)
+        self.assertEqual(set(report["power_started"]),{1,2})
+        self.now=103.3
+        result=paired.capture_phase_q_companions(
+            self.db,self.devices,batch=report["batch"],
+            power_started=report["power_started"],deadline=108.0)
+        self.assertEqual(result,{1:"saved",2:"saved"})
+        payloads=[c.args[1] for c in self.persist.call_args_list]
+        self.assertEqual([p["poll_uid"] for p in payloads[4:]],
+                         [f'v100q_{report["batch"][6:]}_{n:02d}' for n in (1,2)])
+
 
 class PairedPriorityCreditTests(unittest.TestCase):
     def test_credit_exact_device_and_expiry(self):

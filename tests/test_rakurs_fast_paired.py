@@ -122,7 +122,9 @@ class FastPairedTests(unittest.TestCase):
 
     def test_phase_q_uses_only_remaining_fast_interval_budget(self):
         scheduler=worker.FastPairedScheduler(10)
-        report=dict(state="complete",layout="wide_v100",attempted=4,saved=4,good=4)
+        batch="v100p_"+"a"*32
+        report=dict(state="complete",layout="wide_v100",attempted=4,saved=4,good=4,
+                    batch=batch,power_started={1:100.0,2:100.6})
         with (
             patch.dict(os.environ,{"RAKURS_PAIRED_COUNTERS_APPROVED":"YES"}),
             patch.object(worker.time,"monotonic",side_effect=lambda:self.now),
@@ -130,8 +132,10 @@ class FastPairedTests(unittest.TestCase):
             patch.object(paired,"capture_paired_snapshot",return_value=report) as capture,
         ):
             scheduler.tick_power(self.db,independent=True)
-            # two seconds normal reserve plus two one-second counter timeouts
-            self.assertEqual(capture.call_args.kwargs["phase_q_deadline"],106)
+            self.assertIsNone(capture.call_args.kwargs["phase_q_deadline"])
+            self.assertEqual(scheduler._pending_phase_q[1],batch)
+            self.assertEqual(scheduler._pending_phase_q[3],108)
+            self.assertEqual(scheduler._pending_phase_q[4],(1,2))
             self.assertEqual(scheduler.next_due,110)
             self.assertEqual(set(scheduler.power_credits),{1,2})
 

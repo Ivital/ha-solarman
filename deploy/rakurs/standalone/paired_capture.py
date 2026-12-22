@@ -141,7 +141,7 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False, hour
                 return finish("transport_deferred")
             report["attempted"] += 1
             try:
-                if phase_q and (address, count)==WIDE_SPANS[0]:
+                if wide and not counters and (address, count)==WIDE_SPANS[0]:
                     power_started[did]=monotonic()
                 options={"counter_snapshot":True} if counters else {}
                 payload = poll_probe(dict(device, function_code=3,
@@ -190,16 +190,12 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False, hour
             report["good"] += 1
     # These requests have their own physical UIDs and report; their outcome
     # must not redefine the completed power/BMS batch or its credits.
+    if wide and not counters and len(power_started)==2:
+        report["power_started"]=dict(power_started)
     if phase_q:
-        report["phase_q"]={}
-        for did in (1,2):
-            # The archive timestamp denotes request start, not completion.
-            # Do not subtract a full transport timeout from the allowed
-            # timestamp skew. Reserve it against the separate scheduler
-            # completion budget, keeping both limits independently strict.
-            report["phase_q"][did]=capture_phase_q_span(
-                db,devices,did,batch=batch,deadline=min(deadline,phase_q_deadline),
-                start_deadline=power_started[did]+PHASE_Q_MAX_SKEW,heartbeat=heartbeat)
+        report["phase_q"]=capture_phase_q_companions(
+            db,devices,batch=batch,power_started=power_started,
+            deadline=min(deadline,phase_q_deadline),heartbeat=heartbeat)
     return finish("complete")
 
 # Existing short, commissioned FC03 reads cover all thirteen identity words.
@@ -235,6 +231,20 @@ def capture_phase_q_span(db,devices,slot,*,batch,deadline,start_deadline,heartbe
     uid=f"v100q_{batch[6:]}_{slot:02d}"
     return _capture_single_span(db,devices,slot,*PHASE_Q_SPAN,heartbeat=heartbeat,
                                 deadline=deadline,start_deadline=start_deadline,poll_uid=uid)
+
+
+def capture_phase_q_companions(db,devices,*,batch,power_started,deadline,slots=(1,2),heartbeat=None):
+    """Capture bounded FC03 phase-Q companions for eligible slots after core capture."""
+    phase_q={}
+    for did in slots:
+        # The archive timestamp denotes request start, not completion.
+        # Do not subtract a full transport timeout from the allowed
+        # timestamp skew. Reserve it against the separate scheduler
+        # completion budget, keeping both limits independently strict.
+        phase_q[did]=capture_phase_q_span(
+            db,devices,did,batch=batch,deadline=deadline,
+            start_deadline=power_started[did]+PHASE_Q_MAX_SKEW,heartbeat=heartbeat)
+    return phase_q
 
 
 def _capture_single_span(db,devices,slot,address,count,*,heartbeat=None,recovery=False,
