@@ -620,12 +620,9 @@ class FastPairedScheduler:
         self._pending_phase_q=None
         if pending is None or not self.interval or persistent_rtu.quarantined():
             return None
-        expected,batch,power_started,deadline,slots,prev_deadline=pending
-        if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
-            if self.counter_next_due<=time.monotonic():
-                return None
-            deadline=min(deadline,self.counter_next_due)
-        if prev_deadline is not None and deadline<=prev_deadline:
+        expected,batch,power_started,deadline,slots=pending
+        if (os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES"
+                and self.counter_next_due<=time.monotonic()):
             return None
         from .paired_capture import approved, wide_approved, pair_identity, capture_phase_q_companions
         if not approved():
@@ -661,17 +658,14 @@ class FastPairedScheduler:
         # Optional Q companions use the existing commissioned short-read
         # range and only leftover time after the unmodified core batch.
         # Preserve the ordinary two-second background opportunity. When the
-        # counter lane is due (now or mid-batch), run counters first and
-        # attempt deferred Q only with the actual remaining budget.
+        # counter lane is already due at tick start, run counters first and
+        # attempt deferred Q with the actual remaining budget. Do not clip
+        # phase_q_deadline to a future counter_next_due, which creates a
+        # timeout-reserve dead zone when counters are 1.5-4.5s ahead.
         base_phase_q_deadline=started+self.interval-2.0
-        defer_phase_q=False
-        phase_q_deadline=base_phase_q_deadline
-        if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
-            if self.counter_next_due<=started:
-                defer_phase_q=True
-                phase_q_deadline=None
-            else:
-                phase_q_deadline=min(phase_q_deadline,self.counter_next_due)
+        defer_phase_q=(os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES"
+                       and self.counter_next_due<=started)
+        phase_q_deadline=None if defer_phase_q else base_phase_q_deadline
         try:
             report=capture_paired_snapshot(db,devices,heartbeat=lambda did: runtime(
                 db,"probing",device=did,attempt=True),phase_q_deadline=phase_q_deadline)
@@ -681,22 +675,13 @@ class FastPairedScheduler:
         if complete_report(report):
             if report.get("layout")=="wide_v100":
                 self.power_credits={ident[0]:(ident,started+self.interval) for ident in expected}
-                if (isinstance(report.get("batch"),str)
+                if (defer_phase_q and isinstance(report.get("batch"),str)
                         and isinstance(report.get("power_started"),dict)
                         and set(report["power_started"])=={1,2}):
-                    slots=()
-                    prev_deadline=None
-                    if defer_phase_q:
-                        slots=(1,2)
-                    elif phase_q_deadline is not None and phase_q_deadline<base_phase_q_deadline:
-                        pq=report.get("phase_q") or {}
-                        slots=tuple(d for d in (1,2) if pq.get(d)=="deadline")
-                        prev_deadline=phase_q_deadline
-                    if slots:
-                        from .paired_capture import MAX_SECONDS
-                        self._pending_phase_q=(
-                            expected,report["batch"],dict(report["power_started"]),
-                            min(started+MAX_SECONDS,base_phase_q_deadline),slots,prev_deadline)
+                    from .paired_capture import MAX_SECONDS
+                    self._pending_phase_q=(
+                        expected,report["batch"],dict(report["power_started"]),
+                        min(started+MAX_SECONDS,base_phase_q_deadline),(1,2))
             if not independent:
                 if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
                     self.tick_counters(db,devices)

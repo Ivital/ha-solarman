@@ -71,7 +71,7 @@ class CadenceTest(unittest.TestCase):
             ("counters",101.8,None),
             ("phase_q",103.0,108.0,(1,2),batch),
         ])
-        # Mid-batch counter_next_due: Q hits deadline inside power, then runs after counters.
+        # Future counter_next_due that elapses mid-batch keeps full Q budget and runs counters right after.
         events.clear()
         self.clock[0]=200.0
         scheduler.next_due=200.0
@@ -84,14 +84,13 @@ class CadenceTest(unittest.TestCase):
             self.clock[0]+=2.0
             return dict(layout="wide_v100",state="complete",attempted=4,saved=4,good=4,
                         batch=batch,power_started={1:200.0,2:200.6},
-                        phase_q={1:"deadline",2:"deadline"})
+                        phase_q={1:"saved",2:"saved"})
         with patch.object(pc,"capture_paired_snapshot",side_effect=capture_mid), \
              patch.object(pc,"capture_phase_q_companions",side_effect=companions):
             scheduler.tick(None)
         self.assertEqual(events,[
-            ("power",200.0,201.9),
+            ("power",200.0,208.0),
             ("counters",202.0,None),
-            ("phase_q",203.0,208.0,(1,2),batch),
         ])
         # If counters quarantine the RTU bus, deferred phase Q must not run.
         self.clock[0]=300.0
@@ -110,13 +109,14 @@ class CadenceTest(unittest.TestCase):
             scheduler.tick(None)
         comp2.assert_not_called()
 
-    def test_phase_q_yields_to_future_counter_deadline(self):
+    def test_phase_q_keeps_interval_budget_when_counter_is_in_future(self):
         scheduler=pw.FastPairedScheduler(10)
         scheduler.counter_next_due=104
         good=dict(layout="wide_v100",state="complete",attempted=4,saved=4,good=4)
         with patch.object(pc,"capture_paired_snapshot",return_value=good) as capture:
             scheduler.tick_power(None,independent=True)
-            self.assertEqual(capture.call_args.kwargs["phase_q_deadline"],104)
+            self.assertEqual(capture.call_args.kwargs["phase_q_deadline"],108)
+            self.assertIsNone(scheduler._pending_phase_q)
             self.assertEqual(set(scheduler.power_credits),{1,2})
 
     def test_failed_power_prevents_counter_even_when_due(self):
