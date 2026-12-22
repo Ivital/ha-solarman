@@ -431,7 +431,7 @@
  }
  function deyeDiagram(snap,onDetails,mobile){
 
-  const w=mobile?380:640,h=340,sc=mobile?.84:1,hx=w/2,hy=170,hubR=mobile?28:34;
+  const w=mobile?340:640,h=mobile?300:340,sc=mobile?.96:1,hx=w/2,hy=mobile?150:170,hubR=mobile?32:34;
 
   const paired=Boolean(snap.paired_mode||(Array.isArray(snap.devices)&&snap.devices.length>1));
 
@@ -453,13 +453,13 @@
 
   const paths=mobile?[
 
-   ["pv","M 122 86 H 146 V 162 H 158",pvReading,pvReading?.valid&&pvReading.number>=.05?"forward":"none"],
+   ["pv","M 111 66 H 124 V 142 H 135",pvReading,pvReading?.valid&&pvReading.number>=.05?"forward":"none"],
 
-   ["grid","M 258 86 H 234 V 162 H 222",gridReading,gridEx==="export"?"reverse":gridEx==="import"?"forward":"none"],
+   ["grid","M 229 66 H 216 V 142 H 205",gridReading,gridEx==="export"?"reverse":gridEx==="import"?"forward":"none"],
 
-   ["battery","M 158 178 H 146 V 254 H 122",batReading,batEx==="discharge"?"reverse":batEx==="charge"?"forward":"none"],
+   ["battery","M 135 158 H 124 V 224 H 111",batReading,batEx==="discharge"?"reverse":batEx==="charge"?"forward":"none"],
 
-   ["load","M 222 178 H 234 V 254 H 258",loadReading,loadReading?.valid&&Math.abs(loadReading.number)>=.05?"forward":"none"]
+   ["load","M 205 158 H 216 V 224 H 229",loadReading,loadReading?.valid&&Math.abs(loadReading.number)>=.05?"forward":"none"]
 
   ]:[
 
@@ -511,13 +511,13 @@
 
   const dials=[
 
-   {id:"pv1",key:"pv",x:mobile?76:145,y:mobile?86:92,r:pvReading,max:maxKw.pv,label:"PV"},
+   {id:"pv1",key:"pv",x:mobile?64:145,y:mobile?66:92,r:pvReading,max:maxKw.pv,label:"PV"},
 
-   {id:"grid",key:"grid",x:mobile?304:495,y:mobile?86:92,r:gridReading,max:maxKw.grid,label:"Мережа"},
+   {id:"grid",key:"grid",x:mobile?276:495,y:mobile?66:92,r:gridReading,max:maxKw.grid,label:"Мережа"},
 
-   {id:"battery",key:"battery",x:mobile?76:145,y:mobile?254:248,r:batReading,max:maxKw.battery,label:"АКБ",soc:socReading},
+   {id:"battery",key:"battery",x:mobile?64:145,y:mobile?224:248,r:batReading,max:maxKw.battery,label:"АКБ",soc:socReading},
 
-   {id:"load",key:"load",x:mobile?304:495,y:mobile?254:248,r:loadReading,max:maxKw.load,label:"Навантаження"}
+   {id:"load",key:"load",x:mobile?276:495,y:mobile?224:248,r:loadReading,max:maxKw.load,label:"Навантаження"}
 
   ];
 
@@ -555,7 +555,7 @@
 
   for(const d of dials){
 
-   const grp=s("g",{"data-node":d.id,role:"button",tabindex:"0",transform:"translate("+d.x+" "+d.y+") scale("+sc+")","aria-label":d.label+(d.r?.valid?": "+d.r.number.toFixed(2)+" кВт":"")});
+   const grp=s("g",{"data-node":d.id,role:"button",tabindex:"0",transform:"translate("+d.x+" "+d.y+") scale("+sc+")","aria-label":d.label+(d.r?.valid?": "+d.r.number.toFixed(3)+" кВт":"")});
 
    grp.appendChild(s("circle",{cx:0,cy:0,r:54,fill:"transparent","pointer-events":"all"}));
 
@@ -567,13 +567,13 @@
 
    drawIcon(grp,d.key,d.soc);
 
-   grp.appendChild(s("text",{x:-42,y:47,"text-anchor":"middle",class:"rv7-deye-bound"},"0"));
+   grp.appendChild(s("text",{x:-46,y:48,"text-anchor":"middle",class:"rv7-deye-bound"},"0"));
 
-   grp.appendChild(s("text",{x:42,y:47,"text-anchor":"middle",class:"rv7-deye-bound"},String(d.max)));
+   grp.appendChild(s("text",{x:46,y:48,"text-anchor":"middle",class:"rv7-deye-bound"},String(d.max)));
 
-   grp.appendChild(s("text",{x:0,y:44,"text-anchor":"middle",class:"rv7-deye-kw"},d.r?.valid?d.r.number.toFixed(2):"—"));
+   grp.appendChild(s("text",{x:0,y:45,"text-anchor":"middle",class:"rv7-deye-kw"},d.r?.valid?d.r.number.toFixed(3):"—"));
 
-   grp.appendChild(s("text",{x:0,y:56,"text-anchor":"middle",class:"rv7-deye-unit"},"kW"));
+   grp.appendChild(s("text",{x:0,y:58,"text-anchor":"middle",class:"rv7-deye-unit"},"kW"));
 
    activate(grp,d.id);svg.appendChild(grp);
 

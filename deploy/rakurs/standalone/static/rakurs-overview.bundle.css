@@ -2905,41 +2905,51 @@ body[data-route=pv] .solar-analysis>.solar-mppt-history{grid-column:1/-1}
 
 .rv7-deye{background:var(--v7-surface,#f5f9f6);border-radius:14px}
 
-.rv7-deye-arc-bg{fill:none;stroke:#2b2f33;stroke-width:7;stroke-linecap:butt}
+.rv7-deye-arc-bg{fill:none;stroke:#24292e;stroke-width:7.5;stroke-linecap:butt}
 
 [data-theme="dark"] .rv7-deye-arc-bg{stroke:#4b5563}
 
-.rv7-deye-arc-val{fill:none;stroke:#1fb848;stroke-width:7;stroke-linecap:butt;transition:stroke-dasharray .35s ease}
+.rv7-deye-arc-val{fill:none;stroke:#19b846;stroke-width:7.5;stroke-linecap:butt;transition:stroke-dasharray .35s ease}
 
-.rv7-deye-icon-stroke{fill:none;stroke:#2b2f33;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rv7-deye-icon-stroke{fill:none;stroke:#1f2428;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 
-.rv7-deye-icon-fill{fill:#2b2f33}
+.rv7-deye-icon-fill{fill:#1f2428}
 
-[data-theme="dark"] .rv7-deye-icon-stroke{stroke:#dbe4ee}
+[data-theme="dark"] .rv7-deye-icon-stroke{stroke:#e2e8f0}
 
-[data-theme="dark"] .rv7-deye-icon-fill{fill:#dbe4ee}
+[data-theme="dark"] .rv7-deye-icon-fill{fill:#e2e8f0}
 
-.rv7-deye-soc{font-size:15px;font-weight:800;fill:#159447}
+.rv7-deye-soc{font-size:16px;font-weight:800;fill:#0f8a3e}
 
-.rv7-deye-kw{font-size:16px;font-weight:800;fill:#159447;font-variant-numeric:tabular-nums}
+.rv7-deye-kw{font-size:16px;font-weight:800;fill:#0f8a3e;font-variant-numeric:tabular-nums}
 
-.rv7-deye-unit{font-size:10px;font-weight:700;fill:var(--v7-muted,#5c6873)}
+.rv7-mobile.rv7-deye .rv7-deye-kw{font-size:17px}
 
-.rv7-deye-bound{font-size:11px;font-weight:700;fill:var(--v7-muted,#5c6873)}
+[data-theme="dark"] .rv7-deye-soc,[data-theme="dark"] .rv7-deye-kw{fill:#34d369}
 
-.rv7-deye-wire{fill:none;stroke:#7c8791;stroke-width:1.6;stroke-dasharray:2 4;opacity:.75}
+.rv7-deye-unit{font-size:11px;font-weight:700;fill:#334155}
 
-.rv7-deye-wire.is-active{stroke:#1fb848;opacity:1}
+.rv7-deye-bound{font-size:11.5px;font-weight:700;fill:#334155}
+
+[data-theme="dark"] .rv7-deye-unit,[data-theme="dark"] .rv7-deye-bound{fill:#94a3b8}
+
+.rv7-deye-wire{fill:none;stroke:#64748b;stroke-width:2;stroke-dasharray:2.5 4.5;opacity:.75}
+
+.rv7-deye-wire.is-active{stroke:#19b846;opacity:1}
 
 .rv7-deye-track{fill:none;stroke:transparent;stroke-width:1}
 
-.rv7-deye-dots circle{fill:#1fb848}
+.rv7-deye-dots{filter:none}
 
-.rv7-deye-arrow{fill:#7c8791}
+.rv7-deye-dots path,.rv7-deye-dots line,.rv7-deye-dots polyline{display:none}
 
-.rv7-deye-arrow.is-active{fill:#1fb848}
+.rv7-deye-dots circle{fill:#19b846;stroke:none;filter:none;opacity:1}
 
-.rv7-deye-hub{fill:var(--v7-surface,#f5f9f6);stroke:#159447;stroke-width:3.5}
+.rv7-deye-arrow{fill:#64748b}
+
+.rv7-deye-arrow.is-active{fill:#19b846}
+
+.rv7-deye-hub{fill:var(--v7-surface,#f5f9f6);stroke:#159447;stroke-width:3.8}
 
 .rv7-deye [data-node="bus"][data-status="fault"] .rv7-deye-hub{stroke:#d93025}
 
@@ -2947,9 +2957,13 @@ body[data-route=pv] .solar-analysis>.solar-mppt-history{grid-column:1/-1}
 
 .rv7-deye [data-node="bus"][data-status="unknown"] .rv7-deye-hub{stroke:var(--v7-muted,#7c8791)}
 
-.rv7-deye-hub-id{font-size:10px;font-weight:800;fill:var(--v7-muted,#475569)}
+.rv7-deye-hub-id{font-size:10.5px;font-weight:800;fill:#334155}
 
-.rv7-deye-hub-status{font-size:18px;font-weight:900;fill:#087a35}
+[data-theme="dark"] .rv7-deye-hub-id{fill:#cbd5e1}
+
+.rv7-deye-hub-status{font-size:19px;font-weight:900;fill:#087a35}
+
+[data-theme="dark"] .rv7-deye-hub-status{fill:#34d369}
 
 .rv7-deye [data-node="bus"][data-status="fault"] .rv7-deye-hub-status{fill:#c5221f}
 
