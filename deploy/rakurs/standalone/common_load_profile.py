@@ -589,6 +589,72 @@ def ct_signed_report(records,lo,hi,as_of):
             "wire_crc_replayed":False,"includes_all_voltage_states":True}
 
 
+def paired_ct_signed_report(slot1_records,slot2_records,lo,hi,as_of):
+    """Pairwise sum of native signed External CT W across Deye #1 + Deye #2 by shared batch."""
+    import re
+    if not lo<hi<=lo+timedelta(hours=7):
+        raise ValueError("Expected bounded local six-hour window")
+    end=max(lo,min(hi,as_of))
+    def index_by_time(records,slot):
+        by_time={}
+        for t,v,uid in exact_phase_points(records,CT_FIELDS,lo,end,slot=slot):
+            if v is None or not uid:
+                by_time[t]=None
+                continue
+            by_time[t]=(tuple(D(str(x)) for x in v),uid)
+        return by_time
+    m1=index_by_time(slot1_records,1)
+    m2=index_by_time(slot2_records,2)
+    all_times=sorted(set(m1)|set(m2))
+    points=[]
+    for t in all_times:
+        e1=m1.get(t)
+        e2=m2.get(t)
+        if not e1 or not e2 or e1[1]!=e2[1] or not re.fullmatch(r"v100p_[0-9a-f]{32}",e1[1]):
+            points.append((t,None))
+            continue
+        p3=tuple(a+b for a,b in zip(e1[0][:3],e2[0][:3]))
+        points.append((t,(*p3,sum(p3,D(0)))))
+    names=("L1","L2","L3","total")
+    def sign(x):
+        return "positive" if x>0 else "negative" if x<0 else "zero"
+    result={name:{"counts":dict.fromkeys(("positive","negative","zero"),0),
+                  "min_w":None,"max_w":None,
+                  "endpoint_seconds":dict.fromkeys(("positive","negative","zero","transition"),0)}
+            for name in names}
+    accepted=0
+    mixed=0
+    for _,v in points:
+        if v is None:
+            continue
+        accepted+=1
+        mixed+=int(any(x<0 for x in v[:3]) and any(x>0 for x in v[:3]))
+        for name,x in zip(names,v):
+            r=result[name]
+            r["counts"][sign(x)]+=1
+            r["min_w"]=x if r["min_w"] is None else min(x,r["min_w"])
+            r["max_w"]=x if r["max_w"] is None else max(x,r["max_w"])
+    covered=D(0)
+    from .energy_integral_audit import seconds
+    for (a,v),(b,w) in zip(points,points[1:]):
+        if v is None or w is None or not timedelta(0)<b-a<=GRID_GAP:
+            continue
+        dt=seconds(b-a)
+        covered+=dt
+        for name,x,y in zip(names,v,w):
+            s=sign(x) if sign(x)==sign(y) else "transition"
+            r=result[name]["endpoint_seconds"]
+            r[s]+=dt
+    return {"method":CT_METHOD,"state":"available" if accepted else "unavailable",
+            "source_slot":1,"paired_slots":[1,2],"source_scope":"paired_external_ct",
+            "unit":"W","start":lo,"end":end,"elapsed_seconds":seconds(end-lo),
+            "supported_seconds":covered,"unsupported_seconds":seconds(end-lo)-covered,
+            "accepted_frames":accepted,"rejected_timestamps":len(points)-accepted,
+            "mixed_phase_frames":mixed,"max_gap_seconds":45,"phases":result,
+            "physical_direction_verified":False,"continuous_compliance_established":False,
+            "wire_crc_replayed":False,"includes_all_voltage_states":True}
+
+
 def read_ct_signed(open_db,devices,lo,hi):
     from .paired_snapshot import physical_pair
     pair=physical_pair(devices)
@@ -618,8 +684,10 @@ def read_ct_signed(open_db,devices,lo,hi):
                 calls+=1
                 cur.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(max(1,int(remaining*1000)))+") */ "+sql[7:],args)
                 return list(cur.fetchall())
-            data=grid_evidence_rows(query,pair[1]["serial_number"],lo,upper,fields=CT_FIELDS,addresses=CT_ADDRESSES,word_offsets=CT_WORD_OFFSETS)
-        report=ct_signed_report(data,lo,hi,now)
+            data1=grid_evidence_rows(query,pair[1]["serial_number"],lo,upper,fields=CT_FIELDS,addresses=CT_ADDRESSES,word_offsets=CT_WORD_OFFSETS,slot=1)
+            data2=grid_evidence_rows(query,pair[2]["serial_number"],lo,upper,fields=CT_FIELDS,addresses=CT_ADDRESSES,word_offsets=CT_WORD_OFFSETS,slot=2)
+            data=data1+data2
+        report=paired_ct_signed_report(data1,data2,lo,hi,now)
         report["archive_performance"]={"select_calls":calls,"rows":len(data),
             "unverified_rows":sum(r["frame_id"] is None for r in data),
             "elapsed_ms":round((monotonic()-began)*1000,2)}
