@@ -2523,7 +2523,8 @@ function phaseVectorPanel(container, report){
       rowLine("Повна S = U·I",fmt(s===null?null:s/1000,3,"кВА")));
     add(card,element("strong","","Фаза "+names[k]+" · L"+(k+1)),metrics);
     if(q===null&&finite(r.q_raw_s16))card.appendChild(element("small","subtle","Q raw S16: "+r.q_raw_s16+" · масштаб не підтверджено"));
-    if(r.direction==="unavailable"&&p!==null&&s!==null&&Math.abs(p)>s+Math.max(1,.005*s))
+    const pTol=Math.max(1,(report.power_source==="paired_external_ct_sum"?.025:.005)*s);
+    if(r.direction==="unavailable"&&p!==null&&s!==null&&Math.abs(p)>s+pTol)
       card.appendChild(element("small","subtle grid-phasor-inconsistent","|P| > U·I — кут і PF недоступні."));
     cards.appendChild(card);
   });
@@ -2545,12 +2546,15 @@ function phaseVectorPanel(container, report){
   }
   cards.appendChild(totals);
   add(container,layout);
+  const pp=report.p_pair;
+  if(report.scope==="grid"&&report.power_source==="paired_external_ct_sum"&&pp&&finite(pp.skew_seconds))
+    container.appendChild(element("p","subtle","P парно: Deye №1 + Deye №2 · кадр №"+pp.frame_id+" · Δt "+fmt(pp.skew_seconds,3,"с")+" · допуск |P| ≤ 1,025·S для несинхронної пари."));
   const q=report.q_report;
   if(q&&finite(q.skew_seconds))container.appendChild(element("p","subtle","Кадр Q: "+time(q.at)+" · №"+q.frame_id+
     " · Δt "+fmt(q.skew_seconds,3,"с")+(report.scope==="grid"?" · масштаб 10 вар підтверджено для суми MASTER; фази і знак не повірені.":" · 713–715, фізичний масштаб не підтверджено.")));
   else container.appendChild(element("p","subtle","Q: немає окремого підтвердженого кадру в межах ±5 с від вибраного виміру."));
   container.appendChild(element("p","subtle","Розрахункова діаграма: осі U — 0°/120°/240°, не виміряні кути. PF=P/S; без гармонічного аналізу це не обов’язково cos φ основної гармоніки. Звітний знак Q не є підтвердженим індуктивним/ємнісним напрямом."+
-    (report.scope==="grid"?" U — Grid, I/P — зовнішні CT MASTER після відгалуження КРП. Відповідність фазного Q цій межі не повірена.":" U/I/P — вихід обраного інвертора; Q не масштабується до незалежного підтвердження.")));
+    (report.scope==="grid"?(report.power_source==="paired_external_ct_sum"?" U — Grid, I — зовнішні CT MASTER, P — парна сума зовнішніх CT (Deye №1 + Deye №2) після відгалуження КРП. Відповідність фазного Q цій межі не повірена.":" U — Grid, I/P — зовнішні CT MASTER після відгалуження КРП. Відповідність фазного Q цій межі не повірена."):" U/I/P — вихід обраного інвертора; Q не масштабується до незалежного підтвердження.")));
 }
 
 async function renderGridDay(host,cycle,devices){

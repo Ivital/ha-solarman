@@ -809,6 +809,7 @@ def grid_day_records(query, device, lo, hi):
 # independent of the daily voltage cache and do not expand its wide SQL scan.
 PHASOR_METHOD = "selected_phase_vector_v1"
 PHASOR_Q_MAX_SKEW = 5
+PHASOR_PAIR_MAX_SKEW = 2
 
 def phase_vector_fields(scope):
     if scope == "grid":
@@ -886,7 +887,7 @@ def phase_vector_q(query, slot, stamp, scope):
                 phase_accuracy_verified=False,physical_polarity_verified=False)
 
 
-def phase_vector_values(row, q_report, scope):
+def phase_vector_values(row, q_report, scope, *, paired_power=False):
     """RMS S and signed PF are not displacement angle in distorted waveforms."""
     from math import acos, atan2, degrees, hypot, isfinite
     def number(key, low, high):
@@ -909,8 +910,10 @@ def phase_vector_values(row, q_report, scope):
         q=q_raw*10 if scope=="grid" and q_raw is not None else None
         pf=abs_angle=angle=None
         direction="unavailable"
-        # Permit only small RMS/rounding error, never force physically invalid P/S.
-        if s is not None and s>0 and p is not None and abs(p)<=s+max(1,0.005*s):
+        # Permit small RMS/rounding error (2.5% when summing non-simultaneous
+        # paired External CT power across both inverters), never force invalid P/S.
+        p_tol=max(1,(0.025 if paired_power and scope=="grid" else 0.005)*s) if s is not None else 0
+        if s is not None and s>0 and p is not None and abs(p)<=s+p_tol:
             pf=max(-1,min(1,p/s))
             abs_angle=degrees(acos(pf))
             direction="ambiguous"
@@ -931,7 +934,8 @@ def phase_vector_values(row, q_report, scope):
         values=[r[key] for r in phases]
         return sum(values) if None not in values else None
     p,s,q=total("p_w"),total("s_va"),total("q_var")
-    pf=p/s if p is not None and s and all(r["pf"] is not None or r["s_va"]==0 and r["p_w"]==0 for r in phases) and abs(p)<=s else None
+    total_tol=max(1,0.025*s) if paired_power and scope=="grid" and s else 0
+    pf=max(-1,min(1,p/s)) if p is not None and s and all(r["pf"] is not None or r["s_va"]==0 and r["p_w"]==0 for r in phases) and abs(p)<=s+total_tol else None
     return phases,dict(p_w=p,s_va=s,q_var=q,pf=pf,frequency_hz=number("hz",0,70))
 
 
@@ -969,18 +973,46 @@ def selected_phase_vector(db, devices, slot, scope, stamp, frame_id):
         observations=day_frames(query,slot,bindings,stamp,stamp+timedelta(microseconds=1),fields=fields)
         if len(observations)!=1:
             return base
-        row=next(iter(observations.values()))
+        batch,row=next(iter(observations.items()))
         if row["frame_id"]!=frame_id or row["observed_at_utc"]!=stamp:
             return base
+        p_pair=None
+        power_source="output_inverter" if scope=="output" else "master_external_ct_only"
+        if scope=="grid":
+            try:
+                pair_fields={k:fields[k] for k in ("p0","p1","p2")}
+                pair_bindings=day_bindings(query,pair[2],pair_fields)
+                for n in range(3):
+                    b=pair_bindings.get(pair_fields[f"p{n}"][0])
+                    if b is not None and parse_json(b["rule_json"]).get("word_order")!=[1,0]:
+                        raise ValueError("Unexpected power word order")
+                pair_obs=day_frames(query,2,pair_bindings,
+                                    stamp-timedelta(seconds=PHASOR_PAIR_MAX_SKEW),
+                                    stamp+timedelta(seconds=PHASOR_PAIR_MAX_SKEW),
+                                    fields=pair_fields)
+                row2=pair_obs.get(batch)
+                if row2 is not None and row2.get("observed_at_utc") is not None:
+                    skew=abs((row2["observed_at_utc"]-stamp).total_seconds())
+                    if (skew<=PHASOR_PAIR_MAX_SKEW
+                            and all(row.get(f"p{n}") is not None and row2.get(f"p{n}") is not None for n in range(3))):
+                        row=dict(row)
+                        for n in range(3):
+                            row[f"p{n}"]=row[f"p{n}"]+row2[f"p{n}"]
+                        p_pair=dict(frame_id=row2["frame_id"],at=row2["observed_at_utc"],
+                                    skew_seconds=skew,slots=[1,2])
+                        power_source="paired_external_ct_sum"
+            except (pymysql.MySQLError,ValueError,TypeError,KeyError,ArithmeticError,TimeoutError):
+                p_pair=None
         try:
             q_report=phase_vector_q(query,slot,stamp,scope)
         except (pymysql.MySQLError,ValueError,TypeError,KeyError,ArithmeticError,TimeoutError):
             q_report=None
-        phases,totals=phase_vector_values(row,q_report,scope)
+        phases,totals=phase_vector_values(row,q_report,scope,paired_power=p_pair is not None)
         if monotonic()-started>5:
             return base
         return dict(base,state="available" if any(r["u_v"] is not None or r["i_a"] is not None for r in phases) else "unavailable",
                     phases=phases,totals=totals,q_report=q_report,
+                    p_pair=p_pair,power_source=power_source,
                     scope_boundary_verified=False,angle_model="rms_and_native_q_estimate")
     finally:
         db.rollback()

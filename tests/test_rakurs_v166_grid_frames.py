@@ -190,3 +190,47 @@ class SelectedPhaseVector(unittest.TestCase):
             self.assertIsNone(ai.phase_vector_q(MagicMock(side_effect=[[f],raw]),1,stamp,"grid"))
         raw[1]["observed_at_utc"]=stamp+timedelta(microseconds=1)
         self.assertIsNone(ai.phase_vector_q(MagicMock(side_effect=[[f],raw]),1,stamp,"grid"))
+
+    def test_paired_grid_power_sum_and_tolerance(self):
+        # Real paired readings (21.12 13:04:30): L2/L3 exceed S by 1.0–1.6%.
+        row=dict(u0=229.7,i0=15.4175,p0=3479,u1=229.7,i1=15.0,p1=3481,u2=229.7,i2=14.9464,p2=3489,hz=50)
+        q={"raw_s16":[-47,-27,-39]}
+        phases_single,_=ai.phase_vector_values(row,q,"grid",paired_power=False)
+        self.assertEqual(phases_single[1]["direction"],"unavailable")
+        self.assertEqual(phases_single[2]["direction"],"unavailable")
+        phases,totals=ai.phase_vector_values(row,q,"grid",paired_power=True)
+        self.assertEqual([r["direction"] for r in phases],["native_q_provisional"]*3)
+        self.assertEqual(phases[1]["pf"],1)
+        self.assertEqual(totals["pf"],1)
+        # Still reject >2.5% excess even for paired grid.
+        bad=dict(row,p1=3600)
+        phases_bad,_=ai.phase_vector_values(bad,q,"grid",paired_power=True)
+        self.assertEqual(phases_bad[1]["direction"],"unavailable")
+
+    def test_selected_phase_vector_sums_paired_external_ct_without_doubling(self):
+        stamp=datetime(2026,12,22,15,4,41,690107)
+        stamp2=stamp+timedelta(seconds=0.55533)
+        row1=dict(frame_id=2242930,observed_at_utc=stamp,u0=222.3,i0=7.48,p0=999,
+                  u1=223.5,i1=2.40,p1=122,u2=230.3,i2=2.47,p2=231,hz=50.04)
+        row2=dict(frame_id=2242931,observed_at_utc=stamp2,p0=699,p1=307,p2=231)
+        q={"frame_id":2242934,"at":stamp+timedelta(seconds=1.889),"skew_seconds":1.889,"raw_s16":[-12,0,0]}
+        db=MagicMock()
+        with patch.object(ai,"physical_pair",return_value={1:{"id":1},2:{"id":2}}), \
+             patch.object(ai,"day_bindings",return_value={}), \
+             patch.object(ai,"day_frames",side_effect=[{"v100p_abc":row1},{"v100p_abc":row2}]), \
+             patch.object(ai,"phase_vector_q",return_value=q):
+            rep=ai.selected_phase_vector(db,[],1,"grid",stamp,2242930)
+        self.assertEqual(rep["power_source"],"paired_external_ct_sum")
+        self.assertEqual(rep["p_pair"]["frame_id"],2242931)
+        self.assertEqual(rep["phases"][0]["p_w"],1698)
+        self.assertEqual(rep["phases"][0]["direction"],"native_q_provisional")
+        self.assertAlmostEqual(rep["totals"]["p_w"],2589)
+        # Missing Deye#2 frame must keep MASTER-only P, never fabricate 2*P1.
+        with patch.object(ai,"physical_pair",return_value={1:{"id":1},2:{"id":2}}), \
+             patch.object(ai,"day_bindings",return_value={}), \
+             patch.object(ai,"day_frames",side_effect=[{"v100p_abc":row1},{}]), \
+             patch.object(ai,"phase_vector_q",return_value=q):
+            rep_single=ai.selected_phase_vector(db,[],1,"grid",stamp,2242930)
+        self.assertEqual(rep_single["power_source"],"master_external_ct_only")
+        self.assertIsNone(rep_single["p_pair"])
+        self.assertEqual(rep_single["phases"][0]["p_w"],999)
