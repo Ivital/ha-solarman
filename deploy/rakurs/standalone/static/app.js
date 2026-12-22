@@ -2091,7 +2091,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-96db550f866d5c90":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-70242907fa7b5b26":key==="archive"?"git-561edee1e14a7deb":key==="equipment"?"git-3e52273eecc7d715":key==="parallel"?"git-4489a667610e8a91":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-96db550f866d5c90":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-70242907fa7b5b26":key==="archive"?"git-561edee1e14a7deb":key==="equipment"?"git-41b3f375de31f9b7":key==="parallel"?"git-4489a667610e8a91":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -2437,4 +2437,5 @@ document.addEventListener?.("visibilitychange",()=>{if(metadataReady&&!document.
 boot();
 // An installable, network-only shell; never store authenticated telemetry.
 if(typeof navigator!=="undefined"&&navigator.serviceWorker&&window.isSecureContext){navigator.serviceWorker.register("/static/rakurs-sw.js",{scope:"/"}).catch(()=>{});}
+
 
