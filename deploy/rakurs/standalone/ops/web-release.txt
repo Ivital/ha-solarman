@@ -1,7 +1,10 @@
 base=39e4a518d6b1c5c84dbd680c3e2a0112c6219b45
+public_base=a9e6335d951d1f5162ac6326c690c4983d0d1fd0
 common_load_profile.py
 static/rakurs-equipment-routes.js
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
 static/app.js
+static/rakurs-mobile-nav-20261126.js
+static/rakurs-product-charts.js
 templates/index.html

@@ -42,7 +42,22 @@ load_plan(){
     BASE=${plan[0]#base=}
     sha_ok "$BASE"
     gituser merge-base --is-ancestor "$BASE" "$target"
-    FILES=("${plan[@]:1}")
+    SPLIT_PUBLIC_BASE=0
+    PUBLIC_BASE=$BASE
+    if [[ "${plan[1]}" == public_base=* ]]; then
+        PUBLIC_BASE=${plan[1]#public_base=}
+        sha_ok "$PUBLIC_BASE"
+        # Only the observed split installation is accepted. Do not make the
+        # public baseline a general way to bypass the normal release checks.
+        [[ "$BASE" == 39e4a518d6b1c5c84dbd680c3e2a0112c6219b45 &&
+           "$PUBLIC_BASE" == a9e6335d951d1f5162ac6326c690c4983d0d1fd0 ]] || { echo UNSUPPORTED_PUBLIC_BASELINE; return 1; }
+        gituser merge-base --is-ancestor "$PUBLIC_BASE" "$BASE"
+        FILES=("${plan[@]:2}")
+        [[ "${FILES[*]}" == "common_load_profile.py static/rakurs-equipment-routes.js static/app-parallel-twin-20261125.js static/app-stable-20261124.js static/app.js static/rakurs-mobile-nav-20261126.js static/rakurs-product-charts.js templates/index.html" ]] || { echo UNSUPPORTED_SPLIT_RELEASE_SCOPE; return 1; }
+        SPLIT_PUBLIC_BASE=1
+    else
+        FILES=("${plan[@]:1}")
+    fi
     # A failed import preparation advanced Git but left the live UI intact.
     # Recover the pinned import file list only for the subsequent chart release.
     # All private and public assets must still match the selected base exactly.
@@ -64,6 +79,7 @@ load_plan(){
             *) echo UNKNOWN_IMPORT_BASELINE; exit 1 ;;
         esac
     fi
+    if [[ "$SPLIT_PUBLIC_BASE" == 0 ]]; then PUBLIC_BASE=$BASE; fi
     MONITOR=0
     INCIDENT_STORE=0
     NEW_FILES=()
@@ -135,10 +151,20 @@ load_plan(){
             *) echo "UNSUPPORTED_WEB_FILE=$entry"; exit 1 ;;
         esac
         # Existing regular source files only, not additions, removals or renames.
-        [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'M\t'"$PREFIX/$entry" ]]
+        if [[ "$SPLIT_PUBLIC_BASE" == 1 && ( "$entry" == static/rakurs-mobile-nav-20261126.js || "$entry" == static/rakurs-product-charts.js ) ]]; then
+            # Those two assets are already current in the private tree, but
+            # their public copies still match PUBLIC_BASE.
+            [[ "$(gituser diff --name-status "$PUBLIC_BASE" "$BASE" -- "$PREFIX/$entry")" == $'M\t'"$PREFIX/$entry" ]]
+            [[ -z "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" ]]
+        else
+            [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'M\t'"$PREFIX/$entry" ]]
+        fi
         for change in "$BASE" "$target"; do
             [[ "$(gituser ls-tree "$change" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
         done
+        if [[ "$SPLIT_PUBLIC_BASE" == 1 && "$entry" == static/* ]]; then
+            [[ "$(gituser ls-tree "$PUBLIC_BASE" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
+        fi
     done
     [[ "$(printf '%s\n' "${FILES[@]}" | sort -u | wc -l)" -eq "${#FILES[@]}" ]]
     mapfile -t changed < <(gituser diff --name-only "$BASE" "$target")
@@ -239,6 +265,26 @@ load_plan(){
     [[ "$count" == 0 || "$count" == 3 ]]
 }
 
+prepare_public_asset(){
+    local f=$1
+    PUBLIC_SOURCE=$f
+    if [[ "$SPLIT_PUBLIC_BASE" == 1 ]]; then
+        PUBLIC_SOURCE=public/$f
+        mkdir -p "$WORK/base/$(dirname "$PUBLIC_SOURCE")" "$WORK/new/$(dirname "$PUBLIC_SOURCE")" || return 1
+        gituser show "$PUBLIC_BASE:$PREFIX/$f" > "$WORK/base/$PUBLIC_SOURCE" || return 1
+        cp -- "$WORK/new/$f" "$WORK/new/$PUBLIC_SOURCE" || return 1
+    fi
+}
+
+http_asset_path(){
+    local version=$1 name=$2
+    if [[ "$SPLIT_PUBLIC_BASE" == 1 && "$version" == base ]]; then
+        printf '%s\n' "$WORK/base/public/static/$name"
+    else
+        printf '%s\n' "$WORK/$version/static/$name"
+    fi
+}
+
 # Read-only preflight for the exact Git manifest; no sudo, services or MySQL.
 if [[ "${1:-}" == --check-plan ]]; then
     [[ $# == 2 ]]
@@ -247,6 +293,7 @@ if [[ "${1:-}" == --check-plan ]]; then
     REPO=$(git rev-parse --show-toplevel)
     gituser(){ git -C "$REPO" "$@"; }
     load_plan "$EXPECTED"
+    if [[ "$SPLIT_PUBLIC_BASE" == 1 ]]; then echo "PUBLIC_BASE=$PUBLIC_BASE"; fi
     printf 'WEB_FILE=%s\n' "${FILES[@]}"
     if (("${#NEW_FILES[@]}")); then printf 'NEW_WEB_FILE=%s\n' "${NEW_FILES[@]}"; fi
     if (("${#PROXY_FILES[@]}")); then printf 'PROXY_TEMPLATE=%s\n' "${PROXY_FILES[@]}"; fi
@@ -389,7 +436,7 @@ verify_http(){
     local version=$1 f
     for f in "${ASSETS[@]}"; do
         https -f "https://$DOMAIN/static/$f" -o "$WORK/http.tmp" || return 1
-        cmp "$WORK/http.tmp" "$WORK/$version/static/$f" || return 1
+        cmp "$WORK/http.tmp" "$(http_asset_path "$version" "$f")" || return 1
         echo "HTTPS_MATCH=$f"
     done
 }
@@ -478,7 +525,8 @@ for f in "${FILES[@]}"; do
     case "$f" in
         static/*)
             name=${f#static/}
-            dst="${PUBLIC#/}/$name"; PATHS+=("$dst"); SOURCE[$dst]=$f
+            prepare_public_asset "$f"
+            dst="${PUBLIC#/}/$name"; PATHS+=("$dst"); SOURCE[$dst]=$PUBLIC_SOURCE
             ASSETS+=("$name")
             if [[ "$f" == *.js ]]; then node --check "$WORK/new/$f"; fi ;;
         *.py)
