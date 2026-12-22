@@ -17,7 +17,7 @@ const views = [
   ["registers", "Регістри V105.3", "▥"],
   ["system", "Система", "⚙"],
   ["settings", "Керування", "⚙"],
-  ["jsonl-review", "Імпорт даних", "⇧"]
+  ["jsonl-review", "Імпорт даних", "↓"]
 ];
 const localDeviceRoute=route=>["pv","inverter","history","modbus"].includes(route);
 const state = { catalog: null, status: null, verified: [], route: "overview", cycle: 0,
@@ -338,7 +338,8 @@ function updateConnection(connected) {
   node.title = connected ? "Працює база MySQL, а не обов’язково зв’язок із Deye" : "MySQL недоступна";
   node.replaceChildren();
   add(node, element("i", ""), document.createTextNode(connected ? "MySQL доступна" : "MySQL недоступна"));
-  document.getElementById("updated").textContent = "З’єднання перевірено: " + time(new Date().toISOString());
+  const checkedAt = new Date().toISOString();
+  document.getElementById("updated").textContent = "З’єднання перевірено: " + (window.RakursV7Model?.uiTime ? window.RakursV7Model.uiTime(checkedAt) : time(checkedAt));
 }
 function planCount() {
   return state.catalog ? state.catalog.all_metric_count : 0;
@@ -2090,7 +2091,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-96db550f866d5c90":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-70242907fa7b5b26":key==="archive"?"git-561edee1e14a7deb":key==="equipment"?"git-873db0d4d96a7f4a":key==="parallel"?"git-4489a667610e8a91":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-96db550f866d5c90":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-70242907fa7b5b26":key==="archive"?"git-561edee1e14a7deb":key==="equipment"?"git-3e52273eecc7d715":key==="parallel"?"git-4489a667610e8a91":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -2419,7 +2420,15 @@ async function boot() {
   await render();
   bootPair=null;
   bootStatus=null;
-  if(typeof window.setInterval==="function")window.setInterval(refreshOverviewInPlace,30000);
+  async function refreshConnectionStatus(){
+    const cycle=state.cycle;
+    if(state.renderBusyCycle===cycle||state.autoBusyCycle===cycle||state.route==="overview"||document.hidden)return;
+    state.autoBusyCycle=cycle;
+    try{const nextStatus=await api("/status");if(!current(cycle))return;if(nextStatus)state.status=nextStatus;updateConnection(nextStatus!==null);}
+    catch(_error){if(current(cycle))updateConnection(false);}
+    finally{if(state.autoBusyCycle===cycle)state.autoBusyCycle=null;}
+  }
+  if(typeof window.setInterval==="function")window.setInterval(()=>{refreshOverviewInPlace();refreshConnectionStatus();},30000);
 }
 window.addEventListener("hashchange", () => { window.scrollTo?.(0,0); if(metadataReady)return render(); });
 // Restoring browser visibility refreshes live Overview without resetting the

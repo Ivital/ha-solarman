@@ -27,7 +27,7 @@
   ];
   const routeMap = new Map(groups.flatMap(group => group[1]).map(item => [item[0], item]));
   // Entry is in authenticated settings; do not add to the public mobile list.
-  routeMap.set("jsonl-review",["jsonl-review","Імпорт даних","⇧"]);
+  routeMap.set("jsonl-review",["jsonl-review","Імпорт даних","↓"]);
   const quickRoutes = new Set(["overview","parallel","pv","history"]);
   function routeOf(hash) {
     const key = String(hash || "").replace(/^#\/?/, "").split(/[/?]/)[0];
