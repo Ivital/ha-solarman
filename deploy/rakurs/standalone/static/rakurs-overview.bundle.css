@@ -2901,8 +2901,6 @@ body[data-route=pv] .solar-analysis>.solar-mppt-history{grid-column:1/-1}
 .rv7-monitor [data-node="bus"][data-status="unknown"] .rv7-monitor-hub-status{fill:var(--v7-muted)}
 .rv7-monitor-hub-status{font-size:7px;font-weight:800;pointer-events:none}
 .rv7-holo .rv7-monitor-hub-status{font-size:13px}
-
-
 /* Deye LCD style overview diagram */
 
 .rv7-deye{background:var(--v7-surface,#f5f9f6);border-radius:14px}
@@ -2956,4 +2954,3 @@ body[data-route=pv] .solar-analysis>.solar-mppt-history{grid-column:1/-1}
 .rv7-deye [data-node="bus"][data-status="fault"] .rv7-deye-hub-status{fill:#c5221f}
 
 .rv7-deye [data-node="bus"][data-status="alarm"] .rv7-deye-hub-status{fill:#865d00}
-
