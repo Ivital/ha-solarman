@@ -590,31 +590,38 @@ def ct_signed_report(records,lo,hi,as_of):
 
 
 def paired_ct_signed_report(slot1_records,slot2_records,lo,hi,as_of):
-    """Pairwise sum of native signed External CT W across Deye #1 + Deye #2 by shared batch."""
-    import re
+    """Pair complete reports by batch while preserving invalid-sample barriers."""
+    from collections import defaultdict
     if not lo<hi<=lo+timedelta(hours=7):
         raise ValueError("Expected bounded local six-hour window")
     end=max(lo,min(hi,as_of))
-    def index_by_time(records,slot):
-        by_time={}
+    max_skew=timedelta(seconds=2)
+    batches=defaultdict(lambda: {1:[],2:[]})
+    timeline={}
+    def mark(t,value):
+        # Simultaneous conflicting observations are always an unknown barrier.
+        if t in timeline:
+            timeline[t]=None
+        else:
+            timeline[t]=value
+    for slot,records in ((1,slot1_records),(2,slot2_records)):
         for t,v,uid in exact_phase_points(records,CT_FIELDS,lo,end,slot=slot):
-            if v is None or not uid:
-                by_time[t]=None
-                continue
-            by_time[t]=(tuple(D(str(x)) for x in v),uid)
-        return by_time
-    m1=index_by_time(slot1_records,1)
-    m2=index_by_time(slot2_records,2)
-    all_times=sorted(set(m1)|set(m2))
-    points=[]
-    for t in all_times:
-        e1=m1.get(t)
-        e2=m2.get(t)
-        if not e1 or not e2 or e1[1]!=e2[1] or not re.fullmatch(r"v100p_[0-9a-f]{32}",e1[1]):
-            points.append((t,None))
-            continue
-        p3=tuple(a+b for a,b in zip(e1[0][:3],e2[0][:3]))
-        points.append((t,(*p3,sum(p3,D(0)))))
+            if v is None or uid is None:
+                mark(t,None)
+            else:
+                batches[uid][slot].append((t,v))
+    for members in batches.values():
+        first,second=members[1],members[2]
+        if len(first)==len(second)==1 and abs(first[0][0]-second[0][0])<=max_skew:
+            t1,v1=first[0]
+            t2,v2=second[0]
+            p3=tuple(a+b for a,b in zip(v1[:3],v2[:3]))
+            # A pair is available only at its later observation time.
+            mark(max(t1,t2),(*p3,sum(p3,D(0))))
+        else:
+            for t,_ in first+second:
+                mark(t,None)
+    points=sorted(timeline.items())
     names=("L1","L2","L3","total")
     def sign(x):
         return "positive" if x>0 else "negative" if x<0 else "zero"
@@ -651,6 +658,7 @@ def paired_ct_signed_report(slot1_records,slot2_records,lo,hi,as_of):
             "supported_seconds":covered,"unsupported_seconds":seconds(end-lo)-covered,
             "accepted_frames":accepted,"rejected_timestamps":len(points)-accepted,
             "mixed_phase_frames":mixed,"max_gap_seconds":45,"phases":result,
+            "pair_max_skew_seconds":2,"pair_time":"later_observation",
             "physical_direction_verified":False,"continuous_compliance_established":False,
             "wire_crc_replayed":False,"includes_all_voltage_states":True}
 
@@ -1097,3 +1105,4 @@ def read_phase_history(open_db,devices,lo,hi):
     finally:
         try:db.rollback()
         finally:db.close()
+
