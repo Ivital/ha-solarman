@@ -1471,7 +1471,7 @@
     return {
       hours:[1,3,6,12,24,72,168].includes(p.hours)?p.hours:24,
       motion:typeof p.motion==="boolean"?p.motion:true,
-      scene:["standard","holo"].includes(p.scene)?p.scene:"standard",
+      scene:["standard","holo","deye"].includes(p.scene)?p.scene:"standard",
       overlaySoc:p.overlaySoc===true,chartFirst:p.chartFirst===true,mobileKpis:p.mobileKpis===true,
       seriesVersion:4,series:visible,
       kpiOrder:[...order,...OVERVIEW_KPIS.filter(k=>!order.includes(k))],

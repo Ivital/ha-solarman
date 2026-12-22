@@ -429,7 +429,162 @@
   if(complete)return {state:"on",text:"ON",description:"Помилок інверторів немає"};
   return {state:"unknown",text:"—",description:"Немає свіжих даних про помилки обох інверторів"};
  }
+ function deyeDiagram(snap,onDetails,mobile){
+
+  const w=mobile?380:640,h=340,sc=mobile?.84:1,hx=w/2,hy=170,hubR=mobile?28:34;
+
+  const paired=Boolean(snap.paired_mode||(Array.isArray(snap.devices)&&snap.devices.length>1));
+
+  const maxKw={pv:paired?52:26,grid:paired?40:20,battery:paired?40:20,load:paired?40:20};
+
+  const svg=s("svg",{viewBox:"0 0 "+w+" "+h,class:"rv7-diagram rv7-monitor rv7-deye "+(mobile?"rv7-mobile":"rv7-desktop"),role:"group","aria-label":"Схема у стилі дисплея Deye: PV, мережа, АКБ, навантаження"});
+
+  const streams=[];svg.rakursStreams=streams;
+
+  const activate=(group,id)=>{const action=()=>onDetails(id,group);group.addEventListener("click",action);group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();action();}});};
+
+  const pv1=source(snap,"pv1"),pv2=source(snap,"pv2"),pvOverview=M.overviewReading(snap,"pv_power");
+
+  const pvReading=pvOverview?.valid?pvOverview:(pv1?.valid||pv2?.valid)?{valid:true,number:(pv1?.valid?pv1.number:0)+(pv2?.valid?pv2.number:0),unit:"кВт"}:null;
+
+  const gridReading=M.overviewReading(snap,"grid_power"),batReading=M.overviewReading(snap,"battery_power"),loadReading=M.overviewReading(snap,"load_power"),socReading=source(snap,"battery");
+
+  const gridEx=exchangeState(snap,"grid_power"),batEx=exchangeState(snap,"battery_power");
+
+  const paths=mobile?[
+
+   ["pv","M 122 86 H 146 V 162 H 158",pvReading,pvReading?.valid&&pvReading.number>=.05?"forward":"none"],
+
+   ["grid","M 258 86 H 234 V 162 H 222",gridReading,gridEx==="export"?"reverse":gridEx==="import"?"forward":"none"],
+
+   ["battery","M 158 178 H 146 V 254 H 122",batReading,batEx==="discharge"?"reverse":batEx==="charge"?"forward":"none"],
+
+   ["load","M 222 178 H 234 V 254 H 258",loadReading,loadReading?.valid&&Math.abs(loadReading.number)>=.05?"forward":"none"]
+
+  ]:[
+
+   ["pv","M 200 92 H 242 V 162 H 282",pvReading,pvReading?.valid&&pvReading.number>=.05?"forward":"none"],
+
+   ["grid","M 440 92 H 398 V 162 H 358",gridReading,gridEx==="export"?"reverse":gridEx==="import"?"forward":"none"],
+
+   ["battery","M 282 178 H 242 V 248 H 200",batReading,batEx==="discharge"?"reverse":batEx==="charge"?"forward":"none"],
+
+   ["load","M 358 178 H 398 V 248 H 440",loadReading,loadReading?.valid&&Math.abs(loadReading.number)>=.05?"forward":"none"]
+
+  ];
+
+  for(const [id,d,reading,direction] of paths){
+
+   const active=direction!=="none"&&snap.data_state==="live";
+
+   svg.appendChild(s("path",{d,class:"rv7-deye-wire"+(active?" is-active":""),"data-flow":id}));
+
+   const track=s("path",{d,class:"rv7-deye-track","data-motion":id,"data-direction":direction});svg.appendChild(track);
+
+   const dots=s("g",{class:"rv7-deye-dots","aria-hidden":"true","pointer-events":"none"});svg.appendChild(dots);
+
+   if(active){const appearance=M.flowAppearance(reading,direction)||{width:3,speed:1,count:1};streams.push({track,dots,appearance,direction,particles:null,path:d});}
+
+   const len=track.getTotalLength(),at=direction==="reverse"?4:Math.max(0,len-4),pt=track.getPointAtLength(at);
+
+   const a=track.getPointAtLength(Math.max(0,at-2)),b=track.getPointAtLength(Math.min(len,at+2));
+
+   const ang=Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI+(direction==="reverse"?180:0);
+
+   svg.appendChild(s("path",{d:"M -6 -4 L 2 0 L -6 4 L -3 0 Z",transform:"translate("+pt.x+" "+pt.y+") rotate("+ang+")",class:"rv7-deye-arrow"+(active?" is-active":""),"aria-hidden":"true"}));
+
+  }
+
+  const status=centralStatus(snap);
+
+  const hub=s("g",{"data-node":"bus","data-status":status.state,role:"button",tabindex:"0","aria-label":labels.bus+": "+status.description});
+
+  hub.appendChild(s("circle",{cx:hx,cy:hy,r:hubR,class:"rv7-deye-hub"}));
+
+  hub.appendChild(s("text",{x:hx,y:hy-8,"text-anchor":"middle",class:"rv7-deye-hub-id"},paired?"M01+02":"M01"));
+
+  hub.appendChild(s("text",{x:hx,y:hy+13,"text-anchor":"middle",class:"rv7-deye-hub-status"},status.text));
+
+  activate(hub,"bus");svg.appendChild(hub);
+
+  const ARC="M -32.53 32.53 A 46 46 0 1 1 32.53 32.53",ARC_LEN=216.8;
+
+  const dials=[
+
+   {id:"pv1",key:"pv",x:mobile?76:145,y:mobile?86:92,r:pvReading,max:maxKw.pv,label:"PV"},
+
+   {id:"grid",key:"grid",x:mobile?304:495,y:mobile?86:92,r:gridReading,max:maxKw.grid,label:"Мережа"},
+
+   {id:"battery",key:"battery",x:mobile?76:145,y:mobile?254:248,r:batReading,max:maxKw.battery,label:"АКБ",soc:socReading},
+
+   {id:"load",key:"load",x:mobile?304:495,y:mobile?254:248,r:loadReading,max:maxKw.load,label:"Навантаження"}
+
+  ];
+
+  const drawIcon=(g,key,soc)=>{
+
+   if(key==="pv"){
+
+    g.appendChild(s("circle",{cx:-14,cy:-14,r:6,class:"rv7-deye-icon-stroke"}));
+
+    g.appendChild(s("path",{d:"M -14 -24 V -21 M -24 -14 H -21 M -21 -21 L -19 -19 M -7 -21 L -9 -19",class:"rv7-deye-icon-stroke"}));
+
+    g.appendChild(s("path",{d:"M -14 -8 H 18 L 24 12 H -20 Z M -6 -8 L -9 12 M 2 -8 V 12 M 10 -8 L 13 12 M -16 -1 H 20 M -18 5 H 22",class:"rv7-deye-icon-stroke"}));
+
+   }else if(key==="grid"){
+
+    g.appendChild(s("path",{d:"M 0 -22 L -11 16 M 0 -22 L 11 16 M -16 -10 H 16 M -19 2 H 19 M -8 6 L 8 -4 M 8 6 L -8 -4 M -14 16 H 14",class:"rv7-deye-icon-stroke"}));
+
+   }else if(key==="battery"){
+
+    g.appendChild(s("text",{x:0,y:-12,"text-anchor":"middle",class:"rv7-deye-soc"},soc?.valid?Math.round(soc.number)+"%":"—"));
+
+    g.appendChild(s("rect",{x:-20,y:-4,width:38,height:18,rx:3,class:"rv7-deye-icon-stroke"}));
+
+    g.appendChild(s("rect",{x:18,y:1,width:4,height:8,rx:1,class:"rv7-deye-icon-fill"}));
+
+    g.appendChild(s("path",{d:"M 2 -1 L -5 6 H 0 L -2 11 L 6 4 H 1 Z",class:"rv7-deye-icon-fill"}));
+
+   }else{
+
+    g.appendChild(s("path",{d:"M -20 -2 L 0 -18 L 20 -2 M -14 -2 V 16 H 14 V -2 M -6 3 H 6 V 16 H -6 Z",class:"rv7-deye-icon-stroke"}));
+
+   }
+
+  };
+
+  for(const d of dials){
+
+   const grp=s("g",{"data-node":d.id,role:"button",tabindex:"0",transform:"translate("+d.x+" "+d.y+") scale("+sc+")","aria-label":d.label+(d.r?.valid?": "+d.r.number.toFixed(2)+" кВт":"")});
+
+   grp.appendChild(s("circle",{cx:0,cy:0,r:54,fill:"transparent","pointer-events":"all"}));
+
+   grp.appendChild(s("path",{d:ARC,class:"rv7-deye-arc-bg"}));
+
+   const pct=d.r?.valid?Math.min(1,Math.max(0,Math.abs(d.r.number)/d.max)):0;
+
+   if(pct>.002)grp.appendChild(s("path",{d:ARC,class:"rv7-deye-arc-val is-"+d.key,"stroke-dasharray":(ARC_LEN*pct).toFixed(1)+" "+ARC_LEN}));
+
+   drawIcon(grp,d.key,d.soc);
+
+   grp.appendChild(s("text",{x:-42,y:47,"text-anchor":"middle",class:"rv7-deye-bound"},"0"));
+
+   grp.appendChild(s("text",{x:42,y:47,"text-anchor":"middle",class:"rv7-deye-bound"},String(d.max)));
+
+   grp.appendChild(s("text",{x:0,y:44,"text-anchor":"middle",class:"rv7-deye-kw"},d.r?.valid?d.r.number.toFixed(2):"—"));
+
+   grp.appendChild(s("text",{x:0,y:56,"text-anchor":"middle",class:"rv7-deye-unit"},"kW"));
+
+   activate(grp,d.id);svg.appendChild(grp);
+
+  }
+
+  return svg;
+
+ }
+
  function diagram(snap,onDetails,mobile,style=sceneMode,topology=null){
+  if(style==="deye")return deyeDiagram(snap,onDetails,mobile);
   const g=geometry(mobile,style),holo=style==="holo";
   const split=topology?.state==="configured"&&Array.isArray(topology.trackers)&&topology.trackers.length===4;
   const showGenerator=split||snap.paired_mode||snap.archive_pair_requested||snap.devices.some(d=>GEN_FIELDS.some(([key])=>d.values?.[key]?.ingest_source==="rakurs_verified_decoder"));
@@ -1333,7 +1488,7 @@
     const frameMeta=h("span","rv7-card-meta",frameCaption(snap));
    const stylePicker=h("div","rv7-scene-picker");stylePicker.setAttribute("role","group");stylePicker.setAttribute("aria-label","Стиль енергосхеми");
    const styleButtons=[];
-   for(const [value,label] of [["standard","Основний"],["holo","Голограма"]]){
+   for(const [value,label] of [["standard","Основний"],["holo","Голограма"],["deye","Екран Deye"]]){
     const btn=h("button","rv7-range",label);btn.type="button";btn.setAttribute("aria-pressed",String(sceneMode===value));
     btn.addEventListener("click",()=>{sceneMode=value;savePreferences();for(const [key,control] of styleButtons)control.setAttribute("aria-pressed",String(key===value));paint();});
     styleButtons.push([value,btn]);stylePicker.appendChild(btn);

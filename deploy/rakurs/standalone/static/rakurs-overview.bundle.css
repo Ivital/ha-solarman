@@ -2901,3 +2901,59 @@ body[data-route=pv] .solar-analysis>.solar-mppt-history{grid-column:1/-1}
 .rv7-monitor [data-node="bus"][data-status="unknown"] .rv7-monitor-hub-status{fill:var(--v7-muted)}
 .rv7-monitor-hub-status{font-size:7px;font-weight:800;pointer-events:none}
 .rv7-holo .rv7-monitor-hub-status{font-size:13px}
+
+
+/* Deye LCD style overview diagram */
+
+.rv7-deye{background:var(--v7-surface,#f5f9f6);border-radius:14px}
+
+.rv7-deye-arc-bg{fill:none;stroke:#2b2f33;stroke-width:7;stroke-linecap:butt}
+
+[data-theme="dark"] .rv7-deye-arc-bg{stroke:#4b5563}
+
+.rv7-deye-arc-val{fill:none;stroke:#1fb848;stroke-width:7;stroke-linecap:butt;transition:stroke-dasharray .35s ease}
+
+.rv7-deye-icon-stroke{fill:none;stroke:#2b2f33;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+.rv7-deye-icon-fill{fill:#2b2f33}
+
+[data-theme="dark"] .rv7-deye-icon-stroke{stroke:#dbe4ee}
+
+[data-theme="dark"] .rv7-deye-icon-fill{fill:#dbe4ee}
+
+.rv7-deye-soc{font-size:15px;font-weight:800;fill:#159447}
+
+.rv7-deye-kw{font-size:16px;font-weight:800;fill:#159447;font-variant-numeric:tabular-nums}
+
+.rv7-deye-unit{font-size:10px;font-weight:700;fill:var(--v7-muted,#5c6873)}
+
+.rv7-deye-bound{font-size:11px;font-weight:700;fill:var(--v7-muted,#5c6873)}
+
+.rv7-deye-wire{fill:none;stroke:#7c8791;stroke-width:1.6;stroke-dasharray:2 4;opacity:.75}
+
+.rv7-deye-wire.is-active{stroke:#1fb848;opacity:1}
+
+.rv7-deye-track{fill:none;stroke:transparent;stroke-width:1}
+
+.rv7-deye-dots circle{fill:#1fb848}
+
+.rv7-deye-arrow{fill:#7c8791}
+
+.rv7-deye-arrow.is-active{fill:#1fb848}
+
+.rv7-deye-hub{fill:var(--v7-surface,#f5f9f6);stroke:#159447;stroke-width:3.5}
+
+.rv7-deye [data-node="bus"][data-status="fault"] .rv7-deye-hub{stroke:#d93025}
+
+.rv7-deye [data-node="bus"][data-status="alarm"] .rv7-deye-hub{stroke:#c28a00}
+
+.rv7-deye [data-node="bus"][data-status="unknown"] .rv7-deye-hub{stroke:var(--v7-muted,#7c8791)}
+
+.rv7-deye-hub-id{font-size:10px;font-weight:800;fill:var(--v7-muted,#475569)}
+
+.rv7-deye-hub-status{font-size:18px;font-weight:900;fill:#087a35}
+
+.rv7-deye [data-node="bus"][data-status="fault"] .rv7-deye-hub-status{fill:#c5221f}
+
+.rv7-deye [data-node="bus"][data-status="alarm"] .rv7-deye-hub-status{fill:#865d00}
+
