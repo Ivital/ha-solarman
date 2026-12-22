@@ -423,7 +423,11 @@ function latestEnergyDay(devices){
   return sharedDay(t);
 }
 function formatEquipmentValue(value,unit){
-  return value==null?"—":["кВт","кВт·год","kW","kWh"].includes(unit)?root.RakursV7Model.uiNumber(Number(value),3):number(value);
+  if(value==null)return "—";
+  if(["кВт","кВт·год","kW","kWh"].includes(unit))return root.RakursV7Model.uiNumber(Number(value),3);
+  if(["В","V"].includes(unit))return root.RakursV7Model.uiNumber(Number(value),1);
+  if(["А","A"].includes(unit))return root.RakursV7Model.uiNumber(Number(value),2);
+  return number(value);
 }
 function technicalBars(label,entries,phaseColors=null){
   const box=element("div","product-technical-bars");box.appendChild(element("h3","",label));

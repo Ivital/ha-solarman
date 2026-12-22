@@ -2143,7 +2143,7 @@ def run():
                     server.scenario="normal"
                     live_page.goto(base+"/#/grid",wait_until="load")
                     phase=live_page.locator(".phase-summary .product-phase-card").first
-                    phase.get_by_text("230 В",exact=True).wait_for(timeout=20000)
+                    phase.get_by_text("230,0 В",exact=True).wait_for(timeout=20000)
                     catalog=live_page.locator(".product-metric-catalog")
                     catalog.wait_for(timeout=20000)
                     live_page.get_by_label("Пошук показника",exact=True).fill("grid_l1_voltage")
@@ -2151,8 +2151,8 @@ def run():
                     assert row.count()==1
                     live_page.evaluate("""()=>{window.savedPhase=document.querySelector('.phase-summary');window.savedGridCatalog=document.querySelector('.product-metric-catalog');window.savedGridRow=[...savedGridCatalog.querySelectorAll('.metric')].find(e=>!e.hidden);}""")
                     server.scenario="phase-live"
-                    phase.get_by_text("237 В",exact=True).wait_for(timeout=20000)
-                    row.get_by_text("237",exact=True).wait_for(timeout=20000)
+                    phase.get_by_text("237,0 В",exact=True).wait_for(timeout=20000)
+                    row.get_by_text("237,0",exact=True).wait_for(timeout=20000)
                     assert live_page.evaluate("""()=>savedPhase===document.querySelector('.phase-summary')&&savedGridCatalog===document.querySelector('.product-metric-catalog')&&savedGridRow===[...savedGridCatalog.querySelectorAll('.metric')].find(e=>!e.hidden)""")
                     assert live_page.get_by_label("Пошук показника",exact=True).input_value()=="grid_l1_voltage"
                     print("RAKURS_V166_VISIBLE_CATALOG_PHASE_REFRESH=PASS")
@@ -3087,7 +3087,7 @@ def run():
                             assert timeline.locator(".weather-stats [data-timeline-state=unknown]").get_attribute("data-seconds")=="86400"
                             grid.get_by_role("button",name="Найбільша різниця між фазами").click()
                             grid.screenshot(path=str(OUT/f"grid-day-{width}-{theme}.png"))
-                            assert "230 В" in page.locator(".product-phase-grid").inner_text()
+                            assert "230,0 В" in page.locator(".product-phase-grid").inner_text()
                             assert page.locator(".product-technical-bars").count()>=1
                             if (width,theme) in ((1440,"dark"),(390,"light")):
                                 from manual_rakurs_v166_grid_frames import observe
