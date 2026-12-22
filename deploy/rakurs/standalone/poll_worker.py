@@ -473,6 +473,7 @@ class FastPairedScheduler:
         self.counter_credits={}
         self.power_credits={}
         self.recovery_pending=None
+        self._pending_phase_q=None
         from .paired_capture import IdentityRefreshScheduler
         self.identity_refresh=IdentityRefreshScheduler()
 
@@ -596,24 +597,52 @@ class FastPairedScheduler:
         else:
             self.identity_refresh.reset()
         credits=self.tick_power(db,independent=independent)
-        if (not independent or not self.interval
-                or os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")!="YES"
-                or time.monotonic()<self.counter_next_due or persistent_rtu.quarantined()):
-            return credits
-        from .paired_capture import pair_identity, counter_pair_approved
-        devices=ready_devices(db)
-        pair=pair_identity(devices)
-        now=time.monotonic()
-        if pair is None or not counter_pair_approved(devices):
-            self.reset_counters()
-            return credits
-        # Only a fresh, complete matching power/BMS batch authorizes
-        # this independent counter lane. Power has first opportunity.
-        if all(self.power_credits.get(ident[0],(None,0))[0]==ident
-               and now<self.power_credits.get(ident[0],(None,0))[1]
-               for ident in pair):
-            self.tick_counters(db,devices)
+        if independent:
+            if (self.interval
+                    and os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES"
+                    and time.monotonic()>=self.counter_next_due
+                    and not persistent_rtu.quarantined()):
+                from .paired_capture import pair_identity, counter_pair_approved
+                devices=ready_devices(db)
+                pair=pair_identity(devices)
+                now=time.monotonic()
+                if pair is None or not counter_pair_approved(devices):
+                    self.reset_counters()
+                elif all(self.power_credits.get(ident[0],(None,0))[0]==ident
+                         and now<self.power_credits.get(ident[0],(None,0))[1]
+                         for ident in pair):
+                    self.tick_counters(db,devices)
+            self.flush_pending_phase_q(db)
         return credits
+
+    def flush_pending_phase_q(self, db, devices=None):
+        pending=self._pending_phase_q
+        self._pending_phase_q=None
+        if pending is None or not self.interval or persistent_rtu.quarantined():
+            return None
+        expected,batch,power_started,deadline,slots,prev_deadline=pending
+        if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
+            if self.counter_next_due<=time.monotonic():
+                return None
+            deadline=min(deadline,self.counter_next_due)
+        if prev_deadline is not None and deadline<=prev_deadline:
+            return None
+        from .paired_capture import approved, wide_approved, pair_identity, capture_phase_q_companions
+        if not approved():
+            return None
+        if devices is None:
+            devices=ready_devices(db)
+        if pair_identity(devices)!=expected or not wide_approved(devices):
+            return None
+        try:
+            phase_q=capture_phase_q_companions(
+                db,devices,batch=batch,power_started=power_started,
+                deadline=deadline,slots=slots,
+                heartbeat=lambda did: runtime(db,"probing",device=did,attempt=True))
+        finally:
+            self.next_due=max(self.next_due,time.monotonic()+2)
+        LOG.info("Deferred phase Q companions batch=%s phase_q=%s",batch,phase_q)
+        return phase_q
 
     def tick_power(self, db, *, independent=False):
         if not self.interval or time.monotonic()<self.next_due or persistent_rtu.quarantined():
@@ -622,6 +651,7 @@ class FastPairedScheduler:
         started=time.monotonic()
         self.next_due=started+self.interval
         self.power_credits={}
+        self._pending_phase_q=None
         if not approved():
             return {}
         devices=ready_devices(db)
@@ -630,14 +660,16 @@ class FastPairedScheduler:
             return {}
         # Optional Q companions use the existing commissioned short-read
         # range and only leftover time after the unmodified core batch.
-        # Preserve the ordinary two-second background opportunity. If the
-        # counter lane is already due, reserve both configured timeouts; if
-        # its deadline is in the future, do not consume time past that
-        # deadline or reserve both timeouts a whole cycle prematurely.
-        phase_q_deadline=started+self.interval-2.0
+        # Preserve the ordinary two-second background opportunity. When the
+        # counter lane is due (now or mid-batch), run counters first and
+        # attempt deferred Q only with the actual remaining budget.
+        base_phase_q_deadline=started+self.interval-2.0
+        defer_phase_q=False
+        phase_q_deadline=base_phase_q_deadline
         if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
             if self.counter_next_due<=started:
-                phase_q_deadline-=sum(int(d["timeout_ms"])/1000 for d in devices)
+                defer_phase_q=True
+                phase_q_deadline=None
             else:
                 phase_q_deadline=min(phase_q_deadline,self.counter_next_due)
         try:
@@ -649,8 +681,26 @@ class FastPairedScheduler:
         if complete_report(report):
             if report.get("layout")=="wide_v100":
                 self.power_credits={ident[0]:(ident,started+self.interval) for ident in expected}
-            if not independent and os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
-                self.tick_counters(db,devices)
+                if (isinstance(report.get("batch"),str)
+                        and isinstance(report.get("power_started"),dict)
+                        and set(report["power_started"])=={1,2}):
+                    slots=()
+                    prev_deadline=None
+                    if defer_phase_q:
+                        slots=(1,2)
+                    elif phase_q_deadline is not None and phase_q_deadline<base_phase_q_deadline:
+                        pq=report.get("phase_q") or {}
+                        slots=tuple(d for d in (1,2) if pq.get(d)=="deadline")
+                        prev_deadline=phase_q_deadline
+                    if slots:
+                        from .paired_capture import MAX_SECONDS
+                        self._pending_phase_q=(
+                            expected,report["batch"],dict(report["power_started"]),
+                            min(started+MAX_SECONDS,base_phase_q_deadline),slots,prev_deadline)
+            if not independent:
+                if os.getenv("RAKURS_PAIRED_COUNTERS_APPROVED")=="YES":
+                    self.tick_counters(db,devices)
+                self.flush_pending_phase_q(db,devices)
             return {ident[0]:(ident,started+self.interval) for ident in expected}
         # The commissioned wide pair retains its canonical order. Only an
         # actual failed read that quarantined the socket earns one independent
