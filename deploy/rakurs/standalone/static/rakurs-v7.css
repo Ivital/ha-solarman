@@ -1945,7 +1945,7 @@ body[data-route=overview] .overview-methods-hint{font-size:11px;color:var(--ux-m
 @media(max-width:600px){body[data-route=overview] .overview-methods-row{grid-template-columns:1fr}}
 
 /* Overview: one balance card with a Now / Day switch, autonomy next to it */
-.rv7-balance-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px;align-items:start;margin-top:16px;min-width:0}
+.rv7-balance-row{display:grid;gap:12px;margin-top:16px;min-width:0}
 .rv7-balance-head{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:14px 18px 8px}
 .rv7-balance-head .rv7-card-title{margin:0;font-size:18px}
 .rv7-balance-switch{display:inline-flex;gap:4px}
@@ -1959,9 +1959,21 @@ body[data-route=overview] .overview-methods-hint{font-size:11px;color:var(--ux-m
 .rv7-balance-card .rv7-diagnostic-links{border-top:1px solid var(--v7-line)}
 .rv7-diagnostic-label{color:var(--v7-muted);font-size:12px;font-weight:650}
 .rv7-balance-method{margin:0 12px 12px}
-.rv7-balance-row .rv7-autonomy{border-top:0;align-self:stretch;align-content:start}
-@media(max-width:900px){.rv7-balance-row{grid-template-columns:minmax(0,1fr)}}
-.rv7-balance-row .rv7-autonomy{grid-template-columns:minmax(0,1fr);gap:8px;padding:14px 16px}
-body[data-route=overview] .rv7-balance-row .rv7-autonomy{grid-template-columns:minmax(0,1fr)}
-body[data-route=overview] .rv7-balance-row .rv7-autonomy-heading{flex-direction:column;align-items:flex-start}
 body[data-route=overview] .rv7-balance-card .rv7-diagnostic-links{padding:8px 18px}
+
+/* Energy section: one block, two methods; counter diagnostics live in the engineering section */
+body[data-route=overview] :is(.overview-site-balance,.rakurs-energy-body)[hidden]{display:none!important}
+body[data-route=overview] .overview-energy-switch{margin:4px 0 2px;justify-self:start}
+body[data-route=overview] .overview-energy-diagnostics,body[data-route=overview] .overview-counters-diagnostics{display:grid;gap:8px;min-width:0}
+body[data-route=overview] .overview-energy-diagnostics{padding:0}
+body[data-route=overview] .overview-counters-diagnostics:empty{display:none}
+body[data-route=overview] .overview-counter-control{display:grid;gap:8px;min-width:0;padding:0;border:0}
+/* Battery autonomy: a compact full-width strip under the balance card (one row on wide screens) */
+body[data-route=overview] .rv7-balance-row .rv7-autonomy-heading>.rv7-link{flex:none;min-height:30px;padding:3px 10px;font-size:12px}
+@media(min-width:900px){
+  body[data-route=overview] .rv7-balance-row .rv7-autonomy{grid-template-columns:minmax(0,1.4fr) repeat(2,minmax(0,1fr));align-items:center;gap:6px 12px}
+  body[data-route=overview] .rv7-balance-row .rv7-autonomy-heading{grid-column:auto;flex-wrap:nowrap;gap:12px}
+  body[data-route=overview] .rv7-balance-row .rv7-autonomy-heading>strong{white-space:nowrap}
+}
+body[data-route=overview] :is(.overview-energy-diagnostics,.overview-counters-diagnostics)>*{min-width:0;max-width:100%}
+body[data-route=overview] .rv7-engineering-section>.rv7-engineer{grid-template-columns:minmax(0,1fr)}
