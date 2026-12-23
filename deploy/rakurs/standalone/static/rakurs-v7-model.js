@@ -616,9 +616,14 @@
     const ms=Math.floor(us/1000);
     return new Date(ms).toISOString().replace(/Z$/,String(us-ms*1000).padStart(3,"0")+"Z");
   }
-  async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{},aligned=false,branch=false,concurrency=1){
+  async function loadCommonHistory(loader,start,end,cancelled=()=>false,progress=()=>{},aligned=false,branch=false,concurrency=1,grid="utc5"){
     if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||end<=start||end-start>31*86400000)
       throw Error("Common history supports up to 31 days");
+    // utc1 is an aligned one-minute grid for windows of at most 24 h; utc5 is the cached default.
+    const minuteGrid=grid==="utc1";
+    if(grid!=="utc5"&&!minuteGrid||minuteGrid&&(!aligned||branch||end-start>86400000))
+      throw Error("Unsupported common history grid");
+    const gridSeconds=minuteGrid?60:300,gridLabel=minuteGrid?"utc1_clipped_v1":"utc5_clipped_v1";
     let signature=null,generatorContract=null;
     const extra=["pv1","pv2","soc","soc-other"],channels=aligned?[...COMMON_CHANNELS,...extra,...(branch?BRANCH_CHANNELS:[])]:COMMON_CHANNELS;
     // Reserve one or two request slots. Only a validated response frees a
@@ -627,14 +632,14 @@
     // Only aligned callers request grid=utc5. Never split an interior UTC
     // bucket into two independent means. The first request can extend by
     // less than five minutes (API ceiling 25h). Outer bounds stay exact.
-    const day=86400000,stepMs=300000;
+    const day=86400000,stepMs=gridSeconds*1000;
     const firstCut=aligned?Math.ceil((start+day)/stepMs)*stepMs:start+day;
     const count=1+Math.ceil(Math.max(0,end-firstCut)/day);
     function validateChunk(left,right,report){
       const buckets=[];
       if(!report||report.scope!=="common_eight_stream_history"||report.method!==COMMON_HISTORY_METHOD||
          report.estimated!==true||report.aggregation_verified!==false||report.physical_loss_verified!==false||
-         report.resolution!=="common_bucket_mean"||report.bucket_seconds!==300||
+         report.resolution!=="common_bucket_mean"||report.bucket_seconds!==gridSeconds||
          !/^[0-9a-f]{64}$/.test(report.source_signature||"")||!Array.isArray(report.buckets)||
          !["estimated","unavailable"].includes(report.state)||!report.buckets.length)
         throw Error("Common history unavailable");
@@ -642,6 +647,7 @@
       if(branch&&(report.branch_history!=="common_signed_mean_v1"||!Array.isArray(report.branch_channels)||report.branch_channels.length!==BRANCH_CHANNELS.length||BRANCH_CHANNELS.some(ch=>!report.branch_channels.includes(ch))))throw Error("Branch history unavailable");
       if(signature!==null&&signature!==report.source_signature)throw Error("Mixed history provenance");
       signature=report.source_signature;
+      if(minuteGrid&&report.history_grid!==gridLabel)throw Error("Common history unavailable");
       const gen=aligned&&report.generator_history!==undefined;
       if(gen&&(report.generator_history!=="verified_master_full_interval_v1"||report.generator_source!=="master_only"))throw Error("Invalid GEN history contract");
       if(generatorContract!==null&&generatorContract!==gen)throw Error("Mixed GEN history provenance");
@@ -654,8 +660,8 @@
       let cursor=first;
       for(const b of report.buckets){
         const lo=historyMicros(b.start),hi=historyMicros(b.end),covered=NUM(b.covered_seconds),expected=NUM(b.expected_seconds);
-        const step=300000000;
-        const boundary=aligned&&report.history_grid==="utc5_clipped_v1"?
+        const step=gridSeconds*1000000;
+        const boundary=aligned&&report.history_grid===gridLabel?
           (Math.floor(lo/step)+1)*step:lo+step;
         if(lo!==cursor||hi!==Math.min(boundary,last)||hi<=lo||
            covered===null||expected!==(hi-lo)/1000000||covered<0||covered>expected||
@@ -715,7 +721,7 @@
           const index=next++;
           const lo=index===0?start:firstCut+(index-1)*day;
           const hi=Math.min(end,firstCut+index*day);
-          const report=await loader(new Date(lo).toISOString(),new Date(hi).toISOString());
+          const report=await loader(new Date(lo).toISOString(),new Date(hi).toISOString(),grid);
           if(failed)return;
           if(cancelled())throw Error("Cancelled history");
           chunks[index]=validateChunk(lo,hi,report);
@@ -751,7 +757,7 @@
     if(!points.length)return null;
     return {valid_seconds:valid/1e6,missing_seconds:missing/1e6,returned_seconds:(valid+missing)/1e6,unreturned_seconds:(end*1000-cursor)/1e6};
   }
-  function loadAlignedHistory(loader,start,end,cancelled,progress,concurrency=1){return loadCommonHistory(loader,start,end,cancelled,progress,true,false,concurrency);}
+  function loadAlignedHistory(loader,start,end,cancelled,progress,concurrency=1,grid="utc5"){return loadCommonHistory(loader,start,end,cancelled,progress,true,false,concurrency,grid);}
   function loadBranchHistory(loader,start,end,cancelled,progress,concurrency=1){return loadCommonHistory(loader,start,end,cancelled,progress,true,true,concurrency);}
   // Product charts consume archive-shaped rows, with explicit interval
   // provenance. These are estimates, not original device records.

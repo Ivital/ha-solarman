@@ -190,6 +190,52 @@ test("UTC grid preserves exact range, clipped edges and all eight aligned channe
 });
 
 
+function minuteReport(start,end,blank=[]){
+ const lo=Date.parse(start),hi=Date.parse(end),buckets=[],iso=t=>new Date(t).toISOString();
+ for(let t=lo,i=0;t<hi;t+=60000,i++){
+  const e=Math.min(t+60000,hi),expected=(e-t)/1000,full=!blank.includes(i);
+  const channels=Object.fromEntries(Object.entries({pv:4,load:6,battery:-2,grid:3}).map(([k,v])=>[k,{mean_kw:full?String(v):null}]));
+  buckets.push({start:iso(t),end:iso(e),state:full?"full":"missing",covered_seconds:String(full?expected:0),expected_seconds:String(expected),channels,
+   aligned_values:{pv1:full?1.5:null,pv2:full?2.5:null,soc:full?71:null,"soc-other":full?72:null}});
+ }
+ return {...report(start,end),bucket_seconds:60,history_grid:"utc1_clipped_v1",buckets};
+}
+const noop=()=>{};
+test("minute grid loads a 24 h window in one request with exact one-minute intervals",async()=>{
+ const calls=[];
+ const all=await M.loadAlignedHistory(async(a,b,grid)=>{calls.push([a,b,grid]);return minuteReport(a,b);},T,T+DAY,()=>false,noop,1,"utc1");
+ assert.equal(calls.length,1);
+ assert.equal(calls[0][2],"utc1");
+ assert.equal(all.load.length,1440);
+ assert.equal(all.load[0].intervalEnd-all.load[0].intervalStart,60000000);
+ assert.equal(all.load[1439].intervalEnd,(T+DAY)*1000);
+ assert.equal(Object.keys(all).length,8);
+ for(const k of Object.keys(all))assert.deepEqual(all[k].map(p=>p.timestamp),all.load.map(p=>p.timestamp));
+ // Midpoint timestamps stay on the same axis contract as the five-minute grid.
+ assert.equal(all.load[0].timestamp,new Date(T+30000).toISOString().replace("Z","000Z"));
+});
+test("minute grid keeps a short outage as exact null minutes, never zero",async()=>{
+ const all=await M.loadAlignedHistory(async(a,b)=>minuteReport(a,b,[10,11,12]),T,T+3600000,()=>false,noop,1,"utc1");
+ assert.equal(all.load.length,60);
+ for(const ch of Object.keys(all)){
+  assert.deepEqual(all[ch].map((p,i)=>[10,11,12].includes(i)?p.number===null&&p.quality==="missing":Number.isFinite(p.number)),Array(60).fill(true));
+ }
+});
+test("minute grid fails closed on a wrong grid contract and on unsupported windows",async()=>{
+ for(const mutate of [r=>{r.bucket_seconds=300},r=>{delete r.history_grid},r=>{r.history_grid="utc5_clipped_v1"}])
+  await assert.rejects(M.loadAlignedHistory(async(a,b)=>{const r=minuteReport(a,b);mutate(r);return r},T,T+3600000,()=>false,noop,1,"utc1"),/Common history unavailable/);
+ await assert.rejects(M.loadAlignedHistory(async()=>{throw Error("unexpected request")},T,T+DAY+1,()=>false,noop,1,"utc1"),/Unsupported common history grid/);
+ await assert.rejects(M.loadAlignedHistory(async()=>{throw Error("unexpected request")},T,T+600000,()=>false,noop,1,"utc2"),/Unsupported common history grid/);
+ await assert.rejects(M.loadCommonHistory(async()=>{throw Error("unexpected request")},T,T+600000,()=>false,noop,false,false,1,"utc1"),/Unsupported common history grid/);
+ // A five-minute report is not accepted for a minute request and the reverse.
+ await assert.rejects(M.loadAlignedHistory(async(a,b)=>report(a,b),T,T+600000,()=>false,noop,1,"utc1"),/Common history unavailable/);
+ await assert.rejects(M.loadAlignedHistory(async(a,b)=>minuteReport(a,b),T,T+600000),/Common history unavailable/);
+});
+test("default aligned requests still ask for the five-minute grid",async()=>{
+ const seen=[];
+ await M.loadAlignedHistory(async(a,b,grid)=>{seen.push(grid);return report(a,b);},T,T+600000);
+ assert.deepEqual(seen,["utc5"]);
+});
 test("GEN shares the aligned UTC axis and missing evidence never becomes zero",async()=>{
  const all=await M.loadAlignedHistory(async(a,b)=>{
    const r=report(a,b,2);

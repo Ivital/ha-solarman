@@ -30,6 +30,17 @@ const gap=A.lineData([point(t,1),point("2026-11-25T00:16:19.000001Z",2),point("2
 assert.equal(gap.data.filter(p=>p[1]===null).length,1);
 assert.deepEqual(gap.isolated,[[10800000000,3]]);
 console.log("RAKURS_ECHARTS_VENDOR_MICROSECONDS_GAPS_UNITS=PASS");
+// A short run of missing minutes is bridged by a dashed connector; the measured line still breaks.
+const base=Date.parse("2026-11-25T00:00:00Z"),minute=n=>new Date(base+n*60000).toISOString(),mo=A.micros(minute(0));
+const minutes=values=>values.map((v,n)=>point(minute(n),v));
+const bridged=A.lineData(minutes([0,1,2,null,null,null,6,7]),mo,"load",300000000,300000000);
+assert.deepEqual(bridged.bridges,[[[120000000,2],[360000000,6]]]);
+assert.equal(bridged.data.filter(p=>p[1]===null).length,3);
+assert.deepEqual(A.lineData(minutes([0,1,2,null,null,null,6,7]),mo,"load",300000000).bridges,[]);
+assert.deepEqual(A.lineData(minutes([0,1,2,null,null,null,null,null,8,9]),mo,"load",300000000,300000000).bridges,[]);
+assert.deepEqual(A.lineData(minutes([null,1,2,3,null]),mo,"load",300000000,300000000).bridges,[]);
+assert.deepEqual(A.lineData(minutes([1,null,3,null,null,6]),mo,"load",300000000,300000000).bridges,[[[0,1],[120000000,3]],[[120000000,3],[300000000,6]]]);
+console.log("RAKURS_CHART_SHORT_GAP_BRIDGE=PASS");
 
 const cursor="2026-11-25T00:17:48.000001Z";
 assert.equal(A.priorPoint([point(t,0),point(t2,4)],t).number,0);

@@ -141,6 +141,60 @@ class CommonHistoryTests(unittest.TestCase):
                 self.assertEqual(r["history_grid"],"utc5_clipped_v1")
                 load.assert_called_once_with(web.open_db,[],at(3),at(597),aligned=True,utc_grid=True)
 
+    def test_minute_grid_limits_the_blank_span_of_a_short_outage(self):
+        s=streams(range(0,1201,10))
+        # 170 s without grid samples on one stream, straddling the 5-minute edge.
+        s[2,"grid"]=[p for p in s[2,"grid"] if not 250<(p[0]-T).total_seconds()<420]
+        soc={did:[(at(t),D(71)) for t in range(0,1201,10)] for did in (1,2)}
+        five=build_history(s,at(0),at(1200),soc_streams=soc,utc_grid=True)
+        minute=build_history(s,at(0),at(1200),soc_streams=soc,utc_grid=True,bucket_seconds=60)
+        self.assertEqual((five["bucket_seconds"],five["history_grid"]),(300,"utc5_clipped_v1"))
+        self.assertEqual((minute["bucket_seconds"],minute["history_grid"]),(60,"utc1_clipped_v1"))
+        self.assertEqual(len(five["buckets"]),4)
+        self.assertEqual(len(minute["buckets"]),20)
+        self.assertEqual(minute["covered_seconds"],five["covered_seconds"])
+        blank=lambda r:sum(b["expected_seconds"] for b in r["buckets"] if b["state"]!="full")
+        self.assertEqual((blank(five),blank(minute)),(600,180))
+        for b in minute["buckets"]:
+            self.assertEqual(b["expected_seconds"],60)
+            if b["state"]!="full":
+                # Missing intervals never become zero on the finer grid either.
+                self.assertIsNone(b["channels"]["grid"]["mean_kw"])
+                self.assertIsNone(b["aligned_values"]["pv1"])
+            else:
+                self.assertEqual(b["aligned_values"]["soc"],D(71))
+
+    def test_minute_grid_requires_an_aligned_utc_grid(self):
+        from standalone.common_power_history import load_history
+        s=streams()
+        with self.assertRaises(ValueError):
+            build_history(s,T,at(600),bucket_seconds=60)
+        with self.assertRaises(ValueError):
+            build_history(s,T,at(600),utc_grid=True,bucket_seconds=120)
+        for kwargs in (dict(aligned=True,bucket_seconds=60),dict(utc_grid=True,bucket_seconds=60),
+                       dict(aligned=True,utc_grid=True,bucket_seconds=120)):
+            with self.subTest(kwargs=kwargs),self.assertRaises(ValueError):
+                load_history(None,[],T,at(600),**kwargs)
+
+    def test_minute_grid_endpoint_is_live_aligned_and_bounded(self):
+        import os
+        from werkzeug.exceptions import BadRequest
+        base="/api/v1/history/range?net=1&method=aligned-v1&grid=utc1&key=load_power&start=2026-12-06T12:00:03Z&end="
+        report={"state":"estimated","history_grid":"utc1_clipped_v1","bucket_seconds":60,"buckets":[]}
+        with web.app.test_request_context(base+"2026-12-06T12:09:57Z"),patch.dict(os.environ,{"RAKURS_HISTORY_CACHE_FILE":"/tmp/test-rakurs-cache.sqlite"}),patch.object(web,"parallel_registered_devices",return_value=[]),patch("standalone.history_cache.cached_report",return_value=None) as cached,patch("standalone.common_power_history.load_history",return_value=report) as load:
+            r=weather_pv_routes.history_range().get_json()
+            self.assertEqual((r["history_grid"],r["bucket_seconds"]),("utc1_clipped_v1",60))
+            load.assert_called_once_with(web.open_db,[],at(3),at(597),aligned=True,utc_grid=True,bucket_seconds=60)
+            cached.assert_not_called()
+        # Over 24 h, or not the aligned method: rejected before any archive read.
+        urls=(base+"2026-12-07T12:00:04Z",
+              "/api/v1/history/range?net=1&grid=utc1&key=load_power&start=2026-12-06T12:00:03Z&end=2026-12-06T12:09:57Z")
+        for url in urls:
+            with self.subTest(url=url),web.app.test_request_context(url),patch("standalone.common_power_history.load_history") as load:
+                with self.assertRaises(BadRequest):
+                    weather_pv_routes.history_range()
+                load.assert_not_called()
+
     def test_invalid_window_or_duplicate(self):
         s=streams()
         with self.assertRaises(ValueError):

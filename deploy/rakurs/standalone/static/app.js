@@ -568,7 +568,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
         frameLoader:at=>api("/parallel/frame?mode=prior"+"&group=overview"+"&at="+encodeURIComponent(at)),
         pairedHistoryLoader:loadPairedHistoryReport,
-        commonHistoryLoader:(start,end)=>api("/history/range?net=1&method=aligned-v1&grid=utc5&key=load_power&format=common-compact-v1&start="+
+        commonHistoryLoader:(start,end,grid)=>api("/history/range?net=1&method=aligned-v1&grid="+(grid==="utc1"?"utc1":"utc5")+"&key=load_power&format=common-compact-v1&start="+
           encodeURIComponent(start)+"&end="+encodeURIComponent(end)),
         historyRangeLoader:(device,key,start,end)=>api("/history/range?device="+encodeURIComponent(device)+
           "&key="+encodeURIComponent(key)+"&start="+encodeURIComponent(start)+"&end="+encodeURIComponent(end)+"&resolution=auto")
