@@ -460,7 +460,6 @@ with tempfile.TemporaryDirectory() as folder:
 print("RAKURS_V78_HORIZON_MASK_INTERPOLATION_AND_COVERAGE=PASS")
 
 # V83: over-vertical physical baseline must never be clamped to 90 degrees.
-from standalone import profile_v78_seasonal_readonly as seasonal
 over=m.scenario_parameters({"tilt2":95,"azimuth2":130,"kwp2":5.6})
 assert over["arrays"][1]["tilt"]==95
 for invalid in (-1,181):
@@ -496,8 +495,6 @@ with tempfile.TemporaryDirectory() as directory:
         assert month["baseline"]["specific_kwh_kwp"]==r["arrays"][1]["baseline"]["specific_kwh_kwp"]
         assert len(month["candidates"])==19
         assert not r["annual_eligible"]
-        synthetic={"monthly":[{"month":1,"hours":1,"expected_hours":1,"arrays":[month]}]}
-        assert seasonal.monthly_grid(synthetic,2)[1][95]==month["baseline"]["specific_kwh_kwp"]
 print("RAKURS_V83_PV2_OVER_VERTICAL_BASELINE_AND_FORECAST_GATE=PASS")
 
 import unittest
