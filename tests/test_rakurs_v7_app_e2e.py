@@ -1626,6 +1626,9 @@ def run():
                     server.scenario="gen-history"
                     gen_page=gen_context.new_page();gen_page.goto(base+"/",wait_until="load")
                     gen_page.locator(".rv7-echarts[data-engine=echarts]").wait_for(timeout=20000)
+                    # A 24 h window is read on the one-minute grid and the page says which grid it shows.
+                    gen_page.wait_for_function("()=>document.querySelector('.rv7-note')?.dataset.historyGrid==='utc1'",timeout=20000)
+                    assert "крок 1 хв" in gen_page.locator(".rv7-note").inner_text()
                     assert gen_page.locator(".rv7-series-button[data-series=generator]").get_attribute("aria-pressed")=="true"
                     assert gen_page.locator(".rv7-echarts").evaluate("""el=>{const lines=echarts.getInstanceByDom(el).getOption().series;const gen=lines.find(s=>s.id===\'generator\'),pv=lines.find(s=>s.id===\'pv1\');return gen&&gen.data.map(p=>p[0]).join(\',\')===pv.data.map(p=>p[0]).join(\',\')&&gen.data.some(p=>p[1]===0)&&gen.data.some(p=>p[1]===-1.5);}""")
                     balance=gen_page.locator(".overview-site-balance")
@@ -1776,9 +1779,13 @@ def run():
                     ranges=[parse_qs(urlsplit(path).query) for verb,path in server.calls
                             if urlsplit(path).path=="/api/v1/history/range"]
                     common=[q for q in ranges if q.get("net")==["1"]]
-                    assert len(common)==1 and common[0]["grid"]==["utc1"],common
-                    assert common[0]["start"]==["2026-11-24T00:16:18.000Z"],common
-                    assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
+                    # Live one-minute reads cost ~0.4 s per hour against an 8 s server budget:
+                    # the 24 h window is requested as contiguous chunks of at most six hours.
+                    assert len(common)==4 and all(q["grid"]==["utc1"] for q in common),common
+                    spans=sorted((q["start"][0],q["end"][0]) for q in common)
+                    assert spans[0][0]=="2026-11-24T00:16:18.000Z" and spans[-1][1]=="2026-11-25T00:16:18.000Z",spans
+                    assert all(spans[i][1]==spans[i+1][0] for i in range(3)),spans
+                    assert all((datetime.fromisoformat(b.replace("Z","+00:00"))-datetime.fromisoformat(a.replace("Z","+00:00"))).total_seconds()<=6*3600+60 for a,b in spans),spans
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===1441)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
                     assert page.evaluate("""()=>JSON.parse(localStorage.getItem(\'rakurs.overview.preferences\')).seriesVersion===4""")
                     assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
@@ -1804,7 +1811,8 @@ def run():
                     # minute requests first, then exactly one cached five-minute request.
                     grids=[q["grid"] for q in common]
                     assert len(grids)>=2 and grids[-1]==["utc5"] and all(g==["utc1"] for g in grids[:-1]),common
-                    assert all(q["start"]==common[0]["start"] and q["end"]==common[0]["end"] for q in common),common
+                    # Minute chunks stay inside the window; the cached five-minute request covers all of it.
+                    assert common[-1]["start"]==common[0]["start"] and all(q["end"]<=common[-1]["end"] for q in common),common
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','soc'].includes(s.id));return lines.length>=3&&lines.every(s=>s.data.length>200&&s.data.length<400&&s.data.some(p=>p[1]!==null));}""")
                     print("RAKURS_OVERVIEW_MINUTE_GRID_FALLBACK_TO_FIVE_MINUTES=PASS")
                 finally:
@@ -1913,11 +1921,15 @@ def run():
                     ranges=[parse_qs(urlsplit(path).query) for verb,path in server.calls if urlsplit(path).path=="/api/v1/history/range"]
                     common=[q for q in ranges if q.get("net")==["1"]]
                     raw=[q for q in ranges if q.get("net")!=["1"]]
-                    assert len(common)==1 and "device" not in common[0],common
-                    assert datetime.fromisoformat(common[0]["end"][0])-datetime.fromisoformat(common[0]["start"][0])==timedelta(hours=24),common
-                    assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
+                    # The 24 h minute window arrives as contiguous chunks of at most six hours.
+                    assert len(common)==4 and all("device" not in q for q in common),common
+                    spans=sorted((datetime.fromisoformat(q["start"][0]),datetime.fromisoformat(q["end"][0])) for q in common)
+                    assert spans[-1][1]-spans[0][0]==timedelta(hours=24),common
+                    assert all(spans[i][1]==spans[i+1][0] for i in range(3)),common
+                    assert all(b-a<=timedelta(hours=6,minutes=1) for a,b in spans),common
+                    assert any(q["end"]==["2026-11-25T00:16:18.000Z"] for q in common),common
                     assert not raw,raw
-                    assert common[0]["method"]==["aligned-v1"]
+                    assert all(q["method"]==["aligned-v1"] for q in common)
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===1441)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const s=echarts.getInstanceByDom(el).getOption().series.find(s=>s.id===\'grid\');return s&&[-1.25,0,2.5].every(v=>s.data.some(p=>p[1]===v));}""")
                     assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"

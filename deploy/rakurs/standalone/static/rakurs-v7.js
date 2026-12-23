@@ -1294,12 +1294,15 @@
    if(pairedMode){try{paired=await M.loadPairedHistory(config.pairedHistoryLoader,readStart,readEnd,owned);}catch(_error){pairedFailed=true;}}
    if(owned()){if(!scope.cancelled&&current===revision)scope.historyBusy=false;return;}
    const usePaired=pairedMode;
+   let historyGrid="utc5";
    const commonRequest=usePaired||!hasRange||!planned.some(item=>!item.frameOnly)?null:Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
     const progressText=(done,total)=>{const progress=chartbox.querySelector(".rv7-chart-status");if(!scope.cancelled&&current===revision&&progress)progress.textContent="Завантаження архіву… "+done+" / "+total;};
     const load=grid=>M.loadAlignedHistory(config.commonHistoryLoader,readStart,readEnd,owned,progressText,2,grid);
     // Windows up to 24 h use one-minute buckets; any failure falls back to the cached 5-minute grid.
-    return readEnd-readStart<=86400000?load("utc1").catch(error=>{if(owned())throw error;return load("utc5");}):load("utc5");
+    // The grid that was really shown is remembered so a silent fallback is never invisible.
+    if(readEnd-readStart>86400000){historyGrid="utc5";return load("utc5");}
+    return load("utc1").then(result=>{historyGrid="utc1";return result;},error=>{if(owned())throw error;historyGrid="utc5-fallback";return load("utc5");});
    });
    const got=await Promise.allSettled(planned.map(async item=>{
     if(usePaired){
@@ -1332,7 +1335,8 @@
    }
    activePaired=usePaired;activePairReport=paired;
    historyNote.dataset.historyMode=usePaired?"physical_batch_v1":hasRange?"common_bucket_mean":"independent_archive";
-   historyNote.textContent="Час за Києвом · SOC та генератор — Deye №1";
+   historyNote.textContent="Час за Києвом · SOC та генератор — Deye №1"+(hasRange&&!usePaired?" · крок "+(historyGrid==="utc1"?"1 хв":historyGrid==="utc5-fallback"?"5 хв (хвилинний архів недоступний)":"5 хв"):"");
+   historyNote.dataset.historyGrid=historyGrid;
    failedHistoryRequests=failures;
    historyError.textContent=failedHistoryRequests ?
     "Не вдалося прочитати частину архіву ("+failedHistoryRequests+"). Повторіть запит.":"";
