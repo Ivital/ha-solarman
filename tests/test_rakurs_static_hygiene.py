@@ -27,6 +27,21 @@ class RakursStaticHygieneTest(unittest.TestCase):
         self.assertIn("app.js", layout["aliases"]["web"])
         self.assertIn("app-stable-20261124.js", layout["aliases"]["web"])
 
+    def test_removed_assets_stay_removed(self):
+        removed = (
+            "app-parallel-20261124.js",
+            "app-parallel-archive-20261124.js",
+            "parallel-archive-20261124.css",
+            "parallel-ui-20261124.css",
+        )
+        layout = json.loads((APP / "ops/runtime-layout.json").read_text())
+        managed = {f for role in layout["roles"].values() for f in role.get("files", [])}
+        for name in removed:
+            with self.subTest(name=name):
+                self.assertFalse((STATIC / name).exists())
+                self.assertNotIn("static/" + name, managed)
+                self.assertNotIn(name, managed)
+
     def test_retired_assets_are_not_referenced_by_active_templates(self):
         templates = "\n".join(p.read_text() for p in (APP / "templates").glob("*.html"))
         for name in (

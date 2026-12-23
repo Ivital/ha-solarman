@@ -9,20 +9,27 @@ Baseline: GitHub `main` at `6ea3eaa76b8e949e4888d9cceb20fbd4c1826970`.
 The runtime layout and deployment scripts explicitly manage these names, so
 they must not be deleted until the alias contract is replaced.
 
-The following files are not referenced by active HTML templates, but remain
-tracked because historical release/repair scripts and regression tests still
-read them:
+The following four files were not referenced by any active HTML template and
+have been removed from the repository and from `ops/runtime-layout.json`
+(`test_removed_assets_stay_removed` keeps them out):
 
 - `app-parallel-20261124.js`
 - `app-parallel-archive-20261124.js`
 - `parallel-archive-20261124.css`
 - `parallel-ui-20261124.css`
+
+`ops/reconcile_v103_3_web.sh` still lists their historical hashes because it
+reconciles one specific past server state; it does not read them from the tree.
+
+These two are still not referenced by templates but remain tracked, because
+`deploy_parallel_ui.sh` (RETIRED list, `node --check`) and
+`tests/test_rakurs_clarity_ui.js` / `tests/test_rakurs_mobile_nav.js` still
+read them:
+
 - `rakurs-energy-board-20261126.js`
 - `rakurs-energy-board-20261126.css`
 
-The new hygiene test makes this status explicit. A later cleanup should first
-archive or rewrite the historical consumers, then remove the assets and their
-runtime-layout entries in one release.
+Removing them requires editing those consumers in the same release.
 
 ## Security status
 
