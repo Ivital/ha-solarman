@@ -30,15 +30,8 @@ jobs:
           bash deploy/rakurs/standalone/apply_auth_schema.sh --check
           bash -n deploy/rakurs/standalone/stage_standalone.sh
           bash -n deploy/rakurs/standalone/install_full_modbus_demo.sh
-          bash -n deploy/rakurs/standalone/fix_demo_visibility.sh
-          bash -n deploy/rakurs/standalone/repair_dashboard_assets.sh
           bash -n deploy/rakurs/standalone/deploy_deye_server_view.sh
-          bash -n deploy/rakurs/standalone/deploy_primary_mysql_dashboard.sh
-          bash -n deploy/rakurs/standalone/deploy_deye_history_and_dashboard.sh
           bash -n deploy/rakurs/standalone/audit_browser_delivery.sh
-          bash -n deploy/rakurs/standalone/deploy_stable_dashboard.sh
-          bash -n deploy/rakurs/standalone/deploy_clarity_ui.sh
-          bash -n deploy/rakurs/standalone/deploy_events_ui.sh
           bash -n deploy/rakurs/standalone/audit_parallel_host_readonly.sh
           bash -n deploy/rakurs/standalone/prepare_poller.sh
           bash deploy/rakurs/standalone/prepare_poller.sh --check

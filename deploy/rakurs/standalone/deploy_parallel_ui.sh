@@ -24,7 +24,12 @@ for path in "${FILES[@]}"; do
   [[ "$path" =~ ^[A-Za-z0-9_./-]+$ && "$path" != /* && "$path" != *..* ]] || { echo "STOP: invalid release path $path" >&2; exit 2; }
 done
 [[ "$(printf '%s\n' "${FILES[@]}" | sort -u | wc -l)" -eq "${#FILES[@]}" ]]
-RETIRED=(static/rakurs-energy-board-20261126.js static/rakurs-energy-board-20261126.css)
+RETIRED=(
+  static/rakurs-energy-board-20261126.js static/rakurs-energy-board-20261126.css
+  static/app-parallel-20261124.js static/app-parallel-archive-20261124.js
+  static/parallel-archive-20261124.css static/parallel-ui-20261124.css
+  static/app-clarity-20261124.js static/app-events-20261124.js
+)
 cd "$ROOT"
 test -s "$VHOST_TEMPLATE"
 test -s "$HERE/grant_session_revocation.sql"
@@ -386,7 +391,7 @@ for alias in static/app.js static/app-stable-20261124.js; do
   test "$(sudo readlink "$TARGET/$alias")" = app-parallel-twin-20261125.js
 done
 echo CANONICAL_JS_COMPATIBILITY_LINKS=PASS
-echo "RETIRED_OVERVIEW_ASSETS=2"
+echo "RETIRED_OVERVIEW_ASSETS=${#RETIRED[@]}"
 echo "RELEASE_INSTALLED_MANIFEST=PASS SHA=$RELEASE_SHA"
 echo "RELEASE_ATOMIC_DIRECTORY_EXCHANGES=PASS"
 sudo systemctl restart rakurs-standalone.service
@@ -460,7 +465,10 @@ assert "/static/rakurs-energy-board-20261126" not in html
 assert "dashboard-toolbar-ssr" not in html
 redirected=c.get("/?ux=v7",base_url="https://localhost")
 assert redirected.status_code==302 and redirected.headers["Location"]=="/"
-for old in ("rakurs-energy-board-20261126.js","rakurs-energy-board-20261126.css"):
+for old in ("rakurs-energy-board-20261126.js","rakurs-energy-board-20261126.css",
+            "app-parallel-20261124.js","app-parallel-archive-20261124.js",
+            "parallel-archive-20261124.css","parallel-ui-20261124.css",
+            "app-clarity-20261124.js","app-events-20261124.js"):
     assert c.get("/static/"+old,base_url="https://localhost").status_code==404
 print("CANONICAL_SINGLE_OVERVIEW_AND_RETIRED_ASSETS=PASS")
 print("PARALLEL_EXISTING_HOME=PASS")
