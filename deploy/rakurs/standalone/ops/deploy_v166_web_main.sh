@@ -184,9 +184,17 @@ load_plan(){
         case "$entry" in
             .github/workflows/deye-readonly.yml|"$PREFIX/deploy_parallel_ui.sh"|"$PREFIX/ops/runtime-layout.json")
                 # Reviewed repository-only edits of the same cleanup; pinned blobs.
-                [[ "$BASE" == b5a994e28115a5e22601a6c6eb2f8a602a0d7048 ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$BASE" == b5a994e28115a5e22601a6c6eb2f8a602a0d7048 ||
+                   "$BASE" == 30ca9db3a856ef4b7d7609b30f7792b581dba4e4 ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 [[ "$(gituser diff --name-status "$BASE" "$target" -- "$entry")" == $'M\t'"$entry" ]]
                 [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
+                case "$BASE:$entry" in
+                    30ca9db3a856ef4b7d7609b30f7792b581dba4e4:"$PREFIX/deploy_parallel_ui.sh") expected_blob=cf57ce8c322b97ae3563310c95c54faff89b4573
+                        [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                        echo "REPO_ONLY_NOT_DEPLOYED=$entry"
+                        continue ;;
+                    30ca9db3a856ef4b7d7609b30f7792b581dba4e4:*) echo "OUT_OF_SCOPE=$entry"; exit 1 ;;
+                esac
                 case "$entry" in
                     .github/workflows/deye-readonly.yml) expected_blob=236bfaa24e69f57b12d4fec8980e0c8cb1eab491 ;;
                     "$PREFIX/deploy_parallel_ui.sh") expected_blob=d5fdf67d7d1e8fedc06bc42c3f0c055d50b6b02d ;;
