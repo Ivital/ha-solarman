@@ -1,5 +1,2 @@
-base=30ca9db3a856ef4b7d7609b30f7792b581dba4e4
-static/app-parallel-twin-20261125.js
-static/app-stable-20261124.js
-static/app.js
-templates/index.html
+base=1f020ec66ee8929144a5bc8590115334f7f5daf5
+alert_monitor.py

@@ -334,6 +334,9 @@ ORDER BY p.observed_at_utc DESC,p.id DESC LIMIT %s
 
 # Examine the most recent mature, successfully archived PV frame, even if
 # decoding failed. Do not search backwards for a passing observation.
+# Evidence is accepted under the binding revision or under an operator-approved
+# identity variant of it, the same predicate the API uses. Strict equality here
+# reported a false "no PV confirmation" for every variant-stamped frame.
 DECODE_SQL = """
 SELECT /*+ MAX_EXECUTION_TIME(900) */ p.id AS poll_id,f.id AS frame_id,
        f.captured_at_utc,fp.created_at_utc AS fingerprint_at,
@@ -349,7 +352,7 @@ JOIN rakurs_modbus_fields k ON k.id=b.field_id AND k.field_key='p3_0220'
 JOIN rakurs_signals s ON s.id=b.signal_id AND s.signal_key='pv_power'
 LEFT JOIN rakurs_decoded_evidence e ON e.device_id=b.device_id AND e.field_id=b.field_id
  AND e.observed_at_utc=f.captured_at_utc AND e.poll_id=p.id AND e.frame_id=f.id
- AND e.signal_id=s.id AND e.mapping_revision=b.mapping_revision
+ AND e.signal_id=s.id AND (e.mapping_revision=b.mapping_revision OR COALESCE(JSON_CONTAINS(b.identity_variants_json,JSON_OBJECT('base_revision',b.mapping_revision,'mapping_revision',e.mapping_revision)),0)=1)
 LEFT JOIN rakurs_modbus_field_samples fs ON fs.device_id=e.device_id AND fs.field_id=e.field_id
  AND fs.observed_at_utc=e.observed_at_utc AND fs.ingest_source='rakurs_verified_decoder'
  AND fs.quality='good' AND fs.value_decimal IS NOT NULL

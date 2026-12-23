@@ -414,6 +414,20 @@ class CurrentEvidenceTests(unittest.TestCase):
                 self.assertEqual(report()["decoder"]["state"], expected)
                 self.db.execute("ROLLBACK TO data")
                 self.db.execute("RELEASE data")
+        # An approved identity variant is verified evidence for the monitor too;
+        # an unapproved revision, or a variant list that is absent, is not.
+        variant = json.dumps([{"base_revision":"current","mapping_revision":"C062","identity":{"18":49250}}])
+        self.db.execute("SAVEPOINT variant")
+        self.db.execute("UPDATE rakurs_decoder_bindings SET identity_variants_json=?", (variant,))
+        self.db.execute("UPDATE rakurs_decoded_evidence SET mapping_revision='C062'")
+        self.assertEqual(report()["decoder"]["state"], "on_time")
+        self.db.execute("UPDATE rakurs_decoded_evidence SET mapping_revision='C063'")
+        self.assertEqual(report()["decoder"]["state"], "evidence_missing")
+        self.db.execute("UPDATE rakurs_decoder_bindings SET identity_variants_json=NULL")
+        self.db.execute("UPDATE rakurs_decoded_evidence SET mapping_revision='C062'")
+        self.assertEqual(report()["decoder"]["state"], "evidence_missing")
+        self.db.execute("ROLLBACK TO variant")
+        self.db.execute("RELEASE variant")
         self.db.executescript("""
             INSERT INTO rakurs_modbus_poll_runs VALUES
               (12,1,'good','rakurs_full_scan',1,'gateway','complete',1,1,0,'2026-12-06T10:00:10');
