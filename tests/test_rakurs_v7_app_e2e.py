@@ -1259,6 +1259,24 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"error": "not implemented by test double"}, 404)
 
 
+def counters_section(page):
+    """The energy section with the «За лічильниками» method selected (power is the default)."""
+    section=page.locator(".rakurs-energy-section");section.scroll_into_view_if_needed()
+    button=section.get_by_role("button",name="За лічильниками")
+    if button.get_attribute("aria-pressed")!="true":
+        button.click()
+    return section
+
+
+def open_engineering(page):
+    """The collapsed «Інженерний режим» block, opened; counter diagnostics live inside it."""
+    eng=page.locator("#rv7-engineering")
+    eng.scroll_into_view_if_needed()
+    if eng.get_attribute("open") is None:
+        eng.locator(":scope > summary").click()
+    return eng
+
+
 def wait_rendered(page):
     # Poll a primitive and dispose the returned JSHandle. Even Locator.wait_for
     # can retain a detached element on some Playwright/Chromium combinations.
@@ -1653,6 +1671,12 @@ def run():
                     boundary=balance.get_by_text("Межа готового архіву:",exact=False)
                     assert "447387" not in boundary.inner_text()
                     assert "447387" in boundary.get_attribute("title")
+                    # One section, two methods: power is the default, the counters profile is one click away.
+                    energy=gen_page.locator(".rakurs-energy-section")
+                    assert energy.get_by_role("button",name="За потужністю").get_attribute("aria-pressed")=="true"
+                    assert balance.is_visible() and energy.locator(".rakurs-energy-body").first.is_hidden()
+                    energy.get_by_role("button",name="За лічильниками").click()
+                    assert balance.is_hidden() and energy.get_by_role("button",name="За лічильниками").get_attribute("aria-pressed")=="true"
                     profile=gen_page.locator(".rakurs-energy-section .product-energy-profile[data-engine=echarts]")
                     profile.wait_for(timeout=20000)
                     assert profile.get_attribute("data-energy-interval")=="1", profile.get_attribute("data-energy-interval")
@@ -1662,8 +1686,12 @@ def run():
                     selected=gen_page.locator(".rakurs-energy-selected")
                     assert selected.locator("strong").first.inner_text().startswith("02:00–03:00")
                     control=gen_page.locator(".overview-counter-control")
-                    assert control.get_attribute("open") is None
-                    table_details=gen_page.locator(".rakurs-energy-table")
+                    assert control.is_visible(), "counter shares are shown directly under the «За лічильниками» method"
+                    # The counters table, data quality and hour boundaries moved into the collapsed engineering block.
+                    assert gen_page.locator(".rakurs-energy-section .rakurs-energy-table").count()==0
+                    assert gen_page.locator("#rv7-engineering").get_attribute("open") is None
+                    eng=open_engineering(gen_page)
+                    table_details=eng.locator(".rakurs-energy-table")
                     table_details.locator("summary").click()
                     table=table_details.locator(".rakurs-energy-records table")
                     assert table.locator("thead tr").count()==2
@@ -1675,6 +1703,9 @@ def run():
                     table_details.locator("summary").click()
                     profile.evaluate("(el)=>el.selectEnergyInterval(2)")
                     assert selected.locator(".rakurs-energy-value strong").all_text_contents()==["—"]*6
+                    # Back to the default method: the power balance is visible again and the counters pane is hidden.
+                    energy.get_by_role("button",name="За потужністю").click()
+                    assert balance.is_visible() and energy.locator(".rakurs-energy-body").first.is_hidden()
                     assert balance.get_by_role("heading",name="Енергобаланс · за потужністю",exact=True).count()==1
                     assert balance.locator(".overview-v2-total").count()==2
                     assert balance.locator(".overview-v2-row .overview-energy-share-percent").count()==8
@@ -2001,7 +2032,8 @@ def run():
                         page.keyboard.press("Escape")
                         assert page.locator(".rv7-panel").count() == 0
                         page.locator("#rv7-engineering > summary").click()
-                        assert page.locator(".rv7-engineer tbody tr").count() == 5
+                        # The counter-energy diagnostics live in the same block now; only the inverter table counts here.
+                        assert page.locator(".rv7-engineer > :not(.overview-energy-diagnostics) tbody tr").count() == 5
                         assert page.locator(".overview-section-nav").count()==0 and page.locator(".rv7-tabs").count()==0
                         assert page.locator(".rv7-diagram-card").is_visible()
                         page.locator(".rv7-mobile [data-node='inv1']").click()
@@ -2393,7 +2425,7 @@ def run():
                 assert page.locator(".nav a").count()==15
                 assert page.locator("#device-context").is_hidden()
                 assert page.locator(".nav > :first-child").text_content()=="МОНІТОРИНГ"
-                section=page.locator(".rakurs-energy-section");section.scroll_into_view_if_needed()
+                section=counters_section(page)
                 section.locator(".rakurs-energy-coverage").wait_for()
                 slider=page.locator(".rv7-time-control input[type=range]");slider.fill("0")
                 page.wait_for_function("""()=>{const label=document.querySelector('.rv7-status-date')?.textContent||'';const d=label.match(/(\\d{2})\\.(\\d{2})\\.(\\d{4})/);return d&&document.querySelector('.rakurs-energy-section input[type=date]')?.value===d[3]+'-'+d[2]+'-'+d[1];}""")
@@ -4144,7 +4176,7 @@ def run():
                     assert page.locator(".rakurs-energy-section").is_hidden()
                     assert page.evaluate("()=>!!(document.querySelector('.overview-weather-host').compareDocumentPosition(document.querySelector('.rakurs-energy-section'))&Node.DOCUMENT_POSITION_FOLLOWING)")
                     page.get_by_label("Показувати енергопрофіль").check()
-                    page.locator(".rakurs-energy-section").scroll_into_view_if_needed()
+                    counters_section(page)
                     page.locator(".product-energy-profile[data-engine=echarts]").wait_for()
                     controls.get_by_role("button",name="Відновити додаткові блоки").click()
                     assert page.get_by_label("Порядок додаткових блоків").input_value()=="energy-first"
@@ -4187,7 +4219,7 @@ def run():
                     assert page.locator(".rv7-echarts").evaluate("(el)=>{const o=echarts.getInstanceByDom(el).getOption();return o.grid.length===1&&o.yAxis.length===2&&o.yAxis[1].max===100&&o.yAxis[1].position==='right';}")
                     page.get_by_role("button",name="Порядок блоків огляду").click()
                     assert page.locator(".rv7-shell").evaluate("(el)=>el.firstElementChild.classList.contains('rv7-chart-card')")
-                    section=page.locator(".rakurs-energy-section");section.scroll_into_view_if_needed()
+                    section=counters_section(page)
                     section.locator(".product-energy-profile[data-engine=echarts]").wait_for()
                     assert section.locator(".product-echarts-canvas").evaluate("(el)=>{const s=echarts.getInstanceByDom(el).getOption().series;return s.length===6&&s.every(x=>x.stack==='energy'&&x.stackStrategy==='samesign')&&s.filter(x=>['load_energy_total','battery_charge_total','grid_export_total'].includes(x.id)).every(x=>x.data.some(v=>v.value<0))&&s.find(x=>x.id==='grid_export_total').data[1].value===null;}")
                     assert section.locator(".rakurs-energy-legend button").count()==6
@@ -4216,7 +4248,7 @@ def run():
                     assert section.locator(".product-echarts-canvas").evaluate("(el)=>echarts.getInstanceByDom(el).getOption().legend[0].selected['Сонячна генерація']===false")
                     # The preference survives a full reload, not just one ECharts instance.
                     page.reload(wait_until="load");wait_rendered(page)
-                    section=page.locator(".rakurs-energy-section");section.scroll_into_view_if_needed()
+                    section=counters_section(page)
                     section.locator(".product-energy-profile[data-engine=echarts]").wait_for()
                     toggle=section.locator(".rakurs-energy-legend button[data-energy-series=pv]")
                     assert toggle.get_attribute("aria-pressed")=="false"
@@ -4254,7 +4286,6 @@ def run():
                     section.screenshot(path=str(OUT/f"energy_profile_{width}.png"))
                     page.get_by_label("Період профілю енергії").select_option("year")
                     page.wait_for_function("document.querySelector('.product-energy-profile[data-engine=echarts]')&&echarts.getInstanceByDom(document.querySelector('.product-energy-profile .product-echarts-canvas')).getOption().xAxis[0].data.length===12")
-                    section.locator(".overview-counter-control").get_by_text("Контроль за лічильниками",exact=True).click()
                     section.get_by_text("Нев’язка енергобалансу",exact=True).wait_for()
                     section.get_by_text("Порівняння з попереднім періодом",exact=True).wait_for()
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==6
@@ -4264,10 +4295,11 @@ def run():
                     # enter/exit fullscreen at desktop width, then resize without
                     # reloading. Assert scroll containment, not hidden overflow.
                     if width==1440:
-                        quality=section.locator(".overview-energy-quality")
+                        eng=open_engineering(page)
+                        quality=eng.locator(".overview-energy-quality")
                         if quality.get_attribute("open") is None:
                             quality.locator("summary").click()
-                        table=section.locator("details.rakurs-energy-table")
+                        table=eng.locator("details.rakurs-energy-table")
                         if table.get_attribute("open") is None:
                             table.locator("summary").click()
                         table.get_by_role("button",name="Повноекранна таблиця").click()
@@ -4288,7 +4320,7 @@ def run():
                                       return r.left>=-1&&r.right<=innerWidth+1&&
                                         el.scrollWidth>el.clientWidth&&
                                         ['auto','scroll'].includes(s.overflowX);
-                                    }"""),(w,theme,box.get_attribute("class"))
+                                    }"""),(w,theme,box.get_attribute("class"),box.evaluate("el=>{const r=el.getBoundingClientRect();return [r.left,r.right,innerWidth,el.scrollWidth,el.clientWidth,getComputedStyle(el).overflowX]}"))
                                 records=table.locator(".rakurs-energy-records")
                                 sticky_geometry=records.evaluate("""el=>{
                                   el.scrollLeft=el.scrollWidth;
@@ -4326,23 +4358,24 @@ def run():
                     }""")
                     assert section.locator(".rakurs-energy-share-bar").count()==0
                     assert section.locator(".rakurs-energy-comparison:not(.rakurs-energy-comparison-head)").count()==0
-                    assert section.locator(".rakurs-energy-table summary").is_visible()
+                    eng=open_engineering(page)
+                    assert eng.locator(".rakurs-energy-table summary").is_visible()
                     assert "Інтервали з придатними даними: 0" in section.locator(".rakurs-energy-coverage").inner_text()
-                    assert section.locator(".overview-energy-quality").count()==1
-                    boundary=section.locator(".overview-hour-boundaries")
+                    assert eng.locator(".overview-energy-quality").count()==1
+                    boundary=eng.locator(".overview-hour-boundaries")
                     assert boundary.count()==1 and boundary.get_attribute("open") is None
                     boundary.locator("summary").click()
                     assert boundary.get_by_role("button",name="Перевірити записи").is_disabled()
                     boundary.locator("summary").click()
-                    assert section.locator(".overview-energy-quality").get_attribute("open") is None
-                    section.locator(".overview-energy-quality summary").click()
-                    assert section.locator(".rakurs-energy-coverage-table tr").count()==8
-                    assert section.locator(".rakurs-energy-coverage-table td[data-quality-status]").count()==42
-                    assert section.locator(".rakurs-energy-records thead th[rowspan='2']").count()==1
-                    assert section.locator(".rakurs-energy-records tfoot").count()==1
-                    assert section.locator(".rakurs-energy-records .overview-table-exit").count()==1
-                    assert section.locator(".rakurs-energy-coverage-table").get_by_text("Майбутні",exact=True).count()==1
-                    section.locator(".overview-energy-quality summary").click()
+                    assert eng.locator(".overview-energy-quality").get_attribute("open") is None
+                    eng.locator(".overview-energy-quality summary").click()
+                    assert eng.locator(".rakurs-energy-coverage-table tr").count()==8
+                    assert eng.locator(".rakurs-energy-coverage-table td[data-quality-status]").count()==42
+                    assert eng.locator(".rakurs-energy-records thead th[rowspan='2']").count()==1
+                    assert eng.locator(".rakurs-energy-records tfoot").count()==1
+                    assert eng.locator(".rakurs-energy-records .overview-table-exit").count()==1
+                    assert eng.locator(".rakurs-energy-coverage-table").get_by_text("Майбутні",exact=True).count()==1
+                    eng.locator(".overview-energy-quality summary").click()
                     section.screenshot(path=str(OUT/f"energy_empty_{width}.png"))
                     server.scenario="normal"
                     section.get_by_role("button",name="Попередній місяць",exact=True).click()

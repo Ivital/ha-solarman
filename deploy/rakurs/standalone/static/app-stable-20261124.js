@@ -43,7 +43,7 @@ const state = { catalog: null, status: null, verified: [], route: "overview", cy
   };
 
 // One interval follows the operator across the three history workspaces.
-let analysisRange=null, overviewRange=null, archiveFocus=null,energyProfileObserver=null,overviewWeatherObserver=null,overviewWeatherExpiry=null;
+let analysisRange=null, overviewRange=null, archiveFocus=null,energyProfileObserver=null,energyDiagnosticsHost=null,overviewWeatherObserver=null,overviewWeatherExpiry=null;
 const productCharts=()=>window.RakursProductCharts;
 function sharedCursor(stamp){productCharts()?.select(stamp);}
 function sharedDay(fallback){const r=analysisRange||overviewRange;const t=productCharts()?.getCursor();return localValue(new Date(t||r?.end||fallback)).slice(0,10);}
@@ -545,7 +545,9 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   const pvTopologyPromise=v7?(preparedTopology||readOverviewTopology()):Promise.resolve(null);
   let pvTopology=null,moduleSettings=null,engineeringNode=null;
   const engineeringHost=element("div","rv7 overview-engineering-host");
-  const attachModuleSettings=()=>{if(moduleSettings&&engineeringNode)engineeringNode.querySelector(".rv7-engineer")?.appendChild(moduleSettings);};
+  // Counter-energy diagnostics (table, data quality, hour boundaries) live in the collapsed engineering section.
+  const energyDiagnostics=element("div","rakurs-energy-body overview-energy-diagnostics");energyDiagnosticsHost=energyDiagnostics;
+  const attachModuleSettings=()=>{const zone=engineeringNode?.querySelector(".rv7-engineer");if(zone)zone.append(...[moduleSettings,energyDiagnostics].filter(Boolean));};
   let boardDevices = [], boardDay=null, boardStamp=null, boardFollowLatest=false, followEnergyDay=null, requestedMinute=null;
   const minuteForm=document.getElementById("archive-minute-form"),minuteInput=minuteForm?.querySelector?.("input"),minuteResult=minuteForm?.querySelector?.("output");
   function notifyArchiveDay(day,stamp,available=true,followLatest=false){
@@ -891,6 +893,27 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   add(head,element("h2","",state.route==="overview"?"Енергія за вибраний період":"Профіль енергії"),tools);add(host,head,body);
   const overviewBalance=state.route==="overview"?element("section","rakurs-energy-shares overview-site-balance"):null;
   if(overviewBalance)host.insertBefore(overviewBalance,body);
+  const diagnosticsHost=overviewBalance?energyDiagnosticsHost:null;
+  const countersGroup=diagnosticsHost?element("div","overview-counters-diagnostics"):null;
+  if(countersGroup)diagnosticsHost.appendChild(countersGroup);
+  if(overviewBalance){
+    // One section, two methods: power balance (with generator) or accumulated counters (without).
+    const methodKey="rakurs.overview.energy-method",buttons=[];
+    const methodSwitch=element("div","rv7-balance-switch overview-energy-switch");
+    methodSwitch.setAttribute("role","group");methodSwitch.setAttribute("aria-label","Метод розрахунку енергії");
+    const choose=key=>{
+      overviewBalance.hidden=key!=="power";body.hidden=key!=="counters";
+      for(const b of buttons)b.setAttribute("aria-pressed",String(b.dataset.energyMethod===key));
+      try{localStorage.setItem(methodKey,key);}catch(_error){}
+    };
+    for(const [key,label] of [["power","За потужністю"],["counters","За лічильниками"]]){
+      const button=element("button","rv7-range",label);button.type="button";button.dataset.energyMethod=key;
+      button.onclick=()=>choose(key);buttons.push(button);methodSwitch.appendChild(button);
+    }
+    host.insertBefore(methodSwitch,overviewBalance);
+    let initial="power";try{if(localStorage.getItem(methodKey)==="counters")initial="counters";}catch(_error){}
+    choose(initial);
+  }
   let refreshBoundaryDiagnostic=()=>{};
   if(overviewBalance){
     const diagnostic=element("details","overview-hour-boundaries");
@@ -898,7 +921,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     const detail=element("div","rakurs-energy-body"),read=element("button","rv7-range","Перевірити записи");
     read.type="button";
     diagnostic.append(read,detail);
-    host.insertBefore(diagnostic,body);
+    if(diagnosticsHost)diagnosticsHost.appendChild(diagnostic);else host.insertBefore(diagnostic,body);
     let readRevision=0,diagnosticSelection="";
     const reset=()=>{diagnosticSelection=periodSelect.value+":"+date.value;readRevision++;read.disabled=periodSelect.value!=="day";detail.replaceChildren(element("p","subtle",read.disabled?"Виберіть добу.":"Покази двох інверторів окремо. Системні підсумки ще не переключено."));};
     const num=v=>v==null?"—":window.RakursV7Model.uiMetric(Number(v),"кВт·год");
@@ -1116,6 +1139,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     refreshBoundaryDiagnostic();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return;
     body.replaceChildren(element("p","subtle","Читання енергетичних лічильників…"));
+    countersGroup?.replaceChildren();
     if(overviewBalance)refreshOverviewBalance(mode,value,token);
     const scope=state.route==="trends"&&["native_branch_sum","master_external_ct"].includes(state.trendHistoryScope)?state.trendHistoryScope:null;
     if(scope){
@@ -1262,12 +1286,11 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     if(measured.length)body.appendChild(openPower);
     const shares=proportions(buckets);
     if(isOverview){
-      const control=element("details","overview-counter-control");
-      control.appendChild(element("summary","","Контроль за лічильниками"));
+      const control=element("div","overview-counter-control");
       shares.querySelector("h3")?.remove();control.appendChild(shares);
       body.prepend(control);
       const title=element("h3","overview-v1-title","Енергетичний профіль · за лічильниками");
-      body.insertBefore(title,control.nextSibling);
+      body.insertBefore(title,control);
       body.insertBefore(element("p","overview-profile-description","Розподіл за інтервалами накопичувальних лічильників. Окремий метод без генератора; не додається до балансу за потужністю."),title.nextSibling);
     }else body.appendChild(shares);
     if(compare.checked){
@@ -1333,8 +1356,9 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       showTable.ontoggle=()=>{if(showTable.open)requestAnimationFrame(revealRecord);};
       wrap.addEventListener("fullscreenchange",()=>requestAnimationFrame(revealRecord));
     }
-    showTable.appendChild(wrap);body.appendChild(showTable);
-    if(isOverview)body.appendChild(qualityDetails);
+    showTable.appendChild(wrap);
+    if(countersGroup)countersGroup.replaceChildren(showTable,qualityDetails);
+    else{body.appendChild(showTable);if(isOverview)body.appendChild(qualityDetails);}
   }
   for(const control of [periodSelect,date,compare])control.addEventListener("change",()=>{if(control!==compare){operatorInterval=null;if(isOverview)window.RakursV7?.highlightEnergyInterval(main.querySelector(".v7-host"),null);}stopLazy();refresh();});
   if(isOverview){
