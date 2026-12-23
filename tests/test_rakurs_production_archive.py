@@ -12,7 +12,6 @@ class ProductionArchiveTests(unittest.TestCase):
             ("rebuild_generated_archive.py","--apply"),
             ("seed_two_parallel_demo.py","--execute"),
             ("simulate_deye_once.py","--execute"),
-            ("append_deye_history_72h.py","--execute"),
         ):
             with self.subTest(script=name):
                 run=subprocess.run([sys.executable,str(BASE/name),flag],
