@@ -53,8 +53,6 @@
         "requirements.txt",
         "solar_forecast.py",
         "solar_resource.py",
-        "static/app-clarity-20261124.js",
-        "static/app-events-20261124.js",
         "static/app-parallel-twin-20261125.js",
         "static/app-stable-20261124.js",
         "static/app.js",
